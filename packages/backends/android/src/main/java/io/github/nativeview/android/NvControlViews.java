@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Configuration;
 import android.os.Build;
+import android.view.ContextThemeWrapper;
 import android.view.KeyEvent;
 import android.view.View;
 
@@ -49,6 +50,11 @@ public final class NvControlViews {
     public static boolean isDark(SceneReader scene, SceneSemantics.Tables tables, int nodeIndex, Context ctx) {
         final Configuration config = ctx != null && ctx.getResources() != null ? ctx.getResources().getConfiguration() : null;
         return SceneSemantics.isDark(scene, tables, nodeIndex, NvWindowAppearance.isDark(config));
+    }
+
+    /** Give a native popup or picker the control's palette while keeping its window token. */
+    public static Context materialContext(Context context, boolean dark) {
+        return new ContextThemeWrapper(context, dark ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light);
     }
 
     /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */

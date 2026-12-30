@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -48,7 +51,9 @@ import io.github.nativeview.compose.NvSurfaceController
 import io.github.nativeview.host.Key64
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneReader
+import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.TableReader
+import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.context_menu.ContextMenuModel
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables
 import kotlinx.coroutines.withTimeoutOrNull
@@ -63,6 +68,7 @@ data class NvContextMenuSnapshot(
     val disabled: Boolean,
     val label: String,
     val dismissRevision: Int = 0,
+    val colorScheme: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) : NvComponentSnapshot
 
 /**
@@ -106,6 +112,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             disabled = model.disabled(),
             label = model.label(),
             dismissRevision = model.dismissRevision(),
+            colorScheme = SceneSemantics.effectiveColorScheme(scene, scene.findTable(NvTables.Visual.KEY), nodeIndex),
         )
     }
 
@@ -155,7 +162,11 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             }
         }
 
-        val isDark = isSystemInDarkTheme()
+        val isDark = when (snap.colorScheme) {
+            NvTables.Values.ColorSchemeHint.DARK -> true
+            NvTables.Values.ColorSchemeHint.LIGHT -> false
+            else -> isSystemInDarkTheme()
+        }
         val destructiveColor = Color(Rgba.toArgb(ContextMenuModel.destructiveRgba(isDark)))
         val subtitleColor = Color(Rgba.toArgb(ContextMenuModel.subtitleRgba(isDark)))
         val padX = ContextMenuModel.paddingXDp().dp
@@ -208,7 +219,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         Box(modifier = triggerMod) {
             children()
 
-            CompositionLocalProvider(LocalMenuScrub provides scrub) {
+            MenuTheme(scrub, isDark) {
                 DropdownMenu(
                     expanded = expanded,
                     onDismissRequest = {
@@ -266,6 +277,14 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                     RenderAccessoryPopups(spec = snap.spec, controller = controller)
                 }
             }
+        }
+    }
+
+    @Composable
+    private fun MenuTheme(scrub: MenuScrub, dark: Boolean, content: @Composable () -> Unit) {
+        val colors = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }
+        CompositionLocalProvider(LocalMenuScrub provides scrub) {
+            MaterialTheme(colorScheme = colors, content = content)
         }
     }
 

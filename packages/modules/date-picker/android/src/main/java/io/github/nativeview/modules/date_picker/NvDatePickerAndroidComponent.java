@@ -97,18 +97,22 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
     }
 
     private void openDialog(NodeState st, int nodeId) {
+        openDialog(st, nodeId, st.value);
+    }
+
+    private void openDialog(NodeState st, int nodeId, int selection) {
         if (st.button == null || !st.button.isAttachedToWindow()) return;
         final Activity activity = NvControlViews.findActivity(st.context);
         if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
         st.dismissDialog();
-        final int initial = DatePickerModel.initialLocalDialogDate(st.value, st.min, st.max);
+        final int initial = DatePickerModel.initialLocalDialogDate(selection, st.min, st.max);
         final int[] ymd = DatePickerModel.unpackDate(initial);
         final int initY = ymd != null ? ymd[0] : 2026;
         final int initM = ymd != null ? (ymd[1] - 1) : 0;
         final int initD = ymd != null ? ymd[2] : 1;
 
         final DatePickerDialog dialog = new DatePickerDialog(
-                activity,
+                NvControlViews.materialContext(activity, st.dark),
                 (pickerView, year, monthOfYear, dayOfMonth) -> {
                     if (st.effectiveDisabled
                             || st.host == null
@@ -183,11 +187,20 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
         st.min = model.min();
         st.max = model.max();
         st.effectiveDisabled = effectiveDisabled;
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, st.context);
+        final boolean schemeChanged = st.dark != dark;
+        st.dark = dark;
 
         if (effectiveDisabled) {
             st.dismissDialog();
         } else if (st.activeDialog instanceof DatePickerDialog && st.activeDialog.isShowing()) {
-            applyDialogBounds((DatePickerDialog) st.activeDialog, st.min, st.max);
+            final DatePickerDialog dialog = (DatePickerDialog) st.activeDialog;
+            if (schemeChanged) {
+                final android.widget.DatePicker picker = dialog.getDatePicker();
+                openDialog(st, nodeId, DatePickerModel.packDate(picker.getYear(), picker.getMonth() + 1, picker.getDayOfMonth()));
+            } else {
+                applyDialogBounds(dialog, st.min, st.max);
+            }
         }
 
         int visBg = 0;
@@ -252,7 +265,6 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
             btn.setText(displayText);
         }
 
-        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, btn.getContext());
         final int resolvedTextArgb = ControlStyle.resolveForegroundArgb(
                 scene, tables.typography, nodeIndex, Rgba.a(visBg) > 0, DatePickerModel.defaultTextRgba(dark));
         final int textArgb = isPlaceholder
@@ -352,6 +364,7 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
         int value = DatePickerModel.DATE_NONE;
         int min = DatePickerModel.DATE_NONE;
         int max = DatePickerModel.DATE_NONE;
+        boolean dark;
         boolean textStyled;
         int lastTextArgb;
         int lastFontSizeBits = -1;

@@ -83,7 +83,8 @@ final class RuntimeSurfaceBackend implements SurfaceBackend {
     @Override public int pushHostEvent(int sid, int eid, byte[] pay) { return surface.hostIngress().pushHostEvent(sid, eid, pay); }
     @Override public int notifyMemoryPressure(int level) { return surface.notifyMemoryPressure(level); }
     @Override public boolean render() { return surface.render(); }
-    @Override public void cancelPendingTicks() { surface.cancelPendingTicks(); }
+    @Override public void pauseRendering() { surface.pauseRendering(); }
+    @Override public void resumeRendering() { surface.resumeRendering(); }
     @Override public void attachFrameRateTarget(View view) { if (scheduler != null) scheduler.attachFrameRateTarget(view); }
     @Override public String lastError() { return surface.lastError(); }
     @Override public RuntimeSurface runtimeSurface() { return surface; }

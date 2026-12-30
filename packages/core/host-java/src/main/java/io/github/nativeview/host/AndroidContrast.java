@@ -29,7 +29,7 @@ public abstract class AndroidContrast {
     /** Observe both sources independently. Closing also disarms callbacks already in the main queue. */
     public final Runnable observe(Runnable changed) {
         final class Subscription implements Runnable {
-            private boolean closed;
+            private volatile boolean closed;
             private Runnable text, color;
 
             void refresh() {

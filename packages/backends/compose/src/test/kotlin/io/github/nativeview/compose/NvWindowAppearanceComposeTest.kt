@@ -1,5 +1,7 @@
 package io.github.nativeview.compose
 
+import android.app.Activity
+import android.content.Context
 import android.content.res.Configuration
 import android.provider.Settings
 import androidx.compose.runtime.CompositionLocalProvider
@@ -15,7 +17,9 @@ import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.util.ReflectionHelpers
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -32,6 +36,26 @@ class NvWindowAppearanceComposeTest {
     })
 
     private fun FakeRuntimeHost.values(event: Int) = hostPushEvents.windowWords(event)
+
+    @Test
+    fun aControllerOnlyKeepsTheApplicationForSystemSettings() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val seeded = NvSurfaceController(host, context = activity)
+        fun checkSource() {
+            val source = ReflectionHelpers.getField<Any>(seeded.appearance, "contrast")
+            assertSame(activity.applicationContext, ReflectionHelpers.getField<Context>(source, "context"))
+        }
+        try {
+            checkSource()
+            seeded.appearance.attach(activity, config.value).use { window ->
+                checkSource()
+                assertSame(activity.applicationContext, ReflectionHelpers.getField<Context>(window, "context"))
+                assertEquals(NvRuntimeAbi.COLOR_SCHEME_DARK, host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME).last())
+            }
+        } finally {
+            seeded.close()
+        }
+    }
 
     @Test
     fun activityCanStartBeforeSetContentWithoutAnUnseededFrame() {

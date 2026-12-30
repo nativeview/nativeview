@@ -3,7 +3,6 @@ package io.github.nativeview.host;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import java.nio.ByteBuffer;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * One runtime surface for a Java / Kotlin host: owns the {@link NativeRuntime} handle, the packed
@@ -64,10 +63,9 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     static final int INITIAL_TABLE_CAPACITY = 16;
 
     private final SurfaceBuffers buffers;
-    private final Executor ownerThread;
+    private final SurfaceRenderQueue renders;
     /** The thread that created the native surface: the only one allowed to free it. */
     private final Thread owner = Thread.currentThread();
-    private final AtomicBoolean renderPosted = new AtomicBoolean();
     /** Guards {@link #handle} between {@link #close} and cross-thread safe runtime queries/ingress. */
     final Object handleLock = new Object();
     private final HostIngress hostIngress = new HostIngress(this);
@@ -87,8 +85,6 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private String frameError;
     /** Events go to an {@code nv pair} server (answered asynchronously), not a local app. */
     private boolean paired;
-    private final Runnable scheduledTickTask = this::onScheduledTick;
-    private final Runnable wakeFallbackTask = this::onWake;
     private NvTransport defaultTransport;
 
     /** @throws IllegalStateException when the runtime cannot create the surface */
@@ -106,18 +102,21 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             FrameScheduler frameScheduler) {
         this.handle = NativeRuntime.create(surfaceId, width, height, scaleFactor);
         if (handle == 0L) throw new IllegalStateException("nv runtime surface creation failed");
-        this.ownerThread = ownerThread;
-        this.buffers = new SurfaceBuffers(surfaceId, frameScheduler);
-        NativeRuntime.setWakeListener(handle, this::onWake);
+        this.renders = new SurfaceRenderQueue(ownerThread, frameScheduler, this::render);
+        this.buffers = new SurfaceBuffers(surfaceId);
+        NativeRuntime.setWakeListener(handle, renders::wake);
         this.defaultTransport = NvDefaultTransportFactory.create(handle, NativeRuntime.rawRuntimeHandle(handle));
         NvServiceRegistry.setDefaultTransport(this.defaultTransport);
     }
 
     /** Replaces ({@code null} clears) the platform {@link FrameScheduler}, canceling any prior pending tick. */
-    public void setFrameScheduler(FrameScheduler scheduler) { buffers.setFrameScheduler(scheduler); }
+    public void setFrameScheduler(FrameScheduler scheduler) { renders.setScheduler(scheduler); }
 
-    /** Cancels any pending scheduled frame or delayed tick (e.g. when a host view detaches). */
-    public void cancelPendingTicks() { buffers.cancelPendingTicks(); }
+    /** Call before removing the detached window's owner-thread callbacks. */
+    public void pauseRendering() { renders.pause(); }
+
+    /** Drain interrupted work after the new window's appearance and viewport are known. */
+    public void resumeRendering() { if (handle != 0L) renders.resume(); }
 
     public long handle() { return handle; }
 
@@ -408,7 +407,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private int dispatchPending(boolean useEx, int[] outDisposition) {
         if (buffers.ring().count() == 0) return NvRuntimeAbi.STATUS_OK;
         out[0] = 0;
-        // Guard against synchronous `onWake()` re-entering `render()`/`dispatchPending()` before
+        // Guard against a synchronous wake re-entering `render()`/`dispatchPending()` before
         // `ring.reset()` (e.g. inline Direct-FFI async completions on a synchronous executor).
         final boolean wasRendering = rendering;
         rendering = true;
@@ -466,7 +465,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * the consumer throws (the exception then propagates).
      */
     public boolean render() {
-        if (handle == 0L) return false;
+        if (handle == 0L || !renders.beginRender()) return false;
         if (inFrame || rendering) {
             needsFrame = true;
             return false;
@@ -476,7 +475,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         try {
             for (int frames = 0; handle != 0L; frames++) {
                 if (frames == MAX_FRAMES_PER_RENDER) {
-                    onWake();  // more work is pending: continue on a later owner-thread turn
+                    renders.wake();  // more work is pending: continue on a later owner-thread turn
                     break;
                 }
                 if (!deliverFrame()) break;
@@ -496,7 +495,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * {@link #lastError} says why, and the next published frame is read as a gap.
      */
     private boolean deliverFrame() {
-        final int changed = buffers.tickAndSchedule(handle, scheduledTickTask, wakeFallbackTask);
+        final int changed = buffers.tickAndSchedule(handle, renders);
         if (changed < 0) return false;
         if (consumer == null || (changed == 0 && !needsFrame && !consumer.needsFrame())) {
             drainEmittedIfListening();
@@ -535,22 +534,19 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Applies one {@code tickEx} demand outcome to {@code scheduler}. */
     public static void dispatchTickDemand(int demand, int nextTickMs, FrameScheduler scheduler, Runnable task) {
-        SurfaceBuffers.dispatchTickDemand(demand, nextTickMs, scheduler, task, null);
+        dispatchTickDemand(demand, nextTickMs, scheduler, task, null);
     }
 
     /** Applies one {@code tickEx} demand outcome, falling back to {@code fallbackWake} when {@code scheduler} is null. */
     public static void dispatchTickDemand(
             int demand, int nextTickMs, FrameScheduler scheduler, Runnable task, Runnable fallbackWake) {
-        SurfaceBuffers.dispatchTickDemand(demand, nextTickMs, scheduler, task, fallbackWake);
-    }
-
-    private void onScheduledTick() {
-        if (handle == 0L) return;
-        if (rendering) {
-            needsFrame = true;
+        if (scheduler == null) {
+            if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME && fallbackWake != null) fallbackWake.run();
             return;
         }
-        render();
+        if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) scheduler.postNextFrame(task);
+        else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) scheduler.postDelayed(task, Math.max(1L, Integer.toUnsignedLong(nextTickMs)));
+        else scheduler.cancel();
     }
 
     /** Replays deferred scrolls and dispatches deferred events; {@code true} when a scroll ran. */
@@ -570,24 +566,6 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     @Override
     public Key64 resourceKind() { return buffers.resourceKind(); }
-
-    private void onWake() {
-        if (renderPosted.compareAndSet(false, true)) ownerThread.execute(this::runPostedRender);
-    }
-
-    /**
-     * The posted {@link #render}. A synchronous executor runs it inline, possibly from inside a
-     * render loop that hit {@link #MAX_FRAMES_PER_RENDER}: nesting would recurse without bound
-     * while frames keep coming, so the remaining frames wait for the next wake / send / render.
-     */
-    private void runPostedRender() {
-        renderPosted.set(false);
-        if (rendering) {
-            needsFrame = true;
-            return;
-        }
-        render();
-    }
 
     /**
      * Destroys the surface (after the current frame when called inside {@code onFrame}).
@@ -614,7 +592,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         // (which synchronize on `handleLock`), so draining outside the lock prevents AB-BA
         // deadlock against `NativeRuntime.destroy`. Only the owner thread can install callbacks
         // or close, so no new callback can start once cleared here.
-        buffers.cancelPendingTicks();
+        renders.pause();
         buffers.reader().resetValidationCache();
         final NvTransport tx = defaultTransport;
         defaultTransport = null;

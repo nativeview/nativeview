@@ -49,6 +49,8 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
 
+    testImplementation(testFixtures("io.github.nativeview:nativeview-host-java"))
+    testImplementation(testFixtures("io.github.nativeview:nativeview-backend-android"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
     testImplementation("junit:junit:4.13.2")

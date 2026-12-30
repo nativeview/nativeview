@@ -135,6 +135,8 @@ object NvSceneCapture {
             val typo = if (hasTypoWatchers) t.typography else null
             var typoChanged = typo != null && (typo.dirtyCount() > 0 || typo.detachedCount() > 0)
             val typoSlot = typo?.slot() ?: -1
+            // A nested provider can change while the outermost window declaration stays put.
+            var schemeChanged = into.colorScheme != s.facts().colorScheme()
             for (d in 0 until s.dirtyCount()) {
                 val i = s.dirtyIndex(d)
                 if (hasTypoWatchers && !typoChanged && typoSlot >= 0 && s.hasTable(i, typoSlot)) {
@@ -154,7 +156,10 @@ object NvSceneCapture {
                 }
                 val prev = into[id]
                 if (NvSceneCapture3D.is3DContext(prev)) had3D.add(id)
-                into.put(node(s, t, setSem, i, resources, components, prev, reusable, style))
+                val next = node(s, t, setSem, i, resources, components, prev, reusable, style)
+                val previousScheme = prev?.box?.colorSchemeHint ?: NvTables.Values.ColorSchemeHint.AUTO
+                if (next.box.colorSchemeHint != previousScheme) schemeChanged = true
+                into.put(next)
                 rebuilt.add(id)
                 markScrollParent(i)
                 markListDirty(i, prev?.semantics?.role)
@@ -193,13 +198,14 @@ object NvSceneCapture {
                     into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
                     markScrollParent(i)
                 }
-                if (comp?.watchesTypography == true) {
+                val refreshPalette = schemeChanged && comp is NvComposeNativeViewComponent
+                if (refreshPalette || comp?.watchesTypography == true) {
                     for (r in 0 until tr.rowCount()) {
                         val id = if (tr.isSparse()) tr.owner(r) else s.nodeId(r)
                         if (id == 0) continue
                         val i = if (tr.isSparse()) s.resolve(id) else r
                         if (i <= root || s.isInline(i) || components.resolveSlot(s, i) != slot) continue
-                        if (!typoChanged && into[id]?.layoutDirection == s.facts().layoutDirectionAt(i)) continue
+                        if (!refreshPalette && !typoChanged && into[id]?.layoutDirection == s.facts().layoutDirectionAt(i)) continue
                         if (!rebuilt.add(id)) continue
                         into.put(node(s, t, setSem, i, resources, components, into[id], reusable, style))
                         markScrollParent(i)
@@ -581,6 +587,7 @@ object NvSceneCapture {
         val clipsOverflow = v.u32(r, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
             || v.u32(r, NvTables.Visual.OVERFLOW_Y) != NvTables.Values.Overflow.VISIBLE
         return NvBox(
+            colorSchemeHint = v.u32(r, NvTables.Visual.COLOR_SCHEME),
             background = v.color(r, NvTables.Visual.BACKGROUND), backgroundFill = bgFill, backgroundFillResId = bgFillResId,
             borderColor = v.color(r, NvTables.Visual.BORDER_COLOR),
             borderWidth = maxOf(0f, SceneSemantics.finite(v.f32(r, NvTables.Visual.BORDER_WIDTH), 0f)),

@@ -96,22 +96,18 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     public NvAndroidViewSurface(Context context) { this(context, NEXT_SURFACE_ID.getAndIncrement()); }
     public NvAndroidViewSurface(Context context, int surfaceId) { this(context, surfaceId, new NvAndroidComponentRegistry()); }
     public NvAndroidViewSurface(Context context, int surfaceId, NvAndroidComponentRegistry components) {
-        this(context, surfaceId, new Handler(Looper.getMainLooper()), components);
-    }
-    private NvAndroidViewSurface(Context context, int surfaceId, Handler mainHandler, NvAndroidComponentRegistry components) {
-        this(context, surfaceId, mainHandler, RuntimeSurfaceBackend.createNative(context, surfaceId, mainHandler), components);
+        this(context, surfaceId, new Handler(Looper.getMainLooper()), null, components);
     }
     NvAndroidViewSurface(Context context, int surfaceId, SurfaceBackend backend) {
         this(context, surfaceId, new Handler(Looper.getMainLooper()), backend, new NvAndroidComponentRegistry());
     }
 
-    private NvAndroidViewSurface(
-            Context context, int surfaceId, Handler mainHandler,
-            SurfaceBackend backend, NvAndroidComponentRegistry components) {
+    NvAndroidViewSurface(Context context, int surfaceId, Handler mainHandler,
+            SurfaceBackend supplied, NvAndroidComponentRegistry components) {
         super(context);
         this.main = mainHandler;
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
-        this.backend = backend;
+        this.backend = supplied != null ? supplied : RuntimeSurfaceBackend.createNative(context, surfaceId, mainHandler);
         this.density = RuntimeSurfaceBackend.readDensity(context);
         this.fontScale = RuntimeSurfaceBackend.readFontScale(context);
         this.lastOrientation = getResources().getConfiguration().orientation;
@@ -499,20 +495,27 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         renderer.reapplySystemBars();
         back.update(renderer.closeTarget(), renderer.hasBackHandler());
         if (getWidth() > 0 && getHeight() > 0) updateViewport(getWidth(), getHeight(), false);
+        backend.resumeRendering();
     }
 
     @Override
     protected void onDetachedFromWindow() {
+        if (!destroyed) {
+            backend.pauseRendering();
+            renderer.prealloc().onDetach();
+            detachWindow();
+        }
+        super.onDetachedFromWindow();
+    }
+
+    private void detachWindow() {
         renderer.clearRawPointerRelease();
         appearance.detach();
         insetsBridge.detach();
         reducedMotionObserver.unregister();
-        renderer.prealloc().onDetach();
         back.close();
-        backend.cancelPendingTicks();
         main.removeCallbacksAndMessages(null);
         intrinsicLayoutPosted.set(false);
-        super.onDetachedFromWindow();
     }
 
     /**
@@ -531,14 +534,9 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
             backend.setEmittedEventConsumer(null);
         } finally {
             hostBinding.close();
-            appearance.detach();
-            insetsBridge.detach();
-            reducedMotionObserver.unregister();
             renderer.prealloc().destroy();
             renderer.clear();
-            back.close();
-            main.removeCallbacksAndMessages(null);
-            intrinsicLayoutPosted.set(false);
+            detachWindow();
         }
     }
 

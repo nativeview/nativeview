@@ -34,10 +34,12 @@ class AndroidSystemEnvHost(
     @Volatile private var eventSinkFnPtr: Long = 0L
     @Volatile private var localEventHub: NvLocalEventHub? = null
 
-    private val contrast = Contrast(context)
+    private val contrast = Contrast(context.applicationContext)
     private var stopContrast: Runnable? = null
-    private var publishedContrast: RawContrastLevel? = null
+    @Volatile private var publishedContrast: RawContrastLevel? = null
 
+    // Mutate both destinations and the observer lifetime under one monitor. A callback can
+    // invoke an external sink, so it must not hold that monitor across delivery.
     private fun updateContrastSubscription() {
         if (eventSinkFnPtr == 0L && localEventHub == null) {
             stopContrast?.run()
@@ -51,16 +53,19 @@ class AndroidSystemEnvHost(
         }
     }
 
+    @Synchronized
     fun attachEventSink(sinkFnPtr: Long) {
         eventSinkFnPtr = sinkFnPtr
         updateContrastSubscription()
     }
 
+    @Synchronized
     fun detachEventSink() {
         eventSinkFnPtr = 0L
         updateContrastSubscription()
     }
 
+    @Synchronized
     fun attachLocalEventHub(hub: NvLocalEventHub?) {
         localEventHub = hub
         updateContrastSubscription()

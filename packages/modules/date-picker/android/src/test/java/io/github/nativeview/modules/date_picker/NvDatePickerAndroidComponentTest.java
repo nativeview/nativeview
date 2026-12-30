@@ -13,6 +13,7 @@ import android.content.pm.ApplicationInfo;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import io.github.nativeview.android.ControlAppearance;
 import io.github.nativeview.android.NvAndroidComponentRegistry;
 import io.github.nativeview.android.NvSceneRenderer;
 import io.github.nativeview.android.TestScene;
@@ -135,6 +136,38 @@ public final class NvDatePickerAndroidComponentTest {
         } finally {
             TimeZone.setDefault(orig);
         }
+    }
+
+    @Test
+    public void dialogFollowsInheritedSchemeAndKeepsTheUnconfirmedDateAcrossChanges() {
+        Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        activity.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        RecordingHost host = new RecordingHost();
+        NvSceneRenderer renderer = renderer(activity);
+        TestScene scene = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 200f, 48f)
+                .node(3, 2, 0f, 0f, 160f, 36f);
+        scene.table(NvDatePickerTables.DatePicker.KEY, NvDatePickerTables.DatePicker.WORDS, false)
+                .set(3, NvDatePickerTables.DatePicker.VALUE, 20260615);
+        scene.primary(3, 0);
+        PackedTable visual = scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_DARK).reader(), host);
+        assertTrue(renderer.viewOf(scene.id(3)).performClick());
+        DatePickerDialog dark = (DatePickerDialog) ShadowDialog.getLatestDialog();
+        ControlAppearance.assertTheme(dark.getContext(), true);
+        dark.updateDate(2026, 5, 23);
+        scene.setFrameId(2L);
+        scene.setDirty(new int[] {2});
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
+        DatePickerDialog light = (DatePickerDialog) ShadowDialog.getLatestDialog();
+        assertFalse(dark.isShowing());
+        assertTrue(light.isShowing());
+        ControlAppearance.assertTheme(light.getContext(), false);
+        assertEquals(23, light.getDatePicker().getDayOfMonth());
+        assertTrue(host.events.isEmpty());
+        light.dismiss();
     }
 
     @Test

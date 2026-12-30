@@ -3,9 +3,11 @@ package io.github.nativeview.android
 import android.app.Activity
 import android.app.UiModeManager
 import android.content.res.Configuration
+import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.widget.FrameLayout
+import io.github.nativeview.host.SurfaceRenderQueue
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import org.junit.Assert.assertEquals
@@ -20,6 +22,7 @@ import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowUIModeManager
+import java.time.Duration
 import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
@@ -81,6 +84,53 @@ class NvWindowAppearanceTest {
         parent.addView(surface)
         assertEquals(renders, backend.renderCalls)
         surface.destroy()
+    }
+
+    @Test
+    fun queuedWakeSurvivesRapidWindowReplacementAndLaterWakesStillRun() {
+        exerciseDetach(null)
+    }
+
+    @Test
+    fun pendingTimerResumesOnAnUnchangedWindow() {
+        exerciseDetach(NvRuntimeAbi.TICK_DEMAND_AFTER_MS)
+    }
+
+    @Test
+    fun pendingAnimationResumesOnAnUnchangedWindow() {
+        exerciseDetach(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME)
+    }
+
+    private fun exerciseDetach(demand: Int?) {
+        val root = ControlAppearance.attachedRoot()
+        val looper = shadowOf(Looper.getMainLooper())
+        val main = Handler(Looper.getMainLooper())
+        val queue = SurfaceRenderQueue(main::post, NvAndroidFrameScheduler(main)) { backend.render() }
+        val paced = object : SurfaceBackend by backend {
+            override fun pauseRendering() = queue.pause()
+            override fun resumeRendering() = queue.resume()
+        }
+        val surface = NvAndroidViewSurface(root.context, 1, main, paced, NvAndroidComponentRegistry())
+        root.addView(surface)
+        looper.idle()
+        try {
+            repeat(8) {
+                val start = backend.renderCalls
+                if (demand == null) queue.wake() else queue.schedule(demand, 50)
+                root.removeView(surface)
+                looper.idleFor(Duration.ofMillis(100))
+                assertEquals(start, backend.renderCalls)
+                root.addView(surface)
+                looper.idle()
+                assertEquals("one recovery tick", start + 1, backend.renderCalls)
+                queue.wake()
+                queue.wake()
+                looper.idle()
+                assertEquals("next wake", start + 2, backend.renderCalls)
+            }
+        } finally {
+            surface.destroy()
+        }
     }
 
     @Implements(UiModeManager::class, minSdk = 34)

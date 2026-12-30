@@ -27,14 +27,12 @@ final class SurfaceBuffers {
     private final long clockOriginNanos = System.nanoTime();
     private long lastTickNanos;
     private boolean hasLastTick;
-    private FrameScheduler frameScheduler;
     private EventRingWriter ring;
     private int[] deferredScrollIds = new int[4];
     private float[] deferredScrollDeltas = new float[8];
     private int deferredScrolls;
 
-    SurfaceBuffers(int surfaceId, FrameScheduler frameScheduler) {
-        this.frameScheduler = frameScheduler;
+    SurfaceBuffers(int surfaceId) {
         this.ring = allocRing(RuntimeSurface.INITIAL_RING_BYTES, surfaceId);
     }
 
@@ -48,8 +46,6 @@ final class SurfaceBuffers {
         return new EventRingWriter(ByteBuffer.allocateDirect(cap), surfaceId);
     }
 
-    void setFrameScheduler(FrameScheduler scheduler) { if (this.frameScheduler != null) this.frameScheduler.cancel(); this.frameScheduler = scheduler; }
-    void cancelPendingTicks() { if (frameScheduler != null) frameScheduler.cancel(); }
     EventRingWriter ring() { return ring; }
     SceneReader reader() { return reader; }
     long[] header() { return header; }
@@ -57,14 +53,14 @@ final class SurfaceBuffers {
     ByteBuffer stageBytes(byte[] bytes) { return scratch.of(bytes); }
     Key64 resourceKind() { return Key64.of(kind[0]); }
 
-    int tickAndSchedule(long handle, Runnable scheduledTickTask, Runnable wakeFallbackTask) {
+    int tickAndSchedule(long handle, SurfaceRenderQueue renders) {
         tickOut[0] = 0; tickOut[1] = NvRuntimeAbi.TICK_DEMAND_IDLE; tickOut[2] = 0;
         final long nowNanos = System.nanoTime();
         final int st = NativeRuntime.tickEx(handle, tickSeconds(nowNanos), elapsedMs(clockOriginNanos, nowNanos), tickOut);
-        if (st != NvRuntimeAbi.STATUS_OK) { hasLastTick = false; cancelPendingTicks(); return -1; }
+        if (st != NvRuntimeAbi.STATUS_OK) { hasLastTick = false; renders.schedule(NvRuntimeAbi.TICK_DEMAND_IDLE, 0); return -1; }
         final int demand = tickOut[1];
         if (demand != NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) hasLastTick = false;
-        dispatchTickDemand(demand, tickOut[2], frameScheduler, scheduledTickTask, wakeFallbackTask);
+        renders.schedule(demand, tickOut[2]);
         return tickOut[0];
     }
 
@@ -76,16 +72,6 @@ final class SurfaceBuffers {
 
     static long elapsedMs(long originNanos, long nowNanos) { final long diff = nowNanos - originNanos; return diff <= 0L ? 0L : diff / 1_000_000L; }
     static float clampTickSeconds(long deltaNanos) { return deltaNanos <= 0L ? 0f : Math.min(deltaNanos / 1e9f, RuntimeSurface.MAX_TICK_SECONDS); }
-
-    static void dispatchTickDemand(int demand, int nextTickMs, FrameScheduler scheduler, Runnable task, Runnable fallbackWake) {
-        if (scheduler == null) {
-            if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME && fallbackWake != null) fallbackWake.run();
-            return;
-        }
-        if (demand == NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME) scheduler.postNextFrame(task);
-        else if (demand == NvRuntimeAbi.TICK_DEMAND_AFTER_MS) scheduler.postDelayed(task, Math.max(1L, Integer.toUnsignedLong(nextTickMs)));
-        else scheduler.cancel();
-    }
 
     static int mapTrimMemoryLevel(int androidTrimLevel) {
         if (androidTrimLevel >= 80 || androidTrimLevel == 15) return NvAbi.MEMORY_PRESSURE_CRITICAL;

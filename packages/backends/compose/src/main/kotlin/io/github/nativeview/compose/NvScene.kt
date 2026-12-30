@@ -71,6 +71,8 @@ data class NvBox(
     val opacity: Float = 1f,
     val zIndex: Int = 0,
     val visible: Boolean = true,
+    /** Local declaration, retained so a nested provider change can invalidate native descendants. */
+    val colorSchemeHint: Int = NvTables.Values.ColorSchemeHint.AUTO,
 ) {
     /** Every resource this box was captured from (`0`: unset): rewriting one rebuilds the node. */
     internal inline fun forEachResourceId(use: (Int) -> Unit) {

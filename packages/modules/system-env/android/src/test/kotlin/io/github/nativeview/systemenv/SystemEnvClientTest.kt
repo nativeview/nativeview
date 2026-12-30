@@ -42,6 +42,8 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowUIModeManager
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 /** In-memory `NvTransport` mirroring `JniNvTransport` retained-event caching and multi-subscriber fan-out. */
@@ -184,6 +186,40 @@ class SystemEnvClientTest {
         Settings.Secure.putInt(ctx.contentResolver, "high_text_contrast_enabled", 1)
         colour.value = -1f
         assertEquals(RawContrastLevel.High, client.getTheme().contrast)
+    }
+
+    @Test
+    fun concurrentSinkAndHubTransitionsOwnExactlyOneContrastSubscription() {
+        val ctx: Context = ApplicationProvider.getApplicationContext()
+        val resolver = shadowOf(ctx.contentResolver)
+        val uri = Settings.Secure.getUriFor("high_text_contrast_enabled")
+        fun observers() = resolver.getContentObservers(uri).size
+        val before = observers()
+        val host = AndroidSystemEnvHost(ctx)
+        val hub = NvLocalEventHub()
+        val workers = Executors.newFixedThreadPool(8)
+        fun concurrently(action: (Int) -> Unit) {
+            val start = CyclicBarrier(8)
+            val tasks = List(8) { i ->
+                workers.submit {
+                    start.await()
+                    action(i)
+                }
+            }
+            tasks.forEach { it.get() }
+        }
+        try {
+            repeat(8) {
+                concurrently { if (it % 2 == 0) host.attachLocalEventHub(hub) else host.attachEventSink(1L) }
+                assertEquals(before + 1, observers())
+                concurrently { if (it % 2 == 0) host.attachLocalEventHub(null) else host.detachEventSink() }
+                assertEquals(before, observers())
+            }
+        } finally {
+            workers.shutdownNow()
+            host.detachEventSink()
+            host.attachLocalEventHub(null)
+        }
     }
 
     @Test

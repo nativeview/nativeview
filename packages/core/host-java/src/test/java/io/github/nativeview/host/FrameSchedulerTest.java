@@ -1,6 +1,7 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvRuntimeAbi;
+import java.util.ArrayDeque;
 
 /** Behavioral tests for {@link FrameScheduler} demand routing and {@link RuntimeSurface#clampTickSeconds}. */
 final class FrameSchedulerTest {
@@ -69,5 +70,36 @@ final class FrameSchedulerTest {
         c.eq(fallbackWakes[0], 1L, "null scheduler wakes on NEXT_FRAME");
         RuntimeSurface.dispatchTickDemand(NvRuntimeAbi.TICK_DEMAND_IDLE, 0, null, noop, wake);
         c.eq(fallbackWakes[0], 1L, "null scheduler does not wake on IDLE");
+
+        ArrayDeque<Runnable> owner = new ArrayDeque<>();
+        int[] renders = {0};
+        SurfaceRenderQueue queue = new SurfaceRenderQueue(owner::add, recorder, () -> renders[0]++);
+        queue.wake();
+        queue.wake();
+        c.eq(owner.size(), 1, "coalesced owner post");
+        queue.pause();
+        owner.remove().run();
+        queue.pause();
+        queue.wake();
+        c.eq(owner.size(), 0, "paused queue holds wake");
+        c.eq(renders[0], 0, "late callback cannot render while paused");
+        queue.resume();
+        queue.resume();
+        c.eq(renders[0], 1, "resume is idempotent");
+        queue.schedule(NvRuntimeAbi.TICK_DEMAND_NEXT_FRAME, 0);
+        Runnable cancelled = lastTask[0];
+        queue.schedule(NvRuntimeAbi.TICK_DEMAND_IDLE, 0);
+        cancelled.run();
+        queue.pause();
+        queue.resume();
+        c.eq(renders[0], 1, "idle supersedes outstanding demand");
+        queue.wake();
+        c.that(queue.beginRender(), "explicit render allowed while active");
+        owner.remove().run();
+        c.eq(renders[0], 1, "stale wake does not re-render");
+        queue.pause();
+        c.that(!queue.beginRender(), "detached explicit render waits for reattach");
+        queue.resume();
+        c.eq(renders[0], 2, "resume delivers deferred explicit render");
     }
 }

@@ -63,6 +63,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         return NvContextMenuTables.ContextMenu.KEY;
     }
 
+    // The inherited-style watcher also observes Visual changes below a fixed window scheme.
+    @Override public boolean watchesTypography() { return true; }
+
     @Override
     public ViewGroup childContainer(View view) {
         return view instanceof FrameLayout ? (FrameLayout) view : null;
@@ -182,7 +185,12 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (st.activePopup != null) {
             if (st.effectiveDisabled || dismissBumped) {
                 dismissActivePopup(st, true);
-            } else if (deferredChanged || schemeChanged) {
+            } else if (schemeChanged) {
+                // PopupMenu inflates its surface once. Replace only the native window, keeping
+                // the open session, mounted accessories, scrub and outstanding requests intact.
+                st.removePopup();
+                presentPopup(st, false);
+            } else if (deferredChanged) {
                 rebuildMenu(st, st.activePopup.getMenu());
             }
         }
@@ -390,15 +398,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
     private void dismissActivePopup(NodeState st, boolean emitEvents) {
         st.dismissAccessories();
-        final PopupMenu popup = st.activePopup;
-        st.activePopup = null;
-        if (popup != null) {
-            popup.setOnDismissListener(null);
-            popup.dismiss();
-            if (emitEvents) {
-                dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE, 0);
-                dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_CLOSE, 0);
-            }
+        if (st.activePopup == null) return;
+        st.removePopup();
+        if (emitEvents) {
+            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE, 0);
+            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_CLOSE, 0);
         }
     }
 
@@ -407,13 +411,17 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (st.activePopup != null) {
             dismissActivePopup(st, false);
         }
-        final PopupMenu popup = new PopupMenu(st.view.getContext(), st.view);
+        dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_OPEN, 0);
+        if (!st.effectiveDisabled && st.view.isAttachedToWindow()) presentPopup(st, true);
+    }
+
+    private void presentPopup(NodeState st, boolean opening) {
+        final Context context = NvControlViews.materialContext(st.view.getContext(), st.dark);
+        final PopupMenu popup = new PopupMenu(context, st.view);
         if (Build.VERSION.SDK_INT >= 29 && MenuCustomizationHelper.hasAnyIcon(st.spec.items, 0)) {
             popup.setForceShowIcon(true);
         }
         st.activePopup = popup;
-        st.cmdToItem.clear();
-        dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_OPEN, 0);
         final List<Integer> requests = rebuildMenu(st, popup.getMenu());
         popup.setOnMenuItemClickListener(item -> {
             final Integer actionId = st.cmdToItem.get(item.getItemId());
@@ -431,6 +439,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_CLOSE, 0);
         });
         popup.show();
+        if (!opening) return;
         showAccessories(st);
         st.scrub.begin(st.host, st.density);
         dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_OPEN, 0);
@@ -569,13 +578,16 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             activeAccessories.clear();
         }
 
+        void removePopup() {
+            activePopup.setOnMenuItemClickListener(null);
+            activePopup.setOnDismissListener(null);
+            activePopup.dismiss();
+            activePopup = null;
+        }
+
         void detach() {
             dismissAccessories();
-            if (activePopup != null) {
-                activePopup.setOnDismissListener(null);
-                activePopup.dismiss();
-                activePopup = null;
-            }
+            if (activePopup != null) removePopup();
             view.setOnTouchListener(null);
             view.setOnLongClickListener(null);
             if (Build.VERSION.SDK_INT >= 23) {

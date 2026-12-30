@@ -36,9 +36,10 @@ public final class NvWindowAppearance {
 
     /** Also valid before window attachment, so an app started off screen receives both traits on tick zero. */
     public boolean sync(Context context, Configuration config) {
-        return publisher.sync(isDark(config), contrast(context).isHigh());
+        return publisher.sync(isDark(config), contrast(context.getApplicationContext()).isHigh());
     }
 
+    // Only the night-mode bit comes from the window. Settings and observers outlive Activities.
     private Contrast contrast(Context context) {
         if (contrast == null || contrast.context != context) contrast = new Contrast(context);
         return contrast;
@@ -50,7 +51,7 @@ public final class NvWindowAppearance {
         private boolean dark;
 
         private Attachment(Context context, Configuration config) {
-            this.context = context;
+            this.context = context.getApplicationContext();
             dark = isDark(config);
         }
 

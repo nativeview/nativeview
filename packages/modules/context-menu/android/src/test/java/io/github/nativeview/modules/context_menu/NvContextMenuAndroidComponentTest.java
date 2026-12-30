@@ -31,11 +31,11 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.shadows.ShadowPopupMenu;
+import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 @RunWith(RobolectricTestRunner.class)
@@ -45,6 +45,7 @@ public final class NvContextMenuAndroidComponentTest {
     @Config(qualifiers = "notnight")
     public void openMenuFollowsInheritedSchemeInsteadOfTheWindow() {
         FrameLayout root = ControlAppearance.attachedRoot();
+        root.getContext().setTheme(android.R.style.Theme_Material_Light_NoActionBar);
         NvSceneRenderer renderer = new NvSceneRenderer(root.getContext(), root, 1f);
         renderer.registerComponent(new NvContextMenuAndroidComponent());
         TestResourceHost host = new TestResourceHost().put(1, ContextMenu.SPEC_RESOURCE_KIND,
@@ -59,13 +60,35 @@ public final class NvContextMenuAndroidComponentTest {
         renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_DARK).reader(), host);
         renderer.viewOf(scene.id(3)).performLongClick();
         PopupMenu popup = ShadowPopupMenu.getLatestPopupMenu();
-        assertEquals(Rgba.toArgb(ContextMenuModel.destructiveRgba(true)), destructiveColor(popup));
+        assertPopup(popup, true);
         scene.setFrameId(2L);
-        scene.setDirty(new int[] {2});
+        scene.setDirty(new int[] {1, 2});
+        visual.set(1, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
         visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
         renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
-        assertEquals(Rgba.toArgb(ContextMenuModel.destructiveRgba(false)), destructiveColor(popup));
-        popup.dismiss();
+        PopupMenu light = ShadowPopupMenu.getLatestPopupMenu();
+        assertPopup(light, false);
+        // The window stays light while just this subtree requests dark.
+        scene.setFrameId(3L);
+        scene.setDirty(new int[] {2});
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
+        renderer.apply(scene.reader(), host);
+        PopupMenu dark = ShadowPopupMenu.getLatestPopupMenu();
+        assertPopup(dark, true);
+        dark.dismiss();
+        root.getContext().setTheme(android.R.style.Theme_Material_NoActionBar);
+        scene.setFrameId(4L);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
+        renderer.viewOf(scene.id(3)).performLongClick();
+        PopupMenu reopened = ShadowPopupMenu.getLatestPopupMenu();
+        assertPopup(reopened, false);
+        reopened.dismiss();
+    }
+
+    private static void assertPopup(PopupMenu popup, boolean dark) {
+        ControlAppearance.assertTheme(ReflectionHelpers.getField(popup, "mContext"), dark);
+        assertEquals(Rgba.toArgb(ContextMenuModel.destructiveRgba(dark)), destructiveColor(popup));
     }
 
     private static int destructiveColor(PopupMenu popup) {

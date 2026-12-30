@@ -39,7 +39,8 @@ interface SurfaceBackend extends FrameHost, AutoCloseable {
     int pushHostEvent(int serviceId, int eventId, byte[] payload);
     default int notifyMemoryPressure(int level) { return NvRuntimeAbi.STATUS_OK; }
     boolean render();
-    default void cancelPendingTicks() {}
+    default void pauseRendering() {}
+    default void resumeRendering() {}
     default void attachFrameRateTarget(View view) {}
     String lastError();
     RuntimeSurface runtimeSurface();
