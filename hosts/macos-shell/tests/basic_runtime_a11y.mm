@@ -556,8 +556,8 @@ void run_basic_runtime_a11y_tests() {
 
     // UIKit: non-focusable `<li>` with marker + text subviews becomes an element and formats "X of Y".
     CHECK(nv::apple::uikit_list_item_is_element(itemSem, false));
-    CHECK(nv::apple::format_uikit_list_item_value(itemSem, "") == "2 of 3");
-    CHECK(nv::apple::format_uikit_list_item_value(itemSem, "expanded") == "expanded, 2 of 3");
+    CHECK(nv::apple::format_uikit_item_value(itemSem, "") == "2 of 3");
+    CHECK(nv::apple::format_uikit_item_value(itemSem, "expanded") == "expanded, 2 of 3");
     // UIKit: `<li>` containing interactive control or nested list stays a container.
     CHECK(!nv::apple::uikit_list_item_is_element(itemSem, true));
   }

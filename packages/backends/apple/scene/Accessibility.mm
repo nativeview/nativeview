@@ -12,6 +12,25 @@
 #include <cmath>
 #include <cstring>
 
+#if !TARGET_OS_OSX
+/// A line of a tree, as VoiceOver finds it. UIKit hides everything inside of an element, and such a line can have controls
+/// inside. So its view is a container, and lists this before the controls (`-accessibilityElements`).
+@interface NvTreeItemElement : UIAccessibilityElement
+@end
+
+@implementation NvTreeItemElement
+- (CGRect)accessibilityFrame {
+  UIView *line = self.accessibilityContainer;
+  return line != nil ? UIAccessibilityConvertFrameToScreenCoordinates(line.bounds, line) : CGRectZero;
+}
+
+- (BOOL)accessibilityActivate {
+  if ((self.accessibilityTraits & UIAccessibilityTraitNotEnabled) != 0u) return NO;
+  return [self.accessibilityContainer accessibilityActivate];
+}
+@end
+#endif
+
 @interface NvAppliedAccessibility : NSObject {
  @public
   nv::apple::NodeKind kind;
@@ -19,6 +38,7 @@
 #if !TARGET_OS_OSX
   bool hasSubviews;
   bool hasInteractiveDescendant;
+  NvTreeItemElement *treeItem;
 #endif
 }
 @end
@@ -55,34 +75,45 @@ NSAccessibilityRole appkit_role_for(A11yRole role) {
   }
 }
 #else
-bool uikit_has_blocking_list_item_descendant(UIView *view) {
-  UIAccessibilityTraits kInteractiveTraits =
-      UIAccessibilityTraitButton | UIAccessibilityTraitLink | UIAccessibilityTraitAdjustable;
-  if (@available(iOS 17.0, tvOS 17.0, *)) kInteractiveTraits |= UIAccessibilityTraitToggleButton;
-  for (UIView *child in view.subviews) {
-    if (child.hidden || child.accessibilityElementsHidden) continue;
-    if (child.accessibilityContainerType == UIAccessibilityContainerTypeList) return true;
-    if (NvAppliedAccessibility *childA11y = static_cast<NvAppliedAccessibility *>(
-            objc_getAssociatedObject(child, &kNvAppliedA11yKey));
-        childA11y != nil) {
-      const A11yRole r = childA11y->semantics.role;
-      if (r == A11yRole::List || r == A11yRole::Tree || r == A11yRole::ListItem ||
-          r == A11yRole::Button || r == A11yRole::Link || r == A11yRole::TextBox ||
-          r == A11yRole::CheckBox || r == A11yRole::Switch || r == A11yRole::Radio ||
-          r == A11yRole::Slider || childA11y->semantics.focusable) {
-        return true;
-      }
-    }
-    if ([child isKindOfClass:[UIControl class]] ||
-#if !TARGET_OS_TV
-        ([child isKindOfClass:[UITextView class]] && ((UITextView *)child).editable) ||
-#endif
-        (child.isAccessibilityElement && (child.accessibilityTraits & kInteractiveTraits) != 0u)) {
+/// Whether people can do something with this view, or with what it lists. An item must not hide it.
+bool uikit_is_control(UIView *view) {
+  if (view.accessibilityContainerType == UIAccessibilityContainerTypeList) return true;
+  if (NvAppliedAccessibility *applied = static_cast<NvAppliedAccessibility *>(
+          objc_getAssociatedObject(view, &kNvAppliedA11yKey));
+      applied != nil) {
+    const A11yRole r = applied->semantics.role;
+    if (r == A11yRole::List || r == A11yRole::Tree || r == A11yRole::ListItem || r == A11yRole::TreeItem ||
+        r == A11yRole::Button || r == A11yRole::Link || r == A11yRole::TextBox ||
+        r == A11yRole::CheckBox || r == A11yRole::Switch || r == A11yRole::Radio ||
+        r == A11yRole::Slider || applied->semantics.focusable) {
       return true;
     }
-    if (uikit_has_blocking_list_item_descendant(child)) return true;
   }
-  return false;
+  UIAccessibilityTraits interactive =
+      UIAccessibilityTraitButton | UIAccessibilityTraitLink | UIAccessibilityTraitAdjustable;
+  if (@available(iOS 17.0, tvOS 17.0, *)) interactive |= UIAccessibilityTraitToggleButton;
+  return [view isKindOfClass:[UIControl class]] ||
+#if !TARGET_OS_TV
+         ([view isKindOfClass:[UITextView class]] && ((UITextView *)view).editable) ||
+#endif
+         (view.isAccessibilityElement && (view.accessibilityTraits & interactive) != 0u);
+}
+
+/// Whether there is a control in this view. With `all`, it adds every one that is not in another.
+bool uikit_find_controls(UIView *view, NSMutableArray *_Nullable all) {
+  bool found = false;
+  for (UIView *child in view.subviews) {
+    if (child.hidden || child.accessibilityElementsHidden) continue;
+    if (uikit_is_control(child)) {
+      if (all == nil) return true;
+      [all addObject:child];
+      found = true;
+    } else if (uikit_find_controls(child, all)) {
+      if (all == nil) return true;
+      found = true;
+    }
+  }
+  return found;
 }
 #endif
 
@@ -100,6 +131,9 @@ bool dispatch_a11y_key(NvAppleComponentHost *host, uint32_t nodeId, std::string_
 }
 
 }  // namespace
+
+/// Whether a node is one of a set in a list or a tree.
+static bool uikit_is_item(A11yRole role) noexcept { return role == A11yRole::ListItem || role == A11yRole::TreeItem; }
 
 bool uikit_list_item_is_element(const NodeSemantics &sem, bool has_blocking_descendant) noexcept {
   if (sem.hidden || sem.role != A11yRole::ListItem || has_blocking_descendant) return false;
@@ -121,8 +155,8 @@ static NSString *_Nullable nsstring_hint_with_key_shortcuts(const std::string &h
   return [NSString stringWithFormat:@"%@, Shortcut: %@", h, ks];
 }
 
-std::string format_uikit_list_item_value(const NodeSemantics &sem, std::string_view combined_value) {
-  if (sem.role != A11yRole::ListItem || sem.pos_in_set == 0u || sem.set_size == 0u) {
+std::string format_uikit_item_value(const NodeSemantics &sem, std::string_view combined_value) {
+  if (!uikit_is_item(sem.role) || sem.pos_in_set == 0u || sem.set_size == 0u) {
     return std::string(combined_value);
   }
   std::string posStr = std::to_string(sem.pos_in_set) + " of " + std::to_string(sem.set_size);
@@ -196,7 +230,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
                                : false;
   const bool needsInteractiveCheck = (sem.role == A11yRole::ListItem && hasSubviews);
   const bool hasInteractiveDescendant =
-      needsInteractiveCheck ? (sem.has_blocking_list_descendant || uikit_has_blocking_list_item_descendant(view))
+      needsInteractiveCheck ? (sem.has_blocking_list_descendant || uikit_find_controls(view, nil))
                             : sem.has_blocking_list_descendant;
 #endif
   if (cached != nil && cached->kind == kind && cached->semantics == sem
@@ -282,7 +316,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   const BOOL isUiKitElement = !sem.hidden && !isContainerRole;
   // When a selectable text wrapper has materialized its child `UITextView`, route semantics to
   // that child as the single stable accessibility owner instead of flipping the wrapper back on.
-  UIView *a11yTarget = view;
+  NSObject *a11yTarget = view;
   if ([view isKindOfClass:[NvIosSelectableTextView class]]) {
     if (UITextView *childTv = ((NvIosSelectableTextView *)view).nvMaterializedTextView; childTv != nil) {
       view.isAccessibilityElement = NO;
@@ -290,6 +324,18 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
       view.accessibilityElementsHidden = sem.hidden;
       a11yTarget = childTv;
     }
+  }
+  if (sem.role == A11yRole::TreeItem && !sem.hidden && [view isKindOfClass:[NvAppleContainerView class]]) {
+    if (cached->treeItem == nil) cached->treeItem = [[NvTreeItemElement alloc] initWithAccessibilityContainer:view];
+    view.isAccessibilityElement = NO;
+    view.accessibilityContainerType = UIAccessibilityContainerTypeNone;
+    view.accessibilityElementsHidden = NO;
+    // It says what the element in it says. Without this, it would keep what it said as something else.
+    view.accessibilityLabel = view.accessibilityHint = view.accessibilityValue = nil;
+    view.accessibilityTraits = UIAccessibilityTraitNone;
+    a11yTarget = cached->treeItem;
+  } else {
+    cached->treeItem = nil;
   }
   a11yTarget.isAccessibilityElement = isUiKitElement;
   if (a11yTarget == view) {
@@ -309,8 +355,8 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
   } else if (isUiKitElement && sem.checked.has_value() && !sem.has_explicit_value &&
              (sem.role == A11yRole::CheckBox || sem.role == A11yRole::Switch || sem.role == A11yRole::Radio)) {
     a11yTarget.accessibilityValue = *sem.checked == NV_ARIA_TRI_STATE_TRUE ? @"1" : @"0";
-  } else if (isUiKitElement && sem.role == A11yRole::ListItem && sem.pos_in_set > 0u && sem.set_size > 0u) {
-    const std::string formatted = format_uikit_list_item_value(
+  } else if (isUiKitElement && uikit_is_item(sem.role) && sem.pos_in_set > 0u && sem.set_size > 0u) {
+    const std::string formatted = format_uikit_item_value(
         sem, combinedVal != nil ? std::string_view(combinedVal.UTF8String) : std::string_view{});
     a11yTarget.accessibilityValue = nsstring_or_nil_from_utf8(formatted);
   } else if (isUiKitElement && combinedVal != nil) {
@@ -396,6 +442,43 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
                       flags:NV_EVENT_FLAG_NO_BUBBLE];
 }
 #else
+- (NSArray *)accessibilityElements {
+  NvAppliedAccessibility *applied =
+      static_cast<NvAppliedAccessibility *>(objc_getAssociatedObject(self, &nv::apple::kNvAppliedA11yKey));
+  if (applied == nil || applied->treeItem == nil) return [super accessibilityElements];
+  // Asked for when somebody listens. So it always has the controls that are there now, and costs nothing otherwise.
+  NSMutableArray *elements = [NSMutableArray array];
+  (void)nv::apple::uikit_find_controls(self, elements);
+  // Views lie in the order that they are painted in. People hear them in the order that they are read in.
+  const bool is_rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+  [elements sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+    const CGRect one = [a convertRect:a.bounds toView:self], other = [b convertRect:b.bounds toView:self];
+    if (CGRectGetMaxY(one) <= CGRectGetMinY(other)) return NSOrderedAscending;
+    if (CGRectGetMaxY(other) <= CGRectGetMinY(one)) return NSOrderedDescending;
+    const CGFloat by = is_rtl ? CGRectGetMaxX(other) - CGRectGetMaxX(one) : CGRectGetMinX(one) - CGRectGetMinX(other);
+    return by < 0.0 ? NSOrderedAscending : by > 0.0 ? NSOrderedDescending : NSOrderedSame;
+  }];
+  [elements insertObject:applied->treeItem atIndex:0u];
+  return elements;
+}
+
+- (id)accessibilityHitTest:(CGPoint)point withEvent:(UIEvent *)event API_AVAILABLE(ios(18.0), tvos(18.0), visionos(2.0)) {
+  NvAppliedAccessibility *applied =
+      static_cast<NvAppliedAccessibility *>(objc_getAssociatedObject(self, &nv::apple::kNvAppliedA11yKey));
+  if (applied != nil && applied->treeItem != nil) {
+    // UIKit takes the first element that is there, and that is the line with everything in it. A finger is to find what it
+    // would press.
+    NSMutableArray *controls = [NSMutableArray array];
+    (void)nv::apple::uikit_find_controls(self, controls);
+    for (UIView *view = [self hitTest:point withEvent:event]; view != nil && view != self; view = view.superview) {
+      if ([controls containsObject:view]) {
+        return [view accessibilityHitTest:[view convertPoint:point fromView:self] withEvent:event];
+      }
+    }
+  }
+  return [super accessibilityHitTest:point withEvent:event];
+}
+
 - (BOOL)accessibilityActivate {
   NvAppleComponentHost *host = self.nvFocusHost;
   if (host == nil || self.nvNodeId == 0u || (self.accessibilityTraits & UIAccessibilityTraitNotEnabled) != 0u) {

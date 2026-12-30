@@ -187,6 +187,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
     foreach(_entry
       runtime_session:runtime/session
       runtime_hooks:runtime/hooks
+      runtime_set_position:runtime/set_position
       router_transport:runtime/router_transport
       runtime_scene_builder:runtime/scene_builder
       box_shape:runtime/box_shape

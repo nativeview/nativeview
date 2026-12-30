@@ -298,8 +298,10 @@ inline void register_stacking_context_table(const NvTableDesc& desc) noexcept {
 /// Every core table a retained-view host renders, bound to one scene.
 struct SceneTables {
   BoundTable layout, visual, typography, text, scroll, accessibility, interaction, drag_drop, debug_id, overlay, transform;
+  std::optional<TableReader> set_semantics;
   uint32_t stacking_context_slots[4]{};
   void bind(const SceneReader& scene) {
+    set_semantics = scene.find_table(kSetSemanticsTableKey);
     layout.bind(scene, NV_TABLE_LAYOUT_DESC); visual.bind(scene, NV_TABLE_VISUAL_DESC);
     typography.bind(scene, NV_TABLE_TYPOGRAPHY_DESC); text.bind(scene, NV_TABLE_TEXT_DESC);
     scroll.bind(scene, NV_TABLE_SCROLL_DESC); accessibility.bind(scene, NV_TABLE_ACCESSIBILITY_DESC);
@@ -581,10 +583,9 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                r.boolean(NV_TABLE_ACCESSIBILITY_READ_ONLY), r.boolean(NV_TABLE_ACCESSIBILITY_REQUIRED),
                                r.boolean(NV_TABLE_ACCESSIBILITY_UNTIL_FOUND),
                                r.str(NV_TABLE_ACCESSIBILITY_KEY_SHORTCUTS, scene), r.bits(NV_TABLE_ACCESSIBILITY_RELATIONS)};
-    if (n.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_LIST_ITEM)) {
-      const ListSetPosition lp = list_item_set_position(scene, t.accessibility, index);
-      n.a11y.pos_in_set = lp.pos_in_set; n.a11y.set_size = lp.set_size;
-    } else if (n.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_LIST)) {
+    const ListSetPosition at = set_position(scene, t.accessibility, t.set_semantics, index, n.a11y.role);
+    n.a11y.pos_in_set = at.pos_in_set; n.a11y.set_size = at.set_size;
+    if (n.a11y.role == static_cast<uint8_t>(NV_ARIA_ROLE_LIST)) {
       n.a11y.list_item_count = list_item_count(scene, t.accessibility, index);
     }
   }

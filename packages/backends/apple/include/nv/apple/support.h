@@ -433,8 +433,8 @@ void apply_node_accessibility(NvPlatformView *_Nullable view, NodeKind kind, con
 /// Pure UIKit `ListItem` element-vs-container decision shared by `apply_node_accessibility` on
 /// UIKit and cross-platform unit tests.
 bool uikit_list_item_is_element(const NodeSemantics &sem, bool has_blocking_descendant) noexcept;
-/// Formats UIKit `accessibilityValue` for a `ListItem` (`"X of Y"`, appended to any existing value).
-std::string format_uikit_list_item_value(const NodeSemantics &sem, std::string_view combined_value);
+/// Formats UIKit `accessibilityValue` for a `ListItem` or a `TreeItem` (`"X of Y"`, appended to any existing value).
+std::string format_uikit_item_value(const NodeSemantics &sem, std::string_view combined_value);
 /// Applies resolved RTL/LTR layout direction to a native Apple view (`userInterfaceLayoutDirection` / `semanticContentAttribute`).
 void apply_layout_direction(NvPlatformView *_Nullable view, bool is_rtl);
 /// Clears cached accessibility semantics for `view` (call on unmount/recycle).
