@@ -2,28 +2,33 @@
 //!
 //! Hardware digitizers sample at a steady sensor cadence while hosts drain
 //! bursts per frame or quantize timestamps to coarse ticks. We reconstruct the
-//! causally consistent digitizer period from timestamp/count bounds (falling
-//! back to observed timestamps for variable-rate streams), then evaluate the
-//! release velocity with an overdetermined 2nd-order polynomial least-squares
-//! fit (LSQ2, falling back to linear LSQ1 for `< 4` points) over the recent
-//! 60 ms horizon. Every operation is strictly linear-homogeneous in position:
-//! scaling positions by `k > 0` scales velocity by `k`, and negating positions
-//! negates velocity, with zero hardcoded spatial or velocity thresholds.
+//! causally consistent digitizer period from timestamp/count bounds whenever a
+//! genuine burst or repeating display-frame beat is present (rejecting pauses
+//! and falling back to observed timestamps for variable-rate streams), then
+//! evaluate release velocity with linear least squares (LSQ1) over the recent
+//! 33 ms horizon. Because LSQ1 is strictly a non-negative weighted average of
+//! pairwise secant slopes, the estimate never overshoots speed transitions and
+//! never produces a negative velocity on a monotonic forward drag. Every
+//! operation is strictly linear-homogeneous in position: scaling positions by
+//! `k > 0` scales velocity by `k`, and negating positions negates velocity,
+//! with zero hardcoded spatial or velocity thresholds.
 
 use nativeview_physics::VelocityTrackerConfig;
 
 const DRAG: VelocityTrackerConfig = VelocityTrackerConfig::DRAG;
 const MIN_US: u64 = DRAG.min_dt_ms.as_u64() * 1_000;
 const WINDOW_US: u64 = DRAG.pause_reset_ms.as_u64() * 1_000;
-/// Held-frame floor when a lift arrives within `MIN_US` of the final move.
+/// Held-frame span when a lift arrives within two `MIN_US` steps of the final move.
 const RECENT_US: u64 = 2 * MIN_US;
-/// Recent regression horizon matching roughly 3–4 display frames at 60 Hz.
-const HORIZON_US: f64 = 60_000.0;
+/// Recent regression horizon (~2 frames at 60 Hz).
+const HORIZON_US: f64 = 33_000.0;
 /// Microsecond rounding tolerance for integer-truncated host timestamps.
 const CAUSAL_EPS_US: f64 = 2.0;
-/// Dimensionless jump multiple distinguishing a fresh lift flick from one
-/// held-back sample of the ongoing drag.
-const LIFT_JUMP_RATIO: f64 = 1.25;
+/// Expected midpoint fraction of an unobserved held-back lift interval.
+const LIFT_HOLD_MID: f64 = 0.5;
+/// Maximum inter-bucket gap (us) eligible as a display-frame quantization beat
+/// (e.g. a 90 Hz display skipping one frame at 22.2 ms, strictly below pauses).
+const FRAME_BEAT_MAX_US: u64 = 25_000;
 const CAPACITY: usize = (WINDOW_US.div_ceil(MIN_US) as usize + 1).next_power_of_two();
 const MAX_WORK: usize = CAPACITY + 1;
 const MAX_PTS: usize = 2 * MAX_WORK;
@@ -40,8 +45,8 @@ struct Bucket {
     last_pos: f32,
     first_us: u64,
     last_us: u64,
-    first_idx: u32,
-    last_idx: u32,
+    first_idx: u64,
+    last_idx: u64,
 }
 
 impl Bucket {
@@ -49,7 +54,7 @@ impl Bucket {
         first_pos: 0.0, last_pos: 0.0, first_us: 0, last_us: 0, first_idx: 0, last_idx: 0,
     };
 
-    const fn single(pos: f32, us: u64, idx: u32) -> Self {
+    const fn single(pos: f32, us: u64, idx: u64) -> Self {
         Self { first_pos: pos, last_pos: pos, first_us: us, last_us: us, first_idx: idx, last_idx: idx }
     }
 }
@@ -66,12 +71,12 @@ fn speed_between(from_pos: f32, from_us: u64, to_pos: f32, to_us: u64) -> f64 {
     (f64::from(to_pos) - f64::from(from_pos)) * 1_000_000.0 / (span.max(MIN_US) as f64)
 }
 
-/// Ordinary least-squares slope of `us(idx)` and its sum of squared residuals.
-fn ols_slope_and_err(buckets: &[Bucket], base_idx: u32, base_us: u64, use_last: bool) -> Option<(f64, f64)> {
+/// Ordinary least-squares slope of `us(idx)`.
+fn ols_slope(buckets: &[Bucket], base_idx: u64, base_us: u64, use_last: bool) -> Option<f64> {
     let xy = |b: &Bucket| if use_last {
-        (f64::from(b.last_idx - base_idx), b.last_us.saturating_sub(base_us) as f64)
+        (b.last_idx.saturating_sub(base_idx) as f64, b.last_us.saturating_sub(base_us) as f64)
     } else {
-        (f64::from(b.first_idx - base_idx), b.first_us.saturating_sub(base_us) as f64)
+        (b.first_idx.saturating_sub(base_idx) as f64, b.first_us.saturating_sub(base_us) as f64)
     };
     let inv = 1.0 / (buckets.len() as f64);
     let (sx, sy) = buckets.iter().fold((0.0, 0.0), |(ax, ay), b| { let (x, y) = xy(b); (ax + x, ay + y) });
@@ -81,26 +86,20 @@ fn ols_slope_and_err(buckets: &[Bucket], base_idx: u32, base_us: u64, use_last: 
         let dx = x - mx;
         (n + dx * (y - my), d + dx * dx)
     });
-    if den <= 0.0 || num <= 0.0 { return None; }
-    let slope = num / den;
-    let err = buckets.iter().fold(0.0, |acc, b| {
-        let (x, y) = xy(b);
-        let r = (y - my) - slope * (x - mx);
-        acc + r * r
-    });
-    Some((slope, err))
+    if den <= 0.0 || num <= 0.0 { None } else { Some(num / den) }
 }
 
 /// Checks whether a constant-rate digitizer (`t_j = alpha + j * T_s`) satisfies
-/// every bucket's causal timestamp bounds and returns the constrained `T_s`.
+/// every bucket's causal timestamp bounds without spanning a mid-drag pause, and
+/// returns the constrained `T_s`.
 fn fit_causal_period(buckets: &[Bucket], prev_first_us: u64, start_stamped: bool) -> Option<f64> {
     let m = buckets.len();
     if m < 2 { return None; }
     let base_us = prev_first_us.min(buckets[0].first_us);
     let base_idx = buckets[0].first_idx;
-    let (mut lowers, mut uppers) = ([(0u32, 0.0f64); MAX_PTS], [(0u32, 0.0f64); MAX_PTS]);
+    let (mut lowers, mut uppers) = ([(0u64, 0.0f64); MAX_PTS], [(0u64, 0.0f64); MAX_PTS]);
     let (mut n_low, mut n_up) = (0usize, 0usize);
-    let push = |buf: &mut [(u32, f64); MAX_PTS], n: &mut usize, idx: u32, val: f64| {
+    let push = |buf: &mut [(u64, f64); MAX_PTS], n: &mut usize, idx: u64, val: f64| {
         buf[*n] = (idx, val);
         *n += 1;
     };
@@ -116,50 +115,78 @@ fn fit_causal_period(buckets: &[Bucket], prev_first_us: u64, start_stamped: bool
     for (k, b) in buckets.iter().enumerate() {
         let fu = b.first_us.saturating_sub(base_us) as f64;
         let lu = b.last_us.saturating_sub(base_us) as f64;
-        let (a, c) = (b.first_idx - base_idx, b.last_idx - base_idx);
+        let (a, c) = (b.first_idx.saturating_sub(base_idx), b.last_idx.saturating_sub(base_idx));
         if !start_stamped {
             let prev = if k == 0 { prev_first_us } else { buckets[k - 1].first_us };
             push(&mut lowers, &mut n_low, a, prev.saturating_sub(base_us) as f64 - CAUSAL_EPS_US);
             push(&mut uppers, &mut n_up, a, fu + CAUSAL_EPS_US);
             if c > a { push(&mut uppers, &mut n_up, c, lu + CAUSAL_EPS_US); }
             // Completeness: sample `c + 1` was not drained into this frame.
-            push(&mut lowers, &mut n_low, c + 1, fu - CAUSAL_EPS_US);
+            push(&mut lowers, &mut n_low, c.saturating_add(1), fu - CAUSAL_EPS_US);
         } else {
             push(&mut lowers, &mut n_low, a, fu - CAUSAL_EPS_US);
             if c > a { push(&mut lowers, &mut n_low, c, lu - CAUSAL_EPS_US); }
             let next_fu = if k + 1 < m { buckets[k + 1].first_us.saturating_sub(base_us) as f64 } else { f64::INFINITY };
             push(&mut uppers, &mut n_up, c, (fu + tick).min(next_fu) + CAUSAL_EPS_US);
-            if k > 0 && a > 0 { push(&mut uppers, &mut n_up, a - 1, fu + CAUSAL_EPS_US); }
+            if k > 0 && a > 0 { push(&mut uppers, &mut n_up, a.saturating_sub(1), fu + CAUSAL_EPS_US); }
         }
     }
 
     let (mut ts_min, mut ts_max) = (0.0f64, f64::INFINITY);
     for &(il, lo) in &lowers[..n_low] {
         for &(iu, hi) in &uppers[..n_up] {
-            if iu > il { ts_max = ts_max.min((hi - lo) / f64::from(iu - il)); }
-            else if il > iu { ts_min = ts_min.max((lo - hi) / f64::from(il - iu)); }
+            if iu > il { ts_max = ts_max.min((hi - lo) / (iu.saturating_sub(il) as f64)); }
+            else if il > iu { ts_min = ts_min.max((lo - hi) / (il.saturating_sub(iu) as f64)); }
             else if lo > hi { return None; }
         }
     }
     if ts_min > ts_max || !ts_max.is_finite() || ts_max <= 0.0 { return None; }
 
-    let ols = match (
-        ols_slope_and_err(buckets, base_idx, base_us, false),
-        ols_slope_and_err(buckets, base_idx, base_us, true),
-    ) {
-        (Some((sf, ef)), Some((sl, el))) => if ef <= el { sf } else { sl },
-        (Some((s, _)), None) | (None, Some((s, _))) => s,
-        (None, None) => 0.5 * (ts_min + ts_max),
+    let mid = 0.5 * (ts_min + ts_max);
+    let ols = if !start_stamped && m == 2 {
+        // Anchor 2-frame uneven bursts against the preceding frame/origin timestamp.
+        let span = buckets[1].last_us.saturating_sub(prev_first_us) as f64;
+        let cnt = buckets[1].last_idx.saturating_sub(base_idx).saturating_add(1) as f64;
+        if span > 0.0 && cnt > 0.0 { span / cnt } else { mid }
+    } else {
+        // Arrival-stamped frames track `last_idx`; start-stamped ticks track `first_idx`.
+        ols_slope(buckets, base_idx, base_us, !start_stamped)
+            .or_else(|| ols_slope(buckets, base_idx, base_us, start_stamped))
+            .unwrap_or(mid)
     };
     let ts = ols.clamp(ts_min, ts_max);
-    let a_lo = lowers[..n_low].iter().fold(f64::NEG_INFINITY, |m, &(i, lo)| m.max(lo - f64::from(i) * ts));
-    let a_hi = uppers[..n_up].iter().fold(f64::INFINITY, |m, &(i, hi)| m.min(hi - f64::from(i) * ts));
-    (a_lo <= a_hi + 1e-6 && ts > 0.0 && ts.is_finite()).then_some(ts)
+    let a_lo = lowers[..n_low].iter().fold(f64::NEG_INFINITY, |m, &(i, lo)| m.max(lo - (i as f64) * ts));
+    let a_hi = uppers[..n_up].iter().fold(f64::INFINITY, |m, &(i, hi)| m.min(hi - (i as f64) * ts));
+    if a_lo > a_hi + 1e-6 || ts <= 0.0 || !ts.is_finite() { return None; }
+
+    // Reject a mid-drag pause: an inter-bucket silence that exceeds the preceding
+    // cadence without a matching burst of accumulated samples.
+    let mut ref_gap = u64::MAX;
+    for k in 1..m {
+        ref_gap = ref_gap.min(buckets[k].first_us.saturating_sub(buckets[k - 1].last_us));
+    }
+    if m == 2 && buckets[0].last_idx > buckets[0].first_idx && buckets[0].first_us > prev_first_us {
+        ref_gap = ref_gap.min(buckets[0].first_us.saturating_sub(prev_first_us));
+    }
+    if ref_gap > 0 && ref_gap < u64::MAX {
+        for k in 1..m {
+            let gap = buckets[k].first_us.saturating_sub(buckets[k - 1].last_us) as f64;
+            let nk = buckets[k].last_idx.saturating_sub(buckets[k].first_idx).saturating_add(1) as f64;
+            if gap > 1.15 * (ref_gap as f64) && gap > (nk + 0.75) * ts {
+                return None;
+            }
+        }
+    }
+    Some(ts)
 }
 
-/// Evaluates release velocity at the newest sample (`u = 0`) using overdetermined
-/// quadratic least squares (LSQ2 for `n >= 4`), falling back to linear LSQ1.
-fn solve_lsq(pts: &[(f32, f64)]) -> f64 {
+/// Evaluates release velocity using linear least squares (LSQ1) via its exact
+/// pairwise secant identity `sum(dt * dp) / sum(dt^2)`.
+///
+/// Every term has non-negative weight `dt^2`, guaranteeing the slope stays inside
+/// `[min_secant, max_secant]` (zero overshoot, zero negative values on monotonic
+/// drags, bit-exact translation/odd/scale invariance).
+fn solve_lsq1(pts: &[(f32, f64)]) -> f64 {
     let n = pts.len();
     if n < 2 { return 0.0; }
     let (p_ref, t_ref) = pts[n - 1];
@@ -168,41 +195,31 @@ fn solve_lsq(pts: &[(f32, f64)]) -> f64 {
     if n == 2 {
         return (f64::from(p_ref) - f64::from(pts[0].0)) * 1_000_000.0 / span.max(MIN_US as f64);
     }
-    let (mut s0, mut s1, mut s2, mut s3, mut s4) = (0.0, 0.0, 0.0, 0.0, 0.0);
-    let (mut y0, mut y1, mut y2) = (0.0, 0.0, 0.0);
-    for &(p, t) in pts {
-        let (u, y) = ((t - t_ref) / span, f64::from(p) - f64::from(p_ref));
-        let u2 = u * u;
-        s0 += 1.0; s1 += u; s2 += u2; s3 += u2 * u; s4 += u2 * u2;
-        y0 += y; y1 += u * y; y2 += u2 * y;
+    let (mut num, mut den) = (0.0, 0.0);
+    for i in 0..n {
+        let (pi, ti) = (f64::from(pts[i].0), pts[i].1);
+        for &(pj, tj) in &pts[(i + 1)..] {
+            let dt = (tj - ti) / span;
+            num += dt * (f64::from(pj) - pi);
+            den += dt * dt;
+        }
     }
-    let linear = || {
-        let denom = s0 * s2 - s1 * s1;
-        if denom.abs() < 1e-18 { 0.0 } else { ((s0 * y1 - s1 * y0) / denom) * 1_000_000.0 / span }
-    };
-    if n < 4 { return linear(); }
-    // Closed-form row-1 cofactor solution of the 3x3 symmetric normal matrix.
-    let (c00, c01, c02) = (s2 * s4 - s3 * s3, s2 * s3 - s1 * s4, s1 * s3 - s2 * s2);
-    let det = s0 * c00 + s1 * c01 + s2 * c02;
-    if det.abs() < 1e-12 { return linear(); }
-    let (c11, c12) = (s0 * s4 - s2 * s2, s1 * s2 - s0 * s3);
-    ((c01 * y0 + c11 * y1 + c12 * y2) / det) * 1_000_000.0 / span
+    if den <= 1e-18 { 0.0 } else { (num / den) * 1_000_000.0 / span }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct DragVelocity {
     origin: Mark,
     origin_tail: Mark,
-    origin_n: u32,
+    origin_n: u64,
     origin_same_ts: bool,
     origin_in_window: bool,
     prev_evicted_us: u64,
     buckets: [Bucket; CAPACITY],
     head: usize,
     len: usize,
-    total_samples: u32,
+    total_samples: u64,
     last_us: u64,
-    sample_period_us: f64,
     pub(super) latest: f32,
     pub(super) speed: f32,
 }
@@ -214,7 +231,7 @@ impl DragVelocity {
             origin, origin_tail: origin, origin_n: 1, origin_same_ts: false,
             origin_in_window: true, prev_evicted_us: us,
             buckets: [Bucket::ZERO; CAPACITY], head: 0, len: 0, total_samples: 0,
-            last_us: us, sample_period_us: MIN_US as f64, latest: position, speed: 0.0,
+            last_us: us, latest: position, speed: 0.0,
         }
     }
 
@@ -224,17 +241,48 @@ impl DragVelocity {
         if self.len == 0 { self.origin.us } else { self.bucket(self.len - 1).first_us }
     }
 
+    /// Detects a repeating display-frame quantization beat (e.g. 60 Hz sensor on
+    /// 90 Hz display, 100 Hz sensor on 120 Hz display, or a steady 60 Hz stream
+    /// ending on an early lift flush) without ever matching a mid-drag pause.
+    fn has_frame_beat(&self) -> bool {
+        let m = self.len;
+        if m < 4 { return false; }
+        let mut frame = u64::MAX;
+        let mut max_gap = 0u64;
+        for k in 1..m {
+            let g = self.bucket(k).first_us.saturating_sub(self.bucket(k - 1).first_us);
+            max_gap = max_gap.max(g);
+            if k + 1 < m { frame = frame.min(g); }
+        }
+        if frame == 0 || frame == u64::MAX || max_gap > FRAME_BEAT_MAX_US { return false; }
+        let f = frame as f64;
+        let mut had_skip = false;
+        for k in 1..(m - 1) {
+            let r = self.bucket(k).first_us.saturating_sub(self.bucket(k - 1).first_us) as f64 / f;
+            if r <= 1.15 {
+                continue;
+            }
+            if (1.85..=2.15).contains(&r) {
+                had_skip = true;
+            } else {
+                return false;
+            }
+        }
+        let last_r = self.bucket(m - 1).first_us.saturating_sub(self.bucket(m - 2).first_us) as f64 / f;
+        last_r <= 1.15 || (had_skip && last_r <= 2.15)
+    }
+
     fn fill_buckets(&self, start_stamped: bool, out: &mut [Bucket; MAX_WORK]) -> usize {
         let mut n = 0;
         if start_stamped && self.origin_in_window && self.origin_same_ts {
             out[n] = Bucket {
                 first_pos: self.origin.pos, last_pos: self.origin_tail.pos,
                 first_us: self.origin.us, last_us: self.origin_tail.us,
-                first_idx: 0, last_idx: self.origin_n - 1,
+                first_idx: 0, last_idx: self.origin_n.saturating_sub(1),
             };
             n += 1;
         } else if !start_stamped && self.origin_in_window && self.origin_n >= 2 && !self.origin_same_ts {
-            out[n] = Bucket::single(self.origin_tail.pos, self.origin_tail.us, self.origin_n - 1);
+            out[n] = Bucket::single(self.origin_tail.pos, self.origin_tail.us, self.origin_n.saturating_sub(1));
             n += 1;
         }
         for i in 0..self.len {
@@ -244,7 +292,7 @@ impl DragVelocity {
         n
     }
 
-    fn estimate_speed(&mut self) -> f64 {
+    fn estimate_speed(&self) -> f64 {
         let m = self.len;
         if m == 0 { return 0.0; }
         if m == 1 {
@@ -252,11 +300,11 @@ impl DragVelocity {
             return speed_between(self.origin.pos, self.origin.us, b.first_pos, b.first_us);
         }
 
-        let has_burst = (self.origin_in_window && self.origin_n >= 2)
+        let has_burst = (self.origin_in_window && self.origin_same_ts && self.origin_n >= 2)
             || (0..m).any(|i| { let b = self.bucket(i); b.last_idx > b.first_idx });
         let (mut work, mut n_work, mut ts) = ([Bucket::ZERO; MAX_WORK], 0usize, None);
-        if has_burst || m >= 3 {
-            let prefer_start = self.origin_in_window && self.origin_same_ts;
+        if has_burst || self.has_frame_beat() {
+            let prefer_start = self.origin_same_ts;
             for is_start in [prefer_start, !prefer_start] {
                 n_work = self.fill_buckets(is_start, &mut work);
                 if let Some(period) = fit_causal_period(&work[..n_work], self.prev_evicted_us, is_start) {
@@ -268,18 +316,16 @@ impl DragVelocity {
 
         let (mut pts, mut n_pts) = ([(0.0f32, 0.0f64); MAX_PTS], 0usize);
         if let Some(period) = ts {
-            self.sample_period_us = period;
             let base_idx = work[0].first_idx;
             for b in &work[..n_work] {
-                pts[n_pts] = (b.first_pos, f64::from(b.first_idx - base_idx) * period);
+                pts[n_pts] = (b.first_pos, (b.first_idx.saturating_sub(base_idx) as f64) * period);
                 n_pts += 1;
                 if b.last_idx > b.first_idx {
-                    pts[n_pts] = (b.last_pos, f64::from(b.last_idx - base_idx) * period);
+                    pts[n_pts] = (b.last_pos, (b.last_idx.saturating_sub(base_idx) as f64) * period);
                     n_pts += 1;
                 }
             }
         } else {
-            self.sample_period_us = self.bucket(m - 1).first_us.saturating_sub(self.bucket(m - 2).first_us) as f64;
             let base_us = if self.origin_in_window { self.origin.us } else { self.bucket(0).first_us };
             if self.origin_in_window { pts[n_pts] = (self.origin.pos, 0.0); n_pts += 1; }
             for i in 0..m {
@@ -293,12 +339,12 @@ impl DragVelocity {
         let t_end = pts[n_pts - 1].1;
         let mut start = 0usize;
         while start + 2 < n_pts && t_end - pts[start].1 > HORIZON_US + 1.0 { start += 1; }
-        solve_lsq(&pts[start..n_pts])
+        solve_lsq1(&pts[start..n_pts])
     }
 
     fn record(&mut self, next: Mark) {
         self.total_samples = self.total_samples.saturating_add(1);
-        if next.us - self.newest_first_us() < MIN_US {
+        if next.us.saturating_sub(self.newest_first_us()) < MIN_US {
             if self.len > 0 {
                 let slot = (self.head + self.len - 1) % CAPACITY;
                 self.buckets[slot].last_pos = next.pos;
@@ -311,7 +357,7 @@ impl DragVelocity {
             }
             return;
         }
-        while self.len > 0 && (next.us - self.buckets[self.head].first_us > WINDOW_US || self.len == CAPACITY) {
+        while self.len > 0 && (next.us.saturating_sub(self.buckets[self.head].first_us) > WINDOW_US || self.len == CAPACITY) {
             self.prev_evicted_us = self.buckets[self.head].first_us;
             self.head = (self.head + 1) % CAPACITY;
             self.len -= 1;
@@ -330,7 +376,7 @@ impl DragVelocity {
     /// two events with the same timestamp can establish a turning point.
     fn accept(&mut self, next: Mark) -> bool {
         if !next.pos.is_finite() || next.us < self.last_us { return false; }
-        if next.us - self.last_us > WINDOW_US {
+        if next.us.saturating_sub(self.last_us) > WINDOW_US {
             *self = Self::new(next.pos, next.us);
             return false;
         }
@@ -355,25 +401,40 @@ impl DragVelocity {
         if !self.accept(end) { return; }
         let tail = Mark { pos: self.latest, us: self.last_us };
         let raw = if self.len >= 2 {
-            let dt = us.saturating_sub(tail.us);
-            let dx = f64::from(position) - f64::from(self.latest);
-            if dt >= MIN_US {
-                // Compare lift travel against one held-back sample of the ongoing
-                // drag using a purely dimensionless ratio.
-                let span_held = (dt as f64).max(self.sample_period_us);
-                let expected_held = f64::from(self.speed.abs()) * span_held * 1e-6;
-                let span = if dx.abs() > LIFT_JUMP_RATIO * expected_held { dt as f64 } else { span_held };
-                dx * 1_000_000.0 / span
+            let dx = f64::from(position) - f64::from(tail.pos);
+            if dx == 0.0 {
+                0.0
             } else {
-                dx * 1_000_000.0 / (RECENT_US as f64).max(self.sample_period_us)
+                // Smoothly account for up to one held-back frame (`RECENT_US`) by
+                // subtracting the expected midpoint travel of the ongoing drag.
+                let dt_eff = us.saturating_sub(tail.us).max(MIN_US) as f64;
+                let hold = ((RECENT_US as f64) - dt_eff).max(0.0);
+                let v0 = if flipped { -f64::from(self.speed) } else { f64::from(self.speed) };
+                let prior = if dx * v0 > 0.0 { v0.abs() } else { 0.0 };
+                let mag = (dx.abs() - LIFT_HOLD_MID * prior * hold * 1e-6).max(0.0)
+                    * 1_000_000.0
+                    / (dt_eff + LIFT_HOLD_MID * hold);
+                mag.copysign(dx)
             }
-        } else if self.len == 1 && us - self.newest_first_us() < MIN_US {
-            speed_between(self.origin_tail.pos, self.origin.us, tail.pos, tail.us)
+        } else if self.len == 1 && us.saturating_sub(self.newest_first_us()) < MIN_US {
+            if self.origin_same_ts && end.us == tail.us {
+                // Two quantized ticks: moves up to `tail` span one tick, while extra
+                // lift travel stamped on the same tick may span up to two ticks.
+                let v_tail = speed_between(self.origin_tail.pos, self.origin_tail.us, tail.pos, tail.us);
+                let tick = tail.us.saturating_sub(self.origin_tail.us);
+                let v_end = speed_between(self.origin_tail.pos, 0, end.pos, tick.saturating_mul(2));
+                if v_end.abs() > v_tail.abs() { v_end } else { v_tail }
+            } else {
+                speed_between(self.origin_tail.pos, self.origin_tail.us, end.pos, end.us)
+            }
         } else {
             speed_between(self.origin.pos, self.origin.us, end.pos, end.us)
         };
         let speed = clamp_velocity(raw);
-        if speed.abs() > self.speed.abs() { self.speed = if flipped { -speed } else { speed }; }
+        let signed = if flipped { -speed } else { speed };
+        if signed.abs() > self.speed.abs() || (signed != 0.0 && signed * self.speed < 0.0) {
+            self.speed = signed;
+        }
         self.latest = position;
     }
 }
@@ -420,6 +481,24 @@ mod tests {
             let shifted: Vec<(f32, u64)> = moves.iter().map(|&(p, u)| (p + 137.5, u)).collect();
             let (tm, tl) = replay((137.5, 0), &shifted, (lift.0 + 137.5, lift.1), false);
             assert!((tm - base_m).abs() <= 1e-2 && (tl - base_l).abs() <= 1e-2);
+        }
+    }
+
+    #[test]
+    fn saturating_sample_counter_never_overflows() {
+        for start_count in [u64::from(u32::MAX) - 1, u64::MAX - 1] {
+            let mut v = DragVelocity::new(0.0, 0);
+            v.total_samples = start_count;
+            for &(p, us) in &[
+                (4.0, 16_667), (8.0, 16_697),
+                (12.0, 33_333), (16.0, 33_363),
+                (20.0, 50_000), (24.0, 50_030),
+            ] {
+                v.sample(p, us, false);
+                assert!(v.speed.is_finite() && v.speed >= 0.0);
+            }
+            v.lift(24.0, 51_000, false);
+            assert!(v.speed.is_finite() && v.speed >= 0.0);
         }
     }
 }
