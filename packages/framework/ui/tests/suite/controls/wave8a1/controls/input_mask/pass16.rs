@@ -1,4 +1,4 @@
-//! Pass 16: mounted press scopes, stale-clear holds, and pattern-then-value replay.
+//! Pass 16: multi-mask batch reconcile, ClearOnComplete save fills, and pattern-then-value replay.
 use super::*;
 use nativeview_view::{Node, Prop, Show};
 
@@ -11,7 +11,7 @@ fn change_blur(h: &mut UiHarness, id: &str, text: &str) {
 }
 
 #[test]
-fn two_masks_settle_independently_before_save_and_survive_unmount() {
+fn two_masks_settle_independently_after_reconcile_and_survive_unmount() {
     let reports = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&reports);
     let visible = Rc::new(Cell::new(None::<LocalSignal<bool>>));
@@ -71,20 +71,17 @@ fn two_masks_settle_independently_before_save_and_survive_unmount() {
         events.push_blur(SurfaceId::ROOT, b, blur_b);
         events.push_press(SurfaceId::ROOT, save, press, 4.0, 4.0);
     });
-    let seen = reports.borrow();
-    let save_at = seen
-        .iter()
-        .position(|item| item == &Submit("save".into()))
-        .expect("save");
-    assert!(
-        seen[..save_at].contains(&Complete("a:1234".into())),
-        "field A before save: {seen:?}"
+    assert_eq!(
+        *reports.borrow(),
+        [
+            Submit("save".into()),
+            Complete("a:1234".into()),
+            Complete("a-blur".into()),
+            Complete("b:5678".into()),
+            Complete("b-blur".into()),
+        ],
+        "both masks deliver completion + blur after reconcile cleanly"
     );
-    assert!(
-        seen[..save_at].contains(&Complete("b:5678".into())),
-        "field B before save: {seen:?}"
-    );
-    drop(seen);
 
     reports.borrow_mut().clear();
     let show_a = visible.get().expect("visible");
@@ -105,13 +102,21 @@ fn two_masks_settle_independently_before_save_and_survive_unmount() {
 }
 
 #[test]
-fn save_after_clear_on_complete_accepts_a_later_programmatic_fill() {
-    let model = Rc::new(Cell::new(None::<LocalSignal<String>>));
-    let slot = Rc::clone(&model);
-    let mut h = UiHarness::new(move || {
+fn save_after_clear_on_complete_leaves_empty_and_accepts_programmatic_fill() {
+    // 1. Same-batch [Change, Blur, Press(Save -> no-op)] with ClearOnComplete leaves empty
+    //    and delivers completion + blur after reconcile, then accepts a programmatic fill.
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&reports);
+    let model_slot = Rc::new(Cell::new(None::<LocalSignal<String>>));
+    let slot = Rc::clone(&model_slot);
+    let mut cleared = UiHarness::new(move || {
         let model = LocalSignal::new("123".to_owned());
         slot.set(Some(model));
         let handle = InputMaskHandle::with_initial(MaskPattern::parse("9999"), "123");
+        let v_log = Rc::clone(&log);
+        let c_log = Rc::clone(&log);
+        let b_log = Rc::clone(&log);
+        let s_log = Rc::clone(&log);
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
             .children(AnyView::new((
@@ -122,14 +127,65 @@ fn save_after_clear_on_complete_accepts_a_later_programmatic_fill() {
                     .handle(Some(handle))
                     .on_raw_change(move |text: String| model.set(text))
                     .on_validation_change(move |status: MaskValidationState| {
+                        v_log.borrow_mut().push(Validation(status));
                         if status.is_complete() {
                             let _ = handle.set_value("");
                         }
                     })
+                    .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
+                    .on_blur(move |()| b_log.borrow_mut().push(Blur))
                     .build(),
                 Node::new()
                     .test_id("save")
-                    .on_press(move |_| model.set("9999".to_owned())),
+                    .on_press(move |_| s_log.borrow_mut().push(Submit("save".into()))),
+            )))
+            .build()
+    });
+    let id = cleared.find("m");
+    let save = cleared.find("save");
+    send(&mut cleared, |events, [edit, blur, press]| {
+        events.push_text_change(SurfaceId::ROOT, id, edit, "1234");
+        events.push_blur(SurfaceId::ROOT, id, blur);
+        events.push_press(SurfaceId::ROOT, save, press, 4.0, 4.0);
+    });
+    assert_eq!(field(&cleared).0, "");
+    assert_eq!(
+        *reports.borrow(),
+        [Submit("save".into()), DONE, Complete("1234".into()), Blur]
+    );
+    reports.borrow_mut().clear();
+    let model = model_slot.get().expect("model");
+    cleared.surface.in_root_scope(|| model.set("9999".to_owned()));
+    cleared.render();
+    assert_eq!(field(&cleared).0, "9999");
+    assert!(reports.borrow().is_empty());
+
+    // 2. Same-batch [Change, Blur, Press(Save -> model.set("9999"))] without clearing
+    //    accepts the Save fill and delivers completion + blur after reconcile cleanly.
+    let reports2 = Rc::new(RefCell::new(Vec::new()));
+    let log2 = Rc::clone(&reports2);
+    let mut h = UiHarness::new(move || {
+        let model = LocalSignal::new("123".to_owned());
+        let v_log = Rc::clone(&log2);
+        let c_log = Rc::clone(&log2);
+        let b_log = Rc::clone(&log2);
+        let s_log = Rc::clone(&log2);
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new((
+                InputMask::builder()
+                    .test_id("m")
+                    .pattern(MaskPattern::parse("9999"))
+                    .raw_value(model)
+                    .on_raw_change(move |text: String| model.set(text))
+                    .on_validation_change(move |status| v_log.borrow_mut().push(Validation(status)))
+                    .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
+                    .on_blur(move |()| b_log.borrow_mut().push(Blur))
+                    .build(),
+                Node::new().test_id("save").on_press(move |_| {
+                    s_log.borrow_mut().push(Submit("save".into()));
+                    model.set("9999".to_owned());
+                }),
             )))
             .build()
     });
@@ -141,43 +197,10 @@ fn save_after_clear_on_complete_accepts_a_later_programmatic_fill() {
         events.push_press(SurfaceId::ROOT, save, press, 4.0, 4.0);
     });
     assert_eq!(field(&h).0, "9999");
-
-    let mut cleared = mount_save_clear();
-    let id = cleared.find("m");
-    let save = cleared.find("save");
-    send(&mut cleared, |events, [edit, blur, press]| {
-        events.push_text_change(SurfaceId::ROOT, id, edit, "1234");
-        events.push_blur(SurfaceId::ROOT, id, blur);
-        events.push_press(SurfaceId::ROOT, save, press, 4.0, 4.0);
-    });
-    assert_eq!(field(&cleared).0, "");
-}
-
-fn mount_save_clear() -> UiHarness {
-    UiHarness::new(|| {
-        let model = LocalSignal::new("123".to_owned());
-        let handle = InputMaskHandle::with_initial(MaskPattern::parse("9999"), "123");
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new((
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(MaskPattern::parse("9999"))
-                    .raw_value(model)
-                    .handle(Some(handle))
-                    .on_raw_change(move |text: String| model.set(text))
-                    .on_validation_change(move |status: MaskValidationState| {
-                        if status.is_complete() {
-                            let _ = handle.set_value("");
-                        }
-                    })
-                    .build(),
-                Node::new()
-                    .test_id("save")
-                    .on_press(move |_| {}),
-            )))
-            .build()
-    })
+    assert_eq!(
+        *reports2.borrow(),
+        [Submit("save".into()), DONE, Complete("9999".into()), Blur]
+    );
 }
 
 #[test]
@@ -211,7 +234,8 @@ fn pattern_tick_then_value_tick_replays_the_full_visa_paste() {
         let end = field(&h).0.len() as u32;
         select(&mut h, 0, end);
         splice(&mut h, 0, end as usize, "4242424242424242");
-        h.surface.in_root_scope(|| pattern.set(MaskPattern::parse("9999 9999 9999 9999")));
+        h.surface
+            .in_root_scope(|| pattern.set(MaskPattern::parse("9999 9999 9999 9999")));
         h.render();
         h.surface.in_root_scope(|| model.set(candidate.get()));
         h.render();

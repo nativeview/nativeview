@@ -7,10 +7,11 @@ use std::rc::Rc;
 use nativeview_reactive::{
     batch, create_child_scope, create_effect, create_effect_in_scope, create_effect_with_payload,
     create_effect_with_payload_in_scope, dispose_scope, dispose_scope_with_payload, flush,
-    in_scope, is_scope_faulted, on_cleanup_in_scope, on_node_cleanup_in_scope, on_post_mount,
-    throw_ui_error, untrack, with_component_mount, CopyProp, ErrorContext, FieldSignal, FlushMode,
-    LocalSignal, Memo, MemoState, ReactiveError, ReactiveRuntime, ReactiveStore, ScopeId, Signal,
-    Trigger, WriteSignal, MAX_FLUSH_ROUNDS,
+    flush_with_payload, in_scope, is_scope_faulted, on_cleanup_in_scope, on_node_cleanup_in_scope,
+    on_post_mount, set_scope_activity, throw_ui_error, untrack, with_component_mount, CopyProp,
+    ErrorContext, FieldSignal, FlushMode, LocalSignal, Memo, MemoState, ReactiveError,
+    ReactiveRuntime, ReactiveStore, ScopeActivity, ScopeId, Signal, Trigger, WriteSignal,
+    MAX_FLUSH_ROUNDS,
 };
 
 #[test]
@@ -668,4 +669,171 @@ fn flush_without_payload_defers_payload_effects_until_flush_with_payload() {
 
     rt.flush_with_payload(&mut tx);
     assert_eq!(tx.0, vec![1, 2]);
+}
+
+#[test]
+fn deferred_payload_guard_unwind_preserves_recycled_effect_slot_queued_flag() {
+    #[cfg(panic = "unwind")]
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let log = Rc::new(RefCell::new(Vec::<(usize, i32)>::new()));
+        let wave = Rc::new(Cell::new(0usize));
+        let (s1, s2, sig) = rt.run(|| {
+            let s1 = create_child_scope(ScopeId::ROOT).expect("s1");
+            let s2 = create_child_scope(ScopeId::ROOT).expect("s2");
+            let sig = Signal::new(0i32);
+            // Slot 0 (gen 1): deferred payload effect in `s1`, popped before `s2` plain effect.
+            create_effect_with_payload_in_scope(s1, |_| {});
+            // Slot 1: plain effect so wave 1 processes work and invokes `end_of_wave_hook`.
+            create_effect_in_scope(s2, || {});
+            (s1, s2, sig)
+        });
+
+        let log_e2 = Rc::clone(&log);
+        let wave_e2 = Rc::clone(&wave);
+        rt.set_end_of_wave_hook(Some(Rc::new(RefCell::new(move || {
+            // Recycle slot 0 (gen 2) into a live queued effect, then unwind through
+            // `DeferredPayloadEffectsGuard::drop`.
+            dispose_scope(s1);
+            let log_inner = Rc::clone(&log_e2);
+            let wave_inner = Rc::clone(&wave_e2);
+            create_effect_in_scope(s2, move || {
+                let v = sig.get();
+                log_inner.borrow_mut().push((wave_inner.get(), v));
+                if v == 0 {
+                    sig.set(1);
+                }
+            });
+            panic!("unwind with recycled slot");
+        }))));
+
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| rt.flush()));
+        assert!(caught.is_err());
+
+        let wave_eow = Rc::clone(&wave);
+        rt.set_end_of_wave_hook(Some(Rc::new(RefCell::new(move || {
+            wave_eow.set(wave_eow.get() + 1);
+        }))));
+
+        // If `DeferredPayloadEffectsGuard::drop` wrongly cleared `queued = false` on recycled
+        // slot 0 (gen 2), `activate_scope` re-pushes a duplicate copy into `current_wave`, causing
+        // E2 to execute twice in wave 0 (`[(0, 0), (0, 1)]`) instead of across two waves.
+        rt.run(|| {
+            set_scope_activity(s2, ScopeActivity::Suspended);
+            set_scope_activity(s2, ScopeActivity::Active);
+        });
+        let res = rt.flush();
+        assert_eq!(
+            *log.borrow(),
+            vec![(0, 0), (1, 1)],
+            "recycled slot must stay queued and run across two distinct waves"
+        );
+        assert_eq!((res.passes, res.effects_run), (2, 2));
+    }
+}
+
+#[test]
+fn deferred_payload_guard_does_not_requeue_suspended_scope_effect() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    struct Tx(Vec<i32>);
+
+    let (child, sig) = rt.run(|| {
+        let child = create_child_scope(ScopeId::ROOT).expect("child");
+        let sibling = create_child_scope(ScopeId::ROOT).expect("sibling");
+        let sig = Signal::new(1i32);
+        // Same depth as `sibling`, earlier `creation_order` -> deferred before `sibling` runs.
+        create_effect_with_payload_in_scope(child, move |payload| {
+            let v = sig.get();
+            if let Some(tx) = payload.downcast_mut::<Tx>() {
+                tx.0.push(v);
+            }
+        });
+        create_effect_in_scope(sibling, move || {
+            set_scope_activity(child, ScopeActivity::Suspended);
+        });
+        (child, sig)
+    });
+
+    rt.flush();
+    assert!(
+        !rt.has_dirty_work(),
+        "suspended deferred payload effect must not remain queued in current_wave"
+    );
+
+    let mut tx = Tx(Vec::new());
+    rt.flush_with_payload(&mut tx);
+    assert!(tx.0.is_empty(), "suspended scope effect must not run");
+
+    rt.run(|| {
+        sig.set(2);
+        set_scope_activity(child, ScopeActivity::Active);
+    });
+    assert!(rt.has_dirty_work(), "reactivating must re-enqueue dirty effect");
+    rt.flush_with_payload(&mut tx);
+    assert_eq!(tx.0, vec![2]);
+}
+
+#[test]
+fn post_mount_hook_calling_flush_with_payload_runs_deferred_payload_effects() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    struct Tx(Vec<i32>);
+    let observed = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let obs = Rc::clone(&observed);
+
+    rt.run(|| {
+        let sig = Signal::new(7i32);
+        create_effect_with_payload(move |payload| {
+            let v = sig.get();
+            if let Some(tx) = payload.downcast_mut::<Tx>() {
+                tx.0.push(v);
+            }
+        });
+        on_post_mount(move || {
+            let mut inner_tx = Tx(Vec::new());
+            flush_with_payload(&mut inner_tx);
+            obs.borrow_mut().extend(inner_tx.0);
+        });
+    });
+
+    rt.flush();
+    assert_eq!(
+        *observed.borrow(),
+        vec![7],
+        "on_post_mount calling flush_with_payload must execute deferred payload effects"
+    );
+    assert!(!rt.has_dirty_work());
+}
+
+#[test]
+fn flush_without_payload_reports_zero_passes_when_only_payload_effects_deferred() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    struct Tx(Vec<i32>);
+    let eow_calls = Rc::new(Cell::new(0usize));
+    let eow_c = Rc::clone(&eow_calls);
+    rt.set_end_of_wave_hook(Some(Rc::new(RefCell::new(move || {
+        eow_c.set(eow_c.get() + 1);
+    }))));
+
+    rt.run(|| {
+        let sig = Signal::new(42i32);
+        create_effect_with_payload(move |payload| {
+            let v = sig.get();
+            if let Some(tx) = payload.downcast_mut::<Tx>() {
+                tx.0.push(v);
+            }
+        });
+    });
+
+    let res = rt.flush();
+    assert_eq!(res.passes, 0);
+    assert_eq!(res.effects_run, 0);
+    assert_eq!(eow_calls.get(), 0);
+    assert!(rt.has_dirty_work());
+
+    let mut tx = Tx(Vec::new());
+    let res2 = rt.flush_with_payload(&mut tx);
+    assert_eq!(res2.passes, 1);
+    assert_eq!(res2.effects_run, 1);
+    assert_eq!(eow_calls.get(), 1);
+    assert_eq!(tx.0, vec![42]);
 }

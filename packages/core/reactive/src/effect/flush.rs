@@ -40,29 +40,40 @@ struct DeferredPayloadEffectsGuard<'a> {
     keys: Vec<WaveKey>,
 }
 
-impl Drop for DeferredPayloadEffectsGuard<'_> {
-    fn drop(&mut self) {
+impl DeferredPayloadEffectsGuard<'_> {
+    fn requeue(&mut self) {
         if self.keys.is_empty() {
             return;
         }
-        let mut core = self.rt.core.borrow_mut();
+        let mut core_guard = self.rt.core.borrow_mut();
+        let core = &mut *core_guard;
         for key in self.keys.drain(..) {
             let eid = key.effect_id;
-            let keep = if let Some(e) = core.effects.get_mut(eid.index as usize) {
-                if e.live && e.generation == eid.generation && e.dirty {
-                    e.queued = true;
-                    true
-                } else {
-                    e.queued = false;
-                    false
-                }
-            } else {
-                false
+            let Some(e) = core.effects.get_mut(eid.index as usize) else {
+                continue;
             };
-            if keep {
-                core.current_wave.push(key);
+            if !e.live || e.generation != eid.generation {
+                continue;
             }
+            let owner = e.owner_scope;
+            if core.scopes.is_disposing_or_dead(owner) || core.scopes.is_faulted(owner) {
+                e.dirty = false;
+                e.queued = false;
+                continue;
+            }
+            if !e.dirty || !core.scopes.is_active(owner) {
+                e.queued = false;
+                continue;
+            }
+            e.queued = true;
+            core.current_wave.push(key);
         }
+    }
+}
+
+impl Drop for DeferredPayloadEffectsGuard<'_> {
+    fn drop(&mut self) {
+        self.requeue();
     }
 }
 
@@ -100,7 +111,7 @@ fn flush_waves(
             current_wave.promote_from(next_wave);
         }
 
-        result.passes += 1;
+        let mut wave_processed = false;
 
         loop {
             let next_key = {
@@ -149,6 +160,7 @@ fn flush_waves(
             let Some((owner_scope, has_run)) = maybe_run else {
                 continue;
             };
+            wave_processed = true;
 
             // Glitch-free early cutoff: pull Memo deps inside panic boundary before running.
             if has_run {
@@ -250,10 +262,14 @@ fn flush_waves(
             }
         }
 
-        // End-of-wave hook (used by `core/view` to flush `dirty_parents`).
-        let eow = rt.core.borrow().end_of_wave_hook.as_ref().map(Rc::clone);
-        if let Some(hook) = eow {
-            hook.borrow_mut()();
+        if wave_processed {
+            result.passes += 1;
+
+            // End-of-wave hook (used by `core/view` to flush `dirty_parents`).
+            let eow = rt.core.borrow().end_of_wave_hook.as_ref().map(Rc::clone);
+            if let Some(hook) = eow {
+                hook.borrow_mut()();
+            }
         }
 
         // Move `next_wave` -> `current_wave` (O(1) buffer swap, 0 allocs!).
@@ -314,10 +330,12 @@ pub(crate) fn flush_inner(
 
     let mut result = FlushResult::default();
     flush_waves(rt, &mut payload, &mut deferred_payload.keys, &mut result);
+    deferred_payload.requeue();
 
     // `is_flushing` is now `false`! Run `on_post_mount` hooks FIFO outside runtime borrows,
     // routing any panics to `report_error_in_scope` and looping back to flush any effects queued
-    // by post-mount hooks.
+    // by post-mount hooks. Deferred payload effects are already back in `current_wave` so a hook
+    // invoking `flush_with_payload` executes them immediately.
     let mut hook_rounds = 0usize;
     loop {
         let hooks = {
@@ -347,6 +365,7 @@ pub(crate) fn flush_inner(
         };
         if has_more_effects {
             flush_waves(rt, &mut payload, &mut deferred_payload.keys, &mut result);
+            deferred_payload.requeue();
         }
 
         hook_rounds += 1;
@@ -361,7 +380,12 @@ pub(crate) fn flush_inner(
     }
 
     // Strictly clear staged Frame-0 hydration state after Frame-0 flush completes outside mounts!
-    if deferred_payload.keys.is_empty()
+    let all_effects_drained = {
+        let core = rt.core.borrow();
+        core.current_wave.is_empty() && core.next_wave.is_empty()
+    };
+    if all_effects_drained
+        && deferred_payload.keys.is_empty()
         && rt.component_mount_depth.get() == 0
         && rt
             .state_slab

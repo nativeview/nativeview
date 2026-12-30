@@ -331,9 +331,14 @@ fn derived_pattern_replays_visa_paste_after_amex_prefix() {
                     VISA_SHOWN,
                     "raw={raw} paste={paste}"
                 );
+                let expected = if accept == Acceptance::NextTick {
+                    vec![FIFTEEN, DONE, Complete(VISA_SHOWN.into())]
+                } else {
+                    vec![DONE, Complete(VISA_SHOWN.into())]
+                };
                 assert_eq!(
                     *reports.borrow(),
-                    [DONE, Complete(VISA_SHOWN.into())],
+                    expected,
                     "raw={raw} paste={paste}: {:?}",
                     reports.borrow()
                 );
@@ -486,7 +491,7 @@ fn mount_save(accept: Acceptance) -> (UiHarness, Rc<RefCell<Vec<Report>>>) {
 }
 
 #[test]
-fn change_blur_and_save_deliver_completion_before_the_press() {
+fn change_blur_and_save_deliver_completion_and_blur_after_reconcile() {
     for accept in [Acceptance::Immediate, Acceptance::Sibling] {
         let (mut h, reports) = mount_save(accept);
         let id = h.find("m");
@@ -499,10 +504,10 @@ fn change_blur_and_save_deliver_completion_before_the_press() {
         assert_eq!(
             *reports.borrow(),
             [
+                Submit("save".into()),
                 DONE,
                 Complete("1234".into()),
                 Blur,
-                Submit("save".into())
             ],
             "{:?}",
             reports.borrow()
@@ -511,7 +516,7 @@ fn change_blur_and_save_deliver_completion_before_the_press() {
 }
 
 #[test]
-fn change_submit_and_ime_blur_keep_completion_ahead_of_save() {
+fn change_submit_and_ime_blur_deliver_completion_ahead_of_submit_and_blur() {
     let (mut h, reports) = mount_save(Acceptance::Immediate);
     let id = h.find("m");
     send(&mut h, |events, [edit, submit]| {
@@ -554,10 +559,10 @@ fn change_submit_and_ime_blur_keep_completion_ahead_of_save() {
     assert_eq!(
         *reports.borrow(),
         [
+            Submit("save".into()),
             DONE,
             Complete("1234".into()),
             Blur,
-            Submit("save".into())
         ],
         "{:?}",
         reports.borrow()

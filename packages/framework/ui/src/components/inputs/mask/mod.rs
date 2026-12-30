@@ -13,9 +13,6 @@ pub use nativeview_primitives::input_mask::{
 pub mod binding;
 #[cfg(feature = "text-input")]
 #[doc(hidden)]
-pub mod settle;
-#[cfg(feature = "text-input")]
-#[doc(hidden)]
 pub mod validation;
 
 #[cfg(feature = "text-input")]
@@ -23,14 +20,10 @@ pub use binding::MaskBinding;
 
 #[cfg(feature = "text-input")]
 use std::borrow::Cow;
-#[cfg(feature = "text-input")]
-use std::cell::RefCell;
-#[cfg(feature = "text-input")]
-use std::rc::Rc;
 
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
-    Callback, LocalSignal, StoredValue, create_effect, flush, on_post_mount, untrack,
+    Callback, LocalSignal, StoredValue, create_effect, on_post_mount, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -46,8 +39,6 @@ use crate::components::inputs::text::{AutofillHint, InputMode, TextSelection};
 #[cfg(feature = "text-input")]
 use crate::recipes::InputSlots;
 
-#[cfg(feature = "text-input")]
-use settle::PressSettle;
 #[cfg(feature = "text-input")]
 use validation::{Answer, Replay, Validation};
 
@@ -177,7 +168,7 @@ pub fn InputMask(
                 validation.with_mut(|v| {
                     if !std::mem::take(&mut v.editor_write) && !pending.get() {
                         v.forget_user();
-                        v.last_reported = state.validation();
+                        v.last_reported = Some(state.validation());
                     }
                 });
             });
@@ -207,26 +198,22 @@ pub fn InputMask(
         }
     };
     let run_blur = move || {
-        if validation.try_write(|v| {
-            if v.blur_done {
-                return false;
-            }
-            v.blur_done = true;
-            v.forget_user();
-            true
-        }) == Ok(true)
+        if validation.try_write(Validation::forget_user).is_ok()
             && let Some(cb) = on_blur
         {
             let _ = cb.try_call(());
         }
     };
-    let press = PressSettle {
-        registry: Rc::new(RefCell::new(None)),
-        settle: Rc::new(move || {
-            if validation.is_alive() {
-                let _ = flush();
-            }
-        }),
+
+    let apply_pattern = move |next_pat: MaskPattern| -> bool {
+        let needs_update = mask_handle
+            .with_untracked(|s| *s.pattern() != next_pat)
+            .unwrap_or(false);
+        if needs_update {
+            mark_write();
+            publish_external(mask_handle.write(|s| s.set_pattern(next_pat)));
+        }
+        needs_update
     };
 
     let try_replay = move |emit_result: &dyn Fn(MaskValidationState, MaskEditResult, &str)| {
@@ -239,6 +226,9 @@ pub fn InputMask(
         let Some(stash) = validation.try_with(|v| v.replay.clone()).ok().flatten() else {
             return;
         };
+        if stash.replayed {
+            return;
+        }
         let next_pat = untrack(|| pattern_copy.get());
         if next_pat == stash.prev_pattern {
             return;
@@ -252,58 +242,60 @@ pub fn InputMask(
             }
             return;
         }
-        let _ = validation.try_write(|v| v.replay = None);
+        let _ = validation.try_write(|v| {
+            if let Some(s) = v.replay.as_mut() {
+                s.replayed = true;
+            }
+        });
         mark_write();
-        let Some((prev, result)) = mask_handle.write(|state| {
+        let Some((prev, before, mut result)) = mask_handle.write(|state| {
             if *state.pattern() != next_pat {
                 let _ = state.set_pattern(next_pat.clone());
             }
             let prev = state.validation();
-            let _ = state.set_raw(&stash.prev_raw);
-            state.set_selection_chars(stash.prev_anchor, stash.prev_focus);
-            (prev, state.apply_change_at(&stash.next, stash.caret))
+            let before = state.formatted().to_owned();
+            let result = stash.apply(state, next_pat);
+            (prev, before, result)
         }) else {
             return;
         };
         if result.raw != stash.emitted_raw {
-            emit_result(prev, result, &stash.next);
+            result.changed = true;
+            result.raw_changed = true;
+            emit_result(prev, result, &before);
         } else {
             publish_external(Some(result));
-        }
-    };
-
-    // Sync external pattern changes without subscribing to `mask_handle.state`.
-    let sync_pattern = move || {
-        let next_pat = pattern_copy.get();
-        let needs_update = mask_handle
-            .with_untracked(|s| *s.pattern() != next_pat)
-            .unwrap_or(false);
-        if needs_update {
-            mark_write();
-            publish_external(mask_handle.write(|s| s.set_pattern(next_pat)));
-            let composing = mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
-            let held = pending.try_with(|p| *p) == Ok(true);
-            let _ = mask_handle.with_untracked(|state| {
-                validation.with_mut(|v| {
-                    if v.user_owned && !held && !composing {
-                        v.accepted = true;
-                        if !v.in_edit_flush {
-                            on_post_mount(deliver);
-                        }
-                    } else if !v.user_owned {
-                        v.last_reported = state.validation();
-                    }
-                });
+            let _ = validation.try_write(|v| {
+                if !v.in_edit_flush {
+                    v.replay = None;
+                }
             });
         }
     };
-    create_effect(move || {
-        sync_pattern();
-    });
 
     // Keep parent writes separate from preedit. A commit can deliver CompositionEnd and
     // Change in one host batch, so replay the latest parent value after the whole batch.
     let sync_external = move |text: &str, raw: bool| {
+        let resolved: Option<String> = if raw {
+            None
+        } else {
+            mask_handle.with_untracked(|s| {
+                validation
+                    .try_with(|v| {
+                        v.replay
+                            .as_ref()
+                            .and_then(|stash| stash.echo_raw(s.pattern(), text))
+                            .map(str::to_owned)
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .flatten()
+        };
+        let (text, raw) = match resolved.as_deref() {
+            Some(echo_raw) => (echo_raw, true),
+            None => (text, raw),
+        };
         let Some((composing, changed)) = mask_handle.with_untracked(|s| {
             // A custom slot may reject its own transformed output. Check the
             // committed display before trying to parse a formatted parent echo.
@@ -338,7 +330,7 @@ pub fn InputMask(
         let bindings = StoredValue::new((raw_value.mount(), value.mount()));
         move |literal: bool| {
             if pattern_copy.is_reactive() {
-                untrack(sync_pattern);
+                let _ = apply_pattern(untrack(|| pattern_copy.get()));
             }
             let _ = bindings.try_with(|(raw_value, value)| {
                 raw_value.with_str(|raw| match raw {
@@ -364,6 +356,16 @@ pub fn InputMask(
         if !res.changed {
             return;
         }
+        if res.raw_changed {
+            let _ = validation.try_write(|v| {
+                if let Some(stash) = v.replay.as_mut()
+                    && stash.emitted_raw.is_empty()
+                {
+                    stash.emitted_raw.clone_from(&res.raw);
+                    stash.emitted_formatted.clone_from(&res.formatted);
+                }
+            });
+        }
         if let Some(cb) = on_change {
             let _ = cb.try_call(res.formatted.clone());
         }
@@ -386,15 +388,23 @@ pub fn InputMask(
         }
         let _ = mask_handle.with_untracked(|state| {
             validation.with_mut(|v| {
-                if !v.in_edit_flush && v.pending_edits.is_empty() {
-                    v.last_reported = prev_val;
+                if !v.in_edit_flush && v.pending_edits.is_empty() && !v.accepted {
+                    v.last_reported = Some(prev_val);
                 }
                 if !v.in_edit_flush {
                     v.in_edit_flush = true;
                     // The owner can unmount in response to on_change. Run
                     // after all sibling effects and before Submit or Blur.
                     on_post_mount(move || {
-                        if validation.try_write(|v| v.in_edit_flush = false).is_ok() {
+                        if validation
+                            .try_write(|v| {
+                                v.in_edit_flush = false;
+                                if v.pending_edits.is_empty() {
+                                    v.replay = None;
+                                }
+                            })
+                            .is_ok()
+                        {
                             deliver();
                         }
                     });
@@ -406,11 +416,6 @@ pub fn InputMask(
                     v.accepted = true;
                     v.user_owned = true;
                 }
-                if let Some(stash) = v.replay.as_mut()
-                    && stash.emitted_raw.is_empty()
-                {
-                    stash.emitted_raw.clone_from(&res.raw);
-                }
             });
         });
     };
@@ -418,44 +423,74 @@ pub fn InputMask(
     let replay_now = move || {
         try_replay(&|prev, result, next| emit_result(prev, result, next));
     };
-    create_effect(move || {
-        let _ = pattern_copy.get();
-        replay_now();
-    });
     if let Some(read_parent) = reconcile {
-        // This effect subscribes to the parent, never to the fact that a key
-        // was pressed. An unchanged direct signal write is still an answer.
+        // Created BEFORE the pattern effect so same-tick `model.set(...) + pattern.set(...)`
+        // classifies the parent write (`forget_user()` on Miss) before pattern sync runs.
+        // Subscribes to the parent, never to keystrokes; an unchanged direct write is still an answer.
         create_effect(move || {
             read_parent(false);
             if pending.get() {
                 return;
             }
-            let matched = mask_handle.with_untracked(|state| {
-                let mut matched = false;
-                validation.with_mut(|v| {
-                    match v.answer_matches(state.raw()) {
+            let (matched, need_deliver) = mask_handle
+                .with_untracked(|state| {
+                    let mut matched = false;
+                    let mut need_deliver = false;
+                    validation.with_mut(|v| match v.answer_matches(state.raw()) {
                         Answer::Match => {
                             v.accepted = true;
                             v.user_owned = true;
-                            matched = v.replay.is_some();
-                            if !v.in_edit_flush {
-                                on_post_mount(deliver);
+                            matched = v.replay.as_ref().is_some_and(|s| !s.replayed);
+                            if !matched && !v.in_edit_flush && v.pending_edits.is_empty() {
+                                v.replay = None;
+                            }
+                            need_deliver = !v.in_edit_flush;
+                        }
+                        Answer::Evicted => {
+                            if !v.in_edit_flush
+                                && !v.accepted
+                                && v.last_reported != Some(state.validation())
+                            {
+                                v.last_reported = None;
                             }
                         }
-                        Answer::Evicted => {}
                         Answer::Miss if !v.in_edit_flush && !v.accepted => {
-                            v.last_reported = state.validation();
+                            v.last_reported = Some(state.validation());
                         }
                         Answer::Miss => {}
-                    }
-                });
-                matched
-            }) == Some(true);
+                    });
+                    (matched, need_deliver)
+                })
+                .unwrap_or((false, false));
             if matched {
                 replay_now();
             }
+            if need_deliver && validation.try_with(|v| !v.in_edit_flush) == Ok(true) {
+                on_post_mount(deliver);
+            }
         });
     }
+    // Sync standalone external pattern changes without subscribing to `mask_handle.state`.
+    create_effect(move || {
+        let next_pat = pattern_copy.get();
+        if apply_pattern(next_pat) {
+            let composing = mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
+            let held = pending.try_with(|p| *p) == Ok(true);
+            let _ = mask_handle.with_untracked(|state| {
+                validation.with_mut(|v| {
+                    if v.user_owned && !held && !composing {
+                        v.accepted = true;
+                        if !v.in_edit_flush {
+                            on_post_mount(deliver);
+                        }
+                    } else if !v.user_owned {
+                        v.last_reported = Some(state.validation());
+                    }
+                });
+            });
+        }
+        replay_now();
+    });
 
     let finish = move || {
         if mask_handle.with_untracked(InputMaskState::is_composing) != Some(true) {
@@ -521,7 +556,7 @@ pub fn InputMask(
         .slots(slots)
         .nv_style(nv_style)
         .with(with)
-        .input_with(input_with.with(press.clone()))
+        .input_with(input_with)
         .on_selection_change(move |sel: TextSelection| {
             // Tracked non-reactively in `InputMaskHandle` so cursor moves never re-trigger renders.
             mask_handle.set_selection_bytes(sel.anchor as usize, sel.focus as usize);
@@ -541,16 +576,18 @@ pub fn InputMask(
             }
             capture();
             mark_write();
-            let _ = validation.try_write(|v| v.blur_done = false);
             let caret = post.map(|s| s.focus as usize);
             let stash = mask_handle.with_untracked(|state| Replay {
                 next: next.clone(),
                 caret,
                 prev_raw: state.raw().to_owned(),
+                prev_formatted: state.formatted().to_owned(),
                 prev_anchor: state.selection().anchor,
                 prev_focus: state.selection().focus,
                 prev_pattern: state.pattern().clone(),
                 emitted_raw: String::new(),
+                emitted_formatted: String::new(),
+                replayed: false,
             });
             if pattern_copy.is_reactive()
                 && let Some(stash) = stash
@@ -578,9 +615,7 @@ pub fn InputMask(
                 });
             } else if validation.try_with(|v| v.in_edit_flush) == Ok(true) {
                 // A parent hide from `on_change` is still mounted until reconcile.
-                // Defer completion so that unmount can cancel it, and settle first
-                // if a later Press in this host batch needs the accepted value.
-                press.arm();
+                // Defer blur so that unmount cancels it and completion precedes it.
                 on_post_mount(run_blur);
             } else {
                 run_blur();
