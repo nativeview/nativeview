@@ -34,13 +34,14 @@ TextSelection changed_range(std::string_view before, std::string_view after) {
   return {static_cast<uint32_t>(prefix), static_cast<uint32_t>(after.size() - suffix)};
 }
 
-uint32_t count_graphemes(NSString *s) {
-  if (s.length == 0u) return 0u;
+uint32_t count_graphemes(NSString *s, uint32_t limit = UINT32_MAX, NSUInteger *overflow = nullptr) {
   __block uint32_t n = 0u;
   [s enumerateSubstringsInRange:NSMakeRange(0u, s.length)
                         options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
-                     usingBlock:^(__unused NSString *a, __unused NSRange b, __unused NSRange c, __unused BOOL *d) {
-                       ++n;
+                     usingBlock:^(__unused NSString *a, NSRange range, __unused NSRange c, BOOL *stop) {
+                       if (++n <= limit) return;
+                       if (overflow) *overflow = range.location;
+                       *stop = YES;
                      }];
   return n;
 }
@@ -67,17 +68,25 @@ TextSelection inserted_range(const AppleTextInputNodeState &st, std::string_view
   return changed_range(before, after);
 }
 
-NSRange excess_text(const AppleTextInputNodeState &st, NSString *text, std::optional<NSRange> edited) {
-  if (st.max_length == 0u || text.length <= st.max_length) return {};
-  auto count = count_graphemes(text);
-  if (count <= st.max_length) return {};
+NSRange excess_text(const AppleTextInputNodeState &st, NSString *__strong &text, std::optional<NSRange> &edited) {
+  if (!st.max_length || text.length <= st.max_length) return {};
   const std::string_view utf8 = text.UTF8String ?: "";
+  NSUInteger overflow = 0;
+  if (utf8 == st.last_committed || count_graphemes(text, st.max_length, &overflow) <= st.max_length) return {};
   const NSRange inserted = nsrange_from_utf8_selection(utf8, inserted_range(st, utf8, edited));
   NSUInteger cut = NSMaxRange(inserted);
-  while (count > st.max_length && cut > inserted.location) {
-    cut = std::max(inserted.location, [text rangeOfComposedCharacterSequenceAtIndex:cut - 1].location);
-    --count;
+  NSMutableString *kept = [text mutableCopy];
+  // A long paste cannot keep anything past the first over-limit cluster.
+  // Removing a joiner can split the following grapheme. Recount each splice.
+  while (cut > inserted.location) {
+    const auto last = [kept rangeOfComposedCharacterSequenceAtIndex:cut - 1].location;
+    const auto next = std::max(inserted.location, std::min(overflow, last));
+    [kept deleteCharactersInRange:NSMakeRange(next, cut - next)];
+    cut = next;
+    if (count_graphemes(kept, st.max_length, &overflow) <= st.max_length) break;
   }
+  text = kept;
+  edited = NSMakeRange(inserted.location, cut - inserted.location);
   return NSMakeRange(cut, NSMaxRange(inserted) - cut);
 }
 
@@ -106,10 +115,10 @@ struct TextBatch {
 
   bool commit(AppleTextInputNodeState &st, NSString *value, std::optional<TextSelection> &selection,
               std::optional<NSRange> edited = std::nullopt) {
-    const NSRange excess = excess_text(st, value, edited);
+    NSString *kept = value;
+    const NSRange excess = excess_text(st, kept, edited);
     clamped = excess.length != 0u;
     if (clamped) {
-      NSString *kept = [value stringByReplacingCharactersInRange:excess withString:@""];
       const std::string_view shown = value.UTF8String ?: "";
       const std::string_view accepted = kept.UTF8String ?: "";
       // Repeated text can leave the entire prefix through the caret
@@ -126,7 +135,7 @@ struct TextBatch {
         const auto scope = st.controlled.host_write();
         std::optional<NSRange> projected;
         if (selection) projected = nsrange_from_utf8_selection(accepted, *selection);
-        write_text_input_preserving_selection(view, kept, projected);
+        write_text_input_preserving_selection(view, kept, projected, excess);
         st.spans_cache.invalidate();
         value = read_text_input_value(view);
         selection = read_text_input_selection(view, value.UTF8String ?: "");
@@ -134,7 +143,7 @@ struct TextBatch {
     }
     text = value.UTF8String ?: "";
     if (st.composing) {
-      const auto [start, end] = changed_range(st.last_committed, text);
+      const auto [start, end] = inserted_range(st, text, edited);
       push(NV_TEXT_INPUT_EVENT_COMPOSITION_END, std::string_view(text).substr(start, end - start));
       st.composing = false;
       st.comp_text.clear();
@@ -187,12 +196,33 @@ std::optional<LiveAppValue> read_live_app_value(NvAppleComponentHost *host, uint
 
 }  // namespace
 
+#if TARGET_OS_OSX
+// Let TextKit register only the accepted edit with the field editor's undo manager.
+BOOL AppleTextInputNodeState::should_change(NSTextView *editor, NSRange range, NSString *replacement) const {
+  if (!max_length || !replacement.length || composing || editor.hasMarkedText) return YES;
+  NSString *base = editor.string;
+  if (range.location > base.length || range.length > base.length - range.location ||
+      base.length - range.length + replacement.length <= max_length) return YES;
+  NSString *next = [base stringByReplacingCharactersInRange:range withString:replacement];
+  std::optional<NSRange> inserted = NSMakeRange(range.location, replacement.length);
+  if (!excess_text(*this, next, inserted).length || inserted->location != range.location ||
+      inserted->length >= replacement.length) return YES;
+  if (inserted->length || range.length) {
+    [editor insertText:[replacement substringToIndex:inserted->length] replacementRange:range];
+  } else if (replacement.length <= base.length - range.location &&
+             [base compare:replacement options:NSLiteralSearch range:NSMakeRange(range.location, replacement.length)] == NSOrderedSame) {
+    editor.selectedRange = NSMakeRange(range.location + replacement.length, 0);
+  }
+  return NO;
+}
+#endif
+
 BOOL should_allow_text_input_replacement(
     NSString *cur, NSRange r, NSString *rep, uint32_t max_len, BOOL marked) {
   if (max_len == 0u || marked || rep.length == 0u) return YES;
   NSString *base = cur ?: @"";
   if (r.location == NSNotFound || r.location > base.length || r.length > base.length - r.location ||
-      count_graphemes(rep) > 1u) {
+      count_graphemes(rep, 1u) > 1u) {
     return YES;
   }
   NSString *next = [base stringByReplacingCharactersInRange:r withString:rep];
@@ -474,14 +504,10 @@ bool TextInputPluginState::is_composing(uint32_t node_id) const noexcept {
   return it != nodes.end() && it->second.composing;
 }
 
-bool TextInputPluginState::is_read_only_or_disabled(uint32_t node_id) const noexcept {
+const AppleTextInputNodeState *TextInputPluginState::editable_node(uint32_t node_id) const noexcept {
   const auto it = nodes.find(node_id);
-  return it != nodes.end() && (it->second.read_only || it->second.disabled);
-}
-
-uint32_t TextInputPluginState::max_length_of(uint32_t node_id) const noexcept {
-  const auto it = nodes.find(node_id);
-  return it != nodes.end() ? it->second.max_length : 0u;
+  if (it == nodes.end() || it->second.read_only || it->second.disabled) return nullptr;
+  return &it->second;
 }
 
 }  // namespace nv::text_input::apple

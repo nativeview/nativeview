@@ -105,25 +105,14 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
 #if TARGET_OS_OSX
   if (![view isKindOfClass:[NSTextField class]]) return;
   NSTextField *field = (NSTextField *)view;
-  NSString *shown = field.stringValue ?: @"";
-#else
-  NSString *shown = @"";
-  if ([view isKindOfClass:[UITextField class]]) {
-    shown = ((UITextField *)view).text ?: @"";
-  } else if ([view isKindOfClass:[UITextView class]]) {
-    shown = ((UITextView *)view).text ?: @"";
-  } else {
-    return;
-  }
 #endif
-
-  const char *cstr = shown.UTF8String;
-  const std::string utf8_str = cstr != nullptr ? std::string(cstr) : std::string();
+  NSString *shown = read_text_input_value(view);
   AppleSpansCacheKey next_key{};
   next_key.initialized = true;
   next_key.has_spans = (eff != nullptr);
   next_key.spans_hash = eff != nullptr ? eff->content_hash : 0u;
-  next_key.text = utf8_str;
+  next_key.text = shown.UTF8String ?: "";
+  const std::string_view utf8_str = next_key.text;
   next_key.base_rgba = style.text_rgba;
   next_key.font_size = style.font_size;
   next_key.font_weight = style.font_weight;
@@ -141,22 +130,22 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
 #if TARGET_OS_OSX
   NSTextView *editor =
       [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
-  if (editor != nil && editor.textStorage != nil) {
-    const NSUInteger total_len = editor.string.length;
+#else
+  UITextView *editor = [view isKindOfClass:UITextView.class] ? (UITextView *)view : nil;
+#endif
+  if (editor.textStorage != nil) {
+    const NSUInteger total_len = editor.textStorage.length;
     const NSRange prev_sel = editor.selectedRange;
     if (total_len > 0u) {
       [editor.textStorage beginEditing];
       [editor.textStorage setAttributes:base_attrs range:NSMakeRange(0u, total_len)];
-      if (eff != nullptr) {
-        const char *ed_cstr = editor.string.UTF8String;
-        const std::string_view ed_utf8 = ed_cstr != nullptr ? std::string_view(ed_cstr) : std::string_view();
-        apply_mapped_spans(editor.textStorage, ed_utf8, style, *eff);
-      }
+      if (eff != nullptr) apply_mapped_spans(editor.textStorage, utf8_str, style, *eff);
       [editor.textStorage endEditing];
       const NSUInteger loc = std::min(prev_sel.location, total_len);
       editor.selectedRange = NSMakeRange(loc, std::min(prev_sel.length, total_len - loc));
     }
     editor.typingAttributes = base_attrs;
+#if TARGET_OS_OSX
   } else if (eff != nullptr) {
     field.attributedStringValue = build_attributed_string(shown, utf8_str, style, *eff);
   } else {
@@ -165,29 +154,9 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
     field.font = nv::apple::platform_font(style.font_size, style.font_weight, style.italic, style.font_family);
   }
 #else
-  if ([view isKindOfClass:[UITextView class]]) {
-    UITextView *tv = (UITextView *)view;
-    const NSUInteger total_len = shown.length;
-    const NSRange prev_sel = tv.selectedRange;
-    if (total_len > 0u) {
-      [tv.textStorage beginEditing];
-      [tv.textStorage setAttributes:base_attrs range:NSMakeRange(0u, total_len)];
-      if (eff != nullptr) apply_mapped_spans(tv.textStorage, utf8_str, style, *eff);
-      [tv.textStorage endEditing];
-      const NSUInteger loc = std::min(prev_sel.location, total_len);
-      tv.selectedRange = NSMakeRange(loc, std::min(prev_sel.length, total_len - loc));
-    }
-    tv.typingAttributes = base_attrs;
-  } else if ([view isKindOfClass:[UITextField class]]) {
+  } else if ([view isKindOfClass:UITextField.class]) {
     UITextField *field = (UITextField *)view;
-    // Read integer UTF-16 offsets BEFORE mutating `attributedText`/`text`, since mutating
-    // invalidates `UITextPosition` objects tied to the previous document snapshot.
-    UITextRange *prev = field.selectedTextRange;
-    const BOOL has_prev_sel = (prev != nil);
-    const NSInteger prev_s_off =
-        has_prev_sel ? [field offsetFromPosition:field.beginningOfDocument toPosition:prev.start] : 0;
-    const NSInteger prev_e_off =
-        has_prev_sel ? [field offsetFromPosition:field.beginningOfDocument toPosition:prev.end] : 0;
+    const auto selection = read_text_input_selection(field, utf8_str);
     if (eff != nullptr) {
       field.attributedText = build_attributed_string(shown, utf8_str, style, *eff);
     } else {
@@ -195,14 +164,7 @@ void apply_text_input_spans(NvPlatformView *view, const nv::apple::NodeStyle &st
       field.textColor = nv::apple::color_from_rgba(style.text_rgba);
       field.font = nv::apple::platform_font(style.font_size, style.font_weight, style.italic, style.font_family);
     }
-    if (has_prev_sel) {
-      const NSInteger len = static_cast<NSInteger>(shown.length);
-      const NSInteger s_off = std::clamp(prev_s_off, NSInteger{0}, len);
-      const NSInteger e_off = std::clamp(prev_e_off, s_off, len);
-      UITextPosition *s_pos = [field positionFromPosition:field.beginningOfDocument offset:s_off];
-      UITextPosition *e_pos = [field positionFromPosition:field.beginningOfDocument offset:e_off];
-      if (s_pos != nil && e_pos != nil) field.selectedTextRange = [field textRangeFromPosition:s_pos toPosition:e_pos];
-    }
+    if (selection) write_text_input_selection(field, utf8_str, *selection);
   }
 #endif
 

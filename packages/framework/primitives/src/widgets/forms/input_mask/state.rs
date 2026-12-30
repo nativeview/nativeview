@@ -129,9 +129,10 @@ impl InputMaskState {
 
     /// Replaces the mask pattern and re-formats the existing raw characters.
     pub fn set_pattern(&mut self, pattern: MaskPattern) -> MaskEditResult {
+        let mut raw = String::with_capacity(self.raw.len());
+        self.copy_slots(0, &pattern, 0, &mut raw);
         self.pattern = pattern;
-        let raw_copy = self.raw.clone();
-        self.set_raw(&raw_copy)
+        self.commit_raw(raw, usize::MAX, false)
     }
 
     /// Current unmasked raw slot characters.
@@ -387,23 +388,26 @@ impl InputMaskState {
         let mut combined: String = self.raw.chars().take(raw_start).collect();
         combined.push_str(insert_raw);
         let caret = raw_start + insert_raw.chars().count();
-        let mut dest = caret;
-        for (src, ch) in self.raw.chars().enumerate().skip(raw_end) {
-            let Some(kind) = self.pattern.slot_kind(dest) else {
+        self.copy_slots(raw_end, &self.pattern, caret, &mut combined);
+        self.commit_raw(combined, caret, advance_literals)
+    }
+
+    // Existing output can move unchanged between identical slots, even for
+    // custom transforms that cannot accept their own output a second time.
+    fn copy_slots(&self, start: usize, target: &MaskPattern, dest: usize, out: &mut String) {
+        let mut source = self.pattern.slots().zip(self.raw.chars()).skip(start);
+        for kind in target.slots().skip(dest) {
+            let Some(ch) = source.find_map(|(old, ch)| {
+                if old == kind {
+                    Some(ch)
+                } else {
+                    kind.accept_raw(ch)
+                }
+            }) else {
                 break;
             };
-            // Only a move to a different predicate requires another normalization.
-            let accepted = if self.pattern.slot_kind(src) == Some(kind) {
-                Some(ch)
-            } else {
-                kind.accept(ch)
-            };
-            if let Some(ch) = accepted {
-                combined.push(ch);
-                dest += 1;
-            }
+            out.push(ch);
         }
-        self.commit_raw(combined, caret, advance_literals)
     }
 
     /// Takes over `raw` with the caret behind its first `raw_caret` characters and, with

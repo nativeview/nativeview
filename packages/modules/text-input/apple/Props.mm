@@ -128,12 +128,16 @@ bool write_text_input_selection(NvPlatformView *view, std::string_view utf8, Tex
   return set_range(view, NSMakeRange(start, std::min(range.length, length - start)));
 }
 
-void write_text_input_preserving_selection(NvPlatformView *view, NSString *text, std::optional<NSRange> projected) {
+void write_text_input_preserving_selection(NvPlatformView *view, NSString *text, std::optional<NSRange> projected,
+                                           NSRange excess) {
   const NSRange range = projected ? *projected : selected_range(view);
 #if TARGET_OS_OSX
   if (![view isKindOfClass:NSTextField.class]) return;
-  ((NSTextField *)view).stringValue = text;
+  NSTextView *editor = editor_for(view);
+  if (editor && excess.length) [editor insertText:@"" replacementRange:excess];
+  else ((NSTextField *)view).stringValue = text;
 #else
+  (void)excess;
   if ([view isKindOfClass:UITextField.class]) ((UITextField *)view).text = text;
   else if ([view isKindOfClass:UITextView.class]) ((UITextView *)view).text = text;
   else return;

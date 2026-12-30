@@ -182,6 +182,12 @@
   [self _editField:field editor:[editor isKindOfClass:[NSTextView class]] ? editor : nil];
 }
 
+- (BOOL)textView:(NSTextView *)editor shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)text {
+  const auto st = _state.lock();
+  const auto *node = st ? st->editable_node(_nodeId) : nullptr;
+  return node && node->should_change(editor, range, text);
+}
+
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {
   if (commandSelector != @selector(insertNewline:) || ![control isKindOfClass:[NSTextField class]] || _nodeId == 0u) {
     return NO;
@@ -197,8 +203,7 @@
     return YES;
   }
   NSString *text = nv::text_input::apple::read_text_input_value(field);
-  const NSRange range = textView ? textView.selectedRange : NSMakeRange(NSNotFound, 0);
-  const auto selection = nv::text_input::apple::utf8_selection_from_nsrange(text.UTF8String ?: "", range);
+  const auto selection = nv::text_input::apple::read_text_input_selection(textView, text.UTF8String ?: "");
   return st->handle_submit(_nodeId, text, NO, selection);
 }
 
@@ -209,15 +214,15 @@
                            range:(NSRange)range
                      replacement:(NSString *)replacement {
   const auto st = _state.lock();
-  if (!st || _nodeId == 0u || st->is_read_only_or_disabled(_nodeId)) return NO;
-  return nv::text_input::apple::should_allow_text_input_replacement(
-      currentText, range, replacement, st->max_length_of(_nodeId), input.markedTextRange != nil);
+  const auto *node = st ? st->editable_node(_nodeId) : nullptr;
+  return node && nv::text_input::apple::should_allow_text_input_replacement(
+      currentText, range, replacement, node->max_length, input.markedTextRange != nil);
 }
 
 - (BOOL)textFieldShouldBeginEditing:(UITextField *)textField {
   (void)textField;
   const auto st = _state.lock();
-  return st && _nodeId != 0u && !st->is_read_only_or_disabled(_nodeId);
+  return st && st->editable_node(_nodeId);
 }
 
 - (BOOL)textField:(UITextField *)textField

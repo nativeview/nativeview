@@ -557,6 +557,11 @@ void run_apple_text_input_selection_tests() {
   test_utf8_utf16_nsrange_clamping_and_surrogates();
   test_appkit_selection_tracking_controlled_gen_and_echo_suppression();
   test_return_in_field_editor();
+  test_submit_unchanged_over_limit_value();
+  test_ime_commit_includes_repeated_characters();
+  test_limit_recounts_across_joined_suffix();
+  test_rejected_keystroke_preserves_undo();
+  test_partially_accepted_edit_undo();
   test_tab_closes_preedit_without_losing_focus();
   test_ime_at_length_limit();
   test_tab_reselects_only_field();

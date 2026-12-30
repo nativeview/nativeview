@@ -42,7 +42,6 @@ struct AppleTextInputNodeState {
   bool focused = false;
   bool read_only = false;
   bool disabled = false;
-  bool multiline = false;
   bool secure = false;
   bool base_style_synced = false;
   bool listens_selection_change = false;
@@ -66,6 +65,9 @@ struct AppleTextInputNodeState {
   AppleSpansCacheKey spans_cache;
   AppleConversationContextCache conversation_cache;
 
+#if TARGET_OS_OSX
+  BOOL should_change(NSTextView *_Nonnull editor, NSRange range, NSString *_Nullable replacement) const;
+#endif
   /// Use the text and caret the control actually accepted as the echo baseline.
   void record_host_write();
   void write_app_value();
@@ -97,8 +99,7 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
   void clear_node(uint32_t node_id);
 
   bool is_composing(uint32_t node_id) const noexcept;
-  bool is_read_only_or_disabled(uint32_t node_id) const noexcept;
-  uint32_t max_length_of(uint32_t node_id) const noexcept;
+  const AppleTextInputNodeState *_Nullable editable_node(uint32_t node_id) const noexcept;
 };
 
 /// Measures surface-space caret/selection bounding rect for an Apple text control (`CaretRect.mm`).

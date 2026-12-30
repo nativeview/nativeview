@@ -57,13 +57,68 @@ fn input_mask_grammar_presets_escaped_literals_and_custom_transform() {
     assert_eq!(hex_pat.extract_raw("#z9c!e"), "9CE");
 }
 
-#[test]
-fn transformed_parent_writes_validate_formatted_slots_and_keep_raw_input_strict() {
+fn uppercase_pattern(separator: char) -> MaskPattern {
     fn upper(c: char) -> Option<char> {
         c.is_ascii_lowercase().then(|| c.to_ascii_uppercase())
     }
     let slot = MaskToken::Slot(MaskSlotKind::Custom(upper));
-    let pattern = MaskPattern::custom(vec![slot, slot, MaskToken::Literal('-'), slot, slot]);
+    MaskPattern::custom(vec![slot, slot, MaskToken::Literal(separator), slot, slot])
+}
+
+#[test]
+fn transformed_raw_round_trips_through_initial_value_and_parent_writes() {
+    let pattern = uppercase_pattern('-');
+    let original = InputMaskState::with_initial(pattern.clone(), "abcd");
+    let raw = original.raw();
+    assert_eq!(raw, "ABCD");
+    assert_eq!(
+        InputMaskState::with_initial(pattern.clone(), raw).formatted(),
+        "AB-CD"
+    );
+    let mut state = InputMaskState::new(pattern.clone());
+    assert_eq!(state.set_value(raw).formatted, "AB-CD");
+    assert_eq!(pattern.extract_raw(raw), raw);
+    assert_eq!(pattern.format_raw(raw), "AB-CD");
+    assert_eq!(pattern.validate(raw), MaskValidationState::Complete);
+    assert_eq!(state.set_raw("1234").raw, "");
+    assert_eq!(state.set_raw(raw).formatted, "AB-CD");
+    assert_eq!(state.set_raw("aBcD").raw, raw);
+}
+
+#[test]
+fn transformed_raw_can_start_with_a_literal_and_only_accepts_proven_outputs() {
+    fn to_upper(ch: char) -> Option<char> {
+        match ch {
+            'a' | 'b' | 'é' => ch.to_uppercase().next(),
+            _ => None,
+        }
+    }
+    let slot = MaskToken::Slot(MaskSlotKind::Custom(to_upper));
+    let pattern = MaskPattern::custom(vec![MaskToken::Literal('A'), slot, slot]);
+    let raw = InputMaskState::with_initial(pattern.clone(), "ab")
+        .raw()
+        .to_owned();
+    assert_eq!(raw, "AB");
+    assert_eq!(pattern.extract_raw(&raw), raw);
+    assert_eq!(pattern.extract_raw("AAB"), raw);
+    assert_eq!(pattern.extract_raw("AÉ"), "AÉ");
+    assert_eq!(pattern.sanitize_raw("AZÉ"), "AÉ");
+    assert_eq!(pattern.extract_raw("ZZ"), "");
+}
+
+#[test]
+fn changing_delimiters_keeps_normalized_slots_and_revalidates_new_kinds() {
+    let mut state = InputMaskState::with_initial(uppercase_pattern('-'), "abcd");
+    let edit = state.set_pattern(uppercase_pattern('/'));
+    assert_eq!(edit.formatted, "AB/CD");
+    assert_eq!(edit.raw, "ABCD");
+    assert_eq!(edit.caret_byte, 5);
+    assert_eq!(state.set_pattern(MaskPattern::parse("9999")).raw, "");
+}
+
+#[test]
+fn transformed_parent_writes_validate_formatted_slots_and_truncate_overflow() {
+    let pattern = uppercase_pattern('-');
     let mut state = InputMaskState::with_initial(pattern.clone(), "abcd");
     assert_eq!(state.formatted(), "AB-CD");
     for (input, display, raw) in [
@@ -71,6 +126,9 @@ fn transformed_parent_writes_validate_formatted_slots_and_keep_raw_input_strict(
         ("ab", "AB", "AB"),
         ("", "", ""),
         ("AB-CD", "AB-CD", "ABCD"),
+        ("AB-CDE", "AB-CD", "ABCD"),
+        ("ABCDE", "AB-CD", "ABCD"),
+        ("Abc", "AB-C", "ABC"),
         ("12-3", "", ""),
         ("AB/C", "", ""),
         ("A", "A", "A"),
@@ -83,7 +141,7 @@ fn transformed_parent_writes_validate_formatted_slots_and_keep_raw_input_strict(
         assert_eq!(edit.caret_byte, display.len());
         assert_eq!(pattern.extract_raw(input), raw);
     }
-    assert_eq!(state.set_raw("ABCD").raw, "");
+    assert_eq!(state.set_raw("ABCD").raw, "ABCD");
     assert!(!state.apply_paste("AB-CD").changed);
     let guided = pattern.with_guide(Some('·'));
     let mut state = InputMaskState::with_initial(guided, "AB-C·");
@@ -113,8 +171,10 @@ fn transformed_parent_writes_retain_known_outputs_of_non_case_transforms() {
     let slot = MaskToken::Slot(MaskSlotKind::Custom(symbol));
     let pattern = MaskPattern::custom(vec![slot, MaskToken::Literal('/'), slot, slot]);
     let mut state = InputMaskState::with_initial(pattern, "xxx");
-    assert_eq!(state.set_value("★/★").raw, "★★");
-    assert_eq!(state.set_value("★/!").raw, "");
+    let changed = MaskPattern::custom(vec![slot, MaskToken::Literal('-'), slot]);
+    assert_eq!(state.set_pattern(changed).formatted, "★-★");
+    assert_eq!(state.set_value("★-★").raw, "★★");
+    assert_eq!(state.set_value("★-!").raw, "");
 }
 
 #[test]

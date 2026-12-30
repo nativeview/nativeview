@@ -62,6 +62,12 @@ NSRect input_text_rect(NSRect bounds, CGRect content, CGFloat inset, NSFont *fon
     cell.nvContentBox = contentBox;                                                          \
     [self setNeedsDisplay:YES];                                                               \
   }                                                                                           \
+  -(BOOL)textView:(NSTextView *)editor shouldChangeTextInRange:(NSRange)range                \
+      replacementString:(NSString *)replacement {                                            \
+    id delegate = self.delegate;                                                             \
+    return ![delegate respondsToSelector:_cmd] ||                                            \
+           [delegate textView:editor shouldChangeTextInRange:range replacementString:replacement]; \
+  }                                                                                          \
   -(BOOL)acceptsFirstResponder {                                                              \
     return !self.refusesFirstResponder && self.isEnabled && self.isSelectable;               \
   }                                                                                           \

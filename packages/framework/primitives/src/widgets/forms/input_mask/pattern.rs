@@ -53,6 +53,11 @@ impl MaskSlotKind {
         }
     }
 
+    pub(super) fn accept_raw(self, ch: char) -> Option<char> {
+        self.accept(ch)
+            .or_else(|| self.is_case_output(ch).then_some(ch))
+    }
+
     // Case transforms can reject their own output. Require an actual
     // input that maps to this character before treating it as slot data.
     fn is_case_output(self, ch: char) -> bool {
@@ -209,25 +214,15 @@ impl MaskPattern {
     #[inline]
     #[must_use]
     pub fn slot_count(&self) -> usize {
-        self.tokens
-            .iter()
-            .filter(|t| matches!(t, MaskToken::Slot(_)))
-            .count()
+        self.slots().count()
     }
 
     /// Returns `true` when this mask has at least one slot and every slot is [`MaskSlotKind::Digit`].
     #[inline]
     #[must_use]
     pub fn is_digits_only(&self) -> bool {
-        let mut any = false;
-        for t in &self.tokens {
-            match t {
-                MaskToken::Slot(MaskSlotKind::Digit) => any = true,
-                MaskToken::Slot(_) => return false,
-                MaskToken::Literal(_) => {}
-            }
-        }
-        any
+        let mut slots = self.slots().peekable();
+        slots.peek().is_some() && slots.all(|kind| kind == MaskSlotKind::Digit)
     }
 
     /// Builds a clean placeholder hint string (e.g. `"(___) ___-____"` using `guide_char` or `'_'`).
@@ -244,20 +239,18 @@ impl MaskPattern {
         out
     }
 
-    /// Returns the `slot_idx`-th [`MaskSlotKind`], if any.
+    pub(super) fn slots(&self) -> impl Iterator<Item = MaskSlotKind> {
+        self.tokens.iter().filter_map(|token| match *token {
+            MaskToken::Slot(kind) => Some(kind),
+            MaskToken::Literal(_) => None,
+        })
+    }
+
+    /// Returns the `slot_idx`-th editable slot, if any.
     #[inline]
     #[must_use]
     pub fn slot_kind(&self, slot_idx: usize) -> Option<MaskSlotKind> {
-        let mut seen = 0usize;
-        for &tok in &self.tokens {
-            if let MaskToken::Slot(kind) = tok {
-                if seen == slot_idx {
-                    return Some(kind);
-                }
-                seen += 1;
-            }
-        }
-        None
+        self.slots().nth(slot_idx)
     }
 
     /// Extracts valid raw slot characters from arbitrary input text, skipping matching mask
@@ -269,30 +262,39 @@ impl MaskPattern {
 
     pub(super) fn extract_value(&self, input: &str, previous: &str) -> String {
         if self
-            .tokens
-            .iter()
-            .any(|token| matches!(token, MaskToken::Slot(MaskSlotKind::Custom(_))))
-            && let Some(raw) = self.read_display(input, previous)
+            .slots()
+            .any(|kind| matches!(kind, MaskSlotKind::Custom(_)))
         {
-            return raw;
+            // A literal may also be a valid normalized slot. Prefer raw when
+            // every character fits, and the display when separators add length.
+            let formatted_first = input.chars().nth(self.slot_count()).is_some();
+            if let Some(raw) = self
+                .read_normalized(input, previous, formatted_first)
+                .or_else(|| self.read_normalized(input, previous, !formatted_first))
+            {
+                return raw;
+            }
         }
         self.extract_raw_from_slot(input, 0)
     }
 
-    // Check the whole displayed prefix, including any separators and guides
-    // it reaches. Only override ordinary extraction if a slot actually needs
-    // its normalized output preserved. Otherwise a literal that is valid raw
-    // data (e.g. the first 1 of a numeric prefix) would be lost.
-    fn read_display(&self, input: &str, previous: &str) -> Option<String> {
+    // A parent can return either the display or the raw slots. Verify that layout
+    // up to capacity and preserve only proven outputs. Ordinary input still uses
+    // the literal disambiguation below (a leading 1 can itself be slot data).
+    fn read_normalized(&self, input: &str, previous: &str, formatted: bool) -> Option<String> {
+        let tokens = self
+            .tokens
+            .iter()
+            .filter(|token| formatted || matches!(token, MaskToken::Slot(_)));
         let mut previous = previous.chars();
         let mut raw = String::new();
         let mut transformed = false;
         let mut guided = false;
-        for (index, ch) in input.chars().enumerate() {
-            match *self.tokens.get(index)? {
+        for (&token, ch) in tokens.zip(input.chars()) {
+            match token {
                 MaskToken::Literal(c) if c == ch => {}
                 MaskToken::Literal(_) => return None,
-                MaskToken::Slot(_) if self.guide_char == Some(ch) => guided = true,
+                MaskToken::Slot(_) if formatted && self.guide_char == Some(ch) => guided = true,
                 MaskToken::Slot(_) if guided => return None,
                 MaskToken::Slot(kind) => {
                     let known = previous.next() == Some(ch);
@@ -394,21 +396,13 @@ impl MaskPattern {
         out
     }
 
-    /// Sanitizes an unmasked raw string against slot predicates in order.
+    /// Sanitizes raw input, including case outputs that a slot can produce.
     #[must_use]
     pub fn sanitize_raw(&self, raw_input: &str) -> String {
-        let mut clean = String::new();
-        let mut slot_idx = 0usize;
-        for ch in raw_input.chars() {
-            let Some(kind) = self.slot_kind(slot_idx) else {
-                break;
-            };
-            if let Some(accepted) = kind.accept(ch) {
-                clean.push(accepted);
-                slot_idx += 1;
-            }
-        }
-        clean
+        let mut input = raw_input.chars();
+        self.slots()
+            .map_while(|kind| input.find_map(|ch| kind.accept_raw(ch)))
+            .collect()
     }
 
     /// Evaluates completion/validation status for `raw`.

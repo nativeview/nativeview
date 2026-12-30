@@ -45,6 +45,117 @@ void test_return_in_field_editor() {
   CHECK(SelectionTestApp::batches.empty());
 }
 
+void test_submit_unchanged_over_limit_value() {
+  for (NSRange range : {NSMakeRange(0, 6), NSMakeRange(1, 2), NSMakeRange(6, 0)}) {
+    reset_app("123456");
+    SelectionTestApp::max_length = 4;
+    LiveInput live(121u);
+    NSTextView *editor = live.focus();
+    if (range.location) editor.selectedRange = range;
+    CHECK(NSEqualRanges(editor.selectedRange, range));
+    SelectionTestApp::batches.clear();
+    live.key(@"\r", kVK_Return);
+    expect_event(NV_TEXT_INPUT_EVENT_SUBMIT, "123456", 0u, 0u, __LINE__);
+    CHECK([editor.string isEqualToString:@"123456"] && SelectionTestApp::value == "123456");
+    CHECK(NSEqualRanges(editor.selectedRange, range));
+  }
+}
+
+void test_ime_commit_includes_repeated_characters() {
+  const auto commit = [](const char *before, NSRange selection, NSString *input, const char *accepted,
+                         const char *after, uint32_t caret, uint32_t limit = 0u) {
+    reset_app(before);
+    SelectionTestApp::max_length = limit;
+    LiveInput live(122u);
+    NSTextView *editor = live.focus();
+    editor.selectedRange = selection;
+    SelectionTestApp::batches.clear();
+    const NSRange automatic = NSMakeRange(NSNotFound, 0);
+    [editor setMarkedText:@"x" selectedRange:NSMakeRange(1, 0) replacementRange:automatic];
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "x");
+    [editor insertText:input replacementRange:automatic];
+    drain_editor_callbacks();
+    expect_commit(accepted, after, caret);
+    CHECK(SelectionTestApp::value == after);
+  };
+  commit("かな", NSMakeRange(1, 0), @"なに", "なに", "かなにな", 9);
+  commit("abc", NSMakeRange(1, 0), @"ba", "ba", "ababc", 3);
+  commit("東京", NSMakeRange(0, 2), @"東境", "東境", "東境", 6);
+  commit("abc", NSMakeRange(1, 0), @"bac", "ba", "ababc", 3, 5);
+}
+
+void test_limit_recounts_across_joined_suffix() {
+  reset_app("a👧");
+  SelectionTestApp::max_length = 2;
+  LiveInput live(123u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(1, 0);
+  SelectionTestApp::batches.clear();
+  [editor insertText:@"x👩\u200D" replacementRange:NSMakeRange(NSNotFound, 0)];
+  drain_editor_callbacks();
+  NSString *text = editor.string;
+  NSUInteger clusters = 0;
+  for (NSUInteger i = 0; i < text.length; i = NSMaxRange([text rangeOfComposedCharacterSequenceAtIndex:i])) ++clusters;
+  CHECK(clusters <= SelectionTestApp::max_length);
+  CHECK([text isEqualToString:@"a👧"] && SelectionTestApp::value == "a👧");
+  CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(1, 0)));
+  CHECK(SelectionTestApp::batches.empty());
+}
+
+void test_rejected_keystroke_preserves_undo() {
+  reset_app("12");
+  SelectionTestApp::max_length = 4;
+  LiveInput live(124u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(2, 0);
+  NSUndoManager *history = editor.undoManager;
+  SelectionTestApp::batches.clear();
+  live.key(@"3", kVK_ANSI_3);
+  expect_edit("123", 3);
+  live.key(@"4", kVK_ANSI_4);
+  expect_edit("1234", 4);
+  [editor breakUndoCoalescing];
+  CHECK(history.canUndo);
+  live.key(@"9", kVK_ANSI_9);
+  CHECK(SelectionTestApp::batches.empty() && [editor.string isEqualToString:@"1234"]);
+  CHECK(history == editor.undoManager && history.canUndo);
+  [history undo];
+  CHECK([editor.string isEqualToString:@"12"] && !history.canUndo && history.canRedo);
+  expect_edit("12", 2);
+  [history redo];
+  CHECK([editor.string isEqualToString:@"1234"] && !history.canRedo);
+  expect_edit("1234", 4);
+}
+
+void test_partially_accepted_edit_undo() {
+  for (bool marked : {false, true}) {
+    reset_app("12");
+    SelectionTestApp::max_length = 4;
+    LiveInput live(125u);
+    NSTextView *editor = live.focus();
+    editor.selectedRange = NSMakeRange(1, 0);
+    SelectionTestApp::batches.clear();
+    const NSRange automatic = NSMakeRange(NSNotFound, 0);
+    if (marked) {
+      [editor setMarkedText:@"abc" selectedRange:NSMakeRange(3, 0) replacementRange:automatic];
+      expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "abc");
+    }
+    [editor insertText:@"345" replacementRange:automatic];
+    drain_editor_callbacks();
+    if (marked) expect_commit("34", "1342", 3);
+    else expect_edit("1342", 3);
+    CHECK([editor.string isEqualToString:@"1342"]);
+    NSUndoManager *history = editor.undoManager;
+    CHECK(history.canUndo);
+    [history undo];
+    CHECK([editor.string isEqualToString:@"12"] && history.canRedo);
+    expect_edit("12", 1);
+    [history redo];
+    CHECK([editor.string isEqualToString:@"1342"]);
+    expect_edit("1342", 3);
+  }
+}
+
 void test_tab_reselects_only_field() {
   for (bool multiline : {false, true}) {
     reset_app("abc");
@@ -152,6 +263,11 @@ void test_max_length_preserves_unedited_text() {
   paste(@"29");
   expect_edit("1223", 2u);
   CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(2u, 0u)));
+  // Only a short prefix of a large paste can fit.
+  [editor selectAll:nil];
+  SelectionTestApp::batches.clear();
+  paste([@"a" stringByPaddingToLength:2048 withString:@"b" startingAtIndex:0]);
+  expect_edit("abbb", 4);
   [pasteboard releaseGlobally];
 }
 

@@ -203,6 +203,8 @@ fn transformed_parent_writes_update_the_controlled_display_and_slot_data() {
         ("AB-C", "AB-C", "ABC"),
         ("ab", "AB", "AB"),
         ("", "", ""),
+        ("ABCD", "AB-CD", "ABCD"),
+        ("AB-CDE", "AB-CD", "ABCD"),
         ("AB-CD", "AB-CD", "ABCD"),
         ("12-3", "", ""),
         ("AB-c", "AB-C", "ABC"),
