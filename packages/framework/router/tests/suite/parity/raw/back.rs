@@ -207,3 +207,25 @@ fn only_the_primary_button_goes_back() {
         assert!(s.home.get(), "{kind:?}");
     }
 }
+
+#[test]
+fn coalesced_flicks_dismiss_a_sheet_or_drawer() {
+    for kind in [RoutePresentation::Sheet, RoutePresentation::Drawer] {
+        for group in [1u64, 2, 4, 16] {
+            let mut s = Scene::new(kind, Screen::Card, NV_POINTER_TYPE_MOUSE);
+            let mut sample = |event, i: u64| {
+                let d = i as f32 * 1.5;
+                let at = if kind == RoutePresentation::Sheet { (200., 100. + d) } else { (300. - d, 200.) };
+                let us = 2_000_000 + i / group * group * 1_000;
+                deliver(&mut s.hand.rt, (NV_POINTER_TYPE_MOUSE, 1), 0, event, at, us);
+            };
+            sample(PointerDown, 0);
+            for i in 1..=32 {
+                sample(PointerMove, i);
+            }
+            sample(PointerUp, 32);
+            s.hand.frames(60);
+            assert!(s.home.get(), "{kind:?} group={group}");
+        }
+    }
+}

@@ -1,4 +1,4 @@
-//! Only a completed exit may switch the page. A different gesture starts from its own position.
+//! A committed swipe owns one Back unless the application explicitly withdraws it.
 use super::*;
 use nativeview_abi::{FrameId, LayoutEventInput, PointerEventInput};
 use nativeview_reactive::{ScopeActivity, ScopeId, current_scope_id, set_scope_activity};
@@ -92,6 +92,13 @@ impl Slide {
             self.step();
         }
         assert_eq!(self.calls.get(), count);
+        self.surface.run_in_runtime(|| self.can_go_back.set(true));
+        self.flush();
+        self.pointer(PointerDown, 6., 2_000_000);
+        self.pointer(PointerMove, 206., 2_201_000);
+        self.pointer(PointerUp, 206., 2_401_000);
+        for _ in 0..60 { self.step() }
+        assert_eq!(self.calls.get(), count + 1);
     }
 }
 
@@ -103,10 +110,10 @@ fn disabling_back_aborts_an_exit() {
 }
 
 #[test]
-fn changing_config_aborts_an_exit() {
+fn changing_config_completes_an_exit_once() {
     let s = Slide::exiting();
     s.surface.run_in_runtime(|| s.gesture.set_config(EdgeSwipeConfig::new().edge_width(40.)));
-    s.assert_idle(0);
+    s.assert_idle(1);
 }
 
 #[test]
@@ -115,13 +122,36 @@ fn a_new_predictive_gesture_replaces_an_exit() {
     s.surface.run_in_runtime(|| s.gesture.apply_external_progress(0., true));
     s.flush();
     assert_eq!(s.x(), 0.);
-    assert_eq!(s.calls.get(), 0);
+    assert_eq!(s.calls.get(), 1);
     s.surface.run_in_runtime(|| s.gesture.apply_external_progress(0.25, true));
     s.flush();
     assert_eq!(s.x(), 100.);
     s.surface.run_in_runtime(|| s.gesture.cancel());
     for _ in 0..60 { s.step() }
-    s.assert_idle(0);
+    s.assert_idle(1);
+}
+
+#[test]
+fn a_predictive_start_and_cancel_in_one_batch_cannot_drop_the_committed_back() {
+    let s = Slide::exiting();
+    s.surface.run_in_runtime(|| {
+        s.gesture.apply_external_progress(0., true);
+        s.gesture.cancel();
+    });
+    s.assert_idle(1);
+}
+
+#[test]
+fn interrupting_a_drag_or_return_spring_never_commits() {
+    for returning in [false, true] {
+        let mut s = Slide::drag();
+        if returning {
+            s.pointer(PointerUp, 56., 501_000);
+            s.step();
+        }
+        s.surface.run_in_runtime(|| s.gesture.set_config(EdgeSwipeConfig::new().edge_width(40.)));
+        s.assert_idle(0);
+    }
 }
 
 #[test]
@@ -129,8 +159,9 @@ fn a_suspended_exit_cannot_resume_on_a_different_page() {
     let mut s = Slide::exiting();
     s.surface.run_in_runtime(|| set_scope_activity(s.scope, ScopeActivity::Suspended));
     for _ in 0..10 { s.step() }
+    assert_eq!(s.calls.get(), 1);
     s.surface.run_in_runtime(|| set_scope_activity(s.scope, ScopeActivity::Active));
-    s.assert_idle(0);
+    s.assert_idle(1);
 }
 
 #[test]

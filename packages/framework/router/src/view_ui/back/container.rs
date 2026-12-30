@@ -2,13 +2,13 @@
 use nativeview_abi::InteractionEvent;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Overflow;
-use nativeview_view::{AnyView, Node};
+use nativeview_view::{AnyView, Node, table_fn};
 
 use crate::gesture::{DragAxis, EdgeSwipeOutcome};
 use crate::RoutePresentation;
 use crate::view_ui::contact::{Contact, Recognizer};
 use crate::view_ui::retention::SPLIT_BREAKPOINT_PX;
-use super::{BackGestureState, store_has_close_owning_overlay};
+use super::BackGestureState;
 
 pub(in crate::view_ui) fn container(
     gesture: BackGestureState,
@@ -24,6 +24,9 @@ pub(in crate::view_ui) fn container(
                 .width_pct(100.0)
                 .height_pct(100.0),
         )
+        .with(table_fn(move |_, node| {
+            gesture.tracking.with_mut(|state| state.viewport = node);
+        }))
         .on_layout(move |ev_cx| {
             let ev = ev_cx.event();
             gesture.set_viewport_rect(ev.x(), ev.y(), ev.width(), ev.height());
@@ -45,7 +48,9 @@ pub(in crate::view_ui) fn container(
                 }
                 return;
             }
-            if !can_pop() || store_has_close_owning_overlay(ev_cx.store()) {
+            if !can_pop()
+                || !gesture.handlers.allows_pointer(gesture.scope, ev_cx.store(), ev_cx.current_target())
+            {
                 return;
             }
             let ev = ev_cx.event();
@@ -80,6 +85,19 @@ pub(in crate::view_ui) fn container(
                 return;
             }
             if !moved.accepts_move(ev_cx) {
+                // Keep the time anchor even while the scroll arena still has
+                // first refusal. This does not start or capture the drag.
+                if moved.owns(ev_cx) {
+                    let ev = ev_cx.event();
+                    gesture.tracking.with_mut(|t| {
+                        let x = ev.x() - t.bounds.0;
+                        if t.presentation.is_armed() {
+                            t.presentation.update_velocity(x, ev.y() - t.bounds.1, ev.timestamp().0);
+                        } else {
+                            t.swipe.update_velocity(x, ev.timestamp().0);
+                        }
+                    });
+                }
                 return;
             }
             let ev = ev_cx.event();
@@ -109,7 +127,7 @@ pub(in crate::view_ui) fn container(
                 return;
             }
             if lifted.is_lost(ev_cx) || !can_pop()
-                || store_has_close_owning_overlay(ev_cx.store())
+                || !gesture.handlers.allows_pointer(gesture.scope, ev_cx.store(), ev_cx.current_target())
             {
                 lifted.give_up(ev_cx);
                 return;

@@ -5,10 +5,13 @@
 //! move, commit, and cancel transitions so it can run directly inside `PointerMove` handlers
 //! without triggering allocations or interfering with vertical scrolling near the screen edge.
 
-mod presentation;
 mod page;
+mod presentation;
+mod velocity;
+
 pub use page::PageSwipe;
 pub(crate) use presentation::{DragAxis, PresentationDrag};
+use velocity::DragVelocity;
 
 /// Configuration for [`InteractiveBackGesture`] edge-band detection, axis locking, commit
 /// thresholds, RTL mirroring, and underlay parallax.
@@ -184,12 +187,10 @@ pub struct InteractiveBackGesture {
     pointer_id: u32,
     start_x: f32,
     start_y: f32,
-    last_x: f32,
-    last_timestamp_us: u64,
+    velocity: DragVelocity,
     viewport_width: f32,
     initial_progress: f32,
     progress: f32,
-    velocity_dp_s: f32,
     pub(crate) release: (f32, f32),
 }
 
@@ -210,12 +211,10 @@ impl InteractiveBackGesture {
             pointer_id: 0,
             start_x: 0.0,
             start_y: 0.0,
-            last_x: 0.0,
-            last_timestamp_us: 0,
+            velocity: DragVelocity::new(0.0, 0),
             viewport_width: 0.0,
             initial_progress: 0.0,
             progress: 0.0,
-            velocity_dp_s: 0.0,
             release: (0.0, 0.0),
         }
     }
@@ -257,7 +256,7 @@ impl InteractiveBackGesture {
     /// Returns the latest smoothed horizontal velocity toward pop in `dp/s`.
     #[inline]
     pub const fn velocity_dp_s(&self) -> f32 {
-        self.velocity_dp_s
+        self.velocity.speed
     }
 
     /// Computes [`EdgeSwipeVisual`] for the current progress and viewport width.
@@ -295,11 +294,9 @@ impl InteractiveBackGesture {
         self.pointer_id = 0;
         self.start_x = 0.0;
         self.start_y = 0.0;
-        self.last_x = 0.0;
-        self.last_timestamp_us = 0;
+        self.velocity = DragVelocity::default();
         self.initial_progress = 0.0;
         self.progress = 0.0;
-        self.velocity_dp_s = 0.0;
     }
 
     /// Handles a `PointerDown` event at `(x, y)` inside a viewport of `viewport_width` dp.
@@ -356,12 +353,10 @@ impl InteractiveBackGesture {
         self.pointer_id = pointer_id;
         self.start_x = x;
         self.start_y = y;
-        self.last_x = x;
-        self.last_timestamp_us = timestamp_us;
+        self.velocity = DragVelocity::new(x, timestamp_us);
         self.viewport_width = viewport_width;
         self.initial_progress = init_p;
         self.progress = init_p;
-        self.velocity_dp_s = 0.0;
         EdgeSwipeOutcome::Pending
     }
 
@@ -446,8 +441,8 @@ impl InteractiveBackGesture {
         // Require positive progress to avoid committing an accidental zero-distance flick.
         let commit = self.progress > 0.0
             && (self.progress >= progress_threshold
-                || (velocity_threshold > 0.0 && self.velocity_dp_s >= velocity_threshold));
-        self.release = (self.progress, self.velocity_dp_s);
+                || (velocity_threshold > 0.0 && self.velocity.speed >= velocity_threshold));
+        self.release = (self.progress, self.velocity.speed);
         self.reset();
         if commit {
             EdgeSwipeOutcome::Committed
@@ -492,61 +487,14 @@ impl InteractiveBackGesture {
         };
         self.phase = EdgeSwipePhase::Dragging;
         self.progress = clamp_unit(progress);
-        self.velocity_dp_s = 0.0;
+        self.velocity = DragVelocity::default();
         EdgeSwipeOutcome::Updated(self.visual())
     }
 
     #[inline]
-    fn update_velocity(&mut self, x: f32, timestamp_us: u64) {
-        sample_velocity(
-            &mut self.last_x,
-            &mut self.last_timestamp_us,
-            &mut self.velocity_dp_s,
-            x,
-            timestamp_us,
-            self.config.rtl,
-        );
+    pub(crate) fn update_velocity(&mut self, x: f32, timestamp_us: u64) {
+        self.velocity.sample(x, timestamp_us, self.config.rtl);
     }
-}
-
-/// All navigation drags use the host's microsecond samples. A stationary lift is
-/// the end of the last movement, so only a pause should erase its velocity.
-fn sample_velocity(
-    last: &mut f32,
-    last_us: &mut u64,
-    velocity: &mut f32,
-    pos: f32,
-    us: u64,
-    flipped: bool,
-) {
-    let Some(elapsed) = us.checked_sub(*last_us) else { return };
-    let config = nativeview_physics::VelocityTrackerConfig::DRAG;
-    if !pos.is_finite() {
-        return;
-    }
-    if elapsed > config.pause_reset_ms.as_u64() * 1_000 {
-        *velocity = 0.;
-    } else if pos == *last {
-        return;
-    } else {
-        let delta = if flipped { *last - pos } else { pos - *last };
-        // Momentum belongs to one direction only. Even a coalesced reversal
-        // at the same timestamp must retire the previous fling.
-        if delta * *velocity < 0. {
-            *velocity = 0.;
-        }
-        if elapsed > 0 {
-            let instantaneous = (delta * 1_000_000. / elapsed as f32)
-                .clamp(-config.max_velocity, config.max_velocity);
-            *velocity = if *velocity == 0. {
-                instantaneous
-            } else {
-                config.alpha * instantaneous + (1. - config.alpha) * *velocity
-            };
-        }
-    }
-    *last = pos;
-    *last_us = us;
 }
 
 #[inline]

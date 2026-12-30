@@ -1,5 +1,7 @@
 //! A signal-owned page under real layout and the same raw input as the routed screens.
 mod background;
+mod coalescing;
+mod overlays;
 mod interruption;
 mod ownership;
 

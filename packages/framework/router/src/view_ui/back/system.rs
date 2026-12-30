@@ -3,43 +3,25 @@
 use nativeview_abi::{CLOSE_KEY_GO_BACK, InteractionEvent};
 use nativeview_app::use_direct_host;
 use nativeview_reactive::{
-    Callback, LocalSignal, Memo, ReadSignal, ScopeId, Signal, StoredValue, create_child_scope,
-    current_scope_id, dispose_scope_with_payload, in_scope, on_cleanup, on_node_cleanup,
-    parent_scope_of, provide_context, try_use_context, use_is_active,
+    Callback, LocalSignal, Memo, ReadSignal, ScopeId, Signal, StoredValue, catch_boundary_panic,
+    create_child_scope, current_scope_id, dispose_scope_with_payload, in_scope, on_cleanup,
+    on_node_cleanup, parent_scope_of, provide_context, throw_error, try_use_context, use_is_active,
 };
-use nativeview_store::{NodeStore, NvTable};
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Display, Overlay, OverlayFlags, OverlayLayer};
-use nativeview_view::{ChildTarget, MountCx, Node, Show, View, on_reconcile_end};
+use nativeview_tables::tables::Display;
+use nativeview_view::{ChildTarget, Modifier, MountCx, Node, Show, View, on_reconcile_end};
 
 use super::BackGestureState;
 use crate::{EdgeSwipeOutcome, NavigationError, Navigator, Routable, try_use_is_focused};
 use crate::view_ui::closing::quit;
+use crate::view_ui::contact::Recognizer;
 use crate::view_ui::navigation::BackLayers;
-
-/// Returns `true` when any live, connected top-layer [`Overlay`] currently owns close requests
-/// (`Escape` / `GoBack`), so the router yields Back to static `#0 CloseRequestAction` first.
-pub(in crate::view_ui) fn store_has_close_owning_overlay(store: &NodeStore) -> bool {
-    let Some(storage) = store.table_storage(Overlay::slot()) else {
-        return false;
-    };
-    storage.owners.iter().any(|&id| {
-        if !store.is_live(id) || !store.is_connected(id) {
-            return false;
-        }
-        store.try_row::<Overlay>(id).is_some_and(|ov| {
-            let flags = ov.options();
-            flags.contains(OverlayFlags::OPEN)
-                && (flags.closes_on_escape() || ov.layer() == OverlayLayer::Modal
-                    || (ov.layer() == OverlayLayer::Menu && !flags.contains(OverlayFlags::MANUAL)))
-                && !nativeview_engine::semantics::is_subtree_inert(store, id)
-        })
-    })
-}
 
 #[derive(Clone, Copy)]
 struct Target {
     gesture: BackGestureState,
+    system: bool,
     active: ReadSignal<bool>,
     can_go_back: Memo<bool>,
     owner: Option<Signal<u64>>,
@@ -48,23 +30,16 @@ struct Target {
 
 impl Target {
     fn available(self) -> bool {
-        self.active.try_read().unwrap_or(false) && self.can_go_back.try_read().unwrap_or(false)
+        self.system && self.active.try_read().unwrap_or(false)
+            && self.can_go_back.try_read().unwrap_or(false)
     }
-}
-
-/// Predictive callbacks have no event context. Keep the last reconciled
-/// overlay decision next to the surface's live modal/drawer ordering.
-#[derive(Default)]
-struct Surface {
-    layers: BackLayers,
-    overlay: bool,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Handlers {
     root: ScopeId,
     targets: LocalSignal<Vec<Target>>,
-    surface: StoredValue<Surface>,
+    layers: StoredValue<BackLayers>,
 }
 
 impl Handlers {
@@ -72,27 +47,60 @@ impl Handlers {
         Self {
             root,
             targets: LocalSignal::new_in_scope(root, Vec::new()),
-            surface: StoredValue::new_in_scope(root, Surface::default()),
+            layers: StoredValue::new_in_scope(root, BackLayers::default()),
         }
     }
 
+    pub(super) fn allows_pointer(
+        self, scope: ScopeId, store: &NodeStore, viewport: NodeId,
+    ) -> bool {
+        self.layers.with(|layers| {
+            layers.allows(scope, None) && !layers.overlays(store).blocks(viewport, false)
+        })
+    }
+
     fn current(self) -> Option<Target> {
-        let surface = self.surface.try_read().ok()?;
+        let layers = self.layers.try_read().ok()?;
         self.targets.try_with(|targets| {
             targets.iter().rev().copied().find(|t| {
-                t.available() && surface.layers.allows(t.gesture.scope, t.owner)
+                t.available() && layers.allows(t.gesture.scope, t.owner)
+                    && t.gesture.tracking.try_with(|state| !state.covered).unwrap_or(false)
             })
         }).ok().flatten()
     }
 
     fn observe(self, store: &NodeStore) {
-        let overlay = store_has_close_owning_overlay(store);
-        let _ = self.surface.try_write(|s| s.overlay = overlay);
+        // A predictive sample has no event context. Cache the same top-layer
+        // decision for each viewport after the store settles, including reparenting.
+        let layers = self.layers.read();
+        let overlays = layers.overlays(store);
+        let _ = self.targets.try_with_untracked(|targets| {
+            for target in targets {
+                let gesture = target.gesture;
+                let covered = gesture.tracking.try_write(|state| {
+                    state.covered = overlays.blocks(state.viewport, false);
+                    state.covered
+                });
+                // Losing the page to a new overlay ends the whole contact,
+                // even if the overlay disappears again before the lift.
+                if (covered.unwrap_or(false) || !layers.allows(gesture.scope, None))
+                    && gesture.dragging().is_some()
+                {
+                    gesture.reset();
+                }
+            }
+        });
         if let Some(old) = self.previewing()
-            && (overlay || self.current().is_none_or(|t| t.gesture.active != old.active))
+            && self.current().is_none_or(|t| t.gesture.active != old.active)
         {
             old.reset();
         }
+    }
+
+    fn remove(self, gesture: BackGestureState) {
+        let _ = self.targets.try_write(|items| {
+            items.retain(|t| t.gesture.active != gesture.active);
+        });
     }
 
     fn previewing(self) -> Option<BackGestureState> {
@@ -110,8 +118,7 @@ impl Handlers {
     }
 
     pub(super) fn progress(self, progress: f32, allowed: bool) -> EdgeSwipeOutcome {
-        let blocked = self.surface.try_with(|s| s.overlay).unwrap_or(true);
-        let target = self.current().filter(|_| !blocked && allowed && progress.is_finite());
+        let target = self.current().filter(|_| allowed && progress.is_finite());
         let Some(target) = target else {
             return if self.cancel_preview() {
                 EdgeSwipeOutcome::Cancelled
@@ -124,7 +131,36 @@ impl Handlers {
         {
             old.reset();
         }
+        // A start and cancellation may arrive without a render between them.
+        // Settle an earlier commit before the new gesture can take its place.
+        if !target.gesture.is_external()
+            && let Some(start) = target.gesture.tracking.with(|s| s.before_preview)
+        {
+            let _ = start.try_call(());
+            if !target.available() {
+                return EdgeSwipeOutcome::Ignored;
+            }
+        }
         target.gesture.preview(progress)
+    }
+}
+
+impl BackGestureState {
+    /// The listener and frame clock can outlive a page or run in a different
+    /// scope. Deliver failures to the same boundary as a local page event.
+    pub(in crate::view_ui) fn dispatch_back(self, invoke: impl FnOnce() -> bool) -> bool {
+        if !self.tracking.is_alive() {
+            return false;
+        }
+        in_scope(self.scope, || match catch_boundary_panic(invoke) {
+            Ok(handled) => handled,
+            Err(error) => {
+                self.reset();
+                self.handlers.remove(self);
+                throw_error(error);
+                true
+            }
+        })
     }
 }
 
@@ -207,25 +243,24 @@ impl View for SystemBackBridge {
         provide_context(self);
         let gesture = self.gesture;
         let handlers = gesture.handlers;
-        if self.enabled {
+        if self.enabled || gesture.edge_swipe_enabled {
+            // A custom shell can handle Back even without mounting an outlet.
+            gesture.tracking.with_mut(|state| state.viewport = target.parent(cx));
             let item = Target {
                 gesture,
+                system: self.enabled,
                 active: use_is_active(),
                 owner: self.owner,
                 can_go_back: self.can_go_back,
                 invoke: self.invoke,
             };
             let _ = handlers.targets.try_write(|items| items.push(item));
-            on_cleanup(move || {
-                let _ = handlers.targets.try_write(|items| {
-                    items.retain(|t| t.gesture.active != gesture.active);
-                });
-            });
+            on_cleanup(move || handlers.remove(gesture));
         }
         if current_scope_id() != handlers.root {
             return;
         }
-        handlers.surface.with_mut(|s| s.layers = BackLayers::for_surface(cx));
+        handlers.layers.set(BackLayers::for_surface(cx));
         // A sleeping root cannot unmount its own listener. The surface owns
         // this observer until the navigation tree goes away.
         let Some(observer) = create_child_scope(ScopeId::ROOT) else { return };
@@ -234,7 +269,11 @@ impl View for SystemBackBridge {
                 dispose_scope_with_payload(observer, payload);
             }
         });
-        in_scope(observer, || handlers.listener().mount(cx, target));
+        in_scope(observer, || {
+            // Pointer-only boundaries also yield to layers opened mid-drag.
+            on_reconcile_end(move |tx, _| handlers.observe(tx.store())).apply(cx, NodeId::ROOT);
+            handlers.listener().mount(cx, target);
+        });
     }
 }
 
@@ -248,12 +287,10 @@ impl Handlers {
             Node::new()
                 .style(TypedStyle::new().display(Display::None))
                 .global_key_target(true)
-                .with(on_reconcile_end(move |tx, _| self.observe(tx.store())))
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     let e = cx.event();
                     if e.key() != CLOSE_KEY_GO_BACK || e.repeat() || e.is_composing()
                         || e.meta() || e.ctrl() || e.alt() || e.shift()
-                        || store_has_close_owning_overlay(cx.store())
                     {
                         return;
                     }
@@ -261,7 +298,7 @@ impl Handlers {
                     t.gesture.cancel_ancestors();
                     let interactive = t.gesture.is_external();
                     t.gesture.cancel();
-                    if t.invoke.try_call(interactive).unwrap_or(false) {
+                    if t.gesture.dispatch_back(|| t.invoke.try_render(interactive).unwrap_or(false)) {
                         cx.prevent_default();
                         cx.stop_propagation();
                     }

@@ -68,9 +68,18 @@ impl PageMotion {
         })
     }
 
-    fn abort(self) {
-        self.exiting.set_if_changed(false);
+    /// The decision is made on release. Only an explicit withdrawal of
+    /// can_go_back can revoke it. Take the decision before running user code.
+    fn finish_exit(self) {
+        if self.exiting.set_if_changed(false) && self.can_go_back.get() {
+            let gesture = self.motion.with(|m| m.slide.gesture);
+            gesture.dispatch_back(|| self.on_back.try_render(()).is_some());
+        }
+    }
+
+    fn stop(self) {
         self.motion.with_mut(Motion::stop);
+        self.finish_exit();
     }
 
     pub(in crate::view_ui) fn available(self) -> bool {
@@ -89,19 +98,17 @@ impl PageMotion {
         // A key press or a replacement with no underlay changes the foreground
         // immediately. Never play the old drag's return spring over that page.
         if !interactive || !self.has_preview || config.reduced_motion {
-            self.abort();
-            return self.on_back.try_call(()).is_some();
+            self.stop();
+            return self.on_back.try_render(()).is_some();
         }
         if !self.update(Page::Previous) {
-            return self.on_back.try_call(()).is_some();
+            return self.on_back.try_render(()).is_some();
         }
         self.exiting.set(true);
         self.motion.with_mut(|motion| motion.set_on_settle(move |interrupted| {
-            self.exiting.set(false);
-            if !interrupted && !gesture.is_active() && config == gesture.config.peek()
-                && self.can_go_back.get()
-            {
-                let _ = self.on_back.try_call(());
+            // stop() completes interruptions after releasing the motion borrow.
+            if !interrupted {
+                self.finish_exit();
             }
         }));
         true
@@ -124,18 +131,25 @@ pub(in crate::view_ui) fn preview(
         on_back,
         has_preview: previous.is_some(),
     };
-    on_deactivate(move || pages.abort());
+    if pages.has_preview {
+        gesture.before_preview(move || {
+            if pages.exiting.peek() {
+                pages.stop();
+            }
+        });
+    }
+    on_deactivate(move || pages.stop());
     let last = std::cell::Cell::new(gesture.config.peek());
     create_effect(move || {
-        let active = gesture.is_active();
+        let _ = gesture.is_active();
         let config = gesture.config.get();
         let enabled = can_go_back.get();
         untrack(|| {
             if !enabled {
                 gesture.cancel_contact();
             }
-            if last.replace(config) != config || !enabled || (active && pages.exiting.peek()) {
-                pages.abort();
+            if last.replace(config) != config || !enabled {
+                pages.stop();
             }
             if enabled && !pages.exiting.peek() {
                 pages.update(Page::Current);

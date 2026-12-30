@@ -133,7 +133,7 @@ impl PageSwipe {
         }
         let width = self.drag.span;
         let spec = DecaySpec::apple();
-        let velocity = (self.direction() * self.drag.velocity_dp_s)
+        let velocity = (self.direction() * self.drag.velocity_dp_s())
             .clamp(-spec.max_velocity, spec.max_velocity);
         let target = self.spring.target;
         let origin = self.origin.clamp(0., self.last as f32);

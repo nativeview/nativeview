@@ -1,5 +1,6 @@
 //! A navigation boundary owns a gesture, its viewport, and its place in system Back order.
 mod container;
+mod overlay;
 mod standalone;
 mod system;
 
@@ -16,7 +17,8 @@ use system::Handlers;
 
 pub(super) use container::container;
 pub use standalone::EdgeSwipeBack;
-pub(super) use system::{Preview, SystemBackBridge, store_has_close_owning_overlay};
+pub(super) use overlay::Overlays;
+pub(super) use system::{Preview, SystemBackBridge};
 
 /// Default fallback viewport width (dp) used when an edge-swipe starts before the first
 /// `LayoutEvent::Layout` notification has been delivered.
@@ -29,6 +31,9 @@ struct Tracking {
     presentation: PresentationDrag,
     bounds: (f32, f32, f32, f32),
     external: bool,
+    viewport: nativeview_store::NodeId,
+    covered: bool,
+    before_preview: Option<nativeview_reactive::Callback<()>>,
     inflight: f32,
     parent: Option<BackGestureState>,
 }
@@ -80,6 +85,9 @@ impl BackGestureState {
                 presentation: PresentationDrag::default(),
                 bounds: (0.0, 0.0, FALLBACK_VIEWPORT_WIDTH_DP, 0.0),
                 external: false,
+                viewport: nativeview_store::NodeId::NULL,
+                covered: false,
+                before_preview: None,
                 inflight: 0.0,
                 parent,
             }),
@@ -218,6 +226,11 @@ impl BackGestureState {
         self.handlers.progress(progress, can_pop)
     }
 
+    pub(in crate::view_ui) fn before_preview(self, action: impl Fn() + 'static) {
+        let cb = nativeview_reactive::Callback::new_in_scope(self.scope, move |()| action());
+        self.tracking.with_mut(|state| state.before_preview = Some(cb));
+    }
+
     fn preview(self, progress: f32) -> EdgeSwipeOutcome {
         if !self.is_external() {
             self.cancel_ancestors();
@@ -255,7 +268,7 @@ impl BackGestureState {
             EdgeSwipeOutcome::Updated(vis) => {
                 let speed = self.tracking.with(|t| {
                     if t.presentation.dragging {
-                        t.presentation.velocity_dp_s
+                        t.presentation.velocity_dp_s()
                     } else {
                         t.swipe.velocity_dp_s()
                     }

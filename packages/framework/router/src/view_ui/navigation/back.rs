@@ -1,17 +1,18 @@
 //! Surface-scoped ordering for transient drawer close targets.
 
-use nativeview_abi::{InteractionEvent, is_close_request_key};
+use nativeview_abi::{CLOSE_KEY_GO_BACK, InteractionEvent, is_close_request_key};
 use nativeview_reactive::{
     Memo, ScopeId, Signal, current_scope_id, is_scope_active, on_cleanup, parent_scope_of,
     try_use_context,
 };
+use nativeview_store::{NodeId, NodeStore};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_view::{Modifier, MountCx, Node, Show, View};
 use std::{cell::RefCell, rc::Rc};
 
 use super::DrawerController;
-use crate::view_ui::back::{Preview, store_has_close_owning_overlay};
+use crate::view_ui::back::{Overlays, Preview};
 
 /// Global keys normally dispatch in registration order. A displayed router
 /// modal owns Back before an overlay drawer, then the active stack handles it.
@@ -21,8 +22,14 @@ enum Layer {
     Drawer(DrawerController),
 }
 
+#[derive(Default)]
+struct Layers {
+    entries: Vec<(ScopeId, Layer)>,
+    scratch: Vec<NodeId>,
+}
+
 #[derive(Clone, Default)]
-pub(crate) struct BackLayers(Rc<RefCell<Vec<(ScopeId, Layer)>>>);
+pub(crate) struct BackLayers(Rc<RefCell<Layers>>);
 
 /// Register the actual modal view, including modals opened after a drawer.
 pub(crate) struct ModalBack(pub Signal<u64>);
@@ -44,17 +51,21 @@ impl BackLayers {
             .unwrap_or_default()
     }
 
+    pub(in crate::view_ui) fn overlays<'a>(&self, store: &'a NodeStore) -> Overlays<'a> {
+        Overlays::new(store, &mut self.0.borrow_mut().scratch)
+    }
+
     fn register(&self, layer: Layer) -> ScopeId {
         let id = current_scope_id();
-        self.0.borrow_mut().push((id, layer));
+        self.0.borrow_mut().entries.push((id, layer));
         let layers = self.clone();
-        on_cleanup(move || layers.0.borrow_mut().retain(|&(scope, _)| scope != id));
+        on_cleanup(move || layers.0.borrow_mut().entries.retain(|&(scope, _)| scope != id));
         id
     }
 
     fn top(&self) -> Option<(ScopeId, Layer)> {
         let mut overlay = None;
-        for &(id, layer) in self.0.borrow().iter().rev() {
+        for &(id, layer) in self.0.borrow().entries.iter().rev() {
             if !is_scope_active(id) {
                 continue;
             }
@@ -102,7 +113,7 @@ impl BackLayers {
                         || e.meta()
                         || e.shift()
                         || order.top().map(|(scope, _)| scope) != Some(id)
-                        || store_has_close_owning_overlay(cx.store())
+                        || order.overlays(cx.store()).blocks(cx.current_target(), e.key() != CLOSE_KEY_GO_BACK)
                     {
                         return;
                     }

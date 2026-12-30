@@ -1,6 +1,6 @@
 //! Zero-allocation drag recognizer for `RoutePresentation::Sheet` and `RoutePresentation::Drawer`.
 
-use super::{EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, clamp_unit};
+use super::{DragVelocity, EdgeSwipeConfig, EdgeSwipeOutcome, EdgeSwipeVisual, clamp_unit};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DragAxis {
@@ -18,10 +18,8 @@ pub(crate) struct PresentationDrag {
     pub(super) pointer_id: u32,
     pub(super) start_x: f32,
     start_y: f32,
-    last_pos: f32,
-    last_ts_us: u64,
+    velocity: DragVelocity,
     pub(super) span: f32,
-    pub(crate) velocity_dp_s: f32,
     pub(crate) release: (f32, f32),
 }
 
@@ -29,7 +27,7 @@ impl PresentationDrag {
     pub(crate) fn reset(&mut self) {
         self.axis = None;
         self.dragging = false;
-        self.velocity_dp_s = 0.0;
+        self.velocity = DragVelocity::default();
     }
 
     pub(crate) fn is_armed(&self) -> bool {
@@ -67,14 +65,13 @@ impl PresentationDrag {
         self.pointer_id = pointer_id;
         self.start_x = x;
         self.start_y = y;
-        self.last_pos = if matches!(axis, DragAxis::SheetDown) {
+        let pos = if matches!(axis, DragAxis::SheetDown) {
             y
         } else {
             x
         };
-        self.last_ts_us = ts_us;
+        self.velocity = DragVelocity::new(pos, ts_us);
         self.span = span;
-        self.velocity_dp_s = 0.0;
         EdgeSwipeOutcome::Pending
     }
 
@@ -92,16 +89,14 @@ impl PresentationDrag {
         }
     }
 
-    fn step_velocity(&mut self, pos: f32, ts_us: u64) {
+    pub(crate) fn velocity_dp_s(&self) -> f32 {
+        self.velocity.speed
+    }
+
+    pub(crate) fn update_velocity(&mut self, x: f32, y: f32, ts_us: u64) {
         let flipped = matches!(self.axis, Some(DragAxis::DrawerLeading { rtl: false }));
-        super::sample_velocity(
-            &mut self.last_pos,
-            &mut self.last_ts_us,
-            &mut self.velocity_dp_s,
-            pos,
-            ts_us,
-            flipped,
-        );
+        let pos = if self.axis == Some(DragAxis::SheetDown) { y } else { x };
+        self.velocity.sample(pos, ts_us, flipped);
     }
 
     pub(crate) fn move_ptr(
@@ -119,11 +114,7 @@ impl PresentationDrag {
             return EdgeSwipeOutcome::Ignored;
         };
         let (primary, cross) = self.delta_along(x, y);
-        let pos = if matches!(axis, DragAxis::SheetDown) {
-            y
-        } else {
-            x
-        };
+        self.update_velocity(x, y, ts_us);
         if !self.dragging {
             let primary = if axis == DragAxis::Horizontal {
                 primary.abs()
@@ -139,7 +130,6 @@ impl PresentationDrag {
             }
             self.dragging = true;
         }
-        self.step_velocity(pos, ts_us);
         let p = clamp_unit(primary / self.span);
         EdgeSwipeOutcome::Updated(EdgeSwipeVisual {
             progress: p,
@@ -165,28 +155,19 @@ impl PresentationDrag {
             return EdgeSwipeOutcome::Ignored;
         }
         let p = if x.is_finite() && y.is_finite() {
-            let pos = if matches!(axis, DragAxis::SheetDown) {
-                y
-            } else {
-                x
-            };
-            self.step_velocity(pos, ts_us);
+            self.update_velocity(x, y, ts_us);
             clamp_unit(self.delta_along(x, y).0 / self.span)
         } else {
             let delta = match axis {
-                DragAxis::SheetDown => self.last_pos - self.start_y,
-                DragAxis::DrawerLeading { rtl: false } => self.start_x - self.last_pos,
+                DragAxis::SheetDown => self.velocity.latest - self.start_y,
+                DragAxis::DrawerLeading { rtl: false } => self.start_x - self.velocity.latest,
                 DragAxis::Horizontal | DragAxis::DrawerLeading { rtl: true } => {
-                    self.last_pos - self.start_x
+                    self.velocity.latest - self.start_x
                 }
             };
             clamp_unit(delta / self.span)
         };
-        let speed = if self.velocity_dp_s.is_finite() {
-            self.velocity_dp_s
-        } else {
-            0.0
-        };
+        let speed = self.velocity.speed;
         self.release = (p, speed);
         self.reset();
         if p >= cfg.commit_progress

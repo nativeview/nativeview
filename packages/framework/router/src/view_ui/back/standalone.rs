@@ -16,6 +16,7 @@ use crate::view_ui::retention::preview;
 ///
 /// With a [`Self::previous`] view, a successful swipe slides the current page offscreen
 /// before calling `on_back`, so switching a signal cannot replace it under the finger.
+/// An interruption completes that decision once unless `can_go_back` becomes false.
 /// A plain Back key and reduced-motion navigation commit immediately.
 pub struct EdgeSwipeBack {
     can_go_back: CopyProp<bool>,
