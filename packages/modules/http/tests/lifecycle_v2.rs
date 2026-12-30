@@ -1,6 +1,7 @@
 //! Operation lifecycles: which time limits apply, pause/cancel races, partial-file ownership, and
 //! what redirects, cookies, and sessions may retain.
 
+#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::io::Write;

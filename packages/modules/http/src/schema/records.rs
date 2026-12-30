@@ -246,7 +246,7 @@ pub struct HttpRequest {
 /// Response status, headers, final URL, and protocol emitted at the start of a streaming response.
 #[nv_hybrid_struct]
 pub struct HttpResponseHead {
-    /// HTTP status code (for example `200` or `404`), or `0` for a browser's `no-cors` response.
+    /// HTTP status code (for example `200` or `404`), or `0` for a cross-origin `no-cors` response.
     pub status: u16,
     /// Response headers.
     pub headers: Vec<HttpHeader>,
@@ -259,7 +259,7 @@ pub struct HttpResponseHead {
 /// Buffered HTTP response returned by `send` and `send_with_session`.
 #[nv_hybrid_struct]
 pub struct HttpResponse {
-    /// HTTP status code (for example `200` or `404`), or `0` for a browser's `no-cors` response.
+    /// HTTP status code (for example `200` or `404`), or `0` for a cross-origin `no-cors` response.
     pub status: u16,
     /// Response headers.
     pub headers: Vec<HttpHeader>,

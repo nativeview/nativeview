@@ -1,5 +1,6 @@
 //! Integration tests for resumable disk downloads/uploads, `send_beacon`, and session/capability lifecycle.
 
+#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::disallowed_methods)]
 
 use std::io::{Read, Write};

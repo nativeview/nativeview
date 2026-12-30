@@ -99,7 +99,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
 
   const ac = new AbortController();
   const built = buildRequestInit(req, ac.signal);
-  const isPushUpload = req.bodySource?.tag === 'Stream';
+  const isPushUpload = built.streamingUpload;
 
   /** @type {ReadableStreamDefaultController<Uint8Array> | null} */
   let uploadController = null;

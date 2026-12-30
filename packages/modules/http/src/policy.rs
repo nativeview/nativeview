@@ -63,8 +63,8 @@ nativeview_abi::nv_policy! {
 }
 
 /// Whether `names` lists the header `name`, whose case does not matter.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn lists_header(names: &[&str], name: &str) -> bool {
+#[must_use]
+pub fn lists_header(names: &[&str], name: &str) -> bool {
     names.iter().any(|listed| name.eq_ignore_ascii_case(listed))
 }
 

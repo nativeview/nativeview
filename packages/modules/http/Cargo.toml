@@ -36,7 +36,6 @@ devtools = [
 
 [dependencies]
 bytes = { workspace = true, optional = true }
-minicbor = { workspace = true }
 nativeview-abi = { version = "=0.2.0", path = "../../core/abi", default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-engine = { version = "=0.2.0", path = "../../core/engine", default-features = false, features = ["devtools"], optional = true }
@@ -51,6 +50,7 @@ nativeview-view = { version = "=0.2.0", path = "../../core/view", default-featur
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 brotli-decompressor = { workspace = true }
 flate2 = { workspace = true }
+minicbor = { workspace = true }
 psl = { workspace = true }
 rustls = { workspace = true, optional = true }
 sha2 = { workspace = true }

@@ -86,7 +86,17 @@ fn the_service_gets_only_what_it_treats_as_the_session_demands() {
     assert!(!carries(|r| r.mode = HttpTransferMode::Foreground));
     assert!(!carries(|r| r.method = HttpMethod::Post));
     assert!(!carries(|r| r.timeout_ms = 1000));
-    assert!(!carries(|r| r.headers[0].name = "authorization".into()));
+    let file = upload(&root, HttpMethod::Put);
+    for name in crate::ORIGIN_BOUND_HEADERS {
+        let header = HttpHeader::new(name.to_ascii_uppercase(), "value");
+        let mut req = download(&root);
+        req.headers.push(header.clone());
+        assert!(!service.carries_download(&req), "{name}");
+        let mut defaults = config();
+        defaults.default_headers.push(header);
+        let service = session_service(&defaults, &fake).unwrap();
+        assert!(service.carries_upload(&file).is_none(), "{name}");
+    }
     // Refused with the error of the client, not passed on.
     assert!(!carries(|r| r.headers[0].value = "1\r\nX-Two: 2".into()));
     assert!(!carries(|r| r.headers[0].name = "X One".into()));
@@ -118,7 +128,7 @@ fn the_service_gets_only_what_it_treats_as_the_session_demands() {
             .carries_download(&download(&root))
     );
 
-    let mut part = upload(&root, HttpMethod::Put);
+    let mut part = file;
     assert!(service.carries_upload(&part).is_some());
     let HttpBodySource::File { offset, .. } = &mut part.body else {
         unreachable!()

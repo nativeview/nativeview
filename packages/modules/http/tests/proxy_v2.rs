@@ -1,6 +1,7 @@
 //! Requests through HTTP and SOCKS5 proxies, against a local server that plays both the proxy and
 //! the origin behind it.
 
+#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used)]
 
 use std::io::{Read, Write};

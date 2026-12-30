@@ -223,7 +223,7 @@ fn decode_ok_response(val: JsValue) -> Result<HttpResponse, NvModStatus> {
         return Err(NvModStatus::Codec);
     }
     let status_f64 = arr.get(0).as_f64().ok_or(NvModStatus::Codec)?;
-    // A `no-cors` response has the status 0.
+    // A cross-origin `no-cors` response has status 0.
     if status_f64 != 0.0 && (!(100.0..=599.0).contains(&status_f64) || status_f64.fract() != 0.0) {
         return Err(NvModStatus::Codec);
     }

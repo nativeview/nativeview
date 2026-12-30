@@ -552,8 +552,9 @@ test('fetchWithRedirects normalizes lowercase methods and nvHttpBrowserFetch cop
 test('the Rust client gets the same redirect rules as the TypeScript client', async () => {
   const { maxUrlBytes, originBoundHeaders, bodyBoundHeaders, maxRedirects } = NvHttpPolicy;
   const origFetch = globalThis.fetch;
-  const send = (scheme, limit, follows, counts, mode) => new Promise((resolve) => {
-    nvHttpBrowserFetch('GET', url, [], [], { buffer: new ArrayBuffer(0) }, 0, 0, 5000, 0, 1024, maxUrlBytes,
+  const send = (scheme, limit, follows, counts, mode, headers = {}) => new Promise((resolve) => {
+    nvHttpBrowserFetch('GET', url, Object.keys(headers), Object.values(headers), { buffer: new ArrayBuffer(0) },
+      0, 0, 5000, 0, 1024, maxUrlBytes,
       originBoundHeaders, bodyBoundHeaders, scheme, limit, follows, counts, '', mode, '', '', '', '', false,
       (success, value) => resolve(success ? [value[0], value[5]] : value.code));
   });
@@ -571,6 +572,7 @@ test('the Rust client gets the same redirect rules as the TypeScript client', as
     assert.deepEqual(modes, ['follow', 'follow', 'manual', 'manual', 'manual']);
     assert.equal(await send('HttpsOnly', maxRedirects, true, false, 'no-cors'), PermissionDenied);
     assert.equal(await send('HttpAndHttps', 0, false, false, 'no-cors'), Unsupported);
+    assert.equal(await send('HttpAndHttps', maxRedirects, true, false, 'no-cors', { 'X-Api-Key': 'secret' }), InvalidArg);
     assert.equal(modes.length, 5);
   } finally {
     globalThis.fetch = origFetch;

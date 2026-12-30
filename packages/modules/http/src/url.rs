@@ -337,12 +337,3 @@ pub fn validate_header_value(value: &str) -> Result<(), HttpError> {
     }
     Ok(())
 }
-
-/// Returns `true` if `name` is a credential header that must be stripped on cross-origin redirects.
-#[must_use]
-#[inline]
-pub fn is_sensitive_redirect_header(name: &str) -> bool {
-    name.eq_ignore_ascii_case("authorization")
-        || name.eq_ignore_ascii_case("proxy-authorization")
-        || name.eq_ignore_ascii_case("cookie")
-}

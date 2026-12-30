@@ -4,7 +4,7 @@
  * mapping, and zero-buffering `FormData`/`Blob`/`File` multipart body assembly.
  */
 
-import { HttpStatus, checkedUrl, httpStatusError, setFetchModes } from './transport.js';
+import { HttpStatus, checkedUrl, checkNoCorsHeader, httpStatusError, setFetchModes } from './transport.js';
 export { HttpStatus, httpStatusError, isHttpStatusError, idleTimer, startTimer } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 
@@ -273,6 +273,7 @@ export function buildRequestInit(req, signal) {
   /** @type {BodyInit | undefined} */
   let body;
   let requestWireBytes = 0;
+  let multipartType;
 
   if (canSendBody) {
     if (req.bodySource) {
@@ -290,7 +291,7 @@ export function buildRequestInit(req, signal) {
           const built = buildMultipartBody(req.bodySource.parts, req.bodySource.boundary);
           body = built.body;
           requestWireBytes = built.estimatedBytes;
-          headers.set('content-type', built.contentType);
+          multipartType = built.contentType;
           break;
         }
         case 'File':
@@ -304,7 +305,6 @@ export function buildRequestInit(req, signal) {
     } else if (req.body) {
       if (req.body instanceof FormData) {
         body = req.body;
-        headers.delete('content-type');
       } else if (req.body instanceof Blob) {
         body = req.body;
         requestWireBytes = req.body.size;
@@ -358,12 +358,19 @@ export function buildRequestInit(req, signal) {
   }
 
   const schemePolicy = req.schemePolicy ?? /** @type {const} */ ('HttpAndHttps');
-  setFetchModes(init, { schemePolicy, ...bounds });
-  return {
+  const plan = {
     targetUrl, method, init, ...bounds, requestWireBytes, schemePolicy,
     maxUrlBytes: NvHttpPolicy.maxUrlBytes,
     originBoundHeaders: NvHttpPolicy.originBoundHeaders,
     bodyBoundHeaders: NvHttpPolicy.bodyBoundHeaders,
     streamingUpload: req.bodySource?.tag === 'Stream',
   };
+  // Validate caller headers before replacing a form's content type with its actual boundary.
+  setFetchModes(init, plan);
+  if (init.mode === 'no-cors' && body instanceof Blob && body.type && (multipartType || !headers.has('content-type'))) {
+    checkNoCorsHeader(body.type, 'content-type');
+  }
+  if (multipartType) headers.set('content-type', multipartType);
+  else if (body instanceof FormData) headers.delete('content-type');
+  return plan;
 }

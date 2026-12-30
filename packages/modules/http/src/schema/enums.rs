@@ -212,8 +212,9 @@ pub enum WebCredentialsMode {
 pub enum WebFetchMode {
     /// Standard CORS request.
     Cors = 0,
-    /// Request without CORS. The response has the status `0`, no headers and no body, whatever the
-    /// server answered. It needs a scheme policy of `HttpAndHttps` and the default redirect policy.
+    /// Same-origin requests return normal responses. Cross-origin responses have status `0`,
+    /// no headers and no body. Requires `HttpAndHttps` and the default redirect policy.
+    /// Use GET, HEAD or POST with safelisted headers and no streaming request body.
     NoCors = 1,
     /// Restrict to same-origin requests only.
     SameOrigin = 2,

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::framing::is_framing_header;
-use crate::policy::{MAX_REDIRECTS, MAX_URL_BYTES};
+use crate::policy::{MAX_REDIRECTS, MAX_URL_BYTES, ORIGIN_BOUND_HEADERS, lists_header};
 use crate::proxy::{ProxySelector, Route};
 use crate::session::merge_session_headers;
 use crate::spec::{
@@ -11,9 +11,7 @@ use crate::spec::{
     HttpSchemePolicy, HttpSessionConfig, HttpTlsVersion, HttpTracePropagation, HttpTransferMode,
     UploadRequest,
 };
-use crate::url::{
-    is_sensitive_redirect_header, parse_url, validate_header_name, validate_header_value,
-};
+use crate::url::{parse_url, validate_header_name, validate_header_value};
 
 /// Opens the service for one background session identifier; `None` where the app cannot use it.
 pub(crate) type OpenService = fn(&str) -> Option<Arc<dyn TransferService>>;
@@ -117,7 +115,7 @@ impl SessionService {
         headers
     }
 
-    /// The service follows redirects on its own terms, so it gets no request that carries secrets.
+    /// The service follows redirects on its own, so it gets no origin-bound headers.
     /// It knows the system's proxies, but not those of the environment.
     fn may_carry(
         &self,
@@ -132,7 +130,7 @@ impl SessionService {
                 .and_then(|target| ProxySelector::System.route(&target))
                 .is_ok_and(|route| route == Route::Automatic)
             && self.headers(headers).iter().all(|h| {
-                !is_sensitive_redirect_header(&h.name)
+                !lists_header(&ORIGIN_BOUND_HEADERS, &h.name)
                     && validate_header_name(&h.name).is_ok()
                     && validate_header_value(&h.value).is_ok()
             })

@@ -156,10 +156,7 @@ pub use streaming::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use transfer::ResumeToken;
-pub use url::{
-    ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect, validate_header_name,
-    validate_header_value,
-};
+pub use url::{ParsedUrl, parse_url, resolve_redirect, validate_header_name, validate_header_value};
 
 impl HttpMethod {
     /// Returns the canonical uppercase HTTP method token (e.g. `"GET"`, `"POST"`).
@@ -262,6 +259,26 @@ impl HttpRequest {
     }
 }
 
+/// Background Fetch registrations outlive the page and its counters. Give new transfers
+/// 128 random bits even when the previous page's registrations have yet to be discovered.
+#[cfg(any(test, all(target_arch = "wasm32", feature = "cdylib", nv_runtime_module)))]
+fn assign_browser_transfer_id(
+    slot: &mut Option<String>,
+    prefix: &str,
+    mut random: impl FnMut() -> u64,
+) {
+    if let Some(id) = slot {
+        let trimmed = id.trim();
+        if !trimmed.is_empty() {
+            if trimmed.len() != id.len() {
+                *id = trimmed.to_owned();
+            }
+            return;
+        }
+    }
+    *slot = Some(format!("{prefix}-{:016x}{:016x}", random(), random()));
+}
+
 /// Formats a sampled W3C `traceparent` (`trace_id` = `hi` and `lo`).
 #[cfg(any(
     not(target_arch = "wasm32"),
@@ -326,4 +343,30 @@ fn find_header<'a>(headers: &'a [HttpHeader], name: &str) -> Option<&'a str> {
         .iter()
         .find(|h| h.name.eq_ignore_ascii_case(name))
         .map(|h| h.value.as_str())
+}
+
+#[test]
+fn browser_transfer_ids_survive_reloads_and_fit_the_wire() {
+    // Even if the first word repeats across module instances, the second distinguishes them.
+    let first_id = |prefix, supplied: Option<String>, second| {
+        let mut words = [2, second].into_iter();
+        let mut slot = supplied;
+        assign_browser_transfer_id(&mut slot, prefix, || words.next().unwrap());
+        let id = slot.unwrap();
+        assert!(id.len() <= nativeview_codec::DEFAULT_MAX_BYTES);
+        id
+    };
+    let restored = first_id("dl", None, 0);
+    let next = first_id("dl", None, 1);
+    assert_ne!(restored, next);
+    assert_eq!(restored, "dl-00000000000000020000000000000000");
+    assert_eq!(
+        first_id("ul", Some("  ".into()), u64::MAX),
+        "ul-0000000000000002ffffffffffffffff"
+    );
+    for id in ["mine", "  mine  "] {
+        let mut supplied = Some(id.to_owned());
+        assign_browser_transfer_id(&mut supplied, "dl", || unreachable!());
+        assert_eq!(supplied.as_deref(), Some("mine"));
+    }
 }

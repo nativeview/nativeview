@@ -5,20 +5,28 @@
 
 #![allow(clippy::disallowed_methods)]
 
-use std::io::{Read, Write};
-use std::net::TcpListener;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
-
 use nativeview_http::{
-    DEFAULT_MAX_SSE_EVENT_BYTES, HttpClient, HttpError, MAX_SSE_RETRY_DELAY_MS,
-    ReconnectingSseStream, SseConnectionState, SseParser, SseReconnectConfig, SseStreamError,
-    SseStreamOptions, SsrfPolicy, is_event_stream_content_type, is_retryable_sse_status,
+    DEFAULT_MAX_SSE_EVENT_BYTES, MAX_SSE_RETRY_DELAY_MS, SseParser, SseReconnectConfig,
+    SseStreamError, is_event_stream_content_type, is_retryable_sse_status,
 };
 
+#[cfg(not(target_arch = "wasm32"))]
+use nativeview_http::{
+    HttpClient, HttpError, ReconnectingSseStream, SseConnectionState, SseStreamOptions, SsrfPolicy,
+};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{
+    io::{Read, Write},
+    net::TcpListener,
+    sync::atomic::{AtomicUsize, Ordering},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+#[cfg(not(target_arch = "wasm32"))]
 mod support;
+#[cfg(not(target_arch = "wasm32"))]
 use support::read_http_req_head;
 
 #[test]
@@ -207,6 +215,7 @@ fn reconnect_backoff_and_status_classification_cover_all_boundaries() {
     assert!(!SseStreamError::from_http_status(404).is_retryable());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn native_sse_does_not_retry_401_or_403_and_reports_auth_errors() {
     for (status, reason, expected_err) in [
@@ -260,6 +269,7 @@ fn native_sse_does_not_retry_401_or_403_and_reports_auth_errors() {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn native_sse_retries_503_with_exponential_backoff_then_resumes_on_eof_with_headers() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -395,6 +405,7 @@ fn native_sse_retries_503_with_exponential_backoff_then_resumes_on_eof_with_head
     );
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn native_sse_close_handle_aborts_live_stream_and_transitions_to_closed() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -450,6 +461,7 @@ fn native_sse_close_handle_aborts_live_stream_and_transitions_to_closed() {
     let _ = server.join();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn native_sse_frame_too_large_closes_permanently_without_retrying() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -30,6 +30,7 @@ import { openBrowserStream, type BrowserStreamController } from '../web/js/strea
 import {
   BrowserTransferManager,
   decodeResumeToken,
+  randomWord,
   type ServiceWorkerContainerLike,
 } from '../web/js/transfer.js';
 import type { PerformanceLike } from '../web/js/metrics.js';
@@ -505,9 +506,7 @@ export async function loadHttpWasm(
         }
       },
 
-      random(): bigint {
-        return globalThis.crypto.getRandomValues(new BigUint64Array(1))[0] ?? 1n;
-      },
+      random: randomWord,
 
       has_background_fetch(): number {
         return transfers.hasBackgroundFetch() ? 1 : 0;

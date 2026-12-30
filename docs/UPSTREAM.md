@@ -298,7 +298,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **`redirect: 'error'` of the request is ignored**
   - **Observed**: `registration.backgroundFetch.fetch(id, [new Request(url, { redirect: 'error', headers: { Authorization } })])` follows a `302`, also to another origin (after a CORS preflight), and sends the target every header including `Authorization`. The Fetch Standard has such a request fail at the first redirect. `responseReady` of the record then has no usable response.
-  - **Mitigation**: `packages/modules/http/web/js/transfer.js` (`_fetchInBackground`) keeps requests with a header of `HTTP_POLICY`'s `ORIGIN_BOUND_HEADERS` in the page, and `background.js` (`checkResponse`) accepts only a response of the URL that was asked for. A redirect target still receives a request without credentials.
+  - **Mitigation**: `packages/modules/http/web/js/transfer.js` (`_fetchInBackground`) delegates only sessions using `HttpAndHttps` and the default redirect policy. Requests with any of `ORIGIN_BOUND_HEADERS` stay in the page. For delegated and reattached transfers, `background.js` (`checkResponse`) rejects observable redirects and unexpected response URLs. The redirect target may already have received custom headers such as `X-Api-Key` and the POST body.
 
 ### Chromium / Blink (`@container` size queries)
 

@@ -2,10 +2,11 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use nativeview_http::policy::lists_header;
 use nativeview_http::{
-    HttpError, MAX_URL_BYTES, SchemePolicy, SsrfPolicy, is_ip_allowed,
-    is_sensitive_redirect_header, parse_url, resolve_redirect, validate_header_name,
-    validate_header_value, validate_resolved_addrs, validate_scheme,
+    HttpError, MAX_URL_BYTES, ORIGIN_BOUND_HEADERS, SchemePolicy, SsrfPolicy, is_ip_allowed,
+    parse_url, resolve_redirect, validate_header_name, validate_header_value,
+    validate_resolved_addrs, validate_scheme,
 };
 
 #[test]
@@ -277,9 +278,10 @@ fn url_parser_redirect_resolver_and_header_validators_reject_hostile_inputs() {
     assert!(validate_header_name("X-A\r\nB").is_err());
     assert!(validate_header_value("ok value").is_ok());
     assert!(validate_header_value("bad\r\nEvil: 1").is_err());
-    assert!(is_sensitive_redirect_header("Authorization"));
-    assert!(is_sensitive_redirect_header("cookie"));
-    assert!(!is_sensitive_redirect_header("X-Trace-Id"));
+    for name in ["Authorization", "cookie", "If-Match", "IF-NONE-MATCH"] {
+        assert!(lists_header(&ORIGIN_BOUND_HEADERS, name));
+    }
+    assert!(!lists_header(&ORIGIN_BOUND_HEADERS, "X-Trace-Id"));
 }
 
 #[test]

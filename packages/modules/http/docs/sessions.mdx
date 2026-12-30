@@ -79,7 +79,16 @@ A browser follows redirects on its own. It does not tell the page where they lea
 
 When a redirect leads to another origin, the browser removes `Authorization` and passes on your other headers.
 
-A request with the mode `NoCors` in `webOptions` works only with the settings of the first row. Otherwise it fails before it is sent, because the browser would not report a redirect. Its response always has the status `0`, no headers, and no body.
+## Send requests without CORS
+
+To use `NoCors` in `webOptions`, let the browser follow redirects. Choose `HttpAndHttps` and the default redirect policy, with no request override. A same-origin request returns the normal response, including its status, headers, and body. If the request crosses origins, even through a redirect, the browser exposes status `0`, no headers, and no body.
+
+The following restrictions apply even to same-origin requests. If you break one, the request fails with `InvalidArg` before the browser sends it.
+
+- Use GET, HEAD, or POST. You can stream the response, but you cannot push a streaming request body.
+- Supply only `Accept` and `Accept-Language`, or the content headers below. This includes session defaults. The browser's [header value rules](https://fetch.spec.whatwg.org/#cors-safelisted-request-header) apply, including a limit of 128 bytes per header after combining repeated values.
+- You can set `Content-Language` and `Content-Type`. The media type must be text/plain, multipart/form-data, or application/x-www-form-urlencoded. Parameters such as `charset=UTF-8` are allowed.
+- Use a cache policy other than `ReturnCacheDontLoad`, which requires same-origin mode.
 
 ## Proxies
 

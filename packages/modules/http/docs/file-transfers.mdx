@@ -79,7 +79,7 @@ Choose an ID that belongs to your app, such as `com.example.maps`. On Linux and 
 | Apple, `AppleUrlSessionEngine` | The system continues the transfer. |
 | Android, `PlatformEngine` | `WorkManager` continues the transfer. |
 | Linux, Windows | The transfer waits and continues when your app opens the session again. |
-| Web | Browsers with Background Fetch continue the transfer if your page has a service worker. Elsewhere it ends with the page. |
+| Web | Only transfers accepted by Background Fetch continue after the page closes. |
 | macOS, iOS, and Android with the Rust engine | `Unsupported`. Use the platform engine. |
 
 A `POST` upload that loses its connection after the whole body was sent fails instead of being sent twice. On Apple platforms the system decides this for background uploads and may send the request again, so give each upload an ID that your server can recognize.
@@ -111,11 +111,11 @@ Call `ackBackgroundSession` once you have taken note of the results. It also tel
 
 ## Use background transfers in the browser
 
-The browser carries a background transfer if the page has a service worker and the user allows it. Otherwise the transfer runs in the page and ends with it.
+Background Fetch needs an active service worker and the user's permission. The session must use `HttpAndHttps` and the default redirect policy. Leave `Follow` at 5 hops so the browser can apply its own limit. With a stricter scheme policy, manual redirects, or a different hop limit, the transfer runs in the page and ends when the page closes.
 
 - Open the session with the same `backgroundSessionId` after a reload. Its transfers come back with their URL, destination, and checksum.
-- The browser follows redirects without asking. A transfer that was redirected fails afterwards, and the target has then already received a request.
-- The browser would also send every header to that target. A transfer with credentials in `Authorization`, or with a condition such as `If-Match`, therefore stays in the page.
+- Transfers with an `Authorization` or `Cookie` header stay in the page. So do transfers with proxy credentials, ranges, or conditions such as `If-Match`, and downloads that resume from a partial file.
+- Chrome can follow redirects during Background Fetch even when asked to stop. By the time the transfer fails, a redirect target may have received custom headers such as `X-Api-Key` and the upload body. Use an HTTPS-only session for sensitive transfers.
 - A transfer that the browser carries cannot be paused. `pauseTransfer` fails with `Unsupported`, and the transfer goes on.
 
 </LangOnly>

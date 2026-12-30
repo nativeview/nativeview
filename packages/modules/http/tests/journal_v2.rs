@@ -1,5 +1,6 @@
 //! Background transfers that outlive the engine, the process, or the connection.
 
+#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 use std::io::Write;

@@ -7,11 +7,12 @@
  * @typedef {'HttpAndHttps' | 'HttpsOnly' | 'HttpsOrLoopbackHttp'} SchemePolicy
  * @typedef {{
  *   schemePolicy: SchemePolicy, followRedirects: boolean, maxRedirects: number, countsHops: boolean,
+ *   streamingUpload?: boolean,
  * }} RedirectRules `countsHops`: the caller chose `maxRedirects` itself, so it has to be kept exactly.
  * @typedef {RedirectRules & {
  *   targetUrl: string, init: RequestInit & { duplex?: 'half' }, maxUrlBytes: number,
  *   originBoundHeaders: readonly string[], bodyBoundHeaders: readonly string[],
- *   streamingUpload?: boolean, bodyView?: () => Uint8Array<ArrayBuffer>,
+ *   bodyView?: () => Uint8Array<ArrayBuffer>,
  * }} FetchPlan
  */
 
@@ -149,6 +150,33 @@ export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base = null) 
   return parsed;
 }
 
+// Fetch §2.2.2. Headers exposes ByteString values, so each code unit is one byte.
+const CORS_UNSAFE_BYTE = /[\x00-\x08\x0a-\x1f"():<>?@[\]\\{}\x7f]/;
+const SAFE_LANGUAGE = /^[0-9A-Za-z *,.;=-]*$/;
+const SAFE_MEDIA_TYPE = /^(?:application\/x-www-form-urlencoded|multipart\/form-data|text\/plain)[\t ]*(?:;|$)/i;
+
+/**
+ * Check the combined value that Fetch would otherwise silently omit in no-cors mode.
+ * @param {string} value
+ * @param {string} name Lowercase header name.
+ */
+export function checkNoCorsHeader(value, name) {
+  if (value.length <= 128) {
+    switch (name) {
+      case 'accept-language':
+      case 'content-language':
+        if (SAFE_LANGUAGE.test(value)) return;
+        break;
+      case 'accept':
+        if (!CORS_UNSAFE_BYTE.test(value)) return;
+        break;
+      case 'content-type':
+        if (!CORS_UNSAFE_BYTE.test(value) && SAFE_MEDIA_TYPE.test(value)) return;
+    }
+  }
+  throw httpStatusError(HttpStatus.InvalidArg, 'no-cors cannot send the supplied ' + name + ' header');
+}
+
 /**
  * Sets the modes in which Fetch sends `init`, and refuses what it would not send: it reports that
  * like a network error, and a beacon not at all.
@@ -158,7 +186,7 @@ export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base = null) 
  * @param {RequestInit} init
  * @param {RedirectRules} rules
  */
-export function setFetchModes(init, { schemePolicy, followRedirects, countsHops }) {
+export function setFetchModes(init, { schemePolicy, followRedirects, countsHops, streamingUpload }) {
   const isUnrestricted = schemePolicy === 'HttpAndHttps';
   const browserFollows = isUnrestricted && followRedirects && !countsHops;
   if (init.mode === 'no-cors') {
@@ -171,6 +199,14 @@ export function setFetchModes(init, { schemePolicy, followRedirects, countsHops 
     if (!NO_CORS_METHODS.has(init.method ?? 'GET')) {
       throw httpStatusError(HttpStatus.InvalidArg, 'no-cors requests are limited to GET, HEAD and POST');
     }
+    if (streamingUpload) {
+      throw httpStatusError(HttpStatus.InvalidArg, 'no-cors does not allow streaming request bodies');
+    }
+    if (init.cache === 'only-if-cached') {
+      throw httpStatusError(HttpStatus.InvalidArg, 'only-if-cached requires same-origin mode');
+    }
+    const headers = init.headers instanceof Headers ? init.headers : new Headers(init.headers);
+    headers.forEach(checkNoCorsHeader);
   }
   // Fetch looks into the cache alone in no other mode.
   if (init.cache === 'only-if-cached') init.mode = 'same-origin';
@@ -234,7 +270,7 @@ export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
         // or body. Preserve the HTTP API's 302 marker. The actual 3xx status is unknowable.
         return { res: new Response(null, { status: 302 }), finalUrl: targetUrl };
       }
-      // The caller of a `no-cors` request asked for a response without status, headers and body.
+      // Only a cross-origin no-cors response is opaque.
       if (res.type === 'opaque' && init.mode === 'no-cors') return { res, finalUrl: targetUrl };
       if (res.type === 'opaque' || !res.status) throw httpStatusError(hidden, 'Fetch hid the response');
       if (!followRedirects || !REDIRECT.has(res.status)) {

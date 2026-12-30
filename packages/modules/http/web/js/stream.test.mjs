@@ -228,6 +228,20 @@ test('openBrowserStream handles abrupt mid-stream reader error and bodyless 204 
   assert.deepEqual(events, ['head:204', 'chunk:0:true', 'closed:0']);
 });
 
+test('no-cors refuses pushed uploads before opening a stream, even on a browser that buffers them', () => {
+  const request = {
+    method: 'POST', url: 'https://example.com/', webOptions: { mode: 'no-cors' }, bodySource: { tag: 'Stream' },
+  };
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return new Response(); };
+  for (const streamsUploads of [true, false]) {
+    assert.throws(() => openBrowserStream(request, {
+      onHead() {}, onChunk() {}, onClosed() {},
+    }, { streamsUploads, fetchImpl }), { code: HttpStatus.InvalidArg });
+  }
+  assert.equal(calls, 0);
+});
+
 test('openBrowserStream supports re-entrant grantReadCredits inside onChunk and push upload stream', async () => {
   let receivedUpload = '';
   const echoStreamFetch = async (url, init) => {

@@ -1,4 +1,5 @@
 //! The code of the module guide (`docs/*.mdx`), run against a loopback server.
+#![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::io::{BufRead, BufReader, Read, Write};

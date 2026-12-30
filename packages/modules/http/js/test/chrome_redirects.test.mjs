@@ -60,6 +60,14 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
     return status === 0 ? seen : { code: status };
   };
 
+  window.push = (options) => {
+    try {
+      const id = client.openStream(0n, request({ ...options, method: api.HttpMethod.Post, bodySource: { tag: 'Stream' } }), 65536);
+      client.cancelStream(id);
+      return { opened: true };
+    } catch (error) { return failure(error); }
+  };
+
   window.beacon = (options, own = null, first = false) => {
     const target = first ? navigatorFirst : normal;
     try { return target.client.sendBeacon(session(own, target), request({ method: api.HttpMethod.Post, ...options })); } catch (error) { return failure(error); }
@@ -75,19 +83,51 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
   window.download = (url, own = null) => outcome(client.startDownload(session(own), { ...transfer, transferId: null, url, method: api.HttpMethod.Get, destPath: 'f', expectedSha256: null }));
   window.upload = (url, own = null) => outcome(client.startUpload(session(own), { ...transfer, transferId: null, url, method: api.HttpMethod.Post, body: { tag: 'Bytes', value: new Uint8Array([1]) } }));
 
-  window.background = async (transferId, url = null, digest = null, headers = []) => {
+  const backgroundMode = { tag: 'Background', value: {} };
+  const ready = async () => {
     await navigator.serviceWorker.register('/worker.js');
     await navigator.serviceWorker.ready;
+    if (!await normal.transfers.resolveBackgroundFetch()) throw new Error('Background Fetch unavailable');
+  };
+  window.restrictedUpload = async (url) => {
+    await ready();
+    const sid = session({ backgroundSessionId: 'restricted', schemePolicy: api.HttpSchemePolicy.HttpsOnly });
+    const id = client.startUpload(sid, {
+      ...transfer, transferId: null, url, method: api.HttpMethod.Post, mode: backgroundMode,
+      headers: [{ name: 'X-Api-Key', value: 'private' }],
+      body: { tag: 'Bytes', value: new TextEncoder().encode('payload') },
+    });
+    const done = await outcome(id);
+    return { ...done, handedOff: !!normal.transfers.transfers.get(id).bgReg };
+  };
+
+  window.autoDownload = async (destPath) => {
+    await ready();
+    const sid = session({ backgroundSessionId: 'auto' });
     const { transfers } = normal;
-    await transfers.resolveBackgroundFetch();
+    await transfers.syncBackgroundTransfers(sid);
+    const found = client.listTransfers(sid).map((t) => t.transferId);
+    const id = client.startDownload(sid, {
+      ...transfer, transferId: null, method: api.HttpMethod.Get, mode: backgroundMode,
+      url: location.origin + '/held', destPath, expectedSha256: null,
+    });
+    await transfers.waitForTransfer(id);
+    const files = client.listTransfers(sid).map((t) => [t.transferId, t.destPath]);
+    return { found, id, files, handedOff: !!transfers.transfers.get(id).bgReg };
+  };
+
+  window.background = async (transferId, url = null, digest = null, headers = []) => {
+    await ready();
+    const { transfers } = normal;
     transfers.openSession(77n, { omitCredentials: false, backgroundId: 'app' });
     const { backgroundFetch } = await navigator.serviceWorker.ready;
     const plans = (await backgroundFetch.getIds()).map((id) => decodeFetchId('app', id));
-    const found = (await transfers.syncBackgroundTransfers(77n)).map((t) => ({
+    const active = await transfers.syncBackgroundTransfers(77n);
+    const found = active.filter((t) => transfers.transfers.get(t.transferId).bgReg).map((t) => ({
       id: t.transferId, url: t.url, destPath: t.destPath,
-      checksum: [...plans.find((plan) => plan.transferId === t.transferId).expectedSha256],
+      checksum: Array.from(plans.find((plan) => plan.transferId === t.transferId).expectedSha256 ?? []),
     }));
-    if (url) transfers.startDownload(77n, { transferId, url, headers, destPath: transferId + '.bin', expectedSha256: digest && Uint8Array.from(digest), mode: { tag: 'Background', value: {} } });
+    if (url) transfers.startDownload(77n, { transferId, url, headers, destPath: transferId + '.bin', expectedSha256: digest && Uint8Array.from(digest), mode: backgroundMode });
     await transfers.waitForTransfer(transferId);
     if (transfers.transfers.get(transferId).bgReg) return { found, isInBackground: true };
     return { found, isInBackground: false, done: await outcome(transferId) };
@@ -99,6 +139,8 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
 let hits = [];
 /** Where the header `Authorization` arrived, as `server path`. */
 let trusted = [];
+let plaintextRequests = 0;
+let apiKeys = [];
 let chromeBin = null;
 const servers = {};
 const at = {};
@@ -111,6 +153,8 @@ function answer(name) {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('addEventListener("fetch", () => {});');
       return;
     }
+    if (name === 'other') plaintextRequests++; // Count even a CORS preflight.
+    if (req.headers['x-api-key']) apiKeys.push([name, req.headers['x-api-key']]);
     const parts = [];
     for await (const part of req) parts.push(part);
     if (url.pathname === '/favicon.ico') { res.writeHead(404).end(); return; }
@@ -243,10 +287,44 @@ inChrome('downloads follow redirects in Chrome like requests, and uploads do not
   assert.deepEqual(seen(), ['secure GET /redirect', 'page POST /redirect']);
 });
 
-inChrome('Chrome sends no-cors requests, whose answer stays hidden', async ({ run }) => {
+inChrome('HttpsOnly background uploads stop before a 307 can send headers or a body over HTTP', async ({ run, cdp }) => {
+  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  plaintextRequests = 0;
+  apiKeys = [];
+  const url = redirect('secure', at.other + '/target', 307);
+  const done = await run('restrictedUpload(' + json(url) + ')');
+  assert.equal(done.handedOff, false);
+  assert.equal(done.state, Failed);
+  assert.match(done.errorMessage, /scheme policy/);
+  assert.deepEqual(hits, [['secure', 'POST', '/redirect', 'payload', 'cors']]);
+  assert.deepEqual(apiKeys, [['secure', 'private']]);
+  assert.equal(plaintextRequests, 0);
+});
+
+inChrome('no-cors refuses a pushed upload before Chrome opens the stream', async ({ run }) => {
+  const options = { url: at.other + '/closed', web: noCors };
+  assert.deepEqual(await run('push(' + json(options) + ')'), { code: InvalidArg });
+  assert.deepEqual(hits, []);
+});
+
+inChrome('no-cors fails before Chrome can silently discard a header', async ({ run }) => {
+  for (const how of ['send', 'stream', 'beacon']) {
+    for (const [name, value] of [['Authorization', 'Bearer x'], ['X-Api-Key', 'secret'], ['Content-Type', 'application/json']]) {
+      const options = { url: at.other + '/closed', web: noCors, headers: [{ name, value }] };
+      assert.deepEqual(await run(how + '(' + json(options) + ')'), { code: InvalidArg }, how + ' ' + name);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+
+inChrome('no-cors hides only cross-origin responses in Chrome', async ({ run }) => {
   const url = `${at.other}/closed`;
   assert.deepEqual(await run(`send(${json({ url })})`), { code: IoError }, 'CORS protects the answer');
   for (const how of ['send', 'stream']) {
+    const local = { url: at.page + '/target', web: noCors, headers: [{ name: 'Accept', value: 'text/plain' }] };
+    const visible = await run(how + '(' + json(local) + ')');
+    assert.deepEqual([visible.status, visible.body, visible.finalUrl], [200, 'page got GET', local.url]);
+    assert.ok(visible.headers > 0);
     for (const [target, count] of [[url, 1], [redirect('page', url), 2]]) {
       hits = [];
       const res = await run(`${how}(${json({ url: target, web: noCors })})`);
@@ -315,6 +393,19 @@ inChrome('Chrome answers from its cache alone when asked to', async ({ run }) =>
   }
 });
 
+inChrome('a fresh WASM instance gives its first download a different ID from the restored one', async ({ run, open, cdp }) => {
+  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  const first = await run("autoDownload('first.bin')");
+  assert.equal(first.handedOff, true);
+  assert.deepEqual(first.found, []);
+  await open(at.page + '/?new-page');
+  const second = await run("autoDownload('second.bin')");
+  assert.deepEqual(second.found, [first.id]);
+  assert.notEqual(second.id, first.id);
+  for (const id of [first.id, second.id]) assert.match(id, /^dl-[0-9a-f]{32}$/);
+  assert.deepEqual(second.files, [[first.id, 'first.bin'], [second.id, 'second.bin']]);
+});
+
 inChrome('Chrome gives a reloaded page its background download with the checksum, and gets no credentials', async ({ run, open, cdp }) => {
   await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
   const url = `${at.page}/held`;
@@ -326,8 +417,10 @@ inChrome('Chrome gives a reloaded page its background download with the checksum
     found: [{ id: 'kept', url, destPath: 'kept.bin', checksum }], isInBackground: true,
   });
 
-  const secret = [{ name: 'Authorization', value: 'secret' }];
-  const own = await run(`background('own', ${json(`${at.page}/target`)}, null, ${json(secret)})`);
-  assert.equal(own.isInBackground, false, 'it would follow a redirect with the credentials');
-  assert.deepEqual(own.done, { state: Completed, statusCode: 200, errorMessage: null, body: 'page got GET' });
+  for (const name of ['Authorization', 'Cookie', 'Proxy-Authorization', 'If-None-Match']) {
+    const headers = [{ name, value: 'secret' }];
+    const own = await run(`background(${json(name)}, ${json(`${at.page}/target`)}, null, ${json(headers)})`);
+    assert.equal(own.isInBackground, false, name);
+    assert.deepEqual(own.done, { state: Completed, statusCode: 200, errorMessage: null, body: 'page got GET' });
+  }
 });

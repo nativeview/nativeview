@@ -70,6 +70,47 @@ test('resolveRequestBounds clamps to single-sourced NvHttpPolicy ceilings and su
   assert.deepEqual([def.countsHops, followOverride.countsHops, own.countsHops], [false, true, true]);
 });
 
+test('no-cors accepts safelisted request headers and MIME parameters up to the combined byte limit', () => {
+  const request = { url: 'https://example.com/', method: 'POST', webOptions: { mode: 1 } };
+  for (const type of ['TEXT/PLAIN ; charset=UTF-8', 'multipart/form-data; boundary=example', 'application/x-www-form-urlencoded']) {
+    const headers = [
+      { name: 'AcCePt', value: 'a'.repeat(125) }, { name: 'Accept', value: 'b' },
+      { name: 'Accept-Language', value: 'de-DE, en;q=0.8, *;q=0.2' },
+      { name: 'Content-Language', value: 'de' }, { name: 'Content-Type', value: type },
+    ];
+    const { init } = buildRequestInit({ ...request, headers });
+    assert.equal(init.headers.get('accept').length, 128);
+    assert.equal(init.headers.get('content-type'), type);
+  }
+});
+
+test('no-cors refuses headers Fetch would silently drop', () => {
+  const request = { url: 'https://example.com/', method: 'POST', webOptions: { mode: 'no-cors' } };
+  for (const [name, value] of [
+    ['Authorization', 'Bearer x'], ['X-Api-Key', 'private'], ['Cookie', 'a=1'], ['Range', 'bytes=0-1'],
+    ['Accept', 'x'.repeat(129)], ['Accept', 'a:b'], ['Accept', 'a\x7fb'], ['Accept', 'x@y'],
+    ['Accept-Language', 'en_US'], ['Content-Language', 'en\tGB'], ['Content-Language', 'é'],
+    ['Content-Type', 'application/json'], ['Content-Type', 'text/plain+json'],
+    ['Content-Type', 'text/plain, application/json'], ['Content-Type', 'text/plain;charset="utf-8"'],
+    ['Content-Type', 'text/plain;boundary=foo(bar)'], ['Content-Type', 'text/plain\u00a0'],
+  ]) {
+    const headers = [{ name, value }];
+    assert.throws(() => buildRequestInit({ ...request, headers }), { code: HttpStatus.InvalidArg }, name + ' ' + value);
+    assert.doesNotThrow(() => buildRequestInit({ ...request, headers, webOptions: { mode: 'cors' } }));
+  }
+  const combined = [{ name: 'Accept', value: 'a'.repeat(126) }, { name: 'accept', value: 'b' }];
+  assert.throws(() => buildRequestInit({ ...request, headers: combined }), { code: HttpStatus.InvalidArg });
+  const headers = [{ name: 'Content-Type', value: 'application/json' }];
+  for (const body of [{ body: new FormData() }, { bodySource: { tag: 'Multipart', parts: [] } }]) {
+    assert.throws(() => buildRequestInit({ ...request, headers, ...body }), { code: HttpStatus.InvalidArg });
+  }
+  for (const extra of [
+    { cachePolicyOverride: 3 },
+    { body: new Blob(['{}'], { type: 'application/json' }) },
+    { bodySource: { tag: 'Multipart', boundary: 'unsafe@boundary', parts: [] } },
+  ]) assert.throws(() => buildRequestInit({ ...request, ...extra }), { code: HttpStatus.InvalidArg });
+});
+
 test('buildRequestInit maps every WebFetchOptions enum variant, cache modes, and custom methods', () => {
   const cases = [
     { credentials: 0, expectedCred: 'same-origin', mode: 0, expectedMode: 'cors', priority: 0, expectedPrio: 'auto', cache: 0, expectedCache: 'default' },

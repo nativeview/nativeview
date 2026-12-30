@@ -30,7 +30,7 @@ thread_local! {
     static INFLIGHT_WRITE: RefCell<HashMap<u64, UnitDoneCb>> = RefCell::new(HashMap::new());
     static INFLIGHT_PAUSE: RefCell<HashMap<u64, PauseDoneCb>> = RefCell::new(HashMap::new());
     static SESSIONS: RefCell<HashMap<u64, Rc<HttpSessionConfig>>> = RefCell::new(HashMap::new());
-    static NEXT_ID: RefCell<u64> = const { RefCell::new(1) };
+    static NEXT_SESSION_ID: Cell<u64> = const { Cell::new(1) };
     static NEXT_STREAM_ID: Cell<u64> = const { Cell::new(1) };
     static RESUME_URL: RefCell<String> = const { RefCell::new(String::new()) };
     static LAST_TRANSFERS: RefCell<Option<Result<Vec<TransferInfo>, NvModStatus>>> =
@@ -86,13 +86,9 @@ fn next_stream_id() -> u64 {
     NEXT_STREAM_ID.with(|slot| slot.replace(slot.get() + 1))
 }
 
-fn next_id() -> u64 {
-    NEXT_ID.with(|slot| {
-        let mut n = slot.borrow_mut();
-        let id = *n;
-        *n = id.wrapping_add(1).max(1);
-        id
-    })
+fn random_word() -> u64 {
+    // SAFETY: Stateless host call to Web Crypto.
+    unsafe { random() }
 }
 
 fn slice_ptr(bytes: &[u8]) -> *const u8 {
@@ -157,8 +153,7 @@ fn admit(
         if config.trace_propagation == HttpTracePropagation::W3cTraceContext
             && !headers.iter().any(traced)
         {
-            // SAFETY: Stateless host call.
-            let random = || unsafe { random() }.max(1);
+            let random = || random_word().max(1);
             headers.push(HttpHeader {
                 name: "traceparent".to_owned(),
                 value: crate::format_traceparent(random(), random(), random()),
@@ -240,17 +235,6 @@ fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest,
     Ok(req)
 }
 
-fn alloc_transfer_id(supplied: &mut Option<String>, prefix: &str) -> String {
-    if let Some(id) = supplied.as_ref()
-        && !id.trim().is_empty()
-    {
-        return id.trim().to_owned();
-    }
-    let id = format!("{prefix}-{}", next_id());
-    *supplied = Some(id.clone());
-    id
-}
-
 /// WASM32 `HttpHybrid` validating requests with `nativeview-http` rules and delegating
 /// transport to the host `nv_http_fetch` imports.
 #[derive(Default)]
@@ -321,7 +305,7 @@ impl HttpHybrid for WasmFetchHttpService {
             return Err(NvModStatus::Unsupported);
         }
         validate_headers(&config.default_headers)?;
-        let id = next_id();
+        let id = NEXT_SESSION_ID.with(|slot| slot.replace(slot.get().wrapping_add(1).max(1)));
         let omits_credentials = config.cookies.mode == HttpCookieMode::Disabled;
         let policy = chosen_redirects(&config).map(encode_wire).transpose()?;
         let policy = policy.as_ref().map_or(&[][..], ByteWriter::as_slice);
@@ -472,12 +456,12 @@ impl HttpHybrid for WasmFetchHttpService {
         }
         admit(session_id, &req.url, &mut req.headers)?;
         check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
-        let id = alloc_transfer_id(&mut req.transfer_id, "dl");
+        crate::assign_browser_transfer_id(&mut req.transfer_id, "dl", random_word);
         let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
         // SAFETY: Host synchronously reads `ptr..len`.
         rc_unit(unsafe { start_download(session_id, slice_ptr(bytes), bytes.len()) })?;
-        Ok(id)
+        req.transfer_id.ok_or(NvModStatus::InvalidArg)
     }
 
     fn start_upload(
@@ -493,12 +477,12 @@ impl HttpHybrid for WasmFetchHttpService {
         if matches!(req.body, HttpBodySource::File { .. }) {
             return Err(NvModStatus::Unsupported);
         }
-        let id = alloc_transfer_id(&mut req.transfer_id, "ul");
+        crate::assign_browser_transfer_id(&mut req.transfer_id, "ul", random_word);
         let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
         // SAFETY: Host synchronously reads `ptr..len`.
         rc_unit(unsafe { start_upload(session_id, slice_ptr(bytes), bytes.len()) })?;
-        Ok(id)
+        req.transfer_id.ok_or(NvModStatus::InvalidArg)
     }
 
     fn pause_transfer(
@@ -532,12 +516,12 @@ impl HttpHybrid for WasmFetchHttpService {
         let url = RESUME_URL.with(RefCell::take);
         admit(session_id, &url, &mut req.headers)?;
         check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
-        let id = alloc_transfer_id(&mut req.transfer_id, "dl");
+        crate::assign_browser_transfer_id(&mut req.transfer_id, "dl", random_word);
         let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
         // SAFETY: Host synchronously reads `ptr..len`.
         rc_unit(unsafe { resume_transfer(session_id, slice_ptr(bytes), bytes.len()) })?;
-        Ok(id)
+        req.transfer_id.ok_or(NvModStatus::InvalidArg)
     }
 
     fn cancel_transfer(&mut self, transfer_id: &str) -> Result<(), NvModStatus> {

@@ -89,6 +89,12 @@ export {
  * }} ServiceWorkerContainerLike
  */
 
+// Web Crypto fills the same scratch word for the WASM import and standalone JS transfers.
+const entropy = new BigUint64Array(1);
+export function randomWord() {
+  return globalThis.crypto.getRandomValues(entropy)[0];
+}
+
 /**
  * Manages browser downloads and uploads with Service Worker Background Fetch delegation
  * and automatic foreground resumable (`Range` + `If-Range` / `ETag`) fallback.
@@ -117,7 +123,6 @@ export class BrowserTransferManager {
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.cryptoImpl = options.cryptoImpl === undefined ? globalThis.crypto : options.cryptoImpl;
 
-    this.nextSeq = 1;
     /** @type {Map<string, TransferEntry>} */
     this.transfers = new Map();
     /** @type {Map<string, { chunks: Uint8Array[], bytesWritten: number }>} */
@@ -212,8 +217,7 @@ export class BrowserTransferManager {
    * Hands a transfer over to the browser. Returns whether the browser took it.
    *
    * Chrome follows redirects of a background fetch in spite of `redirect: 'error'`, and sends the
-   * target every header. So it gets no request with credentials or anything else that belongs to
-   * one origin.
+   * target every header. Keep any transfer that needs a hop checked or a header stripped in the page.
    * @param {BackgroundFetchManagerLike} bg
    * @param {bigint} sessionId
    * @param {import('./background.js').BackgroundPlan} plan
@@ -221,12 +225,16 @@ export class BrowserTransferManager {
    * @param {BrowserBackgroundOptions} [options]
    */
   async _fetchInBackground(bg, sessionId, plan, init, options) {
+    const session = this.sessions.get(sessionId);
+    if (this.schemePolicy(sessionId) !== 'HttpAndHttps' || session?.redirectPolicy != null) return false;
     /** @type {BackgroundFetchRegistrationLike} */
     let bgReg;
     try {
-      const request = new Request(plan.url, { ...init, redirect: 'error' });
-      if (NvHttpPolicy.originBoundHeaders.some((name) => request.headers.has(name))) return false;
-      const id = encodeFetchId(this.sessions.get(sessionId)?.backgroundId ?? null, plan);
+      // A Request has already discarded forbidden headers such as Cookie.
+      const headers = init.headers instanceof Headers ? init.headers : new Headers(init.headers);
+      if (NvHttpPolicy.originBoundHeaders.some((name) => headers.has(name))) return false;
+      const request = new Request(plan.url, { ...init, headers, redirect: 'error' });
+      const id = encodeFetchId(session?.backgroundId ?? null, plan);
       bgReg = await bg.fetch(id, [request], { title: options?.notificationTitle || plan.transferId });
     } catch {
       return false;
@@ -291,8 +299,11 @@ export class BrowserTransferManager {
       }
       return id;
     }
-    const id = `${prefix}-${this.nextSeq}`;
-    this.nextSeq += 1;
+    // Standalone JS transfers also share the browser's registrations across page loads.
+    let id;
+    do {
+      id = prefix + '-' + randomWord().toString(16).padStart(16, '0') + randomWord().toString(16).padStart(16, '0');
+    } while (this.transfers.has(id));
     return id;
   }
 
