@@ -398,6 +398,117 @@ fn a_real_pager_follows_the_release_speed() {
     });
 }
 
+/// A 60 Hz host that drains two samples a frame, ending 33.000 ms after the turn.
+fn flick_at_33ms(before: f64, after: f64, gap: u64) -> (Host, Motion) {
+    (
+        Host::locked(60., (2, gap)),
+        Motion::Change { before, turn: 100e3, after, end: 133_000. },
+    )
+}
+
+#[test]
+fn a_33ms_end_flick_commits_when_the_last_frame_has_one_sample() {
+    let mut decisions = Decisions::default();
+    for (before, after) in [(100., 1000.), (100., 800.), (50., 1200.), (100., 700.)] {
+        for gap in [30, 400] {
+            let (host, motion) = flick_at_33ms(before, after, gap);
+            check(&mut decisions, host, motion, true);
+        }
+    }
+    decisions.verify();
+}
+
+/// Digitizer and display run at different rates, including 90–240 Hz sensors.
+fn check_unlocked_change(kind: bool) {
+    let mut decisions = Decisions::default();
+    for hz in FRAMES {
+        for digitizer in [90., 100., 120., 125., 240.] {
+            for phase in 0..16 {
+                let (frame, sample) = (1e6 / hz, 1e6 / digitizer);
+                let phase = (frame * f64::from(phase / 4) / 4., sample * f64::from(phase % 4) / 4.);
+                let host = Host { frame, sample, phase, gap: 30 };
+                let motions: Vec<Motion> = if kind {
+                    [100., 200.]
+                        .into_iter()
+                        .flat_map(|before| {
+                            [800., 1000.].into_iter().flat_map(move |after| {
+                                [33e3, 2e6 / 60.].map(|tail| Motion::Change {
+                                    before,
+                                    turn: 100e3,
+                                    after,
+                                    end: 100e3 + tail,
+                                })
+                            })
+                        })
+                        .collect()
+                } else {
+                    [1500., 2000.]
+                        .into_iter()
+                        .flat_map(|before| {
+                            [30., 60.].into_iter().flat_map(move |after| {
+                                [33e3, 2e6 / 60.].map(|tail| Motion::Change {
+                                    before,
+                                    turn: 100e3,
+                                    after,
+                                    end: 100e3 + tail,
+                                })
+                            })
+                        })
+                        .collect()
+                };
+                for motion in motions {
+                    check(&mut decisions, host, motion, kind);
+                }
+            }
+        }
+    }
+    decisions.verify();
+}
+
+#[test]
+fn an_uneven_digitizer_does_not_lose_an_end_flick() {
+    check_unlocked_change(true);
+}
+
+#[test]
+fn an_uneven_digitizer_does_not_turn_a_slow_down_into_a_flick() {
+    check_unlocked_change(false);
+}
+
+#[test]
+fn a_speed_change_near_the_flick_threshold_is_followed() {
+    let mut decisions = Decisions::default();
+    for hz in FRAMES {
+        for group in [(1, 0), (2, 30)] {
+            let host = Host::locked(hz, group);
+            for (before, after, tail, expected) in [
+                (400., 550., 33e3, true),
+                (400., 550., 50e3, true),
+                (700., 450., 33e3, false),
+                (700., 450., 50e3, false),
+            ] {
+                check(
+                    &mut decisions,
+                    host,
+                    Motion::Change { before, turn: 100e3, after, end: 100e3 + tail },
+                    expected,
+                );
+            }
+        }
+    }
+    decisions.verify();
+}
+
+#[test]
+fn a_short_forward_lift_of_seven_dp_commits() {
+    check_lift(&[60, 100, 150, 200], |_, _| vec![(7., 8000)], true);
+}
+
+#[test]
+fn a_slow_forward_lift_of_ten_dp_over_forty_ms_cancels() {
+    check_lift(&SLOW, |_, _| vec![(10., 40_000)], false);
+}
+
 #[test]
 fn measuring_a_long_drag_allocates_nothing() {
     let mut g = gesture(false);

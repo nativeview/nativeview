@@ -1,4 +1,5 @@
 //! A clock tick, a digitizer sample and a delivered pointer event need not coincide.
+mod invariants;
 mod release;
 
 use super::*;
