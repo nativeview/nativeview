@@ -158,13 +158,13 @@ struct LiveInput {
   NSWindow *window = nil;
   NSTextField *field = nil;
 
-  LiveInput(uint32_t surface_id) {
+  LiveInput(uint32_t surface_id, Class windowClass = NSWindow.class) {
     view = make_view();
     [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
     CHECK([view attachNvInterface:&SelectionTestApp::get_interface surfaceId:surface_id]);
     field = (NSTextField *)[view nativeViewForNodeId:SelectionTestApp::kInput];
     CHECK([field isKindOfClass:[NvInputTextField class]]);
-    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
+    window = [[windowClass alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
                                          styleMask:NSWindowStyleMaskTitled
                                            backing:NSBackingStoreBuffered
                                              defer:NO];

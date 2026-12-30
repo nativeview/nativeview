@@ -2,6 +2,21 @@
 
 #import "FieldEditor.h"
 
+@interface RefusingBlurWindow : NSWindow
+@property(nonatomic) BOOL refuseBlur;
+@property(nonatomic) BOOL refused;
+@end
+
+@implementation RefusingBlurWindow
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+  if (self.refuseBlur && !responder) {
+    self.refused = YES;
+    return NO;
+  }
+  return [super makeFirstResponder:responder];
+}
+@end
+
 // An input method and a highlighter can contribute to one TextKit edit.
 // The invalidated span then includes attributes outside the marked text.
 @interface WholeFieldStyler : NSObject <NSTextStorageDelegate>
@@ -235,6 +250,57 @@ void test_multiline_crlf_boundaries() {
   }
   std::printf("Multiline CRLF: %u/1500 mismatches\n", failures);
   CHECK(failures == 0);
+}
+
+void test_disable_cancels_the_mark_but_normal_blur_commits() {
+  for (bool multiline : {false, true}) {
+    for (uint32_t limit : {0u, 7u}) {
+      for (bool refuse : {false, true}) @autoreleasepool {
+        reset_app("First ");
+        SelectionTestApp::multiline = multiline;
+        SelectionTestApp::disabled = false;
+        SelectionTestApp::max_length = limit;
+        LiveInput live(143u, RefusingBlurWindow.class);
+        RefusingBlurWindow *window = (RefusingBlurWindow *)live.window;
+        NSTextView *editor = live.focus();
+        editor.selectedRange = NSMakeRange(6, 0);
+        SelectionTestApp::batches.clear();
+        [editor setMarkedText:@"日本" selectedRange:NSMakeRange(2, 0) replacementRange:editor.selectedRange];
+        expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "日本");
+        CHECK(SelectionTestApp::value == "First " && editor.hasMarkedText);
+
+        window.refuseBlur = refuse;
+        SelectionTestApp::disabled = true;
+        live.rerender();
+        window.refuseBlur = NO;
+        drain_editor_callbacks();
+        CHECK(window.refused == refuse);
+        CHECK(!live.field.enabled && live.field.currentEditor == nil);
+        expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+        CHECK([live.field.stringValue isEqualToString:@"First "] && SelectionTestApp::value == "First ");
+
+        SelectionTestApp::disabled = false;
+        live.rerender();
+        editor = live.focus();
+        CHECK(!editor.hasMarkedText && [editor.string isEqualToString:@"First "]);
+        editor.selectedRange = NSMakeRange(editor.string.length, 0);
+        live.key(@"x", kVK_ANSI_X);
+        CHECK([editor.string isEqualToString:@"First x"] && SelectionTestApp::value == "First x");
+      }
+    }
+
+    reset_app("First ");
+    SelectionTestApp::multiline = multiline;
+    LiveInput live(144u);
+    NSTextView *editor = live.focus();
+    editor.selectedRange = NSMakeRange(6, 0);
+    SelectionTestApp::batches.clear();
+    [editor setMarkedText:@"日本" selectedRange:NSMakeRange(2, 0) replacementRange:editor.selectedRange];
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "日本");
+    CHECK([live.window makeFirstResponder:nil]);
+    drain_editor_callbacks();
+    CHECK([live.field.stringValue isEqualToString:@"First 日本"] && SelectionTestApp::value == "First 日本");
+  }
 }
 
 void test_disable_commits_the_live_text() {

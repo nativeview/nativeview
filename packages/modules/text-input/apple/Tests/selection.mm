@@ -602,5 +602,6 @@ void run_apple_text_input_selection_tests() {
     test_reenabled_field_reclaims_the_editor(styled);
   }
   test_disable_commits_the_live_text();
+  test_disable_cancels_the_mark_but_normal_blur_commits();
   test_ime_newlines_with_host_storage_delegate();
 }
