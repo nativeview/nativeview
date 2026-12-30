@@ -231,11 +231,12 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
     for (i, edge) in src.iter().enumerate().filter(|(_, e)| e.paint) {
         let [x, y, u, v] = coords(edge);
         let (dx, dy) = (u - x, v - y);
+        let len = dx.hypot(dy);
         if edge.first { face = None; }
         cuts.clear();
-        // Relative commands can revisit the same vertex a few ulps away. Expand
-        // both candidate tests, never the actual intersections or winding ray.
-        let pad = f64::from(roundoff(edge.a)).max(1e-3);
+        // A rounded endpoint can miss a shared slanted chord by a few ulps.
+        // Cut at its projection as well as at any true intersection.
+        let pad = f64::from(roundoff(edge.a).max(roundoff(edge.b))).max(1e-3);
         let [l, top, r, bottom] = bounds([x, y, u, v]);
         visit([l - pad, top - pad, r + pad, bottom + pad], &mut |j, [a, b, c, d]| {
             if i == j { return; }
@@ -243,13 +244,12 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
                 face = None;
             }
             let det = dx * (d - b) - dy * (c - a);
-            let cross = (a - x) * dy - (b - y) * dx;
+            let cross = |p: f64, q: f64| (p - x) * dy - (q - y) * dx;
             let mut cut = |t| if (EPS..1. - EPS).contains(&t) { cuts.push(t) };
-            if det == 0. && cross == 0. {
-                for (p, q) in [(a, b), (c, d)] {
-                    cut(if dx.abs() >= dy.abs() { (p - x) / dx } else { (q - y) / dy });
-                }
-            } else if (0.0..=1.0).contains(&(cross / det)) {
+            for (p, q) in [(a, b), (c, d)] {
+                if cross(p, q).abs() <= pad * len { cut(((p - x) * dx + (q - y) * dy) / (len * len)); }
+            }
+            if det != 0. && (0.0..=1.0).contains(&(cross(a, b) / det)) {
                 cut(((a - x) * (d - b) - (b - y) * (c - a)) / det);
             }
         });
@@ -261,17 +261,17 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
             // Compare the two faces of this span independently of its neighbors.
             let [right, left] = *face.get_or_insert_with(|| {
                 let mid = (t + prev) * 0.5;
-                let shift = (EPS / dx.hypot(dy)).min((t - prev) * 0.01);
-                [shift, -shift].map(|s| {
-                    let (px, py) = (x + mid * dx - s * dy, y + mid * dy + s * dx);
-                    let mut w: i32 = 0;
-                    visit([px, py, px, f64::INFINITY], &mut |_, [l, top, r, bottom]| {
-                        if (l > px) != (r > px) && py < top + (bottom - top) * ((px - l) / (r - l)) {
-                            w += if r > l { 1 } else { -1 };
-                        }
-                    });
-                    if rule == ShapeFillRule::EvenOdd { w & 1 } else { w.abs() }
-                })
+                let shift = (EPS / len).min((t - prev) * 0.01);
+                let (px, py, sx, sy) = (x + mid * dx, y + mid * dy, shift * dy, shift * dx);
+                let mut winding = [0; 2];
+                // Traverse the union of the two rays once, counting each hit independently.
+                visit([px - sx.abs(), py - sy.abs(), px + sx.abs(), f64::INFINITY], &mut |_, [l, top, r, bottom]| {
+                    let hit = |x, y| i32::from((l > x) != (r > x) && y < top + (bottom - top) * ((x - l) / (r - l)));
+                    let sign = if r > l { 1 } else { -1 };
+                    winding[0] += sign * hit(px - sx, py + sy);
+                    winding[1] += sign * hit(px + sx, py - sy);
+                });
+                winding.map(|w| if rule == ShapeFillRule::EvenOdd { w & 1 } else { w.abs() })
             });
             let b = if t == 1. { edge.b } else { face = None; ((x + t * dx) as f32, (y + t * dy) as f32) };
             // Equal depth on both sides is a canceled or internal seam with no inward pen.

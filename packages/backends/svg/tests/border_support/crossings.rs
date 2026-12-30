@@ -34,15 +34,17 @@ fn boundary(edges: &[Segment], rule: ShapeFillRule) -> Vec<Segment> {
     };
     for &((x, y), (u, v)) in edges {
         let (dx, dy) = (u - x, v - y);
+        let length = dx.hypot(dy);
         let at = |t: f64| (x + t * dx, y + t * dy);
         let mut cuts = vec![0., 1.];
         for &((a, b), (c, d)) in edges {
             let cross = |p, q| (p - x) * dy - (q - y) * dx;
             let (start, end) = (cross(a, b), cross(c, d));
-            // Include contacts from either side and both ends of a collinear overlap.
+            // A rounded endpoint within the writer's thousandth-pixel grid can
+            // split the exposed length, even when both endpoints miss the line.
             for (p, q, side) in [(a, b, start), (c, d, end)] {
-                if side == 0. {
-                    let t = if dx.abs() >= dy.abs() { (p - x) / dx } else { (q - y) / dy };
+                if side.abs() <= 1e-3 * length {
+                    let t = ((p - x) * dx + (q - y) * dy) / (dx * dx + dy * dy);
                     if t > 0. && t < 1. { cuts.push(t); }
                 }
             }
@@ -54,8 +56,10 @@ fn boundary(edges: &[Segment], rule: ShapeFillRule) -> Vec<Segment> {
         cuts.sort_unstable_by(f64::total_cmp);
         cuts.dedup();
         for span in cuts.windows(2) {
+            // A projection and an intersection can describe the same contact.
+            if (span[1] - span[0]) * length < 1e-4 { continue; }
             let (a, b) = at((span[0] + span[1]) * 0.5);
-            let eps = 1e-6 / dx.hypot(dy);
+            let eps = 1e-6 / length;
             if inside((a + eps * dy, b - eps * dx)) != inside((a - eps * dy, b + eps * dx)) {
                 result.push((at(span[0]), at(span[1])));
             }
@@ -109,18 +113,19 @@ fn reaches((x, y): Point, ((a, b), (c, d)): Segment, [t, r, bottom, l]: [f64; 4]
     false
 }
 
-fn errors(case: &Case, shot: &Shot) -> (usize, usize) {
-    const N: usize = 4;
+const N: usize = 4;
+
+fn coverage(case: &Case, w: usize) -> Vec<[u8; 2]> {
     let shape = case.shape.as_ref().expect("path");
     let rule = shape.fill_rule();
     let edges = outline(shape, case.size.0, false, 64);
     let exposed = boundary(&edges, rule);
     let widths = case.widths.map(f64::from);
-    let scale = shot.w / case.pixels().0;
+    let scale = w / case.pixels().0;
     let sample = |i| (i as f64 + 0.5) / (scale * N) as f64 - PAD as f64;
-    let mut coverage = vec![[0u8; 2]; shot.w * shot.w];
+    let mut coverage = vec![[0u8; 2]; w * w];
     let mut events = Vec::new();
-    for row in 0..shot.w * N {
+    for row in 0..w * N {
         let y = sample(row);
         scan(&edges, y, &mut events);
         if events.is_empty() { continue; }
@@ -129,7 +134,7 @@ fn errors(case: &Case, shot: &Shot) -> (usize, usize) {
         }).collect::<Vec<_>>();
         let (required, allowed) = (nearby(&exposed), nearby(&edges));
         let (mut k, mut winding) = (0, 0);
-        for col in 0..shot.w * N {
+        for col in 0..w * N {
             let x = sample(col);
             while k < events.len() && events[k].0 <= x {
                 winding += events[k].1;
@@ -137,15 +142,23 @@ fn errors(case: &Case, shot: &Shot) -> (usize, usize) {
             }
             if filled(rule, winding) {
                 let hit = |&s| reaches((x, y), s, widths);
-                let pixel = &mut coverage[row / N * shot.w + col / N];
+                let pixel = &mut coverage[row / N * w + col / N];
                 let must = required.iter().any(hit);
                 pixel[0] += u8::from(must);
                 pixel[1] += u8::from(must || allowed.iter().any(hit));
             }
         }
     }
+    coverage
+}
+
+fn errors(case: &Case, shot: &Shot) -> (usize, usize) {
+    compare(&coverage(case, shot.w), shot)
+}
+
+fn compare(coverage: &[[u8; 2]], shot: &Shot) -> (usize, usize) {
     let (mut missing, mut extra) = (0, 0);
-    for ([lo, hi], pixel) in coverage.into_iter().zip(shot.rgba.as_chunks::<4>().0) {
+    for (&[lo, hi], pixel) in coverage.iter().zip(shot.rgba.as_chunks::<4>().0) {
         let alpha = f64::from(pixel[3]) / 255.;
         // The clip and mask rasterizers use different subpixel grids.
         missing += usize::from(f64::from(lo) / (N * N) as f64 - alpha > 0.4);
@@ -257,6 +270,89 @@ fn fixture(d: &str, rule: ShapeFillRule, widths: [f32; 4], size: f32, scale: usi
     (Case::shape(size, size, BoxShape::from_svg_path_with_rule(d, rule), widths), scale)
 }
 
+fn slanted() -> [(Case, usize); 4] {
+    use ShapeFillRule::{EvenOdd, NonZero};
+    let icon = [1., 1.5, 2., 1.25];
+    let large = [6., 8., 10., 5.];
+    let mut cases = [
+        fixture("M0.8 17.4L5.6 12.6L10 17L5.2 21.8Z M20.2 6.6L16.9 3.3L6.6 13.6L9.9 16.9Z",
+                NonZero, icon, 24., 5),
+        fixture("M18.2 16.4L2.6 11.2L0.3 18.1L15.9 23.3Z M8 13L11.3 3.1L16.7 4.9L13.4 14.8Z",
+                EvenOdd, icon, 24., 5),
+        fixture("M47.48 46.73L116.32 114.88L64.26 140.76Z M54.364 53.545L95.668 94.435L133.1 36.12Z",
+                NonZero, large, 160., 1),
+        fixture("M131.99208 80.907524L80 80L79.092476 131.99208L131.08455 132.89961Z \
+                 M80.22688 67.00198L79.546234 105.99604L27.554157 105.08852L28.2348 66.09445Z \
+                 M118.5403 106.67668L66.54822 105.76916L66.09445 131.7652L118.08653 132.67273Z \
+                 M92.317375 119.22094L53.323315 118.5403L54.45772 53.550198L93.45178 54.230843Z",
+                EvenOdd, large, 160., 1),
+    ];
+    cases[0].0.scroll = (66. - PAD as f32, 18. - PAD as f32);
+    cases[1].0.scroll = (234. - PAD as f32, 42. - PAD as f32);
+    cases
+}
+
+#[test]
+fn slanted_contacts_preserve_every_exposed_edge() {
+    verify(&slanted(), false);
+}
+
+// Scroll back to the same viewport, so a single reference covers a 60×60
+// lattice of integer layout positions across changes of f32 precision.
+fn sweep_origins(mut item: (Case, usize)) {
+    item.1 = item.1.min(3);
+    let reference = coverage(&item.0, item.0.pixels().0 * item.1);
+    let origin = |i| (7 * i + 3) as f32 - PAD as f32;
+    let mut failures = Vec::new();
+    for y in 0..60 {
+        for x in 0..60 {
+            item.0.scroll = (origin(x), origin(y));
+            let error = compare(&reference, &render(&item));
+            if error != (0, 0) { failures.push((item.0.scroll, error)); }
+        }
+    }
+    assert!(failures.is_empty(), "{}/3600 failed, first (scroll, errors) {:?}", failures.len(), failures.first());
+}
+
+#[test]
+fn slanted_quads_at_integer_origins() {
+    let [quads, ..] = slanted();
+    sweep_origins(quads);
+}
+
+#[test]
+fn slanted_tab_at_integer_origins() {
+    let [_, tab, ..] = slanted();
+    sweep_origins(tab);
+}
+
+#[test]
+fn slanted_triangles_at_integer_origins() {
+    let [_, _, triangles, _] = slanted();
+    sweep_origins(triangles);
+}
+
+#[test]
+fn slanted_tiles_at_integer_origins() {
+    let [.., tiles] = slanted();
+    sweep_origins(tiles);
+}
+
+#[test]
+fn slanted_boundary_includes_both_ends_of_a_nearly_collinear_contact() {
+    // The short edge is displaced slightly off the diagonal by coordinate rounding.
+    let [a, b, c] = [(5., 5. - 5e-8), (15., 15. - 1.5e-7), (15., 5.)];
+    let mut edges = outline(&BoxShape::from_svg_path("M0 0L20 20H0Z"), 20., false, 1);
+    edges.extend([(a, b), (b, c), (c, a)]);
+    for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
+        let length: f64 = boundary(&edges, rule).into_iter()
+            .filter(|&((x, y), (u, v))| x == y && u == v)
+            .map(|((x, _), (u, _))| u - x)
+            .sum();
+        assert!((length - 10.).abs() < 1e-6, "exposed diagonal projects onto {length}px");
+    }
+}
+
 fn contacts() -> Vec<(Case, usize)> {
     use ShapeFillRule::{EvenOdd, NonZero};
     let mut cases = vec![
@@ -299,7 +395,7 @@ fn reversing_all_tiles_preserves_the_mask_and_emits_each_reflex_arc_once() {
 
 #[test]
 fn warm_exports_reuse_contact_geometry() {
-    for (case, scale) in contacts() {
+    for (case, scale) in contacts().into_iter().chain(slanted()) {
         let (mut backend, store) = case.prepare(scale as f32);
         let mut svg = backend.export_svg(&store);
         let first = svg.clone();
@@ -375,7 +471,8 @@ fn partly_coincident_even_odd_tiles_keep_their_corners() {
 #[test]
 #[ignore = "requires Node 22+ and Chrome or Chromium"]
 fn chrome_crossing_pixels() {
-    let mut cases = contacts();
+    let mut cases = Vec::from(slanted());
+    cases.extend(contacts());
     cases.extend(overlaps());
     cases.extend(overshoots());
     verify(&cases, true);
