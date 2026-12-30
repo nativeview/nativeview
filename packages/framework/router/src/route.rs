@@ -210,6 +210,9 @@ pub enum RoutePresentation {
     Sheet,
     /// Split-pane presentation keeping primary and detail views side-by-side on wide viewports
     /// and falling back to standard [`Self::Push`] transitions on compact widths.
+    ///
+    /// The primary view is the closest entry below that is no detail itself: a list stays there while
+    /// people go from one detail to the next.
     Split,
     /// Leading-edge drawer (trailing-edge in RTL) sliding in over a dimmed underlay.
     Drawer,

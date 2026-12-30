@@ -79,6 +79,7 @@ pub(crate) fn make_outlet_context<R: Routable>(
     forbidden: Option<RouteRenderer<R>>,
     default_transition: RouteTransition,
     transition_for: Option<TransitionResolver<R>>,
+    detail_pct: u8,
 ) -> OutletContext {
     let source = OutletSource {
         entry: Rc::new(move || {
@@ -86,6 +87,7 @@ pub(crate) fn make_outlet_context<R: Routable>(
             Some(nav.current_entry())
         }),
         previous: Rc::new(move || nav.previous_entry()),
+        primary: Rc::new(move || nav.primary_entry()),
         tab_views: Rc::new(move || nav.retained_tab_views()),
         ops_for: Rc::new(move |view| nav.ops_for(Some(view))),
         scroll: Some(nav.scroll()),
@@ -98,6 +100,7 @@ pub(crate) fn make_outlet_context<R: Routable>(
         shell_lifecycle: Some(nav.shell_lifecycle()),
         default_transition,
         transition_for,
+        detail_pct,
     };
     let edge_swipe: Option<Rc<dyn Fn(AnyView) -> AnyView>> = edge_swipe_enabled
         .then(|| Rc::new(move |slots| wrap_edge_swipe_container(nav, gesture, slots)) as Rc<_>);

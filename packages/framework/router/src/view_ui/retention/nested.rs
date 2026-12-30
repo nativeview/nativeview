@@ -39,6 +39,7 @@ pub struct NestedOutlet<P: Routable, R: Routable> {
     edge_swipe: Option<EdgeSwipeConfig>,
     default_transition: RouteTransition,
     transition_for: Option<TransitionResolver<R>>,
+    detail_pct: u8,
 }
 
 impl<P: Routable, R: Routable> NestedOutlet<P, R> {
@@ -54,6 +55,7 @@ impl<P: Routable, R: Routable> NestedOutlet<P, R> {
             edge_swipe: None,
             default_transition: RouteTransition::Default,
             transition_for: None,
+            detail_pct: super::DEFAULT_DETAIL_PCT,
         }
     }
 
@@ -170,11 +172,14 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
 
         let default_transition = self.default_transition;
         let transition_for = self.transition_for;
+        let detail_pct = self.detail_pct;
         in_scope(nested_scope, || {
             RetainedOutlet {
                 source: OutletSource {
                     entry: Rc::new(move || project(parent.entry.get(), part)),
                     previous: Rc::new(move || previous(parent, part)),
+                    // The history belongs to the screen around it, which only tells the entry before.
+                    primary: Rc::new(move || previous(parent, part)),
                     tab_views: Rc::new(Vec::new),
                     ops_for: Rc::new(move |view| Rc::new(NestedOps { parent, part, view })),
                     scroll: None,
@@ -184,6 +189,7 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
                     shell_lifecycle: None,
                     default_transition,
                     transition_for,
+                    detail_pct,
                 },
                 screens: ScreenBuilder {
                     renderer: self.renderer,

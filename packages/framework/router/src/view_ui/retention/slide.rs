@@ -166,9 +166,9 @@ impl Motion {
 
     /// Returns whether `presentation` renders side-by-side on the current viewport width.
     #[inline]
-    pub(super) fn is_split_wide(&self, presentation: RoutePresentation, has_previous: bool) -> bool {
+    pub(super) fn is_split_wide(&self, presentation: RoutePresentation, has_primary: bool) -> bool {
         presentation == RoutePresentation::Split
-            && has_previous
+            && has_primary
             && self.slide.width() >= SPLIT_BREAKPOINT_PX
     }
 
@@ -232,7 +232,7 @@ impl Motion {
         active_pres: RoutePresentation,
         old_pres: Option<RoutePresentation>,
         requested_transition: RouteTransition,
-        zoom: bool,
+        in_place: bool,
     ) -> (Option<(ViewId, bool)>, Option<TransitionNotice>) {
         let Slide {
             layers,
@@ -254,11 +254,7 @@ impl Motion {
         let effective_transition =
             Self::resolve_transition(requested_transition, direction, action, config.reduced_motion);
 
-        if zoom
-            || self.is_split_wide(active_pres, previous.is_some())
-            || (changed
-                && old_pres == Some(RoutePresentation::Split)
-                && width >= SPLIT_BREAKPOINT_PX)
+        if in_place
             || (changed && effective_transition == RouteTransition::None)
             || (!drag && config.reduced_motion && effective_transition != RouteTransition::Fade)
         {

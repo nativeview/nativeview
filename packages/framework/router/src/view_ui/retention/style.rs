@@ -30,9 +30,9 @@ pub(super) enum SlotDisplayMode {
     ZoomUnderlay,
     /// Primary pane kept interactive side-by-side beside an active [`crate::RoutePresentation::Split`]
     /// detail route on wide viewports.
-    SplitPrimary { rtl: bool },
+    SplitPrimary { rtl: bool, detail_pct: u8 },
     /// Active detail pane rendered side-by-side beside [`Self::SplitPrimary`] on wide viewports.
-    SplitDetail { rtl: bool },
+    SplitDetail { rtl: bool, detail_pct: u8 },
 }
 
 pub(super) fn slot_style(
@@ -60,24 +60,24 @@ pub(super) fn slot_style(
             .inset_right_px(0.0)
             .inset_bottom_px(0.0)
             .inset_left_px(0.0),
-        SlotDisplayMode::SplitPrimary { rtl } => {
+        SlotDisplayMode::SplitPrimary { rtl, detail_pct } => {
             let s = TypedStyle::new()
                 .position_absolute()
                 .inset_top_px(0.0)
                 .inset_bottom_px(0.0)
-                .width_pct(35.0);
+                .width_pct(100.0 - f32::from(detail_pct));
             if rtl {
                 s.inset_right_px(0.0)
             } else {
                 s.inset_left_px(0.0)
             }
         }
-        SlotDisplayMode::SplitDetail { rtl } => {
+        SlotDisplayMode::SplitDetail { rtl, detail_pct } => {
             let s = TypedStyle::new()
                 .position_absolute()
                 .inset_top_px(0.0)
                 .inset_bottom_px(0.0)
-                .width_pct(65.0);
+                .width_pct(f32::from(detail_pct));
             if rtl {
                 s.inset_left_px(0.0)
             } else {

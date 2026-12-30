@@ -40,6 +40,8 @@ pub(crate) struct OutletSource<R: Routable> {
     pub(crate) entry: Rc<dyn Fn() -> Option<RouteEntry<R>>>,
     /// The entry Back leads to.
     pub(crate) previous: Rc<dyn Fn() -> Option<RouteEntry<R>>>,
+    /// The entry that stays beside a [`RoutePresentation::Split`] detail.
+    pub(crate) primary: Rc<dyn Fn() -> Option<RouteEntry<R>>>,
     /// Views `KeepTabs` keeps.
     pub(crate) tab_views: Rc<dyn Fn() -> Vec<ViewId>>,
     /// What the screen of a view can do.
@@ -59,6 +61,8 @@ pub(crate) struct OutletSource<R: Routable> {
     pub(crate) default_transition: RouteTransition,
     /// Optional per-route transition override closure.
     pub(crate) transition_for: Option<TransitionResolver<R>>,
+    /// How much of the width a detail takes, in percent.
+    pub(crate) detail_pct: u8,
 }
 
 impl<R: Routable> OutletSource<R> {
@@ -209,8 +213,13 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             };
             let zoom =
                 active_has_zoom || (native_zoom && old.is_some_and(|s| s.zoom_slot.tag().is_some()));
-            let split_wide = !zoom && st.motion.is_split_wide(active_pres, previous.is_some());
-            let rtl = st.motion.is_rtl();
+            let primary = (source.primary)().filter(|p| p.views[0] != active.views[0]);
+            let split_wide = !zoom && st.motion.is_split_wide(active_pres, primary.is_some());
+            let (rtl, detail_pct) = (st.motion.is_rtl(), source.detail_pct);
+            // What stands beside something else comes and goes without sliding over it.
+            let leaves_split = old.is_some_and(|s| {
+                s.view != active.views[0] && matches!(s.mode.peek(), SlotDisplayMode::SplitDetail { .. })
+            });
             let (motion, notice) = st.motion.update(
                 old.map(|s| s.view),
                 active.views[0],
@@ -218,10 +227,10 @@ impl<R: Routable> View for RetainedStackSlots<R> {
                 active_pres,
                 old_pres,
                 requested_transition,
-                zoom,
+                zoom || split_wide || leaves_split,
             );
             let active_mode = if split_wide {
-                SlotDisplayMode::SplitDetail { rtl }
+                SlotDisplayMode::SplitDetail { rtl, detail_pct }
             } else {
                 SlotDisplayMode::Active
             };
@@ -230,9 +239,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
                 RoutePresentation::Sheet | RoutePresentation::Drawer
             );
             let underlay = if split_wide {
-                previous
-                    .clone()
-                    .map(|p| (p, SlotDisplayMode::SplitPrimary { rtl }))
+                primary.map(|p| (p, SlotDisplayMode::SplitPrimary { rtl, detail_pct }))
             } else if let Some((view, departing)) = motion {
                 let mode = if departing {
                     SlotDisplayMode::Departing

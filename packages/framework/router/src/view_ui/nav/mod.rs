@@ -21,7 +21,7 @@ use nativeview_reactive::{
 
 use crate::deeplink::DeepLinkConfig;
 use crate::guard::{guard_fn, GuardDecision, GuardId, NavigationContext, NavigationGuard};
-use crate::route::Routable;
+use crate::route::{Routable, RoutePresentation};
 use crate::stack::{
     HistoryMode, NavDirection, NavigationError, NavigationTransition, Plan, RouteEntry, Step,
     ViewId,
@@ -425,6 +425,15 @@ impl<R: Routable> Navigator<R> {
     /// Returns the [`RouteEntry`] immediately below the active entry, if any.
     pub fn previous_entry(&self) -> Option<RouteEntry<R>> {
         self.with_driver(|d| d.entry_at(-1))
+    }
+
+    /// The entry that stays beside the active one if that is a [`RoutePresentation::Split`] detail:
+    /// the closest one below that is no detail itself.
+    pub(crate) fn primary_entry(&self) -> Option<RouteEntry<R>> {
+        self.with_driver(|d| {
+            let mut below = (1..).map_while(|depth| d.entry_at(-depth));
+            below.find(|entry| entry.route.presentation() != RoutePresentation::Split)
+        })
     }
 
     pub(crate) fn retained_tab_views(&self) -> Vec<ViewId> {

@@ -22,7 +22,9 @@ use super::elements::{
     make_modal_context, make_outlet_context, wrap_outlet_devtools, ModalHost, Outlet,
 };
 use super::hero::HeroRegistry;
-use super::retention::{RetentionPolicy, ScreenBoundaries, ScreenBuilder, TransitionResolver};
+use super::retention::{
+    RetentionPolicy, ScreenBoundaries, ScreenBuilder, TransitionResolver, DEFAULT_DETAIL_PCT,
+};
 use super::{Navigator, RouteRenderer};
 
 pub(crate) struct SubtreeMount<R: Routable> {
@@ -36,6 +38,7 @@ pub(crate) struct SubtreeMount<R: Routable> {
     pub(crate) prefetch: Option<super::prefetch::PrefetchFn<R>>,
     pub(crate) default_transition: RouteTransition,
     pub(crate) transition_for: Option<TransitionResolver<R>>,
+    pub(crate) detail_pct: u8,
     pub(crate) path_persistence: Option<PathPersistence>,
     pub(crate) child: Option<AnyView>,
 }
@@ -56,6 +59,7 @@ impl<R: Routable> SubtreeMount<R> {
             prefetch: None,
             default_transition: RouteTransition::Default,
             transition_for: None,
+            detail_pct: DEFAULT_DETAIL_PCT,
             path_persistence: None,
             child: None,
         }
@@ -122,6 +126,7 @@ pub(crate) fn mount_router_subtree<R: Routable>(
             subtree.render_forbidden,
             subtree.default_transition,
             subtree.transition_for,
+            subtree.detail_pct,
         ),
     );
     if let Some(persist) = subtree.path_persistence {

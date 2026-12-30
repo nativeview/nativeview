@@ -63,6 +63,15 @@ macro_rules! screen_builders {
             self
         }
 
+        /// How much of a wide outlet a [`crate::RoutePresentation::Split`] detail takes beside the view it
+        /// belongs to: `0.65` by default, and between `0.2` and `0.8`.
+        pub fn detail_width(mut self, share: f32) -> Self {
+            if share.is_finite() {
+                self.$($owner.)?detail_pct = (share.clamp(0.2, 0.8) * 100.0).round() as u8;
+            }
+            self
+        }
+
         /// Shows `view` in place of a screen that failed. Everything around the outlet stays;
         /// [`nativeview_reactive::ErrorBoundaryReset::reset`] builds the screen again.
         pub fn on_error<EV: nativeview_view::View + 'static>(
@@ -81,6 +90,9 @@ macro_rules! screen_builders {
     };
 }
 pub(crate) use screen_builders;
+
+/// How much of the width a [`crate::RoutePresentation::Split`] detail takes, in percent.
+pub(crate) const DEFAULT_DETAIL_PCT: u8 = 65;
 
 /// Default number of mounted route entries (active included) for [`RetentionPolicy::KeepStack`].
 pub const DEFAULT_KEEP_STACK_MAX_ALIVE: usize = 8;

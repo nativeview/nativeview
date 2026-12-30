@@ -2,6 +2,7 @@ use super::*;
 use nativeview_tables::tables::SharedTransition;
 use crate::page_translation as x;
 
+mod beside;
 mod presentations;
 
 #[test]
