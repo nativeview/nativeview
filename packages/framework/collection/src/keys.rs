@@ -173,4 +173,10 @@ impl EditOn {
     pub fn is_possible(self) -> bool {
         self != Self::NEVER
     }
+
+    /// Whether a click does it, or two.
+    #[must_use]
+    pub const fn is_by_pointer(self) -> bool {
+        self.click || self.double_click
+    }
 }

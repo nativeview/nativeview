@@ -45,6 +45,15 @@ impl Environment {
         self.day_of(self.now_ms)
     }
 
+    /// When the next day begins, in milliseconds since 1970-01-01 UTC. That can be 23 or 25 hours after this one did.
+    #[must_use]
+    pub fn next_day_ms(&self) -> i64 {
+        let today = self.today();
+        // Clocks can skip a whole day, but no two after each other.
+        let next = (1..=2).find_map(|days| self.start_of_day(today.saturating_add(days)));
+        next.unwrap_or_else(|| self.now_ms.saturating_add(SECONDS_PER_DAY * 1_000))
+    }
+
     /// The day a point in time belongs to, in days since 1970-01-01.
     #[must_use]
     pub fn day_of(&self, ms: i64) -> i64 {

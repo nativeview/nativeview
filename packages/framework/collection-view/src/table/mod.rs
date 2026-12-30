@@ -1,5 +1,7 @@
 //! A view that people work in cell by cell: [`UseTable`].
 
+mod adding;
+mod clipboard;
 mod edit;
 mod moving;
 mod nested;
@@ -65,6 +67,8 @@ struct State {
     version: Option<(ViewId, u64)>,
     outline: Outline,
     fields: Vec<String>,
+    /// Fields that the layout shows in another way than as a column.
+    aside: Vec<String>,
     selection: Selection,
     editing: Option<Editing>,
     /// How many edits there were.
@@ -107,7 +111,8 @@ impl State {
     fn refresh(&mut self, table: UseTable, force: bool) -> Vec<Trigger> {
         let version = table.view.version();
         let fields = table.collection().examine(|collection, _| table.spec.with_untracked(|spec| {
-            let fields = || spec.shown_fields(collection.schema());
+            let is_column = |field: &&String| !self.aside.contains(field);
+            let fields = || spec.shown_fields(collection.schema()).filter(is_column);
             let is_new = force || version != self.version || !fields().eq(&self.fields);
             is_new.then(|| fields().cloned().collect())
         }));
@@ -157,6 +162,7 @@ impl UseCollection {
             version: None,
             outline: Outline::default(),
             fields: Vec::new(),
+            aside: Vec::new(),
             selection: Selection::default(),
             editing: None,
             edits: 0,
@@ -265,6 +271,18 @@ impl UseTable {
             state.told.lines.track();
             state.fields.clone()
         })
+    }
+
+    /// Takes fields out of the columns that a layout shows in another way, as a picture. The keys do not go there, and
+    /// nobody changes, copies or empties a value without a place on the screen. An empty list brings them back.
+    pub fn set_aside(self, fields: Vec<String>) {
+        self.change(|state| {
+            if state.aside == fields {
+                return Vec::new();
+            }
+            state.aside = fields;
+            state.refresh(self, true)
+        });
     }
 
     /// Reads what people can do. The caller runs again when that changes.

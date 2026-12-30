@@ -16,8 +16,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 nativeview-collection = { workspace = true }
+nativeview-i18n = { version = "=0.2.0", path = "../i18n", default-features = false }
 nativeview-query = { workspace = true }
 nativeview-reactive = { workspace = true }
+nativeview-timer = { version = "=0.2.0", path = "../timer", default-features = false }
 
 [dev-dependencies]
 nativeview-test-support = { workspace = true }

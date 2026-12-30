@@ -1,11 +1,7 @@
 //! How people change what is in a [`UseTable`].
 
-use std::collections::HashMap;
-
-use nativeview_collection::{
-    Block, CellAt, Cells, Collection, Command, Edit, FieldType, Group, Place, Records, Shown, Towards,
-};
-use nativeview_query::{EntityId, EntityValue, FieldMap, MutationKind, TableWatch, apply_field_patch};
+use nativeview_collection::{CellAt, Cells, Collection, Command, Edit, FieldType, Records, Shown, Towards};
+use nativeview_query::{EntityId, EntityValue, TableWatch};
 use nativeview_reactive::untrack;
 
 use super::{Editing, Outcome, Problem, Reveal, UseTable};
@@ -17,29 +13,8 @@ pub(super) struct Left {
     value: Option<EntityValue>,
 }
 
-/// All records, and new ones that nobody has written yet.
-struct WithNew<'a> {
-    all: &'a TableWatch,
-    new: &'a [FieldMap],
-    places: &'a HashMap<&'a EntityId, usize>,
-}
-
-impl Records for WithNew<'_> {
-    fn visit(&self, visit: &mut dyn FnMut(&EntityId, &FieldMap)) {
-        Records::visit(self.all, visit);
-        self.places.iter().for_each(|(record, at)| visit(record, &self.new[*at]));
-    }
-
-    fn value(&self, record: &EntityId, field: &str) -> Option<EntityValue> {
-        match self.places.get(record) {
-            Some(at) => self.new[*at].get(field).cloned(),
-            None => self.all.value(record, field),
-        }
-    }
-}
-
 impl UseTable {
-    fn kind(self, field: &str) -> Option<FieldType> {
+    pub(super) fn kind(self, field: &str) -> Option<FieldType> {
         self.collection().examine(|collection, _| Some(collection.schema().field(field)?.kind.clone()))
     }
 
@@ -48,7 +23,7 @@ impl UseTable {
     }
 
     /// The selected records and fields.
-    fn cells(self) -> (Vec<EntityId>, Vec<String>) {
+    pub(super) fn cells(self) -> (Vec<EntityId>, Vec<String>) {
         let cells = self.now(|state, shown| {
             let (records, fields) = state.selection.cells(shown);
             (records, fields.to_vec())
@@ -353,111 +328,6 @@ impl UseTable {
         }
     }
 
-    /// Copies the selected cells. The next [`paste`](Self::paste) of the same text puts in the same values.
-    fn copy(self) -> Option<Block> {
-        let (records, fields) = self.cells();
-        self.copy_all(&records, &fields)
-    }
-
-    /// Copies everything that is shown of the selected records, for layouts where people see records and not cells.
-    pub fn copy_records(self) -> Option<Block> {
-        let (records, _) = self.cells();
-        self.copy_all(&records, &untrack(|| self.fields()))
-    }
-
-    fn copy_all(self, records: &[EntityId], fields: &[String]) -> Option<Block> {
-        if records.is_empty() {
-            return None;
-        }
-        let names = self.state.with(|state| state.rules.names.clone());
-        let cells = Cells { records, fields };
-        let block = self.collection().examine(|collection, all| collection.copy(cells, all, &*names));
-        self.state.with_mut(|state| state.copied = Some(block.clone()));
-        Some(block)
-    }
-
-    /// Puts cells from the clipboard in, from the first selected cell on.
-    ///
-    /// If there are more rows than records below it, they become new records, as long as the [`Rules`](super::Rules)
-    /// allow that. Their group opens. Everything is one step.
-    pub fn paste(self, rows: Vec<Vec<String>>) {
-        self.leave();
-        let copied = self.state.with(|state| state.copied.clone().filter(|block| block.has_text(&rows)));
-        let block = copied.unwrap_or_else(|| Block::from_text(rows));
-        let target = self.now(|state, shown| {
-            let (first, last) = state.selection.range().unwrap_or_default();
-            let selected = (last.record - first.record + 1, last.field - first.field + 1);
-            let (rows, columns) = block.size_over(selected.0, selected.1);
-            let there = (first.record..shown.outline.records()).take(rows);
-            let records = ids_at(shown, there);
-            let fields: Vec<String> = shown.fields.iter().skip(first.field).take(columns).cloned().collect();
-            // New records belong where the last one is, beside it.
-            let end = shown.outline.records().checked_sub(1);
-            let line = end.and_then(|last| shown.outline.line_of(last));
-            let group = self.group_near(shown, line);
-            let below = end.and_then(|last| shown.view.above(shown.outline.record(shown.view, last)?)).cloned();
-            let lost = rows * (columns - fields.len());
-            (first, rows, records, fields, (group, below), lost, state.rules.add)
-        });
-        let Some((first, rows, mut records, fields, (group, below), mut lost, can_add)) = target else {
-            return;
-        };
-        let known = records.len();
-        let mut missing = rows - known;
-        if !can_add {
-            lost += missing * fields.len();
-            missing = 0;
-        }
-        let end = Place { group: &group, below: below.as_ref(), before: None };
-        let made = if missing > 0 { self.view.fields_at(end, missing) } else { Ok(Default::default()) };
-        let (mut new, others) = match made {
-            Ok(made) => made,
-            Err(error) => return self.report(Some(error.into())),
-        };
-        let store = self.collection().store();
-        records.extend(new.iter().map(|_| store.new_temp_id()));
-        let names = self.state.with(|state| state.rules.names.clone());
-        let cells = Cells { records: &records, fields: &fields };
-        let places: HashMap<&EntityId, usize> = records[known..].iter().zip(0..).collect();
-        let edit = self.collection().examine(|collection, all| {
-            // An empty cell takes away what the place of the new record would give it.
-            let all = WithNew { all, new: &new, places: &places };
-            collection.paste(&block, cells, &all, &*names)
-        });
-        let Edit { changes, refused } = edit.only(|field| self.can_change(field));
-
-        let mut patches = others;
-        for (record, patch) in changes {
-            match places.get(&record) {
-                Some(at) => apply_field_patch(&mut new[*at], &patch),
-                None => patches.push((record, patch)),
-            }
-        }
-        let new = records[known..].iter().cloned().zip(new);
-        let new = new.map(|(record, fields)| (record, MutationKind::Insert { fields }));
-        let patches = patches.into_iter().map(|(record, patch)| (record, MutationKind::Patch { patch }));
-        let written = self.collection().step(new.chain(patches));
-        self.report(match written {
-            Err(error) => Some(error.into()),
-            Ok(()) => Some(refused + lost).filter(|lost| *lost > 0).map(Problem::Refused),
-        });
-        if missing > 0 {
-            self.open_down(&group);
-        }
-
-        // What was pasted is selected, if it is in one place.
-        self.go(Reveal::Cursor, |selection, shown| {
-            let find = |record: &EntityId| shown.outline.find(shown.view, record, first.record);
-            let (Some(start), Some(end)) = (records.first().and_then(find), records.last().and_then(find)) else {
-                return;
-            };
-            selection.select(shown, CellAt { record: start, field: first.field });
-            if end + 1 == start + records.len() {
-                selection.extend(shown, CellAt { record: end, field: first.field + fields.len().max(1) - 1 });
-            }
-        });
-    }
-
     /// Drags the corner of the selection to a record above or below it: the values go on there, see
     /// [`Collection::extend`].
     pub fn fill(self, to: usize) {
@@ -501,112 +371,6 @@ impl UseTable {
         let cells = Cells { records: &from, fields: &fields };
         self.write(|collection, all| collection.extend(cells, &into, Towards::End, all))
     }
-
-    /// The value of the group for records without one. A box that nobody checked is not checked.
-    fn nothing(self, field: &str) -> EntityValue {
-        if self.kind(field) == Some(FieldType::Checkbox) { EntityValue::Bool(false) } else { EntityValue::Null }
-    }
-
-    /// The group that a new record comes to: the one around a line, or without one the first there is.
-    fn group_near(self, Shown { view, outline, .. }: Shown<'_>, line: Option<usize>) -> Vec<EntityValue> {
-        let mut path = line.map(|line| outline.path(view, line)).unwrap_or_default();
-        let mut group = view.group(&path);
-        // Around the heading of a group that has others in it, people mean the first of those.
-        for Group { field, .. } in view.spec().groups.iter().skip(path.len()) {
-            group = group.and_then(|group| group.groups().next());
-            // If there is none at all, the record makes the one for those without a value.
-            path.push(group.map_or_else(|| self.nothing(field), |group| group.value()));
-        }
-        path
-    }
-
-    /// Opens a group and those it is in.
-    fn open_down(self, group: &[EntityValue]) {
-        for depth in 1..=group.len() {
-            self.set_open(&group[..depth], true);
-        }
-    }
-
-    /// Adds a record where people are: to the group around a line, or without one to the first group there is. Starts to
-    /// edit its first cell.
-    pub fn add_near(self, line: Option<usize>) -> Option<EntityId> {
-        self.add_record(&self.now(|_, shown| self.group_near(shown, line))?)
-    }
-
-    /// Adds a record to a group, or to the whole table with an empty path, and starts to edit its first cell.
-    pub fn add_record(self, group: &[EntityValue]) -> Option<EntityId> {
-        self.add(Place { group, ..Place::default() })
-    }
-
-    pub(super) fn add(self, to: Place<'_>) -> Option<EntityId> {
-        self.leave();
-        if !self.state.with(|state| state.rules.add) {
-            return None;
-        }
-        let (new, others) = match self.view.fields_at(to, 1) {
-            Ok(made) => made,
-            Err(error) => {
-                self.report(Some(error.into()));
-                return None;
-            }
-        };
-        let record = self.collection().store().new_temp_id();
-        let fields: FieldMap = new.into_iter().next().unwrap_or_default();
-        let others = others.into_iter().map(|(record, patch)| (record, MutationKind::Patch { patch }));
-        let new = [(record.clone(), MutationKind::Insert { fields })];
-        if let Err(error) = self.collection().step(new.into_iter().chain(others)) {
-            self.report(Some(error.into()));
-            return None;
-        }
-        self.report(None);
-        self.open_down(to.group);
-        to.below.into_iter().for_each(|above| self.open_down_to(above));
-        let is_there = self.go(Reveal::Cursor, |selection, shown| {
-            // If what it is below is in several groups, people mean the one they are in.
-            let near = selection.cursor().filter(|_| to.below.is_some()).map_or(usize::MAX, |cursor| cursor.record);
-            let at = shown.outline.find(shown.view, &record, near);
-            selection.select(shown, CellAt { record: at?, field: 0 });
-            Some(())
-        });
-        if is_there.flatten().is_some() {
-            self.edit(None);
-        } else {
-            self.report(Some(Problem::NotShown));
-        }
-        Some(record)
-    }
-
-    /// Deletes the selected records and everything below them, also what is closed or what the filter leaves out, see
-    /// [`UseView::with_below`](crate::UseView::with_below). One undo brings all of it back.
-    pub fn delete(self) -> bool {
-        self.cancel();
-        let (records, _) = self.cells();
-        if records.is_empty() {
-            return false;
-        }
-        let is_done = self.delete_all(&records);
-        if is_done {
-            self.go(Reveal::Cursor, |selection, _| selection.collapse());
-        }
-        is_done
-    }
-
-    /// Deletes a record and everything below it, whether it is selected or not. This is what a button in its line does.
-    /// The selection stays where it is, unless it is on one of these records.
-    pub fn delete_record(self, record: &EntityId) -> bool {
-        self.leave();
-        self.delete_all(&[self.collection().known_as(record)])
-    }
-
-    fn delete_all(self, records: &[EntityId]) -> bool {
-        if !self.state.with(|state| state.rules.delete) {
-            return false;
-        }
-        let deleted = self.collection().delete(self.view.with_below(records));
-        self.report(deleted.as_ref().err().cloned().map(Problem::from));
-        self.refresh();
-        deleted.is_ok()
-    }
 }
 
 /// Whether people look for a value of this kind instead of typing it.
@@ -614,6 +378,6 @@ fn is_looked_for(kind: &FieldType) -> bool {
     matches!(kind, FieldType::Choice { .. } | FieldType::Reference { .. })
 }
 
-fn ids_at(shown: Shown<'_>, at: impl IntoIterator<Item = usize>) -> Vec<EntityId> {
+pub(super) fn ids_at(shown: Shown<'_>, at: impl IntoIterator<Item = usize>) -> Vec<EntityId> {
     at.into_iter().filter_map(|at| shown.outline.record(shown.view, at).cloned()).collect()
 }

@@ -171,6 +171,30 @@ pub fn now_ms() -> f64 {
     }
 }
 
+/// Milliseconds since 1970-01-01 UTC by the clock of the device, on every target: the system time on native targets,
+/// `Date.now()` on browser `wasm32`, and the wall clock of the host on non-browser `wasm32` guests.
+///
+/// People and the network set this clock, so it can jump. Measure how long something takes with [`now_ms`].
+///
+/// ```rust
+/// assert!(nativeview_timer::epoch_ms() > 1_700_000_000_000);
+/// ```
+pub fn epoch_ms() -> i64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        i64::try_from(nativeview_abi::now_epoch_ms()).unwrap_or(i64::MAX)
+    }
+    #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
+    {
+        js_sys::Date::now() as i64
+    }
+    #[cfg(all(target_arch = "wasm32", not(feature = "web-dom")))]
+    {
+        let ms = nativeview_abi::wasm_host_clock_ms(nativeview_abi::NV_HOST_CLOCK_WALL_UTC);
+        i64::try_from(ms).unwrap_or(i64::MAX)
+    }
+}
+
 /// Boxed sleep future (`Send` on native targets, single-threaded on `wasm32`).
 #[cfg(not(target_arch = "wasm32"))]
 pub type BoxedSleepFuture = Pin<Box<dyn Future<Output = ()> + Send>>;

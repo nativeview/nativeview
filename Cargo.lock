@@ -5535,9 +5535,11 @@ version = "0.2.0"
 dependencies = [
  "criterion",
  "nativeview-collection",
+ "nativeview-i18n",
  "nativeview-query",
  "nativeview-reactive",
  "nativeview-test-support",
+ "nativeview-timer",
  "nativeview-workspace-hack",
 ]
 

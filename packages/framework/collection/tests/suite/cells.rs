@@ -448,6 +448,16 @@ fn some_fields_cannot_be_changed_here() {
     assert_eq!(edit.refused, 2);
 }
 
+/// Its rows become fields, and a row that was shorter than others gets empty cells.
+#[test]
+fn a_block_can_be_turned() {
+    let block = Block::from_text(vec![vec!["a".into(), "b".into(), "c".into()], vec!["d".into()]]).turned();
+    assert_eq!(block.size(), (3, 2));
+    let texts = [0, 1, 2].map(|row| [block.text(row, 0).to_owned(), block.text(row, 1).to_owned()]);
+    assert_eq!(texts, [["a", "d"], ["b", ""], ["c", ""]].map(|row| row.map(str::to_owned)));
+    assert_eq!(Block::default().turned(), Block::default());
+}
+
 #[test]
 fn a_block_knows_its_text() {
     let table = Table::from([("a".into(), fields([("title", text("x")), ("done", EntityValue::Bool(true))]))]);

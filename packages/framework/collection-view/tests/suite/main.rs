@@ -3,7 +3,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 #![allow(clippy::unwrap_used, clippy::panic, reason = "a failure here is a failed test")]
 
+mod clipboard;
 mod editing;
+mod groups;
 mod hooks;
 mod moving;
 mod nested;
@@ -140,6 +142,7 @@ impl Sheet {
             Field::new("tags", FieldType::choices(["hot", "big"])),
             Field::new("owner", FieldType::reference("people")),
             Field::new("above", FieldType::reference("deals")),
+            Field::new("due", FieldType::Date),
         ];
         fields.extend(more);
         let schema = Schema::new("deals", fields);
@@ -192,8 +195,7 @@ impl Sheet {
     }
 
     fn paste(&self, rows: &[&[&str]]) {
-        let rows = rows.iter().map(|row| row.iter().map(|cell| (*cell).to_owned()).collect()).collect();
-        self.act(|table| table.paste(rows));
+        self.act(|table| table.paste(cells(rows)));
     }
 
     /// The lines: `lead (3) | A lead 10 | ..`.
@@ -253,6 +255,10 @@ impl Sheet {
     fn undo(&self) {
         assert_eq!(self.press("Mod+z"), Outcome::Done);
     }
+}
+
+fn cells(rows: &[&[&str]]) -> Vec<Vec<String>> {
+    rows.iter().map(|row| row.iter().map(|cell| (*cell).to_owned()).collect()).collect()
 }
 
 fn seeing(fields: &[&str]) -> ViewSpec {

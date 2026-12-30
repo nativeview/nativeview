@@ -34,10 +34,12 @@
 //! [`UseCollection::use_table`] adds what a table needs that people work in: a cursor, a selection, an editor, copy and
 //! paste.
 
+mod clock;
 mod hooks;
 mod table;
 mod titles;
 
+pub use clock::use_now;
 pub use hooks::{PlaceOrWriteError, UseCollection, UseView, use_collection};
 pub use table::{Editing, Outcome, Problem, Rules, UseTable};
 pub use titles::Titles;
@@ -46,6 +48,7 @@ pub use titles::Titles;
 pub mod prelude {
     pub use crate::{
         Editing, Outcome, PlaceOrWriteError, Problem, Rules, Titles, UseCollection, UseTable, UseView, use_collection,
+        use_now,
     };
     pub use nativeview_collection::*;
 }

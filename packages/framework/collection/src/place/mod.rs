@@ -203,7 +203,8 @@ impl Collection {
         }
         let mut patches = vec![patch; count];
         let mut others = Draft::default();
-        if let Some(rank) = shown.view.rank {
+        // Whoever only asks whether a record can be there does not need its place among the others.
+        if let Some(rank) = shown.view.rank.filter(|_| count > 0) {
             let new = vec![u32::MAX; count];
             let ranks = self.ranks(shown, rank, (above, to.group), &new, to.before, &mut others);
             for (patch, new) in patches.iter_mut().zip(ranks) {

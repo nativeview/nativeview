@@ -410,6 +410,8 @@ fn what_starts_an_edit_can_be_chosen() {
     assert!(!usual.click && usual.double_click && usual.enter && usual.typing && usual.is_possible());
     assert!(!EditOn::NEVER.is_possible());
     assert!(EditOn { enter: true, ..EditOn::NEVER }.is_possible());
+    assert!(usual.is_by_pointer() && EditOn { click: true, ..EditOn::NEVER }.is_by_pointer());
+    assert!(!EditOn { double_click: false, ..usual }.is_by_pointer() && !EditOn::NEVER.is_by_pointer());
 }
 
 #[test]

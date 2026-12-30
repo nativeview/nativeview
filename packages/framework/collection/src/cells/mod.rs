@@ -32,7 +32,7 @@ pub struct Block {
     rows: Vec<Vec<Copied>>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 struct Copied {
     text: String,
     /// The value itself, for fields of the same kind. A text can say less, as which of two people of one name.
@@ -95,6 +95,18 @@ impl Block {
             own.len() == row.len() && own.iter().zip(row).all(|(cell, text)| cell.text == *text)
         };
         self.rows.len() == rows.len() && self.rows.iter().zip(rows).all(same)
+    }
+
+    /// The same cells with rows and fields the other way round.
+    #[must_use]
+    pub fn turned(self) -> Self {
+        let mut rows: Vec<Vec<Copied>> = vec![Vec::with_capacity(self.rows.len()); self.size().1];
+        for row in self.rows {
+            let mut cells = row.into_iter();
+            // A row can be shorter than others.
+            rows.iter_mut().for_each(|turned| turned.push(cells.next().unwrap_or_default()));
+        }
+        Self { rows }
     }
 
     /// The text of a cell, for other programs.
