@@ -6,9 +6,7 @@ use std::collections::BTreeSet;
 use nativeview_codec::json::push_string;
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::contains_header_control_chars;
-
-use super::{escape_script_json, normalize_origin_url};
+use super::{escape_script_json, format_nonce_attr, normalize_origin_url};
 
 const DEFAULT_ACCEPT: &str = "application/cbor";
 
@@ -278,17 +276,16 @@ pub(crate) fn format_early_rpc_query_url(
 }
 
 fn sanitize_non_empty(raw: &str) -> Option<&str> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || contains_header_control_chars(trimmed) {
-        None
-    } else {
-        Some(trimmed)
+    if raw.chars().any(char::is_control) {
+        return None;
     }
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then_some(trimmed)
 }
 
 fn validate_fetch_url(raw: &str) -> Option<&str> {
     let trimmed = sanitize_non_empty(raw)?;
-    if trimmed.starts_with("//") {
+    if trimmed.starts_with("//") || trimmed.contains('\\') {
         return None;
     }
     let first_delim = trimmed.find([':', '/', '?', '#']);
@@ -347,6 +344,7 @@ fn is_valid_standard_base64(s: &str) -> bool {
 pub(crate) fn render_early_start_script(
     fetches: &[EarlyFetchSpec],
     sync: Option<&EarlySyncSpec>,
+    script_nonce: Option<&str>,
 ) -> Option<String> {
     let mut wire_fetches = String::new();
     let mut seen_fetches = BTreeSet::new();
@@ -360,12 +358,13 @@ pub(crate) fn render_early_start_script(
             EarlyFetchMethod::Post => match spec.body_b64.as_deref() {
                 None => None,
                 Some(raw) => {
+                    if raw.chars().any(char::is_control) {
+                        continue;
+                    }
                     let trimmed = raw.trim();
                     if trimmed.is_empty() {
                         None
-                    } else if contains_header_control_chars(trimmed)
-                        || !is_valid_standard_base64(trimmed)
-                    {
+                    } else if !is_valid_standard_base64(trimmed) {
                         continue;
                     } else {
                         Some(trimmed)
@@ -415,9 +414,13 @@ pub(crate) fn render_early_start_script(
     json.push('}');
     let safe_json = escape_script_json(&json);
 
-    let mut out =
-        String::with_capacity(EARLY_START_IIFE_PREFIX.len() + safe_json.len() + 38);
-    out.push_str("<script data-nv-early>");
+    let nonce_attr = format_nonce_attr(script_nonce);
+    let mut out = String::with_capacity(
+        EARLY_START_IIFE_PREFIX.len() + safe_json.len() + nonce_attr.len() + 38,
+    );
+    out.push_str("<script data-nv-early");
+    out.push_str(&nonce_attr);
+    out.push('>');
     out.push_str(EARLY_START_IIFE_PREFIX);
     out.push_str(&safe_json);
     out.push_str(");</script>");

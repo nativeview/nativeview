@@ -332,9 +332,7 @@ where
                 None
             };
 
-            if !is_get {
-                check_body_size(&parts.headers, self.config().max_body_bytes, None)?;
-            }
+            check_body_size(&parts.headers, self.config().max_body_bytes, None)?;
 
             // Strip credentials before auth and handler execution for `Public` CDN-cacheable
             // procedures so a logged-in user's response can never poison a shared cache.
@@ -462,6 +460,14 @@ where
             stripped.remove(COOKIE);
             return self.resolve_principal(&stripped).await;
         }
+        self.resolve_principal(headers).await
+    }
+
+    pub(crate) async fn authenticate_mut_headers(
+        &self,
+        headers: &mut HeaderMap,
+    ) -> Result<U, PreflightError> {
+        crate::cache::strip_cookie_for_auth(headers, true)?;
         self.resolve_principal(headers).await
     }
 

@@ -27,10 +27,7 @@ pub(crate) fn strip_cookie_for_auth(
             headers.remove(COOKIE);
             Ok(true)
         }
-        Err(_) => Err(PreflightError::protocol(
-            RpcStatus::PermissionDenied,
-            "duplicate or invalid Authorization header",
-        )),
+        Err(msg) => Err(PreflightError::protocol(RpcStatus::PermissionDenied, msg)),
         Ok(None) => {
             if !allow_cookies {
                 headers.remove(COOKIE);
@@ -100,8 +97,16 @@ pub(crate) fn validate_accept_header(
     }
     let expected_type = expected_content_type.split_once('/').map(|(ty, _)| ty);
     let mut score = None;
+    let mut saw_non_empty = false;
     for raw in headers.get_all(ACCEPT) {
-        let line = raw.to_str().map_err(|_| "invalid non-UTF-8 Accept header")?;
+        let line = raw
+            .to_str()
+            .map_err(|_| "invalid non-UTF-8 Accept header")?
+            .trim_matches([' ', '\t']);
+        if line.is_empty() {
+            continue;
+        }
+        saw_non_empty = true;
         for (range, quality) in crate::media::accept_ranges(line) {
             let specificity = if range.eq_ignore_ascii_case(expected_content_type) {
                 3
@@ -117,7 +122,7 @@ pub(crate) fn validate_accept_header(
             crate::media::record_score(&mut score, quality, specificity);
         }
     }
-    if score.is_some_and(|(quality, _)| quality > 0) {
+    if !saw_non_empty || score.is_some_and(|(quality, _)| quality > 0) {
         Ok(())
     } else {
         Err("Accept header does not accept RPC media type")

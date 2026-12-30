@@ -218,3 +218,211 @@ async fn impossible_stream_budgets_are_rejected_before_mounting() {
         assert!(matches!(response, Err(SsrError::Render(_))), "{plan:?}");
     }
 }
+
+#[test]
+fn boot_plan_islands_and_font_preloads_reject_unsafe_urls_and_control_chars() {
+    use nativeview_ssr::{IslandAssetSpec, WebBootPlan};
+    use nativeview_web_delivery::font::FontPreload;
+
+    // 1. Unsafe island js_path / wasm_path and protocol-relative resolved hrefs must fail.
+    for bad in [
+        "/\\evil.example/a.js",
+        "\\evil.example/a.js",
+        "//evil.example/a.js",
+        "javascript:alert(1)",
+        "ok.js\r\n",
+        "\r\n",
+        "   ",
+    ] {
+        let mut plan_js = WebBootPlan::new("/");
+        plan_js.islands.push(IslandAssetSpec::new(bad));
+        let page_js = SsrPageOptions::new("IslandJs", WebBackend::new).with_boot_plan(plan_js);
+        assert!(
+            matches!(
+                ReactiveSsr::render_to_string(&page_js, || Text("ok")),
+                Err(SsrError::Render(_))
+            ),
+            "island js_path={bad:?} must be rejected"
+        );
+
+        let mut plan_wasm = WebBootPlan::new("/");
+        plan_wasm.islands.push(IslandAssetSpec {
+            js_path: "islands/ok.js".to_owned(),
+            wasm_path: Some(bad.to_owned()),
+            js_integrity: None,
+            wasm_integrity: None,
+        });
+        let page_wasm =
+            SsrPageOptions::new("IslandWasm", WebBackend::new).with_boot_plan(plan_wasm);
+        assert!(
+            matches!(
+                ReactiveSsr::render_to_string(&page_wasm, || Text("ok")),
+                Err(SsrError::Render(_))
+            ),
+            "island wasm_path={bad:?} must be rejected"
+        );
+    }
+
+    // Valid island succeeds and emits preloads.
+    let ok_plan = WebBootPlan::new("/")
+        .with_island(IslandAssetSpec::new("islands/ok.js").with_wasm("islands/ok.wasm"));
+    let ok_page = SsrPageOptions::new("IslandOk", WebBackend::new).with_boot_plan(ok_plan);
+    let ok_html = ReactiveSsr::render_to_string(&ok_page, || Text("ok")).expect("valid island");
+    assert!(ok_html.contains("/islands/ok.js"), "{ok_html}");
+    assert!(ok_html.contains("/islands/ok.wasm"), "{ok_html}");
+
+    // 2. Font preloads with control chars (including CR/LF-only), empty/whitespace href,
+    //    or control chars in mime must be rejected; optional URLs with control chars too.
+    for (href, mime) in [
+        ("\r\n", "font/woff2"),
+        ("\t", "font/woff2"),
+        ("", "font/woff2"),
+        ("   ", "font/woff2"),
+        ("/\\evil.example/a.woff2", "font/woff2"),
+        ("//evil.example/a.woff2", "font/woff2"),
+        ("/fonts/inter.woff2", "font/woff2\r\n"),
+        ("/fonts/inter.woff2", "\r\n"),
+    ] {
+        let mut page = SsrPageOptions::new("BadFont", WebBackend::new);
+        page.font_preloads.push(FontPreload {
+            href: href.to_owned(),
+            mime: mime.to_owned(),
+        });
+        assert!(
+            matches!(
+                ReactiveSsr::render_to_string(&page, || Text("ok")),
+                Err(SsrError::Render(_))
+            ),
+            "font href={href:?} mime={mime:?} must be rejected"
+        );
+    }
+
+    for page in [
+        {
+            let mut p = SsrPageOptions::new("CtrlMod", WebBackend::new);
+            p.modulepreload_src = Some("\r\n".to_owned());
+            p
+        },
+        {
+            let mut p = SsrPageOptions::new("CtrlWasm", WebBackend::new);
+            p.wasm_preload_src = Some("\t".to_owned());
+            p
+        },
+        {
+            let mut p = SsrPageOptions::new("CtrlBoot", WebBackend::new);
+            p.async_boot_src = Some("\r\n".to_owned());
+            p
+        },
+    ] {
+        assert!(matches!(
+            ReactiveSsr::render_to_string(&page, || Text("ok")),
+            Err(SsrError::Render(_))
+        ));
+    }
+}
+
+#[test]
+fn snapshot_reader_follows_html5_unquoted_and_quoted_attribute_states() {
+    let mut tag = String::new();
+    push_state_snapshot_tag("AQ==", &mut tag);
+
+    // Trigger A: apostrophes inside unquoted attribute values must NOT swallow `<template>`.
+    let trigger_a = format!("<div a=x'><template><div b=y'>{tag}</template>");
+    assert_eq!(
+        extract_state_snapshot(&trigger_a).unwrap(),
+        None,
+        "unquoted attr quote must not desync template depth: {trigger_a}"
+    );
+
+    // Trigger B: apostrophe inside unquoted attribute value must NOT swallow live snapshot.
+    let trigger_b = format!("<div title=it's>{tag}");
+    assert_eq!(
+        extract_state_snapshot(&trigger_b).unwrap(),
+        Some(vec![1]),
+        "unquoted attr quote must not swallow live snapshot: {trigger_b}"
+    );
+
+    // Additional HTML5 §13.2.5.32-40 edge cases:
+    for (doc, expected) in [
+        (format!("<div title=say\"hi>{tag}"), Some(vec![1])),
+        (format!("<div a = \"x>y\">{tag}"), Some(vec![1])),
+        (format!("<div a=\"x\"b='>'>{tag}"), Some(vec![1])),
+        (format!("<div a = '{tag}'>"), None),
+        (format!("<div =\"x>\">{tag}"), Some(vec![1])),
+        (format!("<template title=it's>{tag}</template>"), None),
+        (format!("</1'2>{tag}"), Some(vec![1])),
+    ] {
+        assert_eq!(extract_state_snapshot(&doc).unwrap(), expected, "{doc}");
+    }
+}
+
+#[cfg(feature = "hyper")]
+#[tokio::test]
+async fn post_headers_extreme_keepalive_interval_never_panics_and_emits_stream_end() {
+    use core::time::Duration;
+    use nativeview_abi::SurfaceId;
+    use nativeview_reactive::{SuspenseContext, spawn, try_use_context};
+    use nativeview_ssr::{SsrLocalPool, SsrLocalPoolConfig, StreamPlan};
+    use nativeview_view::{LazyChildren, ReactiveSurface};
+
+    let pool =
+        SsrLocalPool::with_config(SsrLocalPoolConfig::default().with_worker_count(1)).unwrap();
+
+    // Binary-search the largest Duration representable relative to `now`, then back off by
+    // 100ms so `pool.rs` admits the render while a 150ms mount pushes `Instant::now() + keepalive`
+    // past `Instant::MAX` right before `drive_tokio_prepared_ssr` arms the keepalive timer.
+    let t0 = tokio::time::Instant::now();
+    let mut lo = 0u128;
+    let mut hi = Duration::MAX.as_nanos();
+    while lo < hi {
+        let mid = lo + (hi - lo).div_ceil(2);
+        let d = Duration::new((mid / 1_000_000_000) as u64, (mid % 1_000_000_000) as u32);
+        if t0.checked_add(d).is_some() {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    let boundary_ns = lo.saturating_sub(100_000_000);
+    let keepalive = Duration::new(
+        (boundary_ns / 1_000_000_000) as u64,
+        (boundary_ns % 1_000_000_000) as u32,
+    );
+
+    let plan = StreamPlan::new()
+        .with_total_deadline(Duration::from_millis(30))
+        .with_keepalive_interval(keepalive);
+
+    let resp = pool
+        .render_reactive_streaming(
+            SsrPageOptions::new("TOCTOU Keepalive", super::support::web_backend),
+            plan,
+            move || {
+                std::thread::sleep(Duration::from_millis(150));
+                ReactiveSurface::new(SurfaceId::ROOT, || {
+                    Node::new().child(StreamingSuspense::new(
+                        "slow",
+                        LazyChildren::new(|| {
+                            if let Some(susp) = try_use_context::<SuspenseContext>() {
+                                let guard = susp.suspend();
+                                spawn(async move {
+                                    let _keep = guard;
+                                    core::future::pending::<()>().await;
+                                });
+                            }
+                            Text("Never")
+                        }),
+                        || Text("Loading..."),
+                    ))
+                })
+            },
+        )
+        .await
+        .expect("pool must admit boundary keepalive budget");
+
+    let html = super::support::collect_all_html(resp.into_body()).await;
+    assert!(
+        html.contains("<template data-nv-stream-end></template>"),
+        "post-headers keepalive overflow must never panic or truncate stream: {html}"
+    );
+}

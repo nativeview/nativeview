@@ -5,9 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub use nativeview_abi::DeviceTier;
 
-use crate::manifest::{contains_header_control_chars, escape_attr};
-
-use super::{SpeculationPolicy, WebBootPlan};
+use super::{SpeculationPolicy, WebBootPlan, format_nonce_attr};
 
 /// Synchronous universal capability probe (`< 600` bytes).
 ///
@@ -82,16 +80,6 @@ impl AdaptiveBootPolicy {
                 ))
             }
         }
-    }
-}
-
-fn format_nonce_attr(script_nonce: Option<&str>) -> String {
-    match script_nonce
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !contains_header_control_chars(s))
-    {
-        Some(nonce) => format!(" nonce=\"{}\"", escape_attr(nonce)),
-        None => String::new(),
     }
 }
 

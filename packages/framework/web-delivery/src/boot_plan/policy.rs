@@ -5,8 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::manifest::{contains_header_control_chars, escape_attr};
 
-use super::escape_script_json;
-use super::url::normalize_origin_url;
+use super::{escape_script_json, format_nonce_attr, normalize_origin_url};
 
 const SPECULATION_EXCLUDE_SELECTOR: &str =
     r#"[data-nv-hard-nav], [data-nv-hard-nav="true"], [download], [rel~=nofollow]"#;
@@ -94,10 +93,17 @@ pub enum SpeculationPolicy {
 impl SpeculationPolicy {
     /// Renders `<script type="speculationrules">...</script>`, or `None` when disabled.
     ///
-    /// Escapes `<` and `>` as `\u003c` / `\u003e` inside the JSON payload so `</script>` or
+    /// Escapes `<`, `>`, `\u{2028}`, and `\u{2029}` inside the JSON payload so `</script>` or
     /// `<!--` breakouts are impossible even with arbitrary `exclude_paths`.
     #[must_use]
     pub fn script_tag(&self) -> Option<String> {
+        self.script_tag_with_nonce(None)
+    }
+
+    /// Renders `<script type="speculationrules" [nonce="..."]>...</script>`, or `None` when
+    /// disabled, attaching an escaped CSP `nonce` attribute when provided.
+    #[must_use]
+    pub fn script_tag_with_nonce(&self, script_nonce: Option<&str>) -> Option<String> {
         let mut selector_json = String::new();
         push_string(&mut selector_json, SPECULATION_EXCLUDE_SELECTOR);
         let json = match self {
@@ -135,8 +141,9 @@ impl SpeculationPolicy {
             }
         };
         let safe_json = escape_script_json(&json);
+        let nonce_attr = format_nonce_attr(script_nonce);
         Some(format!(
-            "<script type=\"speculationrules\">{safe_json}</script>"
+            "<script type=\"speculationrules\"{nonce_attr}>{safe_json}</script>"
         ))
     }
 }

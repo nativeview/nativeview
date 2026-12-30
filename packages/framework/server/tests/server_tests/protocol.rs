@@ -392,3 +392,136 @@ fn size_errors_keep_admitted_cors_and_sanitized_protocol_metadata() {
         );
     }
 }
+
+#[test]
+fn empty_or_ows_only_accept_header_is_equivalent_to_absent_accept() {
+    let server = build_test_server();
+    for values in [
+        vec![""],
+        vec![" "],
+        vec!["\t "],
+        vec!["", " \t "],
+    ] {
+        let mut req = Request::get(format!("{PING}?q=AQ"))
+            .header(header::AUTHORIZATION, "Bearer native-token");
+        for val in &values {
+            req = req.header(header::ACCEPT, *val);
+        }
+        let resp = block_on(server.handle_request(req.body(Bytes::new()).unwrap()));
+        assert_eq!(resp.status(), StatusCode::OK, "Accept={values:?}");
+    }
+
+    for values in [vec!["text/html"], vec!["", "text/html"], vec![","]] {
+        let mut req = Request::get(format!("{PING}?q=AQ"))
+            .header(header::AUTHORIZATION, "Bearer native-token");
+        for val in &values {
+            req = req.header(header::ACCEPT, *val);
+        }
+        let resp = block_on(server.handle_request(req.body(Bytes::new()).unwrap()));
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_ACCEPTABLE,
+            "Accept={values:?}"
+        );
+    }
+}
+
+#[test]
+fn get_and_head_validate_content_length_and_transfer_encoding_framing() {
+    use nativeview_server::{
+        AnonymousAuth, CsrfPolicy, HttpRouter, RpcRegistry, Server, ServerConfig,
+    };
+    let server = build_test_server();
+
+    // GET RPC rejects conflicting Content-Length + Transfer-Encoding, duplicate Content-Length,
+    // malformed Content-Length (400), and oversized Content-Length (413), while allowing CL: 0.
+    let get_rpc = || {
+        Request::get(format!("{PING}?q=AQ"))
+            .header(header::AUTHORIZATION, "Bearer native-token")
+    };
+    assert_eq!(
+        block_on(server.handle_request(get_rpc().header(header::CONTENT_LENGTH, "0").body(Bytes::new()).unwrap())).status(),
+        StatusCode::OK
+    );
+    for (req, expected) in [
+        (
+            get_rpc()
+                .header(header::CONTENT_LENGTH, "0")
+                .header(header::TRANSFER_ENCODING, "chunked"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            get_rpc()
+                .header(header::CONTENT_LENGTH, "0")
+                .header(header::CONTENT_LENGTH, "0"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            get_rpc().header(header::CONTENT_LENGTH, "abc"),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            get_rpc().header(header::CONTENT_LENGTH, "513"),
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+    ] {
+        let resp = block_on(server.handle_request(req.body(Bytes::new()).unwrap()));
+        assert_eq!(resp.status(), expected);
+    }
+
+    // Raw HttpRouter GET and HEAD routes enforce the same framing checks.
+    let router = HttpRouter::default().route(http::Method::GET, "/doc", |_| async {
+        http::Response::new(Bytes::from_static(b"ok"))
+    });
+    let raw_server = Server::new(
+        (),
+        RpcRegistry::<(), ()>::builder().build(),
+        AnonymousAuth,
+        CsrfPolicy::bearer_only(),
+        ServerConfig {
+            max_body_bytes: 64,
+            ..ServerConfig::default()
+        }
+        .with_http_router(router),
+    );
+    for method in [http::Method::GET, http::Method::HEAD] {
+        let ok_req = Request::builder()
+            .method(method.clone())
+            .uri("/doc")
+            .header(header::CONTENT_LENGTH, "0")
+            .body(Bytes::new())
+            .unwrap();
+        assert_eq!(block_on(raw_server.handle_request(ok_req)).status(), StatusCode::OK);
+
+        for (headers_fn, expected) in [
+            (
+                (|b: http::request::Builder| {
+                    b.header(header::CONTENT_LENGTH, "0")
+                        .header(header::TRANSFER_ENCODING, "chunked")
+                }) as fn(http::request::Builder) -> http::request::Builder,
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                |b| {
+                    b.header(header::CONTENT_LENGTH, "1")
+                        .header(header::CONTENT_LENGTH, "2")
+                },
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                |b| b.header(header::CONTENT_LENGTH, "-1"),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                |b| b.header(header::CONTENT_LENGTH, "65"),
+                StatusCode::PAYLOAD_TOO_LARGE,
+            ),
+        ] {
+            let req = headers_fn(Request::builder().method(method.clone()).uri("/doc"))
+                .body(Bytes::new())
+                .unwrap();
+            let resp = block_on(raw_server.handle_request(req));
+            assert_eq!(resp.status(), expected, "{method}");
+        }
+    }
+}

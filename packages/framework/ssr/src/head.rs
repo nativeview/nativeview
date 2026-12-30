@@ -27,6 +27,14 @@ fn resource_url(raw: &str, image: bool) -> bool {
     })
 }
 
+fn optional_resource_url(raw: &str) -> bool {
+    if raw.chars().any(char::is_control) {
+        return false;
+    }
+    let trimmed = raw.trim();
+    trimmed.is_empty() || resource_url(trimmed, false)
+}
+
 // CSP3 base64-value permits the standard and URL-safe alphabets and up to two
 // trailing padding characters. Entropy is supplied by generate_csp_nonce.
 fn valid_nonce(value: &str) -> bool {
@@ -49,25 +57,44 @@ impl SsrPageOptions {
         if self.style_nonce.as_deref().is_some_and(|s| !valid_nonce(s)) {
             return Err(SsrError::Render("invalid CSP nonce".into()));
         }
-        let urls = self
+        let mut optional_urls = self
             .stylesheet_links
             .iter()
             .chain(&self.modulepreload_src)
             .chain(&self.extra_modulepreload_srcs)
             .chain(&self.wasm_preload_src)
             .chain(&self.async_boot_src)
-            .chain(self.font_preloads.iter().map(|font| &font.href))
             .chain(
                 self.boot_plan
                     .iter()
                     .filter(|plan| !plan.islands.is_empty())
                     .map(|plan| &plan.base_path),
             );
-        if urls
-            .filter(|url| !url.trim().is_empty())
-            .any(|url| !resource_url(url, false))
+        if optional_urls.any(|url| !optional_resource_url(url)) {
+            return Err(SsrError::Render("invalid document resource URL".into()));
+        }
+        if self
+            .font_preloads
+            .iter()
+            .any(|font| !resource_url(&font.href, false) || font.mime.chars().any(char::is_control))
         {
             return Err(SsrError::Render("invalid document resource URL".into()));
+        }
+        if let Some(plan) = &self.boot_plan {
+            let invalid_island = plan.islands.iter().any(|island| {
+                !resource_url(&island.js_path, false)
+                    || island
+                        .wasm_path
+                        .as_deref()
+                        .is_some_and(|wasm| !resource_url(wasm, false))
+            });
+            let invalid_resolved = plan
+                .island_head_link_entries()
+                .into_iter()
+                .any(|(href, _, _)| !resource_url(&href, false));
+            if invalid_island || invalid_resolved {
+                return Err(SsrError::Render("invalid document resource URL".into()));
+            }
         }
         Ok(())
     }
@@ -82,7 +109,10 @@ impl SsrPageOptions {
     /// Sets `<link rel="canonical" href="...">` (invalidates any cached SSG bytes).
     pub fn with_canonical(mut self, url: impl Into<String>) -> Self {
         self.generated = None;
-        self.head = self.head.canonical(url);
+        let url = url.into();
+        if resource_url(&url, false) {
+            self.head = self.head.canonical(url);
+        }
         self
     }
 
@@ -160,7 +190,10 @@ impl SsrPageOptions {
     /// Appends `<link rel="apple-touch-icon" href="...">`.
     pub fn with_apple_touch_icon(mut self, url: impl Into<String>) -> Self {
         self.generated = None;
-        self.head = self.head.apple_touch_icon(url);
+        let url = url.into();
+        if resource_url(&url, false) {
+            self.head = self.head.apple_touch_icon(url);
+        }
         self
     }
 
@@ -186,7 +219,10 @@ impl SsrPageOptions {
     /// Appends `<link rel="manifest" href="...">`.
     pub fn with_manifest(mut self, url: impl Into<String>) -> Self {
         self.generated = None;
-        self.head = self.head.manifest(url);
+        let url = url.into();
+        if resource_url(&url, false) {
+            self.head = self.head.manifest(url);
+        }
         self
     }
 

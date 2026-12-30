@@ -205,3 +205,36 @@ async fn reactive_ssr_asset_manifest_emits_preloads_and_early_hints_link_header(
     assert!(streamed_html.contains("<link rel=\"preload\" href=\"/assets/app.aabbccddeeff.wasm\" as=\"fetch\" crossorigin>"), "{streamed_html}");
     assert!(streamed_html.contains("<script type=\"speculationrules\">{\"prefetch\":"), "{streamed_html}");
 }
+
+#[test]
+fn style_nonce_forwards_to_early_start_and_speculation_script_tags() {
+    use nativeview_ssr::{ReactiveSsr, SpeculationPolicy};
+
+    let nonced = SsrPageOptions::new("Nonced Boot", web_backend)
+        .with_style_nonce("cspNonce42==")
+        .with_early_get_fetch("/rpc/demo.v1.Health/Ping?q=AQ")
+        .with_speculation(SpeculationPolicy::ModeratePrefetch);
+    let html = ReactiveSsr::render_to_string(&nonced, || Text("ok")).expect("render");
+    assert!(
+        html.contains(r#"<script data-nv-early nonce="cspNonce42==">"#),
+        "early-start script must inherit style_nonce: {html}"
+    );
+    assert!(
+        html.contains(r#"<script type="speculationrules" nonce="cspNonce42==">"#),
+        "speculationrules script must inherit style_nonce: {html}"
+    );
+    assert!(
+        html.contains(r#"<script data-nv-device-tier nonce="cspNonce42==">"#),
+        "adaptive script must inherit style_nonce: {html}"
+    );
+
+    let plain = SsrPageOptions::new("Plain Boot", web_backend)
+        .with_early_get_fetch("/rpc/demo.v1.Health/Ping?q=AQ")
+        .with_speculation(SpeculationPolicy::ModeratePrefetch);
+    let plain_html = ReactiveSsr::render_to_string(&plain, || Text("ok")).expect("render");
+    assert!(plain_html.contains("<script data-nv-early>"), "{plain_html}");
+    assert!(
+        plain_html.contains(r#"<script type="speculationrules">"#),
+        "{plain_html}"
+    );
+}

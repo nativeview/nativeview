@@ -447,13 +447,13 @@ where
                 ) {
                     return self.preflight_error_response(e).map(Into::into);
                 }
+                let limit = self.config().max_body_bytes;
+                if let Err(err) = check_body_size(&parts.headers, limit, None) {
+                    return self.preflight_error_response(err).map(Into::into);
+                }
                 let bytes = if matches!(parts.method, Method::GET | Method::HEAD) {
                     Bytes::new()
                 } else {
-                    let limit = self.config().max_body_bytes;
-                    if let Err(err) = check_body_size(&parts.headers, limit, None) {
-                        return self.preflight_error_response(err).map(Into::into);
-                    }
                     let body = match read.await {
                         Ok(bytes) => bytes,
                         Err(resp) => return resp.map(Into::into),

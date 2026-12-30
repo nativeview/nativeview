@@ -372,14 +372,15 @@ pub(crate) async fn drive_tokio_prepared_ssr(
     let deadline = tokio::time::sleep(plan.total_deadline);
     tokio::pin!(deadline);
 
-    let mut keepalive = (!plan.keepalive_interval.is_zero()).then(|| {
-        let mut iv = tokio::time::interval_at(
-            tokio::time::Instant::now() + plan.keepalive_interval,
-            plan.keepalive_interval,
-        );
-        iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        iv
-    });
+    let mut keepalive = (!plan.keepalive_interval.is_zero())
+        .then(|| tokio::time::Instant::now().checked_add(plan.keepalive_interval))
+        .flatten()
+        .filter(|&start| start < deadline.deadline())
+        .map(|start| {
+            let mut iv = tokio::time::interval_at(start, plan.keepalive_interval);
+            iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            iv
+        });
 
     while !state.is_done() {
         tokio::select! {
@@ -470,4 +471,71 @@ pub(crate) async fn execute_reactive_render_streaming<F>(
 {
     let prepared = PreparedSsr::prepare_reactive(&page, build_surface);
     drive_tokio_prepared_ssr(plan, prepared, headers_tx, render_slot).await;
+}
+
+#[cfg(all(test, feature = "hyper", not(target_arch = "wasm32")))]
+mod tests {
+    use core::time::Duration;
+    use std::sync::Arc;
+
+    use http_body_util::BodyExt as _;
+    use nativeview_abi::SurfaceId;
+    use nativeview_backend_web::WebBackend;
+    use nativeview_reactive::{SuspenseContext, spawn, try_use_context};
+    use nativeview_view::{LazyChildren, Node, ReactiveSurface, Text};
+    use tokio::sync::{Semaphore, oneshot};
+
+    use super::*;
+
+    fn streaming_backend() -> WebBackend {
+        let mut backend = WebBackend::new();
+        nativeview_web_html_web::register_web_html_systems(backend.table_registry_mut());
+        backend
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn drive_tokio_prepared_ssr_survives_overflowing_keepalive_interval() {
+        let local = tokio::task::LocalSet::new();
+        local
+            .run_until(async {
+                let sem = Arc::new(Semaphore::new(1));
+                let permit = sem.acquire_owned().await.expect("permit");
+                let (tx, rx) = oneshot::channel();
+                let page = SsrPageOptions::new("Max Keepalive", streaming_backend);
+                let plan = StreamPlan::new()
+                    .with_total_deadline(Duration::from_millis(20))
+                    .with_keepalive_interval(Duration::MAX);
+
+                tokio::task::spawn_local(async move {
+                    let prepared = PreparedSsr::prepare_reactive(&page, || {
+                        ReactiveSurface::new(SurfaceId::ROOT, || {
+                            Node::new().child(StreamingSuspense::new(
+                                "slot",
+                                LazyChildren::new(|| {
+                                    if let Some(susp) = try_use_context::<SuspenseContext>() {
+                                        let guard = susp.suspend();
+                                        spawn(async move {
+                                            let _keep = guard;
+                                            core::future::pending::<()>().await;
+                                        });
+                                    }
+                                    Text("never")
+                                }),
+                                || Text("fallback"),
+                            ))
+                        })
+                    });
+                    drive_tokio_prepared_ssr(plan, prepared, tx, permit).await;
+                });
+
+                let resp = rx.await.expect("headers").expect("ok resp");
+                let bytes = resp.into_body().collect().await.expect("body").to_bytes();
+                let html = String::from_utf8(bytes.to_vec()).expect("utf8");
+                assert!(
+                    html.contains("<template data-nv-stream-end></template>"),
+                    "stream must close cleanly without panicking: {html}"
+                );
+            })
+            .await;
+    }
 }

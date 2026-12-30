@@ -2,36 +2,26 @@
 //! `SsrLocalPool` driver (`feature = "hyper"`) and the WASI Preview 2 edge driver
 //! (`feature = "wasip2"`).
 
-use core::time::Duration;
-
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use base64::Engine as _;
-use bytes::Bytes;
-use http::Response;
 use nativeview_abi::FrameId;
 use nativeview_backend_web::{
-    push_attr_escaped,
-    push_modulepreload_link, push_query_payload_tag, PendingStreamSlot,
-    SsrDocumentOptions, SsrHydrationMode, StreamSlotState, StreamingDocumentOptions,
-    StreamingError, StreamingShellOutput, StreamingSsrSession, WebBackend,
+    push_attr_escaped, push_modulepreload_link, push_query_payload_tag, SsrDocumentOptions,
+    SsrHydrationMode, WebBackend,
 };
 use nativeview_interop::traits::reactive::provide_root_host_traits;
 use nativeview_interop::traits::PlatformOs;
-use nativeview_query::{nv0q_entry_count, DehydrateCursor};
-use nativeview_query_view::{ErasedQueryClient, SsrBoundaryRegistry};
-use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, WaitForWork};
+use nativeview_query::nv0q_entry_count;
+use nativeview_reactive::{provide_context_in_scope, ScopeId};
 use nativeview_store::NodeStore;
 use nativeview_view::{MountBudget, ReactiveSurface};
-use nativeview_web_html::register_web_html_tables;
 use nativeview_web_delivery::boot_plan::WebHydrationMode;
 use nativeview_web_delivery::font::format_font_style_tag;
 
 use crate::options::SsrPageOptions;
 use crate::reactive::snapshot::{has_state_slots, push_state_snapshot_tag};
-use crate::reactive::ReactiveSsrBoundaryTracker;
 use crate::SsrError;
 
-pub(crate) const FINAL_TRAILER_GRACE: Duration = Duration::from_millis(50);
 pub(crate) const MAX_SSR_SYNC_FOLLOWUP_PASSES: usize = 16;
 
 pub(crate) fn flush_reactive_until_quiescent(
@@ -96,6 +86,12 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
         }
     }
     for font in &page.font_preloads {
+        if font.href.trim().is_empty()
+            || font.href.chars().any(char::is_control)
+            || font.mime.chars().any(char::is_control)
+        {
+            continue;
+        }
         out.push_str(&font.to_link_tag());
         out.push('\n');
     }
@@ -106,7 +102,7 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
     if let Some(early) = page
         .boot_plan
         .as_ref()
-        .and_then(nativeview_web_delivery::boot_plan::WebBootPlan::early_start_script_tag)
+        .and_then(|plan| plan.early_start_script_tag_with_nonce(page.style_nonce.as_deref()))
     {
         out.push_str(&early);
         out.push('\n');
@@ -114,7 +110,7 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
     if let Some(spec) = page
         .boot_plan
         .as_ref()
-        .and_then(|plan| plan.speculation_script_tag())
+        .and_then(|plan| plan.speculation_script_tag_with_nonce(page.style_nonce.as_deref()))
     {
         out.push_str(&spec);
         out.push('\n');
@@ -191,6 +187,37 @@ pub(crate) fn render_fast_path_html(
 
     backend.render_ssr_document(store, &doc_opts)
 }
+
+#[cfg(any(feature = "hyper", feature = "wasip2"))]
+pub(crate) use streaming::{FINAL_TRAILER_GRACE, PreparedSsr};
+#[cfg(feature = "wasip2")]
+pub(crate) use streaming::SsrStreamState;
+
+#[cfg(any(feature = "hyper", feature = "wasip2"))]
+mod streaming {
+    use core::time::Duration;
+
+    use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+    use base64::Engine as _;
+    use bytes::Bytes;
+    use http::Response;
+    use nativeview_backend_web::{
+        PendingStreamSlot, StreamSlotState, StreamingDocumentOptions, StreamingError,
+        StreamingShellOutput, StreamingSsrSession, WebBackend,
+    };
+    use nativeview_query::{nv0q_entry_count, DehydrateCursor};
+    use nativeview_query_view::{ErasedQueryClient, SsrBoundaryRegistry};
+    use nativeview_reactive::{provide_context_in_scope, ScopeId, SuspenseRegistry, WaitForWork};
+    use nativeview_view::ReactiveSurface;
+    use nativeview_web_html::register_web_html_tables;
+
+    use super::{flush_reactive_until_quiescent, push_page_preloads, render_fast_path_html};
+    use crate::options::SsrPageOptions;
+    use crate::reactive::snapshot::{has_state_slots, push_state_snapshot_tag};
+    use crate::reactive::ReactiveSsrBoundaryTracker;
+    use crate::SsrError;
+
+    pub(crate) const FINAL_TRAILER_GRACE: Duration = Duration::from_millis(50);
 
 fn prepare_streaming_session(
     page: &SsrPageOptions,
@@ -541,4 +568,5 @@ impl SsrStreamState {
         );
         Some(bytes)
     }
+}
 }

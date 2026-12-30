@@ -32,22 +32,78 @@ pub(crate) fn has_state_slots(snapshot: &[u8]) -> bool {
     snapshot.len() > SNAPSHOT_HEADER_BYTES
 }
 
+#[inline]
+fn is_html_space(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r')
+}
+
+#[derive(Clone, Copy)]
+enum TagState {
+    TagName,
+    BeforeAttrName,
+    AttrName,
+    AfterAttrName,
+    BeforeAttrValue,
+    DoubleQuotedAttrValue,
+    SingleQuotedAttrValue,
+    UnquotedAttrValue,
+}
+
+// WHATWG HTML5 §13.2.5.8 and §13.2.5.32–40: quotes only begin a quoted attribute value
+// immediately after `=` (+ optional ASCII whitespace), never inside unquoted attribute values.
 fn scan_to_tag_end(bytes: &[u8], mut i: usize) -> usize {
+    let mut state = TagState::TagName;
     while i < bytes.len() {
-        match bytes[i] {
-            b'>' => return i + 1,
-            b'"' | b'\'' => {
-                let q = bytes[i];
-                i += 1;
-                while i < bytes.len() && bytes[i] != q {
-                    i += 1;
-                }
-                if i < bytes.len() {
-                    i += 1;
-                }
-            }
-            _ => i += 1,
-        }
+        let b = bytes[i];
+        i += 1;
+        state = match state {
+            TagState::TagName => match b {
+                b'>' => return i,
+                b'/' => TagState::BeforeAttrName,
+                _ if is_html_space(b) => TagState::BeforeAttrName,
+                _ => TagState::TagName,
+            },
+            TagState::BeforeAttrName => match b {
+                b'>' => return i,
+                b'/' => TagState::BeforeAttrName,
+                _ if is_html_space(b) => TagState::BeforeAttrName,
+                _ => TagState::AttrName,
+            },
+            TagState::AttrName => match b {
+                b'>' => return i,
+                b'=' => TagState::BeforeAttrValue,
+                b'/' => TagState::BeforeAttrName,
+                _ if is_html_space(b) => TagState::AfterAttrName,
+                _ => TagState::AttrName,
+            },
+            TagState::AfterAttrName => match b {
+                b'>' => return i,
+                b'=' => TagState::BeforeAttrValue,
+                b'/' => TagState::BeforeAttrName,
+                _ if is_html_space(b) => TagState::AfterAttrName,
+                _ => TagState::AttrName,
+            },
+            TagState::BeforeAttrValue => match b {
+                b'>' => return i,
+                b'"' => TagState::DoubleQuotedAttrValue,
+                b'\'' => TagState::SingleQuotedAttrValue,
+                _ if is_html_space(b) => TagState::BeforeAttrValue,
+                _ => TagState::UnquotedAttrValue,
+            },
+            TagState::DoubleQuotedAttrValue => match b {
+                b'"' => TagState::BeforeAttrName,
+                _ => TagState::DoubleQuotedAttrValue,
+            },
+            TagState::SingleQuotedAttrValue => match b {
+                b'\'' => TagState::BeforeAttrName,
+                _ => TagState::SingleQuotedAttrValue,
+            },
+            TagState::UnquotedAttrValue => match b {
+                b'>' => return i,
+                _ if is_html_space(b) => TagState::BeforeAttrName,
+                _ => TagState::UnquotedAttrValue,
+            },
+        };
     }
     bytes.len()
 }
@@ -170,11 +226,14 @@ pub fn extract_state_snapshot(html: &str) -> Result<Option<Vec<u8>>, SsrError> {
             continue;
         }
 
-        if name
-            .first()
-            .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'/')
-        {
+        if name.first().is_some_and(u8::is_ascii_alphabetic) {
             i = scan_to_tag_end(bytes, i + 1);
+        } else if name.first() == Some(&b'/') {
+            if name.get(1).is_some_and(u8::is_ascii_alphabetic) {
+                i = scan_to_tag_end(bytes, i + 2);
+            } else {
+                i += rest.find('>').map_or(rest.len(), |end| end + 1);
+            }
         } else if matches!(name.first(), Some(b'!' | b'?')) {
             i += rest.find('>').map_or(rest.len(), |end| end + 1);
         } else {

@@ -33,7 +33,7 @@ pub use self::island::{IslandAssetSpec, WebHydrationMode};
 pub use self::island_loader::{IslandBootstrapOptions, render_island_bootstrap_script};
 pub use self::policy::{PreconnectOrigin, SpeculationPolicy};
 pub use self::soft_nav::SoftNavigationPolicy;
-pub(crate) use self::url::normalize_origin_url;
+pub(crate) use self::url::{escape_script_json, format_nonce_attr, normalize_origin_url};
 
 /// Shared web boot optimization plan consumed by standalone HTML rewriting, hosting adapters,
 /// `nv serve --release`, and `nativeview-ssr`.
@@ -519,16 +519,33 @@ impl WebBootPlan {
     /// configured.
     #[must_use]
     pub fn early_start_script_tag(&self) -> Option<String> {
+        self.early_start_script_tag_with_nonce(None)
+    }
+
+    /// Renders the optional `<script data-nv-early [nonce="..."]>` block with an optional CSP
+    /// `nonce` attribute when early fetches or early sync are configured.
+    #[must_use]
+    pub fn early_start_script_tag_with_nonce(&self, script_nonce: Option<&str>) -> Option<String> {
         if self.early_fetches.is_empty() && self.early_sync.is_none() {
             return None;
         }
-        early_start::render_early_start_script(&self.early_fetches, self.early_sync.as_ref())
+        early_start::render_early_start_script(
+            &self.early_fetches,
+            self.early_sync.as_ref(),
+            script_nonce,
+        )
     }
 
     /// Renders the optional `<script type="speculationrules">` block for this plan.
     #[must_use]
     pub fn speculation_script_tag(&self) -> Option<String> {
-        self.speculation.script_tag()
+        self.speculation_script_tag_with_nonce(None)
+    }
+
+    /// Renders the optional `<script type="speculationrules" [nonce="..."]>` block for this plan.
+    #[must_use]
+    pub fn speculation_script_tag_with_nonce(&self, script_nonce: Option<&str>) -> Option<String> {
+        self.speculation.script_tag_with_nonce(script_nonce)
     }
 
     /// Renders `<script data-nv-wasm-preload>` for dual-engine bundles (`wasm` + `js_fallback`),
@@ -613,18 +630,6 @@ impl WebBootPlan {
         }
         lines.join("\n")
     }
-}
-
-pub(crate) fn escape_script_json(json: &str) -> String {
-    let mut out = String::with_capacity(json.len());
-    for ch in json.chars() {
-        match ch {
-            '<' => out.push_str("\\u003c"),
-            '>' => out.push_str("\\u003e"),
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 #[cfg(test)]

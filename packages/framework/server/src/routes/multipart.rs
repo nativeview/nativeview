@@ -1,6 +1,8 @@
 //! Strict bounded RFC 7578 browser form parsing over an already-limited body.
 
-use crate::media::token;
+use crate::media::{is_valid_media_type, token};
+
+const OWS: [char; 2] = [' ', '\t'];
 
 /// A borrowed multipart field. Filenames are untrusted metadata, never local paths.
 #[derive(Debug, PartialEq, Eq)]
@@ -24,25 +26,25 @@ fn parameters<'a>(
         return Err("invalid control character");
     }
     let (kind, mut rest) = value.split_once(';').ok_or("missing parameters")?;
-    if !kind.trim().eq_ignore_ascii_case(expected) {
+    if !kind.trim_matches(OWS).eq_ignore_ascii_case(expected) {
         return Err("unexpected media type or disposition");
     }
+    // RFC 9110 §5.6.6: OWS is permitted around `;`, never around `=`.
     loop {
         let (key, value) = rest.split_once('=').ok_or("missing parameter value")?;
-        let key = key.trim();
+        let key = key.trim_start_matches(OWS);
         if !token(key) {
             return Err("invalid parameter name");
         }
-        let value = value.trim_start();
         let (value, tail) = if let Some(s) = value.strip_prefix('"') {
             let (s, tail) = s.split_once('"').ok_or("unclosed quoted parameter")?;
             if s.contains(['\\', '\t']) {
                 return Err("unsupported quoted pair");
             }
-            (s, tail.trim_start())
+            (s, tail.trim_start_matches(OWS))
         } else {
             let end = value.find(';').unwrap_or(value.len());
-            let s = value[..end].trim_end();
+            let s = value[..end].trim_end_matches(OWS);
             if !token(s) {
                 return Err("invalid parameter value");
             }
@@ -69,14 +71,20 @@ fn field<'a>(raw: &'a [u8], data: &'a [u8]) -> Result<FormPart<'a>, &'static str
             return Err("invalid part header");
         }
         if key.eq_ignore_ascii_case("content-disposition")
-            && disposition.replace(value.trim()).is_some()
+            && disposition.replace(value.trim_matches(OWS)).is_some()
         {
             return Err("duplicate disposition");
         }
-        if key.eq_ignore_ascii_case("content-type") && content_type.replace(value.trim()).is_some()
+        if key.eq_ignore_ascii_case("content-type")
+            && content_type.replace(value.trim_matches(OWS)).is_some()
         {
             return Err("duplicate content type");
         }
+    }
+    if let Some(ct) = content_type
+        && !is_valid_media_type(ct)
+    {
+        return Err("invalid part content type");
     }
     let (mut name, mut filename) = (None, None);
     parameters(

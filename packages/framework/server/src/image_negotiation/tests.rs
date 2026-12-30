@@ -149,6 +149,37 @@ fn enforces_specificity_q_zero_repeated_q_rejection_and_strict_qvalue() {
 }
 
 #[test]
+fn negotiate_image_accept_str_rejects_crlf_control_chars_and_handles_ows_only() {
+    let variants = [
+        NegotiatedImageFormat::Avif,
+        NegotiatedImageFormat::Webp,
+        NegotiatedImageFormat::Png,
+    ];
+    for bad in [
+        "image/webp\r\n",
+        "\r\nimage/webp",
+        "image/webp;q=0.9\r\n",
+        "image/webp\n",
+        "\r\n",
+        "image/avif;q=0\r\n, */*",
+    ] {
+        assert_eq!(
+            negotiate_image_accept_str(bad, &variants),
+            None,
+            "must reject CR/LF control chars in {bad:?}"
+        );
+    }
+    assert_eq!(
+        negotiate_image_accept_str(" \t ", &variants),
+        Some(NegotiatedImageFormat::Png)
+    );
+    assert_eq!(
+        negotiate_image_accept_str(" image/webp \t ; q=0.9 ", &variants),
+        Some(NegotiatedImageFormat::Webp)
+    );
+}
+
+#[test]
 fn prebuilt_manifest_index_snaps_falls_back_across_widths_and_hardens_json_parsing() {
     let manifest_json = r#"{
       "schema_version": 1,

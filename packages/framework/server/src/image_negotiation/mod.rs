@@ -154,7 +154,7 @@ pub fn negotiate_image_accept_all<'a>(
     let mut saw_non_empty = false;
 
     for raw in accept_headers {
-        let line = raw.trim();
+        let line = raw.trim_matches([' ', '\t']);
         if line.is_empty() {
             continue;
         }

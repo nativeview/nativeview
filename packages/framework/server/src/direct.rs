@@ -198,7 +198,7 @@ where
     pub async fn execute_raw_rpc(
         &self,
         proc_id: ProcId,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         body: Bytes,
     ) -> (RawReply, Option<TagSink>)
     where
@@ -221,7 +221,7 @@ where
                 None,
             );
         };
-        let principal = match self.resolve_principal(&headers).await {
+        let principal = match self.authenticate_mut_headers(&mut headers).await {
             Ok(p) => p,
             Err(err) => {
                 return (
@@ -265,7 +265,7 @@ where
         &self,
         proc_name: &str,
         content_type: &str,
-        headers: HeaderMap,
+        mut headers: HeaderMap,
         principal_override: Option<U>,
         allow_actions: bool,
         body: Bytes,
@@ -303,8 +303,17 @@ where
             ));
         }
         let principal = match principal_override {
-            Some(p) => p,
-            None => match self.resolve_principal(&headers).await {
+            Some(p) => {
+                if let Err(err) = crate::cache::strip_cookie_for_auth(&mut headers, true) {
+                    return Ok(protocol_error_raw_reply(
+                        err.status,
+                        &err.message,
+                        sanitizer,
+                    ));
+                }
+                p
+            }
+            None => match self.authenticate_mut_headers(&mut headers).await {
                 Ok(p) => p,
                 Err(err) => {
                     return Ok(protocol_error_raw_reply(
@@ -322,5 +331,125 @@ where
             self.fire_invalidation_hook(invalidated);
         }
         Ok(reply)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::task::{Context, Poll, Waker};
+    use http::header::{AUTHORIZATION, COOKIE};
+    use nativeview_rpc::{
+        CONTENT_TYPE_CBOR, CborCodec, DomainStatus, Procedure, ReplyKind, RpcCodec, procedures,
+    };
+
+    use super::*;
+    use crate::{AuthError, CsrfPolicy, RpcRegistry, ServerConfig, extract_cookie_value};
+
+    #[derive(Clone, Debug, PartialEq, Eq, minicbor::Encode, minicbor::Decode)]
+    struct DirectErr;
+
+    impl DomainStatus for DirectErr {
+        fn rpc_status(&self) -> RpcStatus {
+            RpcStatus::InvalidArgument
+        }
+    }
+
+    procedures! {
+        query DirectPing = "direct.v1.Health/Ping" (u64) -> u64, DirectErr;
+    }
+
+    #[derive(Clone)]
+    struct CookieOnlyAuth;
+
+    impl AuthResolver<(), String> for CookieOnlyAuth {
+        fn resolve<'a>(
+            &'a self,
+            _state: &'a (),
+            headers: &'a HeaderMap,
+        ) -> BoxFuture<'a, Result<String, AuthError>> {
+            let res = if let Some(c) = extract_cookie_value(headers, "nv_session") {
+                Ok(c.to_owned())
+            } else {
+                Err(AuthError::unauthenticated("missing cookie"))
+            };
+            Box::pin(async move { res })
+        }
+    }
+
+    fn poll_ready<F: core::future::Future>(fut: F) -> F::Output {
+        let mut fut = core::pin::pin!(fut);
+        let mut cx = Context::from_waker(Waker::noop());
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(out) => out,
+            Poll::Pending => panic!("unexpected Pending"),
+        }
+    }
+
+    #[test]
+    fn execute_trusted_direct_rejects_duplicate_authorization_and_strips_cookie_for_bearer() {
+        let mut reg = RpcRegistry::<(), String>::builder();
+        reg.register::<DirectPing, _, _>(|cx: Cx<(), String>, n: u64| async move {
+            assert!(!cx.headers.contains_key(COOKIE));
+            Ok(n + 1)
+        });
+        let server = Server::new(
+            (),
+            reg.build(),
+            CookieOnlyAuth,
+            CsrfPolicy::allow_origins(["https://app.example.com"]),
+            ServerConfig::default(),
+        );
+        let mut body = Vec::new();
+        CborCodec::default().encode_into(&1u64, &mut body).unwrap();
+        let body = Bytes::from(body);
+
+        // 1. Duplicate Authorization fails closed (403) in execute_trusted_direct.
+        let mut dup = HeaderMap::new();
+        dup.append(AUTHORIZATION, HeaderValue::from_static("Bearer tok1"));
+        dup.append(AUTHORIZATION, HeaderValue::from_static("Bearer tok2"));
+        let dup_reply = poll_ready(server.execute_trusted_direct(
+            DirectPing::NAME,
+            CONTENT_TYPE_CBOR,
+            dup.clone(),
+            None,
+            false,
+            body.clone(),
+        ))
+        .expect("protocol reply");
+        assert_eq!(dup_reply.http_status, RpcStatus::PermissionDenied.http_status());
+        assert_eq!(dup_reply.kind, ReplyKind::Protocol);
+
+        // Even with principal_override = Some, duplicate Authorization fails closed (403).
+        let dup_override = poll_ready(server.execute_trusted_direct(
+            DirectPing::NAME,
+            CONTENT_TYPE_CBOR,
+            dup,
+            Some("preauthed".to_owned()),
+            false,
+            body.clone(),
+        ))
+        .expect("protocol reply");
+        assert_eq!(
+            dup_override.http_status,
+            RpcStatus::PermissionDenied.http_status()
+        );
+
+        // 2. Bearer + Cookie strips Cookie before AuthResolver (CookieOnlyAuth fails with 401).
+        let mut both = HeaderMap::new();
+        both.insert(AUTHORIZATION, HeaderValue::from_static("Bearer tok1"));
+        both.insert(COOKIE, HeaderValue::from_static("nv_session=stolen"));
+        let stripped_reply = poll_ready(server.execute_trusted_direct(
+            DirectPing::NAME,
+            CONTENT_TYPE_CBOR,
+            both,
+            None,
+            false,
+            body,
+        ))
+        .expect("protocol reply");
+        assert_eq!(
+            stripped_reply.http_status,
+            RpcStatus::Unauthenticated.http_status()
+        );
     }
 }

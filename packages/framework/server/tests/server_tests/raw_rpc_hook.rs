@@ -307,3 +307,90 @@ fn direct_transport_supports_trusted_ssr_and_strict_http_modes() {
         }
     ));
 }
+
+#[test]
+fn execute_raw_rpc_and_trusted_direct_enforce_duplicate_auth_and_bearer_cookie_stripping() {
+    use crate::CookieFirstBuggyAuth;
+    use http::header::COOKIE;
+    use nativeview_rpc::RpcError;
+
+    // 1. Duplicate Authorization fails closed (403) in execute_raw_rpc.
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let server = build_hooked_server(Arc::clone(&events));
+    let codec = CborCodec::default();
+    let args = encode_args::<Ping, _>(&codec, &1).expect("encode");
+    let mut dup = HeaderMap::new();
+    dup.append(AUTHORIZATION, HeaderValue::from_static("Bearer native-token"));
+    dup.append(AUTHORIZATION, HeaderValue::from_static("Bearer second-token"));
+    let (dup_reply, sink) = block_on(server.execute_raw_rpc(Ping::ID, dup, args.clone()));
+    assert_eq!(dup_reply.http_status, RpcStatus::PermissionDenied.http_status());
+    assert_eq!(dup_reply.kind, ReplyKind::Protocol);
+    assert!(sink.is_none());
+
+    // 2. Bearer auth strips Cookie BEFORE AuthResolver in both execute_raw_rpc and
+    //    DirectTransport::new (execute_trusted_direct), defeating CookieFirstBuggyAuth.
+    let mut reg = RpcRegistry::<(), String>::builder();
+    reg.register::<Ping, _, _>(|cx: Cx<(), String>, n: u64| async move {
+        assert!(!cx.headers.contains_key(COOKIE), "handler must not see stripped Cookie");
+        Ok(n + 1)
+    });
+    let cookie_server = Server::new(
+        (),
+        reg.build(),
+        CookieFirstBuggyAuth,
+        CsrfPolicy::allow_origins(["https://app.example.com"]),
+        ServerConfig::default(),
+    );
+    let mut bearer_and_cookie = HeaderMap::new();
+    bearer_and_cookie.insert(AUTHORIZATION, HeaderValue::from_static("Bearer dummy-tok"));
+    bearer_and_cookie.insert(COOKIE, HeaderValue::from_static("nv_session=stolen"));
+
+    let (raw_reply, _) =
+        block_on(cookie_server.execute_raw_rpc(Ping::ID, bearer_and_cookie.clone(), args.clone()));
+    assert_eq!(
+        raw_reply.http_status,
+        RpcStatus::Unauthenticated.http_status(),
+        "execute_raw_rpc must strip Cookie before AuthResolver when Bearer is present"
+    );
+
+    let trusted = DirectTransport::new(cookie_server)
+        .with_header(COOKIE, HeaderValue::from_static("nv_session=stolen"))
+        .with_bearer_token("dummy-tok")
+        .expect("bearer");
+    let direct_err = block_on(call::<Ping>(&trusted, &1)).unwrap_err();
+    assert!(
+        matches!(
+            direct_err,
+            RpcError::Protocol {
+                status: RpcStatus::Unauthenticated,
+                ..
+            }
+        ),
+        "trusted DirectTransport must strip Cookie before AuthResolver: {direct_err:?}"
+    );
+
+    // 3. With a valid Bearer resolver, Cookie is also absent from Cx::headers on both paths.
+    let mut reg2 = RpcRegistry::<(), String>::builder();
+    reg2.register::<Ping, _, _>(|cx: Cx<(), String>, n: u64| async move {
+        assert!(!cx.headers.contains_key(COOKIE), "Cx::headers leaked Cookie");
+        Ok(n + 1)
+    });
+    let demo_server = Server::new(
+        (),
+        reg2.build(),
+        DemoAuth,
+        CsrfPolicy::allow_origins(["https://app.example.com"]),
+        ServerConfig::default(),
+    );
+    let mut valid_both = HeaderMap::new();
+    valid_both.insert(AUTHORIZATION, HeaderValue::from_static("Bearer native-token"));
+    valid_both.insert(COOKIE, HeaderValue::from_static("nv_session=web-cookie"));
+    let (ok_raw, _) = block_on(demo_server.execute_raw_rpc(Ping::ID, valid_both, args));
+    assert_eq!(ok_raw.http_status, 200);
+
+    let ok_trusted = DirectTransport::new(demo_server)
+        .with_header(COOKIE, HeaderValue::from_static("nv_session=web-cookie"))
+        .with_bearer_token("native-token")
+        .expect("bearer");
+    assert_eq!(block_on(call::<Ping>(&ok_trusted, &41)).unwrap().value, 42);
+}

@@ -541,3 +541,72 @@ fn head_dispatches_matching_get_route_preserving_headers_with_empty_body() {
     assert_eq!(post.status(), 405);
     assert_eq!(post.headers()[http::header::ALLOW], "GET, HEAD");
 }
+
+#[test]
+fn multipart_rejects_ows_around_equals_and_malformed_part_content_type() {
+    use nativeview_server::multipart;
+
+    let valid_body =
+        b"--Aa\r\nContent-Disposition: form-data; name=\"part\"\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhi\r\n--Aa--\r\n";
+    let parsed = multipart("multipart/form-data; boundary=Aa", valid_body, 2).unwrap();
+    assert_eq!(parsed[0].content_type, Some("text/plain; charset=utf-8"));
+
+    // RFC 9110 §5.6.6: no OWS around `=` in multipart Content-Type parameters.
+    for bad_ct in [
+        "multipart/form-data; boundary = Aa",
+        "multipart/form-data; boundary= Aa",
+        "multipart/form-data; boundary =\"Aa\"",
+        "multipart/form-data; boundary= \"Aa\"",
+    ] {
+        assert!(
+            multipart(bad_ct, valid_body, 2).is_err(),
+            "must reject OWS around '=' in {bad_ct:?}"
+        );
+    }
+
+    // RFC 9110 §5.6.6: no OWS around `=` in Content-Disposition parameters.
+    for bad_disp in [
+        "name = \"part\"",
+        "name= \"part\"",
+        "name =part",
+        "name= part",
+        "name=\"part\"; filename = \"a.txt\"",
+        "name=\"part\"; filename= \"a.txt\"",
+    ] {
+        let body = format!(
+            "--Aa\r\nContent-Disposition: form-data; {bad_disp}\r\n\r\nhi\r\n--Aa--\r\n"
+        );
+        assert!(
+            multipart("multipart/form-data; boundary=Aa", body.as_bytes(), 2).is_err(),
+            "must reject OWS around '=' in {bad_disp:?}"
+        );
+    }
+
+    // Part Content-Type syntax must be a valid RFC 9110 media-type.
+    for bad_part_ct in [
+        "",
+        "not-a-mime",
+        "text/",
+        "/plain",
+        "text/plain/extra",
+        "text / plain",
+        "text/plain, text/html",
+        "text/plain; broken",
+        "text/plain; charset = utf-8",
+        "text/plain; charset=\"unclosed",
+    ] {
+        let body = format!(
+            "--Aa\r\nContent-Disposition: form-data; name=\"p\"\r\nContent-Type: {bad_part_ct}\r\n\r\nhi\r\n--Aa--\r\n"
+        );
+        assert!(
+            multipart("multipart/form-data; boundary=Aa", body.as_bytes(), 2).is_err(),
+            "must reject malformed part Content-Type {bad_part_ct:?}"
+        );
+    }
+
+    // Valid part Content-Type with quoted parameter containing semicolon is accepted.
+    let quoted_ct =
+        b"--Aa\r\nContent-Disposition: form-data; name=\"p\"\r\nContent-Type: text/plain; label=\"a;b\"\r\n\r\nhi\r\n--Aa--\r\n";
+    let ok = multipart("multipart/form-data; boundary=Aa", quoted_ct, 2).unwrap();
+    assert_eq!(ok[0].content_type, Some("text/plain; label=\"a;b\""));
+}

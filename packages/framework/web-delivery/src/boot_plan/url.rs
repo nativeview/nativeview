@@ -1,6 +1,31 @@
 //! Canonical origin URL normalization shared by `PreconnectOrigin` and `early_start`.
 
-use crate::manifest::contains_header_control_chars;
+use crate::manifest::{contains_header_control_chars, escape_attr};
+
+pub(crate) fn escape_script_json(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for ch in json.chars() {
+        match ch {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub(crate) fn format_nonce_attr(script_nonce: Option<&str>) -> String {
+    match script_nonce
+        .filter(|s| !s.chars().any(char::is_control))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(nonce) => format!(" nonce=\"{}\"", escape_attr(nonce)),
+        None => String::new(),
+    }
+}
 
 pub(crate) fn normalize_origin_url(raw: &str) -> Option<String> {
     if contains_header_control_chars(raw) {

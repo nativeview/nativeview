@@ -49,8 +49,32 @@ fn parameter(raw: &str) -> Option<(&str, &str)> {
     (token(key) && (token(value) || quoted_string(value))).then_some((key, value))
 }
 
+const OWS: [char; 2] = [' ', '\t'];
+
+#[inline]
+fn has_disallowed_control(value: &str) -> bool {
+    value.bytes().any(|b| b.is_ascii_control() && b != b'\t')
+}
+
+pub(crate) fn is_valid_media_type(value: &str) -> bool {
+    if has_disallowed_control(value) {
+        return false;
+    }
+    let mut parts = split_unquoted(value, ';').map(|s| s.trim_matches(OWS));
+    let Some(essence) = parts.next() else {
+        return false;
+    };
+    let Some((ty, subtype)) = essence.split_once('/') else {
+        return false;
+    };
+    token(ty) && token(subtype) && parts.all(|s| s.is_empty() || parameter(s).is_some())
+}
+
 pub(crate) fn matches_content_type(value: &str, expected: &str) -> bool {
-    let mut parts = split_unquoted(value, ';').map(|s| s.trim_matches([' ', '\t']));
+    if has_disallowed_control(value) {
+        return false;
+    }
+    let mut parts = split_unquoted(value, ';').map(|s| s.trim_matches(OWS));
     parts
         .next()
         .is_some_and(|s| s.eq_ignore_ascii_case(expected))
@@ -58,9 +82,13 @@ pub(crate) fn matches_content_type(value: &str, expected: &str) -> bool {
 }
 
 pub(crate) fn accept_ranges(line: &str) -> impl Iterator<Item = (&str, u16)> {
-    split_unquoted(line, ',').filter_map(|range| {
-        let mut parts = split_unquoted(range, ';').map(str::trim);
+    let valid = !has_disallowed_control(line);
+    split_unquoted(if valid { line } else { "" }, ',').filter_map(|range| {
+        let mut parts = split_unquoted(range, ';').map(|s| s.trim_matches(OWS));
         let media = parts.next()?;
+        if media.is_empty() {
+            return None;
+        }
         let mut quality = None;
         for param in parts.filter(|s| !s.is_empty()) {
             let (key, value) = parameter(param)?;
