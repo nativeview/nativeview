@@ -49,6 +49,50 @@ fn audit_uses_component_role_until_explicitly_overridden() {
     );
 }
 
+/// Screen readers read everything in a button as its name, and stop nowhere in there.
+#[test]
+fn a_control_in_another_one_is_out_of_reach() {
+    nativeview_tables::tables::register_core_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let mut node = |parent: NodeId, role: Option<AriaRole>, hears: bool, name: &str| {
+        let id = tx.create();
+        tx.append_child(parent, id);
+        if role.is_some() || !name.is_empty() {
+            tx.edit::<Accessibility>(id).role(role).label(name);
+        }
+        if hears {
+            tx.edit::<Interaction>(id).listen(InteractionEvent::Press);
+        }
+        id
+    };
+    // It hears of presses to stop them, and by that is a button.
+    let around = node(NodeId::ROOT, None, true, "");
+    let inner = node(around, None, false, "");
+    let field = node(inner, Some(AriaRole::TextBox), false, "Deal");
+    let more = node(around, Some(AriaRole::Checkbox), true, "Signed");
+    // The same, and it says so.
+    let wrapper = node(NodeId::ROOT, Some(AriaRole::Presentation), true, "");
+    let open = node(wrapper, Some(AriaRole::TextBox), false, "Deal");
+    // A line of a tree can be pressed and has controls.
+    let line = node(NodeId::ROOT, Some(AriaRole::TreeItem), true, "Harbour");
+    let check = node(line, Some(AriaRole::Checkbox), true, "Signed");
+    let picture = node(check, Some(AriaRole::Image), false, "Tick");
+    // Nobody ignores what can take the focus.
+    let focused = node(NodeId::ROOT, Some(AriaRole::Presentation), true, "");
+    let lost = node(focused, Some(AriaRole::Link), true, "Open");
+    tx.edit::<Interaction>(focused).focusable(true);
+    tx.commit_into(&mut nativeview_store::ChangeSet::default());
+
+    let hidden: Vec<_> = [around, inner, field, more, wrapper, open, line, check, lost].map(|id| hidden_by(&store, id)).to_vec();
+    assert_eq!(hidden, [None, Some(around), Some(around), Some(around), None, None, None, None, Some(focused)]);
+    let audit = compute_a11y_audit(&store, &DevToolsContext::noop(Viewport::default()));
+    let of = |code: &str| audit.issues.iter().filter(|issue| issue.code == code).map(|issue| issue.node_id).collect::<Vec<_>>();
+    assert_eq!(of("HIDES_CONTROL"), [around, focused], "once each, and no picture");
+    assert_eq!(hidden_by(&store, picture), Some(check));
+    assert!(!of("MISSING_NAME").contains(&wrapper), "it is no control");
+}
+
 #[test]
 fn wcag_contrast_black_on_white_is_21() {
     let ratio = wcag_contrast_ratio(Rgba::BLACK, Rgba::WHITE);

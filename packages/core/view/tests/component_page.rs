@@ -381,7 +381,7 @@ mod with_origins {
                 defined: None,
                 stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
-                meta: Some(ComponentInfo {
+                meta: Some(Box::new(ComponentInfo {
                     name: "OneShotAction".into(),
                     file: "src/action.rs".into(),
                     line: 10,
@@ -403,7 +403,7 @@ mod with_origins {
                     recipe: None,
                     uses: vec![],
                     shared: vec![],
-                }),
+                })),
             })
             .unwrap();
         assert!(status.open);
@@ -444,7 +444,7 @@ mod with_origins {
                 defined: None,
                 stack_index: None,
                 surroundings: ComponentPageSurroundings::default(),
-                meta: Some(ComponentInfo {
+                meta: Some(Box::new(ComponentInfo {
                     name: "UnmountedDrawer".into(),
                     file: "src/drawer.rs".into(),
                     line: 12,
@@ -462,7 +462,7 @@ mod with_origins {
                     }),
                     uses: vec![],
                     shared: vec![],
-                }),
+                })),
             })
             .unwrap();
         assert!(unmounted.open);

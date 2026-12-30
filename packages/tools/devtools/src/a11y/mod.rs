@@ -1,5 +1,5 @@
 //! Accessibility comparison model (Internal `SemanticTree` vs OS a11y tree parity diffing) and
-//! structured diagnostic ID catalog with clickable repair actions for all 6 `devtools::a11y` checks.
+//! structured diagnostic ID catalog with clickable repair actions for all `devtools::a11y` checks.
 
 pub mod view;
 
@@ -89,6 +89,15 @@ pub fn diagnostic_spec_for_code(code: &str, dark_mode: bool) -> A11yDiagnosticSp
             repair_field: "test_id",
             repair_suggested: "unique-id",
             docs_ref: "docs/accessibility#nv-a11y-006",
+        },
+        "HIDES_CONTROL" => A11yDiagnosticSpec {
+            diag_id: "NV-A11Y-007",
+            wcag: "WCAG 4.1.2",
+            repair_label: "Make it presentational",
+            repair_table: "nv.accessibility",
+            repair_field: "role",
+            repair_suggested: "presentation",
+            docs_ref: "docs/accessibility#nv-a11y-007",
         },
         _ => A11yDiagnosticSpec {
             diag_id: "NV-A11Y-099",

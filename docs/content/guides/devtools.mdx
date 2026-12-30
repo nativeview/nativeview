@@ -50,7 +50,7 @@ DevTools supports two host layouts using the same panel UI:
 
 - **Elements** — Components around a node, live node tree search, computed box model, the place in the source that wrote each value, live editable style overrides with one-click reset, and node-attached plugin sections.
 - **Reactivity** — Live `Signal -> Memo -> Effect -> Node` dependency graph and flush counters.
-- **A11y** — Semantic accessibility tree with WCAG checks (`MISSING_NAME`, `SMALL_TOUCH_TARGET`, contrast, and landmark checks).
+- **A11y** — Semantic accessibility tree with WCAG checks (`MISSING_NAME`, `HIDES_CONTROL` for a control inside another one, `SMALL_TOUCH_TARGET`, `HEADING_SKIP`, `HIDDEN_FOCUSABLE`, and `LOW_CONTRAST`).
 - **Timeline** — Live animation inspection (`MotionClock` and browser Web Animations API) with pause, time-scale control (`0.1x`–`2x`), and millisecond stepping.
 - **Warnings** — Layout anomaly detection (`ZERO_SIZE`, `OVERFLOW_CLIP`, `OFFSCREEN`).
 

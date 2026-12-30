@@ -168,7 +168,7 @@ impl ComponentPageHost {
                 let node = node_id.and_then(NodeId::from_raw);
                 let sanitized = surroundings.sanitized();
                 let resolved =
-                    resolve_target(trace, node, defined.as_ref(), *stack_index, meta.as_ref())?;
+                    resolve_target(trace, node, defined.as_ref(), *stack_index, meta.as_deref())?;
                 if !is_scope_alive(resolved.parent_scope) && !is_scope_alive(ScopeId::ROOT) {
                     return Err("target reactive scope is no longer alive".to_owned());
                 }
@@ -179,7 +179,7 @@ impl ComponentPageHost {
                     defined: defined.clone(),
                     stack_index: *stack_index,
                     surroundings: sanitized,
-                    meta: meta.clone(),
+                    meta: meta.as_deref().cloned(),
                 });
                 Ok(status)
             }

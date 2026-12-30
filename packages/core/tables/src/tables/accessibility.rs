@@ -134,6 +134,24 @@ impl AriaRole {
         Self::ARIA_STRS[self as usize]
     }
 
+    /// Whether people use it: it needs a name, and has to be reachable without a pointer.
+    #[inline]
+    pub const fn is_control(self) -> bool {
+        use AriaRole::{Button, Checkbox, ComboBox, Link, MenuItem, Option, Radio, SearchBox, Slider, Switch, Tab, TextBox};
+        matches!(
+            self,
+            Button | Checkbox | ComboBox | Link | MenuItem | Option | Radio | SearchBox | Slider | Switch | Tab | TextBox
+        )
+    }
+
+    /// Whether everything inside is only part of its name for screen readers (WAI-ARIA 1.2, "Children Presentational").
+    /// They do not reach a control in there.
+    #[inline]
+    pub const fn has_presentational_children(self) -> bool {
+        use AriaRole::{Button, Checkbox, Image, Meter, Option, ProgressBar, Radio, Separator, Slider, Switch, Tab};
+        matches!(self, Button | Checkbox | Image | Meter | Option | ProgressBar | Radio | Separator | Slider | Switch | Tab)
+    }
+
     /// Parses a WAI-ARIA / RN accessibility role string without allocating.
     pub fn parse(raw: &str) -> Option<Self> {
         let s = raw.trim();

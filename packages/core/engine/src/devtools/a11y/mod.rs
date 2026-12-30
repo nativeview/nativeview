@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::semantics::resolve_semantic_role;
+use crate::semantics::{effective_semantic_role, hidden_by};
 use nativeview_abi::{InteractionEvent, NodeId};
 use nativeview_store::{MAX_TREE_DEPTH, NodeStore, NvTable, Rgba};
 use nativeview_tables::tables::{
@@ -22,28 +22,16 @@ pub const MIN_TARGET_EXTENT_PT: f32 = 24.0;
 const MIN_CONTRAST_NORMAL: f32 = 4.5;
 const MIN_CONTRAST_LARGE: f32 = 3.0;
 
-/// Resolves the effective semantic [`AriaRole`] of `id` from explicit `Accessibility::role`,
-/// primary table metadata (`semantic_role`), or inferred semantic role.
-pub fn effective_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
-    if let Some(role) = store.try_row::<Accessibility>(id).and_then(|a| a.role()) {
-        return Some(role);
-    }
-    if let Some(role) = store
-        .get(id)
-        .and_then(|node| store.table_desc(node.primary_slot()))
-        .and_then(|desc| desc.semantic_role)
-        .and_then(AriaRole::try_from_word)
-    {
-        return Some(role);
-    }
-    resolve_semantic_role(store, id)
-}
-
 /// Returns `true` when `id` is an interactive control (focusable, listens for `Press`, or carries
-/// an interactive semantic role) shared by both `GetA11yAudit` and `BreakRuler`.
+/// an interactive semantic role) shared by both `GetA11yAudit` and `BreakRuler`. A node that says it is only
+/// [`AriaRole::Presentation`] passes presses on to a control or stops them, and is none itself.
 pub fn is_interactive_target(store: &NodeStore, id: NodeId) -> bool {
     if crate::is_focusable_self(store, id) {
         return true;
+    }
+    let role = effective_semantic_role(store, id);
+    if role == Some(AriaRole::Presentation) {
+        return false;
     }
     if store
         .try_row::<Interaction>(id)
@@ -51,7 +39,7 @@ pub fn is_interactive_target(store: &NodeStore, id: NodeId) -> bool {
     {
         return true;
     }
-    effective_semantic_role(store, id).is_some_and(is_interactive_role)
+    role.is_some_and(AriaRole::is_control)
 }
 
 /// WCAG 2.2 SC 2.5.8 inline exception: a link constrained by the line-height of non-target text
@@ -307,7 +295,24 @@ fn walk_a11y(
             });
         }
 
-        // Check 4: Heading hierarchy skip (e.g. h1 -> h3).
+        // Check 4: A control that is only part of the name of another one. The outer one is what has to change.
+        if interactive
+            && let Some(outer) = hidden_by(store, id)
+            && !issues.iter().any(|issue| issue.node_id == outer && issue.code == "HIDES_CONTROL")
+        {
+            issues.push(A11yIssueWire {
+                node_id: outer,
+                severity: A11ySeverity::Error,
+                code: "HIDES_CONTROL".to_owned(),
+                message: format!(
+                    "screen readers do not reach `{}` in here, because this is a control itself; if it only passes \
+                     presses on, give it `AriaRole::Presentation`",
+                    name.trim()
+                ),
+            });
+        }
+
+        // Check 5: Heading hierarchy skip (e.g. h1 -> h3).
         if matches!(role_opt, Some(AriaRole::Heading)) {
             let lvl = a11y.as_ref().and_then(|a| a.level()).unwrap_or(2);
             if let Some(prev) = *last_heading_level
@@ -323,7 +328,7 @@ fn walk_a11y(
             *last_heading_level = Some(lvl);
         }
 
-        // Check 5: WCAG text contrast against effective ancestor background.
+        // Check 6: WCAG text contrast against effective ancestor background.
         if let Some(txt) = store.try_row::<TextContent>(id)
             && !txt.text().trim().is_empty()
             && let Some(typo) = resolve_typography(store, id)
@@ -445,24 +450,6 @@ fn walk_a11y(
             seen_test_ids,
         );
     }
-}
-
-fn is_interactive_role(role: AriaRole) -> bool {
-    matches!(
-        role,
-        AriaRole::Button
-            | AriaRole::Link
-            | AriaRole::TextBox
-            | AriaRole::SearchBox
-            | AriaRole::Checkbox
-            | AriaRole::Switch
-            | AriaRole::Radio
-            | AriaRole::Slider
-            | AriaRole::ComboBox
-            | AriaRole::Tab
-            | AriaRole::MenuItem
-            | AriaRole::Option
-    )
 }
 
 fn collect_subtree_text(store: &NodeStore, id: NodeId, depth: usize) -> String {

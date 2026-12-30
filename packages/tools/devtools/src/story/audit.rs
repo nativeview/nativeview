@@ -8,9 +8,10 @@ use nativeview_abi::{ColorRgba, NodeId};
 use nativeview_engine::Viewport;
 use nativeview_engine::devtools::{
     A11ySeverity, DevToolsAgent, DevToolsContext, DevToolsRequest, DevToolsResponse, DevToolsStore,
-    NodeOrigin, OverlayFlags, SourcePlace, effective_semantic_role, is_inline_prose_link,
-    is_interactive_target, small_target_message_for,
+    NodeOrigin, OverlayFlags, SourcePlace, is_inline_prose_link, is_interactive_target,
+    small_target_message_for,
 };
+use nativeview_engine::semantics::effective_semantic_role;
 use nativeview_layout::{
     LaidOutScene, NodeHeatInfo, StoreLayoutEngine, compute_node_diagnostics,
 };

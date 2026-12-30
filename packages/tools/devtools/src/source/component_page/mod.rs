@@ -283,7 +283,7 @@ impl DevToolsState {
                 defined,
                 stack_index,
                 surroundings,
-                meta,
+                meta: meta.map(Box::new),
             },
         )) {
             DevToolsResponse::ComponentPage(status) => {

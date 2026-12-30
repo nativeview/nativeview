@@ -19,8 +19,7 @@ mod source;
 mod types;
 
 pub use a11y::{
-    MIN_TARGET_EXTENT_PT, effective_semantic_role, is_inline_prose_link, is_interactive_target,
-    small_target_message_for,
+    MIN_TARGET_EXTENT_PT, is_inline_prose_link, is_interactive_target, small_target_message_for,
 };
 pub use agent::{DevToolsAgent, DevToolsContext, DevToolsEffects, DevToolsStore, ReadOnlyStore};
 pub use app_query::{answer_app_query, ask_component_page, ask_origins, ask_reactivity_graph};

@@ -305,6 +305,33 @@ fn resolve_role<O: SemanticStyleOracle + ?Sized>(
     ResolvedRole::GENERIC
 }
 
+/// The role that `id` says it has, else the one of its table (`semantic_role`): a picture is an image, a field a text box.
+/// Else the one that follows from what is in it and what it hears of.
+pub fn effective_semantic_role(store: &NodeStore, id: NodeId) -> Option<AriaRole> {
+    match store.try_row::<Accessibility>(id).and_then(|a| a.role()) {
+        Some(AriaRole::Presentation) if is_presentational_conflict_focusable(store, id) => {}
+        Some(role) => return Some(role),
+        None => {}
+    }
+    let desc = store.get(id).and_then(|node| store.table_desc(node.primary_slot()));
+    let own = desc.and_then(|desc| desc.semantic_role).and_then(AriaRole::try_from_word);
+    own.or_else(|| resolve_semantic_role(store, id))
+}
+
+/// The nearest node around `id` that hides it from screen readers, because everything in there is only part of its name.
+///
+/// A node that hears of presses and says no role is a button, with all that this means for what is in it. One that only
+/// passes them on or stops them says so with [`AriaRole::Presentation`].
+pub fn hidden_by(store: &NodeStore, id: NodeId) -> Option<NodeId> {
+    let mut at = store.parent(id)?;
+    loop {
+        if effective_semantic_role(store, at).is_some_and(AriaRole::has_presentational_children) {
+            return Some(at);
+        }
+        at = store.parent(at)?;
+    }
+}
+
 /// Returns `true` when `id` matches `target` (handling explicit non-focusable
 /// [`AriaRole::Presentation`] queries without leaking `Presentation` into `Button`/`Link`).
 #[inline]

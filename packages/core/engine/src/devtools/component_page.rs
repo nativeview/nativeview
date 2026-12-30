@@ -159,7 +159,7 @@ pub enum ComponentPageRequest {
         /// Initial surroundings environment.
         surroundings: ComponentPageSurroundings,
         /// Optional static component metadata (props, recipe, uses, shared) for header/data-only display.
-        meta: Option<ComponentInfo>,
+        meta: Option<Box<ComponentInfo>>,
     },
     /// Updates surroundings on an already-open Component Page without remounting it.
     UpdateSurroundings(ComponentPageSurroundings),

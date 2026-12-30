@@ -17,8 +17,8 @@ pub(crate) use accname::{
     append_normalized, compute_accessible_name_cached_into, has_non_ascii_whitespace,
 };
 pub use role::{
-    NativeRole, ResolvedRole, has_semantic_inline_descendant,
-    has_semantic_inline_descendant_with_oracle, is_presentational_conflict_focusable,
+    NativeRole, ResolvedRole, effective_semantic_role, has_semantic_inline_descendant,
+    has_semantic_inline_descendant_with_oracle, hidden_by, is_presentational_conflict_focusable,
     is_semantic_inline_node, node_matches_role, resolve_node_role, resolve_node_role_with_oracle,
     resolve_semantic_role, walk_inline_descendants, walk_inline_descendants_with_oracle,
 };
