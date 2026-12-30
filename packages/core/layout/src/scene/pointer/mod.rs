@@ -25,6 +25,7 @@
 //! paint-accurate hit test. Zero heap allocations in steady state.
 
 mod arbitration;
+mod capture;
 mod engine;
 mod geometry;
 mod gesture;

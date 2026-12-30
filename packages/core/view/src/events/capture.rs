@@ -5,13 +5,13 @@
 //!
 //! `hasPointerCapture` answers from [`CaptureMirror`]: the pending capture target of every pointer
 //! as the app last learnt it, from the routing of the events it receives (a captured sample
-//! carries `CAPTURE | NO_BUBBLE`, a capturing `PointerDown` carries `CAPTURE` and captures to its
-//! target's capture owner, `Got/LostPointerCapture` name their node) and from its own requests,
+//! carries `CAPTURE`, only an explicit claim adds `NO_BUBBLE`. A capturing `PointerDown` names its
+//! hit, `Got/LostPointerCapture` name their node) and from its own requests,
 //! so it holds inside an implicitly captured touch `pointerdown` and inside `GotPointerCapture`.
 //! A request stands until the host applies it: the rest of the sample was resolved before it.
 
 use nativeview_abi::{
-    EventFlags, InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent, is_pointer_kind,
+    InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent, is_pointer_kind,
 };
 use nativeview_engine::ext::input::capture_owner;
 use nativeview_engine::tracker::{
@@ -20,8 +20,6 @@ use nativeview_engine::tracker::{
 use nativeview_store::{NodeId, NodeStore};
 
 use super::{EventCx, EventRegistry};
-
-const CAPTURED: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
 
 /// The pointer of pointer event `ev` (`None` for non-pointer events).
 fn pointer_key_of(ev: &ValidatedEvent<'_>) -> Option<PointerKey> {
@@ -91,8 +89,7 @@ impl CaptureMirror {
     }
 
     fn confirm(&mut self, store: &NodeStore, key: PointerKey, node: NodeId) {
-        // Got and captured samples describe the existing owner. Do not lose
-        // a same-hit explicit claim when its notification arrives.
+        // The original Got event may arrive after an explicit claim on the same hit.
         if self.get(key).is_none_or(|c| c.node != node) {
             self.set(Capture {
                 key,
@@ -123,7 +120,12 @@ impl CaptureMirror {
                 self.begin(store, key, target);
             }
             InteractionEvent::GotPointerCapture => self.confirm(store, key, target),
-            _ if ev.flags().contains(CAPTURED) => self.confirm(store, key, target),
+            _ if ev.is_capture() => self.set(Capture {
+                key,
+                node: target,
+                explicit: !ev.bubbles(),
+                requested: false,
+            }),
             InteractionEvent::PointerDown
             | InteractionEvent::PointerMove
             | InteractionEvent::PointerUp => self.clear(key),
@@ -172,6 +174,16 @@ pub(crate) fn request_capture_for(
     let Some(key) = pointer_key_of(ev) else {
         return false;
     };
+    request(captures, capture_requests, key, node, capture)
+}
+
+fn request(
+    captures: &mut CaptureMirror,
+    capture_requests: &mut PointerCaptureRequests,
+    key: PointerKey,
+    node: NodeId,
+    capture: bool,
+) -> bool {
     if !capture && captures.get(key).is_none_or(|c| c.node != node) {
         return true;
     }
@@ -185,6 +197,21 @@ pub(crate) fn request_capture_for(
     });
     capture_requests.push(PointerCaptureRequest { key, node, capture });
     true
+}
+
+impl crate::MountCx<'_> {
+    /// Promotes the existing implicit capture when a recognizer activates between samples.
+    /// A released contact or an explicit owner always takes precedence.
+    pub fn claim_implicit_pointer(&mut self, key: PointerKey) -> bool {
+        let events = &mut self.events;
+        let captures = &mut events.pointer_captures;
+        let Some(hit) = captures.get(key).filter(|c| !c.explicit && !c.node.is_null()) else {
+            return false;
+        };
+        request(captures, &mut events.capture_requests, key, hit.node, true);
+        events.post_dispatch.mark_claims(&events.capture_requests);
+        true
+    }
 }
 
 impl EventCx<'_, ValidatedEvent<'_>> {
@@ -251,13 +278,14 @@ mod tests {
     use super::*;
     use crate::{Node, ReactiveSurface, table_fn};
     use nativeview_abi::{
-        EventBatchBuf, FrameId, InteractionEvent::*, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN,
+        EventBatchBuf, EventFlags, FrameId, InteractionEvent::*, NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN,
         NV_POINTER_TYPE_TOUCH, PointerEventInput, SurfaceId, TimestampUs,
     };
     use nativeview_tables::tables::{Interaction, PointerCaptureMode};
     use std::{cell::RefCell, rc::Rc};
 
     const SID: SurfaceId = SurfaceId::ROOT;
+    const CAPTURED: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
 
     fn sample(
         batch: &mut EventBatchBuf,
@@ -322,11 +350,12 @@ mod tests {
             surface.reconcile(FrameId(1));
             let leaf = surface.store().children(NodeId::ROOT)[0];
             let mut b = EventBatchBuf::new();
+            let captured = if expected { CAPTURED } else { EventFlags::CAPTURE };
             for (kind, flags) in [
                 (PointerDown, EventFlags::CAPTURE),
                 (GotPointerCapture, EventFlags::EMPTY),
-                (PointerMove, CAPTURED),
-                (PointerUp, CAPTURED),
+                (PointerMove, captured),
+                (PointerUp, captured),
                 (LostPointerCapture, EventFlags::EMPTY),
             ] {
                 sample(&mut b, leaf, kind, device, 2, flags);

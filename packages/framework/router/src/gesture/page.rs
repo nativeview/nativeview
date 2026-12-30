@@ -94,7 +94,7 @@ impl PageSwipe {
     /// flight both directions are valid until the panel reaches a stop.
     pub(crate) fn outward(&self, x: f32) -> bool {
         let delta = (x - self.drag.start_x) * self.direction();
-        delta.abs() >= self.config.drag_slop
+        delta.abs() > self.config.drag_slop
             && ((self.origin <= 0. && delta < 0.)
                 || (self.origin >= self.last as f32 && delta > 0.))
     }

@@ -8,14 +8,12 @@ use nativeview_abi::{
     ResolvedPointerTarget, SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
 use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
-use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerType};
+use nativeview_engine::tracker::{button_bit, PointerKey, PointerSlot, PointerType};
 use nativeview_store::NodeStore;
 
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::StoreLayoutEngine;
 use crate::scene::LaidOutScene;
-
-pub(super) const CAPTURED_FLAGS: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
 
 /// One resolved-event emitter for one pointer: the sample being resolved, or (`ev: None`) a
 /// gesture deadline / host takeover firing between samples.
@@ -236,23 +234,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
     }
 
-    /// W3C `setPointerCapture` / `releasePointerCapture` from the app: sets the pointer's pending
-    /// capture (applied before its next sample). Capture needs a connected, enabled target; a
-    /// release of `NULL` releases whichever node holds the pending capture.
-    pub fn request_pointer_capture(
-        &mut self,
-        store: &NodeStore,
-        req: PointerCaptureRequest,
-    ) -> Result<(), CaptureError> {
-        if !req.capture {
-            return self.interaction.pointers_mut().release_capture(req.key, req.node);
-        }
-        if !self.is_capture_target(store, req.node) {
-            return Err(CaptureError::InvalidTarget);
-        }
-        self.interaction.pointers_mut().set_capture(req.key, req.node)
-    }
-
     /// Non-zero mouse / pen buttons never touch `:active` or `Press`. A press activates the
     /// pointer when no other button holds it (so `setPointerCapture` works during a right-drag),
     /// else joins its chord; the event goes to the capture target, else the hit. The release of
@@ -302,8 +283,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
             r.outcome.insert(PointerOutcomeFlags::CONSUMED);
         } else if let Some(cap) = cap {
-            self.mark_captured(p.key, cap, r);
-            em.push(out, kind, cap, CAPTURED_FLAGS);
+            cap.report(r);
+            em.push(out, kind, cap.node, cap.flags());
         } else if scrub_owner_up {
             let down = slot_before.map(|s| s.down_target).filter(|&n| !n.is_null() && store.is_connected(n));
             if let Some(t) = down.or(p.hit) {
@@ -336,7 +317,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if self.interaction.pointers_mut().release_button(p.key, p.button) == Some(0) {
                 let _ = self.interaction.pointers_mut().end(p.key);
                 if let Some(cap) = cap {
-                    em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
+                    em.push(out, InteractionEvent::LostPointerCapture, cap.node, EventFlags::EMPTY);
                 }
             }
         }
@@ -434,8 +415,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return false;
         }
         if let Some(cap) = self.settle_capture(store, &em, out) {
-            self.mark_captured(p.key, cap, r);
-            em.push(out, InteractionEvent::PointerMove, cap, CAPTURED_FLAGS);
+            cap.report(r);
+            em.push(out, InteractionEvent::PointerMove, cap.node, cap.flags());
             return false;
         }
         let _ = self.interaction.pointer_move_with(p.key, p.hit, |id| store.parent(id));
@@ -460,21 +441,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let em = em.with(p.key, primary);
         let cap = self.settle_capture(store, &em, out);
         if let Some(cap) = cap {
-            self.mark_captured(p.key, cap, r);
-            em.push(out, InteractionEvent::PointerUp, cap, CAPTURED_FLAGS);
-            em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
+            cap.report(r);
+            em.push(out, InteractionEvent::PointerUp, cap.node, cap.flags());
+            em.push(out, InteractionEvent::LostPointerCapture, cap.node, EventFlags::EMPTY);
         } else if let Some(hit) = p.hit {
             r.outcome.insert(PointerOutcomeFlags::TARGETED);
             em.push(out, InteractionEvent::PointerUp, hit, EventFlags::EMPTY);
         }
         // Boundary events of the release (a released capture re-targets hover; a non-hovering
         // pointer leaves its down chain) follow `lostpointercapture` and precede the click (W3C).
+        let leave = self.interaction.pointers().get(p.key)
+            .filter(|_| em.boundary_from_down_chain())
+            .map(|slot| self.press_chain_target(store, &em, slot));
         let end = self.interaction.pointer_up_with(p.key, p.hit, |id| store.parent(id));
         self.emit_transitions(&em, out);
-        if let Some(slot) = end.slot
-            && em.boundary_from_down_chain()
-        {
-            self.emit_down_chain(store, &em, out, slot.down_target, InteractionEvent::PointerLeave);
+        if let Some(target) = leave {
+            self.emit_down_chain(store, &em, out, target, InteractionEvent::PointerLeave);
         }
         if let Some(clicked) = end.clicked {
             let detail = self.interaction.click_count();
@@ -535,15 +517,31 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return;
         };
         let em = &em.with(em.key, slot.primary);
+        let target = self.press_chain_target(store, em, &slot);
         if let Some(cap) = self.settle_capture(store, em, out) {
-            em.push(out, InteractionEvent::PointerCancel, cap, CAPTURED_FLAGS);
-            em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
-        } else if !slot.down_target.is_null() && store.is_connected(slot.down_target) {
-            em.push(out, InteractionEvent::PointerCancel, slot.down_target, EventFlags::EMPTY);
+            em.push(out, InteractionEvent::PointerCancel, cap.node, cap.flags());
+            em.push(out, InteractionEvent::LostPointerCapture, cap.node, EventFlags::EMPTY);
+        } else if !target.is_null() {
+            em.push(out, InteractionEvent::PointerCancel, target, EventFlags::EMPTY);
         }
         if em.boundary_from_down_chain() {
-            self.emit_down_chain(store, em, out, slot.down_target, InteractionEvent::PointerLeave);
+            self.emit_down_chain(store, em, out, target, InteractionEvent::PointerLeave);
         }
+    }
+
+    /// The tracker prunes disconnected entries from the primary press chain. Reuse its
+    /// nearest surviving ancestor before hit testing a contact that has no retained chain.
+    fn press_chain_target(&self, store: &NodeStore, em: &Emit<'_, '_>, slot: &PointerSlot) -> NodeId {
+        if slot.down_target.is_null() || store.is_connected(slot.down_target) {
+            return slot.down_target;
+        }
+        if self.interaction.active_key() == Some(em.key)
+            && let Some(&node) = self.interaction.active_chain().iter().find(|&&n| store.is_connected(n))
+        {
+            return node;
+        }
+        let [x, y] = if em.ev.is_some_and(|ev| ev.pointer_id() == em.key.id) { em.at } else { slot.last_xy };
+        self.hit_test_interaction(store, x, y).unwrap_or(ROOT_NODE_ID)
     }
 
     /// Per-pointer `PointerEnter` (top-down) or `PointerLeave` (bottom-up) over `target`'s chain,
@@ -564,66 +562,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// W3C fires the `lostpointercapture` of a removed capture target at the document: the root.
-    #[inline]
-    fn lost_target(store: &NodeStore, node: NodeId) -> NodeId {
-        if store.is_connected(node) { node } else { ROOT_NODE_ID }
-    }
-
     /// `key`'s `isPrimary` (an inactive pointer: what it would be).
     #[inline]
     fn primary_of(&self, key: PointerKey) -> bool {
         self.interaction.pointers().would_be_primary(key)
-    }
-
-    /// Drops `em.key`'s capture targets that became invalid (disconnected, disabled) and applies
-    /// its pending capture, emitting `LostPointerCapture` for every capture it lost since its last
-    /// sample (a pruned target included) and `GotPointerCapture`; returns its capture target.
-    pub(super) fn settle_capture(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> Option<NodeId> {
-        self.interaction.pointers().get(em.key)?;
-        let _ = self.prune_capture_of(store, em.key);
-        if let Some(lost) = self.interaction.pointers_mut().take_lost(em.key) {
-            em.push(out, InteractionEvent::LostPointerCapture, Self::lost_target(store, lost), EventFlags::EMPTY);
-        }
-        let t = self.interaction.pointers_mut().process_pending_capture(em.key);
-        if !t.lost.is_null() {
-            em.push(out, InteractionEvent::LostPointerCapture, t.lost, EventFlags::EMPTY);
-        }
-        if !t.got.is_null() {
-            em.push(out, InteractionEvent::GotPointerCapture, t.got, EventFlags::EMPTY);
-        }
-        self.interaction.pointers().capture_of(em.key)
-    }
-
-    /// Drops every capture (current or pending) whose target became invalid (disconnected,
-    /// disabled subtree); returns whether any was dropped. A dropped current capture owes its
-    /// pointer a `LostPointerCapture` at its next sample.
-    pub(crate) fn prune_invalid_captures(&mut self, store: &NodeStore) -> bool {
-        let (keys, n) = self.interaction.pointers().keys();
-        let mut changed = false;
-        for &key in &keys[..n] {
-            changed |= self.prune_capture_of(store, key);
-        }
-        changed
-    }
-
-    fn prune_capture_of(&mut self, store: &NodeStore, key: PointerKey) -> bool {
-        let Some(slot) = self.interaction.pointers().get(key).copied() else {
-            return false;
-        };
-        let invalid = |n: NodeId| !n.is_null() && !self.is_capture_target(store, n);
-        let (drop_cap, drop_pending) = (invalid(slot.capture), invalid(slot.pending_capture));
-        if !drop_cap && !drop_pending {
-            return false;
-        }
-        self.interaction.pointers_mut().prune_capture_of(key, |n| (drop_cap && n == slot.capture) || (drop_pending && n == slot.pending_capture))
-    }
-
-    pub(super) fn mark_captured(&self, key: PointerKey, cap: NodeId, r: &mut PointerResolution) {
-        r.outcome.insert(PointerOutcomeFlags::TARGETED | PointerOutcomeFlags::CAPTURED);
-        let claimed = self.interaction.pointers().get(key).is_some_and(|s| s.claimed);
-        r.outcome.set(PointerOutcomeFlags::CLAIMED, claimed);
-        r.capture = Some(cap);
     }
 
     /// Non-bubbling `PointerLeave` (bottom-up) then `PointerEnter` (top-down) for the tracker's

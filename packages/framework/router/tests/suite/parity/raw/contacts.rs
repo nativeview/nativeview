@@ -306,3 +306,42 @@ fn the_outer_of_two_drawers_on_one_edge_takes_the_next_swipe() {
         assert_eq!(seen.get(), (true, true), "device {device}: then the outer one");
     }
 }
+
+#[test]
+fn cancelling_after_the_pressed_card_unmounts_resumes_a_page_in_flight() {
+    use nativeview_reactive::LocalSignal;
+    use nativeview_view::Show;
+
+    for device in DEVICES {
+        let (rt, log) = mount(false, false, |route, out| {
+            if *route == Route::Books {
+                return page(Page::Card, out);
+            }
+            let visible = LocalSignal::new(true);
+            let out = out.clone();
+            AnyView::new(Show::new(visible, move || {
+                let out = out.clone();
+                Node::new()
+                    .style(TypedStyle::new().width_pct(100.).height_pct(100.))
+                    .on_pointer(PointerDown, move |_| {
+                        out.downs.set(out.downs.get() + 1);
+                        visible.set(false);
+                    })
+            }))
+        });
+        let mut s = Scene { hand: Hand::new(rt, device), log };
+        s.hand.down((300., 300.));
+        s.hand.drag((290., 300.));
+        s.hand.drag((100., 300.));
+        s.hand.up((100., 300.));
+        s.hand.frames(3);
+        s.hand.down((395., 300.));
+        assert_eq!(s.log.downs.get(), 1, "pressed the incoming card");
+        let held = s.log.page.get();
+        s.hand.frames(3);
+        assert!(held < 1.);
+        assert_eq!(s.log.page.get(), held);
+        s.hand.send(s.hand.id, PointerCancel, (395., 300.));
+        s.assert_settles("the pressed card unmounted before OS cancellation");
+    }
+}

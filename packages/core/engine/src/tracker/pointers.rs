@@ -243,7 +243,7 @@ pub struct PointerSlot {
     pub capture: NodeId,
     /// Pending capture target applied before the pointer's next event.
     pub pending_capture: NodeId,
-    /// The capture is a claim (declarative or app-requested), not an implicit touch capture.
+    /// The pending target holds an explicit claim (declarative or app-requested).
     pub claimed: bool,
     /// A capture target pruned (disconnected / disabled) since the pointer's last sample: it is
     /// owed a `LostPointerCapture` ([`PointerTable::take_lost`]).
@@ -457,6 +457,7 @@ impl PointerTable {
         let slot = self.get_mut(key).ok_or(CaptureError::InvalidPointer)?;
         if node.is_null() || slot.pending_capture == node {
             slot.pending_capture = NodeId::NULL;
+            slot.claimed = false;
         }
         Ok(())
     }
@@ -507,23 +508,24 @@ impl PointerTable {
     }
 
     fn prune_slot(s: &mut PointerSlot, drop: &mut impl FnMut(NodeId) -> bool) -> bool {
-        let mut changed = false;
-        if !s.capture.is_null() && drop(s.capture) {
+        let current = !s.capture.is_null() && drop(s.capture);
+        let pending = if s.pending_capture == s.capture {
+            current
+        } else {
+            !s.pending_capture.is_null() && drop(s.pending_capture)
+        };
+        if current {
             if s.lost.is_null() {
                 s.lost = s.capture;
             }
-            if s.pending_capture == s.capture {
-                s.pending_capture = NodeId::NULL;
-            }
             s.capture = NodeId::NULL;
-            s.claimed = false;
-            changed = true;
         }
-        if !s.pending_capture.is_null() && drop(s.pending_capture) {
+        // The claim belongs to the pending target. A transfer can outlive its old owner.
+        if pending {
             s.pending_capture = NodeId::NULL;
-            changed = true;
+            s.claimed = false;
         }
-        changed
+        current || pending
     }
 
     /// Takes the pruned capture target `key` is owed a `LostPointerCapture` for.

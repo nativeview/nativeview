@@ -131,7 +131,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.notify_takeover(em.key, by);
         r.outcome.insert(PointerOutcomeFlags::CONSUMED);
         self.emit_cancel(store, em, out);
-        let _ = self.interaction.pointer_take_over(em.key);
+        self.interaction.pointer_take_over(em.key);
         self.sync_tracker(store, r);
     }
 
@@ -164,7 +164,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
                 if store.has::<Scroll>(cur) {
                     let two_d = self.scroll_axes_allow(store, cur) == (true, true);
-                    scroll = Some((rank, touch_action.pan_axes(), two_d));
+                    scroll = Some((cur, rank, touch_action.pan_axes(), two_d));
                 }
             }
             if menu.is_none()
@@ -178,13 +178,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 _ => break,
             }
         }
-        let scroll = scroll.filter(|&(_, (x, y), _)| x || y);
-        let Some(a) = self.gestures.begin(p.key, at, ts, slop, scroll.map_or((false, false), |(_, pan, _)| pan)) else {
+        let scroll = scroll.filter(|&(_, _, (x, y), _)| x || y);
+        let Some(a) = self.gestures.begin(p.key, at, ts, slop, scroll.map_or((false, false), |(_, _, pan, _)| pan)) else {
             return;
         };
         a.add(CoreRecognizer::Tap, hit, 0);
-        if let Some((rank, _, two_d)) = scroll {
-            a.add(CoreRecognizer::ScrollDrag, hit, rank);
+        if let Some((scroller, rank, _, two_d)) = scroll {
+            // The scroller owns this recognizer even if its pressed row is recycled.
+            a.add(CoreRecognizer::ScrollDrag, scroller, rank);
             if two_d {
                 a.allow_free_pan();
             }
@@ -312,39 +313,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// Finds an active unblocked contact of `kind` inside the scroll container that owns `start`
-    /// so lifting the scrolling finger can hand the drag off seamlessly without jumping.
+    /// A free contact in the same scroller can continue the drag without a position jump.
     fn find_scroll_handoff(
         &self,
         store: &NodeStore,
         kind: PointerType,
-        start: NodeId,
+        scroller: NodeId,
     ) -> Option<nativeview_engine::tracker::PointerSlot> {
-        let mut scroller = None;
-        let mut cur = start;
-        for _ in 0..MAX_TREE_DEPTH {
-            if cur.is_null() {
-                break;
-            }
-            if store.has::<Scroll>(cur) {
-                scroller = Some(cur);
-                break;
-            }
-            match store.parent(cur) {
-                Some(parent) if parent != cur => cur = parent,
-                _ => break,
-            }
+        if !store.is_connected(scroller) || !store.has::<Scroll>(scroller) {
+            return None;
         }
-        let scroller = scroller?;
         self.interaction
             .pointers()
             .iter()
             .find(|s| {
-                // Implicit capture is no claim, and neither is one the app has released.
-                let claimed = s.claimed && !s.pending_capture.is_null();
                 s.key.kind == kind
                     && !s.blocked
-                    && !claimed
+                    && !s.claimed
                     && !self.gestures.get(s.key).is_some_and(|a| a.taken_over())
                     && !s.last_target.is_null()
                     && nativeview_engine::is_within_subtree(store, s.last_target, scroller)

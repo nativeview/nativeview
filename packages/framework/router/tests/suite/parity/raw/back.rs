@@ -1,5 +1,7 @@
 //! The swipe back shares its contact with the screen below it like every other navigator: it hears
 //! of a drag that starts on a card, and never stays armed on a contact that is gone.
+mod children;
+
 use super::*;
 use nativeview_abi::NV_POINTER_ID_ALL;
 use nativeview_router::{QueryParams, RoutePresentation, try_use_is_focused};
@@ -53,6 +55,29 @@ struct Scene {
 
 impl Scene {
     fn new(kind: RoutePresentation, screen: Screen, device: u8) -> Self {
+        Self::with_page(kind, device, move || {
+            let full = || TypedStyle::new().width_pct(100.).height_pct(100.);
+            let card = Node::new().on_press(|_| {}).child(Text("Card"));
+            AnyView::new(match screen {
+                Screen::Card => card.style(full()),
+                Screen::List => Node::new()
+                    .style(full())
+                    .with(ScrollProps::new().axes(ScrollAxes::Vertical))
+                    .child(card.style(
+                        TypedStyle::new().width_pct(100.).height_px(4000.).flex_shrink(0.),
+                    )),
+                Screen::Control => card.style(full()).on_pointer(PointerDown, |cx| {
+                    cx.set_pointer_capture(cx.current_target());
+                }),
+                Screen::Row => card.style(full()).on_pointer(PointerMove, |cx| {
+                    cx.set_pointer_capture(cx.current_target());
+                    cx.stop_propagation();
+                }),
+            })
+        })
+    }
+
+    fn with_page(kind: RoutePresentation, device: u8, page: impl Fn() -> AnyView + 'static) -> Self {
         let home = Rc::new(Cell::new(false));
         let out = home.clone();
         let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
@@ -72,23 +97,7 @@ impl Scene {
                             .child(Text("Home")),
                     );
                 }
-                let card = Node::new().on_press(|_| {}).child(Text("Card"));
-                AnyView::new(match screen {
-                    Screen::Card => card.style(full()),
-                    Screen::List => Node::new()
-                        .style(full())
-                        .with(ScrollProps::new().axes(ScrollAxes::Vertical))
-                        .child(card.style(
-                            TypedStyle::new().width_pct(100.).height_px(4000.).flex_shrink(0.),
-                        )),
-                    Screen::Control => card.style(full()).on_pointer(PointerDown, |cx| {
-                        cx.set_pointer_capture(cx.current_target());
-                    }),
-                    Screen::Row => card.style(full()).on_pointer(PointerMove, |cx| {
-                        cx.set_pointer_capture(cx.current_target());
-                        cx.stop_propagation();
-                    }),
-                })
+                page()
             })
             .with_edge_swipe_back(EdgeSwipeConfig::new())
         });

@@ -319,25 +319,22 @@ impl InteractionTracker {
         self.set_drag_over_with(None, |_| None)
     }
 
-    /// A core gesture took `key` over (W3C: the user agent started panning). The pointer stays in
-    /// the table, blocked until it ends, so its later samples never reach the app and a second
-    /// contact stays secondary; it loses its capture, and its press loses `:active` (no `Press`
-    /// on release). Returns the slot as it was (its capture / down target get the
-    /// `pointercancel`); `None` when `key` is not active. Zero-alloc steady state.
-    pub fn pointer_take_over(&mut self, key: PointerKey) -> Option<PointerSlot> {
-        let before = *self.pointers.get(key)?;
-        if let Some(slot) = self.pointers.get_mut(key) {
-            slot.blocked = true;
-            slot.consumed = true;
-            slot.capture = NodeId::NULL;
-            slot.pending_capture = NodeId::NULL;
-            slot.claimed = false;
-        }
-        if before.primary {
+    /// Blocks an active pointer after the caller has delivered its cancellation. The slot stays
+    /// live until release so subsequent samples stay with the gesture and other contacts remain
+    /// secondary. Its capture and active press end here.
+    pub fn pointer_take_over(&mut self, key: PointerKey) {
+        let Some(slot) = self.pointers.get_mut(key) else {
+            return;
+        };
+        slot.blocked = true;
+        slot.consumed = true;
+        slot.capture = NodeId::NULL;
+        slot.pending_capture = NodeId::NULL;
+        slot.claimed = false;
+        if slot.primary {
             self.reset_click_count();
         }
         let _ = self.clear_active_of(key);
-        Some(before)
     }
 
     /// Drops `:active` when `key`'s press owns it (a tap that stopped being one): the release

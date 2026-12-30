@@ -96,41 +96,33 @@ impl<'a> InputInterceptor<ViewInputCtx<'a>> for DndSurfaceDriver {
                 }
                 Disposition::PassThrough
             }
-            Some(InteractionEvent::PointerMove) => {
-                let pt = DndPoint::new(ev.x(), ev.y());
-                let pid = ev.pointer_id();
-                for i in 0..len {
-                    if let Some(coord) = self.0.get_at(i)
-                        && coord.has_active_or_pending_pointer()
-                    {
-                        coord.pointer_move(pid, pt, now_ms);
-                        cx.mark_changed();
-                    }
+            Some(kind @ (InteractionEvent::PointerMove | InteractionEvent::PointerUp
+                | InteractionEvent::PointerCancel | InteractionEvent::LostPointerCapture)) =>
+            {
+                if kind == InteractionEvent::PointerUp && ev.pointer_button() != 0 {
+                    return Disposition::PassThrough;
                 }
-                Disposition::PassThrough
-            }
-            Some(InteractionEvent::PointerUp) if ev.pointer_button() == 0 => {
+                let pid = ev.pointer_id();
                 let pt = DndPoint::new(ev.x(), ev.y());
-                let pid = ev.pointer_id();
                 for i in 0..len {
-                    if let Some(coord) = self.0.get_at(i)
-                        && coord.has_active_or_pending_pointer()
-                    {
-                        coord.pointer_up(pid, pt, now_ms);
-                        cx.mark_changed();
+                    let Some(coord) = self.0.get_at(i) else { continue };
+                    let Some(key) = coord.pointer_key() else { continue };
+                    if key.id != pid || key.kind.as_u8() != ev.pointer_type() {
+                        continue;
                     }
-                }
-                Disposition::PassThrough
-            }
-            Some(InteractionEvent::PointerCancel | InteractionEvent::LostPointerCapture) => {
-                let pid = ev.pointer_id();
-                for i in 0..len {
-                    if let Some(coord) = self.0.get_at(i)
-                        && coord.has_active_or_pending_pointer()
-                    {
-                        coord.pointer_cancel(pid, now_ms);
-                        cx.mark_changed();
+                    match kind {
+                        InteractionEvent::PointerMove => {
+                            coord.pointer_move(pid, pt, now_ms);
+                            // Claim the actual hit, including a child of a grip. Retargeting to
+                            // the sortable would send capture loss to our own driver.
+                            if ev.is_capture() && ev.bubbles() && coord.is_dragging_untracked() {
+                                cx.set_pointer_capture(ev, ev.node());
+                            }
+                        }
+                        InteractionEvent::PointerUp => coord.pointer_up(pid, pt, now_ms),
+                        _ => coord.pointer_cancel(pid, now_ms),
                     }
+                    cx.mark_changed();
                 }
                 Disposition::PassThrough
             }
@@ -190,6 +182,13 @@ impl Modifier for CoordinatorDriverModifier {
             });
         }
 
+        // A stationary long press activates on the frame clock, before the next move.
+        create_effect_with_payload_in_scope(scope, move |payload| {
+            if coord.is_dragging() && let Some(key) = coord.pointer_key() {
+                let _ = with_mount_cx(payload, |cx| cx.claim_implicit_pointer(key));
+            }
+        });
+
         // Where people see an item depends on all that is scrolled around this. It only matters while they hold one.
         let outer = use_scroll_around(move || coord.is_held().then_some(node));
         create_effect(move || {
@@ -209,5 +208,65 @@ impl Modifier for CoordinatorDriverModifier {
                 });
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dnd::{Container, Root, Sortable};
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, FrameId, InteractionEvent::*, NV_POINTER_TYPE_PEN,
+        NV_POINTER_TYPE_TOUCH, PointerEventInput, SurfaceId, TimestampUs,
+    };
+    use nativeview_tables::TestIdExt;
+    use nativeview_view::{AnyView, Node, ReactiveSurface};
+
+    #[test]
+    fn touch_drag_claims_only_its_own_hit_after_activation() {
+        for from_tick in [false, true] {
+            let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+                let item = Sortable::builder()
+                    .item_id("card").index(0).label("Card")
+                    .children(AnyView::new(Node::new().test_id("hit").on_press(|_| {})))
+                    .build();
+                let lane = Container::builder()
+                    .container_id("lane").label("Lane")
+                    .children(AnyView::new(item)).build();
+                Root::builder().children(AnyView::new(lane)).build()
+            });
+            surface.reconcile(FrameId(1));
+            let hit = surface.store().get_by_test_id("hit").expect("child of the sortable");
+            let mut send = |event, pointer_type, pointer_id, ms: u64, x, flags| {
+                let mut batch = EventBatchBuf::new();
+                batch.push_pointer(PointerEventInput {
+                    pointer_id, pointer_type, flags, buttons: 1, primary: true,
+                    ..PointerEventInput::at(SurfaceId::ROOT, hit, TimestampUs(ms * 1000), event, x, 40.)
+                });
+                surface.dispatch_events(batch.as_validated());
+                if from_tick && ms == 116 {
+                    surface.tick(580);
+                    surface.reconcile(FrameId(2));
+                }
+                let mut requests = Vec::new();
+                surface.drain_pointer_capture_requests(&mut |r| requests.push(r));
+                requests
+            };
+            let touch = NV_POINTER_TYPE_TOUCH;
+            let implicit = EventFlags::CAPTURE;
+            assert!(send(PointerDown, touch, 10, 100, 50., implicit).is_empty());
+            let early = send(PointerMove, touch, 10, 116, 51., implicit);
+            assert_eq!(early.len(), usize::from(from_tick));
+            assert!(send(PointerMove, touch, 11, 580, 80., implicit).is_empty());
+            assert!(send(PointerMove, NV_POINTER_TYPE_PEN, 10, 580, 80., implicit).is_empty());
+            let claims = if from_tick { early } else { send(PointerMove, touch, 10, 580, 50., implicit) };
+            assert_eq!(claims.len(), 1, "from tick {from_tick}");
+            let claim = claims[0];
+            assert!(claim.capture);
+            assert_eq!((claim.key.id, claim.node), (10, hit));
+            let exclusive = implicit.union(EventFlags::NO_BUBBLE);
+            assert!(send(PointerMove, touch, 10, 596, 90., exclusive).is_empty());
+            assert!(send(PointerCancel, touch, 10, 612, 90., exclusive).is_empty());
+            assert!(send(PointerMove, touch, 10, 628, 95., implicit).is_empty());
+        }
     }
 }

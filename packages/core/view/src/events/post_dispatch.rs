@@ -9,6 +9,7 @@
 
 use std::rc::Rc;
 
+use nativeview_engine::tracker::{PointerCaptureRequests, PointerKey};
 use nativeview_reactive::{
     ScopeId, catch_boundary_panic, current_scope_id, in_scope, is_scope_alive, is_scope_faulted,
     on_node_cleanup_in_scope, throw_error,
@@ -36,6 +37,7 @@ struct PostDispatchHook {
     id: PostDispatchHookId,
     scope: ScopeId,
     pending: bool,
+    watch: Option<(PointerKey, NodeId)>,
     handler: Rc<dyn Fn()>,
 }
 
@@ -66,6 +68,7 @@ impl PostDispatchQueue {
             id,
             scope,
             pending: false,
+            watch: None,
             handler,
         });
         id
@@ -93,6 +96,30 @@ impl PostDispatchQueue {
             }
         }
         false
+    }
+
+    pub(super) fn watch_claim(&mut self, id: PostDispatchHookId, key: PointerKey, node: NodeId) {
+        if let Some(hook) = self.hooks.iter_mut().find(|h| h.id == id) {
+            hook.watch = Some((key, node));
+        }
+    }
+
+    /// Only the last request per pointer survives the batch. A release withdraws the claim.
+    pub(super) fn mark_claims(&mut self, requests: &PointerCaptureRequests) {
+        if requests.is_empty() {
+            return;
+        }
+        for hook in &mut self.hooks {
+            if let Some((key, node)) = hook.watch
+                && let Some(request) = requests.get(key).filter(|r| r.capture)
+            {
+                hook.watch = None;
+                if request.node != node {
+                    hook.pending = true;
+                    self.has_pending = true;
+                }
+            }
+        }
     }
 
     #[inline]
@@ -221,6 +248,16 @@ impl Modifier for ReconcileEndModifier {
                 cx.events.post_dispatch.remove_reconcile_hook(id);
             });
         });
+    }
+}
+
+impl super::EventCx<'_, nativeview_abi::ValidatedEvent<'_>> {
+    /// Arms a batch-end hook for another node's next explicit claim on this pointer. This
+    /// includes a claim that keeps the same target and stops the event from bubbling.
+    pub fn watch_pointer_claim(&mut self, hook: PostDispatchHookId) {
+        if let Some(key) = self.pointer_key() {
+            self.post_dispatch.watch_claim(hook, key, self.current_target());
+        }
     }
 }
 

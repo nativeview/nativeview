@@ -9,7 +9,7 @@ use std::{cell::Cell, rc::Rc};
 
 use nativeview_abi::{InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent};
 use nativeview_engine::tracker::PointerKey;
-use nativeview_view::{EventCx, Node};
+use nativeview_view::{EventCx, Node, PostDispatchHookId, on_dispatch_batch_end};
 
 pub(crate) type Pointer<'a, 'e> = EventCx<'a, ValidatedEvent<'e>>;
 
@@ -22,13 +22,21 @@ pub(crate) trait Recognizer: Clone + 'static {
     fn cancel_contact(&self);
 }
 
+#[derive(Clone, Copy, Default)]
+struct Press {
+    key: PointerKey,
+    held: bool,
+    start: (f32, f32),
+    slop: f32,
+    claim_hook: Option<PostDispatchHookId>,
+}
+
 /// The contact `gesture` follows. Devices number their pointers independently, so it is known by
 /// device and id.
 #[derive(Clone)]
 pub(crate) struct Contact<G> {
     gesture: G,
-    /// The pointer, and whether its press reported a held button.
-    pointer: Rc<Cell<(PointerKey, bool)>>,
+    pointer: Rc<Cell<Press>>,
 }
 
 impl<G: Recognizer> Contact<G> {
@@ -52,7 +60,7 @@ impl<G: Recognizer> Contact<G> {
         if let Some(dragging) = self.gesture.dragging() {
             // A device has one primary contact at a time, so a new one ends the old one. Another
             // device may take a press that is still undecided, never a drag.
-            let (followed, _) = self.pointer.get();
+            let followed = self.pointer.get().key;
             let replaces = event.is_primary() && (key.kind == followed.kind || !dragging);
             if key != followed && !replaces {
                 return false;
@@ -62,24 +70,49 @@ impl<G: Recognizer> Contact<G> {
         !claimed_elsewhere(cx)
     }
 
-    /// Follows the pointer of this press. Touch and pen capture their hit implicitly, and captured
-    /// moves do not bubble. Release that capture, so the gesture sees the moves while a tap or a
-    /// scroll can still win.
-    pub(crate) fn follow(&self, cx: &mut Pointer<'_, '_>) {
+    /// Implicit capture keeps the press on its hit. Its moves bubble until someone claims it.
+    /// Snapshot the host threshold on down, just as the scroll arena does.
+    pub(crate) fn follow(&self, cx: &mut Pointer<'_, '_>, drag_slop: f32) {
         if let Some(key) = cx.pointer_key() {
-            self.pointer.set((key, cx.event().pointer_buttons() != 0));
+            let event = cx.event();
+            let slop = if key.kind.captures_implicitly() {
+                cx.touch_slop_dp().max(drag_slop)
+            } else {
+                drag_slop.max(0.)
+            };
+            let claim_hook = self.pointer.get().claim_hook;
+            self.pointer.set(Press {
+                key,
+                held: event.pointer_buttons() != 0,
+                start: (event.x(), event.y()),
+                slop,
+                claim_hook,
+            });
+            if let Some(hook) = claim_hook {
+                cx.watch_pointer_claim(hook);
+            }
         }
-        let hit = cx.target();
-        if hit != cx.current_target() {
-            cx.release_pointer_capture(hit);
+    }
+
+    /// The scroll arena gets first refusal. Once dragging, track even a reversal to the origin.
+    pub(crate) fn accepts_move(&self, cx: &mut Pointer<'_, '_>) -> bool {
+        if !self.owns(cx) {
+            return false;
         }
+        if self.is_lost(cx) {
+            self.give_up(cx);
+            return false;
+        }
+        let Press { start: (x, y), slop, .. } = self.pointer.get();
+        self.gesture.dragging() == Some(true)
+            || (cx.event().x() - x).abs().max((cx.event().y() - y).abs()) > slop
     }
 
     /// Whether this event is one of the followed contact.
     pub(crate) fn owns(&self, cx: &Pointer<'_, '_>) -> bool {
         self.gesture.dragging().is_some()
             && (cx.event().pointer_id() == NV_POINTER_ID_ALL
-                || cx.pointer_key() == Some(self.pointer.get().0))
+                || cx.pointer_key() == Some(self.pointer.get().key))
     }
 
     /// Whether this move or release no longer belongs to the gesture: a control claimed the
@@ -88,7 +121,7 @@ impl<G: Recognizer> Contact<G> {
         let event = cx.event();
         let released = event.interaction() == Some(InteractionEvent::PointerMove)
             && event.pointer_buttons() == 0
-            && self.pointer.get().1;
+            && self.pointer.get().held;
         released || claimed_elsewhere(cx)
     }
 
@@ -103,6 +136,18 @@ impl<G: Recognizer> Contact<G> {
         use InteractionEvent::{
             GotPointerCapture, LostPointerCapture, PointerCancel, PointerLeave,
         };
+        // A child can stop propagation and promote its implicit capture in place. There
+        // is no target change to announce with GotPointerCapture in that case.
+        let pointer = self.pointer.clone();
+        let gesture = self.gesture.clone();
+        let node = node.with(on_dispatch_batch_end(
+            move |claim_hook| pointer.set(Press { claim_hook, ..pointer.get() }),
+            move || {
+                if gesture.dragging() == Some(false) {
+                    gesture.cancel_contact();
+                }
+            },
+        ));
         [PointerCancel, LostPointerCapture, GotPointerCapture, PointerLeave]
             .into_iter()
             .fold(node, |node, kind| {

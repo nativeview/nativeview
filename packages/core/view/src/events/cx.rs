@@ -64,6 +64,7 @@ pub struct EventCx<'a, E> {
     pub(super) drag_scratch: &'a mut DragPayload,
     pub(super) reentrant_buf: &'a mut EventBatchBuf,
     pub(super) capture_requests: &'a mut PointerCaptureRequests,
+    touch_slop_dp: f32,
     pub(super) captures: &'a mut capture::CaptureMirror,
     pub(super) post_dispatch: &'a mut post_dispatch::PostDispatchQueue,
 }
@@ -87,8 +88,20 @@ impl<'a, E> EventCx<'a, E> {
             drag_scratch: &mut registry.drag_scratch,
             reentrant_buf: &mut registry.reentrant_buf,
             capture_requests: &mut registry.capture_requests,
+            touch_slop_dp: registry.touch_slop_dp,
             captures: &mut registry.pointer_captures,
             post_dispatch: &mut registry.post_dispatch,
+        }
+    }
+
+    /// Touch and pen travel in logical pixels before the surface's scroll arena decides.
+    /// Surfaces without a host use the same policy default as layout.
+    #[inline]
+    pub fn touch_slop_dp(&self) -> f32 {
+        if self.touch_slop_dp > 0. {
+            self.touch_slop_dp
+        } else {
+            nativeview_abi::NvGestureSettings::DEFAULT.touch_slop_dp
         }
     }
 

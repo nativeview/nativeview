@@ -229,7 +229,7 @@ fn a_press_on_a_held_button_cancels_the_stale_press_first() {
     assert_eq!(
         f.events(),
         vec![
-            (Some(Cancel), f.a, 7, true, true, true),
+            (Some(Cancel), f.a, 7, true, true, false),
             (Some(Lost), f.a, 7, true, false, false),
             (Some(Leave), f.a, 7, true, false, true),
             (Some(Enter), f.b, 7, true, false, true),
@@ -265,7 +265,7 @@ fn touch_captures_implicitly_has_no_sticky_hover_and_releases_per_pointer() {
     // Within the touch slop (the core arena would otherwise cancel the tap).
     let r = f.touch(Move, 5, 14.0, 10.0);
     assert_eq!(r.outcome, O::TARGETED | O::CAPTURED);
-    assert_eq!(f.events(), vec![(Some(Move), f.a, 5, true, true, true)]);
+    assert_eq!(f.events(), vec![(Some(Move), f.a, 5, true, true, false)]);
     assert!(!r.changed, "captured moves freeze pseudo-state");
 
     // A second finger is secondary: its own capture, no :active, no Press.
@@ -474,9 +474,9 @@ fn cancel_all_cancels_every_pointer_with_its_own_id() {
     let r = f.send(Cancel, NV_POINTER_TYPE_MOUSE, NV_POINTER_ID_ALL, 0, 0.0, 0.0);
     assert!(r.changed);
     let ev = f.events();
-    assert!(ev.contains(&(Some(Cancel), f.a, 3, true, true, true)));
+    assert!(ev.contains(&(Some(Cancel), f.a, 3, true, true, false)));
     assert!(ev.contains(&(Some(Lost), f.a, 3, true, false, false)));
-    assert!(ev.contains(&(Some(Cancel), f.b, 9, true, true, true)));
+    assert!(ev.contains(&(Some(Cancel), f.b, 9, true, true, false)));
     assert!(ev.contains(&(Some(Lost), f.b, 9, true, false, false)));
     assert!(f.scene.interaction_tracker().pointers().is_empty());
     assert_eq!((f.state(f.a), f.state(f.b)), (InteractionState::NONE, InteractionState::NONE));

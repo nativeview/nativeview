@@ -146,7 +146,7 @@ fn an_unchanged_or_confirmed_capture_is_cancelled_once() {
                 end(&mut f, how, device, key);
                 assert_eq!(
                     capture_and_cancel(&f),
-                    [(Some(Cancel), hit, true), (Some(Lost), hit, false)],
+                    [(Some(Cancel), hit, claim), (Some(Lost), hit, false)],
                     "{how:?}, device {device}, claim {claim}"
                 );
                 assert_nothing_stale(&mut f, device, key);
@@ -189,7 +189,7 @@ fn second_finger(answer: impl Fn(&mut Fx, PointerKey)) -> (Fx, bool) {
     f.send(Down, NV_POINTER_TYPE_TOUCH, 11, 24, 50.0, 50.0);
     answer(&mut f, PointerKey::new(PointerType::Touch, 11));
     f.send(Up, NV_POINTER_TYPE_TOUCH, 10, 32, 50.0, 60.0);
-    let cancelled = f.kinds().contains(&(Some(Cancel), f.button));
+    let cancelled = f.kinds().iter().any(|(kind, _)| *kind == Some(Cancel));
     let before = f.offset(f.list).1;
     f.send(Move, NV_POINTER_TYPE_TOUCH, 11, 48, 50.0, 30.0);
     let scrolls = f.offset(f.list).1 > before;
@@ -215,4 +215,75 @@ fn a_released_capture_leaves_the_second_finger_free_to_go_on_scrolling() {
         ask(f, key, hit, true);
     });
     assert!(!scrolls, "a pending claim keeps the finger with the app");
+}
+
+#[test]
+fn disabling_the_old_owner_does_not_hand_a_pending_transfer_to_scroll() {
+    let (f, scrolls) = second_finger(|f, key| {
+        let other = f.outside;
+        ask(f, key, other, true);
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.button).disabled(true);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+    });
+    assert!(!scrolls);
+    assert_eq!(
+        capture_and_cancel(&f),
+        [(Some(Lost), f.button, false), (Some(Got), f.outside, false)]
+    );
+    assert!(f.kinds().contains(&(Some(Move), f.outside)));
+}
+
+#[test]
+fn removing_the_hit_preserves_the_surviving_press_chain_on_cancel() {
+    for how in [End::Os, End::WindowBlur, End::HostDrag, End::Scroll] {
+        let mut f = Fx::new();
+        let key = PointerKey::new(PointerType::Touch, 10);
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.list).listeners(super::listeners());
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+        f.send(Down, NV_POINTER_TYPE_TOUCH, key.id, 0, 50., 250.);
+        assert!(f.kinds().contains(&(Some(Down), f.menu)));
+        let children: Vec<_> = f.store.children(f.list).iter().copied().filter(|&n| n != f.menu).collect();
+        let mut tx = f.store.tx();
+        tx.set_children(f.list, &children);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+        end(&mut f, how, NV_POINTER_TYPE_TOUCH, key);
+        let terminal: Vec<_> = f.kinds().into_iter()
+            .filter(|(k, _)| matches!(k, Some(Cancel | Leave))).collect();
+        assert_eq!(terminal, [(Some(Cancel), f.list), (Some(Leave), f.list)], "{how:?}");
+    }
+}
+
+#[test]
+fn a_removed_secondary_hit_never_cancels_the_primary_press() {
+    for (x, y) in [(50., 250.), (900., 650.)] {
+        let mut f = Fx::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(NodeId::ROOT).listeners(super::listeners());
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+        f.send(Down, NV_POINTER_TYPE_TOUCH, 10, 0, 50., 50.);
+        f.send(Down, NV_POINTER_TYPE_TOUCH, 11, 1, 450., 50.);
+        let hit = f.outside;
+        ask(&mut f, PointerKey::new(PointerType::Touch, 11), hit, false);
+        let mut tx = f.store.tx();
+        tx.set_children(NodeId::ROOT, &[f.list]);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+        f.send(Cancel, NV_POINTER_TYPE_TOUCH, 11, 2, x, y);
+        let expected = if x < 800. { f.menu } else { NodeId::ROOT };
+        let cancelled: Vec<_> = f.out.as_validated().iter()
+            .filter(|ev| ev.interaction() == Some(Cancel))
+            .map(|ev| (ev.node(), ev.pointer_id(), ev.bubbles())).collect();
+        assert_eq!(cancelled, [(expected, 11, true)]);
+        assert!(f.active(f.button));
+        assert_eq!(f.send(Up, NV_POINTER_TYPE_TOUCH, 10, 3, 50., 50.).clicked, Some(f.button));
+    }
 }

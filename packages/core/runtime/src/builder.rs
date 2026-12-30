@@ -451,6 +451,7 @@ impl RuntimeBuilder {
             init_guard.direct_binding = Some(direct);
             a.bind_host(Some(callbacks));
             a.bind_direct_host(Some(direct_env));
+            a.set_gesture_settings(nativeview_abi::NvGestureSettings::DEFAULT);
             if let Some(ref s) = scene {
                 a.set_host_text_measurer(Some(nativeview_engine::HostTextMeasurer::new(
                     Arc::clone(s.text_measurer()),

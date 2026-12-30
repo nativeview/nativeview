@@ -149,6 +149,7 @@ impl EventRegistry {
                 "EventRegistry exceeded MAX_REENTRANT_ROUNDS ({MAX_REENTRANT_ROUNDS}); dropping remaining re-entrant events"
             );
         }
+        guard.registry.post_dispatch.mark_claims(&guard.registry.capture_requests);
         if guard.registry.post_dispatch.has_pending() {
             handled |= guard.registry.flush_post_dispatch();
         }

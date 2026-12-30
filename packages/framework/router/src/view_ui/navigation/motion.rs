@@ -129,7 +129,7 @@ impl Motion {
                     return;
                 };
                 if s.begin(e.pointer_id(), e.x(), e.y(), width, e.timestamp().0) {
-                    press.follow(cx);
+                    press.follow(cx, s.config().drag_slop);
                     if !bounded {
                         cx.stop_propagation();
                     }
@@ -139,11 +139,11 @@ impl Motion {
             })
             .on_pointer(InteractionEvent::PointerMove, move |cx| {
                 let e = *cx.event();
-                let Some(mut s) = self.read().filter(|_| moved.owns(cx)) else {
+                let Some(mut s) = self.read().filter(|_| moved.accepts_move(cx)) else {
                     return;
                 };
                 let captured = s.dragging();
-                if moved.is_lost(cx) || (bounded && !captured && s.outward(e.x())) {
+                if bounded && !captured && s.outward(e.x()) {
                     moved.give_up(cx);
                     return;
                 }

@@ -3,6 +3,7 @@
 
 use nativeview_abi::{NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH};
 use nativeview_engine::is_within_subtree;
+use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_gestures::view::Gesture;
 use nativeview_gestures::{GestureSpec, LongPressConfig, LongPressEvent, PanConfig, PointerKinds};
 use nativeview_store::{NodeId, NodeStore};
@@ -290,6 +291,12 @@ impl PointerActivator {
         } else {
             Some(self.pointer_id)
         }
+    }
+
+    /// Pointer ids are unique only within a device kind.
+    pub(super) fn pointer_key(&self) -> Option<PointerKey> {
+        let id = self.pointer_id()?;
+        Some(PointerKey::new(PointerType::try_from_u8(self.pointer_type)?, id))
     }
 
     /// Returns the frame-clock deadline (`now_ms`) when a pending touch long-press expires.

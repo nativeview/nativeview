@@ -216,6 +216,10 @@ impl<S: ReactiveAppSpec> NvApp for ReactiveSurfaceApp<S> {
         self.inner.take_default_prevented()
     }
 
+    fn set_gesture_settings(&mut self, settings: nativeview_abi::NvGestureSettings) {
+        self.inner.set_gesture_settings(settings);
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest),

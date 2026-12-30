@@ -36,6 +36,9 @@ pub trait NvApp: Sized + 'static {
         false
     }
 
+    /// Supplies the resolved gesture settings of the hosting surface on attachment and OS changes.
+    fn set_gesture_settings(&mut self, _settings: nativeview_abi::NvGestureSettings) {}
+
     /// Drains the W3C pointer capture requests listeners made during the last
     /// [`Self::dispatch_events`] (see `crate::RuntimeApp::drain_pointer_capture_requests`;
     /// `export_nv_app!` carries them over `NvPointerApi`).

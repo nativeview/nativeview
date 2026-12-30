@@ -19,6 +19,7 @@ pub struct EdgeSwipeConfig {
     /// Minimum horizontal displacement before locking the gesture as a back swipe (dp).
     /// Vertical movement exceeding horizontal movement before this slop aborts the gesture so
     /// vertical scroll containers near the edge keep working normally. Defaults to `8.0`.
+    /// Touch and pen navigators also wait for the OS touch slop before taking a drag.
     pub drag_slop: f32,
     /// Normalized progress threshold (`0.0..=1.0`) at release that commits the pop. Defaults to `0.35`.
     pub commit_progress: f32,
@@ -52,7 +53,7 @@ impl EdgeSwipeConfig {
     pub const fn new() -> Self {
         Self {
             edge_width: 28.0,
-            drag_slop: 8.0,
+            drag_slop: nativeview_abi::NvGestureSettings::DEFAULT.touch_slop_dp,
             commit_progress: 0.35,
             commit_velocity: 500.0,
             rtl: false,
@@ -377,7 +378,7 @@ impl InteractiveBackGesture {
         let slop = self.config.drag_slop.max(0.0);
 
         if self.phase == EdgeSwipePhase::Pending {
-            if abs_dx < slop && abs_dy < slop {
+            if abs_dx <= slop && abs_dy <= slop {
                 self.update_velocity(x, timestamp_us);
                 return EdgeSwipeOutcome::Pending;
             }

@@ -19,7 +19,7 @@ use nativeview_engine::is_within_subtree;
 use nativeview_engine::tracker::{PointerKey, PointerType, ScrubHaptic};
 use nativeview_store::NodeStore;
 
-use super::resolve::{CAPTURED_FLAGS, Emit};
+use super::resolve::Emit;
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::scene::LaidOutScene;
 use crate::StoreLayoutEngine;
@@ -256,11 +256,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         r.outcome.insert(PointerOutcomeFlags::CONSUMED);
         if let Some(cap) = cap {
-            self.mark_captured(p.key, cap, r);
+            cap.report(r);
         }
         if p.phase == InteractionEvent::PointerMove {
             if let Some(cap) = cap {
-                em.push(out, InteractionEvent::PointerMove, cap, CAPTURED_FLAGS);
+                em.push(out, InteractionEvent::PointerMove, cap.node, cap.flags());
             }
         } else if p.phase == InteractionEvent::PointerCancel {
             self.scrub_trigger = None;
@@ -274,8 +274,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 } else {
                     InteractionEvent::PointerCancel
                 };
-                em.push(out, end_kind, cap, CAPTURED_FLAGS);
-                em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
+                em.push(out, end_kind, cap.node, cap.flags());
+                em.push(out, InteractionEvent::LostPointerCapture, cap.node, EventFlags::EMPTY);
             } else if r.clicked.is_none() {
                 let down_target = slot_before
                     .map(|s| s.down_target)

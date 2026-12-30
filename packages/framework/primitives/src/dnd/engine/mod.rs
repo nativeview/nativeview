@@ -228,13 +228,13 @@ impl DragDropEngine {
     /// Whether people press an item, drag it, or have just let go of it.
     #[inline]
     pub fn is_held(&self) -> bool {
-        self.active.is_some() || self.settlement.is_some() || self.has_active_or_pending_pointer()
+        self.active.is_some() || self.settlement.is_some() || self.activator.pointer_id().is_some()
     }
 
-    /// Returns `true` when a pointer contact is pending activation or actively dragging.
+    /// Device and id of the contact pending activation or actively dragging.
     #[inline]
-    pub const fn has_active_or_pending_pointer(&self) -> bool {
-        self.activator.pointer_id().is_some()
+    pub fn pointer_key(&self) -> Option<nativeview_engine::tracker::PointerKey> {
+        self.activator.pointer_key()
     }
 
     /// Returns the actively dragged item identifier, if any.

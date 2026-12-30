@@ -517,7 +517,7 @@ pub(crate) fn wrap_edge_swipe_container_with(
                 }
             };
             if !matches!(outcome, EdgeSwipeOutcome::Ignored) {
-                press.follow(ev_cx);
+                press.follow(ev_cx, gesture.config.peek().drag_slop);
                 // Yield unclaimed sequences to a surrounding tab pager or drawer.
                 ev_cx.stop_propagation();
                 gesture.external.with_untracked(|e| e.set(false));
@@ -525,11 +525,7 @@ pub(crate) fn wrap_edge_swipe_container_with(
             gesture.sync_outcome(outcome);
         })
         .on_pointer(InteractionEvent::PointerMove, move |ev_cx| {
-            if !moved.owns(ev_cx) {
-                return;
-            }
-            if moved.is_lost(ev_cx) {
-                moved.give_up(ev_cx);
+            if !moved.accepts_move(ev_cx) {
                 return;
             }
             let ev = *ev_cx.event();

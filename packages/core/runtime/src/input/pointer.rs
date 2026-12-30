@@ -310,6 +310,9 @@ impl SurfaceRuntime {
         let resolved = settings.unwrap_or_default().resolved();
         self.with_write(|inner| {
             inner.state.gesture = resolved;
+            if let Some(app) = inner.app.as_mut() {
+                app.set_gesture_settings(resolved);
+            }
             if let Some(scene) = inner.state.scene.as_mut() {
                 scene.set_gesture_settings(resolved);
             }

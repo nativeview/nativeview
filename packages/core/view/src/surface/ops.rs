@@ -41,6 +41,11 @@ impl ReactiveSurface {
         self.wire_encoder.reset();
     }
 
+    /// Updates the OS thresholds available to pointer listeners on this surface.
+    pub fn set_gesture_settings(&mut self, settings: nativeview_abi::NvGestureSettings) {
+        self.events.touch_slop_dp = settings.resolved().touch_slop_dp;
+    }
+
     /// Dispatches a validated event batch against this surface (zero heap allocations on steady
     /// state bubbling; buffers re-entrant dispatches into reusable `EventBatchBuf`).
     pub fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {

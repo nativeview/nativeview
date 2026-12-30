@@ -505,8 +505,8 @@ impl DragDropCoordinator {
         CoordinatorDriverModifier { coordinator: self }
     }
 
-    pub(crate) fn has_active_or_pending_pointer(&self) -> bool {
-        self.with_engine(DragDropEngine::has_active_or_pending_pointer)
+    pub(super) fn pointer_key(&self) -> Option<nativeview_engine::tracker::PointerKey> {
+        self.with_engine(DragDropEngine::pointer_key)
     }
 
     pub(crate) fn is_dragging_untracked(&self) -> bool {

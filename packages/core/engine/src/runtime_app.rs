@@ -77,6 +77,9 @@ pub trait RuntimeApp {
         false
     }
 
+    /// Supplies the resolved gesture settings of the hosting surface on attachment and OS changes.
+    fn set_gesture_settings(&mut self, _settings: nativeview_abi::NvGestureSettings) {}
+
     /// Drains the W3C pointer capture requests (`setPointerCapture` / `releasePointerCapture`)
     /// listeners made during the last [`Self::dispatch_events`] into `sink`; the runtime applies
     /// them as pending captures before each pointer's next sample.

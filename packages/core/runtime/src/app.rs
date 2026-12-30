@@ -77,6 +77,10 @@ impl<A: NvApp> RuntimeApp for NvAppAdapter<A> {
         self.app.take_default_prevented()
     }
 
+    fn set_gesture_settings(&mut self, settings: nativeview_abi::NvGestureSettings) {
+        self.app.set_gesture_settings(settings);
+    }
+
     fn drain_pointer_capture_requests(
         &mut self,
         sink: &mut dyn FnMut(PointerCaptureRequest),

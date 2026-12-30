@@ -70,6 +70,7 @@ impl SurfaceRuntimeCore {
                 };
                 app_ref.bind_host(Some(new_callbacks));
                 app_ref.bind_direct_host(Some(direct_env));
+                app_ref.set_gesture_settings(inner.state.gesture);
                 if let Some(ref s) = inner.state.scene {
                     app_ref.set_host_text_measurer(Some(nativeview_engine::HostTextMeasurer::new(
                         Arc::clone(s.text_measurer()),

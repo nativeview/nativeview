@@ -151,11 +151,11 @@ impl PresentationDrag {
             } else {
                 primary
             };
-            if primary <= -cfg.drag_slop || (cross > cfg.drag_slop && cross > primary.abs()) {
+            if primary < -cfg.drag_slop || (cross > cfg.drag_slop && cross > primary.abs()) {
                 self.reset();
                 return EdgeSwipeOutcome::Ignored;
             }
-            if primary < cfg.drag_slop {
+            if primary <= cfg.drag_slop {
                 return EdgeSwipeOutcome::Pending;
             }
             self.dragging = true;

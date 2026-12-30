@@ -69,6 +69,8 @@ pub struct EventRegistry {
     pub(crate) drag_scratch: DragPayload,
     pub(crate) reentrant_buf: EventBatchBuf,
     pub(crate) drain_buf: EventBatchBuf,
+    /// Zero until a host supplies the surface's gesture settings.
+    pub(crate) touch_slop_dp: f32,
     pub(crate) capture_requests: PointerCaptureRequests,
     /// The app-side pending capture of every pointer (`EventCx::has_pointer_capture`).
     pub(crate) pointer_captures: capture::CaptureMirror,
