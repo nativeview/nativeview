@@ -1,14 +1,84 @@
 //! Exercise the real session boundary and loopback sockets without external network access.
 mod ssrf_support;
 
-use std::io::{BufRead, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::Path;
 use std::time::Duration;
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{NvDecode, NvEncode};
-use nativeview_guest_wasm::policy::{ProxyAction, SVC_VIDEO, SVC_WEBVIEW};
+use nativeview_guest_wasm::policy::{
+    OriginPolicyProxy, PermissionStore, PostReplyAction, ProxyAction, SVC_VIDEO, SVC_WEBVIEW,
+};
+use nativeview_webview::WebViewConfig;
 use ssrf_support::*;
+
+/// A guest whose sandbox lives below `root`, so it can play `file://` media.
+fn policy_with_root(root: &Path, origin: &str) -> OriginPolicyProxy {
+    policy_in(PermissionStore::with_data_root(root), origin, false)
+}
+
+/// Closes `sid` and confirms it the way a host reply does.
+fn close(proxy: &OriginPolicyProxy, service: u32, sid: u32) {
+    let (_, post) = forward(proxy, service, 3, &sid.to_le_bytes());
+    let _ = proxy.apply_post_reply(&post, NvModStatus::Ok.as_i32(), &[]);
+}
+
+fn browser_config() -> Vec<u8> {
+    WebViewConfig {
+        initial_url: "about:blank".into(),
+        allows_back_forward: true,
+        javascript_enabled: true,
+        user_agent: None,
+        data_partition: Some("spoofed".into()),
+        ephemeral: false,
+    }
+    .encode_to_vec()
+    .expect("encode WebView configuration")
+}
+
+fn browser(proxy: &OriginPolicyProxy) -> (SocketAddr, String, PostReplyAction) {
+    let (body, post) = forward(proxy, SVC_WEBVIEW, 2, &browser_config());
+    let config = WebViewConfig::decode_exact(&body).expect("decode forwarded WebView configuration");
+    assert!(config.ephemeral);
+    let route = config.data_partition.expect("missing WebView partition");
+    let (authority, rest) = split_route(&route);
+    let (login, address) = authority.split_once('@').expect("proxy credentials");
+    let (realm, partition) = rest.split_once('/').expect("realm and partition");
+    assert!(!login.contains(realm));
+    assert_eq!(partition, proxy.origin_id().as_hex());
+    let address: SocketAddr = address.parse().expect("WebView proxy address");
+    assert!(address.ip().is_loopback());
+    (address, STANDARD.encode(login), post)
+}
+
+fn response(mut stream: BufReader<TcpStream>) -> String {
+    let mut bytes = String::new();
+    stream.read_to_string(&mut bytes).expect("read proxy response");
+    bytes
+}
+
+/// The status line of one ranged probe of a player route.
+fn probe(addr: SocketAddr, path: &str) -> String {
+    let mut line = String::new();
+    request(addr, &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-0"))
+        .read_line(&mut line)
+        .expect("read probe status");
+    line
+}
+
+fn connect(addr: SocketAddr, auth: &str, target: &str) -> BufReader<TcpStream> {
+    request(
+        addr,
+        &format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {auth}"),
+    )
+}
+
+fn movie() -> Vec<u8> {
+    [movie_prefix(6), b"sample".to_vec()].concat()
+}
 
 #[test]
 fn webview_requires_session_auth_and_checks_dns_before_connecting() {
@@ -255,7 +325,7 @@ fn player_probes_seeks_source_replacement_and_manifest_rejection() {
     let (req, post) = forward(&policy, SVC_VIDEO, 4, &change);
     let (sid, uri) = <(u32, String)>::decode_exact(&req).unwrap();
     assert_eq!(sid, 3);
-    let (next, key) = uri.strip_prefix("http://").unwrap().split_once('/').unwrap();
+    let (next, key) = split_route(&uri);
     let next = next.parse().unwrap();
     let _ = policy.apply_post_reply(&post, 0, &[]);
     assert!(TcpStream::connect(addr).is_err());

@@ -137,6 +137,36 @@ fn jsc_table_cap_rejects_oversized_initial_and_clamps_max() {
 }
 
 #[test]
+fn jsc_preserves_tighter_limits_and_rejects_inverted_bounds_before_rewrite() {
+    let limits = WasmGuestLimits {
+        jsc_fuel_instrumentation: false,
+        ..WasmGuestLimits::default()
+    };
+    for maximum in [2, 3] {
+        let wasm = GuestWasmBuilder {
+            memory_initial: 2,
+            memory_max: Some(maximum),
+            table_limits: Some((2, Some(maximum))),
+            ..GuestWasmBuilder::default()
+        }
+        .build();
+        crate::validate_guest_artifact(&wasm).expect("valid bounded guest");
+        let prepared = prepare_wasm_for_jsc(&wasm, limits).expect("bounded guest");
+        assert!(matches!(prepared.bytes, std::borrow::Cow::Borrowed(_)));
+    }
+
+    for (resource, guest) in [
+        ("memory", GuestWasmBuilder { memory_initial: 2, memory_max: Some(1), ..Default::default() }),
+        ("table", GuestWasmBuilder { table_limits: Some((2, Some(1))), ..Default::default() }),
+    ] {
+        let wasm = guest.build();
+        let expected = format!("{resource} maximum (1) is smaller than initial (2)");
+        assert!(matches!(crate::validate_guest_artifact(&wasm), Err(GuestLoadError::Compile(e)) if e == expected));
+        assert!(matches!(prepare_wasm_for_jsc(&wasm, limits), Err(GuestLoadError::Compile(e)) if e == expected));
+    }
+}
+
+#[test]
 fn jsc_fuel_exhaustion_traps_infinite_loop_and_distinguishes_unreachable() {
     // 1. Infinite `loop { br 0 }` in `nv_guest_render` must trap with `FuelExhausted` and 0 fuel.
     let loop_wasm = GuestWasmBuilder {

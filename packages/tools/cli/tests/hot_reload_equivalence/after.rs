@@ -1,6 +1,7 @@
 //! Edited side of the hot-reload equivalence fixtures: the items of `before.rs`, each with the
 //! single edit its case exercises.
 
+use super::Chip;
 use nativeview_abi::ColorRgba;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
@@ -91,10 +92,19 @@ pub fn remove_child() -> impl View {
     }
 }
 
+pub fn reorder_children() -> impl View {
+    view! {
+        Node {
+            Node { Text("Two") }
+            Text("One")
+        }
+    }
+}
+
 pub fn tag_change() -> impl View {
     view! {
         Node {
-            Badge()
+            Chip()
         }
     }
 }
@@ -127,8 +137,8 @@ pub fn logic_outside_view() -> impl View {
 pub fn composite_call_change() -> impl View {
     view! {
         Node {
-            Badge()
-            Badge()
+            Chip()
+            Chip()
         }
     }
 }

@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use nativeview_abi::{
-    FrameId, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvModStatus, SurfaceId,
+    FrameId, GuestTickResult, NvBufferSlice, NvHostCallbacks, NvHostStatus, NvModStatus, SurfaceId,
     METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR, NV_GUEST_ABI_VERSION,
     NV_GUEST_STATUS_BUFFER_TOO_SMALL, NV_HOST_CLOCK_MONOTONIC, NV_HOST_CLOCK_WALL_UTC,
     SERVICE_WINDOW,
@@ -21,6 +21,7 @@ use crate::runner::{GuestEngineKind, WasmGuestApp, WasmGuestConfig};
 pub(super) struct GuestWasmBuilder {
     pub(super) render_body: Vec<u8>,
     pub(super) tick_body: Vec<u8>,
+    pub(super) collect_overrides_body: Vec<u8>,
     pub(super) snapshot_body: Vec<u8>,
     pub(super) set_props_body: Vec<u8>,
     pub(super) direct_msg_body: Vec<u8>,
@@ -35,6 +36,7 @@ impl Default for GuestWasmBuilder {
         Self {
             render_body: vec![0x00, 0x42, 0x00, 0x0B], // i64.const 0
             tick_body: vec![0x00, 0x42, 0x00, 0x0B],   // i64.const 0 (Idle, clean)
+            collect_overrides_body: vec![0x00, 0x42, 0x00, 0x0B],
             snapshot_body: vec![0x00, 0x42, 0x00, 0x0B],
             set_props_body: vec![0x00, 0x41, 0x00, 0x0B],
             direct_msg_body: vec![0x00, 0x41, 0x00, 0x0B],
@@ -246,7 +248,7 @@ impl GuestWasmBuilder {
             vec![0x00, 0x41, 0x00, 0x0B],          // dispatch
             vec![0x00, 0x42, 0x00, 0x0B],          // drain_captures
             self.tick_body.clone(),                // tick
-            vec![0x00, 0x42, 0x00, 0x0B],          // collect_overrides
+            self.collect_overrides_body.clone(),   // collect_overrides
             self.set_props_body.clone(),           // set_props
             self.snapshot_body.clone(),            // snapshot
             self.direct_msg_body.clone(),          // direct_msg
@@ -304,22 +306,18 @@ fn jsc_load_minimal_guest_and_missing_export_error() {
 
 #[test]
 fn jsc_u64_bit63_roundtrip_across_render_tick_clock_and_host_call() {
-    // Store `frame_id` at [1024], `now_ms` at [1032], `clock_ms(WALL_UTC)` at [1040],
-    // and return the 24 bytes [1024..1048] via `snapshot`.
-    // Also verify `nv_host_call` receives a bit-63 `async_req_id` verbatim.
-    let mut render_body = vec![0x00];
-    // i64.store [1024] = local.get 1 (frame_id)
-    render_body.push(0x41);
-    leb_i64(1024, &mut render_body);
-    render_body.extend_from_slice(&[0x20, 0x01, 0x37, 0x03, 0x00]);
-    // return 0 (clean frame)
-    render_body.extend_from_slice(&[0x42, 0x00, 0x0B]);
-
-    let mut tick_body = vec![0x00];
-    // i64.store [1032] = local.get 1 (now_ms)
-    tick_body.push(0x41);
-    leb_i64(1032, &mut tick_body);
-    tick_body.extend_from_slice(&[0x20, 0x01, 0x37, 0x03, 0x00]);
+    // Each export records its i64 argument before the trampoline overwrites the scratch slot.
+    let store_argument = |offset| {
+        let mut body = vec![0x00, 0x41]; // no locals, i32.const offset
+        leb_i64(offset, &mut body);
+        body.extend_from_slice(&[0x20, 0x01, 0x37, 0x03, 0x00]); // local.get 1, i64.store
+        body
+    };
+    let mut render_body = store_argument(1024);
+    render_body.extend_from_slice(&[0x42, 0x00, 0x0B]); // clean frame
+    let mut collect_overrides_body = store_argument(1048);
+    collect_overrides_body.extend_from_slice(&[0x42, 0x00, 0x0B]); // no overrides
+    let mut tick_body = store_argument(1032);
     // i64.store [1040] = nv_host_clock_ms(NV_HOST_CLOCK_WALL_UTC)
     tick_body.push(0x41);
     leb_i64(1040, &mut tick_body);
@@ -337,18 +335,21 @@ fn jsc_u64_bit63_roundtrip_across_render_tick_clock_and_host_call() {
     tick_body.push(0x42);
     leb_i64(0xFEDC_BA98_7654_3210u64 as i64, &mut tick_body);
     tick_body.extend_from_slice(&[0x10, 0x00, 0x1A]); // call 0 (nv_host_call), drop
-    // Return GuestTickResult: dirty = bit 2 (0x04)
-    tick_body.extend_from_slice(&[0x42, 0x04, 0x0B]);
+    let tick = GuestTickResult { dirty: true, has_overrides: true, ..GuestTickResult::default() };
+    tick_body.push(0x42);
+    leb_i64(tick.pack() as i64, &mut tick_body);
+    tick_body.push(0x0B);
 
-    // snapshot returns packed ((len=24) << 32) | (ptr=1024)
+    // Return the frame, tick, wall clock and collect_overrides words.
     let mut snapshot_body = vec![0x00, 0x42];
-    let packed = (24u64 << 32) | 1024u64;
+    let packed = nativeview_abi::pack_wasm_slice(1024, 32);
     leb_i64(packed as i64, &mut snapshot_body);
     snapshot_body.push(0x0B);
 
     let wasm = GuestWasmBuilder {
         render_body,
         tick_body,
+        collect_overrides_body,
         snapshot_body,
         ..GuestWasmBuilder::default()
     }
@@ -386,11 +387,12 @@ fn jsc_u64_bit63_roundtrip_across_render_tick_clock_and_host_call() {
     assert!(app.tick(bit63_now));
 
     let snap = app.snapshot_state().expect("snapshot_state");
-    assert_eq!(snap.len(), 24);
+    assert_eq!(snap.len(), 32);
     let got_frame = u64::from_le_bytes(snap[0..8].try_into().expect("8 bytes"));
     let got_now = u64::from_le_bytes(snap[8..16].try_into().expect("8 bytes"));
     let got_wall = u64::from_le_bytes(snap[16..24].try_into().expect("8 bytes"));
-
+    let got_overrides = u64::from_le_bytes(snap[24..32].try_into().expect("8 bytes"));
+    assert_eq!(got_overrides, bit63_now, "collect_overrides must reload the full tick time");
     assert_eq!(got_frame, bit63_frame, "frame_id bit 63 must round-trip");
     assert_eq!(got_now, bit63_now, "now_ms bit 63 must round-trip");
     assert!(got_wall > 1_700_000_000_000, "wall UTC clock must be > 2023");

@@ -155,25 +155,35 @@ fn compile_error(err: BinaryReaderError) -> GuestLoadError {
     GuestLoadError::Compile(err.to_string())
 }
 
+/// Both memory and table limits use the same Wasm min/max rules. An oversized
+/// minimum cannot be instantiated. An inverted range is an invalid module.
+fn bounded_maximum(
+    resource: &str,
+    unit: &str,
+    initial: u64,
+    maximum: Option<u64>,
+    cap: u64,
+) -> Result<u64, GuestLoadError> {
+    if initial > cap {
+        return Err(GuestLoadError::Instantiate(format!(
+            "{resource} initial {unit} ({initial}) exceed limit ({cap})"
+        )));
+    }
+    let maximum = maximum.unwrap_or(cap);
+    if maximum < initial {
+        return Err(GuestLoadError::Compile(format!(
+            "{resource} maximum ({maximum}) is smaller than initial ({initial})"
+        )));
+    }
+    Ok(maximum.min(cap))
+}
+
 pub(super) fn validate_and_clamp_memory(
     mut mem: MemoryType,
     max_pages: u64,
 ) -> Result<MemoryType, GuestLoadError> {
-    if mem.initial > max_pages {
-        return Err(GuestLoadError::Instantiate(format!(
-            "memory initial pages ({}) exceed limit ({})",
-            mem.initial, max_pages
-        )));
-    }
-    if let Some(m) = mem.maximum
-        && m < mem.initial
-    {
-        return Err(GuestLoadError::Compile(format!(
-            "memory maximum ({m}) is smaller than initial ({})",
-            mem.initial
-        )));
-    }
-    mem.maximum = Some(mem.maximum.map_or(max_pages, |m| m.min(max_pages)));
+    let max = bounded_maximum("memory", "pages", mem.initial, mem.maximum, max_pages)?;
+    mem.maximum = Some(max);
     Ok(mem)
 }
 
@@ -181,20 +191,7 @@ pub(super) fn validate_and_clamp_table(
     mut tab: TableType,
     max_elements: u64,
 ) -> Result<TableType, GuestLoadError> {
-    if tab.initial > max_elements {
-        return Err(GuestLoadError::Instantiate(format!(
-            "table initial elements ({}) exceed limit ({})",
-            tab.initial, max_elements
-        )));
-    }
-    if let Some(m) = tab.maximum
-        && m < tab.initial
-    {
-        return Err(GuestLoadError::Compile(format!(
-            "table maximum ({m}) is smaller than initial ({})",
-            tab.initial
-        )));
-    }
-    tab.maximum = Some(tab.maximum.map_or(max_elements, |m| m.min(max_elements)));
+    let max = bounded_maximum("table", "elements", tab.initial, tab.maximum, max_elements)?;
+    tab.maximum = Some(max);
     Ok(tab)
 }

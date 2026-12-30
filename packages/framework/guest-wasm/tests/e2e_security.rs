@@ -1,10 +1,16 @@
 //! Adversarial runner E2E regression tests for P0 #3, P0 #9, P1 #1, P1 #4, P1 #5, and P2
 //! (`last_now_ms` before first `tick()` and corrupt `GuestOverridesTickHook` payload trapping).
 
+#![cfg(any(
+    feature = "engine-wasmi",
+    feature = "engine-wasmtime",
+    all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
+))]
+
 mod e2e_fixture;
 
 use core::ffi::c_void;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
     DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, EventBatchBuf, EventFlags,
@@ -92,7 +98,7 @@ fn run_p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap(
     // SAFETY: valid slice for this call.
     let _ = app1.set_props(unsafe { NvPropsRef::from_slice(&entry) });
     assert!(app1.is_trapped());
-    assert_eq!(app1.trap_state().unwrap().operation, "nv_guest_set_props");
+    assert_eq!(app1.trap_state().expect("guest trapped").operation, "nv_guest_set_props");
     let free_logs_after_trap = app1
         .log_records()
         .iter()
@@ -119,7 +125,7 @@ fn run_p0_9_never_reenters_trapped_vm_via_free_in_guest_and_traps_on_free_trap(
         .expect("returns cleanly after free trap");
     assert!(!dirty);
     assert!(app2.is_trapped());
-    assert_eq!(app2.trap_state().unwrap().operation, "nv_hybrid_free");
+    assert_eq!(app2.trap_state().expect("guest trapped").operation, "nv_hybrid_free");
 }
 
 #[cfg(feature = "engine-wasmi")]
@@ -279,7 +285,7 @@ fn run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(
     let mut cfg_prod =
         WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
     cfg_prod.engine = engine;
-    let mut app_prod = WasmGuestApp::load(&wasm, cfg_prod).unwrap();
+    let mut app_prod = WasmGuestApp::load(&wasm, cfg_prod).expect("load guest");
     // SAFETY: valid slice for this call.
     let _ = app_prod.set_props(unsafe { NvPropsRef::from_slice(&entry) });
     assert!(
@@ -294,7 +300,7 @@ fn run_p1_4_service_window_inspector_gated_and_oversized_resp_cap_rejected(
     cfg_dev.engine = engine;
     cfg_dev.policy.allow_local_dev = true;
     cfg_dev.sanitizer.allow_local_dev = true;
-    let mut app_dev = WasmGuestApp::load(&wasm, cfg_dev).unwrap();
+    let mut app_dev = WasmGuestApp::load(&wasm, cfg_dev).expect("load guest");
     app_dev.bind_host(Some(NvHostCallbacks {
         host_ctx: core::ptr::null_mut(),
         invoke: None,
@@ -392,7 +398,7 @@ fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEng
     let mut cfg =
         WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", Arc::clone(&perms));
     cfg.engine = engine;
-    let mut app1 = WasmGuestApp::load(&wasm1, cfg.clone()).unwrap();
+    let mut app1 = WasmGuestApp::load(&wasm1, cfg.clone()).expect("load guest");
     // `render_frame` refreshes demand before any `tick()` has established `last_now_ms`.
     let _ = app1.render_frame(nativeview_abi::FrameId(1));
     assert_eq!(
@@ -425,7 +431,7 @@ fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEng
         ..SyntheticGuestSpec::default()
     }
     .build();
-    let app2 = WasmGuestApp::load(&wasm2, cfg).unwrap();
+    let app2 = WasmGuestApp::load(&wasm2, cfg).expect("load guest");
     let mut rt = SurfaceRuntime::new(
         SurfaceId::new(1, 0),
         Viewport {
@@ -434,9 +440,9 @@ fn run_p2_after_ms_before_first_tick_and_corrupt_overrides_trap(engine: GuestEng
             scale_factor: 1.0,
         },
     );
-    rt.attach_app(Box::new(app2)).unwrap();
-    let _ = rt.tick_ex(1.0 / 60.0, 16).unwrap();
-    let out2 = rt.tick_ex(1.0 / 60.0, 32).unwrap();
+    rt.attach_app(Box::new(app2)).expect("attach guest to surface");
+    let _ = rt.tick_ex(1.0 / 60.0, 16).expect("tick guest surface");
+    let out2 = rt.tick_ex(1.0 / 60.0, 32).expect("tick guest surface");
     // After corrupt overrides trap, hook cleared `has_overrides` and demand dropped to Idle!
     assert!(out2.demand.is_idle(), "expected Idle demand after corrupt overrides trap: {out2:?}");
 }
@@ -508,8 +514,8 @@ struct PendingAsyncSlot {
     done_ctx: usize,
 }
 
-static ASYNC_PENDING: OnceLock<Mutex<Vec<PendingAsyncSlot>>> = OnceLock::new();
-static P0_3_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+static ASYNC_PENDING: Mutex<Vec<PendingAsyncSlot>> = Mutex::new(Vec::new());
+static P0_3_LOCK: Mutex<()> = Mutex::new(());
 
 unsafe extern "C" fn mock_async_haptics_bridge(
     _ops: *const c_void,
@@ -526,7 +532,6 @@ unsafe extern "C" fn mock_async_haptics_bridge(
     }
     // Defer completion asynchronously so both calls stay in flight simultaneously!
     ASYNC_PENDING
-        .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .expect("lock async pending")
         .push(PendingAsyncSlot {
@@ -539,7 +544,6 @@ unsafe extern "C" fn mock_async_haptics_bridge(
 
 fn run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(engine: GuestEngineKind) {
     let _guard = P0_3_LOCK
-        .get_or_init(|| Mutex::new(()))
         .lock()
         .expect("lock p0_3");
     // Register an async mock bridge on haptics (auto-granted).
@@ -582,7 +586,7 @@ fn run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(engine: Gu
     let perms = Arc::new(PermissionStore::in_memory());
     let mut cfg = WasmGuestConfig::new(SurfaceId::new(8, 0), "https://nativeview.org", perms);
     cfg.engine = engine;
-    let mut app = WasmGuestApp::load(&wasm, cfg).unwrap();
+    let mut app = WasmGuestApp::load(&wasm, cfg).expect("load guest");
 
     let entry = [NvMapEntry {
         key: NvStrSlice::from_str("go"),
@@ -591,13 +595,7 @@ fn run_p0_3_async_req_id_collision_isolated_by_host_monotonic_call_id(engine: Gu
     // SAFETY: valid slice for this call.
     let _ = app.set_props(unsafe { NvPropsRef::from_slice(&entry) });
 
-    let pending: Vec<PendingAsyncSlot> = ASYNC_PENDING
-        .get()
-        .unwrap()
-        .lock()
-        .unwrap()
-        .drain(..)
-        .collect();
+    let pending = std::mem::take(&mut *ASYNC_PENDING.lock().expect("lock async pending"));
     assert_eq!(pending.len(), 2, "both concurrent calls must be in flight");
     assert_ne!(
         pending[0].call_id, pending[1].call_id,

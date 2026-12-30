@@ -2,17 +2,23 @@
 //!
 //! Compiles real workspace guest `.wasm` artifacts for `examples/kitchen-sink`
 //! (`nativeview-example-kitchen-sink`) and `examples/nativeview-docs-site`
-//! (`nativeview-docs-site-cdylib`) with `--no-default-features --features wasm-guest`, audits
+//! (`nativeview-docs-site-cdylib`) with `nv build -t wasm-guest --release`, audits
 //! their binary imports/exports, serves them + `/.well-known/nativeview.json` over a local
 //! loopback HTTP server via [`ManifestLoader`], and runs both inside [`WasmGuestApp`] attached
 //! to a real [`SurfaceRuntime`].
 
-use std::collections::BTreeSet;
+#![cfg(any(
+    feature = "engine-wasmi",
+    feature = "engine-wasmtime",
+    all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
+))]
+
+#[path = "e2e_fixture/published.rs"]
+mod published;
+
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::thread;
 
 use flate2::write::GzEncoder;
@@ -32,121 +38,6 @@ use nativeview_guest_wasm::{GuestExecutionMode, PermissionStore, WasmGuestApp, W
 use nativeview_engine::RuntimeApp;
 use nativeview_tables::tables::core_tables_schema_hash;
 use nv_runtime::SurfaceRuntime;
-
-const REQUIRED_EXPORTS: &[&str] = &[
-    "memory",
-    "nv_guest_abi_info",
-    "nv_hybrid_alloc",
-    "nv_hybrid_free",
-    "nv_guest_create",
-    "nv_guest_destroy",
-    "nv_guest_render",
-    "nv_guest_dispatch",
-    "nv_guest_drain_captures",
-    "nv_guest_tick",
-    "nv_guest_collect_overrides",
-    "nv_guest_set_props",
-    "nv_guest_snapshot",
-    "nv_guest_direct_msg",
-    "nv_guest_drain_emitted",
-];
-
-struct CompiledGuests {
-    kitchen_sink: Vec<u8>,
-    docs_site: Vec<u8>,
-}
-
-fn workspace_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .expect("workspace root")
-        .to_path_buf()
-}
-
-fn compiled_guests() -> &'static CompiledGuests {
-    static GUESTS: OnceLock<CompiledGuests> = OnceLock::new();
-    GUESTS.get_or_init(|| {
-        if let (Ok(ks_path), Ok(docs_path)) = (
-            std::env::var("NV_M1_KITCHEN_SINK_WASM"),
-            std::env::var("NV_M1_DOCS_SITE_WASM"),
-        ) {
-            return CompiledGuests {
-                kitchen_sink: std::fs::read(&ks_path).expect("read NV_M1_KITCHEN_SINK_WASM"),
-                docs_site: std::fs::read(&docs_path).expect("read NV_M1_DOCS_SITE_WASM"),
-            };
-        }
-
-        let root = workspace_root();
-        let target_dir = root.join("target/guest-wasm-m1-e2e");
-        let status = Command::new("cargo")
-            .current_dir(&root)
-            .args([
-                "build",
-                "--locked",
-                // Optimized and stripped like a shipped guest: a dev build is over 150 MB, far above
-                // the loader's size limit.
-                "--profile",
-                "docs-build",
-                "--config",
-                "profile.docs-build.opt-level=\"z\"",
-                "--config",
-                "profile.docs-build.lto=\"thin\"",
-                "--config",
-                "profile.docs-build.codegen-units=1",
-                "--config",
-                "profile.docs-build.strip=true",
-                "--target",
-                "wasm32-unknown-unknown",
-                "--no-default-features",
-                "--features",
-                "wasm-guest",
-                "-p",
-                "nativeview-example-kitchen-sink",
-                "-p",
-                "nativeview-docs-site-cdylib",
-                "--target-dir",
-            ])
-            .arg(&target_dir)
-            .status()
-            .expect("invoke cargo build for workspace wasm-guest crates");
-        assert!(status.success(), "workspace wasm-guest build failed");
-
-        let out_dir = target_dir.join("wasm32-unknown-unknown/docs-build");
-        let kitchen_sink = std::fs::read(out_dir.join("nativeview_example_kitchen_sink.wasm"))
-            .expect("read compiled kitchen-sink guest wasm");
-        let docs_site = std::fs::read(out_dir.join("nativeview_docs_site_cdylib.wasm"))
-            .expect("read compiled docs-site guest wasm");
-        CompiledGuests {
-            kitchen_sink,
-            docs_site,
-        }
-    })
-}
-
-fn audit_guest_wasm_binary(label: &str, wasm_bytes: &[u8]) {
-    let engine = wasmi::Engine::default();
-    let module = wasmi::Module::new(&engine, wasm_bytes).expect("parse compiled guest wasm module");
-
-    for imp in module.imports() {
-        assert_eq!(
-            imp.module(),
-            "nv_host",
-            "{label}: forbidden non-nv_host WASM import `{}.{}` (zero wasm-bindgen/web-sys/js-sys allowed)",
-            imp.module(),
-            imp.name()
-        );
-    }
-
-    let exports: BTreeSet<&str> = module.exports().map(|e| e.name()).collect();
-    for &req in REQUIRED_EXPORTS {
-        assert!(
-            exports.contains(req),
-            "{label}: missing required nv_guest v1 export `{req}` (found: {exports:?})"
-        );
-    }
-}
 
 fn gzip_bytes(raw: &[u8]) -> Vec<u8> {
     let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
@@ -372,11 +263,7 @@ fn settle_to_idle(label: &str, rt: &mut SurfaceRuntime, mut now_ms: u64) -> u64 
 
 #[test]
 fn milestone1_kitchen_sink_and_docs_site_wasm_guests_end_to_end() {
-    let guests = compiled_guests();
-    audit_guest_wasm_binary("kitchen-sink", &guests.kitchen_sink);
-    audit_guest_wasm_binary("nativeview-docs-site", &guests.docs_site);
-
-    let srv = LoopbackGuestServer::start(&guests.kitchen_sink, &guests.docs_site, 12);
+    let srv = LoopbackGuestServer::start(&published::kitchen_sink(), published::docs_site(), 12);
     let cache_dir = tempfile::tempdir().expect("temp cache dir");
     let loader = ManifestLoader::new(ManifestLoaderConfig {
         allow_local_dev: true,
@@ -624,7 +511,7 @@ fn published_rows(rt: &SurfaceRuntime, table: &str) -> u32 {
 /// `nv.select`, and stays drawn under Skia.
 #[test]
 fn primed_docs_guest_follows_the_host_environment() {
-    let guests = compiled_guests();
+    let docs_site = published::docs_site();
     for (toolkit, native) in [(NV_HOST_TOOLKIT_APPKIT, true), (NV_HOST_TOOLKIT_SKIA, false)] {
         let surface = SurfaceId::new(3, 0);
         let mut rt = SurfaceRuntime::new(
@@ -641,7 +528,7 @@ fn primed_docs_guest_follows_the_host_environment() {
         let mut cfg = WasmGuestConfig::new(surface, "http://127.0.0.1:8787", perms);
         cfg.sanitizer.allow_local_dev = true;
         cfg.execution_mode = GuestExecutionMode::DedicatedThread;
-        let mut guest = WasmGuestApp::load(&guests.docs_site, cfg).expect("load docs-site");
+        let mut guest = WasmGuestApp::load(docs_site, cfg).expect("load docs-site");
         let state = rt.weak_ref().window_state_events().expect("window state");
         assert!(!state.is_empty(), "the latched environment is offered to the unattached guest");
         let _ = guest.dispatch_host_events(&state);

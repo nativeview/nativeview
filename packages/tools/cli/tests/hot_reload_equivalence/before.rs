@@ -1,6 +1,7 @@
 //! Baseline side of the hot-reload equivalence fixtures. Every `pub fn` is one case; `after.rs`
 //! holds the same items, each with exactly the edit its case exercises.
 
+use super::Chip;
 use nativeview_abi::ColorRgba;
 use nativeview_reactive::Signal;
 use nativeview_style::TypedStyle;
@@ -93,6 +94,15 @@ pub fn remove_child() -> impl View {
     }
 }
 
+pub fn reorder_children() -> impl View {
+    view! {
+        Node {
+            Text("One")
+            Node { Text("Two") }
+        }
+    }
+}
+
 pub fn tag_change() -> impl View {
     view! {
         Node {
@@ -129,7 +139,7 @@ pub fn logic_outside_view() -> impl View {
 pub fn composite_call_change() -> impl View {
     view! {
         Node {
-            Badge()
+            Chip()
         }
     }
 }

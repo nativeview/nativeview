@@ -1,32 +1,23 @@
 //! Shared session, socket and MP4 helpers for the loopback proxy tests.
-#![allow(dead_code)]
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use nativeview_abi::NvModStatus;
 use nativeview_codec::{NvDecode, NvEncode};
 use nativeview_guest_wasm::policy::{
     Capability, OriginPolicyConfig, OriginPolicyProxy, PermissionStore, PostReplyAction,
-    ProxyAction, SVC_VIDEO, SVC_WEBVIEW,
+    ProxyAction, SVC_VIDEO,
 };
 use nativeview_video::VideoPlayerConfig;
-use nativeview_webview::WebViewConfig;
 
 pub fn policy(origin: &str, dev: bool) -> OriginPolicyProxy {
     policy_in(PermissionStore::in_memory(), origin, dev)
 }
 
-/// A guest whose sandbox lives below `root`, so it can play `file://` media.
-pub fn policy_with_root(root: &Path, origin: &str) -> OriginPolicyProxy {
-    policy_in(PermissionStore::with_data_root(root), origin, false)
-}
-
-fn policy_in(store: PermissionStore, origin: &str, dev: bool) -> OriginPolicyProxy {
+pub(super) fn policy_in(store: PermissionStore, origin: &str, dev: bool) -> OriginPolicyProxy {
     let store = Arc::new(store);
     let mut config = OriginPolicyConfig::new(origin);
     config.allow_local_dev = dev;
@@ -42,10 +33,11 @@ pub fn try_forward(
     body: &[u8],
 ) -> Result<(Vec<u8>, PostReplyAction), NvModStatus> {
     match proxy.evaluate_call(service, method, body) {
-        ProxyAction::Forward { req, post_reply } => Ok((req.into_owned(), post_reply)),
-        ProxyAction::Deny(status) => Err(status),
-        _ => panic!("unexpected proxy action"),
+        ProxyAction::Forward { req, post_reply } => Some(Ok((req.into_owned(), post_reply))),
+        ProxyAction::Deny(status) => Some(Err(status)),
+        ProxyAction::LocalReply { .. } | ProxyAction::CancelNotifications { .. } => None,
     }
+    .expect("an external host call must be forwarded or denied")
 }
 
 pub fn forward(
@@ -57,38 +49,12 @@ pub fn forward(
     try_forward(proxy, service, method, body).expect("expected a host call")
 }
 
-/// Closes `sid` and confirms it the way a host reply does.
-pub fn close(proxy: &OriginPolicyProxy, service: u32, sid: u32) {
-    let (_, post) = forward(proxy, service, 3, &sid.to_le_bytes());
-    let _ = proxy.apply_post_reply(&post, NvModStatus::Ok.as_i32(), &[]);
-}
-
-pub fn browser_config() -> Vec<u8> {
-    WebViewConfig {
-        initial_url: "about:blank".into(),
-        allows_back_forward: true,
-        javascript_enabled: true,
-        user_agent: None,
-        data_partition: Some("spoofed".into()),
-        ephemeral: false,
-    }
-    .encode_to_vec()
-    .unwrap()
-}
-
-pub fn browser(proxy: &OriginPolicyProxy) -> (SocketAddr, String, PostReplyAction) {
-    let (body, post) = forward(proxy, SVC_WEBVIEW, 2, &browser_config());
-    let config = WebViewConfig::decode_exact(&body).unwrap();
-    assert!(config.ephemeral);
-    let route = config.data_partition.unwrap();
-    let (login, address) = route.strip_prefix("http://").unwrap().split_once('@').unwrap();
-    let (address, rest) = address.split_once('/').unwrap();
-    let (realm, partition) = rest.split_once('/').unwrap();
-    assert!(!login.contains(realm));
-    assert_eq!(partition, proxy.origin_id().as_hex());
-    let address: SocketAddr = address.parse().unwrap();
-    assert!(address.ip().is_loopback());
-    (address, STANDARD.encode(login), post)
+pub(super) fn split_route(route: &str) -> (&str, &str) {
+    route
+        .strip_prefix("http://")
+        .expect("loopback HTTP route")
+        .split_once('/')
+        .expect("route authority and path")
 }
 
 pub fn video_config(source_uri: String) -> Vec<u8> {
@@ -103,16 +69,18 @@ pub fn video_config(source_uri: String) -> Vec<u8> {
         progress_interval_ms: 0,
     }
     .encode_to_vec()
-    .unwrap()
+    .expect("encode video player configuration")
 }
 
 /// Creates player `sid` for `source_uri` and returns its route address and path.
 pub fn video_as(proxy: &OriginPolicyProxy, sid: u32, source_uri: String) -> (SocketAddr, String) {
     let (body, post) = forward(proxy, SVC_VIDEO, 2, &video_config(source_uri));
-    let local = VideoPlayerConfig::decode_exact(&body).unwrap().source_uri;
+    let local = VideoPlayerConfig::decode_exact(&body)
+        .expect("decode forwarded player configuration")
+        .source_uri;
     let _ = proxy.apply_post_reply(&post, 0, &sid.to_le_bytes());
-    let (addr, path) = local.strip_prefix("http://").unwrap().split_once('/').unwrap();
-    (addr.parse().unwrap(), format!("/{path}"))
+    let (addr, path) = split_route(&local);
+    (addr.parse().expect("video proxy address"), format!("/{path}"))
 }
 
 pub fn video(proxy: &OriginPolicyProxy, source_uri: String) -> (SocketAddr, String) {
@@ -120,61 +88,37 @@ pub fn video(proxy: &OriginPolicyProxy, source_uri: String) -> (SocketAddr, Stri
 }
 
 pub fn accept(listener: &TcpListener) -> (TcpStream, SocketAddr) {
-    listener.set_nonblocking(true).unwrap();
+    listener.set_nonblocking(true).expect("set nonblocking listener");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    let (socket, addr) = loop {
         match listener.accept() {
-            Ok((socket, addr)) => {
-                socket.set_nonblocking(false).unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                return (socket, addr);
-            }
             Err(e)
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     && std::time::Instant::now() < deadline =>
             {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            Err(error) => panic!("upstream request missing: {error}"),
+            result => break result.expect("upstream request missing"),
         }
-    }
+    };
+    socket.set_nonblocking(false).expect("set blocking upstream");
+    socket.set_read_timeout(Some(Duration::from_secs(5))).expect("upstream read timeout");
+    (socket, addr)
 }
 
 /// Reads one request head from an accepted upstream connection.
 pub fn read_head(server: &TcpStream) -> String {
     let mut reader = BufReader::new(server);
     let mut head = String::new();
-    while reader.read_line(&mut head).unwrap() > 2 {}
+    while reader.read_line(&mut head).expect("read upstream headers") > 2 {}
     head
 }
 
 pub fn request(addr: SocketAddr, head: &str) -> BufReader<TcpStream> {
-    let mut stream = TcpStream::connect(addr).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-    write!(stream, "{head}\r\n\r\n").unwrap();
+    let mut stream = TcpStream::connect(addr).expect("connect to loopback proxy");
+    stream.set_read_timeout(Some(Duration::from_secs(5))).expect("client read timeout");
+    write!(stream, "{head}\r\n\r\n").expect("send request headers");
     BufReader::new(stream)
-}
-
-pub fn response(mut stream: BufReader<TcpStream>) -> String {
-    let mut bytes = String::new();
-    stream.read_to_string(&mut bytes).unwrap();
-    bytes
-}
-
-/// The status line of one ranged probe of a player route.
-pub fn probe(addr: SocketAddr, path: &str) -> String {
-    let mut line = String::new();
-    request(addr, &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-0"))
-        .read_line(&mut line)
-        .unwrap();
-    line
-}
-
-pub fn connect(addr: SocketAddr, auth: &str, target: &str) -> BufReader<TcpStream> {
-    request(
-        addr,
-        &format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\nProxy-Authorization: Basic {auth}"),
-    )
 }
 
 pub fn mp4_box(kind: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
@@ -190,8 +134,4 @@ pub fn movie_prefix(media: usize) -> Vec<u8> {
     }
     let mdat = [&((8 + media) as u32).to_be_bytes()[..], b"mdat"].concat();
     [mp4_box(b"ftyp", b"isom\0\0\0\0"), body, mdat].concat()
-}
-
-pub fn movie() -> Vec<u8> {
-    [movie_prefix(6), b"sample".to_vec()].concat()
 }

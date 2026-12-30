@@ -447,7 +447,7 @@ fn p0_6_and_p1_2_3_4_6_http_redirects_app_scene_webview_camera_storage_quota() {
         ProxyAction::LocalReply { status: NvModStatus::Ok, .. }
     ));
     let mut batch = StorageBatch::new();
-    batch.put("app", b"k1", &[0xCDu8; 10]); // overwrite shrinks k1
+    batch.put("app", b"k1", [0xCDu8; 10]); // overwrite shrinks k1
     let _ = batch.delete("app", b"k1"); // delete frees k1
     let batch_wire = batch.batch_bytes().unwrap();
     assert!(matches!(
@@ -575,4 +575,3 @@ fn http_v2_guest_sandbox_blocks_fs_sessions_cookies_and_forces_manual_redirects(
         );
     }
 }
-

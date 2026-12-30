@@ -3,6 +3,8 @@
 //!
 //! One guest holds at most 64 routes (8 of them video players with a source), 64 MiB of
 //! video snapshots and 64 concurrent connection workers across all of its routes.
+#[cfg(unix)]
+mod accept;
 mod media;
 mod mp4;
 mod quota;
@@ -84,6 +86,8 @@ struct Listener {
     addr: SocketAddr,
     state: Arc<State>,
     worker: Option<JoinHandle<()>>,
+    #[cfg(unix)]
+    stop_accept: Option<io::PipeWriter>,
 }
 
 impl Drop for Listener {
@@ -99,16 +103,19 @@ impl Drop for Listener {
                 let _ = socket.shutdown(Shutdown::Both);
             }
         }
-        // Wake a blocking accept. The listener is dropped on the accept thread, before
-        // returning to the owner. A stuck OS resolver cannot delay release of the port.
-        // When every wake fails the accept thread is detached instead of joined: it exits
-        // on its next connection rather than hanging the owner.
-        let woke = (0..3).any(|_| {
+        // A loopback connect can time out under load. Wake poll by closing its
+        // private pipe so the port is released even when no new client can dial it.
+        #[cfg(unix)]
+        drop(self.stop_accept.take());
+        // Other targets still use blocking accept. Never join a blocked thread if
+        // the connection needed to wake it failed.
+        #[cfg(not(unix))]
+        if !(0..3).any(|_| {
             TcpStream::connect_timeout(&self.addr, Duration::from_millis(100)).is_ok()
-        });
-        if let Some(worker) = self.worker.take()
-            && woke
-        {
+        }) {
+            return;
+        }
+        if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
@@ -170,6 +177,8 @@ impl Listener {
     ) -> io::Result<Self> {
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = socket.local_addr()?;
+        #[cfg(unix)]
+        let (incoming, stop_accept) = accept::cancellable(socket)?;
         let state = Arc::new(State {
             target,
             policy,
@@ -184,11 +193,13 @@ impl Listener {
         let worker = thread::Builder::new()
             .name("guest-proxy".into())
             .spawn(move || {
-                for incoming in socket.incoming() {
+                #[cfg(not(unix))]
+                let incoming = socket.incoming();
+                for connection in incoming {
                     if owner.stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    let stream = match incoming {
+                    let stream = match connection {
                         Ok(stream) => Arc::new(stream),
                         Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                         Err(_) => break,
@@ -215,6 +226,8 @@ impl Listener {
             addr,
             state,
             worker: Some(worker),
+            #[cfg(unix)]
+            stop_accept: Some(stop_accept),
         })
     }
 }

@@ -1,6 +1,6 @@
-//! End to end on a live `view!` `ReactiveSurface`: what `nv dev` sends for each case leaves the store
-//! of a surface mounted from `before.rs` byte-identical (full `NV02` keyframe) to a fresh render of the
-//! edited `after.rs` item, without remounting. Everything else needs a build.
+//! End to end on a live `view!` `ReactiveSurface`. Value edits preserve every node id and match
+//! a fresh render byte for byte (full `NV02` keyframe). Structural patches can park compiled nodes
+//! and create new ones, so compare the attached tree and verify that undo restores its identities.
 //!
 //! Each case compares the real `before.rs` with the same text in which only that case's item is
 //! replaced by its `after.rs` version, so the places are those of the compiled `before.rs`.
@@ -21,12 +21,19 @@ use nativeview_edit::{LiveEdit, NeedsBuild, live_edits};
 use nativeview_reactive::Signal;
 use nativeview_store::NodeId;
 use nativeview_store::wire::WireEncoder;
-use nativeview_style_live::Edit;
+use nativeview_style_live::{Code, Edit};
+use nativeview_tables::tables::TextContent;
 use nativeview_view::prelude::*;
 use nativeview_view_syntax::LexTables;
 
 const BEFORE: &str = include_str!("hot_reload_equivalence/before.rs");
 const AFTER: &str = include_str!("hot_reload_equivalence/after.rs");
+
+// Both sides must use the same registered constructor. `Badge` has its own separate edit.
+#[component]
+fn Chip() -> impl View {
+    view! { Text("Chip") }
+}
 
 /// Byte range of the item `fn <name>` (including a leading `pub` and `#[...]` attributes).
 #[expect(clippy::panic, reason = "test helper: a missing fixture item fails the test")]
@@ -92,9 +99,14 @@ fn assert_same_scene(patched: &ReactiveSurface, fresh: &ReactiveSurface, case: &
 }
 
 #[expect(clippy::panic, reason = "test helper: a case that needs a build fails the test")]
-fn message(case: &str) -> Vec<u8> {
+fn message(case: &str, structural: bool) -> Vec<u8> {
     let edits = diff_case(case).unwrap_or_else(|why| panic!("case `{case}` needs a build: {why}"));
     assert!(!edits.is_empty(), "case `{case}`: nothing to show");
+    assert_eq!(
+        edits.iter().any(|e| matches!(e.code, Code::Template(_))),
+        structural,
+        "unexpected edit kind for {case}: {edits:?}"
+    );
     let file = before::FILE;
     let edit = |e: LiveEdit| Edit { file: file.to_owned(), line: e.line, column: e.column, code: e.code };
     edits.into_iter().map(edit).collect::<Vec<_>>().encode_to_vec().expect("edits can be sent")
@@ -118,24 +130,33 @@ fn node_ids(surface: &ReactiveSurface) -> Vec<NodeId> {
     out
 }
 
+fn mount<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> ReactiveSurface {
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, root);
+    surface.reconcile(FrameId(1));
+    assert!(!node_ids(&surface).is_empty());
+    surface
+}
+
+fn apply(surface: &mut ReactiveSurface, edits: &[u8], frame: FrameId) {
+    surface.set_source_edits(edits).expect("accepted source edits");
+    surface.reconcile(frame);
+    assert_eq!(surface.take_live_template_refusal(), None);
+}
+
 /// Mounts `before`, shows it the edits of the case, and compares with a fresh `after` mount.
 fn check_equivalent<VB: View + 'static, VA: View + 'static>(
     case: &str,
     before: impl FnOnce() -> VB + 'static,
     after: impl FnOnce() -> VA + 'static,
 ) -> (ReactiveSurface, ReactiveSurface) {
-    let edits = message(case);
-    let mut patched = ReactiveSurface::new(SurfaceId::ROOT, before);
-    patched.reconcile(FrameId(1));
-    let mut fresh = ReactiveSurface::new(SurfaceId::ROOT, after);
-    fresh.reconcile(FrameId(1));
+    let edits = message(case, false);
+    let mut patched = mount(before);
+    let fresh = mount(after);
     let before_scene = keyframe(&patched);
     assert_ne!(before_scene, keyframe(&fresh), "case `{case}`: edit must change the scene");
 
     let ids = node_ids(&patched);
-    let edit_res = patched.set_source_edits(&edits);
-    assert!(edit_res.is_ok(), "case `{case}`: {:?}", edit_res.err());
-    patched.reconcile(FrameId(2));
+    apply(&mut patched, &edits, FrameId(2));
     assert_eq!(node_ids(&patched), ids, "case `{case}`: the edits remounted nodes");
     assert_same_scene(&patched, &fresh, case);
     (patched, fresh)
@@ -219,49 +240,89 @@ fn comment_only_edit_is_a_no_op() {
     assert_eq!(diff_case("comment_only"), Ok(Vec::new()));
 }
 
+/// Preorder and arity describe the entire attached tree of these unstyled Node/Text fixtures.
+/// A full wire snapshot would include parked nodes and allocation-dependent identifiers.
+fn tree(surface: &ReactiveSurface) -> Vec<(usize, Option<String>)> {
+    let store = surface.store();
+    node_ids(surface)
+        .into_iter()
+        .map(|id| {
+            let text = store.try_row::<TextContent>(id).map(|row| row.text().to_owned());
+            (store.children(id).len(), text)
+        })
+        .collect()
+}
+
+fn check_template<VB: View + 'static, VA: View + 'static>(
+    case: &str,
+    before: fn() -> VB,
+    after: fn() -> VA,
+) {
+    let mut patched = mount(before);
+    let ids = node_ids(&patched);
+    let original = tree(&patched);
+    let expected = tree(&mount(after));
+    assert_ne!(original, expected, "case {case} must change the tree");
+    apply(&mut patched, &message(case, true), FrameId(2));
+    assert_eq!(tree(&patched), expected, "case {case}");
+
+    // Surviving leaves keep their ids, even when a sibling with identical text is inserted.
+    let patched_ids = node_ids(&patched);
+    for ((_, text), id) in original.iter().zip(&ids) {
+        if text.is_some() && expected.iter().any(|(_, t)| t == text) {
+            assert!(
+                expected.iter().zip(&patched_ids).any(|((_, t), key)| t == text && key == id),
+                "case {case} remounted {text:?}"
+            );
+        }
+    }
+
+    apply(&mut patched, &Vec::<Edit>::new().encode_to_vec().expect("undo"), FrameId(3));
+    assert_eq!(node_ids(&patched), ids, "case {case} lost original nodes on undo");
+    assert_eq!(tree(&patched), original, "case {case} failed to undo");
+}
+
+#[test]
+fn structural_patches_match_fresh_render_and_undo() {
+    let _alone = alone();
+    check_template("add_child", before::add_child, after::add_child);
+    check_template("remove_child", before::remove_child, after::remove_child);
+    check_template("reorder_children", before::reorder_children, after::reorder_children);
+    check_template("tag_change", before::tag_change, after::tag_change);
+    check_template("composite_call_change", before::composite_call_change, after::composite_call_change);
+}
+
 #[test]
 fn structural_and_logic_edits_fall_back_to_rebuild() {
-    for case in [
-        "add_child",
-        "remove_child",
-        "tag_change",
-        "control_flow",
-        "logic_outside_view",
-        "composite_call_change",
-    ] {
+    for case in ["control_flow", "logic_outside_view"] {
         assert!(diff_case(case).is_err(), "case `{case}` must need a build");
+    }
+
+    // A structural patch can reuse a compiled slot once, in its own view block. It cannot
+    // compile a new expression, remove Rust outside the template, or move a slot into an arm.
+    let built = r#"view! { Node { Text("One") Counter(count: n) if show { Text("Two") } } }"#;
+    for (case, edited) in [
+        ("add computed child", built.replace("Counter", r#"Text("{n}") Counter"#)),
+        ("duplicate slot", built.replace("Counter", "Counter(count: n) Counter")),
+        ("remove and change logic", built.replace("Counter(count: n) if show", "if !show")),
+        ("move across blocks", built.replace("Counter(count: n) if show {", "if show { Counter(count: n)")),
+        ("remove view", "()".to_owned()),
+    ] {
+        assert!(live_edits(built, &edited).is_err(), "case {case} must need a build");
     }
 }
 
-/// The fallback fixtures are real code: both sides mount, and every rebuild-class edit really
-/// changes the rendered scene (so an edit could not have stood in for the build), while
-/// the comment-only edit renders identically.
+/// Compile and mount both sides of the logic edits and the no-op comment edit.
 #[test]
 fn fallback_fixtures_render() {
+    let _alone = alone();
     fn scene<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Vec<u8> {
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, root);
-        surface.reconcile(FrameId(1));
-        assert!(!node_ids(&surface).is_empty());
-        keyframe(&surface)
+        keyframe(&mount(root))
     }
-    let changed = [
-        ("add_child", scene(before::add_child), scene(after::add_child)),
-        ("remove_child", scene(before::remove_child), scene(after::remove_child)),
-        ("tag_change", scene(before::tag_change), scene(after::tag_change)),
-        (
-            "control_flow",
-            scene(with_count(before::control_flow).0),
-            scene(with_count(after::control_flow).0),
-        ),
-        ("logic_outside_view", scene(before::logic_outside_view), scene(after::logic_outside_view)),
-        (
-            "composite_call_change",
-            scene(before::composite_call_change),
-            scene(after::composite_call_change),
-        ),
-    ];
-    for (case, before_scene, after_scene) in changed {
-        assert_ne!(before_scene, after_scene, "case `{case}` must change the rendered scene");
-    }
+    assert_ne!(
+        scene(with_count(before::control_flow).0),
+        scene(with_count(after::control_flow).0)
+    );
+    assert_ne!(scene(before::logic_outside_view), scene(after::logic_outside_view));
     assert_eq!(scene(before::comment_only), scene(after::comment_only));
 }

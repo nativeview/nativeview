@@ -7,6 +7,12 @@
 //! 3. Strict FIFO `NV02` delta ordering across rapid multi-frame bursts (zero dropped deltas).
 //! 4. Clean shutdown & `Drop` with zero leaked threads or panics.
 
+#![cfg(any(
+    feature = "engine-wasmi",
+    feature = "engine-wasmtime",
+    all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
+))]
+
 mod scripted_guest;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -101,7 +107,7 @@ fn encode_four_frame_delta_sequence() -> Vec<Vec<u8>> {
     frames
 }
 
-fn make_config(engine: GuestEngineKind, mode: GuestExecutionMode) -> WasmGuestConfig {
+fn load_guest(wasm: &[u8], engine: GuestEngineKind, mode: GuestExecutionMode) -> WasmGuestApp {
     let mut cfg = WasmGuestConfig::new(
         SurfaceId::new(1, 0),
         "https://nativeview.org",
@@ -115,7 +121,7 @@ fn make_config(engine: GuestEngineKind, mode: GuestExecutionMode) -> WasmGuestCo
         jsc_fuel_instrumentation: false,
         ..WasmGuestLimits::default()
     };
-    cfg
+    WasmGuestApp::load(wasm, cfg).expect("load scripted guest")
 }
 
 fn make_press_batch() -> EventBatchBuf {
@@ -171,8 +177,7 @@ fn run_nonblocking_150ms_stall_test(engine: GuestEngineKind) {
     let wasm = build_scripted_guest_wasm(&[frame1], 150, 150, DispatchResult::DIRTY);
 
     // 1. Baseline ("Before"): Inline mode stalls the UI thread for >= 150 ms.
-    let inline_app =
-        WasmGuestApp::load(&wasm, make_config(engine, GuestExecutionMode::Inline)).unwrap();
+    let inline_app = load_guest(&wasm, engine, GuestExecutionMode::Inline);
     let mut inline_rt = SurfaceRuntime::new(
         SurfaceId::new(1, 0),
         Viewport {
@@ -182,8 +187,8 @@ fn run_nonblocking_150ms_stall_test(engine: GuestEngineKind) {
         },
     );
     let t_inline = Instant::now();
-    inline_rt.attach_app(Box::new(inline_app)).unwrap();
-    let _ = inline_rt.tick_ex(1.0 / 60.0, 16).unwrap();
+    inline_rt.attach_app(Box::new(inline_app)).expect("attach guest to surface");
+    let _ = inline_rt.tick_ex(1.0 / 60.0, 16).expect("tick guest surface");
     let inline_stall = t_inline.elapsed();
     assert!(
         inline_stall >= Duration::from_millis(140),
@@ -197,11 +202,7 @@ fn run_nonblocking_150ms_stall_test(engine: GuestEngineKind) {
     let wake_count_cb = Arc::clone(&wake_count);
     let wake_signal_cb = Arc::clone(&wake_signal);
 
-    let dedicated_app = WasmGuestApp::load(
-        &wasm,
-        make_config(engine, GuestExecutionMode::DedicatedThread),
-    )
-    .unwrap();
+    let dedicated_app = load_guest(&wasm, engine, GuestExecutionMode::DedicatedThread);
     let mut rt = SurfaceRuntime::new(
         SurfaceId::new(1, 0),
         Viewport {
@@ -213,32 +214,32 @@ fn run_nonblocking_150ms_stall_test(engine: GuestEngineKind) {
     rt.set_wake_callback(Arc::new(move || {
         let prev = wake_count_cb.fetch_add(1, Ordering::AcqRel);
         let (lock, cvar) = &*wake_signal_cb;
-        let mut guard = lock.lock().unwrap();
+        let mut guard = lock.lock().expect("lock wake counter");
         *guard = prev + 1;
         cvar.notify_all();
     }));
 
     // Attach + first tick kicks off the 150ms initial render on the worker thread without blocking UI!
     let t_attach = Instant::now();
-    rt.attach_app(Box::new(dedicated_app)).unwrap();
-    let _ = rt.tick_ex(1.0 / 60.0, 16).unwrap();
+    rt.attach_app(Box::new(dedicated_app)).expect("attach guest to surface");
+    let _ = rt.tick_ex(1.0 / 60.0, 16).expect("tick guest surface");
     let attach_and_tick_elapsed = t_attach.elapsed();
 
     // Subsequent UI-thread tick_ex while worker is actively mid-150ms render:
     let t_tick = Instant::now();
-    let _ = rt.tick_ex(1.0 / 60.0, 32).unwrap();
+    let _ = rt.tick_ex(1.0 / 60.0, 32).expect("tick guest surface");
     let ui_tick_elapsed = t_tick.elapsed();
 
     // Non-KeyDown dispatch_events while worker is busy:
     let press_batch = make_press_batch();
     let t_dispatch = Instant::now();
-    let _ = rt.dispatch_events(press_batch.as_validated()).unwrap();
+    let _ = rt.dispatch_events(press_batch.as_validated()).expect("dispatch guest input");
     let ui_dispatch_elapsed = t_dispatch.elapsed();
 
     // KeyDown while worker is busy: bounded 3 ms wait falls back to Unconsumed, never stalls 150ms!
     let key_batch = make_keydown_batch();
     let t_key = Instant::now();
-    let key_dirty = rt.dispatch_events(key_batch.as_validated()).unwrap();
+    let key_dirty = rt.dispatch_events(key_batch.as_validated()).expect("dispatch guest input");
     let ui_keydown_elapsed = t_key.elapsed();
     assert!(
         !key_dirty,
@@ -273,10 +274,10 @@ fn run_nonblocking_150ms_stall_test(engine: GuestEngineKind) {
 
     // Wait for WakeBridge to fire once the worker completes the 150ms render.
     let (lock, cvar) = &*wake_signal;
-    let guard = lock.lock().unwrap();
+    let guard = lock.lock().expect("lock wake counter");
     let (guard, timeout) = cvar
         .wait_timeout_while(guard, Duration::from_secs(3), |c| *c == 0)
-        .unwrap();
+        .expect("wait for worker wake");
     assert!(
         !timeout.timed_out() && *guard > 0,
         "{engine:?} WakeBridge must fire once the dedicated worker finishes rendering"
@@ -284,7 +285,7 @@ fn run_nonblocking_150ms_stall_test(engine: GuestEngineKind) {
     drop(guard);
 
     // Apply the ready sanitized NV02 frame on the UI thread and verify nodes are intact.
-    let out = rt.tick_ex(1.0 / 60.0, 200).unwrap();
+    let out = rt.tick_ex(1.0 / 60.0, 200).expect("tick guest surface");
     assert!(
         out.changed,
         "{engine:?} tick_ex after WakeBridge must publish the ready NV02 frame"
@@ -303,11 +304,7 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
     let wake_signal = Arc::new((Mutex::new(0usize), Condvar::new()));
     let wake_signal_cb = Arc::clone(&wake_signal);
 
-    let mut app = WasmGuestApp::load(
-        &wasm,
-        make_config(engine, GuestExecutionMode::DedicatedThread),
-    )
-    .unwrap();
+    let mut app = load_guest(&wasm, engine, GuestExecutionMode::DedicatedThread);
     // Prime keyframe F1 on the worker before attaching.
     app.prime_initial_frame(None);
 
@@ -321,23 +318,23 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
     );
     rt.set_wake_callback(Arc::new(move || {
         let (lock, cvar) = &*wake_signal_cb;
-        let mut guard = lock.lock().unwrap();
+        let mut guard = lock.lock().expect("lock wake counter");
         *guard += 1;
         cvar.notify_all();
     }));
-    rt.attach_app(Box::new(app)).unwrap();
+    rt.attach_app(Box::new(app)).expect("attach guest to surface");
 
     // Drain the primed keyframe F1 and any attach-time follow-up wake so `WakeBridge` starts
     // with `pending = false`.
-    let out0 = rt.tick_ex(1.0 / 60.0, 0).unwrap();
+    let out0 = rt.tick_ex(1.0 / 60.0, 0).expect("tick guest surface");
     assert!(out0.changed, "{engine:?} primed keyframe must publish on first tick");
-    let _ = rt.tick_ex(1.0 / 60.0, 1).unwrap();
-    *wake_signal.0.lock().unwrap() = 0;
+    let _ = rt.tick_ex(1.0 / 60.0, 1).expect("tick guest surface");
+    *wake_signal.0.lock().expect("lock wake counter") = 0;
 
     // Rapidly fire 3 dispatch bursts BEFORE draining frames so worker produces F2, F3, F4 in FIFO!
     let press = make_press_batch();
     for _ in 0..3 {
-        let _ = rt.dispatch_events(press.as_validated()).unwrap();
+        let _ = rt.dispatch_events(press.as_validated()).expect("dispatch guest input");
     }
 
     // Drain every follow-up frame in strict FIFO order on the UI thread, respecting `WakeBridge`
@@ -349,11 +346,11 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
     loop {
         {
             let (lock, cvar) = &*wake_signal;
-            let guard = lock.lock().unwrap();
+            let guard = lock.lock().expect("lock wake counter");
             let remaining = deadline.saturating_duration_since(Instant::now());
             let (guard, timeout) = cvar
                 .wait_timeout_while(guard, remaining, |c| *c == seen_wakes)
-                .unwrap();
+                .expect("wait for worker wake");
             assert!(
                 !timeout.timed_out(),
                 "{engine:?} worker timed out waiting for delta wakes"
@@ -361,7 +358,7 @@ fn run_fifo_multi_frame_delta_ordering_test(engine: GuestEngineKind) {
             seen_wakes = *guard;
         }
         loop {
-            let out = rt.tick_ex(1.0 / 60.0, now_ms).unwrap();
+            let out = rt.tick_ex(1.0 / 60.0, now_ms).expect("tick guest surface");
             now_ms += 16;
             if !out.changed && out.demand.is_idle() {
                 break;
@@ -396,7 +393,7 @@ fn run_prevented_paste_test(engine: GuestEngineKind) {
     let frame = encode_single_text_keyframe("prevents");
     let wasm = build_scripted_guest_wasm(&[frame], 0, 0, DispatchResult::DIRTY | DispatchResult::DEFAULT_PREVENTED);
     for mode in [GuestExecutionMode::Inline, GuestExecutionMode::DedicatedThread] {
-        let mut app = WasmGuestApp::load(&wasm, make_config(engine, mode)).unwrap();
+        let mut app = load_guest(&wasm, engine, mode);
         app.prime_initial_frame(None);
         let (paste, press) = (make_paste_batch(), make_press_batch());
         // The wait is short, and a busy machine may miss it.
@@ -419,15 +416,11 @@ fn run_prevented_paste_test(engine: GuestEngineKind) {
 
 fn run_clean_shutdown_and_drop_test(engine: GuestEngineKind) {
     let frame1 = encode_single_text_keyframe("shutdown-ok");
-    let wasm = build_scripted_guest_wasm(&[frame1.clone()], 25, 0, DispatchResult::DIRTY);
+    let wasm = build_scripted_guest_wasm(std::slice::from_ref(&frame1), 25, 0, DispatchResult::DIRTY);
 
     // Drop immediately after load, after prime_initial_frame, and while mid-render.
     for i in 0..5 {
-        let mut app = WasmGuestApp::load(
-            &wasm,
-            make_config(engine, GuestExecutionMode::DedicatedThread),
-        )
-        .unwrap();
+        let mut app = load_guest(&wasm, engine, GuestExecutionMode::DedicatedThread);
         match i % 3 {
             0 => {}
             1 => app.prime_initial_frame(None),
@@ -441,11 +434,7 @@ fn run_clean_shutdown_and_drop_test(engine: GuestEngineKind) {
 
     // Verify dropping mid-render does not block the UI thread on a 150ms guest stall.
     let slow_wasm = build_scripted_guest_wasm(&[frame1], 150, 0, DispatchResult::DIRTY);
-    let mut slow_app = WasmGuestApp::load(
-        &slow_wasm,
-        make_config(engine, GuestExecutionMode::DedicatedThread),
-    )
-    .unwrap();
+    let mut slow_app = load_guest(&slow_wasm, engine, GuestExecutionMode::DedicatedThread);
     let _ = slow_app.render_frame(nativeview_abi::FrameId(1));
     let t_drop = Instant::now();
     drop(slow_app);
@@ -456,11 +445,7 @@ fn run_clean_shutdown_and_drop_test(engine: GuestEngineKind) {
     );
 
     // Verify KeyOutcome::Unconsumed is returned cleanly when dropping/idle.
-    let mut app = WasmGuestApp::load(
-        &wasm,
-        make_config(engine, GuestExecutionMode::DedicatedThread),
-    )
-    .unwrap();
+    let mut app = load_guest(&wasm, engine, GuestExecutionMode::DedicatedThread);
     assert_eq!(app.take_key_outcome(), KeyOutcome::Consumed);
     drop(app);
 }

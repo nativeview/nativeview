@@ -74,6 +74,22 @@ impl JscBackend {
         Ok(ret)
     }
 
+    /// The trampoline exchanges i64 values in scratch slot zero. Only the remaining
+    /// arguments travel through JS numbers, so even values above 2^53 stay exact.
+    fn call_js_u64<const N: usize>(
+        &mut self,
+        func: JSObjectRef,
+        args: [u32; N],
+        input: Option<u64>,
+    ) -> Result<u64, BackendTrap> {
+        if let Some(value) = input {
+            self.state_ref().write_u64_slot(0, value);
+        }
+        let args = args.map(|arg| self.num(f64::from(arg)));
+        self.call_js(func, &args)?;
+        Ok(self.state_ref().read_u64_slot(0))
+    }
+
     pub(super) fn call_js_u32(
         &mut self,
         func: JSObjectRef,
@@ -235,10 +251,7 @@ impl GuestBackend for JscBackend {
     }
 
     fn call_render(&mut self, handle: u32, frame_id: u64) -> Result<u64, BackendTrap> {
-        self.state_ref().write_u64_slot(0, frame_id);
-        let args = [self.num(f64::from(handle))];
-        let _ = self.call_js(self.exports.render, &args)?;
-        Ok(self.state_ref().read_u64_slot(0))
+        self.call_js_u64(self.exports.render, [handle], Some(frame_id))
     }
 
     fn call_dispatch(&mut self, handle: u32, ptr: u32, len: u32) -> Result<u32, BackendTrap> {
@@ -251,9 +264,7 @@ impl GuestBackend for JscBackend {
     }
 
     fn call_drain_captures(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        let args = [self.num(f64::from(handle))];
-        let _ = self.call_js(self.exports.drain_captures, &args)?;
-        Ok(self.state_ref().read_u64_slot(0))
+        self.call_js_u64(self.exports.drain_captures, [handle], None)
     }
 
     fn call_tick(
@@ -262,17 +273,11 @@ impl GuestBackend for JscBackend {
         now_ms: u64,
         phase_flags: u32,
     ) -> Result<u64, BackendTrap> {
-        self.state_ref().write_u64_slot(0, now_ms);
-        let args = [self.num(f64::from(handle)), self.num(f64::from(phase_flags))];
-        let _ = self.call_js(self.exports.tick, &args)?;
-        Ok(self.state_ref().read_u64_slot(0))
+        self.call_js_u64(self.exports.tick, [handle, phase_flags], Some(now_ms))
     }
 
     fn call_collect_overrides(&mut self, handle: u32, now_ms: u64) -> Result<u64, BackendTrap> {
-        self.state_ref().write_u64_slot(0, now_ms);
-        let args = [self.num(f64::from(handle))];
-        let _ = self.call_js(self.exports.collect_overrides, &args)?;
-        Ok(self.state_ref().read_u64_slot(0))
+        self.call_js_u64(self.exports.collect_overrides, [handle], Some(now_ms))
     }
 
     fn call_set_props(
@@ -292,9 +297,7 @@ impl GuestBackend for JscBackend {
     }
 
     fn call_snapshot(&mut self, handle: u32) -> Result<u64, BackendTrap> {
-        let args = [self.num(f64::from(handle))];
-        let _ = self.call_js(self.exports.snapshot, &args)?;
-        Ok(self.state_ref().read_u64_slot(0))
+        self.call_js_u64(self.exports.snapshot, [handle], None)
     }
 
     fn call_direct_msg(
@@ -331,8 +334,6 @@ impl GuestBackend for JscBackend {
                 message: "nv_guest_drain_emitted export not present".into(),
             });
         };
-        let args = [self.num(f64::from(handle))];
-        let _ = self.call_js(func, &args)?;
-        Ok(self.state_ref().read_u64_slot(0))
+        self.call_js_u64(func, [handle], None)
     }
 }

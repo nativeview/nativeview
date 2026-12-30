@@ -1,7 +1,5 @@
 //! Minimal customizable synthetic WASM module builder for deterministic adversarial tests.
 
-#![allow(dead_code)]
-
 use nativeview_abi::NV_GUEST_ABI_VERSION;
 use nativeview_tables::tables::core_tables_schema_hash;
 
@@ -39,12 +37,14 @@ pub fn wasm_section(id: u8, body: &[u8], out: &mut Vec<u8>) {
 
 /// Customizable synthetic WASM guest module builder for deterministic adversarial tests.
 ///
-/// Imports:
+/// With host imports (the default):
 /// - func 0: `nv_host.nv_host_call(i32, i64, i32, i32, i32, i32, i32, i32, i64) -> i32`
 /// - func 1: `nv_host.nv_host_log(i32, i32, i32)`
 pub struct SyntheticGuestSpec {
     pub abi_version: u32,
     pub schema_hash: u64,
+    pub host_imports: bool,
+    pub drain_captures_body: Vec<u8>,
     pub table_initial: Option<u32>,
     pub start_body: Option<Vec<u8>>,
     pub free_body: Vec<u8>,
@@ -60,6 +60,8 @@ impl Default for SyntheticGuestSpec {
         Self {
             abi_version: NV_GUEST_ABI_VERSION,
             schema_hash: core_tables_schema_hash(),
+            host_imports: true,
+            drain_captures_body: vec![0x00, 0x42, 0x00, 0x0B],
             table_initial: None,
             start_body: None,
             free_body: vec![0x00, 0x0B],
@@ -101,17 +103,24 @@ impl SyntheticGuestSpec {
         }
         wasm_section(1, &ts, &mut wasm);
 
-        let mut isec = Vec::new();
-        leb_u32(2, &mut isec);
-        for (name, ty_idx) in [("nv_host_call", 10u32), ("nv_host_log", 11u32)] {
-            leb_u32(7, &mut isec);
-            isec.extend_from_slice(b"nv_host");
-            leb_u32(name.len() as u32, &mut isec);
-            isec.extend_from_slice(name.as_bytes());
-            isec.push(0x00);
-            leb_u32(ty_idx, &mut isec);
-        }
-        wasm_section(2, &isec, &mut wasm);
+        let imports = if self.host_imports {
+            let imports = [("nv_host_call", 10u32), ("nv_host_log", 11u32)];
+            let count = imports.len() as u32;
+            let mut section = Vec::new();
+            leb_u32(count, &mut section);
+            for (name, ty_idx) in imports {
+                leb_u32(7, &mut section);
+                section.extend_from_slice(b"nv_host");
+                leb_u32(name.len() as u32, &mut section);
+                section.extend_from_slice(name.as_bytes());
+                section.push(0x00);
+                leb_u32(ty_idx, &mut section);
+            }
+            wasm_section(2, &section, &mut wasm);
+            count
+        } else {
+            0
+        };
 
         let mut fn_types = vec![0u32, 0, 1, 2, 3, 4, 5, 6, 7, 4, 8, 6, 9];
         if self.start_body.is_some() {
@@ -132,35 +141,37 @@ impl SyntheticGuestSpec {
 
         wasm_section(5, &[0x01, 0x00, 0x01], &mut wasm);
 
-        let exports: &[(&str, u8, u32)] = &[
-            ("memory", 2, 0),
-            ("nv_guest_abi_info", 0, 2),
-            ("nv_hybrid_alloc", 0, 3),
-            ("nv_hybrid_free", 0, 4),
-            ("nv_guest_create", 0, 5),
-            ("nv_guest_destroy", 0, 6),
-            ("nv_guest_render", 0, 7),
-            ("nv_guest_dispatch", 0, 8),
-            ("nv_guest_drain_captures", 0, 9),
-            ("nv_guest_tick", 0, 10),
-            ("nv_guest_collect_overrides", 0, 11),
-            ("nv_guest_set_props", 0, 12),
-            ("nv_guest_snapshot", 0, 13),
-            ("nv_guest_direct_msg", 0, 14),
+        let functions = [
+            "nv_guest_abi_info",
+            "nv_hybrid_alloc",
+            "nv_hybrid_free",
+            "nv_guest_create",
+            "nv_guest_destroy",
+            "nv_guest_render",
+            "nv_guest_dispatch",
+            "nv_guest_drain_captures",
+            "nv_guest_tick",
+            "nv_guest_collect_overrides",
+            "nv_guest_set_props",
+            "nv_guest_snapshot",
+            "nv_guest_direct_msg",
         ];
         let mut es = Vec::new();
-        leb_u32(exports.len() as u32, &mut es);
-        for &(name, kind, idx) in exports {
+        leb_u32(1 + functions.len() as u32, &mut es);
+        let exports = functions.iter().enumerate().map(|(index, &name)| {
+            (name, 0x00, imports + index as u32)
+        });
+        for (name, kind, index) in std::iter::once(("memory", 0x02, 0)).chain(exports) {
             leb_u32(name.len() as u32, &mut es);
             es.extend_from_slice(name.as_bytes());
             es.push(kind);
-            leb_u32(idx, &mut es);
+            leb_u32(index, &mut es);
         }
         wasm_section(7, &es, &mut wasm);
 
         if self.start_body.is_some() {
             let mut st = Vec::new();
-            leb_u32(15, &mut st);
+            leb_u32(imports + functions.len() as u32, &mut st);
             wasm_section(8, &st, &mut wasm);
         }
 
@@ -184,7 +195,7 @@ impl SyntheticGuestSpec {
             vec![0x00, 0x0B],
             vec![0x00, 0x42, 0x00, 0x0B],
             vec![0x00, 0x41, 0x00, 0x0B],
-            vec![0x00, 0x42, 0x00, 0x0B],
+            self.drain_captures_body.clone(),
             self.tick_body.clone(),
             self.collect_overrides_body.clone(),
             self.set_props_body.clone(),

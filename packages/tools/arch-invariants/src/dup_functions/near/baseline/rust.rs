@@ -19,8 +19,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/core/view/src/modifier/aria.rs::bind_opt_prop", "packages/core/view/src/modifier/aria.rs::bind_prop"),
     ("packages/core/view/src/prop/mod.rs::OptProp::with", "packages/core/view/src/prop/mod.rs::Prop::with"),
     ("packages/core/view/src/prop/mod.rs::OptTextProp::with_str", "packages/core/view/src/prop/mod.rs::TextProp::with_str"),
-    ("packages/framework/guest-wasm/src/runner/jsc/calls.rs::JscBackend::call_collect_overrides", "packages/framework/guest-wasm/src/runner/jsc/calls.rs::JscBackend::call_render"),
-    ("packages/framework/guest-wasm/src/runner/sandbox.rs::validate_and_clamp_memory", "packages/framework/guest-wasm/src/runner/sandbox.rs::validate_and_clamp_table"),
     ("packages/modules/checkbox/web/src/lib.rs::CoreCheckboxAttrs::resolve", "packages/modules/toggle/web/src/lib.rs::CoreToggleAttrs::resolve"),
     ("packages/modules/date-picker/skia/src/lib.rs::DatePickerSkiaSystem::paint", "packages/modules/time-picker/skia/src/lib.rs::TimePickerSkiaSystem::paint"),
     ("packages/modules/lottie/web/src/canvas_driver.rs::ensure_raf_armed", "packages/modules/particles/web/src/canvas_driver.rs::ensure_raf_armed"),

@@ -2,10 +2,16 @@
 //! crate and running it inside `WasmGuestApp` on `SurfaceRuntime`, plus forwarded Direct-FFI
 //! `DirectWireDispatcher` round-trips and `NV_GUEST_STATUS_BUFFER_TOO_SMALL` + `nv_host_take_reply`.
 
+#![cfg(any(
+    feature = "engine-wasmi",
+    feature = "engine-wasmtime",
+    all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
+))]
+
 mod e2e_fixture;
 
 use core::ffi::c_void;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use nativeview_abi::{
     ColorScheme, DirectHostRegistry, DirectOpsHeader, DirectWireBridgeRegistry, EventBatchBuf,
@@ -28,11 +34,6 @@ use e2e_fixture::{
     compile_real_guest_wasm, leb_i64, read_root_opacity, read_root_text, SyntheticGuestSpec,
 };
 
-#[cfg(any(
-    feature = "engine-wasmi",
-    feature = "engine-wasmtime",
-    all(feature = "engine-jsc", target_vendor = "apple", not(target_os = "watchos"))
-))]
 #[test]
 fn guest_table_limit_matches_publication_and_runtime() {
     // The limit must accommodate guests of the published docs site's size (16,583+ elements).
@@ -118,10 +119,7 @@ fn run_incompatible_abi_is_rejected_before_guest_create(engine: GuestEngineKind)
     let perms = Arc::new(PermissionStore::in_memory());
     let mut cfg = WasmGuestConfig::new(SurfaceId::new(1, 0), "https://nativeview.org", perms);
     cfg.engine = engine;
-    let err = match WasmGuestApp::load(&wasm, cfg) {
-        Err(e) => e,
-        Ok(_) => panic!("incompatible ABI must be rejected"),
-    };
+    let err = WasmGuestApp::load(&wasm, cfg).err().expect("incompatible ABI must be rejected");
     assert_eq!(
         err,
         GuestLoadError::IncompatibleAbi {
@@ -323,8 +321,8 @@ struct MockHostOps {
     hdr: DirectOpsHeader,
 }
 
-static RECORDED_SECURE_SERVICES: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-static RECORDED_VIDEO_CLOSED: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
+static RECORDED_SECURE_SERVICES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static RECORDED_VIDEO_CLOSED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 unsafe extern "C" fn mock_secure_store_bridge(
     _ops: *const c_void,
@@ -342,7 +340,6 @@ unsafe extern "C" fn mock_secure_store_bridge(
         let mut r = ByteReader::new(req);
         if let Ok(svc) = r.read_str(DEFAULT_MAX_BYTES) {
             RECORDED_SECURE_SERVICES
-                .get_or_init(|| Mutex::new(Vec::new()))
                 .lock()
                 .expect("lock secure services")
                 .push(svc.to_owned());
@@ -376,7 +373,6 @@ unsafe extern "C" fn mock_video_bridge(
             if let Some(b) = req.get(0..4) {
                 let sid = u32::from_le_bytes([b[0], b[1], b[2], b[3]]);
                 RECORDED_VIDEO_CLOSED
-                    .get_or_init(|| Mutex::new(Vec::new()))
                     .lock()
                     .expect("lock closed video")
                     .push(sid);
@@ -450,7 +446,7 @@ fn run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(
 
     // Verify secure-store service was single-prefixed (NEVER double-prefixed!).
     let expected_prefix = format!("nv-guest:{}:e2e_svc", app.origin_id().as_hex());
-    let recorded = RECORDED_SECURE_SERVICES.get().unwrap().lock().unwrap().clone();
+    let recorded = RECORDED_SECURE_SERVICES.lock().expect("lock secure services");
     assert!(
         recorded.iter().any(|s| s == &expected_prefix),
         "expected single-prefixed `{expected_prefix}`, got {recorded:?}"
@@ -459,11 +455,12 @@ fn run_p0_2_forwarded_direct_ffi_calls_work_through_direct_wire_dispatcher(
         recorded.iter().all(|s| !s.starts_with("nv-guest:") || s.matches("nv-guest:").count() == 1),
         "service name must NEVER be double-prefixed: {recorded:?}"
     );
+    drop(recorded);
     // Verify PermissionStore tracked exactly 1 key (not double-recorded!).
     assert_eq!(perms.tracked_secure_keys(app.origin_id()).len(), 1);
 
     // Verify video::close_session reached the mock host bridge with session_id 77!
-    let closed = RECORDED_VIDEO_CLOSED.get().unwrap().lock().unwrap().clone();
+    let closed = RECORDED_VIDEO_CLOSED.lock().expect("lock closed video");
     assert!(closed.contains(&77), "expected video session 77 closed, got {closed:?}");
 }
 
