@@ -15,7 +15,8 @@ use nativeview_web_pack::image_pipeline::{ImagePipelineConfig, ImageSourceInput}
 use nativeview_web_pack::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use nativeview_web_delivery::manifest::{ASSET_MANIFEST_FILENAME, AssetManifest};
 use nativeview_web_pack::bindgen::Bindings;
-use nativeview_web_pack::{PackOptions, pack_web_bundle};
+use nativeview_web_pack::manifest_json::encode_asset_manifest;
+use nativeview_web_pack::{PackOptions, PackResult, pack_web_bundle};
 
 use crate::cargo_env::LogLineSink;
 
@@ -38,7 +39,7 @@ pub(crate) fn pack_release_web_pwa(
     state_root: Option<&Path>,
     log_sink: Option<&LogLineSink>,
     rewrite_html: bool,
-) -> Result<AssetManifest, String> {
+) -> Result<PackResult, String> {
     emit_web_info(
         log_sink,
         "==> Packing release web bundle (oxc flatten/minify + wasm-opt + brotli/gzip)...",
@@ -173,7 +174,7 @@ pub(crate) fn pack_release_web_pwa(
         }
     }
 
-    Ok(packed.manifest)
+    Ok(packed)
 }
 
 /// Fast dev path for `nv dev --web` / debug `nv build -t web`: skips `wasm-opt`, minification,
@@ -201,9 +202,9 @@ pub(crate) fn flatten_dev_web_pkg(bindings: &Bindings) -> Result<(), String> {
     Ok(())
 }
 
-/// Copies packed release JS/WASM assets (without `.br`/`.gz` server sidecars) and
-/// `assets.manifest.json` into an MV3 browser extension stage and rewrites `./pkg/<lib>.js`
-/// references in extension HTML/JS files.
+/// Copies every file that the packed manifest names (without the `.br`, `.gz` and `.dcb` files for
+/// servers) into an MV3 browser extension stage, writes its `assets.manifest.json`, and rewrites
+/// `./pkg/<lib>.js` references in extension HTML/JS files.
 pub(crate) fn stage_release_extension_assets(
     pwa_stage: &Path,
     ext_stage: &Path,
@@ -211,20 +212,16 @@ pub(crate) fn stage_release_extension_assets(
     lib_name: &str,
     ext: &WebExtensionSection,
 ) -> Result<(), String> {
-    for (_, rec) in manifest.code_records() {
-        copy_file_ensuring_parent(&pwa_stage.join(&rec.path), &ext_stage.join(&rec.path))?;
+    // Only a server can negotiate `.br`, `.gz` and `.dcb`. An extension loads the files themselves.
+    let shipped = AssetManifest { dictionaries: Vec::new(), ..manifest.clone() };
+    for path in shipped.file_paths() {
+        copy_file_ensuring_parent(&pwa_stage.join(path), &ext_stage.join(path))?;
     }
-    if let Some(fb) = &manifest.js_fallback {
-        copy_file_ensuring_parent(&pwa_stage.join(&fb.shim.path), &ext_stage.join(&fb.shim.path))?;
-        copy_file_ensuring_parent(&pwa_stage.join(&fb.app.path), &ext_stage.join(&fb.app.path))?;
-    }
-    for rec in manifest.external_font_assets() {
-        copy_file_ensuring_parent(&pwa_stage.join(&rec.path), &ext_stage.join(&rec.path))?;
-    }
-    let manifest_src = pwa_stage.join(ASSET_MANIFEST_FILENAME);
-    if manifest_src.is_file() {
-        copy_file_ensuring_parent(&manifest_src, &ext_stage.join(ASSET_MANIFEST_FILENAME))?;
-    }
+    let manifest_path = ext_stage.join(ASSET_MANIFEST_FILENAME);
+    let json = encode_asset_manifest(&shipped)
+        .map_err(|e| format!("failed to serialize {ASSET_MANIFEST_FILENAME}: {e}"))?;
+    fs::write(&manifest_path, json)
+        .map_err(|e| format!("failed to write '{}': {e}", manifest_path.display()))?;
 
     let popup_path = ext_stage.join(&ext.popup);
     if popup_path.is_file() {

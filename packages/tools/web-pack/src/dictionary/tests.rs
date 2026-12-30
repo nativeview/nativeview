@@ -1,4 +1,5 @@
 use super::*;
+use crate::cache::{BuildCache, CacheStats};
 use crate::compress::compress_brotli;
 
 /// Generates a deterministic pseudo-random binary resembling a compiled WASM payload so
@@ -94,66 +95,62 @@ fn history_directory_generates_deltas_prunes_oldest_and_uses_step_cache() {
     v3[2000] ^= 0xff;
 
     let mut stats = CacheStats::default();
-    let r1 = generate_wasm_dictionaries(
-        &v1,
-        "app",
-        "111111111111",
-        &out_dir,
-        "assets",
-        &opts,
-        Some(&cache),
-        &mut stats,
-    )
-    .expect("v1");
-    assert!(r1.is_empty());
-
-    let r2 = generate_wasm_dictionaries(
-        &v2,
-        "app",
-        "222222222222",
-        &out_dir,
-        "assets",
-        &opts,
-        Some(&cache),
-        &mut stats,
-    )
-    .expect("v2");
+    let mut build = |wasm: &[u8], hash: &str| {
+        let mut writer =
+            AssetWriter::new(&out_dir, "assets", true, false, Some(&cache), &mut stats);
+        let history = DictionaryHistory::open(&opts).expect("history");
+        let records = history.emit_deltas(wasm, "app", hash, &mut writer).expect("deltas");
+        history.record(wasm).expect("record");
+        records
+    };
+    assert!(build(&v1, "111111111111").is_empty());
+    let r2 = build(&v2, "222222222222");
     assert_eq!(r2.len(), 1);
     assert_eq!(r2[0].dict_sha256, sha256_hex(&v1));
-    assert_eq!(stats.dcb_misses, 1);
     let dcb_disk = fs::read(out_dir.join(&r2[0].dcb_path)).expect("read dcb");
     assert_eq!(decode_dcb(&dcb_disk, &v1).expect("decode"), v2);
-
-    let r2_again = generate_wasm_dictionaries(
-        &v2,
-        "app",
-        "222222222222",
-        &out_dir,
-        "assets",
-        &opts,
-        Some(&cache),
-        &mut stats,
-    )
-    .expect("v2 repeat");
-    assert_eq!(r2_again, r2);
-    assert_eq!(stats.dcb_hits, 1);
-
-    let r3 = generate_wasm_dictionaries(
-        &v3,
-        "app",
-        "333333333333",
-        &out_dir,
-        "assets",
-        &opts,
-        Some(&cache),
-        &mut stats,
-    )
-    .expect("v3");
-    assert_eq!(r3.len(), 2);
+    assert_eq!(build(&v2, "222222222222"), r2);
+    assert_eq!(build(&v3, "333333333333").len(), 2);
+    assert_eq!((stats.dcb_misses, stats.dcb_hits), (3, 1));
     let remaining_wasm = fs::read_dir(&history_dir)
         .expect("read history")
         .filter_map(Result::ok)
         .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("wasm"))
         .count();
     assert_eq!(remaining_wasm, 2, "history must be pruned to max_history=2");
+}
+
+#[test]
+fn history_reads_nothing_for_a_missing_directory_and_reports_an_unusable_one() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let missing = DictionaryOptions::new(tmp.path().join("missing"));
+    assert!(DictionaryHistory::open(&missing).expect("empty").entries.is_empty());
+    assert!(!missing.history_dir.exists(), "only a recorded build creates the directory");
+
+    let file = tmp.path().join("file");
+    fs::write(&file, b"x").expect("file");
+    assert!(DictionaryHistory::open(&DictionaryOptions::new(file.clone())).is_err());
+    let blocked = DictionaryHistory { opts: DictionaryOptions::new(file), entries: Vec::new() };
+    assert!(blocked.record(b"wasm").is_err());
+}
+
+#[test]
+fn concurrent_builds_share_one_history() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let opts = DictionaryOptions { max_history: 2, ..DictionaryOptions::new(tmp.path().into()) };
+    std::thread::scope(|scope| {
+        for thread in 0..16u64 {
+            let opts = &opts;
+            scope.spawn(move || {
+                for round in 0..20 {
+                    let history = DictionaryHistory::open(opts).expect("open");
+                    let wasm = synthetic_wasm_binary(256, thread * 100 + round);
+                    history.record(&wasm).expect("record");
+                }
+            });
+        }
+    });
+    let last = DictionaryHistory::open(&opts).expect("open");
+    last.record(&synthetic_wasm_binary(256, 9999)).expect("record");
+    assert_eq!(DictionaryHistory::open(&opts).expect("open").entries.len(), 2);
 }

@@ -74,43 +74,15 @@ fn collect_pwa_precache_files(
         return Err(format!("web PWA directory does not exist: '{}'", pwa_dir.display()));
     }
 
-    // If `assets.manifest.json` exists, validate it parses cleanly and seed any declared asset
-    // paths (falling through to a full deterministic directory walk so HTML/icons/webmanifest are
-    // also precached).
+    // A broken `assets.manifest.json` must not ship. The walk below finds the files it names.
     let asset_manifest_path = pwa_dir.join(ASSET_MANIFEST_FILENAME);
     if asset_manifest_path.is_file() {
         let raw = fs::read_to_string(&asset_manifest_path).map_err(|e| {
             format!("failed to read '{}': {e}", asset_manifest_path.display())
         })?;
-        let parsed: AssetManifest = serde_json::from_str(&raw).map_err(|e| {
+        serde_json::from_str::<AssetManifest>(&raw).map_err(|e| {
             format!("invalid '{}': {e}", asset_manifest_path.display())
         })?;
-        for (_, rec) in parsed.code_records() {
-            let file = pwa_dir.join(&rec.path);
-            if file.is_file() && !should_exclude_from_precache(&rec.path) {
-                let bytes = fs::read(&file)
-                    .map_err(|e| format!("failed to read '{}': {e}", file.display()))?;
-                out.insert(rec.path.clone(), bytes);
-            }
-        }
-        if let Some(fb) = &parsed.js_fallback {
-            for rel in [&fb.shim.path, &fb.app.path] {
-                let file = pwa_dir.join(rel);
-                if file.is_file() && !should_exclude_from_precache(rel) {
-                    let bytes = fs::read(&file)
-                        .map_err(|e| format!("failed to read '{}': {e}", file.display()))?;
-                    out.insert(rel.clone(), bytes);
-                }
-            }
-        }
-        for rec in parsed.external_font_assets() {
-            let file = pwa_dir.join(&rec.path);
-            if file.is_file() && !should_exclude_from_precache(&rec.path) {
-                let bytes = fs::read(&file)
-                    .map_err(|e| format!("failed to read '{}': {e}", file.display()))?;
-                out.insert(rec.path.clone(), bytes);
-            }
-        }
     }
 
     let mut stack = vec![pwa_dir.to_path_buf()];
@@ -133,7 +105,7 @@ fn collect_pwa_precache_files(
                     .map(|c| c.as_os_str().to_string_lossy().into_owned())
                     .collect::<Vec<_>>()
                     .join("/");
-                if should_exclude_from_precache(&rel_str) || out.contains_key(&rel_str) {
+                if should_exclude_from_precache(&rel_str) {
                     continue;
                 }
                 let bytes = fs::read(&path)

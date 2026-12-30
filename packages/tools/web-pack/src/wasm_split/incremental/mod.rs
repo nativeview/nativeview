@@ -3,11 +3,13 @@
 
 mod fingerprint;
 
+use std::any::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::hash::Hash;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use nativeview_hash::{Xxh64Hasher, const_id, xxh64};
 use serde::{Deserialize, Serialize};
@@ -16,13 +18,27 @@ use super::{
     SPLIT_CHUNK_FILE_PREFIX, SPLIT_SHARED_FILE_STEM, SplitError, SplitOptions, SplitOutput,
     SplitResult, is_valid_chunk_id, shared_file_stem, validate_wasm_bytes,
 };
-use crate::cache::{read_regular, write_if_changed};
+use crate::cache::{
+    is_directory, read_regular, remove_entry, store_if_changed, temporary_target,
+};
 
 pub(super) use fingerprint::{child_key, primary_key};
 
-// Bump when encoding, fingerprinting, or validation rules change independently of hashed inputs.
-const VERSION: u32 = 2;
 const INDEX: &str = "index.json";
+
+/// A temporary file of this age was left by a crashed build. A younger one may still be written.
+const ABANDONED: Duration = Duration::from_secs(60);
+
+/// Identifies the code that encodes and validates modules, so that no build reuses the output of
+/// another splitter: the sources of `wasm_split` (see `build.rs`) and the resolved encoder and
+/// validator crates, whose versions and features are part of a [`TypeId`].
+fn encoder_id() -> u64 {
+    let mut hash = Xxh64Hasher::new(const_id("nativeview.wasm-split"));
+    env!("NV_WASM_SPLIT_SOURCES").hash(&mut hash);
+    TypeId::of::<wasm_encoder::Module>().hash(&mut hash);
+    TypeId::of::<wasmparser::Validator>().hash(&mut hash);
+    hash.digest()
+}
 
 /// Raw module filenames from the last incremental build, before optimization and compression.
 /// A cache miss can still produce identical bytes, in which case the file keeps its mtime.
@@ -34,11 +50,16 @@ pub struct SplitDelta {
     pub reused: BTreeSet<String>,
     /// Obsolete raw modules removed from the cache.
     pub removed: BTreeSet<String>,
+    /// Why the snapshot for the next build is missing or incomplete. The modules of this build are
+    /// complete and validated either way.
+    pub cache_error: Option<String>,
 }
 
 /// Split with a persistent snapshot in a dedicated directory for this bundle. The directory
-/// owns `primary.wasm`, `chunk_*.wasm`, `shared*.wasm` and `index.json`. Use a separate directory
-/// for each concurrent writer. Corrupt or incomplete snapshots are treated as cache misses.
+/// owns `primary.wasm`, `chunk_*.wasm`, `shared*.wasm` and `index.json`, and replaces anything else
+/// at these paths. Corrupt or incomplete snapshots are treated as cache misses, and an unwritable
+/// directory is reported in [`SplitDelta::cache_error`]. Concurrent writers only cost each other
+/// cache hits.
 pub fn split_wasm_module_incremental(
     wasm: &[u8],
     opts: &SplitOptions,
@@ -46,13 +67,13 @@ pub fn split_wasm_module_incremental(
 ) -> Result<(SplitResult, SplitDelta), SplitError> {
     let mut cache = SplitCache::open(cache_dir);
     let result = super::split(wasm, opts, Some(&mut cache))?;
-    let delta = cache.commit(&result)?;
+    let delta = cache.commit(&result);
     Ok((result, delta))
 }
 
 #[derive(Deserialize, Serialize)]
 struct Index {
-    version: u32,
+    encoder: u64,
     modules: BTreeMap<String, Record>,
 }
 
@@ -104,15 +125,20 @@ struct Pending {
 
 pub(super) struct SplitCache<'a> {
     root: &'a Path,
+    encoder: u64,
     previous: BTreeMap<u64, (String, u64)>,
     pending: Vec<Pending>,
 }
 
 impl<'a> SplitCache<'a> {
     pub(super) fn open(root: &'a Path) -> Self {
-        let previous = read_regular(&root.join(INDEX))
+        let encoder = encoder_id();
+        // A link at the slot leads to files the cache does not own.
+        let previous = is_directory(root)
+            .then(|| read_regular(&root.join(INDEX)))
+            .flatten()
             .and_then(|bytes| serde_json::from_slice::<Index>(&bytes).ok())
-            .filter(|index| index.version == VERSION)
+            .filter(|index| index.encoder == encoder)
             .map(|index| {
                 index
                     .modules
@@ -124,6 +150,7 @@ impl<'a> SplitCache<'a> {
             .unwrap_or_default();
         Self {
             root,
+            encoder,
             previous,
             pending: Vec::new(),
         }
@@ -136,21 +163,17 @@ impl<'a> SplitCache<'a> {
         (xxh64(&bytes, input) == *checksum).then(|| (bytes, name.clone(), *checksum))
     }
 
-    // Nothing changes on disk until all misses have passed validation. Publish the index last.
-    // After an interrupted publish every stale record fails its per-module checksum.
-    pub(super) fn commit(self, result: &SplitResult) -> Result<SplitDelta, SplitError> {
-        self.publish(result)
-            .map_err(|e| SplitError::Cache(format!("{}: {e}", self.root.display())))
-    }
-
-    fn publish(&self, result: &SplitResult) -> io::Result<SplitDelta> {
+    // Nothing changes on disk until all misses have passed validation. The modules are complete by
+    // then, so a snapshot that cannot be stored only costs the next build its cache hits.
+    pub(super) fn commit(self, result: &SplitResult) -> SplitDelta {
         let mut delta = SplitDelta::default();
         let mut modules = BTreeMap::new();
+        let mut moved = Vec::new();
         if let SplitResult::Split(output) = result {
             for pending in &self.pending {
                 let (name, bytes) = pending.unit.file(output);
                 if pending.source.as_deref() != Some(name.as_str()) {
-                    write_if_changed(&self.root.join(&name), bytes)?;
+                    moved.push((name.clone(), bytes));
                 }
                 if pending.source.is_some() {
                     delta.reused.insert(name.clone());
@@ -160,8 +183,29 @@ impl<'a> SplitCache<'a> {
                 modules.insert(name, pending.record);
             }
         }
-        if modules.is_empty() && !self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            return Ok(delta);
+        if !modules.is_empty() || is_directory(self.root) {
+            delta.cache_error = self
+                .publish(&moved, modules, &mut delta.removed)
+                .err()
+                .map(|e| format!("{}: {e}", self.root.display()));
+        }
+        delta
+    }
+
+    // Publish the index last. After an interrupted publish, or one that raced another build, every
+    // stale record fails its per-module checksum.
+    fn publish(
+        &self,
+        moved: &[(String, &[u8])],
+        modules: BTreeMap<String, Record>,
+        removed: &mut BTreeSet<String>,
+    ) -> io::Result<()> {
+        if !is_directory(self.root) {
+            remove_entry(self.root)?;
+            fs::create_dir_all(self.root)?;
+        }
+        for (name, bytes) in moved {
+            store_if_changed(&self.root.join(name), bytes)?;
         }
         // Recover orphans even when the previous index was lost. Never delete a path from JSON.
         for entry in fs::read_dir(self.root)? {
@@ -169,18 +213,26 @@ impl<'a> SplitCache<'a> {
             let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
                 continue;
             };
-            if owned_module(&name) && !modules.contains_key(&name) && !entry.file_type()?.is_dir() {
-                fs::remove_file(entry.path())?;
-                delta.removed.insert(name);
+            if temporary_target(&name).is_some_and(|file| file == INDEX || owned_module(file)) {
+                if is_abandoned(&entry) {
+                    remove_entry(&entry.path())?;
+                }
+            } else if owned_module(&name) && !modules.contains_key(&name) {
+                remove_entry(&entry.path())?;
+                removed.insert(name);
             }
         }
         let index = serde_json::to_vec(&Index {
-            version: VERSION,
+            encoder: self.encoder,
             modules,
         })?;
-        write_if_changed(&self.root.join(INDEX), &index)?;
-        Ok(delta)
+        store_if_changed(&self.root.join(INDEX), &index)
     }
+}
+
+fn is_abandoned(entry: &fs::DirEntry) -> bool {
+    let modified = entry.metadata().and_then(|meta| meta.modified());
+    modified.is_ok_and(|time| time.elapsed().is_ok_and(|age| age >= ABANDONED))
 }
 
 fn owned_module(name: &str) -> bool {
@@ -218,8 +270,7 @@ pub(super) fn emit(
         Ok::<_, SplitError>(bytes)
     };
     let Some(cache) = cache else { return build() };
-    let mut hash = Xxh64Hasher::new(const_id("nativeview.wasm-split"));
-    VERSION.hash(&mut hash);
+    let mut hash = Xxh64Hasher::new(cache.encoder);
     unit.tag().hash(&mut hash);
     if let Unit::Route(id) = &unit {
         id.hash(&mut hash);

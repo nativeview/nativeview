@@ -1,4 +1,5 @@
 use super::*;
+use crate::cache::{BuildCache, CacheStats};
 
 fn sample_rgba_frame(w: u32, h: u32) -> RgbaFrame {
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
@@ -102,12 +103,9 @@ fn resizes_png_and_jpeg_preserves_aspect_never_upscales_and_hits_cache() {
     let mut warnings = Vec::new();
     let first = pack_image_assets(
         &inputs,
-        &out_dir,
-        "assets",
         &cfg,
         Some(&encoders),
-        Some(&cache),
-        &mut stats1,
+        &mut AssetWriter::new(&out_dir, "assets", false, false, Some(&cache), &mut stats1),
         &mut warnings,
     )
     .expect("pack images first run");
@@ -150,12 +148,9 @@ fn resizes_png_and_jpeg_preserves_aspect_never_upscales_and_hits_cache() {
     let mut stats2 = CacheStats::default();
     let second = pack_image_assets(
         &inputs,
-        &out_dir,
-        "assets",
         &cfg,
         Some(&encoders),
-        Some(&cache),
-        &mut stats2,
+        &mut AssetWriter::new(&out_dir, "assets", false, false, Some(&cache), &mut stats2),
         &mut warnings,
     )
     .expect("pack images second run");
@@ -307,12 +302,9 @@ fn resize_rejects_truncated_rgba_and_pipeline_rejects_bombs_and_traversal() {
     let mut warnings = Vec::new();
     let err = pack_image_assets(
         &[ImageSourceInput { logical_path: "img.png".into(), source_path: p.clone() }],
-        tmp.path(),
-        "assets",
         &cfg,
         None,
-        None,
-        &mut stats,
+        &mut AssetWriter::new(tmp.path(), "assets", false, false, None, &mut stats),
         &mut warnings,
     )
     .unwrap_err();
@@ -320,12 +312,9 @@ fn resize_rejects_truncated_rgba_and_pipeline_rejects_bombs_and_traversal() {
 
     let err2 = pack_image_assets(
         &[ImageSourceInput { logical_path: "../escape.png".into(), source_path: p }],
-        tmp.path(),
-        "assets",
         &ImagePipelineConfig::default(),
         None,
-        None,
-        &mut stats,
+        &mut AssetWriter::new(tmp.path(), "assets", false, false, None, &mut stats),
         &mut warnings,
     )
     .unwrap_err();

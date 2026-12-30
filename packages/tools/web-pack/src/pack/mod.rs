@@ -2,8 +2,10 @@
 
 mod published;
 mod wasm;
+mod writer;
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,9 +17,6 @@ use nativeview_web_delivery::manifest::{
 };
 
 use crate::cache::{BuildCache, CacheStats};
-use crate::compress::{
-    content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars_cached,
-};
 use crate::dictionary::DEFAULT_DICTIONARY_HISTORY_LIMIT;
 use crate::font::{FontAssetSpec, pack_font_assets};
 use crate::hosting::{
@@ -28,6 +27,8 @@ use crate::js_bundle::{JsBundleOptions, bundle_esm_entry};
 use crate::wasm_opt::{WasmOptOptions, WasmOptReport};
 use crate::wasm_split::SplitOptions;
 use wasm::pack_wasm_asset;
+pub use writer::AssetWriter;
+pub(crate) use writer::join_rel;
 
 /// Error returned by [`pack_web_bundle`].
 #[derive(Debug)]
@@ -135,9 +136,14 @@ pub struct PackOptions {
     /// Optional brotli size budget (bytes, JS+WASM total).
     pub brotli_budget_bytes: Option<u64>,
     /// Fail with [`PackError::Budget`] when `brotli_budget_bytes` is exceeded (otherwise warns).
+    /// The previous build in `out_dir` then stays complete, including its manifest.
     pub strict_budget: bool,
-    /// Enables per-bundle split snapshots and pruning of replaced published assets.
     /// Optional step-level `xxh64` build cache directory (e.g. `target/nv-web-cache`).
+    ///
+    /// It also keeps a split snapshot per bundle and records which files each bundle wrote to
+    /// `out_dir`, so that a successful build removes those it replaced. Bundles are told apart by
+    /// the file name of their first entry. Builds of one destination wait for each other. A damaged
+    /// or read-only cache costs time and adds a warning, but never fails a build.
     pub cache_dir: Option<PathBuf>,
     /// Optional stable bundle scope used to isolate per-bundle split snapshots and
     /// published-output inventories inside `cache_dir` (for example when packing into ephemeral
@@ -258,25 +264,34 @@ impl PackResult {
 ///    `new URL('<orig>.wasm', import.meta.url)` to the independent hashed `.wasm` filename and
 ///    injecting `document.__nvHost.loadChunk` when split chunks exist.
 /// 3. Hashes and writes any extra static assets and web fonts.
-/// 4. Writes `assets.manifest.json` and checks the optional brotli budget.
+/// 4. Checks the optional brotli budget, writes `assets.manifest.json` and removes the files that
+///    this bundle replaced since its last successful build.
 pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackResult, PackError> {
     let primary_entry = input.entries.first().ok_or_else(|| {
         PackError::Message("BundleInput.entries must contain at least one JS entry".to_owned())
     })?;
 
     let assets_subdir = opts.assets_subdir.trim_matches('/');
-    let assets_dir = if assets_subdir.is_empty() {
-        opts.out_dir.clone()
-    } else {
-        opts.out_dir.join(assets_subdir)
-    };
+    let cache = opts.cache_dir.clone().map(BuildCache::new);
+    let mut cache_stats = CacheStats::default();
+    let mut writer = AssetWriter::new(
+        &opts.out_dir,
+        assets_subdir,
+        opts.precompress,
+        opts.emit_sri,
+        cache.as_ref(),
+        &mut cache_stats,
+    );
+    let assets_dir = writer.assets_dir();
     fs::create_dir_all(&assets_dir).map_err(|e| {
         PackError::Message(format!("failed to create {}: {e}", assets_dir.display()))
     })?;
 
     let mut warnings = Vec::new();
-    let cache = opts.cache_dir.clone().map(BuildCache::new);
-    let mut cache_stats = CacheStats::default();
+    let bundle = primary_entry.file_name().unwrap_or_default().to_string_lossy();
+    if let Err(e) = writer.track(opts.cache_scope.as_deref(), &bundle) {
+        warnings.push(untracked_warning(opts, &e));
+    }
 
     // 1. Process optional WASM first so its independent content hash (and any split chunks) are
     //    known before JS bundling.
@@ -289,16 +304,10 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     let mut wasm_split_chunk_deps = BTreeMap::new();
     let mut wasm_source_maps = BTreeMap::new();
     let mut dictionaries = Vec::new();
+    let mut dictionary_history = None;
 
     if let Some(ref wasm_src) = input.wasm {
-        let packed = pack_wasm_asset(
-            wasm_src,
-            &assets_dir,
-            assets_subdir,
-            opts,
-            cache.as_ref(),
-            &mut cache_stats,
-        )?;
+        let packed = pack_wasm_asset(wasm_src, opts, &mut writer)?;
         warnings.extend(packed.warnings);
         wasm_report = Some(packed.report);
         wasm_rewrite = Some(packed.rewrite);
@@ -309,6 +318,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_split_chunk_deps = packed.wasm_split_chunk_deps;
         wasm_source_maps = packed.source_maps;
         dictionaries = packed.dictionaries;
+        dictionary_history = packed.dictionary_history.map(|history| (history, packed.wasm));
     }
 
     // 2. Flatten, rewrite WASM URLs, inject split loader + trap guard (primary entry only),
@@ -322,17 +332,8 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         wasm_trap_guard: opts.wasm_trap_guard && input.wasm.is_some(),
     };
     let mut inlined_snippets = 0usize;
-    let (entry_record, primary_inlined) = emit_js_asset(
-        primary_entry,
-        &opts.out_dir,
-        assets_subdir,
-        &entry_js_opts,
-        input.wasm.is_some(),
-        opts.precompress,
-        opts.emit_sri,
-        cache.as_ref(),
-        &mut cache_stats,
-    )?;
+    let (entry_record, primary_inlined) =
+        emit_js_asset(primary_entry, &entry_js_opts, input.wasm.is_some(), &mut writer)?;
     inlined_snippets += primary_inlined;
 
     let chunk_js_opts = JsBundleOptions {
@@ -345,17 +346,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     };
     let mut chunk_records = Vec::new();
     for extra_js in input.entries.iter().skip(1).chain(input.chunks.iter()) {
-        let (rec, n) = emit_js_asset(
-            extra_js,
-            &opts.out_dir,
-            assets_subdir,
-            &chunk_js_opts,
-            false,
-            opts.precompress,
-            opts.emit_sri,
-            cache.as_ref(),
-            &mut cache_stats,
-        )?;
+        let (rec, n) = emit_js_asset(extra_js, &chunk_js_opts, false, &mut writer)?;
         inlined_snippets += n;
         chunk_records.push(rec);
     }
@@ -369,63 +360,15 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
                 extra.source_path.display()
             ))
         })?;
-        let stem = extra
-            .source_path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("asset");
-        let ext = extra
-            .source_path
-            .extension()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
-        let hash = content_hash_12(&bytes);
-        let hashed_name = hashed_filename(stem, &hash, ext);
-        let rel_path = join_rel(assets_subdir, &hashed_name);
-        let out_path = opts.out_dir.join(&rel_path);
-        let sizes = write_asset_with_sidecars_cached(
-            &out_path,
-            &bytes,
-            opts.precompress,
-            cache.as_ref(),
-            &mut cache_stats,
-        )
-        .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
-        let integrity = opts.emit_sri.then(|| sri_sha384(&bytes));
-        assets_map.insert(
-            extra.logical_path.clone(),
-            AssetRecord {
-                path: rel_path,
-                hash,
-                raw_bytes: sizes.raw_bytes,
-                gz_bytes: sizes.gz_bytes,
-                br_bytes: sizes.br_bytes,
-                integrity,
-            },
-        );
+        let part = |part: Option<&OsStr>| part.and_then(OsStr::to_str).map(str::to_owned);
+        let stem = part(extra.source_path.file_stem()).unwrap_or_else(|| "asset".to_owned());
+        let ext = part(extra.source_path.extension()).unwrap_or_default();
+        assets_map.insert(extra.logical_path.clone(), writer.emit(&stem, &ext, &bytes)?);
     }
 
-    let fonts = pack_font_assets(
-        &input.fonts,
-        &opts.out_dir,
-        assets_subdir,
-        opts.inline_font_max_bytes,
-        opts.precompress,
-        opts.emit_sri,
-        cache.as_ref(),
-        &mut cache_stats,
-    )?;
-
-    let images = pack_image_assets(
-        &input.images,
-        &opts.out_dir,
-        assets_subdir,
-        &opts.images,
-        None,
-        cache.as_ref(),
-        &mut cache_stats,
-        &mut warnings,
-    )?;
+    let fonts = pack_font_assets(&input.fonts, opts.inline_font_max_bytes, &mut writer)?;
+    let images =
+        pack_image_assets(&input.images, &opts.images, None, &mut writer, &mut warnings)?;
 
     let manifest = AssetManifest {
         schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
@@ -440,7 +383,17 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         images,
     };
 
-    // 4. Write canonical `assets.manifest.json`.
+    // 4. Enforce the brotli budget before anything that names files of the previous build changes.
+    if let Some(budget) = opts.brotli_budget_bytes
+        && let Err(exceeded) = manifest.check_brotli_budget(budget)
+    {
+        if opts.strict_budget {
+            return Err(PackError::Budget(exceeded));
+        }
+        warnings.push(exceeded.to_string());
+    }
+
+    // 5. Write canonical `assets.manifest.json`.
     let manifest_path = if opts.write_manifest {
         let path = opts.out_dir.join(ASSET_MANIFEST_FILENAME);
         let json = crate::manifest_json::encode_asset_manifest(&manifest)
@@ -452,7 +405,7 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         None
     };
 
-    // 5. Optional hosting adapter config (`_headers` / `vercel.json`).
+    // 6. Optional hosting adapter config (`_headers` / `vercel.json`).
     let hosting = if let Some(adapter) = opts.hosting_adapter {
         let mut hosting_opts = opts.hosting_options.clone();
         hosting_opts.assets_subdir = assets_subdir.to_owned();
@@ -466,27 +419,14 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         None
     };
 
-    // 6. Reconcile tracked published outputs before strict budget enforcement so newly written
-    //    hashed files are recorded even when a strict budget fails.
-    if let Some(cache) = &cache {
-        published::reconcile(
-            cache,
-            &assets_dir,
-            assets_subdir,
-            opts.cache_scope.as_deref(),
-            &manifest,
-        )
-        .map_err(|e| PackError::Message(format!("failed to reconcile split outputs: {e}")))?;
+    // 7. The new build is complete. Only now may files of the previous one go.
+    if let Err(e) = writer.finish() {
+        warnings.push(untracked_warning(opts, &e));
     }
-
-    // 7. Optional brotli size budget check.
-    if let Some(budget) = opts.brotli_budget_bytes
-        && let Err(exceeded) = manifest.check_brotli_budget(budget)
+    if let Some((history, wasm)) = dictionary_history
+        && let Err(e) = history.record(&wasm)
     {
-        if opts.strict_budget {
-            return Err(PackError::Budget(exceeded));
-        }
-        warnings.push(exceeded.to_string());
+        warnings.push(format!("the next build cannot emit a dictionary delta: {e}"));
     }
 
     Ok(PackResult {
@@ -500,17 +440,19 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+fn untracked_warning(opts: &PackOptions, err: &std::io::Error) -> String {
+    let cache = opts.cache_dir.as_deref().unwrap_or(Path::new("")).display();
+    format!(
+        "files that this build replaced may stay in '{}': the build cache '{cache}' reported: {err}",
+        opts.out_dir.display(),
+    )
+}
+
 fn emit_js_asset(
     js_src: &Path,
-    out_dir: &Path,
-    assets_subdir: &str,
     js_opts: &JsBundleOptions,
     loads_wasm: bool,
-    precompress: bool,
-    emit_sri: bool,
-    cache: Option<&BuildCache>,
-    stats: &mut CacheStats,
+    writer: &mut AssetWriter<'_>,
 ) -> Result<(AssetRecord, usize), PackError> {
     let bundled = bundle_esm_entry(js_src, js_opts)?;
     // The hashed `.wasm` is reachable only through the rewritten default URL: an entry without
@@ -532,35 +474,8 @@ fn emit_js_asset(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("app");
-    let bytes = bundled.code.as_bytes();
-    let hash = content_hash_12(bytes);
-    let hashed_name = hashed_filename(stem, &hash, "js");
-    let rel_path = join_rel(assets_subdir, &hashed_name);
-    let out_path = out_dir.join(&rel_path);
-    let sizes =
-        write_asset_with_sidecars_cached(&out_path, bytes, precompress, cache, stats).map_err(
-            |e| PackError::Message(format!("failed to write {}: {e}", out_path.display())),
-        )?;
-    let integrity = emit_sri.then(|| sri_sha384(bytes));
-    Ok((
-        AssetRecord {
-            path: rel_path,
-            hash,
-            raw_bytes: sizes.raw_bytes,
-            gz_bytes: sizes.gz_bytes,
-            br_bytes: sizes.br_bytes,
-            integrity,
-        },
-        bundled.inlined_modules,
-    ))
-}
-
-pub(crate) fn join_rel(subdir: &str, filename: &str) -> String {
-    if subdir.is_empty() {
-        filename.to_owned()
-    } else {
-        format!("{subdir}/{filename}")
-    }
+    let record = writer.emit(stem, "js", bundled.code.as_bytes())?;
+    Ok((record, bundled.inlined_modules))
 }
 
 pub(super) fn bundle_scope_key(

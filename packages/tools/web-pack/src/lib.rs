@@ -61,7 +61,9 @@ pub use image_pipeline::{
 #[cfg(feature = "bundle")]
 pub use image_variants::{PackedImageVariant, ResponsiveImageSet};
 #[cfg(feature = "bundle")]
-pub use pack::{BundleInput, ExtraAssetInput, PackError, PackOptions, PackResult, pack_web_bundle};
+pub use pack::{
+    AssetWriter, BundleInput, ExtraAssetInput, PackError, PackOptions, PackResult, pack_web_bundle,
+};
 #[cfg(feature = "bundle")]
 pub use pwa_sw::{
     NV_SKIP_WAITING_MESSAGE, PWA_SW_FILENAME, PwaSwOptions, SW_MUTABLE_CACHE_CONTROL,

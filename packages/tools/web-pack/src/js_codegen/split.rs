@@ -9,11 +9,11 @@ use nativeview_web_delivery::manifest::{AssetRecord, JsFallbackAssets};
 use oxc::span::SourceType;
 use serde::Deserialize;
 
-use crate::PackError;
 use crate::cache::{BuildCache, CacheStats};
+use crate::pack::{AssetWriter, PackError};
 
 use super::{
-    assemble_shim_with_format, minify_js, pack_js_fallback_from_compiled, write_hashed_js_asset,
+    assemble_shim_with_format, minify_js, pack_js_fallback_from_compiled,
 };
 
 /// Manifest emitted beside the primary output by `rustc-codegen-js` when
@@ -166,22 +166,20 @@ pub fn pack_js_fallback_from_split_dir(
     }
 
     let manifest_dir = manifest_path.parent().unwrap_or_else(|| Path::new("."));
-    let assets_subdir = assets_subdir.trim_matches('/');
     let cache = cache_dir.map(|d| BuildCache::new(d.to_path_buf()));
     let mut stats = CacheStats::default();
-
-    // 1. Assemble and hash ESM shim first (leaf of the module DAG).
-    let shim_src = assemble_esm_shim_js(runtime_dir, release)?;
-    let shim = write_hashed_js_asset(
-        "shim",
-        shim_src.as_bytes(),
+    let mut writer = AssetWriter::new(
         out_dir,
         assets_subdir,
         precompress,
         emit_sri,
         cache.as_ref(),
         &mut stats,
-    )?;
+    );
+
+    // 1. Assemble and hash ESM shim first (leaf of the module DAG).
+    let shim_src = assemble_esm_shim_js(runtime_dir, release)?;
+    let shim = writer.emit("shim", "js", shim_src.as_bytes())?;
     let shim_hashed_spec = format!("./{}", asset_filename(&shim.path));
 
     // 2. Rewrite Primary's shim import, minify ESM in release mode, and hash.
@@ -192,13 +190,8 @@ pub fn pack_js_fallback_from_split_dir(
         &format!("{lib_stem}.fallback"),
         primary_str,
         &[(&manifest.shim, &shim_hashed_spec)],
-        out_dir,
-        assets_subdir,
         release,
-        precompress,
-        emit_sri,
-        cache.as_ref(),
-        &mut stats,
+        &mut writer,
     )?;
     let primary_old_spec = format!("./{}", manifest.primary);
     let primary_hashed_spec = format!("./{}", asset_filename(&app.path));
@@ -217,13 +210,8 @@ pub fn pack_js_fallback_from_split_dir(
                 (&manifest.shim, &shim_hashed_spec),
                 (&primary_old_spec, &primary_hashed_spec),
             ],
-            out_dir,
-            assets_subdir,
             release,
-            precompress,
-            emit_sri,
-            cache.as_ref(),
-            &mut stats,
+            &mut writer,
         )?;
         let hashed_spec = format!("./{}", asset_filename(&rec.path));
         (Some(rec), Some(format!("./{shared_file}")), Some(hashed_spec))
@@ -252,13 +240,8 @@ pub fn pack_js_fallback_from_split_dir(
             &format!("chunk_{chunk_id}"),
             &raw,
             &rewrites,
-            out_dir,
-            assets_subdir,
             release,
-            precompress,
-            emit_sri,
-            cache.as_ref(),
-            &mut stats,
+            &mut writer,
         )?;
         chunks.insert(chunk_id.clone(), rec);
     }
@@ -341,18 +324,12 @@ pub fn render_js_chunk_loader_js(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn write_rewritten_esm_unit(
     stem: &str,
     raw: &str,
     rewrites: &[(&str, &str)],
-    out_dir: &Path,
-    assets_subdir: &str,
     release: bool,
-    precompress: bool,
-    emit_sri: bool,
-    cache: Option<&BuildCache>,
-    stats: &mut CacheStats,
+    writer: &mut AssetWriter<'_>,
 ) -> Result<AssetRecord, PackError> {
     let mut rewritten = raw.to_owned();
     for &(old_spec, new_spec) in rewrites {
@@ -363,16 +340,7 @@ fn write_rewritten_esm_unit(
     } else {
         rewritten
     };
-    write_hashed_js_asset(
-        stem,
-        final_src.as_bytes(),
-        out_dir,
-        assets_subdir,
-        precompress,
-        emit_sri,
-        cache,
-        stats,
-    )
+    writer.emit(stem, "js", final_src.as_bytes())
 }
 
 fn rewrite_esm_specifier(source: &str, old_spec: &str, new_spec: &str) -> String {

@@ -51,6 +51,9 @@ wasm-encoder = { workspace = true, optional = true }
 wasm-bindgen-cli-support = { workspace = true, optional = true }
 wasmparser = { workspace = true, optional = true, features = ["std", "validate", "features", "simd"] }
 
+[build-dependencies]
+nativeview-hash = { workspace = true }
+
 [dev-dependencies]
 brotli-decompressor = { workspace = true }
 nativeview-test-support = { workspace = true }

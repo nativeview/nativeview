@@ -205,3 +205,93 @@ fn js_fallback_is_excluded_from_preloads_and_code_budget() {
     assert!(table.contains("chunk_playground.444455556666.js"));
     assert!(table.contains("[PASS]"));
 }
+
+/// Collects every file that the serialized manifest names, so a new section that
+/// [`AssetManifest::file_paths`] forgets fails here.
+fn serialized_paths<'a>(value: &'a serde_json::Value, out: &mut Vec<&'a str>) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, value) in fields {
+                match value.as_str() {
+                    Some(path) if key == "path" || key.ends_with("_path") => out.push(path),
+                    _ => serialized_paths(value, out),
+                }
+            }
+        }
+        serde_json::Value::Array(items) => {
+            items.iter().for_each(|item| serialized_paths(item, out));
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn file_paths_covers_every_section_of_the_manifest() {
+    let record = |name: &str| AssetRecord {
+        path: format!("assets/{name}"),
+        hash: "0123456789ab".to_owned(),
+        raw_bytes: 1,
+        gz_bytes: None,
+        br_bytes: None,
+        integrity: None,
+    };
+    // No `..`: a new section has to appear in this test.
+    let manifest = AssetManifest {
+        schema_version: ASSET_MANIFEST_SCHEMA_VERSION,
+        entry: record("entry.js"),
+        chunks: vec![record("chunk.js")],
+        wasm: Some(record("app.wasm")),
+        wasm_chunks: BTreeMap::from([
+            ("a".to_owned(), record("chunk_a.wasm")),
+            ("__shared".to_owned(), record("shared.wasm")),
+        ]),
+        js_fallback: Some(JsFallbackAssets {
+            shim: record("shim.js"),
+            app: record("app.fallback.js"),
+            shared: Some(record("shared.js")),
+            chunks: BTreeMap::from([("a".to_owned(), record("chunk_a.js"))]),
+        }),
+        assets: BTreeMap::from([("app.wasm.map".to_owned(), record("app.wasm.map"))]),
+        dictionaries: vec![DictionaryRecord {
+            dict_sha256: "f".repeat(64),
+            dcb_path: "assets/app.dcb".to_owned(),
+            dcb_bytes: 1,
+        }],
+        fonts: vec![FontAssetRecord {
+            family: "Test".to_owned(),
+            weight: "400".to_owned(),
+            style: "normal".to_owned(),
+            critical: false,
+            display: crate::font::FontDisplay::Swap,
+            unicode_range: None,
+            mime: "font/woff2".to_owned(),
+            format: "woff2".to_owned(),
+            delivery: FontDelivery::External { asset: record("font.woff2") },
+        }],
+        images: BTreeMap::from([(
+            "hero.png".to_owned(),
+            ResponsiveImageRecord {
+                intrinsic_width: 1,
+                intrinsic_height: 1,
+                original_mime: "image/png".to_owned(),
+                fallback_path: "assets/hero.png".to_owned(),
+                variants: vec![ImageVariantRecord {
+                    path: "assets/hero.webp".to_owned(),
+                    hash: "0123456789ab".to_owned(),
+                    width: 1,
+                    height: 1,
+                    mime: "image/webp".to_owned(),
+                    raw_bytes: 1,
+                }],
+            },
+        )]),
+    };
+    let json = serde_json::to_value(&manifest).expect("json");
+    let mut expected = Vec::new();
+    serialized_paths(&json, &mut expected);
+    expected.sort_unstable();
+    let mut actual: Vec<_> = manifest.file_paths().collect();
+    actual.sort_unstable();
+    assert_eq!(actual, expected);
+    assert_eq!(actual.len(), 14);
+}

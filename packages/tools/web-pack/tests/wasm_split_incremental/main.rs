@@ -1,7 +1,10 @@
 //! Split-cache parity with the uncached splitter and the files consumed by the JS loader.
 #![cfg(feature = "bundle")]
 
+mod concurrency;
+mod damaged_cache;
 mod isolation;
+mod ownership;
 mod reconcile;
 mod support;
 
@@ -150,7 +153,7 @@ fn damaged_or_incomplete_state_never_returns_unverified_modules() {
     for invalid in [
         b"".as_slice(),
         b"{",
-        br#"{"version":123,"modules":{}}"#,
+        br#"{"encoder":123,"modules":{}}"#,
         b"null",
     ] {
         fs::write(&index, invalid).expect("corrupt index");
@@ -343,7 +346,7 @@ fn one_route_edit_scale_reports_paired_cold_and_incremental_medians() {
 }
 
 #[test]
-fn failed_validation_and_publish_do_not_poison_a_previous_build() {
+fn failed_validation_or_publish_does_not_poison_a_previous_build() {
     let cache = tempfile::tempdir().expect("cache");
     let opts = SplitOptions::default();
     let mut graph = Graph::default();
@@ -364,18 +367,15 @@ fn failed_validation_and_publish_do_not_poison_a_previous_build() {
     assert_eq!(stamp, mtimes(root));
     assert_eq!(parity(root, &Graph::default(), &opts).reused.len(), 8);
 
-    let index = root.join("index.json");
-    fs::remove_file(&index).expect("unlink");
-    fs::create_dir(&index).expect("block atomic rename");
-    assert!(split_wasm_module_incremental(&graph.wasm(), &opts, root).is_err());
-    assert!(files(root).iter().all(|p| {
-        !p.file_name()
-            .expect("name")
-            .to_string_lossy()
-            .contains(".tmp")
-    }));
-    fs::remove_dir(&index).expect("unblock");
-    assert_eq!(parity(root, &graph, &opts).emitted.len(), 8);
+    // Without a place for the snapshot, the modules are still returned and the reason is reported.
+    let blocked = root.join("index.json/slot");
+    let (split, delta) =
+        split_wasm_module_incremental(&graph.wasm(), &opts, &blocked).expect("uncached split");
+    assert_eq!(split, split_wasm_module_with_options(&graph.wasm(), &opts).expect("cold"));
+    assert_eq!(delta.emitted.len(), 8);
+    let error = delta.cache_error.expect("reason");
+    assert!(error.contains("index.json"), "{error}");
+    assert_eq!(stamp, mtimes(root));
 }
 
 #[cfg(unix)]

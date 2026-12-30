@@ -451,7 +451,8 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
             Some(&state_root),
             log_sink,
             web_engine == WebEngine::Wasm,
-        )?;
+        )?
+        .manifest;
         if web_engine == WebEngine::Dual {
             let split_prefix = (!packed_manifest.wasm_chunks.is_empty())
                 .then_some(nativeview_web_pack::wasm_split::SPLIT_SYMBOL_PREFIX);

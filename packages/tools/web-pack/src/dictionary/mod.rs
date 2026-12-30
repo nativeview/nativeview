@@ -12,7 +12,7 @@ mod tests;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -25,8 +25,10 @@ use brotli::{
 };
 use nativeview_hash::{hex_lower, sha256_bytes, sha256_hex};
 
-use crate::cache::{BuildCache, CacheStats, step_cache_key, write_atomic};
+use crate::PackError;
+use crate::cache::{step_cache_key, write_atomic};
 use crate::compress::BROTLI_LGWIN;
+use crate::pack::AssetWriter;
 use nativeview_web_delivery::manifest::DictionaryRecord;
 
 static HISTORY_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -275,175 +277,127 @@ impl AllocDictExt for StandardAlloc {
     }
 }
 
-/// Generates RFC 9842 `.dcb` delta files for `new_wasm` against up to `opts.max_history` prior
-/// `.wasm` binaries stored in `opts.history_dir`, writes them into `<out_dir>/<assets_subdir>/`,
-/// and records `new_wasm` into `opts.history_dir` (pruning entries beyond `max_history`).
-#[allow(clippy::too_many_arguments)]
-pub fn generate_wasm_dictionaries(
-    new_wasm: &[u8],
-    wasm_stem: &str,
-    wasm_hash12: &str,
-    out_dir: &Path,
-    assets_subdir: &str,
-    opts: &DictionaryOptions,
-    cache: Option<&BuildCache>,
-    cache_stats: &mut CacheStats,
-) -> Result<Vec<DictionaryRecord>, String> {
-    if opts.max_history == 0 {
-        return Ok(Vec::new());
-    }
-    fs::create_dir_all(&opts.history_dir).map_err(|e| {
-        format!(
-            "failed to create dictionary history dir '{}': {e}",
-            opts.history_dir.display()
-        )
-    })?;
-
-    let new_sha256 = sha256_hex(new_wasm);
-    let mut prior = load_history_entries(&opts.history_dir)?;
-
-    let mut records = Vec::new();
-    let mut seen_hashes = BTreeSet::new();
-    seen_hashes.insert(new_sha256.clone());
-
-    for entry in &prior {
-        if records.len() >= opts.max_history {
-            break;
-        }
-        if !seen_hashes.insert(entry.sha256.clone()) {
-            continue;
-        }
-        let dcb_bytes = encode_dcb_cached(
-            new_wasm,
-            &entry.bytes,
-            &entry.sha256,
-            opts.quality,
-            cache,
-            cache_stats,
-        )
-        .map_err(|e| format!("failed to generate .dcb against {}: {e}", entry.sha256))?;
-
-        let dict_short = &entry.sha256[..12];
-        let filename = format!("{wasm_stem}.{wasm_hash12}.{dict_short}.dcb");
-        let clean_sub = assets_subdir.trim_matches('/');
-        let rel_path = if clean_sub.is_empty() {
-            filename
-        } else {
-            format!("{clean_sub}/{filename}")
-        };
-        let dst = out_dir.join(&rel_path);
-        if let Some(parent) = dst.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
-        }
-        crate::cache::write_if_changed(&dst, &dcb_bytes)
-            .map_err(|e| format!("failed to write '{}': {e}", dst.display()))?;
-
-        records.push(DictionaryRecord {
-            dict_sha256: entry.sha256.clone(),
-            dcb_path: rel_path,
-            dcb_bytes: dcb_bytes.len() as u64,
-        });
-    }
-
-    record_history_entry(&opts.history_dir, &mut prior, new_wasm, &new_sha256, opts.max_history)?;
-
-    Ok(records)
-}
-
-fn encode_dcb_cached(
-    target: &[u8],
-    dictionary: &[u8],
-    dict_sha256: &str,
-    quality: u32,
-    cache: Option<&BuildCache>,
-    stats: &mut CacheStats,
-) -> io::Result<Vec<u8>> {
-    let Some(cache) = cache else {
-        let (dcb, _) = encode_dcb(target, dictionary, quality)?;
-        return Ok(dcb);
-    };
-    let lgwin = effective_dcb_lgwin(dictionary.len());
-    let fingerprint = format!("dcb-v1-q{}-w{lgwin}-dict:{dict_sha256}", quality.min(11));
-    let key = step_cache_key("dcb", target, &fingerprint);
-    if let Some(hit) = cache.get("dcb", &key) {
-        stats.dcb_hits += 1;
-        return Ok(hit);
-    }
-    stats.dcb_misses += 1;
-    let (dcb, _) = encode_dcb(target, dictionary, quality)?;
-    let _ = cache.put("dcb", &key, &dcb);
-    Ok(dcb)
+/// Prior release `.wasm` binaries, newest first, that clients may still have in their caches.
+pub struct DictionaryHistory {
+    opts: DictionaryOptions,
+    entries: Vec<HistoryEntry>,
 }
 
 struct HistoryEntry {
-    sort_key: String,
-    path: PathBuf,
+    /// Starts with the time of the build.
+    name: String,
     sha256: String,
     bytes: Vec<u8>,
 }
 
-fn load_history_entries(history_dir: &Path) -> Result<Vec<HistoryEntry>, String> {
-    let mut entries = Vec::new();
-    let dir = fs::read_dir(history_dir).map_err(|e| {
-        format!("failed to read dictionary history dir '{}': {e}", history_dir.display())
-    })?;
-    for item in dir {
-        let item = item.map_err(|e| format!("failed to read history entry: {e}"))?;
-        let path = item.path();
-        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
+impl DictionaryHistory {
+    /// Reads the binaries in `opts.history_dir`. A missing directory is an empty history.
+    pub fn open(opts: &DictionaryOptions) -> Result<Self, String> {
+        let mut history = Self { opts: opts.clone(), entries: Vec::new() };
+        let dir = &opts.history_dir;
+        let read = |e: io::Error| format!("cannot read history '{}': {e}", dir.display());
+        let files = match fs::read_dir(dir) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(history),
+            _ if opts.max_history == 0 => return Ok(history),
+            files => files.map_err(read)?,
         };
-        if file_name.starts_with('.')
-            || !path.is_file()
-            || path.extension().and_then(|e| e.to_str()) != Some("wasm")
-        {
-            continue;
+        for file in files {
+            let path = file.map_err(read)?.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if name.starts_with('.')
+                || !path.is_file()
+                || path.extension().and_then(|e| e.to_str()) != Some("wasm")
+            {
+                continue;
+            }
+            let bytes = match fs::read(&path) {
+                // Another build has just dropped its oldest entry.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                bytes => bytes.map_err(read)?,
+            };
+            history.entries.push(HistoryEntry {
+                name: name.to_owned(),
+                sha256: sha256_hex(&bytes),
+                bytes,
+            });
         }
-        let bytes = fs::read(&path)
-            .map_err(|e| format!("failed to read history wasm '{}': {e}", path.display()))?;
-        let sha256 = sha256_hex(&bytes);
-        entries.push(HistoryEntry {
-            sort_key: file_name.to_owned(),
-            path,
-            sha256,
-            bytes,
-        });
+        history.entries.sort_by(|a, b| b.name.cmp(&a.name));
+        Ok(history)
     }
-    entries.sort_by(|a, b| b.sort_key.cmp(&a.sort_key));
-    Ok(entries)
+
+    /// Emits an RFC 9842 `.dcb` delta for `new_wasm` against each of the `max_history` latest
+    /// binaries.
+    pub fn emit_deltas(
+        &self,
+        new_wasm: &[u8],
+        wasm_stem: &str,
+        wasm_hash12: &str,
+        writer: &mut AssetWriter<'_>,
+    ) -> Result<Vec<DictionaryRecord>, PackError> {
+        let mut seen = BTreeSet::from([sha256_hex(new_wasm)]);
+        let prior = self.entries.iter().filter(|entry| seen.insert(entry.sha256.clone()));
+        prior
+            .take(self.opts.max_history)
+            .map(|entry| {
+                let dcb = encode_dcb_cached(new_wasm, entry, self.opts.quality, writer).map_err(
+                    |e| format!("failed to generate .dcb against {}: {e}", entry.sha256),
+                )?;
+                let name = format!("{wasm_stem}.{wasm_hash12}.{}.dcb", &entry.sha256[..12]);
+                Ok(DictionaryRecord {
+                    dict_sha256: entry.sha256.clone(),
+                    dcb_path: writer.emit_named(&name, &dcb)?,
+                    dcb_bytes: dcb.len() as u64,
+                })
+            })
+            .collect()
+    }
+
+    /// Adds `new_wasm` and drops the entries beyond `max_history`. Call it only for a build that
+    /// can ship: a client never has the binary of a failed one.
+    pub fn record(mut self, new_wasm: &[u8]) -> Result<(), String> {
+        if self.opts.max_history == 0 {
+            return Ok(());
+        }
+        let dir = &self.opts.history_dir;
+        let sha256 = sha256_hex(new_wasm);
+        if !self.entries.iter().any(|entry| entry.sha256 == sha256) {
+            let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            let seq = HISTORY_SEQ.fetch_add(1, Ordering::Relaxed);
+            let name = format!("{time:020}-{seq:08}-{}.wasm", &sha256[..16]);
+            write_atomic(&dir.join(&name), &[new_wasm])
+                .map_err(|e| format!("cannot write history '{}': {e}", dir.display()))?;
+            self.entries.push(HistoryEntry { name, sha256, bytes: Vec::new() });
+            self.entries.sort_by(|a, b| b.name.cmp(&a.name));
+        }
+        for stale in self.entries.iter().skip(self.opts.max_history) {
+            let _ = fs::remove_file(dir.join(&stale.name));
+        }
+        Ok(())
+    }
 }
 
-fn record_history_entry(
-    history_dir: &Path,
-    entries: &mut Vec<HistoryEntry>,
-    new_wasm: &[u8],
-    new_sha256: &str,
-    max_history: usize,
-) -> Result<(), String> {
-    if !entries.iter().any(|e| e.sha256 == new_sha256) {
-        let ts_nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let seq = HISTORY_SEQ.fetch_add(1, Ordering::Relaxed);
-        let short = &new_sha256[..16];
-        let name = format!("{ts_nanos:020}-{seq:08}-{short}.wasm");
-        let dst = history_dir.join(&name);
-        write_atomic(&dst, new_wasm)
-            .map_err(|e| format!("failed to record history wasm '{}': {e}", dst.display()))?;
-        entries.push(HistoryEntry {
-            sort_key: name,
-            path: dst,
-            sha256: new_sha256.to_owned(),
-            bytes: Vec::new(),
-        });
-        entries.sort_by(|a, b| b.sort_key.cmp(&a.sort_key));
+fn encode_dcb_cached(
+    target: &[u8],
+    dictionary: &HistoryEntry,
+    quality: u32,
+    writer: &mut AssetWriter<'_>,
+) -> io::Result<Vec<u8>> {
+    let encode = || encode_dcb(target, &dictionary.bytes, quality).map(|(dcb, _)| dcb);
+    let Some(cache) = writer.cache else {
+        return encode();
+    };
+    let lgwin = effective_dcb_lgwin(dictionary.bytes.len());
+    let fingerprint =
+        format!("dcb-v1-q{}-w{lgwin}-dict:{}", quality.min(11), dictionary.sha256);
+    let key = step_cache_key("dcb", target, &fingerprint);
+    if let Some(hit) = cache.get("dcb", &key) {
+        writer.stats.dcb_hits += 1;
+        return Ok(hit);
     }
-
-    for stale in entries.iter().skip(max_history) {
-        let _ = fs::remove_file(&stale.path);
-    }
-    Ok(())
+    writer.stats.dcb_misses += 1;
+    let dcb = encode()?;
+    let _ = cache.put("dcb", &key, &dcb);
+    Ok(dcb)
 }

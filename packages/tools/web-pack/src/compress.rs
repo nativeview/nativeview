@@ -27,7 +27,7 @@ pub const GZIP_LEVEL: u32 = 9;
 
 /// Byte sizes of an emitted asset and its optional precompressed sidecars.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WrittenAssetSizes {
+pub(crate) struct WrittenAssetSizes {
     pub raw_bytes: u64,
     pub gz_bytes: Option<u64>,
     pub br_bytes: Option<u64>,
@@ -72,20 +72,13 @@ pub fn compress_gzip(bytes: &[u8], level: u32) -> io::Result<Vec<u8>> {
     encoder.finish()
 }
 
-/// Writes `bytes` to `path` and, when `precompress` is `true`, emits `<path>.br` (quality 11)
-/// and `<path>.gz` (level 9) sidecars next to it.
-pub fn write_asset_with_sidecars(
-    path: &Path,
-    bytes: &[u8],
-    precompress: bool,
-) -> io::Result<WrittenAssetSizes> {
-    let mut stats = CacheStats::default();
-    write_asset_with_sidecars_cached(path, bytes, precompress, None, &mut stats)
-}
+/// Extensions of the files next to a precompressed asset.
+pub(crate) const SIDECAR_EXTENSIONS: [&str; 2] = [".br", ".gz"];
 
-/// Like [`write_asset_with_sidecars`], consulting an optional [`BuildCache`] keyed by `xxh64`
-/// to avoid re-running quality-11 Brotli and level-9 Gzip on unchanged asset bytes.
-pub fn write_asset_with_sidecars_cached(
+/// Writes `bytes` to `path` and, when `precompress` is `true`, emits `<path>.br` (quality 11)
+/// and `<path>.gz` (level 9) sidecars next to it. An optional [`BuildCache`] keyed by `xxh64`
+/// avoids re-running quality-11 Brotli and level-9 Gzip on unchanged asset bytes.
+pub(crate) fn write_with_sidecars(
     path: &Path,
     bytes: &[u8],
     precompress: bool,
@@ -118,7 +111,8 @@ pub fn write_asset_with_sidecars_cached(
         }
         None => compress_brotli(bytes, BROTLI_QUALITY)?,
     };
-    let br_path = append_extension(path, ".br");
+    let [br_extension, gz_extension] = SIDECAR_EXTENSIONS;
+    let br_path = append_extension(path, br_extension);
     write_if_changed(&br_path, &br_bytes)?;
 
     let gz_bytes = match cache {
@@ -136,7 +130,7 @@ pub fn write_asset_with_sidecars_cached(
         }
         None => compress_gzip(bytes, GZIP_LEVEL)?,
     };
-    let gz_path = append_extension(path, ".gz");
+    let gz_path = append_extension(path, gz_extension);
     write_if_changed(&gz_path, &gz_bytes)?;
 
     Ok(WrittenAssetSizes {

@@ -149,8 +149,6 @@ pub enum SplitError {
     InvalidChunkId { export_name: String, chunk_id: String },
     /// The input module used a construct not supported by `wasm-split`.
     Unsupported(String),
-    /// Cache publication failed.
-    Cache(String),
     /// Failed to encode Primary, a Shared chunk, or a Secondary route chunk.
     Encode(String),
     /// `wasmparser::Validator` rejected an emitted module.
@@ -169,7 +167,6 @@ impl fmt::Display for SplitError {
                 "wasm-split invalid chunk_id '{chunk_id}' from export '{export_name}' (allowed: [a-z0-9_-], 1..={MAX_CHUNK_ID_LEN} bytes, not reserved __shared*)"
             ),
             Self::Unsupported(msg) => write!(f, "wasm-split unsupported module feature: {msg}"),
-            Self::Cache(msg) => write!(f, "wasm-split cache error: {msg}"),
             Self::Encode(msg) => write!(f, "wasm-split encode error: {msg}"),
             Self::Validation { target, message } => {
                 write!(f, "wasm-split validation failed for {target}: {message}")
@@ -380,9 +377,9 @@ fn split(
     emit::emit_split_modules(&parsed, &plan, cache).map(SplitResult::Split)
 }
 
-pub(crate) fn clear_split_cache(dir: &std::path::Path) -> Result<(), SplitError> {
-    incremental::SplitCache::open(dir).commit(&SplitResult::Unsplit)?;
-    Ok(())
+/// Empties the snapshot of a bundle that is no longer split and returns why that failed, if it did.
+pub(crate) fn clear_split_cache(dir: &std::path::Path) -> Option<String> {
+    incremental::SplitCache::open(dir).commit(&SplitResult::Unsplit).cache_error
 }
 
 fn validate_wasm_bytes(target: &str, bytes: &[u8]) -> Result<(), SplitError> {

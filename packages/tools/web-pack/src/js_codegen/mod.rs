@@ -16,19 +16,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use nativeview_web_delivery::manifest::{AssetRecord, JsFallbackAssets};
+use nativeview_web_delivery::manifest::JsFallbackAssets;
 use oxc::allocator::Allocator;
 use oxc::minifier::{CompressOptions, MangleOptions, Minifier, MinifierOptions};
 use oxc::parser::Parser;
 use oxc::span::SourceType;
 use oxc_codegen::{Codegen, CodegenOptions};
 
-use crate::PackError;
 use crate::cache::{BuildCache, CacheStats};
-use crate::compress::{
-    content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars_cached,
-};
-use crate::pack::join_rel;
+use crate::pack::{AssetWriter, PackError};
 
 pub use self::split::{
     JsSplitManifest, assemble_esm_shim_js, find_split_manifest, minify_esm_module,
@@ -168,21 +164,19 @@ pub fn pack_js_fallback_from_compiled(
     emit_sri: bool,
     cache_dir: Option<&Path>,
 ) -> Result<JsFallbackAssets, PackError> {
-    let assets_subdir = assets_subdir.trim_matches('/');
     let shim_src = assemble_shim_js(runtime_dir, release)?;
     let cache = cache_dir.map(|d| BuildCache::new(d.to_path_buf()));
     let mut stats = CacheStats::default();
-
-    let shim = write_hashed_js_asset(
-        "shim",
-        shim_src.as_bytes(),
+    let mut writer = AssetWriter::new(
         out_dir,
         assets_subdir,
         precompress,
         emit_sri,
         cache.as_ref(),
         &mut stats,
-    )?;
+    );
+
+    let shim = writer.emit("shim", "js", shim_src.as_bytes())?;
 
     let app_stem = format!("{lib_stem}.fallback");
     let minified_app: Option<String> = if release {
@@ -194,16 +188,7 @@ pub fn pack_js_fallback_from_compiled(
         None
     };
     let app_bytes = minified_app.as_deref().map_or(compiled_app_js, str::as_bytes);
-    let app = write_hashed_js_asset(
-        &app_stem,
-        app_bytes,
-        out_dir,
-        assets_subdir,
-        precompress,
-        emit_sri,
-        cache.as_ref(),
-        &mut stats,
-    )?;
+    let app = writer.emit(&app_stem, "js", app_bytes)?;
 
     Ok(JsFallbackAssets { shim, app, shared: None, chunks: BTreeMap::new() })
 }
@@ -442,34 +427,6 @@ pub fn minify_app_script(source: &str) -> Result<String, String> {
 /// Parses and minifies a classic (non-module) JavaScript script via `oxc_minifier`.
 pub fn minify_classic_script(source: &str) -> Result<String, String> {
     minify_js(source, SourceType::script(), true, "classic JS script")
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn write_hashed_js_asset(
-    stem: &str,
-    bytes: &[u8],
-    out_dir: &Path,
-    assets_subdir: &str,
-    precompress: bool,
-    emit_sri: bool,
-    cache: Option<&BuildCache>,
-    stats: &mut CacheStats,
-) -> Result<AssetRecord, PackError> {
-    let hash = content_hash_12(bytes);
-    let hashed_name = hashed_filename(stem, &hash, "js");
-    let rel_path = join_rel(assets_subdir, &hashed_name);
-    let out_path = out_dir.join(&rel_path);
-    let sizes = write_asset_with_sidecars_cached(&out_path, bytes, precompress, cache, stats)
-        .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
-    let integrity = emit_sri.then(|| sri_sha384(bytes));
-    Ok(AssetRecord {
-        path: rel_path,
-        hash,
-        raw_bytes: sizes.raw_bytes,
-        gz_bytes: sizes.gz_bytes,
-        br_bytes: sizes.br_bytes,
-        integrity,
-    })
 }
 
 fn extract_cdylib_artifact(cargo_json: &str, lib_stem: &str) -> Option<PathBuf> {

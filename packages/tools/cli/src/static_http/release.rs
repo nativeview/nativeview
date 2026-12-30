@@ -310,16 +310,7 @@ fn is_immutable_asset(
     let Some(m) = manifest else {
         return false;
     };
-    m.code_records()
-        .any(|(_, r)| r.path.trim_start_matches('/') == rel)
-        || m.assets
-            .values()
-            .any(|r| r.path.trim_start_matches('/') == rel)
-        || m.external_font_assets()
-            .any(|r| r.path.trim_start_matches('/') == rel)
-        || m.dictionaries
-            .iter()
-            .any(|d| d.dcb_path.trim_start_matches('/') == rel)
+    m.file_paths().any(|path| path.trim_start_matches('/') == rel)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

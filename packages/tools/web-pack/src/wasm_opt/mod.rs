@@ -300,8 +300,8 @@ pub fn optimize_wasm(
     })
 }
 
-/// A scratch file next to the output, removed on every way out unless it was moved into place.
-struct TempFile(PathBuf);
+/// A scratch file, removed on every way out unless it was moved into place.
+pub(crate) struct TempFile(pub(crate) PathBuf);
 
 impl Drop for TempFile {
     fn drop(&mut self) {

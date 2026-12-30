@@ -6,16 +6,12 @@
 //! instead of duplicating base reset and static style rules inline in every HTML document.
 
 use std::collections::HashSet;
-use std::fs;
 use std::path::Path;
 
 use nativeview_web_delivery::manifest::AssetRecord;
 
 use crate::cache::{BuildCache, CacheStats};
-use crate::compress::{
-    content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars_cached,
-};
-use crate::PackError;
+use crate::pack::{AssetWriter, PackError};
 
 /// Deduplicating collector for build-time static CSS (base reset, `@view-transition`, chrome, and
 /// extracted SSR/SSG class rules) preserving deterministic cascade order.
@@ -141,44 +137,16 @@ pub fn emit_static_css_asset(
     cache: Option<&BuildCache>,
     stats: &mut CacheStats,
 ) -> Result<StaticCssAsset, PackError> {
-    let subdir = assets_subdir.trim_matches('/');
-    let assets_dir = if subdir.is_empty() {
-        out_dir.to_path_buf()
-    } else {
-        out_dir.join(subdir)
-    };
-    fs::create_dir_all(&assets_dir).map_err(|e| {
-        PackError::Message(format!("failed to create {}: {e}", assets_dir.display()))
-    })?;
-
-    let bytes = css.as_bytes();
-    let hash = content_hash_12(bytes);
-    let filename = hashed_filename(stem, &hash, "css");
-    let rel_path = if subdir.is_empty() {
-        filename
-    } else {
-        format!("{subdir}/{filename}")
-    };
-    let out_path = out_dir.join(&rel_path);
-    let sizes = write_asset_with_sidecars_cached(&out_path, bytes, precompress, cache, stats)
-        .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
-    let integrity = emit_sri.then(|| sri_sha384(bytes));
-
-    Ok(StaticCssAsset {
-        record: AssetRecord {
-            path: rel_path,
-            hash,
-            raw_bytes: sizes.raw_bytes,
-            gz_bytes: sizes.gz_bytes,
-            br_bytes: sizes.br_bytes,
-            integrity,
-        },
-        rule_hashes,
-    })
+    let mut writer =
+        AssetWriter::new(out_dir, assets_subdir, precompress, emit_sri, cache, stats);
+    let record = writer.emit(stem, "css", css.as_bytes())?;
+    Ok(StaticCssAsset { record, rule_hashes })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]

@@ -60,7 +60,7 @@ impl CacheStats {
 }
 
 /// Cached metadata paired with an optimized `.wasm` binary inside [`BuildCache`].
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CachedWasmOptMeta {
     pub sorted_funcs: Option<usize>,
     pub wasm_opt_applied: bool,
@@ -68,12 +68,18 @@ pub struct CachedWasmOptMeta {
     pub has_source_map: bool,
 }
 
-// Bind the entire optimized result, including any map, to its input key. This is the
-// last transformation between a validated split module and the public asset.
-fn optimized_checksum(key: &str, wasm: &[u8], map: Option<&[u8]>, meta: &CachedWasmOptMeta) -> u64 {
+/// Ends every [`BuildCache`] entry. The checksum in front of it covers the payload and the name of
+/// the entry, so truncated, damaged and misplaced files are misses.
+const ENTRY_MARKER: [u8; 8] = *b"NVCACHE1";
+const ENTRY_FOOTER_LEN: usize = size_of::<u64>() + ENTRY_MARKER.len();
+
+fn entry_footer(namespace: &str, key: &str, payload: &[u8]) -> [u8; ENTRY_FOOTER_LEN] {
     let mut hash = Xxh64Hasher::new(CACHE_SEED_HI);
-    (key, wasm, map, meta).hash(&mut hash);
-    hash.digest()
+    (namespace, key, payload).hash(&mut hash);
+    let mut footer = [0; ENTRY_FOOTER_LEN];
+    footer[..8].copy_from_slice(&hash.digest().to_le_bytes());
+    footer[8..].copy_from_slice(&ENTRY_MARKER);
+    footer
 }
 
 /// Computes a deterministic 32-hex `xxh64`-derived step cache key over
@@ -165,16 +171,34 @@ impl BuildCache {
         &self.root
     }
 
-    /// Reads cached raw bytes for `(namespace, key)`, returning `None` on miss.
+    /// Reads the bytes stored for `(namespace, key)`. A missing or damaged entry is a miss.
     pub fn get(&self, namespace: &str, key: &str) -> Option<Vec<u8>> {
-        let path = self.entry_path(namespace, key);
-        read_regular(&path)
+        let mut entry = read_regular(&self.entry_path(namespace, key))?;
+        let payload_len = entry.len().checked_sub(ENTRY_FOOTER_LEN)?;
+        let (payload, footer) = entry.split_at(payload_len);
+        if footer != entry_footer(namespace, key, payload) {
+            return None;
+        }
+        entry.truncate(payload_len);
+        Some(entry)
     }
 
-    /// Atomically stores raw `bytes` under `(namespace, key)`.
+    /// Atomically stores `bytes` for `(namespace, key)`.
     pub fn put(&self, namespace: &str, key: &str, bytes: &[u8]) -> io::Result<()> {
         let path = self.entry_path(namespace, key);
-        write_atomic(&path, bytes)
+        clear_directory(&path)?;
+        write_atomic(&path, &[bytes, &entry_footer(namespace, key, bytes)])
+    }
+
+    /// Waits until no other build holds `key`, then holds it until the returned file is dropped.
+    /// The system also releases the lock of a killed process.
+    pub(crate) fn lock(&self, key: &str) -> io::Result<fs::File> {
+        let path = self.entry_path("locks", key);
+        clear_directory(&path)?;
+        fs::create_dir_all(self.root.join("locks"))?;
+        let file = fs::File::options().create(true).truncate(false).write(true).open(path)?;
+        file.lock()?;
+        Ok(file)
     }
 
     /// Reads a cached optimized `.wasm` binary and its [`CachedWasmOptMeta`].
@@ -198,15 +222,14 @@ impl BuildCache {
         key: &str,
     ) -> Option<(Vec<u8>, Option<Vec<u8>>, CachedWasmOptMeta)> {
         let meta_bytes = self.get("wasm-opt", &format!("{key}.meta.json"))?;
-        let (meta, checksum): (CachedWasmOptMeta, u64) = serde_json::from_slice(&meta_bytes).ok()?;
+        let meta: CachedWasmOptMeta = serde_json::from_slice(&meta_bytes).ok()?;
         let wasm = self.get("wasm-opt", &format!("{key}.wasm"))?;
         let map = if meta.has_source_map {
             Some(self.get("wasm-opt", &format!("{key}.wasm.map"))?)
         } else {
             None
         };
-        (optimized_checksum(key, &wasm, map.as_deref(), &meta) == checksum)
-            .then_some((wasm, map, meta))
+        Some((wasm, map, meta))
     }
 
     /// Atomically stores an optimized `.wasm` binary, optional `.wasm.map`, and [`CachedWasmOptMeta`].
@@ -220,8 +243,7 @@ impl BuildCache {
         if meta.has_source_map != source_map_bytes.is_some() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "inconsistent WASM source map"));
         }
-        let checksum = optimized_checksum(key, wasm_bytes, source_map_bytes, meta);
-        let meta_bytes = serde_json::to_vec(&(meta, checksum))?;
+        let meta_bytes = serde_json::to_vec(meta)?;
         if let Some(map) = source_map_bytes {
             self.put("wasm-opt", &format!("{key}.wasm.map"), map)?;
         }
@@ -234,7 +256,8 @@ impl BuildCache {
     }
 }
 
-pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Writes `parts` to a temporary sibling and renames it to `dst`.
+pub(crate) fn write_atomic(dst: &Path, parts: &[&[u8]]) -> io::Result<()> {
     if let Some(parent) = dst.parent()
         && !parent.as_os_str().is_empty()
     {
@@ -253,13 +276,21 @@ pub(crate) fn write_atomic(dst: &Path, bytes: &[u8]) -> io::Result<()> {
             Err(err) => return Err(err),
         }
     };
-    let written = file.write_all(bytes);
+    let written = parts.iter().try_for_each(|part| file.write_all(part));
     drop(file);
     if let Err(err) = written {
         let _ = fs::remove_file(&tmp);
         return Err(err);
     }
     crate::fs_util::atomic_replace_file_io(&tmp, dst)
+}
+
+/// The file for which [`write_atomic`] created the temporary file `name`.
+pub(crate) fn temporary_target(name: &str) -> Option<&str> {
+    let (target, suffix) = name.strip_prefix('.')?.rsplit_once(".tmp-")?;
+    let (pid, seq) = suffix.split_once('-')?;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (number(pid) && number(seq)).then_some(target)
 }
 
 /// A cache entry or output symlink is never a hit. Replacement targets the link itself.
@@ -274,7 +305,42 @@ pub(crate) fn write_if_changed(dst: &Path, bytes: &[u8]) -> io::Result<()> {
     if read_regular(dst).as_deref() == Some(bytes) {
         return Ok(());
     }
-    write_atomic(dst, bytes)
+    write_atomic(dst, &[bytes])
+}
+
+/// [`write_if_changed`] for a file that belongs to the cache, where a directory is damage.
+pub(crate) fn store_if_changed(dst: &Path, bytes: &[u8]) -> io::Result<()> {
+    clear_directory(dst)?;
+    write_if_changed(dst, bytes)
+}
+
+/// `false` for a link to a directory.
+pub(crate) fn is_directory(path: &Path) -> bool {
+    path.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+}
+
+fn clear_directory(path: &Path) -> io::Result<()> {
+    if is_directory(path) {
+        remove_entry(path)?;
+    }
+    Ok(())
+}
+
+/// Removes whatever is at a path of the cache. A link goes away without touching its target, and
+/// a concurrent build may have been faster.
+pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
+    let removed = path.symlink_metadata().and_then(|meta| {
+        if meta.is_dir() {
+            fs::remove_dir_all(path)
+        } else {
+            // Windows removes a link to a directory like a directory.
+            fs::remove_file(path).or_else(|err| fs::remove_dir(path).map_err(|_| err))
+        }
+    });
+    match removed {
+        Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
+        _ => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -302,6 +368,8 @@ mod tests {
         assert!(cache.get("br", "missing").is_none());
         cache.put("br", "abc", b"compressed").expect("put");
         assert_eq!(cache.get("br", "abc").as_deref(), Some(&b"compressed"[..]));
+        cache.put("br", "empty", b"").expect("put");
+        assert_eq!(cache.get("br", "empty").as_deref(), Some(&b""[..]));
 
         let meta = CachedWasmOptMeta {
             sorted_funcs: Some(42),
@@ -314,6 +382,60 @@ mod tests {
         let (bytes, got_meta) = cache.get_wasm_opt("k1").expect("get wasm opt");
         assert_eq!(bytes, b"\0asm\x01\0\0\0");
         assert_eq!(got_meta, meta);
+    }
+
+    #[test]
+    fn an_entry_is_valid_only_complete_unchanged_and_under_its_own_name() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cache = BuildCache::new(tmp.path().into());
+        cache.put("br", "a", b"payload").expect("put");
+        let path = tmp.path().join("br/a");
+        let good = fs::read(&path).expect("entry");
+        for len in 0..good.len() {
+            fs::write(&path, &good[..len]).expect("truncate");
+            assert_eq!(cache.get("br", "a"), None, "accepted {len} bytes");
+        }
+        for byte in 0..good.len() {
+            let mut bad = good.clone();
+            bad[byte] ^= 0x10;
+            fs::write(&path, bad).expect("flip");
+            assert_eq!(cache.get("br", "a"), None, "accepted a flip in byte {byte}");
+        }
+        for (namespace, key) in [("br", "b"), ("gz", "a")] {
+            fs::create_dir_all(tmp.path().join(namespace)).expect("namespace");
+            fs::write(tmp.path().join(namespace).join(key), &good).expect("misplace");
+            assert_eq!(cache.get(namespace, key), None);
+        }
+        // An entry of an unframed cache, and a directory in the way.
+        fs::write(&path, b"payload").expect("old format");
+        assert_eq!(cache.get("br", "a"), None);
+        fs::remove_file(&path).expect("remove");
+        fs::create_dir_all(path.join("nested")).expect("directory");
+        assert_eq!(cache.get("br", "a"), None);
+        cache.put("br", "a", b"payload").expect("replace the directory");
+        assert_eq!(fs::read(&path).expect("entry"), good);
+    }
+
+    #[test]
+    fn only_names_of_atomic_writes_are_temporary() {
+        assert_eq!(temporary_target(".app.js.tmp-12-3"), Some("app.js"));
+        assert_eq!(temporary_target(".a.tmp-1-2.tmp-12-3"), Some("a.tmp-1-2"));
+        for other in ["app.js.tmp-1-2", ".app.js", ".app.tmp-1", ".app.tmp--1", ".app.tmp-1-x"] {
+            assert_eq!(temporary_target(other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn a_lock_is_exclusive_until_it_is_dropped() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let cache = BuildCache::new(tmp.path().into());
+        let held = cache.lock("a").expect("lock");
+        let _other = cache.lock("b").expect("another key");
+        let path = tmp.path().join("locks/a");
+        let probe = fs::File::options().write(true).open(path).expect("open");
+        assert!(probe.try_lock().is_err());
+        drop(held);
+        probe.try_lock().expect("released");
     }
 
     #[test]

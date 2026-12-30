@@ -169,7 +169,10 @@ pub fn mtimes(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
         .collect()
 }
 
-pub fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+/// Relative path and content of every file below a directory.
+pub type Tree = BTreeMap<PathBuf, Vec<u8>>;
+
+pub fn tree(root: &Path) -> Tree {
     files(root)
         .into_iter()
         .map(|p| {
@@ -179,6 +182,19 @@ pub fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             )
         })
         .collect()
+}
+
+/// Names what differs instead of printing two trees of bytes.
+#[track_caller]
+pub fn assert_same(actual: &Tree, expected: &Tree) {
+    let only = |a: &Tree, b: &Tree| -> Vec<PathBuf> {
+        a.keys().filter(|path| !b.contains_key(*path)).cloned().collect()
+    };
+    let (extra, missing) = (only(actual, expected), only(expected, actual));
+    assert!(extra.is_empty() && missing.is_empty(), "extra: {extra:?}, missing: {missing:?}");
+    for (path, bytes) in expected {
+        assert!(&actual[path] == bytes, "{} has other bytes", path.display());
+    }
 }
 
 pub fn write_wasm_loader_js(js: &Path, wasm_filename: &str) {

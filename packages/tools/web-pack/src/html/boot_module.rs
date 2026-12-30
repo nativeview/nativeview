@@ -5,9 +5,8 @@ use std::path::Path;
 
 use nativeview_web_delivery::manifest::{AssetRecord, JsFallbackAssets};
 
-use crate::PackError;
-use crate::compress::{content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars};
-use crate::pack::join_rel;
+use crate::cache::CacheStats;
+use crate::pack::{AssetWriter, PackError};
 
 /// Renders a compact ES module boot wrapper (`~250–350 B`) that:
 /// - In dual mode (`wasm_entry_specifier: Some(...)`): dynamically imports the packed WASM entry
@@ -103,7 +102,6 @@ pub fn render_js_fallback_boot_module(
 
 /// Emits the hashed boot wrapper module `<assets_subdir>/<lib_stem>.boot.<12hex>.js` (plus
 /// optional `.br`/`.gz` sidecars and `sha384-` SRI) and returns its [`AssetRecord`].
-#[allow(clippy::too_many_arguments)]
 pub fn emit_js_fallback_boot_module(
     out_dir: &Path,
     assets_subdir: &str,
@@ -114,22 +112,9 @@ pub fn emit_js_fallback_boot_module(
     emit_sri: bool,
 ) -> Result<AssetRecord, PackError> {
     let code = render_js_fallback_boot_module(wasm_entry_specifier, fallback);
-    let bytes = code.as_bytes();
-    let hash = content_hash_12(bytes);
-    let filename = hashed_filename(&format!("{lib_stem}.boot"), &hash, "js");
-    let rel_path = join_rel(assets_subdir.trim_matches('/'), &filename);
-    let out_path = out_dir.join(&rel_path);
-    let sizes = write_asset_with_sidecars(&out_path, bytes, precompress)
-        .map_err(|e| PackError::Message(format!("failed to write {}: {e}", out_path.display())))?;
-    let integrity = emit_sri.then(|| sri_sha384(bytes));
-    Ok(AssetRecord {
-        path: rel_path,
-        hash,
-        raw_bytes: sizes.raw_bytes,
-        gz_bytes: sizes.gz_bytes,
-        br_bytes: sizes.br_bytes,
-        integrity,
-    })
+    let mut stats = CacheStats::default();
+    AssetWriter::new(out_dir, assets_subdir, precompress, emit_sri, None, &mut stats)
+        .emit(&format!("{lib_stem}.boot"), "js", code.as_bytes())
 }
 
 pub(crate) fn asset_filename(rel_path: &str) -> &str {

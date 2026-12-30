@@ -1,5 +1,5 @@
 //! Build-time responsive image resizing and format variant generation (original + WebP + optional
-//! AVIF), content-hashed with `xxh64`, cached via [`BuildCache`], and registered in
+//! AVIF), content-hashed with `xxh64`, cached via [`BuildCache`](crate::cache::BuildCache), and registered in
 //! [`AssetManifest::images`].
 
 pub mod codec;
@@ -14,9 +14,9 @@ use std::path::{Path, PathBuf};
 use nativeview_web_delivery::manifest::{ImageVariantRecord, ResponsiveImageRecord};
 
 use crate::PackError;
-use crate::cache::{BuildCache, CacheStats, step_cache_key};
+use crate::cache::step_cache_key;
 use crate::compress::{content_hash_12, hashed_filename};
-use crate::pack::join_rel;
+use crate::pack::AssetWriter;
 pub use codec::{
     ImageDecodeLimits, RgbaFrame, decode_jpeg, decode_png, encode_jpeg, encode_png,
     resize_box_average,
@@ -177,18 +177,13 @@ pub fn scaled_height_for_width(src_w: u32, src_h: u32, target_w: u32) -> u32 {
     (num / u64::from(src_w)).max(1) as u32
 }
 
-/// Packs responsive image variants for all `images` into `out_dir/assets_subdir`, consulting
-/// `cache` to avoid re-encoding unchanged inputs, and returns the map registered in
-/// `AssetManifest::images`.
-#[allow(clippy::too_many_arguments)]
+/// Packs responsive image variants for all `images` with `writer`, whose cache avoids re-encoding
+/// unchanged inputs, and returns the map registered in `AssetManifest::images`.
 pub fn pack_image_assets(
     images: &[ImageSourceInput],
-    out_dir: &Path,
-    assets_subdir: &str,
     config: &ImagePipelineConfig,
     encoders: Option<&ImageVariantEncoders<'_>>,
-    cache: Option<&BuildCache>,
-    stats: &mut CacheStats,
+    writer: &mut AssetWriter<'_>,
     warnings: &mut Vec<String>,
 ) -> Result<BTreeMap<String, ResponsiveImageRecord>, PackError> {
     if images.is_empty() {
@@ -284,7 +279,7 @@ pub fn pack_image_assets(
 
             // 1. Original format variant (PNG or JPEG).
             let orig_fp = format!("v1|orig|fmt={}|w={w}|h={h}|q={quality}", src_fmt.ext());
-            let orig_bytes = cached_or_encode(cache, stats, &source_bytes, &orig_fp, || {
+            let orig_bytes = cached_or_encode(writer, &source_bytes, &orig_fp, || {
                 let frame = get_or_resize(&decoded, &mut resized, w, h)?;
                 match src_fmt {
                     SourceRasterFormat::Png => encode_png(frame),
@@ -296,8 +291,7 @@ pub fn pack_image_assets(
                 cached_png_for_tools = Some(orig_bytes.clone());
             }
             let orig_rec = write_variant_file(
-                out_dir,
-                assets_subdir,
+                writer,
                 &stem,
                 w,
                 h,
@@ -312,14 +306,13 @@ pub fn pack_image_assets(
             if config.emit_webp {
                 if let Some(enc) = custom_webp {
                     let webp_fp = format!("v1|webp|w={w}|h={h}|q={quality}|eng=custom:{custom_fp}");
-                    let webp_bytes = cached_or_encode(cache, stats, &source_bytes, &webp_fp, || {
+                    let webp_bytes = cached_or_encode(writer, &source_bytes, &webp_fp, || {
                         let frame = get_or_resize(&decoded, &mut resized, w, h)?;
                         enc(frame, quality)
                     })
                     .map_err(PackError::Message)?;
                     variants.push(write_variant_file(
-                        out_dir,
-                        assets_subdir,
+                        writer,
                         &stem,
                         w,
                         h,
@@ -329,7 +322,7 @@ pub fn pack_image_assets(
                     )?);
                 } else if let (Some(bin), Some(ref fp)) = (cwebp_bin, cwebp_fp.as_ref()) {
                     let webp_fp = format!("v1|webp|w={w}|h={h}|q={quality}|eng=cwebp:{fp}");
-                    let webp_res = cached_or_encode(cache, stats, &source_bytes, &webp_fp, || {
+                    let webp_res = cached_or_encode(writer, &source_bytes, &webp_fp, || {
                         let frame = get_or_resize(&decoded, &mut resized, w, h)?;
                         let png_in = match cached_png_for_tools {
                             Some(ref bytes) => bytes.clone(),
@@ -347,8 +340,7 @@ pub fn pack_image_assets(
                         && webp_bytes.len() < orig_bytes.len()
                     {
                         variants.push(write_variant_file(
-                            out_dir,
-                            assets_subdir,
+                            writer,
                             &stem,
                             w,
                             h,
@@ -370,14 +362,13 @@ pub fn pack_image_assets(
             if config.emit_avif {
                 if let Some(enc) = custom_avif {
                     let avif_fp = format!("v1|avif|w={w}|h={h}|q={quality}|eng=custom:{custom_fp}");
-                    let avif_bytes = cached_or_encode(cache, stats, &source_bytes, &avif_fp, || {
+                    let avif_bytes = cached_or_encode(writer, &source_bytes, &avif_fp, || {
                         let frame = get_or_resize(&decoded, &mut resized, w, h)?;
                         enc(frame, quality)
                     })
                     .map_err(PackError::Message)?;
                     variants.push(write_variant_file(
-                        out_dir,
-                        assets_subdir,
+                        writer,
                         &stem,
                         w,
                         h,
@@ -387,7 +378,7 @@ pub fn pack_image_assets(
                     )?);
                 } else if let (Some(bin), Some(ref fp)) = (avifenc_bin, avifenc_fp.as_ref()) {
                     let avif_fp = format!("v1|avif|w={w}|h={h}|q={quality}|eng=avifenc:{fp}");
-                    let avif_res = cached_or_encode(cache, stats, &source_bytes, &avif_fp, || {
+                    let avif_res = cached_or_encode(writer, &source_bytes, &avif_fp, || {
                         let frame = get_or_resize(&decoded, &mut resized, w, h)?;
                         let png_in = match cached_png_for_tools {
                             Some(ref bytes) => bytes.clone(),
@@ -404,8 +395,7 @@ pub fn pack_image_assets(
                         && avif_bytes.len() < orig_bytes.len()
                     {
                         variants.push(write_variant_file(
-                            out_dir,
-                            assets_subdir,
+                            writer,
                             &stem,
                             w,
                             h,
@@ -454,19 +444,18 @@ fn get_or_resize<'a>(
 }
 
 fn cached_or_encode(
-    cache: Option<&BuildCache>,
-    stats: &mut CacheStats,
+    writer: &mut AssetWriter<'_>,
     source_bytes: &[u8],
     fingerprint: &str,
     encode: impl FnOnce() -> Result<Vec<u8>, String>,
 ) -> Result<Vec<u8>, String> {
-    if let Some(c) = cache {
+    if let Some(c) = writer.cache {
         let key = step_cache_key("img", source_bytes, fingerprint);
         if let Some(hit) = c.get("img", &key) {
-            stats.image_hits += 1;
+            writer.stats.image_hits += 1;
             return Ok(hit);
         }
-        stats.image_misses += 1;
+        writer.stats.image_misses += 1;
         let fresh = encode()?;
         let _ = c.put("img", &key, &fresh);
         return Ok(fresh);
@@ -474,10 +463,8 @@ fn cached_or_encode(
     encode()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn write_variant_file(
-    out_dir: &Path,
-    assets_subdir: &str,
+    writer: &mut AssetWriter<'_>,
     stem: &str,
     width: u32,
     height: u32,
@@ -486,20 +473,9 @@ fn write_variant_file(
     bytes: &[u8],
 ) -> Result<ImageVariantRecord, PackError> {
     let hash = content_hash_12(bytes);
-    let filename = hashed_filename(&format!("{stem}-{width}w"), &hash, ext);
-    let rel_path = join_rel(assets_subdir, &filename);
-    let out_path = out_dir.join(&rel_path);
-    if let Some(parent) = out_path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent).map_err(|e| {
-            PackError::Message(format!("failed to create '{}': {e}", parent.display()))
-        })?;
-    }
-    crate::cache::write_if_changed(&out_path, bytes)
-        .map_err(|e| PackError::Message(format!("failed to write '{}': {e}", out_path.display())))?;
+    let name = hashed_filename(&format!("{stem}-{width}w"), &hash, ext);
     Ok(ImageVariantRecord {
-        path: rel_path,
+        path: writer.emit_named(&name, bytes)?,
         hash,
         width,
         height,

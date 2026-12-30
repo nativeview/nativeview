@@ -6,7 +6,8 @@ use nativeview_web_delivery::font::{
     DEFAULT_FONT_STYLE, DEFAULT_FONT_WEIGHT, FontAssetRecord, FontDelivery, FontDisplay,
     font_format_for_ext,
 };
-use nativeview_web_delivery::manifest::AssetRecord;
+
+use crate::pack::{AssetWriter, PackError};
 
 /// Input specification for a web font face packed by [`crate::pack_web_bundle`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,22 +59,12 @@ impl FontAssetSpec {
 /// Packs declared web fonts: critical `.woff2` fonts at or below `inline_font_max_bytes` are
 /// base64-inlined into `<style data-nv-fonts>` (`font-display: block` by default, zero preload);
 /// larger or non-critical fonts are emitted as content-hashed immutable external files.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn pack_font_assets(
     fonts: &[FontAssetSpec],
-    out_dir: &std::path::Path,
-    assets_subdir: &str,
     inline_font_max_bytes: usize,
-    precompress: bool,
-    emit_sri: bool,
-    cache: Option<&crate::cache::BuildCache>,
-    stats: &mut crate::cache::CacheStats,
-) -> Result<Vec<FontAssetRecord>, String> {
+    writer: &mut AssetWriter<'_>,
+) -> Result<Vec<FontAssetRecord>, PackError> {
     use base64::Engine as _;
-
-    use crate::compress::{
-        content_hash_12, hashed_filename, sri_sha384, write_asset_with_sidecars_cached,
-    };
 
     let mut records = Vec::with_capacity(fonts.len());
     for spec in fonts {
@@ -117,34 +108,13 @@ pub(crate) fn pack_font_assets(
                     spec.display.unwrap_or(FontDisplay::Block),
                 )
             } else {
-                let hash = content_hash_12(&bytes);
-                let hashed_name = hashed_filename(stem, &hash, ext);
-                let rel_path = if assets_subdir.is_empty() {
-                    hashed_name
+                let asset = if fmt.already_compressed {
+                    writer.emit_compressed(stem, ext, &bytes)?
                 } else {
-                    format!("{assets_subdir}/{hashed_name}")
+                    writer.emit(stem, ext, &bytes)?
                 };
-                let out_path = out_dir.join(&rel_path);
-                let sizes = write_asset_with_sidecars_cached(
-                    &out_path,
-                    &bytes,
-                    precompress && !fmt.already_compressed,
-                    cache,
-                    stats,
-                )
-                .map_err(|e| format!("failed to write {}: {e}", out_path.display()))?;
-                let integrity = emit_sri.then(|| sri_sha384(&bytes));
                 (
-                    FontDelivery::External {
-                        asset: AssetRecord {
-                            path: rel_path,
-                            hash,
-                            raw_bytes: sizes.raw_bytes,
-                            gz_bytes: sizes.gz_bytes,
-                            br_bytes: sizes.br_bytes,
-                            integrity,
-                        },
-                    },
+                    FontDelivery::External { asset },
                     spec.display.unwrap_or(FontDisplay::Optional),
                 )
             };

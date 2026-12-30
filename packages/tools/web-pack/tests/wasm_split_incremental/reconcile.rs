@@ -1,4 +1,4 @@
-//! Regression tests for `published::reconcile`, strict-budget reconciliation, `.dcb` and
+//! Regression tests for the inventory of published files, strict-budget reconciliation, `.dcb` and
 //! `WasmDebugInfo::SourceMap` pruning, live sidecar protection, and directory/symlink safety.
 
 use std::fs;
@@ -274,9 +274,18 @@ fn moving_asset_to_chunks_or_extra_assets_preserves_live_sidecars_and_prunes_whe
     opts.cache_dir = Some(root.join("cache"));
     opts.precompress = true;
 
-    // 1. Entry moves into `manifest.chunks` with precompress=true -> raw + .br + .gz stay live.
-    let p1 = pack_web_bundle(&BundleInput::js_only(first_js.clone()), &opts).expect("p1");
-    let first_path = p1.manifest.entry.path.clone();
+    // 1. An asset moves into `manifest.chunks` with precompress=true -> raw + .br + .gz stay live.
+    let emitted_first = root.join("first.js");
+    let cold = PackOptions::dev(root.join("cold"));
+    let entry = pack_web_bundle(&BundleInput::js_only(first_js.clone()), &cold).expect("cold");
+    fs::copy(cold.out_dir.join(&entry.manifest.entry.path), &emitted_first).expect("copy");
+    let mut as_asset = BundleInput::js_only(second_js.clone());
+    as_asset.extra_assets.push(ExtraAssetInput {
+        logical_path: "first.js".to_owned(),
+        source_path: emitted_first,
+    });
+    let p1 = pack_web_bundle(&as_asset, &opts).expect("p1");
+    let first_path = p1.manifest.assets["first.js"].path.clone();
 
     let mut moved_to_chunk = BundleInput::js_only(second_js.clone());
     moved_to_chunk.chunks.push(first_js.clone());
@@ -352,7 +361,7 @@ fn moving_asset_to_chunks_or_extra_assets_preserves_live_sidecars_and_prunes_whe
 }
 
 #[test]
-fn strict_budget_failure_still_reconciles_so_next_passing_build_leaves_no_orphans() {
+fn files_of_strict_budget_failures_are_tracked_so_the_next_passing_build_leaves_no_orphans() {
     // Subcase A: passing v1 -> failing strict-budget v2 -> passing v3 leaves zero v1/v2 orphans.
     {
         let tmp = tempfile::tempdir().expect("tempdir");

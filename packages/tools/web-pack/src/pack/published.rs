@@ -1,284 +1,329 @@
-//! Ownership of published outputs is scoped to the destination (or explicit `cache_scope`).
-//! A single build cache can serve many output directories, including packs without a public
-//! asset manifest.
+//! Which files earlier builds wrote to a destination, so that a later one can remove those it
+//! replaced.
+//!
+//! One build cache serves many destinations, also those without a public asset manifest. Each
+//! canonical asset directory (or explicit `cache_scope`) has one inventory outside of it, with a
+//! list of files per bundle. A name is recorded before its file is written, and only a successful
+//! build removes anything: whatever a failed or killed build leaves behind belongs to the next
+//! successful one, and the files of the last successful build stay until then.
 
-use std::collections::BTreeSet;
-use std::fs;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fs::{self, File};
 use std::hash::Hash;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use nativeview_hash::{Xxh64Hasher, const_id};
-use nativeview_web_delivery::manifest::{AssetManifest, AssetRecord};
-use serde::{Deserialize, Serialize};
 
 use super::bundle_scope_key;
-use crate::cache::{BuildCache, read_regular, write_if_changed};
-use crate::hosting::manifest_asset_records;
+use crate::cache::{
+    BuildCache, is_directory, read_regular, remove_entry, store_if_changed, temporary_target,
+};
 
-#[derive(Serialize, Deserialize)]
-struct Inventory {
-    files: BTreeSet<String>,
-    checksum: u64,
-}
+const STEP: &str = "split-outputs";
 
-fn checksum(key: &str, files: &BTreeSet<String>) -> u64 {
-    let mut hash = Xxh64Hasher::new(const_id("split-outputs"));
-    (key, files).hash(&mut hash);
+type Bundles = BTreeMap<String, BTreeSet<String>>;
+
+fn checksum(key: &str, bundles: &Bundles) -> u64 {
+    let mut hash = Xxh64Hasher::new(const_id(STEP));
+    (key, bundles).hash(&mut hash);
     hash.digest()
 }
 
-/// Keep a compact inventory outside the public directory. Never use an old manifest path for
-/// deletion. Only immediate, content-named children of the current asset directory are eligible.
-pub(super) fn reconcile(
-    cache: &BuildCache,
-    dir: &Path,
-    assets_subdir: &str,
-    cache_scope: Option<&str>,
-    manifest: &AssetManifest,
-) -> io::Result<()> {
-    let dir = dir.canonicalize()?;
-    let key = bundle_scope_key("split-outputs", &dir, assets_subdir, cache_scope, "")?;
-    let inventory = cache
-        .root()
-        .join("split-outputs")
-        .join(format!("{key}.json"));
-    let old = read_regular(&inventory)
-        .and_then(|raw| serde_json::from_slice::<Inventory>(&raw).ok())
-        .filter(|old| checksum(&key, &old.files) == old.checksum)
-        .map(|old| old.files)
-        .unwrap_or_default();
-
-    let mut current = BTreeSet::new();
-    {
-        let maps = manifest.assets.iter().filter_map(|(key, record)| {
-            (key.ends_with(".wasm.map") && record.path.ends_with(".wasm.map")).then_some(record)
-        });
-        for record in manifest
-            .code_records()
-            .map(|(_, record)| record)
-            .chain(manifest.wasm_chunks.values())
-            .chain(maps)
-        {
-            remember(&mut current, record);
-        }
-        for dict in &manifest.dictionaries {
-            remember_path(&mut current, &dict.dcb_path);
-        }
-    }
-
-    // Protect every file currently referenced anywhere in `manifest`, including `.br`/`.gz`
-    // sidecars iff that record actually carries them (so disabling `precompress` still prunes
-    // stale sidecars while assets moved into `chunks`, `assets`, etc. keep their live sidecars).
-    let mut live = BTreeSet::new();
-    for record in manifest_asset_records(manifest) {
-        remember(&mut live, record);
-    }
-    for dict in &manifest.dictionaries {
-        remember_path(&mut live, &dict.dcb_path);
-    }
-    for img in manifest.images.values() {
-        remember_path(&mut live, &img.fallback_path);
-        for variant in &img.variants {
-            remember_path(&mut live, &variant.path);
-        }
-    }
-
-    for file in old.difference(&current) {
-        if !is_output(file) || live.contains(file) {
-            continue;
-        }
-        let path = dir.join(file);
-        if !fs::symlink_metadata(&path).is_ok_and(|m| !m.is_dir()) {
-            continue;
-        }
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
-        }
-    }
-    let snapshot = Inventory {
-        checksum: checksum(&key, &current),
-        files: current,
-    };
-    write_if_changed(&inventory, &serde_json::to_vec(&snapshot)?)?;
-    Ok(())
+pub(super) struct Published {
+    dir: PathBuf,
+    inventory: PathBuf,
+    key: String,
+    /// Entry file name. Bundles in one directory never remove each other's files.
+    bundle: String,
+    /// Files that may exist, as recorded on disk.
+    bundles: Bundles,
+    /// Files of the current build.
+    current: BTreeSet<String>,
+    failure: Option<io::Error>,
+    scratch: PathBuf,
+    /// Another build must neither change the inventory nor remove files that this one relies on.
+    _lock: File,
 }
 
-fn remember(names: &mut BTreeSet<String>, record: &AssetRecord) {
-    if let Some(name) = filename(&record.path) {
-        names.insert(name.to_owned());
-        if record.br_bytes.is_some() {
-            names.insert(format!("{name}.br"));
+impl Published {
+    /// Waits for other builds of the same destination and loads its inventory.
+    pub(super) fn open(
+        cache: &BuildCache,
+        dir: &Path,
+        assets_subdir: &str,
+        cache_scope: Option<&str>,
+        bundle: &str,
+    ) -> io::Result<Self> {
+        let dir = dir.canonicalize()?;
+        let key = bundle_scope_key(STEP, &dir, assets_subdir, cache_scope, "")?;
+        let lock = cache.lock(&key)?;
+        let inventory = cache.root().join(STEP).join(format!("{key}.json"));
+        let bundles = read_regular(&inventory)
+            .and_then(|raw| serde_json::from_slice::<(Bundles, u64)>(&raw).ok())
+            .filter(|(bundles, sum)| checksum(&key, bundles) == *sum)
+            .map(|(bundles, _)| bundles)
+            .filter(|bundles| bundles.values().flatten().all(|name| is_file_name(name)))
+            .unwrap_or_default();
+        let scratch = cache.root().join("scratch").join(&key);
+        remove_entry(&scratch)?;
+        Ok(Self {
+            dir,
+            inventory,
+            key,
+            bundle: bundle.to_owned(),
+            bundles,
+            current: BTreeSet::new(),
+            failure: None,
+            scratch,
+            _lock: lock,
+        })
+    }
+
+    /// Records files of this build. Call it before they are written.
+    pub(super) fn add(&mut self, names: impl IntoIterator<Item = String>) {
+        let owned = self.bundles.entry(self.bundle.clone()).or_default();
+        let known = owned.len();
+        for name in names {
+            owned.insert(name.clone());
+            self.current.insert(name);
         }
-        if record.gz_bytes.is_some() {
-            names.insert(format!("{name}.gz"));
+        if owned.len() > known && self.failure.is_none() {
+            self.failure = self.save().err();
         }
     }
-}
 
-fn remember_path(names: &mut BTreeSet<String>, path: &str) {
-    if let Some(name) = filename(path) {
-        names.insert(name.to_owned());
+    /// A directory outside of the destination for this build only. The next build clears what a
+    /// killed one leaves in it.
+    pub(super) fn scratch_dir(&self) -> Option<&Path> {
+        fs::create_dir_all(&self.scratch).ok().map(|()| self.scratch.as_path())
+    }
+
+    /// Removes what the finished build replaced. A file that cannot be removed now is tried again
+    /// by the next build.
+    pub(super) fn finish(mut self) -> io::Result<()> {
+        if let Some(failure) = self.failure.take() {
+            return Err(failure);
+        }
+        let current = std::mem::take(&mut self.current);
+        let owned = self.bundles.insert(self.bundle.clone(), current).unwrap_or_default();
+        // `Logo.<hash>.svg` and `logo.<hash>.svg` are one file on macOS and Windows.
+        let live: HashSet<String> =
+            self.bundles.values().flatten().map(|name| name.to_lowercase()).collect();
+
+        let mut stale: Vec<_> =
+            owned.iter().filter(|name| !live.contains(&name.to_lowercase())).cloned().collect();
+        for entry in fs::read_dir(&self.dir)? {
+            // The lock excludes a running writer of an owned file.
+            if let Some(name) = entry?.file_name().to_str()
+                && temporary_target(name).is_some_and(|file| owned.contains(file))
+            {
+                stale.push(name.to_owned());
+            }
+        }
+        let mut result = Ok(());
+        for name in stale {
+            let path = self.dir.join(&name);
+            if is_directory(&path) {
+                continue;
+            }
+            match fs::remove_file(&path) {
+                Err(err) if err.kind() != io::ErrorKind::NotFound => {
+                    self.bundles.entry(self.bundle.clone()).or_default().insert(name);
+                    result = Err(err);
+                }
+                _ => {}
+            }
+        }
+        self.save()?;
+        result
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let inventory = (&self.bundles, checksum(&self.key, &self.bundles));
+        store_if_changed(&self.inventory, &serde_json::to_vec(&inventory)?)
     }
 }
 
-fn filename(path: &str) -> Option<&str> {
-    path.rsplit('/').next().filter(|name| !name.is_empty())
+impl Drop for Published {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.scratch);
+    }
 }
 
-fn is_hex12(s: &str) -> bool {
-    s.len() == 12 && s.bytes().all(|c| c.is_ascii_hexdigit())
-}
-
-fn is_output(file: &str) -> bool {
-    if file.contains(['/', '\\', ':', '\0']) {
-        return false;
-    }
-    if let Some(without_ext) = file.strip_suffix(".dcb") {
-        return without_ext
-            .rsplit_once('.')
-            .and_then(|(rest, dict_hash)| {
-                is_hex12(dict_hash).then(|| rest.rsplit_once('.')).flatten()
-            })
-            .is_some_and(|(stem, wasm_hash)| !stem.is_empty() && is_hex12(wasm_hash));
-    }
-    let base = file
-        .strip_suffix(".br")
-        .or_else(|| file.strip_suffix(".gz"))
-        .unwrap_or(file);
-    [".wasm", ".js", ".wasm.map"].iter().any(|extension| {
-        base.strip_suffix(extension)
-            .and_then(|stem| stem.rsplit_once('.'))
-            .is_some_and(|(stem, hash)| !stem.is_empty() && is_hex12(hash))
-    })
+/// `true` if joining `name` to a directory names an entry of that directory on this platform.
+fn is_file_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(only)) if only == name)
+        && components.next().is_none()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nativeview_web_delivery::font::{FontAssetRecord, FontDelivery};
-    use nativeview_web_delivery::manifest::{DictionaryRecord, JsFallbackAssets};
 
-    fn make_record(name: &str, compressed: bool) -> AssetRecord {
-        AssetRecord {
-            path: format!("assets/{name}"),
-            hash: "012345abcdef".to_owned(),
-            raw_bytes: 16,
-            gz_bytes: compressed.then_some(10),
-            br_bytes: compressed.then_some(8),
-            integrity: None,
+    struct Destination {
+        tmp: tempfile::TempDir,
+        cache: BuildCache,
+    }
+
+    impl Destination {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().expect("tempdir");
+            fs::create_dir(tmp.path().join("assets")).expect("assets");
+            let cache = BuildCache::new(tmp.path().join("cache"));
+            Self { tmp, cache }
+        }
+
+        fn dir(&self) -> PathBuf {
+            self.tmp.path().join("assets")
+        }
+
+        fn open(&self, bundle: &str) -> Published {
+            Published::open(&self.cache, &self.dir(), "assets", None, bundle).expect("open")
+        }
+
+        /// A build that writes `names`.
+        fn build(&self, bundle: &str, names: &[&str]) {
+            let mut published = self.open(bundle);
+            for name in names {
+                published.add([(*name).to_owned()]);
+                fs::write(self.dir().join(name), b"content").expect("output");
+            }
+            published.finish().expect("finish");
+        }
+
+        fn files(&self) -> Vec<String> {
+            let mut names: Vec<_> = fs::read_dir(self.dir())
+                .expect("assets")
+                .map(|entry| entry.expect("entry").file_name().into_string().expect("UTF-8"))
+                .collect();
+            names.sort();
+            names
+        }
+
+        fn inventory(&self) -> PathBuf {
+            let mut entries = fs::read_dir(self.tmp.path().join("cache").join(STEP)).expect("dir");
+            let path = entries.next().expect("inventory").expect("entry").path();
+            assert!(entries.next().is_none());
+            path
         }
     }
 
-    fn write_with_sidecars(dir: &Path, name: &str) {
-        fs::write(dir.join(name), b"raw").expect("raw");
-        fs::write(dir.join(format!("{name}.br")), b"br").expect("br");
-        fs::write(dir.join(format!("{name}.gz")), b"gz").expect("gz");
+    #[test]
+    fn only_successful_builds_remove_files_and_only_their_own() {
+        let destination = Destination::new();
+        fs::write(destination.dir().join("manual.js"), b"manual").expect("manual");
+        destination.build("a.js", &["a1.js", "a1.js.br", "both.css"]);
+        destination.build("b.js", &["b1.js", "both.css"]);
+
+        let mut failed = destination.open("a.js");
+        failed.add(["a2.js".to_owned(), "a2.js.br".to_owned()]);
+        fs::write(destination.dir().join("a2.js"), b"partial").expect("partial");
+        drop(failed);
+        assert_eq!(
+            destination.files(),
+            ["a1.js", "a1.js.br", "a2.js", "b1.js", "both.css", "manual.js"]
+        );
+
+        destination.build("a.js", &["a3.js"]);
+        assert_eq!(destination.files(), ["a3.js", "b1.js", "both.css", "manual.js"]);
+        destination.build("b.js", &["b2.js"]);
+        assert_eq!(destination.files(), ["a3.js", "b2.js", "manual.js"]);
     }
 
     #[test]
-    fn only_a_single_hashed_asset_filename_can_be_pruned() {
-        for name in [
-            "chunk_abc.012345abcdef.wasm",
-            "loader.012345abcdef.js.br",
-            "shared_11112222.012345abcdef.wasm.map.gz",
-            "app.012345abcdef.fedcba987654.dcb",
-            "my.app.012345abcdef.fedcba987654.dcb",
-        ] {
-            assert!(is_output(name), "expected {name} to be recognized");
-            for prefix in ["../", "..\\", "/outside/", "C:", "nested/"] {
-                assert!(!is_output(&format!("{prefix}{name}")));
+    fn a_crash_between_write_and_rename_leaves_nothing_behind() {
+        let destination = Destination::new();
+        let mut killed = destination.open("a.js");
+        killed.add(["a1.js".to_owned()]);
+        drop(killed);
+        for name in [".a1.js.tmp-7-1", ".other.js.tmp-7-1"] {
+            fs::write(destination.dir().join(name), b"partial").expect("partial");
+        }
+        destination.build("a.js", &["a2.js"]);
+        assert_eq!(destination.files(), [".other.js.tmp-7-1", "a2.js"]);
+    }
+
+    #[test]
+    fn scratch_files_never_outlive_the_next_build() {
+        let destination = Destination::new();
+        let killed = destination.open("a.js");
+        let scratch = killed.scratch_dir().expect("scratch").to_owned();
+        assert!(!scratch.starts_with(destination.dir().canonicalize().expect("assets")));
+        fs::write(scratch.join("opt.wasm"), b"partial").expect("partial");
+        drop(killed);
+        assert!(scratch.join("opt.wasm").exists());
+
+        let next = destination.open("a.js");
+        assert!(!scratch.exists());
+        assert!(next.scratch_dir().is_some());
+        next.finish().expect("finish");
+        assert!(!scratch.exists());
+    }
+
+    /// Windows cannot create such a file.
+    #[cfg(unix)]
+    #[test]
+    fn separators_of_other_platforms_do_not_end_the_tracking() {
+        let destination = Destination::new();
+        destination.build("a.js", &["12:30.css", "back\\slash.css"]);
+        destination.build("a.js", &["a2.js"]);
+        assert_eq!(destination.files(), ["a2.js"]);
+    }
+
+    #[test]
+    fn a_directory_at_an_owned_name_is_not_ours() {
+        let destination = Destination::new();
+        destination.build("a.js", &["a1.js"]);
+        fs::remove_file(destination.dir().join("a1.js")).expect("remove");
+        fs::create_dir(destination.dir().join("a1.js")).expect("directory");
+        destination.build("a.js", &["a2.js"]);
+        assert_eq!(destination.files(), ["a1.js", "a2.js"]);
+    }
+
+    #[test]
+    fn an_unchanged_build_does_not_rewrite_the_inventory() {
+        let destination = Destination::new();
+        destination.build("a.js", &["a1.js", "a1.js.br"]);
+        let inventory = destination.inventory();
+        fs::File::options()
+            .write(true)
+            .open(&inventory)
+            .expect("open")
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .expect("backdate");
+        destination.build("a.js", &["a1.js", "a1.js.br"]);
+        let modified = inventory.metadata().expect("metadata").modified().expect("mtime");
+        assert_eq!(modified, std::time::SystemTime::UNIX_EPOCH);
+    }
+
+    #[test]
+    fn a_damaged_or_forged_inventory_never_deletes_a_file() {
+        let mut names = vec!["../victim", "/victim", "", "..", ".", "./victim", "nested/victim"];
+        if cfg!(windows) {
+            names.extend(["..\\victim", "C:victim"]);
+        }
+        for forged in names {
+            let destination = Destination::new();
+            let victim = destination.tmp.path().join("victim");
+            fs::write(&victim, b"keep").expect("victim");
+            destination.build("a.js", &["a1.js"]);
+            let inventory = destination.inventory();
+            let key = inventory.file_stem().and_then(|stem| stem.to_str()).expect("key").to_owned();
+            let bundles = Bundles::from([(
+                "a.js".to_owned(),
+                BTreeSet::from(["a1.js".to_owned(), forged.to_owned()]),
+            )]);
+            let valid = checksum(&key, &bundles);
+            for checksum in [valid, valid ^ 1] {
+                let raw = serde_json::to_vec(&(&bundles, checksum)).expect("json");
+                fs::write(&inventory, raw).expect("forge");
+                fs::write(destination.dir().join("a1.js"), b"content").expect("output");
+                destination.build("a.js", &["a2.js"]);
+                assert_eq!(fs::read(&victim).expect("victim"), b"keep");
+                assert_eq!(destination.files(), ["a1.js", "a2.js"], "{forged}");
             }
         }
-        for other in [
-            "unrelated.wasm",
-            "app.012345abcdef.txt",
-            "app.01234.wasm",
-            "assets.manifest.json",
-            "app.012345abcdef.dcb",
-            ".012345abcdef.fedcba987654.dcb",
-            "app.012345abcdef.fedcba987654.dcb.br",
-            "app.012345abcdef.fedcba987654.dcb.gz",
-            "app.012345abcdef.short.dcb",
-        ] {
-            assert!(!is_output(other), "expected {other} to be rejected");
-        }
-    }
-
-    #[test]
-    fn live_sidecars_are_protected_across_all_manifest_sections_and_pruned_when_uncompressed() {
-        let tmp = tempfile::tempdir().expect("tempdir");
-        let assets = tmp.path().join("assets");
-        fs::create_dir_all(&assets).expect("assets");
-        let cache = BuildCache::new(tmp.path().join("cache"));
-
-        let fallback_name = "shim.012345abcdef.js";
-        let font_name = "font.012345abcdef.js";
-        let extra_name = "extra.012345abcdef.wasm";
-        let dcb_name = "app.012345abcdef.fedcba987654.dcb";
-        for name in ["entry.012345abcdef.js", fallback_name, font_name, extra_name] {
-            write_with_sidecars(&assets, name);
-        }
-        fs::write(assets.join(dcb_name), b"dcb").expect("dcb");
-
-        // Build 1 owns all of them as entry/chunks/wasm/dictionaries with precompression.
-        let mut m1 = AssetManifest::new(make_record("entry.012345abcdef.js", true));
-        m1.chunks = vec![
-            make_record(fallback_name, true),
-            make_record(font_name, true),
-        ];
-        m1.wasm = Some(make_record(extra_name, true));
-        m1.dictionaries.push(DictionaryRecord {
-            dict_sha256: "f".repeat(64),
-            dcb_path: format!("assets/{dcb_name}"),
-            dcb_bytes: 3,
-        });
-        reconcile(&cache, &assets, "assets", None, &m1).expect("reconcile 1");
-
-        // Build 2 moves them to js_fallback, external_font_assets, and manifest.assets:
-        // - fallback & font stay compressed -> raw + .br + .gz MUST survive.
-        // - extra turns uncompressed -> raw survives while stale .br + .gz MUST be pruned.
-        // - dcb stays in manifest.dictionaries -> MUST survive.
-        let mut m2 = AssetManifest::new(make_record("entry.012345abcdef.js", true));
-        m2.js_fallback = Some(JsFallbackAssets {
-            shim: make_record(fallback_name, true),
-            app: make_record("fb_app.012345abcdef.js", true),
-            shared: None,
-            chunks: Default::default(),
-        });
-        m2.fonts.push(FontAssetRecord {
-            family: "Test".to_owned(),
-            weight: "400".to_owned(),
-            style: "normal".to_owned(),
-            display: nativeview_web_delivery::font::FontDisplay::Swap,
-            mime: "font/woff2".to_owned(),
-            format: "woff2".to_owned(),
-            unicode_range: None,
-            critical: false,
-            delivery: FontDelivery::External {
-                asset: make_record(font_name, true),
-            },
-        });
-        m2.assets
-            .insert("vendor/extra.wasm".to_owned(), make_record(extra_name, false));
-        m2.dictionaries = m1.dictionaries.clone();
-        reconcile(&cache, &assets, "assets", None, &m2).expect("reconcile 2");
-
-        for kept in [
-            fallback_name,
-            &format!("{fallback_name}.br"),
-            &format!("{fallback_name}.gz"),
-            font_name,
-            &format!("{font_name}.br"),
-            &format!("{font_name}.gz"),
-            extra_name,
-            dcb_name,
-        ] {
-            assert!(assets.join(kept).is_file(), "expected {kept} to stay live");
-        }
-        assert!(!assets.join(format!("{extra_name}.br")).exists());
-        assert!(!assets.join(format!("{extra_name}.gz")).exists());
     }
 }

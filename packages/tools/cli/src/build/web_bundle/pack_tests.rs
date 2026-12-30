@@ -61,7 +61,8 @@ fn release_web_pack_emits_hashed_single_js_wasm_sidecars_manifest_and_preloaded_
     };
     let manifest =
         pack_release_web_pwa(&glue(&raw_dir, "demo_app"), &pwa_dir, None, "demo_app", &web_cfg, &[], None, None, true)
-            .expect("pack release pwa");
+            .expect("pack release pwa")
+            .manifest;
 
     assert!(!pwa_dir.join("pkg").exists());
     assert!(!pwa_dir.join("assets/snippets").exists());
@@ -181,7 +182,8 @@ fn dictionary_history_is_namespaced_per_app_lib_name() {
         None,
         true,
     )
-    .expect("pack alpha");
+    .expect("pack alpha")
+    .manifest;
     let m_b = pack_release_web_pwa(
         &glue(&raw_b, "app_beta"),
         &pwa_b,
@@ -193,7 +195,8 @@ fn dictionary_history_is_namespaced_per_app_lib_name() {
         None,
         true,
     )
-    .expect("pack beta");
+    .expect("pack beta")
+    .manifest;
 
     assert!(m_a.dictionaries.is_empty());
     assert!(
@@ -264,7 +267,8 @@ fn release_web_pack_wires_declared_web_fonts_into_manifest_html_and_headers() {
         None,
         true,
     )
-    .expect("pack release pwa with fonts");
+    .expect("pack release pwa with fonts")
+    .manifest;
 
     assert_eq!(manifest.fonts.len(), 2);
     assert!(manifest.fonts[0].is_inlined());
@@ -341,7 +345,8 @@ fn release_web_pack_resizes_declared_web_images_and_registers_manifest_variants(
         None,
         true,
     )
-    .expect("pack release pwa with images");
+    .expect("pack release pwa with images")
+    .manifest;
 
     let hero = manifest.images.get("images/hero.png").expect("hero in AssetManifest::images");
     assert_eq!((hero.intrinsic_width, hero.intrinsic_height), (120, 60));
@@ -417,7 +422,7 @@ fn release_web_pack_reuses_split_cache_and_bounds_inventory_across_ephemeral_sta
     write_fake_bindgen(&bindgen_1, "split_app");
     fs::write(bindgen_1.join("split_app_bg.wasm"), splittable_wasm(10, 20)).expect("wasm 1");
 
-    let m1 = pack_release_web_pwa(
+    let first = pack_release_web_pwa(
         &glue(&bindgen_1, "split_app"),
         &pwa_stage_1,
         Some(&publish_pwa),
@@ -429,7 +434,8 @@ fn release_web_pack_reuses_split_cache_and_bounds_inventory_across_ephemeral_sta
         false,
     )
     .expect("pack stage 1");
-    assert_eq!(m1.wasm_chunks.len(), 2);
+    assert_eq!(first.manifest.wasm_chunks.len(), 2);
+    assert_eq!((first.cache_stats.split_hits, first.cache_stats.split_misses), (0, 3));
 
     // Publish stage 1 into `dist/pwa` so `publish_pwa` DOES exist during Build 2.
     fs::rename(&pwa_stage_1, &publish_pwa).expect("publish pwa");
@@ -462,7 +468,7 @@ fn release_web_pack_reuses_split_cache_and_bounds_inventory_across_ephemeral_sta
     write_fake_bindgen(&bindgen_2, "split_app");
     fs::write(bindgen_2.join("split_app_bg.wasm"), splittable_wasm(10, 20)).expect("wasm 2");
 
-    let m2 = pack_release_web_pwa(
+    let second = pack_release_web_pwa(
         &glue(&bindgen_2, "split_app"),
         &pwa_stage_2,
         Some(&publish_pwa),
@@ -474,7 +480,9 @@ fn release_web_pack_reuses_split_cache_and_bounds_inventory_across_ephemeral_sta
         false,
     )
     .expect("pack stage 2");
-    assert_eq!(m1, m2);
+    assert_eq!(first.manifest, second.manifest);
+    // Identical bytes would keep their mtime after a miss too, so only the counters prove the hit.
+    assert_eq!((second.cache_stats.split_hits, second.cache_stats.split_misses), (3, 0));
 
     // Must hit the single stable `wasm-split` slot and single `split-outputs` inventory (zero leak).
     let split_slots_after: Vec<_> = fs::read_dir(cache_root.join("wasm-split"))
@@ -494,4 +502,144 @@ fn release_web_pack_reuses_split_cache_and_bounds_inventory_across_ephemeral_sta
             .expect("mtime");
         assert_eq!(mtime, old_time, "{name} should have been reused from split cache");
     }
+}
+
+/// Relative path (with `/`) and content of every file below `root`.
+fn staged_files(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let (mut files, mut stack) = (std::collections::BTreeMap::new(), vec![root.to_path_buf()]);
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("read stage") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let name = path.strip_prefix(root).expect("relative").to_str().expect("UTF-8");
+                files.insert(name.replace('\\', "/"), fs::read(&path).expect("staged file"));
+            }
+        }
+    }
+    files
+}
+
+#[test]
+fn release_extension_contains_every_file_its_manifest_names_and_loads_its_lazy_chunks() {
+    use crate::build::web_bundle::fallback::attach_dual_boot_to_release_manifest;
+    use nativeview_cli::manifest::WebImagesSection;
+    use nativeview_web_delivery::manifest::JsFallbackAssets;
+    use nativeview_web_pack::AssetWriter;
+    use nativeview_web_pack::cache::CacheStats;
+    use nativeview_web_pack::image_pipeline::{RgbaFrame, encode_png};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let (raw, web_src) = (tmp.path().join("raw"), tmp.path().join("web"));
+    let state_root = tmp.path().join("target");
+    for dir in [&raw, &web_src] {
+        fs::create_dir_all(dir).expect("mkdir");
+    }
+    fs::write(
+        raw.join("lazy_app.js"),
+        r#"export default async function init() {
+  const url = new URL("lazy_app_bg.wasm", import.meta.url);
+  const bytes = await (await fetch(url)).arrayBuffer();
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  return instance.exports;
+}
+"#,
+    )
+    .expect("glue");
+    let png = encode_png(&RgbaFrame { width: 8, height: 4, rgba: vec![200; 8 * 4 * 4] });
+    fs::write(web_src.join("hero.png"), png.expect("png")).expect("image");
+    let web_cfg = WebSection {
+        dictionaries: true,
+        images: Some(WebImagesSection {
+            widths: vec![4],
+            emit_webp: false,
+            emit_avif: false,
+            quality: 80,
+            sources: vec!["hero.png".to_owned()],
+        }),
+        ..WebSection::default()
+    };
+
+    // The second build also has a `.dcb` delta against the first.
+    let mut built = None;
+    for (stage, value) in [("pwa-1", 10), ("pwa-2", 11)] {
+        let pwa = tmp.path().join(stage);
+        fs::create_dir_all(&pwa).expect("stage");
+        fs::write(raw.join("lazy_app_bg.wasm"), splittable_wasm(value, 20)).expect("wasm");
+        let packed = pack_release_web_pwa(
+            &glue(&raw, "lazy_app"),
+            &pwa,
+            None,
+            "lazy_app",
+            &web_cfg,
+            &[web_src.as_path()],
+            Some(&state_root),
+            None,
+            false,
+        )
+        .expect("pack");
+        built = Some((pwa, packed.manifest));
+    }
+    let (pwa, manifest) = built.expect("two builds");
+    let wasm_entry = manifest.entry.path.clone();
+    let mut stats = CacheStats::default();
+    let mut writer = AssetWriter::new(&pwa, "assets", true, true, None, &mut stats);
+    let mut script = |stem: &str| writer.emit(stem, "js", stem.as_bytes()).expect("fallback");
+    let fallback = JsFallbackAssets {
+        shim: script("shim"),
+        app: script("lazy_app.fallback"),
+        shared: Some(script("shared")),
+        chunks: ["a", "b"].map(|id| (id.to_owned(), script(&format!("chunk_{id}")))).into(),
+    };
+    let manifest =
+        attach_dual_boot_to_release_manifest(manifest, &pwa, "lazy_app", &web_cfg, fallback)
+            .expect("dual boot");
+    assert_eq!(manifest.wasm_chunks.len(), 2);
+    assert!(!manifest.images.is_empty());
+
+    let ext = tmp.path().join("ext");
+    fs::create_dir_all(&ext).expect("ext");
+    let ext_cfg = WebExtensionSection {
+        name: Some("Lazy".into()),
+        popup: "popup.html".into(),
+        service_worker: "background.js".into(),
+        assets: Vec::new(),
+    };
+    stage_release_extension_assets(&pwa, &ext, &manifest, "lazy_app", &ext_cfg).expect("stage");
+
+    let mut staged = staged_files(&ext);
+    let raw_manifest = staged.remove(ASSET_MANIFEST_FILENAME).expect("manifest");
+    let shipped: AssetManifest = serde_json::from_slice(&raw_manifest).expect("parse");
+    let lazy = manifest.js_fallback.iter().flat_map(JsFallbackAssets::all_records);
+    for record in [&manifest.entry].into_iter().chain(&manifest.wasm).chain(lazy).chain(manifest.wasm_chunks.values()) {
+        assert!(staged.contains_key(&record.path), "{} is missing", record.path);
+    }
+    // Neither a missing file nor one that only a server could use.
+    let mut expected = staged_files(&pwa);
+    expected.retain(|path, _| shipped.file_paths().any(|named| named == path));
+    assert!(staged == expected, "{:?} != {:?}", staged.keys(), expected.keys());
+    assert!(shipped.file_paths().all(|path| staged.contains_key(path)));
+    assert!(!staged.keys().any(|path| [".br", ".gz", ".dcb"].iter().any(|ext| path.ends_with(ext))));
+
+    let node = std::process::Command::new("node")
+        .args([
+            "--input-type=module",
+            "-e",
+            r#"
+import {readFileSync} from "node:fs";
+import {pathToFileURL} from "node:url";
+globalThis.fetch = async (url) => new Response(readFileSync(url),
+    {headers: {"content-type": "application/wasm"}});
+const {default: init} = await import(pathToFileURL(process.argv[1]));
+const primary = await init();
+await Promise.all(["a", "b"].map((id) => globalThis.__nvHost.loadChunk(id)));
+console.log(primary.__nv_split_a(), primary.__nv_split_b());
+"#,
+        ])
+        .arg(ext.join(wasm_entry))
+        .output()
+        .expect("Node.js");
+    assert!(node.status.success(), "{}", String::from_utf8_lossy(&node.stderr));
+    assert_eq!(String::from_utf8_lossy(&node.stdout).trim(), "11 20");
 }

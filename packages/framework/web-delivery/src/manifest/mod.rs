@@ -184,6 +184,29 @@ impl AssetManifest {
             .chain(self.wasm.iter().map(|w| ("wasm", w)))
     }
 
+    /// Every asset record of the manifest: code, lazy WASM and JS chunks, the JS fallback, static
+    /// assets with source maps, and external fonts.
+    pub fn asset_records(&self) -> impl Iterator<Item = &AssetRecord> {
+        self.code_records()
+            .map(|(_, record)| record)
+            .chain(self.wasm_chunks.values())
+            .chain(self.js_fallback.iter().flat_map(JsFallbackAssets::all_records))
+            .chain(self.assets.values())
+            .chain(self.external_font_assets())
+    }
+
+    /// Path of every file that the manifest names, relative to the output root. A path repeats when
+    /// two entries have the same content. `.br` and `.gz` files are not listed: they belong to
+    /// records with [`AssetRecord::br_bytes`] and [`AssetRecord::gz_bytes`].
+    pub fn file_paths(&self) -> impl Iterator<Item = &str> {
+        let deltas = self.dictionaries.iter().map(|delta| delta.dcb_path.as_str());
+        let images = self.images.values().flat_map(|image| {
+            let variants = image.variants.iter().map(|variant| variant.path.as_str());
+            variants.chain([image.fallback_path.as_str()])
+        });
+        self.asset_records().map(|record| record.path.as_str()).chain(deltas).chain(images)
+    }
+
     /// Total uncompressed bytes across `entry`, `chunks`, and optional `wasm`.
     pub fn total_code_raw_bytes(&self) -> u64 {
         self.code_records().map(|(_, r)| r.raw_bytes).sum()

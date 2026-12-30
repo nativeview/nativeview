@@ -354,42 +354,11 @@ fn clean_stale_docs_wasm_assets(
     if !assets_dir.is_dir() {
         return Ok(());
     }
-    let mut keep_names: HashSet<String> = HashSet::new();
-    for (_, rec) in manifest.code_records() {
-        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
-            keep_names.insert(name.to_owned());
-            keep_names.insert(format!("{name}.br"));
-            keep_names.insert(format!("{name}.gz"));
-        }
-    }
-    for rec in manifest.wasm_chunks.values() {
-        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
-            keep_names.insert(name.to_owned());
-            keep_names.insert(format!("{name}.br"));
-            keep_names.insert(format!("{name}.gz"));
-        }
-    }
-    if let Some(fb) = &manifest.js_fallback {
-        for rec in fb.all_records() {
-            if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
-                keep_names.insert(name.to_owned());
-                keep_names.insert(format!("{name}.br"));
-                keep_names.insert(format!("{name}.gz"));
-            }
-        }
-    }
-    for rec in manifest.assets.values() {
-        if let Some(name) = Path::new(&rec.path).file_name().and_then(|n| n.to_str()) {
-            keep_names.insert(name.to_owned());
-            keep_names.insert(format!("{name}.br"));
-            keep_names.insert(format!("{name}.gz"));
-        }
-    }
-    for dict in &manifest.dictionaries {
-        if let Some(name) = Path::new(&dict.dcb_path).file_name().and_then(|n| n.to_str()) {
-            keep_names.insert(name.to_owned());
-        }
-    }
+    let keep_names: HashSet<String> = manifest
+        .file_paths()
+        .filter_map(|path| path.rsplit('/').next())
+        .flat_map(|name| ["", ".br", ".gz"].map(|sidecar| format!("{name}{sidecar}")))
+        .collect();
 
     let snippets = assets_dir.join("snippets");
     if snippets.exists() {
@@ -407,6 +376,7 @@ fn clean_stale_docs_wasm_assets(
         let owned_prefix = name_str.starts_with(BUNDLE_STEM)
             || name_str.starts_with("shim.")
             || name_str.starts_with("shared.")
+            || name_str.starts_with("shared_")
             || name_str.starts_with(nativeview_view::SPLIT_CHUNK_FILE_PREFIX);
         if !owned_prefix || keep_names.contains(name_str) {
             continue;
@@ -557,6 +527,8 @@ export default async function init(p) {{
         fs::write(assets.join(&active_fb), b"app").expect("write active fb");
         fs::write(assets.join(active_shared), b"shared").expect("write active shared");
         fs::write(assets.join(stale_shared), b"stale").expect("write stale shared");
+        let stale_wasm_shared = "shared_0123456789ab.000000000000.wasm";
+        fs::write(assets.join(stale_wasm_shared), b"stale").expect("write stale WASM shared");
         fs::write(assets.join(active_chunk), b"chunk").expect("write active chunk");
         fs::write(assets.join(stale_chunk), b"stale").expect("write stale chunk");
         let mut js_chunks = std::collections::BTreeMap::new();
@@ -606,6 +578,7 @@ export default async function init(p) {{
         assert!(assets.join(active_chunk).is_file());
         assert!(!assets.join(stale_shim).exists());
         assert!(!assets.join(stale_shared).exists());
+        assert!(!assets.join(stale_wasm_shared).exists());
         assert!(!assets.join(stale_chunk).exists());
         let stamp = wasm_manifest_stamp(&dual);
         assert!(
