@@ -630,3 +630,42 @@ fn m2_api_readiness_new_flat_read_only_write_signal_and_flush_with_payload() {
     );
     assert!(child_holder.get().is_some());
 }
+
+#[test]
+fn flush_without_payload_defers_payload_effects_until_flush_with_payload() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    struct Tx(Vec<i32>);
+    let plain_runs = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let plain_log = Rc::clone(&plain_runs);
+
+    let sig = rt.run(|| {
+        let sig = Signal::new(1i32);
+        create_effect(move || {
+            plain_log.borrow_mut().push(sig.get());
+        });
+        create_effect_with_payload(move |payload| {
+            let val = sig.get();
+            if let Some(tx) = payload.downcast_mut::<Tx>() {
+                tx.0.push(val);
+            }
+        });
+        sig
+    });
+
+    // Payload-less flush runs plain effects while keeping payload effects queued.
+    rt.flush();
+    assert_eq!(*plain_runs.borrow(), vec![1]);
+
+    let mut tx = Tx(Vec::new());
+    rt.flush_with_payload(&mut tx);
+    assert_eq!(tx.0, vec![1]);
+
+    // Signal update followed by plain flush must still deliver the latest value to payload effects.
+    rt.run(|| sig.set(2));
+    rt.flush();
+    assert_eq!(*plain_runs.borrow(), vec![1, 2]);
+    assert_eq!(tx.0, vec![1]);
+
+    rt.flush_with_payload(&mut tx);
+    assert_eq!(tx.0, vec![1, 2]);
+}

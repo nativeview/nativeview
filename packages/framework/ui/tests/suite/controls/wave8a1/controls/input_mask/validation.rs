@@ -5,6 +5,10 @@ use nativeview_view::{View, component};
 
 #[path = "answers.rs"]
 mod answers;
+#[path = "regress.rs"]
+mod regress;
+#[path = "pass16.rs"]
+mod pass16;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Report {
