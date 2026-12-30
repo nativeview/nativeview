@@ -220,8 +220,8 @@ data class NvNode(
     val fadingEdgeLength: Float = 0f,
     /** `nv.scroll.paging`: snaps user scroll settle to nearest viewport page multiple. */
     val scrollPaging: Boolean = false,
-    /** Captured item-level scroll-snap configuration (`null` when `scrollSnapAxis == NONE`). */
-    val scrollSnap: io.github.nativeview.host.ScrollSnap.Config? = null,
+    /** `nv.scroll.scroll_snap_axis` (`NvTables.Values.ScrollSnapAxis`). */
+    val scrollSnapAxis: Int = NvTables.Values.ScrollSnapAxis.NONE,
     /** `nv.scroll.keyboard_dismiss_mode` (`NvTables.Values.KeyboardDismissMode`). */
     val keyboardDismissMode: Int = NvTables.Values.KeyboardDismissMode.NONE,
     /** Whether this node listens for `NvAbi.SCROLL_EVENT_SNAP`. */
@@ -242,7 +242,7 @@ data class NvNode(
     val scrollsVertically: Boolean
         get() = scrollAxes == NvTables.Values.ScrollAxes.VERTICAL || scrollAxes == NvTables.Values.ScrollAxes.BOTH
     val hasScrollSnap: Boolean
-        get() = scrollPaging || scrollSnap != null
+        get() = scrollPaging || scrollSnapAxis != NvTables.Values.ScrollSnapAxis.NONE
 }
 
 /** Pure-JVM and Android zero-boxing int-keyed sparse map (binary-searched primitive `IntArray`). */

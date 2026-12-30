@@ -24,10 +24,12 @@ import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.OverlayFocusRestore
 import io.github.nativeview.host.OverlaySlab
 import io.github.nativeview.host.RuntimeSurface
+import io.github.nativeview.host.ScrollSnap
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvSceneFacts
+import io.github.nativeview.host.generated.NvTables
 
 /**
  * Compose-facing state of one runtime surface: the [NvSceneState] (one per-node observable slot
@@ -504,6 +506,10 @@ class NvSurfaceController(
 
     /** Native scroll moved by `(dx, dy)` to `(x, y)`: syncs runtime hit testing and tells the app. */
     fun scrolled(nodeId: Int, dxDp: Float, dyDp: Float, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float) { sticky.onScroll(nodeId, xDp, yDp); host.scrollBy(nodeId, dxDp, dyDp); host.send { it.scroll(nodeId, now(), xDp, yDp, contentWDp, contentHDp) } }
+
+    /** What scroll container [node] snaps to now (`null` without a snap axis), for when a gesture ends. */
+    internal fun snapConfig(node: NvNode): ScrollSnap.Config? =
+        if (node.scrollSnapAxis == NvTables.Values.ScrollSnapAxis.NONE) null else host.readScene { ScrollSnap.of(it, node.id) }
 
     /** Scroll container settled onto a scroll-snap target: emits `ScrollEvent::Snap`. */
     fun scrollSnapped(nodeId: Int, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float, itemIndexPlusOne: Int = 0) {

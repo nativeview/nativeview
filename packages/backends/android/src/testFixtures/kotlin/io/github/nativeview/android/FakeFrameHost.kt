@@ -4,9 +4,11 @@ import io.github.nativeview.host.EventRingReader
 import io.github.nativeview.host.EventRingWriter
 import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.Key64
+import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import java.nio.ByteBuffer
+import java.util.function.Function
 
 /** Records what the renderer sends (validated `NV0V` v2 batches) and serves resources by id. */
 class FakeFrameHost : FrameHost {
@@ -14,6 +16,8 @@ class FakeFrameHost : FrameHost {
     val resources = HashMap<Int, ByteBuffer>()
     val resourceKinds = HashMap<Int, Key64>()
     val resourceCalls = ArrayList<Int>()
+    /** What [readScene] reads: the scene on the screen. */
+    var scene: TestScene? = null
     private var kind = Key64.ZERO
     var synchronous = false
     /** Runs inside [send] with the recorded events: a local app's frame in answer. */
@@ -40,6 +44,8 @@ class FakeFrameHost : FrameHost {
 
     override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
     override fun pressHit(x: Float, y: Float): Long = 0L
+
+    override fun <T> readScene(read: Function<SceneReader, T>): T? = scene?.let { read.apply(it.reader()) }
 
     override fun resource(id: Int): ByteBuffer? {
         resourceCalls.add(id)

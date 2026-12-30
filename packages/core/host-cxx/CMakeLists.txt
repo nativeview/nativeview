@@ -88,6 +88,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
     service_registry:runtime/service_registry
     clip_geometry:scene/clip_geometry
     sticky:scene/sticky
+    scroll_snap:scene/scroll_snap
     keyboard_reveal:scene/keyboard_reveal
     environment:runtime/environment
   )
@@ -108,6 +109,7 @@ if(NV_HOST_CXX_BUILD_TESTS)
   target_link_libraries(nv_host_hot_patch_test PRIVATE nv_host_test_support)
   target_link_libraries(nv_host_flat_records_test PRIVATE nv_host_test_support)
   target_link_libraries(nv_host_sticky_test PRIVATE nv_host_test_support)
+  target_link_libraries(nv_host_scroll_snap_test PRIVATE nv_host_test_support)
   target_link_libraries(nv_host_keyboard_reveal_test PRIVATE nv_host_test_support)
 
   # Heap allocation & copy-count guard (uses ASan malloc hooks when sanitized, global `operator new` otherwise).

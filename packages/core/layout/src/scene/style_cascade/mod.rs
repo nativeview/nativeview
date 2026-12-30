@@ -470,13 +470,12 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         [f32::from(t), f32::from(r), f32::from(b), f32::from(l)]
     }
 
-    /// Returns `true` when `id` establishes a CSS scroll container for `position: sticky`
-    /// ancestor binding (`Scroll` row permitting scrolling, or cascaded `Visual` overflow
-    /// resolving to `Overflow::Scroll | Overflow::Auto | Overflow::Hidden` on either axis).
-    /// Per CSS Positioned Layout 3 §3.5, `overflow: hidden` traps sticky positioning at `(0, 0)`
-    /// while `overflow: visible` and `overflow: clip` do not establish a scroll container.
+    /// Returns `true` when `id` is a scroll container as CSS means it: what is in it sticks and snaps
+    /// to it, and not to one further out. Its `Scroll` row permits scrolling, or its cascaded
+    /// `Visual` overflow is `Scroll`, `Auto` or `Hidden` on either axis. `overflow: hidden` counts
+    /// although people cannot scroll it; `overflow: visible` and `overflow: clip` do not.
     #[inline]
-    pub fn is_sticky_scroll_box(&self, store: &NodeStore, id: NodeId) -> bool {
+    pub fn is_scroll_box(&self, store: &NodeStore, id: NodeId) -> bool {
         let mut axes = store.try_row::<Scroll>(id).map(|s| s.axes());
         let (mut ox, mut oy) = if store.is_live(id) {
             let v = store.row::<Visual>(id);

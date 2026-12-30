@@ -247,13 +247,13 @@ extension NvSurfaceController {
             guard let i = t.scene.index(of: node), !t.isDisplayNone(i),
                   t.isScroll(i), t.hasScrollSnapOrPaging(i), !t.isSubtreeDisabled(i)
             else { return nil }
-            let box = t.rect(i)
             let content = t.scrollContentSize(i)
             let cur = store.scrollOffset(for: node)
             let start = origin ?? cur
-            let snap = Self.resolveSceneScrollSnap(
-                tables: t, containerIdx: i, box: box, content: content,
-                current: start, projected: cur
+            let snap = nvResolveSceneScrollSnap(
+                t.scene, layout: t.layout, visual: t.visual, scroll: t.scroll, container: i,
+                content: (Float(content.width), Float(content.height)),
+                current: (Float(start.x), Float(start.y)), projected: (Float(cur.x), Float(cur.y))
             )
             return (snap, cur, content, t.scrollRequestedSeq(i), t.scrollSnapAxis(i) != .none_, t.scrollPaging(i))
         } ?? nil
@@ -284,106 +284,5 @@ extension NvSurfaceController {
             acted = true
         }
         return acted
-    }
-
-    private static func forEachSnapChild(
-        tables t: NvRuntimeTables, containerIdx: Int, _ body: (Int, NvScrollSnapAlign, NvScrollSnapStop, UInt32) -> Void
-    ) {
-        guard let rootKids = t.scene.children(of: containerIdx) else { return }
-        var stack: [(ids: UnsafeBufferPointer<UInt32>, pos: Int)] = [(rootKids, 0)]
-        var snapIdx: UInt32 = 0
-        while !stack.isEmpty {
-            let topIdx = stack.count - 1
-            if stack[topIdx].pos >= stack[topIdx].ids.count {
-                stack.removeLast()
-                continue
-            }
-            let raw = stack[topIdx].ids[stack[topIdx].pos]
-            stack[topIdx].pos += 1
-            guard let idx = t.scene.index(of: NodeId(raw: raw)), !t.isDisplayNone(idx) else { continue }
-            if t.isDisplayContents(idx) {
-                if stack.count < 16, let grand = t.scene.children(of: idx), !grand.isEmpty {
-                    stack.append((grand, 0))
-                }
-                continue
-            }
-            let align = t.scrollSnapAlign(idx)
-            if align == .none_ { continue }
-            body(idx, align, t.scrollSnapStop(idx), snapIdx)
-            snapIdx += 1
-        }
-    }
-
-    private static func resolveSceneScrollSnap(
-        tables t: NvRuntimeTables, containerIdx i: Int, box: CGRect, content: CGSize,
-        current: CGPoint, projected: CGPoint
-    ) -> NvSceneScrollSnapResult {
-        let vw = Float(box.width), vh = Float(box.height)
-        let cw = Float(content.width), ch = Float(content.height)
-        let maxX = max(0, cw - vw), maxY = max(0, ch - vh)
-        let curX = min(max(Float(current.x), 0), maxX), curY = min(max(Float(current.y), 0), maxY)
-        let projX = min(max(Float(projected.x), 0), maxX), projY = min(max(Float(projected.y), 0), maxY)
-        let axes = t.scrollAxes(i)
-        let allowX = axes == .horizontal || axes == .both
-        let allowY = axes == .vertical || axes == .both
-        let snapAxis = t.scrollSnapAxis(i)
-
-        if snapAxis == .none_ {
-            guard t.scrollPaging(i) else {
-                return NvSceneScrollSnapResult(x: projX, y: projY, snappedX: false, snappedY: false, itemIndexPlusOne: 0)
-            }
-            let p = NvPagingSnapTarget.resolve(axes: axes, x: projX, y: projY, viewportW: vw, viewportH: vh, contentW: cw, contentH: ch)
-            return NvSceneScrollSnapResult(x: p.x, y: p.y, snappedX: allowX && vw > 0, snappedY: allowY && vh > 0, itemIndexPlusOne: 0)
-        }
-
-        let strictness = t.scrollSnapStrictness(i)
-        let pad = t.scrollPadding(i)
-        let isRtl = t.effectiveIsRtl(i)
-        let snapX = allowX && (snapAxis == .x || snapAxis == .both)
-        let snapY = allowY && (snapAxis == .y || snapAxis == .both)
-
-        var outX = projX, outY = projY
-        var resX: NvItemSnapAxisResult? = nil
-        var resY: NvItemSnapAxisResult? = nil
-
-        if snapX && vw > 0 {
-            let p = NvItemSnapAxisParams(
-                currentOffset: curX, projectedOffset: projX, velocity: projX - curX,
-                viewport: vw, minOffset: 0, maxOffset: maxX,
-                padStart: pad.left, padEnd: pad.right, strictness: strictness, isRtl: isRtl
-            )
-            resX = nvResolveItemSnapAxis(params: p) { emit in
-                forEachSnapChild(tables: t, containerIdx: i) { cidx, align, stop, itemIdx in
-                    let cr = t.rect(cidx)
-                    emit(NvItemSnapSpan(start: Float(cr.minX - box.minX), extent: Float(cr.width), align: align, stop: stop, index: itemIdx))
-                }
-            }
-            if let r = resX { outX = r.offset }
-        }
-
-        if snapY && vh > 0 {
-            let p = NvItemSnapAxisParams(
-                currentOffset: curY, projectedOffset: projY, velocity: projY - curY,
-                viewport: vh, minOffset: 0, maxOffset: maxY,
-                padStart: pad.top, padEnd: pad.bottom, strictness: strictness, isRtl: false
-            )
-            resY = nvResolveItemSnapAxis(params: p) { emit in
-                forEachSnapChild(tables: t, containerIdx: i) { cidx, align, stop, itemIdx in
-                    let cr = t.rect(cidx)
-                    emit(NvItemSnapSpan(start: Float(cr.minY - box.minY), extent: Float(cr.height), align: align, stop: stop, index: itemIdx))
-                }
-            }
-            if let r = resY { outY = r.offset }
-        }
-
-        let idxPlusOne: UInt32
-        if let rx = resX, resY == nil || abs(projX - curX) >= abs(projY - curY) {
-            idxPlusOne = rx.itemIndex + 1
-        } else if let ry = resY {
-            idxPlusOne = ry.itemIndex + 1
-        } else {
-            idxPlusOne = 0
-        }
-        return NvSceneScrollSnapResult(x: outX, y: outY, snappedX: resX != nil, snappedY: resY != nil, itemIndexPlusOne: idxPlusOne)
     }
 }

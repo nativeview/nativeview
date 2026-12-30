@@ -11,6 +11,7 @@ mod linking_contract;
 mod module_build;
 pub mod module;
 pub mod policy_registry;
+mod scroll_snap;
 mod top_layer;
 
 use std::collections::BTreeSet;
@@ -274,6 +275,10 @@ pub fn abi_generated_files(
     files.extend(
         nativeview_codegen::generate_top_layer_vector_files(&top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
+    );
+    files.extend(
+        nativeview_codegen::generate_scroll_snap_vector_files(&scroll_snap::scroll_snap_vectors())
+            .map_err(|e| format!("scroll-snap vector codegen failed: {e}"))?,
     );
     files.extend(
         nativeview_codegen::generate_flat_record_vector_files(&flat_record::flat_record_samples())

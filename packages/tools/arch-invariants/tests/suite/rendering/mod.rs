@@ -1,6 +1,7 @@
 mod box_shape;
 mod effective_display;
 mod paragraph;
+mod scroll_snap_conformance;
 mod skia_native;
 mod svg_native;
 mod tier1_ui;

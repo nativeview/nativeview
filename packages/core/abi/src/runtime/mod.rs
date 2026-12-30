@@ -170,6 +170,9 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_OVERLAY_PLACEMENT_MAX: u8 = 11;
     /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
     pub const NV_SCENE_FACT_MAX: u32 = 16;
+    /// Deepest tree that is laid out and published. A walk over a scene that stops here loses
+    /// nothing, and ends in a tree that is a cycle by mistake.
+    pub const NV_MAX_TREE_DEPTH: u32 = 512;
     /// Maximum UTF-8 byte length permitted in a flat `nv.res.text` (`TextRes`) resource payload (`256 KiB`).
     pub const NV_RES_TEXT_MAX_BYTES: u32 = 256 * 1024;
     /// `top_layer_states` scene fact: not a top-layer root.

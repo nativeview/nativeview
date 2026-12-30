@@ -82,10 +82,12 @@ internal fun NvScrollContainer(
     val latestNode by rememberUpdatedState(node)
     val latestDisabled by rememberUpdatedState(disabled)
     val reported = remember { FloatArray(2) }
+    // Where `scroll-snap-stop` counts from: the offset a gesture starts at, then the item its fling goes to.
+    val gestureOrigin = remember { FloatArray(2) }
     val programmaticDepth = remember { mutableIntStateOf(0) }
     val programmaticGen = remember { mutableIntStateOf(0) }
     LaunchedEffect(node.id, node.scrollAxes, density) {
-        trackScroll(liveScroll, across, down, node, controller, density, reported, programmaticDepth, programmaticGen, { latestNode }, { latestDisabled }) { content }
+        trackScroll(liveScroll, across, down, node, controller, density, reported, gestureOrigin, programmaticDepth, programmaticGen, { latestNode }, { latestDisabled }) { content }
     }
     val target = node.scrollOffset
     val lastSeq = remember(node.id) { intArrayOf(node.requestedScrollSeq) }
@@ -186,7 +188,7 @@ internal fun NvScrollContainer(
         remember(defaultFling, splineDecay, liveScroll, across, down, controller, density) {
             prepareFlingBehavior(
                 defaultFling, splineDecay, vertical = true, liveScroll, across, down, controller, density,
-                programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
+                programmaticDepth, prepareScratch, gestureOrigin, { latestNode }, { latestDisabled },
             ) { content }
         }
     } else null
@@ -194,7 +196,7 @@ internal fun NvScrollContainer(
         remember(defaultFling, splineDecay, liveScroll, across, down, controller, density) {
             prepareFlingBehavior(
                 defaultFling, splineDecay, vertical = false, liveScroll, across, down, controller, density,
-                programmaticDepth, prepareScratch, { latestNode }, { latestDisabled },
+                programmaticDepth, prepareScratch, gestureOrigin, { latestNode }, { latestDisabled },
             ) { content }
         }
     } else null
@@ -242,6 +244,7 @@ private fun prepareFlingBehavior(
     density: Float,
     programmaticDepth: MutableIntState,
     prepareScratch: FloatArray,
+    gestureOrigin: FloatArray,
     latestNode: () -> NvNode,
     latestDisabled: () -> Boolean,
     content: () -> FloatArray,
@@ -269,10 +272,8 @@ private fun prepareFlingBehavior(
                 )
             }
         }
-        val cfg = cur.scrollSnap
-        if (programmaticDepth.intValue == 0 && !latestDisabled() && cfg != null &&
-            (if (vertical) cfg.snapsY() else cfg.snapsX())
-        ) {
+        val cfg = if (programmaticDepth.intValue == 0 && !latestDisabled()) controller.snapConfig(cur) else null
+        if (cfg != null && (if (vertical) cfg.snapsY() else cfg.snapsX())) {
             val vp = if (vertical) cur.height else cur.width
             val maxDp = maxOf(0f, (if (vertical) ch else cw) - vp)
             if (vp > 0f && maxDp > 0.5f) {
@@ -287,6 +288,7 @@ private fun prepareFlingBehavior(
                     vp, if (rtlX) -maxDp else 0f, if (rtlX) 0f else maxDp, false,
                 )
                 if (res != null) {
+                    gestureOrigin[if (vertical) 1 else 0] = res.offset
                     val targetPx = if (rtlX) liveScroll.toPhysicalXPx(res.offset, density).toFloat() else res.offset * density
                     var prev = curPx
                     var remainingVel = initialVelocity
@@ -316,6 +318,7 @@ private suspend fun trackScroll(
     controller: NvSurfaceController,
     density: Float,
     reported: FloatArray,
+    gestureOrigin: FloatArray,
     programmaticDepth: MutableIntState,
     programmaticGen: MutableIntState,
     latestNode: () -> NvNode,
@@ -325,8 +328,6 @@ private suspend fun trackScroll(
     if (!node.scrollsHorizontally && !node.scrollsVertically) return@coroutineScope
     var wasUserScrolling = false
     var userStartSeq = latestNode().requestedScrollSeq
-    var userStartX = reported[0]
-    var userStartY = reported[1]
     var lastProgGen = programmaticGen.intValue
     var selfSnapGen = -1
     var settleJob: Job? = null
@@ -357,8 +358,8 @@ private suspend fun trackScroll(
         if (scrolling) {
             if (!wasUserScrolling) {
                 userStartSeq = latestNode().requestedScrollSeq
-                userStartX = reported[0]
-                userStartY = reported[1]
+                gestureOrigin[0] = reported[0]
+                gestureOrigin[1] = reported[1]
             }
             settleJob?.cancel()
             settleJob = null
@@ -388,9 +389,11 @@ private suspend fun trackScroll(
                 val curX = if (cur.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
                 val curY = if (cur.scrollsVertically) liveScroll.yPx() / density else reported[1]
                 val (cw, ch) = content()
+                val cfg = controller.snapConfig(cur)
+                val (fromX, fromY) = gestureOrigin
                 val snap = ScrollSnap.resolve2D(
-                    cur.scrollSnap, cur.scrollAxes, cur.scrollPaging,
-                    userStartX, userStartY, curX, curY, curX - userStartX, curY - userStartY,
+                    cfg, cur.scrollAxes, cur.scrollPaging,
+                    fromX, fromY, curX, curY, curX - fromX, curY - fromY,
                     cur.width, cur.height, cw, ch, false, cur.box.isRtl,
                 )
                 val snapX = snap.x
@@ -415,7 +418,7 @@ private suspend fun trackScroll(
                     controller.scrolled(cur.id, sdx, sdy, snapX, snapY, cw, ch)
                 }
                 val after = latestNode()
-                val activeSnap = after.scrollPaging || (after.scrollSnap != null && snap.snapped())
+                val activeSnap = after.scrollPaging || (cfg != null && snap.snapped())
                 if (activeSnap && after.wantsScrollSnap && !latestDisabled() &&
                     after.requestedScrollSeq == seqAtStart &&
                     programmaticDepth.intValue == 0 && programmaticGen.intValue == expectedGen

@@ -22,7 +22,6 @@
 
 namespace nv::host {
 
-inline constexpr uint32_t kStackingMaxWalkDepth = 512u;
 inline constexpr Key64 kGlassStackingTableKey = Key64::of("nv.glass");
 
 /// Returns `true` when `index` carries a table registered with `table_flags::STACKING_CONTEXT`
@@ -211,7 +210,7 @@ template <class PolicyFn>
   if (imm == 0u || imm == kRootIndex) return 0u;
 
   uint32_t cur = imm;
-  for (uint32_t step = 0u; step < kStackingMaxWalkDepth && cur != 0u; ++step) {
+  for (uint32_t step = 0u; step < NV_MAX_TREE_DEPTH && cur != 0u; ++step) {
     if (cur == kRootIndex) return scene.node_id(kRootIndex);
     const StackingAncestorPolicy pol = ancestor_policy(cur);
     if (pol == StackingAncestorPolicy::Abort) return 0u;
@@ -238,8 +237,8 @@ template <class PolicyFn>
 /// `> 0` if `a_id` follows `b_id`). Zero heap allocations; O(depth + LCA sibling scan).
 [[nodiscard]] inline int compare_scene_tree_order(const SceneReader& scene, uint32_t a_id, uint32_t b_id) noexcept {
   if (a_id == b_id) return 0;
-  std::array<uint32_t, kStackingMaxWalkDepth> pa{}, pb{};
-  auto collect = [&](uint32_t id, std::array<uint32_t, kStackingMaxWalkDepth>& out) noexcept -> size_t {
+  std::array<uint32_t, NV_MAX_TREE_DEPTH> pa{}, pb{};
+  auto collect = [&](uint32_t id, std::array<uint32_t, NV_MAX_TREE_DEPTH>& out) noexcept -> size_t {
     size_t len = 0u;
     uint32_t cur = id;
     while (cur != 0u && len < out.size()) {
@@ -280,9 +279,9 @@ template <class PolicyFn>
                                                   uint32_t a_id,
                                                   uint32_t b_id) noexcept {
   if (a_id == b_id) return 0;
-  std::array<uint32_t, kStackingMaxWalkDepth> pa{}, pb{};
+  std::array<uint32_t, NV_MAX_TREE_DEPTH> pa{}, pb{};
   bool skipped_contents = false;
-  auto collect_box = [&](uint32_t id, std::array<uint32_t, kStackingMaxWalkDepth>& out) noexcept -> size_t {
+  auto collect_box = [&](uint32_t id, std::array<uint32_t, NV_MAX_TREE_DEPTH>& out) noexcept -> size_t {
     size_t len = 0u;
     uint32_t cur = id;
     while (cur != 0u && len < out.size()) {

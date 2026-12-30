@@ -11,6 +11,7 @@ import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneStacking;
 import io.github.nativeview.host.Transform2D;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,8 +36,8 @@ final class NvStackingPromotion {
     private final List<View> orderScratch = new ArrayList<>();
     private final SceneStacking.Info infoScratch = new SceneStacking.Info();
     private final Transform2D tfScratch = new Transform2D();
-    private final int[] paScratch = new int[SceneStacking.MAX_WALK_DEPTH];
-    private final int[] pbScratch = new int[SceneStacking.MAX_WALK_DEPTH];
+    private final int[] paScratch = new int[NvRuntimeAbi.MAX_TREE_DEPTH];
+    private final int[] pbScratch = new int[NvRuntimeAbi.MAX_TREE_DEPTH];
     private boolean rootOrdered;
     private boolean rootOrderedKnown;
     private boolean anyStackingDirtyInSync;

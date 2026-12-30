@@ -2,7 +2,6 @@ package io.github.nativeview.compose
 
 import io.github.nativeview.host.PackedSceneBuilder
 import io.github.nativeview.host.SceneReader
-import io.github.nativeview.host.ScrollSnap
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
@@ -141,35 +140,4 @@ class NvStickyComposeTest {
         assertEquals(200f, state[scrollId]!!.scrollContentWidth, 1e-4f)
     }
 
-    @Test
-    fun rtlScrollSnapSettlesAtNegativeHorizontalOffset() {
-        // RTL paging snap settles at -200 instead of clamping to 0.
-        val pageSnap = ScrollSnap.resolve2D(
-            null, NvTables.Values.ScrollAxes.HORIZONTAL, true,
-            -120f, 0f, -180f, 0f, -60f, 0f,
-            200f, 100f, 600f, 100f, false, true,
-        )
-        assertTrue(pageSnap.snappedX)
-        assertEquals(-200f, pageSnap.x, 1e-4f)
-
-        // RTL item snap with items at [0..200], [-200..0], [-400..-200] settles at -200 (item 2).
-        val cfg = ScrollSnap.Config(
-            NvTables.Values.ScrollSnapAxis.X,
-            NvTables.Values.ScrollSnapStrictness.MANDATORY,
-            0f, 0f, 0f, 0f, true,
-            arrayOf(
-                ScrollSnap.Item(0f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.START, NvTables.Values.ScrollSnapStop.NORMAL, 0),
-                ScrollSnap.Item(-200f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.START, NvTables.Values.ScrollSnapStop.NORMAL, 1),
-                ScrollSnap.Item(-400f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.START, NvTables.Values.ScrollSnapStop.NORMAL, 2),
-            ),
-        )
-        val itemSnap = ScrollSnap.resolve2D(
-            cfg, NvTables.Values.ScrollAxes.HORIZONTAL, false,
-            -50f, 0f, -190f, 0f, -140f, 0f,
-            200f, 100f, 600f, 100f, false, true,
-        )
-        assertTrue(itemSnap.snappedX)
-        assertEquals(-200f, itemSnap.x, 1e-4f)
-        assertEquals(2, itemSnap.itemIndexPlusOne)
-    }
 }

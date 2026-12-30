@@ -1,5 +1,5 @@
 // Shared namespaced test fixture (`<nv/host/testing/sticky_fixture.hpp>`) for C++ and Apple
-// `Position::Sticky` test suites: dense table builder initialized from `NvTableDesc::defaults`
+// `Position::Sticky` and scroll-snap test suites: dense table builder initialized from `NvTableDesc::defaults`
 // plus typed `NvSceneView` / `SceneFactsTable` assembly.
 #pragma once
 
@@ -10,7 +10,6 @@
 #include <bit>
 #include <cstdint>
 #include <cstring>
-#include <initializer_list>
 #include <vector>
 
 namespace nv::host::testing {
@@ -91,7 +90,7 @@ struct StickySceneFixture {
 
   static uint32_t nid(uint32_t idx, uint32_t gen = 1u) noexcept { return (gen << 24u) | idx; }
 
-  void node(uint32_t idx, uint32_t parent_idx, std::initializer_list<uint32_t> kids, NvLayoutRect r) {
+  void node(uint32_t idx, uint32_t parent_idx, const std::vector<uint32_t>& kids, NvLayoutRect r) {
     NvNodeRow& row = rows[idx];
     row.flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE);
     row.generation = 1u;

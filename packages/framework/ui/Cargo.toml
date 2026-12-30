@@ -215,6 +215,7 @@ nativeview-checkbox-skia = { workspace = true }
 nativeview-color-picker-skia = { workspace = true }
 nativeview-date-picker-skia = { workspace = true }
 nativeview-progress-skia = { workspace = true }
+nativeview-scroll-physics = { workspace = true }
 nativeview-segmented-control-skia = { workspace = true }
 nativeview-select-skia = { workspace = true }
 nativeview-slider-skia = { workspace = true }

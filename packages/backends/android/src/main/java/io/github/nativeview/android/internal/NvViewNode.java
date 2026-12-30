@@ -6,7 +6,6 @@ import android.widget.TextView;
 
 import io.github.nativeview.android.NvAndroidComponent;
 import io.github.nativeview.host.SceneSemantics.Kind;
-import io.github.nativeview.host.ScrollSnap;
 import io.github.nativeview.host.Transform2D;
 import io.github.nativeview.host.generated.NvTables;
 
@@ -36,7 +35,6 @@ public final class NvViewNode {
     public View pendingScrollView;
     public boolean scrollPaging;
     public int scrollSnapAxis;
-    public ScrollSnap.Config scrollSnap;
     public float dragStartScrollX;
     public float dragStartScrollY;
     public boolean flingSnapped;

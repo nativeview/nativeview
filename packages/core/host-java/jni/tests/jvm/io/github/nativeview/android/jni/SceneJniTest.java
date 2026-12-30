@@ -352,6 +352,8 @@ public final class SceneJniTest {
         owned.close();
         c.eq(owned.handle(), 0L, "a second close does nothing");
 
+        readsBetweenFrames(c, f1);
+
         final int[] frames = new int[1];
         try (RuntimeSurface endless = new RuntimeSurface(13, 360f, 800f, 1f, Runnable::run)) {
             c.eq(endless.submitFrame(f1, f1.remaining()), 0, "submit before an endless consumer");
@@ -364,6 +366,35 @@ public final class SceneJniTest {
             c.that(endless.render(), "the next render continues");
             c.eq(frames[0], 8, "four more");
         }
+    }
+
+    /** {@link RuntimeSurface#readScene} answers from the published scene, and takes nothing from the next frame. */
+    private static void readsBetweenFrames(Expect c, ByteBuffer f1) {
+        final RuntimeSurface sf = new RuntimeSurface(14, 360f, 800f, 1f, Runnable::run);
+        c.eq(sf.submitFrame(f1, f1.remaining()), 0, "submit before a read between frames");
+        final long[] seen = new long[2];
+        final Object[] nested = {""};
+        sf.setFrameConsumer((s, host) -> {
+            seen[0] = s.frameId();
+            seen[1] = s.dirtyCount();
+            nested[0] = host.readScene(r -> "read");
+        });
+        c.that(sf.render(), "the frame before the read is delivered");
+        c.that(nested[0] == null, "no second read inside a frame");
+        final SceneReader[] kept = new SceneReader[1];
+        final Long id = sf.readScene(s -> {
+            kept[0] = s;
+            c.that(s.resolve(s.nodeId(1)) == 1, "the root is there");
+            c.that(sf.readScene(r -> "read") == null, "no read inside a read");
+            return s.frameId();
+        });
+        c.that(id != null && id == seen[0], "between frames it is the scene of the last frame");
+        c.eq(kept[0].nodeCapacity(), 0, "the reader is gone after the call");
+        c.throwsAny(() -> sf.readScene(s -> { throw new IllegalStateException("reader bug"); }), "an exception propagates");
+        c.eq(sf.submitFrame(f1, f1.remaining()), 0, "the scene is released after a read that threw");
+        c.that(sf.render() && seen[0] > id && seen[1] > 0L, "the next frame still has its changes");
+        sf.close();
+        c.that(sf.readScene(s -> "read") == null, "a closed surface has no scene");
     }
 
     /**

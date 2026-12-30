@@ -3,85 +3,79 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <optional>
-#include <span>
 
 #include "scene_nodes.hpp"
+#include "scroll_box.hpp"
 #include "scrollbar.hpp"
 
 namespace nv::host {
 
 namespace detail {
 
-/// Stack-only traversal of snap-eligible children under `container_idx`, flattening
-/// `display: contents` wrappers and skipping `display: none` subtrees. Calls `fn(child_idx,
-/// align, stop, snap_item_index)` where `snap_item_index` is 0-based among snap-aligned items.
 template <class Fn>
-inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layout, uint32_t container_idx,
-                                Fn&& fn) noexcept {
-  struct Frame {
-    std::span<const uint32_t> kids;
-    size_t pos = 0u;
-  };
-  constexpr size_t kMaxDepth = 16u;
-  std::array<Frame, kMaxDepth> stack{};
-  const auto root_kids = scene.node_children(container_idx);
-  if (!root_kids || root_kids->empty()) return;
-  size_t sp = 1u;
-  stack[0] = Frame{*root_kids, 0u};
-  uint32_t snap_item_idx = 0u;
-
-  while (sp > 0u) {
-    Frame& top = stack[sp - 1u];
-    if (top.pos >= top.kids.size()) {
-      --sp;
+inline void walk_snap_items(const SceneReader& scene, const SceneTables& t, uint32_t parent_idx, uint32_t depth,
+                            uint32_t& count, Fn& fn) noexcept {
+  const auto kids = scene.node_children(parent_idx);
+  if (!kids || depth > NV_MAX_TREE_DEPTH) return;
+  for (const uint32_t id : *kids) {
+    const uint32_t idx = node_index(id);
+    const NvNodeRow* row = scene.row(idx);
+    if (row == nullptr || !scene.is_live(idx) || is_display_none(scene, idx) ||
+        scene.top_layer_state(id) == NV_TOP_LAYER_STATE_HOISTED) {
       continue;
     }
-    const uint32_t child_id = top.kids[top.pos++];
-    const uint32_t idx = node_index(child_id);
-    if (!scene.is_live(idx) || is_display_none(scene, idx)) continue;
-    if (is_display_contents(scene, idx)) {
-      if (sp < kMaxDepth) {
-        if (const auto grand = scene.node_children(idx); grand && !grand->empty()) {
-          stack[sp++] = Frame{*grand, 0u};
-        }
+    if (!is_display_contents(scene, idx)) {
+      const RowRef l = t.layout.at(idx, *row);
+      if (l.bits(NV_TABLE_LAYOUT_POSITION) == NV_POSITION_FIXED) continue;
+      const auto align = static_cast<uint8_t>(l.bits(NV_TABLE_LAYOUT_SCROLL_SNAP_ALIGN));
+      if (align != NV_SCROLL_SNAP_ALIGN_NONE) {
+        fn(idx, align, static_cast<uint8_t>(l.bits(NV_TABLE_LAYOUT_SCROLL_SNAP_STOP)), count++);
+        continue;
       }
-      continue;
+      if (is_scroll_box(scene, t.visual, t.scroll, idx)) continue;
     }
-    const NvNodeRow* crow = scene.row(idx);
-    if (crow == nullptr) continue;
-    const RowRef cl = layout.at(idx, *crow);
-    const uint8_t align =
-        cl.present() ? static_cast<uint8_t>(cl.bits(NV_TABLE_LAYOUT_SCROLL_SNAP_ALIGN)) : NV_SCROLL_SNAP_ALIGN_NONE;
-    if (align == NV_SCROLL_SNAP_ALIGN_NONE) continue;
-    const uint8_t stop =
-        cl.present() ? static_cast<uint8_t>(cl.bits(NV_TABLE_LAYOUT_SCROLL_SNAP_STOP)) : NV_SCROLL_SNAP_STOP_NORMAL;
-    fn(idx, align, stop, snap_item_idx++);
+    walk_snap_items(scene, t, idx, depth + 1u, count, fn);
   }
+}
+
+/// Calls `fn(node_idx, align, stop, item_index)` with every snap item of `container_idx` in document
+/// order, `item_index` from 0 (zero heap allocations).
+///
+/// As in CSS, an item belongs to its nearest scroll container, however many boxes are between
+/// them. The walk goes down through every box without `scroll-snap-align`, and leaves out what
+/// `display: none` hides (`display: contents` has no box, but its children do), what does not scroll
+/// with the container (`position: fixed` and top-layer nodes), what is in a nested scroll container
+/// (which can be an item itself), and what is in another item: nested snap areas are not supported.
+///
+/// The port of `nativeview_layout::for_each_snap_item` ([INV:scroll-snap-conformance]).
+template <class Fn>
+inline void for_each_snap_item(const SceneReader& scene, const SceneTables& t, uint32_t container_idx,
+                               Fn&& fn) noexcept {
+  uint32_t count = 0u;
+  walk_snap_items(scene, t, container_idx, 0u, count, fn);
 }
 
 }  // namespace detail
 
-/// True when any snap-aligned child of `container_idx` carries `ScrollSnapStop::Always`.
+/// True when any snap item of `container_idx` carries `ScrollSnapStop::Always`.
 [[nodiscard]] inline bool scene_scroll_has_always_stop(const SceneReader& scene, const SceneTables& t,
                                                        uint32_t container_idx) noexcept {
   bool found = false;
-  detail::for_each_snap_child(scene, t.layout, container_idx,
-                              [&](uint32_t, uint8_t, uint8_t stop, uint32_t) noexcept {
-                                if (stop == NV_SCROLL_SNAP_STOP_ALWAYS) found = true;
-                              });
+  detail::for_each_snap_item(scene, t, container_idx, [&](uint32_t, uint8_t, uint8_t stop, uint32_t) noexcept {
+    if (stop == NV_SCROLL_SNAP_STOP_ALWAYS) found = true;
+  });
   return found;
 }
 
 /// Resolves 2D scroll-snap landing target `(x, y)` and optional 0-based snapped item index
 /// (`item_index_plus_one`, `0` = none) for `container_idx`.
 ///
-/// Handles both item-level `Scroll::scroll_snap_axis` and legacy viewport `Scroll::paging`
-/// fallback. When `force_mandatory` is true (e.g. reporting the nearest snapped item index at
-/// settle), proximity misses still report the closest aligned item.
+/// Handles both item-level `Scroll::scroll_snap_axis` and viewport `Scroll::paging`. When
+/// `force_mandatory` is true (e.g. reporting the nearest snapped item index at settle), proximity
+/// misses still report the closest aligned item.
 [[nodiscard]] inline SceneScrollSnapResult resolve_scene_scroll_snap(
     const SceneReader& scene, const SceneTables& t, uint32_t container_idx, float current_x, float current_y,
     float projected_x, float projected_y, float velocity_x, float velocity_y, float viewport_w, float viewport_h,
@@ -136,19 +130,26 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   const bool snap_x = allow_x && (snap_axis == NV_SCROLL_SNAP_AXIS_X || snap_axis == NV_SCROLL_SNAP_AXIS_BOTH);
   const bool snap_y = allow_y && (snap_axis == NV_SCROLL_SNAP_AXIS_Y || snap_axis == NV_SCROLL_SNAP_AXIS_BOTH);
 
+  // Every item as a span along one axis, from the origin of the container.
+  const auto spans = [&](bool horizontal) noexcept {
+    return [&, horizontal](auto&& emit_span) noexcept {
+      detail::for_each_snap_item(scene, t, container_idx,
+                                 [&](uint32_t idx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {
+                                   const NvLayoutRect* r = scene.rect(idx);
+                                   if (r == nullptr) return;
+                                   const NvLayoutRect ir = sealed_rect(*r);
+                                   emit_span(horizontal
+                                                 ? ItemSnapSpan{ir.x - crect.x, ir.width, align, stop, item_idx}
+                                                 : ItemSnapSpan{ir.y - crect.y, ir.height, align, stop, item_idx});
+                                 });
+    };
+  };
+
   std::optional<ItemSnapAxisResult> res_x;
   if (snap_x && viewport_w > 0.0f) {
     const ItemSnapAxisParams px{clean_range(current_x, min_x, hi_x), out.x,      velocity_x, viewport_w, min_x,
                                 hi_x,                                pad_left,   pad_right,  strictness, is_rtl};
-    res_x = resolve_item_snap_axis(px, [&](auto&& emit_span) noexcept {
-      detail::for_each_snap_child(scene, t.layout, container_idx,
-                                  [&](uint32_t cidx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {
-                                    const NvLayoutRect* r = scene.rect(cidx);
-                                    if (r == nullptr) return;
-                                    const NvLayoutRect cr = sealed_rect(*r);
-                                    emit_span(ItemSnapSpan{cr.x - crect.x, cr.width, align, stop, item_idx});
-                                  });
-    });
+    res_x = resolve_item_snap_axis(px, spans(true));
     if (res_x) {
       out.x = res_x->offset;
       out.snapped_x = true;
@@ -159,15 +160,7 @@ inline void for_each_snap_child(const SceneReader& scene, const BoundTable& layo
   if (snap_y && viewport_h > 0.0f) {
     const ItemSnapAxisParams py{clean_range(current_y, 0.0f, max_y), out.y,      velocity_y, viewport_h, 0.0f,
                                 max_y,                               pad_top,    pad_bottom, strictness, false};
-    res_y = resolve_item_snap_axis(py, [&](auto&& emit_span) noexcept {
-      detail::for_each_snap_child(scene, t.layout, container_idx,
-                                  [&](uint32_t cidx, uint8_t align, uint8_t stop, uint32_t item_idx) noexcept {
-                                    const NvLayoutRect* r = scene.rect(cidx);
-                                    if (r == nullptr) return;
-                                    const NvLayoutRect cr = sealed_rect(*r);
-                                    emit_span(ItemSnapSpan{cr.y - crect.y, cr.height, align, stop, item_idx});
-                                  });
-    });
+    res_y = resolve_item_snap_axis(py, spans(false));
     if (res_y) {
       out.y = res_y->offset;
       out.snapped_y = true;

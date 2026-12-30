@@ -159,6 +159,9 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
 
     fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
 
+    /** What [read] finds in the scene that is on the screen, between two frames ([FrameHost.readScene]). */
+    fun <T : Any> readScene(read: (SceneReader) -> T?): T? = null
+
     /**
      * Deepest painted raw `NodeId` at surface point ([xDp], [yDp]) (unsigned, `0`: nothing painted),
      * or [io.github.nativeview.host.FrameHost.PRESS_HIT_UNKNOWN]: the top-layer press hit.
@@ -312,6 +315,8 @@ class NativeRuntimeHost(
     override fun setReducedMotion(reduced: Boolean): Int = surface.setReducedMotion(reduced)
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
+
+    override fun <T : Any> readScene(read: (SceneReader) -> T?): T? = surface.readScene { read(it) }
 
     override fun pressHit(xDp: Float, yDp: Float): Long = surface.pressHit(xDp, yDp)
 

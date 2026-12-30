@@ -4,6 +4,7 @@
 #include <nv/host/bound_table.hpp>
 #include <nv/host/scene_nodes.hpp>
 #include <nv/host/scene_reader.hpp>
+#include <nv/host/scroll_box.hpp>
 
 #include <algorithm>
 #include <array>
@@ -16,7 +17,6 @@
 namespace nv::host {
 
 inline constexpr float kStickyAutoInset = std::numeric_limits<float>::quiet_NaN();
-inline constexpr uint32_t kStickyMaxWalkDepth = 512u;
 
 struct StickyOffset {
   float dx = 0.0f;
@@ -129,19 +129,6 @@ struct StickyConstraint {
 
 namespace detail {
 
-[[nodiscard]] inline bool has_published_scroll_offset(const SceneReader& scene, uint32_t nid) noexcept {
-  const std::span<const NvScrollOffset> offs = scene.scroll_offsets();
-  size_t lo = 0u, hi = offs.size();
-  while (lo < hi) {
-    const size_t mid = lo + ((hi - lo) >> 1u);
-    const uint32_t at = offs[mid].node_id;
-    if (at == nid) return true;
-    if (at < nid) lo = mid + 1u;
-    else hi = mid;
-  }
-  return false;
-}
-
 [[nodiscard]] inline float resolve_sticky_len(std::optional<LengthValue> len, float axis, float vw, float vh) noexcept {
   if (!len.has_value() || !std::isfinite(len->value)) return kStickyAutoInset;
   switch (len->unit) {
@@ -181,25 +168,6 @@ namespace detail {
   return pid != 0u ? node_index(pid) : 0u;
 }
 
-/// True when `index` establishes a CSS scroll container (`Scroll` row, `overflow: scroll|auto|hidden`,
-/// or a published entry in `scroll_offsets`). `overflow: clip` and `overflow: visible` return false.
-[[nodiscard]] inline bool is_sticky_scroll_box(const SceneReader& scene, const BoundTable& visual,
-                                               const BoundTable& scroll, uint32_t index) noexcept {
-  const NvNodeRow* row = scene.row(index);
-  if (row == nullptr || !scene.is_live(index)) return false;
-  if (has_published_scroll_offset(scene, scene.node_id(index))) return true;
-  if (const RowRef sr = scroll.at(index, *row); sr.present()) {
-    if (sr.bits(NV_TABLE_SCROLL_AXES) != NV_SCROLL_AXES_NONE) return true;
-  }
-  if (const RowRef vr = visual.at(index, *row); vr.present()) {
-    const auto traps = [](uint32_t o) noexcept {
-      return o == NV_OVERFLOW_SCROLL || o == NV_OVERFLOW_AUTO || o == NV_OVERFLOW_HIDDEN;
-    };
-    if (traps(vr.bits(NV_TABLE_VISUAL_OVERFLOW_X)) || traps(vr.bits(NV_TABLE_VISUAL_OVERFLOW_Y))) return true;
-  }
-  return false;
-}
-
 /// Computes scrollable content extent of `scroller_idx` matching `extent.rs`: bounded DFS
 /// remaining-children slice stack over `display: contents` (no breadth cap, cyclic-tree budget,
 /// zero heap allocations) plus `Scroll::virtual_total_*`.
@@ -217,7 +185,7 @@ namespace detail {
       }
     }
   }
-  std::array<std::span<const uint32_t>, kStickyMaxWalkDepth> stack{};
+  std::array<std::span<const uint32_t>, NV_MAX_TREE_DEPTH> stack{};
   size_t sp = 0u;
   if (const auto root_kids = scene.node_children(scroller_idx)) stack[sp++] = *root_kids;
   const uint32_t budget = scene.node_capacity();
@@ -272,8 +240,8 @@ namespace detail {
 
   uint32_t scroller_idx = kRootIndex;
   uint32_t cur = parent_idx;
-  for (uint32_t step = 0u; step < kStickyMaxWalkDepth && cur != 0u; ++step) {
-    if (detail::is_sticky_scroll_box(scene, visual, scroll, cur)) {
+  for (uint32_t step = 0u; step < NV_MAX_TREE_DEPTH && cur != 0u; ++step) {
+    if (detail::is_scroll_box(scene, visual, scroll, cur)) {
       scroller_idx = cur;
       break;
     }
@@ -295,7 +263,7 @@ namespace detail {
   uint32_t parent_sticky = 0u;
   uint16_t depth = 0u;
   cur = parent_idx;
-  for (uint32_t step = 0u; step < kStickyMaxWalkDepth && cur != 0u && cur != scroller_idx; ++step) {
+  for (uint32_t step = 0u; step < NV_MAX_TREE_DEPTH && cur != 0u && cur != scroller_idx; ++step) {
     if (is_sticky_node(scene, layout, cur) && detail::has_finite_sticky_inset(scene, layout, cur, vp, surf)) {
       if (parent_sticky == 0u) parent_sticky = scene.node_id(cur);
       ++depth;
@@ -340,7 +308,7 @@ template <class ScrollLookup>
   if (self.parent_sticky_id == 0u) return compute_sticky_offset(self, sx, sy);
 
   // Collect active sticky ancestors innermost->outermost into full-depth stack buffer, then evaluate reverse.
-  std::array<uint32_t, kStickyMaxWalkDepth> chain{};
+  std::array<uint32_t, NV_MAX_TREE_DEPTH> chain{};
   size_t len = 0u;
   uint32_t anc_id = self.parent_sticky_id;
   while (anc_id != 0u && len < chain.size()) {

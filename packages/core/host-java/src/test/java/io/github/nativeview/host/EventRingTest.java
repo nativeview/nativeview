@@ -407,22 +407,6 @@ final class EventRingTest {
                 && r.payloadF32(0, 2) == 960.0f && r.payloadF32(0, 3) == 200.0f
                 && r.payloadU32(0, 4) == 3,
                 "scrollSnap xywh+index payload");
-        // Item-level ScrollSnap solver: Center + Always barrier, Proximity miss, RTL Start/End flip.
-        final ScrollSnap.Item[] cards = new ScrollSnap.Item[] {
-                new ScrollSnap.Item(0f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.CENTER, NvTables.Values.ScrollSnapStop.NORMAL, 0),
-                new ScrollSnap.Item(220f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.CENTER, NvTables.Values.ScrollSnapStop.ALWAYS, 1),
-                new ScrollSnap.Item(440f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.CENTER, NvTables.Values.ScrollSnapStop.NORMAL, 2),
-                new ScrollSnap.Item(660f, 0f, 200f, 100f, NvTables.Values.ScrollSnapAlign.CENTER, NvTables.Values.ScrollSnapStop.NORMAL, 3),
-        };
-        final ScrollSnap.Config mandatoryCfg = new ScrollSnap.Config(
-                NvTables.Values.ScrollSnapAxis.X, NvTables.Values.ScrollSnapStrictness.MANDATORY, 0f, 0f, 0f, 0f, false, cards);
-        final ScrollSnap.AxisResult alwaysRes = ScrollSnap.resolveAxis(mandatoryCfg, true, 0f, 560f, 1200f, 300f, 0f, 560f, false);
-        c.that(alwaysRes != null && alwaysRes.itemIndex == 1 && Math.abs(alwaysRes.offset - 170f) < 0.01f, "ScrollSnap Always stops at card 1");
-        final ScrollSnap.Config proxCfg = new ScrollSnap.Config(
-                NvTables.Values.ScrollSnapAxis.X, NvTables.Values.ScrollSnapStrictness.PROXIMITY, 0f, 0f, 0f, 0f, false, cards);
-        c.that(ScrollSnap.resolveAxis(proxCfg, true, 280f, 280f, 0f, 300f, 0f, 560f, false) == null, "ScrollSnap Proximity misses midpoint");
-        final float rtlOff = ScrollSnap.itemSnapOffset(200f, 100f, NvTables.Values.ScrollSnapAlign.START, 300f, 0f, 500f, 0f, 20f, true);
-        c.that(Math.abs(rtlOff - 20f) < 0.01f, "ScrollSnap RTL Start aligns item end with snapport end");
         c.that(r.table(1).equals(NvAbi.TABLE_SCROLL) && r.event(1) == NvAbi.SCROLL_EVENT_PREPARE
                 && r.surface(1) == 2 && r.node(1) == node(17) && r.timestamp(1) == 501L,
                 "scrollPrepare header");

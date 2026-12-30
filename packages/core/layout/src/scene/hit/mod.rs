@@ -87,7 +87,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut cur = Some(parent_id);
         for _ in 0..MAX_TREE_DEPTH {
             let Some(anc) = cur else { break };
-            if self.scroll.contains(anc) || cascade.is_sticky_scroll_box(store, anc) {
+            if self.scroll.contains(anc) || cascade.is_scroll_box(store, anc) {
                 scroller = anc;
                 scroll = self.compositor_scroll_shift(store, anc);
                 found_scroller = true;

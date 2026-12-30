@@ -164,36 +164,7 @@ final class NvSceneTree {
     return sr >= 0 ? scroll!.enumValue(sr, ScrollTable.scrollSnapAxis) : NvScrollSnapAxis.none;
   }
 
-  int scrollSnapStrictness(int index) {
-    final sr = s.rowOf(scroll, index);
-    return sr >= 0 ? scroll!.enumValue(sr, ScrollTable.scrollSnapStrictness) : NvScrollSnapStrictness.proximity;
-  }
-
-  ({double top, double right, double bottom, double left}) scrollPadding(int index) {
-    final sr = s.rowOf(scroll, index);
-    if (sr < 0) return (top: 0.0, right: 0.0, bottom: 0.0, left: 0.0);
-    return (
-      top: scroll!.u32(sr, ScrollTable.scrollPaddingTop).toDouble(),
-      right: scroll!.u32(sr, ScrollTable.scrollPaddingRight).toDouble(),
-      bottom: scroll!.u32(sr, ScrollTable.scrollPaddingBottom).toDouble(),
-      left: scroll!.u32(sr, ScrollTable.scrollPaddingLeft).toDouble(),
-    );
-  }
-
-  int scrollSnapAlign(int index) {
-    final lr = s.rowOf(layout, index);
-    return lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapAlign) : NvScrollSnapAlign.none;
-  }
-
-  int scrollSnapStop(int index) {
-    final lr = s.rowOf(layout, index);
-    return lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapStop) : NvScrollSnapStop.normal;
-  }
-
   bool hasScrollSnap(int index) => scrollPaging(index) || scrollSnapAxis(index) != NvScrollSnapAxis.none;
-
-  void forEachSnapChild(int containerIdx, void Function(int childIdx, int align, int stop, int itemIndex) visit) =>
-      nvForEachSnapChild(s, layout, containerIdx, visit);
 
   NvSceneScrollSnapResult resolveSceneScrollSnap(
     int containerIdx, {
@@ -204,7 +175,8 @@ final class NvSceneTree {
   }) {
     final content = contentSize(containerIdx);
     return nvResolveSceneScrollSnap(
-      s, layout, scroll, containerIdx,
+      s, containerIdx,
+      layout: layout, visual: visual, scroll: scroll,
       contentW: content.width, contentH: content.height,
       currentX: currentX, currentY: currentY, projectedX: projectedX, projectedY: projectedY,
     );
@@ -439,12 +411,15 @@ final class NvSceneTree {
     return inside && accept(index) ? index : null;
   }
 
-  /// Extent of [index]'s children (or virtualized scroll totals) measured from its own origin.
+  /// Extent of [index]'s children (or virtualized scroll totals) measured from its own origin: from the left
+  /// edge, or from the right edge of a right-to-left container, whose children go to negative offsets.
   Size contentSize(int index) {
     final box = rectOf(index);
+    final isRtl = effectiveIsRtl(index);
     var w = box.width, h = box.height;
     for (final child in paintOrder(index)) {
       final r = rectOf(child);
+      if (isRtl && box.right - r.left > w) w = box.right - r.left;
       w = r.right - box.left > w ? r.right - box.left : w;
       h = r.bottom - box.top > h ? r.bottom - box.top : h;
     }

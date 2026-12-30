@@ -83,21 +83,25 @@ public struct NvPagingSnapTarget: Equatable, Sendable {
         return min(max((clamped / viewport).rounded() * viewport, 0), maxScroll)
     }
 
-    /// Paging snap target `(x, y)` respecting `NvScrollAxes`.
+    /// Paging snap target `(x, y)` respecting `NvScrollAxes`. With `isRtl`, `x` goes from `-max` to `0`.
     public static func resolve(
         axes: NvScrollAxes, x: Float, y: Float,
-        viewportW: Float, viewportH: Float, contentW: Float, contentH: Float
+        viewportW: Float, viewportH: Float, contentW: Float, contentH: Float, isRtl: Bool = false
     ) -> NvPagingSnapTarget {
         let allowX = axes == .horizontal || axes == .both
         let allowY = axes == .vertical || axes == .both
+        let fromStart = isRtl ? -x : x
+        let pageX = allowX
+            ? snapAxis(offset: fromStart, viewport: viewportW, content: contentW)
+            : (fromStart.isFinite && fromStart > 0 ? fromStart : 0)
         return NvPagingSnapTarget(
-            x: allowX ? snapAxis(offset: x, viewport: viewportW, content: contentW) : (x.isFinite && x > 0 ? x : 0),
+            x: isRtl ? 0 - pageX : pageX,
             y: allowY ? snapAxis(offset: y, viewport: viewportH, content: contentH) : (y.isFinite && y > 0 ? y : 0)
         )
     }
 }
 
-/// One snap-eligible child span along a single axis (container-relative logical px).
+/// The span of one snap item along a single axis (container-relative logical px).
 public struct NvItemSnapSpan: Equatable, Sendable {
     public let start: Float
     public let extent: Float

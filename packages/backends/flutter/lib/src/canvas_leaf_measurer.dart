@@ -207,14 +207,16 @@ extension NvCanvasControllerLeafMeasurer on NvCanvasController {
               final maxY = math.max(0.0, contentH - rect.height);
               final id = t.s.nodeId(cur);
               final base = liveOffsets[id] ?? shift;
-              final preX = base.dx.isFinite ? base.dx.clamp(0.0, maxX).toDouble() : 0.0;
+              // From the left edge: right-to-left offsets go from `-maxX` to `0`.
+              final origin = t.effectiveIsRtl(cur) ? maxX : 0.0;
+              final preX = base.dx.isFinite ? (origin + base.dx).clamp(0.0, maxX).toDouble() : origin;
               final preY = base.dy.isFinite ? base.dy.clamp(0.0, maxY).toDouble() : 0.0;
               final canAdvanceX = (dx > 0 && preX < maxX - 0.5) || (dx < 0 && preX > 0.5);
               final canAdvanceY = (dy > 0 && preY < maxY - 0.5) || (dy < 0 && preY > 0.5);
               if (canAdvanceX || canAdvanceY) {
                 final postX = (preX + (canAdvanceX ? dx : 0.0)).clamp(0.0, maxX).toDouble();
                 final postY = (preY + (canAdvanceY ? dy : 0.0)).clamp(0.0, maxY).toDouble();
-                liveOffsets[id] = Offset(postX, postY);
+                liveOffsets[id] = Offset(postX - origin, postY);
                 final lx = canAdvanceX
                     ? (dx.abs() * 2.0).clamp(rect.width, 2.0 * rect.width).toDouble()
                     : 0.0;

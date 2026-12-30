@@ -1,4 +1,3 @@
-#include <nv/host/scroll_snap.hpp>
 #include <nv/host/stacking.hpp>
 #include <nv/host/sticky.hpp>
 #include <nv/host/testing/sticky_fixture.hpp>
@@ -186,14 +185,7 @@ int main() {
   wf.node(1u, 0u, {2u}, {0.0f, 0.0f, 300.0f, 200.0f});
   std::vector<uint32_t> sc_kids{3u};
   for (uint32_t i = 0u; i < 80u; ++i) sc_kids.push_back(4u + i * 2u);
-  wf.rows[2u].flags = static_cast<uint8_t>(NV_NODE_ROW_FLAG_LIVE);
-  wf.rows[2u].generation = 1u;
-  wf.rows[2u].parent = StickySceneFixture::nid(1u);
-  wf.rows[2u].child_off = static_cast<uint32_t>(wf.children.size());
-  wf.rows[2u].child_len = static_cast<uint32_t>(sc_kids.size());
-  wf.rows[2u].primary_slot = NV_PRIMARY_SLOT_NONE;
-  for (uint32_t k : sc_kids) wf.children.push_back(StickySceneFixture::nid(k));
-  wf.rects[2u] = {0.0f, 0.0f, 300.0f, 200.0f};
+  wf.node(2u, 1u, sc_kids, {0.0f, 0.0f, 300.0f, 200.0f});
   wf.set_scroll(2u, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_VERTICAL);
   wf.node(3u, 2u, {}, {0.0f, 0.0f, 300.0f, 40.0f});
   wf.set_layout(3u, NV_TABLE_LAYOUT_POSITION, NV_POSITION_STICKY);
@@ -219,7 +211,6 @@ int main() {
   rf.node(1u, 0u, {2u}, {0.0f, 0.0f, 200.0f, 100.0f});
   rf.node(2u, 1u, {3u}, {0.0f, 0.0f, 200.0f, 100.0f});
   rf.set_scroll(2u, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
-  rf.set_scroll(2u, NV_TABLE_SCROLL_PAGING, 1u);
   rf.set_layout(2u, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
   rf.facts.layout_direction[2u] = NV_LAYOUT_DIR_RTL;
   rf.node(3u, 2u, {4u}, {-400.0f, 0.0f, 600.0f, 100.0f});
@@ -234,39 +225,6 @@ int main() {
   CHECK(rs.has_value());
   if (rs.has_value()) {
     assert_near(compute_scene_sticky_offset(*rs, 4u).dx, -210.0f);
-    // RTL paging snap preserves negative horizontal scroll range [-400, 0] (settles at -200, not 0).
-    SceneTables rt;
-    rt.bind(*rs);
-    const SceneScrollSnapResult psnap = resolve_scene_scroll_snap(
-        *rs, rt, 2u, -120.0f, 0.0f, -180.0f, 0.0f, -60.0f, 0.0f, 200.0f, 100.0f, 600.0f, 100.0f, false);
-    CHECK(psnap.snapped_x);
-    assert_near(psnap.x, -200.0f);
-  }
-  // RTL item snap: children at [0..200], [-200..0], [-400..-200] with ScrollSnapAlign::Start settle at -200.
-  StickySceneFixture sf(6u);
-  sf.node(1u, 0u, {2u}, {0.0f, 0.0f, 200.0f, 100.0f});
-  sf.node(2u, 1u, {3u, 4u, 5u}, {0.0f, 0.0f, 200.0f, 100.0f});
-  sf.set_scroll(2u, NV_TABLE_SCROLL_AXES, NV_SCROLL_AXES_HORIZONTAL);
-  sf.set_scroll(2u, NV_TABLE_SCROLL_SCROLL_SNAP_AXIS, NV_SCROLL_SNAP_AXIS_X);
-  sf.set_scroll(2u, NV_TABLE_SCROLL_SCROLL_SNAP_STRICTNESS, NV_SCROLL_SNAP_STRICTNESS_MANDATORY);
-  sf.set_layout(2u, NV_TABLE_LAYOUT_DIRECTION, NV_DIRECTION_RTL);
-  sf.facts.layout_direction[2u] = NV_LAYOUT_DIR_RTL;
-  sf.node(3u, 2u, {}, {0.0f, 0.0f, 200.0f, 100.0f});
-  sf.set_layout(3u, NV_TABLE_LAYOUT_SCROLL_SNAP_ALIGN, NV_SCROLL_SNAP_ALIGN_START);
-  sf.node(4u, 2u, {}, {-200.0f, 0.0f, 200.0f, 100.0f});
-  sf.set_layout(4u, NV_TABLE_LAYOUT_SCROLL_SNAP_ALIGN, NV_SCROLL_SNAP_ALIGN_START);
-  sf.node(5u, 2u, {}, {-400.0f, 0.0f, 200.0f, 100.0f});
-  sf.set_layout(5u, NV_TABLE_LAYOUT_SCROLL_SNAP_ALIGN, NV_SCROLL_SNAP_ALIGN_START);
-  const NvSceneView sv = sf.view();
-  const auto ss = SceneReader::open(&sv);
-  CHECK(ss.has_value());
-  if (ss.has_value()) {
-    SceneTables st;
-    st.bind(*ss);
-    const SceneScrollSnapResult isnap = resolve_scene_scroll_snap(
-        *ss, st, 2u, -50.0f, 0.0f, -190.0f, 0.0f, -140.0f, 0.0f, 200.0f, 100.0f, 600.0f, 100.0f, false);
-    CHECK(isnap.snapped_x && isnap.item_index_plus_one == 2u);
-    assert_near(isnap.x, -200.0f);
   }
   assert_near(core_scroll_x_to_native(0.0f, 400.0f, true), 400.0f);
   assert_near(core_scroll_x_to_native(-150.0f, 400.0f, true), 250.0f);

@@ -12,7 +12,6 @@ import io.github.nativeview.host.generated.NvTables;
 public final class SceneStacking {
     private SceneStacking() {}
 
-    public static final int MAX_WALK_DEPTH = 512;
     public static final Key64 GLASS_TABLE_KEY = Key64.of("nv.glass");
 
     private static volatile Key64[] registeredScKeys = new Key64[] { GLASS_TABLE_KEY };
@@ -241,7 +240,7 @@ public final class SceneStacking {
         if (imm <= SceneSemantics.ROOT_INDEX) return 0;
 
         int cur = imm;
-        for (int step = 0; step < MAX_WALK_DEPTH && cur > 0; step++) {
+        for (int step = 0; step < NvRuntimeAbi.MAX_TREE_DEPTH && cur > 0; step++) {
             if (cur == SceneSemantics.ROOT_INDEX) return s.nodeId(SceneSemantics.ROOT_INDEX);
             final int pol = ancestorPolicy != null ? ancestorPolicy.classifyAncestor(cur) : ANCESTOR_PASS_THROUGH;
             if (pol == ANCESTOR_ABORT) return 0;

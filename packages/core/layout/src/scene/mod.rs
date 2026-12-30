@@ -73,9 +73,10 @@ pub use scroll::engine::{
     ScrollGestureEnd, ScrollInputKind, ScrollPhysicsEngine, ScrollTimestampMs, ScrollTouchPhase,
     default_px_per_line, normalize_shift_wheel,
 };
+pub use scroll::snap::conformance as scroll_snap_conformance;
 pub use scroll::snap::{
-    AxisSnapParams, ResolvedSnapContainer, ResolvedSnapTarget, SceneSnapItemIter, SnapItemIndex,
-    SnapItemSpan, item_snap_offset, resolve_axis_snap, resolve_axis_snap_iter,
+    AxisSnapParams, AxisSnapSolver, ResolvedSnapContainer, ResolvedSnapTarget, SnapItemIndex,
+    SnapItemSpan, for_each_snap_item, item_snap_offset, resolve_axis_snap, resolve_axis_snap_iter,
     resolve_scene_active_snap_index, resolve_scene_axis_snap, scroll_snap_proximity_threshold,
 };
 pub use scroll::extent::{

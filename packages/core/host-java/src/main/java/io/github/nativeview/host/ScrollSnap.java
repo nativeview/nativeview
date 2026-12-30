@@ -1,12 +1,10 @@
 package io.github.nativeview.host;
 
-import io.github.nativeview.host.SceneSemantics.Tables;
 import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import io.github.nativeview.host.generated.NvTables;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Arrays;
 
 /**
  * Shared single-pass item-level scroll-snap solver for JVM / Android Views / Jetpack Compose hosts.
@@ -18,34 +16,25 @@ public final class ScrollSnap {
 
     private ScrollSnap() {}
 
-    /** One snap-eligible child geometry (container-relative dp) and its 0-based snap item index. */
-    public static final class Item {
-        public final float x, y, width, height;
-        public final int align, stop, index;
-
-        public Item(float x, float y, float width, float height, int align, int stop, int index) {
-            this.x = x;
-            this.y = y;
-            this.width = width;
-            this.height = height;
-            this.align = align;
-            this.stop = stop;
-            this.index = index;
-        }
-    }
-
-    /** Immutable scroll-snap configuration captured for a scroll container when {@code scrollSnapAxis != NONE}. */
+    /**
+     * What a scroll container snaps to: its {@code scroll-snap-type}, {@code scroll-padding}, and the boxes of
+     * its items (dp, from its origin) in document order. The index of an item is its place in that order.
+     */
     public static final class Config {
+        private static final int BOX = 4;
         public final int snapAxis;
         public final int strictness;
         public final float padTop, padRight, padBottom, padLeft;
         public final boolean isRtl;
-        public final Item[] items;
+        private float[] boxes = new float[8 * BOX];
+        private byte[] aligns = new byte[8];
+        private byte[] stops = new byte[8];
+        private int count;
 
         public Config(
                 int snapAxis, int strictness,
                 float padTop, float padRight, float padBottom, float padLeft,
-                boolean isRtl, Item[] items) {
+                boolean isRtl) {
             this.snapAxis = snapAxis;
             this.strictness = strictness;
             this.padTop = padTop;
@@ -53,7 +42,37 @@ public final class ScrollSnap {
             this.padBottom = padBottom;
             this.padLeft = padLeft;
             this.isRtl = isRtl;
-            this.items = items;
+        }
+
+        /** Adds the next item in document order. */
+        public Config item(float x, float y, float width, float height, int align, int stop) {
+            if (count == aligns.length) {
+                boxes = Arrays.copyOf(boxes, boxes.length * 2);
+                aligns = Arrays.copyOf(aligns, count * 2);
+                stops = Arrays.copyOf(stops, count * 2);
+            }
+            final int at = count * BOX;
+            boxes[at] = x;
+            boxes[at + 1] = y;
+            boxes[at + 2] = width;
+            boxes[at + 3] = height;
+            aligns[count] = (byte) align;
+            stops[count++] = (byte) stop;
+            return this;
+        }
+
+        public int itemCount() {
+            return count;
+        }
+
+        /** Start of item {@code index} along an axis, from the origin of the container. */
+        public float start(int index, boolean horizontal) {
+            return boxes[index * BOX + (horizontal ? 0 : 1)];
+        }
+
+        /** Size of item {@code index} along an axis. */
+        public float extent(int index, boolean horizontal) {
+            return boxes[index * BOX + (horizontal ? 2 : 3)];
         }
 
         public boolean snapsX() {
@@ -95,48 +114,64 @@ public final class ScrollSnap {
         }
     }
 
-    /** Captures a scroll container's snap config and snap-aligned children, or {@code null} when snap is {@code NONE}. */
-    public static Config capture(SceneReader s, Tables t, int containerIndex) {
-        if (s == null || t == null || t.scroll == null || containerIndex <= 0) return null;
-        final int sr = s.rowOf(t.scroll, containerIndex);
-        if (sr < 0) return null;
-        final int snapAxis = t.scroll.u32(sr, NvTables.Scroll.SCROLL_SNAP_AXIS);
+    /**
+     * What scroll container {@code containerId} snaps to in {@code s}, or {@code null} without a snap axis.
+     * Read it when a gesture ends: an item can mount or move without its container changing.
+     *
+     * <p>As in CSS, an item belongs to its nearest scroll container, however many boxes are between them. The
+     * walk goes down through every box without {@code scroll-snap-align}, and leaves out what
+     * {@code display: none} hides ({@code display: contents} has no box, but its children do), what does not
+     * scroll with the container ({@code position: fixed} and top-layer nodes), what is in a nested scroll
+     * container (which can be an item itself), and what is in another item: nested snap areas are not supported.
+     *
+     * <p>The port of {@code nativeview_layout::for_each_snap_item} ([INV:scroll-snap-conformance]).
+     */
+    public static Config of(SceneReader s, int containerId) {
+        final int index = s.resolve(containerId);
+        final TableReader scroll = s.findTable(NvTables.Scroll.KEY);
+        final int r = index > 0 && scroll != null ? s.rowOf(scroll, index) : -1;
+        if (r < 0) return null;
+        final int snapAxis = scroll.u32(r, NvTables.Scroll.SCROLL_SNAP_AXIS);
         if (snapAxis == NvTables.Values.ScrollSnapAxis.NONE) return null;
-        final int strictness = t.scroll.u32(sr, NvTables.Scroll.SCROLL_SNAP_STRICTNESS);
-        final float padTop = t.scroll.u32(sr, NvTables.Scroll.SCROLL_PADDING_TOP);
-        final float padRight = t.scroll.u32(sr, NvTables.Scroll.SCROLL_PADDING_RIGHT);
-        final float padBottom = t.scroll.u32(sr, NvTables.Scroll.SCROLL_PADDING_BOTTOM);
-        final float padLeft = t.scroll.u32(sr, NvTables.Scroll.SCROLL_PADDING_LEFT);
-        final boolean isRtl = s.facts().layoutDirectionAt(containerIndex) == NvRuntimeAbi.LAYOUT_DIR_RTL;
-        final float boxX = SceneSemantics.finite(s.x(containerIndex), 0f);
-        final float boxY = SceneSemantics.finite(s.y(containerIndex), 0f);
-        final List<Item> items = new ArrayList<>();
-        collectSnapChildren(s, t, containerIndex, boxX, boxY, items, 0);
-        return new Config(snapAxis, strictness, padTop, padRight, padBottom, padLeft, isRtl, items.toArray(new Item[0]));
+        final Config config = new Config(
+                snapAxis, scroll.u32(r, NvTables.Scroll.SCROLL_SNAP_STRICTNESS),
+                scroll.u32(r, NvTables.Scroll.SCROLL_PADDING_TOP), scroll.u32(r, NvTables.Scroll.SCROLL_PADDING_RIGHT),
+                scroll.u32(r, NvTables.Scroll.SCROLL_PADDING_BOTTOM), scroll.u32(r, NvTables.Scroll.SCROLL_PADDING_LEFT),
+                s.facts().layoutDirectionAt(index) == NvRuntimeAbi.LAYOUT_DIR_RTL);
+        final TableReader layout = s.findTable(NvTables.Layout.KEY);
+        if (layout != null) {
+            addItems(s, layout, s.findTable(NvTables.Visual.KEY), scroll, index, 0,
+                    SceneSemantics.finite(s.x(index), 0f), SceneSemantics.finite(s.y(index), 0f), config);
+        }
+        return config;
     }
 
-    private static void collectSnapChildren(
-            SceneReader s, Tables t, int parentIdx, float boxX, float boxY, List<Item> out, int depth) {
-        if (depth >= 16) return;
-        final int count = s.childCount(parentIdx);
+    private static void addItems(
+            SceneReader s, TableReader layout, TableReader visual, TableReader scroll,
+            int parent, int depth, float originX, float originY, Config config) {
+        if (depth > NvRuntimeAbi.MAX_TREE_DEPTH) return;
+        final int count = s.childCount(parent);
         for (int k = 0; k < count; k++) {
-            final int childIdx = s.resolve(s.childId(parentIdx, k));
-            if (childIdx <= 0 || !s.isLive(childIdx) || SceneSemantics.displayNone(s, childIdx)) continue;
-            if (SceneSemantics.displayContents(s, childIdx)) {
-                collectSnapChildren(s, t, childIdx, boxX, boxY, out, depth + 1);
-                continue;
+            final int i = s.resolve(s.childId(parent, k));
+            if (i <= 0 || SceneSemantics.displayNone(s, i)
+                    || s.facts().topLayerStatesAt(i) == NvRuntimeAbi.TOP_LAYER_STATE_HOISTED) continue;
+            if (!SceneSemantics.displayContents(s, i)) {
+                final int r = s.rowOf(layout, i);
+                if (r >= 0) {
+                    if (layout.u32(r, NvTables.Layout.POSITION) == NvTables.Values.Position.FIXED) continue;
+                    final int align = layout.u32(r, NvTables.Layout.SCROLL_SNAP_ALIGN);
+                    if (align != NvTables.Values.ScrollSnapAlign.NONE) {
+                        config.item(
+                                SceneSemantics.finite(s.x(i), 0f) - originX, SceneSemantics.finite(s.y(i), 0f) - originY,
+                                Math.max(0f, SceneSemantics.finite(s.width(i), 0f)),
+                                Math.max(0f, SceneSemantics.finite(s.height(i), 0f)),
+                                align, layout.u32(r, NvTables.Layout.SCROLL_SNAP_STOP));
+                        continue;
+                    }
+                }
+                if (StickyPosition.isScrollBox(s, visual, scroll, i)) continue;
             }
-            if (t.layout == null) continue;
-            final int lr = s.rowOf(t.layout, childIdx);
-            if (lr < 0) continue;
-            final int align = t.layout.u32(lr, NvTables.Layout.SCROLL_SNAP_ALIGN);
-            if (align == NvTables.Values.ScrollSnapAlign.NONE) continue;
-            final int stop = t.layout.u32(lr, NvTables.Layout.SCROLL_SNAP_STOP);
-            final float cx = SceneSemantics.finite(s.x(childIdx), 0f) - boxX;
-            final float cy = SceneSemantics.finite(s.y(childIdx), 0f) - boxY;
-            final float cw = Math.max(0f, SceneSemantics.finite(s.width(childIdx), 0f));
-            final float ch = Math.max(0f, SceneSemantics.finite(s.height(childIdx), 0f));
-            out.add(new Item(cx, cy, cw, ch, align, stop, out.size()));
+            addItems(s, layout, visual, scroll, i, depth + 1, originX, originY, config);
         }
     }
 
@@ -147,7 +182,7 @@ public final class ScrollSnap {
         return Math.min(snapportSize * ratio, (float) NvAbi.SCROLL_SNAP_PROXIMITY_MAX_PX);
     }
 
-    /** Clamped target scroll offset for a single child span along one axis ({@code Float.NaN} when ineligible). */
+    /** Clamped target scroll offset for a single item span along one axis ({@code Float.NaN} when ineligible). */
     public static float itemSnapOffset(
             float itemStart, float itemExtent, int align,
             float viewport, float minOffset, float maxOffset,
@@ -190,7 +225,7 @@ public final class ScrollSnap {
             float currentOffset, float projectedOffset, float velocity,
             float viewport, float minOffset, float maxOffset,
             boolean forceMandatory) {
-        if (cfg == null || cfg.items.length == 0
+        if (cfg == null || cfg.count == 0
                 || !Float.isFinite(viewport) || !(viewport > 0f)
                 || !Float.isFinite(minOffset) || !Float.isFinite(maxOffset)) {
             return null;
@@ -216,33 +251,30 @@ public final class ScrollSnap {
         float barrierOffset = 0f;
         int barrierIndex = 0;
 
-        for (final Item item : cfg.items) {
-            final float start = horizontal ? item.x : item.y;
-            final float ext = horizontal ? item.width : item.height;
-            final float target = itemSnapOffset(start, ext, item.align, viewport, lo, hi, ps, pe, isRtl);
+        // In ascending order, so that of two items at the same distance the first one stays.
+        for (int i = 0; i < cfg.count; i++) {
+            final float target = itemSnapOffset(
+                    cfg.start(i, horizontal), cfg.extent(i, horizontal), cfg.aligns[i], viewport, lo, hi, ps, pe, isRtl);
             if (!Float.isFinite(target)) continue;
             final float dist = Math.abs(target - projected);
-            if (!hasBest || dist + TIE_EPS < bestDist
-                    || (Math.abs(dist - bestDist) <= TIE_EPS && item.index < bestIndex)) {
+            if (!hasBest || dist + TIE_EPS < bestDist) {
                 hasBest = true;
                 bestDist = dist;
                 bestOffset = target;
-                bestIndex = item.index;
+                bestIndex = i;
             }
-            if (item.stop == NvTables.Values.ScrollSnapStop.ALWAYS) {
+            if (cfg.stops[i] == NvTables.Values.ScrollSnapStop.ALWAYS) {
                 if (movingForward && target > origin + SNAP_EPS && target < projected - SNAP_EPS) {
-                    if (!hasBarrier || target + TIE_EPS < barrierOffset
-                            || (Math.abs(target - barrierOffset) <= TIE_EPS && item.index < barrierIndex)) {
+                    if (!hasBarrier || target + TIE_EPS < barrierOffset) {
                         hasBarrier = true;
                         barrierOffset = target;
-                        barrierIndex = item.index;
+                        barrierIndex = i;
                     }
                 } else if (movingBackward && target < origin - SNAP_EPS && target > projected + SNAP_EPS) {
-                    if (!hasBarrier || target > barrierOffset + TIE_EPS
-                            || (Math.abs(target - barrierOffset) <= TIE_EPS && item.index < barrierIndex)) {
+                    if (!hasBarrier || target > barrierOffset + TIE_EPS) {
                         hasBarrier = true;
                         barrierOffset = target;
-                        barrierIndex = item.index;
+                        barrierIndex = i;
                     }
                 }
             }

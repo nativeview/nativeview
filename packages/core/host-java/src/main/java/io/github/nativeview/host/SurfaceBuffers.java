@@ -6,6 +6,7 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import java.nio.BufferOverflowException;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.function.Function;
 import java.util.function.IntSupplier;
 
 /**
@@ -16,6 +17,8 @@ final class SurfaceBuffers {
     private long[] header = new long[NvJniFrame.headerLen(RuntimeSurface.INITIAL_TABLE_CAPACITY)];
     private ByteBuffer[] slabs = new ByteBuffer[NvJniFrame.slabsLen(RuntimeSurface.INITIAL_TABLE_CAPACITY)];
     private final SceneReader reader = new SceneReader();
+    /** Reads between frames, so that {@link #reader} keeps what the last frame left in it. */
+    private SceneReader between;
     private final int[] tickOut = new int[3];
     private final long[] kind = new long[1];
     private final float[] scrollOut = new float[2];
@@ -213,7 +216,21 @@ final class SurfaceBuffers {
         return acq;
     }
 
-    void detachAndReleaseScene(long handle) {
+    void detachAndReleaseScene(long handle) { release(handle, reader); }
+
+    <T> T readScene(long handle, Function<SceneReader, T> read) {
+        if (acquireScene(handle) != NvRuntimeAbi.STATUS_OK) return null;
+        if (between == null) between = new SceneReader();
+        try {
+            return read.apply(between.attach(header, slabs));
+        } catch (SceneException malformed) {
+            return null;
+        } finally {
+            release(handle, between);
+        }
+    }
+
+    private void release(long handle, SceneReader reader) {
         final int packedTables = (int) Math.max(0L, Math.min(header[NvJniFrame.H_TABLE_COUNT], NvJniFrame.MAX_TABLES));
         reader.detach();
         Arrays.fill(slabs, 0, Math.min(slabs.length, NvJniFrame.slabsLen(packedTables)), null);

@@ -1,5 +1,7 @@
 //! A board where there is room for one stage at a time.
 
+use nativeview_layout::{ScrollInputKind, ScrollTouchPhase};
+use nativeview_scroll_physics::PlatformScrollPhysics;
 use nativeview_tables::tables::{Scrollbars, Visual};
 
 use super::*;
@@ -39,6 +41,54 @@ impl Phone {
         self.go();
     }
 
+    /// What people let go of goes on, as on every phone.
+    fn with_momentum(mut self) -> Self {
+        let screen = self.screen.as_mut().expect("a screen");
+        screen.set_scroll_physics(Box::new(PlatformScrollPhysics::android()));
+        screen.set_scroll_synthetic_momentum(true);
+        self
+    }
+
+    /// Swipes a finger over the stages for a tenth of a second and lets go. Returns where they come to rest.
+    fn swipe(&mut self, by: f32) -> f32 {
+        self.drag(ScrollTouchPhase::Started, by / 6.0);
+        for _ in 0..5 {
+            self.drag(ScrollTouchPhase::Moved, by / 6.0);
+        }
+        self.drag(ScrollTouchPhase::Ended, 0.0);
+        for _ in 0..600 {
+            let sheet: &mut Sheet = self;
+            let screen = sheet.screen.as_mut().expect("a screen");
+            let (is_moving, _) = screen.step_scroll_physics(sheet.surface.store(), 1.0 / 60.0);
+            let at = self.report();
+            if !is_moving {
+                return at;
+            }
+        }
+        unreachable!("they never come to rest")
+    }
+
+    fn drag(&mut self, phase: ScrollTouchPhase, by: f32) {
+        let lanes = self.node("deals-lanes");
+        let sheet: &mut Sheet = self;
+        let kind = ScrollInputKind::SmoothPixels { phase, timestamp_ms: sheet.now_us / 1_000 };
+        let screen = sheet.screen.as_mut().expect("a screen");
+        let _ = screen.apply_scroll_chain(sheet.surface.store(), lanes, by, 0.0, kind);
+        self.report();
+    }
+
+    /// Tells the board how far it is scrolled, as a host does in every frame, so that the next stages mount on the way.
+    fn report(&mut self) -> f32 {
+        let node = self.node("deals-lanes");
+        let (x, y) = self.skia().scroll_offset(node);
+        self.send(|batch, timestamp| {
+            batch.push_scroll(ScrollEventInput {
+                surface: SurfaceId::ROOT, node, timestamp, x, y, content_width: 1.0e6, content_height: 1.0e6,
+            });
+        });
+        x
+    }
+
     /// How much of the line below a name there is.
     fn underline(&self, name: &str) -> f32 {
         let node = *self.surface.store().children(self.node(name)).last().expect("a line");
@@ -69,6 +119,22 @@ fn the_line_below_the_names_follows_the_finger() {
     scroll(&mut phone, "deals-lanes", 390.0, 0.0);
     assert_eq!((phone.underline("deals-name-0"), phone.underline("deals-name-4")), (0.0, 1.0));
     assert_eq!(phone.current(), ["Won"]);
+}
+
+/// The stages are below the nodes of a virtual list, and every one of them is a stop.
+#[test]
+fn a_swipe_goes_one_stage_further_and_stops_at_its_edge() {
+    let mut phone = many_stages(390.0).with_momentum();
+    for stage in 1..=4_u8 {
+        // Without the stops, this would go on past two stages and more.
+        assert_eq!(phone.swipe(200.0), 390.0 * f32::from(stage));
+        assert_eq!(phone.current(), [format!("p{stage:02}")]);
+    }
+    assert_eq!(phone.swipe(-200.0), 390.0 * 3.0);
+    assert_eq!(phone.current(), ["p03"]);
+
+    let mut phone = drawn(390.0, deals(), stages(), "ar", CollectionLook::default()).with_momentum();
+    assert_eq!((phone.swipe(-200.0), phone.current()), (-390.0, vec!["Won".to_owned()]), "right to left");
 }
 
 #[test]

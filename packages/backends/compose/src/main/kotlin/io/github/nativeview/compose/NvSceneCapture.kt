@@ -398,7 +398,7 @@ object NvSceneCapture {
         var scrollRtlShiftDp = 0f
         var fadingEdgeLength = 0f
         var scrollPaging = false
-        var scrollSnap: io.github.nativeview.host.ScrollSnap.Config? = null
+        var scrollSnapAxis = NvTables.Values.ScrollSnapAxis.NONE
         var keyboardDismissMode = NvTables.Values.KeyboardDismissMode.NONE
         var wantsScrollSnap = false
         var wantsScrollPrepare = false
@@ -473,7 +473,7 @@ object NvSceneCapture {
                 scrollRtlShiftDp = extent[2]
                 fadingEdgeLength = maxOf(0f, SceneSemantics.finite(t.scroll.f32(r, NvTables.Scroll.FADING_EDGE_LENGTH), 0f))
                 scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING)
-                scrollSnap = io.github.nativeview.host.ScrollSnap.capture(s, t, i)
+                scrollSnapAxis = t.scroll.u32(r, NvTables.Scroll.SCROLL_SNAP_AXIS)
                 keyboardDismissMode = t.scroll.u32(r, NvTables.Scroll.KEYBOARD_DISMISS_MODE)
                 val scrollEvents = t.scroll.events(r, NvTables.Scroll.EVENTS_WORD)
                 wantsScrollSnap = (scrollEvents and NvTables.Values.ScrollEventSet.SNAP) != 0
@@ -526,7 +526,7 @@ object NvSceneCapture {
             scrollRtlShiftDp = scrollRtlShiftDp,
             fadingEdgeLength = fadingEdgeLength,
             scrollPaging = scrollPaging,
-            scrollSnap = scrollSnap,
+            scrollSnapAxis = scrollSnapAxis,
             keyboardDismissMode = keyboardDismissMode,
             wantsScrollSnap = wantsScrollSnap,
             wantsScrollPrepare = wantsScrollPrepare,

@@ -125,6 +125,9 @@ pub use abi::pack_direct::{
 pub use abi::policy::{
     PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols,
 };
+pub use abi::scroll_snap_vectors::{
+    SnapVector, SnapVectorFling, SnapVectorNode, generate_scroll_snap_vector_files,
+};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use abi::wire_protocol::{
     HotPatchVector, WireProtocolModel, generate_cxx_wire_protocol_file,

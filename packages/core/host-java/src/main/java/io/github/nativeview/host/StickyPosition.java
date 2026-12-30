@@ -9,8 +9,6 @@ import io.github.nativeview.host.generated.NvTables;
  * (shared by Android Views and Jetpack Compose), matching Rust {@code compute_sticky_offset_directed}.
  */
 public final class StickyPosition {
-    private static final int MAX_WALK_DEPTH = 512;
-
     private StickyPosition() {}
 
     /** Layout-frame normal-flow sticky constraint; evaluate on every scroll pixel with zero allocations. */
@@ -125,8 +123,8 @@ public final class StickyPosition {
 
     /** Reusable stack scratch for bounded DFS over {@code display: contents} (zero per-call allocs). */
     public static final class DfsScratch {
-        final int[] parents = new int[MAX_WALK_DEPTH];
-        final int[] childCursors = new int[MAX_WALK_DEPTH];
+        final int[] parents = new int[NvRuntimeAbi.MAX_TREE_DEPTH];
+        final int[] childCursors = new int[NvRuntimeAbi.MAX_TREE_DEPTH];
     }
 
     /** Resolves normal-flow {@link Constraint} for slot {@code index}, or {@code null} if no active inset clamp. */
@@ -144,8 +142,8 @@ public final class StickyPosition {
 
         int scrollerIdx = 1;
         int cur = parentIdx;
-        for (int step = 0; step < MAX_WALK_DEPTH && cur > 0; step++) {
-            if (isStickyScrollBox(s, visual, scroll, cur)) {
+        for (int step = 0; step < NvRuntimeAbi.MAX_TREE_DEPTH && cur > 0; step++) {
+            if (isScrollBox(s, visual, scroll, cur)) {
                 scrollerIdx = cur;
                 break;
             }
@@ -171,7 +169,7 @@ public final class StickyPosition {
         int parentStickyId = 0;
         int stickyDepth = 0;
         cur = parentIdx;
-        for (int step = 0; step < MAX_WALK_DEPTH && cur > 0 && cur != scrollerIdx; step++) {
+        for (int step = 0; step < NvRuntimeAbi.MAX_TREE_DEPTH && cur > 0 && cur != scrollerIdx; step++) {
             if (isSticky(s, layout, cur) && hasFiniteInset(s, layout, cur, vpW, vpH, surfW, surfH)) {
                 if (parentStickyId == 0) parentStickyId = s.nodeId(cur);
                 stickyDepth++;
@@ -196,8 +194,8 @@ public final class StickyPosition {
                     }
                 }
             }
-            final int[] stackP = scratch != null ? scratch.parents : new int[MAX_WALK_DEPTH];
-            final int[] stackK = scratch != null ? scratch.childCursors : new int[MAX_WALK_DEPTH];
+            final int[] stackP = scratch != null ? scratch.parents : new int[NvRuntimeAbi.MAX_TREE_DEPTH];
+            final int[] stackK = scratch != null ? scratch.childCursors : new int[NvRuntimeAbi.MAX_TREE_DEPTH];
             int sp = 0;
             stackP[sp] = scrollerIdx;
             stackK[sp++] = 0;
@@ -251,7 +249,7 @@ public final class StickyPosition {
 
     private static int boxParent(SceneReader s, int index) {
         int raw = s.parent(index);
-        for (int step = 0; step < MAX_WALK_DEPTH && raw != 0; step++) {
+        for (int step = 0; step < NvRuntimeAbi.MAX_TREE_DEPTH && raw != 0; step++) {
             final int p = s.resolve(raw);
             if (p <= 0) return -1;
             if (p == 1 || s.facts().boxKindsAt(p) != NvRuntimeAbi.BOX_KIND_CONTENTS) return p;
@@ -260,7 +258,11 @@ public final class StickyPosition {
         return -1;
     }
 
-    private static boolean isStickyScrollBox(SceneReader s, TableReader visual, TableReader scroll, int index) {
+    /**
+     * Whether node {@code index} is a CSS scroll container: {@code Scroll.axes}, {@code overflow: scroll | auto | hidden},
+     * or a published scroll offset. {@code overflow: clip} is none. The port of {@code StyleCascade::is_scroll_box}.
+     */
+    static boolean isScrollBox(SceneReader s, TableReader visual, TableReader scroll, int index) {
         if (s.scrollIndexOf(s.nodeId(index)) >= 0) return true;
         if (scroll != null) {
             final int sr = s.rowOf(scroll, index);
@@ -271,13 +273,13 @@ public final class StickyPosition {
             if (vr >= 0) {
                 final int ox = visual.u32(vr, NvTables.Visual.OVERFLOW_X);
                 final int oy = visual.u32(vr, NvTables.Visual.OVERFLOW_Y);
-                if (trapsSticky(ox) || trapsSticky(oy)) return true;
+                if (scrolls(ox) || scrolls(oy)) return true;
             }
         }
         return false;
     }
 
-    private static boolean trapsSticky(int ov) {
+    private static boolean scrolls(int ov) {
         return ov == NvTables.Values.Overflow.SCROLL
                 || ov == NvTables.Values.Overflow.AUTO
                 || ov == NvTables.Values.Overflow.HIDDEN;

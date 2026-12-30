@@ -51,7 +51,7 @@ namespace nv::host {
 
   // Reject disabled or inert nodes (walking up the ancestor chain).
   uint32_t cur = idx;
-  for (int depth = 0; cur != 0u && depth < 512; ++depth) {
+  for (uint32_t depth = 0u; cur != 0u && depth < NV_MAX_TREE_DEPTH; ++depth) {
     const NvNodeRow* r = scene.row(cur);
     if (r == nullptr) return false;
     const RowRef ir = interaction.at(cur, *r);

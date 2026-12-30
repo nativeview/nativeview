@@ -4,6 +4,7 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 import java.nio.ByteBuffer;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 
 /**
  * One runtime surface for a Java / Kotlin host: owns the {@link NativeRuntime} handle, the packed
@@ -585,11 +586,14 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * move its position freely), or {@code null} outside {@code onFrame} / for dead ids; the kind
      * lands in {@link #resourceKind}.
      */
-    @Override
-    public ByteBuffer resource(int id) { return buffers.resource(handle, inFrame, id); }
+    @Override public ByteBuffer resource(int id) { return buffers.resource(handle, inFrame, id); }
+    @Override public Key64 resourceKind() { return buffers.resourceKind(); }
 
-    @Override
-    public Key64 resourceKind() { return buffers.resourceKind(); }
+    @Override public <T> T readScene(Function<SceneReader, T> read) {
+        if (handle == 0L || inFrame) return null;
+        inFrame = true;
+        try { return buffers.readScene(handle, read); } finally { inFrame = false; }
+    }
 
     /**
      * Destroys the surface (after the current frame when called inside {@code onFrame}).
@@ -610,7 +614,6 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         }
         loop.closeAfterFrame = false;
         final long h = handle;
-        if (h == 0L) return;
         // Clear and drain cross-thread callbacks BEFORE acquiring `handleLock`: in-flight
         // callbacks may call `completeHostRequest`/`pushHostEvent`/`publishHostChannel`/`isPaired`
         // (which synchronize on `handleLock`), so draining outside the lock prevents AB-BA

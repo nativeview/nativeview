@@ -4,5 +4,6 @@ mod drag;
 mod hidden;
 mod into_view;
 mod maintain_position;
+mod snap;
 mod sticky;
 mod zero_alloc;

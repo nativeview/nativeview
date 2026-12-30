@@ -10086,6 +10086,7 @@ dependencies = [
  "nativeview-query",
  "nativeview-reactive",
  "nativeview-rpc",
+ "nativeview-scroll-physics",
  "nativeview-segmented-control",
  "nativeview-segmented-control-skia",
  "nativeview-segmented-control-web",

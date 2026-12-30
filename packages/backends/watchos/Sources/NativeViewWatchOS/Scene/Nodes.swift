@@ -289,19 +289,6 @@ public struct NvRuntimeTables {
     public func scrollVirtualTotalHeight(_ i: Int) -> Float? { positiveScrollFloat(i, NvTables.Scroll.virtualTotalHeight) }
     public func scrollPaging(_ i: Int) -> Bool { tableField(scroll, i) { $0.bool($1, NvTables.Scroll.paging) } == true }
     public func scrollSnapAxis(_ i: Int) -> NvScrollSnapAxis { enumField(scroll, i, NvTables.Scroll.scrollSnapAxis, default: .none_) }
-    public func scrollSnapStrictness(_ i: Int) -> NvScrollSnapStrictness { enumField(scroll, i, NvTables.Scroll.scrollSnapStrictness, default: .proximity) }
-    public func scrollPadding(_ i: Int) -> (top: Float, right: Float, bottom: Float, left: Float) {
-        tableField(scroll, i) { s, r in
-            (
-                Float(s.u32(r, NvTables.Scroll.scrollPaddingTop) ?? 0),
-                Float(s.u32(r, NvTables.Scroll.scrollPaddingRight) ?? 0),
-                Float(s.u32(r, NvTables.Scroll.scrollPaddingBottom) ?? 0),
-                Float(s.u32(r, NvTables.Scroll.scrollPaddingLeft) ?? 0)
-            )
-        } ?? (0, 0, 0, 0)
-    }
-    public func scrollSnapAlign(_ i: Int) -> NvScrollSnapAlign { enumField(layout, i, NvTables.Layout.scrollSnapAlign, default: .none_) }
-    public func scrollSnapStop(_ i: Int) -> NvScrollSnapStop { enumField(layout, i, NvTables.Layout.scrollSnapStop, default: .normal) }
     public func hasScrollSnapOrPaging(_ i: Int) -> Bool { scrollPaging(i) || scrollSnapAxis(i) != .none_ }
     public func scrollKeyboardDismissMode(_ i: Int) -> NvKeyboardDismissMode { enumField(scroll, i, NvTables.Scroll.keyboardDismissMode, default: .none_) }
     public func scrollRequestedSeq(_ i: Int) -> UInt32 { tableField(scroll, i) { $0.u32($1, NvTables.Scroll.requestedScrollSeq) } ?? 0 }

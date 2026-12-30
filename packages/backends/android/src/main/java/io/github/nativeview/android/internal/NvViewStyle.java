@@ -23,7 +23,6 @@ import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.SceneSemantics.Tables;
-import io.github.nativeview.host.ScrollSnap;
 import io.github.nativeview.host.SceneSemantics.TextStyle;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.host.generated.NvBoxShadowsView;
@@ -342,7 +341,6 @@ public final class NvViewStyle {
         final int r = s.rowOf(t.scroll, index);
         n.scrollPaging = t.scroll.bool(r, NvTables.Scroll.PAGING);
         n.scrollSnapAxis = t.scroll.u32(r, NvTables.Scroll.SCROLL_SNAP_AXIS);
-        n.scrollSnap = ScrollSnap.capture(s, t, index);
         n.keyboardDismissMode = t.scroll.u32(r, NvTables.Scroll.KEYBOARD_DISMISS_MODE);
         final int scrollEvents = t.scroll.events(r, NvTables.Scroll.EVENTS_WORD);
         n.wantsScrollSnap = (scrollEvents & NvTables.Values.ScrollEventSet.SNAP) != 0;

@@ -318,6 +318,42 @@ fn top_layer_vectors_spell_every_float_and_reject_unescapable_text() {
 }
 
 #[test]
+fn scroll_snap_vectors_reach_four_hosts_and_reject_malformed_scenes() {
+    use nativeview_abi::NodeId;
+    use nativeview_codegen::abi::top_layer_vectors::F;
+    use nativeview_codegen::{SnapVector, SnapVectorFling, SnapVectorNode, generate_scroll_snap_vector_files};
+    let id = |slot: u32| NodeId::new(slot, 0);
+    let node = |parent: NodeId| SnapVectorNode {
+        parent, x: F(0.0), y: F(0.0), width: F(300.0), height: F(100.0), box_kind: 0, is_top_layer: false, position: 0,
+        align: 1, stop: 0, axes: -1, overflow: 0,
+    };
+    let fling = SnapVectorFling { is_horizontal: true, current: F(0.0), projected: F(320.0), offset: F(300.0), item: -1 };
+    let ok = SnapVector {
+        name: "one item", container: id(2), axis: 1, strictness: 1, padding: [0; 4], is_rtl: false, content_width: F(600.0),
+        content_height: F(100.0), nodes: vec![node(NodeId::NULL), node(id(1)), node(id(2))], items: vec![id(3)], flings: vec![fling],
+    };
+    let without_items = SnapVector { name: "no items", items: vec![], ..ok.clone() };
+    let files = generate_scroll_snap_vector_files(&[ok.clone(), without_items]).expect("renders");
+    let paths: Vec<_> = files.iter().map(|file| file.relative_path.as_str()).collect();
+    assert_eq!(paths, [
+        "packages/core/host-cxx/tests/scroll_snap_vectors.generated.hpp",
+        "packages/core/host-swift/Tests/NativeViewHostTests/ScrollSnapVectors.generated.swift",
+        "packages/core/host-java/src/test/java/io/github/nativeview/host/generated/ScrollSnapVectors.java",
+        "packages/core/host-dart/test/src/scroll_snap_vectors.generated.dart",
+    ]);
+    assert!(files[0].content.contains("kItems0[] = {3u, }") && !files[0].content.contains("kItems1"), "C++ has no empty arrays");
+    let malformed = |change: fn(&mut SnapVector)| {
+        let mut bad = ok.clone();
+        change(&mut bad);
+        generate_scroll_snap_vector_files(&[bad]).is_err()
+    };
+    assert!(malformed(|bad| bad.name = "it's"), "a quote would break the string literals");
+    assert!(malformed(|bad| bad.container = NodeId::new(4, 0)), "a container that is not there");
+    assert!(malformed(|bad| bad.nodes[1].parent = NodeId::new(2, 0)), "a node before its parent");
+    assert!(malformed(|bad| bad.items = vec![NodeId::new(9, 0)]), "an item that is not there");
+}
+
+#[test]
 fn direct_spec_java_package_propagates_and_policy_java_fails_closed() {
     use nativeview_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
     use nativeview_codegen::direct_specs::{

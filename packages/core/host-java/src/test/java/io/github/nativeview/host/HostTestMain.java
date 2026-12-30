@@ -29,6 +29,7 @@ public final class HostTestMain {
         IdlePreallocPlannerTest.run(c);
         Transform2DTest.run(c);
         StickyPositionTest.run(c);
+        ScrollSnapTest.run(c);
         SceneStackingTest.run(c);
         WindowEventsTest.run(c);
         ServiceRegistryTest.run(c);

@@ -8,12 +8,15 @@ import '../generated/nv_abi_const.generated.dart'
         nvBoxKindContents,
         nvBoxKindNone,
         nvLayoutDirRtl,
+        nvMaxTreeDepth,
         nvScrollSnapProximityMaxPx,
         nvScrollSnapProximityRatioDen,
-        nvScrollSnapProximityRatioNum;
+        nvScrollSnapProximityRatioNum,
+        nvTopLayerStateHoisted;
 import '../generated/nv_tables.generated.dart'
     show
         LayoutTable,
+        NvPosition,
         NvScrollAxes,
         NvScrollSnapAlign,
         NvScrollSnapAxis,
@@ -21,6 +24,7 @@ import '../generated/nv_tables.generated.dart'
         NvScrollSnapStrictness,
         ScrollTable;
 import 'reader.dart' show SceneReader;
+import 'sticky.dart' show nvIsScrollBox;
 import 'table_reader.dart' show TableReader;
 
 /// Single-axis scroll fading-edge extents `(startPx, endPx)`.
@@ -83,7 +87,7 @@ double nvPagingSnapAxis(double offset, double viewport, double content) {
   return ((clamped / viewport).roundToDouble() * viewport).clamp(0.0, maxScroll).toDouble();
 }
 
-/// Paging snap target `(x, y)` respecting [NvScrollAxes].
+/// Paging snap target `(x, y)` respecting [NvScrollAxes]. With [isRtl], [x] goes from `-max` to `0`.
 ({double x, double y}) nvPagingSnapTarget({
   required int axes,
   required double x,
@@ -92,16 +96,20 @@ double nvPagingSnapAxis(double offset, double viewport, double content) {
   required double viewportH,
   required double contentW,
   required double contentH,
+  bool isRtl = false,
 }) {
-  final allowX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both;
+  final fromStart = isRtl ? -x : x;
+  final pageX = axes == NvScrollAxes.horizontal || axes == NvScrollAxes.both
+      ? nvPagingSnapAxis(fromStart, viewportW, contentW)
+      : (fromStart.isFinite && fromStart > 0.0 ? fromStart : 0.0);
   final allowY = axes == NvScrollAxes.vertical || axes == NvScrollAxes.both;
   return (
-    x: allowX ? nvPagingSnapAxis(x, viewportW, contentW) : (x.isFinite && x > 0.0 ? x : 0.0),
+    x: isRtl ? 0.0 - pageX : pageX,
     y: allowY ? nvPagingSnapAxis(y, viewportH, contentH) : (y.isFinite && y > 0.0 ? y : 0.0),
   );
 }
 
-/// One snap-eligible child span along a single axis (container-relative logical px).
+/// The span of one snap item along a single axis (container-relative logical px).
 typedef NvItemSnapSpan = ({double start, double extent, int align, int stop, int index});
 
 /// Single-axis item-level scroll-snap parameters matching Rust `AxisSnapParams`.
@@ -144,7 +152,7 @@ double nvScrollSnapProximityThreshold(double snapportSize) {
   return math.min(snapportSize * ratio, nvScrollSnapProximityMaxPx.toDouble());
 }
 
-/// Clamped target scroll offset for a single child span along one axis (matches Rust `item_snap_offset`).
+/// Clamped target scroll offset for a single item span along one axis (matches Rust `item_snap_offset`).
 double? nvItemSnapOffset({
   required double itemStart,
   required double itemExtent,
@@ -264,40 +272,58 @@ NvItemSnapAxisResult? nvResolveItemSnapAxis(
   return best;
 }
 
-/// Visits live scroll-snap descendant slots of [containerIdx], descending through `display: contents`.
-void nvForEachSnapChild(
+/// Calls [visit] with every snap item of scroll container [containerIdx] in document order, `itemIndex` from 0.
+///
+/// As in CSS, an item belongs to its nearest scroll container, however many boxes are between them. The
+/// walk goes down through every box without `scroll-snap-align`, and leaves out what `display: none` hides
+/// (`display: contents` has no box, but its children do), what does not scroll with the container
+/// (`position: fixed` and top-layer nodes), what is in a nested scroll container (which can be an item
+/// itself), and what is in another item: nested snap areas are not supported.
+///
+/// The port of `nativeview_layout::for_each_snap_item` ([INV:scroll-snap-conformance]).
+void nvForEachSnapItem(
   SceneReader s,
-  TableReader? layout,
   int containerIdx,
-  void Function(int childIdx, int align, int stop, int itemIndex) visit,
-) {
-  var itemIdx = 0;
+  void Function(int index, int align, int stop, int itemIndex) visit, {
+  required TableReader? layout,
+  required TableReader? visual,
+  required TableReader? scroll,
+}) {
+  if (layout == null) return;
+  var count = 0;
   void walk(int parentIdx, int depth) {
-    if (depth >= 16) return;
-    for (final childId in s.children(parentIdx)) {
-      final idx = s.indexOf(childId);
-      if (idx <= 0 || !s.isLive(idx) || s.facts.boxKindsAt(idx) == nvBoxKindNone) continue;
-      if (s.facts.boxKindsAt(idx) == nvBoxKindContents) {
-        walk(idx, depth + 1);
-        continue;
+    if (depth > nvMaxTreeDepth) return;
+    for (final id in s.children(parentIdx)) {
+      final idx = s.indexOf(id);
+      if (idx <= 0 || !s.isLive(idx)) continue;
+      final kind = s.facts.boxKindsAt(idx);
+      if (kind == nvBoxKindNone || s.facts.topLayerStatesAt(idx) == nvTopLayerStateHoisted) continue;
+      if (kind != nvBoxKindContents) {
+        final lr = s.rowOf(layout, idx);
+        if (lr >= 0) {
+          if (layout.enumValue(lr, LayoutTable.position) == NvPosition.fixed) continue;
+          final align = layout.enumValue(lr, LayoutTable.scrollSnapAlign);
+          if (align != NvScrollSnapAlign.none) {
+            visit(idx, align, layout.enumValue(lr, LayoutTable.scrollSnapStop), count++);
+            continue;
+          }
+        }
+        if (nvIsScrollBox(s, visual, scroll, idx)) continue;
       }
-      final lr = s.rowOf(layout, idx);
-      final align = lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapAlign) : NvScrollSnapAlign.none;
-      if (align == NvScrollSnapAlign.none) continue;
-      final stop = lr >= 0 ? layout!.enumValue(lr, LayoutTable.scrollSnapStop) : NvScrollSnapStop.normal;
-      visit(idx, align, stop, itemIdx++);
+      walk(idx, depth + 1);
     }
   }
   walk(containerIdx, 0);
 }
 
 /// Resolves scene-level scroll snap (paging or CSS item snap) for [containerIdx] given its
-/// content size `(contentW, contentH)`.
+/// content size `(contentW, contentH)`. Horizontal offsets of a right-to-left container go from `-max` to `0`.
 NvSceneScrollSnapResult nvResolveSceneScrollSnap(
   SceneReader s,
-  TableReader? layout,
-  TableReader? scroll,
   int containerIdx, {
+  required TableReader? layout,
+  required TableReader? visual,
+  required TableReader? scroll,
   required double contentW,
   required double contentH,
   required double currentX,
@@ -309,9 +335,11 @@ NvSceneScrollSnapResult nvResolveSceneScrollSnap(
   final vw = s.width(containerIdx), vh = s.height(containerIdx);
   final maxX = contentW > vw ? contentW - vw : 0.0;
   final maxY = contentH > vh ? contentH - vh : 0.0;
-  final curX = currentX.isFinite ? currentX.clamp(0.0, maxX).toDouble() : 0.0;
+  final isRtl = s.facts.layoutDirectionAt(containerIdx) == nvLayoutDirRtl;
+  final minX = isRtl ? -maxX : 0.0, hiX = isRtl ? 0.0 : maxX;
+  final curX = currentX.isFinite ? currentX.clamp(minX, hiX).toDouble() : 0.0;
   final curY = currentY.isFinite ? currentY.clamp(0.0, maxY).toDouble() : 0.0;
-  final projX = projectedX.isFinite ? projectedX.clamp(0.0, maxX).toDouble() : curX;
+  final projX = projectedX.isFinite ? projectedX.clamp(minX, hiX).toDouble() : curX;
   final projY = projectedY.isFinite ? projectedY.clamp(0.0, maxY).toDouble() : curY;
   final sr = s.rowOf(scroll, containerIdx);
   final axes = sr >= 0 ? scroll!.enumValue(sr, ScrollTable.axes) : NvScrollAxes.vertical;
@@ -324,7 +352,7 @@ NvSceneScrollSnapResult nvResolveSceneScrollSnap(
       return (x: projX, y: projY, snappedX: false, snappedY: false, itemIndexPlusOne: 0);
     }
     final p = nvPagingSnapTarget(
-      axes: axes, x: projX, y: projY, viewportW: vw, viewportH: vh, contentW: contentW, contentH: contentH,
+      axes: axes, x: projX, y: projY, viewportW: vw, viewportH: vh, contentW: contentW, contentH: contentH, isRtl: isRtl,
     );
     return (x: p.x, y: p.y, snappedX: allowX && vw > 0.0, snappedY: allowY && vh > 0.0, itemIndexPlusOne: 0);
   }
@@ -334,9 +362,11 @@ NvSceneScrollSnapResult nvResolveSceneScrollSnap(
   final padRight = scroll.u32(sr, ScrollTable.scrollPaddingRight).toDouble();
   final padBottom = scroll.u32(sr, ScrollTable.scrollPaddingBottom).toDouble();
   final padLeft = scroll.u32(sr, ScrollTable.scrollPaddingLeft).toDouble();
-  final isRtl = containerIdx >= 0 && s.facts.layoutDirectionAt(containerIdx) == nvLayoutDirRtl;
   final snapX = allowX && (snapAxis == NvScrollSnapAxis.x || snapAxis == NvScrollSnapAxis.both);
   final snapY = allowY && (snapAxis == NvScrollSnapAxis.y || snapAxis == NvScrollSnapAxis.both);
+
+  void items(void Function(int index, int align, int stop, int itemIndex) visit) =>
+      nvForEachSnapItem(s, containerIdx, visit, layout: layout, visual: visual, scroll: scroll);
 
   var outX = projX, outY = projY;
   NvItemSnapAxisResult? resX;
@@ -346,10 +376,10 @@ NvSceneScrollSnapResult nvResolveSceneScrollSnap(
     resX = nvResolveItemSnapAxis(
       NvItemSnapAxisParams(
         currentOffset: curX, projectedOffset: projX, velocity: projX - curX, viewport: vw,
-        minOffset: 0.0, maxOffset: maxX, padStart: padLeft, padEnd: padRight, strictness: strictness, isRtl: isRtl,
+        minOffset: minX, maxOffset: hiX, padStart: padLeft, padEnd: padRight, strictness: strictness, isRtl: isRtl,
       ),
-      (emit) => nvForEachSnapChild(s, layout, containerIdx, (cidx, align, stop, itemIdx) {
-        emit((start: s.x(cidx) - boxLeft, extent: s.width(cidx), align: align, stop: stop, index: itemIdx));
+      (emit) => items((idx, align, stop, itemIdx) {
+        emit((start: s.x(idx) - boxLeft, extent: s.width(idx), align: align, stop: stop, index: itemIdx));
       }),
     );
     if (resX != null) outX = resX.offset;
@@ -361,8 +391,8 @@ NvSceneScrollSnapResult nvResolveSceneScrollSnap(
         currentOffset: curY, projectedOffset: projY, velocity: projY - curY, viewport: vh,
         minOffset: 0.0, maxOffset: maxY, padStart: padTop, padEnd: padBottom, strictness: strictness, isRtl: false,
       ),
-      (emit) => nvForEachSnapChild(s, layout, containerIdx, (cidx, align, stop, itemIdx) {
-        emit((start: s.y(cidx) - boxTop, extent: s.height(cidx), align: align, stop: stop, index: itemIdx));
+      (emit) => items((idx, align, stop, itemIdx) {
+        emit((start: s.y(idx) - boxTop, extent: s.height(idx), align: align, stop: stop, index: itemIdx));
       }),
     );
     if (resY != null) outY = resY.offset;

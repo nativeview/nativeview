@@ -70,6 +70,16 @@ public interface FrameHost extends EventSink {
     }
 
     /**
+     * What {@code read} finds in the scene that is on the screen, for a question that comes between two
+     * frames, such as where a gesture ends. {@code null} inside a frame, without a scene, or once
+     * closed. The reader is gone after the call, so the answer must own its values, and {@code read}
+     * must not call this surface.
+     */
+    default <T> T readScene(Function<SceneReader, T> read) {
+        return null;
+    }
+
+    /**
      * Bytes of resource {@code id} in the frame being consumed (the caller may move its position),
      * or {@code null} outside a frame / for dead ids; the kind lands in {@link #resourceKind}.
      */

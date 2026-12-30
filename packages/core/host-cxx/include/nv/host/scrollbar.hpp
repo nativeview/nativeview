@@ -107,7 +107,7 @@ struct PagingSnapTarget {
   };
 }
 
-/// One snap-eligible child span along a single axis (container-relative logical px).
+/// The span of one snap item along a single axis (container-relative logical px).
 struct ItemSnapSpan {
   float start = 0.0f;
   float extent = 0.0f;

@@ -221,7 +221,7 @@ final class NvScrollSync {
             final NvBoxViews.ScrollSettleTarget target = (NvBoxViews.ScrollSettleTarget) scroller;
             target.setOnUserScrollSettled(() -> onUserScrollSettled(r, node, across, down, surface));
             target.setOnFling(vel -> onUserFling(r, node, across, down, surface, vertical, vel));
-            target.setFlingSnapTarget(vel -> resolveFlingSnapPx(r, node, scroller, across, down, vertical, vel));
+            target.setFlingSnapTarget(vel -> resolveFlingSnapPx(r, node, scroller, across, down, surface, vertical, vel));
             target.setOnNativeScrollIntercepted(r::markNativeScrollClaimed);
             final NvWindowInsetsBridge.InteractiveImeDrag imeDrag = new NvWindowInsetsBridge.InteractiveImeDrag(scroller);
             target.setDragCallbacks(new NvBoxViews.DragCallbacks() {
@@ -265,11 +265,18 @@ final class NvScrollSync {
         }
     }
 
+    /** What {@code n} snaps to now, or {@code null} without a snap axis. */
+    private static ScrollSnap.Config snapConfig(NvViewNode n, FrameHost surface) {
+        if (n.scrollSnapAxis == NvTables.Values.ScrollSnapAxis.NONE) return null;
+        return surface.readScene(s -> ScrollSnap.of(s, n.id));
+    }
+
     private int resolveFlingSnapPx(
-            NvSceneRenderer r, NvViewNode n, View scroller, View across, View down, boolean vertical, int velocityPx) {
-        if (r.reconciling() || r.node(n.id) != n || n.scrollSnap == null || r.isSubtreeDisabled(n.view)) return -1;
-        final ScrollSnap.Config cfg = n.scrollSnap;
-        if (vertical ? !cfg.snapsY() : !cfg.snapsX()) return -1;
+            NvSceneRenderer r, NvViewNode n, View scroller, View across, View down, FrameHost surface, boolean vertical,
+            int velocityPx) {
+        if (r.reconciling() || r.node(n.id) != n || r.isSubtreeDisabled(n.view)) return -1;
+        final ScrollSnap.Config cfg = snapConfig(n, surface);
+        if (cfg == null || (vertical ? !cfg.snapsY() : !cfg.snapsX())) return -1;
         final float density = r.density();
         final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;
         final float vpH = down != null && down.getHeight() > 0 ? down.getHeight() / density : n.h;
@@ -314,8 +321,9 @@ final class NvScrollSync {
         final float vpH = down != null && down.getHeight() > 0 ? down.getHeight() / density : n.h;
         final float cw = Math.max(vpW, n.content.getWidth() / density), ch = Math.max(vpH, n.content.getHeight() / density);
         final float cx = across != null ? NvViewStyle.nativeToCoreXDp(n, across, across.getScrollX(), density) : 0f, cy = down != null ? down.getScrollY() / density : 0f;
+        final ScrollSnap.Config cfg = snapConfig(n, surface);
         final ScrollSnap.Result snap = ScrollSnap.resolve2D(
-                n.scrollSnap, n.axes, n.scrollPaging,
+                cfg, n.axes, n.scrollPaging,
                 cx, cy, cx, cy, 0f, 0f,
                 vpW, vpH, cw, ch, wasFlingSnapped, n.isRtl);
         final float sx = snap.x, sy = snap.y;
@@ -324,7 +332,7 @@ final class NvScrollSync {
             surface.scrollBy(n.id, sx - cx, sy - cy);
             surface.send(ev -> ev.scroll(n.id, NvSceneRenderer.now(), sx, sy, cw, ch));
         }
-        final boolean activeSnap = n.scrollPaging || (n.scrollSnap != null && snap.snapped());
+        final boolean activeSnap = n.scrollPaging || (cfg != null && snap.snapped());
         if (activeSnap && n.wantsScrollSnap && r.node(n.id) == n && !r.isSubtreeDisabled(n.view))
             surface.send(ev -> ev.scrollSnap(n.id, NvSceneRenderer.now(), sx, sy, cw, ch, snap.itemIndexPlusOne));
     }
@@ -350,9 +358,6 @@ final class NvScrollSync {
                 final NvViewNode n = sizeScrolls.get(k);
                 final int i = s.resolve(n.id);
                 if (i > 0) {
-                    if (n.scrollSnapAxis != NvTables.Values.ScrollSnapAxis.NONE) {
-                        n.scrollSnap = ScrollSnap.capture(s, t, i);
-                    }
                     final boolean wasRtl = n.isRtl;
                     final int vpW = NvViewStyle.px(Math.max(0f, SceneSemantics.finite(s.width(i), 0f)), density);
                     final boolean vpChanged = n.lastScrollViewportWidthPx != vpW;

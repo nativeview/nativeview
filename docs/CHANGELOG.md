@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Snap Points at Any Depth on Every Native Host
+
+- **All native hosts** ([INV:scroll-snap-conformance]): a scroll container snaps to every node with `scroll_snap_align` that it scrolls, at any depth, as in CSS. Before, only direct children counted, so the stages of a board inside a `VirtualList` were never found and a swipe ran past them. The walk stops at a nested scroll container (which can be an item itself), at an item, and at what the container does not scroll: `position: fixed`, the top layer, `display: none`. Items count in document order, without a limit on how many there are.
+- **One reference, generated cases**: `nativeview_layout::for_each_snap_item` and `AxisSnapSolver` are the reference. `nv codegen abi` computes the cases from it, and the C++, Java, Dart and Swift core hosts run them against their own walk. Compose, Android views, Flutter and watchOS no longer collect items themselves.
+- **Items are read when a gesture starts or ends**: Android views, Compose and UIKit kept the items of the last change of the container, so an item that mounted later was missing. Compose also counted `ScrollSnapStop::Always` from the wrong place when a second swipe came before the first had settled.
+- **Right to left**: Flutter and watchOS settled pages and items at the wrong end, and Flutter ignored content that extends to the left when it measured what can be scrolled.
+- **`NV_MAX_TREE_DEPTH`** replaces the hand-copied depth limits in the C++, Java, Dart and Swift walks over a scene.
+- Open: `ScrollSnapStop::Always` on GTK, Qt and Windows ([docs/BACKLOG.md](./BACKLOG.md)).
+
 ## Milestone 6 — Remove Studio & Kitchen Sink from Docs Site, Unified `is_web_dom_host`, Pre-Hydration Chunk Handoff & 320px Docs Navbar
 
 - **Docs site, workflows, CLI, xtask & Companion (`examples/nativeview-docs-site/`, `.github/workflows/{docs,ci}.yml`, `packages/tools/{cli,xtask}/`, `packages/framework/companion/`, `docs/content/reference/cli.mdx`, `docs/design/release-pipeline.md`, `README.md`)**: retired the embedded Studio and Kitchen Sink island routes (`/examples/studio`, `/examples/kitchen-sink`), `island-frame0` feature, `--web-shell-dist`/`--with-examples` CLI & xtask flags, and `build-examples` deploy job while preserving `/examples`, `/demos`, `IslandWebSystem`, and the standalone `examples/{studio-workspace,kitchen-sink}` crates; added `/demos` + `/demos/*` to Universal/App Links and replaced Companion featured cards with `Interactive Demos` and `Interactive Examples`.

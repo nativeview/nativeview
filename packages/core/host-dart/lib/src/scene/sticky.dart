@@ -5,8 +5,6 @@ import '../generated/nv_tables.generated.dart';
 import 'reader.dart';
 import 'table_reader.dart';
 
-const int _maxWalkDepth = 512;
-
 /// Mirrors `nativeview_tables::layout_ext::clamp_sticky_axis` bit-for-bit (CSS Position 3 §3.5).
 double nvClampStickyAxis(
   double itemPos,
@@ -91,7 +89,7 @@ double? _resolveInset(LengthValue len, double axis, double vw, double vh) {
 
 int _boxParent(SceneReader s, int index) {
   var raw = s.parentId(index);
-  for (var step = 0; step < _maxWalkDepth && raw != 0; step++) {
+  for (var step = 0; step < nvMaxTreeDepth && raw != 0; step++) {
     final p = s.indexOf(raw);
     if (p <= 0) return -1;
     if (p == 1 || s.facts.boxKindsAt(p) != nvBoxKindContents) return p;
@@ -100,9 +98,11 @@ int _boxParent(SceneReader s, int index) {
   return -1;
 }
 
-bool _trapsSticky(int ov) => ov == NvOverflow.scroll || ov == NvOverflow.auto || ov == NvOverflow.hidden;
+bool _scrolls(int ov) => ov == NvOverflow.scroll || ov == NvOverflow.auto || ov == NvOverflow.hidden;
 
-bool _isStickyScrollBox(SceneReader s, TableReader? visual, TableReader? scroll, int index) {
+/// Whether slot [index] is a CSS scroll container: `Scroll.axes`, `overflow: scroll | auto | hidden`, or a
+/// published scroll offset. `overflow: clip` is none. The port of `StyleCascade::is_scroll_box`.
+bool nvIsScrollBox(SceneReader s, TableReader? visual, TableReader? scroll, int index) {
   final (sx, sy) = s.scrollShift(index);
   if (sx != 0.0 || sy != 0.0) return true;
   if (scroll != null) {
@@ -112,8 +112,8 @@ bool _isStickyScrollBox(SceneReader s, TableReader? visual, TableReader? scroll,
   if (visual != null) {
     final vr = s.rowOf(visual, index);
     if (vr >= 0 &&
-        (_trapsSticky(visual.enumValue(vr, VisualTable.overflowX)) ||
-            _trapsSticky(visual.enumValue(vr, VisualTable.overflowY)))) {
+        (_scrolls(visual.enumValue(vr, VisualTable.overflowX)) ||
+            _scrolls(visual.enumValue(vr, VisualTable.overflowY)))) {
       return true;
     }
   }
@@ -153,7 +153,7 @@ bool _isStickyScrollBox(SceneReader s, TableReader? visual, TableReader? scroll,
     final bk = s.facts.boxKindsAt(c);
     if (bk == nvBoxKindNone) continue;
     if (bk == nvBoxKindContents) {
-      if (stackP.length < _maxWalkDepth && s.children(c).isNotEmpty) {
+      if (stackP.length < nvMaxTreeDepth && s.children(c).isNotEmpty) {
         stackP.add(c);
         stackK.add(0);
       }
@@ -184,8 +184,8 @@ bool _isStickyScrollBox(SceneReader s, TableReader? visual, TableReader? scroll,
   var scrollerIdx = 1;
   List<int>? ancChain;
   var cur = parentIdx;
-  for (var step = 0; step < _maxWalkDepth && cur > 0; step++) {
-    if (_isStickyScrollBox(s, visual, scroll, cur)) {
+  for (var step = 0; step < nvMaxTreeDepth && cur > 0; step++) {
+    if (nvIsScrollBox(s, visual, scroll, cur)) {
       scrollerIdx = cur;
       break;
     }

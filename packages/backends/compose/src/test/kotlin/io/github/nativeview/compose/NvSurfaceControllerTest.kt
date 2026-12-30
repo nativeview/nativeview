@@ -159,6 +159,8 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         return NvRuntimeAbi.STATUS_OK
     }
 
+    override fun <T : Any> readScene(read: (SceneReader) -> T?): T? = read(scene.reader())
+
     override fun pressHit(xDp: Float, yDp: Float): Long = 0L
 
     override fun notifyMemoryPressure(level: Int): Int {

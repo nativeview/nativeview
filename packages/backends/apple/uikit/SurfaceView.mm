@@ -318,13 +318,6 @@ using nv::apple::NodeView;
         allow_y && node.scroll_bounce && node.overscroll_behavior_y != NV_OVERSCROLL_BEHAVIOR_NONE;
 #if !TARGET_OS_TV
     scroll.pagingEnabled = (node.scroll_paging && node.scroll_snap_axis == NV_SCROLL_SNAP_AXIS_NONE) ? YES : NO;
-    const UIScrollViewDecelerationRate desiredDecel =
-        (node.scroll_snap_axis != NV_SCROLL_SNAP_AXIS_NONE && [self.nvHost scrollNodeHasAlwaysStop:node.node_id])
-            ? UIScrollViewDecelerationRateFast
-            : UIScrollViewDecelerationRateNormal;
-    if (scroll.decelerationRate != desiredDecel) {
-      scroll.decelerationRate = desiredDecel;
-    }
     UIScrollViewKeyboardDismissMode dismissMode = UIScrollViewKeyboardDismissModeNone;
     if (node.scroll_keyboard_dismiss_mode == NV_KEYBOARD_DISMISS_MODE_ON_DRAG) {
       dismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -507,6 +500,12 @@ using nv::apple::NodeView;
 
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
 #if !TARGET_OS_TV
+  // Read here and not with the styles: what is snapped to can mount, or go, without the container changing.
+  if ([scrollView isKindOfClass:[NvIosScrollView class]]) {
+    const bool stops = ((NvIosScrollView *)scrollView).nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE &&
+                       [self.nvHost scrollNodeHasAlwaysStop:static_cast<uint32_t>(scrollView.tag)];
+    scrollView.decelerationRate = stops ? UIScrollViewDecelerationRateFast : UIScrollViewDecelerationRateNormal;
+  }
   if (scrollView.keyboardDismissMode == UIScrollViewKeyboardDismissModeInteractive) {
     [_windowInsetsObserver beginInteractiveTracking];
   }

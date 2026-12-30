@@ -1,7 +1,7 @@
 /// Single-source zero-allocation CSS `position: sticky` solver for Swift hosts (watchOS / Apple),
 /// mirroring `nativeview_tables::layout_ext::clamp_sticky_axis` bit-for-bit.
 
-private let nvStickyMaxWalkDepth = 512
+private let nvStickyMaxWalkDepth = Int(nvMaxTreeDepth)
 
 /// Mirrors `nativeview_tables::layout_ext::clamp_sticky_axis` bit-for-bit (CSS Position 3 §3.5).
 @inlinable
@@ -98,11 +98,11 @@ private func stickyBoxParent<V: SceneViewABI>(_ scene: SceneReader<V>, of index:
     return nil
 }
 
-private func isStickyScrollBox<V: SceneViewABI>(
-    _ scene: SceneReader<V>, visual: TableReader?, scroll: TableReader?, at index: Int,
-    hasScrollOffset: (NodeId) -> Bool
+/// Whether slot `index` is a CSS scroll container: `Scroll.axes`, or `overflow: scroll | auto | hidden`.
+/// `overflow: clip` is none. The port of `StyleCascade::is_scroll_box`.
+func nvIsScrollBox<V: SceneViewABI>(
+    _ scene: SceneReader<V>, visual: TableReader?, scroll: TableReader?, at index: Int
 ) -> Bool {
-    if let id = scene.nodeId(at: index), hasScrollOffset(id) { return true }
     if let scroll, let sr = scene.tableRow(scroll, forNode: index),
        let axes = scroll.enumValue(sr, NvTables.Scroll.axes),
        axes != NvScrollAxes.none_.rawValue { return true }
@@ -180,9 +180,8 @@ public func nvComputeSceneStickyOffset<V: SceneViewABI>(
         var cur: Int? = parentIdx
         for _ in 0..<nvStickyMaxWalkDepth {
             guard let c = cur else { break }
-            if isStickyScrollBox(scene, visual: visual, scroll: scroll, at: c, hasScrollOffset: { id in
-                let o = scrollOffset(id); return o.x != 0 || o.y != 0
-            }) {
+            let offset: (x: Float, y: Float) = scene.nodeId(at: c).map(scrollOffset) ?? (0, 0)
+            if offset.x != 0 || offset.y != 0 || nvIsScrollBox(scene, visual: visual, scroll: scroll, at: c) {
                 scrollerIdx = c
                 break
             }

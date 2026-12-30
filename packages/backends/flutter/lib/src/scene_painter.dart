@@ -331,7 +331,10 @@ final class NvScenePainter {
             final axes = t.scroll!.enumValue(sr, ScrollTable.axes);
             final content = t.contentSize(index);
             final stops = nvResolveScrollFadingStops(
-              scrollX: scrollShift.dx,
+              // The fade counts from the left edge, and a right-to-left offset from the right one.
+              scrollX: t.effectiveIsRtl(index)
+                  ? math.max(0.0, content.width - rect.width) + scrollShift.dx
+                  : scrollShift.dx,
               scrollY: scrollShift.dy,
               contentW: content.width,
               contentH: content.height,

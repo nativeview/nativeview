@@ -84,8 +84,8 @@ final class SceneStackingTest {
 
         final Transform2D tf = new Transform2D();
         final SceneStacking.Info info = new SceneStacking.Info();
-        final int[] pa = new int[SceneStacking.MAX_WALK_DEPTH];
-        final int[] pb = new int[SceneStacking.MAX_WALK_DEPTH];
+        final int[] pa = new int[NvRuntimeAbi.MAX_TREE_DEPTH];
+        final int[] pb = new int[NvRuntimeAbi.MAX_TREE_DEPTH];
 
         // 1. Null-tables guard (Low #13).
         SceneStacking.classify(s, null, 2, tf, info);
