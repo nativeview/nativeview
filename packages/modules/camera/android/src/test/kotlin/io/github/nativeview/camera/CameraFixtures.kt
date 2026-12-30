@@ -35,7 +35,7 @@ import org.junit.Assert.assertTrue
 import org.robolectric.RuntimeEnvironment
 
 internal object CameraFixtures {
-    private class FakeDiscovery : CameraDiscoveryBackend {
+    class FakeDiscovery : CameraDiscoveryBackend {
         val backDevice = CameraDeviceInfo(
             id = "0",
             name = "Back Wide (0)",
@@ -301,7 +301,10 @@ internal object CameraFixtures {
     fun ScheduledThreadPoolExecutor.assertNoPendingRamp() {
         // Wait for the current tick to return before checking for another scheduled tick.
         submit {}.get(10, TimeUnit.SECONDS)
-        assertTrue(queue.isEmpty())
+        // cancel(false) can race the executor between runAndReset and requeue,
+        // even with removeOnCancelPolicy. Discard only cancelled futures.
+        purge()
+        assertTrue("uncancelled ramp tasks: $queue", queue.isEmpty())
     }
 
     fun withZoomSession(
@@ -336,8 +339,8 @@ internal object CameraFixtures {
         }
         host.rampZoom(1L, sid, 8f, 1f)
         assertTrue("ramp did not reach pipeline", entered.await(10, TimeUnit.SECONDS))
-        // The caller must be able to read host state while the pipeline is blocked.
-        val firstStep = checkNotNull(host.currentZoomOf(sid))
+        // Reads stay non-blocking and the in-flight value is not yet accepted.
+        assertEquals(1f, host.currentZoomOf(sid))
         val zoomAtReturn: Float?
         val writesAtReturn = try {
             calling.countDown()
@@ -349,7 +352,7 @@ internal object CameraFixtures {
         }
         scheduler.assertNoPendingRamp()
         verify(host, sid, pipe)
-        assertEquals("held ramp write did not finish", firstStep, pipe.zoomHistory.first(), 0f)
+        assertTrue("held ramp write did not finish", pipe.zoomHistory.first() > 1f)
         assertEquals(zoomAtReturn, host.currentZoomOf(sid))
         assertEquals("late zoom after caller returned", writesAtReturn, pipe.zoomHistory)
     }

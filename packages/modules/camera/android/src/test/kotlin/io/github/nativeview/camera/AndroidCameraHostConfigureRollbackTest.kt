@@ -1,12 +1,8 @@
 package io.github.nativeview.camera
 
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
-import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
-import androidx.camera.core.UseCase
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -406,60 +402,7 @@ class AndroidCameraHostConfigureRollbackTest {
         val fmt0 = CameraFormatInfo(formatId = 1, videoWidth = 3840, videoHeight = 2160)
         val fmt1 = CameraFormatInfo(formatId = 2, videoWidth = 1280, videoHeight = 720)
 
-        var failProvider = false
-        var failBeforeUnbind = false
-        var failAfterUnbind = false
-        var failRestore = false
-        val bindHistory = ArrayList<String>()
-
-        val fakeBackend = object : CameraXBindBackend {
-            override fun requestProvider(
-                appContext: Context,
-                executor: Executor,
-                onReady: (ProcessCameraProvider?) -> Unit,
-                onError: (Throwable) -> Unit,
-            ) {
-                if (failProvider) onError(RuntimeException("provider unavailable")) else onReady(null)
-            }
-
-            override fun bindUseCases(
-                provider: ProcessCameraProvider?,
-                appContext: Context,
-                mainExecutor: Executor,
-                spec: CameraXBindSpec,
-                surfaceProvider: Preview.SurfaceProvider?,
-                frameCallback: CameraFrameCallback?,
-                hasPreviewView: Boolean,
-                jpegQuality: Int,
-                bitrateBps: Int,
-                prevUseCases: List<UseCase>,
-                attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
-                onBeforeUnbind: () -> Unit,
-            ): CameraXBoundState {
-                bindHistory.add(spec.device.id)
-                if (failBeforeUnbind) throw IllegalStateException("build use-case failed")
-                if (prevUseCases.isNotEmpty()) onBeforeUnbind()
-                if (failAfterUnbind) {
-                    failAfterUnbind = false
-                    throw IllegalStateException("rebind failed after unbind")
-                }
-                if (failRestore) {
-                    throw IllegalStateException("restore failed")
-                }
-                val stubPreview = Preview.Builder().build()
-                return CameraXBoundState(
-                    camera = null,
-                    preview = stubPreview,
-                    imageCapture = null,
-                    videoCapture = null,
-                    imageAnalysis = null,
-                    boundUseCases = listOf(stubPreview),
-                )
-            }
-
-            override fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>) {}
-        }
-
+        val fakeBackend = CameraXTestBackend()
         val pipeline = CameraXSessionPipeline(
             context = RuntimeEnvironment.getApplication(),
             diskSpaceProvider = { 512L * 1024L * 1024L },
@@ -478,43 +421,43 @@ class AndroidCameraHostConfigureRollbackTest {
         assertEquals(1, pipeline.boundUseCaseCountForTest)
 
         // 2. Provider failure on reconfigure to "1" (inactive) leaves prior state untouched.
-        failProvider = true
+        fakeBackend.failProvider = true
         pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = false), frontDevice, fmt1, owner, null, null) { st = it }
         assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
         assertEquals("0", pipeline.boundDeviceForTest?.id)
         assertEquals("0", pipeline.lastBindSpecDeviceIdForTest)
         assertTrue(pipeline.isSessionActiveForTest)
         assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
-        failProvider = false
+        fakeBackend.failProvider = false
 
         // 3. Failure before unbind leaves prior state untouched.
-        failBeforeUnbind = true
+        fakeBackend.failBeforeUnbind = true
         pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, fmt1, owner, null, null) { st = it }
         assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
         assertEquals("0", pipeline.boundDeviceForTest?.id)
         assertTrue(pipeline.isSessionActiveForTest)
         assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
         assertEquals(1, pipeline.boundUseCaseCountForTest)
-        failBeforeUnbind = false
+        fakeBackend.failBeforeUnbind = false
 
         // 4. Failure after unbind restores prior active device "0" cleanly.
-        bindHistory.clear()
-        failAfterUnbind = true
+        fakeBackend.bindHistory.clear()
+        fakeBackend.failAfterUnbind = true
         pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, fmt1, owner, null, null) { st = it }
         assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
-        assertEquals(listOf("1", "0"), bindHistory)
+        assertEquals(listOf("1", "0"), fakeBackend.bindHistory)
         assertEquals("0", pipeline.boundDeviceForTest?.id)
         assertTrue(pipeline.isSessionActiveForTest)
         assertEquals(3840 to 2160, pipeline.recordingDimsForTest)
         assertEquals(1, pipeline.boundUseCaseCountForTest)
 
         // 5. Failure after unbind when restoration ALSO fails leaves pipeline state honest (inactive, 0 use cases).
-        bindHistory.clear()
-        failAfterUnbind = true
-        failRestore = true
+        fakeBackend.bindHistory.clear()
+        fakeBackend.failAfterUnbind = true
+        fakeBackend.failRestore = true
         pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, fmt1, owner, null, null) { st = it }
         assertEquals(WireCodec.ModStatus.IO_ERROR.code, st)
-        assertEquals(listOf("1", "0"), bindHistory)
+        assertEquals(listOf("1", "0"), fakeBackend.bindHistory)
         assertEquals("0", pipeline.boundDeviceForTest?.id)
         assertFalse(pipeline.isSessionActiveForTest)
         assertEquals(0, pipeline.boundUseCaseCountForTest)
@@ -528,39 +471,11 @@ class AndroidCameraHostConfigureRollbackTest {
             private val reg = LifecycleRegistry(this).apply { currentState = Lifecycle.State.RESUMED }
             override val lifecycle: Lifecycle get() = reg
         }
-        val fakeBackend = object : CameraXBindBackend {
-            override fun requestProvider(
-                appContext: Context,
-                executor: Executor,
-                onReady: (ProcessCameraProvider?) -> Unit,
-                onError: (Throwable) -> Unit,
-            ) = onReady(null)
-
-            override fun bindUseCases(
-                provider: ProcessCameraProvider?,
-                appContext: Context,
-                mainExecutor: Executor,
-                spec: CameraXBindSpec,
-                surfaceProvider: Preview.SurfaceProvider?,
-                frameCallback: CameraFrameCallback?,
-                hasPreviewView: Boolean,
-                jpegQuality: Int,
-                bitrateBps: Int,
-                prevUseCases: List<UseCase>,
-                attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
-                onBeforeUnbind: () -> Unit,
-            ): CameraXBoundState {
-                val p = Preview.Builder().build()
-                return CameraXBoundState(null, p, null, null, null, listOf(p))
-            }
-
-            override fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>) {}
-        }
         val pipeline = CameraXSessionPipeline(
             context = RuntimeEnvironment.getApplication(),
             diskSpaceProvider = { 512L * 1024L * 1024L },
             mainExecutor = Executor { it.run() },
-            bindBackend = fakeBackend,
+            bindBackend = CameraXTestBackend(),
         )
         val delegate = object : CameraActivityDelegate {
             override val lifecycleOwner: LifecycleOwner = owner

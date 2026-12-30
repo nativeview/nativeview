@@ -13,100 +13,43 @@ import io.github.nativeview.hybrid.CameraSessionState
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
-/**
- * Per-session mutable state owned by [AndroidCameraHost] under its `lock`.
- */
-internal data class ManagedCameraSession(
+/** The host lock guards session membership and metadata. Zoom writes take the session monitor. */
+internal class ManagedCameraSession(
     val sessionId: Int,
     val ownerSurfaceToken: Long,
-    var config: CameraSessionConfig,
     var device: CameraDeviceInfo,
-    var format: CameraFormatInfo?,
     val pipeline: CameraSessionPipeline,
     var state: CameraSessionState,
-    var currentZoom: Float,
-    var zoomRampTarget: Float? = null,
-    var zoomRampRate: Float? = null,
-    var zoomRampFuture: ScheduledFuture<*>? = null,
-    var rampGeneration: Long = 0L,
-    var lastRampTickNs: Long = 0L,
-    var recordingActive: Boolean = false,
-    var recordingPaused: Boolean = false,
-    var surfaceProvider: Preview.SurfaceProvider? = null,
-    var previewView: PreviewView? = null,
-    var frameCallback: CameraFrameCallback? = null,
-    var barcodeScanner: BarcodeSessionScanner? = null,
+    initialZoom: Float,
+    var surfaceProvider: Preview.SurfaceProvider?,
+    var previewView: PreviewView?,
+    var frameCallback: CameraFrameCallback?,
+    var barcodeScanner: BarcodeSessionScanner?,
 ) {
-    fun cancelRamp() {
-        rampGeneration++
-        zoomRampFuture?.cancel(false)
-        zoomRampFuture = null
-        zoomRampTarget = null
-        zoomRampRate = null
-        lastRampTickNs = 0L
+    var recordingActive = false
+
+    // CameraX can also rebind internally, e.g. for a recording bitrate change.
+    val zoom = (pipeline as? CameraXSessionPipeline)?.zoom ?: CameraZoomController(pipeline::setZoom)
+
+    init {
+        zoom.reset(initialZoom)
     }
 
-    fun startRamp(
-        scheduler: ScheduledExecutorService,
-        targetZoom: Float,
-        ratePow2PerSec: Float,
-        tickMs: Long,
-        nowNs: Long = System.nanoTime(),
-        onTick: (Long) -> Unit,
-    ): Long {
-        cancelRamp()
-        val gen = ++rampGeneration
-        zoomRampTarget = targetZoom
-        zoomRampRate = ratePow2PerSec
-        lastRampTickNs = nowNs
-        val period = tickMs.coerceAtLeast(1L)
-        zoomRampFuture = scheduler.scheduleAtFixedRate(
-            { onTick(gen) },
-            period,
-            period,
-            TimeUnit.MILLISECONDS,
-        )
-        return gen
-    }
-
-    fun advanceRamp(expectedGen: Long, nowNs: Long = System.nanoTime()): Float? {
-        if (rampGeneration != expectedGen) return null
-        val target = zoomRampTarget ?: return null
-        val rate = zoomRampRate ?: return null
-        val elapsedNs = (nowNs - lastRampTickNs).coerceAtLeast(1L)
-        lastRampTickNs = nowNs
-        val dtSec = (elapsedNs / 1_000_000_000.0).coerceIn(1e-4, 0.5)
-        val next = CameraPolicySupport.computeExponentialZoomStep(currentZoom, target, rate, dtSec)
-        currentZoom = next
-        if (abs(next - target) <= 1e-4f) {
-            cancelRamp()
+    fun restoreZoom() {
+        // A vendor control failure must not mask a completed bind or its original error.
+        try {
+            pipeline.setZoom(zoom.current)
+        } catch (_: RuntimeException) {
+            // Keep the accepted session ratio for the next rebind.
         }
-        return next
     }
 
-    fun commitReconfigure(
-        nextConfig: CameraSessionConfig,
-        nextDevice: CameraDeviceInfo,
-        nextFormat: CameraFormatInfo?,
-        nextZoom: Float,
-        nextState: CameraSessionState,
-        nextBarcodeScanner: BarcodeSessionScanner?,
-    ) {
-        cancelRamp()
-        config = nextConfig
-        device = nextDevice
-        format = nextFormat
-        currentZoom = nextZoom
-        state = nextState
-        barcodeScanner = nextBarcodeScanner
+    fun release() {
+        synchronized(zoom) { zoom.cancel() }
+        pipeline.release()
     }
 }
-
-internal data class PendingCameraPermission(val surfaceToken: Long, val cancel: () -> Unit)
 
 internal fun resolveCameraTarget(
     discovery: CameraDiscoveryBackend,

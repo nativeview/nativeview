@@ -40,7 +40,13 @@ interface CameraSessionPipeline {
     fun setPreviewView(view: PreviewView?) {}
     fun setFrameCallback(callback: CameraFrameCallback?) {}
     fun setActive(active: Boolean)
+
+    /**
+     * Submit a ratio or throw synchronously if it cannot be accepted. This runs under
+     * the session zoom monitor. Never block waiting for the caller or main thread.
+     */
     fun setZoom(zoom: Float)
+
     fun setTorch(mode: CameraTorchMode)
     fun focusPoint(x: Float, y: Float)
     fun setExposureBias(ev: Float)

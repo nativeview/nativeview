@@ -1,6 +1,5 @@
 package io.github.nativeview.camera
 
-import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
@@ -16,7 +15,6 @@ import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.abs
 
 /**
  * Full L4 Android CameraX 1.5.3 Direct-FFI camera host (`interface_id = 0x0019`, `surface_scoped = true`).
@@ -33,7 +31,7 @@ class AndroidCameraHost(
     private val diskSpaceProvider: CameraDiskSpaceProvider = StatFsDiskSpaceProvider,
     private val mainExecutor: Executor = defaultCameraMainExecutor(),
     rampScheduler: ScheduledExecutorService? = null,
-    private val permissionChecker: (String) -> Int = { perm ->
+    permissionChecker: (String) -> Int = { perm ->
         ContextCompat.checkSelfPermission(context.applicationContext ?: context, perm)
     },
     private val rampTickMs: Long = 16L,
@@ -44,13 +42,10 @@ class AndroidCameraHost(
     private val rampScheduler: ScheduledExecutorService = rampScheduler ?: defaultCameraRampScheduler()
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
-    // Always acquire zoomDelivery before lock. Pipeline calls may re-enter the host.
-    private val zoomDelivery = Any()
     private val sessions = LinkedHashMap<Int, ManagedCameraSession>()
     private val pendingSurfaceProviders = HashMap<Int, Pair<Preview.SurfaceProvider, PreviewView?>>()
     private val pendingFrameCallbacks = HashMap<Int, CameraFrameCallback>()
-    private val activePermissionCancels = HashMap<Long, PendingCameraPermission>()
-    private var delegate: CameraActivityDelegate? = activityDelegate
+    private val permissions = CameraPermissions(lock, activityDelegate, permissionChecker, mainExecutor)
     private var nextSessionId: Int = 1
     private var closed: Boolean = false
     private var availabilityRegistered: Boolean = false
@@ -72,23 +67,7 @@ class AndroidCameraHost(
         }
     }
 
-    /** Swaps the active Activity/Lifecycle/Permission delegate across configuration changes. */
-    fun attachActivityDelegate(newDelegate: CameraActivityDelegate?) {
-        val prev: CameraActivityDelegate?
-        val toCancel: List<() -> Unit>
-        synchronized(lock) {
-            if (delegate === newDelegate) return
-            prev = delegate
-            delegate = newDelegate
-            toCancel = if (prev != null) {
-                activePermissionCancels.values.map { it.cancel }.also { activePermissionCancels.clear() }
-            } else {
-                emptyList()
-            }
-        }
-        prev?.clearCallbacks()
-        for (cb in toCancel) cb()
-    }
+    fun attachActivityDelegate(newDelegate: CameraActivityDelegate?) = permissions.attach(newDelegate)
 
     fun attachEventSink(fnPtr: Long, ctxPtr: Long = 0L) = events.attachSink(fnPtr, ctxPtr)
     fun detachEventSink() = events.detachSink()
@@ -124,77 +103,20 @@ class AndroidCameraHost(
     }
 
     fun notifyThermalState(state: CameraThermalState) = events.emitThermalStateChanged(state)
-    fun currentZoomOf(sessionId: Int): Float? = synchronized(lock) { sessions[sessionId]?.currentZoom }
+    fun currentZoomOf(sessionId: Int): Float? = synchronized(lock) { sessions[sessionId]?.zoom?.current }
     fun deviceOf(sessionId: Int): CameraDeviceInfo? = synchronized(lock) { sessions[sessionId]?.device }
     fun sessionCount(): Int = synchronized(lock) { sessions.size }
 
     override fun capabilities(surfaceToken: Long): CameraCapabilities = discovery.capabilities()
 
-    override fun checkPermission(surfaceToken: Long, includeAudio: Boolean): CameraPermissionState {
-        if (permissionChecker(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            return CameraPermissionState.Denied
-        }
-        if (includeAudio && permissionChecker(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            return CameraPermissionState.Denied
-        }
-        return CameraPermissionState.Granted
-    }
+    override fun checkPermission(surfaceToken: Long, includeAudio: Boolean) = permissions.check(includeAudio)
 
     override fun requestPermission(
         surfaceToken: Long,
         requestId: Long,
         includeAudio: Boolean,
         onDone: (Int, CameraPermissionState?) -> Unit,
-    ) {
-        if (checkPermission(surfaceToken, includeAudio) == CameraPermissionState.Granted) {
-            onDone(WireCodec.ModStatus.OK.code, CameraPermissionState.Granted)
-            return
-        }
-        val activeDelegate: CameraActivityDelegate?
-        val superseded: List<() -> Unit>
-        synchronized(lock) {
-            activeDelegate = delegate
-            superseded = if (activeDelegate == null) {
-                emptyList()
-            } else {
-                activePermissionCancels.values.map { it.cancel }.also {
-                    activePermissionCancels.clear()
-                    activePermissionCancels[requestId] = PendingCameraPermission(surfaceToken) {
-                        onDone(WireCodec.ModStatus.CANCELLED.code, null)
-                    }
-                }
-            }
-        }
-        if (activeDelegate == null) {
-            onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
-            return
-        }
-        for (cb in superseded) cb()
-
-        val perms = if (includeAudio) {
-            arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-        } else {
-            arrayOf(Manifest.permission.CAMERA)
-        }
-        mainExecutor.execute {
-            val finish: (Int, CameraPermissionState?) -> Unit = { status, state ->
-                if (synchronized(lock) { activePermissionCancels.remove(requestId) != null }) {
-                    onDone(status, state)
-                }
-            }
-            try {
-                activeDelegate.requestPermissions(perms) { results ->
-                    val camOk = results[Manifest.permission.CAMERA] == true ||
-                        permissionChecker(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                    val micOk = !includeAudio || results[Manifest.permission.RECORD_AUDIO] == true ||
-                        permissionChecker(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-                    finish(WireCodec.ModStatus.OK.code, if (camOk && micOk) CameraPermissionState.Granted else CameraPermissionState.Denied)
-                }
-            } catch (_: Throwable) {
-                finish(WireCodec.ModStatus.IO_ERROR.code, null)
-            }
-        }
-    }
+    ) = permissions.request(surfaceToken, requestId, includeAudio, onDone)
 
     override fun listDevices(surfaceToken: Long): List<CameraDeviceInfo> = discovery.listDevices()
 
@@ -232,17 +154,15 @@ class AndroidCameraHost(
             } else {
                 val sid = nextSessionId++
                 if (nextSessionId <= 0) nextSessionId = 1
-                owner = delegate?.lifecycleOwner
+                owner = permissions.delegate?.lifecycleOwner
                 val pendingSurf = pendingSurfaceProviders[sid]
                 session = ManagedCameraSession(
                     sessionId = sid,
                     ownerSurfaceToken = surfaceToken,
-                    config = config,
                     device = device,
-                    format = format,
                     pipeline = pipelineFactory.create(appContext, diskSpaceProvider, mainExecutor),
                     state = if (config.active) CameraSessionState.Active else CameraSessionState.Ready,
-                    currentZoom = CameraPolicySupport.clampZoom(config.zoom, device),
+                    initialZoom = CameraPolicySupport.clampZoom(config.zoom, device),
                     surfaceProvider = pendingSurf?.first,
                     previewView = pendingSurf?.second,
                     frameCallback = pendingFrameCallbacks[sid],
@@ -309,7 +229,7 @@ class AndroidCameraHost(
                 s.recordingActive -> earlyErr = WireCodec.ModStatus.INVALID_ARG.code
                 else -> {
                     sess = s
-                    owner = delegate?.lifecycleOwner
+                    owner = permissions.delegate?.lifecycleOwner
                     surf = s.surfaceProvider
                     hasUserFrameCb = s.frameCallback != null
                 }
@@ -322,23 +242,25 @@ class AndroidCameraHost(
         target.pipeline.bind(sessionId, config, device, format, owner, surf, effFrameCb) { status ->
             var emitState: CameraSessionState? = null
             var finalStatus = status
-            if (status == WireCodec.ModStatus.OK.code) {
-                withZoomState {
-                    if (sessions[sessionId] === target) {
-                        target.commitReconfigure(config, device, format, nextZoom, nextState, nextScanner)
-                        emitState = nextState
-                    } else {
+            synchronized(target.zoom) {
+                val ok = status == WireCodec.ModStatus.OK.code
+                val active = !ok && target.pipeline.isActive
+                synchronized(lock) {
+                    if (sessions[sessionId] !== target) {
                         finalStatus = WireCodec.ModStatus.CANCELLED.code
-                    }
-                }
-            } else if (!target.pipeline.isActive) {
-                withZoomState {
-                    if (sessions[sessionId] === target && target.state != CameraSessionState.Ready) {
-                        target.cancelRamp()
+                    } else if (ok) {
+                        target.zoom.reset(nextZoom)
+                        target.device = device
+                        target.state = nextState
+                        target.barcodeScanner = nextScanner
+                        emitState = nextState
+                    } else if (!active) {
+                        target.zoom.cancel()
+                        if (target.state != CameraSessionState.Ready) emitState = CameraSessionState.Ready
                         target.state = CameraSessionState.Ready
-                        emitState = CameraSessionState.Ready
                     }
                 }
+                if (finalStatus != WireCodec.ModStatus.CANCELLED.code && (ok || active)) target.restoreZoom()
             }
             if (emitState != null) events.emitSessionStateChanged(target.ownerSurfaceToken, sessionId, emitState!!)
             onDone(finalStatus)
@@ -347,18 +269,16 @@ class AndroidCameraHost(
 
     override fun setActive(surfaceToken: Long, sessionId: Int, active: Boolean) {
         val nextState = if (active) CameraSessionState.Active else CameraSessionState.Ready
-        val sess = withZoomState {
-            val s = requireSessionLocked(surfaceToken, sessionId)
-            if (!active) s.cancelRamp()
-            s.state = nextState
-            s
+        withZoomSession(surfaceToken, sessionId) { session ->
+            if (!active) session.zoom.cancel()
+            synchronized(lock) { session.state = nextState }
+            session.pipeline.setActive(active)
+            if (active) session.restoreZoom()
         }
-        sess.pipeline.setActive(active)
-        events.emitSessionStateChanged(sess.ownerSurfaceToken, sessionId, nextState)
+        events.emitSessionStateChanged(surfaceToken, sessionId, nextState)
     }
 
     private fun detachLocked(s: ManagedCameraSession) {
-        s.cancelRamp()
         sessions.remove(s.sessionId)
         pendingSurfaceProviders.remove(s.sessionId)
         pendingFrameCallbacks.remove(s.sessionId)
@@ -366,41 +286,37 @@ class AndroidCameraHost(
     }
 
     private fun discardFailedSession(s: ManagedCameraSession) {
-        withZoomState {
+        synchronized(lock) {
             if (sessions[s.sessionId] !== s) return
             detachLocked(s)
         }
-        s.pipeline.release()
+        s.release()
     }
 
     override fun closeSession(surfaceToken: Long, sessionId: Int) {
-        val removed = withZoomState { requireSessionLocked(surfaceToken, sessionId).also(::detachLocked) }
-        removed.pipeline.release()
+        val removed = synchronized(lock) { requireSessionLocked(surfaceToken, sessionId).also(::detachLocked) }
+        removed.release()
         events.emitSessionStateChanged(surfaceToken, sessionId, CameraSessionState.Closed)
     }
 
-    private inline fun <T> withZoomState(change: () -> T): T =
-        synchronized(zoomDelivery) { synchronized(lock, change) }
-
-    // Keep the write ordered with cancellation and teardown, but leave the host lock free.
-    private inline fun deliverZoom(change: () -> ManagedCameraSession) = synchronized(zoomDelivery) {
-        val session: ManagedCameraSession
-        val zoom = synchronized(lock) {
-            session = change()
-            session.currentZoom
+    // Drop the host lock before waiting for a delivery, then recheck membership after the wait.
+    private inline fun withZoomSession(surface: Long, id: Int, action: (ManagedCameraSession) -> Unit) {
+        val session = synchronized(lock) { requireSessionLocked(surface, id) }
+        synchronized(session.zoom) {
+            if (synchronized(lock) { sessions[id] !== session }) {
+                throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session $id closed")
+            }
+            action(session)
         }
-        session.pipeline.setZoom(zoom)
     }
 
     override fun setZoom(surfaceToken: Long, sessionId: Int, zoom: Float) {
         if (!zoom.isFinite() || zoom <= 0f) {
             throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "zoom must be finite and > 0")
         }
-        deliverZoom {
-            val s = requireSessionLocked(surfaceToken, sessionId)
-            s.cancelRamp()
-            s.currentZoom = CameraPolicySupport.clampZoom(zoom, s.device)
-            s
+        withZoomSession(surfaceToken, sessionId) {
+            it.zoom.cancel()
+            it.zoom.deliver(CameraPolicySupport.clampZoom(zoom, it.device))
         }
     }
 
@@ -434,24 +350,13 @@ class AndroidCameraHost(
     }
 
     override fun rampZoom(surfaceToken: Long, sessionId: Int, zoom: Float, rate: Float) {
-        withZoomState {
-            val s = requireSessionLocked(surfaceToken, sessionId)
-            val clamped = CameraPolicySupport.validateAndClampZoomRamp(zoom, rate, s.device)
-            if (abs(s.currentZoom - clamped.zoom) <= 1e-4f) {
-                s.cancelRamp()
-                return
-            }
-            s.startRamp(rampScheduler, clamped.zoom, clamped.rate, rampTickMs) { expectedGen ->
-                deliverZoom {
-                    if (sessions[sessionId] !== s || s.advanceRamp(expectedGen) == null) return@startRamp
-                    s
-                }
-            }
+        withZoomSession(surfaceToken, sessionId) {
+            it.zoom.start(rampScheduler, rampTickMs, CameraPolicySupport.validateAndClampZoomRamp(zoom, rate, it.device))
         }
     }
 
     override fun cancelZoomRamp(surfaceToken: Long, sessionId: Int) {
-        withZoomState { requireSessionLocked(surfaceToken, sessionId).cancelRamp() }
+        withZoomSession(surfaceToken, sessionId) { it.zoom.cancel() }
     }
 
     override fun setManualExposure(surfaceToken: Long, sessionId: Int, iso: Float, durationNs: Long) {
@@ -525,12 +430,12 @@ class AndroidCameraHost(
             opts = opts,
             onProgress = { d, b -> events.emitRecordingProgress(target.ownerSurfaceToken, sessionId, d, b) },
             onAutoStoppedDiskFull = {
-                synchronized(lock) { target.recordingActive = false; target.recordingPaused = false }
+                synchronized(lock) { target.recordingActive = false }
                 events.emitError(target.ownerSurfaceToken, sessionId, CameraErrorCode.DiskFull.rawValue, "disk full")
             },
-            onRecordingFinalized = { synchronized(lock) { target.recordingActive = false; target.recordingPaused = false } },
+            onRecordingFinalized = { synchronized(lock) { target.recordingActive = false } },
             onStarted = { status ->
-                if (status < 0) synchronized(lock) { target.recordingActive = false; target.recordingPaused = false }
+                if (status < 0) synchronized(lock) { target.recordingActive = false }
                 onDone(status)
             },
         )
@@ -543,7 +448,6 @@ class AndroidCameraHost(
         val sess = synchronized(lock) {
             val s = requireSessionLocked(surfaceToken, sessionId)
             if (!s.recordingActive) throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "no active recording")
-            s.recordingPaused = paused
             s
         }
         if (paused) sess.pipeline.pauseRecording() else sess.pipeline.resumeRecording()
@@ -559,7 +463,7 @@ class AndroidCameraHost(
         if (err != null) return onDone(err, null)
         val target = sess!!
         target.pipeline.stopRecording { status, video ->
-            synchronized(lock) { target.recordingActive = false; target.recordingPaused = false }
+            synchronized(lock) { target.recordingActive = false }
             onDone(status, video)
         }
     }
@@ -573,23 +477,19 @@ class AndroidCameraHost(
         val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
             ?: return@synchronized null to WireCodec.ModStatus.NOT_FOUND.code
         if (s.recordingActive != expectActive) return@synchronized null to WireCodec.ModStatus.INVALID_ARG.code
-        if (markActive) {
-            s.recordingActive = true
-            s.recordingPaused = false
-        }
+        if (markActive) s.recordingActive = true
         s to null
     }
 
     override fun onSurfaceTeardown(surfaceToken: Long) {
         if (surfaceToken == 0L) return
-        val (toClose, toCancel) = withZoomState {
+        val (toClose, toCancel) = synchronized(lock) {
             val owned = sessions.values.filter { it.ownerSurfaceToken == surfaceToken }.onEach(::detachLocked)
-            val permKeys = activePermissionCancels.entries.filter { it.value.surfaceToken == surfaceToken }.map { it.key }
-            owned to permKeys.mapNotNull { activePermissionCancels.remove(it)?.cancel }
+            owned to permissions.drainLocked(surfaceToken)
         }
         for (cb in toCancel) cb()
         for (s in toClose) {
-            s.pipeline.release()
+            s.release()
             events.emitSessionStateChanged(surfaceToken, s.sessionId, CameraSessionState.Closed)
         }
     }
@@ -606,24 +506,20 @@ class AndroidCameraHost(
     override fun performReaction(surfaceToken: Long, sessionId: Int, reaction: CameraReactionKind): Unit = unsupportedVideoEffects()
     override fun showSystemVideoEffectsUi(surfaceToken: Long): Unit = unsupportedVideoEffects()
 
-    override fun cancel(surfaceToken: Long, requestId: Long) {
-        synchronized(lock) { activePermissionCancels.remove(requestId)?.cancel }?.invoke()
-    }
+    override fun cancel(surfaceToken: Long, requestId: Long) = permissions.cancel(requestId)
 
     override fun close() {
-        val (toRelease, toCancel, previous) = withZoomState {
+        val (toRelease, toCancel, previous) = synchronized(lock) {
             if (closed) return
             closed = true
             val all = sessions.values.toList().onEach(::detachLocked)
             pendingSurfaceProviders.clear()
             pendingFrameCallbacks.clear()
-            val callbacks = activePermissionCancels.values.map { it.cancel }
-            activePermissionCancels.clear()
-            Triple(all, callbacks, delegate.also { delegate = null })
+            Triple(all, permissions.drainLocked(), permissions.detachLocked())
         }
         previous?.clearCallbacks()
         for (cb in toCancel) cb()
-        for (s in toRelease) s.pipeline.release()
+        for (s in toRelease) s.release()
         if (availabilityRegistered) {
             val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             runCatching { manager?.unregisterAvailabilityCallback(availabilityCallback) }
