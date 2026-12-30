@@ -450,18 +450,6 @@ impl EventBatchBuf {
         );
     }
 
-    /// Inserts a zero-byte [`LayoutEvent::Layout`] record immediately before `index` (clamped to
-    /// `self.len()`). Preserves every existing record's byte-slab offset.
-    #[inline]
-    pub fn insert_layout_before(&mut self, index: usize, input: LayoutEventInput) {
-        let pos = index.min(self.events.len());
-        self.push_layout(input);
-        if pos + 1 < self.events.len() {
-            let ev = self.events.pop().expect("just pushed");
-            self.events.insert(pos, ev);
-        }
-    }
-
     /// Pushes a named custom event with explicit flags, failing on `u32` capacity overflow.
     pub fn try_push_custom_with_flags(
         &mut self,

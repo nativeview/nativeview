@@ -180,6 +180,18 @@ pub struct DragOverlayPose {
     pub cancelled: bool,
 }
 
+impl DragOverlayPose {
+    /// How large a preview is while it is aside, and how far below the pointer it starts then.
+    const ASIDE: (f32, f32) = (0.5, 28.0);
+
+    /// Makes room for something that the preview would cover: how far it goes to the side and down from its place in
+    /// the hand, and how large it is there. It stays under the pointer where people hold it.
+    pub fn aside(&self) -> (f32, f32, f32) {
+        let (scale, below) = Self::ASIDE;
+        (self.grab_offset.x * (1.0 - scale), self.grab_offset.y + below, scale)
+    }
+}
+
 impl Default for DragOverlayPose {
     fn default() -> Self {
         Self {
@@ -284,7 +296,7 @@ pub struct ContainerDescriptor {
     pub axis: DndAxis,
     /// Right-to-left layout flag.
     pub rtl: bool,
-    /// Measured surface-space bounding rectangle.
+    /// Where the layout put it on the surface, as if nothing was scrolled. The viewport of `scroll` is the same.
     pub rect: DndRect,
     /// Bitmask of accepted item groups (`u64::MAX` accepts all groups).
     pub accept_groups: u64,
@@ -331,7 +343,7 @@ pub struct ItemDescriptor {
     pub index: usize,
     /// Human-readable accessible name used in ARIA announcements (e.g. `"Draft spec"`).
     pub label: String,
-    /// Measured surface-space bounding rectangle.
+    /// Where the layout put it on the surface, as if nothing was scrolled.
     pub rect: DndRect,
     /// Whether dragging and dropping onto this item is disabled.
     pub disabled: bool,

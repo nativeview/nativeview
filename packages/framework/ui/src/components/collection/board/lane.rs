@@ -65,7 +65,7 @@ pub(super) fn lane(board: Board, path: &Path) -> impl View + use<> {
     });
     Node::new()
         .test_id(move || frame.id(format_args!("lane-{}", heading_line.get())))
-        .with(drag.place(path, Some(list.scroller()), move || section.name()))
+        .with(drag.place(path, Some((list.scroller(), heading_height)), move || section.name()))
         .style(move || {
             let theme = use_theme();
             let edges = board.edges.get();

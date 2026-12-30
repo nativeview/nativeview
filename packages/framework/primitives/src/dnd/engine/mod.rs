@@ -34,7 +34,12 @@ pub(super) struct ContainerLayoutMetrics {
 
 #[derive(Debug, Clone)]
 pub(super) struct ContainerEntry {
+    /// Its rectangles are where people see it.
     pub desc: ContainerDescriptor,
+    /// Where the layout put it.
+    pub laid_out: DndRect,
+    /// Where the layout put its viewport, if that is not all of it.
+    pub viewport: DndRect,
     pub order: u32,
     pub metrics: ContainerLayoutMetrics,
     /// Per-container `f64` fractional auto-scroll remainder preserved across item-only cache
@@ -44,7 +49,10 @@ pub(super) struct ContainerEntry {
 
 #[derive(Debug, Clone)]
 pub(super) struct ItemEntry {
+    /// Its rectangle is where people see it.
     pub desc: ItemDescriptor,
+    /// Where the layout put it.
+    pub laid_out: DndRect,
     pub order: u32,
     pub reg_token: u64,
 }
@@ -58,6 +66,8 @@ pub(super) struct ActiveDrag {
     /// True original resting rectangle of the item (preserved across mid-flight re-grabs so
     /// cancelling always returns to the true origin slot).
     pub origin_rect: DndRect,
+    /// Where the layout put that.
+    pub origin_laid_out: DndRect,
     /// Live size of the lifted item preview.
     pub live_size: (f32, f32),
     pub group: u64,
@@ -82,6 +92,10 @@ pub(super) struct DropSettlement {
     pub origin_index: usize,
     pub dest_container: DndContainerId,
     pub dest_index: usize,
+    /// Where it flies to, as people see it.
+    pub to_rect: DndRect,
+    /// Where the layout has that.
+    pub to_laid_out: DndRect,
     /// Release-origin visual rect retained for post-drop measured-rect handoff.
     pub from_rect: DndRect,
     /// Release velocity `(vx, vy)` handed to `ProjectionEngine` on drop / delayed handoff.
@@ -110,6 +124,8 @@ pub struct DragDropEngine {
     pub(super) custom_announcements: Option<Box<dyn DndAnnouncements>>,
     pub(super) containers: Vec<ContainerEntry>,
     pub(super) items: Vec<ItemEntry>,
+    /// How far everything around the root is scrolled, if somebody said so.
+    pub(super) outer: Option<DndPoint>,
     pub(super) collision_cache: Vec<CollisionTarget>,
     pub(super) scroll_cache: Vec<ScrollContainerState>,
     pub(super) scroll_remainders: Vec<AutoScrollRemainder>,
@@ -147,6 +163,7 @@ impl DragDropEngine {
             custom_announcements: None,
             containers: Vec::with_capacity(16),
             items: Vec::with_capacity(64),
+            outer: None,
             collision_cache: Vec::with_capacity(80),
             scroll_cache: Vec::with_capacity(16),
             scroll_remainders: Vec::with_capacity(16),
@@ -206,6 +223,12 @@ impl DragDropEngine {
     #[inline]
     pub const fn is_dragging(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// Whether people press an item, drag it, or have just let go of it.
+    #[inline]
+    pub fn is_held(&self) -> bool {
+        self.active.is_some() || self.settlement.is_some() || self.has_active_or_pending_pointer()
     }
 
     /// Returns `true` when a pointer contact is pending activation or actively dragging.

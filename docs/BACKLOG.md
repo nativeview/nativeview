@@ -85,6 +85,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
   - `Schedule`, `FilterBar` and the two facet engines (`nativeview_search::Facets`, `nativeview_primitives::data_table::FacetFilterEngine`) move onto it in slices 4 and 6 and are deleted.
   - Which groups are closed, and with that which stages of a board are hidden, is forgotten when the view goes away. It belongs to the view (slice 4, saved views), for all layouts alike.
   - People cannot put the stages of a board in another order, or add one. Both change the options of a field, which needs a schema that people can edit.
+  - `ScrollArea` follows the scrollers around it on its own (`layout/scroll_area/ancestors.rs`). `use_scroll_around` can do that. The hook does not see a scroller whose `overflow` only comes from a media or state rule, and `dnd` does not see one between a `Root` and a `Container` that is no container itself.
   - On a phone, a tap on the name of a stage shows it at once. A scroller has no way to go there with an animation on every host.
   - Typing Japanese, Chinese or Korean on a selected cell does not start an edit in browsers, because the table has no text field while nothing is edited. Enter or a double click does.
   - On an iPhone with iOS 17, a finger that explores the list finds the line and not the checkbox in it. Swiping goes through both. `-accessibilityHitTest:withEvent:` came with iOS 18.

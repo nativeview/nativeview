@@ -265,21 +265,26 @@ impl DndRect {
         ]
     }
 
+    /// What `self` and `other` have in common ([`Self::ZERO`] if disjoint or invalid).
+    #[inline]
+    #[must_use]
+    pub fn intersection(self, other: Self) -> Self {
+        if !self.is_valid() || !other.is_valid() {
+            return Self::ZERO;
+        }
+        let (left, top) = (self.x.max(other.x), self.y.max(other.y));
+        let (right, bottom) = (self.right().min(other.right()), self.bottom().min(other.bottom()));
+        if right > left && bottom > top {
+            Self::new(left, top, right - left, bottom - top)
+        } else {
+            Self::ZERO
+        }
+    }
+
     /// Overlapping area between `self` and `other` (`0.0` if disjoint or invalid).
     #[inline]
     pub fn intersection_area(self, other: Self) -> f32 {
-        if !self.is_valid() || !other.is_valid() {
-            return 0.0;
-        }
-        let left = self.x.max(other.x);
-        let right = self.right().min(other.right());
-        let top = self.y.max(other.y);
-        let bottom = self.bottom().min(other.bottom());
-        if right > left && bottom > top {
-            (right - left) * (bottom - top)
-        } else {
-            0.0
-        }
+        self.intersection(other).area()
     }
 }
 

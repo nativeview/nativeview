@@ -29,7 +29,11 @@ pub(super) fn hand(board: Board) -> impl View {
         })
         .into_any_view()
     });
-    DragOverlay::builder().test_id(frame.id(format_args!("hand"))).children(preview).build()
+    DragOverlay::builder()
+        .test_id(frame.id(format_args!("hand")))
+        .is_aside(move || board.cards.drag.is_over_name())
+        .children(preview)
+        .build()
 }
 
 fn cards(board: Board, hand: &Hand) -> impl View + use<> {

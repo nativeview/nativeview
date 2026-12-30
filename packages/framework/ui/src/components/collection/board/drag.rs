@@ -1,7 +1,7 @@
 //! Cards in the hand: what people drag, where it would go, and what happens when they let go of it.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use nativeview_abi::Key64;
@@ -27,6 +27,8 @@ struct Known {
     /// The records of the mounted cards, and the lines that they are in.
     cards: HashMap<DndItemId, (EntityId, Memo<usize>)>,
     groups: HashMap<DndContainerId, Path>,
+    /// Those of `groups` that are only a name, which is smaller than a card.
+    names: HashSet<DndContainerId>,
     /// Shows the stage of a name that people hold a card over.
     show: Option<ShowStage>,
 }
@@ -128,26 +130,29 @@ impl Drag {
         })
     }
 
-    /// Makes a node the place of a group. `cards` scrolls the ones that it has.
+    /// Makes a node the place of a group. `cards` scrolls the ones that it has, below a heading as high as this.
     pub(super) fn place(
         self,
         group: &Path,
-        cards: Option<VirtualListController>,
+        cards: Option<(VirtualListController, fn() -> f32)>,
         name: impl Fn() -> String + 'static,
     ) -> Droppable {
         let id = group_id(group);
-        self.known.with_mut(|known| known.groups.insert(id, Rc::clone(group)));
+        self.knows(id, group, cards.is_none());
         let group = Rc::clone(group);
         let place = Droppable::new(move || ContainerDescriptor {
             disabled: !self.takes(&group),
             parent_container: cards.map(|_| ROWS[0]),
-            scroll: cards.map(|_| {
-                ScrollContainerState { allow_y: true, nesting_depth: 1, ..ScrollContainerState::new(id) }
+            scroll: cards.map(|(_, heading)| ScrollContainerState {
+                allow_y: true,
+                nesting_depth: 1,
+                header: heading(),
+                ..ScrollContainerState::new(id)
             }),
             ..ContainerDescriptor::new(id, name())
         });
         match cards {
-            Some(cards) => place.scroll_to(move |_, y| cards.scroll_to_offset(f64::from(y))),
+            Some((cards, _)) => place.scroll_to(move |_, y| cards.scroll_to_offset(f64::from(y))),
             None => place,
         }
     }
@@ -156,7 +161,7 @@ impl Drag {
     /// stage.
     pub(super) fn name(self, group: &Path, name: impl Fn() -> String + 'static) -> Droppable {
         let id = name_id(group);
-        self.known.with_mut(|known| known.groups.insert(id, Rc::clone(group)));
+        self.knows(id, group, true);
         let group = Rc::clone(group);
         Droppable::new(move || ContainerDescriptor {
             disabled: !self.takes(&group),
@@ -164,6 +169,13 @@ impl Drag {
             collapsible: true,
             ..ContainerDescriptor::new(id, name())
         })
+    }
+
+    fn knows(self, id: DndContainerId, group: &Path, is_name: bool) {
+        self.known.with_mut(|known| {
+            known.groups.insert(id, Rc::clone(group));
+            if is_name { known.names.insert(id) } else { known.names.remove(&id) }
+        });
     }
 
     /// What shows a stage while people hold a card over its name.
@@ -225,6 +237,11 @@ impl Drag {
     /// Whether a card would go into this group if people let go of it now.
     pub(super) fn is_over(self, group: &Path) -> bool {
         self.coord.is_container_over(group_id(group)) || self.coord.is_container_over(name_id(group))
+    }
+
+    /// Whether the card in the hand is over a name, which people would not see below it.
+    pub(super) fn is_over_name(self) -> bool {
+        self.coord.active_target().is_some_and(|hit| self.known.with(|known| known.names.contains(&hit.container)))
     }
 
     /// Whether the order of the cards is one that people set by hand.

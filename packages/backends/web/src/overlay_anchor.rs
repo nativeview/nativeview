@@ -357,6 +357,23 @@ pub fn write_overlay_anchor_css_scoped(
             }
             write_viewport_clamped_overlay_bounds(store, id, 32, true, out);
         }
+    } else if let Some(layout) = store.try_row::<Layout>(id).filter(|layout| layout.position() == Position::Absolute) {
+        // Its insets are those of the surface, as on every other host. `position:fixed` alone would take the window, and a
+        // surface can be anywhere in a page.
+        out.push_str("position-anchor:--nv-surface;position-area:center;justify-self:");
+        out.push_str(area_side(layout.inset_left().is_auto(), layout.inset_right().is_auto(), ["unsafe left", "unsafe right"]));
+        out.push_str(";align-self:");
+        out.push_str(area_side(layout.inset_top().is_auto(), layout.inset_bottom().is_auto(), ["unsafe start", "unsafe end"]));
+        out.push(';');
+    }
+}
+
+/// Where a box stands on one axis of its `position-area`, which takes an inset that is `auto` as zero.
+const fn area_side(is_start_auto: bool, is_end_auto: bool, [start, end]: [&'static str; 2]) -> &'static str {
+    match (is_start_auto, is_end_auto) {
+        (false, false) => "stretch",
+        (true, false) => end,
+        _ => start,
     }
 }
 

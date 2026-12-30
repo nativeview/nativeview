@@ -218,7 +218,8 @@ pub struct PointerActivator {
     pointer_type: u8,
     start: DndPoint,
     current: DndPoint,
-    item_origin: DndPoint,
+    /// Where the item was when people pressed it, or `None` if nobody knew.
+    item_origin: Option<DndPoint>,
     start_ms: u64,
     suppress_click_node: NodeId,
     suppress_click_until_ms: u64,
@@ -241,7 +242,7 @@ impl PointerActivator {
             pointer_type: 0,
             start: DndPoint::ZERO,
             current: DndPoint::ZERO,
-            item_origin: DndPoint::ZERO,
+            item_origin: None,
             start_ms: 0,
             suppress_click_node: NodeId::NULL,
             suppress_click_until_ms: 0,
@@ -345,6 +346,16 @@ impl PointerActivator {
         }
     }
 
+    /// The item that people press is somewhere else now, or was from the start.
+    pub(super) fn item_moved(&mut self, by: DndPoint) {
+        self.item_origin = self.item_origin.map(|origin| origin.add(by));
+    }
+
+    /// Where people hold the item, from its top left corner.
+    fn grab_offset(&self) -> DndPoint {
+        self.start.sub(self.item_origin.unwrap_or(self.start))
+    }
+
     /// Clears all pending/active state without arming click suppression.
     #[inline]
     pub fn reset(&mut self) {
@@ -369,11 +380,7 @@ impl PointerActivator {
         self.pointer_type = pointer_type;
         self.start = point;
         self.current = point;
-        self.item_origin = if item_rect.is_valid() {
-            DndPoint::new(item_rect.x, item_rect.y)
-        } else {
-            point
-        };
+        self.item_origin = item_rect.is_valid().then(|| DndPoint::new(item_rect.x, item_rect.y));
         self.start_ms = now_ms;
 
         if pointer_type == NV_POINTER_TYPE_TOUCH && self.config.touch_long_press_ms > 0 {
@@ -385,7 +392,7 @@ impl PointerActivator {
                 self.phase = ActivationPhase::Active;
                 ActivationDecision::Activated {
                     point,
-                    grab_offset: point.sub(self.item_origin),
+                    grab_offset: self.grab_offset(),
                 }
             } else {
                 self.phase = ActivationPhase::PendingPointer;
@@ -416,7 +423,7 @@ impl PointerActivator {
                     self.phase = ActivationPhase::Active;
                     ActivationDecision::Activated {
                         point,
-                        grab_offset: self.start.sub(self.item_origin),
+                        grab_offset: self.grab_offset(),
                     }
                 } else {
                     ActivationDecision::None
@@ -475,7 +482,7 @@ impl PointerActivator {
             self.phase = ActivationPhase::Active;
             ActivationDecision::Activated {
                 point: pt,
-                grab_offset: self.start.sub(self.item_origin),
+                grab_offset: self.grab_offset(),
             }
         } else {
             ActivationDecision::None

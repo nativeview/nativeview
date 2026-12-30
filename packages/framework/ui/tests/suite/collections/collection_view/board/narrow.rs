@@ -78,6 +78,24 @@ fn a_card_goes_to_the_stage_whose_name_it_is_dropped_on() {
     assert_eq!(phone.stages(), "lead: B E | won: A C D");
 }
 
+/// A card is as wide as the phone, so it would cover all the names.
+#[test]
+fn a_card_makes_room_for_the_names() {
+    let mut phone = phone();
+    let from = phone.middle("deals-card-1");
+    take(&mut phone, "deals-card-1", TOUCH);
+    let (size, below) = in_hand(&phone, (from.0 + 12.0, from.1 + 2.0));
+    assert!(size == 1.0 && below < 0.0, "people hold it where they took it: {below}");
+    for name in ["deals-name-4", "deals-name-0"] {
+        let to = phone.middle(name);
+        carry(&mut phone, "deals-card-1", TOUCH, to);
+        let (size, below) = in_hand(&phone, to);
+        assert!(size < 0.6 && below > 20.0, "{name}: {size} {below}");
+    }
+    carry(&mut phone, "deals-card-1", TOUCH, from);
+    assert_eq!(in_hand(&phone, from).0, 1.0);
+}
+
 /// People hold a card over a name for a moment, and can put it between the cards of that stage then.
 #[test]
 fn a_card_that_is_held_over_a_name_opens_the_stage() {

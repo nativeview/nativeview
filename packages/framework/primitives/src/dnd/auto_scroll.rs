@@ -145,6 +145,8 @@ pub struct ScrollContainerState {
     pub rtl: bool,
     /// Nesting depth (`0` = outermost; higher values are nested deeper inside ancestors).
     pub nesting_depth: u16,
+    /// How much of the top of the viewport stays where it is, as the heading of a lane. What scrolls is hidden there.
+    pub header: f32,
 }
 
 impl ScrollContainerState {
@@ -162,7 +164,16 @@ impl ScrollContainerState {
             allow_y: false,
             rtl: false,
             nesting_depth: 0,
+            header: 0.0,
         }
+    }
+
+    /// The part of the viewport where people see what scrolls.
+    #[inline]
+    pub fn content_rect(&self) -> DndRect {
+        let viewport = self.viewport_rect;
+        let header = if self.header.is_finite() { self.header.clamp(0.0, viewport.height.max(0.0)) } else { 0.0 };
+        DndRect::new(viewport.x, viewport.y + header, viewport.width, viewport.height - header)
     }
 
     /// Maximum horizontal scroll distance (`>= 0.0`).
@@ -266,7 +277,8 @@ pub fn compute_auto_scroll_velocity(
     {
         return (0.0, 0.0);
     }
-    let r = container.viewport_rect;
+    // Over a header, what is below it scrolls as fast as at its edge.
+    let r = container.content_rect();
     let zone_x = config.edge_zone_px.min(r.width * 0.45);
     let zone_y = config.edge_zone_px.min(r.height * 0.45);
 

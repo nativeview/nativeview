@@ -51,6 +51,13 @@ export async function runBoardSuite(ctx) {
   await boardOnPhone(ctx);
 }
 
+/** People see the card in the hand where the pointer is, however far the page is scrolled. */
+async function expectInHand({ cdp, evalJs }, x, y) {
+  const hand = await evalJs(cdp, `document.querySelector('[data-testid="ks-deals-hand"]').getBoundingClientRect().toJSON()`);
+  const isHeld = x >= hand.left - 12 && x <= hand.right + 12 && y >= hand.top - 12 && y <= hand.bottom + 12;
+  expect(isHeld, "the card is under the pointer", { x, y, hand });
+}
+
 async function dragCard({ cdp, evalJs, waitForCondition, qaDir }) {
   const [lead, talks] = await stagesOf(evalJs, cdp);
   const card = lead.cards[1];
@@ -63,6 +70,7 @@ async function dragCard({ cdp, evalJs, waitForCondition, qaDir }) {
     await wait(16);
   }
   await waitForCondition(cdp, "The card in the hand", () => Boolean(document.querySelector('[data-testid="ks-deals-hand"]')));
+  await expectInHand({ cdp, evalJs }, to.x, to.y);
   await capturePng(cdp, qaDir, "board-2-dragged");
   await mouse("mouseReleased", to.x, to.y, 0);
   await waitForCondition(cdp, "Nothing in the hand", () => !document.querySelector('[data-testid="ks-deals-hand"]'));
@@ -208,6 +216,13 @@ async function boardOnPhone({ cdp, evalJs, waitForCondition, qaDir }) {
       await touch("touchMove", card.x + ((target.x - card.x) * step) / 10, card.y + ((target.y - card.y) * step) / 10);
       await wait(16);
     }
+    await expectInHand({ cdp, evalJs }, target.x, target.y);
+    await waitForCondition(cdp, "The card makes room for the names", `() => {
+      const hand = document.querySelector('[data-testid="ks-deals-hand"]');
+      const card = hand.firstElementChild.getBoundingClientRect();
+      const names = document.querySelector('[data-testid="ks-deals-names"]').getBoundingClientRect();
+      return card.top >= names.bottom && card.width < hand.getBoundingClientRect().width * 0.6;
+    }`);
     await capturePng(cdp, qaDir, "board-6-phone-dragged");
     await touch("touchEnd");
     const label = target.label.split(",")[0];

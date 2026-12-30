@@ -238,14 +238,6 @@ impl DragDropEngine {
     }
 
     fn apply_local_scroll_step(&mut self, step: &ScrollStep) {
-        if let Some(sc) = self
-            .scroll_cache
-            .iter_mut()
-            .find(|s| s.container_id == step.container_id)
-        {
-            sc.scroll_x = step.next_scroll_x;
-            sc.scroll_y = step.next_scroll_y;
-        }
         if let Some(entry) = self
             .containers
             .iter_mut()
@@ -255,7 +247,7 @@ impl DragDropEngine {
             sc.scroll_x = step.next_scroll_x;
             sc.scroll_y = step.next_scroll_y;
         }
-        self.shift_scrolled_subtree(step.container_id, step.dx, step.dy);
+        self.place_all();
     }
 
     pub(super) fn retarget_under_stationary_pointer(&mut self, now_ms: u64) -> Option<DndEvent> {

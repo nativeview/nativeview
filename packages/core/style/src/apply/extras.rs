@@ -8,7 +8,7 @@ use nativeview_tables::filter::{FilterList, FilterListRes};
 use nativeview_tables::shape::BoxShapeRes;
 use nativeview_tables::tables::{
     AnchorFlags, BackgroundFillRes, BoxShadows,
-    Interaction, Overflow, Responsive, Scroll, ScrollAxes, Visual,
+    Interaction, Responsive, Scroll, ScrollAxes, Visual,
 };
 
 use crate::mask::S_BG;
@@ -405,16 +405,8 @@ impl TypedStyle {
         let has_scroll = tx.store().has::<Scroll>(node);
         let derived_axes = (allow_axes && (!has_scroll || self.overflow.is_some()))
             .then(|| {
-                tx.store().try_row::<Visual>(node).and_then(|v| {
-                    let sx = matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto);
-                    let sy = matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto);
-                    match (sx, sy) {
-                        (true, true) => Some(ScrollAxes::Both),
-                        (true, false) => Some(ScrollAxes::Horizontal),
-                        (false, true) => Some(ScrollAxes::Vertical),
-                        (false, false) => None,
-                    }
-                })
+                let visual = tx.store().try_row::<Visual>(node)?;
+                ScrollAxes::from_overflow(visual.overflow_x(), visual.overflow_y())
             })
             .flatten();
         if allow_axes && has_scroll && self.overflow.is_some() && derived_axes.is_none() {

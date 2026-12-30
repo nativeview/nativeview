@@ -202,7 +202,7 @@ impl DragDropEngine {
         let drag_node = entry.desc.node_id;
         let origin_container = entry.desc.container;
         let origin_index = entry.desc.index;
-        let origin_rect = entry.desc.rect;
+        let (origin_rect, origin_laid_out) = (entry.desc.rect, entry.laid_out);
         let group = entry.desc.group;
         let mut live_size = (origin_rect.width, origin_rect.height);
 
@@ -256,6 +256,7 @@ impl DragDropEngine {
             origin_container,
             origin_index,
             origin_rect,
+            origin_laid_out,
             live_size,
             group,
             mode,

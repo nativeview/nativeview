@@ -8,10 +8,10 @@ use nativeview_abi::{InteractionEvent, Key64, SurfaceId, ValidatedEvent};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputKinds, InputPriority};
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, on_cleanup, untrack,
+    create_effect, create_effect_with_payload_in_scope, current_scope_id, on_cleanup, untrack,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_view::{Modifier, MountCx, ViewFrameTick, ViewInputCtx, with_mount_cx};
+use nativeview_view::{Modifier, MountCx, ViewFrameTick, ViewInputCtx, use_scroll_around, with_mount_cx};
 
 use super::coordinator::DragDropCoordinator;
 use super::geometry::DndPoint;
@@ -161,7 +161,7 @@ pub(crate) struct CoordinatorDriverModifier {
 }
 
 impl Modifier for CoordinatorDriverModifier {
-    fn apply(self, cx: &mut MountCx<'_>, _node: NodeId) {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         let coord = self.coordinator;
         let scope = current_scope_id();
 
@@ -189,6 +189,13 @@ impl Modifier for CoordinatorDriverModifier {
                 coord.cancel(0);
             });
         }
+
+        // Where people see an item depends on all that is scrolled around this. It only matters while they hold one.
+        let outer = use_scroll_around(move || coord.is_held().then_some(node));
+        create_effect(move || {
+            let outer = outer.get();
+            untrack(|| coord.set_outer_scroll(outer));
+        });
 
         let mut initialized = false;
         create_effect_with_payload_in_scope(scope, move |payload| {

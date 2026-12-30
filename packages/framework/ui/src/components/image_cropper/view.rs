@@ -258,20 +258,17 @@ pub fn ImageCropper(
             let ev = cx.event();
             let m = measured.get();
             let (cw, ch) = active_content_dims();
-            let nx = ev
-                .target_norm_x()
-                .unwrap_or_else(|| ((ev.x() - m.origin_x) / cw.max(1.0)).clamp(0.0, 1.0));
-            let ny = ev
-                .target_norm_y()
-                .unwrap_or_else(|| ((ev.y() - m.origin_y) / ch.max(1.0)).clamp(0.0, 1.0));
-            last_norm.set((nx, ny));
+            let nx = ev.target_norm_x().unwrap_or_else(|| (ev.x() - m.origin_x) / cw.max(1.0));
+            let ny = ev.target_norm_y().unwrap_or_else(|| (ev.y() - m.origin_y) / ch.max(1.0));
+            last_norm.set((nx.clamp(0.0, 1.0), ny.clamp(0.0, 1.0)));
             let mut p = pinch.get();
             if gesture_owner.get() == GestureOwner::Pinch {
                 if let Some((ratio, mid_x, mid_y)) = p.pinch_step(ev.pointer_id(), ev.x(), ev.y()) {
                     pinch.set(p);
+                    // From the finger that moves: where the stage is on the surface also depends on what is scrolled.
                     let (fx, fy) = resolve_focal_in_crop(
-                        ((mid_x - m.origin_x) / cw.max(1.0)).clamp(0.0, 1.0),
-                        ((mid_y - m.origin_y) / ch.max(1.0)).clamp(0.0, 1.0),
+                        (nx + (mid_x - ev.x()) / cw.max(1.0)).clamp(0.0, 1.0),
+                        (ny + (mid_y - ev.y()) / ch.max(1.0)).clamp(0.0, 1.0),
                     );
                     emit_change(ctrl.zoom_by(ratio, fx, fy));
                     return;

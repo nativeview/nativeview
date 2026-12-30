@@ -108,6 +108,7 @@ pub use origins::{SurroundingsOverride, provide_surroundings_wrapper};
 pub mod prop;
 pub mod region;
 pub mod safe_area;
+mod scroll_around;
 pub mod story;
 pub mod surface;
 pub mod theme;
@@ -180,6 +181,7 @@ pub use safe_area::{
     use_safe_area_insets, use_window_display_corner_radii, use_window_display_cutout,
     use_window_safe_area_insets,
 };
+pub use scroll_around::use_scroll_around;
 pub use story::{
     STORY_STAGE_TEST_ID, StoryContext, StoryDirection, StoryId, StoryPlatform, StoryPointer,
     StoryPolarity, StoryRegistry, StorySpec, list_stories, lookup_story, lookup_story_by_id,

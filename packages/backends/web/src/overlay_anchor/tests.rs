@@ -186,3 +186,40 @@ fn fallback_style_sync_preserves_inline_on_retarget_and_reapplies_on_author_chan
         assert!(css.contains("anchor("), "{pl:?}: {css}");
     }
 }
+
+/// On other hosts, the insets of an open overlay are those of the surface. In a page, a surface can be anywhere.
+#[test]
+fn an_absolute_overlay_belongs_to_the_surface_and_a_fixed_one_to_the_window() {
+    use nativeview_store::Length;
+    use nativeview_tables::tables::{Layout, Position, register_core_tables};
+
+    // Its insets are left, right, top and bottom.
+    let css_of = |position: Position, insets: [Option<f32>; 4], options: OverlayFlags| {
+        register_core_tables();
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let node = tx.create();
+        let [left, right, top, bottom] = insets.map(|inset| inset.map_or(Length::AUTO, Length::points));
+        tx.edit::<Layout>(node).position(position).inset_left(left).inset_right(right).inset_top(top).inset_bottom(bottom);
+        tx.edit::<Overlay>(node).layer(OverlayLayer::Hint).options(options);
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.commit_into(&mut ChangeSet::default());
+        let mut css = String::new();
+        write_overlay_anchor_css(&store, node, &mut css);
+        css
+    };
+    let nowhere = [None; 4];
+    assert_eq!(css_of(Position::Fixed, nowhere, OverlayFlags::OPEN), "position:fixed;");
+    assert_eq!(css_of(Position::Absolute, nowhere, OverlayFlags::NONE), "display:none;");
+    let on_surface = "position:fixed;position-anchor:--nv-surface;position-area:center;";
+    for (insets, x, y) in [
+        (nowhere, "unsafe left", "unsafe start"),
+        ([Some(0.0), None, Some(0.0), None], "unsafe left", "unsafe start"),
+        ([None, Some(8.0), None, Some(8.0)], "unsafe right", "unsafe end"),
+        // Between two insets, it is as wide as there is room.
+        ([Some(0.0), Some(0.0), Some(4.0), Some(4.0)], "stretch", "stretch"),
+    ] {
+        let expected = format!("{on_surface}justify-self:{x};align-self:{y};");
+        assert_eq!(css_of(Position::Absolute, insets, OverlayFlags::OPEN), expected);
+    }
+}

@@ -7,7 +7,7 @@
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_view::{ChildrenFn, OptProp, OptTextProp, Prop, View, component};
 
-use crate::theme::{Layer, use_theme};
+use crate::theme::use_theme;
 
 /// Themed top-layer morphing drag overlay (`OverlayLayer::Hint`, `PointerEvents::None`).
 #[component]
@@ -22,6 +22,10 @@ pub fn DragOverlay(
     /// Optional inline style overrides.
     #[prop(default)]
     nv_style: OptProp<TypedStyle>,
+    /// Whether the preview makes room for a target that it would cover, as a name that is smaller than what people
+    /// drop on it: it is small then, and below the pointer.
+    #[prop(default)]
+    is_aside: Prop<bool>,
     /// Preview renderer invoked while an item is lifted or settling on drop.
     children: ChildrenFn,
 ) -> impl View {
@@ -29,7 +33,6 @@ pub fn DragOverlay(
     let themed_style = OptProp::Derived(Box::new(move || {
         let theme = use_theme();
         let mut st = TypedStyle::new()
-            .z_index(Layer::Tooltip.z())
             .bg(theme.surface.raised)
             .border(1.0, theme.border.focus)
             .radius(theme.radius.lg);
@@ -44,6 +47,7 @@ pub fn DragOverlay(
         .data_slot("ui-drag-overlay")
         .class(class)
         .nv_style(themed_style)
+        .is_aside(is_aside)
         .children(children)
         .build()
 }

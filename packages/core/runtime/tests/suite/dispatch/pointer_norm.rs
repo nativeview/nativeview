@@ -112,18 +112,18 @@ fn runtime_dispatch_attaches_capture_owner_norms_from_the_laid_out_scene() {
 }
 
 #[test]
-fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node() {
+fn a_press_brings_its_norm_and_no_layout_event_of_its_own() {
     type DispatchLog = Arc<Mutex<Vec<(NodeId, &'static str, (f32, f32))>>>;
     register_core_tables();
     let log: DispatchLog = Arc::default();
     let log_app = Arc::clone(&log);
 
-    struct LayoutOrderApp {
+    struct LogApp {
         frame: Option<Vec<u8>>,
         buf: Vec<u8>,
         log: DispatchLog,
     }
-    impl RuntimeApp for LayoutOrderApp {
+    impl RuntimeApp for LogApp {
         fn render_frame(&mut self, _frame_id: FrameId) -> AppFrame<'_> {
             match self.frame.take() {
                 Some(frame) => { self.buf = frame; AppFrame::Wire(&self.buf) }
@@ -159,7 +159,7 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
 
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
-        .app(Box::new(LayoutOrderApp { frame: Some(wire), buf: Vec::new(), log: log_app }))
+        .app(Box::new(LogApp { frame: Some(wire), buf: Vec::new(), log: log_app }))
         .build();
     let _ = rt.tick(0.0).expect("layout tick");
     {
@@ -172,12 +172,11 @@ fn runtime_dispatch_emits_layout_before_pointer_down_for_layout_listening_node()
     pointer(&mut buf, PLAIN, InteractionEvent::PointerDown, 160.0, 90.0, EventFlags::EMPTY);
     let _ = rt.dispatch_events(buf.as_validated()).expect("dispatch");
 
+    // A layout event says where a node lies as if nothing was scrolled or moved. Where people see it is in the norm.
     let entries = log.lock().expect("log");
-    assert_eq!(entries.len(), 2, "{entries:?}");
-    assert_eq!(entries[0], (PLAIN, "layout", (320.0, 180.0)));
-    assert_eq!(entries[1].0, PLAIN);
-    assert_eq!(entries[1].1, "pointerdown");
-    assert!((entries[1].2.0 - 0.5).abs() < 1e-4 && (entries[1].2.1 - 0.5).abs() < 1e-4);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!((entries[0].0, entries[0].1), (PLAIN, "pointerdown"));
+    assert!((entries[0].2.0 - 0.5).abs() < 1e-4 && (entries[0].2.1 - 0.5).abs() < 1e-4);
 }
 
 #[test]

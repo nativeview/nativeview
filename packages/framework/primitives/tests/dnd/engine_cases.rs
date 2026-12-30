@@ -47,6 +47,7 @@ fn setup_kanban_engine(config: DragDropConfig) -> DragDropEngine {
         allow_y: true,
         rtl: false,
         nesting_depth: 1,
+        header: 0.0,
     });
     engine.register_container(c_todo);
 
@@ -172,6 +173,7 @@ fn collision_detectors_pluggable_and_rtl_drop_positions() {
         item: Some(DndItemId::of("i1")),
         index: 0,
         rect: DndRect::new(0.0, 0.0, 100.0, 100.0),
+        seen: DndRect::new(0.0, 0.0, 100.0, 100.0),
         axis: DndAxis::Horizontal,
         rtl: false,
         zone: DropZoneConfig::NESTED,
@@ -182,6 +184,7 @@ fn collision_detectors_pluggable_and_rtl_drop_positions() {
         item: Some(DndItemId::of("i2")),
         index: 1,
         rect: DndRect::new(100.0, 0.0, 100.0, 100.0),
+        seen: DndRect::new(100.0, 0.0, 100.0, 100.0),
         axis: DndAxis::Horizontal,
         rtl: true,
         zone: DropZoneConfig::NESTED,
@@ -192,6 +195,7 @@ fn collision_detectors_pluggable_and_rtl_drop_positions() {
         item: None,
         index: 0,
         rect: DndRect::new(0.0, 0.0, 200.0, 100.0),
+        seen: DndRect::new(0.0, 0.0, 200.0, 100.0),
         axis: DndAxis::Horizontal,
         rtl: false,
         zone: DropZoneConfig::CONTAINER_ONLY,
@@ -320,6 +324,7 @@ fn hover_expand_containment_and_auto_scroll_retarget_and_boundary_idle() {
         allow_y: false,
         rtl: true,
         nesting_depth: 0,
+        header: 0.0,
     };
     let (v_far, _) = compute_auto_scroll_velocity(DndPoint::new(40.0, 50.0), &rtl_scroller, cfg);
     let (v_near, _) = compute_auto_scroll_velocity(DndPoint::new(5.0, 50.0), &rtl_scroller, cfg);
@@ -338,6 +343,7 @@ fn hover_expand_containment_and_auto_scroll_retarget_and_boundary_idle() {
         allow_y: true,
         rtl: false,
         nesting_depth: 0,
+        header: 0.0,
     };
     let mut inner = outer;
     inner.container_id = DndContainerId::of("inner");
@@ -374,6 +380,7 @@ fn hover_expand_containment_and_auto_scroll_retarget_and_boundary_idle() {
         allow_y: true,
         rtl: false,
         nesting_depth: 0,
+        header: 0.0,
     });
     nested.register_container(oc);
     for i in 0..10usize {

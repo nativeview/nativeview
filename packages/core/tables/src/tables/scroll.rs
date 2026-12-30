@@ -41,6 +41,18 @@ impl ScrollAxes {
             Self::None => (Overflow::Hidden, Overflow::Hidden),
         }
     }
+
+    /// The axes along which a box with this `(overflow_x, overflow_y)` scrolls, or `None` if it does not scroll.
+    #[inline]
+    pub const fn from_overflow(x: super::Overflow, y: super::Overflow) -> Option<Self> {
+        use super::Overflow::{Auto, Scroll};
+        match (matches!(x, Scroll | Auto), matches!(y, Scroll | Auto)) {
+            (true, true) => Some(Self::Both),
+            (true, false) => Some(Self::Horizontal),
+            (false, true) => Some(Self::Vertical),
+            (false, false) => None,
+        }
+    }
 }
 
 /// Scrollbar visibility policy for a [`Scroll`] container.

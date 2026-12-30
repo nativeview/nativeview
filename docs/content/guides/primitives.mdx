@@ -145,6 +145,8 @@ Wrap your lanes, grids, or tables in `DndProvider` and add a `DragOverlay` for t
 
 </LangOnly>
 
+The preview can cover a target that is smaller than itself, for example the name of a closed folder. Set `is_aside` on `DragOverlay` while the item is over such a target. The preview then shrinks and hangs below the pointer.
+
 ### Swiping a row aside
 
 `use_swipe_reveal` takes the width of what is behind the row. Attach `gesture` to the row and `movement` to the part that moves. A mouse does not swipe, so offer the same action in a menu or on hover. On release, the row opens or closes depending on where it is and how fast it moves. With reduced motion it does so without an animation.

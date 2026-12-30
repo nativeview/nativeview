@@ -4,9 +4,9 @@
 //! scene for `SurfaceRuntime` hosts, live Skia visual rects in the desktop shell, DOM rects on
 //! the Web); events that already carry a norm are left untouched.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, InteractionEvent, LayoutEvent, NodeId};
-use nativeview_store::{NodeStore, NvTable};
-use nativeview_tables::tables::{Interaction, Layout, PointerCaptureMode};
+use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{Interaction, PointerCaptureMode};
 
 use super::PointerGeometry;
 
@@ -46,13 +46,6 @@ pub fn pointer_norm_owner(store: &NodeStore, target: NodeId) -> NodeId {
 #[inline]
 pub fn has_direct_listener(store: &NodeStore, id: NodeId, ev: InteractionEvent) -> bool {
     store.try_row::<Interaction>(id).is_some_and(|i| i.listeners().contains(ev))
-}
-
-/// `id` itself listens for [`LayoutEvent::Layout`] (via `node_events_mask`, zero base-row read).
-#[inline]
-pub fn has_layout_listener(store: &NodeStore, id: NodeId) -> bool {
-    EventSet::<LayoutEvent>::from_raw(store.node_events_mask(Layout::slot(), id))
-        .contains(LayoutEvent::Layout)
 }
 
 /// The nearest node from `start` up that listens for `ev`: the first one a bubbling event reaches.
@@ -107,43 +100,22 @@ pub fn needs_pointer_norms(events: nativeview_abi::ValidatedEvents<'_>) -> bool 
 
 /// Attaches norms in place to every positioned pointer event (`PointerDown` / `Move` / `Up`)
 /// that lacks one: one [`PointerGeometry::local_rect`] call per such event, none otherwise.
-/// When a `PointerDown` targets an owner subscribed to [`LayoutEvent::Layout`], inserts the
-/// owner's live visual rect immediately ahead of that `PointerDown` so handlers reading both
-/// layout bounds and pointer norms see exact geometry. Allocation-free when no `Layout` event is
-/// inserted.
+/// Allocation-free.
 pub fn annotate_pointer_norms<G: PointerGeometry + ?Sized>(
     store: &NodeStore,
     events: &mut EventBatchBuf,
     geometry: &G,
 ) {
-    let mut index = 0usize;
-    while index < events.len() {
+    for index in 0..events.len() {
         let Some(ev) = events.as_validated().get(index) else {
             break;
         };
-        let Some(kind) = ev.interaction().filter(|&k| carries_position(k)) else {
-            index += 1;
-            continue;
-        };
-        let needs_norm = !ev.flags().contains(EventFlags::TARGET_LOCAL_NORM);
-        let owner = pointer_norm_owner(store, ev.node());
-        let needs_layout = kind == InteractionEvent::PointerDown && has_layout_listener(store, owner);
-        if !needs_norm && !needs_layout {
-            index += 1;
+        if !ev.interaction().is_some_and(carries_position) || ev.flags().contains(EventFlags::TARGET_LOCAL_NORM) {
             continue;
         }
-        let (surface, ts, x, y) = (ev.surface(), ev.timestamp(), ev.x(), ev.y());
-        if let Some(r) = geometry.local_rect(owner) {
-            if needs_norm
-                && let Some((nx, ny)) = nativeview_abi::target_local_norm(r.x, r.y, r.width, r.height, x, y)
-            {
-                events.set_target_local_norm(index, nx, ny);
-            }
-            if needs_layout && r.width.is_finite() && r.height.is_finite() && r.width > 0.0 && r.height > 0.0 {
-                events.insert_layout_before(index, nativeview_abi::LayoutEventInput { surface, node: owner, timestamp: ts, x: r.x, y: r.y, width: r.width, height: r.height });
-                index += 1;
-            }
+        let (node, x, y) = (ev.node(), ev.x(), ev.y());
+        if let Some((nx, ny)) = local_norm(geometry, pointer_norm_owner(store, node), x, y) {
+            events.set_target_local_norm(index, nx, ny);
         }
-        index += 1;
     }
 }

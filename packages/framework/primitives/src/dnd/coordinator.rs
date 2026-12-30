@@ -85,6 +85,7 @@ pub struct DragDropCoordinator {
     overlay_pose: LocalSignal<DragOverlayPose>,
     announcement: LocalSignal<String>,
     scroll_trigger: Trigger,
+    held: LocalSignal<bool>,
 }
 
 impl DragDropCoordinator {
@@ -108,6 +109,7 @@ impl DragDropCoordinator {
             overlay_pose: LocalSignal::new(DragOverlayPose::default()),
             announcement: LocalSignal::new(String::with_capacity(256)),
             scroll_trigger: Trigger::new(),
+            held: LocalSignal::new(false),
         }
     }
 
@@ -162,6 +164,17 @@ impl DragDropCoordinator {
     #[inline]
     pub fn is_dragging(&self) -> bool {
         self.active_item.get().is_some()
+    }
+
+    /// Whether people press an item, drag it, or have just let go of it (reactive read).
+    pub(super) fn is_held(&self) -> bool {
+        self.held.get()
+    }
+
+    /// How far everything around the root is scrolled, as [`DragDropEngine::set_outer_scroll`] wants to know it.
+    pub(super) fn set_outer_scroll(&self, outer: Option<(f32, f32)>) {
+        let ev = self.with_engine_mut(|e| e.set_outer_scroll(outer.map(|(x, y)| DndPoint::new(x, y)), 0));
+        self.sync_after_mutation(ev);
     }
 
     /// Returns the currently dragged item identifier (reactive read).
@@ -398,6 +411,7 @@ impl DragDropCoordinator {
     /// Cancels a pending (unactivated) touch drag when the host scroll arena takes over.
     pub fn cancel_pending_touch_gesture(&self, item: DndItemId) {
         self.with_engine_mut(|e| e.cancel_pending_touch_gesture(item));
+        self.sync_held();
     }
 
     /// Feeds pointer movement (strictly zero-allocation in steady state, including across
@@ -455,6 +469,7 @@ impl DragDropCoordinator {
         } else if outcome.overlay_changed {
             self.sync_pose_only();
         }
+        self.sync_held();
         if let Some(target) = outcome.hover_expand {
             self.emit_event(DndEvent::HoverExpand { target });
         }
@@ -535,7 +550,12 @@ impl DragDropCoordinator {
         }
     }
 
+    fn sync_held(&self) {
+        self.held.set_if_changed(self.with_engine(DragDropEngine::is_held));
+    }
+
     fn sync_after_mutation(&self, event: Option<DndEvent>) {
+        self.sync_held();
         let (item, target, pose, ann_seq) = self.with_engine(|e| {
             (
                 e.active_item(),

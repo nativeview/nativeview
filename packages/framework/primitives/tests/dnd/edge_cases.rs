@@ -23,6 +23,7 @@ fn v_scroll(cid: DndContainerId, rect: DndRect, scroll_y: f32, content_height: f
         allow_y: true,
         rtl: false,
         nesting_depth: 0,
+        header: 0.0,
     }
 }
 

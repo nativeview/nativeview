@@ -6,10 +6,11 @@ use nativeview_abi::Key64;
 
 use super::collision::{CollisionHit, CollisionTarget};
 use super::engine::{ContainerEntry, DragDropEngine, ItemEntry};
-use super::geometry::{DndAxis, DndContainerId, DndItemId, DndPoint, DndRect, DropPosition};
+use super::geometry::{DndAxis, DndContainerId, DndItemId, DndPoint, DropPosition};
 use super::keyboard::{
     DefaultDndAnnouncements, DndAnnouncementKind, DndAnnouncements, DndKeyCommand, parse_dnd_key,
 };
+use super::registry::seen_in;
 use super::types::{DndEvent, DragInputMode};
 
 #[inline]
@@ -324,6 +325,7 @@ impl DragDropEngine {
                     item: None,
                     index: 0,
                     rect: c.desc.rect,
+                    seen: seen_in(&self.containers, c.desc.parent_container, c.desc.rect),
                     axis: c.desc.axis,
                     rtl: c.desc.rtl,
                     zone: c.desc.zone,
@@ -351,6 +353,7 @@ impl DragDropEngine {
                 item: Some(it.desc.id),
                 index: it.desc.index,
                 rect: it.desc.rect,
+                seen: seen_in(&self.containers, Some(it.desc.container), it.desc.rect),
                 axis: c.desc.axis,
                 rtl: c.desc.rtl,
                 zone: it.desc.zone,
@@ -381,26 +384,9 @@ impl DragDropEngine {
             }
         }
         if let Some(hover_key) = self.hover_expand.current_target() {
-            let active_group = self.active.map_or(0, |a| a.group);
-            let ptr = self.active.map(|a| a.pointer);
-            let still_valid = ptr.is_some_and(|p| {
-                self.items.iter().any(|it| {
-                    it.desc.id.0 == hover_key
-                        && it.desc.collapsible
-                        && !it.desc.disabled
-                        && it.desc.rect.contains(p)
-                        && self.containers.iter().any(|c| {
-                            c.desc.id == it.desc.container
-                                && !c.desc.disabled
-                                && (c.desc.accept_groups & active_group) != 0
-                        })
-                }) || self.containers.iter().any(|c| {
-                    c.desc.id.0 == hover_key
-                        && c.desc.collapsible
-                        && !c.desc.disabled
-                        && (c.desc.accept_groups & active_group) != 0
-                        && c.desc.rect.contains(p)
-                })
+            let still_valid = self.active.is_some_and(|active| {
+                let over = self.collision_cache.iter().filter(|target| target.seen.contains(active.pointer));
+                over.filter_map(|target| self.collapsible_key_of(target.container, target.item)).any(|key| key == hover_key)
             });
             if !still_valid {
                 self.hover_expand.reset();
@@ -408,52 +394,27 @@ impl DragDropEngine {
         }
     }
 
-    pub(super) fn sync_container_rect_in_caches(&mut self, id: DndContainerId, rect: DndRect) {
-        for cand in &mut self.collision_cache {
-            if cand.container == id && cand.item.is_none() {
-                cand.rect = rect;
-            }
-        }
-        for scroll in &mut self.scroll_cache {
-            if scroll.container_id == id {
-                scroll.viewport_rect = rect;
-            }
+    /// The hover-expand key of an item or a container, if it can open.
+    fn collapsible_key_of(&self, container: DndContainerId, item: Option<DndItemId>) -> Option<Key64> {
+        match item {
+            Some(id) => self.items.iter().any(|it| it.desc.id == id && it.desc.collapsible).then_some(id.0),
+            None => self.containers.iter().any(|c| c.desc.id == container && c.desc.collapsible).then_some(container.0),
         }
     }
 
-    /// Resolves a collapsible hover-expand key ONLY when `pointer` is physically inside the
-    /// target's measured rectangle AND the owning container accepts the dragged item's group.
+    /// Resolves a collapsible hover-expand key ONLY when people see `pointer` over the target. The
+    /// collision cache knows only of targets that take the dragged item.
     pub(super) fn collapsible_key_for_contained_hit(
         &self,
         pointer: DndPoint,
         hit: CollisionHit,
     ) -> Option<Key64> {
-        let active_group = self.active.map_or(u64::MAX, |a| a.group);
-        if let Some(item_id) = hit.item
-            && self.items.iter().any(|it| {
-                it.desc.id == item_id
-                    && it.desc.collapsible
-                    && !it.desc.disabled
-                    && it.desc.rect.contains(pointer)
-                    && self.containers.iter().any(|c| {
-                        c.desc.id == it.desc.container
-                            && !c.desc.disabled
-                            && (c.desc.accept_groups & active_group) != 0
-                    })
-            })
-        {
-            return Some(item_id.0);
-        }
-        if self.containers.iter().any(|c| {
-            c.desc.id == hit.container
-                && c.desc.collapsible
-                && !c.desc.disabled
-                && (c.desc.accept_groups & active_group) != 0
-                && c.desc.rect.contains(pointer)
-        }) {
-            return Some(hit.container.0);
-        }
-        None
+        let is_over = |item: Option<DndItemId>| {
+            let mut targets = self.collision_cache.iter();
+            targets.any(|t| t.container == hit.container && t.item == item && t.seen.contains(pointer))
+        };
+        let key = |item| self.collapsible_key_of(hit.container, item).filter(|_| is_over(item));
+        hit.item.and_then(|item| key(Some(item))).or_else(|| key(None))
     }
 
     fn container_axis_rtl(&self, container: DndContainerId) -> Option<(DndAxis, bool)> {

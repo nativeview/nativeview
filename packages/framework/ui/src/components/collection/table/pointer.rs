@@ -9,7 +9,6 @@ use nativeview_primitives::dnd::{
 };
 use nativeview_query::EntityId;
 use nativeview_reactive::{Memo, untrack};
-use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{EventCx, Modifier, Node, Show, TypedEventModifier, View, use_frame_loop, use_node_rect};
@@ -195,8 +194,6 @@ impl Sheet {
         let (left, top) = (self.frozen_width(), grid.row_height(0));
         let area = DndRect::new(left, top, (width - left).max(0.0), (height - top).max(0.0));
         let state = ScrollContainerState {
-            container_id: DndContainerId::NULL,
-            node_id: NodeId::NULL,
             viewport_rect: area,
             scroll_x: before.0 as f32,
             scroll_y: before.1 as f32,
@@ -204,8 +201,7 @@ impl Sheet {
             content_height: total_y as f32 - top,
             allow_x: !matches!(drag, Drag::Fill(_)),
             allow_y: !matches!(drag, Drag::Column(..)),
-            rtl: false,
-            nesting_depth: 0,
+            ..ScrollContainerState::new(DndContainerId::NULL)
         };
         let inside = DndPoint::new(x.clamp(left, width.max(left)), y.clamp(top, height.max(top)));
         let (mut speed_x, speed_y) = compute_auto_scroll_velocity(inside, &state, AutoScrollConfig::default());

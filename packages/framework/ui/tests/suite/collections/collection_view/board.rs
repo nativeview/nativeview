@@ -7,7 +7,7 @@ mod narrow;
 
 use nativeview_abi::{NV_POINTER_TYPE_TOUCH, ScrollEventInput};
 use nativeview_interop::traits::{Locale, TraitOverrides};
-use nativeview_tables::tables::Scroll;
+use nativeview_tables::tables::{Scroll, Transform};
 use nativeview_ui::theme::Theme;
 
 use super::list::{Phone, attribute, row};
@@ -236,6 +236,15 @@ fn point(board: &mut Sheet, on: &str, event: InteractionEvent, pointer_type: u8,
             pointer_id: 9, buttons, pointer_type, ..PointerEventInput::at(SurfaceId::ROOT, node, at, event, x, y)
         });
     });
+}
+
+/// How large the card in the hand is, and how far below the pointer it starts.
+pub(super) fn in_hand(board: &Sheet, pointer: (f32, f32)) -> (f32, f32) {
+    let store = board.surface.store();
+    let hand = board.node("deals-hand");
+    let place = store.try_row::<Transform>(hand).expect("a place on the screen");
+    let card = store.try_row::<Transform>(store.children(hand)[0]).expect("a place in the hand");
+    (card.scale_x(), place.translate_y() + card.translate_y() - pointer.1)
 }
 
 /// Takes a card in the hand, with the mouse or a finger.

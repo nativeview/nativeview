@@ -16,6 +16,8 @@ pub struct CollisionTarget {
     pub index: usize,
     /// Measured bounding rectangle in logical surface coordinates.
     pub rect: DndRect,
+    /// The part of `rect` that people see. What is scrolled away in a container cannot be hit, and has none.
+    pub seen: DndRect,
     /// Layout axis of the owning container.
     pub axis: DndAxis,
     /// Whether the owning container flows right-to-left.
@@ -223,7 +225,7 @@ pub fn detect_collision(
 fn detect_pointer_within(pointer: DndPoint, targets: &[CollisionTarget]) -> Option<CollisionHit> {
     let mut best: Option<(&CollisionTarget, f32)> = None;
     for cand in targets {
-        if !cand.rect.contains(pointer) {
+        if !cand.seen.contains(pointer) {
             continue;
         }
         let score = cand.rect.area();
@@ -258,10 +260,10 @@ fn detect_closest_center(
     };
     let mut best: Option<(&CollisionTarget, f32)> = None;
     for cand in targets {
-        if !cand.rect.is_valid() {
+        if !cand.seen.is_valid() {
             continue;
         }
-        let dist_sq = origin.distance_sq(cand.rect.center());
+        let dist_sq = origin.distance_sq(cand.seen.center());
         if !dist_sq.is_finite() {
             continue;
         }
@@ -288,10 +290,10 @@ fn detect_closest_corners(
     };
     let mut best: Option<(&CollisionTarget, f32)> = None;
     for cand in targets {
-        if !cand.rect.is_valid() {
+        if !cand.seen.is_valid() {
             continue;
         }
-        let tc = cand.rect.corners();
+        let tc = cand.seen.corners();
         let sum_sq = active_corners[0].distance_sq(tc[0])
             + active_corners[1].distance_sq(tc[1])
             + active_corners[2].distance_sq(tc[2])
@@ -322,11 +324,11 @@ fn detect_rect_intersection(
     let active_area = active_rect.area();
     let mut best: Option<(&CollisionTarget, f32)> = None;
     for cand in targets {
-        let inter = active_rect.intersection_area(cand.rect);
+        let inter = active_rect.intersection_area(cand.seen);
         if inter <= 0.0 {
             continue;
         }
-        let denom = (active_area + cand.rect.area() - inter).max(1e-4);
+        let denom = (active_area + cand.seen.area() - inter).max(1e-4);
         let ratio = inter / denom;
         match best {
             None => best = Some((cand, ratio)),

@@ -5,17 +5,18 @@ use std::rc::Rc;
 
 use nativeview_abi::{
     EventBatchBuf, EventFlags, FrameId, InteractionEvent, LayoutEventInput, NV_POINTER_TYPE_MOUSE, PointerEventInput,
-    ScrollEventInput, SurfaceId, TimestampUs,
+    ScrollEvent, ScrollEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_primitives::dnd::{
-    ContainerDescriptor, DndContainerId, DndEvent, DndItemId, DragDropConfig, DragDropCoordinator, Draggable, Droppable,
+    ContainerDescriptor, DndContainerId, DndEvent, DndItemId, DndRect, DragDropConfig, DragDropCoordinator, Draggable, Droppable,
     ItemDescriptor, Root, ScrollContainerState,
 };
 use nativeview_reactive::{Callback, Signal};
 use nativeview_store::NodeId;
+use nativeview_style::TypedStyle;
 use nativeview_tables::TestIdExt;
-use nativeview_tables::tables::{Accessibility, Interaction, Scroll, TouchAction};
+use nativeview_tables::tables::{Accessibility, Interaction, Overflow, Scroll, TouchAction};
 use nativeview_view::{AnyView, IntoAnyView, Node, ReactiveSurface, Show};
 
 /// Where a lane was asked to scroll to.
@@ -66,7 +67,8 @@ impl Board {
                     Node::new().test_id("card").with(grab)
                 });
                 let lanes = (lane("lead", Some(scrolled), card.into_any_view()), lane("won", None, ().into_any_view()));
-                Root::builder().coordinator(coord).children(AnyView::new(lanes)).build()
+                let page = TypedStyle::new().overflow_y(Overflow::Auto);
+                Node::new().test_id("page").style(page).child(Root::builder().coordinator(coord).children(AnyView::new(lanes)).build())
             }
         });
         // The board is made with the first frame.
@@ -136,6 +138,14 @@ impl Board {
             self.surface.tick(ms);
             self.commit();
         }
+    }
+
+    fn scroll_page(&mut self, y: f32) {
+        let mut batch = EventBatchBuf::new();
+        let (surface, node, timestamp) = (SurfaceId::ROOT, self.node("page"), TimestampUs(1_000));
+        batch.push_scroll(ScrollEventInput { surface, node, timestamp, x: 0.0, y, content_width: 0.0, content_height: 0.0 });
+        self.surface.dispatch_events(batch.as_validated());
+        self.commit();
     }
 
     fn act(&mut self, act: impl FnOnce(&Self)) {
@@ -220,4 +230,31 @@ fn a_lane_that_scrolls_itself_is_told_where_to_and_its_node_is_not_asked() {
     board.wait(532, 900);
     assert!(asked(&board, "won") > 0);
     assert!(board.scrolled.borrow().len() <= before + 1, "{before} {}", board.scrolled.borrow().len());
+}
+
+/// The layout has the card at 0, and people see it 20 pixels above that.
+#[test]
+fn a_board_in_a_page_that_is_scrolled_has_its_cards_where_people_see_them() {
+    let mut board = Board::new();
+    let is_heard = |board: &Board| {
+        let row = board.surface.store().try_row::<Scroll>(board.node("page"));
+        row.is_some_and(|row| row.listeners().contains(ScrollEvent::Scroll))
+    };
+    let hand = |board: &Board| board.surface.runtime().run(|| board.coord.overlay_pose());
+    assert!(!is_heard(&board));
+    board.mouse(InteractionEvent::PointerDown, "card", 30.0, 30.0, 100);
+    assert!(is_heard(&board), "while somebody holds a card, it matters");
+    board.scroll_page(20.0);
+    board.mouse(InteractionEvent::PointerMove, "won", 300.0, 200.0, 116);
+    assert_eq!(hand(&board).rect, DndRect::new(270.0, 150.0, 200.0, 60.0));
+    // The lane ends at 380 now.
+    board.mouse(InteractionEvent::PointerMove, "won", 300.0, 370.0, 132);
+    let lane = |board: &Board| board.surface.runtime().run(|| board.coord.active_target()).map(|hit| hit.rect);
+    assert_eq!(lane(&board), Some(DndRect::new(200.0, -20.0, 200.0, 400.0)));
+    board.scroll_page(50.0);
+    assert_eq!(lane(&board), Some(DndRect::new(200.0, -50.0, 200.0, 400.0)));
+    board.mouse(InteractionEvent::PointerCancel, "won", 300.0, 370.0, 148);
+    assert!(is_heard(&board), "it still flies back");
+    board.wait(164, 5_000);
+    assert!(!hand(&board).visible && !is_heard(&board));
 }

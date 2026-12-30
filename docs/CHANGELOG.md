@@ -4,6 +4,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Dragging In A Scrolled Page
+
+- **`nativeview_primitives::dnd`** compares the pointer with where people see containers and items. The engine keeps the rectangle of the layout and takes away what is scrolled: the containers around it, and everything around the root. The item in the hand is under the pointer in a scrolled page, a drop goes where people see it go, and items that are scrolled away or behind a heading (`ScrollContainerState::header`) cannot be hit.
+- **`use_scroll_around`** (`nativeview-view`) says how far the scrollers around a node are scrolled, and listens to them only while somebody asks.
+- **`DragOverlay::is_aside`** makes the preview small and puts it below the pointer, for targets that it would cover. The board uses it over the names of stages on a phone and over hidden stages.
+- **Web**: a finger that a gesture has taken no longer scrolls the page. Before, the browser took it back after the first few points and ended the gesture. Moves and releases of a finger say that they are captured, as on every other host.
+- **Web**: an open overlay with `position:absolute` and no anchor belongs to its surface and not to the window, as on every other host.
+- Listening to a box that scrolls sideways because of its `overflow` style no longer makes it scroll up and down.
+- Hosts no longer put a layout event with the rectangle on the screen in front of a press.
+
 ## Collections: The Board
 
 - **`CollectionView`** has a third layout, `layout.kind = "board"`: the groups of a view as stages next to each other, with their records as cards. It has the fields, groups, editors, rules and texts of the list.

@@ -1,11 +1,12 @@
-//! Container and item registration, layout/scroll rect updates (including nested descendant
-//! translation on host scroll updates), and mid-drag unmount safety for
+//! Container and item registration, layout and scroll updates, and mid-drag unmount safety for
 //! [`super::engine::DragDropEngine`].
 
 mod metrics;
+mod places;
 
 use metrics::apply_scroll_fields;
 pub(super) use metrics::{cross_axis_fitted_size, rect_after_slot};
+pub(super) use places::seen_in;
 
 use nativeview_store::NodeId;
 
@@ -18,15 +19,16 @@ impl DragDropEngine {
     /// Registers or updates a droppable container, preserving previously measured layout/scroll
     /// geometry across reactive re-registrations.
     pub fn register_container(&mut self, mut desc: ContainerDescriptor) {
+        let (laid_out, viewport) = (desc.rect, desc.scroll.map_or(DndRect::ZERO, |scroll| scroll.viewport_rect));
         if let Some(entry) = self.containers.iter_mut().find(|c| c.desc.id == desc.id) {
-            if !desc.rect.is_valid() && entry.desc.rect.is_valid() {
-                desc.rect = entry.desc.rect;
+            if laid_out.is_valid() {
+                entry.laid_out = laid_out;
+            }
+            if viewport.is_valid() {
+                entry.viewport = viewport;
             }
             let mut reset_rem = desc.scroll.is_none();
             if let (Some(next_sc), Some(prev_sc)) = (desc.scroll.as_mut(), entry.desc.scroll) {
-                if !next_sc.viewport_rect.is_valid() && prev_sc.viewport_rect.is_valid() {
-                    next_sc.viewport_rect = prev_sc.viewport_rect;
-                }
                 if next_sc.content_width <= 0.0 && prev_sc.content_width > 0.0 {
                     next_sc.content_width = prev_sc.content_width;
                 }
@@ -54,14 +56,15 @@ impl DragDropEngine {
             self.next_order = self.next_order.saturating_add(1);
             self.containers.push(ContainerEntry {
                 desc,
+                laid_out,
+                viewport,
                 order,
                 metrics: ContainerLayoutMetrics::default(),
                 scroll_rem: AutoScrollRemainder::default(),
             });
         }
-        self.rebuild_caches();
+        self.place_all();
         self.reserve_announcement_capacity();
-        self.validate_active_target_and_hover();
     }
 
     /// Unregisters a container (e.g. on unmount). Cancels if the source container unmounts, or
@@ -91,19 +94,18 @@ impl DragDropEngine {
                 }
             }
         }
-        self.rebuild_caches();
-        self.validate_active_target_and_hover();
+        self.place_all();
         cancel_event
     }
 
-    /// Updates a container's measured bounding rectangle using the engine's latest timestamp.
+    /// Updates the rectangle where the layout put a container, using the engine's latest timestamp.
     pub fn update_container_rect(&mut self, id: DndContainerId, rect: DndRect) -> Option<DndEvent> {
         self.update_container_rect_at(id, rect, self.last_event_ms)
     }
 
-    /// Updates a container's measured bounding rectangle and optional scroll viewport at
-    /// `now_ms`, cleanly removing invalidated rectangles and re-evaluating collision under a
-    /// stationary pointer without backdating hover-expand deadlines.
+    /// Updates the rectangle where the layout put a container, and its scroll viewport with it, at `now_ms`. Removes
+    /// invalidated rectangles, and looks again for what is under a pointer that does not move, without backdating
+    /// hover-expand deadlines.
     pub fn update_container_rect_at(
         &mut self,
         id: DndContainerId,
@@ -111,29 +113,13 @@ impl DragDropEngine {
         now_ms: u64,
     ) -> Option<DndEvent> {
         let effective_ms = self.advance_event_ms(now_ms);
-        let mut was_valid = false;
-        let mut found = false;
-        if let Some(entry) = self.containers.iter_mut().find(|c| c.desc.id == id) {
-            found = true;
-            was_valid = entry.desc.rect.is_valid();
-            entry.desc.rect = rect;
-            if let Some(scroll) = entry.desc.scroll.as_mut() {
-                scroll.viewport_rect = rect;
-            }
-        }
-        if !found {
-            return None;
-        }
-        let is_valid = rect.is_valid();
-        if was_valid != is_valid {
-            self.rebuild_caches();
-        } else if is_valid {
-            self.sync_container_rect_in_caches(id, rect);
-        }
-        if is_valid {
+        let entry = self.containers.iter_mut().find(|c| c.desc.id == id)?;
+        entry.laid_out = rect;
+        entry.viewport = rect;
+        if rect.is_valid() {
             self.refresh_container_inset_from_first(id);
         }
-        self.validate_active_target_and_hover();
+        self.place_all();
         self.retarget_under_stationary_pointer(effective_ms)
     }
 
@@ -156,9 +142,9 @@ impl DragDropEngine {
         )
     }
 
-    /// Updates a container's scroll state from host `ScrollEvent::Scroll` at `now_ms`,
-    /// translating descendant items and nested child scrollports by the scroll delta and
-    /// re-evaluating collision under a stationary pointer without backdating hover timers.
+    /// Updates a container's scroll state from host `ScrollEvent::Scroll` at `now_ms`. Everything in it goes along, also
+    /// what is in containers in it, and what is under a pointer that does not move is looked for again without
+    /// backdating hover timers.
     pub fn update_container_scroll_at(
         &mut self,
         id: DndContainerId,
@@ -169,41 +155,20 @@ impl DragDropEngine {
         now_ms: u64,
     ) -> Option<DndEvent> {
         let effective_ms = self.advance_event_ms(now_ms);
-        let mut dx = 0.0f32;
-        let mut dy = 0.0f32;
-        if let Some(entry) = self.containers.iter_mut().find(|c| c.desc.id == id)
-            && let Some(scroll) = entry.desc.scroll.as_mut()
-        {
-            if scroll_x.is_finite() {
-                dx = scroll_x - scroll.scroll_x;
+        let entry = self.containers.iter_mut().find(|c| c.desc.id == id)?;
+        let scroll = entry.desc.scroll.as_mut()?;
+        let before = (scroll.scroll_x, scroll.scroll_y);
+        apply_scroll_fields(scroll, scroll_x, scroll_y, content_width, content_height);
+        if (scroll.scroll_x, scroll.scroll_y) == before {
+            let now = *scroll;
+            if let Some(known) = self.scroll_cache.iter_mut().find(|known| known.container_id == id) {
+                *known = now;
             }
-            if scroll_y.is_finite() {
-                dy = scroll_y - scroll.scroll_y;
-            }
-            apply_scroll_fields(scroll, scroll_x, scroll_y, content_width, content_height);
-            if dx != 0.0 || dy != 0.0 {
-                entry.scroll_rem = AutoScrollRemainder::default();
-            }
+            return None;
         }
-        if let Some((slot_idx, scroll)) = self
-            .scroll_cache
-            .iter_mut()
-            .enumerate()
-            .find(|(_, s)| s.container_id == id)
-        {
-            apply_scroll_fields(scroll, scroll_x, scroll_y, content_width, content_height);
-            if (dx != 0.0 || dy != 0.0)
-                && let Some(rem) = self.scroll_remainders.get_mut(slot_idx)
-            {
-                *rem = AutoScrollRemainder::default();
-            }
-        }
-        if dx.abs() > 1e-3 || dy.abs() > 1e-3 {
-            self.shift_scrolled_subtree(id, dx, dy);
-            self.validate_active_target_and_hover();
-            return self.retarget_under_stationary_pointer(effective_ms);
-        }
-        None
+        entry.scroll_rem = AutoScrollRemainder::default();
+        self.place_all();
+        self.retarget_under_stationary_pointer(effective_ms)
     }
 
     /// Allocates a unique monotonic item registration token for one mounted `Sortable` instance.
@@ -226,21 +191,24 @@ impl DragDropEngine {
     /// mount can never reclaim ownership or allow old cleanup to delete the destination item.
     pub fn register_item_owned(&mut self, mut desc: ItemDescriptor, reg_token: u64) {
         let (cid, idx, item_rect) = (desc.container, desc.index, desc.rect);
+        let known = self.items.iter().find(|it| it.desc.id == desc.id);
+        // What was measured stays true as long as it is in the same container.
+        let measured = known.filter(|it| !item_rect.is_valid() && it.desc.container == cid).map(|it| it.laid_out);
+        let laid_out = measured.unwrap_or(item_rect);
+        desc.rect = self.place_in(cid, laid_out);
         if let Some(entry) = self.items.iter_mut().find(|it| it.desc.id == desc.id) {
             if reg_token < entry.reg_token {
                 return;
             }
-            let same_container = entry.desc.container == desc.container;
-            if !desc.rect.is_valid() && same_container && entry.desc.rect.is_valid() {
-                desc.rect = entry.desc.rect;
-            }
             entry.desc = desc;
+            entry.laid_out = laid_out;
             entry.reg_token = reg_token;
         } else {
             let order = self.next_order;
             self.next_order = self.next_order.saturating_add(1);
             self.items.push(ItemEntry {
                 desc,
+                laid_out,
                 order,
                 reg_token,
             });
@@ -298,7 +266,7 @@ impl DragDropEngine {
         cancel_event
     }
 
-    /// Updates an item's measured bounding rectangle using the engine's latest timestamp.
+    /// Updates the rectangle where the layout put an item, using the engine's latest timestamp.
     pub fn update_item_rect(&mut self, id: DndItemId, rect: DndRect) -> Option<DndEvent> {
         self.update_item_rect_at(id, rect, self.last_event_ms)
     }
@@ -315,7 +283,7 @@ impl DragDropEngine {
         self.update_item_rect_from(id, None, NodeId::NULL, rect, now_ms)
     }
 
-    /// Updates an item's measured bounding rectangle at `now_ms` carrying the measuring `container`
+    /// Updates the rectangle where the layout put an item at `now_ms` carrying the measuring `container`
     /// and scene `node_id` identity. Validates ownership and active settlement destination BEFORE
     /// mutating clocks, `self.items`, or `self.settlement` (independently of the wait budget).
     /// When `container` is `None` (identity-free fallback), cross-container destination acceptance
@@ -368,7 +336,7 @@ impl DragDropEngine {
                                 .containers
                                 .iter()
                                 .find(|c| c.desc.id == s.dest_container)
-                                .is_some_and(|c| c.desc.rect.contains(rect.center()))
+                                .is_some_and(|c| c.desc.rect.contains(self.place_in(s.dest_container, rect).center()))
                     }
                 }
             } else if s.dest_index != s.origin_index {
@@ -382,12 +350,17 @@ impl DragDropEngine {
         }
 
         let effective_ms = self.advance_event_ms(now_ms);
+        let laid_out = rect;
+        let rect = self.place_in(reg_cid, laid_out);
+        self.items[entry_idx].laid_out = laid_out;
         self.items[entry_idx].desc.rect = rect;
 
         if let Some(mut s) = self.settlement
             && s.item == id
             && is_valid
         {
+            let rect = self.place_in(s.dest_container, laid_out);
+            (s.to_rect, s.to_laid_out) = (rect, laid_out);
             if s.awaiting_measured_rect {
                 if s.awaiting_frames == 0 {
                     self.settlement_driver.start(
@@ -411,21 +384,22 @@ impl DragDropEngine {
                     );
                 }
                 s.awaiting_measured_rect = false;
-                self.settlement = Some(s);
             } else {
                 self.settlement_driver.retarget(rect);
             }
+            self.settlement = Some(s);
         }
 
         if is_valid {
-            self.update_container_metrics_for_item(reg_cid, reg_idx, rect);
+            self.update_container_metrics_for_item(reg_cid, reg_idx, laid_out);
         }
         if was_valid != is_valid {
             self.rebuild_caches();
         } else if is_valid {
+            let seen = seen_in(&self.containers, Some(reg_cid), rect);
             for cand in &mut self.collision_cache {
                 if cand.item == Some(id) {
-                    cand.rect = rect;
+                    (cand.rect, cand.seen) = (rect, seen);
                 }
             }
         }
@@ -433,7 +407,7 @@ impl DragDropEngine {
         self.retarget_under_stationary_pointer(effective_ms)
     }
 
-    /// Returns an item's currently registered bounding rectangle, if present.
+    /// Returns the rectangle where people see an item, if present.
     #[inline]
     pub fn item_rect(&self, id: DndItemId) -> Option<DndRect> {
         self.items

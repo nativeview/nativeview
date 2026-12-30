@@ -69,7 +69,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, View, component, table_effect,
+    Show, Text, View, component, table_effect, use_style_env,
 };
 
 #[inline]
@@ -176,7 +176,7 @@ pub fn Root(
 ///
 /// Hoists into [`OverlayLayer::Hint`] with `OverlayFlags::MANUAL` and `PointerEvents::None` so
 /// pointer events pass through cleanly to drop targets underneath while tracking the active item
-/// 1:1 and playing spring fly-back or fade drop settlement.
+/// 1:1 and playing spring fly-back or fade drop settlement. `class` and `nv_style` are the look of the preview.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Overlay(
@@ -184,6 +184,10 @@ pub fn Overlay(
     #[prop(default)] data_slot: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
+    /// Whether the preview makes room for a target that it would cover, as a name that is smaller than what people
+    /// drop on it: it is small then, and below the pointer.
+    #[prop(default)]
+    is_aside: Prop<bool>,
     children: ChildrenFn,
 ) -> impl View {
     let coord = try_use_dnd_coordinator();
@@ -191,6 +195,8 @@ pub fn Overlay(
     let data_slot_copy = data_slot.into_copy();
     let nv_copy = nv_style.into_copy();
     let class_copy = class.into_copy();
+    let is_aside = is_aside.into_copy();
+    let pose = move || coord.map_or_else(DragOverlayPose::default, |c| c.overlay_pose());
 
     Show::new(
         Prop::Derived(Box::new(move || {
@@ -223,11 +229,11 @@ pub fn Overlay(
                     Some(data_slot_copy.get().unwrap_or(Cow::Borrowed("dnd-overlay")))
                 })))
                 .aria(AriaProps::new().hidden(true))
-                .class(move || class_copy.get())
                 .style(move || {
-                    let pose = coord.map_or_else(DragOverlayPose::default, |c| c.overlay_pose());
+                    let pose = pose();
+                    // A pose is a place on the surface, and that can be anywhere in a page.
                     let mut st = TypedStyle::new()
-                        .position_fixed()
+                        .position_absolute()
                         .inset_left_px(0.0)
                         .inset_top_px(0.0)
                         .translate(pose.rect.x, pose.rect.y)
@@ -241,10 +247,29 @@ pub fn Overlay(
                     if pose.rect.height > 0.0 {
                         st = st.height_px(pose.rect.height);
                     }
-                    st.merge_opt(nv_copy.get().as_ref())
+                    st
                 })
                 .with(mods)
-                .child(children.call())
+                .child(
+                    // The place follows the pointer at once. Only what the preview does in it takes time.
+                    Node::new()
+                        .class(move || class_copy.get())
+                        .style(move || {
+                            let (x, y, scale) =
+                                if is_aside.get() { untrack(pose).aside() } else { (0.0, 0.0, 1.0) };
+                            let mut st = TypedStyle::new()
+                                .width_pct(100.0)
+                                .height_pct(100.0)
+                                .transform_origin(0.0, 0.0)
+                                .translate(x, y)
+                                .scale(scale);
+                            if !use_style_env().reduced_motion {
+                                st = st.transition_transform().duration_ms(160);
+                            }
+                            st.merge_opt(nv_copy.get().as_ref())
+                        })
+                        .child(children.call()),
+                )
         },
     )
 }

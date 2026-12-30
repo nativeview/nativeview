@@ -183,7 +183,8 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     "dialog.nv::backdrop{background:var(--nv-backdrop,rgba(15,23,42,.55));backdrop-filter:var(--nv-backdrop-filter,blur(2px))}",
     ".nv[data-nv-plain-popover]::backdrop{background:var(--nv-backdrop,transparent);backdrop-filter:var(--nv-backdrop-filter,none)}",
     ".nv-slot,[data-nv-dsd-host]:not([hidden]){display:contents}[data-nv-dsd-host][hidden]{display:none}",
-    "[data-nv-root]{anchor-scope:all}",
+    // A root is where an open overlay with `position:absolute` starts, see `overlay_anchor.rs`.
+    "[data-nv-root]{anchor-scope:all;anchor-name:--nv-surface}",
     "[data-nv-mirror=\"directional\"]:dir(rtl){scale:-1 1}",
     // Tier-2 unlayered Forced Colors invariants (`:where()` uniform 0,0,0 specificity so disabled wins).
     "@media (forced-colors:active){",

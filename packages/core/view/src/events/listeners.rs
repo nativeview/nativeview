@@ -4,7 +4,8 @@ use std::borrow::Cow;
 
 use nativeview_abi::{EventId, EventSet};
 use nativeview_reactive::ScopeId;
-use nativeview_store::{HasEvents, NodeId, TableKey, Transaction};
+use nativeview_store::{HasEvents, NodeId, NvTable, TableKey, Transaction};
+use nativeview_tables::tables::{Scroll, ScrollAxes, Visual};
 use smallvec::SmallVec;
 
 use super::EventListener;
@@ -22,7 +23,23 @@ pub(super) fn sync_typed_listeners<T: HasEvents>(
     mask: u32,
 ) {
     if tx.store().is_live(node) {
+        if T::DESC.key == Scroll::DESC.key {
+            keep_scroll_axes(tx, node);
+        }
         tx.set(node, T::LISTENERS, EventSet::<T::Event>::from_raw(mask));
+    }
+}
+
+/// `overflow` alone can make a box a scroller. When it gets a row because somebody listens, the row has to say the same, or
+/// it would scroll along another axis from then on.
+fn keep_scroll_axes(tx: &mut Transaction<'_>, node: NodeId) {
+    let store = tx.store();
+    if store.has::<Scroll>(node) {
+        return;
+    }
+    let visual = store.try_row::<Visual>(node);
+    if let Some(axes) = visual.and_then(|row| ScrollAxes::from_overflow(row.overflow_x(), row.overflow_y())) {
+        tx.edit::<Scroll>(node).axes(axes);
     }
 }
 

@@ -63,6 +63,8 @@ impl DragDropEngine {
             origin_index: active.origin_index,
             dest_container,
             dest_index,
+            to_rect,
+            to_laid_out: self.lay_out_in(dest_container, to_rect),
             from_rect,
             release_vel: (active.last_vel_x, active.last_vel_y),
             apply_release_vel,

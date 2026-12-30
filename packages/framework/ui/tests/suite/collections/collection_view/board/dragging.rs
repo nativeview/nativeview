@@ -142,6 +142,8 @@ fn a_card_can_be_dropped_on_a_hidden_stage() {
     assert_eq!(board.stages(), "lead: A B E | (won)");
     take(&mut board, "deals-card-1", MOUSE);
     let won = board.middle("deals-line-4");
+    carry(&mut board, "deals-card-1", MOUSE, won);
+    assert!(in_hand(&board, won).0 < 0.6, "people see its name");
     drop_at(&mut board, "deals-card-1", MOUSE, won);
     assert_eq!(board.stages(), "lead: B E | (won)", "it stays hidden");
     assert_eq!(board.act(|table| table.value(&"a".into(), "stage")), text("won"));
