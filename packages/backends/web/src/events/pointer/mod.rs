@@ -500,8 +500,9 @@ pub(crate) fn apply_capture_request(
         any = true;
         enabled &= !is_dom_disabled(e) && !st.is_disabled(id);
     });
-    if owned && any && enabled {
-        let _ = start_capture(captures, pid, req.node, el, req.key.kind != PointerType::Mouse);
+    if owned && any && enabled && start_capture(captures, pid, req.node, el, req.key.kind != PointerType::Mouse) {
+        // Promoting implicit capture in place fires no DOM capture-change event.
+        hold::claimed(req.key);
     }
 }
 

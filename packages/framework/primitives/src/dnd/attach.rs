@@ -8,10 +8,10 @@ use std::rc::Rc;
 use nativeview_abi::{InteractionEvent, LayoutEvent, NV_POINTER_TYPE_TOUCH, ScrollEvent};
 use nativeview_gestures::TreePriority;
 use nativeview_gestures::view::{GestureModifier, ManualTouchAction};
-use nativeview_reactive::{create_effect, on_cleanup, untrack};
+use nativeview_reactive::{LocalSignal, create_effect, on_cleanup, untrack};
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{Interaction, Layout, Scroll, TouchAction};
-use nativeview_view::{Modifier, MountCx, TypedEventModifier, table_effect};
+use nativeview_view::{Modifier, MountCx, TypedEventModifier, WhenModifier, table_cleanup, table_effect};
 
 use super::activation::dnd_touch_gesture;
 use super::coordinator::{DragDropCoordinator, try_use_dnd_coordinator};
@@ -55,18 +55,13 @@ impl Modifier for Draggable {
             (item.id, item.container)
         });
         let token = coord.alloc_item_registration_token();
+        let enabled = LocalSignal::new(false);
         create_effect(move || {
-            coord.register_item_owned(ItemDescriptor { node_id: node, rect: DndRect::ZERO, ..item() }, token);
+            let item = item();
+            enabled.set_if_changed(!item.disabled);
+            coord.register_item_owned(ItemDescriptor { node_id: node, rect: DndRect::ZERO, ..item }, token);
         });
         on_cleanup(move || coord.unregister_item_if(id, token, 0));
-        table_effect(
-            move || coord.is_item_dragging(id),
-            |tx, node, is_dragged: &bool| {
-                let action = if *is_dragged { TouchAction::NONE } else { TouchAction::MANIPULATION };
-                tx.edit::<Interaction>(node).touch_action(action);
-            },
-        )
-        .apply(cx, node);
         TypedEventModifier::<Layout> {
             event: LayoutEvent::Layout,
             listener: Rc::new(move |cx| {
@@ -76,13 +71,60 @@ impl Modifier for Draggable {
             }),
         }
         .apply(cx, node);
-        if !has_handle {
+        // Keep geometry registered while locked. The gesture graph and subscriptions exist
+        // only while the item can actually accept a drag.
+        WhenModifier::new(move || enabled.get(), move || DragTarget { coord, id, has_handle }).apply(cx, node);
+    }
+}
+
+struct DragTarget {
+    coord: DragDropCoordinator,
+    id: DndItemId,
+    has_handle: bool,
+}
+
+impl Modifier for DragTarget {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let Self { coord, id, has_handle } = self;
+        let previous = cx.tx().store().try_row::<Interaction>(node).map_or(TouchAction::AUTO, |i| i.touch_action());
+        table_effect(
+            move || coord.is_item_dragging(id),
+            |tx, node, is_dragged: &bool| {
+                let action = if *is_dragged { TouchAction::NONE } else { TouchAction::MANIPULATION };
+                tx.edit::<Interaction>(node).touch_action(action);
+            },
+        )
+        .apply(cx, node);
+        table_cleanup(move |tx, node| {
+            tx.edit::<Interaction>(node).touch_action(previous);
+        }).apply(cx, node);
+        on_cleanup(move || {
+            if coord.pointer_owner() == Some(node) {
+                coord.cancel(0);
+            }
+        });
+        if has_handle {
+            // Once the handle is gone the item must still receive the captured samples.
+            subscribe_drag_events(cx, node);
+        } else {
             Grip { coord, item: id, is_part: false }.apply(cx, node);
         }
     }
 }
 
+fn subscribe_drag_events(cx: &mut MountCx<'_>, node: NodeId) {
+    for event in [
+        InteractionEvent::PointerMove,
+        InteractionEvent::PointerUp,
+        InteractionEvent::PointerCancel,
+        InteractionEvent::LostPointerCapture,
+    ] {
+        cx.subscribe_event_passive::<Interaction>(node, event, false);
+    }
+}
+
 /// Where people take hold of an item: the item itself, or a part of it.
+#[derive(Clone, Copy)]
 pub(super) struct Grip {
     pub coord: DragDropCoordinator,
     pub item: DndItemId,
@@ -92,35 +134,39 @@ pub(super) struct Grip {
 
 impl Modifier for Grip {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let Self { coord, item, is_part } = self;
+        if self.is_part && let Some(item) = super::use_sortable_item() {
+            WhenModifier::new(move || !item.disabled.get(), move || EnabledGrip(self)).apply(cx, node);
+        } else {
+            EnabledGrip(self).apply(cx, node);
+        }
+    }
+}
+
+struct EnabledGrip(Grip);
+
+impl Modifier for EnabledGrip {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let Grip { coord, item, is_part } = self.0;
         TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerDown,
             listener: Rc::new(move |cx| {
                 let ev = *cx.event();
-                if ev.pointer_button() != 0 || !coord.can_drag(item) {
+                let at = DndPoint::new(ev.x(), ev.y());
+                if ev.pointer_button() != 0
+                    || !coord.pointer_down(item, ev.pointer_id(), ev.pointer_type(), at, millis(ev.timestamp().0))
+                {
                     return;
                 }
-                if ev.pointer_type() != NV_POINTER_TYPE_TOUCH {
-                    cx.set_pointer_capture(cx.current_target());
+                if ev.pointer_type() != NV_POINTER_TYPE_TOUCH && let Some(owner) = coord.pointer_owner() {
+                    cx.set_pointer_capture(owner);
                 }
-                let at = DndPoint::new(ev.x(), ev.y());
-                coord.hold_at(cx.current_target());
-                coord.pointer_down(item, ev.pointer_id(), ev.pointer_type(), at, millis(ev.timestamp().0));
                 if is_part {
                     cx.stop_propagation();
                 }
             }),
         }
         .apply(cx, node);
-        // Every host has to send these to the driver of the surface, also those that send only what somebody listens to.
-        for event in [
-            InteractionEvent::PointerMove,
-            InteractionEvent::PointerUp,
-            InteractionEvent::PointerCancel,
-            InteractionEvent::LostPointerCapture,
-        ] {
-            cx.subscribe_event_passive::<Interaction>(node, event, false);
-        }
+        subscribe_drag_events(cx, node);
         ManualTouchAction.apply(cx, node);
         let hold = dnd_touch_gesture(
             coord.config().activation,

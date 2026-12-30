@@ -35,11 +35,13 @@ struct Hold {
     contact: Option<Contact>,
     /// Where it went down.
     down: [f32; 2],
+    /// The DOM event's phase distinguishes a control capturing during pointerdown
+    /// from a later gesture, independent of listener registration order.
+    down_event: Option<web_sys::Event>,
     timer: Option<(i32, Closure<dyn FnMut()>)>,
-    /// The gesture opened a menu: the `click` or `contextmenu` the browser still derives from it
-    /// is not a second request.
+    /// A menu or app drag took the contact. Ignore the browser's derived click and menu.
     spent: bool,
-    /// The contact that opened the menu, while it is still down.
+    /// The contact that opened a menu or began a drag, while it is still down.
     opener: Option<PointerKey>,
 }
 
@@ -53,6 +55,7 @@ fn with_hold<R>(f: impl FnOnce(&mut Hold) -> R) -> R {
 
 impl Hold {
     fn stop_timer(&mut self) {
+        self.down_event = None;
         if let Some((id, _cb)) = self.timer.take()
             && let Some(win) = web_sys::window()
         {
@@ -65,14 +68,28 @@ impl Hold {
         self.contact = None;
     }
 
-    /// The held contact, handed over to the menu it opens.
-    fn open(&mut self) -> Option<Contact> {
+    /// Hand the contact to the gesture that won it and suppress derived requests.
+    fn consume(&mut self) -> Option<Contact> {
         self.stop_timer();
         let contact = self.contact.take();
         // A keyboard or post-release request has no contact, and no trailing events.
         self.spent = contact.is_some();
         self.opener = contact.map(|c| c.key);
         contact
+    }
+}
+
+/// A drag took the held finger. Retire both the timer and the browser's derived
+/// contextmenu/click. A pen may be captured on press and still open a menu.
+pub(super) fn claimed(key: PointerKey) {
+    if key.kind == PointerType::Touch {
+        with_hold(|h| {
+            if h.contact.is_some_and(|c| c.key == key)
+                && h.down_event.as_ref().is_none_or(|ev| ev.event_phase() == web_sys::Event::NONE)
+            {
+                let _ = h.consume();
+            }
+        });
     }
 }
 
@@ -126,7 +143,7 @@ pub fn attach_menu_requests<T: 'static>(
         let at = ev
             .dyn_ref::<web_sys::MouseEvent>()
             .map_or([16.0, 16.0], |m| [m.client_x() as f32, m.client_y() as f32]);
-        open_at(&target, MenuRequest { at, input: contextmenu_input(&ev), held: with_hold(Hold::open) });
+        open_at(&target, MenuRequest { at, input: contextmenu_input(&ev), held: with_hold(Hold::consume) });
     }));
 
     listen(root.clone().into(), "pointerdown", false, Box::new(move |ev| {
@@ -134,13 +151,14 @@ pub fn attach_menu_requests<T: 'static>(
         let contact = Contact::of(pe);
         let mouse = contact.key.kind == PointerType::Mouse;
         let requests_menu = pe.button() == 2 || (pe.button() == 0 && pe.ctrl_key());
-        if !pe.is_primary() || (if mouse { !requests_menu } else { pe.button() != 0 }) || with_hold(|h| h.contact.is_some()) {
+        if !pe.is_primary() || (if mouse { !requests_menu } else { pe.button() != 0 }) || with_hold(|h| h.spent || h.contact.is_some()) {
             return;
         }
         let Some(el) = target_to_element(ev.target()).filter(|el| trigger(el).is_some()) else { return };
         with_hold(|h| (h.contact, h.down) = (Some(contact), contact.at));
         // The browser turns a mouse button into `contextmenu`; only touch and pen long-press.
         if !mouse {
+            with_hold(|h| h.down_event = Some(ev));
             // Weak: the timer does not outlive the guards, and asks again who is a trigger by then.
             let (trigger, open) = (Rc::downgrade(&trigger), Rc::downgrade(&open));
             start_long_press(move || {
@@ -148,7 +166,7 @@ pub fn attach_menu_requests<T: 'static>(
                 let (Some(target), Some(open)) = (target, open.upgrade()) else {
                     return with_hold(Hold::drop_contact);
                 };
-                if let Some(held) = with_hold(Hold::open) {
+                if let Some(held) = with_hold(Hold::consume) {
                     open(&target, MenuRequest { at: held.at, input: MenuInput::Touch, held: Some(held) });
                 }
             });
@@ -217,4 +235,82 @@ pub fn attach_menu_requests<T: 'static>(
         }
     }));
     guards
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use super::super::{SharedCaptures, apply_capture_request};
+    use crate::events::WebEventState;
+    use nativeview_abi::NodeId;
+    use nativeview_engine::tracker::PointerCaptureRequest;
+    use wasm_bindgen::JsValue;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn claiming_touch_during_pointerdown_preserves_the_menu() {
+        let doc = web_sys::window().and_then(|w| w.document()).expect("browser");
+        let el = doc.create_element("div").expect("control");
+        let _menu = attach_menu_requests(&el, |_| Some(()), |_, _| {});
+        let key = PointerKey::new(PointerType::Touch, 21);
+        let _on_down = DomListenerGuard::attach(
+            el.clone().into(), "pointerdown", false, Closure::new(move |_| claimed(key)),
+        );
+        let ctor = js_sys::Reflect::get(&js_sys::global(), &"PointerEvent".into()).expect("PointerEvent");
+        let init = js_sys::Object::new();
+        for (name, value) in [("pointerId", key.id.into()), ("isPrimary", true.into()), ("pointerType", "touch".into())] {
+            js_sys::Reflect::set(&init, &name.into(), &value).expect("pointer field");
+        }
+        let args = js_sys::Array::of2(&"pointerdown".into(), &init);
+        let down = js_sys::Reflect::construct(ctor.unchecked_ref::<js_sys::Function>(), &args).expect("down");
+        el.dispatch_event(down.unchecked_ref()).expect("press");
+        let armed = with_hold(|h| h.timer.is_some() && h.contact.is_some_and(|c| c.key == key));
+        with_hold(|h| {
+            h.drop_contact();
+            *h = Hold::default();
+        });
+        assert!(armed, "capture while dispatching down is not a drag");
+    }
+
+    #[wasm_bindgen_test]
+    fn only_a_successful_claim_of_the_held_touch_disarms_its_menu() {
+        let doc = web_sys::window().and_then(|w| w.document()).expect("browser");
+        let el = doc.create_element("div").expect("card");
+        let node = NodeId::new(2, 0);
+        el.set_attribute("data-nv-id", &node.raw().to_string()).expect("owned card");
+        let captures = SharedCaptures::default();
+        let state = WebEventState::default();
+        let claim = |key| apply_capture_request(
+            &captures, &el, &state, Some(&el), PointerCaptureRequest { key, node, capture: true },
+        );
+        let arm = |key| {
+            with_hold(|h| {
+                h.drop_contact();
+                h.contact = Some(Contact { key, at: [10., 20.] });
+            });
+            start_long_press(|| {});
+        };
+        let pending = || with_hold(|h| h.timer.is_some() && h.contact.is_some());
+        let touch = PointerKey::new(PointerType::Touch, 41);
+        arm(touch);
+        claim(touch);
+        assert!(pending(), "the browser refused capture for an inactive pointer");
+        // Synthetic contacts cannot own DOM capture. Supply only the browser's success response.
+        let accept = Closure::<dyn FnMut(i32)>::new(|_| {});
+        js_sys::Reflect::set(&el, &JsValue::from_str("setPointerCapture"), accept.as_ref()).expect("capture");
+        claim(PointerKey::new(PointerType::Touch, 42));
+        assert!(pending(), "another finger");
+        let pen = PointerKey::new(PointerType::Pen, 41);
+        arm(pen);
+        claim(pen);
+        assert!(pending(), "a resting pen can still open its menu");
+        arm(touch);
+        claim(touch);
+        let stopped = with_hold(|h| h.timer.is_none() && h.contact.is_none() && h.spent);
+        with_hold(|h| {
+            h.drop_contact();
+            *h = Hold::default();
+        });
+        assert!(stopped, "neither the deadline nor a browser contextmenu may take the drag");
+    }
 }

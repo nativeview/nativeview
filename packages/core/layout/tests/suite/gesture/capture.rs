@@ -333,3 +333,73 @@ fn a_removed_secondary_hit_never_cancels_the_primary_press() {
         assert_eq!(f.send(Up, NV_POINTER_TYPE_TOUCH, 10, 3, 50., 50.).clicked, Some(f.button));
     }
 }
+
+#[test]
+fn removing_a_captured_hit_reports_one_bubbling_loss_to_its_surviving_parent() {
+    for device in [NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH] {
+        let mut f = Fx::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = f.store.tx();
+        tx.edit::<Interaction>(f.list).listeners(super::listeners());
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+        f.send(Down, device, 10, 0, 50., 50.);
+        let key = PointerKey::new(PointerType::try_from_u8(device).expect("known device"), 10);
+        let hit = f.button;
+        ask(&mut f, key, hit, true);
+        f.send(Move, device, 10, 16, 51., 50.);
+        let others = f.store.children(f.list)[1..].to_vec();
+        let mut tx = f.store.tx();
+        tx.set_children(f.list, &others);
+        tx.commit_into(&mut changes);
+        f.scene.commit_frame(&f.store, &changes);
+        f.send(Move, device, 10, 32, 900., 650.);
+        assert_eq!(capture_and_cancel(&f), [(Some(Lost), f.list, false)], "device {device}");
+        f.send(Up, device, 10, 48, 900., 650.);
+        assert!(capture_and_cancel(&f).is_empty());
+    }
+}
+
+#[test]
+fn a_touch_claim_after_down_retires_the_menu_before_its_deadline() {
+    for transfer in [false, true] {
+        for moved in [false, true] {
+            let mut f = Fx::new();
+            f.touch(Down, 0, 50., 250.);
+            f.tick(100);
+            let owner = if transfer { f.list } else { f.menu };
+            ask(&mut f, PointerKey::new(PointerType::Touch, 3), owner, true);
+            if moved {
+                f.touch(Move, 420, 51., 250.);
+            }
+            assert!(!f.tick(600).outcome.contains(O::CONSUMED), "{transfer} {moved}: {:?}", f.kinds());
+            assert!(!f.kinds().iter().any(|(kind, _)| matches!(kind, Some(ContextMenu | Cancel))));
+            let up = f.touch(Up, 610, 51., 250.);
+            assert_eq!(up.capture, Some(owner));
+            assert_eq!(up.clicked, None);
+        }
+    }
+}
+
+#[test]
+fn a_withdrawn_or_invalidated_late_claim_leaves_the_menu_available() {
+    for withdrawn in [false, true] {
+        let mut f = Fx::new();
+        let key = PointerKey::new(PointerType::Touch, 3);
+        f.touch(Down, 0, 50., 250.);
+        f.tick(100);
+        let other = f.outside;
+        ask(&mut f, key, other, true);
+        if withdrawn {
+            ask(&mut f, key, other, false);
+        } else {
+            let mut changes = ChangeSet::default();
+            let mut tx = f.store.tx();
+            tx.remove(other);
+            tx.commit_into(&mut changes);
+            f.scene.commit_frame(&f.store, &changes);
+        }
+        f.tick(600);
+        assert!(f.kinds().contains(&(Some(ContextMenu), f.menu)), "{withdrawn}: {:?}", f.kinds());
+    }
+}

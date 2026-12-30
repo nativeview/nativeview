@@ -353,7 +353,8 @@ fn capture_target_removed_mid_drag_falls_back_to_hit_testing() {
     f.scene.commit_frame(&f.store, &changes);
     let r = f.touch(Move, 1, 10.0, 10.0);
     assert_eq!(r.outcome, O::TARGETED);
-    assert_eq!(f.kinds(), vec![(Some(Move), f.a)], "the removed target's loss goes to the (silent) root");
+    assert_eq!(f.kinds(), [(Some(Lost), NodeId::ROOT), (Some(Move), f.a)]);
+    assert!(f.out.as_validated().get(0).expect("surface loss").bubbles());
 }
 
 #[test]

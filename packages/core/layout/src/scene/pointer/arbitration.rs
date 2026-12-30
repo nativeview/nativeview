@@ -199,6 +199,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// A recognized app drag owns the contact without cancelling its pointer stream.
+    /// No pending scroll, long press or synthetic click may follow it.
+    pub(super) fn accept_app_drag(&mut self, store: &NodeStore, key: PointerKey, r: &mut PointerResolution) {
+        if self.gestures.get(key).is_some_and(|a| a.taken_over()) {
+            return;
+        }
+        let _ = self.gestures.end(key);
+        if self.interaction.active_key() == Some(key) {
+            self.interaction.reset_click_count();
+            let _ = self.interaction.clear_active_of(key);
+            self.sync_tracker(store, r);
+        }
+    }
+
     /// Apply the strongest request for each selected pointer. Only an engine takeover
     /// blocks the contact and dispatches `pointercancel` to the app.
     fn apply_engine_claims(
@@ -220,14 +234,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     continue;
                 }
                 PointerClaim::AppDrag => {
-                    if !self.gestures.get(key).is_some_and(|a| a.taken_over()) {
-                        let _ = self.gestures.end(key);
-                        if self.interaction.active_key() == Some(key) {
-                            self.interaction.reset_click_count();
-                            let _ = self.interaction.clear_active_of(key);
-                            self.sync_tracker(store, r);
-                        }
-                    }
+                    self.accept_app_drag(store, key, r);
                     continue;
                 }
                 PointerClaim::TakeOver(timestamp) => timestamp,

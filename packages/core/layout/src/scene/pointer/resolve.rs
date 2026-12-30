@@ -412,7 +412,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let primary = self.primary_of(p.key);
         let em = em.with(p.key, primary);
         // A claim from the previous sample must settle before this move can cross slop.
-        let cap = self.settle_capture(store, &em, out);
+        let cap = self.settle_app_capture(store, &em, out, r);
         if self.arena_move(store, &em, out, p, r) {
             return false;
         }
@@ -438,10 +438,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf,
         p: &PointerProbe, r: &mut PointerResolution,
     ) -> bool {
-        self.arena_up(store, p, r);
         let primary = self.primary_of(p.key);
         let em = em.with(p.key, primary);
-        let cap = self.settle_capture(store, &em, out);
+        let cap = self.settle_app_capture(store, &em, out, r);
+        self.arena_up(store, p, r);
         if let Some(cap) = cap {
             cap.report(r);
             em.push(out, InteractionEvent::PointerUp, cap.node, cap.flags());
@@ -468,24 +468,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             r.outcome.insert(PointerOutcomeFlags::PRESSED);
         }
         true
-    }
-
-    /// Deepest node shared by `a`'s and `b`'s ancestor chains (zero allocations).
-    pub(super) fn common_ancestor(store: &NodeStore, a: NodeId, b: NodeId) -> Option<NodeId> {
-        let mut cur = b;
-        for _ in 0..crate::MAX_TREE_DEPTH {
-            if !store.is_connected(cur) {
-                return None;
-            }
-            if nativeview_engine::is_within_subtree(store, a, cur) {
-                return Some(cur);
-            }
-            match store.parent(cur) {
-                Some(p) if p != cur => cur = p,
-                _ => return None,
-            }
-        }
-        None
     }
 
     pub(super) fn apply_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) -> bool {
@@ -531,15 +513,22 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
+    /// The active chain belongs only to its own contact. Never route a secondary loss
+    /// through the primary finger, or a removed target's loss to its replacement.
+    pub(super) fn surviving_press_ancestor(&self, store: &NodeStore, key: PointerKey, exclude: NodeId) -> Option<NodeId> {
+        if self.interaction.active_key() != Some(key) {
+            return None;
+        }
+        self.interaction.active_chain().iter().copied().find(|&n| n != exclude && store.is_connected(n))
+    }
+
     /// The tracker prunes disconnected entries from the primary press chain. Reuse its
     /// nearest surviving ancestor before hit testing a contact that has no retained chain.
     fn press_chain_target(&self, store: &NodeStore, em: &Emit<'_, '_>, slot: &PointerSlot) -> NodeId {
         if slot.down_target.is_null() || store.is_connected(slot.down_target) {
             return slot.down_target;
         }
-        if self.interaction.active_key() == Some(em.key)
-            && let Some(&node) = self.interaction.active_chain().iter().find(|&&n| store.is_connected(n))
-        {
+        if let Some(node) = self.surviving_press_ancestor(store, em.key, NodeId::NULL) {
             return node;
         }
         let [x, y] = if em.ev.is_some_and(|ev| ev.pointer_id() == em.key.id) { em.at } else { slot.last_xy };

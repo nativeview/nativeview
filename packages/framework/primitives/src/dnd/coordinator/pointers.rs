@@ -8,7 +8,7 @@ use crate::dnd::engine::DragDropEngine;
 use crate::dnd::geometry::{DndItemId, DndPoint};
 
 impl DragDropCoordinator {
-    /// Feeds primary pointer down on `item`.
+    /// Feeds primary pointer down on `item`, returning whether this press was accepted.
     pub fn pointer_down(
         &self,
         item: DndItemId,
@@ -16,10 +16,18 @@ impl DragDropCoordinator {
         pointer_type: u8,
         point: DndPoint,
         now_ms: u64,
-    ) {
-        let ev =
-            self.with_engine_mut(|e| e.pointer_down(item, pointer_id, pointer_type, point, now_ms));
-        self.sync_after_mutation(ev);
+    ) -> bool {
+        let (ev, accepted) = self.with_engine_mut(|e| {
+            if e.pointer_key().is_some() {
+                return (None, false);
+            }
+            let ev = e.pointer_down(item, pointer_id, pointer_type, point, now_ms);
+            (ev, e.pointer_key().is_some())
+        });
+        if accepted {
+            self.sync_after_mutation(ev);
+        }
+        accepted
     }
 
     /// Activates a pending touch drag from the host gesture arena's `LongPress` recognizer.
@@ -47,14 +55,16 @@ impl DragDropCoordinator {
         self.sync_after_mutation(ev);
     }
 
-    /// People take hold of this node.
-    pub(in crate::dnd) fn hold_at(&self, node: NodeId) {
-        let _is_there = self.inner.try_with(|rc| rc.grip.set(node));
-    }
-
-    /// Where people hold the item, if that is a node.
-    pub(in crate::dnd) fn grip(&self) -> Option<NodeId> {
-        self.inner.try_with(|rc| rc.grip.get()).ok().filter(|node| !node.is_null())
+    /// A handle starts the press. The registered item owns it through handle replacements.
+    pub(in crate::dnd) fn pointer_owner(&self) -> Option<NodeId> {
+        self.with_engine(|e| {
+            e.pointer_key()?;
+            if let Some(active) = &e.active {
+                return Some(active.drag_node);
+            }
+            let item = e.pending_item?;
+            e.items.iter().find(|it| it.desc.id == item).map(|it| it.desc.node_id)
+        }).filter(|node| !node.is_null())
     }
 
     /// Tells that people have let go of a pointer whose drag was cancelled before.

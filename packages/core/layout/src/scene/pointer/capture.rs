@@ -2,7 +2,7 @@
 
 use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, ROOT_NODE_ID};
 use nativeview_engine::ext::gesture::CoreRecognizer;
-use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest, PointerKey};
+use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest, PointerKey, PointerType};
 use nativeview_store::NodeStore;
 
 use super::resolve::Emit;
@@ -45,13 +45,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if !self.is_capture_target(store, req.node) {
             return Err(CaptureError::InvalidTarget);
         }
-        self.interaction.pointers_mut().set_capture(req.key, req.node)
-    }
-
-    /// W3C fires the `lostpointercapture` of a removed capture target at the document: the root.
-    #[inline]
-    fn lost_target(store: &NodeStore, node: NodeId) -> NodeId {
-        if store.is_connected(node) { node } else { ROOT_NODE_ID }
+        self.interaction.pointers_mut().set_capture(req.key, req.node)?;
+        if req.key.kind == PointerType::Touch && let Some(arena) = self.gestures.get_mut(req.key) {
+            arena.note_capture_request();
+        }
+        Ok(())
     }
 
     /// Drops `em.key`'s capture targets that became invalid (disconnected, disabled) and applies
@@ -61,7 +59,21 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.interaction.pointers().get(em.key)?;
         let _ = self.prune_capture_of(store, em.key);
         if let Some(lost) = self.interaction.pointers_mut().take_lost(em.key) {
-            em.push(out, InteractionEvent::LostPointerCapture, Self::lost_target(store, lost), EventFlags::EMPTY);
+            let kind = InteractionEvent::LostPointerCapture;
+            if store.is_connected(lost) {
+                em.push(out, kind, lost, EventFlags::EMPTY);
+            } else {
+                // A removed hit lost its listener bits too. Deliver to the surviving
+                // press path or the surface, even after slop cleared the active chain.
+                // Skip a pending owner: that node hasn't lost capture.
+                let slot = self.interaction.pointers().get(em.key)?;
+                let target = if store.is_connected(slot.down_target) {
+                    ROOT_NODE_ID
+                } else {
+                    self.surviving_press_ancestor(store, em.key, slot.pending_capture).unwrap_or(ROOT_NODE_ID)
+                };
+                Emit { extra_emit: em.extra_emit.with(kind), ..*em }.push(out, kind, target, EventFlags::EMPTY);
+            }
         }
         let t = self.interaction.pointers_mut().process_pending_capture(em.key);
         if !t.lost.is_null() {
@@ -71,12 +83,23 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             em.push(out, InteractionEvent::GotPointerCapture, t.got, EventFlags::EMPTY);
         }
         let slot = self.interaction.pointers().get(em.key)?;
-        // Promoting an implicit capture is a claim even without a target transition.
-        // Wait for settlement so a withdrawn or invalidated request leaves scroll available.
-        if slot.claimed && let Some(arena) = self.gestures.get_mut(em.key) {
-            let _ = arena.reject_kind(CoreRecognizer::ScrollDrag);
-        }
         (!slot.capture.is_null()).then_some(Capture { node: slot.capture, claimed: slot.claimed })
+    }
+
+    /// Wait for settlement before rejecting competitors: a withdrawn or invalidated
+    /// request leaves them available. Same-node promotion counts as a claim too.
+    pub(super) fn settle_app_capture(
+        &mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf, r: &mut PointerResolution,
+    ) -> Option<Capture> {
+        let cap = self.settle_capture(store, em, out)?;
+        if cap.claimed && let Some(arena) = self.gestures.get_mut(em.key) {
+            if arena.pending_hold_claim().is_some() {
+                self.accept_app_drag(store, em.key, r);
+            } else {
+                let _ = arena.reject_kind(CoreRecognizer::ScrollDrag);
+            }
+        }
+        Some(cap)
     }
 
     /// Drops every capture (current or pending) whose target became invalid (disconnected,

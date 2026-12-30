@@ -193,23 +193,16 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         store: &NodeStore,
         start: NodeId,
     ) -> Option<NodeId> {
-        if self.is_subtree_disabled(store, start) {
+        if !store.is_connected(start) || self.is_subtree_disabled(store, start) {
             return None;
         }
-        let mut cur = start;
-        for _ in 0..crate::MAX_TREE_DEPTH {
-            if !store.is_connected(cur) {
-                return None;
-            }
+        // Match long press: inspect the open layer itself, never the row behind it.
+        for cur in self.overlays.scroll_chain(store, start) {
             if has_direct_listener(store, cur, InteractionEvent::ContextMenu) {
                 return Some(cur);
             }
             if self.menu_trigger.is_some_and(|is_trigger| is_trigger(store, cur)) {
                 return None;
-            }
-            match store.parent(cur) {
-                Some(parent) if parent != cur => cur = parent,
-                _ => return None,
             }
         }
         None
@@ -229,10 +222,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .or_else(|| (!slot.down_target.is_null()).then_some(slot.down_target))?;
         let up_src = p.painted.or(p.hit)?;
         // Both endpoints must belong to a Custom listener (not blocked by a nested native trigger).
-        let _ = self.context_menu_listener_target(store, down_src)?;
-        let _ = self.context_menu_listener_target(store, up_src)?;
-        Self::common_ancestor(store, down_src, up_src)
-            .and_then(|t| self.context_menu_listener_target(store, t))
+        let down = self.context_menu_listener_target(store, down_src)?;
+        let up = self.context_menu_listener_target(store, up_src)?;
+        if down == up {
+            return Some(down);
+        }
+        // A release in another layer has no common menu, even if both endpoints have listeners.
+        let common = self.overlays.scroll_chain(store, down)
+            .find(|&node| self.overlays.scroll_chain(store, up).any(|n| n == node))?;
+        self.context_menu_listener_target(store, common)
     }
 
     /// Drives a secondary mouse button held scrub (no gesture arena owns it): feeds `Move`,

@@ -116,24 +116,24 @@ impl<'a> InputInterceptor<ViewInputCtx<'a>> for DndSurfaceDriver {
                     if coord.pointer_key() != Some(pointer) {
                         continue;
                     }
-                    let grip = coord.grip();
+                    let owner = || coord.pointer_owner().filter(|&node| cx.store().is_connected(node));
                     match kind {
                         InteractionEvent::PointerMove => {
                             coord.pointer_move(pointer.id, pt, now_ms);
-                            // The host only keeps the pointer at the hit. That can be a part of the grip that goes away
-                            // during the drag, and others may still take the pointer from it.
+                            // An implicit capture still follows the original hit. Promote it
+                            // to the item only if no other control has claimed the contact.
                             if ev.is_capture()
                                 && ev.bubbles()
                                 && coord.is_dragging_untracked()
-                                && let Some(grip) = grip
+                                && let Some(owner) = owner()
                             {
-                                cx.set_pointer_capture(ev, grip);
+                                cx.set_pointer_capture(ev, owner);
                             }
                         }
                         InteractionEvent::PointerUp => coord.pointer_up(pointer.id, pt, now_ms),
-                        // The hit has lost it to the grip.
+                        // Only a transfer to the live item leaves its drag intact.
                         InteractionEvent::LostPointerCapture
-                            if grip.is_some_and(|grip| grip != ev.node() && cx.pointer_owner(ev) == Some(grip)) =>
+                            if owner().is_some_and(|node| node != ev.node() && cx.pointer_owner(ev) == Some(node)) =>
                         {
                             continue;
                         }
@@ -201,8 +201,8 @@ impl Modifier for CoordinatorDriverModifier {
 
         // A stationary long press activates on the frame clock, before the next move.
         create_effect_with_payload_in_scope(scope, move |payload| {
-            if coord.is_dragging() && let Some((key, grip)) = coord.pointer_key().zip(coord.grip()) {
-                let _ = with_mount_cx(payload, |cx| cx.claim_implicit_pointer(key, grip));
+            if coord.is_dragging() && let Some((key, owner)) = coord.pointer_key().zip(coord.pointer_owner()) {
+                let _ = with_mount_cx(payload, |cx| cx.claim_implicit_pointer(key, owner));
             }
         });
 

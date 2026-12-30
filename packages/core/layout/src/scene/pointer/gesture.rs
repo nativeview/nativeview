@@ -79,7 +79,24 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         self.gestures.arm(now_ms);
         self.tick_engine(store, surface, now_ms, out, &mut r);
+        if self.gestures.is_empty() {
+            return r;
+        }
         let truncated = Cell::new(false);
+        // A stationary finger may have been claimed by an app timer since its last
+        // sample. Validate and settle the request before a pending menu can win.
+        let (keys, count) = self.gestures.keys();
+        for &key in &keys[..count] {
+            let Some((at, timestamp)) = self.gestures.get(key).and_then(PointerArena::pending_hold_claim) else {
+                continue;
+            };
+            let Some(slot) = self.interaction.pointers().get(key).filter(|s| s.claimed) else {
+                continue;
+            };
+            let em = Emit { store, ev: None, surface, timestamp, at, key, primary: slot.primary,
+                extra_emit: nativeview_abi::EventSet::EMPTY, truncated: &truncated };
+            let _ = self.settle_app_capture(store, &em, out, &mut r);
+        }
         while let Some((key, d, timestamp)) = self.gestures.fire_due(now_ms) {
             let (at, primary) = match (self.gestures.get(key), self.interaction.pointers().get(key)) {
                 (Some(a), Some(s)) => (a.last(), s.primary),

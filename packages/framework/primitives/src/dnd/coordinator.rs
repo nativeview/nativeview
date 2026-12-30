@@ -75,8 +75,6 @@ struct CoordinatorInner {
     last_ann_seq: Cell<u64>,
     explicit_reduced_motion: Cell<bool>,
     os_reduced_motion: Cell<bool>,
-    /// The node that people took hold of last. A drag gives it the pointer.
-    grip: Cell<NodeId>,
 }
 
 /// Reactive `Copy` handle coordinating cross-container drag-and-drop and sorting across all
@@ -105,7 +103,6 @@ impl DragDropCoordinator {
             last_ann_seq: Cell::new(0),
             explicit_reduced_motion: Cell::new(explicit_rm),
             os_reduced_motion: Cell::new(false),
-            grip: Cell::new(NodeId::NULL),
         });
         Self {
             inner: StoredValue::new(inner),
@@ -320,11 +317,6 @@ impl DragDropCoordinator {
             scrollers.retain(|(known, _)| *known != id);
             scrollers.extend(scroller.map(|scroller| (id, scroller)));
         });
-    }
-
-    /// Whether people can pick an item up.
-    pub(super) fn can_drag(&self, id: DndItemId) -> bool {
-        self.with_engine(|e| e.items.iter().any(|item| item.desc.id == id && !item.desc.disabled))
     }
 
     /// Allocates a unique registration token for one mounted `Sortable` instance.

@@ -30,11 +30,12 @@ struct App {
     frame: Option<Vec<u8>>,
     buf: Vec<u8>,
     log: Log,
-    claim_on_down: bool,
+    claim_on: Option<InteractionEvent>,
+    remove_on_move: Option<Vec<u8>>,
     claim: Option<PointerCaptureRequest>,
 }
 
-fn keyframe() -> Vec<u8> {
+fn keyframe(remove_on_move: bool) -> (Vec<u8>, Option<Vec<u8>>) {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
@@ -61,8 +62,17 @@ fn keyframe() -> Vec<u8> {
     tx.set_children(NodeId::ROOT, &[LIST]);
     tx.commit_into(&mut changes);
     let mut out = Vec::new();
-    WireEncoder::default().encode(&store, &changes, &mut out);
-    out
+    let mut encoder = WireEncoder::default();
+    encoder.encode(&store, &changes, &mut out);
+    let removal = remove_on_move.then(|| {
+        let mut tx = store.tx();
+        tx.remove(ITEM);
+        tx.commit_into(&mut changes);
+        let mut delta = Vec::new();
+        encoder.encode(&store, &changes, &mut delta);
+        delta
+    });
+    (out, removal)
 }
 
 impl RuntimeApp for App {
@@ -80,19 +90,24 @@ impl RuntimeApp for App {
         let mut log = self.log.lock().expect("log");
         for ev in events.iter().filter(|ev| !ev.is_viewport()) {
             assert!(!ev.is_raw_pointer(), "the app never sees a raw sample");
-            if self.claim_on_down && ev.interaction() == Some(InteractionEvent::PointerDown) {
+            if self.claim_on.is_some() && self.claim_on == ev.interaction() {
                 self.claim = Some(PointerCaptureRequest {
                     key: PointerKey::new(PointerType::Touch, ev.pointer_id()),
                     node: ev.node(),
                     capture: true,
                 });
             }
+            if ev.interaction() == Some(InteractionEvent::PointerMove)
+                && let Some(delta) = self.remove_on_move.take()
+            {
+                self.frame = Some(delta);
+            }
             match ev.interaction() {
                 Some(kind) => log.push((Some(kind), ev.node(), 0.0)),
                 None => log.push((None, ev.node(), ev.y())),
             }
         }
-        false
+        self.frame.is_some()
     }
 
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
@@ -102,10 +117,15 @@ impl RuntimeApp for App {
     }
 }
 
-fn runtime(claim_on_down: bool) -> (SurfaceRuntime, Log) {
+fn runtime(claim_on: Option<InteractionEvent>) -> (SurfaceRuntime, Log) {
+    runtime_with_removal(claim_on, false)
+}
+
+fn runtime_with_removal(claim_on: Option<InteractionEvent>, remove_on_move: bool) -> (SurfaceRuntime, Log) {
     register_core_tables();
     let log: Log = Arc::default();
-    let app = App { frame: Some(keyframe()), buf: Vec::new(), log: Arc::clone(&log), claim_on_down, claim: None };
+    let (frame, remove_on_move) = keyframe(remove_on_move);
+    let app = App { frame: Some(frame), buf: Vec::new(), log: Arc::clone(&log), claim_on, remove_on_move, claim: None };
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
         .app(Box::new(app))
@@ -128,7 +148,7 @@ fn drain(log: &Log) -> Vec<(Option<InteractionEvent>, NodeId, f32)> {
 
 #[test]
 fn touch_drag_scrolls_through_the_runtime_and_reports_consumed() {
-    let (mut rt, log) = runtime(false);
+    let (mut rt, log) = runtime(None);
     let o = touch(&mut rt, InteractionEvent::PointerDown, 0, 200.0);
     assert!(o.pointer.contains(O::TARGETED) && !o.pointer.contains(O::CONSUMED));
     assert!(o.gesture_pending, "ITEM listens for ContextMenu: the long press needs a frame to arm");
@@ -157,7 +177,7 @@ fn touch_drag_scrolls_through_the_runtime_and_reports_consumed() {
 #[test]
 fn an_app_claim_beats_scrolling_on_the_very_next_sample_in_the_batch() {
     use InteractionEvent::{LostPointerCapture, PointerDown, PointerMove, PointerUp};
-    let (mut rt, log) = runtime(true);
+    let (mut rt, log) = runtime(Some(InteractionEvent::PointerDown));
     let mut batch = EventBatchBuf::new();
     for (event, ms, y) in [(PointerDown, 0, 200.0), (PointerMove, 16, 70.0), (PointerUp, 32, 70.0)] {
         batch.push_pointer_raw(nativeview_abi::RawPointerInput {
@@ -173,7 +193,7 @@ fn an_app_claim_beats_scrolling_on_the_very_next_sample_in_the_batch() {
 
 #[test]
 fn long_press_runs_on_the_tick_clock() {
-    let (mut rt, log) = runtime(false);
+    let (mut rt, log) = runtime(None);
     rt.set_gesture_settings(Some(NvGestureSettings { long_press_ms: DurationMs(400), ..NvGestureSettings::default() }))
         .expect("settings");
     assert_eq!(rt.tick_ex(0.016, 10_000).expect("tick").demand, TickDemand::Idle, "idle: no frames");
@@ -200,11 +220,39 @@ fn long_press_runs_on_the_tick_clock() {
 
 #[test]
 fn a_quick_tap_still_presses_and_disarms_the_long_press() {
-    let (mut rt, log) = runtime(false);
+    let (mut rt, log) = runtime(None);
     touch(&mut rt, InteractionEvent::PointerDown, 0, 200.0);
     let _ = rt.tick_ex(0.016, 100).expect("tick");
     touch(&mut rt, InteractionEvent::PointerUp, 80, 202.0);
     assert_eq!(rt.tick_ex(0.016, 116).expect("tick").demand, TickDemand::Idle);
     let kinds: Vec<_> = drain(&log).iter().filter_map(|e| e.0).collect();
     assert_eq!(kinds, [InteractionEvent::PointerDown, InteractionEvent::PointerUp, InteractionEvent::LostPointerCapture, InteractionEvent::Press]);
+}
+
+#[test]
+fn a_drag_claim_on_a_small_move_keeps_the_finger_past_the_menu_deadline() {
+    use InteractionEvent::{LostPointerCapture, PointerDown, PointerMove, PointerUp};
+    let (mut rt, log) = runtime(Some(PointerMove));
+    touch(&mut rt, PointerDown, 0, 200.);
+    rt.tick_ex(0.016, 100).expect("arm the menu");
+    touch(&mut rt, PointerMove, 320, 201.);
+    rt.tick_ex(0.016, 700).expect("past the menu deadline");
+    touch(&mut rt, PointerUp, 700, 100.);
+    let events: Vec<_> = drain(&log).into_iter().filter_map(|e| e.0).collect();
+    assert_eq!(events, [PointerDown, PointerMove, PointerUp, LostPointerCapture]);
+}
+
+#[test]
+fn the_surface_hears_capture_loss_after_a_drag_cleared_the_active_chain() {
+    use InteractionEvent::{LostPointerCapture, PointerDown, PointerMove, PointerUp};
+    let (mut rt, log) = runtime_with_removal(Some(PointerDown), true);
+    touch(&mut rt, PointerDown, 0, 200.);
+    let moved = touch(&mut rt, PointerMove, 16, 150.);
+    assert!(moved.pointer.contains(O::CLAIMED));
+    rt.tick_ex(0.016, 32).expect("unmount the captured item");
+    let _ = drain(&log);
+    touch(&mut rt, PointerMove, 48, 400.);
+    touch(&mut rt, PointerUp, 64, 400.);
+    let events: Vec<_> = drain(&log).into_iter().filter_map(|(k, node, _)| k.map(|kind| (kind, node))).collect();
+    assert_eq!(events, [(LostPointerCapture, NodeId::ROOT)]);
 }

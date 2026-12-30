@@ -497,3 +497,38 @@ fn mouse_secondary_down_respects_nested_native_trigger_precedence_and_balances_p
         "full-scene hit query after hit_test_subtree_with_overrides must still hit siblings"
     );
 }
+
+#[test]
+fn secondary_click_stays_inside_the_popover_in_both_button_conventions() {
+    use nativeview_abi::NV_POINTER_TYPE_MOUSE;
+    for on_down in [true, false] {
+        for (inside, pressable) in [(false, true), (true, true), (false, false)] {
+            let mut f = Fx::new();
+            f.scene.set_context_menu_on_secondary_down(on_down);
+            let mut changes = ChangeSet::default();
+            let mut tx = f.store.tx();
+            let popup = boxed(&mut tx, 0., 0., 200., 100.);
+            let row = boxed(&mut tx, 0., 0., 180., 80.);
+            tx.edit::<Overlay>(popup).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+            if pressable {
+                tx.edit::<Interaction>(row).listeners(EventSet::default().with(Press));
+            }
+            if inside {
+                tx.edit::<Interaction>(popup).listeners(listeners());
+            }
+            tx.set_children(popup, &[row]);
+            tx.set_children(f.menu, &[popup]);
+            tx.commit_into(&mut changes);
+            f.scene.commit_frame(&f.store, &changes);
+            let overlay = f.scene.resolved_overlay(popup).expect("open popover");
+            let (x, y) = (overlay.origin_x + 30., overlay.origin_y + 30.);
+            for phase in [Down, Up] {
+                f.send_button(phase, NV_POINTER_TYPE_MOUSE, 1, 2, 10, x, y);
+                let menus: Vec<_> = f.kinds().into_iter()
+                    .filter_map(|(k, n)| (k == Some(ContextMenu)).then_some(n)).collect();
+                let expected = (inside && (phase == Down) == on_down).then_some(popup);
+                assert_eq!(menus, expected.as_slice(), "{phase:?}, on_down {on_down}, inside {inside}, pressable {pressable}");
+            }
+        }
+    }
+}

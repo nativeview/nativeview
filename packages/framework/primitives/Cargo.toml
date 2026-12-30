@@ -50,6 +50,7 @@ nativeview-view = { workspace = true, features = ["macros"] }
 nativeview-web-html = { workspace = true, optional = true, features = ["view"] }
 
 [dev-dependencies]
+nativeview-gestures = { workspace = true, features = ["layout"] }
 nativeview-backend-headless = { workspace = true }
 nativeview-test-support = { workspace = true }
 
