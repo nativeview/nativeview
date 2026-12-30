@@ -5,20 +5,21 @@ import android.os.Build;
 import android.text.SpannableString;
 import android.text.style.ForegroundColorSpan;
 import android.view.Menu;
-import android.view.SubMenu;
+import android.view.MenuItem;
+import android.view.View;
 
 import io.github.nativeview.host.Rgba;
 
 import java.util.ArrayDeque;
-import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
 
-/** One open session. Rebuilds replace the displayed rows but retain the IDs already requested. */
+/** One session. Keep the framework presenters and their scroll positions while rebinding rows. */
 final class PopupContents {
     private final Context context;
-    private final List<ContextMenuModel.MenuItem> actions = new ArrayList<>();
+    private final IdentityHashMap<MenuItem, ContextMenuModel.MenuItem> actions = new IdentityHashMap<>();
     private final ArrayDeque<Integer> unresolved = new ArrayDeque<>();
     private final Set<Integer> requested = new HashSet<>();
     boolean flushing;
@@ -38,65 +39,96 @@ final class PopupContents {
         return null;
     }
 
-    ContextMenuModel.MenuItem action(int command) {
-        // Menu.NONE is reserved for submenus and disabled placeholders.
-        return command > 0 && command <= actions.size() ? actions.get(command - 1) : null;
+    ContextMenuModel.MenuItem action(MenuItem row) {
+        return actions.get(row);
     }
 
-    void rebuild(Menu menu, ContextMenuModel.Spec spec, ContextMenuModel.Deferred answers, boolean dark) {
-        menu.clear();
+    boolean sync(Menu menu, ContextMenuModel.Spec spec, ContextMenuModel.Deferred answers, boolean dark) {
         actions.clear();
         unresolved.clear();
         deferred = answers;
         destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(dark));
-        groupId = 1;
-        populate(menu, spec.items, 0);
         if (Build.VERSION.SDK_INT >= 28) menu.setGroupDividerEnabled(true);
+        return bind(menu, spec.items, 0);
     }
 
-    private void populate(Menu menu, List<ContextMenuModel.MenuItem> items, int depth) {
-        if (depth > ContextMenuModel.MAX_DEPTH) return;
+    private boolean bind(Menu menu, List<ContextMenuModel.MenuItem> items, int depth) {
+        groupId = 1;
+        int end = populate(menu, items, depth, 0);
+        if (end < 0) return false;
+        while (menu.size() > end) {
+            MenuItem tail = menu.getItem(menu.size() - 1);
+            if (tail.hasSubMenu()) return false;
+            menu.removeItem(tail.getItemId());
+        }
+        return true;
+    }
+
+    // Only replacing a branch requires retiring its presenter. Inline and deferred children
+    // share their parent's positions, including any rows after the inserted children.
+    private int populate(Menu menu, List<ContextMenuModel.MenuItem> items, int depth, int pos) {
+        if (depth > ContextMenuModel.MAX_DEPTH) return pos;
         for (ContextMenuModel.MenuItem it : items) {
+            if (it.isHidden()) continue;
             if (it.kind == ContextMenuModel.KIND_SEPARATOR) {
                 groupId++;
-            } else if (it.kind == ContextMenuModel.KIND_DEFERRED) {
-                final List<ContextMenuModel.MenuItem> resolved = deferred.entries.get(it.id);
-                if (resolved != null) {
-                    populate(menu, resolved, depth + 1);
-                } else {
-                    menu.add(groupId, Menu.NONE, Menu.NONE, "Loading\u2026").setEnabled(false);
-                    unresolved.add(it.id);
-                }
-            } else if (it.kind == ContextMenuModel.KIND_ACTION) {
-                if (it.isHidden()) continue;
-                actions.add(it);
-                final String raw = it.state == ContextMenuModel.STATE_MIXED ? "\u2212 " + it.title : it.title;
-                final CharSequence styled;
-                if (it.isDestructive()) {
-                    final SpannableString span = new SpannableString(raw);
-                    span.setSpan(new ForegroundColorSpan(destructiveArgb), 0, span.length(), 0);
-                    styled = span;
-                } else {
-                    styled = raw;
-                }
-                final android.view.MenuItem mi = menu.add(groupId, actions.size(), Menu.NONE, styled);
-                mi.setEnabled(!it.isDisabled());
-                if (it.state == ContextMenuModel.STATE_ON) {
-                    mi.setCheckable(true);
-                    mi.setChecked(true);
-                }
-                MenuCustomizationHelper.applyMenuItemIcon(context, mi, it, destructiveArgb);
-            } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
-                if (it.isDisplayInline()) {
-                    groupId++;
-                    populate(menu, it.children, depth + 1);
-                    groupId++;
-                } else {
-                    final SubMenu sub = menu.addSubMenu(groupId, Menu.NONE, Menu.NONE, it.title);
-                    MenuCustomizationHelper.applyMenuItemIcon(context, sub.getItem(), it, destructiveArgb);
-                    populate(sub, it.children, depth + 1);
+                continue;
+            }
+            boolean loading = it.kind == ContextMenuModel.KIND_DEFERRED;
+            List<ContextMenuModel.MenuItem> inline = loading ? deferred.entries.get(it.id)
+                    : it.isDisplayInline() ? it.children : null;
+            if (inline != null) {
+                if (!loading) groupId++;
+                pos = populate(menu, inline, depth + 1, pos);
+                if (pos < 0) return -1;
+                if (!loading) groupId++;
+                continue;
+            }
+            boolean branch = it.kind == ContextMenuModel.KIND_SUBMENU;
+            MenuItem row = pos < menu.size() ? menu.getItem(pos) : null;
+            if (row != null && (row.hasSubMenu() != branch || row.getGroupId() != groupId
+                    || (branch && row.getItemId() != it.id))) return -1;
+            if (row == null) {
+                row = branch ? menu.addSubMenu(groupId, it.id, Menu.NONE, it.title).getItem()
+                        : menu.add(groupId, ~pos, Menu.NONE, it.title);
+            }
+            pos++;
+            boolean enabled = !loading && !it.isDisabled();
+            if (row.isEnabled() != enabled) row.setEnabled(enabled);
+            CharSequence label = loading ? "Loading…" : title(it);
+            if (!label.equals(row.getTitle())) row.setTitle(label);
+            boolean checked = it.state == ContextMenuModel.STATE_ON;
+            if (row.isCheckable() != checked || row.isChecked() != checked) row.setCheckable(checked).setChecked(checked);
+            MenuCustomizationHelper.applyMenuItemIcon(context, row, it, destructiveArgb);
+            if (branch) {
+                int group = groupId;
+                if (!bind(row.getSubMenu(), it.children, depth + 1)) return -1;
+                groupId = group;
+            } else if (loading) {
+                unresolved.add(it.id);
+            } else {
+                actions.put(row, it);
+                // MenuBuilder closes a collapsible row only if invoke() or expandActionView()
+                // succeeds. Veto expansion and let the click listener decide on each invocation.
+                if (it.keepsMenuPresented() && row.getActionView() == null) {
+                    row.setShowAsAction(MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW);
+                    row.setActionView(new View(context)).setOnActionExpandListener(COLLAPSED);
                 }
             }
         }
+        return pos;
     }
+
+    private CharSequence title(ContextMenuModel.MenuItem it) {
+        String raw = it.state == ContextMenuModel.STATE_MIXED ? "− " + it.title : it.title;
+        if (!it.isDestructive()) return raw;
+        SpannableString span = new SpannableString(raw);
+        span.setSpan(new ForegroundColorSpan(destructiveArgb), 0, span.length(), 0);
+        return span;
+    }
+
+    private static final MenuItem.OnActionExpandListener COLLAPSED = new MenuItem.OnActionExpandListener() {
+        @Override public boolean onMenuItemActionExpand(MenuItem item) { return false; }
+        @Override public boolean onMenuItemActionCollapse(MenuItem item) { return false; }
+    };
 }

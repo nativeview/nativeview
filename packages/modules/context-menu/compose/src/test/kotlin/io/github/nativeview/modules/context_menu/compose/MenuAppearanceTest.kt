@@ -23,8 +23,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import io.github.nativeview.android.FakeFrameHost
 import io.github.nativeview.android.TestScene
+import io.github.nativeview.host.FrameHost
 import io.github.nativeview.compose.NvComposeComponentRegistry
+import io.github.nativeview.compose.NvResource
 import io.github.nativeview.compose.NvResourceLookup
 import io.github.nativeview.compose.NvRuntimeHost
 import io.github.nativeview.compose.NvSceneCapture
@@ -45,6 +48,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.lang.reflect.Proxy
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "notnight")
@@ -95,6 +100,86 @@ class MenuAppearanceTest {
         checkOverrides(false, false, longMenu = true)
     }
 
+    private fun runtime(recording: FakeFrameHost): NvRuntimeHost {
+        return Proxy.newProxyInstance(javaClass.classLoader, arrayOf(NvRuntimeHost::class.java)) { _, method, args ->
+            if (method.name == "send") return@newProxyInstance recording.send(args[0] as FrameHost.EventWriter)
+            when (method.returnType) {
+                Int::class.java -> 0
+                Boolean::class.java -> false
+                else -> null
+            }
+        } as NvRuntimeHost
+    }
+
+    @Test
+    fun liveSpecRequestsEachUnresolvedIdOncePerOpeningEvenInSubmenus() {
+        val recording = FakeFrameHost()
+        val controller = NvSurfaceController(runtime(recording))
+        val component = NvContextMenuComposeComponent()
+        val scene = TestScene().node(2, 1, 0f, 0f, 160f, 48f)
+        scene.table(ContextMenu.KEY, ContextMenu.WORDS, false).set(2, ContextMenu.SPEC, 1)
+        scene.primary(2, 0)
+        NvSceneCapture.capture(scene.reader(), NvResourceLookup { null }, controller.scene,
+            NvComposeComponentRegistry().register(component))
+        val node = requireNotNull(controller.scene[scene.id(2)])
+        fun pending(id: Int) = ContextMenuModel.MenuItem(
+            ContextMenuModel.KIND_DEFERRED, id, 0, 0, 0, null, 0, "", "", "", emptyList(),
+        )
+        fun spec(vararg ids: Int): ContextMenuModel.Spec {
+            val more = ContextMenuModel.MenuItem(
+                ContextMenuModel.KIND_SUBMENU, 1, 0, 0, 0, null, 0, "More", "", "", ids.map(::pending),
+            )
+            return ContextMenuModel.Spec("", listOf(pending(7), more), null, emptyList(), 0)
+        }
+        val state = mutableStateOf((node.component as NvContextMenuSnapshot).copy(spec = spec(7)))
+        compose.setContent {
+            component.Content(node, state.value, Modifier.testTag("trigger").size(160.dp, 48.dp), controller, true) {}
+        }
+        fun open() = compose.onNodeWithTag("trigger").performTouchInput { longClick() }
+        fun requests() = compose.runOnIdle {
+            recording.rings.filter { it.table(0) == ContextMenu.KEY && it.event(0) == ContextMenu.Event.DEFERRED_REQUEST }
+                .map { it.payloadU32(0, 0) }
+        }
+        open()
+        assertEquals(listOf(7), requests())
+        val answers = ContextMenuModel.Deferred(1, mapOf(9 to emptyList()))
+        compose.runOnIdle { state.value = state.value.copy(spec = spec(8, 8, 9), deferred = answers) }
+        assertEquals(listOf(7, 8), requests())
+        compose.runOnIdle { state.value = state.value.copy(spec = spec(8, 7, 9)) }
+        assertEquals(listOf(7, 8), requests())
+        compose.runOnIdle { state.value = state.value.copy(deferred = ContextMenuModel.Deferred.EMPTY) }
+        assertEquals(listOf(7, 8, 9), requests())
+        compose.runOnIdle { state.value = state.value.copy(dismissRevision = 1, spec = spec(10)) }
+        assertEquals(listOf(7, 8, 9), requests())
+        open()
+        assertEquals(listOf(7, 8, 9, 7, 10), requests())
+        compose.runOnIdle { controller.close() }
+    }
+
+    @Test
+    fun replacingOnlyTheAnswerBytesRecapturesTheLiveSnapshot() {
+        val scene = TestScene().node(2, 1, 0f, 0f, 160f, 48f)
+        scene.table(ContextMenu.KEY, ContextMenu.WORDS, false).set(2, ContextMenu.DEFERRED_RESOLUTION, 9)
+        scene.primary(2, 0)
+        val captured = NvSceneState()
+        val registry = NvComposeComponentRegistry().register(NvContextMenuComposeComponent())
+        fun capture(revision: Int) {
+            val answer = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(ContextMenuModel.WIRE_VERSION).putInt(revision).putInt(0)
+            answer.flip()
+            NvSceneCapture.capture(scene.reader(), NvResourceLookup {
+                if (it == 9) NvResource(ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND, answer) else null
+            }, captured, registry)
+            val snapshot = requireNotNull(captured[scene.id(2)]).component as NvContextMenuSnapshot
+            assertEquals(revision, snapshot.deferred.revision)
+        }
+        capture(1)
+        scene.frameId++
+        scene.dirty = intArrayOf()
+        scene.dirtyResources.add(9)
+        capture(2)
+    }
+
     private fun checkOverrides(
         windowDark: Boolean,
         brandDark: Boolean? = null,
@@ -135,13 +220,7 @@ class MenuAppearanceTest {
         }
 
         val state = mutableStateOf(snapshot(NvTables.Values.ColorSchemeHint.DARK, NvRuntimeAbi.COLOR_SCHEME_DARK))
-        val host = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(NvRuntimeHost::class.java)) { _, method, _ ->
-            when (method.returnType) {
-                Int::class.java -> 0
-                Boolean::class.java -> false
-                else -> null
-            }
-        } as NvRuntimeHost
+        val host = runtime(FakeFrameHost())
         val controller = NvSurfaceController(host)
         val node = captured[scene.id(3)]!!
         val ambient = colors ?: when (brandDark) {

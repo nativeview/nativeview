@@ -55,6 +55,8 @@ final class MenuCustomizationHelper {
             ContextMenuModel.MenuItem item,
             int destructiveArgb) {
         if (menuItem == null || item == null) return;
+        if (menuItem.getIcon() != null) menuItem.setIcon(null);
+        if (Build.VERSION.SDK_INT >= 26 && menuItem.getIconTintList() != null) menuItem.setIconTintList(null);
         final Drawable icon = resolveDrawable(context, item.icon);
         applyIconTint(menuItem, icon, item.iconColor, item.isDestructive(), destructiveArgb);
     }

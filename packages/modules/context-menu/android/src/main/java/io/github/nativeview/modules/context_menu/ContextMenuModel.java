@@ -559,24 +559,12 @@ public final class ContextMenuModel {
         return (float) NvContextMenuPolicy.CONTEXT_MENU_MIN_WIDTH_PX;
     }
 
-    public static float maxWidthDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_MAX_WIDTH_PX;
-    }
-
     public static float itemHeightDp() {
         return (float) NvContextMenuPolicy.CONTEXT_MENU_ITEM_HEIGHT_PX;
     }
 
-    public static float touchItemHeightDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_TOUCH_ITEM_HEIGHT_PX;
-    }
-
     public static float separatorHeightDp() {
         return (float) NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_HEIGHT_PX;
-    }
-
-    public static float cornerRadiusDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_CORNER_RADIUS_PX;
     }
 
     public static float paddingYDp() {
@@ -591,43 +579,11 @@ public final class ContextMenuModel {
         return (float) NvContextMenuPolicy.CONTEXT_MENU_VIEWPORT_MARGIN_PX;
     }
 
-    public static int longPressMs() {
-        return NvContextMenuPolicy.CONTEXT_MENU_LONG_PRESS_MS;
-    }
-
-    public static float previewDefaultRadiusDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_PREVIEW_DEFAULT_RADIUS_PX;
-    }
-
     public static float disabledAlpha() {
         return NvContextMenuPolicy.CONTEXT_MENU_DISABLED_ALPHA_PCT / 100.0f;
     }
 
-    public static int bgRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_BG_RGBA : NvContextMenuPolicy.CONTEXT_MENU_BG_RGBA);
-    }
-
-    public static int borderRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_BORDER_RGBA : NvContextMenuPolicy.CONTEXT_MENU_BORDER_RGBA);
-    }
-
-    public static int textRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_TEXT_RGBA : NvContextMenuPolicy.CONTEXT_MENU_TEXT_RGBA);
-    }
-
     public static int subtitleRgba(boolean dark) {
         return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_SUBTITLE_RGBA : NvContextMenuPolicy.CONTEXT_MENU_SUBTITLE_RGBA);
-    }
-
-    public static int hoverBgRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_HOVER_BG_RGBA : NvContextMenuPolicy.CONTEXT_MENU_HOVER_BG_RGBA);
-    }
-
-    public static int separatorRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_SEPARATOR_RGBA : NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_RGBA);
-    }
-
-    public static int backdropRgba(boolean dark) {
-        return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_BACKDROP_RGBA : NvContextMenuPolicy.CONTEXT_MENU_BACKDROP_RGBA);
     }
 }

@@ -65,7 +65,7 @@ data class NvContextMenuSnapshot(
     val spec: ContextMenuModel.Spec,
     val deferred: ContextMenuModel.Deferred,
     override val resourceId: Int,
-    val deferredResourceId: Int,
+    override val secondaryResourceId: Int,
     val disabled: Boolean,
     val label: String,
     val dismissRevision: Int = 0,
@@ -100,7 +100,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         } else {
             decodeSpec(resources, specRes)
         }
-        val deferred = if (prevSnap != null && prevSnap.deferredResourceId == defRes && reusable(defRes)) {
+        val deferred = if (prevSnap != null && prevSnap.secondaryResourceId == defRes && reusable(defRes)) {
             prevSnap.deferred
         } else {
             decodeDeferred(resources, defRes)
@@ -109,7 +109,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             spec = spec,
             deferred = deferred,
             resourceId = specRes,
-            deferredResourceId = defRes,
+            secondaryResourceId = defRes,
             disabled = model.disabled(),
             label = model.label(),
             dismissRevision = model.dismissRevision(),
@@ -132,35 +132,28 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         var expanded by remember(node.id) { mutableStateOf(false) }
         val submenuPath = remember(node.id) { mutableStateListOf<Int>() }
         var lastDismissRevision by remember(node.id) { mutableIntStateOf(snap.dismissRevision) }
-        val latestSnap by rememberUpdatedState(snap)
+        val requested = remember(node.id) { mutableSetOf<Int>() }
         val latestController by rememberUpdatedState(controller)
 
         val hostView = LocalView.current
         val scrub = remember(node.id, hostView) { MenuScrub(hostView) }
         var triggerCoordinates by remember(node.id) { mutableStateOf<LayoutCoordinates?>(null) }
 
-        LaunchedEffect(canOpen) {
-            if (!canOpen && expanded) {
-                expanded = false
-                submenuPath.clear()
-                dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
-                dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
-            }
+        fun dismiss() {
+            if (!expanded) return
+            expanded = false
+            submenuPath.clear()
+            scrub.cancel()
+            dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
+            dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
         }
 
-        // Whatever closed the menu ended the scrub.
-        LaunchedEffect(expanded) { if (!expanded) scrub.cancel() }
-
-        LaunchedEffect(snap.dismissRevision) {
-            if (snap.dismissRevision != lastDismissRevision) {
-                lastDismissRevision = snap.dismissRevision
-                if (expanded) {
-                    expanded = false
-                    submenuPath.clear()
-                    dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
-                    dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
-                }
-            }
+        // End a closing session before looking for newly introduced placeholders.
+        LaunchedEffect(expanded, canOpen, snap.dismissRevision, snap.spec, snap.deferred) {
+            val closing = !canOpen || lastDismissRevision != snap.dismissRevision
+            lastDismissRevision = snap.dismissRevision
+            if (closing) dismiss()
+            else if (expanded) emitPendingDeferred(latestController, node.id, snap.spec.items, snap.deferred, 0, requested)
         }
 
         val isDark = when (snap.colorScheme) {
@@ -203,11 +196,10 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                         }
                     }
                     if (completedBeforeTimeout == null) {
-                        val cur = latestSnap
+                        requested.clear()
                         submenuPath.clear()
                         dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.WILL_OPEN)
                         expanded = true
-                        emitPendingDeferred(latestController, node.id, cur.spec.items, cur.deferred, 0, mutableSetOf())
                         dispatchEvent(latestController, node.id, NvContextMenuTables.ContextMenu.Event.DID_OPEN)
                         scrubUntilReleased(scrub, latestController, latest) { triggerCoordinates?.localToScreen(it) }
                     }
@@ -223,12 +215,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             MenuTheme(scrub, isDark) {
                 DropdownMenu(
                     expanded = expanded,
-                    onDismissRequest = {
-                        expanded = false
-                        submenuPath.clear()
-                        dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
-                        dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
-                    },
+                    onDismissRequest = ::dismiss,
                 ) {
                     if (submenuPath.isNotEmpty()) {
                         val back = { submenuPath.removeAt(submenuPath.lastIndex); Unit }
@@ -263,12 +250,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
                         visitedDeferred = emptySet(),
                         onAction = { item ->
                             dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.ACTION, item.id)
-                            if (!item.keepsMenuPresented()) {
-                                expanded = false
-                                submenuPath.clear()
-                                dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE)
-                                dispatchEvent(controller, node.id, NvContextMenuTables.ContextMenu.Event.DID_CLOSE)
-                            }
+                            if (!item.keepsMenuPresented()) dismiss()
                         },
                         onEnterSubmenu = { subId -> submenuPath.add(subId) },
                     )
@@ -335,12 +317,7 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
         }
 
         fun dispatchEvent(controller: NvSurfaceController, nodeId: Int, eventId: Int, p0: Int = 0) {
-            controller.sendTableEvent(
-                tableKey = NvContextMenuTables.ContextMenu.KEY,
-                eventId = eventId,
-                nodeId = nodeId,
-                p0 = p0,
-            )
+            controller.sendTableEvent(NvContextMenuTables.ContextMenu.KEY, eventId, nodeId, p0 = p0)
         }
 
         fun emitPendingDeferred(
@@ -408,20 +385,12 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
             return null
         }
 
-        fun decodeSpec(resources: NvResourceLookup, resId: Int): ContextMenuModel.Spec {
-            if (resId == 0) return ContextMenuModel.Spec.EMPTY
-            val res = resources.resource(resId) ?: return ContextMenuModel.Spec.EMPTY
-            if (res.kind != NvContextMenuTables.ContextMenu.SPEC_RESOURCE_KIND) return ContextMenuModel.Spec.EMPTY
-            return ContextMenuModel.decodeSpec(res.bytes) ?: ContextMenuModel.Spec.EMPTY
-        }
+        fun decodeSpec(resources: NvResourceLookup, resId: Int): ContextMenuModel.Spec =
+            resources.bytesOf(resId, NvContextMenuTables.ContextMenu.SPEC_RESOURCE_KIND)
+                ?.let(ContextMenuModel::decodeSpec) ?: ContextMenuModel.Spec.EMPTY
 
-        fun decodeDeferred(resources: NvResourceLookup, resId: Int): ContextMenuModel.Deferred {
-            if (resId == 0) return ContextMenuModel.Deferred.EMPTY
-            val res = resources.resource(resId) ?: return ContextMenuModel.Deferred.EMPTY
-            if (res.kind != NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND) {
-                return ContextMenuModel.Deferred.EMPTY
-            }
-            return ContextMenuModel.decodeDeferred(res.bytes) ?: ContextMenuModel.Deferred.EMPTY
-        }
+        fun decodeDeferred(resources: NvResourceLookup, resId: Int): ContextMenuModel.Deferred =
+            resources.bytesOf(resId, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND)
+                ?.let(ContextMenuModel::decodeDeferred) ?: ContextMenuModel.Deferred.EMPTY
     }
 }

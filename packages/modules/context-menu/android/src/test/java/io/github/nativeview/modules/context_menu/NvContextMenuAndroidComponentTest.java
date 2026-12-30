@@ -16,7 +16,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.PopupMenu;
-import android.widget.PopupWindow;
 
 import io.github.nativeview.android.ControlAppearance;
 import io.github.nativeview.android.NvSceneRenderer;
@@ -118,16 +117,16 @@ public final class NvContextMenuAndroidComponentTest {
         originalParent.addView(sibling);
         originalParent.addView(accView, origLp);
 
-        // Hoist `accView` into a PopupWindow's slotContainer.
-        originalParent.removeView(accView);
-        accView.setVisibility(View.VISIBLE);
-        accView.setAlpha(1.0f);
-        final FrameLayout slotContainer = new FrameLayout(context);
-        slotContainer.addView(accView);
-        final PopupWindow pw = new PopupWindow(slotContainer, 48, 24, false);
-        final MountedAccessory mounted =
-                new MountedAccessory(
-                        null, 0, pw, slotContainer, accView, originalParent, 1, origLp, View.INVISIBLE, 0.25f, 3f, 4f);
+        accView.setVisibility(View.INVISIBLE);
+        accView.setAlpha(0.25f);
+        accView.setTranslationX(3f);
+        accView.setTranslationY(4f);
+        ContextMenuModel.MenuAccessory spec = ContextMenuModel.decodeSpec(
+                ContextMenuModelTest.reactionStrip()).accessories.get(0);
+        AccessoryPlacement.Rect area = new AccessoryPlacement.Rect(0, 0, 48, 24);
+        MountedAccessory mounted = new MountedAccessory(null, accView, spec, area, spec.edge);
+        assertSame(mounted.slotContainer, accView.getParent());
+        assertEquals(View.VISIBLE, accView.getVisibility());
 
         // Normal restore: view is still inside slotContainer -> restored to originalParent.
         mounted.restore();
@@ -139,15 +138,8 @@ public final class NvContextMenuAndroidComponentTest {
         assertEquals(4f, accView.getTranslationY(), 0.001f);
 
         // Unmount while open: host removes accView from slotContainer -> restore must NOT resurrect it.
-        originalParent.removeView(accView);
-        final FrameLayout slotContainer2 = new FrameLayout(context);
-        slotContainer2.addView(accView);
-        final PopupWindow pw2 = new PopupWindow(slotContainer2, 48, 24, false);
-        final MountedAccessory mounted2 =
-                new MountedAccessory(
-                        null, 0, pw2, slotContainer2, accView, originalParent, 1, origLp, View.VISIBLE, 1f, 0f, 0f);
-
-        slotContainer2.removeView(accView);
+        MountedAccessory mounted2 = new MountedAccessory(null, accView, spec, area, spec.edge);
+        mounted2.slotContainer.removeView(accView);
         mounted2.restore();
         assertNull("unmounted accessory must not be resurrected into originalParent", accView.getParent());
         assertEquals(1, originalParent.getChildCount());

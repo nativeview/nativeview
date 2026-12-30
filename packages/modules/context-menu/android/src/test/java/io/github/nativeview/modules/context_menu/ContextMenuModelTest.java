@@ -26,20 +26,29 @@ final class ContextMenuModelTest {
     }
 
     private static void putAction(ByteBuffer buf, int id, String label, int flags) {
-        buf.putInt(ContextMenuModel.KIND_ACTION).putInt(id).putInt(flags).putInt(0).putInt(0);
+        putAction(buf, id, label, flags, ContextMenuModel.STATE_OFF);
+    }
+
+    private static void putAction(ByteBuffer buf, int id, String label, int flags, int state) {
+        buf.putInt(ContextMenuModel.KIND_ACTION).putInt(id).putInt(flags).putInt(state).putInt(0);
         putStr(buf, label);
         putStr(buf, "");
         putStr(buf, "");
     }
 
     static ByteBuffer nestedSpec(int depth, int flags, int... deferredIds) {
-        final ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+        return popupSpec(depth, flags, 0, 0, false, deferredIds);
+    }
+
+    static ByteBuffer popupSpec(int depth, int flags, int childFlags, int extraRows, boolean checked, int... deferredIds) {
+        final ByteBuffer buf = ByteBuffer.allocate(512 + 64 * extraRows).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION);
         buf.position(ContextMenuModel.SPEC_HEADER_WORDS * Integer.BYTES);
         putStr(buf, "");
         // The extra placeholders deliberately live inside the deepest submenu of a live spec.
         final int nested = depth == 0 ? 0 : Math.max(0, deferredIds.length - 1);
-        buf.putInt(2 + deferredIds.length - nested);
+        buf.putInt(2 + deferredIds.length - nested + extraRows);
+        for (int i = 0; i < extraRows; i++) putAction(buf, 100 + i, "Row " + i, 0);
         for (int i = 0; i < depth; i++) {
             int children = i + 1 == depth ? 1 + nested : 1;
             buf.putInt(ContextMenuModel.KIND_SUBMENU).putInt(i + 1).putInt(0).putInt(children).putInt(0).putInt(0);
@@ -47,9 +56,9 @@ final class ContextMenuModelTest {
             putStr(buf, "");
             putStr(buf, "");
         }
-        putAction(buf, 42, "Archive", 0);
+        putAction(buf, 42, "Archive", childFlags);
         for (int id : deferredIds) buf.putInt(ContextMenuModel.KIND_DEFERRED).putInt(id);
-        putAction(buf, 44, "Dark mode", flags);
+        putAction(buf, 44, "Dark mode", flags, checked ? ContextMenuModel.STATE_ON : ContextMenuModel.STATE_OFF);
         buf.flip();
         return buf;
     }
@@ -58,6 +67,25 @@ final class ContextMenuModelTest {
         final ByteBuffer buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION).putInt(1).putInt(1).putInt(id).putInt(1);
         putAction(buf, 43, "Save", 0);
+        buf.flip();
+        return buf;
+    }
+
+    static ByteBuffer reactionStrip() {
+        ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(ContextMenuModel.WIRE_VERSION).putInt(ContextMenuModel.SPEC_FLAG_HAS_ACCESSORIES).putInt(1);
+        buf.position(ContextMenuModel.SPEC_HEADER_WORDS * Integer.BYTES);
+        buf.putInt(77).putInt(ContextMenuModel.ACCESSORY_LOCATION_PREVIEW
+                | (ContextMenuModel.ACCESSORY_EDGE_TOP << 8) | (1 << 24));
+        buf.putFloat(0).putFloat(-8).putInt(ContextMenuModel.ACCESSORY_TRANSITION_NONE);
+        putStr(buf, "");
+        buf.putInt(4);
+        for (int i = 0; i < 3; i++) putAction(buf, i + 1, "Item " + i, 0);
+        buf.putInt(ContextMenuModel.KIND_SUBMENU).putInt(4).putInt(0).putInt(1).putInt(0).putInt(0);
+        putStr(buf, "More");
+        putStr(buf, "");
+        putStr(buf, "");
+        putAction(buf, 5, "Move", 0);
         buf.flip();
         return buf;
     }

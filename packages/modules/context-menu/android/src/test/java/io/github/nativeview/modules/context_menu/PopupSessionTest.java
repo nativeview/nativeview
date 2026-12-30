@@ -3,11 +3,15 @@ package io.github.nativeview.modules.context_menu;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
+import android.graphics.Rect;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.os.Build;
 import android.os.Looper;
 import android.view.Menu;
@@ -47,7 +51,8 @@ import java.util.stream.Collectors;
 @Config(sdk = 34, qualifiers = "w360dp-h800dp-notnight")
 public final class PopupSessionTest {
     private final FakeFrameHost host = new FakeFrameHost();
-    private final NvContextMenuAndroidComponent component = new NvContextMenuAndroidComponent();
+    private View reaction;
+    private final NvContextMenuAndroidComponent component = new NvContextMenuAndroidComponent(id -> id == 77 ? reaction : null);
     private final TestScene scene = new TestScene(8, 1, 1).node(2, 1, 0, 0, 160, 48);
     private final PackedTable menu = scene.table(ContextMenu.KEY, ContextMenu.WORDS, false);
     private final PackedTable visual = scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false);
@@ -101,12 +106,17 @@ public final class PopupSessionTest {
     private int windows() { return windowViews().size(); }
 
     // Exercise MenuPopup's actual item click and subsequent platform dismissal.
-    private void tap(String title) {
+    private View row(String title) {
         ArrayList<View> matches = new ArrayList<>();
         for (View window : windowViews()) window.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
         assertEquals(title, 1, matches.size());
         View row = matches.get(0);
         while (!(row.getParent() instanceof ListView)) row = (View) row.getParent();
+        return row;
+    }
+
+    private void tap(String title) {
+        View row = row(title);
         ListView list = (ListView) row.getParent();
         int position = list.getPositionForView(row);
         assertTrue(list.performItemClick(row, position, list.getItemIdAtPosition(position)));
@@ -216,6 +226,153 @@ public final class PopupSessionTest {
         assertEquals(baseWindows, windows());
         assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION, Event.ACTION,
                 Event.ACTION, Event.WILL_CLOSE, Event.DID_CLOSE);
+    }
+
+    private void update(int depth, int flags, int childFlags, int extra, boolean checked) {
+        host.getResources().put(checked ? 3 : 2,
+                ContextMenuModelTest.popupSpec(depth, flags, childFlags, extra, checked, 7));
+        host.getResourceKinds().put(checked ? 3 : 2, ContextMenu.SPEC_RESOURCE_KIND);
+        menu.set(2, ContextMenu.SPEC, checked ? 3 : 2);
+        apply(false);
+    }
+
+    @Test @Config(sdk = {24, 28, 29, 34, 35})
+    public void liveCheckmarkAndResolvedSiblingKeepTheVisibleSubmenu() {
+        mount(1, false);
+        anchor().performLongClick();
+        openSubmenus(1);
+        View list = (View) row("Archive").getParent();
+        update(1, 0, 0, 0, true);
+        assertTrue(popup().getMenu().getItem(2).isChecked());
+        assertSame(list, row("Archive").getParent());
+        resolve(false);
+        assertEquals("Save", popup().getMenu().getItem(1).getTitle());
+        assertSame(list, row("Archive").getParent());
+        tap("Archive");
+        assertEquals(baseWindows, windows());
+        assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION,
+                Event.WILL_CLOSE, Event.DID_CLOSE);
+    }
+
+    @Test @Config(sdk = {24, 28, 29, 34, 35})
+    public void repeatedKeepPresentedActionStaysInTheSameSubmenuUntilDismissed() {
+        mount(1, false);
+        update(1, 0, ContextMenuModel.ATTR_KEEPS_PRESENTED, 0, false);
+        anchor().performLongClick();
+        openSubmenus(1);
+        View list = (View) row("Archive").getParent();
+        tap("Archive");
+        assertSame(list, row("Archive").getParent());
+        tap("Archive");
+        assertSame(list, row("Archive").getParent());
+        dismiss();
+        assertEquals(baseWindows, windows());
+        assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION, Event.ACTION,
+                Event.WILL_CLOSE, Event.DID_CLOSE);
+    }
+
+    @Test @Config(sdk = {24, 28, 29, 34, 35})
+    public void keepPresentedAndLiveCheckmarkPreserveExactScrollOffset() {
+        mount(0, false);
+        int keep = ContextMenuModel.ATTR_KEEPS_PRESENTED;
+        update(0, keep, 0, 37, false);
+        anchor().performLongClick();
+        ListView list = (ListView) row("Row 0").getParent();
+        list.setSelection(39);
+        windows();
+        int first = list.getFirstVisiblePosition();
+        assertTrue(first > 0);
+        int offset = list.getChildAt(0).getTop();
+        onAction(() -> update(0, keep, 0, 37, true));
+        tap("Dark mode");
+        assertSame(list, row("Dark mode").getParent());
+        assertTrue(popup().getMenu().getItem(39).isChecked());
+        assertEquals(first, list.getFirstVisiblePosition());
+        assertEquals(offset, list.getChildAt(0).getTop());
+        popup().dismiss();
+        assertEquals(baseWindows, windows());
+        assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION,
+                Event.WILL_CLOSE, Event.DID_CLOSE);
+    }
+
+    @Test @Config(sdk = {24, 28, 29, 34, 35})
+    public void backAndOutsideTapAfterKeepPresentedEachCloseExactlyOnce() {
+        mount(0, false, ContextMenuModel.ATTR_KEEPS_PRESENTED);
+        for (boolean back : new boolean[]{true, false}) {
+            host.getRings().clear();
+            anchor().performLongClick();
+            tap("Dark mode");
+            View decor = row("Dark mode").getRootView();
+            if (back) {
+                decor.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK));
+                decor.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK));
+            } else {
+                MotionEvent ev = MotionEvent.obtain(0, 1, MotionEvent.ACTION_OUTSIDE, -1, -1, 0);
+                decor.dispatchTouchEvent(ev);
+                ev.recycle();
+            }
+            assertEquals(baseWindows, windows());
+            assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION,
+                    Event.WILL_CLOSE, Event.DID_CLOSE);
+        }
+    }
+
+    private static Rect bounds(View child) {
+        View decor = child.getRootView();
+        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) decor.getLayoutParams();
+        return new Rect(lp.x, lp.y, lp.x + decor.getWidth(), lp.y + decor.getHeight());
+    }
+
+    private void mountWithStrip() {
+        mount(0, false);
+        reaction = new View(root.getContext());
+        root.addView(reaction, new FrameLayout.LayoutParams(220, 44));
+        host.getResources().put(2, ContextMenuModelTest.reactionStrip());
+        host.getResourceKinds().put(2, ContextMenu.SPEC_RESOURCE_KIND);
+        menu.set(2, ContextMenu.SPEC, 2);
+        apply(false);
+        windows();
+    }
+
+    @Test @Config(sdk = {24, 28, 29, 34, 35}, qualifiers = "w360dp-h800dp-mdpi")
+    public void submenuStaysAnchoredAcrossSceneChildReconciliation() {
+        mountWithStrip();
+        anchor().setTranslationY(640f);
+        anchor().performLongClick();
+        Rect original = bounds(row("Item 0"));
+        scene.node(3, 2, 0, 0, 100, 40);
+        scene.setFrameId(scene.getFrameId() + 1);
+        apply(false);
+        tap("More");
+        Rect child = bounds(row("Move"));
+        assertEquals("submenu stays above the strip at " + original + ", found " + child,
+                original.bottom, child.bottom);
+        dismiss();
+        assertEquals(baseWindows, windows());
+    }
+
+    @Test @Config(sdk = {24, 28, 29, 34, 35}, qualifiers = "w360dp-h800dp-mdpi")
+    public void reactionStripClearsThePopupAtTopMiddleAndBottom() {
+        mountWithStrip();
+        Rect frame = new Rect();
+        anchor().getWindowVisibleDisplayFrame(frame);
+        for (int y : new int[]{frame.top + 16, frame.centerY(), frame.bottom - 72}) {
+            int[] loc = new int[2];
+            anchor().getLocationOnScreen(loc);
+            anchor().setTranslationY(anchor().getTranslationY() + y - loc[1]);
+            anchor().performLongClick();
+            assertEquals(baseWindows + 2, windows());
+            Rect popup = bounds(row("Item 0"));
+            Rect strip = bounds(reaction);
+            String at = "anchor=" + y + ", frame=" + frame + ", popup=" + popup + ", strip=" + strip;
+            assertEquals(at, 44, strip.height());
+            assertTrue(at, frame.contains(strip) && !popup.isEmpty());
+            assertEquals(at, y > frame.centerY(), popup.top < y);
+            assertFalse(at, Rect.intersects(strip, popup));
+            popup().dismiss();
+            assertEquals(baseWindows, windows());
+            assertSame(root, reaction.getParent());
+        }
     }
 
     private void replaceSpec(int depth, int... deferredIds) {
