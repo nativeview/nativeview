@@ -385,7 +385,7 @@ pub fn find_capture_target_in_chain(
 ///   capture was just acquired.
 pub fn resolve_pointerdown_dispatch(
     st: &WebEventState,
-    mut chain_ids: impl Iterator<Item = NodeId> + Clone,
+    chain_ids: impl Iterator<Item = NodeId>,
     active_cap: Option<NodeId>,
     newly_captured: bool,
     button: i16,
@@ -398,11 +398,7 @@ pub fn resolve_pointerdown_dispatch(
             .has_active_of::<Interaction>(InteractionEvent::PointerDown)
             .then_some((cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE));
     }
-    let target_id = chain_ids.clone().next()?;
-    let listens = chain_ids.any(|id| st.listens::<Interaction>(id, InteractionEvent::PointerDown));
-    if !listens {
-        return None;
-    }
+    let target_id = interaction_target(st, chain_ids, InteractionEvent::PointerDown)?;
     let extra = if newly_captured {
         EventFlags::CAPTURE
     } else {
@@ -411,17 +407,27 @@ pub fn resolve_pointerdown_dispatch(
     Some((target_id, extra))
 }
 
-/// Resolves the target [`NodeId`] for a non-bubbling W3C `focus` / `blur` event from an
-/// innermost-first `data-nv-id` chain. Only the owning target node (`chain.first()`) receives
-/// `Focus` / `Blur`, matching `ReactiveSurface` and every native host.
-#[inline]
-pub fn resolve_focus_dispatch(
+fn interaction_target(
     st: &WebEventState,
     mut chain_ids: impl Iterator<Item = NodeId>,
     event: InteractionEvent,
 ) -> Option<NodeId> {
-    let target_id = chain_ids.next()?;
-    st.listens::<Interaction>(target_id, event).then_some(target_id)
+    let target = chain_ids.next()?;
+    std::iter::once(target)
+        .chain(chain_ids)
+        .any(|id| st.listens::<Interaction>(id, event))
+        .then_some(target)
+}
+
+/// Ancestors can subscribe to observe focus within a subtree. Keep the innermost
+/// target so ordinary `Focus` and `Blur` handlers still receive only their own events.
+#[inline]
+pub fn resolve_focus_dispatch(
+    st: &WebEventState,
+    chain_ids: impl Iterator<Item = NodeId>,
+    event: InteractionEvent,
+) -> Option<NodeId> {
+    interaction_target(st, chain_ids, event)
 }
 
 /// Resolves the target [`NodeId`] for a non-bubbling DOM `scroll` / `scrollsnapchange` / `prepare`
@@ -594,5 +600,37 @@ pub fn resolve_anchor_click(
         AnchorClickDisposition::InterceptAndPress
     } else {
         AnchorClickDisposition::BrowserAndPress
+    }
+}
+
+#[test]
+fn resolve_focus_dispatch_preserves_the_descendant_target_for_ancestor_listeners() {
+    use nativeview_abi::EventSet;
+    use InteractionEvent::{Blur, Focus};
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut state = WebEventState::new();
+    let mut tx = store.tx();
+    let root = tx.create();
+    let track = tx.create();
+    let link = tx.create();
+    tx.set_children(NodeId::ROOT, &[root]);
+    tx.set_children(root, &[track]);
+    tx.set_children(track, &[link]);
+    tx.edit::<Interaction>(link).focusable(true);
+    tx.commit_into(&mut changes);
+
+    for (event, other) in [(Focus, Blur), (Blur, Focus)] {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(root).listeners(EventSet::one(event));
+        tx.commit_into(&mut changes);
+        state.sync(&store, &changes, |_, _, _| {});
+        let resolve = |chain: &[NodeId], kind| resolve_focus_dispatch(&state, chain.iter().copied(), kind);
+        assert_eq!(resolve(&[link, track, root], event), Some(link));
+        assert_eq!(resolve(&[root], event), Some(root));
+        assert_eq!(resolve(&[link, track, root], other), None);
+        assert_eq!(resolve(&[link, track], event), None);
+        assert_eq!(resolve(&[], event), None);
     }
 }
