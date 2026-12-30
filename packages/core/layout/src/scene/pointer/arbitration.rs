@@ -13,7 +13,7 @@ use nativeview_engine::ext::gesture::{CoreRecognizer, PointerSample};
 use nativeview_engine::tracker::PointerKey;
 use nativeview_store::NodeStore;
 
-use super::engine::{EngineRequests, GestureEngine, GestureEngineCx};
+use super::engine::{EngineRequests, GestureEngine, GestureEngineCx, PointerClaim};
 use super::resolve::Emit;
 use super::{PointerProbe, PointerResolution};
 use crate::scene::{LaidOutScene, ScrollGestureEnd};
@@ -102,12 +102,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         let opening = (p.phase == InteractionEvent::PointerDown).then_some(p.key);
         self.apply_engine_cancels(store, ev.surface(), p.timestamp, &requests, out, r);
-        self.apply_engine_take_overs(store, ev.surface(), &requests, |k| Some(k) != opening, out, r);
+        self.apply_engine_claims(store, ev.surface(), &requests, |k| Some(k) != opening, out, r);
         opening.map(|_| requests)
     }
 
     /// The requests of a `Down` once the core opened its slot and arena: the cancels again (they
-    /// reach the new arena), then the takeover of the new contact.
+    /// reach the new arena), then any claim on the new contact.
     pub(super) fn finish_engine_requests(
         &mut self,
         store: &NodeStore,
@@ -119,7 +119,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) {
         if let Some(requests) = requests {
             self.apply_engine_cancels(store, surface, p.timestamp, &requests, out, r);
-            self.apply_engine_take_overs(store, surface, &requests, |k| k == p.key, out, r);
+            self.apply_engine_claims(store, surface, &requests, |k| k == p.key, out, r);
         }
     }
 
@@ -153,7 +153,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) {
         if !requests.is_empty() {
             self.apply_engine_cancels(store, surface, ts, requests, out, r);
-            self.apply_engine_take_overs(store, surface, requests, |_| true, out, r);
+            self.apply_engine_claims(store, surface, requests, |_| true, out, r);
         }
     }
 
@@ -169,8 +169,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// Scroll drags yield (pending ones reject, running ones end without momentum) and the named
-    /// pointers' pending long-press menus reject.
+    /// Scroll drags yield (pending ones reject, running ones end without momentum).
     fn apply_engine_cancels(
         &mut self,
         store: &NodeStore,
@@ -180,26 +179,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         out: &mut EventBatchBuf,
         r: &mut PointerResolution,
     ) {
+        if !req.cancel_scroll {
+            return;
+        }
         let mut ended_scroll = false;
         let (keys, n) = self.gestures.keys();
         for &key in &keys[..n] {
-            let scrolling = self.gestures.get(key).is_some_and(|a| a.scrolling());
-            let mut d = Default::default();
-            if req.cancel_scroll && scrolling {
-                // The pointer stays blocked (the app saw `pointercancel`) until it ends.
-                ended_scroll |= self.gestures.end(key).is_some();
-            } else if let Some(a) = self.gestures.get_mut(key) {
-                if req.cancel_scroll {
-                    d = a.reject_kind(CoreRecognizer::ScrollDrag);
+            if let Some(arena) = self.gestures.get_mut(key) {
+                if arena.scrolling() {
+                    // The pointer stays blocked (the app saw `pointercancel`) until it ends.
+                    ended_scroll |= self.gestures.end(key).is_some();
+                } else {
+                    let _ = arena.reject_kind(CoreRecognizer::ScrollDrag);
                 }
-                if req.cancelled_menus().contains(&key) {
-                    let m = a.reject_kind(CoreRecognizer::ContextMenu);
-                    d.tap_rejected |= m.tap_rejected;
-                }
-            }
-            if d.tap_rejected {
-                let _ = self.interaction.clear_active_of(key);
-                self.sync_tracker(store, r);
             }
         }
         if ended_scroll {
@@ -207,10 +199,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
     }
 
-    /// The engine owns the requested pointers `take` selects: their core arenas drop (a running
-    /// scroll drag ends without momentum) and the app gets `pointercancel`, then the core swallows
-    /// their samples until they end.
-    fn apply_engine_take_overs(
+    /// Apply the strongest request for each selected pointer. Only an engine takeover
+    /// blocks the contact and dispatches `pointercancel` to the app.
+    fn apply_engine_claims(
         &mut self,
         store: &NodeStore,
         surface: SurfaceId,
@@ -220,7 +211,27 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         r: &mut PointerResolution,
     ) {
         let truncated = Cell::new(false);
-        for &(key, timestamp) in req.take_overs().iter().filter(|(k, _)| take(*k)) {
+        for &(key, claim) in req.claims().iter().filter(|(k, _)| take(*k)) {
+            let timestamp = match claim {
+                PointerClaim::CancelMenu => {
+                    if let Some(arena) = self.gestures.get_mut(key) {
+                        let _ = arena.reject_kind(CoreRecognizer::ContextMenu);
+                    }
+                    continue;
+                }
+                PointerClaim::AppDrag => {
+                    if !self.gestures.get(key).is_some_and(|a| a.taken_over()) {
+                        let _ = self.gestures.end(key);
+                        if self.interaction.active_key() == Some(key) {
+                            self.interaction.reset_click_count();
+                            let _ = self.interaction.clear_active_of(key);
+                            self.sync_tracker(store, r);
+                        }
+                    }
+                    continue;
+                }
+                PointerClaim::TakeOver(timestamp) => timestamp,
+            };
             if self.gestures.end(key).is_some_and(|a| a.scrolling()) {
                 self.end_cancelled_scroll(store, surface, timestamp, out, r);
             }

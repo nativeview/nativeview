@@ -296,6 +296,17 @@ impl GestureEngineState {
             return;
         }
         let claim = inst.rec.claim();
+        // A hold can be the activation step of an app-driven drag. Let that contact
+        // keep its pointer stream and retire only its own pending host gestures.
+        if claim == Claim::PointersAndMenu
+            && inst.filter.kinds == crate::PointerKinds::TOUCH
+            && count(inst.ptrs) == 1
+            && let Some(node) = &self.nodes[inst.node as usize]
+            && let Some((_, contact)) = self.pointers.iter(inst.ptrs).next()
+            && cx.host.try_app_drag(node.id, contact.key)
+        {
+            return;
+        }
         let scroll = claim == Claim::PointersAndScroll
             || self
                 .pointers

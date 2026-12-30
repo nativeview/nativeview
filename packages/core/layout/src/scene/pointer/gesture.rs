@@ -32,7 +32,7 @@ use super::arbitration::TakenBy;
 use super::resolve::Emit;
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
 use crate::scene::{LaidOutScene, ScrollGestureEnd, ScrollInputKind, ScrollTouchPhase};
-use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
+use crate::StoreLayoutEngine;
 
 #[inline]
 const fn ms(ts: TimestampUs) -> u64 {
@@ -156,15 +156,14 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return;
         };
         let (mut touch_action, mut scroll, mut menu) = (TouchAction::AUTO, None, None);
-        let mut cur = hit;
-        for rank in 0..MAX_TREE_DEPTH {
+        for (rank, cur) in self.overlays.scroll_chain(store, hit).enumerate() {
             if scroll.is_none() {
                 if let Some(i) = store.try_row::<Interaction>(cur) {
                     touch_action &= i.touch_action();
                 }
-                if store.has::<Scroll>(cur) {
-                    let two_d = self.scroll_axes_allow(store, cur) == (true, true);
-                    scroll = Some((cur, rank, touch_action.pan_axes(), two_d));
+                let (ax, ay) = self.scroll_axes_allow(store, cur);
+                if ax || ay {
+                    scroll = Some((cur, rank, touch_action.pan_axes(), ax && ay));
                 }
             }
             if menu.is_none()
@@ -173,9 +172,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             {
                 menu = Some((cur, rank));
             }
-            match store.parent(cur) {
-                Some(parent) if parent != cur => cur = parent,
-                _ => break,
+            if scroll.is_some() && menu.is_some() {
+                break;
             }
         }
         let scroll = scroll.filter(|&(_, _, (x, y), _)| x || y);
@@ -207,12 +205,29 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         p: &PointerProbe,
         r: &mut PointerResolution,
     ) -> bool {
-        let Some(mut a) = self.gestures.get(p.key).copied() else {
+        let Some(arena) = self.gestures.get(p.key) else {
             return false;
         };
-        let start = a.members().iter().find(|m| m.kind == CoreRecognizer::ScrollDrag).map(|m| m.node);
+        let mut a = *arena;
         let d = a.on_move([p.x, p.y], p.timestamp, |dx, dy| {
-            start.is_some_and(|s| self.scroll_chain_can_consume(store, s, dx, dy))
+            // The arena calls this once, for the allowed dominant axis at slop. An app can
+            // further restrict touch-action while a hold is pending. Never retarget a drag
+            // to a new hit, even when the pressed row was recycled before this move.
+            let node = |kind| arena.members().iter().find(|m| m.kind == kind).map(|m| m.node);
+            let Some(scroller) = node(CoreRecognizer::ScrollDrag) else {
+                return false;
+            };
+            let hit = node(CoreRecognizer::Tap).filter(|&n| store.is_connected(n)).unwrap_or(scroller);
+            let axis = if dx != 0.0 { TouchAction::PAN_X } else { TouchAction::PAN_Y };
+            for id in self.overlays.scroll_chain(store, hit) {
+                if store.try_row::<Interaction>(id).is_some_and(|i| !i.touch_action().contains(axis)) {
+                    return false;
+                }
+                if id == scroller {
+                    return self.scroll_chain_can_consume(store, scroller, dx, dy);
+                }
+            }
+            false
         });
         self.store_arena(a);
         self.apply_arena_decision(store, em, out, d, r)
@@ -320,7 +335,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         kind: PointerType,
         scroller: NodeId,
     ) -> Option<nativeview_engine::tracker::PointerSlot> {
-        if !store.is_connected(scroller) || !store.has::<Scroll>(scroller) {
+        if !store.is_connected(scroller) || !self.is_scroll_container(store, scroller) {
             return None;
         }
         self.interaction
@@ -332,7 +347,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     && !s.claimed
                     && !self.gestures.get(s.key).is_some_and(|a| a.taken_over())
                     && !s.last_target.is_null()
-                    && nativeview_engine::is_within_subtree(store, s.last_target, scroller)
+                    && self.overlays.scroll_chain(store, s.last_target).any(|id| id == scroller)
             })
             .copied()
     }

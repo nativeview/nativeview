@@ -18,10 +18,9 @@ use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{
     CoreRecognizer, PointerPhase, PointerSample, TrackpadSample,
 };
-use nativeview_engine::tracker::{PointerKey, PointerType, MAX_ACTIVE_POINTERS};
+use nativeview_engine::tracker::{PointerKey, MAX_ACTIVE_POINTERS};
 use nativeview_layout::{GestureEngine, GestureEngineCx};
-use nativeview_store::{NodeStore, TableSlot};
-use nativeview_tables::tables::Scroll;
+use nativeview_store::{NodeStore, TableSlot, MAX_TREE_DEPTH};
 
 /// Factory function constructing the default [`GestureEngine`] for new non-headless runtimes.
 pub type DefaultGestureEngineFactory = fn() -> Box<dyn GestureEngine>;
@@ -58,11 +57,7 @@ pub(crate) fn create_default_gesture_engine() -> Box<dyn GestureEngine> {
 #[derive(Debug, Clone, Copy)]
 struct ActiveContact {
     key: PointerKey,
-    start_x: f32,
-    start_y: f32,
-    down_target: NodeId,
     gesture_node: NodeId,
-    arbitrated: bool,
 }
 
 /// Built-in zero-allocation Stage 2 [`GestureEngine`] installed by default in `libnv_runtime`.
@@ -73,12 +68,11 @@ struct ActiveContact {
 ///   arbitrates cleanly against pending host scrolling:
 ///   - Multi-touch (2+ active contacts targeting a gesture node) cancels core scroll drag so
 ///     pinch/rotate/two-finger gestures are never stolen by scroll containers.
-///   - Single-contact movement past `settings.slop_dp` while scroll is pending cancels the scroll
-///     drag when the gesture target sits at or inside the nearest scroll container.
+///   - The core arena decides single-contact panning from the live `touch-action` chain at
+///     slop. A gesture row alone (for example a pending long press) claims no movement.
 ///   - Trackpad `Magnify` / `Rotate` over a gesture target cancels pending scroll drag.
 #[derive(Debug, Clone)]
 pub struct DefaultGestureEngine {
-    settings: NvGestureSettings,
     contacts: [Option<ActiveContact>; MAX_ACTIVE_POINTERS],
     cached_store_id: u64,
     cached_gesture_slot: Option<TableSlot>,
@@ -94,7 +88,6 @@ impl DefaultGestureEngine {
     /// Creates a new idle [`DefaultGestureEngine`].
     pub const fn new() -> Self {
         Self {
-            settings: NvGestureSettings::DEFAULT,
             contacts: [None; MAX_ACTIVE_POINTERS],
             cached_store_id: 0,
             cached_gesture_slot: None,
@@ -138,41 +131,10 @@ impl DefaultGestureEngine {
 
     #[inline]
     fn nearest_gesture_node(store: &NodeStore, slot: TableSlot, start: NodeId) -> Option<NodeId> {
-        let mut cur = Some(start);
-        let mut depth = 0usize;
-        while let Some(id) = cur {
-            if depth >= 256 || !store.is_live(id) {
-                break;
-            }
-            if store.has_slot(id, slot) {
-                return Some(id);
-            }
-            cur = store.parent(id).filter(|&p| p != id);
-            depth += 1;
-        }
-        None
-    }
-
-    /// Returns `true` when `gesture_node` is at or inside the nearest scroll container on the
-    /// ancestor chain from `start` (so the gesture node has priority over outer scrolling).
-    #[inline]
-    fn gesture_precedes_scroll(store: &NodeStore, start: NodeId, gesture_node: NodeId) -> bool {
-        let mut cur = Some(start);
-        let mut depth = 0usize;
-        while let Some(id) = cur {
-            if depth >= 256 || !store.is_live(id) {
-                break;
-            }
-            if id == gesture_node {
-                return true;
-            }
-            if store.has::<Scroll>(id) {
-                return false;
-            }
-            cur = store.parent(id).filter(|&p| p != id);
-            depth += 1;
-        }
-        false
+        core::iter::successors(Some(start), |&id| store.parent(id).filter(|&p| p != id))
+            .take(MAX_TREE_DEPTH)
+            .take_while(|&id| store.is_live(id))
+            .find(|&id| store.has_slot(id, slot))
     }
 
     #[inline]
@@ -181,11 +143,8 @@ impl DefaultGestureEngine {
     }
 
     #[inline]
-    fn find_contact_mut(&mut self, key: PointerKey) -> Option<&mut ActiveContact> {
-        self.contacts
-            .iter_mut()
-            .flatten()
-            .find(|c| c.key == key)
+    fn has_contact(&self, key: PointerKey) -> bool {
+        self.contacts.iter().flatten().any(|c| c.key == key)
     }
 
     #[inline]
@@ -207,9 +166,7 @@ impl DefaultGestureEngine {
 }
 
 impl GestureEngine for DefaultGestureEngine {
-    fn set_settings(&mut self, settings: NvGestureSettings) {
-        self.settings = settings;
-    }
+    fn set_settings(&mut self, _: NvGestureSettings) {}
 
     fn on_pointer(
         &mut self,
@@ -227,7 +184,7 @@ impl GestureEngine for DefaultGestureEngine {
                 self.prune_stale_contacts(cx.store, slot);
                 // Mouse chorded buttons: secondary press while primary is already active must
                 // not clobber the active drag origin or target.
-                if sample.key == PointerKey::MOUSE && self.find_contact_mut(sample.key).is_some() {
+                if sample.key == PointerKey::MOUSE && self.has_contact(sample.key) {
                     return;
                 }
                 if !sample.x.is_finite() || !sample.y.is_finite() {
@@ -242,14 +199,7 @@ impl GestureEngine for DefaultGestureEngine {
                 let Some(gesture_node) = Self::nearest_gesture_node(cx.store, slot, target) else {
                     return;
                 };
-                self.insert_contact(ActiveContact {
-                    key: sample.key,
-                    start_x: sample.x,
-                    start_y: sample.y,
-                    down_target: target,
-                    gesture_node,
-                    arbitrated: false,
-                });
+                self.insert_contact(ActiveContact { key: sample.key, gesture_node });
                 // Multi-touch on a gesture node immediately yields core scroll drag.
                 if self.active_count() >= 2 {
                     cx.request_cancel_scroll();
@@ -258,43 +208,7 @@ impl GestureEngine for DefaultGestureEngine {
             PointerPhase::Move => {
                 let slot = self.gesture_slot(cx.store);
                 self.prune_stale_contacts(cx.store, slot);
-                let raw_slop = match sample.key.kind {
-                    PointerType::Mouse => self.settings.mouse_drag_slop_px,
-                    _ => self.settings.touch_slop_dp,
-                };
-                let slop = if raw_slop.is_finite() && raw_slop > 0.0 {
-                    raw_slop
-                } else {
-                    match sample.key.kind {
-                        PointerType::Mouse => NvGestureSettings::DEFAULT.mouse_drag_slop_px,
-                        _ => NvGestureSettings::DEFAULT.touch_slop_dp,
-                    }
-                };
-                let active_multi = self.active_count() >= 2;
-                let Some(contact) = self.find_contact_mut(sample.key) else {
-                    return;
-                };
-                if active_multi {
-                    contact.arbitrated = true;
-                    cx.request_cancel_scroll();
-                    return;
-                }
-                if contact.arbitrated {
-                    return;
-                }
-                let dx = sample.x - contact.start_x;
-                let dy = sample.y - contact.start_y;
-                if !dx.is_finite() || !dy.is_finite() || dx * dx + dy * dy <= slop * slop {
-                    return;
-                }
-                let gesture_node = contact.gesture_node;
-                let start = contact.down_target;
-                if cx
-                    .core_arena(sample.key)
-                    .is_some_and(|a| a.scroll_pending)
-                    && Self::gesture_precedes_scroll(cx.store, start, gesture_node)
-                {
-                    contact.arbitrated = true;
+                if self.active_count() >= 2 && self.has_contact(sample.key) {
                     cx.request_cancel_scroll();
                 }
             }

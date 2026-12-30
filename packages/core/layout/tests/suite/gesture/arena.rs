@@ -10,7 +10,7 @@ use nativeview_abi::{
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_layout::PointerOutcomeFlags as O;
 use nativeview_store::ChangeSet;
-use nativeview_tables::tables::{Interaction, Scroll, ScrollAxes, TouchAction};
+use nativeview_tables::tables::{Interaction, Overflow, Overlay, OverlayFlags, OverlayLayer, Scroll, ScrollAxes, TouchAction, Visual};
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
 
 use InteractionEvent::{
@@ -83,6 +83,96 @@ fn nested_scroll_is_decided_once_by_the_dominant_axis() {
     assert_eq!(f.offset(f.list), (0.0, 22.0));
     assert_eq!(f.offset(f.carousel).0, x);
     f.touch(Up, 132, 200.0, 120.0);
+}
+
+/// Turn the list's first row into a nested viewport. Use the resolved origin for a top-layer hit.
+fn nested_viewport(overlay: bool, overflow: Option<Overflow>) -> (Fx, f32, f32) {
+    let mut f = Fx::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = f.store.tx();
+    tx.edit::<Interaction>(f.list).listeners(listeners());
+    if let Some(overflow) = overflow {
+        tx.edit::<Visual>(f.button).overflow_y(overflow);
+        let content = boxed(&mut tx, 0.0, 0.0, 300.0, 400.0);
+        tx.set_children(f.button, &[content]);
+    }
+    if overlay {
+        tx.edit::<Overlay>(f.button).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+    }
+    tx.commit_into(&mut changes);
+    f.scene.commit_frame(&f.store, &changes);
+    assert!(!f.store.has::<Scroll>(f.button));
+    let (x, y) = if overlay {
+        let popover = f.scene.resolved_overlay(f.button).expect("open popover");
+        (popover.origin_x, popover.origin_y)
+    } else {
+        (0.0, 0.0)
+    };
+    (f, x + 50.0, y + 80.0)
+}
+
+fn drag_nested_viewport(overlay: bool, overflow: Option<Overflow>, expected: f32) {
+    let (mut f, x, y) = nested_viewport(overlay, overflow);
+    f.touch(Down, 0, x, y);
+    assert!(f.kinds().contains(&(Some(Down), f.button)));
+    let moved = f.touch(Move, 16, x, y - 60.0);
+    f.touch(Up, 32, x, y - 60.0);
+    assert_eq!((f.offset(f.button).1, f.offset(f.list).1), (expected, 0.0));
+    assert_eq!(moved.outcome.contains(O::CONSUMED), expected > 0.0);
+}
+
+#[test]
+fn drag_scrolls_overflow_only_row_before_its_list() {
+    for overflow in [Overflow::Auto, Overflow::Scroll] {
+        drag_nested_viewport(false, Some(overflow), 52.0);
+    }
+}
+
+#[test]
+fn drag_scrolls_the_open_popover_itself() {
+    drag_nested_viewport(true, Some(Overflow::Auto), 52.0);
+}
+
+#[test]
+fn drag_in_a_static_popover_never_scrolls_the_background() {
+    drag_nested_viewport(true, None, 0.0);
+}
+
+#[test]
+fn long_press_in_a_popover_never_opens_the_background_menu() {
+    let (mut f, x, y) = nested_viewport(true, None);
+    f.touch(Down, 0, x, y);
+    f.tick(0);
+    assert!(!f.tick(600).outcome.contains(O::CONSUMED));
+    assert!(!f.kinds().contains(&(Some(ContextMenu), f.list)));
+    f.touch(Up, 610, x, y);
+}
+
+#[test]
+fn overflow_only_scroller_hands_off_to_a_second_finger() {
+    let (mut f, x, y) = nested_viewport(true, Some(Overflow::Auto));
+    f.touch(Down, 0, x, y);
+    f.touch(Move, 16, x, y - 20.0);
+    f.send(Down, NV_POINTER_TYPE_TOUCH, 4, 24, x, y);
+    f.touch(Up, 32, x, y - 20.0);
+    f.send(Move, NV_POINTER_TYPE_TOUCH, 4, 48, x, y - 30.0);
+    assert_eq!((f.offset(f.button).1, f.offset(f.list).1), (42.0, 0.0));
+    f.send(Up, NV_POINTER_TYPE_TOUCH, 4, 64, x, y - 30.0);
+}
+
+#[test]
+fn background_scroll_cannot_take_a_second_finger_inside_a_popover() {
+    let (mut f, x, y) = nested_viewport(true, None);
+    f.touch(Down, 0, 50.0, 280.0);
+    f.touch(Move, 16, 50.0, 260.0);
+    assert_eq!(f.offset(f.list).1, 12.0);
+    f.send(Down, NV_POINTER_TYPE_TOUCH, 4, 24, x, y);
+    assert!(f.kinds().contains(&(Some(Down), f.button)));
+    f.touch(Up, 32, 50.0, 260.0);
+    assert!(!f.kinds().contains(&(Some(Cancel), f.button)));
+    f.send(Move, NV_POINTER_TYPE_TOUCH, 4, 48, x, y - 30.0);
+    assert_eq!(f.offset(f.list).1, 12.0);
+    f.send(Up, NV_POINTER_TYPE_TOUCH, 4, 64, x, y - 30.0);
 }
 
 #[test]

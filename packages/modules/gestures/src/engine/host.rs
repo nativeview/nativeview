@@ -27,6 +27,11 @@ pub trait GestureHost {
     fn cancel_scroll(&mut self);
     /// Contact `key`'s pending long-press context menu yields.
     fn cancel_context_menu(&mut self, key: PointerKey);
+    /// Offers a single touch hold to an app that drives its own drag on `node`. Returning
+    /// true retires the host's pending gestures but keeps pointer delivery with the app.
+    fn try_app_drag(&mut self, _node: NodeId, _key: PointerKey) -> bool {
+        false
+    }
     /// The engine owns contact `key` from `timestamp` on: the app gets `pointercancel`.
     fn take_over(&mut self, key: PointerKey, timestamp: TimestampUs);
 }

@@ -411,10 +411,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) -> bool {
         let primary = self.primary_of(p.key);
         let em = em.with(p.key, primary);
+        // A claim from the previous sample must settle before this move can cross slop.
+        let cap = self.settle_capture(store, &em, out);
         if self.arena_move(store, &em, out, p, r) {
             return false;
         }
-        if let Some(cap) = self.settle_capture(store, &em, out) {
+        if let Some(cap) = cap {
             cap.report(r);
             em.push(out, InteractionEvent::PointerMove, cap.node, cap.flags());
             return false;

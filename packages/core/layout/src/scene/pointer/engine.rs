@@ -10,6 +10,8 @@
 //!   rejects, a running one ends without momentum), e.g. when a two-finger pinch activates;
 //! - [`GestureEngineCx::request_cancel_context_menu`]: the pointer's pending long-press menu
 //!   rejects (an engine long press won);
+//! - [`GestureEngineCx::request_app_drag`]: the app keeps the pointer, while the core drops
+//!   its pending tap, scroll and menu;
 //! - [`GestureEngineCx::request_take_over`]: the engine owns the pointer from now on: its core
 //!   arena is dropped and the app gets W3C `pointercancel`, then no more samples until it ends.
 //!
@@ -72,30 +74,46 @@ pub struct CoreArenaView {
     pub taken_over: bool,
 }
 
+/// A pointer can have only one owner. A simultaneous recognizer taking the stream
+/// supersedes an app drag, and either claim already includes menu cancellation.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) enum PointerClaim {
+    #[default]
+    CancelMenu,
+    AppDrag,
+    TakeOver(TimestampUs),
+}
+
 /// Arbitration requests an engine leaves on its [`GestureEngineCx`].
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct EngineRequests {
     pub(crate) cancel_scroll: bool,
-    take_over: [(PointerKey, TimestampUs); MAX_ACTIVE_POINTERS],
-    take_over_len: u8,
-    cancel_menu: [PointerKey; MAX_ACTIVE_POINTERS],
-    cancel_menu_len: u8,
+    claims: [(PointerKey, PointerClaim); MAX_ACTIVE_POINTERS],
+    len: u8,
 }
 
 impl EngineRequests {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
-        !self.cancel_scroll && self.take_over_len == 0 && self.cancel_menu_len == 0
+        !self.cancel_scroll && self.len == 0
     }
 
     #[inline]
-    pub(crate) fn take_overs(&self) -> &[(PointerKey, TimestampUs)] {
-        &self.take_over[..self.take_over_len as usize]
+    pub(super) fn claims(&self) -> &[(PointerKey, PointerClaim)] {
+        &self.claims[..self.len as usize]
     }
 
-    #[inline]
-    pub(crate) fn cancelled_menus(&self) -> &[PointerKey] {
-        &self.cancel_menu[..self.cancel_menu_len as usize]
+    fn claim(&mut self, key: PointerKey, claim: PointerClaim) {
+        use PointerClaim::{AppDrag, CancelMenu, TakeOver};
+        let len = self.len as usize;
+        if let Some((_, current)) = self.claims[..len].iter_mut().find(|(k, _)| *k == key) {
+            if matches!((*current, claim), (CancelMenu, _) | (AppDrag, TakeOver(_))) {
+                *current = claim;
+            }
+        } else if let Some(slot) = self.claims.get_mut(len) {
+            *slot = (key, claim);
+            self.len += 1;
+        }
     }
 }
 
@@ -152,20 +170,18 @@ impl<'a> GestureEngineCx<'a> {
 
     /// Pointer `key`'s pending long-press context menu rejects.
     pub fn request_cancel_context_menu(&mut self, key: PointerKey) {
-        let r = &mut self.requests;
-        if !r.cancelled_menus().contains(&key) && (r.cancel_menu_len as usize) < MAX_ACTIVE_POINTERS {
-            r.cancel_menu[r.cancel_menu_len as usize] = key;
-            r.cancel_menu_len += 1;
-        }
+        self.requests.claim(key, PointerClaim::CancelMenu);
+    }
+
+    /// The app continues a recognized drag using pointer events. Retire this contact's
+    /// pending gestures and press feedback while preserving capture and event delivery.
+    pub fn request_app_drag(&mut self, key: PointerKey) {
+        self.requests.claim(key, PointerClaim::AppDrag);
     }
 
     /// The engine owns pointer `key` from event time `timestamp` on: its core arena is dropped and
     /// the app gets `pointercancel` (and `lostpointercapture`), then nothing until it ends.
     pub fn request_take_over(&mut self, key: PointerKey, timestamp: TimestampUs) {
-        let r = &mut self.requests;
-        if !r.take_overs().iter().any(|(k, _)| *k == key) && (r.take_over_len as usize) < MAX_ACTIVE_POINTERS {
-            r.take_over[r.take_over_len as usize] = (key, timestamp);
-            r.take_over_len += 1;
-        }
+        self.requests.claim(key, PointerClaim::TakeOver(timestamp));
     }
 }

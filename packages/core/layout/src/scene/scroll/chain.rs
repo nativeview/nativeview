@@ -148,8 +148,19 @@ impl<L: StoreLayoutEngine> ScrollBoundsLookup for SceneScrollBounds<'_, L> {
     }
 }
 
+impl super::super::OverlayState {
+    /// Hit through its nearest open top-layer root, inclusive. Starting a gesture, handing
+    /// it off and applying its deltas must all see the same scroll chain.
+    pub(in crate::scene) fn scroll_chain<'a>(&'a self, store: &'a NodeStore, start: NodeId) -> impl Iterator<Item = NodeId> + 'a {
+        core::iter::successors(Some(start), move |&id| {
+            if self.is_open_overlay(id) { None } else { store.parent(id).filter(|&p| p != id) }
+        })
+        .take(MAX_TREE_DEPTH)
+    }
+}
+
 impl<L: StoreLayoutEngine> LaidOutScene<L> {
-    /// Walks from `start` up through ancestor `Scroll` containers to `NodeId::ROOT`, enforcing
+    /// Walks from `start` up through ancestor scroll containers within its layer, enforcing
     /// `Scroll::axes`, per-axis `OverscrollBehavior::{Auto, Contain, None}`, and top-layer
     /// containment, and delegating per-axis consumption, overscroll, wheel smoothing, and gesture
     /// transitions to the active [`crate::ScrollPhysicsEngine`] (0 steady-state allocs).
@@ -242,11 +253,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut last_auto_x: Option<AutoOverscrollTarget> = None;
         let mut last_auto_y: Option<AutoOverscrollTarget> = None;
 
-        let mut cur = Some(effective_start);
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(id) = cur else {
-                break;
-            };
+        for id in self.overlays.scroll_chain(store, effective_start) {
             if rem_x.abs() <= 1e-4 && rem_y.abs() <= 1e-4 {
                 break;
             }
@@ -321,12 +328,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 rem_x = res.remaining.0;
                 rem_y = res.remaining.1;
             }
-            // Stop chaining at any open top-layer overlay root so scrolling inside a dialog or
-            // popover never leaks out into a background DOM ancestor scroll container.
-            if self.overlays.get(id).is_some() {
-                break;
-            }
-            cur = store.parent(id).filter(|&p| p != id);
         }
 
         if is_smooth_px {
@@ -451,11 +452,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let wants = |d: f32, offset: f32, lo: f32, hi: f32| {
             (d > 1e-4 && offset < hi - 1e-3) || (d < -1e-4 && offset > lo + 1e-3)
         };
-        let mut cur = Some(start);
-        for _ in 0..MAX_TREE_DEPTH {
-            let Some(id) = cur else {
-                break;
-            };
+        for id in self.overlays.scroll_chain(store, start) {
             if store.is_live(id)
                 && let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, id)
             {
@@ -486,10 +483,6 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     }
                 }
             }
-            if self.overlays.get(id).is_some() {
-                break;
-            }
-            cur = store.parent(id).filter(|&p| p != id);
         }
         false
     }

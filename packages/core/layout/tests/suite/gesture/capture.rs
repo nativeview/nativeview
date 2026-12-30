@@ -106,10 +106,55 @@ fn a_release_requested_on_down_lets_the_cancel_bubble() {
     }
 }
 
+fn drag_after_claim(transfer: bool) {
+    for (device, kind) in DEVICES {
+        let mut f = Fx::new();
+        let key = PointerKey::new(kind, 10);
+        f.send(Down, device, key.id, 0, 50.0, 80.0);
+        let owner = if transfer { f.outside } else { f.button };
+        ask(&mut f, key, owner, true);
+        let r = f.send(Move, device, key.id, 16, 50.0, 20.0);
+        assert_eq!(f.offset(f.list).1, 0.0, "{kind:?}: {:?}", f.kinds());
+        assert!(r.outcome.contains(O::CLAIMED) && !r.outcome.contains(O::CONSUMED));
+        let mut expected = Vec::new();
+        if transfer {
+            expected.extend([(Some(Lost), f.button, false), (Some(Got), owner, false)]);
+        }
+        assert_eq!(capture_and_cancel(&f), expected);
+        assert!(f.kinds().contains(&(Some(Move), owner)));
+        f.send(Up, device, key.id, 32, 50.0, 20.0);
+        assert!(f.kinds().contains(&(Some(Up), owner)));
+        assert_eq!(capture_and_cancel(&f), [(Some(Lost), owner, false)]);
+        assert_nothing_stale(&mut f, device, key);
+    }
+}
+
+#[test]
+fn claiming_implicit_capture_keeps_the_drag_with_the_app() {
+    drag_after_claim(false);
+}
+
+#[test]
+fn transferring_capture_keeps_the_drag_with_the_new_owner() {
+    drag_after_claim(true);
+}
+
+#[test]
+fn withdrawing_a_claim_before_it_settles_leaves_scroll_pending() {
+    let mut f = Fx::new();
+    let key = PointerKey::new(PointerType::Touch, 10);
+    f.send(Down, NV_POINTER_TYPE_TOUCH, key.id, 0, 50.0, 250.0);
+    let owner = f.outside;
+    ask(&mut f, key, owner, true);
+    ask(&mut f, key, owner, false);
+    end(&mut f, End::Scroll, NV_POINTER_TYPE_TOUCH, key);
+    assert_eq!(capture_and_cancel(&f), [(Some(Lost), f.menu, false), (Some(Cancel), f.menu, false)]);
+}
+
 #[test]
 fn a_transfer_requested_on_down_moves_the_cancel_to_the_new_owner() {
     for (device, kind) in DEVICES {
-        for how in ENDS {
+        for how in ENDS.into_iter().filter(|&how| how != End::Scroll) {
             let mut f = Fx::new();
             let key = PointerKey::new(kind, 10);
             f.send(Down, device, key.id, 0, 50.0, 250.0);
@@ -135,7 +180,8 @@ fn a_transfer_requested_on_down_moves_the_cancel_to_the_new_owner() {
 fn an_unchanged_or_confirmed_capture_is_cancelled_once() {
     for (device, kind) in DEVICES {
         for how in ENDS {
-            for claim in [false, true] {
+            // Only implicit capture can still be taken by a scroll drag.
+            for claim in [false, true].into_iter().filter(|&claim| !claim || how != End::Scroll) {
                 let mut f = Fx::new();
                 let key = PointerKey::new(kind, 10);
                 f.send(Down, device, key.id, 0, 50.0, 250.0);

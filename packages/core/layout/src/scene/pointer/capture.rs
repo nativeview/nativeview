@@ -1,6 +1,7 @@
 //! Reconcile pending capture before each sample and route it according to its owner.
 
 use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, ROOT_NODE_ID};
+use nativeview_engine::ext::gesture::CoreRecognizer;
 use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest, PointerKey};
 use nativeview_store::NodeStore;
 
@@ -70,6 +71,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             em.push(out, InteractionEvent::GotPointerCapture, t.got, EventFlags::EMPTY);
         }
         let slot = self.interaction.pointers().get(em.key)?;
+        // Promoting an implicit capture is a claim even without a target transition.
+        // Wait for settlement so a withdrawn or invalidated request leaves scroll available.
+        if slot.claimed && let Some(arena) = self.gestures.get_mut(em.key) {
+            let _ = arena.reject_kind(CoreRecognizer::ScrollDrag);
+        }
         (!slot.capture.is_null()).then_some(Capture { node: slot.capture, claimed: slot.claimed })
     }
 

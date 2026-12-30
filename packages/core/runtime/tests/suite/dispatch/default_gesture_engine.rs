@@ -18,7 +18,7 @@ use nativeview_layout::{GestureEngine, GestureEngineCx};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    register_core_tables, FlexDirection, Interaction, Layout, Scroll, ScrollAxes,
+    register_core_tables, FlexDirection, Interaction, Layout, Scroll, ScrollAxes, TouchAction,
 };
 use nativeview_test_support::count_allocs;
 use nv_runtime::{
@@ -199,7 +199,7 @@ fn outer_gesture_ancestor_does_not_cancel_inner_scroll_on_touch_move() {
 }
 
 #[test]
-fn inner_gesture_inside_scroll_cancels_outer_scroll_past_slop_and_ignores_nan_or_at_slop() {
+fn a_quick_swipe_over_a_gesture_row_scrolls_only_past_slop() {
     let (_store, wire, _outer, list, _item) = build_scroll_tree(false, true);
     let (mut rt, scrolled, _) = make_rt(wire);
     let slop = NvGestureSettings::DEFAULT.touch_slop_dp;
@@ -218,16 +218,49 @@ fn inner_gesture_inside_scroll_cancels_outer_scroll_past_slop_and_ignores_nan_or
     push_touch(&mut b, 12_000, InteractionEvent::PointerMove, 1, 100.0, 200.0 - slop);
     let _ = rt.dispatch_events_with_outcome(b.as_validated()).expect("at slop");
 
-    // Past slop -> inner gesture yields outer scroll drag!
+    assert!(scrolled.lock().expect("scroll log").is_empty());
+    // The presence of an unfired gesture does not claim a single finger.
     b.clear();
     push_touch(&mut b, 24_000, InteractionEvent::PointerMove, 1, 100.0, 120.0);
     let _ = rt.dispatch_events_with_outcome(b.as_validated()).expect("past slop");
 
     let events = scrolled.lock().expect("scroll log");
-    assert!(
-        !events.iter().any(|&(id, y)| id == list && y > 0.0),
-        "inner nv.gesture node must cancel outer scroll past slop; events={events:?}"
-    );
+    assert_eq!(&*events, &[(list, 80.0 - slop)]);
+}
+
+#[test]
+fn a_pending_swipe_obeys_live_touch_action_through_the_scroller_only() {
+    for (action, on_list, on_outer, allowed) in [
+        (TouchAction::NONE, false, false, false),
+        (TouchAction::PAN_X, false, false, false),
+        (TouchAction::PAN_X, true, false, false),
+        (TouchAction::PAN_Y, false, false, true),
+        (TouchAction::MANIPULATION, false, false, true),
+        (TouchAction::NONE, false, true, true),
+    ] {
+        let (mut store, wire, outer, list, item) = build_scroll_tree(false, true);
+        let (mut rt, scrolled, pending) = make_rt(wire);
+        let mut b = EventBatchBuf::new();
+        push_touch(&mut b, 1_000, InteractionEvent::PointerDown, 1, 100.0, 200.0);
+        rt.dispatch_events_with_outcome(b.as_validated()).expect("down");
+        let target = if on_list { list } else if on_outer { outer } else { item };
+        let mut ch = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(target).touch_action(action);
+        tx.commit_into(&mut ch);
+        *pending.lock().expect("queue action") = Some(encode_store(&store, &ch));
+        rt.tick(0.0).expect("commit before slop");
+        scrolled.lock().expect("clear").clear();
+        b.clear();
+        push_touch(&mut b, 16_000, InteractionEvent::PointerMove, 1, 102.0, 120.0);
+        rt.dispatch_events_with_outcome(b.as_validated()).expect("swipe");
+        let events = scrolled.lock().expect("scroll log");
+        assert_eq!(
+            events.iter().any(|&(id, y)| id == list && y > 0.0),
+            allowed,
+            "{action:?} on {target:?}, events={events:?}"
+        );
+    }
 }
 
 #[test]

@@ -12,6 +12,7 @@ use nativeview_abi::{
     ValidatedEvents, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_engine::ext::frame::TickDemand;
+use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
 use nativeview_engine::Viewport;
 use nativeview_layout::PointerOutcomeFlags as O;
 use nativeview_store::wire::WireEncoder;
@@ -29,6 +30,8 @@ struct App {
     frame: Option<Vec<u8>>,
     buf: Vec<u8>,
     log: Log,
+    claim_on_down: bool,
+    claim: Option<PointerCaptureRequest>,
 }
 
 fn keyframe() -> Vec<u8> {
@@ -37,6 +40,7 @@ fn keyframe() -> Vec<u8> {
     let mut tx = store.tx();
     let listens = [
         InteractionEvent::PointerDown,
+        InteractionEvent::PointerMove,
         InteractionEvent::PointerUp,
         InteractionEvent::PointerCancel,
         InteractionEvent::LostPointerCapture,
@@ -76,6 +80,13 @@ impl RuntimeApp for App {
         let mut log = self.log.lock().expect("log");
         for ev in events.iter().filter(|ev| !ev.is_viewport()) {
             assert!(!ev.is_raw_pointer(), "the app never sees a raw sample");
+            if self.claim_on_down && ev.interaction() == Some(InteractionEvent::PointerDown) {
+                self.claim = Some(PointerCaptureRequest {
+                    key: PointerKey::new(PointerType::Touch, ev.pointer_id()),
+                    node: ev.node(),
+                    capture: true,
+                });
+            }
             match ev.interaction() {
                 Some(kind) => log.push((Some(kind), ev.node(), 0.0)),
                 None => log.push((None, ev.node(), ev.y())),
@@ -83,12 +94,18 @@ impl RuntimeApp for App {
         }
         false
     }
+
+    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
+        if let Some(claim) = self.claim.take() {
+            sink(claim);
+        }
+    }
 }
 
-fn runtime() -> (SurfaceRuntime, Log) {
+fn runtime(claim_on_down: bool) -> (SurfaceRuntime, Log) {
     register_core_tables();
     let log: Log = Arc::default();
-    let app = App { frame: Some(keyframe()), buf: Vec::new(), log: Arc::clone(&log) };
+    let app = App { frame: Some(keyframe()), buf: Vec::new(), log: Arc::clone(&log), claim_on_down, claim: None };
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
         .app(Box::new(app))
@@ -111,7 +128,7 @@ fn drain(log: &Log) -> Vec<(Option<InteractionEvent>, NodeId, f32)> {
 
 #[test]
 fn touch_drag_scrolls_through_the_runtime_and_reports_consumed() {
-    let (mut rt, log) = runtime();
+    let (mut rt, log) = runtime(false);
     let o = touch(&mut rt, InteractionEvent::PointerDown, 0, 200.0);
     assert!(o.pointer.contains(O::TARGETED) && !o.pointer.contains(O::CONSUMED));
     assert!(o.gesture_pending, "ITEM listens for ContextMenu: the long press needs a frame to arm");
@@ -138,8 +155,25 @@ fn touch_drag_scrolls_through_the_runtime_and_reports_consumed() {
 }
 
 #[test]
+fn an_app_claim_beats_scrolling_on_the_very_next_sample_in_the_batch() {
+    use InteractionEvent::{LostPointerCapture, PointerDown, PointerMove, PointerUp};
+    let (mut rt, log) = runtime(true);
+    let mut batch = EventBatchBuf::new();
+    for (event, ms, y) in [(PointerDown, 0, 200.0), (PointerMove, 16, 70.0), (PointerUp, 32, 70.0)] {
+        batch.push_pointer_raw(nativeview_abi::RawPointerInput {
+            surface: SurfaceId::ROOT, timestamp: TimestampUs(ms * 1_000), event, x: 100.0, y,
+            pointer_id: 1, buttons: u16::from(event != PointerUp), pointer_type: NV_POINTER_TYPE_TOUCH, flags: EventFlags::EMPTY,
+        });
+    }
+    let outcome = rt.dispatch_events_with_outcome(batch.as_validated()).expect("drag");
+    let kinds: Vec<_> = drain(&log).into_iter().map(|e| (e.0, e.1)).collect();
+    assert_eq!(kinds, [PointerDown, PointerMove, PointerUp, LostPointerCapture].map(|event| (Some(event), ITEM)));
+    assert!(outcome.pointer.contains(O::CLAIMED) && !outcome.pointer.contains(O::CONSUMED));
+}
+
+#[test]
 fn long_press_runs_on_the_tick_clock() {
-    let (mut rt, log) = runtime();
+    let (mut rt, log) = runtime(false);
     rt.set_gesture_settings(Some(NvGestureSettings { long_press_ms: DurationMs(400), ..NvGestureSettings::default() }))
         .expect("settings");
     assert_eq!(rt.tick_ex(0.016, 10_000).expect("tick").demand, TickDemand::Idle, "idle: no frames");
@@ -166,7 +200,7 @@ fn long_press_runs_on_the_tick_clock() {
 
 #[test]
 fn a_quick_tap_still_presses_and_disarms_the_long_press() {
-    let (mut rt, log) = runtime();
+    let (mut rt, log) = runtime(false);
     touch(&mut rt, InteractionEvent::PointerDown, 0, 200.0);
     let _ = rt.tick_ex(0.016, 100).expect("tick");
     touch(&mut rt, InteractionEvent::PointerUp, 80, 202.0);
