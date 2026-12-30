@@ -404,7 +404,7 @@ impl PointerEventsHook for PointerEventsState {
             crate::pointer_dom::attach_contextmenu(root, sinks, &self.entered_chain)
         );
         if !want_pointer_core {
-            self.pointer_core = None;
+            self.touch_claims.end_all();
             sinks.interaction.borrow_mut().sync_active_chain(&[]);
             self.captures.borrow_mut().retain(|_| false, |c| {
                 let _ = c.element.release_pointer_capture(c.pointer_id);

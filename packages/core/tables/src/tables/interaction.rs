@@ -156,11 +156,11 @@ pub struct Interaction {
     #[effect(semantics, events)]
     #[witness(crate::usage::POINTER_EVENTS)]
     pub capture_mode: PointerCaptureMode,
-    /// CSS `touch-action` ([`TouchAction`], `auto` by default).
+    /// CSS `touch-action` set by the app, independent of temporary gesture ownership.
     #[effect(semantics, events)]
     #[default(TouchAction::AUTO)]
     #[witness(crate::usage::INTERACTION_CSS)]
-    pub touch_action: TouchAction,
+    pub authored_touch_action: TouchAction,
     /// Requests initial keyboard focus when connected or entering an open modal dialog.
     #[effect(semantics, events)]
     pub autofocus: bool,
@@ -208,6 +208,31 @@ pub struct Interaction {
     #[effect(semantics, events)]
     #[witness(crate::usage::INTERACTION_CSS)]
     pub hit_outset_left: u8,
+    /// An active interaction temporarily excludes browser and host touch gestures.
+    #[effect(semantics, events, paint)]
+    #[witness(crate::usage::INTERACTION_CSS)]
+    pub suppress_touch_action: bool,
+}
+
+impl Interaction {
+    /// Style writes always address the authored policy, including while suppressed.
+    pub const TOUCH_ACTION: nativeview_store::Prop<Self, TouchAction> = Self::AUTHORED_TOUCH_ACTION;
+}
+
+impl InteractionMut<'_> {
+    /// Sets the app's touch policy. Ending a gesture exposes the most recent write.
+    #[inline]
+    pub fn touch_action(self, action: TouchAction) -> Self {
+        self.authored_touch_action(action)
+    }
+}
+
+impl InteractionRef<'_> {
+    /// Touch gestures allowed at this node after resolving temporary suppression.
+    #[inline]
+    pub fn touch_action(&self) -> TouchAction {
+        if self.suppress_touch_action() { TouchAction::NONE } else { self.authored_touch_action() }
+    }
 }
 
 /// How far a node's pointer hit area extends past its border box on each physical side, in
@@ -296,8 +321,8 @@ impl HitOutset {
 
 const _: () = {
     // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
-    // `inert` (1 bit) packs into W1 (`semantics|events|paint`) alongside `disabled` (2/32 bits);
-    // `capture_mode` (1 bit), `touch_action` (4 bits), `autofocus` (1 bit),
+    // `inert` (1 bit) packs into W1 (`semantics|events|paint`) alongside `disabled` and `suppress_touch_action` (3/32 bits);
+    // `capture_mode` (1 bit), `authored_touch_action` (4 bits), `autofocus` (1 bit),
     // `focus_request` (2 bits), `keep_focus_on_press` (1 bit), `pointer_events` (2 bits),
     // `captures_text_keys` (1 bit), `roving_focus_group` (1 bit), and `global_key_target` (1 bit)
     // pack into the existing `semantics|events` word alongside `focusable` (1 bit) and

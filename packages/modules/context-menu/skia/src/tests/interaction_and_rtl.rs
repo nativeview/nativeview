@@ -304,3 +304,48 @@ fn lifted_trigger_overhanging_badge_paints_unclipped_and_disabled_ancestor_block
     tx_dis.commit_into(&mut ChangeSet::default());
     assert!(!sys.open_for_ancestor(&store, trigger, 150.0, 160.0, 800.0, 600.0, SurfaceId::ROOT, TimestampUs(2), &mut ev, false));
 }
+
+#[test]
+fn context_menus_stay_inside_the_innermost_open_popover() {
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+
+    for touch in [false, true] {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let (row, popover, child, hit) = (tx.create(), tx.create(), tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[row]);
+        tx.set_children(row, &[popover]);
+        tx.set_children(popover, &[child]);
+        tx.set_children(child, &[hit]);
+        tx.edit::<Overlay>(popover).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        let menu = ContextMenuValue {
+            spec: Some(ContextMenuSpec::new(vec![MenuAction::new(1, "Pin").into()])),
+            deferred_resolution: None, disabled: false, label: String::new(), dismiss_revision: 0,
+        };
+        menu.write(&mut tx, row);
+        tx.commit_into(&mut ChangeSet::default());
+
+        let open = |store: &NodeStore, expected: Option<NodeId>| {
+            let sys = ContextMenuSkiaSystem::new();
+            let mut events = EventBatchBuf::new();
+            let opened = sys.open_for_ancestor(
+                store, hit, 100., 100., 800., 600., SurfaceId::ROOT, TimestampUs(1), &mut events, touch,
+            );
+            assert_eq!(sys.active_popup().map(|p| p.node()), expected);
+            assert_eq!(opened, expected.is_some());
+        };
+        open(&store, None);
+        let mut tx = store.tx();
+        menu.write(&mut tx, popover);
+        tx.commit_into(&mut ChangeSet::default());
+        open(&store, Some(popover));
+        let mut tx = store.tx();
+        tx.edit::<Overlay>(child).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN);
+        tx.commit_into(&mut ChangeSet::default());
+        open(&store, None);
+        let mut tx = store.tx();
+        menu.write(&mut tx, hit);
+        tx.commit_into(&mut ChangeSet::default());
+        open(&store, Some(hit));
+    }
+}

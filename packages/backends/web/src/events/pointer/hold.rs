@@ -7,15 +7,17 @@
 //! the request on, the browser must neither pan with it nor derive a second request or a click.
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use nativeview_abi::runtime::{LONG_PRESS_MS, TOUCH_SLOP_DP};
+use nativeview_abi::{EventFlags, InteractionEvent, NodeId};
 use nativeview_engine::tracker::{PointerKey, PointerType};
+use nativeview_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use super::scrub::{is_scrubbing, Contact};
-use crate::events::{derived_click, target_to_element, DomListenerGuard, MenuInput};
+use crate::events::{derived_click, target_to_element, DomListenerGuard, EventSinks, MenuInput};
 
 /// A surface and its menu plugins search the same innermost open layer.
 /// Its root may have its own menu, but nothing behind it can be a trigger.
@@ -54,6 +56,8 @@ pub struct MenuRequest {
 struct Hold {
     /// The contact held down on a trigger (touch, pen, or the button that requests a menu).
     contact: Option<Contact>,
+    /// The original press may still be waiting for a longer gesture deadline.
+    press: Option<(PointerKey, NodeId, Weak<PressSink>)>,
     /// Where it went down.
     down: [f32; 2],
     timer: Option<(i32, Closure<dyn FnMut()>)>,
@@ -83,17 +87,53 @@ impl Hold {
     fn drop_contact(&mut self) {
         self.stop_timer();
         self.contact = None;
+        self.press = None;
     }
 
     /// Hand the contact to the gesture that won it and suppress derived requests.
     fn consume(&mut self) -> Option<Contact> {
         self.stop_timer();
         let contact = self.contact.take();
+        self.press = None;
         // A keyboard or post-release request has no contact, and no trailing events.
         self.spent = contact.is_some();
         self.opener = contact.map(|c| c.key);
         contact
     }
+}
+
+/// Keep the emitter alive only as long as its root pointer listener. Both the
+/// plugin and core menu paths take the press through the same handoff.
+pub(super) struct PressSink {
+    root: web_sys::Element,
+    sinks: EventSinks,
+}
+
+impl PressSink {
+    pub(super) fn new(root: &web_sys::Element, sinks: &EventSinks) -> Rc<Self> {
+        Rc::new(Self { root: root.clone(), sinks: sinks.clone() })
+    }
+
+    pub(super) fn track(self: &Rc<Self>, sample: &super::Sample, node: NodeId) {
+        let Some(kind) = PointerType::try_from_u8(sample.pointer_type) else { return };
+        let key = PointerKey::new(kind, sample.pointer_id);
+        with_hold(|h| h.press = Some((key, node, Rc::downgrade(self))));
+    }
+}
+
+fn take_for_menu() -> Option<Contact> {
+    let (press, held) = with_hold(|h| (h.press.take(), h.consume()));
+    let held = held?;
+    if let Some((key, node, sink)) = press
+        && key == held.key
+        && let Some(sink) = sink.upgrade()
+        && sink.sinks.state.borrow().tracker.has_active_of::<Interaction>(InteractionEvent::PointerCancel)
+    {
+        let mut sample = super::Sample::of_contact(held, &sink.root);
+        sample.buttons = 0;
+        sample.emit(&sink.sinks, node, InteractionEvent::PointerCancel, EventFlags::EMPTY, None);
+    }
+    Some(held)
 }
 
 /// A gesture acquired the held contact after the press. Suppress both menu sources.
@@ -155,7 +195,7 @@ pub fn attach_menu_requests<T: 'static>(
         let at = ev
             .dyn_ref::<web_sys::MouseEvent>()
             .map_or([16.0, 16.0], |m| [m.client_x() as f32, m.client_y() as f32]);
-        open_at(&target, MenuRequest { at, input: contextmenu_input(&ev), held: with_hold(Hold::consume) });
+        open_at(&target, MenuRequest { at, input: contextmenu_input(&ev), held: take_for_menu() });
     }));
 
     listen(root.clone().into(), "pointerdown", false, Box::new(move |ev| {
@@ -177,7 +217,7 @@ pub fn attach_menu_requests<T: 'static>(
                 let (Some(target), Some(open)) = (target, open.upgrade()) else {
                     return with_hold(Hold::drop_contact);
                 };
-                if let Some(held) = with_hold(Hold::consume) {
+                if let Some(held) = take_for_menu() {
                     open(&target, MenuRequest { at: held.at, input: MenuInput::Touch, held: Some(held) });
                 }
             });

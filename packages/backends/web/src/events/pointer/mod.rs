@@ -245,12 +245,11 @@ pub(crate) fn attach_pointer_core(
         });
         DomListenerGuard::attach(win_target(), name, true, cb)
     };
+    // Focus can enter an iframe while the browser still routes the captured pointer.
     let window_blur_release = {
-        let touches = touches.clone();
         let owner = Rc::clone(&active_owner);
         let sinks = sinks.clone();
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| {
-            touches.end_all();
             if owner.take().is_some() && sinks.interaction.borrow_mut().sync_active_chain(&[]) {
                 sinks.notify_interaction_refresh();
             }
@@ -259,8 +258,8 @@ pub(crate) fn attach_pointer_core(
     };
     [
         attach_pointerdown(root, sinks, captures, &active_owner, touches.clone()),
-        attach_routed(root, sinks, captures, &active_owner, "pointerup", InteractionEvent::PointerUp),
-        attach_routed(root, sinks, captures, &active_owner, "pointercancel", InteractionEvent::PointerCancel),
+        attach_routed(root, sinks, captures, "pointerup", InteractionEvent::PointerUp),
+        attach_routed(root, sinks, captures, "pointercancel", InteractionEvent::PointerCancel),
         attach_capture_change(root, sinks, captures, "gotpointercapture"),
         attach_capture_change(root, sinks, captures, "lostpointercapture"),
         window_guard("scroll"),
@@ -311,13 +310,14 @@ fn attach_pointerdown(
     let active_owner = Rc::clone(active_owner);
     let scratch = ChainScratch::default();
     let active_ids = RefCell::new(Vec::new());
+    let press = hold::PressSink::new(root, &sinks);
     on_root(root, "pointerdown", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let _clear = ClearChain(&scratch);
         let Some(origin) = owned_chain(&ev, &r, &scratch) else { return };
         let chain = scratch.borrow();
         let pid = pe.pointer_id();
-        if pointer_type_code(pe) == NV_POINTER_TYPE_TOUCH {
+        if matches!(pointer_type_code(pe), NV_POINTER_TYPE_TOUCH | NV_POINTER_TYPE_PEN) {
             touches.begin(pid, origin, &chain, &captures);
         }
         let existing = captures.borrow().node_of(pid);
@@ -375,6 +375,9 @@ fn attach_pointerdown(
                 )
             })
         };
+        if s.primary && pe.button() == 0 && s.pointer_type != NV_POINTER_TYPE_MOUSE {
+            press.track(&s, target);
+        }
         s.emit(&sinks, target, InteractionEvent::PointerDown, extra.union(implicit_capture(pe)), norm);
     })
 }
@@ -407,45 +410,30 @@ fn attach_routed(
     root: &web_sys::Element,
     sinks: &EventSinks,
     captures: &SharedCaptures,
-    active_owner: &Rc<std::cell::Cell<Option<i32>>>,
     name: &'static str,
     kind: InteractionEvent,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
     let captures = Rc::clone(captures);
-    let active_owner = Rc::clone(active_owner);
     let scratch = ChainScratch::default();
     on_root(root, name, move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let button = if kind == InteractionEvent::PointerCancel { -1 } else { pe.button() };
-        let tracker_changed = if active_owner.get() == Some(pe.pointer_id()) {
-            active_owner.set(None);
-            sinks.interaction.borrow_mut().sync_active_chain(&[])
-        } else {
-            false
-        };
         let s = Sample::new(pe, button, &r);
         let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
             if sinks.state.borrow().tracker.has_active_of::<Interaction>(kind) {
                 s.emit(&sinks, cap, kind, CAPTURED, norm);
-            } else if tracker_changed {
-                sinks.notify_interaction_refresh();
             }
             return;
         }
         let _clear = ClearChain(&scratch);
         if owned_chain(&ev, &r, &scratch).is_none() {
-            if tracker_changed {
-                sinks.notify_interaction_refresh();
-            }
             return;
         }
         if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), kind) {
             s.emit(&sinks, leaf, kind, implicit_capture(pe), None);
-        } else if tracker_changed {
-            sinks.notify_interaction_refresh();
         }
     })
 }

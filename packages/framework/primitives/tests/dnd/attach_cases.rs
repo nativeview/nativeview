@@ -299,3 +299,23 @@ fn dragging_borrows_the_apps_touch_action_only_while_active() {
         }
     }
 }
+
+#[test]
+fn app_writes_during_drag_survive_release_and_cancellation() {
+    for before in [false, true] {
+        for end in [InteractionEvent::PointerUp, InteractionEvent::PointerCancel] {
+            for new in [TouchAction::PAN_X, TouchAction::PAN_Y, TouchAction::NONE, TouchAction::AUTO] {
+                let mut board = Board::with_action(Some(before));
+                let action = |b: &Board| b.surface.store().row::<Interaction>(b.node("card")).touch_action();
+                assert_eq!(action(&board), TouchAction::PAN_X);
+                board.mouse(InteractionEvent::PointerDown, "card", 30., 30., 100);
+                board.mouse(InteractionEvent::PointerMove, "card", 50., 30., 116);
+                assert_eq!(action(&board), TouchAction::NONE);
+                board.act(|b| b.action.set(new));
+                assert_eq!(action(&board), TouchAction::NONE, "drag remains in control until release");
+                board.mouse(end, "card", 50., 30., 132);
+                assert_eq!(action(&board), new, "app before drag modifier {before}, {end:?}");
+            }
+        }
+    }
+}

@@ -96,9 +96,19 @@ fn a_menu_request_stops_at_the_open_layer_including_its_root() {
 
 #[wasm_bindgen_test]
 fn detached_touch_guards_live_through_the_drag_and_no_longer() {
-    use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
-    const DOWN: &str = "{pointerId:7,pointerType:'touch',isPrimary:true,button:0,buttons:1}";
-    for end in ["pointerup", "pointercancel", "touchend", "touchcancel", "detach"] {
+    use nativeview_engine::tracker::PointerType;
+    for (name, kind) in [("touch", PointerType::Touch), ("pen", PointerType::Pen)] {
+        let down = format!("{{pointerId:7,pointerType:'{name}',isPrimary:true,button:0,buttons:1}}");
+        test_contact_lifetime(kind, &down);
+    }
+}
+
+fn test_contact_lifetime(kind: nativeview_engine::tracker::PointerType, down: &str) {
+    use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey};
+    let win = web_sys::window().expect("browser");
+    let doc = win.document().expect("document");
+    let background = doc.body().expect("background");
+    for end in ["pointerup", "pointercancel", "touchend", "touchcancel", "hidden", "detach"] {
         let root = make_mount_container("nv-detached-handle");
         let mut backend = WebBackend::mount_into(root.clone());
         let mut store = NodeStore::new();
@@ -114,13 +124,18 @@ fn detached_touch_guards_live_through_the_drag_and_no_longer() {
         backend.commit(&store, &changes).expect("mount");
         let target = query_node(&root, grip).expect("grip");
         let owner = query_node(&root, card).expect("card");
-        fire(&target, "PointerEvent", "pointerdown", DOWN);
+        fire(&target, "PointerEvent", "pointerdown", down);
         assert!(!fire(&target, "Event", "touchmove", "{}"), "idle touch can scroll");
+        assert!(!fire(&background, "Event", "touchmove", "{}"));
         // The browser refuses setPointerCapture for a synthetic pointer.
         js_sys::Reflect::set(&owner, &"setPointerCapture".into(), &js_sys::Function::new_no_args("")).expect("capture");
         backend.request_pointer_capture(PointerCaptureRequest {
-            key: PointerKey::new(PointerType::Touch, 7), node: card, capture: true, after_down: true,
+            key: PointerKey::new(kind, 7), node: card, capture: true, after_down: true,
         });
+        assert!(fire(&background, "Event", "touchmove", "{}"), "{kind:?} must guard other contacts");
+        fire(&win, "Event", "blur", "{}");
+        fire(&doc, "Event", "visibilitychange", "{}");
+        assert!(fire(&target, "Event", "touchmove", "{}"), "focus can move without ending capture");
         let mut tx = store.tx();
         tx.set_children(card, &[]);
         tx.remove(grip);
@@ -129,11 +144,19 @@ fn detached_touch_guards_live_through_the_drag_and_no_longer() {
         assert!(!target.is_connected());
         assert!(fire(&target, "Event", "touchmove", "{}"), "the detached grip still guards its touch");
         match end {
+            "hidden" => {
+                let hide = js_sys::Function::new_no_args(
+                    "Object.defineProperty(document,'hidden',{configurable:true,value:true});\
+                     try { document.dispatchEvent(new Event('visibilitychange')) } finally { delete document.hidden }"
+                );
+                hide.call0(&wasm_bindgen::JsValue::NULL).expect("hide");
+            }
             "detach" => backend.detach_dom(),
             "touchend" | "touchcancel" => { fire(&target, "TouchEvent", end, "{}"); }
-            _ => { fire(&owner, "PointerEvent", end, DOWN); }
+            _ => { fire(&owner, "PointerEvent", end, down); }
         }
         assert!(!fire(&target, "Event", "touchmove", "{}"), "guard survived {end}");
+        assert!(!fire(&background, "Event", "touchmove", "{}"), "page blocked after {end}");
         drop(backend);
         root.remove();
     }

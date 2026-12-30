@@ -10,7 +10,7 @@ use nativeview_gestures::TreePriority;
 use nativeview_gestures::view::{GestureModifier, ManualTouchAction};
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup, untrack};
 use nativeview_store::NodeId;
-use nativeview_tables::tables::{Interaction, Layout, Scroll, TouchAction};
+use nativeview_tables::tables::{Interaction, Layout, Scroll};
 use nativeview_view::{Modifier, MountCx, TypedEventModifier, WhenModifier, table_cleanup};
 
 use super::activation::dnd_touch_gesture;
@@ -107,15 +107,9 @@ struct DragTouchAction;
 
 impl Modifier for DragTouchAction {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        let previous = cx.tx().store().try_row::<Interaction>(node).map_or(TouchAction::AUTO, |i| i.touch_action());
-        if previous == TouchAction::NONE {
-            return;
-        }
-        cx.tx().edit::<Interaction>(node).touch_action(TouchAction::NONE);
-        table_cleanup(move |tx, node| {
-            if tx.store().try_row::<Interaction>(node).is_some_and(|i| i.touch_action() == TouchAction::NONE) {
-                tx.edit::<Interaction>(node).touch_action(previous);
-            }
+        cx.tx().edit::<Interaction>(node).suppress_touch_action(true);
+        table_cleanup(|tx, node| {
+            tx.edit::<Interaction>(node).suppress_touch_action(false);
         }).apply(cx, node);
     }
 }
@@ -175,9 +169,15 @@ impl Modifier for EnabledGrip {
         }
         .apply(cx, node);
         subscribe_drag_events(cx, node);
+        let activation = coord.config().activation;
+        // A zero delay selects distance-based pickup. A hold recognizer would
+        // still win the arena on a stationary tap, suppressing the child's press.
+        if activation.touch_long_press_ms == 0 {
+            return;
+        }
         ManualTouchAction.apply(cx, node);
         let hold = dnd_touch_gesture(
-            coord.config().activation,
+            activation,
             move |hold| {
                 let at = DndPoint::new(hold.common.x, hold.common.y);
                 coord.force_activate_touch_gesture(item, at, millis(hold.common.timestamp.0));

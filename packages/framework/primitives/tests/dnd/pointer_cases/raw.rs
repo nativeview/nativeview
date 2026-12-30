@@ -401,3 +401,16 @@ fn a_popover_owns_its_context_menu_even_if_it_has_no_listener() {
         }
     }
 }
+
+#[test]
+fn a_zero_hold_delay_does_not_consume_a_short_tap() {
+    for runtime in [false, true] {
+        let mut config = DragDropConfig::default();
+        config.activation.touch_long_press_ms = 0;
+        let mut board = Board::configured(runtime, Cards::List { locked: false, ancestor_menu: true }, config);
+        board.touch(PointerDown, 150.);
+        board.wait(32);
+        board.touch(PointerUp, 150.);
+        assert_eq!(board.take(), [Click], "runtime {runtime}");
+    }
+}

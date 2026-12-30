@@ -26,7 +26,7 @@ use nativeview_backend_skia::{
 use nativeview_context_menu::{ContextMenu, ContextMenuEventBufExt, MenuPopup};
 use nativeview_layout::StoreLayoutEngine;
 use nativeview_store::{NodeId, NodeStore, NvTable, TableSlot};
-use nativeview_tables::tables::Interaction;
+use nativeview_tables::tables::{Interaction, is_open_overlay};
 
 pub use cascade::CascadePanel;
 pub use overlay::ContextMenuPaintLayer;
@@ -103,10 +103,11 @@ impl ContextMenuSkiaSystem {
             if found.is_none() {
                 if store.try_row::<ContextMenu>(cur).is_some() {
                     found = Some(cur);
-                } else if store
-                    .try_row::<Interaction>(cur)
-                    .is_some_and(|i| i.listeners().contains(InteractionEvent::ContextMenu))
+                } else if is_open_overlay(store, cur)
+                    || store.try_row::<Interaction>(cur).is_some_and(|i| i.listeners().contains(InteractionEvent::ContextMenu))
                 {
+                    // A menu on the layer itself qualifies. Above it only disabled
+                    // ancestors matter, and only if a trigger was already found.
                     return None;
                 }
             }
@@ -121,8 +122,8 @@ impl ContextMenuSkiaSystem {
         found
     }
 
-    /// Walks `target` and its ancestors in `store` for the nearest node carrying `nv.context_menu`
-    /// and opens its popup at `(x, y)`. Stops and returns `false` if a closer ancestor listens to
+    /// Opens the nearest `nv.context_menu` at `(x, y)`, searching from `target` through the
+    /// innermost open overlay root. Stops and returns `false` if a closer ancestor listens to
     /// `InteractionEvent::ContextMenu` without a `ContextMenu` row (preserving Custom mode).
     /// `touch`: a finger asked for the menu.
     #[allow(clippy::too_many_arguments)]
