@@ -7,6 +7,7 @@ import 'dart:ffi' as ffi;
 import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/ffi.dart';
 
@@ -27,6 +28,7 @@ class NvSceneCanvasController extends ChangeNotifier implements NvCanvasControll
   final ValueNotifier<int> _focused = ValueNotifier<int>(0);
   final NvTreeWalk _walk = NvTreeWalk();
   bool _disposed = false;
+  bool _closeSyncPending = false;
   int _frameCount = 0;
 
   /// The current frame; only valid once one is published.
@@ -38,14 +40,26 @@ class NvSceneCanvasController extends ChangeNotifier implements NvCanvasControll
   void publish(SceneReader next, {bool notify = true}) {
     _scene = next;
     _frameCount++;
-    _syncCloseRequest(next);
-    if (notify) notifyListeners();
+    if (notify) {
+      _syncCloseRequest(next);
+      notifyListeners();
+    } else if (!_closeSyncPending &&
+        (_closeTarget.value != next.facts.closeTarget || interceptsBack.value != _handlesBack(next.facts))) {
+      // setViewport can publish several frames during layout. PopScope may rebuild only
+      // after layout and must see the latest scene, including a subsequent normal publish.
+      _closeSyncPending = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _closeSyncPending = false;
+        if (!_disposed) _syncCloseRequest(currentScene);
+      });
+    }
   }
 
+  bool _handlesBack(SceneFacts facts) => facts.closeTarget != 0 || facts.backHandler != 0;
+
   void _syncCloseRequest(SceneReader scene) {
-    final facts = scene.facts;
-    _closeTarget.value = facts.closeTarget;
-    interceptsBack.value = facts.closeTarget != 0 || facts.backHandler != 0;
+    _closeTarget.value = scene.facts.closeTarget;
+    interceptsBack.value = _handlesBack(scene.facts);
   }
 
   /// Applies dispatched [events] (already forwarded to [onEvent]) to the app state.

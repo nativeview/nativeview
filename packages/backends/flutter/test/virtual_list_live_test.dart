@@ -9,6 +9,8 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
+int _nowUs(WidgetTester tester) => tester.binding.currentSystemFrameTimeStamp.inMicroseconds;
+
 /// Finds the first live, non-hidden node whose text equals or contains [needle].
 int _findTextNode(NvSceneTree t, String needle, {bool exact = false}) {
   final textTable = t.s.findTable(TextTable.key);
@@ -56,7 +58,7 @@ Future<void> _pressButtonByLabel(WidgetTester tester, NvCanvasController c, Stri
     expect(slot, isNot(0), reason: 'button label "$label" must exist in live scene');
     return t.s.nodeId(_pressableAncestor(t, slot));
   });
-  c.dispatch([RuntimeEvent.press(nodeId, 1.0, 1.0, timestampUs: 1_000_000)]);
+  c.dispatch([RuntimeEvent.press(nodeId, 1.0, 1.0, timestampUs: _nowUs(tester))]);
   await settle(tester, c);
 }
 
@@ -182,7 +184,7 @@ void main() {
     _expectRowVisibleInScroller(c, 'Recycled Row #99999');
   });
 
-  testKitchenSink('rapid wheel steps keep continuous visible rows with zero blank frames and honor ScrollEvent::Prepare', (tester, c) async {
+  Future<void> checkLookahead(WidgetTester tester, NvCanvasController c, {required bool delayed}) async {
     await openLayout(tester, c);
 
     final scrollerId = c.withTree((t) {
@@ -197,8 +199,9 @@ void main() {
     // Rapid wheel steps: each single 16ms frame ticks BEFORE paint via SchedulerBinding transient
     // callbacks, keeping visible rows mounted on every single frame (zero blank frames).
     var prevY = 0.0;
-    for (var step = 0; step < 12; step++) {
-      expect(c.dispatchWheel(scrollerId, const Offset(0, 180), timestampUs: (step + 1) * 16_000), isTrue);
+    final steps = delayed ? 1 : 12;
+    for (var step = 0; step < steps; step++) {
+      expect(c.dispatchWheel(scrollerId, const Offset(0, 180), timestampUs: _nowUs(tester)), isTrue);
       await tester.pump(const Duration(milliseconds: 16));
       expect(c.lastError, isNull);
       final (:offsetY, :visibleRows) = c.withTree((t) {
@@ -214,9 +217,13 @@ void main() {
       prevY = offsetY;
     }
 
-    // Settle scroll-only state first, then verify explicit ScrollEvent::Prepare mounts additional
-    // lookahead rows strictly below the viewport without mutating scroll offset.
-    await settle(tester, c);
+    // Advance the same frame clock used for wheel and prepare timestamps past the fling deadline.
+    if (delayed) {
+      await tester.pump(const Duration(milliseconds: 150));
+    } else {
+      // Ten 16 ms frames also take the rapid sequence past the 150 ms deadline.
+      await settle(tester, c, frames: 10);
+    }
     final beforePrepare = c.withTree((t) {
       final sc = t.s.indexOf(scrollerId);
       return (
@@ -225,18 +232,22 @@ void main() {
         stats: _rowStatsInScroller(t, sc, 'Row #'),
       );
     });
-    // Extend the current window beyond the wheel's automatic lookahead. A disjoint rect
-    // describes a jump, for which a virtual list can supply waiting slots instead.
     expect(
       c.dispatchScrollPrepare(
         scrollerId,
         0.0,
-        beforePrepare.offsetY,
+        beforePrepare.offsetY + beforePrepare.vpRect.height,
         beforePrepare.vpRect.width,
-        beforePrepare.vpRect.height * 4.0,
+        beforePrepare.vpRect.height * 2.0,
+        timestampUs: _nowUs(tester),
       ),
       isTrue,
     );
+    if (delayed) {
+      // A cross-axis resize forces reconciliation even when no native animation is running.
+      final viewport = beforePrepare.vpRect;
+      c.dispatch([RuntimeEvent.resize(scrollerId, viewport.width - 1, viewport.height, timestampUs: _nowUs(tester))]);
+    }
     await tester.pump(const Duration(milliseconds: 16));
     expect(c.lastError, isNull);
     final afterPrepare = c.withTree((t) {
@@ -262,5 +273,10 @@ void main() {
       greaterThan(beforePrepare.stats.maxRowIndex),
       reason: 'ScrollEvent::Prepare must extend max mounted row index ahead of the viewport',
     );
-  });
+  }
+
+  testKitchenSink('rapid wheel steps keep visible rows and honor disjoint lookahead',
+      (tester, c) => checkLookahead(tester, c, delayed: false));
+  testKitchenSink('a fresh prepare after 150 ms of wheel inactivity survives the next frame',
+      (tester, c) => checkLookahead(tester, c, delayed: true));
 }

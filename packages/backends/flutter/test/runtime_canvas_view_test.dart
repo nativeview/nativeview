@@ -6,9 +6,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show MaterialApp, Scaffold;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
@@ -22,6 +22,40 @@ String _texts(NvSceneTree t) {
   ].join('\u0000');
 }
 
+Rect _surfaceBounds(NvSceneTree t, int i) {
+  // A horizontal scroll strip lays out its offscreen tabs beyond the surface.
+  var r = t.visualRect(i);
+  var parent = t.s.indexOf(t.s.parentId(i));
+  for (var depth = 0; parent > 0 && depth < t.s.nodeCapacity; depth++) {
+    if (t.scrollAxes(parent) == NvScrollAxes.horizontal && t.clipsChildren(parent)) {
+      r = r.intersect(t.visualRect(parent));
+    }
+    parent = t.s.indexOf(t.s.parentId(parent));
+  }
+  return r;
+}
+
+Widget _widgetsHost(Widget child) => WidgetsApp(
+  color: const Color(0xFF101820),
+  builder: (context, _) => child,
+);
+
+class _PairClient extends NvSceneCanvasController {
+  _PairClient(this.session)
+      : super(scene: (SceneBuilder()..node(Offset.zero & liveSurface)).build(), resources: InMemorySceneResources());
+
+  @override
+  final RuntimeSession session;
+  (String, String)? credentials;
+
+  @override
+  bool get isPairConnected => credentials != null;
+  @override
+  void pair(String uri, {String token = ''}) => credentials = (uri, token);
+  @override
+  void unpair() => credentials = null;
+}
+
 void main() {
   late NvCanvasController c;
 
@@ -31,6 +65,20 @@ void main() {
     if (!c.isDisposed) {
       c.dispose();
     }
+  });
+
+  testWidgets('only horizontal scrolling excuses a card wider than the surface', (tester) async {
+    final b = SceneBuilder();
+    final scroller = b.node(Offset.zero & liveSurface);
+    final card = b.node(Rect.fromLTWH(0, 80, liveSurface.width + 40, 80), parent: scroller);
+    b
+      ..bits(visualShape, scroller, VisualTable.overflowY, NvOverflow.hidden)
+      ..bits(scrollShape, scroller, ScrollTable.axes, NvScrollAxes.vertical);
+    expect(_surfaceBounds(b.tree(), card).width, liveSurface.width + 40);
+    b
+      ..bits(visualShape, scroller, VisualTable.overflowX, NvOverflow.hidden)
+      ..bits(scrollShape, scroller, ScrollTable.axes, NvScrollAxes.horizontal);
+    expect(_surfaceBounds(b.tree(), card).width, liveSurface.width);
   });
 
   testWidgets('lays out at the widget size, paints, and exposes semantics', (tester) async {
@@ -49,13 +97,7 @@ void main() {
           continue;
         }
         n++;
-        // A horizontal scroll strip lays out its offscreen tabs beyond the surface.
-        var r = t.visualRect(i);
-        var parent = t.s.indexOf(t.s.parentId(i));
-        for (var depth = 0; parent > 0 && depth < t.s.nodeCapacity; depth++) {
-          if (t.clipsChildren(parent)) r = r.intersect(t.visualRect(parent));
-          parent = t.s.indexOf(t.s.parentId(parent));
-        }
+        final r = _surfaceBounds(t, i);
         if (!r.isEmpty && r.right > maxRight) maxRight = r.right;
         final row = t.s.rowOf(textTable, i);
         if (text == null && row >= 0 && !t.isDisplayNone(i)) {
@@ -287,21 +329,82 @@ void main() {
     repaint.dispose();
   });
 
+  testWidgets('NvPairedSurface edits both fields and submits Pair in a WidgetsApp', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(320, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final boundary = GlobalKey();
+    await tester.pumpWidget(_widgetsHost(RepaintBoundary(key: boundary, child: NvPairedSurface(controller: c))));
+    await captureLive(tester, boundary, 'pair-compact');
+    expect(tester.takeException(), isNull);
+    final fields = find.byType(EditableText);
+    expect(fields, findsNWidgets(2));
+    await tester.tap(fields.first);
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.enterText(fields.first, 'not-a-url');
+    await tester.tap(fields.last);
+    await tester.pump();
+    await tester.enterText(fields.last, 'test token');
+    final token = tester.widget<EditableText>(fields.last);
+    expect(token.controller.text, 'test token');
+    expect(token.obscureText, isTrue);
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    // The real runtime rejects malformed URIs synchronously, before any connection attempt.
+    expect(find.textContaining('pair_connect'), findsOneWidget);
+    expect(c.isPairConnected, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    expect(() => token.focusNode.addListener(() {}), throwsFlutterError);
+    expect(() => token.controller.addListener(() {}), throwsFlutterError);
+  });
+
+  testWidgets('compact RTL pairing supports large text, keyboard disconnect and reconnect', (tester) async {
+    final client = _PairClient(c.session);
+    addTearDown(client.dispose);
+    final boundary = GlobalKey();
+    await tester.binding.setSurfaceSize(const Size(320, 240));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_widgetsHost(MediaQuery(
+      data: const MediaQueryData(size: Size(320, 240), platformBrightness: Brightness.dark,
+          textScaler: TextScaler.linear(2)),
+      child: Directionality(textDirection: TextDirection.rtl, child: RepaintBoundary(
+        key: boundary, child: NvPairedSurface(controller: client, initialUri: ' nv://pair ', initialToken: ' test '),
+      )),
+    )));
+    expect(tester.takeException(), isNull);
+    await tester.ensureVisible(find.text('Pair'));
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    expect(client.credentials, ('nv://pair', 'test'));
+    final fields = find.byType(EditableText);
+    expect(tester.widgetList<EditableText>(fields).every((field) => field.readOnly), isTrue);
+    await tester.ensureVisible(find.text('Disconnect'));
+    await tester.pump();
+    await captureLive(tester, boundary, 'pair-compact-rtl');
+    expect(Focus.of(tester.element(find.text('Disconnect'))).hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(client.isPairConnected, isFalse);
+    expect(tester.widgetList<EditableText>(fields).every((field) => !field.readOnly), isTrue);
+    await tester.ensureVisible(find.text('Pair'));
+    await tester.tap(find.text('Pair'));
+    await tester.pump();
+    expect(client.credentials, ('nv://pair', 'test'));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('NvPairedSurface forwards tablePainters, layerPainters, and explicit painter cleanly', (tester) async {
     final pA = _StubTablePainter('pairA');
     final lA = _StubLayerPainter('pairLayer');
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: NvPairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
-    ));
+    await tester.pumpWidget(_widgetsHost(NvPairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])));
     final render = tester.renderObject<RenderNvCanvas>(canvasSurface);
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, [lA]);
 
     final explicit = NvScenePainter(tablePainters: [pA]);
-    await tester.pumpWidget(MaterialApp(
-      home: Scaffold(body: NvPairedSurface(controller: c, painter: explicit)),
-    ));
+    await tester.pumpWidget(_widgetsHost(NvPairedSurface(controller: c, painter: explicit)));
     expect(owned.isDisposed, isTrue, reason: 'previous owned painter disposed on swap to explicit painter');
     expect(render.painter, same(explicit));
 

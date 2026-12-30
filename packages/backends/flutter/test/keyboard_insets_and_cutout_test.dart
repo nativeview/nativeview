@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTarget
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show MaterialApp, Scaffold;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 final class _RecordedEvent {
@@ -323,7 +322,7 @@ void main() {
       expect(controller.reportedKeyboardInsets, (height: 120.0, flags: nvKeyboardInsetFlagVisible));
     });
 
-    testWidgets('Scaffold(resizeToAvoidBottomInset: true) avoids 1-frame overlay spike and 34pt dead gap',
+    testWidgets('a host that resizes above the keyboard avoids 1-frame overlay spike and 34pt dead gap',
         (tester) async {
       const window = Size(390, 844);
       tester.view.physicalSize = window;
@@ -334,10 +333,15 @@ void main() {
       addTearDown(tester.view.reset);
 
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            resizeToAvoidBottomInset: true,
-            body: NvCanvasView(controller: controller),
+        WidgetsApp(
+          color: const Color(0xFF101820),
+          builder: (context, _) => Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+            child: MediaQuery.removeViewInsets(
+              context: context,
+              removeBottom: true,
+              child: NvCanvasView(controller: controller),
+            ),
           ),
         ),
       );
@@ -347,7 +351,7 @@ void main() {
           .getFloat32(NvSafeAreaInsetsLayout.bottom, Endian.little);
       expect(closedSafeBottom, closeTo(34.0, 1e-4));
 
-      // Open 336pt keyboard: Scaffold shrinks body to 508pt & strips viewInsets.bottom -> zero 1-frame
+      // Open 336pt keyboard: host shrinks body to 508pt & strips viewInsets.bottom -> zero 1-frame
       // overlay spike, OS_ADJUSTS_RESIZE flag set, and safeBottom drops to 0 (no 34pt dead gap).
       controller.events.clear();
       tester.view.viewInsets = const FakeViewPadding(bottom: 336);

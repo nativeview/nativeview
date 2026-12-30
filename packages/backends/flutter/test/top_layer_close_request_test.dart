@@ -2,7 +2,10 @@
 // system Back are forwarded as plain key DOWN + UP to the focused node (else the root); the runtime
 // closes the overlay that owns the request; the host consumes the press when the overlay or the app takes it,
 // and never sends `close` itself.
+import 'dart:typed_data';
+
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,8 +14,88 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 import 'src/live_runtime.dart';
 import 'src/support.dart';
 
+class _LayoutController extends NvSceneCanvasController {
+  _LayoutController(this.frames) : super(scene: frames.first, resources: InMemorySceneResources());
+
+  List<SceneReader> frames;
+
+  @override
+  void setViewport(Size size, double devicePixelRatio) {
+    for (final frame in frames) {
+      publish(frame, notify: false);
+    }
+  }
+}
+
+// SceneBuilder only authors overlay close targets. A handler can own Back with no overlays.
+SceneReader _handlerOnly() => SceneReader(
+  expectedSchema: const Key64(0, 0), schemaHash: const Key64(0, 0), frameId: const Key64(1, 0),
+  nodeCapacity: 0, rows: Uint32List(0), rects: Float32List(0), textSlab: Uint8List(0),
+  childrenSlab: Uint32List(0), dirtyIndices: Uint32List(0), removedIds: Uint32List(0),
+  facts: sceneFactEntries(backHandler: 1),
+);
+
 void main() {
   group('live runtime', _runtimeTests);
+
+  testWidgets('layout publishes only the last Back state after first layout and resizes', (tester) async {
+    final b = SceneBuilder();
+    const rect = Rect.fromLTWH(0, 0, 200, 200);
+    final root = b.node(rect);
+    final idle = b.build();
+    final modal = b.node(rect, parent: root);
+    b
+      ..attach(overlayShape, modal)
+      ..overlay(modal, rect, flags: nvOverlayFlagModal | nvOverlayFlagCloseOnEscape)
+      ..closeTarget = modal;
+    final open = b.build();
+    final c = _LayoutController([idle, open, idle, open]);
+    addTearDown(c.dispose);
+    final changes = <(SchedulerPhase, Object)>[];
+    void record(Object value) => changes.add((tester.binding.schedulerPhase, value));
+    c.closeRequestTarget.addListener(() => record(c.closeRequestTarget.value));
+    c.interceptsBack.addListener(() => record(c.interceptsBack.value));
+
+    const after = SchedulerPhase.postFrameCallbacks;
+    Future<void> resize(double width, int target, bool intercepts, List<Object> expected) async {
+      changes.clear();
+      await tester.pumpWidget(liveHost(c, size: Size(width, 300)));
+      expect(tester.takeException(), isNull);
+      expect(c.closeRequestTarget.value, target);
+      expect(c.interceptsBack.value, intercepts);
+      expect(changes, [for (final value in expected) (after, value)]);
+      await tester.pump();
+      expect(tester.widget<PopScope<Object?>>(find.byType(PopScope<Object?>)).canPop, !intercepts);
+      expect(tester.takeException(), isNull);
+    }
+
+    await resize(300, modal, true, [modal, true]);
+    c.frames = [idle];
+    await resize(320, 0, false, [0, false]);
+    c.frames = [open, _handlerOnly()];
+    await resize(340, 0, true, [true]);
+    c.frames = [idle, open];
+    await resize(360, modal, true, [modal]);
+  });
+
+  testWidgets('synchronous publish supersedes pending layout and disposal cancels notification', (tester) async {
+    final idle = (SceneBuilder()..node(const Rect.fromLTWH(0, 0, 200, 200))).build();
+    final c = FakeNvCanvasController(idle);
+    final seen = <bool>[];
+    c.interceptsBack.addListener(() => seen.add(c.interceptsBack.value));
+    c.publish(_handlerOnly(), notify: false);
+    c.publish(idle);
+    expect(seen, isEmpty);
+    c.publish(_handlerOnly());
+    expect(seen, [true]);
+    await tester.pump();
+    expect(seen, [true]);
+    c.publish(idle, notify: false);
+    c.dispose();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(seen, [true]);
+  });
 
   test('an in-memory canvas adopts its first close target and releases its Back notifier', () {
     final b = SceneBuilder();
