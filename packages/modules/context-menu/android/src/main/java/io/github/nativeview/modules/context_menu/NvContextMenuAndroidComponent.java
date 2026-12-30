@@ -68,60 +68,24 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     }
 
     @Override
-    public View mount(
-            Context context,
-            int nodeId,
-            int subtag,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density) {
+    public View mount(Context context, int nodeId, int subtag, SceneReader scene,
+            TableReader table, FrameHost host, float density) {
         final FrameLayout container = new FrameLayout(context);
         final NodeState state = new NodeState(container, nodeId, host, density);
         states.put(nodeId, state);
 
-        state.scrub = new MenuScrub(container, new MenuScrub.Accessories() {
-            @Override
-            public int count() {
-                return state.activeAccessories.size();
-            }
-
-            @Override
-            public View root(int index) {
-                final MountedAccessory m = state.activeAccessories.get(index);
-                return m.window.isTouchable() ? m.slotContainer : null;
-            }
-
-            @Override
-            public int nodeIdOf(View view) {
-                final NvAndroidViewSurface surface = surfaceOf(container);
-                return surface == null ? 0 : surface.nodeIdForNativeView(view);
-            }
-        });
         container.setOnTouchListener(state.scrub);
-        container.setLongClickable(true);
-        container.setOnLongClickListener(v -> {
-            showPopupMenu(state);
-            return true;
-        });
-        container.setOnContextClickListener(v -> {
-            showPopupMenu(state);
-            return true;
-        });
+        View.OnLongClickListener open = v -> { showPopupMenu(state); return true; };
+        container.setOnLongClickListener(open);
+        container.setOnContextClickListener(open::onLongClick);
 
         sync(container, nodeId, scene, table, host, density, true);
         return container;
     }
 
     @Override
-    public void sync(
-            View view,
-            int nodeId,
-            SceneReader scene,
-            TableReader table,
-            FrameHost host,
-            float density,
-            boolean full) {
+    public void sync(View view, int nodeId, SceneReader scene, TableReader table,
+            FrameHost host, float density, boolean full) {
         final NodeState st = states.get(nodeId);
         if (st == null || st.view != view) return;
         st.host = host;
@@ -137,10 +101,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         st.dark = dark;
         st.effectiveDisabled = model.disabled() || SceneSemantics.disabled(scene, tables, nodeIndex);
 
-        final int dismissRev = model.dismissRevision();
-        final boolean dismissBumped = st.dismissRevInitialized && dismissRev != st.lastDismissRevision;
-        st.lastDismissRevision = dismissRev;
-        st.dismissRevInitialized = true;
+        final boolean dismissBumped = model.dismissRevision() != st.lastDismissRevision;
+        st.lastDismissRevision = model.dismissRevision();
 
         final int specRes = model.specResourceId();
         final boolean specChanged = !st.specLoaded || specRes != st.lastSpecRes
@@ -176,7 +138,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 st.removePopup();
                 presentPopup(st, false);
             } else if (itemsChanged) {
-                st.scrub.popup.remeasure();
+                st.scrub.popup.remeasure(st.view);
                 flushMenuEvents(st, st.sessionId, false);
             }
         }
@@ -192,12 +154,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     public void onDirtyResource(
             int resourceId, SceneReader scene, TableReader table, FrameHost host, float density) {
         if (resourceId == 0) return;
-        for (Map.Entry<Integer, NodeState> e : states.entrySet()) {
-            final NodeState st = e.getValue();
+        for (NodeState st : states.values()) {
             if (st.lastSpecRes == resourceId) st.specLoaded = false;
             if (st.lastDefRes == resourceId) st.defLoaded = false;
             if (!st.specLoaded || !st.defLoaded) {
-                sync(st.view, e.getKey(), scene, table, host, density, false);
+                sync(st.view, st.nodeId, scene, table, host, density, false);
             }
         }
     }
@@ -221,7 +182,6 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     }
 
     private View resolveAccessoryView(View anchor, int nodeId) {
-        if (nodeId == 0) return null;
         if (nodeViewResolver != null) return nodeViewResolver.apply(nodeId);
         final NvAndroidViewSurface surface = surfaceOf(anchor);
         return surface == null ? null : surface.findNativeViewForNodeId(nodeId);
@@ -252,9 +212,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
         for (ContextMenuModel.MenuAccessory acc : accessories) {
             final View v = resolveAccessoryView(st.view, acc.nodeId);
-            if (v == null || v == st.view || isAncestorOf(v, st.view) || !seenViews.add(v)) {
-                continue;
-            }
+            if (v == null || v == st.view || isAncestorOf(v, st.view) || !seenViews.add(v)) continue;
             float w = v.getWidth();
             float h = v.getHeight();
             if (!(w > 0f && h > 0f)) {
@@ -399,19 +357,15 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 System.nanoTime() / 1000L, 0, p0, 0, 0, 0, 0, 0, null));
     }
 
-    private static final class NodeState {
+    private static final class NodeState implements MenuScrub.Accessories {
         final FrameLayout view;
         final int nodeId;
         FrameHost host;
         float density;
         ContextMenuModel.Spec spec = ContextMenuModel.Spec.EMPTY;
         ContextMenuModel.Deferred deferred = ContextMenuModel.Deferred.EMPTY;
-        int lastSpecRes;
-        int lastDefRes;
-        int lastDismissRevision;
-        boolean specLoaded;
-        boolean defLoaded;
-        boolean dismissRevInitialized;
+        int lastSpecRes, lastDefRes, lastDismissRevision;
+        boolean specLoaded, defLoaded;
         boolean effectiveDisabled;
         boolean dark;
         long sessionId;
@@ -420,15 +374,26 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         PopupMenu activePopup;
         View anchor;
         ViewGroupOverlay overlay;
-        MenuScrub scrub;
+        final MenuScrub scrub;
         final List<MountedAccessory> activeAccessories = new ArrayList<>();
 
         NodeState(FrameLayout view, int nodeId, FrameHost host, float density) {
             this.view = view;
             anchor = view;
+            scrub = new MenuScrub(view, this);
             this.nodeId = nodeId;
             this.host = host;
             this.density = NvControlViews.sanitizeDensity(density);
+        }
+
+        @Override public int count() { return activeAccessories.size(); }
+        @Override public View root(int index) {
+            MountedAccessory m = activeAccessories.get(index);
+            return m.window.isTouchable() ? m.slotContainer : null;
+        }
+        @Override public int nodeIdOf(View child) {
+            NvAndroidViewSurface surface = surfaceOf(view);
+            return surface == null ? 0 : surface.nodeIdForNativeView(child);
         }
 
         /** Ends a running scrub and puts the accessories back. */

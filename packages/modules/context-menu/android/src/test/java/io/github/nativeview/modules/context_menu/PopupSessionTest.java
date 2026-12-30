@@ -390,7 +390,12 @@ public final class PopupSessionTest {
     @Test @Config(sdk = {24, 28, 29, 34, 35}, qualifiers = "w360dp-h800dp-mdpi")
     public void submenuStaysAnchoredAcrossSceneChildReconciliation() {
         mountWithStrip();
-        anchor().setTranslationY(640f);
+        // Place both the root and its shorter child above the anchor, also edge-to-edge.
+        Rect frame = new Rect();
+        anchor().getWindowVisibleDisplayFrame(frame);
+        int[] loc = new int[2];
+        anchor().getLocationOnScreen(loc);
+        anchor().setTranslationY(frame.bottom - anchor().getHeight() - loc[1]);
         anchor().performLongClick();
         Rect original = bounds(row("Item 0"));
         scene.node(3, 2, 0, 0, 100, 40);
