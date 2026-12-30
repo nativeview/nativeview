@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.textinput.compose
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.compose.foundation.layout.size
@@ -99,6 +101,33 @@ class NvTextInputComposeComponentTest {
         assertTrue(snap.secure)
         assertEquals(InputKind.EMAIL, snap.inputKind)
         assertEquals(7, snap.valueGen)
+    }
+
+    /** Compose draws a black caret, also on black. */
+    @Test
+    fun theCaretHasTheColorOfTheText() {
+        val dark = fieldScene("") {
+            it.set(it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS), 2, NvTables.Typography.COLOR, 0xFF00FF00.toInt())
+        }
+        val controller = NvSurfaceController(FakeRuntimeHost(dark), registry())
+        controller.start(NvSource.App("/libnv_app.so"))
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            NvSurface(controller, Modifier.size(300.dp, 400.dp))
+        }
+        fun greenPixels(): Int {
+            val seen = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            compose.runOnUiThread { view.draw(Canvas(seen)) }
+            return (0 until seen.width).sumOf { x -> (0 until seen.height).count { y -> seen.getPixel(x, y) == 0xFF00FF00.toInt() } }
+        }
+        compose.waitForIdle()
+        assertEquals("nobody types in it", 0, greenPixels())
+        // The caret blinks: it is there right after the field got the focus.
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("field").requestFocus()
+        compose.mainClock.advanceTimeBy(100)
+        assertTrue("the caret can be seen", greenPixels() > 10)
     }
 
     @Test

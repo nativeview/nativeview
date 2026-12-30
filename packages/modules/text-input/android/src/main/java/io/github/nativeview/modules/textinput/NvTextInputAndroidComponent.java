@@ -259,6 +259,7 @@ public final class NvTextInputAndroidComponent implements NvAndroidNativeViewCom
         // Derive WCAG AA (>= 4.5:1) muted placeholder tint against the effective background when
         // PLACEHOLDER_COLOR is absent so theme toggles and mid-gray text stay legible.
         final int textArgb = Rgba.toArgb(resolvedStyle.color);
+        edit.setCaretColor(textArgb, density);
         final int hintArgb = table.isPresent(row, TextInput.PLACEHOLDER_COLOR)
                 ? Rgba.toArgb(table.u32(row, TextInput.PLACEHOLDER_COLOR))
                 : NvPlaceholderContrast.resolve(scene, tables, host, nodeIndex, textArgb);

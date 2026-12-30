@@ -1,5 +1,6 @@
 package io.github.nativeview.modules.textinput
 
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -13,6 +14,8 @@ import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.textinput.generated.NvTextInputTables.TextInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -85,6 +88,31 @@ class NvTextInputThemeAndGravityTest {
         val l1 = lum(fgR, fgG, fgB)
         val l2 = lum(bgR, bgG, bgB)
         return (max(l1, l2) + 0.05) / (min(l1, l2) + 0.05)
+    }
+
+    /** Android underlines a field and gives its caret a color of its own theme, which knows nothing of the app. */
+    @Test
+    fun aFieldLooksLikeTheAppAndNotLikeTheSystem() {
+        fun page(frameId: Long, color: Int, background: Int? = null) = scene(frameId).also {
+            it.set(it.table(NvTables.Typography.KEY, NvTables.Typography.WORDS), 2, NvTables.Typography.COLOR, color)
+            val visual = it.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            background?.let { own -> it.set(visual, 4, NvTables.Visual.BACKGROUND, own) }
+            if (frameId > 1) it.dirty = intArrayOf(2, 4)
+        }
+        val first = page(1, abgr(0xF4, 0xF4, 0xF5))
+        apply(first)
+        val edit = edit(first)
+        fun caret() = (edit.textCursorDrawable as GradientDrawable).color!!.defaultColor
+        assertNull("nothing around it", edit.background)
+        assertEquals(0xFFF4F4F5.toInt(), caret())
+        assertEquals("as wide as two points", 2, edit.textCursorDrawable!!.intrinsicWidth)
+
+        apply(page(2, abgr(0x11, 0x18, 0x27), background = abgr(0xFF, 0xFF, 0xFF)))
+        assertNotNull("the app gives it a background", edit.background)
+        assertEquals("it follows the text", 0xFF111827.toInt(), caret())
+
+        apply(page(3, abgr(0x11, 0x18, 0x27)))
+        assertNull("and takes it away again", edit.background)
     }
 
     @Test

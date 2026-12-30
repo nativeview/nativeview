@@ -2,6 +2,8 @@ package io.github.nativeview.modules.textinput;
 
 import android.content.Context;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -66,6 +68,8 @@ final class NvEditText extends EditText {
     private int batchDepth;
     private int textChangeDepth;
     private boolean pendingKeyboard;
+    private GradientDrawable caret;
+    private int caretColor;
     private boolean pendingCommit;
     private boolean pendingSelectionChange;
     private boolean pendingStripUnderline;
@@ -85,6 +89,8 @@ final class NvEditText extends EditText {
 
     NvEditText(Context context) {
         super(context);
+        // The app draws what is around a field. Android would underline it.
+        setBackground(null);
         setEditableFactory(new Editable.Factory() {
             @Override
             public Editable newEditable(CharSequence source) {
@@ -131,6 +137,18 @@ final class NvEditText extends EditText {
                 }
             }
         });
+    }
+
+    /** Gives the caret the colour of the text, as on the other platforms. Android's has one of the theme of the window. */
+    void setCaretColor(int argb, float density) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || (caret != null && caretColor == argb)) return;
+        if (caret == null) {
+            caret = new GradientDrawable();
+            caret.setSize(Math.max(1, Math.round(2f * density)), 0);
+        }
+        caret.setColor(argb);
+        caretColor = argb;
+        setTextCursorDrawable(caret);
     }
 
     /**

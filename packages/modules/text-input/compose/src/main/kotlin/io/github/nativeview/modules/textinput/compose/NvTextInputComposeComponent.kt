@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -589,6 +590,7 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
             readOnly = input.readOnly,
             singleLine = singleLine,
             textStyle = style,
+            cursorBrush = SolidColor(style.color),
             visualTransformation = visualTransformation,
             keyboardOptions = NvTextInputComposeHints.keyboardOptions(input),
             keyboardActions = keyboardActions,
