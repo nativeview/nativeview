@@ -23,6 +23,7 @@ final class PopupContents {
     private final ArrayDeque<Integer> unresolved = new ArrayDeque<>();
     private final Set<Integer> requested = new HashSet<>();
     boolean flushing;
+    boolean hasIcons;
     private ContextMenuModel.Deferred deferred;
     private int destructiveArgb;
     private int groupId;
@@ -45,6 +46,7 @@ final class PopupContents {
 
     boolean sync(Menu menu, ContextMenuModel.Spec spec, ContextMenuModel.Deferred answers, boolean dark) {
         actions.clear();
+        hasIcons = false;
         unresolved.clear();
         deferred = answers;
         destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(dark));
@@ -100,6 +102,7 @@ final class PopupContents {
             boolean checked = it.state == ContextMenuModel.STATE_ON;
             if (row.isCheckable() != checked || row.isChecked() != checked) row.setCheckable(checked).setChecked(checked);
             MenuCustomizationHelper.applyMenuItemIcon(context, row, it, destructiveArgb);
+            hasIcons |= it.icon != null && !it.icon.isEmpty();
             if (branch) {
                 int group = groupId;
                 if (!bind(row.getSubMenu(), it.children, depth + 1)) return -1;

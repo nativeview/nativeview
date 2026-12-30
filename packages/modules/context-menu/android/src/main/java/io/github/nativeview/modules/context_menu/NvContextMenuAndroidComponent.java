@@ -21,15 +21,12 @@ import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
-import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables;
+import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu;
 
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.IntFunction;
 
 /**
@@ -54,24 +51,18 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         this.nodeViewResolver = nodeViewResolver;
     }
 
-    @Override
-    public Key64 tableKey() {
-        return NvContextMenuTables.ContextMenu.KEY;
-    }
+    @Override public Key64 tableKey() { return ContextMenu.KEY; }
 
     // The inherited-style watcher also observes Visual changes below a fixed window scheme.
     @Override public boolean watchesTypography() { return true; }
 
-    @Override
-    public ViewGroup childContainer(View view) {
-        return view instanceof FrameLayout ? (FrameLayout) view : null;
-    }
+    @Override public ViewGroup childContainer(View view) { return view instanceof FrameLayout ? (FrameLayout) view : null; }
 
     @Override
     public View mount(Context context, int nodeId, int subtag, SceneReader scene,
             TableReader table, FrameHost host, float density) {
         final FrameLayout container = new FrameLayout(context);
-        final NodeState state = new NodeState(container, nodeId, host, density);
+        final NodeState state = new NodeState(container, nodeId);
         states.put(nodeId, state);
 
         container.setOnTouchListener(state.scrub);
@@ -110,8 +101,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
-            ContextMenuModel.Spec spec = ContextMenuModel.decodeSpec(
-                    resource(host, specRes, NvContextMenuTables.ContextMenu.SPEC_RESOURCE_KIND));
+            ContextMenuModel.Spec spec = host == null || specRes == 0 ? null
+                    : host.resource(specRes, ContextMenu.SPEC_RESOURCE_KIND, ContextMenuModel::decodeSpec);
             st.spec = spec != null ? spec : ContextMenuModel.Spec.EMPTY;
         }
 
@@ -121,8 +112,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (deferredChanged) {
             st.lastDefRes = defRes;
             st.defLoaded = true;
-            ContextMenuModel.Deferred answers = ContextMenuModel.decodeDeferred(
-                    resource(host, defRes, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND));
+            ContextMenuModel.Deferred answers = host == null || defRes == 0 ? null
+                    : host.resource(defRes, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND, ContextMenuModel::decodeDeferred);
             st.deferred = answers != null ? answers : ContextMenuModel.Deferred.EMPTY;
         }
 
@@ -142,12 +133,6 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 flushMenuEvents(st, st.sessionId, false);
             }
         }
-    }
-
-    private static ByteBuffer resource(FrameHost host, int id, Key64 kind) {
-        if (id == 0 || host == null) return null;
-        ByteBuffer bytes = host.resource(id);
-        return bytes != null && kind.equals(host.resourceKind()) ? bytes : null;
     }
 
     @Override
@@ -181,12 +166,6 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         return st != null && st.contents != null;
     }
 
-    private View resolveAccessoryView(View anchor, int nodeId) {
-        if (nodeViewResolver != null) return nodeViewResolver.apply(nodeId);
-        final NvAndroidViewSurface surface = surfaceOf(anchor);
-        return surface == null ? null : surface.findNativeViewForNodeId(nodeId);
-    }
-
     private static NvAndroidViewSurface surfaceOf(View view) {
         for (ViewParent p = view.getParent(); p != null; p = p.getParent()) {
             if (p instanceof NvAndroidViewSurface) return (NvAndroidViewSurface) p;
@@ -208,16 +187,16 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final List<ContextMenuModel.MenuAccessory> valid = new ArrayList<>(accessories.size());
         final List<View> views = new ArrayList<>(accessories.size());
         final List<AccessoryPlacement.Size> sizes = new ArrayList<>(accessories.size());
-        final Set<View> seenViews = new HashSet<>();
+        final NvAndroidViewSurface surface = surfaceOf(st.view);
 
         for (ContextMenuModel.MenuAccessory acc : accessories) {
-            final View v = resolveAccessoryView(st.view, acc.nodeId);
-            if (v == null || v == st.view || isAncestorOf(v, st.view) || !seenViews.add(v)) continue;
+            final View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId)
+                    : surface == null ? null : surface.findNativeViewForNodeId(acc.nodeId);
+            if (v == null || v == st.view || isAncestorOf(v, st.view) || views.contains(v)) continue;
             float w = v.getWidth();
             float h = v.getHeight();
             if (!(w > 0f && h > 0f)) {
-                final int spec = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED);
-                v.measure(spec, spec);
+                v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
                 w = v.getMeasuredWidth();
                 h = v.getMeasuredHeight();
             }
@@ -234,10 +213,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 new AccessoryPlacement.Rect(loc[0], loc[1], anchorW, anchorH);
 
         final float d = st.density;
-        final float menuW = ContextMenuModel.minWidthDp() * d;
-        final float menuH = AccessoryPlacement.estimateMenuHeightDp(st.spec.items, st.spec.title) * d;
-        final AccessoryPlacement.Rect menuRect =
-                new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH, menuW, menuH);
+        final AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH,
+                ContextMenuModel.minWidthDp() * d, AccessoryPlacement.estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
 
         final Rect frame = new Rect();
         st.view.getWindowVisibleDisplayFrame(frame);
@@ -262,7 +239,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 bottom = Math.max(bottom, Math.round(r.bottom()) - loc[1] + gap);
             }
             int edge = AccessoryPlacement.resolveEdge(acc.edge, preview ? previewRect : menuRect, viewport, margin, d);
-            st.activeAccessories.add(new MountedAccessory(surfaceOf(st.view), views.get(i), acc, r, edge));
+            st.activeAccessories.add(new MountedAccessory(surface, views.get(i), acc, r, edge));
         }
         // Give PopupMenu the whole preview as its anchor. Android can now flip or constrain
         // even a scrolling list without covering a strip or needing a guess at native row heights.
@@ -282,8 +259,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (st.contents == null) return;
         st.endSession();
         if (emitEvents) {
-            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE, 0);
-            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_CLOSE, 0);
+            dispatchEvent(st, ContextMenu.Event.WILL_CLOSE, 0);
+            dispatchEvent(st, ContextMenu.Event.DID_CLOSE, 0);
         }
     }
 
@@ -291,7 +268,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (st.effectiveDisabled || st.spec.items.isEmpty() || !st.view.isAttachedToWindow()) return;
         dismissActivePopup(st, false);
         final long session = ++st.sessionId;
-        dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_OPEN, 0);
+        dispatchEvent(st, ContextMenu.Event.WILL_OPEN, 0);
         if (st.sessionId != session || st.effectiveDisabled || !st.view.isAttachedToWindow()) return;
         st.contents = new PopupContents(st.view.getContext());
         presentPopup(st, true);
@@ -318,7 +295,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             final ContextMenuModel.MenuItem action = st.contents.action(item);
             if (action == null) return false;
             st.closing = !action.keepsMenuPresented();
-            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.ACTION, action.id);
+            dispatchEvent(st, ContextMenu.Event.ACTION, action.id);
             return !action.keepsMenuPresented();
         });
         popup.setOnDismissListener(p -> {
@@ -340,11 +317,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (st.sessionId != session || contents == null || contents.flushing) return;
         contents.flushing = true;
         try {
-            if (opening) dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_OPEN, 0);
+            if (opening) dispatchEvent(st, ContextMenu.Event.DID_OPEN, 0);
             while (st.contents == contents && !st.closing && st.activePopup != null) {
                 final Integer id = contents.nextRequest();
                 if (id == null) break;
-                dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, id);
+                dispatchEvent(st, ContextMenu.Event.DEFERRED_REQUEST, id);
             }
         } finally {
             contents.flushing = false;
@@ -353,7 +330,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
     private static void dispatchEvent(NodeState st, int eventId, int p0) {
         if (st.host == null) return;
-        st.host.send(r -> r.tableEvent(NvContextMenuTables.ContextMenu.KEY, eventId, st.nodeId,
+        st.host.send(r -> r.tableEvent(ContextMenu.KEY, eventId, st.nodeId,
                 System.nanoTime() / 1000L, 0, p0, 0, 0, 0, 0, 0, null));
     }
 
@@ -361,7 +338,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final FrameLayout view;
         final int nodeId;
         FrameHost host;
-        float density;
+        float density = 1f;
         ContextMenuModel.Spec spec = ContextMenuModel.Spec.EMPTY;
         ContextMenuModel.Deferred deferred = ContextMenuModel.Deferred.EMPTY;
         int lastSpecRes, lastDefRes, lastDismissRevision;
@@ -377,13 +354,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final MenuScrub scrub;
         final List<MountedAccessory> activeAccessories = new ArrayList<>();
 
-        NodeState(FrameLayout view, int nodeId, FrameHost host, float density) {
+        NodeState(FrameLayout view, int nodeId) {
             this.view = view;
             anchor = view;
             scrub = new MenuScrub(view, this);
             this.nodeId = nodeId;
-            this.host = host;
-            this.density = NvControlViews.sanitizeDensity(density);
         }
 
         @Override public int count() { return activeAccessories.size(); }
@@ -410,8 +385,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
 
         boolean syncRows() {
-            if (Build.VERSION.SDK_INT >= 29) activePopup.setForceShowIcon(MenuCustomizationHelper.hasAnyIcon(spec.items, 0));
-            return contents.sync(activePopup.getMenu(), spec, deferred, dark);
+            if (!contents.sync(activePopup.getMenu(), spec, deferred, dark)) return false;
+            if (Build.VERSION.SDK_INT >= 29) activePopup.setForceShowIcon(contents.hasIcons);
+            return true;
         }
 
         // On phones each submenu replaces its parent's window and takes over dismissal.

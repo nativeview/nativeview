@@ -12,7 +12,6 @@ import android.view.animation.DecelerateInterpolator;
 
 import io.github.nativeview.host.Rgba;
 
-import java.util.List;
 
 /**
  * Package-private wire-v3 customization helpers for Android Views {@code nv.context_menu}:
@@ -82,19 +81,6 @@ final class MenuCustomizationHelper {
             menuItem.setIconTintList(ColorStateList.valueOf(tintArgb));
             menuItem.setIconTintMode(PorterDuff.Mode.SRC_IN);
         }
-    }
-
-    static boolean hasAnyIcon(List<ContextMenuModel.MenuItem> items, int depth) {
-        if (items == null || depth > ContextMenuModel.MAX_DEPTH) return false;
-        for (ContextMenuModel.MenuItem it : items) {
-            if (it.kind == ContextMenuModel.KIND_ACTION && !it.isHidden()) {
-                if (it.icon != null && !it.icon.isEmpty()) return true;
-            } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
-                if (!it.isDisplayInline() && it.icon != null && !it.icon.isEmpty()) return true;
-                if (hasAnyIcon(it.children, depth + 1)) return true;
-            }
-        }
-        return false;
     }
 
     static void startAccessoryTransition(

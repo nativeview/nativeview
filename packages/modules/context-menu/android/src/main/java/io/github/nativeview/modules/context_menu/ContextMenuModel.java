@@ -9,7 +9,6 @@ import io.github.nativeview.modules.context_menu.generated.NvContextMenuWirePoli
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -537,17 +536,12 @@ public final class ContextMenuModel {
         for (int i = start + byteLen; i < paddedEnd; i++) {
             if (buf.get(i) != 0) return null;
         }
-        final byte[] bytes = new byte[byteLen];
-        for (int i = 0; i < byteLen; i++) {
-            bytes[i] = buf.get(start + i);
-        }
         try {
-            final String decoded = StandardCharsets.UTF_8
-                    .newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes))
-                    .toString();
+            // Decode the bounded view directly. A fresh decoder reports malformed UTF-8.
+            ByteBuffer bytes = buf.duplicate();
+            bytes.position(start);
+            bytes.limit(start + byteLen);
+            String decoded = StandardCharsets.UTF_8.newDecoder().decode(bytes).toString();
             pos[0] += strWords;
             return decoded;
         } catch (CharacterCodingException e) {

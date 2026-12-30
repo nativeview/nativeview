@@ -4,50 +4,79 @@ import static io.github.nativeview.modules.context_menu.generated.NvContextMenuP
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.res.Resources;
 import android.graphics.Rect;
-import android.util.AttributeSet;
 import android.util.DisplayMetrics;
-import android.view.LayoutInflater;
+import android.view.Display;
 import android.view.View;
-import android.view.WindowManager;
+import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
+import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.widget.ListAdapter;
 import android.widget.ListView;
 
 import java.util.ArrayList;
 
-/** Observe the row parents as the framework inflates this popup's menus. This also covers
- * submenus, without reaching into PopupMenu or touching any other application's windows. */
-final class PopupLists extends ContextWrapper implements LayoutInflater.Factory2, View.OnAttachStateChangeListener, ViewTreeObserver.OnGlobalLayoutListener {
+/** Window service scoped to a single PopupMenu. Track its own lists (including submenus)
+ * and apply width and position together before a framework realignment reaches the display. */
+final class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachStateChangeListener,
+        ViewTreeObserver.OnGlobalLayoutListener {
     final ArrayList<ListView> lists = new ArrayList<>();
-    private final LayoutInflater inflater;
+    private final WindowManager manager;
     private View anchor;
-    private boolean pending;
+    private boolean measuring;
+    private final Rect frame = new Rect();
+    private int[] measured;
+    private Integer origin;
+    private final int widthCap;
 
     PopupLists(Context base) {
         super(base);
-        inflater = LayoutInflater.from(base).cloneInContext(this);
-        inflater.setFactory2(this);
+        manager = base.getSystemService(WindowManager.class);
+        Resources res = getResources();
+        DisplayMetrics dm = res.getDisplayMetrics();
+        int id = res.getIdentifier("config_prefDialogWidth", "dimen", "android");
+        int dialog = id == 0 ? Math.round(dm.density * CONTEXT_MENU_MAX_WIDTH_PX) : res.getDimensionPixelSize(id);
+        widthCap = Math.max(dm.widthPixels / 2, dialog);
     }
 
     @Override public Object getSystemService(String name) {
-        return LAYOUT_INFLATER_SERVICE.equals(name) ? inflater : super.getSystemService(name);
+        return WINDOW_SERVICE.equals(name) ? this : super.getSystemService(name);
     }
 
-    @Override public View onCreateView(String name, Context context, AttributeSet attrs) { return null; }
+    @Deprecated @Override public Display getDefaultDisplay() { return manager.getDefaultDisplay(); }
+    @Override public WindowMetrics getMaximumWindowMetrics() { return manager.getMaximumWindowMetrics(); }
+    @Override public WindowMetrics getCurrentWindowMetrics() { return manager.getCurrentWindowMetrics(); }
+    @Override public void removeView(View view) { manager.removeView(view); }
+    @Override public void removeViewImmediate(View view) { manager.removeViewImmediate(view); }
 
-    @Override public View onCreateView(View parent, String name, Context context, AttributeSet attrs) {
-        if (parent instanceof ListView && !lists.contains(parent)) {
-            // Some measurement lists are never attached. Only track real windows.
-            parent.removeOnAttachStateChangeListener(this);
-            parent.addOnAttachStateChangeListener(this);
-            if (parent.isAttachedToWindow()) onViewAttachedToWindow(parent);
+    @Override public void addView(View view, ViewGroup.LayoutParams lp) {
+        ListView list = findList(view);
+        if (list != null) list.addOnAttachStateChangeListener(this);
+        manager.addView(view, lp);
+    }
+
+    @Override public void updateViewLayout(View view, ViewGroup.LayoutParams lp) {
+        // PopupWindow mutates its existing LayoutParams on every anchor layout and scroll.
+        // Adjust the in-flight params synchronously. Posting here shows the old offset for a frame.
+        reconcile(view);
+        manager.updateViewLayout(view, lp);
+    }
+
+    private static ListView findList(View view) {
+        if (view instanceof ListView) return (ListView) view;
+        if (!(view instanceof ViewGroup)) return null;
+        ViewGroup group = (ViewGroup) view;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            ListView list = findList(group.getChildAt(i));
+            if (list != null) return list;
         }
         return null;
     }
 
     @Override public void onViewAttachedToWindow(View view) {
-        if (lists.contains(view)) return;
+        measured = null;
         lists.add((ListView) view);
         view.getViewTreeObserver().addOnGlobalLayoutListener(this);
     }
@@ -55,65 +84,77 @@ final class PopupLists extends ContextWrapper implements LayoutInflater.Factory2
     @Override public void onViewDetachedFromWindow(View view) {
         lists.remove(view);
         view.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+        onGlobalLayout();
     }
 
-    @Override public void onGlobalLayout() {
-        // PopupWindow realigns children using their original offsets during parent layout.
-        // Even a position-only move of one ancestor may re-anchor a descendant.
-        if (anchor == null || pending) return;
-        pending = true;
-        anchor.post(() -> {
-            pending = false;
-            remeasure(anchor);
-        });
-    }
-
-    /** Measure native rows in place. The popup's own visible frame is unbounded on Android
-     * (FLAG_LAYOUT_NO_LIMITS), so use the host window for the whole cascade. */
     void remeasure(View anchor) {
         this.anchor = anchor;
-        if (lists.isEmpty() || !anchor.isAttachedToWindow()) return;
-        Rect frame = new Rect();
+        measured = null;
+        onGlobalLayout();
+    }
+
+    @Override public void onGlobalLayout() { reconcile(null); }
+
+    private void reconcile(View updating) {
+        if (anchor == null || measuring || !anchor.isAttachedToWindow()) return;
+        measuring = true;
+        try { layoutCascade(updating); } finally { measuring = false; }
+    }
+
+    private void layoutCascade(View updating) {
+        // An exiting popup is still attached but has already ceded its column.
+        lists.removeIf(list -> !list.isAttachedToWindow() ||
+                (params(list).flags & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0);
+        if (lists.isEmpty()) return;
+        int previousWidth = frame.width();
         anchor.getWindowVisibleDisplayFrame(frame);
         if (frame.isEmpty()) return;
-        DisplayMetrics dm = anchor.getResources().getDisplayMetrics();
-        int cap = Math.max(dm.widthPixels / 2, Math.round(dm.density * CONTEXT_MENU_MAX_WIDTH_PX));
-        int[] widths = new int[lists.size()];
+        // Layout and scroll callbacks only reposition columns unless the rows, window
+        // width or open levels changed. Do not inflate and measure adapters per frame.
+        int[] widths = measured != null && previousWidth == frame.width() && measured.length == lists.size()
+                ? measured : new int[lists.size()];
         int total = 0;
         for (int i = 0; i < widths.length; i++) {
             ListView list = lists.get(i);
-            if (!list.isLaidOut() || !list.isAttachedToWindow() || list.getAdapter() == null) return;
-            widths[i] = Math.min(frame.width(), measure(list, cap));
+            if (!list.isLaidOut() || list.getAdapter() == null) return;
+            if (widths != measured) widths[i] = Math.min(frame.width(), measure(list, widthCap));
             total += widths[i];
         }
+        measured = widths;
         // A deep cascade may not fit even when every individual menu meets the cap.
         if (total > frame.width()) {
             for (int i = 0; i < widths.length; i++) widths[i] = (int) ((long) widths[i] * frame.width() / total);
             total = frame.width();
         }
         // Keep the side Android chose, shifting the chain together at either edge.
-        int[] origin = new int[2];
-        anchor.getRootView().getLocationOnScreen(origin);
-        frame.offset(-origin[0], 0);
-        WindowManager.LayoutParams root = params(0);
-        boolean left = widths.length > 1 && params(1).x < root.x;
+        WindowManager.LayoutParams root = params(lists.get(0));
+        // Calibrate once, before changing any layout params. A panel holding the trigger
+        // has a different screen origin from the application window used by PopupWindow.
+        if (origin == null) {
+            int[] loc = new int[2];
+            lists.get(0).getRootView().getLocationOnScreen(loc);
+            origin = loc[0] - root.x;
+        }
+        frame.offset(-origin, 0);
+        boolean left = widths.length > 1 && params(lists.get(1)).x < root.x;
         int x = root.x + (anchor.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? root.width - widths[0] : 0);
         if (left) x -= total - widths[0];
         x = Math.max(frame.left, Math.min(x, frame.right - total));
         for (int j = 0; j < widths.length; j++) {
             int i = left ? widths.length - 1 - j : j;
-            WindowManager.LayoutParams lp = params(i);
+            WindowManager.LayoutParams lp = params(lists.get(i));
             if (x != lp.x || widths[i] != lp.width) {
                 lp.x = x;
                 lp.width = widths[i];
-                getSystemService(WindowManager.class).updateViewLayout(lists.get(i).getRootView(), lp);
+                View window = lists.get(i).getRootView();
+                if (window != updating) manager.updateViewLayout(window, lp);
             }
             x += widths[i];
         }
     }
 
-    private WindowManager.LayoutParams params(int i) {
-        return (WindowManager.LayoutParams) lists.get(i).getRootView().getLayoutParams();
+    private static WindowManager.LayoutParams params(View list) {
+        return (WindowManager.LayoutParams) list.getRootView().getLayoutParams();
     }
 
     private static int measure(ListView list, int cap) {

@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.app.Instrumentation;
 import android.app.Presentation;
 import android.graphics.PixelFormat;
@@ -17,9 +18,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.PopupMenu;
+import android.widget.PopupWindow;
 
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -41,6 +44,8 @@ public final class PopupGeometryDeviceTest {
     private ImageReader sink;
     private VirtualDisplay display;
     private Presentation presentation;
+    private PopupWindow panel;
+    private Dialog dialog;
     private View anchor;
     private final Rect frame = new Rect();
     private PopupLists windows;
@@ -48,17 +53,21 @@ public final class PopupGeometryDeviceTest {
     private MenuItem row;
 
     private void mount(boolean tablet, boolean right) throws Exception {
+        mount(tablet ? 1280 : 0, 800, right);
+    }
+
+    private void mount(int width, int height, boolean right) throws Exception {
         scenario = ActivityScenario.launch(Activity.class);
         scenario.onActivity(activity -> {
             FrameLayout root;
-            if (tablet) {
-                sink = ImageReader.newInstance(1280, 800, PixelFormat.RGBA_8888, 2);
+            if (width != 0) {
+                sink = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2);
                 sink.setOnImageAvailableListener(reader -> {
                     Image image = reader.acquireLatestImage();
                     if (image != null) image.close();
                 }, new Handler(Looper.getMainLooper()));
                 display = activity.getSystemService(DisplayManager.class).createVirtualDisplay(
-                        "Menu tablet", 1280, 800, 160, sink.getSurface(),
+                        "Menu tablet", width, height, 160, sink.getSurface(),
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
                 presentation = new Presentation(activity, display.getDisplay());
                 root = new FrameLayout(presentation.getContext());
@@ -78,14 +87,16 @@ public final class PopupGeometryDeviceTest {
         settle();
         instrumentation.runOnMainSync(() -> anchor.getWindowVisibleDisplayFrame(frame));
         assertTrue("host frame " + frame, frame.width() > 0 && frame.width() <= 4096);
-        if (tablet) assertEquals(1280, frame.width());
+        if (width != 0) assertEquals(width, frame.width());
     }
 
-    private void show(String title) throws Exception {
+    private void show(String title) throws Exception { show(title, "Archive project"); }
+
+    private void show(String title, String childLabel) throws Exception {
         instrumentation.runOnMainSync(() -> {
             windows = new PopupLists(anchor.getContext());
             popup = new PopupMenu(windows, anchor);
-            popup.getMenu().addSubMenu(0, 1, 0, "More").add("Archive project");
+            popup.getMenu().addSubMenu(0, 1, 0, "More").add(childLabel);
             row = popup.getMenu().add(title);
             popup.show();
         });
@@ -122,20 +133,26 @@ public final class PopupGeometryDeviceTest {
 
     private Rect bounds(int i) {
         Rect bounds = new Rect();
-        instrumentation.runOnMainSync(() -> {
-            assertTrue("menu " + i + " missing", windows.lists.size() > i);
-            // The content animates from the trigger. Read actual window bounds throughout.
-            View list = windows.lists.get(i).getRootView();
-            int[] p = new int[2];
-            list.getLocationOnScreen(p);
-            bounds.set(p[0], p[1], p[0] + list.getWidth(), p[1] + list.getHeight());
-        });
+        instrumentation.runOnMainSync(() -> bounds.set(onScreen(i)));
         return bounds;
+    }
+
+    private Rect onScreen(int i) {
+        assertTrue("menu " + i + " missing", windows.lists.size() > i);
+        View decor = windows.lists.get(i).getRootView();
+        int[] p = new int[2];
+        decor.getLocationOnScreen(p);
+        return new Rect(p[0], p[1], p[0] + decor.getWidth(), p[1] + decor.getHeight());
     }
 
     @After public void close() {
         instrumentation.runOnMainSync(() -> {
-            if (popup != null) popup.dismiss();
+            if (popup != null) {
+                if (popup.getMenu().getItem(0).hasSubMenu()) popup.getMenu().getItem(0).getSubMenu().close();
+                popup.dismiss();
+            }
+            if (panel != null) panel.dismiss();
+            if (dialog != null) dialog.dismiss();
             if (presentation != null) presentation.dismiss();
             if (display != null) display.release();
             if (sink != null) sink.close();
@@ -205,5 +222,133 @@ public final class PopupGeometryDeviceTest {
         String message = "menus " + root + ", " + branch + ", " + child + " in " + frame;
         assertTrue(message, frame.contains(root) && frame.contains(branch) && frame.contains(child));
         assertFalse(message, Rect.intersects(root, branch) || Rect.intersects(branch, child) || Rect.intersects(root, child));
+    }
+
+    private void replaceWindow(int index, Runnable change) throws Exception {
+        CountDownLatch gone = new CountDownLatch(1);
+        instrumentation.runOnMainSync(() -> {
+            windows.lists.get(index).addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {}
+                @Override public void onViewDetachedFromWindow(View v) { gone.countDown(); }
+            });
+            change.run();
+        });
+        assertTrue("outgoing popup did not finish its exit", gone.await(10, TimeUnit.SECONDS));
+        settle();
+    }
+
+    private void phoneSubmenu(boolean right, boolean rtl, String label) throws Exception {
+        mount(false, right);
+        instrumentation.runOnMainSync(() -> anchor.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR));
+        show("Loading…", label);
+        answer(LONG_LABEL);
+        replaceWindow(0, () -> assertTrue(popup.getMenu().performIdentifierAction(1, 0)));
+        Rect updated = bounds(0);
+        replaceWindow(0, () -> popup.getMenu().getItem(0).getSubMenu().close());
+        show(LONG_LABEL, label);
+        replaceWindow(0, () -> assertTrue(popup.getMenu().performIdentifierAction(1, 0)));
+        Rect fresh = bounds(0);
+        assertEquals("post-fade bounds of " + label, fresh, updated);
+    }
+
+    @Test public void shortLeft() throws Exception { phoneSubmenu(false, false, "Save"); }
+    @Test public void shortRight() throws Exception { phoneSubmenu(true, false, "Save"); }
+    @Test public void longLeft() throws Exception { phoneSubmenu(false, false, LONG_LABEL); }
+    @Test public void longRight() throws Exception { phoneSubmenu(true, false, LONG_LABEL); }
+    @Test public void shortLeftRtl() throws Exception { phoneSubmenu(false, true, "Save"); }
+    @Test public void shortRightRtl() throws Exception { phoneSubmenu(true, true, "Save"); }
+    @Test public void longLeftRtl() throws Exception { phoneSubmenu(false, true, LONG_LABEL); }
+    @Test public void longRightRtl() throws Exception { phoneSubmenu(true, true, LONG_LABEL); }
+
+    @Test public void siblingReplacesThePreviousColumnWithoutAGap() throws Exception {
+        mount(true, false);
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext());
+            popup = new PopupMenu(windows, anchor);
+            popup.getMenu().addSubMenu(0, 1, 0, "One").add("Archive project");
+            popup.getMenu().addSubMenu(0, 2, 0, "Two").add("Save");
+            row = popup.getMenu().add("Loading…");
+            popup.show();
+        });
+        settle();
+        answer("Done");
+        openChild();
+        replaceWindow(1, () -> {
+            MotionEvent outside = MotionEvent.obtain(0, 1, MotionEvent.ACTION_OUTSIDE, -1, -1, 0);
+            windows.lists.get(1).getRootView().dispatchTouchEvent(outside);
+            outside.recycle();
+            assertTrue(popup.getMenu().performIdentifierAction(2, 0));
+        });
+        Rect parent = bounds(0), child = bounds(1);
+        assertEquals("after switching " + parent + " and " + child, parent.right, child.left);
+    }
+
+    @Test public void portraitTabletRetainsFrameworkDialogWidth() throws Exception {
+        mount(800, 1280, false);
+        String label = "a".repeat(60);
+        show(label);
+        Rect before = bounds(0);
+        assertTrue("tablet title should exceed half the display " + before, before.width() > 400);
+        answer(label + "!");
+        assertTrue("tablet menu shrank from " + before + " to " + bounds(0), bounds(0).width() >= before.width());
+    }
+
+    @Test public void cascadeStaysStillDuringAppRelayouts() throws Exception {
+        mount(true, false);
+        show("Loading…");
+        openChild();
+        answer(LONG_LABEL);
+        Rect parent = bounds(0), child = bounds(1);
+        CountDownLatch done = new CountDownLatch(1);
+        int[] jumps = {0};
+        instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
+            int remaining = 108;
+            @Override public void run() {
+                if (!parent.equals(onScreen(0)) || !child.equals(onScreen(1))) jumps[0]++;
+                if (--remaining == 0) { done.countDown(); return; }
+                anchor.getRootView().requestLayout();
+                windows.lists.get(0).requestLayout();
+                anchor.postOnAnimation(this);
+            }
+        }));
+        assertTrue("frame samples", done.await(20, TimeUnit.SECONDS));
+        assertEquals("misaligned frames during 108 layouts", 0, jumps[0]);
+    }
+
+    @Test public void popupPanelIsNotTheApplicationWindowOrigin() throws Exception {
+        mount(false, true);
+        instrumentation.runOnMainSync(() -> {
+            View content = new View(anchor.getContext());
+            panel = new PopupWindow(content, 120, 100, false);
+            panel.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, frame.width() / 2, frame.centerY());
+            anchor = content;
+        });
+        checkOffsetAnchor();
+    }
+
+    @Test public void dialogOriginIsRespected() throws Exception {
+        mount(false, false);
+        scenario.onActivity(activity -> {
+            dialog = new Dialog(activity);
+            anchor = new View(dialog.getContext());
+            dialog.setContentView(anchor);
+            dialog.show();
+            dialog.getWindow().setLayout(280, 300);
+        });
+        checkOffsetAnchor();
+    }
+
+    private void checkOffsetAnchor() throws Exception {
+        settle();
+        show("Loading…");
+        answer("a".repeat(60));
+        Rect updated = bounds(0);
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        show("a".repeat(60));
+        Rect fresh = bounds(0);
+        assertTrue("outside frame " + updated + " in " + frame, frame.contains(updated));
+        assertEquals("offset anchor " + fresh + " vs " + updated, fresh.left, updated.left);
+        assertEquals(fresh.width(), updated.width());
     }
 }
