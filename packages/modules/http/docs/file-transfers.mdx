@@ -70,7 +70,7 @@ Set `expectedSha256` to have the content checked before it is moved into place. 
 
 ## Continue after the app is closed
 
-Set `backgroundSessionId` in the session and `Background` as the mode of the transfer. Create a session with the same ID when your app starts again: `listTransfers` returns its transfers, and `ackBackgroundSession` forgets the ones that have ended.
+Set `backgroundSessionId` in the session and `Background` as the mode of the transfer. Create a session with the same ID when your app starts again. Use `listTransfers` to see its transfers and `ackBackgroundSession` to forget the ones that have ended. In browsers, restoration starts asynchronously after `createSession`, so the list may be empty at first.
 
 Choose an ID that belongs to your app, such as `com.example.maps`. On Linux and Windows, apps that run in the same interpreter share one place for this state.
 
@@ -113,7 +113,9 @@ Call `ackBackgroundSession` once you have taken note of the results. It also tel
 
 Background Fetch needs an active service worker and the user's permission. The session must use `HttpAndHttps` and the default redirect policy. Leave `Follow` at 5 hops so the browser can apply its own limit. With a stricter scheme policy, manual redirects, or a different hop limit, the transfer runs in the page and ends when the page closes.
 
-- Open the session with the same `backgroundSessionId` after a reload. Its transfers come back with their URL, destination, and checksum.
+- Open the session with the same `backgroundSessionId` after a reload. To wait for restoration, call `await transfers.syncBackgroundTransfers(sessionId)` before listing transfers.
+- If you start the same transfer ID during restoration, the browser keeps the original request and sends no second request. A different URL, method, destination, or checksum causes a failure event for the new start. You can still cancel the original with `cancelTransfer`.
+- A positive `timeoutMs` keeps uploads and downloads in the page so it can stop them at the deadline. Set it to `0` to allow Background Fetch without a total time limit.
 - Transfers with an `Authorization` or `Cookie` header stay in the page. So do transfers with proxy credentials, ranges, or conditions such as `If-Match`, and downloads that resume from a partial file.
 - Chrome can follow redirects during Background Fetch even when asked to stop. By the time the transfer fails, a redirect target may have received custom headers such as `X-Api-Key` and the upload body. Use an HTTPS-only session for sensitive transfers.
 - A transfer that the browser carries cannot be paused. `pauseTransfer` fails with `Unsupported`, and the transfer goes on.

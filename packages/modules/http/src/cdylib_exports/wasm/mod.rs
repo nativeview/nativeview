@@ -135,6 +135,7 @@ fn admit(
     session_id: u64,
     url: &str,
     headers: &mut Vec<HttpHeader>,
+    web: Option<&WebFetchOptions>,
 ) -> Result<Option<Rc<HttpSessionConfig>>, NvModStatus> {
     ensure_session(session_id)?;
     let url = parse_url(url, MAX_URL_BYTES as usize).map_err(|err| http_error_to_status(&err))?;
@@ -151,6 +152,7 @@ fn admit(
         }
         let traced = |h: &HttpHeader| h.name.eq_ignore_ascii_case("traceparent");
         if config.trace_propagation == HttpTracePropagation::W3cTraceContext
+            && !web.is_some_and(|options| options.mode == WebFetchMode::NoCors)
             && !headers.iter().any(traced)
         {
             let random = || random_word().max(1);
@@ -204,7 +206,12 @@ fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest,
         // `fetch` does not tell connecting from waiting.
         return Err(NvModStatus::Unsupported);
     }
-    let config = admit(session_id, &req.url, &mut req.headers)?;
+    let config = admit(
+        session_id,
+        &req.url,
+        &mut req.headers,
+        req.web_options.as_ref(),
+    )?;
     if matches!(req.body_source, Some(HttpBodySource::File { .. })) {
         return Err(NvModStatus::Unsupported);
     }
@@ -454,7 +461,7 @@ impl HttpHybrid for WasmFetchHttpService {
         {
             return Err(NvModStatus::InvalidArg);
         }
-        admit(session_id, &req.url, &mut req.headers)?;
+        admit(session_id, &req.url, &mut req.headers, None)?;
         check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
         crate::assign_browser_transfer_id(&mut req.transfer_id, "dl", random_word);
         let wire = encode_wire(&req)?;
@@ -472,7 +479,7 @@ impl HttpHybrid for WasmFetchHttpService {
         if matches!(req.body, HttpBodySource::Stream) {
             return Err(NvModStatus::InvalidArg);
         }
-        admit(session_id, &req.url, &mut req.headers)?;
+        admit(session_id, &req.url, &mut req.headers, None)?;
         check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
         if matches!(req.body, HttpBodySource::File { .. }) {
             return Err(NvModStatus::Unsupported);
@@ -514,7 +521,7 @@ impl HttpHybrid for WasmFetchHttpService {
         // SAFETY: Host synchronously reads the token and calls `nv_http_wasm_set_resume_url`.
         rc_unit(unsafe { resume_url(slice_ptr(token), token.len()) })?;
         let url = RESUME_URL.with(RefCell::take);
-        admit(session_id, &url, &mut req.headers)?;
+        admit(session_id, &url, &mut req.headers, None)?;
         check_transfer(session_id, &req.mode, req.constraints.as_ref())?;
         crate::assign_browser_transfer_id(&mut req.transfer_id, "dl", random_word);
         let wire = encode_wire(&req)?;

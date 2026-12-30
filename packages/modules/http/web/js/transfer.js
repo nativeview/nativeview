@@ -4,7 +4,7 @@
  * transfer manager for the `nativeview-http` browser leaf.
  */
 
-import { HttpStatus, buildRequestInit, httpStatusError, validateBrowserUrl } from './request.js';
+import { HttpStatus, buildRequestInit, httpStatusError, startTimer, validateBrowserUrl } from './request.js';
 import {
   TransferStateCode,
   decodeResumeToken,
@@ -13,7 +13,7 @@ import {
   shouldEmitTransferProgress,
 } from './resume.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
-import { attachBackgroundFetch, decodeFetchId, encodeFetchId, isFinished, newEntry } from './background.js';
+import { attachBackgroundFetch, backgroundPlans, encodeFetchId, isFinished, newEntry } from './background.js';
 import { runForegroundDownload, runForegroundUpload } from './foreground.js';
 
 export {
@@ -128,6 +128,8 @@ export class BrowserTransferManager {
     /** @type {Map<string, { chunks: Uint8Array[], bytesWritten: number }>} */
     this.partials = new Map();
     this._bgFetchAvailable = false;
+    /** @type {Map<bigint, ReturnType<BrowserTransferManager['_restore']>>} */
+    this._restores = new Map();
     /** @type {Map<bigint, Session>} */
     this.sessions = new Map();
   }
@@ -173,9 +175,10 @@ export class BrowserTransferManager {
 
   /**
    * Resolves `registration.backgroundFetch` without hanging when no Service Worker is registered.
+   * @param {boolean} [requireLookup] A capability probe can ignore a failed lookup. A start cannot.
    * @returns {Promise<BackgroundFetchManagerLike | null>}
    */
-  async resolveBackgroundFetch() {
+  async resolveBackgroundFetch(requireLookup = false) {
     const sw = this.serviceWorker;
     if (!sw) {
       this._bgFetchAvailable = false;
@@ -198,8 +201,9 @@ export class BrowserTransferManager {
         this._bgFetchAvailable = true;
         return bg;
       }
-    } catch {
-      // Service Worker unavailable in this context.
+    } catch (error) {
+      this._bgFetchAvailable = false;
+      if (requireLookup) throw error;
     }
     this._bgFetchAvailable = false;
     return null;
@@ -214,32 +218,70 @@ export class BrowserTransferManager {
   }
 
   /**
-   * Hands a transfer over to the browser. Returns whether the browser took it.
-   *
-   * Chrome follows redirects of a background fetch in spite of `redirect: 'error'`, and sends the
-   * target every header. Keep any transfer that needs a hop checked or a header stripped in the page.
-   * @param {BackgroundFetchManagerLike} bg
-   * @param {bigint} sessionId
+   * Resolve ownership before either transport sends anything, including a foreground fallback.
+   * @param {TransferEntry} entry
    * @param {import('./background.js').BackgroundPlan} plan
    * @param {RequestInit} init
-   * @param {BrowserBackgroundOptions} [options]
+   * @param {BrowserBackgroundOptions | null} options
    */
-  async _fetchInBackground(bg, sessionId, plan, init, options) {
+  async _fetchInBackground(entry, plan, init, options) {
+    const { sessionId, transferId } = entry.info;
     const session = this.sessions.get(sessionId);
-    if (this.schemePolicy(sessionId) !== 'HttpAndHttps' || session?.redirectPolicy != null) return false;
-    /** @type {BackgroundFetchRegistrationLike} */
-    let bgReg;
+    const backgroundId = session?.backgroundId ?? null;
+    const id = encodeFetchId(backgroundId, plan);
     try {
-      // A Request has already discarded forbidden headers such as Cookie.
+      const pending = this._restores.get(sessionId);
+      const restored = pending && await pending;
+      const bg = pending ? restored?.bg : await this.resolveBackgroundFetch(true);
+      if (!bg) return isFinished(entry.info.state);
+      /** @param {Awaited<ReturnType<typeof backgroundPlans>>} [snapshot] */
+      const reconcile = async (snapshot) => {
+        const plans = snapshot ?? await backgroundPlans(bg, backgroundId);
+        const previous = plans.get(transferId);
+        const existing = await bg.get(previous?.id ?? id);
+        if (this.transfers.get(transferId) !== entry) return true;
+        if (!existing) {
+          if (isFinished(entry.info.state)) return true;
+          if (previous) throw new Error('background transfer ended during restore');
+          return false;
+        }
+        if (previous && previous.id !== id && !entry.cancelled) {
+          // Reject the queued start. The next state and all control calls belong to the original.
+          this.onState({
+            transferId, state: TransferStateCode.Failed, statusCode: null, metrics: null,
+            errorMessage: `transfer '${transferId}' already exists with a different request`,
+          });
+        }
+        attachBackgroundFetch(this, sessionId, previous?.plan ?? plan, existing);
+        return true;
+      };
+      if (await reconcile(restored?.plans)) return true;
+      // Background Fetch has no deadline. Only the page can abort at the requested time.
+      if (!options || (plan.timeoutMs ?? 0) > 0 || entry.cancelled || entry.pausing) return false;
+      // Chrome follows background redirects despite redirect: 'error' and sends every header.
+      if (this.schemePolicy(sessionId) !== 'HttpAndHttps' || session?.redirectPolicy != null) return false;
       const headers = init.headers instanceof Headers ? init.headers : new Headers(init.headers);
       if (NvHttpPolicy.originBoundHeaders.some((name) => headers.has(name))) return false;
       const request = new Request(plan.url, { ...init, headers, redirect: 'error' });
-      const id = encodeFetchId(session?.backgroundId ?? null, plan);
-      bgReg = await bg.fetch(id, [request], { title: options?.notificationTitle || plan.transferId });
-    } catch {
-      return false;
+      let reg;
+      try {
+        reg = await bg.fetch(id, [request], { title: options.notificationTitle || transferId });
+      } catch (error) {
+        // A TypeError can mean a duplicate whose registration has already finished. Only retry
+        // when the browser explicitly refused delegation and no other page owns this transfer.
+        if (await reconcile()) return true;
+        if (entry.cancelled || entry.pausing) return false;
+        if (error instanceof DOMException &&
+            ['NotAllowedError', 'NotSupportedError', 'QuotaExceededError', 'SecurityError'].includes(error.name)) return false;
+        throw error;
+      }
+      attachBackgroundFetch(this, sessionId, plan, reg);
+    } catch (error) {
+      if (isFinished(entry.info.state)) return true;
+      // If the store cannot be read, a second request could repeat a pending POST.
+      if (entry.cancelled) this._setState(transferId, TransferStateCode.Cancelled);
+      else this._setState(transferId, TransferStateCode.Failed, null, String(error));
     }
-    attachBackgroundFetch(this, sessionId, plan, bgReg);
     return true;
   }
 
@@ -247,29 +289,61 @@ export class BrowserTransferManager {
     return this._bgFetchAvailable;
   }
 
-  /**
-   * Re-attaches active Service Worker Background Fetch registrations via `getIds()`.
-   * @param {bigint} sessionId
-   * @returns {Promise<BrowserTransferInfo[]>}
-   */
-  async syncBackgroundTransfers(sessionId) {
+  /** @param {bigint} sessionId */
+  async _restore(sessionId) {
     const session = this.sessions.get(sessionId);
     const backgroundId = session?.backgroundId;
-    const bg = await this.resolveBackgroundFetch();
-    if (!bg || backgroundId == null || this.sessions.get(sessionId) !== session) return this.listTransfers(sessionId);
+    const bg = await this.resolveBackgroundFetch(true);
+    if (!bg || backgroundId == null) return null;
+    const plans = await backgroundPlans(bg, backgroundId);
+    for (const [transferId, { id, plan }] of plans) {
+      if (this.sessions.get(sessionId) !== session) break;
+      // A synchronous start owns its queued entry and reconciles it from this same snapshot.
+      if (this.transfers.has(transferId)) continue;
+      const reg = await bg.get(id);
+      if (this.sessions.get(sessionId) !== session) break;
+      if (reg && !this.transfers.has(transferId)) attachBackgroundFetch(this, sessionId, plan, reg);
+    }
+    return { bg, plans };
+  }
+
+  /** @param {bigint} sessionId */
+  async syncBackgroundTransfers(sessionId) {
+    const pending = this._restores.get(sessionId) ?? this._restore(sessionId);
+    this._restores.set(sessionId, pending);
     try {
-      for (const fetchId of await bg.getIds()) {
-        if (this.sessions.get(sessionId) !== session) break;
-        const plan = decodeFetchId(backgroundId, fetchId);
-        if (!plan || this.transfers.has(plan.transferId)) continue;
-        const reg = await bg.get(fetchId);
-        if (this.sessions.get(sessionId) !== session) break;
-        if (reg && !this.transfers.has(plan.transferId)) attachBackgroundFetch(this, sessionId, plan, reg);
-      }
+      await pending;
     } catch {
-      // ignore SW query failure
+      // Listing is best effort. A concurrent start observes the lookup failure directly.
+    } finally {
+      if (this._restores.get(sessionId) === pending) this._restores.delete(sessionId);
     }
     return this.listTransfers(sessionId);
+  }
+
+  /**
+   * One deadline covers both the registration lookup and the transfer itself.
+   * @param {TransferEntry} entry
+   * @param {number} timeoutMs
+   * @param {() => Promise<void>} start
+   */
+  _launch(entry, timeoutMs, start) {
+    const { transferId } = entry.info;
+    this.transfers.set(transferId, entry);
+    this._setState(transferId, TransferStateCode.Queued);
+    entry.donePromise = timeoutMs > 0 ? new Promise((resolve, reject) => {
+      const timer = startTimer(() => {
+        if (entry.cancelled || entry.pausing) return;
+        entry.abortController?.abort('timeout');
+        // A service worker lookup has no abort signal. Stop waiting and ignore its late answer.
+        if (entry.info.state === TransferStateCode.Queued) {
+          this._setState(transferId, TransferStateCode.Failed, null, 'timeout');
+          resolve();
+        }
+      }, timeoutMs);
+      start().finally(() => { if (timer !== null) clearTimeout(timer); }).then(resolve, reject);
+    }) : start();
+    return transferId;
   }
 
   /** @returns {import('./foreground.js').ForegroundRunnerHost} */
@@ -300,11 +374,11 @@ export class BrowserTransferManager {
       return id;
     }
     // Standalone JS transfers also share the browser's registrations across page loads.
-    let id;
-    do {
-      id = prefix + '-' + randomWord().toString(16).padStart(16, '0') + randomWord().toString(16).padStart(16, '0');
-    } while (this.transfers.has(id));
-    return id;
+    for (let attempt = 0; attempt < 32; attempt++) {
+      const id = prefix + '-' + randomWord().toString(16).padStart(16, '0') + randomWord().toString(16).padStart(16, '0');
+      if (!this.transfers.has(id)) return id;
+    }
+    throw httpStatusError(HttpStatus.IoError, 'could not generate a unique transfer ID after 32 attempts');
   }
 
   /**
@@ -433,21 +507,15 @@ export class BrowserTransferManager {
       { transferId, sessionId, url, isUpload: false, destPath, bytesTransferred: BigInt(resumeFrom) },
       { partialKey, abortController: ac, lastEmitBytes: resumeFrom },
     );
-    this.transfers.set(transferId, entry);
-    this._setState(transferId, TransferStateCode.Queued);
-
-    entry.donePromise = (async () => {
-      if (mode?.tag === 'Background' && resumeFrom === 0) {
-        const bg = await this.resolveBackgroundFetch();
-        if (bg && !entry.cancelled && !entry.pausing) {
-          const fields = headers.map((h) => /** @type {[string, string]} */ ([h.name, h.value]));
-          const init = { method: plan.method, headers: fields, ...plan.webOptions };
-          if (await this._fetchInBackground(bg, sessionId, { ...plan, isUpload: false }, init, mode.value)) return;
-        }
+    return this._launch(entry, timeoutMs, async () => {
+      const options = mode?.tag === 'Background' && resumeFrom === 0 ? mode.value : null;
+      if (options || this.sessions.get(sessionId)?.backgroundId != null) {
+        const fields = headers.map((h) => /** @type {[string, string]} */ ([h.name, h.value]));
+        const init = { method: plan.method, headers: fields, ...plan.webOptions };
+        if (await this._fetchInBackground(entry, { ...plan, isUpload: false }, init, options)) return;
       }
       await runForegroundDownload(this._runnerHost(), entry, plan, ac);
-    })();
-    return transferId;
+    });
   }
 
   /**
@@ -472,27 +540,17 @@ export class BrowserTransferManager {
       { transferId, sessionId, url: targetUrl, isUpload: true, destPath: null, totalBytes: BigInt(built.requestWireBytes) },
       { abortController: ac },
     );
-    this.transfers.set(transferId, entry);
-    this._setState(transferId, TransferStateCode.Queued);
-
-    entry.donePromise = (async () => {
-      if (req.mode?.tag === 'Background') {
-        const bg = await this.resolveBackgroundFetch();
-        const plan = { transferId, url: targetUrl, isUpload: true, destPath: null, expectedSha256: null };
-        if (bg && !entry.cancelled && await this._fetchInBackground(bg, sessionId, plan, built.init, req.mode.value)) return;
+    return this._launch(entry, req.timeoutMs ?? 0, async () => {
+      const options = req.mode?.tag === 'Background' ? req.mode.value : null;
+      if (options || this.sessions.get(sessionId)?.backgroundId != null) {
+        const plan = {
+          transferId, url: targetUrl, method: built.method, isUpload: true, destPath: null, expectedSha256: null,
+          timeoutMs: req.timeoutMs,
+        };
+        if (await this._fetchInBackground(entry, plan, built.init, options)) return;
       }
-      await runForegroundUpload(
-        this._runnerHost(),
-        entry,
-        {
-          transferId,
-          ...built,
-          timeoutMs: req.timeoutMs ?? 0,
-        },
-        ac,
-      );
-    })();
-    return transferId;
+      await runForegroundUpload(this._runnerHost(), entry, { transferId, ...built });
+    });
   }
 
   /**
@@ -538,6 +596,7 @@ export class BrowserTransferManager {
   /** @param {bigint} sessionId */
   cancelSession(sessionId) {
     this.sessions.delete(sessionId);
+    this._restores.delete(sessionId);
     for (const [id, entry] of this.transfers) {
       if (entry.info.sessionId === sessionId) {
         try { this.cancelTransfer(id); } catch { /* ignore */ }

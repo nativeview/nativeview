@@ -5,7 +5,7 @@
  * Worker Background Fetch is unavailable.
  */
 
-import { buildRequestInit, idleTimer, startTimer } from './request.js';
+import { buildRequestInit, idleTimer } from './request.js';
 import { cancelQuiet, fetchWithRedirects } from './transport.js';
 import { clockOf, extractResourceTimingMetrics } from './metrics.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
@@ -107,7 +107,6 @@ export async function runForegroundDownload(host, entry, plan, ac) {
   let statusCode = null;
   let finalUrl = plan.url;
   const expire = () => ac.abort('timeout');
-  const timer = startTimer(expire, plan.timeoutMs);
   // A server that stops sending must not keep the transfer running forever.
   const idle = idleTimer(expire, NvHttpPolicy.transferIdleTimeoutMs);
 
@@ -254,7 +253,6 @@ export async function runForegroundDownload(host, entry, plan, ac) {
       );
     }
   } finally {
-    if (timer !== null) clearTimeout(timer);
     idle.stop();
   }
 }
@@ -264,17 +262,14 @@ export async function runForegroundDownload(host, entry, plan, ac) {
  * @param {ForegroundRunnerHost} host
  * @param {TransferEntryState} entry
  * @param {ReturnType<typeof buildRequestInit> & { transferId: string }} plan
- * @param {AbortController} ac
  */
-export async function runForegroundUpload(host, entry, plan, ac) {
+export async function runForegroundUpload(host, entry, plan) {
   if (endsAtOnce(host, entry, plan.transferId)) return;
   const perf = host.perfImpl;
   const nowPerf = clockOf(perf);
   const startMs = nowPerf();
 
   host.setState(plan.transferId, TransferStateCode.Running);
-  // `fetch` reports no upload progress, so a stalled upload is only bounded by `timeoutMs`.
-  const timer = startTimer(() => ac.abort('timeout'), plan.timeoutMs);
 
   try {
     const { res, finalUrl } = await fetchWithRedirects(plan, host.fetchImpl);
@@ -309,7 +304,5 @@ export async function runForegroundUpload(host, entry, plan, ac) {
         err instanceof Error ? err.message : String(err),
       );
     }
-  } finally {
-    if (timer !== null) clearTimeout(timer);
   }
 }

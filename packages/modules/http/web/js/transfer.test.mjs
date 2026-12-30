@@ -321,6 +321,31 @@ test('a download resumed after a reload starts again instead of missing its begi
   assert.equal(DEC.decode(reloaded.getDownloadedBytes(id)), '12345678');
 });
 
+test('a stalled or failed registration lookup cannot send a late request', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const stalls of [true, false]) {
+    const lookup = Promise.withResolvers();
+    const sent = [];
+    const manager = new BrowserTransferManager({
+      serviceWorker: { getRegistration: () => lookup.promise },
+      fetchImpl: async (target) => { sent.push(target); return new Response(); },
+    });
+    manager.openSession(1n, { backgroundId: 'app', omitCredentials: false });
+    const id = manager.startDownload(1n, {
+      url: 'https://a.test/', destPath: 'f', timeoutMs: 300, mode: { tag: 'Background', value: {} },
+    });
+    if (stalls) t.mock.timers.tick(300);
+    else lookup.reject(new Error('registration lookup failed'));
+    await new Promise(setImmediate);
+    assert.equal(manager.listTransfers(1n)[0].state, TransferStateCode.Failed);
+    await manager.waitForTransfer(id);
+    lookup.resolve(undefined);
+    await new Promise(setImmediate);
+    assert.match(manager.listTransfers(1n)[0].errorMessage, stalls ? /timeout/ : /registration lookup failed/);
+    assert.deepEqual(sent, []);
+  }
+});
+
 test('transfer IDs are unique, uploads cannot be paused, and sessions can be anonymous', async () => {
   const inits = [];
   const fetchImpl = async (_url, init) => {

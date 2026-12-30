@@ -384,6 +384,44 @@ test('calls through the shared router behave like calls to the module', { skip: 
   }
 });
 
+import { WebCredentialsMode, WebFetchMode, WebFetchPriority } from '../index.ts';
+
+for (const kind of ['buffered request', 'stream', 'beacon']) {
+  test(`W3C tracing omits automatic headers for a no-cors ${kind}`, { skip: !existsSync(wasmPath) }, async () => {
+    const calls: Headers[] = [];
+    const loaded = await loadHttpWasm(readFileSync(wasmPath), null, async (_url, init) => {
+      calls.push(new Headers(init?.headers));
+      return new Response('ok');
+    });
+    const http = loaded.client;
+    const url = 'https://a.test/profile';
+    const req = request(url, {
+      method: HttpMethod.Post,
+      webOptions: {
+        credentials: WebCredentialsMode.SameOrigin, mode: WebFetchMode.NoCors,
+        priority: WebFetchPriority.Auto, referrerPolicy: null, integrity: null, keepalive: false,
+      },
+    });
+    const listening = new AbortController();
+    try {
+      const session = http.createSession({ ...accountSession, tracePropagation: HttpTracePropagation.W3cTraceContext });
+      if (kind === 'beacon') assert.equal(http.sendBeacon(session, req), true);
+      else if (kind === 'stream') {
+        const closed = http.streamClosed(listening.signal)[Symbol.asyncIterator]().next();
+        const streamId = http.openStream(session, req, 1024);
+        const end = (await closed).value;
+        assert.deepEqual([end.streamId, end.status], [streamId, 0]);
+      } else assert.equal((await http.sendWithSession(session, req)).status, 200);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0]?.get('accept-language'), 'en');
+      assert.equal(calls[0]?.has('traceparent'), false);
+    } finally {
+      listening.abort();
+      loaded.dispose();
+    }
+  });
+}
+
 test('WASM fetch uses session scheme and redirect settings with request overrides', { skip: !existsSync(wasmPath) }, async () => {
   const calls: string[] = [];
   const loaded = await loadHttpWasm(readFileSync(wasmPath), null, async (url, init) => {

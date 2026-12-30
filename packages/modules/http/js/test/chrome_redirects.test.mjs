@@ -41,6 +41,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
   });
   const failure = (error) => { if (error.code === undefined) throw error; return { code: error.code }; };
 
+  window.tracing = { tracePropagation: api.HttpTracePropagation.W3cTraceContext };
   window.send = (options, own = null) => client.sendWithSession(session(own), request(options)).then(
     ({ status, body, finalUrl, headers }) => ({ status, body: text(body), finalUrl, headers: headers.length }), failure);
 
@@ -93,12 +94,43 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
     await ready();
     const sid = session({ backgroundSessionId: 'restricted', schemePolicy: api.HttpSchemePolicy.HttpsOnly });
     const id = client.startUpload(sid, {
-      ...transfer, transferId: null, url, method: api.HttpMethod.Post, mode: backgroundMode,
+      ...transfer, timeoutMs: 0, transferId: null, url, method: api.HttpMethod.Post, mode: backgroundMode,
       headers: [{ name: 'X-Api-Key', value: 'private' }],
       body: { tag: 'Bytes', value: new TextEncoder().encode('payload') },
     });
     const done = await outcome(id);
     return { ...done, handedOff: !!normal.transfers.transfers.get(id).bgReg };
+  };
+
+  window.reportAborted = new Promise((resolve) => {
+    navigator.serviceWorker.addEventListener('message', (e) => resolve(e.data), { once: true });
+  });
+  window.report = async (cancel) => {
+    await ready();
+    const { backgroundFetch } = await navigator.serviceWorker.ready;
+    const sid = session({ backgroundSessionId: 'reports' });
+    const found = client.listTransfers(sid).map((t) => t.transferId);
+    const id = client.startUpload(sid, {
+      ...transfer, transferId: 'report-42', url: location.origin + '/held', method: api.HttpMethod.Post,
+      mode: backgroundMode, timeoutMs: 0, body: { tag: 'Bytes', value: new TextEncoder().encode('report') },
+    });
+    if (cancel === 'now') client.cancelTransfer(id);
+    await normal.transfers.waitForTransfer(id);
+    const [active] = await backgroundFetch.getIds();
+    if (cancel === 'attached') client.cancelTransfer(id);
+    return { found, id, active, state: client.listTransfers(sid)[0].state };
+  };
+  window.reportRegistered = async (id) => !!await (await navigator.serviceWorker.ready).backgroundFetch.get(id);
+
+  window.timedDownload = async () => {
+    await ready();
+    const sid = session({ backgroundSessionId: 'timed' });
+    const id = client.startDownload(sid, {
+      ...transfer, timeoutMs: 300, method: api.HttpMethod.Get, mode: backgroundMode,
+      url: location.origin + '/held', destPath: 'stalled.bin', expectedSha256: null,
+    });
+    const done = await outcome(id);
+    return { ...done, registered: await (await navigator.serviceWorker.ready).backgroundFetch.getIds() };
   };
 
   window.autoDownload = async (destPath) => {
@@ -108,7 +140,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
     await transfers.syncBackgroundTransfers(sid);
     const found = client.listTransfers(sid).map((t) => t.transferId);
     const id = client.startDownload(sid, {
-      ...transfer, transferId: null, method: api.HttpMethod.Get, mode: backgroundMode,
+      ...transfer, timeoutMs: 0, transferId: null, method: api.HttpMethod.Get, mode: backgroundMode,
       url: location.origin + '/held', destPath, expectedSha256: null,
     });
     await transfers.waitForTransfer(id);
@@ -137,8 +169,10 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
 
 /** Everything the servers were asked, in order: `[server, method, path, body, Sec-Fetch-Mode]`. */
 let hits = [];
+let reportArrived;
 /** Where the header `Authorization` arrived, as `server path`. */
 let trusted = [];
+let traces = [];
 let plaintextRequests = 0;
 let apiKeys = [];
 let chromeBin = null;
@@ -150,7 +184,14 @@ function answer(name) {
     const url = new URL(req.url, 'http://x');
     if (name === 'page' && serveModule(url.pathname, res, PAGE)) return;
     if (name === 'page' && url.pathname === '/worker.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end('addEventListener("fetch", () => {});');
+      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`
+        addEventListener('fetch', () => {});
+        addEventListener('backgroundfetchabort', (event) => {
+          event.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((pages) => {
+            for (const page of pages) page.postMessage(event.registration.id);
+          }));
+        });
+      `);
       return;
     }
     if (name === 'other') plaintextRequests++; // Count even a CORS preflight.
@@ -161,12 +202,15 @@ function answer(name) {
     const allowed = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
     if (req.method === 'OPTIONS') { res.writeHead(204, allowed).end(); return; }
     hits.push([name, req.method, url.pathname, Buffer.concat(parts).toString(), req.headers['sec-fetch-mode']]);
+    if (url.pathname === '/held' && req.method === 'POST') reportArrived.resolve();
+    if (url.pathname === '/trace') traces.push(req.headers.traceparent);
     if (req.headers.authorization) trusted.push(`${name} ${url.pathname}`);
     const status = Number(url.searchParams.get('status') ?? 302);
     if (url.pathname === '/redirect') res.writeHead(status, { ...allowed, Location: url.searchParams.get('to') }).end();
     // No CORS headers: only a `no-cors` request gets through.
     else if (url.pathname === '/closed') res.end('secret');
     else if (url.pathname === '/cached') res.writeHead(200, { 'Cache-Control': 'max-age=600' }).end('stored');
+    else if (url.pathname === '/held' && req.method === 'POST' && hits.length > 1) res.end('duplicate');
     else if (url.pathname === '/held') res.writeHead(200, allowed).write('con');
     else res.writeHead(200, allowed).end(`${name} got ${req.method}`);
   };
@@ -317,6 +361,30 @@ inChrome('no-cors fails before Chrome can silently discard a header', async ({ r
   assert.deepEqual(hits, []);
 });
 
+inChrome('W3C tracing omits traceparent for no-cors requests, streams and beacons', async ({ run }) => {
+  const url = at.page + '/trace';
+  const options = json({ url, web: noCors });
+  traces = [];
+  const results = [];
+  for (const how of ['send', 'stream', 'beacon']) {
+    const result = await run(how + '(' + options + ', tracing)');
+    results.push(result.status ?? result);
+  }
+  assert.deepEqual(results, [200, 200, true]);
+  await delivered(3);
+  assert.deepEqual(hits.map((hit) => [hit[1], hit[4]]), [['GET', 'no-cors'], ['GET', 'no-cors'], ['POST', 'no-cors']]);
+  assert.deepEqual(traces, [undefined, undefined, undefined]);
+  assert.equal((await run('send(' + json({ url }) + ', tracing)')).status, 200);
+  assert.match(traces[3], /^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/);
+  for (const key of ['headers', 'defaultHeaders']) {
+    const trace = [{ name: 'TraceParent', value: 'explicit' }];
+    const own = key === 'headers' ? {} : { defaultHeaders: trace };
+    const req = { url, web: noCors, headers: key === 'headers' ? trace : [] };
+    assert.deepEqual(await run('send(' + json(req) + ', {...tracing, ...' + json(own) + '})'), { code: InvalidArg });
+  }
+  assert.equal(traces.length, 4);
+});
+
 inChrome('no-cors hides only cross-origin responses in Chrome', async ({ run }) => {
   const url = `${at.other}/closed`;
   assert.deepEqual(await run(`send(${json({ url })})`), { code: IoError }, 'CORS protects the answer');
@@ -392,6 +460,36 @@ inChrome('Chrome answers from its cache alone when asked to', async ({ run }) =>
     assert.equal(hits.length, 1);
   }
 });
+
+inChrome('a background download with a deadline times out while the server holds the body open', async ({ run, cdp }) => {
+  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  const result = await run('timedDownload()');
+  assert.equal(result.state, Failed);
+  assert.match(result.errorMessage, /timeout/i);
+  assert.deepEqual(result.registered, []);
+  assert.deepEqual(seen(), ['page GET /held']);
+});
+
+for (const cancel of ['now', 'attached']) {
+  inChrome('a reloaded WASM client cancels the original POST ' + cancel + ' without sending it twice', async ({ run, open, cdp }) => {
+    await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+    reportArrived = Promise.withResolvers();
+    const first = await run('report(null)');
+    assert.equal(first.id, 'report-42');
+    assert.ok(first.active);
+    await reportArrived.promise;
+    assert.deepEqual(seen(), ['page POST /held']);
+    await open(at.page + '/?reloaded');
+    const again = await run('report(' + json(cancel) + ')');
+    assert.deepEqual(again.found, []);
+    assert.equal(again.id, first.id);
+    assert.deepEqual(seen(), ['page POST /held']);
+    assert.equal(again.state, TransferStateCode.Cancelled);
+    assert.equal(await run('reportRegistered(' + json(first.active) + ')'), false);
+    assert.equal(await run('reportAborted'), first.active);
+    assert.deepEqual(seen(), ['page POST /held']);
+  });
+}
 
 inChrome('a fresh WASM instance gives its first download a different ID from the restored one', async ({ run, open, cdp }) => {
   await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });

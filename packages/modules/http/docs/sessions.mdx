@@ -83,6 +83,8 @@ When a redirect leads to another origin, the browser removes `Authorization` and
 
 To use `NoCors` in `webOptions`, let the browser follow redirects. Choose `HttpAndHttps` and the default redirect policy, with no request override. A same-origin request returns the normal response, including its status, headers, and body. If the request crosses origins, even through a redirect, the browser exposes status `0`, no headers, and no body.
 
+With `W3cTraceContext`, the browser omits the automatic `traceparent` header for requests, streams, and beacons in this mode. Fetch allows only safelisted headers. A trace header you supply yourself still fails validation.
+
 The following restrictions apply even to same-origin requests. If you break one, the request fails with `InvalidArg` before the browser sends it.
 
 - Use GET, HEAD, or POST. You can stream the response, but you cannot push a streaming request body.

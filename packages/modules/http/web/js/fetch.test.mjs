@@ -84,6 +84,18 @@ test('no-cors accepts safelisted request headers and MIME parameters up to the c
   }
 });
 
+test('no-cors trims spaces around the media type inferred from a Blob', () => {
+  const request = { url: 'https://example.com/', method: 'POST', webOptions: { mode: 'no-cors' } };
+  for (const type of [' text/plain', '   TEXT/PLAIN; charset=UTF-8   ', ' application/x-www-form-urlencoded ']) {
+    const body = new Blob(['content'], { type });
+    assert.equal(buildRequestInit({ ...request, body }).init.body, body);
+  }
+  for (const type of [' application/json ', ' text/plain+json ', ' text/plain; charset="utf-8" ']) {
+    const body = new Blob(['{}'], { type });
+    assert.throws(() => buildRequestInit({ ...request, body }), { code: HttpStatus.InvalidArg });
+  }
+});
+
 test('no-cors refuses headers Fetch would silently drop', () => {
   const request = { url: 'https://example.com/', method: 'POST', webOptions: { mode: 'no-cors' } };
   for (const [name, value] of [

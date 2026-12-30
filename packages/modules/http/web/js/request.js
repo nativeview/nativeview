@@ -368,7 +368,8 @@ export function buildRequestInit(req, signal) {
   // Validate caller headers before replacing a form's content type with its actual boundary.
   setFetchModes(init, plan);
   if (init.mode === 'no-cors' && body instanceof Blob && body.type && (multipartType || !headers.has('content-type'))) {
-    checkNoCorsHeader(body.type, 'content-type');
+    // Blob.type contains only printable ASCII. Fetch trims the inferred header value.
+    checkNoCorsHeader(body.type.trim(), 'content-type');
   }
   if (multipartType) headers.set('content-type', multipartType);
   else if (body instanceof FormData) headers.delete('content-type');

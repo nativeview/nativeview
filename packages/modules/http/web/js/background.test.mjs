@@ -30,6 +30,7 @@ function registration(id, { total = 7, answer = () => new Response('content'), d
     },
     emit(bytes, outcome = '', failureReason = '') {
       Object.assign(this, { downloaded: bytes, result: outcome, failureReason });
+      if (outcome) this.ended?.();
       for (const fn of listeners) fn();
     },
     forget() {
@@ -37,6 +38,7 @@ function registration(id, { total = 7, answer = () => new Response('content'), d
     },
     async abort() {
       Object.assign(this, { aborted: true, result: 'failure', failureReason: 'aborted' });
+      this.ended?.();
       return true;
     },
   };
@@ -50,7 +52,9 @@ function browser(options = () => ({})) {
   const backgroundFetch = {
     async fetch(id, requests, init) {
       calls.push({ id, requests, init });
+      if (regs.get(id)?.result === '') throw new TypeError('There already is a registration for the given id');
       const reg = registration(id, options(calls.length - 1));
+      reg.ended = () => { if (regs.get(id) === reg) regs.delete(id); };
       regs.set(id, reg);
       opened.push(reg);
       return reg;
@@ -195,6 +199,111 @@ test('a reloaded page finds its transfers with everything that was asked of them
   assert.equal(info('running').state, Cancelled);
 });
 
+async function pendingReport(chrome) {
+  const request = { transferId: 'report-42', url, method: 'POST', body: { tag: 'Bytes', value: ENC.encode('report') }, mode: background() };
+  const first = chrome.page();
+  await first.manager.waitForTransfer(first.manager.startUpload(1n, request));
+  chrome.closePages();
+  const page = watchRequests(chrome);
+  assert.deepEqual(page.manager.listTransfers(1n), []);
+  return { ...page, request, original: chrome.opened[0] };
+}
+
+test('restarting a caller ID during restore follows the original upload without replaying it', async () => {
+  const chrome = browser();
+  const { manager, request, info, sent, original } = await pendingReport(chrome);
+  const id = manager.startUpload(1n, request);
+  await manager.waitForTransfer(id);
+  assert.deepEqual(sent, []);
+  assert.equal(chrome.calls.length, 1);
+  assert.equal(info(id).state, Running);
+  original.emit(7, 'success');
+  await manager.waitForTransfer(id);
+  assert.equal(info(id).state, Completed);
+});
+
+test('immediate cancellation during restore reaches the original registration', async () => {
+  const chrome = browser();
+  const { manager, request, info, sent, original } = await pendingReport(chrome);
+  const id = manager.startUpload(1n, request);
+  manager.cancelTransfer(id);
+  await manager.waitForTransfer(id);
+  assert.equal(original.aborted, true);
+  assert.equal(info(id).state, Cancelled);
+  assert.equal(chrome.calls.length, 1);
+  assert.deepEqual(sent, []);
+});
+
+test('a conflicting restart fails and leaves the original transfer visible and cancellable', async () => {
+  for (const change of [{ url: url + '/elsewhere' }, { method: 'PUT' }, { mode: { tag: 'Foreground' }, url: url + '/page' }]) {
+    const chrome = browser();
+    const { manager, request, info, states, sent, original } = await pendingReport(chrome);
+    const id = manager.startUpload(1n, { ...request, ...change });
+    await manager.waitForTransfer(id);
+    assert.deepEqual(sent, []);
+    assert.equal(chrome.calls.length, 1);
+    assert.match(states.find((s) => s.state === Failed)?.errorMessage ?? '', /already exists/);
+    assert.deepEqual([info(id).url, info(id).state], [url, Running]);
+    manager.cancelTransfer(id);
+    assert.equal(original.aborted, true);
+  }
+});
+
+function watchRequests(chrome) {
+  const sent = [];
+  const fetchImpl = async (target) => { sent.push(target); return new Response('duplicate'); };
+  return { ...chrome.page({}, { fetchImpl }), sent };
+}
+
+test('a rejected registration checks for another page winning the same transfer ID', async () => {
+  for (const target of [url, url + '/different']) {
+    const chrome = browser();
+    const { manager, info, download, sent } = watchRequests(chrome);
+    const id = encodeFetchId('app', { transferId: 'other', url: target, isUpload: false, destPath: 'other.bin', expectedSha256: null });
+    const original = registration(id);
+    chrome.backgroundFetch.fetch = async () => {
+      chrome.regs.set(id, original);
+      throw new TypeError('registration refused');
+    };
+    download('other');
+    await manager.waitForTransfer('other');
+    assert.deepEqual(sent, []);
+    assert.equal(info('other').url, target);
+    manager.cancelTransfer('other');
+    assert.equal(original.aborted, true);
+  }
+});
+
+test('only an unavailable background transfer can fall back after a rejected registration', async () => {
+  for (const [error, allowed] of [
+    [new DOMException('denied', 'NotAllowedError'), true],
+    [new TypeError('There already is a registration for the given id'), false],
+    [new DOMException('aborted', 'AbortError'), false],
+  ]) {
+    const chrome = browser();
+    const { manager, info, download, sent } = watchRequests(chrome);
+    chrome.backgroundFetch.fetch = async () => { throw error; };
+    download('refused');
+    await manager.waitForTransfer('refused');
+    assert.deepEqual(sent, allowed ? [url] : []);
+    assert.equal(info('refused').state, allowed ? Completed : Failed);
+  }
+});
+
+test('a failed registration lookup cannot authorize replay in the page', async () => {
+  const chrome = browser();
+  const { manager, info, download, sent } = watchRequests(chrome);
+  chrome.backgroundFetch.fetch = async () => {
+    chrome.backgroundFetch.get = async () => { throw new Error('registration store offline'); };
+    throw new TypeError('registration refused');
+  };
+  download('uncertain');
+  await manager.waitForTransfer('uncertain');
+  assert.equal(info('uncertain').state, Failed);
+  assert.match(info('uncertain').errorMessage, /store offline/);
+  assert.deepEqual(sent, []);
+});
+
 test('automatic IDs keep restored downloads and uploads visible even while the next page is opening', async () => {
   for (const waitForRestore of [true, false]) {
     const chrome = browser();
@@ -213,6 +322,21 @@ test('automatic IDs keep restored downloads and uploads visible even while the n
     assert.equal(new Set([...first, ...second]).size, 4);
     assert.deepEqual(all.map((t) => t.transferId).sort(), [...first, ...second].sort());
   }
+});
+
+test('a stuck random source fails without looping or replacing an existing transfer', async (t) => {
+  let words = 0;
+  t.mock.method(crypto, 'getRandomValues', (out) => {
+    if (++words > 100) throw new Error('random source exhausted by an unbounded retry');
+    return out.fill(1n);
+  });
+  const chrome = browser();
+  const { manager, download, info } = chrome.page();
+  const first = download(null);
+  assert.throws(() => download(null), { code: HttpStatus.IoError, message: /unique transfer ID/ });
+  await manager.waitForTransfer(first);
+  assert.equal(info(first).state, Running);
+  assert.equal(chrome.calls.length, 1);
 });
 
 test('IDs keep sessions and transfers apart whatever characters they contain', async () => {
@@ -249,6 +373,29 @@ test('the browser never gets a request whose headers must not reach the target o
     await manager.waitForTransfer('ul');
     assert.equal(chrome.calls.length, handedOver ? 2 : 0, name);
   }
+});
+
+test('a background transfer with a deadline times out in the page for both directions', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chrome = browser();
+  const fetchImpl = (_, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  });
+  const { manager, info, download } = chrome.page({}, { fetchImpl });
+  download('dl', { timeoutMs: 300 });
+  manager.startUpload(1n, { transferId: 'ul', url, body: { tag: 'Empty' }, mode: background(), timeoutMs: 300 });
+  t.mock.timers.tick(150); // The browser is still looking up the registration.
+  await settled();
+  t.mock.timers.tick(149);
+  assert.deepEqual([info('dl').state, info('ul').state], [Running, Running]);
+  t.mock.timers.tick(1);
+  await settled();
+  assert.deepEqual([info('dl').state, info('ul').state], [Failed, Failed]);
+  for (const id of ['dl', 'ul']) {
+    await manager.waitForTransfer(id);
+    assert.deepEqual([info(id).state, info(id).errorMessage], [Failed, 'timeout']);
+  }
+  assert.equal(chrome.calls.length, 0);
 });
 
 test('transfers with a scheme or redirect rule stay in the page', async () => {

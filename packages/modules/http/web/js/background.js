@@ -10,7 +10,7 @@ import { TransferStateCode } from './resume.js';
  * What was asked of a background transfer.
  * @typedef {{
  *   transferId: string, url: string, isUpload: boolean, destPath: string | null,
- *   expectedSha256: Uint8Array | null,
+ *   expectedSha256: Uint8Array | null, method?: string, timeoutMs?: number,
  * }} BackgroundPlan
  */
 
@@ -20,8 +20,10 @@ import { TransferStateCode } from './resume.js';
  * @param {string | null} backgroundId
  * @param {BackgroundPlan} plan
  */
-export function encodeFetchId(backgroundId, { transferId, url, isUpload, destPath, expectedSha256 }) {
-  return JSON.stringify([backgroundId, transferId, url, isUpload, destPath, expectedSha256 && [...expectedSha256]]);
+export function encodeFetchId(backgroundId, { transferId, url, isUpload, destPath, expectedSha256, method }) {
+  const parts = [backgroundId, transferId, url, isUpload, destPath, expectedSha256 && [...expectedSha256]];
+  if (method && method !== (isUpload ? 'POST' : 'GET')) parts.push(method);
+  return JSON.stringify(parts);
 }
 
 /**
@@ -39,14 +41,33 @@ export function decodeFetchId(backgroundId, id) {
     return null;
   }
   if (!Array.isArray(parts) || parts[0] !== backgroundId) return null;
-  const [, transferId, url, isUpload, destPath, digest] = parts;
+  const [, transferId, url, isUpload, destPath, digest, method] = parts;
+  if (parts.length > 7 || (method !== undefined && typeof method !== 'string')) return null;
   const isDigest = Array.isArray(digest) && digest.length === 32 &&
     digest.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 0xff);
   if (typeof transferId !== 'string' || typeof url !== 'string' || typeof isUpload !== 'boolean' ||
       !(destPath === null || typeof destPath === 'string') || !(digest === null || isDigest)) {
     return null;
   }
-  return { transferId, url, isUpload, destPath, expectedSha256: digest && Uint8Array.from(digest) };
+  return { transferId, url, isUpload, destPath, method, expectedSha256: digest && Uint8Array.from(digest) };
+}
+
+/**
+ * Index by the caller's ID. Browser IDs also include the URL, method, destination and checksum,
+ * so looking up just the new plan misses a conflicting start.
+ * @param {import('./transfer.js').BackgroundFetchManagerLike} bg
+ * @param {string | null} backgroundId
+ */
+export async function backgroundPlans(bg, backgroundId) {
+  /** @type {Map<string, { id: string, plan: BackgroundPlan }>} */
+  const plans = new Map();
+  if (backgroundId !== null) {
+    for (const id of await bg.getIds()) {
+      const plan = decodeFetchId(backgroundId, id);
+      if (plan) plans.set(plan.transferId, { id, plan });
+    }
+  }
+  return plans;
 }
 
 /** @param {number} state */
@@ -93,37 +114,30 @@ export function newEntry(info, own) {
 export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
   const { transferId, url, isUpload, destPath, expectedSha256 } = plan;
   const policy = manager.schemePolicy(sessionId);
-  const total = bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
-  // Success counts once the content has been taken over; `settle` reports it.
+  const bytes = isUpload ? bgReg.uploaded : bgReg.downloaded;
+  const total = isUpload ? bgReg.uploadTotal : bgReg.downloadTotal;
   const failed = bgReg.result === 'failure';
-  const aborted = failed && bgReg.failureReason === 'aborted';
-  const state = aborted
-    ? TransferStateCode.Cancelled
-    : failed
-      ? TransferStateCode.Failed
-      : TransferStateCode.Running;
-
+  const state = failed
+    ? bgReg.failureReason === 'aborted' ? TransferStateCode.Cancelled : TransferStateCode.Failed
+    : TransferStateCode.Running;
+  const info = {
+    transferId, sessionId, url, isUpload, destPath, state,
+    bytesTransferred: BigInt(Math.max(0, Math.trunc(bytes || 0))),
+    totalBytes: total && total > 0 ? BigInt(total) : null,
+    errorMessage: failed ? bgReg.failureReason || 'background fetch failed' : null,
+  };
   let entry = manager.transfers.get(transferId);
   if (!entry) {
-    entry = newEntry({
-      transferId,
-      sessionId,
-      url,
-      isUpload,
-      state,
-      bytesTransferred: BigInt(Math.max(0, Math.trunc(bgReg.downloaded || 0))),
-      totalBytes: total !== null ? BigInt(total) : null,
-      destPath,
-      errorMessage: failed ? bgReg.failureReason || 'background fetch failed' : null,
-    }, { bgReg });
+    entry = newEntry(info);
     manager.transfers.set(transferId, entry);
   } else {
-    entry.bgReg = bgReg;
-    if (entry.cancelled) {
-      void Promise.resolve(bgReg.abort()).catch(() => {});
-      manager._setState(transferId, TransferStateCode.Cancelled);
-      return;
-    }
+    Object.assign(entry.info, info);
+  }
+  entry.bgReg = bgReg;
+  if (entry.cancelled) {
+    void Promise.resolve(bgReg.abort()).catch(() => {});
+    manager._setState(transferId, TransferStateCode.Cancelled);
+    return;
   }
 
   const attached = entry;
