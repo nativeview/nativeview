@@ -268,17 +268,6 @@ public final class NvBoxViews {
         }
     }
 
-    /**
-     * A tap focuses and presses. Android spends the tap that focuses a touch-focusable view on the
-     * focus and drops its click, so the view takes focus just before it handles the release.
-     */
-    public static void focusOnTap(View v, MotionEvent ev) {
-        if (ev.getActionMasked() != MotionEvent.ACTION_UP || !v.isClickable() || !v.isEnabled()) return;
-        if (!v.isFocusableInTouchMode() || v.isFocused()) return;
-        final float x = ev.getX(), y = ev.getY();
-        if (x >= 0f && y >= 0f && x < v.getWidth() && y < v.getHeight()) v.requestFocus();
-    }
-
     /** Attaches or updates a reused foreground {@link RippleDrawable} clipped to uniform {@code radiusPx} (RN #58945). */
     public static void syncPressRipple(View view, NvViewStyle.ViewState st, float radiusPx) {
         final float r = Float.isFinite(radiusPx) && radiusPx > 0f ? radiusPx : 0f;
@@ -425,8 +414,8 @@ public final class NvBoxViews {
 
         @Override
         public boolean onTouchEvent(MotionEvent ev) {
-            focusOnTap(this, ev);
-            return super.onTouchEvent(ev);
+            final boolean hidden = NvTapFocus.touched(this, ev);
+            return NvTapFocus.handled(this, hidden, super.onTouchEvent(ev));
         }
 
         /**

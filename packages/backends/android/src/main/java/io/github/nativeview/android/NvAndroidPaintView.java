@@ -7,6 +7,7 @@ import android.widget.FrameLayout;
 
 import io.github.nativeview.android.internal.NvBoxPainter;
 import io.github.nativeview.android.internal.NvBoxViews;
+import io.github.nativeview.android.internal.NvTapFocus;
 import io.github.nativeview.android.internal.NvViewBlendMask;
 import io.github.nativeview.host.generated.NvMaskImageView;
 
@@ -67,8 +68,8 @@ public final class NvAndroidPaintView extends FrameLayout implements NvBoxViews.
     }
     @Override public boolean onTouchEvent(MotionEvent ev) {
         if (downOutsideShape) return false;
-        NvBoxViews.focusOnTap(this, ev);
-        return super.onTouchEvent(ev);
+        final boolean hidden = NvTapFocus.touched(this, ev);
+        return NvTapFocus.handled(this, hidden, super.onTouchEvent(ev));
     }
     @Override public void draw(Canvas canvas) { maskHelper.draw(this, canvas, 0f, 0f, drawClipped); }
 

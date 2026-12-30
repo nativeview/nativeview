@@ -39,7 +39,7 @@ import java.util.function.BooleanSupplier;
  * supporting Model A intrinsic sizing, binary {@code NvBinValue} props/events, live {@code --pair}
  * hot reload, and deterministic teardown via {@link #destroy}.
  */
-public final class NvAndroidViewSurface extends FrameLayout {
+public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocus.Surface {
     /** Receives each outbound app event drained from {@code NV_IFACE_COMPONENT::drain_emitted_events}. */
     @FunctionalInterface
     public interface EmittedEventListener {
@@ -65,6 +65,7 @@ public final class NvAndroidViewSurface extends FrameLayout {
     private final SlotRegistry.Subscription hostBinding;
     private final NvReducedMotionObserver reducedMotionObserver;
     private final KeySend keySend = new KeySend();
+    private final NvTapFocus tapFocus = new NvTapFocus();
     private final EventRingReader eventRingReader = new EventRingReader();
     private final boolean[] propsChanged = new boolean[1];
     private final float[] measureOut = new float[4];
@@ -594,8 +595,11 @@ public final class NvAndroidViewSurface extends FrameLayout {
         } finally { if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow()); }
     }
 
+    @Override public NvTapFocus tapFocus() { return tapFocus; }
+
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (!destroyed) tapFocus.before(ev);
         if (!destroyed && ev.getActionMasked() == MotionEvent.ACTION_MOVE && renderer.canDeferRawMoveToNativeScroll()) {
             renderer.beginNativeScrollProbe();
             final boolean childHandled = super.dispatchTouchEvent(ev);

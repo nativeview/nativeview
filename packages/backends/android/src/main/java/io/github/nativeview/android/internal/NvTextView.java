@@ -100,8 +100,8 @@ public final class NvTextView extends TextView implements NvBoxViews.PointerEven
         return !pointerEventsNone && clipHelper.containsTouch(this, ev) && super.dispatchTouchEvent(ev);
     }
     @Override public boolean onTouchEvent(MotionEvent ev) {
-        if (!isTextSelectable()) NvBoxViews.focusOnTap(this, ev);
-        return super.onTouchEvent(ev);
+        final boolean hidden = !isTextSelectable() && NvTapFocus.touched(this, ev);
+        return NvTapFocus.handled(this, hidden, super.onTouchEvent(ev));
     }
     @Override public void draw(Canvas canvas) { maskHelper.draw(this, canvas, 0f, 0f, drawClipped); }
 
