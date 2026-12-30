@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.context_menu.compose
 
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +62,17 @@ class MenuAppearanceTest {
         checkOverrides(windowDark = true)
     }
 
-    private fun checkOverrides(windowDark: Boolean) {
+    @Test
+    fun lightBrandColorsSurviveMatchingAndOppositeOverrides() {
+        checkOverrides(windowDark = false, brandDark = false)
+    }
+
+    @Test
+    fun darkBrandColorsSurviveMatchingAndOppositeOverrides() {
+        checkOverrides(windowDark = false, brandDark = true)
+    }
+
+    private fun checkOverrides(windowDark: Boolean, brandDark: Boolean? = null) {
         val component = NvContextMenuComposeComponent()
         val scene = TestScene(8, 1L, 1)
             .node(2, 1, 0f, 0f, 200f, 48f)
@@ -101,13 +112,25 @@ class MenuAppearanceTest {
         } as NvRuntimeHost
         val controller = NvSurfaceController(host)
         val node = captured[scene.id(3)]!!
+        val ambient = when (brandDark) {
+            true -> darkColorScheme(surface = Color(0xFF101A30), onSurface = Color(0xFFB2CBFF))
+            false -> lightColorScheme(surface = Color(0xFFF2F6FF), onSurface = Color(0xFF495D92))
+            null -> lightColorScheme()
+        }
         compose.setContent {
-            component.Content(node, state.value, Modifier.testTag("trigger").size(160.dp, 48.dp), controller, true) {}
+            MaterialTheme(colorScheme = ambient) {
+                component.Content(node, state.value, Modifier.testTag("trigger").size(160.dp, 48.dp), controller, true) {}
+            }
         }
         compose.onNodeWithTag("trigger").performTouchInput { longClick() }
         fun checkMenu(dark: Boolean) {
             assertEquals(Color(Rgba.toArgb(ContextMenuModel.destructiveRgba(dark))), textColor("Delete"))
-            assertEquals((if (dark) darkColorScheme() else lightColorScheme()).onSurface, textColor("Save"))
+            val expected = when {
+                dark == brandDark -> ambient
+                dark -> darkColorScheme()
+                else -> lightColorScheme()
+            }
+            assertEquals(expected.onSurface, textColor("Save"))
         }
         checkMenu(true)
         compose.runOnIdle { state.value = snapshot(NvTables.Values.ColorSchemeHint.LIGHT) }

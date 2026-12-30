@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -282,9 +283,14 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
 
     @Composable
     private fun MenuTheme(scrub: MenuScrub, dark: Boolean, content: @Composable () -> Unit) {
-        val colors = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }
         CompositionLocalProvider(LocalMenuScrub provides scrub) {
-            MaterialTheme(colorScheme = colors, content = content)
+            val hostDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+            if (hostDark == dark) {
+                content()
+            } else {
+                val colors = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }
+                MaterialTheme(colorScheme = colors, content = content)
+            }
         }
     }
 

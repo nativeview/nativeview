@@ -81,6 +81,8 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private boolean closeAfterFrame;
     /** A {@link #render} loop is on the stack (a synchronous executor must not nest another). */
     private boolean rendering;
+    /** An inline owner can run its wake inside an idle tick, leaving no posted callback. */
+    private boolean retryAfterIdle;
     /** Why the last acquired frame was rejected ({@link SceneException}), until one is delivered. */
     private String frameError;
     /** Events go to an {@code nv pair} server (answered asynchronously), not a local app. */
@@ -465,9 +467,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
      * the consumer throws (the exception then propagates).
      */
     public boolean render() {
-        if (handle == 0L || !renders.beginRender()) return false;
+        if (handle == 0L) return false;
         if (inFrame || rendering) {
             needsFrame = true;
+            retryAfterIdle = renders.deferNestedRender();
             return false;
         }
         boolean delivered = false;
@@ -478,7 +481,12 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
                     renders.wake();  // more work is pending: continue on a later owner-thread turn
                     break;
                 }
-                if (!deliverFrame()) break;
+                if (!renders.beginRender()) break;
+                retryAfterIdle = false;
+                if (!deliverFrame()) {
+                    if (retryAfterIdle && !closeAfterFrame) continue;
+                    break;
+                }
                 delivered = true;
                 if (handle == 0L || closeAfterFrame || (!replayDeferred() && !needsFrame)) break;
             }

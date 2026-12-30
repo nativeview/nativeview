@@ -1,6 +1,7 @@
 package io.github.nativeview.modules.context_menu;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -45,7 +46,7 @@ public final class NvContextMenuAndroidComponentTest {
     @Config(qualifiers = "notnight")
     public void openMenuFollowsInheritedSchemeInsteadOfTheWindow() {
         FrameLayout root = ControlAppearance.attachedRoot();
-        root.getContext().setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        root.getContext().setTheme(io.github.nativeview.modules.context_menu.test.R.style.HostLight);
         NvSceneRenderer renderer = new NvSceneRenderer(root.getContext(), root, 1f);
         renderer.registerComponent(new NvContextMenuAndroidComponent());
         TestResourceHost host = new TestResourceHost().put(1, ContextMenu.SPEC_RESOURCE_KIND,
@@ -61,6 +62,9 @@ public final class NvContextMenuAndroidComponentTest {
         renderer.viewOf(scene.id(3)).performLongClick();
         PopupMenu popup = ShadowPopupMenu.getLatestPopupMenu();
         assertPopup(popup, true);
+        int accent = ControlAppearance.accent(root.getContext());
+        assertEquals(0xFF495D92, accent);
+        assertNotEquals(accent, ControlAppearance.accent(ReflectionHelpers.getField(popup, "mContext")));
         scene.setFrameId(2L);
         scene.setDirty(new int[] {1, 2});
         visual.set(1, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
@@ -68,6 +72,7 @@ public final class NvContextMenuAndroidComponentTest {
         renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
         PopupMenu light = ShadowPopupMenu.getLatestPopupMenu();
         assertPopup(light, false);
+        assertEquals(accent, ControlAppearance.accent(ReflectionHelpers.getField(light, "mContext")));
         // The window stays light while just this subtree requests dark.
         scene.setFrameId(3L);
         scene.setDirty(new int[] {2});
@@ -76,14 +81,21 @@ public final class NvContextMenuAndroidComponentTest {
         PopupMenu dark = ShadowPopupMenu.getLatestPopupMenu();
         assertPopup(dark, true);
         dark.dismiss();
-        root.getContext().setTheme(android.R.style.Theme_Material_NoActionBar);
+        root.getContext().setTheme(io.github.nativeview.modules.context_menu.test.R.style.HostDark);
         scene.setFrameId(4L);
         visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
         renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
         renderer.viewOf(scene.id(3)).performLongClick();
         PopupMenu reopened = ShadowPopupMenu.getLatestPopupMenu();
         assertPopup(reopened, false);
-        reopened.dismiss();
+        assertNotEquals(0xFFB2CBFF, ControlAppearance.accent(ReflectionHelpers.getField(reopened, "mContext")));
+        scene.setFrameId(5L);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
+        renderer.apply(scene.reader(), host);
+        PopupMenu matchingDark = ShadowPopupMenu.getLatestPopupMenu();
+        assertPopup(matchingDark, true);
+        assertEquals(0xFFB2CBFF, ControlAppearance.accent(ReflectionHelpers.getField(matchingDark, "mContext")));
+        matchingDark.dismiss();
     }
 
     private static void assertPopup(PopupMenu popup, boolean dark) {

@@ -101,5 +101,25 @@ final class FrameSchedulerTest {
         c.that(!queue.beginRender(), "detached explicit render waits for reattach");
         queue.resume();
         c.eq(renders[0], 2, "resume delivers deferred explicit render");
+
+        renders[0] = 0;
+        queue.wake();
+        c.that(!queue.deferNestedRender(), "listener leaves delivery to the posted wake");
+        queue.wake();
+        c.eq(owner.size(), 1, "nested render preserves coalescing");
+        while (!owner.isEmpty()) owner.remove().run();
+        c.eq(renders[0], 1, "listener wake delivered once");
+        renders[0] = 0;
+        queue.wake();
+        c.that(!queue.deferNestedRender(), "second nested render also deferred");
+        owner.remove().run();
+        c.eq(renders[0], 1, "nested render did not consume the posted wake");
+        renders[0] = 0;
+        queue.pause();
+        c.that(!queue.deferNestedRender(), "nested render cannot run while detached");
+        queue.resume();
+        queue.resume();
+        c.eq(renders[0], 1, "nested request retained for reattachment");
+        c.that(queue.deferNestedRender(), "without an outstanding post the owner loop must continue");
     }
 }

@@ -15,6 +15,13 @@ import java.util.function.ToIntFunction
 /** Runs the same window transition against real module views without a backend dependency on modules. */
 object ControlAppearance {
     @JvmStatic
+    fun accent(context: Context): Int {
+        val accent = TypedValue()
+        check(context.theme.resolveAttribute(android.R.attr.colorAccent, accent, true))
+        return accent.data
+    }
+
+    @JvmStatic
     fun assertTheme(context: Context, dark: Boolean) {
         val light = TypedValue()
         check(context.theme.resolveAttribute(android.R.attr.isLightTheme, light, true))

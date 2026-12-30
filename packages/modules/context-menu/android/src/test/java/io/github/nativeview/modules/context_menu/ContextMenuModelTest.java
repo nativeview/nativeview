@@ -25,6 +25,39 @@ final class ContextMenuModelTest {
         }
     }
 
+    private static void putAction(ByteBuffer buf, int id, String label) {
+        buf.putInt(ContextMenuModel.KIND_ACTION).putInt(id).putInt(0).putInt(0).putInt(0);
+        putStr(buf, label);
+        putStr(buf, "");
+        putStr(buf, "");
+    }
+
+    static ByteBuffer nestedSpec(int depth) {
+        final ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(ContextMenuModel.WIRE_VERSION);
+        buf.position(ContextMenuModel.SPEC_HEADER_WORDS * Integer.BYTES);
+        putStr(buf, "");
+        buf.putInt(2);
+        for (int i = 0; i < depth; i++) {
+            buf.putInt(ContextMenuModel.KIND_SUBMENU).putInt(i + 1).putInt(0).putInt(1).putInt(0).putInt(0);
+            putStr(buf, "More");
+            putStr(buf, "");
+            putStr(buf, "");
+        }
+        putAction(buf, 42, "Archive");
+        buf.putInt(ContextMenuModel.KIND_DEFERRED).putInt(7);
+        buf.flip();
+        return buf;
+    }
+
+    static ByteBuffer resolvedAction() {
+        final ByteBuffer buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putInt(ContextMenuModel.WIRE_VERSION).putInt(1).putInt(1).putInt(7).putInt(1);
+        putAction(buf, 43, "Save");
+        buf.flip();
+        return buf;
+    }
+
     static ByteBuffer specWithDestructiveAction() {
         final ByteBuffer buf = ByteBuffer.allocate(768).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION);

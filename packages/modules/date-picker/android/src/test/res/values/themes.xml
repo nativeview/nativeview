@@ -1,0 +1,5 @@
+<resources>
+    <style name="HostLight" parent="android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:colorAccent">#495D92</item>
+    </style>
+</resources>

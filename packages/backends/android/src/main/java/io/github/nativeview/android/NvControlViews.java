@@ -6,6 +6,8 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Configuration;
+import android.content.res.TypedArray;
+import android.graphics.Color;
 import android.os.Build;
 import android.view.ContextThemeWrapper;
 import android.view.KeyEvent;
@@ -52,8 +54,26 @@ public final class NvControlViews {
         return SceneSemantics.isDark(scene, tables, nodeIndex, NvWindowAppearance.isDark(config));
     }
 
-    /** Give a native popup or picker the control's palette while keeping its window token. */
+    private static final int[] THEME_COLORS = {android.R.attr.colorBackground, android.R.attr.isLightTheme};
+
+    /** Keep the host's colors and widget styles unless the control requests the opposite polarity. */
     public static Context materialContext(Context context, boolean dark) {
+        final TypedArray theme = context.obtainStyledAttributes(THEME_COLORS);
+        try {
+            // A theme overlay may disagree with the window configuration. Older Android themes
+            // expose their background color but have no public isLightTheme attribute.
+            final boolean hostDark;
+            if (Build.VERSION.SDK_INT >= 29 && theme.hasValue(1)) {
+                hostDark = !theme.getBoolean(1, true);
+            } else if (theme.hasValue(0)) {
+                hostDark = Color.luminance(theme.getColor(0, Color.WHITE)) < 0.5f;
+            } else {
+                hostDark = NvWindowAppearance.isDark(context.getResources().getConfiguration());
+            }
+            if (hostDark == dark) return context;
+        } finally {
+            theme.recycle();
+        }
         return new ContextThemeWrapper(context, dark ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light);
     }
 

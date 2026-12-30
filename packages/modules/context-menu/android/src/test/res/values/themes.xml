@@ -1,0 +1,9 @@
+<resources>
+    <style name="HostLight" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">#495D92</item>
+        <item name="android:colorPrimary">#283B67</item>
+    </style>
+    <style name="HostDark" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#B2CBFF</item>
+    </style>
+</resources>

@@ -3,6 +3,7 @@ package io.github.nativeview.modules.date_picker;
 import io.github.nativeview.host.SceneSemantics;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -141,7 +142,7 @@ public final class NvDatePickerAndroidComponentTest {
     @Test
     public void dialogFollowsInheritedSchemeAndKeepsTheUnconfirmedDateAcrossChanges() {
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
-        activity.setTheme(android.R.style.Theme_Material_Light_NoActionBar);
+        activity.setTheme(io.github.nativeview.modules.date_picker.test.R.style.HostLight);
         RecordingHost host = new RecordingHost();
         NvSceneRenderer renderer = renderer(activity);
         TestScene scene = new TestScene(8, 1L, 1)
@@ -156,6 +157,9 @@ public final class NvDatePickerAndroidComponentTest {
         assertTrue(renderer.viewOf(scene.id(3)).performClick());
         DatePickerDialog dark = (DatePickerDialog) ShadowDialog.getLatestDialog();
         ControlAppearance.assertTheme(dark.getContext(), true);
+        int accent = ControlAppearance.accent(activity);
+        assertEquals(0xFF495D92, accent);
+        assertNotEquals(accent, ControlAppearance.accent(dark.getContext()));
         dark.updateDate(2026, 5, 23);
         scene.setFrameId(2L);
         scene.setDirty(new int[] {2});
@@ -165,6 +169,7 @@ public final class NvDatePickerAndroidComponentTest {
         assertFalse(dark.isShowing());
         assertTrue(light.isShowing());
         ControlAppearance.assertTheme(light.getContext(), false);
+        assertEquals(accent, ControlAppearance.accent(light.getContext()));
         assertEquals(23, light.getDatePicker().getDayOfMonth());
         assertTrue(host.events.isEmpty());
         light.dismiss();

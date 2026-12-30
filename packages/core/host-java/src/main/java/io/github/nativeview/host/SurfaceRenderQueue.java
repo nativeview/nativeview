@@ -43,7 +43,13 @@ public final class SurfaceRenderQueue {
         render.run();
     }
 
-    /** Also consumes a wake whose runnable was removed externally from the owner queue. */
+    /** Return true if no owner callback remains and the running loop must handle this request. */
+    synchronized boolean deferNestedRender() {
+        if (paused) pending = true;
+        return !pending;
+    }
+
+    /** Only an admitted render can consume a posted wake. A detached request survives until resume. */
     synchronized boolean beginRender() {
         pending = paused;
         return !paused;
