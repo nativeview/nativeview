@@ -19,7 +19,9 @@ struct RecordedSelectionEvent {
 };
 
 struct SelectionTestApp {
-  static constexpr uint32_t kInput = 2u;
+  static constexpr uint32_t kInput = 2u, kPrevious = 3u;
+  // Optional second field that lends the window's field editor to the input.
+  static inline std::optional<bool> previous_disabled;
   static inline std::vector<std::vector<RecordedSelectionEvent>> batches;
   static inline std::vector<uint32_t> focus_events;  // NV_INTERACTION_EVENT_FOCUS / _BLUR
   static inline bool listen_selection = true;
@@ -57,7 +59,22 @@ struct SelectionTestApp {
       app->built = true;
       declare_tables_with_text_input(b);
       b.create_nodes({1u, kInput});
-      b.set_children(1u, {kInput});
+      if (previous_disabled) {
+        b.create_nodes({kPrevious});
+        b.set_children(1u, {kPrevious, kInput});
+        std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> previous{};
+        std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), previous.begin());
+        b.patch(kTextInputSlot, kPrevious, set_field(previous, NV_TABLE_TEXT_INPUT_MULTILINE, !multiline), previous);
+        b.set_string(kTextInputSlot, kPrevious, NV_TABLE_TEXT_INPUT_VALUE.word, "First");
+      } else {
+        b.set_children(1u, {kInput});
+      }
+    }
+    if (previous_disabled) {
+      std::array<uint32_t, NV_TABLE_INTERACTION_WORDS> interaction{};
+      std::copy(std::begin(NV_TABLE_INTERACTION_DEFAULTS), std::end(NV_TABLE_INTERACTION_DEFAULTS), interaction.begin());
+      b.patch(Nv02FrameBuilder::core_slot(Key64{NV_TABLE_INTERACTION_KEY}), kPrevious,
+              set_field(interaction, NV_TABLE_INTERACTION_DISABLED, *previous_disabled), interaction);
     }
     std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> row{};
     std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
@@ -117,6 +134,7 @@ struct SelectionTestApp {
 void reset_app(std::string value) {
   SelectionTestApp::batches.clear();
   SelectionTestApp::focus_events.clear();
+  SelectionTestApp::previous_disabled.reset();
   SelectionTestApp::listen_selection = true;
   SelectionTestApp::multiline = false;
   SelectionTestApp::read_only = false;
@@ -130,7 +148,7 @@ void reset_app(std::string value) {
   SelectionTestApp::sync_reply_sel = false;
 }
 
-/// A live surface hosting the app's single text input inside an `NSWindow`.
+/// A live surface hosting the app's text input inside an `NSWindow`.
 struct LiveInput {
   RCTNvMacComponentView *view = nil;
   NSWindow *window = nil;

@@ -57,6 +57,8 @@ static NSNotificationName const historyNotifications[] = {
 
 - (void)nvInputFieldDidAttachEditor:(NSTextField *)field {
   NSTextView *editor = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
+  // A disabled control can lose the window's editor without textDidEndEditing:.
+  if (!editor && field == _observedField) [self nvInputFieldDidDetachEditor:field];
   if (!editor || !_nodeId || _endingEditing) return;
   NSUndoManager *history = editor.undoManager;
   const bool attached = editor == _observedEditor && field == _observedField;
@@ -65,12 +67,11 @@ static NSNotificationName const historyNotifications[] = {
   _observedField = field;
   _observedEditor = editor;
   _observedHistory = history;
-  if (!editor.textStorage.delegate) editor.textStorage.delegate = self;
+  id owner = editor.textStorage.delegate;
+  if (!owner || [owner isKindOfClass:NvAppleTextInputDelegate.class]) editor.textStorage.delegate = self;
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-  [center addObserver:self selector:@selector(_editorChanged:)
-                 name:NSTextViewDidChangeSelectionNotification object:editor];
-  [center addObserver:self selector:@selector(_storageEdited:)
-                 name:NSTextStorageWillProcessEditingNotification object:editor.textStorage];
+  [center addObserver:self selector:@selector(_editorChanged:) name:NSTextViewDidChangeSelectionNotification object:editor];
+  [center addObserver:self selector:@selector(_storageEdited:) name:NSTextStorageWillProcessEditingNotification object:editor.textStorage];
   if (history) for (auto name : historyNotifications) {
     [center addObserver:self selector:@selector(_editorChanged:) name:name object:history];
   }
@@ -103,7 +104,7 @@ static NSNotificationName const historyNotifications[] = {
 // Normalize inside that edit, before selection callbacks and NSCell's own rewrite.
 - (void)textStorage:(NSTextStorage *)storage willProcessEditing:(NSTextStorageEditActions)mask
               range:(NSRange)range changeInLength:(NSInteger)delta {
-  if (!(mask & NSTextStorageEditedCharacters) || !_observedField.usesSingleLineMode) return;
+  if (!(mask & NSTextStorageEditedCharacters) || !_observedField.usesSingleLineMode || _observedField.currentEditor != _observedEditor) return;
   NSCharacterSet *breaks = NSCharacterSet.newlineCharacterSet;
   for (NSUInteger i = range.location; i < NSMaxRange(range); ++i)
     if ([breaks characterIsMember:[storage.string characterAtIndex:i]])

@@ -4,6 +4,95 @@
 
 namespace {
 
+void check_rejected_commit_after_handoff(NSTextView *editor) {
+  [editor setMarkedText:@"ま" selectedRange:NSMakeRange(1, 0) replacementRange:editor.selectedRange];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "ま");
+  [editor insertText:@"間\n" replacementRange:NSMakeRange(NSNotFound, 0)];
+  drain_editor_callbacks();
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+  finish_edit_event();
+  CHECK([editor.string isEqualToString:@"1234"] && SelectionTestApp::value == "1234");
+  CHECK(!editor.undoManager.canUndo && !editor.undoManager.canRedo);
+  [editor deleteBackward:nil];
+  check_editor_history(editor, @"1234", @"123");
+}
+
+void test_disabled_field_releases_shared_editor(bool via_app) {
+  enum class Next { Multiline, Host, SingleLine };
+  for (auto next : {Next::Multiline, Next::Host, Next::SingleLine}) @autoreleasepool {
+    const bool single = next == Next::SingleLine;
+    reset_app(single ? "1234" : "Body");
+    SelectionTestApp::multiline = !single;
+    SelectionTestApp::max_length = single ? 4 : 0;
+    SelectionTestApp::previous_disabled = false;
+    LiveInput live(139u);
+    NSTextField *previous = (NSTextField *)[live.view nativeViewForNodeId:SelectionTestApp::kPrevious];
+    CHECK(previous.usesSingleLineMode != live.field.usesSingleLineMode);
+    CHECK([live.window makeFirstResponder:previous]);
+    NSTextView *shared = (NSTextView *)previous.currentEditor;
+    CHECK(shared != nil && live.window.firstResponder == shared);
+    if (via_app) {
+      SelectionTestApp::previous_disabled = true;
+      live.rerender();
+    } else {
+      // The window can also abort editing before the surface has another frame.
+      previous.enabled = NO;
+    }
+    CHECK(!previous.enabled && previous.currentEditor == nil);
+
+    NSTextField *field = live.field;
+    if (next == Next::Host) {
+      field = [[NSTextField alloc] initWithFrame:live.view.bounds];
+      field.usesSingleLineMode = NO;
+      field.cell.wraps = YES;
+      field.cell.scrollable = NO;
+      field.stringValue = @"Body";
+      [live.view addSubview:field];
+    }
+    CHECK([live.window makeFirstResponder:field]);
+    NSTextView *editor = (NSTextView *)field.currentEditor;
+    CHECK(editor == shared && live.window.firstResponder == editor);
+    editor.selectedRange = NSMakeRange(4, 0);
+    SelectionTestApp::batches.clear();
+    if (single) {
+      check_rejected_commit_after_handoff(editor);
+      continue;
+    }
+    if (next == Next::Host) [editor insertNewlineIgnoringFieldEditor:nil];
+    else live.key(@"\r", kVK_Return);
+    live.key(@"x", kVK_ANSI_X);
+    CHECK([editor.string isEqualToString:@"Body\nx"]);
+    [editor selectAll:nil];
+    paste(editor, @"l1\nl2\r\nl3");
+    CHECK([editor.string isEqualToString:@"l1\nl2\r\nl3"]);
+    if (next == Next::Host) CHECK(SelectionTestApp::batches.empty());
+    else CHECK(SelectionTestApp::value == "l1\nl2\r\nl3");
+    CHECK([live.window makeFirstResponder:nil]);
+    CHECK([field.stringValue isEqualToString:@"l1\nl2\r\nl3"]);
+    CHECK([live.window makeFirstResponder:field]);
+    CHECK([field.currentEditor.string isEqualToString:@"l1\nl2\r\nl3"]);
+  }
+}
+
+// AppKit can abort the first edit and lend the editor to another control
+// before the surface has another frame. The first field can then regain focus.
+void test_reenabled_field_reclaims_the_editor() {
+  reset_app("1234");
+  SelectionTestApp::max_length = 4;
+  SelectionTestApp::previous_disabled = false;
+  LiveInput live(140u);
+  NSTextView *shared = live.focus();
+  live.field.enabled = NO;
+  NSTextField *other = (NSTextField *)[live.view nativeViewForNodeId:SelectionTestApp::kPrevious];
+  CHECK([live.window makeFirstResponder:other] && other.currentEditor == shared);
+  CHECK([live.window makeFirstResponder:nil]);
+  live.field.enabled = YES;
+  CHECK(live.focus() == shared);
+  shared.selectedRange = NSMakeRange(4, 0);
+  SelectionTestApp::batches.clear();
+  check_rejected_commit_after_handoff(shared);
+}
+
 void test_backspace_during_rejected_commit() {
   reset_app("1234");
   SelectionTestApp::max_length = 4;

@@ -12,7 +12,7 @@ pub use nativeview_primitives::input_mask::{
 use std::borrow::Cow;
 
 #[cfg(feature = "text-input")]
-use nativeview_reactive::{Callback, LocalSignal, StoredValue, create_effect, untrack};
+use nativeview_reactive::{Callback, LocalSignal, Memo, StoredValue, create_effect, untrack};
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
 #[cfg(feature = "text-input")]
@@ -39,6 +39,8 @@ pub fn InputMask(
     #[prop(default)]
     value: OptTextProp,
     /// Controlled slot data. Takes priority over value when a literal is also valid slot data.
+    /// Bind a signal directly to reset a typed prefix by writing the same empty string.
+    /// A derived form field only resets the display when its projected text changes.
     #[prop(default)]
     raw_value: OptTextProp,
     /// Initial raw or formatted value when uncontrolled.
@@ -66,7 +68,7 @@ pub fn InputMask(
     /// Fired with the formatted display value whenever input changes.
     #[prop(optional, strip_option, into)]
     on_change: Option<Callback<String>>,
-    /// Fired with the unmasked raw slot characters whenever input changes.
+    /// Fired when the stored slot characters change. Typing only a literal leaves them unchanged.
     #[prop(optional, strip_option, into)]
     on_raw_change: Option<Callback<String>>,
     /// Fired with the formatted value whenever all mask slots become complete.
@@ -87,18 +89,12 @@ pub fn InputMask(
     #[prop(default)] input_with: ModifierList,
 ) -> impl View {
     let pattern_copy = pattern.into_copy();
-    let value_copy = value.into_copy();
-    let raw_copy = raw_value.into_copy();
-    let external = move || {
-        raw_copy
-            .get()
-            .map(|v| (v, true))
-            .or_else(|| value_copy.get().map(|v| (v, false)))
-    };
     let placeholder_copy = placeholder.into_copy();
     let input_mode_copy = input_mode.into_copy();
-    let is_controlled =
-        raw_copy.is_reactive() || value_copy.is_reactive() || untrack(|| external().is_some());
+    let is_controlled = !matches!(
+        (&raw_value, &value),
+        (OptTextProp::Static(None), OptTextProp::Static(None))
+    );
     let mask_handle = handle.unwrap_or_else(|| {
         let pattern = untrack(|| pattern_copy.get());
         if is_controlled {
@@ -111,6 +107,28 @@ pub fn InputMask(
     let value_gen = LocalSignal::new(0u32);
     let selection = LocalSignal::new(Option::<TextSelection>::None);
     let selection_gen = LocalSignal::new(0u32);
+    let bump = |generation: LocalSignal<u32>| {
+        let _ = generation.try_write(|g| *g = g.wrapping_add(1).max(1));
+    };
+    let publish_selection = move |text: &str| {
+        let range = mask_handle.selection();
+        let byte = |pos| char_to_byte(text, pos) as u32;
+        let _ = selection.try_set(Some(TextSelection::new(
+            byte(range.anchor),
+            byte(range.focus),
+        )));
+        bump(selection_gen);
+    };
+    let publish_external = move |edit: Option<MaskEditResult>| {
+        if let Some(edit) = edit {
+            bump(value_gen);
+            // Preserve native selection on first focus. Once we have published
+            // a selection, keep its offsets valid when a parent replaces the text.
+            if selection.try_with_untracked(Option::is_some) == Ok(true) {
+                publish_selection(&edit.formatted);
+            }
+        }
+    };
 
     // Sync external pattern changes without subscribing to `mask_handle.state`.
     create_effect(move || {
@@ -119,8 +137,7 @@ pub fn InputMask(
             .with_untracked(|s| *s.pattern() != next_pat)
             .unwrap_or(false);
         if needs_update {
-            let _ = mask_handle.write(|s| s.set_pattern(next_pat));
-            let _ = value_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
+            publish_external(mask_handle.write(|s| s.set_pattern(next_pat)));
         }
     });
 
@@ -148,23 +165,35 @@ pub fn InputMask(
             // and imperative finishes wake this effect after the event batch.
             let _ = mask_handle.with(InputMaskState::is_composing);
         } else if changed {
-            let _ = mask_handle.write(|s| {
+            publish_external(mask_handle.write(|s| {
                 if raw {
                     s.set_raw(text)
                 } else {
                     s.set_value(text)
                 }
-            });
-            let _ = value_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
+            }));
         }
     };
     if is_controlled {
+        // An unrelated form write can re-evaluate a derived field. Track its
+        // projected text, while letting direct signals explicitly reassert "".
+        let controlled = |prop| match prop {
+            OptTextProp::Derived(read) => OptTextProp::MemoOptCow(Memo::new(read)),
+            other => other,
+        };
+        let raw_value = controlled(raw_value);
+        let value = controlled(value);
         create_effect(move || {
-            if let Some((text, raw)) = external() {
-                sync_external(&text, raw);
-            } else {
-                pending.set(false);
-            }
+            raw_value.with_str(|raw| {
+                if let Some(text) = raw {
+                    sync_external(text, true);
+                } else {
+                    value.with_str(|formatted| match formatted {
+                        Some(text) => sync_external(text, false),
+                        None => pending.set(false),
+                    });
+                }
+            });
         });
     }
 
@@ -173,22 +202,18 @@ pub fn InputMask(
             return;
         }
         if res.formatted != raw_input {
-            let _ = value_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
+            bump(value_gen);
         }
-        let range = mask_handle.selection();
-        let byte = |pos| char_to_byte(&res.formatted, pos) as u32;
-        let _ = selection.try_set(Some(TextSelection::new(
-            byte(range.anchor),
-            byte(range.focus),
-        )));
-        let _ = selection_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
-        if res.changed {
-            if let Some(cb) = on_change {
-                let _ = cb.try_call(res.formatted.clone());
-            }
-            if let Some(cb) = on_raw_change {
-                let _ = cb.try_call(res.raw.clone());
-            }
+        publish_selection(&res.formatted);
+        if res.changed
+            && let Some(cb) = on_change
+        {
+            let _ = cb.try_call(res.formatted.clone());
+        }
+        if res.raw_changed
+            && let Some(cb) = on_raw_change
+        {
+            let _ = cb.try_call(res.raw);
         }
         if res.validation != prev_val {
             if let Some(cb) = on_validation_change {

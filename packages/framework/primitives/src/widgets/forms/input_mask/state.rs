@@ -86,6 +86,8 @@ pub struct MaskEditResult {
     pub validation: MaskValidationState,
     /// `true` when either `formatted` or `raw` changed.
     pub changed: bool,
+    /// Whether this edit changed the stored slots, independently of display literals.
+    pub raw_changed: bool,
 }
 
 /// Headless masked text editing engine owning exact caret mapping across literal delimiters,
@@ -440,7 +442,8 @@ impl InputMaskState {
         advance_literals: bool,
     ) -> MaskEditResult {
         let next_formatted = self.pattern.format_normalized(&next_raw);
-        let changed = next_raw != self.raw || next_formatted != self.formatted;
+        let raw_changed = next_raw != self.raw;
+        let changed = raw_changed || next_formatted != self.formatted;
         self.raw = next_raw;
         self.formatted = next_formatted;
         let raw_len = self.raw.chars().count();
@@ -452,7 +455,10 @@ impl InputMaskState {
             advance_literals && raw_caret < self.pattern.slot_count(),
         );
         self.selection = MaskSelection::caret(caret);
-        self.snapshot(changed)
+        MaskEditResult {
+            raw_changed,
+            ..self.snapshot(changed)
+        }
     }
 
     fn snapshot(&self, changed: bool) -> MaskEditResult {
@@ -463,6 +469,7 @@ impl InputMaskState {
             caret_byte: self.caret_byte(),
             validation: self.validation(),
             changed,
+            raw_changed: false,
         }
     }
 }

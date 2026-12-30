@@ -317,3 +317,166 @@ fn clearing_a_controlled_value_removes_a_typed_phone_prefix() {
     assert_eq!(field(&h).0, "");
     assert_eq!(h.surface.in_root_scope(|| handle.formatted()), "");
 }
+
+fn type_at_end(h: &mut UiHarness, text: &str) {
+    for ch in text.chars() {
+        let end = field(h).0.len();
+        splice(h, end, end, ch.encode_utf8(&mut [0; 4]));
+    }
+}
+
+fn raw_phone(pattern: MaskPattern) -> (UiHarness, LocalSignal<String>, Rc<RefCell<Vec<String>>>) {
+    let signal = Rc::new(Cell::new(None));
+    let out = Rc::clone(&signal);
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&events);
+    let h = UiHarness::new(move || {
+        let raw = LocalSignal::new(String::new());
+        out.set(Some(raw));
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                InputMask::builder()
+                    .test_id("m")
+                    .pattern(pattern)
+                    .raw_value(raw)
+                    .on_raw_change(move |text: String| {
+                        log.borrow_mut().push(text.clone());
+                        raw.set(text);
+                    })
+                    .build(),
+            ))
+            .build()
+    });
+    (h, signal.get().expect("mounted raw phone"), events)
+}
+
+fn check_phone_number(spec: &str, typed: &str, display: &str, expected: &str) {
+    let (mut h, raw, events) = raw_phone(MaskPattern::parse(spec));
+    type_at_end(&mut h, typed);
+    assert_eq!(h.surface.in_root_scope(|| raw.get()), expected, "{typed}");
+    check_edit(&h, display, display.len() as u32);
+    let expected_edits: Vec<_> = (1..=expected.len()).map(|i| &expected[..i]).collect();
+    assert_eq!(*events.borrow(), expected_edits);
+}
+
+#[test]
+fn raw_phone_keeps_the_us_prefix_with_separators() {
+    check_phone_number(
+        r"\+1 (999) 999-9999",
+        "+1 (415) 555-0199",
+        "+1 (415) 555-0199",
+        "4155550199",
+    );
+}
+
+#[test]
+fn raw_phone_keeps_the_us_prefix_without_separators() {
+    check_phone_number(
+        r"\+1 (999) 999-9999",
+        "+14155550199",
+        "+1 (415) 555-0199",
+        "4155550199",
+    );
+}
+
+#[test]
+fn raw_phone_keeps_the_german_prefix() {
+    check_phone_number(r"\+4\9 999 9999", "+49 151 2345", "+49 151 2345", "1512345");
+}
+
+#[test]
+fn direct_raw_writes_clear_a_literal_or_a_number_without_echoes() {
+    for (pattern, literal) in [
+        (MaskPattern::us_phone(), "("),
+        (MaskPattern::parse(r"\+1 (999) 999-9999"), "+"),
+    ] {
+        let (mut h, raw, events) = raw_phone(pattern);
+        type_at_end(&mut h, literal);
+        assert!(events.borrow().is_empty(), "{:?}", events.borrow());
+        check_edit(&h, literal, 1);
+        h.surface.in_root_scope(|| raw.set(String::new()));
+        h.render();
+        check_edit(&h, "", 0);
+        h.surface.in_root_scope(|| raw.set("415".into()));
+        h.render();
+        assert!(field(&h).0.ends_with("415"));
+        h.surface.in_root_scope(|| raw.set(String::new()));
+        h.render();
+        check_edit(&h, "", 0);
+        assert!(events.borrow().is_empty());
+    }
+}
+
+#[test]
+fn shared_form_updates_leave_the_literal_and_caret_until_the_phone_changes() {
+    for (pattern, literal) in [
+        (MaskPattern::us_phone(), "("),
+        (MaskPattern::parse(r"\+1 (999) 999-9999"), "+"),
+    ] {
+        let signal = Rc::new(Cell::new(None));
+        let out = Rc::clone(&signal);
+        let mut h = UiHarness::new(move || {
+            let form = LocalSignal::new((String::new(), false));
+            out.set(Some(form));
+            let input = InputMask::builder()
+                .test_id("m")
+                .pattern(pattern)
+                .raw_value(TextProp::Derived(Box::new(move || {
+                    std::borrow::Cow::Owned(form.get().0)
+                })))
+                .on_raw_change(move |text: String| form.with_mut(|data| data.0 = text))
+                .build();
+            ThemeProvider::builder()
+                .theme(Theme::LIGHT)
+                .children(AnyView::new(input))
+                .build()
+        });
+        let form = signal.get().expect("mounted form");
+        type_at_end(&mut h, literal);
+        check_edit(&h, literal, 1);
+        let generation = field(&h).2;
+        for checked in [true, false] {
+            h.surface
+                .in_root_scope(|| form.with_mut(|data| data.1 = checked));
+            h.render();
+            assert_eq!(field(&h), (literal, 1, generation));
+        }
+        type_at_end(&mut h, "415");
+        assert_eq!(h.surface.in_root_scope(|| form.get().0), "415");
+        h.surface
+            .in_root_scope(|| form.with_mut(|data| data.0.clear()));
+        h.render();
+        check_edit(&h, "", 0);
+    }
+}
+
+#[test]
+fn formatted_control_echoes_literals_and_accepts_explicit_clears() {
+    for (pattern, literal) in [
+        (MaskPattern::us_phone(), "("),
+        (MaskPattern::parse(r"\+1 (999) 999-9999"), "+"),
+    ] {
+        let (mut h, handle, value) = controlled_mask(pattern, "");
+        type_at_end(&mut h, literal);
+        check_edit(&h, literal, 1);
+        assert_eq!(h.surface.in_root_scope(|| value.get()), literal);
+        assert_eq!(h.surface.in_root_scope(|| handle.raw()), "");
+        h.surface.in_root_scope(|| value.set(String::new()));
+        h.render();
+        check_edit(&h, "", 0);
+    }
+}
+
+#[test]
+fn raw_changes_include_replacement_and_last_digit_deletion_only_once() {
+    let (mut h, raw, events) = raw_phone(MaskPattern::us_phone());
+    type_at_end(&mut h, "(4");
+    select(&mut h, 1, 2);
+    splice(&mut h, 1, 2, "5");
+    check_edit(&h, "(5", 2);
+    splice(&mut h, 1, 2, "");
+    check_edit(&h, "", 0);
+    assert_eq!(h.surface.in_root_scope(|| raw.get()), "");
+    assert_eq!(*events.borrow(), ["4", "5", ""]);
+}
