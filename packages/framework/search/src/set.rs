@@ -102,6 +102,9 @@ impl DocumentSet {
     }
 
     pub(crate) fn add_all(&mut self, other: &Self) {
+        if self.bits.len() < other.bits.len() {
+            self.bits.resize(other.bits.len(), 0);
+        }
         for (own, more) in self.bits.iter_mut().zip(&other.bits) {
             *own |= more;
         }
@@ -129,6 +132,18 @@ impl FromIterator<usize> for DocumentSet {
 #[cfg(test)]
 mod tests {
     use super::DocumentSet;
+
+    #[test]
+    fn union_preserves_members_of_the_larger_set_in_either_order() {
+        let small = DocumentSet::all(2);
+        let large: DocumentSet = [63, 64, 130].into_iter().collect();
+        let mut joined = small.clone();
+        joined.add_all(&large);
+        assert_eq!(joined.iter().collect::<Vec<_>>(), [0, 1, 63, 64, 130]);
+        let mut reverse = large;
+        reverse.add_all(&small);
+        assert_eq!(joined, reverse);
+    }
 
     #[test]
     fn a_set_has_what_was_put_in() {

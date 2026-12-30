@@ -10,7 +10,9 @@ mod builder;
 
 pub use builder::IntentMapBuilder;
 
-use crate::words::{fold_into, query_in_budget, word_ranges};
+use std::ops::Range;
+
+use crate::words::{MAX_QUERY_WORDS, fold_into, query_in_budget, word_ranges};
 
 /// Sentinel token ID for a query word absent from the built vocabulary.
 const UNKNOWN_TOKEN: u32 = u32::MAX;
@@ -169,15 +171,22 @@ impl IntentEntry {
     }
 }
 
+#[derive(Clone, Debug)]
+struct Slot {
+    /// Position before stop words were removed.
+    raw: usize,
+    concepts: Range<usize>,
+}
+
 /// Reusable scratch buffers for zero-allocation steady-state [`IntentMap::query_into`] calls.
 #[derive(Clone, Debug, Default)]
 pub struct IntentScratch {
     word_buf: String,
     raw_tokens: Vec<u32>,
     content_tokens: Vec<u32>,
-    rewrite_hits: Vec<(u32, usize)>,
+    rewrite_hits: Vec<(u32, Range<usize>)>,
     slot_concepts: Vec<u32>,
-    slot_ranges: Vec<(usize, usize)>,
+    slots: Vec<Slot>,
 }
 
 impl IntentScratch {
@@ -191,7 +200,7 @@ impl IntentScratch {
             content_tokens: Vec::with_capacity(16),
             rewrite_hits: Vec::with_capacity(8),
             slot_concepts: Vec::with_capacity(32),
-            slot_ranges: Vec::with_capacity(16),
+            slots: Vec::with_capacity(16),
         }
     }
 
@@ -201,7 +210,7 @@ impl IntentScratch {
         self.content_tokens.clear();
         self.rewrite_hits.clear();
         self.slot_concepts.clear();
-        self.slot_ranges.clear();
+        self.slots.clear();
     }
 }
 
@@ -281,15 +290,12 @@ impl IntentMap {
     /// steady state once `scratch` and `out` have capacity).
     pub fn query_into(&self, query: &str, scratch: &mut IntentScratch, out: &mut Vec<IntentMatch>) {
         out.clear();
+        scratch.clear();
         if self.entries.is_empty() || query.is_empty() || !query_in_budget(query) {
             return;
         }
-        scratch.clear();
         let vocab = &self.vocab;
         let stop_words = &self.stop_words;
-        let mut last_prefix_start: Option<usize> = None;
-        let mut last_prefix_end: usize = 0;
-
         for range in word_ranges(query) {
             let is_last = range.end == query.len();
             fold_into(&query[range], &mut scratch.word_buf);
@@ -302,65 +308,58 @@ impl IntentMap {
                 UNKNOWN_TOKEN
             };
             scratch.raw_tokens.push(tok);
-            let is_sw = tok != UNKNOWN_TOKEN && stop_words.binary_search(&tok).is_ok();
-            if !is_sw {
-                scratch.content_tokens.push(tok);
+            if stop_words.binary_search(&tok).is_ok() {
+                continue;
             }
-            if is_last && !is_sw && folded.len() >= 3 {
-                let pos = pos + usize::from(exact);
-                let mut end = pos;
-                while end < vocab.len() && vocab[end].starts_with(folded) {
-                    end += 1;
-                }
-                if end > pos {
-                    last_prefix_start = Some(pos);
-                    last_prefix_end = end;
+
+            scratch.content_tokens.push(tok);
+            let start = scratch.slot_concepts.len();
+            if exact {
+                scratch.slot_concepts.push(tok);
+                scratch
+                    .slot_concepts
+                    .extend(expansions(&self.word_edges, tok));
+            }
+            if is_last && folded.chars().nth(2).is_some() {
+                let first = pos + usize::from(exact);
+                for (offset, candidate) in vocab[first..].iter().enumerate() {
+                    if !candidate.starts_with(folded) {
+                        break;
+                    }
+                    if let Ok(id) = u32::try_from(first + offset)
+                        && stop_words.binary_search(&id).is_err()
+                    {
+                        scratch.slot_concepts.push(id);
+                        scratch
+                            .slot_concepts
+                            .extend(expansions(&self.word_edges, id));
+                    }
                 }
             }
+            scratch.slots.push(Slot {
+                raw: scratch.raw_tokens.len() - 1,
+                concepts: start..scratch.slot_concepts.len(),
+            });
         }
 
         if scratch.raw_tokens.is_empty() {
             return;
         }
 
-        let content_len = scratch.content_tokens.len();
-        for idx in 0..content_len {
-            let start = scratch.slot_concepts.len();
-            let tok = scratch.content_tokens[idx];
-            if tok != UNKNOWN_TOKEN {
-                scratch.slot_concepts.push(tok);
-                scratch
-                    .slot_concepts
-                    .extend(expansions(&self.word_edges, tok));
-            }
-            if idx + 1 == content_len
-                && let Some(p_start) = last_prefix_start
-            {
-                for p_idx in p_start..last_prefix_end {
-                    if let Ok(ptok) = u32::try_from(p_idx)
-                        && self.stop_words.binary_search(&ptok).is_err()
-                    {
-                        scratch.slot_concepts.push(ptok);
-                        scratch
-                            .slot_concepts
-                            .extend(expansions(&self.word_edges, ptok));
-                    }
-                }
-            }
-            let end = scratch.slot_concepts.len();
-            scratch.slot_ranges.push((start, end));
-        }
-
+        // Project every occurrence (including overlapping ones) onto the content
+        // slots it actually covers. An all-stop-word rewrite can only stand alone.
+        let slot_at = |raw| scratch.slots.partition_point(|slot| slot.raw < raw);
         for rw in &self.phrase_rewrites {
-            if contains_subslice(&scratch.raw_tokens, &rw.from) {
-                let non_stop_len = rw
-                    .from
-                    .iter()
-                    .filter(|&&t| self.stop_words.binary_search(&t).is_err())
-                    .count()
-                    .max(1);
+            for (at, window) in scratch.raw_tokens.windows(rw.from.len()).enumerate() {
+                if window != rw.from {
+                    continue;
+                }
+                let span = slot_at(at)..slot_at(at + window.len());
+                if span.is_empty() && window.len() != scratch.raw_tokens.len() {
+                    continue;
+                }
                 for &concept in &rw.to_concepts {
-                    scratch.rewrite_hits.push((concept, non_stop_len));
+                    scratch.rewrite_hits.push((concept, span.clone()));
                 }
             }
         }
@@ -420,69 +419,63 @@ impl IntentMap {
             }
         }
 
-        let mut matched_weight = 0.0_f32;
-        let mut matched_slots = 0usize;
-        let total_slots = scratch.slot_ranges.len();
-        for (slot_idx, &(start, end)) in scratch.slot_ranges.iter().enumerate() {
-            let candidates = &scratch.slot_concepts[start..end];
-            if candidates.is_empty() {
-                continue;
-            }
-            let verbatim_tok = scratch.content_tokens[slot_idx];
-            if verbatim_tok != UNKNOWN_TOKEN
-                && entry.verbatim_tokens.binary_search(&verbatim_tok).is_ok()
+        // Literal, single-word synonym and phrase matches may describe the same
+        // position. Union their coverage, retaining the stronger literal weight.
+        let total_slots = scratch.slots.len();
+        let mut covered = [false; MAX_QUERY_WORDS];
+        let covered = &mut covered[..total_slots];
+        let mut literal = 0;
+        let concept_position = |id: &u32| {
+            entry
+                .expanded_concepts
+                .binary_search_by_key(id, |&(concept, _)| concept)
+        };
+        for (i, slot) in scratch.slots.iter().enumerate() {
+            if entry
+                .verbatim_tokens
+                .binary_search(&scratch.content_tokens[i])
+                .is_ok()
             {
-                matched_weight += 1.0;
-                matched_slots += 1;
-            } else if candidates.iter().any(|c| {
-                entry
-                    .expanded_concepts
-                    .binary_search_by_key(c, |&(id, _)| id)
-                    .is_ok()
-            }) {
-                matched_weight += self.scoring.synonym_factor;
-                matched_slots += 1;
+                literal += 1;
+                covered[i] = true;
+            } else if self.scoring.synonym_factor > 0.0 {
+                covered[i] = scratch.slot_concepts[slot.concepts.clone()]
+                    .iter()
+                    .any(|id| concept_position(id).is_ok());
             }
         }
 
-        let mut best_rewrite_span = 0usize;
-        let mut rewrite_phrase = None;
-        for &(concept, span) in &scratch.rewrite_hits {
-            if span > best_rewrite_span
-                && let Ok(pos) = entry
-                    .expanded_concepts
-                    .binary_search_by_key(&concept, |&(id, _)| id)
-            {
-                best_rewrite_span = span;
-                rewrite_phrase = entry.expanded_concepts[pos].1;
-            }
-        }
-        if best_rewrite_span > 0 {
-            if best_rewrite_span >= total_slots {
-                let s = self.scoring.exact_phrase * self.scoring.synonym_factor;
-                if s > best_score {
-                    best_score = s;
-                    best_kind = IntentMatchKind::ContainedPhrase;
-                    best_phrase = rewrite_phrase;
-                }
-            } else {
-                let extra = best_rewrite_span.min(total_slots.saturating_sub(matched_slots));
-                if extra > 0 {
-                    matched_slots += extra;
-                    matched_weight += (extra as f32) * self.scoring.synonym_factor;
+        if self.scoring.synonym_factor > 0.0 {
+            for (concept, span) in &scratch.rewrite_hits {
+                let Ok(pos) = concept_position(concept) else {
+                    continue;
+                };
+                covered[span.clone()].fill(true);
+                if span.len() == total_slots {
+                    let s = self.scoring.exact_phrase * self.scoring.synonym_factor;
+                    if s > best_score {
+                        best_score = s;
+                        best_kind = IntentMatchKind::ContainedPhrase;
+                        best_phrase = entry.expanded_concepts[pos].1;
+                    }
                 }
             }
         }
 
-        if matched_slots > 0 && total_slots > 0 {
+        let matched_slots = covered.iter().filter(|&&matched| matched).count();
+        if matched_slots > 0 {
+            let matched_weight =
+                literal as f32 + (matched_slots - literal) as f32 * self.scoring.synonym_factor;
             let coverage = matched_weight / (total_slots as f32);
             let multi_word_bonus = if matched_slots == total_slots && total_slots >= 2 {
                 1.18
             } else {
                 1.0
             };
-            let s = (self.scoring.token_overlap * coverage * multi_word_bonus)
-                .min(self.scoring.exact_phrase * 0.94);
+            let mut s = self.scoring.token_overlap * coverage * multi_word_bonus;
+            if self.scoring.exact_phrase > 0.0 {
+                s = s.min(self.scoring.exact_phrase * 0.94);
+            }
             if s > best_score {
                 best_score = s;
                 best_kind = IntentMatchKind::TokenIntent;
@@ -521,4 +514,31 @@ fn sort_matches(out: &mut [IntentMatch]) {
             .then_with(|| b.kind.cmp(&a.kind))
             .then_with(|| a.target.cmp(&b.target))
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{IntentEntry, IntentMap, IntentScratch};
+
+    #[test]
+    fn early_returns_clear_all_query_state() {
+        let map = IntentMap::builder()
+            .synonym("sign out", "logout")
+            .entry(IntentEntry::new(1).phrase("logout"))
+            .build();
+        let mut scratch = IntentScratch::new();
+        let mut out = Vec::new();
+        for rejected in ["", &"word ".repeat(257)] {
+            map.query_into("sign out", &mut scratch, &mut out);
+            assert_eq!(out.len(), 1);
+            map.query_into(rejected, &mut scratch, &mut out);
+            assert!(out.is_empty());
+            assert!(scratch.word_buf.is_empty());
+            assert!(scratch.raw_tokens.is_empty());
+            assert!(scratch.content_tokens.is_empty());
+            assert!(scratch.rewrite_hits.is_empty());
+            assert!(scratch.slot_concepts.is_empty());
+            assert!(scratch.slots.is_empty());
+        }
+    }
 }

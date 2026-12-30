@@ -294,6 +294,13 @@ impl Matcher {
     }
 }
 
+/// Skip only the first scalar so a closed prefix can still match a later,
+/// possibly overlapping occurrence. Ranking and highlighting use the same offset.
+fn inside_offset(text: &str, word: &str) -> Option<usize> {
+    let first = text.chars().next()?.len_utf8();
+    text[first..].find(word).map(|offset| first + offset)
+}
+
 /// A word of the query with the words of the index it stands for.
 struct Asked {
     /// Index into the vocabulary, and quality.
@@ -360,12 +367,14 @@ impl Index {
                 };
                 found.extend(asked.words.iter().map(|&(term, quality)| {
                     let text = &self.vocabulary[term].0;
-                    let marked = if quality == BEGINS || quality == INSIDE {
+                    let offset = if quality == INSIDE {
+                        inside_offset(text, word)
+                    } else if quality == BEGINS {
                         text.find(word.as_str())
-                            .map(|from| Marked::Part(from..from + word.len()))
                     } else {
                         None
                     };
+                    let marked = offset.map(|from| Marked::Part(from..from + word.len()));
                     (text.clone(), marked.unwrap_or(Marked::Whole))
                 }));
                 asked
@@ -429,11 +438,12 @@ impl Index {
         let cjk = !figures && word.contains(unspaced);
         if inside || cjk {
             for (term, (other, _)) in self.vocabulary.iter().enumerate() {
-                match other.find(word) {
-                    Some(0) if other.len() == word.len() => out.push((term, EXACT)),
-                    Some(0) if open || cjk => out.push((term, BEGINS)),
-                    Some(0) | None => {}
-                    Some(_) => out.push((term, INSIDE)),
+                if other == word {
+                    out.push((term, EXACT));
+                } else if (open || cjk) && other.starts_with(word) {
+                    out.push((term, BEGINS));
+                } else if inside_offset(other, word).is_some() {
+                    out.push((term, INSIDE));
                 }
             }
         } else if open {

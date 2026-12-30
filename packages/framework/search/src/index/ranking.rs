@@ -45,23 +45,23 @@ impl Index {
                 }
             }
         }
-        let mut hits: Vec<_> = self
+        // Narrow only after ordering. Distinct scores can clamp or round to
+        // the same public f32 at either extreme of the field-weight range.
+        let mut ranked: Vec<_> = self
             .documents
             .iter()
             .copied()
             .zip(scores)
             .filter(|&(_, score)| score > 0.0)
+            .collect();
+        ranked.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked
+            .into_iter()
             .map(|(document, score)| Hit {
                 document,
                 score: score.clamp(f64::from(f32::from_bits(1)), f64::from(f32::MAX)) as f32,
             })
-            .collect();
-        hits.sort_unstable_by(|a, b| {
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| a.document.cmp(&b.document))
-        });
-        hits
+            .collect()
     }
 
     fn score_words(&self, asked: &[Asked], scores: &mut [f64]) -> f64 {

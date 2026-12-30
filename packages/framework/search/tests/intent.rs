@@ -250,3 +250,124 @@ fn verbatim_outranks_directional_and_bidirectional_synonyms_and_nfd_merge_work()
     assert_eq!(idx.search("prebuilt intent").hits.first().map(|h| h.document), Some(d0));
     assert_eq!(idx.search("builder intent").hits.first().map(|h| h.document), Some(d1));
 }
+
+#[test]
+fn a_rewrite_cannot_claim_a_slot_already_matched_verbatim() {
+    let hits = build_settings_index().search("turn on notifications").hits;
+    assert_eq!(hits.iter().map(|h| h.document).collect::<Vec<_>>(), [3, 1]);
+    assert!(hits[0].score > hits[1].score);
+}
+
+#[test]
+fn an_all_stop_word_rewrite_must_cover_the_whole_raw_query() {
+    let map = IntentMap::builder()
+        .synonym("do it", "execute")
+        .entry(IntentEntry::new(0).phrase("execute"))
+        .entry(IntentEntry::new(1).phrase("change password"))
+        .build();
+    assert_eq!(map.query("do it")[0].target, 0);
+    for query in ["do it password", "password do it"] {
+        let hits = map.query(query);
+        assert_eq!(hits.iter().map(|h| h.target).collect::<Vec<_>>(), [1]);
+    }
+    assert!(map.query("please do it").is_empty());
+}
+
+#[test]
+fn repeated_and_overlapping_rewrites_credit_each_position_once() {
+    let map = IntentMap::builder()
+        .synonym("red blue", "alpha")
+        .synonym("blue green", "beta")
+        .entry(IntentEntry::new(1).keywords(["alpha", "beta"]))
+        .build();
+    let weights = map.scoring();
+    for query in [
+        "red blue green",
+        "red blue red blue",
+        "red blue please blue green",
+    ] {
+        let hit = map.query(query)[0];
+        assert_eq!(hit.kind, IntentMatchKind::TokenIntent);
+        assert!((hit.score - weights.token_overlap * weights.synonym_factor * 1.18).abs() < 1e-6);
+    }
+    let partial = map.query("red blue green unrelated")[0];
+    assert!((partial.score - weights.token_overlap * weights.synonym_factor * 0.75).abs() < 1e-6);
+}
+
+#[test]
+fn directional_phrase_destinations_inherit_group_membership_in_either_order() {
+    let group = ["turn on", "enable", "activate"];
+    for builder in [
+        IntentMap::builder()
+            .synonym_group(group)
+            .synonym("switch on", "turn on"),
+        IntentMap::builder()
+            .synonym("switch on", "turn on")
+            .synonym_group(group),
+    ] {
+        let map = builder
+            .entry(IntentEntry::new(1).phrase("enable notifications"))
+            .entry(IntentEntry::new(2).phrase("turn on notifications"))
+            .entry(IntentEntry::new(3).phrase("switch on"))
+            .build();
+        for query in ["switch on", "switch on notifications"] {
+            let hits = map.query(query);
+            let scores: Vec<_> = hits
+                .iter()
+                .filter(|h| h.target != 3)
+                .map(|h| h.score)
+                .collect();
+            assert_eq!(scores.len(), 2, "{query}: {hits:?}");
+            assert_eq!(scores[0], scores[1], "{query}: {hits:?}");
+        }
+        for reverse in ["turn on", "enable", "activate"] {
+            assert!(map.query(reverse).iter().all(|h| h.target != 3));
+        }
+    }
+}
+
+#[test]
+fn disabling_exact_phrases_still_allows_token_scores() {
+    let map = IntentMap::builder()
+        .scoring(IntentScoring {
+            exact_phrase: 0.0,
+            ..Default::default()
+        })
+        .entry(IntentEntry::new(1).phrase("reset password"))
+        .entry(IntentEntry::new(2).keyword("password"))
+        .build();
+    let hits = map.query("reset password");
+    assert_eq!(hits.len(), 2);
+    assert!(
+        hits.iter()
+            .all(|h| h.kind == IntentMatchKind::TokenIntent && h.score > 0.0)
+    );
+}
+
+#[test]
+fn intent_completion_requires_three_folded_scalars() {
+    let map = IntentMap::builder()
+        .entry(IntentEntry::new(1).phrase("東京都庁"))
+        .entry(IntentEntry::new(2).phrase("𐐀𐐁𐐂𐐃"))
+        .build();
+    for short in ["東", "東京", "𐐀", "𐐀𐐁"] {
+        assert!(map.query(short).is_empty(), "{short}");
+    }
+    for prefix in ["東京都", "𐐀𐐁𐐂"] {
+        assert_eq!(map.query(prefix).len(), 1);
+    }
+}
+
+#[test]
+fn custom_stop_words_follow_the_query_tokenizer() {
+    let map = IntentMap::builder()
+        .without_stop_words()
+        .stop_word(" …KÍNDLY! ")
+        .stop_word("?!")
+        .entry(IntentEntry::new(0).phrase("reset password"))
+        .build();
+    assert_eq!(
+        map.query("kindly reset password")[0].kind,
+        IntentMatchKind::ExactPhrase
+    );
+}

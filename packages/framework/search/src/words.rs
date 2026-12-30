@@ -19,13 +19,14 @@ pub fn words(text: &str) -> impl Iterator<Item = Word> + '_ {
     })
 }
 
+pub(crate) const MAX_QUERY_WORDS: usize = 256;
+
 /// Bound both normalization storage and per-token vocabulary scans. Reject the
 /// whole query so an omitted final term cannot broaden an AND search.
 pub(crate) fn query_in_budget(query: &str) -> bool {
     const MAX_BYTES: usize = 64 * 1024;
-    const MAX_WORDS: usize = 256;
     query.len() <= MAX_BYTES
-        && (query.len() <= MAX_WORDS * 2 || word_ranges(query).nth(MAX_WORDS).is_none())
+        && (query.len() <= MAX_QUERY_WORDS * 2 || word_ranges(query).nth(MAX_QUERY_WORDS).is_none())
 }
 
 /// Common unspaced Han and kana runs need substring matching even for a single character.
@@ -134,6 +135,13 @@ fn push_folded(c: char, out: &mut String) {
             'ö' | 'œ' | 'ø' => "oe",
             'ü' => "ue",
             'ς' => "σ",
+            'ά' => "α",
+            'έ' => "ε",
+            'ή' => "η",
+            'ί' | 'ϊ' | 'ΐ' => "ι",
+            'ό' => "ο",
+            'ύ' | 'ϋ' | 'ΰ' => "υ",
+            'ώ' => "ω",
             'ß' => "ss",
             'ﬀ' => "ff",
             'ﬁ' => "fi",
@@ -183,7 +191,7 @@ mod tests {
             ("e\u{301}te\u{301}", "ete"),
             ("Łódź", "lodz"),
             ("İstanbul", "istanbul"),
-            ("Ελλάδα 42", "ελλάδα 42"),
+            ("Ελλάδα 42", "ελλαδα 42"),
             ("", ""),
         ] {
             assert_eq!(fold(text), folded, "{text}");

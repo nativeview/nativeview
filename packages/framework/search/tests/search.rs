@@ -193,3 +193,42 @@ fn an_empty_index_finds_nothing() {
             && index.search("letters").hits.is_empty()
     );
 }
+
+#[test]
+fn extreme_field_weights_keep_exact_ahead_of_prefix_before_rounding() {
+    for (weight, fillers) in [(f32::MAX, 6), (f32::from_bits(1), 0)] {
+        let mut b = Index::builder(&[weight]);
+        b.add(&["passwordless"]);
+        b.add(&["password"]);
+        for _ in 0..fillers {
+            b.add(&["unrelated"]);
+        }
+        let hits = b.build().search("password").hits;
+        assert_eq!(hits.iter().map(|h| h.document).collect::<Vec<_>>(), [1, 0]);
+        assert!(hits.iter().all(|h| h.score.is_finite() && h.score > 0.0));
+    }
+}
+
+#[test]
+fn closed_prefixes_find_and_mark_the_first_later_occurrence_even_when_overlapping() {
+    for (text, query, expected) in [
+        ("passpass", "pass ", 4..8),
+        ("ababab", "abab!", 2..6),
+        ("αβγδαβγδ", "αβγδ ", 8..16),
+    ] {
+        let mut b = Index::builder(&[1.0]);
+        b.add(&[text]);
+        let result = b.build().search(query);
+        assert_eq!(result.hits.len(), 1, "{query}");
+        assert_eq!(result.matcher.ranges(text), [expected]);
+    }
+}
+
+#[test]
+fn greek_tonos_vowels_fold_equally_in_both_normalizations() {
+    assert_eq!(
+        nativeview_search::fold("Ελλάδα"),
+        nativeview_search::fold("Ελλα\u{301}δα")
+    );
+    assert_eq!(nativeview_search::fold("ΆΈΉΊΌΎΏ"), "αεηιουω");
+}

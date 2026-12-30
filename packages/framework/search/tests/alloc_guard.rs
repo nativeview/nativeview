@@ -58,6 +58,8 @@ fn intent_map_steady_state_query_into_allocates_zero() {
     let mut builder = IntentMap::builder()
         .synonym_group(["change", "update", "reset", "modify"])
         .synonym_group(["password", "passphrase", "credentials"])
+        .synonym_group(["turn on", "enable", "activate"])
+        .synonym("switch on", "turn on")
         .synonym("sign out", "logout");
     builder.add_entry(IntentEntry::new(0).phrases(["change my password", "reset credentials"]));
     builder.add_entry(IntentEntry::new(1).phrases(["turn on dark mode", "switch theme"]));
@@ -79,6 +81,9 @@ fn intent_map_steady_state_query_into_allocates_zero() {
             "change my password",
             "update my credentials",
             "sign out",
+            "switch on dark mode",
+            "turn on turn on",
+            "sign out sign out",
             "dark mode",
             "   ",
         ] {

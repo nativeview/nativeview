@@ -53,13 +53,10 @@ impl IntentMapBuilder {
         self
     }
 
-    /// Adds a stop word ignored during intent token matching.
+    /// Ignores each word in the supplied text during intent token matching.
     #[must_use]
     pub fn stop_word(mut self, word: &str) -> Self {
-        let folded = fold(word);
-        if !folded.is_empty() {
-            self.stop_words.insert(folded);
-        }
+        self.stop_words.extend(words(word).map(|w| w.folded));
         self
     }
 
@@ -263,14 +260,22 @@ impl IntentMapBuilder {
                 targets.push(tok);
                 targets.extend(expansions(&group_edges, tok));
             } else {
-                // A phrase is one destination. Its individual tokens must not match alone.
-                let concept = next_concept;
-                next_concept = next_concept.saturating_add(1);
-                targets.push(concept);
-                entry_phrases.push(PhraseRewrite {
-                    from: to,
-                    to_concepts: vec![concept],
-                });
+                // Match the entire destination. Reuse all its group memberships or
+                // a previously compiled destination without adding a reverse edge.
+                for phrase in &entry_phrases {
+                    if phrase.from == to {
+                        targets.extend_from_slice(&phrase.to_concepts);
+                    }
+                }
+                if targets.is_empty() {
+                    let concept = next_concept;
+                    next_concept = next_concept.saturating_add(1);
+                    targets.push(concept);
+                    entry_phrases.push(PhraseRewrite {
+                        from: to,
+                        to_concepts: vec![concept],
+                    });
+                }
             }
             if let [tok] = from[..] {
                 word_edges.extend(targets.into_iter().map(|dst| (tok, dst)));
