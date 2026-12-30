@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { encodeFetchId } from './plan.js';
 import { HttpStatus } from './fetch.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
-import { browser, registration } from './test/browser.mjs';
+import { browser, registration, worker } from './test/browser.mjs';
 import { TransferStateCode } from './transfer.js';
 
 const ENC = new TextEncoder();
@@ -29,6 +29,36 @@ function response(overrides = {}) {
     arrayBuffer: async () => { seen.read += 1; return ENC.encode('content').buffer; },
     ...overrides,
   };
+}
+
+for (const stop of ['cancel', 'close', 'failure', 'success']) {
+  test('the page protects a response before submission resolves and releases it on ' + stop,
+    { skip: !navigator.locks, timeout: 2000 }, async () => {
+      const chrome = slowBrowser();
+      const { manager, download } = chrome.page();
+      const success = worker();
+      let lifetime;
+      let released = false;
+      const entered = Promise.withResolvers();
+      const { fetch } = chrome.backgroundFetch;
+      chrome.backgroundFetch.fetch = (id, ...args) => {
+        lifetime = success({ id }).then(() => { released = true; });
+        entered.resolve();
+        return fetch(id, ...args);
+      };
+      const id = download(stop);
+      await entered.promise;
+      await settled();
+      assert.equal(released, false);
+      chrome.register();
+      await manager.waitForTransfer(id);
+      if (stop === 'cancel') manager.cancelTransfer(id);
+      else if (stop === 'close') manager.cancelSession(1n);
+      else chrome.opened[0].emit(7, stop);
+      await manager.waitForTransfer(id);
+      await lifetime;
+      assert.equal(released, true);
+    });
 }
 
 test('a background download reports throttled progress and hands over its content', async () => {
@@ -450,6 +480,19 @@ test('pausing while the browser registers the download says that it cannot be pa
   await manager.waitForTransfer('dl');
   assert.equal(info('dl').state, Completed, 'the download goes on');
   assert.equal(await manager.pauseTransfer('dl'), null);
+});
+
+test('cancellation overtakes a pause while the browser is registering the download', async () => {
+  const chrome = slowBrowser();
+  const { manager, info, download } = chrome.page();
+  const id = download('paused');
+  await settled();
+  const pause = manager.pauseTransfer(id);
+  manager.cancelTransfer(id);
+  chrome.register();
+  assert.equal(await pause, null);
+  assert.equal(info(id).state, Cancelled);
+  assert.equal(chrome.opened[0].aborted, true);
 });
 
 test('a download that the browser refuses to register can be paused in the foreground', async () => {

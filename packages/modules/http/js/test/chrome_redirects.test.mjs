@@ -10,7 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { HttpStatus } from '../../web/js/transport.js';
 import { TransferStateCode } from '../../web/js/transfer.js';
-import { backgroundScenarios } from './support/background.mjs';
+import { backgroundScenarios, blockReader, denyLocks, serveWorker } from './support/background.mjs';
 import { chromeFor, serveModule, withPage } from './support/chrome.mjs';
 
 const { InvalidArg, IoError, PermissionDenied, Unsupported } = HttpStatus;
@@ -92,6 +92,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
 /** Everything the servers were asked, in order: `[server, method, path, body, Sec-Fetch-Mode]`. */
 let hits = [];
 let reportArrived;
+let retention;
 /** Where the header `Authorization` arrived, as `server path`. */
 let trusted = [];
 let traces = [];
@@ -105,24 +106,7 @@ function answer(name) {
   return async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (name === 'page' && serveModule(url.pathname, res, PAGE)) return;
-    if (name === 'page' && url.pathname === '/installing.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`
-        addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));
-      `);
-      return;
-    }
-    if (name === 'page' && url.pathname === '/worker.js') {
-      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`
-        import '/http/js/test/worker.js';
-        addEventListener('fetch', () => {});
-        addEventListener('backgroundfetchabort', (event) => {
-          event.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((pages) => {
-            for (const page of pages) page.postMessage(event.registration.id);
-          }));
-        });
-      `);
-      return;
-    }
+    if (name === 'page' && serveWorker(url, res, retention)) return;
     if (name === 'other') plaintextRequests++; // Count even a CORS preflight.
     if (req.headers['x-api-key']) apiKeys.push([name, req.headers['x-api-key']]);
     const parts = [];
@@ -131,6 +115,7 @@ function answer(name) {
     const allowed = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
     if (req.method === 'OPTIONS') { res.writeHead(204, allowed).end(); return; }
     hits.push([name, req.method, url.pathname, Buffer.concat(parts).toString(), req.headers['sec-fetch-mode']]);
+    if (url.pathname === '/gate') return reportArrived.resolve(res);
     if (url.pathname === '/held' && req.method === 'POST') reportArrived?.resolve();
     if (url.pathname === '/trace') traces.push(req.headers.traceparent);
     if (req.headers.authorization) trusted.push(`${name} ${url.pathname}`);
@@ -520,60 +505,126 @@ inChrome('the worker retains ten consecutive real Background Fetch responses for
   }
 }, { timeout: 360_000 });
 
-inChrome('a WASM restart aborts its existing registration at the original 300 ms deadline', async ({ run, open, cdp }, t) => {
+inChrome('a WASM upload survives Chrome rejecting Web Locks in the page and worker', async ({ run, cdp }) => {
   await grant(cdp);
-  reportArrived = Promise.withResolvers();
-  const first = await run('report(null)');
-  assert.ok(first.active);
-  await reportArrived.promise;
-  await open(at.page + '/?deadline');
-  const result = await run(`(async () => {
-    await openReports();
-    const start = performance.now();
-    const attached = await startReport('report-42', { path: '/held', timeoutMs: 300 });
-    const done = await Promise.race([finishReport('report-42'), new Promise((resolve) => setTimeout(resolve, 1500))]);
-    return { attached, done, elapsed: performance.now() - start };
+  const done = await run(`(async () => {
+    ${denyLocks}
+    await navigator.serviceWorker.register('/worker.js?denied', { type: 'module' });
+    await navigator.serviceWorker.ready;
+    await openReports(false);
+    await startReport('denied');
+    return finishReport('denied');
   })()`);
-  assert.equal(result.attached.delegated, true);
-  assert.equal(result.attached.state, TransferStateCode.Running);
-  assert.equal(result.done?.state, Failed, json(result));
-  assert.equal(result.done.errorMessage, 'timeout');
-  assert.ok(result.elapsed >= 290 && result.elapsed < 1500, json(result));
-  t.diagnostic('Restored registration timed out after ' + result.elapsed.toFixed(1) + ' ms');
-  assert.equal(await run('reportAborted'), first.active);
-  assert.equal(await run('reportRegistered(' + json(first.active) + ')'), false);
-  assert.deepEqual(seen(), ['page POST /held']);
+  assert.deepEqual(done, complete(true, true));
+  assert.deepEqual(seen(), ['page POST /target']);
 });
 
-inChrome('two Chrome tabs racing different WASM uploads for the same ID send only one POST', async ({ run, cdp }) => {
+for (const delayed of [false, true]) {
+  const phase = delayed ? 'during lookup' : 'after attachment';
+  inChrome('a WASM restart aborts its existing registration at the 300 ms deadline ' + phase, async ({ run, open, cdp }, t) => {
+    await grant(cdp);
+    reportArrived = Promise.withResolvers();
+    const first = await run('report(null)');
+    assert.ok(first.active);
+    await reportArrived.promise;
+    await open(at.page + '/?deadline');
+    const result = await run(`restartWithDeadline(${delayed})`);
+    assert.equal(result.attached.delegated, !delayed);
+    assert.equal(result.attached.state, delayed ? Failed : TransferStateCode.Running);
+    assert.equal(result.done?.state, Failed, json(result));
+    assert.equal(result.done.errorMessage, 'timeout');
+    assert.ok(result.elapsed >= 290 && result.elapsed < 1500, json(result));
+    t.diagnostic(`Timed out ${phase} after ${result.elapsed.toFixed(1)} ms`);
+    assert.equal(await run('reportAborted'), first.active);
+    assert.equal(await run('reportRegistered(' + json(first.active) + ')'), false);
+    assert.deepEqual(seen(), ['page POST /held']);
+  });
+}
+
+inChrome('two Chrome tabs racing different WASM uploads for the same ID send only one POST', async ({ run, cdp, newTab }) => {
   await grant(cdp);
   await run('openReports()');
-  // Give the page user activation to open a second same-origin tab.
-  await cdp.send('Runtime.evaluate', { userGesture: true, expression: `
-    window.peerReady = new Promise((resolve) => {
-      window.addEventListener('message', (e) => {
-        if (e.source === window.peer && e.data === 'peer-ready') resolve();
-      });
-    });
-    window.peer = window.open('/?peer', '_blank');
-  ` });
+  const peer = await newTab();
+  await peer.open(at.page + '/?peer');
+  await peer.run('openReports()');
   reportArrived = Promise.withResolvers();
-  const result = await run(`(async () => {
-    try {
-      if (!peer) throw new Error('second tab did not open');
-      await peerReady;
-      await peer.openReports();
-      const starts = await Promise.all([window, peer].map((tab, i) =>
-        tab.startReport('race', { path: '/held?tab=' + i })));
-      const registered = await (await navigator.serviceWorker.ready).backgroundFetch.getIds();
-      return { starts, urls: [reportUrls(), peer.reportUrls()], registered };
-    } finally { peer?.close(); }
-  })()`);
-  assert.equal(result.registered.length, 1, json(result));
-  assert.deepEqual(result.starts.map((s) => s.delegated), [true, true]);
-  assert.deepEqual(result.urls[0], result.urls[1]);
+  const starts = await Promise.all([run, peer.run].map((call, i) =>
+    call(`startReport('race', { path: '/held?tab=${i}' })`)));
+  const registered = await run('navigator.serviceWorker.ready.then(r => r.backgroundFetch.getIds())');
+  assert.equal(registered.length, 1, json(starts));
+  assert.deepEqual(starts.map((s) => s.delegated), [true, true]);
+  assert.deepEqual(await run('reportUrls()'), await peer.run('reportUrls()'));
   await reportArrived.promise;
   assert.deepEqual(seen(), ['page POST /held']);
   await run("cancelReport('race')");
-  assert.equal(await run('reportAborted'), result.registered[0]);
+  assert.equal(await run('reportAborted'), registered[0]);
+});
+
+inChrome('both Chrome targets read a single POST response while one tab is busy', async ({ run, open, cdp, newTab }, t) => {
+  await grant(cdp);
+  const peer = await newTab();
+  await peer.cdp.send('Runtime.addBinding', { name: 'reading' });
+  const expected = [];
+  for (let i = 0; i < 5; i++) {
+    if (i) await open(at.page + '/?reader=' + i);
+    await run('openReports()');
+    const id = 'busy-' + i;
+    reportArrived = Promise.withResolvers();
+    retention = Promise.withResolvers();
+    const start = await run(`startReport('${id}', { path: '/gate' })`);
+    assert.equal(start.delegated, true, json(start));
+    await peer.open(at.page + '/?peer=' + i);
+    assert.deepEqual(await peer.run('restoreReports()'), [at.page + '/gate']);
+    const response = await reportArrived.promise;
+    const done = [run, peer.run].map((call) => call(`finishReport('${id}')`));
+    const blocked = await blockReader(peer, response);
+    const results = await Promise.all(done);
+    const held = await retention.promise;
+    t.diagnostic(`${id} blocked ${blocked.toFixed(1)} ms, worker held ${held.toFixed(1)} ms, states ${json(results)}`);
+    assert.deepEqual(results, [complete(true, true), complete(true, true)]);
+    expected.push(['POST', '/gate', id]);
+    assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), expected);
+  }
+}, { timeout: 180_000 });
+
+inChrome('cancel during reload aborts v1 before a same-tick WASM restart sends v2', async ({ run, open, cdp }, t) => {
+  await grant(cdp);
+  await run('openReports()');
+  const first = await run("startReport('replace', { payload: 'v1' })");
+  assert.equal(first.delegated, true);
+  const [original] = await run('navigator.serviceWorker.ready.then(r => r.backgroundFetch.getIds())');
+  assert.ok(original);
+  await open(at.page + '/?replace');
+  const done = await run(`(async () => {
+    await openReports(false);
+    const restored = startReport('replace', { payload: 'v1' });
+    cancelReport('replace');
+    const next = startReport('replace', { payload: 'v2' });
+    await Promise.all([restored, next]);
+    return finishReport('replace');
+  })()`);
+  t.diagnostic('Restart outcome ' + json({ done, hits }));
+  assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), [['POST', '/target', 'v2']]);
+  assert.deepEqual(done, complete(true, done.delegated));
+  assert.equal(await run('reportAborted'), original);
+});
+
+inChrome('a cold worker releases the POST response promptly after Chrome restarts it', async ({ run, cdp }, t) => {
+  await grant(cdp);
+  await run('openReports()');
+  reportArrived = Promise.withResolvers();
+  retention = Promise.withResolvers();
+  assert.equal((await run("startReport('cold', { path: '/gate' })")).delegated, true);
+  const response = await reportArrived.promise;
+  await cdp.send('ServiceWorker.enable');
+  const stopped = cdp.waitForEvent('ServiceWorker.workerVersionUpdated',
+    ({ versions }) => versions.some((v) => v.runningStatus === 'stopped' && v.status === 'activated'));
+  await cdp.send('ServiceWorker.stopAllWorkers');
+  await stopped.promise;
+  response.end('ok');
+  assert.deepEqual(await run("finishReport('cold')"), complete(true, true));
+  const held = await retention.promise;
+  t.diagnostic(`Cold worker held the response for ${held.toFixed(1)} ms`);
+  assert.ok(held < 1500);
+  assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), [['POST', '/gate', 'cold']]);
 });

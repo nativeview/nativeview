@@ -1,7 +1,7 @@
 // @ts-check
 /** Transfers that the browser carries on its own (Background Fetch). */
 
-import { acknowledgeResponse } from './sw.js';
+import { retainResponse } from './sw.js';
 import { checksumProblem } from './foreground.js';
 import { cancelQuiet, checkedUrl } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
@@ -70,6 +70,7 @@ export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
   } else {
     Object.assign(entry.info, info);
   }
+  entry.releaseResponse ??= retainResponse(bgReg.id);
   entry.bgReg = bgReg;
 
   const attached = entry;
@@ -114,8 +115,6 @@ export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
     } catch (err) {
       if (!isCurrent()) return;
       manager._setState(transferId, TransferStateCode.Failed, null, err instanceof Error ? err.message : String(err));
-    } finally {
-      acknowledgeResponse(bgReg.id);
     }
   };
 

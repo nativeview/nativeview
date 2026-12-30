@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { browser, registration } from './test/browser.mjs';
+import { browser, registration, replaceBrowserProperty } from './test/browser.mjs';
 import { encodeFetchId } from './plan.js';
 import { TransferStateCode, decodeResumeToken } from './transfer.js';
 
@@ -68,15 +68,6 @@ for (const method of ['get', 'getIds']) {
   });
 }
 
-function replaceBrowserProperty(t, key, get) {
-  const descriptor = Object.getOwnPropertyDescriptor(navigator, key);
-  Object.defineProperty(navigator, key, { configurable: true, get });
-  t.after(() => {
-    if (descriptor) Object.defineProperty(navigator, key, descriptor);
-    else delete navigator[key];
-  });
-}
-
 test('storage blocking access to navigator.serviceWorker leaves the transfer in the page', async (t) => {
   replaceBrowserProperty(t, 'serviceWorker', () => { throw new DOMException('blocked', 'SecurityError'); });
   const { manager, info, download } = browser().page({}, {
@@ -97,6 +88,37 @@ for (const blocked of [false, true]) {
     await manager.waitForTransfer(download('unlocked'));
     assert.equal(info('unlocked').state, Running);
     assert.equal(chrome.calls.length, 1);
+  });
+}
+
+for (const name of ['SecurityError', 'NotSupportedError']) {
+  test(name + ' requesting a lock still allows one successful upload', async (t) => {
+    replaceBrowserProperty(t, 'locks', () => ({
+      async request() { throw new DOMException('blocked', name); },
+    }));
+    const chrome = browser();
+    const { manager, info } = chrome.page();
+    await manager.waitForTransfer(manager.startUpload(1n, upload));
+    assert.equal(info('ul').state, Running);
+    assert.equal(chrome.calls.length, 1);
+    chrome.opened[0].emit(7, 'success');
+    await manager.waitForTransfer('ul');
+    assert.equal(info('ul').state, Completed);
+  });
+
+  test(name + ' reading a registration inside a lock never retries the request', async (t) => {
+    replaceBrowserProperty(t, 'locks', () => ({ request: async (_, __, run) => run() }));
+    const chrome = browser();
+    let attempts = 0;
+    chrome.backgroundFetch.get = async () => {
+      if (++attempts === 1) throw new DOMException('store blocked', name);
+    };
+    const { manager, info } = chrome.page();
+    await manager.waitForTransfer(manager.startUpload(1n, upload));
+    assert.equal(info('ul').state, Failed);
+    assert.match(info('ul').errorMessage, /store blocked/);
+    assert.equal(attempts, 1);
+    assert.equal(chrome.calls.length, 0);
   });
 }
 
@@ -165,6 +187,55 @@ async function restart(chrome, serviceWorker) {
   return { ...page, id, sent, original: chrome.opened[0] };
 }
 
+for (const stage of ['restore', 'lookup', 'attached', 'submission']) {
+  test('a same-tick restart waits for cancellation during ' + stage + ' before sending the replacement', async () => {
+    const chrome = browser();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    const aborted = Promise.withResolvers();
+    const delayAbort = (reg) => {
+      const abort = reg.abort.bind(reg);
+      reg.abort = async () => { await aborted.promise; return abort(); };
+    };
+    if (stage !== 'submission') {
+      const first = chrome.page();
+      await first.manager.waitForTransfer(first.manager.startUpload(1n, upload));
+      chrome.closePages();
+      delayAbort(chrome.opened[0]);
+    }
+    if (stage === 'lookup' || stage === 'submission') {
+      const key = stage === 'lookup' ? 'get' : 'fetch';
+      const invoke = chrome.backgroundFetch[key];
+      chrome.backgroundFetch[key] = async (...args) => {
+        chrome.backgroundFetch[key] = invoke;
+        entered.resolve();
+        await release.promise;
+        const reg = await invoke(...args);
+        if (key === 'fetch') delayAbort(reg);
+        return reg;
+      };
+    }
+    const { manager, info } = chrome.page();
+    const id = manager.startUpload(1n, upload);
+    if (stage === 'attached') await manager.waitForTransfer(id);
+    if (stage === 'lookup' || stage === 'submission') await entered.promise;
+    manager.cancelTransfer(id);
+    manager.startUpload(1n, { ...upload, body: { tag: 'Bytes', value: new TextEncoder().encode('v2') } });
+    release.resolve();
+    await turn();
+    assert.equal(info(id).state, Queued);
+    assert.equal(chrome.calls.length, 1);
+    aborted.resolve();
+    await manager.waitForTransfer(id);
+    assert.equal(chrome.opened[0].aborted, true);
+    assert.equal(chrome.calls.length, 2);
+    assert.equal(await chrome.calls[1].requests[0].text(), 'v2');
+    chrome.opened[1].emit(7, 'success');
+    await manager.waitForTransfer(id);
+    assert.equal(info(id).state, Completed);
+  });
+}
+
 for (const stop of ['timeout', 'timeout then close', 'close']) {
   test('a late registration after ' + stop + ' cannot resurrect the transfer', async (t) => {
     t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -179,11 +250,78 @@ for (const stop of ['timeout', 'timeout then close', 'close']) {
     assert.deepEqual(states.map((s) => s.state), [Queued, terminal]);
     assert.equal(info(id).state, terminal);
     if (terminal === Failed) assert.equal(info(id).errorMessage, 'timeout');
-    else assert.equal(original.aborted, true);
+    assert.equal(original.aborted, true);
     assert.deepEqual(sent, []);
     assert.equal(chrome.calls.length, 1);
   });
 }
+
+for (const matches of [true, false]) {
+  test('a deadline during get() only aborts a late ' + (matches ? 'matching' : 'conflicting') + ' upload', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const chrome = browser();
+    const original = registration(encodeFetchId('app', {
+      ...upload, url: matches ? url : url + '/other', isUpload: true, destPath: null, expectedSha256: null,
+    }));
+    chrome.regs.set(original.id, original);
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    chrome.backgroundFetch.get = async (id) => {
+      if (id !== original.id) return;
+      entered.resolve();
+      return gate.promise;
+    };
+    const { manager, info, states } = chrome.page();
+    const id = manager.startUpload(1n, { ...upload, timeoutMs: 300 });
+    await entered.promise;
+    t.mock.timers.tick(300);
+    await manager.waitForTransfer(id);
+    assert.equal(info(id).errorMessage, 'timeout');
+    assert.equal(original.aborted, false);
+    gate.resolve(original);
+    await turn();
+    assert.equal(original.aborted, matches);
+    assert.deepEqual(states.map((s) => s.state), [Queued, Failed]);
+    assert.equal(chrome.calls.length, 0);
+  });
+}
+
+test('a timeout during the second lookup aborts an owner that appeared after the first get()', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const chrome = browser();
+  const original = registration(encodeFetchId('app', {
+    ...upload, isUpload: true, destPath: null, expectedSha256: null,
+  }));
+  const { manager, info } = chrome.page();
+  await manager.syncBackgroundTransfers(1n);
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  chrome.backgroundFetch.getIds = () => { entered.resolve(); return gate.promise; };
+  const id = manager.startUpload(1n, { ...upload, timeoutMs: 300 });
+  await entered.promise;
+  t.mock.timers.tick(300);
+  await manager.waitForTransfer(id);
+  assert.equal(info(id).errorMessage, 'timeout');
+  chrome.regs.set(original.id, original);
+  gate.resolve([original.id]);
+  await turn();
+  assert.equal(original.aborted, true);
+  assert.equal(chrome.calls.length, 0);
+});
+
+test('a failed abort cannot let the replacement claim the original upload', async () => {
+  const chrome = browser();
+  const { manager, info } = chrome.page();
+  const id = manager.startUpload(1n, upload);
+  await manager.waitForTransfer(id);
+  chrome.opened[0].abort = async () => false;
+  manager.cancelTransfer(id);
+  manager.startUpload(1n, upload);
+  await manager.waitForTransfer(id);
+  assert.equal(info(id).state, Failed);
+  assert.match(info(id).errorMessage, /cancel/);
+  assert.equal(chrome.calls.length, 1);
+});
 
 for (const complete of [false, true]) {
   test('a deadline on a restored upload ' + (complete ? 'clears at completion' : 'aborts the original'), async (t) => {

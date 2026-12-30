@@ -1,5 +1,7 @@
 // @ts-check
 import { attachBackgroundFetch } from './background.js';
+import { withWebLock } from './locks.js';
+import { retainResponse } from './sw.js';
 import { backgroundPlans, encodeFetchId } from './plan.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { TransferStateCode } from './resume.js';
@@ -17,14 +19,29 @@ export function clearDeadline(entry) {
   entry.deadline = null;
 }
 
-/** @param {BackgroundFetchRegistrationLike} registration */
-export async function abortRegistration(registration) {
-  try { await registration.abort(); } catch { /* The browser may have already finished. */ }
+/**
+ * A cancelled entry can be replaced synchronously. Keep its browser operation alive
+ * independently until the exact registration has been found and its abort has settled.
+ * @param {import('./transfer.js').BrowserTransferManager} manager
+ * @param {string} id
+ * @param {() => Promise<boolean | undefined>} abort
+ */
+function trackAbort(manager, id, abort) {
+  const pending = manager._pendingAborts;
+  const done = abort().catch(() => false).finally(() => {
+    if (pending.get(id) === done) pending.delete(id);
+  });
+  pending.set(id, done);
 }
 
-/** Access to the Web Locks API can itself be restricted by storage settings. */
-function webLocks() {
-  try { return globalThis.navigator?.locks; } catch { return undefined; }
+/**
+ * @param {import('./transfer.js').BrowserTransferManager} manager
+ * @param {TransferEntry} entry
+ */
+export function abortRegistration(manager, entry) {
+  const { bgReg } = entry;
+  if (bgReg) trackAbort(manager, bgReg.id, async () => bgReg.abort());
+  else entry.abortPending?.();
 }
 
 /**
@@ -42,9 +59,24 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
   const session = manager.sessions.get(sessionId);
   const backgroundId = session?.backgroundId ?? null;
   const id = encodeFetchId(backgroundId, plan);
-  const current = () => manager.transfers.get(transferId) === entry;
-  const queued = () => current() && manager.sessions.get(sessionId) === session &&
+  const priorAbort = manager._pendingAborts.get(id);
+  const store = restore ? restore.then((snapshot) => snapshot?.bg) : manager.resolveBackgroundFetch();
+  /** @type {Promise<BackgroundFetchRegistrationLike | undefined> | undefined} */
+  let lookup;
+  let replaced = false;
+  const queued = () => manager.transfers.get(transferId) === entry && manager.sessions.get(sessionId) === session &&
     !entry.cancelled && entry.info.state === TransferStateCode.Queued;
+
+  // Cancellation and timeout own the same exact registration. A pause only interrupts
+  // waiting, and can itself be followed by cancellation before submission returns.
+  entry.abortPending = () => {
+    const request = lookup;
+    if (!request && priorAbort) return; // A cancelled restart is still waiting for its predecessor.
+    trackAbort(manager, id, async () => {
+      const reg = request ? await request : await (await store)?.get(id);
+      if (reg?.id === id) return reg.abort();
+    });
+  };
 
   // Lookup APIs have no abort signal. Release both the caller and any acquired lock promptly.
   // Once fetch has been submitted we must account for its result before releasing ownership.
@@ -66,17 +98,21 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
   const claim = async (bg, refused = false) => {
     // The opening snapshot may predate another tab's start. Look again while holding the lock.
     // After a refusal get(id) is authoritative, even if getIds() still includes an aborted ID.
-    let existing = await bg.get(id);
-    const previous = existing ? undefined : (await backgroundPlans(bg, backgroundId)).get(transferId);
-    // A competing owner can become visible between the two reads on browsers without locks.
-    if (previous) existing = await bg.get(previous.id);
-    if (!queued() || entry.pausing) {
-      if (existing && entry.cancelled && current()) void abortRegistration(existing);
-      return false;
-    }
+    /** @type {{ id: string, plan: BackgroundPlan } | undefined} */
+    let previous;
+    // Keep a single promise through both reads. Ownership can change during getIds().
+    lookup = (async () => {
+      const exact = await bg.get(id);
+      if (exact) return exact;
+      previous = (await backgroundPlans(bg, backgroundId)).get(transferId);
+      return previous && bg.get(previous.id);
+    })();
+    const existing = await lookup;
+    if (!queued() || entry.pausing) return false;
     if (!existing) {
       // A registration already present when we opened the session may have just finished its POST.
-      if (!refused && (previous || (await restore)?.plans.has(transferId))) {
+      const snapshot = previous ?? (await restore)?.plans.get(transferId);
+      if (!refused && snapshot && !(replaced && snapshot.id === id)) {
         throw new Error('background transfer ended during restore');
       }
       return false;
@@ -90,7 +126,6 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
       });
     }
     if (queued()) attachBackgroundFetch(manager, sessionId, previous?.plan ?? plan, existing);
-    else if (entry.cancelled && current()) void abortRegistration(existing);
     return true;
   };
 
@@ -105,40 +140,39 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
     const request = new Request(plan.url, { ...init, headers, redirect: 'error' });
     let reg;
     submitting = true;
+    entry.releaseResponse = retainResponse(id);
     try {
-      reg = await bg.fetch(id, [request], { title: options.notificationTitle || transferId });
+      const submitted = bg.fetch(id, [request], { title: options.notificationTitle || transferId });
+      lookup = submitted;
+      reg = await submitted;
     } catch {
+      entry.releaseResponse?.();
+      entry.releaseResponse = undefined;
       // Chrome uses TypeError for both permission denial and a duplicate. Only a successful
       // lookup that finds no owner authorizes a fallback, whatever the exception was.
       submitting = false;
-      if (signal?.aborted) interrupt();
+      if (signal?.aborted) return false;
       return Promise.race([claim(bg, true), interrupted]);
     }
     if (queued()) attachBackgroundFetch(manager, sessionId, plan, reg);
-    else void abortRegistration(reg);
     return true;
   };
 
   const run = async () => {
-    const restored = await restore;
-    const bg = restore ? restored?.bg : await manager.resolveBackgroundFetch();
-    if (!bg) return false;
-    if (!queued() || entry.pausing) {
-      // An immediate cancellation during session restoration still owns the original POST.
-      const prior = restored?.plans.get(transferId);
-      if (prior && entry.cancelled && current()) {
-        const original = await bg.get(prior.id);
-        if (original && current()) void abortRegistration(original);
-      }
-      return false;
+    const bg = await store;
+    if (priorAbort) {
+      const aborted = await priorAbort;
+      if (aborted === false) throw new Error('could not cancel the previous background transfer');
+      replaced = aborted === true;
     }
-    const locks = webLocks();
+    if (!bg || !queued() || entry.pausing) return false;
     const key = 'nv-http:' + JSON.stringify([backgroundId, transferId]);
-    return locks?.request ? locks.request(key, { signal }, () => start(bg)) : start(bg);
+    return withWebLock(key, { signal }, () => start(bg));
   };
   try {
     return await Promise.race([run(), interrupted]);
   } finally {
+    entry.abortPending = undefined;
     signal?.removeEventListener('abort', interrupt);
   }
 }

@@ -106,7 +106,27 @@ export const backgroundScenarios = `
   };
   window.cancelReport = (id) => client.cancelTransfer(id);
   window.reportUrls = () => client.listTransfers(sid).map((t) => t.url);
-  if (location.search === '?peer') window.opener.postMessage('peer-ready', location.origin);
+  window.restoreReports = async () => {
+    await openReports(false);
+    await normal.transfers.syncBackgroundTransfers(sid);
+    return reportUrls();
+  };
+  window.restartWithDeadline = async (delayed) => {
+    const gate = Promise.withResolvers();
+    const sw = navigator.serviceWorker;
+    const get = sw.getRegistration.bind(sw);
+    if (delayed) sw.getRegistration = async () => { await gate.promise; return get(); };
+    try {
+      await openReports(false);
+      const start = performance.now();
+      const attached = await startReport('report-42', { path: '/held', timeoutMs: 300 });
+      const done = await Promise.race([finishReport('report-42'), new Promise((resolve) => setTimeout(resolve, 1500))]);
+      return { attached, done, elapsed: performance.now() - start };
+    } finally {
+      sw.getRegistration = get;
+      gate.resolve();
+    }
+  };
   window.finishReport = async (id) => {
     const terminal = [api.HttpTransferState.Completed, api.HttpTransferState.Failed, api.HttpTransferState.Cancelled];
     const listening = new AbortController();
@@ -120,3 +140,58 @@ export const backgroundScenarios = `
     } finally { listening.abort(); }
   };
 `;
+
+/** Observe the lifetime passed by the real handler, including when Chrome restarted the worker. */
+const observeWorker = `
+  addEventListener('backgroundfetchsuccess', (event) => {
+    if (!event.registration.id.includes('/gate')) return;
+    const start = performance.now();
+    const wait = event.waitUntil.bind(event);
+    event.waitUntil = (promise) => wait(promise.then(() => {
+      const elapsed = performance.now() - start;
+      return fetch('/retention?ms=' + elapsed);
+    }));
+  });
+`;
+
+export const denyLocks = `navigator.locks.request = async () => { throw new DOMException('blocked', 'SecurityError'); };`;
+
+/** Serve the documented worker and the test probes that run alongside it. */
+export function serveWorker(url, res, retention) {
+  const script = (source) => res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(source);
+  switch (url.pathname) {
+    case '/installing.js':
+      return script("addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));");
+    case '/observe.js':
+      return script(observeWorker);
+    case '/retention':
+      retention.resolve(Number(url.searchParams.get('ms')));
+      return res.writeHead(204).end();
+    case '/worker.js':
+      return script(`
+        import '/observe.js';
+        import '/http/js/test/worker.js';
+        ${url.searchParams.has('denied') ? denyLocks : ''}
+        addEventListener('fetch', () => {});
+        addEventListener('backgroundfetchabort', (event) => {
+          event.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((pages) => {
+            for (const page of pages) page.postMessage(event.registration.id);
+          }));
+        });
+      `);
+  }
+}
+
+/** Release the server's response from Node while this target's main thread is blocked. */
+export async function blockReader({ cdp, run }, response) {
+  const { promise } = cdp.waitForEvent('Runtime.bindingCalled', ({ name }) => name === 'reading');
+  const busy = run(`(() => {
+    const start = performance.now();
+    reading('busy');
+    while (performance.now() - start < 500) {}
+    return performance.now() - start;
+  })()`);
+  await promise;
+  response.end('ok');
+  return busy;
+}

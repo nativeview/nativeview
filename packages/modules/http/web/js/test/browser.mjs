@@ -1,4 +1,28 @@
 import { BrowserTransferManager } from '../transfer.js';
+import { installBackgroundFetch } from '../sw.js';
+
+/** Dispatch a browser success event and expose the lifetime promised by the real handler. */
+export function worker() {
+  const scope = new EventTarget();
+  installBackgroundFetch(scope);
+  return (registration) => {
+    let lifetime;
+    scope.dispatchEvent(Object.assign(new Event('backgroundfetchsuccess'), {
+      registration,
+      waitUntil(promise) { lifetime = promise; },
+    }));
+    return lifetime;
+  };
+}
+
+export function replaceBrowserProperty(t, key, get) {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, key);
+  Object.defineProperty(navigator, key, { configurable: true, get });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(navigator, key, descriptor);
+    else delete navigator[key];
+  });
+}
 
 const url = 'https://a.test/file';
 const background = () => ({ tag: 'Background', value: {} });

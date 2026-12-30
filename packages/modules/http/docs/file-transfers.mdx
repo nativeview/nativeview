@@ -116,7 +116,9 @@ Register a module service worker for your page. Add these two lines to the worke
 ```typescript file=../js/test/worker.ts region=background-fetch
 ```
 
-The worker keeps the response available until the page finishes checking it, for up to five seconds. Without the handler, Chrome can discard the response before the page reads it, even when the server received the upload. If no page is listening when the transfer finishes, the worker releases the response after five seconds. It saves no copy for a later visit.
+The worker keeps the response available for up to five seconds while each tab following the transfer reads and checks it. With Web Locks, the worker releases the response as soon as the last tab finishes or closes. If the worker starts after all tabs have finished, it releases the response immediately. It saves no copy for a later visit.
+
+When Web Locks are unavailable, the worker waits for the first tab to finish or for the five seconds to pass. Another tab may miss the response. Without the handler, Chrome can discard the response before any tab reads it, even when the server received the upload.
 
 Background Fetch needs an active service worker and the user's permission. While the worker installs, when site data is blocked, or when the browser refuses the transfer and no registration exists, the request runs in the page. If the browser cannot read an active registration store, the start fails to avoid sending a request twice.
 

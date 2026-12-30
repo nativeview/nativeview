@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { CdpClient, createPageTarget, navigateAndWait } from '../../../../../../scripts/e2e/chrome_cdp.mjs';
 import {
   connectFirstPage,
   evalJs,
@@ -98,16 +99,15 @@ export function chromeFor(t) {
  * throws anything that it does not catch.
  * @param {string} chromeBin
  * @param {string} url
- * @param {(page: { run: (expression: string) => Promise<any>, open: (url: string) => Promise<void>, cdp: any }) => Promise<void>} use
+ * @param {(page: { run: (expression: string) => Promise<any>, open: (url: string) => Promise<void>, cdp: any, newTab: () => Promise<object> }) => Promise<void>} use
  * @param {string[]} [chromeArgs]
  */
 export async function withPage(chromeBin, url, use, chromeArgs = []) {
   let chrome;
-  let cdp;
+  const clients = [];
   const pageErrors = [];
-  try {
-    chrome = await launchHeadlessChrome(chromeBin, chromeArgs);
-    cdp = await connectFirstPage(chrome);
+  const connect = async (cdp) => {
+    clients.push(cdp);
     cdp.on('Runtime.exceptionThrown', (p) =>
       pageErrors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || 'exception'),
     );
@@ -115,18 +115,29 @@ export async function withPage(chromeBin, url, use, chromeArgs = []) {
     await cdp.send('Runtime.enable');
     const run = (expression) => evalJs(cdp, expression);
     const open = async (target) => {
-      await cdp.send('Page.navigate', { url: target });
+      await navigateAndWait(cdp, target);
       const deadline = Date.now() + 10_000;
       while (!(await run('Boolean(window.__harnessReady)').catch(() => false))) {
         assert.ok(Date.now() < deadline, `the page did not start: ${pageErrors.join('\n')}`);
         await new Promise((r) => setTimeout(r, 25));
       }
     };
-    await open(url);
-    await use({ run, open, cdp });
+    return { run, open, cdp };
+  };
+  try {
+    chrome = await launchHeadlessChrome(chromeBin, chromeArgs);
+    const page = await connect(await connectFirstPage(chrome));
+    const newTab = async () => {
+      const target = await createPageTarget(chrome.debugPort);
+      const cdp = new CdpClient(target.webSocketDebuggerUrl);
+      await cdp.connect();
+      return connect(cdp);
+    };
+    await page.open(url);
+    await use({ ...page, newTab });
     assert.deepEqual(pageErrors, []);
   } finally {
-    if (cdp) cdp.close();
+    for (const cdp of clients) cdp.close();
     await stopChrome(chrome);
   }
 }

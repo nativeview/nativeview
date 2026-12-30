@@ -65,6 +65,7 @@ export {
  *   bgReg: BackgroundFetchRegistrationLike | null, pausing: boolean, cancelled: boolean,
  *   donePromise: Promise<void>, resumeToken: Uint8Array | null, lastEmitMs: number, lastEmitBytes: number,
  *   completedBytes: Uint8Array | null, deadline?: ReturnType<typeof setTimeout> | null,
+ *   releaseResponse?: () => void, abortPending?: () => void,
  * }} TransferEntry
  * @typedef {{ transferId: string, bytesTransferred: bigint, totalBytes: bigint | null }} BrowserTransferProgress
  * @typedef {{
@@ -127,6 +128,8 @@ export class BrowserTransferManager {
     this._bgFetchAvailable = false;
     /** @type {Map<bigint, ReturnType<BrowserTransferManager['_restore']>>} */
     this._restores = new Map();
+    /** @type {Map<string, Promise<boolean | undefined>>} */
+    this._pendingAborts = new Map();
     /** @type {Map<bigint, Session>} */
     this.sessions = new Map();
   }
@@ -269,11 +272,11 @@ export class BrowserTransferManager {
     this.transfers.set(transferId, entry);
     entry.deadline = startTimer(() => {
       if (entry.cancelled || entry.pausing || this.transfers.get(transferId) !== entry) return;
+      abortRegistration(this, entry);
       entry.abortController?.abort('timeout');
       // A lookup has no native abort signal, and Background Fetch has no deadline of its own.
       if (entry.info.state === TransferStateCode.Queued || entry.bgReg) {
         this._setState(transferId, TransferStateCode.Failed, null, 'timeout');
-        if (entry.bgReg) void abortRegistration(entry.bgReg);
       }
     }, timeoutMs);
     this._setState(transferId, TransferStateCode.Queued);
@@ -358,7 +361,14 @@ export class BrowserTransferManager {
     entry.info.state = state;
     if (statusCode !== null) entry.info.statusCode = statusCode;
     entry.info.errorMessage = errorMessage;
-    this.onState({ transferId, state, statusCode, errorMessage, metrics });
+    try {
+      this.onState({ transferId, state, statusCode, errorMessage, metrics });
+    } finally {
+      if (isFinished(state)) {
+        entry.releaseResponse?.();
+        entry.releaseResponse = undefined;
+      }
+    }
   }
 
   /**
@@ -520,9 +530,9 @@ export class BrowserTransferManager {
     entry.cancelled = true;
     entry.pausing = false;
     if (entry.partialKey) this.partials.delete(entry.partialKey);
+    abortRegistration(this, entry);
     if (entry.bgReg) {
       this._setState(transferId, TransferStateCode.Cancelled);
-      void abortRegistration(entry.bgReg);
       return;
     }
     try { entry.abortController?.abort('cancelled'); } catch { /* ignore */ }
