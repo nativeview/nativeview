@@ -5,6 +5,7 @@
 //! chromatic muted metadata text, and graceful fallback when artwork pixels are absent/loading.
 
 use std::borrow::Cow;
+use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
 pub use nativeview_image::{
@@ -12,13 +13,13 @@ pub use nativeview_image::{
     extract_cover_wash_from_image, extract_cover_wash_palette,
 };
 use nativeview_interop::traits::{HighContrast, SizeClass, use_trait};
-use nativeview_reactive::Memo;
+use nativeview_reactive::{LocalSignal, Memo, create_effect};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{AriaRole, BlendMode, OverflowWrap, TextAlign};
+use nativeview_tables::tables::{AriaRole, BlendMode, OverflowWrap, PointerEvents, TextAlign};
 use nativeview_view::{
-    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
-    component,
+    AnyView, AriaProps, CustomEventModifier, ModifierList, Node, OptProp, OptTextProp, Prop, Show,
+    Text, TextProp, View, component,
 };
 
 use crate::components::primitives::{Image, ImageFit, ImageSrc};
@@ -191,73 +192,100 @@ pub fn MediaHeader(
         resolve_media_header_wash(palette_memo.get(), &theme, forced)
     });
 
-    let artwork_view = Show::new(
-        move || artwork_src_copy.get().is_some(),
+    let artwork_failed = LocalSignal::new(false);
+    create_effect(move || {
+        let _ = artwork_src_copy.get();
+        let _ = artwork_failed.try_set(false);
+    });
+    let has_valid_artwork = move || {
+        !artwork_failed.try_with(|v| *v).unwrap_or(false)
+            && artwork_src_copy.get().is_some_and(|src| match src {
+                ImageSrc::Url(u) => !u.trim().is_empty(),
+                ImageSrc::EncodedBytes(b) => !b.is_empty(),
+            })
+    };
+
+    // Base artwork frame always renders the scrim placeholder underneath (matching `Avatar`) so
+    // artwork loading or decode failure never flashes blank or clips its concentric squircle.
+    let artwork_image = Show::new(has_valid_artwork, move || {
+        let mut img_mods = ModifierList::new();
+        img_mods.push(CustomEventModifier {
+            name: Cow::Borrowed("error"),
+            listener: Rc::new(move |_| {
+                let _ = artwork_failed.try_set(true);
+            }),
+        });
+        Image::builder()
+            .src(Prop::Derived(Box::new(move || {
+                artwork_src_copy
+                    .get()
+                    .unwrap_or_else(|| ImageSrc::Url(String::new()))
+            })))
+            .alt(TextProp::Derived(Box::new(move || artwork_alt_copy.get())))
+            .fit(ImageFit::Cover)
+            .with(img_mods)
+            .nv_style(
+                TypedStyle::new()
+                    .position_absolute()
+                    .inset_top_px(0.0)
+                    .inset_left_px(0.0)
+                    .width_pct(100.0)
+                    .height_pct(100.0),
+            )
+            .build()
+    });
+
+    let artwork_view = Node::new()
+        .data_slot("media-header-artwork")
+        .style(move || {
+            let theme = use_theme();
+            let raw = artwork_size_copy.get();
+            let dim = if raw.is_finite() && raw > 0.0 {
+                theme.scaled_control_px(raw)
+            } else {
+                theme.scaled_control_px(96.0)
+            };
+            let c = colors_memo.get();
+            TypedStyle::row()
+                .position_relative()
+                .align_items(FlexAlign::Center)
+                .justify_content(FlexJustify::Center)
+                .width_px(dim)
+                .height_px(dim)
+                .flex_shrink(0.0)
+                .overflow_clip()
+                .surface(TypedSurfaceStyle {
+                    background: c.scrim,
+                    border_width: 1.0,
+                    border_color: c.border,
+                    border_radius: theme.radius.md,
+                    opacity: 1.0,
+                    box_shadow: None,
+                })
+                .squircle()
+                .rounded_concentric_min(theme.radius.md)
+        })
+        .child(artwork_image);
+
+    // Translucent wash scrim protecting foreground text & chrome over gradient surfaces.
+    let scrim_layer = Show::new(
+        move || !colors_memo.get().opaque_fallback,
         move || {
             Node::new()
-                .data_slot("media-header-artwork")
+                .data_slot("media-header-scrim")
+                .aria(AriaProps::new().hidden(true))
                 .style(move || {
-                    let theme = use_theme();
-                    let raw = artwork_size_copy.get();
-                    let dim = if raw.is_finite() && raw > 0.0 {
-                        theme.scaled_control_px(raw)
-                    } else {
-                        theme.scaled_control_px(96.0)
-                    };
                     TypedStyle::new()
-                        .width_px(dim)
-                        .height_px(dim)
-                        .flex_shrink(0.0)
-                        .squircle()
-                        .rounded_concentric_min(theme.radius.md)
-                        .overflow_clip()
-                        .border(1.0, colors_memo.get().border)
+                        .position_absolute()
+                        .inset_top_px(0.0)
+                        .inset_left_px(0.0)
+                        .width_pct(100.0)
+                        .height_pct(100.0)
+                        .pointer_events(PointerEvents::None)
+                        .bg(colors_memo.get().scrim)
                 })
-                .child(
-                    Image::builder()
-                        .src(Prop::Derived(Box::new(move || {
-                            artwork_src_copy
-                                .get()
-                                .unwrap_or_else(|| ImageSrc::Url(String::new()))
-                        })))
-                        .alt(TextProp::Derived(Box::new(move || artwork_alt_copy.get())))
-                        .fit(ImageFit::Cover)
-                        .nv_style(TypedStyle::new().width_pct(100.0).height_pct(100.0))
-                        .build(),
-                )
         },
-    )
-    .fallback(move || {
-        Node::new()
-            .data_slot("media-header-artwork-placeholder")
-            .aria(AriaProps::new().hidden(true))
-            .style(move || {
-                let theme = use_theme();
-                let raw = artwork_size_copy.get();
-                let dim = if raw.is_finite() && raw > 0.0 {
-                    theme.scaled_control_px(raw)
-                } else {
-                    theme.scaled_control_px(96.0)
-                };
-                let c = colors_memo.get();
-                TypedStyle::row()
-                    .align_items(FlexAlign::Center)
-                    .justify_content(FlexJustify::Center)
-                    .width_px(dim)
-                    .height_px(dim)
-                    .flex_shrink(0.0)
-                    .squircle()
-                    .rounded_concentric_min(theme.radius.md)
-                    .surface(TypedSurfaceStyle {
-                        background: c.scrim,
-                        border_width: 1.0,
-                        border_color: c.border,
-                        border_radius: theme.radius.md,
-                        opacity: 1.0,
-                        box_shadow: None,
-                    })
-            })
-    });
+    );
 
     let eyebrow_view = Show::new(
         move || eyebrow_copy.get().is_some(),
@@ -307,9 +335,10 @@ pub fn MediaHeader(
         },
     );
 
+    // Positioned like the artwork, so the title paints above the absolutely positioned scrim.
     let mut meta_col = Node::new()
         .data_slot("media-header-meta")
-        .class(tw!("flex flex-col flex-1 min-w-0 gap-1"))
+        .class(tw!("relative flex flex-col flex-1 min-w-0 gap-1"))
         .child(eyebrow_view)
         .child(
             Text(move || title_copy.get())
@@ -348,8 +377,14 @@ pub fn MediaHeader(
     Node::new()
         .test_id(test_id)
         .data_slot("media-header")
-        .aria(AriaProps::new().role(AriaRole::Banner))
-        .class(move || tw!("w-full min-w-0 overflow-hidden").merge(class_copy.get()))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::Region)
+                .label(OptTextProp::Derived(Box::new(move || {
+                    Some(title_copy.get())
+                }))),
+        )
+        .class(move || tw!("relative w-full min-w-0 overflow-hidden").merge(class_copy.get()))
         .style(move || {
             let theme = use_theme();
             let c = colors_memo.get();
@@ -359,6 +394,7 @@ pub fn MediaHeader(
                 if raw.is_finite() { raw } else { 135.0 }
             };
             let mut st = TypedStyle::new()
+                .position_relative()
                 .flex_direction(if compact {
                     FlexDirection::Column
                 } else {
@@ -388,6 +424,7 @@ pub fn MediaHeader(
             st.merge_opt(nv_style_copy.get().as_ref())
         })
         .with(with)
+        .child(scrim_layer)
         .child(artwork_view)
         .child(meta_col)
 }

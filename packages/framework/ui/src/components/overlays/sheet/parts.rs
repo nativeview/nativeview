@@ -24,18 +24,19 @@ use nativeview_view::{
 };
 
 use super::dock::morph::apply_morph_style;
-use super::floating::{
+use crate::components::layout::keyboard::avoiding::{effective_bottom_inset, use_keyboard_insets};
+use crate::components::layout::safe_area::SafeAreaEdges;
+use crate::components::pan::{PanPhase, pan_modifier};
+use crate::parts::sheet::floating::{
     apply_floating_sheet_style, effective_display_corners, effective_sheet_extent_px,
     floating_available_extent_px, keyboard_lift_for_sheet, resolve_floating_geometry,
     safari_below_icb_px, sheet_corner_defaults, sheet_safe_area_insets,
 };
-use crate::components::layout::keyboard::avoiding::{effective_bottom_inset, use_keyboard_insets};
-use crate::components::layout::safe_area::SafeAreaEdges;
-use crate::components::pan::{PanPhase, pan_modifier};
 use crate::parts::use_is_rtl;
 use crate::parts::{OverlaySpec, html_dialog_mod};
 use crate::theme::{Layer, use_theme};
 
+/// Resolves the effective layout direction for a sheet given an optional caller override.
 #[inline]
 pub fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> LayoutDirection {
     if use_is_rtl(override_dir) {
@@ -45,6 +46,7 @@ pub fn resolve_layout_dir(override_dir: Option<LayoutDirection>) -> LayoutDirect
     }
 }
 
+/// Returns the live viewport extent along `edge` (honoring an optional explicit override).
 #[inline]
 pub fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) -> f32 {
     if let Some(v) = override_px
@@ -66,6 +68,7 @@ pub fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) -> f32 {
     }
 }
 
+/// Builds the pan modifier attached to a sheet body for drag-to-dismiss / detent scrubbing.
 #[allow(clippy::too_many_arguments)]
 pub fn build_body_pan(
     draggable_copy: CopyProp<bool>,
@@ -129,6 +132,7 @@ pub fn build_body_pan(
     })
 }
 
+/// Builds the dialog/backdrop overlay modifiers attached to a sheet root node.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_overlay_mods(
     open_copy: CopyProp<bool>,

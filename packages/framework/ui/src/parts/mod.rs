@@ -7,15 +7,22 @@
 //! components (for example, a copied `TabTrigger` resolves a library `TabsRoot` via
 //! [`TabsContext`], and a copied `Card` shares [`CardVariant`] with `CardRecipeProps`).
 
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
+pub mod command_palette;
 pub mod controls;
+#[cfg(feature = "text-input")]
+pub mod emoji_picker;
 pub mod form;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
 pub mod native_toggle;
 pub mod pin_input;
+#[cfg(all(feature = "overlays", feature = "button"))]
+pub mod sheet;
 pub mod slider;
 pub mod standard;
 #[cfg(feature = "button")]
 pub mod tabs;
+pub mod wizard;
 
 pub use self::controls::*;
 #[cfg(any(feature = "checkbox", feature = "toggle"))]
@@ -24,7 +31,7 @@ pub use self::pin_input::*;
 pub use self::slider::*;
 pub use self::standard::*;
 #[cfg(feature = "button")]
-pub use self::tabs::{TabListVariant, TabsContext};
+pub use self::tabs::{TabListVariant, TabsContext, resolve_tabs_slots};
 
 pub use nativeview_engine::is_subtree_disabled;
 pub use nativeview_engine::semantics::{StaticSemanticOracle, resolve_effective_visibility_hidden};

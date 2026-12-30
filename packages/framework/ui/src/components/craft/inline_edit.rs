@@ -18,15 +18,13 @@ use nativeview_abi::{ColorRgba, FlexAlign, InteractionEvent};
 use nativeview_primitives::is_ime_composition_event;
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
-    Callback, LocalSignal, create_effect, create_effect_with_payload_in_scope, current_scope_id,
-    untrack,
+    Callback, LocalSignal, StoredValue, create_effect, create_effect_with_payload_in_scope,
+    current_scope_id, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 #[cfg(feature = "text-input")]
-use nativeview_tables::tables::{
-    AriaLive, AriaRole, CursorKind, FocusRequestToken, Interaction, TextAlign,
-};
+use nativeview_tables::tables::{AriaLive, AriaRole, CursorKind, TextAlign};
 #[cfg(feature = "text-input")]
 use nativeview_view::{
     AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
@@ -36,7 +34,7 @@ use nativeview_view::{
 #[cfg(feature = "text-input")]
 use crate::components::inputs::text::NativeTextInput;
 #[cfg(feature = "text-input")]
-use crate::parts::{InteractionProps, use_instance_id};
+use crate::parts::{InteractionProps, request_host_focus, use_instance_id};
 #[cfg(feature = "text-input")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "text-input")]
@@ -63,6 +61,10 @@ pub fn InlineEdit(
     /// Disables entering edit mode.
     #[prop(default = false)]
     disabled: Prop<bool>,
+    /// Requires a double-click/double-tap on pointer press to enter edit mode (keyboard `Enter` /
+    /// `Space` / `F2` remains single-action for accessibility).
+    #[prop(default = false)]
+    activate_on_double_click: Prop<bool>,
     /// Optional validation callback returning `Ok(())` to commit or `Err(message)` to reject.
     #[prop(optional, strip_option, into)]
     on_validate: Option<Callback<String, Result<(), String>>>,
@@ -82,6 +84,7 @@ pub fn InlineEdit(
     let placeholder_copy = placeholder.into_copy();
     let blur_copy = blur_behavior.into_copy();
     let disabled_copy = disabled.into_copy();
+    let dbl_click_copy = activate_on_double_click.into_copy();
     let a11y_copy = accessibility_label.into_copy();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
@@ -103,7 +106,14 @@ pub fn InlineEdit(
     let input_ref = use_node_ref();
     let focus_read_seq = LocalSignal::new(0u32);
     let focus_input_seq = LocalSignal::new(0u32);
-    let last_focus_seqs = LocalSignal::new((0u32, 0u32));
+    let last_focus_seqs = StoredValue::new((0u32, 0u32));
+    let keydown_committed = StoredValue::new(false);
+
+    let is_editing = Prop::Derived(Box::new(move || edit_handle.is_editing())).into_copy();
+    let has_error = Prop::Derived(Box::new(move || {
+        edit_handle.with(|s| s.error().is_some()).unwrap_or(false)
+    }))
+    .into_copy();
 
     // Synchronize external controlled value and blur behavior.
     create_effect(move || {
@@ -115,35 +125,38 @@ pub fn InlineEdit(
         });
     });
 
-    // Request focus handoff between read button and edit input whenever either sequence increments.
+    // Request focus handoff between read button and edit input once the target node mounts live.
+    // Subscribing to `is_editing` ensures `last_focus_seqs` is committed ONLY after `Show` swaps
+    // branches and `target_ref.get()` yields a live node in `NodeStore`.
     let scope = current_scope_id();
     create_effect_with_payload_in_scope(scope, move |payload| {
-        let pair = (focus_read_seq.get(), focus_input_seq.get());
-        let prev = untrack(|| last_focus_seqs.get());
+        let editing_now = is_editing.get();
+        let pair = (
+            focus_read_seq.try_with(|v| *v).unwrap_or(0),
+            focus_input_seq.try_with(|v| *v).unwrap_or(0),
+        );
+        let prev = last_focus_seqs.try_with(|v| *v).unwrap_or((0, 0));
         if pair == prev {
             return;
         }
-        last_focus_seqs.set(pair);
-        let target_ref = if pair.1 != prev.1 {
-            input_ref
-        } else {
-            read_ref
-        };
+        let want_input = pair.1 != prev.1;
+        if want_input != editing_now {
+            return;
+        }
+        let target_ref = if want_input { input_ref } else { read_ref };
         let Some(node) = target_ref.get() else {
             return;
         };
+        let mut applied = false;
         let _ = with_mount_cx(payload, |cx| {
             if cx.tx.store().is_live(node) {
-                let prev_tok = cx
-                    .tx
-                    .store()
-                    .try_row::<Interaction>(node)
-                    .map_or(FocusRequestToken::None, |i| i.focus_request());
-                cx.tx
-                    .edit::<Interaction>(node)
-                    .focus_request(prev_tok.next());
+                request_host_focus(&mut cx.tx, node);
+                applied = true;
             }
         });
+        if applied {
+            let _ = last_focus_seqs.try_set(pair);
+        }
     });
 
     let validate_fn = move |draft: &str| -> Result<(), String> {
@@ -156,14 +169,15 @@ pub fn InlineEdit(
 
     let settle_action = move |action: InlineEditAction, restore_focus: bool| match action {
         InlineEditAction::Started => {
-            focus_input_seq.with_mut(|n| *n = n.wrapping_add(1).max(1));
+            let _ = keydown_committed.try_set(false);
+            let _ = focus_input_seq.try_write(|n| *n = n.wrapping_add(1).max(1));
         }
         InlineEditAction::Committed => {
             if let Some(cb) = on_commit {
                 let _ = cb.try_call(untrack(|| edit_handle.value()));
             }
             if restore_focus {
-                focus_read_seq.with_mut(|n| *n = n.wrapping_add(1).max(1));
+                let _ = focus_read_seq.try_write(|n| *n = n.wrapping_add(1).max(1));
             }
         }
         InlineEditAction::Cancelled => {
@@ -171,17 +185,11 @@ pub fn InlineEdit(
                 let _ = cb.try_call(());
             }
             if restore_focus {
-                focus_read_seq.with_mut(|n| *n = n.wrapping_add(1).max(1));
+                let _ = focus_read_seq.try_write(|n| *n = n.wrapping_add(1).max(1));
             }
         }
         InlineEditAction::None | InlineEditAction::Rejected => {}
     };
-
-    let is_editing = Prop::Derived(Box::new(move || edit_handle.is_editing())).into_copy();
-    let has_error = Prop::Derived(Box::new(move || {
-        edit_handle.with(|s| s.error().is_some()).unwrap_or(false)
-    }))
-    .into_copy();
 
     // Shared zero-shift box geometry for both read and edit surfaces (identical padding, 1px
     // border width, min-height, and typography metrics so toggling causes 0.0 px layout reflow).
@@ -249,23 +257,25 @@ pub fn InlineEdit(
             .on_composition_start(move |_: String| {
                 let _ = edit_handle.write(|s| s.set_composing(true));
             })
-            .on_composition_update(move |text: String| {
-                let _ = edit_handle.write(|s| s.set_draft(text));
-            })
-            .on_composition_end(move |committed: String| {
-                let _ = edit_handle.write(|s| {
-                    s.set_composing(false);
-                    s.set_draft(committed);
-                });
+            .on_composition_end(move |_: String| {
+                // CompositionEnd carries only the composing/committed slice (or "" on cancel);
+                // never overwrite `draft` with the slice — paired `Change` carries full text.
+                let _ = edit_handle.write(|s| s.set_composing(false));
             })
             .on_change(move |next: String| {
+                let _ = keydown_committed.try_set(false);
                 let _ = edit_handle.write(|s| s.set_draft(next));
             })
             .on_submit(move |_: String| {
+                if keydown_committed.try_with(|v| *v).unwrap_or(false) {
+                    let _ = keydown_committed.try_set(false);
+                    return;
+                }
                 let action = untrack(|| edit_handle.commit_with(validate_fn));
                 settle_action(action, true);
             })
             .on_blur(move |()| {
+                let _ = keydown_committed.try_set(false);
                 let action = untrack(|| {
                     edit_handle
                         .write(|s| s.handle_blur_with(validate_fn))
@@ -276,12 +286,17 @@ pub fn InlineEdit(
             .on_key_down(Rc::new(move |cx| {
                 let ev = cx.event();
                 let composing = is_ime_composition_event(ev);
+                let is_enter = ev.key() == "Enter";
                 let action = untrack(|| {
                     edit_handle
                         .write(|s| s.handle_key_with(ev.key(), composing, validate_fn))
                         .unwrap_or(InlineEditAction::None)
                 });
                 if action != InlineEditAction::None {
+                    if is_enter {
+                        let _ = keydown_committed.try_set(true);
+                        cx.prevent_default();
+                    }
                     cx.stop_propagation();
                     settle_action(action, true);
                 }
@@ -331,11 +346,15 @@ pub fn InlineEdit(
                         box_shadow: None,
                     })
             })
-            .on_press(move |_| {
-                if !untrack(|| disabled_copy.get()) {
-                    let action = edit_handle.begin_edit();
-                    settle_action(action, false);
+            .on_press(move |cx| {
+                if untrack(|| disabled_copy.get()) {
+                    return;
                 }
+                if untrack(|| dbl_click_copy.get()) && cx.event().click_count() < 2 {
+                    return;
+                }
+                let action = edit_handle.begin_edit();
+                settle_action(action, false);
             })
             .on_key(InteractionEvent::KeyDown, move |cx| {
                 if untrack(|| disabled_copy.get()) {

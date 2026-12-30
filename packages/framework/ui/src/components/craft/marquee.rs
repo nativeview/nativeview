@@ -43,7 +43,9 @@ pub fn Marquee(
     #[prop(default)] with: ModifierList,
     children: ChildrenFn,
 ) -> impl View {
+    let has_external_ctrl = controller.is_some();
     let controller = controller.unwrap_or_else(|| MarqueeController::new(speed_px_per_sec));
+    let paused_reactive = paused.is_reactive();
     let reverse_copy = reverse.into_copy();
     let paused_copy = paused.into_copy();
     let direction_copy = direction.into_copy();
@@ -55,23 +57,34 @@ pub fn Marquee(
         16.0
     };
 
+    let root_ref = use_node_ref();
+    let root_rect = use_node_rect(root_ref);
     let track_ref = use_node_ref();
     let track_rect = use_node_rect(track_ref);
     create_effect(move || {
+        let root_w = root_rect
+            .get()
+            .map_or(0.0, |r| if r.width.is_finite() { r.width } else { 0.0 });
         if let Some(rect) = track_rect.get() {
-            controller.set_measured_width(rect.width);
+            let eff = rect.width.max(root_w);
+            controller.set_measured_width(eff);
         }
     });
 
-    create_effect(move || {
-        controller.set_paused(paused_copy.get());
-    });
+    // Preserve a caller's pre-paused external `MarqueeController` on initial mount unless `paused`
+    // was explicitly set `true` or is reactive.
+    let initial_paused = untrack(|| paused_copy.get());
+    if !has_external_ctrl || paused_reactive || initial_paused {
+        create_effect(move || {
+            controller.set_paused(paused_copy.get());
+        });
+    }
 
     let is_reduced = move || use_trait::<ReducedMotion>() || use_style_env().reduced_motion;
     let reduced_sig = LocalSignal::new(untrack(is_reduced));
     create_effect(move || {
         let reduced = is_reduced();
-        if untrack(|| reduced_sig.get()) != reduced {
+        if reduced_sig.try_with_untracked(|r| *r).ok() != Some(reduced) {
             let _ = reduced_sig.try_set(reduced);
         }
         if reduced {
@@ -129,7 +142,14 @@ pub fn Marquee(
     }
 
     let track_style = move || {
-        TypedStyle::new().gap(gap).padding_inline_end(gap)
+        let mut st = TypedStyle::new().gap(gap).padding_inline_end(gap);
+        if let Some(r) = root_rect.get()
+            && r.width.is_finite()
+            && r.width > 1.0
+        {
+            st = st.min_width_px(r.width);
+        }
+        st
     };
 
     let primary_track = Node::new()
@@ -139,9 +159,13 @@ pub fn Marquee(
         .style(track_style)
         .child(children.call());
 
-    let clone_children = children.clone();
-    let clone_track = Show::new(
-        move || !is_reduced(),
+    // Place the inert clone BEFORE `primary_track` when `reverse == true` and AFTER when
+    // `reverse == false` so the interactive, accessible `primary_track` ALWAYS occupies the
+    // visible viewport at `offset == 0` across LTR/RTL and forward/reverse! Under `ReducedMotion`,
+    // both clone slots unmount leaving only `primary_track`.
+    let leading_children = children.clone();
+    let leading_clone = Show::new(
+        move || !is_reduced() && reverse_copy.get(),
         move || {
             Node::new()
                 .data_slot("marquee-track-clone")
@@ -149,7 +173,21 @@ pub fn Marquee(
                 .with(InteractionProps::new().inert(true))
                 .class(tw!("flex-row items-center shrink-0"))
                 .style(move || track_style().pointer_events(PointerEvents::None))
-                .child(clone_children.call())
+                .child(leading_children.call())
+        },
+    );
+
+    let trailing_children = children.clone();
+    let trailing_clone = Show::new(
+        move || !is_reduced() && !reverse_copy.get(),
+        move || {
+            Node::new()
+                .data_slot("marquee-track-clone")
+                .aria(AriaProps::new().hidden(true))
+                .with(InteractionProps::new().inert(true))
+                .class(tw!("flex-row items-center shrink-0"))
+                .style(move || track_style().pointer_events(PointerEvents::None))
+                .child(trailing_children.call())
         },
     );
 
@@ -162,10 +200,12 @@ pub fn Marquee(
             let tx = controller.translate_x(is_rtl, reverse_copy.get(), reduced);
             TypedStyle::new().translate_x(tx)
         })
+        .child(leading_clone)
         .child(primary_track)
-        .child(clone_track);
+        .child(trailing_clone);
 
     let mut root = Node::new()
+        .node_ref(root_ref)
         .test_id(test_id)
         .data_slot("marquee")
         .with(with)
@@ -191,6 +231,7 @@ pub fn Marquee(
     }
     if pause_on_focus {
         root = root
+            .with(InteractionProps::new().focusable(true).tab_index(0i16))
             .on_focus(move |_| {
                 controller.set_focus_paused(true);
             })

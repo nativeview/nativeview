@@ -1,19 +1,19 @@
 //! Floating concentric sheet geometry, soft-keyboard bezel lift, iOS 26+ Safari / foldable
-//! under-toolbar alignment, and footer slot positioning for [`super::Sheet`].
+//! under-toolbar alignment, and footer slot positioning for [`crate::Sheet`].
 
 use nativeview_abi::{
     BrowserViewportAlignment, Dimension, DisplayCornerRadii, EdgeInsets, SafeAreaEdges,
     SafeAreaInsets,
 };
 use nativeview_interop::traits::{ContainerSize, use_trait};
+use nativeview_primitives::sheet::{
+    MIN_SHEET_EXTENT_PX, SheetCornerResolutionInput, SheetEdge, SheetGeometryStyle,
+    adjust_safe_area_for_inset, floating_edge_margins, resolve_sheet_corners,
+};
 pub use nativeview_primitives::sheet::{
     effective_display_corners, effective_extra_toolbar_height, effective_sheet_extent_px,
     floating_available_extent_px, resolve_floating_geometry, safari_below_icb_px,
     safari_right_rail_px, safari_under_toolbar_active,
-};
-use nativeview_primitives::sheet::{
-    MIN_SHEET_EXTENT_PX, SheetCornerResolutionInput, SheetEdge, SheetGeometryStyle,
-    adjust_safe_area_for_inset, floating_edge_margins, resolve_sheet_corners,
 };
 use nativeview_reactive::CopyProp;
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -25,11 +25,11 @@ use nativeview_view::{
     use_window_safe_area_insets,
 };
 
-use super::parts::{resolve_layout_dir, safe_edges_for_side};
 use crate::components::layout::Separator;
 use crate::components::layout::keyboard::avoiding::{
     KeyboardInsets, effective_bottom_inset, use_keyboard_insets,
 };
+use crate::components::overlays::sheet::parts::{resolve_layout_dir, safe_edges_for_side};
 use crate::recipes::SheetSlots;
 use crate::theme::{Theme, use_theme};
 

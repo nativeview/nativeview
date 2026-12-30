@@ -3,25 +3,38 @@
 //! `cancel` buttons, `ToastVariant::Loading` status indicator, and RTL-aware corner swipe-to-dismiss
 //! with [`nativeview_physics::RubberBandSpec`] reverse-axis resistance and spring-back.
 
-use nativeview_abi::Dimension;
+use std::rc::Rc;
+
+use nativeview_abi::{Dimension, InteractionEvent};
 use nativeview_interop::traits::{HostToolkit, ReducedMotion, SizeClass, use_trait};
 use nativeview_primitives::toast::{self as prim_toast, CornerToastSwipePhysics};
 use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, Task, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::{RowPatch, StylePatchExt};
+use nativeview_tables::tables::Interaction;
+use nativeview_tables::{RowPatch, StylePatchExt, TouchAction};
 use nativeview_view::{
-    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
-    component,
+    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
+    TypedEventModifier, View, component,
 };
 
-use crate::components::pan::{PanPhase, pan_modifier};
+use crate::components::pan::{PanPhase, sideways_pan_modifier};
 use crate::components::toast::{ToastItem, ToastVariant, use_toast};
 use crate::parts::{now_ms, sleep_ms, use_is_rtl};
 use crate::recipes::{
     ToastRecipe, ToastRecipeProps, ToastSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::{Layer, use_theme};
+
+/// Keeps a press on a button inside the toast from starting a swipe.
+fn stop_pointer_down_bubble() -> ModifierList {
+    let mut mods = ModifierList::new();
+    mods.push(TypedEventModifier::<Interaction> {
+        event: InteractionEvent::PointerDown,
+        listener: Rc::new(|cx| cx.stop_propagation()),
+    });
+    mods
+}
 
 /// Renders active toasts from the nearest [`crate::ToastProvider`] over
 /// [`nativeview_primitives::toast::Viewport`] with live-region semantics, reactive in-place keyed
@@ -97,10 +110,13 @@ pub fn ToastViewport(
                     };
                     let start_spring_loop = move || {
                         if untrack(|| use_trait::<HostToolkit>() == HostToolkit::Headless) {
-                            swipe.with_mut(CornerToastSwipePhysics::reset);
+                            let _ = swipe.try_write(CornerToastSwipePhysics::reset);
                             return;
                         }
-                        if !swipe.with_untracked(CornerToastSwipePhysics::is_animating) {
+                        if !swipe
+                            .try_with_untracked(CornerToastSwipePhysics::is_animating)
+                            .unwrap_or(false)
+                        {
                             return;
                         }
                         cancel_spring();
@@ -195,10 +211,13 @@ pub fn ToastViewport(
                                 .dismiss_on_press(false)
                                 .on_action(move |()| {
                                     if let Some((rev, act)) = untrack(|| {
-                                        item_sig.with(|it| {
+                                        item_sig.try_with(|it| {
                                             it.meta.action.clone().map(|a| (it.revision, a))
                                         })
-                                    }) {
+                                    })
+                                    .ok()
+                                    .flatten()
+                                    {
                                         let _ = act.on_action.try_call(());
                                         if act.dismiss_on_press {
                                             let _ = ctrl.dismiss_if_revision(id, rev);
@@ -206,6 +225,7 @@ pub fn ToastViewport(
                                     }
                                 })
                                 .test_id(tid)
+                                .with(stop_pointer_down_bubble())
                                 .class(Prop::Derived(Box::new(move || {
                                     resolve_toast(&item_props())
                                         .dismiss
@@ -242,10 +262,13 @@ pub fn ToastViewport(
                                 .dismiss_on_press(false)
                                 .on_action(move |()| {
                                     if let Some((rev, can)) = untrack(|| {
-                                        item_sig.with(|it| {
+                                        item_sig.try_with(|it| {
                                             it.meta.cancel.clone().map(|a| (it.revision, a))
                                         })
-                                    }) {
+                                    })
+                                    .ok()
+                                    .flatten()
+                                    {
                                         let _ = can.on_action.try_call(());
                                         if can.dismiss_on_press {
                                             let _ = ctrl.dismiss_if_revision(id, rev);
@@ -253,6 +276,7 @@ pub fn ToastViewport(
                                     }
                                 })
                                 .test_id(tid)
+                                .with(stop_pointer_down_bubble())
                                 .class(Prop::Derived(Box::new(move || {
                                     resolve_toast(&item_props())
                                         .dismiss
@@ -281,11 +305,13 @@ pub fn ToastViewport(
                     let dismiss_btn = prim_toast::Close::builder()
                         .toast_id(id)
                         .on_dismiss(move |tid| {
-                            let rev = untrack(|| item_sig.with(|it| it.revision));
-                            let _ = ctrl.dismiss_if_revision(tid, rev);
+                            if let Ok(rev) = untrack(|| item_sig.try_with(|it| it.revision)) {
+                                let _ = ctrl.dismiss_if_revision(tid, rev);
+                            }
                         })
                         .test_id(dismiss_tid)
                         .accessibility_label("Dismiss notification")
+                        .with(stop_pointer_down_bubble())
                         .class(Prop::Derived(Box::new(move || {
                             resolve_toast(&item_props())
                                 .dismiss
@@ -303,76 +329,75 @@ pub fn ToastViewport(
                         .build();
 
                     let mut swipe_mods = ModifierList::new();
-                    swipe_mods.push(pan_modifier(move |pan| {
+                    swipe_mods.push(sideways_pan_modifier(move |pan| {
+                        let Ok(rev) = untrack(|| item_sig.try_with(|it| it.revision)) else {
+                            return;
+                        };
                         let is_rtl = untrack(|| use_is_rtl(None));
                         let is_compact =
                             untrack(|| matches!(use_trait::<SizeClass>(), SizeClass::Compact));
-                        let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+                        let is_live =
+                            untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
                         let reduced = untrack(use_trait::<ReducedMotion>);
+                        // Lets the timer go on and returns the revision the swipe began with, or
+                        // `None` once the swipe is over.
+                        let release = move || {
+                            let started = swipe_rev.try_write(Option::take).ok().flatten();
+                            if let Some(started) = started {
+                                ctrl.end_drag_pause(id, started);
+                            }
+                            started
+                        };
+                        let spring_back = move || {
+                            let _ = swipe.try_write(|s| s.cancel_drag(is_live, reduced));
+                            start_spring_loop();
+                        };
                         match pan.phase {
                             PanPhase::Start => {
                                 cancel_spring();
-                                let rev = untrack(|| item_sig.with(|it| it.revision));
-                                if let Some(prev) = swipe_rev.try_write(Option::take).ok().flatten()
-                                {
-                                    ctrl.end_drag_pause(id, prev);
-                                }
-                                swipe_rev.set(Some(rev));
+                                let _ = release();
+                                let _ = swipe_rev.try_set(Some(rev));
                                 ctrl.begin_drag_pause(id, rev);
-                                swipe.with_mut(|s| s.begin_drag(is_rtl, is_compact));
+                                let _ = swipe.try_write(|s| s.begin_drag(is_rtl, is_compact));
                             }
                             PanPhase::Move => {
-                                let cur_rev = untrack(|| item_sig.with(|it| it.revision));
-                                if swipe_rev.get() != Some(cur_rev) {
-                                    if let Some(prev) =
-                                        swipe_rev.try_write(Option::take).ok().flatten()
-                                    {
-                                        ctrl.end_drag_pause(id, prev);
+                                if swipe_rev.try_with(|s| *s == Some(rev)).unwrap_or(false) {
+                                    let _ = swipe.try_write(|s| {
+                                        s.update_drag(pan.total_dx, is_rtl, is_compact)
+                                    });
+                                } else if release().is_some() {
+                                    // The toast got other content under the finger.
+                                    spring_back();
+                                }
+                            }
+                            PanPhase::End => match release() {
+                                Some(started) if started == rev => {
+                                    let is_dismissed = swipe
+                                        .try_write(|s| {
+                                            s.end_drag(
+                                                pan.total_dx,
+                                                pan.vx,
+                                                is_rtl,
+                                                is_compact,
+                                                is_live,
+                                                reduced,
+                                            )
+                                        })
+                                        .unwrap_or(false);
+                                    if is_dismissed {
+                                        cancel_spring();
+                                        let _ = ctrl.dismiss_if_revision(id, rev);
+                                    } else {
+                                        start_spring_loop();
                                     }
-                                    swipe.with_mut(|s| s.cancel_drag(is_live, reduced));
-                                    start_spring_loop();
-                                    return;
                                 }
-                                swipe.with_mut(|s| {
-                                    let _ = s.update_drag(pan.total_dx, is_rtl, is_compact);
-                                });
-                            }
-                            PanPhase::End => {
-                                let started_rev = swipe_rev.try_write(Option::take).ok().flatten();
-                                if let Some(rev) = started_rev {
-                                    ctrl.end_drag_pause(id, rev);
-                                }
-                                let cur_rev = untrack(|| item_sig.with(|it| it.revision));
-                                let same_rev = started_rev == Some(cur_rev);
-                                let dismissed = if same_rev {
-                                    swipe.with_mut(|s| {
-                                        s.end_drag(
-                                            pan.total_dx,
-                                            pan.vx,
-                                            is_rtl,
-                                            is_compact,
-                                            is_live,
-                                            reduced,
-                                        )
-                                    })
-                                } else {
-                                    swipe.with_mut(|s| s.cancel_drag(is_live, reduced));
-                                    false
-                                };
-                                if dismissed {
-                                    cancel_spring();
-                                    let _ = ctrl.dismiss_if_revision(id, cur_rev);
-                                } else {
-                                    start_spring_loop();
-                                }
-                            }
+                                Some(_) => spring_back(),
+                                None => {}
+                            },
                             PanPhase::Cancel => {
-                                if let Some(prev) = swipe_rev.try_write(Option::take).ok().flatten()
-                                {
-                                    ctrl.end_drag_pause(id, prev);
+                                if release().is_some() {
+                                    spring_back();
                                 }
-                                swipe.with_mut(|s| s.cancel_drag(is_live, reduced));
-                                start_spring_loop();
                             }
                         }
                     }));
@@ -386,16 +411,17 @@ pub fn ToastViewport(
                             resolve_toast(&item_props()).item.merge(si_row.clone())
                         })))
                         .nv_style(OptProp::Derived(Box::new(move || {
-                            let s = swipe.get();
+                            let at_rest = TypedStyle::new().touch_action(TouchAction::PAN_Y);
+                            let s = swipe.try_with(Clone::clone).ok()?;
                             let dx = s.offset_x();
                             if dx.abs() <= 0.5 && !s.is_dragging() {
-                                return None;
+                                return Some(at_rest);
                             }
                             let is_rtl = use_is_rtl(None);
                             let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
                             let reduced = use_trait::<ReducedMotion>();
                             let op = s.opacity(is_rtl, is_compact);
-                            let st = TypedStyle::new().opacity(op);
+                            let st = at_rest.opacity(op);
                             Some(if reduced { st } else { st.translate_x(dx) })
                         })))
                         .with(swipe_mods)

@@ -256,8 +256,12 @@ impl MaskPattern {
         self.extract_raw_from_slot(input, 0)
     }
 
-    /// Extracts valid raw characters starting from slot `start_slot` (skipping matching literals
-    /// that appear in the mask at or after `start_slot`, including escaped leading literals).
+    /// Extracts valid raw characters starting from slot `start_slot`.
+    ///
+    /// Literals in the input that repeat those of the mask are left out, also when their separators
+    /// are missing (`"+1 (415) 555-0199"` and `"+14155550199"` for `\+1 (999) 999-9999`). A character
+    /// that a slot takes stays, even when a literal next to it is the same: a typed `'1'` in that
+    /// mask, `'0'` in `"0x****"`, or `'2'` in `"2099-99-99"`.
     #[must_use]
     pub fn extract_raw_from_slot(&self, input: &str, start_slot: usize) -> String {
         let mut raw = String::new();
@@ -267,31 +271,35 @@ impl MaskPattern {
             self.token_index_of_slot(start_slot - 1)
                 .map_or(self.tokens.len(), |i| i + 1)
         };
-        for ch in input.chars() {
-            // Skip guide char if caller pasted a partially-guided string.
-            if self.guide_char == Some(ch) {
-                continue;
-            }
-            let mut probe = token_idx;
-            let mut matched_literal = false;
-            while let Some(&MaskToken::Literal(lit)) = self.tokens.get(probe) {
-                if ch == lit {
-                    token_idx = probe + 1;
-                    matched_literal = true;
-                    break;
-                }
-                probe += 1;
-            }
-            if matched_literal {
-                continue;
-            }
-            let Some(&MaskToken::Slot(kind)) = self.tokens.get(probe) else {
+        let chars: Vec<char> = input
+            .chars()
+            .filter(|&ch| self.guide_char != Some(ch))
+            .collect();
+        let mut pos = 0usize;
+
+        while pos < chars.len() {
+            let tokens = &self.tokens[token_idx..];
+            let Some((run_len, kind)) =
+                tokens
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, token)| match *token {
+                        MaskToken::Slot(kind) => Some((i, kind)),
+                        MaskToken::Literal(_) => None,
+                    })
+            else {
                 break;
             };
-            if let Some(accepted) = kind.accept(ch) {
-                raw.push(accepted);
-                token_idx = probe + 1;
+            if let Some(len) = repeated_literals(&tokens[..run_len], kind, &chars[pos..]) {
+                pos += len;
+                token_idx += run_len;
+                continue;
             }
+            if let Some(accepted) = kind.accept(chars[pos]) {
+                raw.push(accepted);
+                token_idx += run_len + 1;
+            }
+            pos += 1;
         }
         raw
     }
@@ -400,7 +408,8 @@ impl MaskPattern {
     ///
     /// When `advance_past_literals` is `true` (after typing/pasting), advances past any trailing
     /// literal delimiters up to the next editable slot (when within formatted bounds) so the caret
-    /// is immediately ready for the next keystroke.
+    /// is immediately ready for the next keystroke. Literals before the first slot are always
+    /// passed: nothing can be typed in front of them.
     #[must_use]
     pub fn display_char_from_raw_index(
         &self,
@@ -421,7 +430,7 @@ impl MaskPattern {
             }
             match tok {
                 MaskToken::Literal(_) => {
-                    if seen_slots < clamped_raw || (seen_slots == clamped_raw && advance_past_literals) {
+                    if seen_slots < clamped_raw || advance_past_literals || clamped_raw == 0 {
                         pos += 1;
                     } else {
                         break;
@@ -439,6 +448,32 @@ impl MaskPattern {
         }
         pos.min(formatted_chars_len)
     }
+}
+
+/// Number of characters at the start of `input` that repeat `run`, the literals before a slot of
+/// `kind`, or `None` when the input continues with slot characters.
+///
+/// Separators (literals the slot does not take) may be missing. Every literal the slot would take
+/// must be there, and either a separator or more input has to tell it from a typed character.
+fn repeated_literals(run: &[MaskToken], kind: MaskSlotKind, input: &[char]) -> Option<usize> {
+    let mut len = 0usize;
+    let mut has_separator = false;
+    let mut is_complete = !run.is_empty();
+    for token in run {
+        let MaskToken::Literal(literal) = *token else {
+            return None;
+        };
+        let is_separator = kind.accept(literal).is_none();
+        if input.get(len) == Some(&literal) {
+            len += 1;
+            has_separator |= is_separator;
+        } else if is_separator {
+            is_complete = false;
+        } else {
+            return None;
+        }
+    }
+    (has_separator || (is_complete && input.len() > len)).then_some(len)
 }
 
 /// Converts a character offset into a UTF-8 byte offset inside `s` (clamped safely to `s.len()`).

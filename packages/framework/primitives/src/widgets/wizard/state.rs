@@ -287,13 +287,16 @@ impl WizardState {
     /// Finds the next enabled step strictly after `index`.
     #[must_use]
     pub fn next_enabled_after(&self, index: usize) -> Option<usize> {
-        ((index + 1)..self.steps.len()).find(|&i| !self.steps[i].disabled)
+        let start = index.saturating_add(1);
+        (start..self.steps.len()).find(|&i| !self.steps[i].disabled)
     }
 
     /// Finds the previous enabled step strictly before `index`.
     #[must_use]
     pub fn prev_enabled_before(&self, index: usize) -> Option<usize> {
-        (0..index).rev().find(|&i| !self.steps[i].disabled)
+        (0..index.min(self.steps.len()))
+            .rev()
+            .find(|&i| !self.steps[i].disabled)
     }
 
     /// Returns `true` when there is no earlier enabled step.
@@ -350,8 +353,58 @@ impl WizardState {
         }
     }
 
+    /// Updates the step list reactively while preserving existing [`StepStatus`] values by
+    /// `step.id` and keeping the active step anchored by `step.id` (falling back to the nearest
+    /// enabled step when removed or newly disabled).
+    pub fn set_steps(&mut self, mut steps: Vec<WizardStep>) {
+        for step in &mut steps {
+            if step.status == StepStatus::Pending
+                && let Some(old) = self.steps.iter().find(|old| old.id == step.id)
+            {
+                step.status = old.status;
+            }
+        }
+        let kept = self.current_step().and_then(|active| {
+            steps
+                .iter()
+                .position(|step| step.id == active.id && !step.disabled)
+        });
+        self.steps = steps;
+        if let Some(index) = kept {
+            self.current = index;
+        } else {
+            self.cancel_validation();
+            self.error = None;
+            let nearest = self.current.min(self.steps.len().saturating_sub(1));
+            let next = (nearest..self.steps.len())
+                .chain((0..nearest).rev())
+                .find(|&i| !self.steps[i].disabled)
+                .unwrap_or(0);
+            self.direction = if next < self.current {
+                WizardDirection::Backward
+            } else {
+                WizardDirection::Forward
+            };
+            self.current = next;
+        }
+        // Exactly the active step is `Current`, unless its own status says more.
+        for (index, step) in self.steps.iter_mut().enumerate() {
+            let is_active = index == self.current && !step.disabled;
+            step.status = match step.status {
+                StepStatus::Pending if is_active => StepStatus::Current,
+                StepStatus::Current if !is_active => StepStatus::Pending,
+                status => status,
+            };
+        }
+        self.completed = self.completed
+            && !self.steps.is_empty()
+            && self.steps.iter().all(|step| {
+                step.disabled || matches!(step.status, StepStatus::Complete | StepStatus::Skipped)
+            });
+    }
+
     /// Moves backward to the previous enabled step, clearing errors and cancelling any in-flight
-    /// async validation ticket.
+    /// async validation ticket without overwriting persistent completion statuses.
     pub fn back(&mut self) -> bool {
         let Some(prev) = self.prev_enabled_before(self.current) else {
             return false;
@@ -366,14 +419,17 @@ impl WizardState {
         }
         self.direction = WizardDirection::Backward;
         self.current = prev;
-        if let Some(next_cur) = self.steps.get_mut(prev) {
+        if let Some(next_cur) = self.steps.get_mut(prev)
+            && next_cur.status == StepStatus::Pending
+        {
             next_cur.status = StepStatus::Current;
         }
         true
     }
 
     /// Jumps directly to `target` if permitted by [`Self::can_jump_to`], updating `direction`
-    /// (`Forward` vs `Backward`) and cancelling any stale in-flight validation.
+    /// (`Forward` vs `Backward`) and cancelling any stale in-flight validation without overwriting
+    /// persistent completion statuses.
     pub fn jump_to(&mut self, target: usize) -> bool {
         if !self.can_jump_to(target) {
             return false;
@@ -392,7 +448,9 @@ impl WizardState {
             WizardDirection::Backward
         };
         self.current = target;
-        if let Some(next_cur) = self.steps.get_mut(target) {
+        if let Some(next_cur) = self.steps.get_mut(target)
+            && next_cur.status == StepStatus::Pending
+        {
             next_cur.status = StepStatus::Current;
         }
         true
@@ -401,7 +459,11 @@ impl WizardState {
     /// Skips the current step when it is marked `optional`, marking it [`StepStatus::Skipped`]
     /// and advancing forward (or completing the wizard if it was the final step).
     pub fn skip_current(&mut self) -> bool {
-        if self.validating || !self.current_step().is_some_and(|s| s.optional && !s.disabled) {
+        if self.validating
+            || !self
+                .current_step()
+                .is_some_and(|s| s.optional && !s.disabled)
+        {
             return false;
         }
         self.error = None;
@@ -411,7 +473,9 @@ impl WizardState {
         self.direction = WizardDirection::Forward;
         if let Some(next) = self.next_enabled_after(self.current) {
             self.current = next;
-            if let Some(step) = self.steps.get_mut(next) {
+            if let Some(step) = self.steps.get_mut(next)
+                && step.status == StepStatus::Pending
+            {
                 step.status = StepStatus::Current;
             }
         } else {
@@ -430,6 +494,9 @@ impl WizardState {
         let Some(step) = self.steps.get(self.current).cloned() else {
             return Err(String::from("No active wizard step"));
         };
+        if step.disabled {
+            return Err(String::from("Active wizard step is disabled"));
+        }
         if self.validating {
             return Err(String::from("Validation already in progress"));
         }
@@ -541,7 +608,9 @@ impl WizardState {
                 WizardDirection::Backward
             };
             self.current = next;
-            if let Some(step) = self.steps.get_mut(next) {
+            if let Some(step) = self.steps.get_mut(next)
+                && step.status == StepStatus::Pending
+            {
                 step.status = StepStatus::Current;
             }
             self.completed = false;

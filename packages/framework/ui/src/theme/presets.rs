@@ -527,22 +527,28 @@ impl Theme {
         if forced_colors || self.is_high_contrast() {
             self.text.secondary
         } else if self.is_dark() {
-            with_alpha(self.text.primary, 0xA6)
+            with_alpha(self.text.primary, 0xB8)
         } else {
             with_alpha(self.text.secondary, 0xD8)
         }
     }
 
-    /// Resolves the blend mode for chromatic muted secondary labels (`BlendMode::PlusLighter` on
-    /// standard polarities so muted labels absorb underlying surface tint without muddy grey
-    /// opacity wash, falling back to `BlendMode::Normal` under forced colors or high contrast).
+    /// Resolves the blend mode for chromatic muted secondary labels:
+    /// - Dark standard polarities use [`BlendMode::PlusLighter`] so light translucent ink lifts
+    ///   luminance while inheriting underlying surface hue without muddy opacity wash.
+    /// - Light standard polarities use [`BlendMode::Multiply`] so dark ink darkens and absorbs the
+    ///   light tinted surface while preserving WCAG AA (`>= 4.5:1`) contrast (never washing light
+    ///   text toward white).
+    /// - Forced-colors and high-contrast polarities fall back to opaque [`BlendMode::Normal`].
     #[inline]
     #[must_use]
     pub const fn chromatic_muted_text_blend(&self, forced_colors: bool) -> BlendMode {
         if forced_colors || self.is_high_contrast() {
             BlendMode::Normal
-        } else {
+        } else if self.is_dark() {
             BlendMode::PlusLighter
+        } else {
+            BlendMode::Multiply
         }
     }
 

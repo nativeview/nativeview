@@ -1,4 +1,5 @@
-//! Compact header and horizontal/vertical progress stepper sub-builders for [`super::Wizard`].
+//! Public compact header, horizontal/vertical progress stepper, and orientation type backing
+//! [`crate::Wizard`].
 
 use std::borrow::Cow;
 
@@ -12,17 +13,30 @@ use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AriaCurrent, AriaRole, CursorKind, TextAlign};
 use nativeview_view::{AriaProps, For, Node, OptTextProp, Prop, Show, Text, View};
 
-use super::WizardOrientation;
-use crate::parts::{InteractionProps, use_is_rtl};
+use crate::parts::{InteractionProps, RovingFocusRequest, use_is_rtl};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
 
+/// Stepper layout orientation for [`crate::Wizard`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WizardOrientation {
+    /// Horizontal stepper header above the active step panel (default).
+    #[default]
+    Horizontal,
+    /// Vertical stepper rail beside the active step panel.
+    Vertical,
+}
+
+/// Returns `true` when the ambient viewport [`SizeClass`] is `Compact`.
 #[inline]
+#[must_use]
 pub fn is_compact_size() -> bool {
     matches!(use_trait::<SizeClass>(), SizeClass::Compact)
 }
 
+/// Resolves the non-color badge glyph (`✓`, `!`, `–`, or 1-based step number) for a wizard step.
 #[inline]
+#[must_use]
 pub fn step_badge_glyph(index: usize, status: StepStatus) -> Cow<'static, str> {
     match status {
         StepStatus::Complete => Cow::Borrowed("\u{2713}"),
@@ -32,7 +46,8 @@ pub fn step_badge_glyph(index: usize, status: StepStatus) -> Cow<'static, str> {
     }
 }
 
-/// Builds the responsive compact header (`"Step X of Y"` + progress bar) shown on `SizeClass::Compact`.
+/// Builds the responsive compact header (`"Step X of Y"` + progress bar) shown on
+/// `SizeClass::Compact` (gracefully rendering `"No steps"` and `0%` width when `steps` is empty).
 pub fn build_compact_header(wizard: WizardHandle, base_id: &str) -> impl View + use<> {
     let compact_tid = format!("{base_id}-compact-header");
     Show::new(is_compact_size, move || {
@@ -48,9 +63,13 @@ pub fn build_compact_header(wizard: WizardHandle, base_id: &str) -> impl View + 
                         Text(move || {
                             wizard
                                 .with(|s| {
-                                    let total = s.len().max(1);
-                                    let cur = (s.current_index() + 1).min(total);
-                                    format!("Step {cur} of {total}")
+                                    if s.is_empty() {
+                                        String::from("No steps")
+                                    } else {
+                                        let total = s.len();
+                                        let cur = (s.current_index() + 1).min(total);
+                                        format!("Step {cur} of {total}")
+                                    }
                                 })
                                 .unwrap_or_default()
                         })
@@ -80,11 +99,13 @@ pub fn build_compact_header(wizard: WizardHandle, base_id: &str) -> impl View + 
                                 let theme = use_theme();
                                 let ratio = wizard
                                     .with(|s| {
-                                        let total = s.len().max(1) as f32;
-                                        if s.is_completed() {
+                                        if s.is_empty() {
+                                            0.0
+                                        } else if s.is_completed() {
                                             1.0
                                         } else {
-                                            ((s.current_index() + 1) as f32 / total).clamp(0.0, 1.0)
+                                            ((s.current_index() + 1) as f32 / s.len() as f32)
+                                                .clamp(0.0, 1.0)
                                         }
                                     })
                                     .unwrap_or(0.0);
@@ -99,8 +120,10 @@ pub fn build_compact_header(wizard: WizardHandle, base_id: &str) -> impl View + 
     })
 }
 
-/// Builds the full horizontal/vertical progress stepper navigation with non-color cues and
-/// `aria-current="step"`.
+/// Builds the full horizontal/vertical progress stepper navigation with non-color cues,
+/// `aria-current="step"`, `aria-disabled` on non-jumpable future steps in `Linear` mode,
+/// `next_enabled_after` / `prev_enabled_before` / `Home` / `End` keyboard navigation, and
+/// focus that follows the active step while the keyboard moves it.
 pub fn build_stepper_nav(
     wizard: WizardHandle,
     base_id: &str,
@@ -108,6 +131,7 @@ pub fn build_stepper_nav(
     dir_copy: CopyProp<Option<LayoutDirection>>,
 ) -> impl View + use<> {
     let base_id_steps = base_id.to_owned();
+    let step_focus = RovingFocusRequest::new();
     Show::new(
         move || !is_compact_size(),
         move || {
@@ -153,14 +177,21 @@ pub fn build_stepper_nav(
                     step_list_prop,
                     |(idx, step)| (*idx, step.id.clone()),
                     move |entry_sig: ReadSignal<(usize, WizardStep)>| {
-                        let idx = entry_sig.peek().0;
+                        let idx = untrack(|| entry_sig.try_with(|(i, _)| *i)).unwrap_or(0);
                         let step_tid = format!("{bid}-step-{idx}");
                         let is_current = Memo::new(move || wizard.current_index() == idx);
-                        let status_memo = Memo::new(move || entry_sig.with(|(_, st)| st.status));
-                        let disabled_memo =
-                            Memo::new(move || entry_sig.with(|(_, st)| st.disabled));
-                        let jumpable = Memo::new(move || {
-                            wizard.with(|s| s.can_jump_to(idx)).unwrap_or(false)
+                        let status_memo = Memo::new(move || {
+                            entry_sig
+                                .try_with(|(_, st)| st.status)
+                                .unwrap_or(StepStatus::Pending)
+                        });
+                        let disabled_memo = Memo::new(move || {
+                            entry_sig.try_with(|(_, st)| st.disabled).unwrap_or(false)
+                        });
+                        let jumpable =
+                            Memo::new(move || wizard.with(|s| s.can_jump_to(idx)).unwrap_or(false));
+                        let aria_disabled = Memo::new(move || {
+                            disabled_memo.get() || (!is_current.get() && !jumpable.get())
                         });
                         Node::new()
                             .test_id(step_tid)
@@ -169,15 +200,15 @@ pub fn build_stepper_nav(
                                 AriaProps::new()
                                     .role(AriaRole::Button)
                                     .label(OptTextProp::Derived(Box::new(move || {
-                                        Some(Cow::Owned(entry_sig.with(|(_, st)| st.title.clone())))
+                                        entry_sig
+                                            .try_with(|(_, st)| Cow::Owned(st.title.clone()))
+                                            .ok()
                                     })))
-                                    .current(move || {
-                                        is_current.get().then_some(AriaCurrent::Step)
-                                    }),
+                                    .current(move || is_current.get().then_some(AriaCurrent::Step)),
                             )
                             .with(
                                 InteractionProps::new()
-                                    .disabled(move || disabled_memo.get())
+                                    .disabled(move || aria_disabled.get())
                                     .focusable(move || !disabled_memo.get())
                                     .tab_index(move || {
                                         if is_current.get() {
@@ -187,6 +218,7 @@ pub fn build_stepper_nav(
                                         }
                                     }),
                             )
+                            .with(step_focus.follow(move || is_current.get()))
                             .style(move || {
                                 let theme = use_theme();
                                 let cur = is_current.get();
@@ -231,38 +263,44 @@ pub fn build_stepper_nav(
                                 let rtl = untrack(|| use_is_rtl(dir_copy.get()));
                                 let vertical =
                                     untrack(|| orient_copy.get()) == WizardOrientation::Vertical;
-                                match ev.key() {
-                                    "Enter" | " " => {
-                                        cx.stop_propagation();
-                                        let _ = wizard.jump_to(idx);
+                                let target = untrack(|| {
+                                    wizard.with(|s| {
+                                        let cur = s.current_index();
+                                        let first_enabled =
+                                            s.steps().iter().position(|st| !st.disabled);
+                                        let last_enabled =
+                                            s.steps().iter().rposition(|st| !st.disabled);
+                                        match ev.key() {
+                                            "Enter" | " " => Some(idx),
+                                            "Home" => first_enabled,
+                                            "End" => last_enabled,
+                                            "ArrowRight" if !vertical => {
+                                                if rtl {
+                                                    s.prev_enabled_before(cur)
+                                                } else {
+                                                    s.next_enabled_after(cur)
+                                                }
+                                            }
+                                            "ArrowLeft" if !vertical => {
+                                                if rtl {
+                                                    s.next_enabled_after(cur)
+                                                } else {
+                                                    s.prev_enabled_before(cur)
+                                                }
+                                            }
+                                            "ArrowDown" if vertical => s.next_enabled_after(cur),
+                                            "ArrowUp" if vertical => s.prev_enabled_before(cur),
+                                            _ => None,
+                                        }
+                                    })
+                                })
+                                .flatten();
+                                if let Some(t) = target {
+                                    cx.prevent_default();
+                                    cx.stop_propagation();
+                                    if wizard.jump_to(t) {
+                                        step_focus.request();
                                     }
-                                    "ArrowRight" if !vertical => {
-                                        cx.stop_propagation();
-                                        let target = if rtl {
-                                            idx.saturating_sub(1)
-                                        } else {
-                                            idx + 1
-                                        };
-                                        let _ = wizard.jump_to(target);
-                                    }
-                                    "ArrowLeft" if !vertical => {
-                                        cx.stop_propagation();
-                                        let target = if rtl {
-                                            idx + 1
-                                        } else {
-                                            idx.saturating_sub(1)
-                                        };
-                                        let _ = wizard.jump_to(target);
-                                    }
-                                    "ArrowDown" if vertical => {
-                                        cx.stop_propagation();
-                                        let _ = wizard.jump_to(idx + 1);
-                                    }
-                                    "ArrowUp" if vertical => {
-                                        cx.stop_propagation();
-                                        let _ = wizard.jump_to(idx.saturating_sub(1));
-                                    }
-                                    _ => {}
                                 }
                             })
                             .child(
@@ -271,27 +309,34 @@ pub fn build_stepper_nav(
                                     .style(move || {
                                         let theme = use_theme();
                                         let st = status_memo.get();
+                                        let cur = is_current.get();
                                         let (bg, border) = match st {
                                             StepStatus::Complete => (
                                                 theme.status.success.solid,
                                                 theme.status.success.solid,
                                             ),
-                                            StepStatus::Current => (
-                                                theme.status.accent.solid,
-                                                theme.status.accent.solid,
-                                            ),
                                             StepStatus::Error => (
                                                 theme.status.danger.solid,
                                                 theme.status.danger.solid,
                                             ),
+                                            StepStatus::Current => (
+                                                theme.status.accent.solid,
+                                                theme.status.accent.solid,
+                                            ),
+                                            StepStatus::Skipped if !cur => {
+                                                (theme.surface.subtle, theme.border.strong)
+                                            }
                                             StepStatus::Skipped => (
-                                                theme.surface.subtle,
-                                                theme.border.strong,
+                                                theme.status.accent.solid,
+                                                theme.status.accent.solid,
                                             ),
-                                            StepStatus::Pending => (
-                                                theme.surface.base,
-                                                theme.border.strong,
+                                            StepStatus::Pending if cur => (
+                                                theme.status.accent.solid,
+                                                theme.status.accent.solid,
                                             ),
+                                            StepStatus::Pending => {
+                                                (theme.surface.base, theme.border.strong)
+                                            }
                                         };
                                         let dim = theme.scaled_control_px(26.0);
                                         TypedStyle::row()
@@ -313,15 +358,21 @@ pub fn build_stepper_nav(
                                         Text(move || step_badge_glyph(idx, status_memo.get()))
                                             .style(move || {
                                                 let theme = use_theme();
+                                                let cur = is_current.get();
                                                 let color = match status_memo.get() {
                                                     StepStatus::Complete => {
                                                         theme.status.success.on_solid
                                                     }
+                                                    StepStatus::Error => {
+                                                        theme.status.danger.on_solid
+                                                    }
                                                     StepStatus::Current => {
                                                         theme.status.accent.on_solid
                                                     }
-                                                    StepStatus::Error => {
-                                                        theme.status.danger.on_solid
+                                                    StepStatus::Skipped | StepStatus::Pending
+                                                        if cur =>
+                                                    {
+                                                        theme.status.accent.on_solid
                                                     }
                                                     StepStatus::Skipped | StepStatus::Pending => {
                                                         theme.text.primary
@@ -341,8 +392,13 @@ pub fn build_stepper_nav(
                                 Node::new()
                                     .class(tw!("flex flex-col min-w-0"))
                                     .child(
-                                        Text(move || entry_sig.with(|(_, st)| st.title.clone()))
-                                            .style(move || {
+                                        Text(move || {
+                                            entry_sig
+                                                .try_with(|(_, st)| st.title.clone())
+                                                .unwrap_or_default()
+                                        })
+                                        .style(
+                                            move || {
                                                 let theme = use_theme();
                                                 let cur = is_current.get();
                                                 TypedStyle::new().text_style(TypedTextStyle {
@@ -356,15 +412,22 @@ pub fn build_stepper_nav(
                                                     text_align: TextAlign::Start,
                                                     opacity: 1.0,
                                                 })
-                                            }),
+                                            },
+                                        ),
                                     )
                                     .child(Show::new(
-                                        move || entry_sig.with(|(_, st)| st.description.is_some()),
+                                        move || {
+                                            entry_sig
+                                                .try_with(|(_, st)| st.description.is_some())
+                                                .unwrap_or(false)
+                                        },
                                         move || {
                                             Text(move || {
-                                                entry_sig.with(|(_, st)| {
-                                                    st.description.clone().unwrap_or_default()
-                                                })
+                                                entry_sig
+                                                    .try_with(|(_, st)| {
+                                                        st.description.clone().unwrap_or_default()
+                                                    })
+                                                    .unwrap_or_default()
                                             })
                                             .class(tw!("text-xs text-muted-foreground"))
                                         },

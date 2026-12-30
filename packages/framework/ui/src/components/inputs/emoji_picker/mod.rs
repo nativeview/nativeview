@@ -3,10 +3,6 @@
 //! Fitzpatrick skin-tone `radiogroup`, bounded MRU recents strip, 2D roving keyboard ARIA `grid`
 //! with RTL arrow flipping, live hover/focus preview bar, theme tokens, and reduced-motion support.
 
-#[cfg(feature = "text-input")]
-#[doc(hidden)]
-pub mod grid;
-
 pub use nativeview_primitives::emoji_picker::{
     DEFAULT_EMOJI_COLUMNS, DEFAULT_MAX_RECENT_EMOJIS, EMOJI_CATALOG, EmojiCategory, EmojiEntry,
     EmojiPickerAction, EmojiPickerHandle, EmojiPickerState, SkinTone, apply_skin_tone,
@@ -43,7 +39,9 @@ use crate::components::inputs::text::NativeTextInput;
 #[cfg(feature = "text-input")]
 use crate::components::layout::Separator;
 #[cfg(feature = "text-input")]
-use crate::parts::{InteractionProps, use_instance_id, use_is_rtl};
+use crate::parts::emoji_picker::{build_emoji_grid, build_skin_tone_radiogroup};
+#[cfg(feature = "text-input")]
+use crate::parts::{InteractionProps, RovingFocusRequest, use_instance_id, use_is_rtl};
 #[cfg(feature = "text-input")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 #[cfg(feature = "text-input")]
@@ -104,7 +102,7 @@ pub fn EmojiPicker(
     let preview_id = format!("{base_id}-preview");
 
     let hovered_catalog = LocalSignal::new(Option::<usize>::None);
-    let query_display = LocalSignal::new(String::new());
+    let grid_focus = RovingFocusRequest::new();
 
     let commit_selection = Callback::new(move |catalog_idx: usize| {
         if let Some((entry, glyph)) = picker.select_catalog(catalog_idx) {
@@ -118,12 +116,14 @@ pub fn EmojiPicker(
         }
     });
 
-    // Category tablist
+    // Category tablist: keep `s.category() == cat` as `tab_index = 0` even while searching so the
+    // tablist remains reachable in Tab order.
     let tab_nodes: Vec<Node> = EmojiCategory::ALL
         .iter()
         .copied()
         .map(|cat| {
             let tab_tid = format!("{base_id}-tab-{}", cat.id());
+            let is_tab_stop = Memo::new(move || picker.category() == cat);
             let is_active = Memo::new(move || {
                 picker
                     .with(|s| !s.is_searching() && s.category() == cat)
@@ -144,9 +144,11 @@ pub fn EmojiPicker(
                             })
                         }),
                 )
-                .with(InteractionProps::new().focusable(true).tab_index(move || {
-                    if is_active.get() { 0i16 } else { -1i16 }
-                }))
+                .with(
+                    InteractionProps::new()
+                        .focusable(true)
+                        .tab_index(move || if is_tab_stop.get() { 0i16 } else { -1i16 }),
+                )
                 .style(move || {
                     let theme = use_theme();
                     let active = is_active.get();
@@ -180,8 +182,7 @@ pub fn EmojiPicker(
                     st
                 })
                 .on_press(move |_| {
-                    hovered_catalog.set(None);
-                    query_display.set(String::new());
+                    let _ = hovered_catalog.try_set(None);
                     picker.set_category(cat);
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
@@ -194,17 +195,14 @@ pub fn EmojiPicker(
                         "ArrowRight" => {
                             cx.stop_propagation();
                             let _ = picker.write(|s| s.step_category(1, rtl));
-                            query_display.set(String::new());
                         }
                         "ArrowLeft" => {
                             cx.stop_propagation();
                             let _ = picker.write(|s| s.step_category(-1, rtl));
-                            query_display.set(String::new());
                         }
                         "Enter" | " " => {
                             cx.stop_propagation();
                             picker.set_category(cat);
-                            query_display.set(String::new());
                         }
                         _ => {}
                     }
@@ -225,22 +223,24 @@ pub fn EmojiPicker(
     let mut tablist = Node::new()
         .test_id(format!("{base_id}-tablist"))
         .data_slot("emoji-tablist")
-        .aria(AriaProps::new().role(AriaRole::TabList).label("Emoji categories"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::TabList)
+                .label("Emoji categories"),
+        )
         .class(tw!("flex flex-row items-center gap-1 overflow-x-auto pb-1"));
     for t in tab_nodes {
         tablist = tablist.child(t);
     }
 
-    // Search field (IME-safe)
+    // Search field (IME-safe; derives value directly from `picker.query()` without a second signal).
     let search_bar = show_search.then(|| {
         let sid = search_id.clone();
         NativeTextInput::builder()
             .id(sid.clone())
             .test_id(sid)
             .data_slot("emoji-search")
-            .value(TextProp::Derived(Box::new(move || {
-                Cow::Owned(query_display.get())
-            })))
+            .value(TextProp::Derived(Box::new(move || Cow::Owned(picker.query()))))
             .placeholder(OptTextProp::Derived(Box::new(move || {
                 Some(placeholder_copy.get())
             })))
@@ -249,15 +249,12 @@ pub fn EmojiPicker(
             .on_composition_start(move |_: String| {
                 let _ = picker.write(|s| s.set_composing(true));
             })
-            .on_composition_update(move |text: String| {
-                query_display.set(text);
-            })
-            .on_composition_end(move |committed: String| {
-                query_display.set(committed.clone());
-                let _ = picker.write(|s| s.end_composition(&committed));
+            .on_composition_end(move |_: String| {
+                // CompositionEnd carries only the composing/committed slice (or "" on cancel);
+                // re-filter the existing full buffer here while paired `Change` updates text.
+                picker.finish_composition();
             })
             .on_change(move |next: String| {
-                query_display.set(next.clone());
                 picker.set_query(&next);
             })
             .on_key_down(Rc::new(move |cx| {
@@ -266,15 +263,26 @@ pub fn EmojiPicker(
                     return;
                 }
                 match ev.key() {
-                    "Escape" if !untrack(|| query_display.get()).is_empty() => {
+                    "Escape" if !picker.with_untracked(|s| s.query().is_empty()).unwrap_or(true) => {
+                        cx.prevent_default();
                         cx.stop_propagation();
-                        query_display.set(String::new());
                         picker.clear_query();
+                    }
+                    "ArrowDown"
+                        if picker
+                            .with_untracked(|s| s.visible_len() > 0)
+                            .unwrap_or(false) =>
+                    {
+                        cx.prevent_default();
+                        cx.stop_propagation();
+                        let _ = picker.write(|s| s.set_focused(0));
+                        grid_focus.request();
                     }
                     "Enter" => {
                         if let Some((entry, glyph)) =
                             untrack(|| picker.write(EmojiPickerState::select_focused)).flatten()
                         {
+                            cx.prevent_default();
                             cx.stop_propagation();
                             let owned = glyph.into_owned();
                             if let Some(cb) = on_select {
@@ -291,7 +299,7 @@ pub fn EmojiPicker(
             .build()
     });
 
-    // Optional bounded MRU recents strip when not already viewing Recent or searching
+    // Optional bounded MRU recents strip reading `s.columns()` dynamically from the handle.
     let recents_strip = show_recents_strip.then(|| {
         let strip_tid = format!("{base_id}-recents");
         Show::new(
@@ -308,7 +316,10 @@ pub fn EmojiPicker(
                 let tid = strip_tid.clone();
                 let recent_ids = Prop::Derived(Box::new(move || {
                     picker
-                        .with(|s| s.recents().iter().take(columns.max(1)).copied().collect::<Vec<_>>())
+                        .with(|s| {
+                            let cap = s.columns().max(1);
+                            s.recents().iter().take(cap).copied().collect::<Vec<_>>()
+                        })
                         .unwrap_or_default()
                 }));
                 Node::new()
@@ -323,7 +334,8 @@ pub fn EmojiPicker(
                                 recent_ids,
                                 |&cat_idx| cat_idx,
                                 move |cat_sig: ReadSignal<usize>| {
-                                    let cat_idx = cat_sig.peek();
+                                    let cat_idx =
+                                        untrack(|| cat_sig.try_with(|v| *v)).unwrap_or(0);
                                     let entry = EMOJI_CATALOG.get(cat_idx);
                                     Node::new()
                                         .data_slot("emoji-recent-cell")
@@ -335,7 +347,14 @@ pub fn EmojiPicker(
                                         .with(InteractionProps::new().focusable(true).tab_index(0i16))
                                         .class(tw!("min-w-8 min-h-8 flex items-center justify-center rounded-sm border border-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"))
                                         .on_pointer(InteractionEvent::PointerEnter, move |_| {
-                                            hovered_catalog.set(Some(cat_idx));
+                                            let _ = hovered_catalog.try_set(Some(cat_idx));
+                                        })
+                                        .on_pointer(InteractionEvent::PointerLeave, move |_| {
+                                            if hovered_catalog.try_with_untracked(|v| *v).ok()
+                                                == Some(Some(cat_idx))
+                                            {
+                                                let _ = hovered_catalog.try_set(None);
+                                            }
                                         })
                                         .on_press(move |_| {
                                             let _ = commit_selection.try_call(cat_idx);
@@ -353,26 +372,28 @@ pub fn EmojiPicker(
         )
     });
 
-    let grid_view = grid::build_emoji_grid(
+    let grid_view = build_emoji_grid(
         picker,
-        columns,
         &base_id,
         grid_id,
         empty_copy,
         dir_copy,
         hovered_catalog,
+        grid_focus,
         commit_selection,
     );
 
-    let tone_radiogroup =
-        show_skin_tone.then(|| grid::build_skin_tone_radiogroup(picker, &base_id, on_skin_tone_change));
+    let tone_radiogroup = show_skin_tone
+        .then(|| build_skin_tone_radiogroup(picker, &base_id, dir_copy, on_skin_tone_change));
 
     let footer = (show_preview || show_skin_tone).then(|| {
         let preview_info = show_preview.then(|| {
             let pid = preview_id.clone();
             let active_entry = move || {
                 hovered_catalog
-                    .get()
+                    .try_with(|v| *v)
+                    .ok()
+                    .flatten()
                     .and_then(|idx| EMOJI_CATALOG.get(idx))
                     .or_else(|| picker.with(EmojiPickerState::focused_entry).flatten())
             };
@@ -382,8 +403,7 @@ pub fn EmojiPicker(
                 .class(tw!("flex flex-row items-center gap-2 flex-1 min-w-0"))
                 .child(Text(move || {
                     let tone = picker.skin_tone();
-                    active_entry()
-                        .map_or(Cow::Borrowed(""), |e| apply_skin_tone(e, tone))
+                    active_entry().map_or(Cow::Borrowed(""), |e| apply_skin_tone(e, tone))
                 }))
                 .child(
                     Node::new()
@@ -406,7 +426,9 @@ pub fn EmojiPicker(
             Separator::builder().build(),
             Node::new()
                 .data_slot("emoji-footer")
-                .class(tw!("flex flex-row flex-wrap items-center justify-between gap-2 pt-1"))
+                .class(tw!(
+                    "flex flex-row flex-wrap items-center justify-between gap-2 pt-1"
+                ))
                 .child(preview_info)
                 .child(tone_radiogroup),
         )

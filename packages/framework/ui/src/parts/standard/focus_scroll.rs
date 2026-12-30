@@ -19,8 +19,10 @@ use nativeview_reactive::{
     current_scope_id, on_cleanup,
 };
 use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore};
-use nativeview_tables::tables::{DebugId, FocusRequestToken, Interaction, Overlay, OverlayFlags};
+use nativeview_tables::tables::{DebugId, Interaction, Overlay, OverlayFlags};
 use nativeview_view::{Modifier, MountCx, with_mount_cx};
+
+use super::roving_focus::request_host_focus;
 
 /// Best available focus identifier for `node` (`DebugId::id`, else `test_id`, else `node-<raw>`).
 #[inline]
@@ -321,14 +323,7 @@ impl FocusScrollController {
                                 outcome = ResolveOutcome::Ineligible;
                                 continue;
                             }
-                            let prev_tok = cx
-                                .tx
-                                .store()
-                                .try_row::<Interaction>(node)
-                                .map_or(FocusRequestToken::None, |i| i.focus_request());
-                            cx.tx
-                                .edit::<Interaction>(node)
-                                .focus_request(prev_tok.next());
+                            request_host_focus(&mut cx.tx, node);
                             // Announce the node's real focus identity (never the internal
                             // `s:` / `a:` registration key) to the active focus scope.
                             notify_focus_scope(&node_focus_identifier(cx.tx.store(), node));
@@ -357,14 +352,7 @@ impl FocusScrollController {
                             outcome = ResolveOutcome::Ineligible;
                             return;
                         }
-                        let prev_tok = cx
-                            .tx
-                            .store()
-                            .try_row::<Interaction>(node)
-                            .map_or(FocusRequestToken::None, |i| i.focus_request());
-                        cx.tx
-                            .edit::<Interaction>(node)
-                            .focus_request(prev_tok.next());
+                        request_host_focus(&mut cx.tx, node);
                         if restored {
                             notify_focus_scope_restored(&id);
                         } else {
@@ -388,14 +376,7 @@ impl FocusScrollController {
                             outcome = ResolveOutcome::Ineligible;
                             return;
                         }
-                        let prev_tok = cx
-                            .tx
-                            .store()
-                            .try_row::<Interaction>(node)
-                            .map_or(FocusRequestToken::None, |i| i.focus_request());
-                        cx.tx
-                            .edit::<Interaction>(node)
-                            .focus_request(prev_tok.next());
+                        request_host_focus(&mut cx.tx, node);
                         if let Some(ref fid) = id {
                             if restored {
                                 notify_focus_scope_restored(fid);

@@ -4,9 +4,7 @@
 //! transition honoring RTL and `ReducedMotion`, validation error banner, and Back/Skip/Next/Submit
 //! footer bar.
 
-#[doc(hidden)]
-pub mod stepper;
-
+pub use crate::parts::wizard::WizardOrientation;
 pub use nativeview_primitives::wizard::{
     StepStatus, ValidationTicket, WizardDirection, WizardHandle, WizardMode, WizardState,
     WizardStep, WizardValidationResult, use_wizard,
@@ -17,7 +15,7 @@ use std::borrow::Cow;
 use nativeview_abi::{FlexDirection, InteractionEvent};
 use nativeview_interop::traits::{ReducedMotion, use_trait};
 use nativeview_primitives::is_ime_composition_event;
-use nativeview_reactive::{Callback, Memo, create_effect, untrack};
+use nativeview_reactive::{Callback, Memo, StoredValue, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AriaLive, AriaRole};
@@ -27,17 +25,8 @@ use nativeview_view::{
 };
 
 use crate::components::layout::Separator;
+use crate::parts::wizard::{build_compact_header, build_stepper_nav, is_compact_size};
 use crate::parts::{InteractionProps, use_instance_id};
-
-/// Stepper layout orientation for [`Wizard`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum WizardOrientation {
-    /// Horizontal stepper header above the active step panel (default).
-    #[default]
-    Horizontal,
-    /// Vertical stepper rail beside the active step panel.
-    Vertical,
-}
 
 /// Accessible multi-step [`Wizard`] with horizontal/vertical progress stepper, non-color status
 /// indicators (`✓` / number / `!` / `–`), `aria-current="step"`, responsive compact header,
@@ -101,21 +90,56 @@ pub fn Wizard(
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
     let base_id = use_instance_id("nv-wizard", tid_init.as_deref());
 
-    // Notify caller whenever step index or completion transitions.
+    // Sync reactive `steps` updates into `WizardState::set_steps` (skipping initial mount so an
+    // external handle's state is preserved unless `steps` actually changes).
+    let steps_sync_init = StoredValue::new(true);
+    create_effect(move || {
+        let next_steps = steps_copy.get();
+        if steps_sync_init.try_with(|v| *v).unwrap_or(false) {
+            let _ = steps_sync_init.try_set(false);
+            return;
+        }
+        let _ = wizard.write(|s| s.set_steps(next_steps));
+    });
+
+    // Notify caller ONLY on subsequent step transitions (skip initial mount).
     let last_step_seen = Memo::new(move || wizard.current_index());
+    let prev_step_emitted = StoredValue::new(Option::<usize>::None);
     create_effect(move || {
         let idx = last_step_seen.get();
-        let dir = untrack(|| wizard.direction());
-        if let Some(cb) = on_step_change {
-            let _ = cb.try_call((idx, dir));
+        let prev = prev_step_emitted.try_with(|v| *v).ok().flatten();
+        let _ = prev_step_emitted.try_set(Some(idx));
+        if prev.is_some() && prev != Some(idx) {
+            let dir = untrack(|| wizard.direction());
+            if let Some(cb) = on_step_change {
+                let _ = cb.try_call((idx, dir));
+            }
         }
     });
 
-    let compact_header = stepper::build_compact_header(wizard, &base_id);
-    let stepper_nav = stepper::build_stepper_nav(wizard, &base_id, orient_copy, dir_copy);
+    // Notify caller when `is_completed()` transitions `false -> true` (covering sync Next,
+    // optional Skip on the final step, and async `validate_and_advance_async` alike).
+    let completed_memo = Memo::new(move || wizard.is_completed());
+    let prev_completed = StoredValue::new(untrack(|| wizard.is_completed()));
+    create_effect(move || {
+        let now = completed_memo.get();
+        let was = prev_completed.try_with(|v| *v).unwrap_or(false);
+        let _ = prev_completed.try_set(now);
+        if now
+            && !was
+            && let Some(cb) = on_complete
+        {
+            let _ = cb.try_call(());
+        }
+    });
 
-    // Direction-aware active step content panel honoring RTL and ReducedMotion
+    let compact_header = build_compact_header(wizard, &base_id);
+    let stepper_nav = build_stepper_nav(wizard, &base_id, orient_copy, dir_copy);
+
+    // Direction-aware active step content panel honoring RTL and ReducedMotion (skips rendering
+    // when `steps` is empty so `render_step` never receives a fabricated empty `WizardStep`).
     let panel_tid = format!("{base_id}-panel");
+    let has_steps = Memo::new(move || wizard.with(|s| !s.is_empty()).unwrap_or(false));
     let step_panel = Node::new()
         .test_id(panel_tid)
         .data_slot("wizard-panel")
@@ -133,15 +157,26 @@ pub fn Wizard(
             }
             st
         })
-        .child(KeyedRemount::new(
-            move || wizard.current_index(),
-            move |&cur_idx| {
-                let cur_step = untrack(|| wizard.with(|s| s.steps().get(cur_idx).cloned()))
-                    .flatten()
-                    .unwrap_or_else(|| WizardStep::new("", ""));
-                render_step
-                    .try_call((cur_idx, cur_step))
-                    .unwrap_or_else(AnyView::empty)
+        .child(Show::new(
+            move || has_steps.get(),
+            move || {
+                // By id, so a step added in front of the active one does not drop its input.
+                KeyedRemount::new(
+                    move || {
+                        wizard
+                            .with(|s| s.current_step().map(|step| step.id.clone()))
+                            .flatten()
+                    },
+                    move |_: &Option<String>| {
+                        let active = untrack(|| {
+                            wizard.with(|s| Some((s.current_index(), s.current_step()?.clone())))
+                        })
+                        .flatten();
+                        active
+                            .and_then(|step| render_step.try_call(step))
+                            .unwrap_or_else(AnyView::empty)
+                    },
+                )
             },
         ));
 
@@ -171,9 +206,14 @@ pub fn Wizard(
 
     // Footer bar (Back / Skip / Next or Submit)
     let can_back = Memo::new(move || wizard.with(WizardState::can_go_back).unwrap_or(false));
+    let can_advance = Memo::new(move || wizard.with(WizardState::can_advance).unwrap_or(false));
     let can_skip = Memo::new(move || {
         wizard
-            .with(|s| !s.is_validating() && s.current_step().is_some_and(|st| st.optional && !st.disabled))
+            .with(|s| {
+                !s.is_validating()
+                    && s.current_step()
+                        .is_some_and(|st| st.optional && !st.disabled)
+            })
             .unwrap_or(false)
     });
     let is_last = Memo::new(move || wizard.with(WizardState::is_last).unwrap_or(false));
@@ -214,20 +254,14 @@ pub fn Wizard(
                 .with(InteractionProps::new().focusable(true).tab_index(0i16))
                 .class(tw!("min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-medium text-muted-foreground cursor-pointer hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"))
                 .on_press(move |_| {
-                    let was_last = untrack(|| is_last.get());
-                    if wizard.skip_current() && was_last
-                        && let Some(cb) = on_complete
-                    {
-                        let _ = cb.try_call(());
-                    }
+                    let _ = wizard.skip_current();
                 })
                 .child(Text(move || skip_copy.get()))
         },
     );
 
     let trigger_next = Callback::new(move |()| {
-        let was_last = untrack(|| is_last.get());
-        let outcome = wizard.advance_with(|step, idx| {
+        let _ = wizard.advance_with(|step, idx| {
             if let Some(cb) = on_validate {
                 cb.try_call((idx, step.id.clone()))
                     .unwrap_or(WizardValidationResult::Valid)
@@ -235,9 +269,6 @@ pub fn Wizard(
                 WizardValidationResult::Valid
             }
         });
-        if outcome.is_ok() && was_last && let Some(cb) = on_complete {
-            let _ = cb.try_call(());
-        }
     });
 
     let next_btn = Node::new()
@@ -246,9 +277,9 @@ pub fn Wizard(
         .aria(AriaProps::new().role(AriaRole::Button))
         .with(
             InteractionProps::new()
-                .disabled(move || is_validating.get())
-                .focusable(move || !is_validating.get())
-                .tab_index(move || Some(if is_validating.get() { -1i16 } else { 0i16 })),
+                .disabled(move || !can_advance.get())
+                .focusable(move || can_advance.get())
+                .tab_index(move || Some(if can_advance.get() { 0i16 } else { -1i16 })),
         )
         .class(tw!("min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-primary bg-primary text-sm font-semibold text-primary-foreground cursor-pointer hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"))
         .on_press(move |_| {
@@ -304,7 +335,7 @@ pub fn Wizard(
         })
         .style(move || {
             let vertical =
-                orient_copy.get() == WizardOrientation::Vertical && !stepper::is_compact_size();
+                orient_copy.get() == WizardOrientation::Vertical && !is_compact_size();
             let mut st = TypedStyle::new().flex_direction(if vertical {
                 FlexDirection::Row
             } else {

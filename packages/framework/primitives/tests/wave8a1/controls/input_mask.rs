@@ -1,0 +1,306 @@
+//! `InputMask` patterns, edits at the caret, paste, an IME and the reactive handle.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_primitives::input_mask::{
+    InputMaskState, MaskPattern, MaskSelection, MaskSlotKind, MaskToken, MaskValidationState,
+    use_input_mask,
+};
+use nativeview_reactive::{ReactiveRuntime, create_effect, flush};
+
+use crate::run_with_disposable_scope;
+
+#[test]
+fn input_mask_grammar_presets_escaped_literals_and_custom_transform() {
+    let phone = MaskPattern::us_phone();
+    assert!(phone.is_digits_only());
+    assert_eq!(phone.slot_count(), 10);
+    assert_eq!(phone.format_raw("4155550199"), "(415) 555-0199");
+    assert_eq!(phone.extract_raw("(415) 555-0199"), "4155550199");
+    assert_eq!(phone.validate(""), MaskValidationState::Empty);
+    assert_eq!(
+        phone.validate("415"),
+        MaskValidationState::Incomplete {
+            filled: 3,
+            total: 10
+        }
+    );
+    assert_eq!(phone.validate("4155550199"), MaskValidationState::Complete);
+
+    let iso = MaskPattern::date_iso();
+    assert_eq!(iso.format_raw("20261229"), "2026-12-29");
+    assert_eq!(MaskPattern::date_mdy().format_raw("12292026"), "12/29/2026");
+    assert_eq!(
+        MaskPattern::credit_card().format_raw("4242424242424242"),
+        "4242 4242 4242 4242"
+    );
+    assert_eq!(MaskPattern::time_24h().format_raw("0945"), "09:45");
+
+    // Escaped literal `\+` stays literal '+' rather than slot.
+    let prefixed = MaskPattern::parse(r"\+1 (999) 999").with_guide(Some('_'));
+    assert_eq!(prefixed.slot_count(), 6);
+    assert_eq!(prefixed.format_raw("415"), "+1 (415) ___");
+    assert_eq!(prefixed.extract_raw("+1 (415) 222"), "415222");
+
+    // Custom predicate/transform slot (uppercase hex).
+    fn hex_upper(ch: char) -> Option<char> {
+        ch.is_ascii_hexdigit().then(|| ch.to_ascii_uppercase())
+    }
+    let hex_pat = MaskPattern::custom(vec![
+        MaskToken::Literal('#'),
+        MaskToken::Slot(MaskSlotKind::Custom(hex_upper)),
+        MaskToken::Slot(MaskSlotKind::Custom(hex_upper)),
+        MaskToken::Slot(MaskSlotKind::Custom(hex_upper)),
+    ]);
+    assert_eq!(hex_pat.format_raw("a0f"), "#A0F");
+    assert_eq!(hex_pat.extract_raw("#z9c!e"), "9CE");
+}
+
+#[test]
+fn input_mask_caret_mid_insert_backspace_delete_over_delimiters_paste_and_ime() {
+    let mut st = InputMaskState::new(MaskPattern::us_phone());
+
+    // Incremental typing advances caret past literal delimiters.
+    let r1 = st.apply_change("415");
+    assert_eq!(r1.raw, "415");
+    assert_eq!(r1.formatted, "(415");
+    assert_eq!(r1.caret_char, 4);
+
+    let r2 = st.apply_change("(4155");
+    assert_eq!(r2.raw, "4155");
+    assert_eq!(r2.formatted, "(415) 5");
+    assert_eq!(r2.caret_char, 7);
+
+    // Full phone number then mid-string insert & Backspace over literal ") ".
+    let _ = st.set_value("4155550199");
+    assert_eq!(st.formatted(), "(415) 555-0199");
+
+    // Caret right after ") " (index 6 -> before '5') + Backspace deletes preceding slot '5' in 415.
+    st.set_selection_chars(6, 6);
+    let bs = st.apply_backspace();
+    assert_eq!(bs.raw, "415550199");
+    assert_eq!(bs.formatted, "(415) 550-199");
+    assert_eq!(bs.caret_char, 3);
+
+    // Forward Delete right before "-" (index 9 in "(415) 550-199") deletes '1' after "-".
+    st.set_selection_chars(9, 9);
+    let del = st.apply_delete();
+    assert_eq!(del.raw, "41555099");
+    assert_eq!(del.formatted, "(415) 550-99");
+    assert_eq!(del.caret_char, 9);
+
+    // Selection replacement + paste stripping matching delimiters.
+    st.set_selection_chars(1, 4); // selects "415"
+    let pasted = st.apply_paste("(650)");
+    assert_eq!(pasted.raw, "65055099");
+    assert_eq!(pasted.formatted, "(650) 550-99");
+
+    // Mid-string insertion via apply_change.
+    let _ = st.set_value("123456");
+    assert_eq!(st.formatted(), "(123) 456");
+    st.set_selection_chars(2, 2); // between '1' and '2'
+    let mid = st.apply_change("(1923) 456");
+    assert_eq!(mid.raw, "1923456");
+    assert_eq!(mid.formatted, "(192) 345-6");
+    assert_eq!(mid.caret_char, 3);
+    assert_eq!(st.selection(), MaskSelection::caret(3));
+
+    // IME composition guard: active preedit preserved verbatim; finish_composition preserves full
+    // buffer without wiping on cancel.
+    st.begin_composition();
+    assert!(st.is_composing());
+    let pre = st.apply_change("にほんご");
+    assert_eq!(pre.formatted, "にほんご");
+    let _ = st.apply_change("(800) 555-1212");
+    let settled = st.finish_composition();
+    assert!(!st.is_composing());
+    assert_eq!(settled.raw, "8005551212");
+    assert_eq!(settled.formatted, "(800) 555-1212");
+    assert_eq!(settled.validation, MaskValidationState::Complete);
+
+    // Disposed-scope handle safety.
+    run_with_disposable_scope(
+        || {
+            let h = use_input_mask(MaskPattern::date_iso());
+            assert!(h.is_alive());
+            let _ = h.set_value("20261229");
+            assert_eq!(h.formatted(), "2026-12-29");
+            h
+        },
+        |h| {
+            assert!(!h.is_alive());
+            assert!(h.apply_change("2027").is_none());
+        },
+    );
+}
+
+#[test]
+fn input_mask_repeated_chars_literal_prefix_guide_backspace_and_non_reactive_selection() {
+    // 1. Repeated-character Backspace/Insert must NOT jump caret to end of repeated run!
+    let mut rep = InputMaskState::new(MaskPattern::us_phone());
+    let _ = rep.set_value("5555555555");
+    assert_eq!(rep.formatted(), "(555) 555-5555");
+    // Caret at index 2 (after first '5'): inserting '5' must land at index 3, not end of string!
+    rep.set_selection_chars(2, 2);
+    let ins = rep.apply_change("(5555) 555-5555");
+    assert_eq!(
+        ins.caret_char, 3,
+        "repeated-char insert must keep caret at edit site"
+    );
+    // Caret at index 2 (after first '5'): deleting first '5' leaves caret at index 1!
+    let _ = rep.set_value("5555555555");
+    rep.set_selection_chars(2, 2);
+    let del = rep.apply_change("(55) 555-5555");
+    assert_eq!(
+        del.caret_char, 1,
+        "repeated-char backspace must keep caret at edit site"
+    );
+
+    // 2. Single typed character matching slot 0 must NOT be swallowed by leading literal prefix!
+    let phone_prefix = MaskPattern::parse(r"\+1 (999) 999-9999");
+    assert_eq!(phone_prefix.extract_raw("1"), "1");
+    assert_eq!(phone_prefix.extract_raw("+1 (415) 555-0199"), "4155550199");
+
+    let hex_prefix = MaskPattern::parse("0x****");
+    assert_eq!(hex_prefix.extract_raw("0"), "0");
+    assert_eq!(hex_prefix.extract_raw("0x1A2B"), "1A2B");
+
+    let year_prefix = MaskPattern::parse("2099-99-99");
+    assert_eq!(year_prefix.extract_raw("2"), "2");
+    assert_eq!(year_prefix.extract_raw("2026-12-29"), "261229");
+
+    let ref_prefix = MaskPattern::parse("REF-***");
+    assert_eq!(ref_prefix.extract_raw("R"), "R");
+    assert_eq!(ref_prefix.extract_raw("REF-A1B"), "A1B");
+
+    // 3. Backspace on trailing guide character deletes the preceding filled slot.
+    let mut guided = InputMaskState::new(MaskPattern::parse("99-99").with_guide(Some('_')));
+    let _ = guided.set_value("12");
+    assert_eq!(guided.formatted(), "12-__");
+    guided.set_selection_chars(5, 5);
+    let gbs = guided.apply_backspace();
+    assert_eq!(
+        gbs.raw, "1",
+        "Backspace on trailing guide must delete preceding filled slot"
+    );
+    assert_eq!(gbs.formatted, "1_-__");
+    assert_eq!(gbs.caret_char, 1);
+
+    // 4. Backward selection preserves anchor/focus direction.
+    let bwd = MaskSelection::range(5, 2);
+    assert_eq!(bwd.anchor, 5);
+    assert_eq!(bwd.focus, 2);
+    assert_eq!(bwd.start, 2);
+    assert_eq!(bwd.end, 5);
+    assert!(bwd.is_backward());
+
+    // 5. Updating selection via InputMaskHandle::set_selection_bytes must NOT trigger reactive
+    //    subscribers observing `formatted()` / `raw()`.
+    let rt = ReactiveRuntime::new();
+    rt.run(|| {
+        let h = use_input_mask(MaskPattern::us_phone());
+        let _ = h.set_value("4155550199");
+        let effect_runs = Rc::new(Cell::new(0u32));
+        let runs_cb = Rc::clone(&effect_runs);
+        create_effect(move || {
+            let _ = h.formatted();
+            runs_cb.set(runs_cb.get() + 1);
+        });
+        let _ = flush();
+        assert_eq!(effect_runs.get(), 1);
+        h.set_selection_bytes(2, 6);
+        let _ = flush();
+        assert_eq!(h.selection(), MaskSelection::range(2, 6));
+        assert_eq!(
+            effect_runs.get(),
+            1,
+            "cursor moves must not re-trigger reactive formatted() subscribers"
+        );
+        // The same subscriber does hear about a new value.
+        let _ = h.set_value("415");
+        let _ = flush();
+        assert_eq!(effect_runs.get(), 2);
+    });
+}
+
+/// Phones and browsers fill in a number without the separators of the mask.
+#[test]
+fn input_mask_reads_literals_without_their_separators() {
+    let phone = MaskPattern::parse(r"\+1 (999) 999-9999");
+    for input in [
+        "+1 (415) 555-0199",
+        "+14155550199",
+        "+1 415 555 0199",
+        "+1-415-555-0199",
+        "1 (415) 555-0199",
+        "+4155550199",
+        "(415) 555-0199",
+        "415.555.0199",
+        "4155550199",
+    ] {
+        assert_eq!(phone.extract_raw(input), "4155550199", "{input}");
+        let mut st = InputMaskState::new(phone.clone());
+        assert_eq!(
+            st.apply_change(input).formatted,
+            "+1 (415) 555-0199",
+            "{input}"
+        );
+    }
+    // A number that itself starts with the digit of the prefix.
+    assert_eq!(phone.extract_raw("1155550199"), "1155550199");
+    assert_eq!(phone.extract_raw("+1 (1"), "1");
+
+    // Letters and digits of a prefix count only when all of them are there.
+    let reference = MaskPattern::parse("REF-***");
+    assert_eq!(reference.extract_raw("REF-A1B"), "A1B");
+    assert_eq!(reference.extract_raw("R-A"), "RA");
+    assert_eq!(
+        MaskPattern::us_phone().extract_raw("(415)555-0199"),
+        "4155550199"
+    );
+}
+
+#[test]
+fn input_mask_keeps_the_caret_at_the_edit() {
+    let mut st = InputMaskState::new(MaskPattern::us_phone());
+    let mut edit = |value: &str, selection: (usize, usize), next: &str| {
+        let _ = st.set_value(value);
+        st.set_selection_chars(selection.0, selection.1);
+        let edit = st.apply_change(next);
+        (edit.formatted, edit.caret_char)
+    };
+    let shown = |formatted: &str, caret: usize| (formatted.to_owned(), caret);
+
+    // Typed over a selection that contains the same character.
+    assert_eq!(edit("1234", (2, 4), "(12) 4"), shown("(124", 3));
+    assert_eq!(edit("1234", (1, 3), "(23) 4"), shown("(234", 2));
+    // Selected backward.
+    assert_eq!(edit("1234", (4, 2), "(19) 4"), shown("(194", 3));
+    // Forward delete in front of a delimiter takes the digit after it, Backspace the one before.
+    assert_eq!(edit("415555", (4, 4), "(415 555"), shown("(415) 55", 4));
+    assert_eq!(edit("415555", (5, 5), "(415 555"), shown("(415) 55", 3));
+    assert_eq!(edit("415555", (6, 6), "(415)555"), shown("(415) 55", 3));
+    // Nothing can be typed in front of the first delimiter.
+    assert_eq!(edit("415", (2, 2), "(15"), shown("(15", 1));
+    // No slot takes the letter: the caret stays behind the delimiter.
+    assert_eq!(edit("415555", (6, 6), "(415) x555"), shown("(415) 555", 6));
+}
+
+/// Autofill and a committed composition change the text away from the caret, or all of it.
+#[test]
+fn input_mask_reads_a_text_the_caret_does_not_explain_as_a_whole() {
+    let mut st = InputMaskState::with_initial(MaskPattern::us_phone(), "4155550199");
+    let same = st.apply_change("(415) 5550199");
+    assert_eq!(same.raw, "4155550199");
+    assert!(!same.changed);
+
+    let mut st = InputMaskState::with_initial(MaskPattern::us_phone(), "123456");
+    let inserted = st.apply_change("(1923) 456");
+    assert_eq!(inserted.raw, "1923456");
+    assert_eq!(inserted.caret_char, 3);
+
+    let replaced = st.apply_change("650-555-0100");
+    assert_eq!(replaced.formatted, "(650) 555-0100");
+    assert_eq!(replaced.caret_char, 14);
+}

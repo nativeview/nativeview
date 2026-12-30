@@ -362,11 +362,6 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
                 content: include_str!("components/overlays/sheet/mod.rs"),
             },
             SourceFile {
-                rel_path: "sheet/chrome.rs",
-                origin_path: "components/overlays/sheet/chrome.rs",
-                content: include_str!("components/overlays/sheet/chrome.rs"),
-            },
-            SourceFile {
                 rel_path: "sheet/dock/mod.rs",
                 origin_path: "components/overlays/sheet/dock/mod.rs",
                 content: include_str!("components/overlays/sheet/dock/mod.rs"),
@@ -380,16 +375,6 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
                 rel_path: "sheet/dock/morph.rs",
                 origin_path: "components/overlays/sheet/dock/morph.rs",
                 content: include_str!("components/overlays/sheet/dock/morph.rs"),
-            },
-            SourceFile {
-                rel_path: "sheet/floating.rs",
-                origin_path: "components/overlays/sheet/floating.rs",
-                content: include_str!("components/overlays/sheet/floating.rs"),
-            },
-            SourceFile {
-                rel_path: "sheet/lifecycle.rs",
-                origin_path: "components/overlays/sheet/lifecycle.rs",
-                content: include_str!("components/overlays/sheet/lifecycle.rs"),
             },
             SourceFile {
                 rel_path: "sheet/parts.rs",

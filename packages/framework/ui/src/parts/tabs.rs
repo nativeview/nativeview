@@ -417,3 +417,17 @@ pub fn floating_pill_trigger_style(
         .border(1.0, theme.border.strong)
         .rounded_concentric_min(inner_floor)
 }
+
+/// Resolves [`TabsSlots`] against the active ambient [`crate::recipes::RecipeTheme`] (or the
+/// default [`crate::recipes::TabsRecipe`] when no theme provider is mounted).
+#[must_use]
+pub fn resolve_tabs_slots(
+    recipe_theme: Option<LocalSignal<crate::recipes::RecipeTheme>>,
+    props: &crate::recipes::TabsRecipeProps,
+) -> TabsSlots {
+    use nativeview_style::SlotRecipe as _;
+    match recipe_theme {
+        Some(sig) => sig.with(|rt| rt.resolve_tabs(props)),
+        None => crate::recipes::TabsRecipe.resolve_slots(props),
+    }
+}

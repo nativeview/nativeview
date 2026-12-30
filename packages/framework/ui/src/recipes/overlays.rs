@@ -130,7 +130,7 @@ recipe! {
             root: "flex flex-col gap-1 w-full min-w-0",
             label: "min-w-0 text-sm font-semibold text-start text-foreground",
             tags: "flex flex-row flex-wrap gap-1 w-full min-w-0",
-            tag: "flex flex-row items-center gap-1 px-2 py-0.5 rounded-concentric-[4px] bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            tag: "flex flex-row items-center gap-1 px-2 py-0.5 rounded-concentric bg-subtle border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             tag_label: "text-xs font-medium text-start text-foreground",
             input: "w-full min-w-0 min-h-9 px-3 py-2 rounded-md border hc:border-2 border-input bg-surface text-foreground text-base font-normal text-start cursor-text hover:border-ring focus:ring-2 focus:ring-ring focus:ring-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             popover: "flex flex-col min-w-[180px] max-w-full max-h-[280px] overflow-y-auto p-1 gap-0.5 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
@@ -168,6 +168,7 @@ recipe! {
             terminal: bool {
                 true => {
                     root: "gap-0",
+                    tag: "rounded-none",
                     input: "min-h-0 py-0 px-2 border-0 hc:border-0 rounded-none bg-subtle leading-none focus:ring-1 focus:ring-inset focus:ring-offset-0 focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-offset-0",
                     popover: "px-[7px] py-[15px] gap-0 border hc:border border-border bg-popover rounded-none shadow-none",
                     option: "min-h-0 py-0 px-2 border-0 rounded-none leading-none",
@@ -251,8 +252,8 @@ recipe! {
             root: "flex flex-col gap-1",
             trigger: "min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md bg-surface border border-border cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             trigger_label: "shrink min-w-0 text-base font-medium text-center text-foreground",
-            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-md bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
-            item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-sm border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            content: "flex flex-col min-w-[180px] max-w-full max-h-[85%] overflow-y-auto break-words p-1 gap-0.5 rounded-lg bg-popover text-popover-foreground border hc:border-2 border-border shadow-md",
+            item: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-start rounded-concentric border border-transparent bg-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
             item_label: "shrink min-w-0 break-words text-sm font-normal text-start text-foreground",
         },
         variants: {
@@ -313,7 +314,6 @@ recipe! {
                 styles: {
                     trigger: "rounded-xl",
                     content: "rounded-xl corner-squircle",
-                    item: "rounded-lg",
                 },
             },
         ],

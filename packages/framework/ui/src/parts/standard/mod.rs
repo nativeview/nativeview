@@ -4,6 +4,7 @@
 
 mod focus_scroll;
 mod linkify;
+mod roving_focus;
 
 pub use focus_scroll::{
     FocusScrollController, FocusTargetRegistration, ReactiveFocusTargetRegistration,
@@ -13,6 +14,7 @@ pub use focus_scroll::{
 pub use linkify::{
     LinkifiedKind, LinkifiedSegment, split_linkified_segments, split_linkified_segments_with_steps,
 };
+pub use roving_focus::{RovingFocusRequest, request_host_focus};
 
 use nativeview_reactive::{CopyProp, provide_context, try_use_context};
 use nativeview_view::{ModifierList, Prop};

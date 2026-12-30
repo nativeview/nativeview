@@ -1,10 +1,10 @@
 //! Sheet chrome builders: grab handles, header, scrollable content container, morph memo, and
-//! body column assembly for [`super::Sheet`].
+//! body column assembly for [`crate::Sheet`].
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{EdgeInsets, InteractionEvent};
 use nativeview_interop::traits::{HostToolkit, use_trait};
 use nativeview_primitives::sheet::{
     KeyedSettledRect, ResolvedSheetMorph, SheetEdge, SheetSnapOutcome, SheetState,
@@ -18,25 +18,26 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     AriaProps, ChildrenFn, Node, OptTextProp, Prop, ScrollProps, Show, Text, View,
-    use_browser_viewport_alignment, use_display_corner_radii,
+    use_browser_viewport_alignment, use_display_corner_radii, use_style_env,
 };
 
-use super::dock::SheetDockHandle;
-use super::dock::morph::eval_sheet_morph;
 use super::floating::{
     build_sheet_footer, effective_display_corners, keyboard_lift_for_sheet,
     resolve_floating_geometry, resolve_sheet_corner_specs, scope_consumed_sheet_insets,
     sheet_corner_defaults,
 };
-use super::parts::resolve_layout_dir;
 use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::layout::Separator;
 use crate::components::layout::keyboard::avoiding::use_keyboard_insets;
 use crate::components::layout::safe_area::SafeAreaEdges;
+use crate::components::overlays::sheet::dock::SheetDockHandle;
+use crate::components::overlays::sheet::dock::morph::eval_sheet_morph;
+use crate::components::overlays::sheet::parts::resolve_layout_dir;
 use crate::components::pan::{PanNodeExt, PanPhase};
 use crate::recipes::SheetSlots;
 use crate::theme::use_theme;
 
+/// Builds the reactive memo resolving live dock-to-sheet morph geometry and corner radii.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_morph_memo(
     state: LocalSignal<SheetState>,
@@ -74,6 +75,7 @@ pub fn build_sheet_morph_memo(
     })
 }
 
+/// Builds the vertical flex column composing sheet header, scrollable content, and optional footer.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_body_column(
     header_view: impl View + 'static,
@@ -225,6 +227,7 @@ fn build_sheet_handle(
         )
 }
 
+/// Builds the sheet's optional title + close button header row and divider.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_header(
     title_id_str: String,
@@ -299,6 +302,7 @@ pub fn build_sheet_header(
     )
 }
 
+/// Builds the leading and trailing sheet drag-handle views (including native decorative pill).
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_handles(
     h_id: String,
@@ -374,6 +378,8 @@ pub fn build_sheet_handles(
     ((leading, native_pill), trailing)
 }
 
+/// Builds the scrollable sheet content. While it overflows, its inline-end padding also holds the
+/// scrollbar gutter, on top of the padding the caller set.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_content_node(
     sc_id: String,
@@ -385,16 +391,47 @@ pub fn build_sheet_content_node(
     resolve_sheet: impl Fn() -> SheetSlots + Copy + 'static,
     children: ChildrenFn,
 ) -> Node {
+    let viewport_h = StoredValue::new(0.0f32);
+    let content_h = StoredValue::new(0.0f32);
+    let is_overflowing = LocalSignal::new(false);
+    let measure = move || {
+        let viewport = viewport_h.try_with(|h| *h).unwrap_or(0.0);
+        let content = content_h.try_with(|h| *h).unwrap_or(0.0);
+        is_overflowing.set_if_changed(content > viewport + 1.0);
+    };
     Node::new()
         .test_id(sc_id)
         .data_slot("sheet-content")
         .with(ScrollProps::new().axes(ScrollAxes::Vertical))
-        .class(move || resolve_sheet().content.merge(scontent.clone()))
-        .style(move || {
+        .class(move || {
+            let content = resolve_sheet().content.merge(scontent.clone());
+            if !is_overflowing.try_with(|v| *v).unwrap_or(false) {
+                return content;
+            }
             let theme = use_theme();
-            TypedStyle::new().padding_inline_end(sheet_scrollbar_gutter_px(true, theme.text_scale))
+            let gutter = sheet_scrollbar_gutter_px(true, theme.text_scale);
+            let is_rtl = resolve_layout_dir(dir_copy.get()) == LayoutDirection::Rtl;
+            let (left, right) = if is_rtl { (gutter, 0.0) } else { (0.0, gutter) };
+            StyleSpec::from_owned(
+                content
+                    .resolve(&theme.to_theme_values(), &use_style_env())
+                    .add_padding_insets(EdgeInsets {
+                        left,
+                        right,
+                        ..EdgeInsets::default()
+                    }),
+            )
         })
-        .on_scroll(move |cx| inner_scroll.set(cx.event().y().max(0.0)))
+        .on_resize(move |cx| {
+            let _ = viewport_h.try_set(cx.event().height());
+            measure();
+        })
+        .on_scroll(move |cx| {
+            let ev = cx.event();
+            let _ = inner_scroll.try_set(ev.y().max(0.0));
+            let _ = content_h.try_set(ev.height());
+            measure();
+        })
         .child(scope_consumed_sheet_insets(
             edge_copy,
             dir_copy,

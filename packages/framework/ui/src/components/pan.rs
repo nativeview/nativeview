@@ -133,7 +133,17 @@ pub trait PanNodeExt {
 /// (`PointerDown` / `PointerMove` / `PointerUp` / `PointerCancel` / `LostPointerCapture`), usable
 /// inside conditional [`Node::when`] / [`LeafNode::when`] blocks.
 pub fn pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
-    pan_with(None, handler)
+    pan_with(PanStart::OnDown, handler)
+}
+
+/// Builds a [`Modifier`] for a pan sideways on a node that people also click and scroll up and down, like a toast or a
+/// row.
+///
+/// The pan starts once the pointer has moved [`PAN_SLOP_PX`], and only if it moved more sideways than up or down.
+/// Otherwise the gesture belongs to the scroller, until the next pointer goes down. Pair it with `TouchAction::PAN_Y`,
+/// so that the browser leaves sideways movement to the node.
+pub fn sideways_pan_modifier(handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
+    pan_with(PanStart::Sideways, handler)
 }
 
 /// How far a pointer moves before [`PanNodeExt::on_pan_in_scroller`] takes it as a pan and not as a click.
@@ -142,7 +152,18 @@ pub const PAN_SLOP_PX: f32 = 4.0;
 /// Says whether a pan can start where a pointer went down, which is a finger or not.
 type Starts = Box<dyn Fn(bool) -> bool>;
 
-fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
+/// What begins a pan.
+enum PanStart {
+    /// The pointer going down.
+    OnDown,
+    /// Moving [`PAN_SLOP_PX`] from a place that allows it.
+    InScroller(Starts),
+    /// Moving [`PAN_SLOP_PX`], more sideways than up or down.
+    Sideways,
+}
+
+fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modifier {
+    let is_sideways = matches!(start, PanStart::Sideways);
     let state = StoredValue::new(PanState::default());
     let cb: Rc<dyn Fn(PanEvent)> = Rc::new(handler);
     let cb_move = Rc::clone(&cb);
@@ -154,10 +175,12 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
         event: InteractionEvent::PointerDown,
         listener: Rc::new(move |cx| {
             let ev = cx.event();
-            if ev.pointer_button() != 0 || state.get().active {
+            if ev.pointer_button() != 0 || state.try_with(|pan| pan.active).unwrap_or(true) {
                 return;
             }
-            if in_scroller.as_ref().is_some_and(|starts| !starts(ev.pointer_type() == NV_POINTER_TYPE_TOUCH)) {
+            if let PanStart::InScroller(starts) = &start
+                && !starts(ev.pointer_type() == NV_POINTER_TYPE_TOUCH)
+            {
                 return;
             }
             let (x, y) = (ev.x(), ev.y());
@@ -167,8 +190,8 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
             vx.start(now_ms);
             vy.start(now_ms);
             let pid = ev.pointer_id();
-            let has_begun = in_scroller.is_none();
-            state.set(PanState {
+            let has_begun = matches!(start, PanStart::OnDown);
+            let _ = state.try_set(PanState {
                 active: true,
                 has_begun,
                 pointer_id: pid,
@@ -207,7 +230,9 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
     let mov = TypedEventModifier::<Interaction> {
         event: InteractionEvent::PointerMove,
         listener: Rc::new(move |cx| {
-            let cur = state.get();
+            let Ok(cur) = state.try_with(|pan| *pan) else {
+                return;
+            };
             if !cur.active {
                 return;
             }
@@ -216,7 +241,7 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
                 return;
             }
             if !ev.is_capture() && (ev.pointer_buttons() & 1) == 0 {
-                state.set(PanState::default());
+                let _ = state.try_set(PanState::default());
                 if !cur.has_begun {
                     return;
                 }
@@ -249,6 +274,10 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
             let max_abs_dy = cur.max_abs_dy.max(total_dy.abs());
             if !cur.has_begun {
                 if max_abs_dx.max(max_abs_dy) < PAN_SLOP_PX {
+                    return;
+                }
+                if is_sideways && total_dy.abs() >= total_dx.abs() {
+                    let _ = state.try_set(PanState::default());
                     return;
                 }
                 let _is_new = cx.set_pointer_capture(cx.current_target());
@@ -285,7 +314,7 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
             }
             let vel_x = vx.velocity_at(now_ms);
             let vel_y = vy.velocity_at(now_ms);
-            state.set(PanState {
+            let _ = state.try_set(PanState {
                 active: true,
                 has_begun: true,
                 pointer_id: cur.pointer_id,
@@ -325,11 +354,13 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
             if ev.pointer_button() != 0 {
                 return;
             }
-            let cur = state.get();
+            let Ok(cur) = state.try_with(|pan| *pan) else {
+                return;
+            };
             if !cur.active || ev.pointer_id() != cur.pointer_id {
                 return;
             }
-            state.set(PanState::default());
+            let _ = state.try_set(PanState::default());
             if !cur.has_begun {
                 return;
             }
@@ -360,11 +391,13 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
     let cancel = TypedEventModifier::<Interaction> {
         event: InteractionEvent::PointerCancel,
         listener: Rc::new(move |cx| {
-            let cur = state.get();
+            let Ok(cur) = state.try_with(|pan| *pan) else {
+                return;
+            };
             if !cur.active || cx.event().pointer_id() != cur.pointer_id {
                 return;
             }
-            state.set(PanState::default());
+            let _ = state.try_set(PanState::default());
             if !cur.has_begun {
                 return;
             }
@@ -391,11 +424,13 @@ fn pan_with(in_scroller: Option<Starts>, handler: impl Fn(PanEvent) + 'static) -
     let lost = TypedEventModifier::<Interaction> {
         event: InteractionEvent::LostPointerCapture,
         listener: Rc::new(move |cx| {
-            let cur = state.get();
+            let Ok(cur) = state.try_with(|pan| *pan) else {
+                return;
+            };
             if !cur.active || cx.event().pointer_id() != cur.pointer_id {
                 return;
             }
-            state.set(PanState::default());
+            let _ = state.try_set(PanState::default());
             if !cur.has_begun {
                 return;
             }
@@ -435,7 +470,7 @@ impl PanNodeExt for Node {
         starts: impl Fn(bool) -> bool + 'static,
         handler: impl Fn(PanEvent) + 'static,
     ) -> Self {
-        self.with(pan_with(Some(Box::new(starts)), handler))
+        self.with(pan_with(PanStart::InScroller(Box::new(starts)), handler))
     }
 }
 
@@ -452,6 +487,6 @@ impl PanNodeExt for LeafNode {
         starts: impl Fn(bool) -> bool + 'static,
         handler: impl Fn(PanEvent) + 'static,
     ) -> Self {
-        self.with(pan_with(Some(Box::new(starts)), handler))
+        self.with(pan_with(PanStart::InScroller(Box::new(starts)), handler))
     }
 }

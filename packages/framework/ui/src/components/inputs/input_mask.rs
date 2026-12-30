@@ -104,39 +104,52 @@ pub fn InputMask(
     let selection = LocalSignal::new(Option::<TextSelection>::None);
     let selection_gen = LocalSignal::new(0u32);
 
-    // Sync external pattern changes.
+    // Sync external pattern changes without subscribing to `mask_handle.state`.
     create_effect(move || {
         let next_pat = pattern_copy.get();
         let needs_update = mask_handle
-            .with(|s| *s.pattern() != next_pat)
+            .with_untracked(|s| *s.pattern() != next_pat)
             .unwrap_or(false);
         if needs_update {
             let _ = mask_handle.write(|s| s.set_pattern(next_pat));
-            value_gen.with_mut(|g| *g = g.wrapping_add(1).max(1));
+            let _ = value_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
         }
     });
 
-    // Sync controlled value changes when not actively IME composing.
+    // Sync controlled value changes without subscribing to `mask_handle.state`. The value may be raw
+    // or formatted, and written in another way (`"555-1234"`): it only counts as new when it is
+    // none of these for what the field shows, so handing back what `on_change` or `on_raw_change`
+    // gave never changes the field.
     if is_controlled {
         create_effect(move || {
             if let Some(ext) = value_copy.get() {
                 let should_sync = mask_handle
-                    .with(|s| !s.is_composing() && s.formatted() != ext.as_ref() && s.raw() != ext.as_ref())
+                    .with_untracked(|s| {
+                        !s.is_composing()
+                            && s.formatted() != ext.as_ref()
+                            && s.raw() != ext.as_ref()
+                            && s.raw() != s.pattern().extract_raw(ext.as_ref())
+                    })
                     .unwrap_or(false);
                 if should_sync {
                     let _ = mask_handle.set_value(ext.as_ref());
-                    value_gen.with_mut(|g| *g = g.wrapping_add(1).max(1));
+                    let _ = value_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
                 }
             }
         });
     }
 
     let emit_result = move |prev_val: MaskValidationState, res: MaskEditResult, raw_input: &str| {
-        if res.formatted != raw_input {
-            value_gen.with_mut(|g| *g = g.wrapping_add(1).max(1));
+        let composing = mask_handle
+            .with_untracked(InputMaskState::is_composing)
+            .unwrap_or(false);
+        if !composing {
+            if res.formatted != raw_input {
+                let _ = value_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
+            }
+            let _ = selection.try_set(Some(TextSelection::collapsed(res.caret_byte as u32)));
+            let _ = selection_gen.try_write(|g| *g = g.wrapping_add(1).max(1));
         }
-        selection.set(Some(TextSelection::collapsed(res.caret_byte as u32)));
-        selection_gen.with_mut(|g| *g = g.wrapping_add(1).max(1));
         if res.changed {
             if let Some(cb) = on_change {
                 let _ = cb.try_call(res.formatted.clone());
@@ -175,9 +188,15 @@ pub fn InputMask(
         .value(TextProp::Derived(Box::new(move || {
             Cow::Owned(mask_handle.formatted())
         })))
-        .value_gen(Prop::Derived(Box::new(move || value_gen.get())))
-        .selection(OptProp::Derived(Box::new(move || selection.get())))
-        .selection_gen(Prop::Derived(Box::new(move || selection_gen.get())))
+        .value_gen(Prop::Derived(Box::new(move || {
+            value_gen.try_with(|v| *v).unwrap_or(0)
+        })))
+        .selection(OptProp::Derived(Box::new(move || {
+            selection.try_with(|v| *v).ok().flatten()
+        })))
+        .selection_gen(Prop::Derived(Box::new(move || {
+            selection_gen.try_with(|v| *v).unwrap_or(0)
+        })))
         .label(label)
         .placeholder(resolved_placeholder)
         .helper_text(helper_text)
@@ -199,30 +218,46 @@ pub fn InputMask(
         .with(with)
         .input_with(input_with)
         .on_selection_change(move |sel: TextSelection| {
-            let (start, end) = sel.ordered();
-            let _ = mask_handle.write(|s| s.set_selection_bytes(start as usize, end as usize));
+            // Tracked non-reactively in `InputMaskHandle` so cursor moves never re-trigger renders.
+            mask_handle.set_selection_bytes(sel.anchor as usize, sel.focus as usize);
         })
         .on_composition_start(move |_: String| {
             let _ = mask_handle.write(InputMaskState::begin_composition);
         })
-        .on_composition_end(move |committed: String| {
-            let prev_val = untrack(|| mask_handle.validation());
-            if let Some(res) = mask_handle.write(|s| s.end_composition(&committed)) {
-                emit_result(prev_val, res, &committed);
+        .on_composition_end(move |_: String| {
+            // CompositionEnd carries only the composing/committed slice (or "" on cancel/blur).
+            // Re-normalize the existing full buffer here; any paired full-buffer `Change` will
+            // apply the final text cleanly without clobbering existing characters on cancel.
+            let prev_val = mask_handle
+                .with_untracked(InputMaskState::validation)
+                .unwrap_or(MaskValidationState::Empty);
+            let before = mask_handle
+                .with_untracked(|s| s.formatted().to_owned())
+                .unwrap_or_default();
+            if let Some(res) = mask_handle.finish_composition() {
+                emit_result(prev_val, res, &before);
             }
         })
         .on_change(move |next: String| {
-            let prev_val = untrack(|| mask_handle.validation());
+            let prev_val = mask_handle
+                .with_untracked(InputMaskState::validation)
+                .unwrap_or(MaskValidationState::Empty);
             if let Some(res) = mask_handle.apply_change(&next) {
                 emit_result(prev_val, res, &next);
             }
         })
         .on_blur(move |()| {
-            let composing = untrack(|| mask_handle.with(InputMaskState::is_composing).unwrap_or(false));
+            let composing = mask_handle
+                .with_untracked(InputMaskState::is_composing)
+                .unwrap_or(false);
             if composing {
-                let prev_val = untrack(|| mask_handle.validation());
-                let cur = untrack(|| mask_handle.formatted());
-                if let Some(res) = mask_handle.write(|s| s.end_composition(&cur)) {
+                let prev_val = mask_handle
+                    .with_untracked(InputMaskState::validation)
+                    .unwrap_or(MaskValidationState::Empty);
+                let cur = mask_handle
+                    .with_untracked(|s| s.formatted().to_owned())
+                    .unwrap_or_default();
+                if let Some(res) = mask_handle.finish_composition() {
                     emit_result(prev_val, res, &cur);
                 }
             }

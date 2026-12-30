@@ -22,10 +22,10 @@ use nativeview_tables::tables::{
 use nativeview_tables::{LayoutDirection, PositionMode};
 use nativeview_view::{AriaProps, ChildrenFn, Modifier, Node, Prop, table_effect};
 
-use super::super::floating::resolve_floating_geometry;
 use super::super::parts::{live_viewport_extent, resolve_detents, resolve_layout_dir};
 use super::{DockDragEvent, SheetDockHandle};
 use crate::components::pan::PanPhase;
+use crate::parts::sheet::floating::resolve_floating_geometry;
 
 /// Writes `SharedTransition { tag, mode: Native, role: SheetDestination }` onto the sheet root
 /// while native iOS modal bottom docked-sheet presentation is active, detaching it otherwise

@@ -13,9 +13,9 @@
 //!   into the full sheet, snapping open past threshold or velocity projection and springing back
 //!   into the dock below threshold.
 
-#[doc(hidden)]
+/// Docked sheet metrics and interactive drag pan builder.
 pub mod metrics;
-#[doc(hidden)]
+/// Sheet-to-dock morph frame evaluation and animation coordination.
 pub mod morph;
 #[cfg(all(test, feature = "web-html"))]
 mod tests;

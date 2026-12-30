@@ -2,19 +2,22 @@
 //! handle ([`InputMaskHandle`]) with exact caret/selection mapping across mid-string insert,
 //! backspace/delete over literal delimiters, selection replacement, paste, and IME composition.
 
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{LocalSignal, StoredValue};
 
-use super::pattern::{
-    MaskPattern, MaskToken, MaskValidationState, byte_to_char, char_to_byte,
-};
+use super::edit_span::EditSpan;
+use super::pattern::{MaskPattern, MaskToken, MaskValidationState, byte_to_char, char_to_byte};
 
-/// UTF-8 character selection range within a masked display string.
+/// Directional UTF-8 character selection range within a masked display string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MaskSelection {
-    /// Selection start character offset (`<= end`).
+    /// Ordered selection start character offset (`<= end`).
     pub start: usize,
-    /// Selection end character offset.
+    /// Ordered selection end character offset.
     pub end: usize,
+    /// Fixed anchor end where selection began.
+    pub anchor: usize,
+    /// Active caret / focus end of the selection.
+    pub focus: usize,
 }
 
 impl MaskSelection {
@@ -25,17 +28,29 @@ impl MaskSelection {
         Self {
             start: pos,
             end: pos,
+            anchor: pos,
+            focus: pos,
         }
     }
 
-    /// Normalized character range `[min(a, b), max(a, b)]`.
+    /// Directional character range preserving `anchor` and `focus` alongside ordered `[start, end]`.
     #[inline]
     #[must_use]
-    pub const fn range(a: usize, b: usize) -> Self {
-        if a <= b {
-            Self { start: a, end: b }
+    pub const fn range(anchor: usize, focus: usize) -> Self {
+        if anchor <= focus {
+            Self {
+                start: anchor,
+                end: focus,
+                anchor,
+                focus,
+            }
         } else {
-            Self { start: b, end: a }
+            Self {
+                start: focus,
+                end: anchor,
+                anchor,
+                focus,
+            }
         }
     }
 
@@ -44,6 +59,13 @@ impl MaskSelection {
     #[must_use]
     pub const fn is_collapsed(self) -> bool {
         self.start == self.end
+    }
+
+    /// Returns `true` when selection extends backward (`focus < anchor`).
+    #[inline]
+    #[must_use]
+    pub const fn is_backward(self) -> bool {
+        self.focus < self.anchor
     }
 }
 
@@ -159,17 +181,18 @@ impl InputMaskState {
         self.pattern.validate(&self.raw)
     }
 
-    /// Updates tracked selection from UTF-8 byte offsets reported by `on_selection_change`.
-    pub fn set_selection_bytes(&mut self, start_byte: usize, end_byte: usize) {
-        let a = byte_to_char(&self.formatted, start_byte);
-        let b = byte_to_char(&self.formatted, end_byte);
+    /// Updates tracked selection from UTF-8 byte offsets reported by `on_selection_change`,
+    /// preserving `anchor -> focus` selection direction.
+    pub fn set_selection_bytes(&mut self, anchor_byte: usize, focus_byte: usize) {
+        let a = byte_to_char(&self.formatted, anchor_byte);
+        let b = byte_to_char(&self.formatted, focus_byte);
         self.selection = MaskSelection::range(a, b);
     }
 
-    /// Updates tracked selection directly in character offsets.
-    pub fn set_selection_chars(&mut self, start: usize, end: usize) {
+    /// Updates tracked selection directly in character offsets, preserving `anchor -> focus`.
+    pub fn set_selection_chars(&mut self, anchor: usize, focus: usize) {
         let max_c = self.formatted.chars().count();
-        self.selection = MaskSelection::range(start.min(max_c), end.min(max_c));
+        self.selection = MaskSelection::range(anchor.min(max_c), focus.min(max_c));
     }
 
     /// Enters IME composition mode so preedit characters are preserved verbatim without
@@ -178,11 +201,12 @@ impl InputMaskState {
         self.composing = true;
     }
 
-    /// Commits IME composition text, re-applying the mask cleanly and placing the caret at the
-    /// end of the committed raw slots.
-    pub fn end_composition(&mut self, committed: &str) -> MaskEditResult {
+    /// Ends IME composition while preserving and re-normalizing the existing full buffer (never
+    /// clobbering existing text with an empty cancel slice or partial preedit slice).
+    pub fn finish_composition(&mut self) -> MaskEditResult {
         self.composing = false;
-        self.set_value(committed)
+        let current = self.formatted.clone();
+        self.set_value(&current)
     }
 
     /// Sets the value from either a formatted or unmasked string, placing the caret at the end.
@@ -193,17 +217,7 @@ impl InputMaskState {
 
     /// Sets the unmasked raw characters directly, placing the caret at the end of filled slots.
     pub fn set_raw(&mut self, raw: &str) -> MaskEditResult {
-        let prev_fmt = self.formatted.clone();
-        let prev_raw = self.raw.clone();
-        self.raw = self.pattern.sanitize_raw(raw);
-        self.formatted = self.pattern.format_raw(&self.raw);
-        let fmt_chars = self.formatted.chars().count();
-        let raw_len = self.raw.chars().count();
-        let caret = self
-            .pattern
-            .display_char_from_raw_index(fmt_chars, raw_len, raw_len, false);
-        self.selection = MaskSelection::caret(caret);
-        self.snapshot(self.formatted != prev_fmt || self.raw != prev_raw)
+        self.commit_raw(raw, usize::MAX, false)
     }
 
     /// Processes a host text-change notification (`next_display`), computing exact mid-string
@@ -219,97 +233,62 @@ impl InputMaskState {
             return self.snapshot(changed);
         }
 
-        let prev_fmt = self.formatted.clone();
-        let prev_raw = self.raw.clone();
-        let old_chars: Vec<char> = prev_fmt.chars().collect();
+        let old_chars: Vec<char> = self.formatted.chars().collect();
         let new_chars: Vec<char> = next_display.chars().collect();
+        let Some(span) = EditSpan::at_selection(&old_chars, &new_chars, self.selection) else {
+            // The host set another text, as after autofill or a committed composition. Read all of
+            // it and put the caret behind what changed.
+            let changed_end = EditSpan::shortest(&old_chars, &new_chars).new_end;
+            let until_caret: String = new_chars[..changed_end].iter().collect();
+            let raw = self.pattern.extract_raw(next_display);
+            let caret = self.pattern.extract_raw(&until_caret).chars().count();
+            return self.commit_raw(&raw, caret, true);
+        };
 
-        // Compute minimal character-level diff `(prefix, old_end, new_end)`.
-        let mut prefix = 0usize;
-        let min_len = old_chars.len().min(new_chars.len());
-        while prefix < min_len && old_chars[prefix] == new_chars[prefix] {
-            prefix += 1;
-        }
-        let mut old_end = old_chars.len();
-        let mut new_end = new_chars.len();
-        while old_end > prefix
-            && new_end > prefix
-            && old_chars[old_end - 1] == new_chars[new_end - 1]
-        {
-            old_end -= 1;
-            new_end -= 1;
-        }
-
-        let old_raw_chars: Vec<char> = self.raw.chars().collect();
-        let old_raw_len = old_raw_chars.len();
+        let old_raw_len = self.raw.chars().count();
         let mut raw_start = self
             .pattern
-            .raw_index_from_display_char(old_raw_len, prefix);
+            .raw_index_from_display_char(old_raw_len, span.start);
         let mut raw_end = self
             .pattern
-            .raw_index_from_display_char(old_raw_len, old_end);
+            .raw_index_from_display_char(old_raw_len, span.old_end);
+        let inserted: String = new_chars[span.start..span.new_end].iter().collect();
+        let deleted = &old_chars[span.start..span.old_end];
 
-        let inserted: String = new_chars[prefix..new_end].iter().collect();
-        let deleted_len = old_end.saturating_sub(prefix);
-
-        // Pure deletion across literal-only delimiter(s) with no inserted characters:
-        // - If previous caret was at or after `old_end` (Backspace over literal), delete the raw
-        //   slot immediately BEFORE the literal so Backspace never stalls on delimiters!
-        // - If previous caret was at `prefix` (Forward Delete over literal), delete the raw slot
-        //   immediately AFTER the literal!
-        if inserted.is_empty() && deleted_len > 0 && raw_start == raw_end {
-            let deleted_has_literal = (prefix..old_end).any(|i| {
-                matches!(self.pattern.tokens().get(i), Some(MaskToken::Literal(_)))
-            });
-            if deleted_has_literal {
-                let is_forward_delete =
-                    self.selection.is_collapsed() && self.selection.start <= prefix && raw_end < old_raw_len;
+        // Pure deletion across literal delimiters or guide placeholders with no inserted chars:
+        // - Backspace over a literal or trailing guide placeholder deletes the preceding raw slot.
+        // - Forward Delete over a literal deletes the following raw slot.
+        if inserted.is_empty() && raw_start == raw_end {
+            let deleted_has_literal = (span.start..span.old_end)
+                .any(|i| matches!(self.pattern.tokens().get(i), Some(MaskToken::Literal(_))));
+            let deleted_has_guide = self
+                .pattern
+                .guide_char()
+                .is_some_and(|guide| deleted.contains(&guide));
+            if deleted_has_literal || deleted_has_guide {
+                let is_forward_delete = deleted_has_literal
+                    && self.selection.is_collapsed()
+                    && self.selection.start <= span.start
+                    && raw_end < old_raw_len;
                 if is_forward_delete {
-                    raw_end = (raw_end + 1).min(old_raw_len);
+                    raw_end += 1;
                 } else {
                     raw_start = raw_start.saturating_sub(1);
                 }
             }
         }
 
-        // Extract valid raw characters from the inserted segment starting at `raw_start`,
-        // skipping matching mask literals so pasting "(555) 123-4567" or "12-34" works cleanly.
-        let extracted_insert = if inserted.is_empty() {
-            String::new()
-        } else {
-            self.pattern.extract_raw_from_slot(&inserted, raw_start)
-        };
-        let inserted_raw_len = extracted_insert.chars().count();
-
-        let mut combined_raw =
-            String::with_capacity(old_raw_len + inserted_raw_len);
-        for &ch in old_raw_chars.iter().take(raw_start) {
-            combined_raw.push(ch);
+        // The inserted segment is read from `raw_start` on, leaving out mask literals so pasting
+        // "(555) 123-4567" or "12-34" works cleanly. When characters came in, the caret passes
+        // adjacent delimiters so typing flows; after a deletion it stays behind the raw slot
+        // that is left.
+        let extracted = self.pattern.extract_raw_from_slot(&inserted, raw_start);
+        if extracted.is_empty() && raw_start == raw_end {
+            // No slot took what was typed. The caret stays, also behind a delimiter.
+            self.selection = MaskSelection::caret(span.start);
+            return self.snapshot(false);
         }
-        combined_raw.push_str(&extracted_insert);
-        for &ch in old_raw_chars.iter().skip(raw_end) {
-            combined_raw.push(ch);
-        }
-
-        let sanitized = self.pattern.sanitize_raw(&combined_raw);
-        let new_raw_len = sanitized.chars().count();
-        let target_raw_caret = (raw_start + inserted_raw_len).min(new_raw_len);
-
-        self.raw = sanitized;
-        self.formatted = self.pattern.format_raw(&self.raw);
-        let fmt_chars = self.formatted.chars().count();
-        // When inserting characters (and more slots remain), advance caret past adjacent literal
-        // delimiters so typing flows naturally; on deletion keep caret right after the surviving
-        // raw slot without jumping forward over delimiters.
-        let advance_literals = inserted_raw_len > 0 && target_raw_caret < self.pattern.slot_count();
-        let next_caret = self.pattern.display_char_from_raw_index(
-            fmt_chars,
-            new_raw_len,
-            target_raw_caret,
-            advance_literals,
-        );
-        self.selection = MaskSelection::caret(next_caret);
-        self.snapshot(self.formatted != prev_fmt || self.raw != prev_raw)
+        self.replace_raw_range(raw_start, raw_end, &extracted, !extracted.is_empty())
     }
 
     /// Performs an explicit Backspace at the current selection (deleting the selected raw range or
@@ -382,31 +361,40 @@ impl InputMaskState {
         insert_raw: &str,
         advance_literals: bool,
     ) -> MaskEditResult {
-        let prev_fmt = self.formatted.clone();
-        let prev_raw = self.raw.clone();
-        let old_raw: Vec<char> = self.raw.chars().collect();
-        let inserted_len = insert_raw.chars().count();
-        let mut combined = String::with_capacity(old_raw.len() + inserted_len);
-        for &ch in old_raw.iter().take(raw_start) {
-            combined.push(ch);
-        }
-        combined.push_str(insert_raw);
-        for &ch in old_raw.iter().skip(raw_end) {
-            combined.push(ch);
-        }
-        self.raw = self.pattern.sanitize_raw(&combined);
-        self.formatted = self.pattern.format_raw(&self.raw);
-        let new_raw_len = self.raw.chars().count();
-        let fmt_len = self.formatted.chars().count();
-        let target_raw = (raw_start + inserted_len).min(new_raw_len);
+        let old_raw = self.raw.chars();
+        let combined: String = old_raw
+            .clone()
+            .take(raw_start)
+            .chain(insert_raw.chars())
+            .chain(old_raw.skip(raw_end))
+            .collect();
+        let caret = raw_start + insert_raw.chars().count();
+        self.commit_raw(&combined, caret, advance_literals)
+    }
+
+    /// Takes over `raw` with the caret behind its first `raw_caret` characters and, with
+    /// `advance_literals`, behind the delimiters that follow, as long as a slot comes after them.
+    fn commit_raw(
+        &mut self,
+        raw: &str,
+        raw_caret: usize,
+        advance_literals: bool,
+    ) -> MaskEditResult {
+        let next_raw = self.pattern.sanitize_raw(raw);
+        let next_formatted = self.pattern.format_raw(&next_raw);
+        let changed = next_raw != self.raw || next_formatted != self.formatted;
+        self.raw = next_raw;
+        self.formatted = next_formatted;
+        let raw_len = self.raw.chars().count();
+        let raw_caret = raw_caret.min(raw_len);
         let caret = self.pattern.display_char_from_raw_index(
-            fmt_len,
-            new_raw_len,
-            target_raw,
-            advance_literals && target_raw < self.pattern.slot_count(),
+            self.formatted.chars().count(),
+            raw_len,
+            raw_caret,
+            advance_literals && raw_caret < self.pattern.slot_count(),
         );
         self.selection = MaskSelection::caret(caret);
-        self.snapshot(self.formatted != prev_fmt || self.raw != prev_raw)
+        self.snapshot(changed)
     }
 
     fn snapshot(&self, changed: bool) -> MaskEditResult {
@@ -422,25 +410,35 @@ impl InputMaskState {
 }
 
 /// Disposed-scope-safe reactive `Copy` handle wrapping [`InputMaskState`].
+///
+/// Tracks cursor/selection inside a non-reactive [`StoredValue`] so caret movements never trigger
+/// reactive re-renders or controlled-value sync effects while still informing the next edit diff.
 #[derive(Clone, Copy)]
 pub struct InputMaskHandle {
     state: LocalSignal<InputMaskState>,
+    selection: StoredValue<MaskSelection>,
 }
 
 impl InputMaskHandle {
     /// Creates a new reactive handle for `pattern`.
     #[must_use]
     pub fn new(pattern: MaskPattern) -> Self {
+        let initial = InputMaskState::new(pattern);
+        let sel = initial.selection();
         Self {
-            state: LocalSignal::new(InputMaskState::new(pattern)),
+            state: LocalSignal::new(initial),
+            selection: StoredValue::new(sel),
         }
     }
 
     /// Creates a reactive handle initialized with `initial` value.
     #[must_use]
     pub fn with_initial(pattern: MaskPattern, initial: &str) -> Self {
+        let st = InputMaskState::with_initial(pattern, initial);
+        let sel = st.selection();
         Self {
-            state: LocalSignal::new(InputMaskState::with_initial(pattern, initial)),
+            state: LocalSignal::new(st),
+            selection: StoredValue::new(sel),
         }
     }
 
@@ -457,10 +455,49 @@ impl InputMaskHandle {
         self.state.try_with(f).ok()
     }
 
-    /// Mutates the underlying state safely (returning `None` if disposed).
+    /// Reads the underlying state without subscribing (returning `None` if disposed).
+    #[inline]
+    pub fn with_untracked<R>(&self, f: impl FnOnce(&InputMaskState) -> R) -> Option<R> {
+        self.state.try_with_untracked(f).ok()
+    }
+
+    /// Mutates the underlying state safely (returning `None` if disposed), syncing the tracked
+    /// non-reactive selection into and back out of [`InputMaskState`].
     #[inline]
     pub fn write<R>(&self, f: impl FnOnce(&mut InputMaskState) -> R) -> Option<R> {
-        self.state.try_write(f).ok()
+        let tracked_sel = self.selection.try_with(|v| *v).ok();
+        let out = self
+            .state
+            .try_write(|s| {
+                if let Some(sel) = tracked_sel {
+                    s.selection = sel;
+                }
+                let r = f(s);
+                let _ = self.selection.try_set(s.selection);
+                r
+            })
+            .ok()?;
+        Some(out)
+    }
+
+    /// Records the latest host selection in UTF-8 byte offsets without triggering reactive
+    /// subscribers on `formatted()` / `raw()`.
+    pub fn set_selection_bytes(&self, anchor_byte: usize, focus_byte: usize) {
+        let sel = self.with_untracked(|s| {
+            let a = byte_to_char(s.formatted(), anchor_byte);
+            let b = byte_to_char(s.formatted(), focus_byte);
+            MaskSelection::range(a, b)
+        });
+        if let Some(next) = sel {
+            let _ = self.selection.try_set(next);
+        }
+    }
+
+    /// Returns the latest tracked [`MaskSelection`] without subscribing reactively.
+    #[inline]
+    #[must_use]
+    pub fn selection(&self) -> MaskSelection {
+        self.selection.try_with(|v| *v).unwrap_or_default()
     }
 
     /// Current formatted display string.
@@ -485,6 +522,11 @@ impl InputMaskHandle {
     /// Applies a text-change event safely.
     pub fn apply_change(&self, next_display: &str) -> Option<MaskEditResult> {
         self.write(|s| s.apply_change(next_display))
+    }
+
+    /// Ends IME composition while re-normalizing the existing buffer safely.
+    pub fn finish_composition(&self) -> Option<MaskEditResult> {
+        self.write(InputMaskState::finish_composition)
     }
 
     /// Sets the value directly from raw or formatted text.

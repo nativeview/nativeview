@@ -237,6 +237,13 @@ impl UiHarness {
     pub fn raw_str(&self, id: NodeId, key: &str) -> Option<&str> {
         let store = self.surface.store();
         let nid = id;
+        // The slot is a column of its own, not one of the custom data attributes below.
+        if key == "data-slot" {
+            return store
+                .try_row::<DebugId>(nid)
+                .map(|d| d.slot())
+                .filter(|s| !s.is_empty());
+        }
         #[cfg(feature = "web-html")]
         if let Some(data_key) = key.strip_prefix("data-") {
             let res = store.try_row::<HtmlDataAttrs>(nid)?.entries();

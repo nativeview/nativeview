@@ -48,7 +48,7 @@ impl MarqueeController {
     /// Updates the measured single-track stride (`content + seam gap`) in logical pixels.
     ///
     /// Wraps any existing offset modulo the new width so dynamic content or viewport resizes
-    /// never cause a sudden seam jump.
+    /// never cause a sudden seam jump, and sanitizes any non-finite stored offset back to `0.0`.
     pub fn set_measured_width(&self, width_px: f32) {
         if !width_px.is_finite() || width_px <= 1.0 {
             return;
@@ -57,25 +57,30 @@ impl MarqueeController {
             .measured_width_px
             .try_with_untracked(|w| *w)
             .unwrap_or(0.0);
-        if (prev - width_px).abs() <= 0.25 {
+        if prev.is_finite() && (prev - width_px).abs() <= 0.25 {
             return;
         }
         let _ = self.measured_width_px.try_set(width_px);
-        if let Ok(cur) = self.offset_px.try_with_untracked(|v| *v)
-            && cur >= width_px
-        {
-            let _ = self.offset_px.try_set(cur.rem_euclid(width_px));
+        if let Ok(cur) = self.offset_px.try_with_untracked(|v| *v) {
+            if !cur.is_finite() {
+                let _ = self.offset_px.try_set(0.0);
+            } else if cur >= width_px || cur < 0.0 {
+                let _ = self.offset_px.try_set(cur.rem_euclid(width_px));
+            }
         }
     }
 
-    /// Returns the last measured track stride in logical pixels (`0.0` before first layout).
+    /// Returns the last measured track stride in logical pixels (`0.0` before first layout or if
+    /// disposed).
     #[inline]
     #[must_use]
     pub fn measured_width_px(&self) -> f32 {
-        self.measured_width_px.get()
+        let v = self.measured_width_px.try_with(|v| *v).unwrap_or(0.0);
+        if v.is_finite() && v > 0.0 { v } else { 0.0 }
     }
 
-    /// Advances the horizontal track offset by `dt_s` seconds unless paused or reduced-motion.
+    /// Advances the horizontal track offset by `dt_s` seconds unless paused, unmeasured, or
+    /// reduced-motion.
     ///
     /// Resets `offset_px` back to `0.0` whenever `reduced_motion` is active. Uses untracked reads
     /// so caller-driven effects subscribing to an external tick signal do not subscribe to
@@ -84,7 +89,7 @@ impl MarqueeController {
         if reduced_motion {
             if self
                 .offset_px
-                .try_with_untracked(|v| *v != 0.0)
+                .try_with_untracked(|v| *v != 0.0 || !v.is_finite())
                 .unwrap_or(false)
             {
                 let _ = self.offset_px.try_set(0.0);
@@ -103,18 +108,22 @@ impl MarqueeController {
         if paused {
             return;
         }
-        let Ok(cur) = self.offset_px.try_with_untracked(|v| *v) else {
-            return;
-        };
         let span = self
             .measured_width_px
             .try_with_untracked(|w| *w)
             .unwrap_or(0.0);
-        let raw = cur + self.speed_px_per_sec * dt_s;
-        let next = if span > 1.0 {
+        if !span.is_finite() || span <= 1.0 {
+            return;
+        }
+        let Ok(cur) = self.offset_px.try_with_untracked(|v| *v) else {
+            return;
+        };
+        let safe_cur = if cur.is_finite() { cur } else { 0.0 };
+        let raw = safe_cur + self.speed_px_per_sec * dt_s;
+        let next = if raw.is_finite() {
             raw.rem_euclid(span)
         } else {
-            raw
+            0.0
         };
         let _ = self.offset_px.try_set(next);
     }
@@ -128,12 +137,12 @@ impl MarqueeController {
         if reduced_motion {
             return 0.0;
         }
-        let span = self.measured_width_px.get();
-        let raw = self.offset_px.get();
+        let span = self.measured_width_px();
+        let raw = self.offset_px();
         let offset = if span > 1.0 {
             raw.rem_euclid(span)
         } else {
-            raw
+            0.0
         };
         match (is_rtl, reverse) {
             (false, false) => -offset,
@@ -186,18 +195,23 @@ impl MarqueeController {
         }
     }
 
-    /// Returns `true` while marquee motion is paused for any reason (hover, focus, or manual).
+    /// Returns `true` while marquee motion is paused for any reason (hover, focus, or manual,
+    /// or `true` when disposed).
     #[inline]
     #[must_use]
     pub fn is_paused(&self) -> bool {
-        self.hover_paused.get() || self.focus_paused.get() || self.manual_paused.get()
+        self.hover_paused.try_with(|v| *v).unwrap_or(true)
+            || self.focus_paused.try_with(|v| *v).unwrap_or(true)
+            || self.manual_paused.try_with(|v| *v).unwrap_or(true)
     }
 
-    /// Returns the current horizontal translation offset in logical pixels.
+    /// Returns the current horizontal translation offset in logical pixels (`0.0` if disposed or
+    /// non-finite).
     #[inline]
     #[must_use]
     pub fn offset_px(&self) -> f32 {
-        self.offset_px.get()
+        let v = self.offset_px.try_with(|v| *v).unwrap_or(0.0);
+        if v.is_finite() { v } else { 0.0 }
     }
 
     /// Resets the track offset back to `0.0`.

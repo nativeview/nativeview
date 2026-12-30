@@ -3,10 +3,6 @@
 //! with zero-allocation fuzzy subsequence scoring ([`fuzzy_score`]), O(viewport) rendering for
 //! 1,000+ commands, and full WAI-ARIA combobox + controlled listbox semantics.
 
-#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
-#[doc(hidden)]
-pub mod list;
-
 pub use nativeview_primitives::command_palette::{
     COMMAND_PALETTE_PAGE_STEP, CommandItem, CommandPaletteAction, CommandPaletteState, fuzzy_score,
 };
@@ -35,8 +31,6 @@ use nativeview_view::{
 };
 
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
-use crate::components::command_palette::list::build_palette_listbox;
-#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::inputs::text::NativeTextInput;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::interactive::with_input_states;
@@ -44,6 +38,8 @@ use crate::components::interactive::with_input_states;
 use crate::components::layout::Separator;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::components::overlays::Dialog;
+#[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
+use crate::parts::command_palette::build_palette_listbox;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]
 use crate::parts::use_instance_id;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "text-input"))]

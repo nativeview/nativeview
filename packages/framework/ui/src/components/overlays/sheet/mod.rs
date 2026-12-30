@@ -3,14 +3,9 @@
 //! inner-scroll handoff, [`SheetPresenter`] scale/corner-rounding/dim/blur scrubbing,
 //! `SheetVariant::Glass` (`nv.glass`), `FocusTrap`, single close-request path, and reduced motion.
 
-#[doc(hidden)]
-pub mod chrome;
+/// Docked-sheet anchor and morphing integration (`SheetDock`, `SheetDockHandle`, `use_sheet_dock`).
 pub mod dock;
-#[doc(hidden)]
-pub mod floating;
-#[doc(hidden)]
-pub mod lifecycle;
-#[doc(hidden)]
+/// Sheet viewport geometry, safe-area edge masking, and style resolution helpers.
 pub mod parts;
 
 use std::borrow::Cow;
@@ -40,10 +35,6 @@ use nativeview_view::{
     component, use_node_rect_when, use_node_ref,
 };
 
-use self::chrome::{
-    build_sheet_body_column, build_sheet_content_node, build_sheet_handles, build_sheet_header,
-    build_sheet_morph_memo,
-};
 pub use self::dock::metrics::{SheetDockMetrics, build_dock_drag_pan};
 use self::dock::morph::{
     build_dock_preview_layer, register_dock_drag_handler, sheet_destination_mod,
@@ -53,9 +44,12 @@ use self::dock::morph::{
 pub use self::dock::{
     SheetDock, SheetDockHandle, host_supports_native_docked_sheet, use_sheet_dock,
 };
-pub use self::floating::host_realizes_glass;
-pub use self::floating::sheet_safe_area_insets;
-use self::lifecycle::{
+use crate::parts::sheet::chrome::{
+    build_sheet_body_column, build_sheet_content_node, build_sheet_handles, build_sheet_header,
+    build_sheet_morph_memo,
+};
+pub use crate::parts::sheet::floating::{host_realizes_glass, sheet_safe_area_insets};
+use crate::parts::sheet::lifecycle::{
     build_sheet_outcome_handlers, handle_sheet_tab_key, init_sheet_state,
     register_sheet_panel_cleanup, sync_focus_on_close_in_store, sync_focus_on_open_in_store,
     use_sheet_focus_trap, watch_sheet_bounds_sync,

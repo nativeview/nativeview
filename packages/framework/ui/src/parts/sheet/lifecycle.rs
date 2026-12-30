@@ -1,5 +1,5 @@
 //! State initialization, reactive bounds synchronization, and live `FocusTrap` coordination for
-//! [`super::Sheet`].
+//! [`crate::Sheet`].
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -13,19 +13,22 @@ use nativeview_reactive::{Callback, CopyProp, LocalSignal, StoredValue, create_e
 use nativeview_tables::LayoutDirection;
 use nativeview_view::use_browser_viewport_alignment;
 
-use super::dock::SheetDockHandle;
 use super::floating::{
     resolve_floating_geometry, resolve_sheet_state_bounds, sheet_safe_area_insets,
 };
-use super::parts::{live_viewport_extent, resolve_detents, resolve_layout_dir};
 use crate::components::layout::keyboard::avoiding::use_keyboard_insets;
 use crate::components::layout::safe_area::SafeAreaEdges;
+use crate::components::overlays::sheet::dock::SheetDockHandle;
+use crate::components::overlays::sheet::parts::{
+    live_viewport_extent, resolve_detents, resolve_layout_dir,
+};
 use crate::components::overlays::{TrapCleanupState, register_trap_cleanup};
 use crate::focus::{
     FocusTrap, FocusTrapAction, current_focused_id, notify_focus_scope, use_focus_scope,
 };
 use crate::parts::ModalCloseLatch;
 
+/// Initializes the reactive [`SheetState`] signal from sheet configuration props.
 #[allow(clippy::too_many_arguments)]
 pub fn init_sheet_state(
     open_copy: CopyProp<bool>,
@@ -75,6 +78,7 @@ pub fn init_sheet_state(
     }))
 }
 
+/// Watches safe-area, keyboard, floating-inset, and detent props to keep sheet bounds synced.
 #[allow(clippy::too_many_arguments)]
 pub fn watch_sheet_bounds_sync(
     edge_copy: CopyProp<SheetEdge>,
@@ -128,6 +132,7 @@ pub fn watch_sheet_bounds_sync(
     });
 }
 
+/// Creates the sheet's focus trap signal, cleanup state, and ambient focus scope handle.
 pub fn use_sheet_focus_trap(
     on_focus_change: Option<Callback<Option<String>>>,
 ) -> (
@@ -143,6 +148,7 @@ pub fn use_sheet_focus_trap(
     (LocalSignal::new(FocusTrap::default()), cleanup, focus_scope)
 }
 
+/// Registers scope-disposal cleanup so an unmounted sheet always restores trapped focus.
 pub fn register_sheet_panel_cleanup(
     trap: LocalSignal<FocusTrap>,
     cleanup: Rc<RefCell<TrapCleanupState>>,
@@ -151,6 +157,7 @@ pub fn register_sheet_panel_cleanup(
     register_trap_cleanup(trap, cleanup, focus_scope);
 }
 
+/// Activates the sheet's focus trap when the sheet opens inside `store`.
 pub fn sync_focus_on_open_in_store(
     store: &nativeview_store::NodeStore,
     root: nativeview_store::NodeId,
@@ -184,6 +191,7 @@ pub fn sync_focus_on_open_in_store(
     }
 }
 
+/// Updates the focus-restore target while the sheet's focus trap is open.
 pub fn sync_previous_focus_target(
     trap: LocalSignal<FocusTrap>,
     cleanup: &Rc<RefCell<TrapCleanupState>>,
@@ -206,6 +214,7 @@ pub fn sync_previous_focus_target(
     }
 }
 
+/// Deactivates the sheet's focus trap on close and restores previous focus.
 pub fn sync_focus_on_close_in_store(
     store: &nativeview_store::NodeStore,
     trap: LocalSignal<FocusTrap>,
@@ -234,6 +243,7 @@ pub fn sync_focus_on_close_in_store(
     }
 }
 
+/// Handles `Tab` / `Shift+Tab` cycling inside an open sheet's focus trap.
 pub fn handle_sheet_tab_key(
     store: &nativeview_store::NodeStore,
     root: nativeview_store::NodeId,
@@ -256,6 +266,7 @@ pub fn handle_sheet_tab_key(
     false
 }
 
+/// Builds `(dismiss, dock, apply_outcome)` callbacks coordinating sheet close/dock transitions.
 #[allow(clippy::too_many_arguments)]
 pub fn build_sheet_outcome_handlers(
     open_copy: CopyProp<bool>,

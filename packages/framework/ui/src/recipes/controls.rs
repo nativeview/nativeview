@@ -467,7 +467,7 @@ recipe! {
             description: "min-w-0 break-words text-sm font-normal text-start text-muted-foreground",
             content: "flex flex-col gap-3 min-w-0",
             footer: "flex flex-row items-center justify-end gap-2 min-w-0 pt-2",
-            close: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-concentric-[6px] bg-surface border border-border text-foreground text-base font-medium cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            close: "shrink-0 min-w-0 min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-concentric bg-surface border border-border text-foreground text-base font-medium cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
         },
         variants: {
             compact: bool {

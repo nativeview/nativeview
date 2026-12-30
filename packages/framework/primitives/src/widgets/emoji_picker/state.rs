@@ -27,6 +27,10 @@ pub enum EmojiPickerAction {
     FocusChanged(usize),
     /// User activated the emoji at `catalog_index`.
     Select(usize),
+    /// Pressing `Escape` cleared the active search query.
+    QueryCleared,
+    /// Pressing `Escape` while not searching requested dismissal.
+    Dismiss,
 }
 
 /// Pure, testable state machine backing `EmojiPicker` (zero allocations on idle render; reuses
@@ -255,11 +259,10 @@ impl EmojiPickerState {
         }
     }
 
-    /// Commits IME composition text and refreshes search results.
-    pub fn end_composition(&mut self, committed: &str) {
+    /// Ends IME composition while preserving the existing full query buffer and refreshing search
+    /// results (never clobbering existing query text with an empty cancel slice or preedit slice).
+    pub fn finish_composition(&mut self) {
         self.composing = false;
-        self.query.clear();
-        self.query.push_str(committed);
         self.focused = 0;
         self.rebuild_visible();
     }
@@ -292,6 +295,7 @@ impl EmojiPickerState {
         self.recents.insert(0, catalog_idx);
         self.recents.truncate(self.max_recents);
         if self.category == EmojiCategory::Recent && !self.is_searching() {
+            self.focused = 0;
             self.rebuild_visible();
         }
     }
@@ -325,7 +329,17 @@ impl EmojiPickerState {
         is_rtl: bool,
         is_composing: bool,
     ) -> EmojiPickerAction {
-        if is_composing || self.composing || self.visible.is_empty() {
+        if is_composing || self.composing {
+            return EmojiPickerAction::None;
+        }
+        if key == "Escape" {
+            if self.is_searching() {
+                self.clear_query();
+                return EmojiPickerAction::QueryCleared;
+            }
+            return EmojiPickerAction::Dismiss;
+        }
+        if self.visible.is_empty() {
             return EmojiPickerAction::None;
         }
         let len = self.visible.len();
@@ -414,7 +428,7 @@ impl EmojiPickerState {
 fn match_emoji_entry(entry: &EmojiEntry, query: &str) -> Option<u32> {
     let clean = query.trim_matches(':');
     if clean.is_empty() {
-        return Some(0);
+        return None;
     }
     let mut best = fuzzy_score(clean, entry.shortcode).map(|s| s.saturating_add(50));
     if let Some(s) = fuzzy_score(clean, entry.name).map(|s| s.saturating_add(25)) {
@@ -494,10 +508,22 @@ impl EmojiPickerHandle {
         let _ = self.write(|s| s.set_skin_tone(tone));
     }
 
+    /// Current search query string.
+    #[must_use]
+    pub fn query(&self) -> String {
+        self.with(|s| s.query().to_owned()).unwrap_or_default()
+    }
+
     /// Updates the search query.
     #[inline]
     pub fn set_query(&self, query: &str) {
         let _ = self.write(|s| s.set_query(query));
+    }
+
+    /// Ends IME composition while re-filtering the existing full query buffer.
+    #[inline]
+    pub fn finish_composition(&self) {
+        let _ = self.write(EmojiPickerState::finish_composition);
     }
 
     /// Clears the search query.

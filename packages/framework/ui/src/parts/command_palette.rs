@@ -1,24 +1,24 @@
 //! Non-focusable controlled virtualized listbox (`AriaRole::ListBox` / `AriaRole::Option`)
-//! rendered inside [`super::CommandPalette`] over `nativeview_virtual_list::VirtualList`.
+//! rendered inside [`crate::CommandPalette`] over `nativeview_virtual_list::VirtualList`.
 
 use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nativeview_reactive::{untrack, Callback, CopyProp, LocalSignal, Memo};
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverflowWrap, TextAlign};
 use nativeview_view::{AriaProps, IntoAnyView, ModifierList, Node, Show, Text, TextProp, View};
 use nativeview_virtual_list::{AriaConfig, VirtualList, VirtualListController};
 
-use nativeview_primitives::command_palette::{
-    CommandItem, CommandPaletteAction, CommandPaletteState,
-};
 use crate::components::actions::{Badge, BadgeVariant};
 use crate::components::interactive::with_pressable_states;
 use crate::parts::InteractionProps;
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
 use crate::theme::use_theme;
+use nativeview_primitives::command_palette::{
+    CommandItem, CommandPaletteAction, CommandPaletteState,
+};
 
 /// Builds the non-focusable controlled virtualized listbox (`AriaRole::ListBox`) for
 /// [`crate::CommandPalette`].
@@ -68,9 +68,8 @@ pub fn build_palette_listbox(
                 let orig = state.with(|s| s.filtered_indices().get(filtered_idx).copied());
                 orig.and_then(|idx| items_copy.with(|all| all.get(idx).cloned()))
             });
-            let is_disabled = Memo::new(move || {
-                item_memo.with(|it| it.as_ref().is_some_and(|i| i.disabled))
-            });
+            let is_disabled =
+                Memo::new(move || item_memo.with(|it| it.as_ref().is_some_and(|i| i.disabled)));
             let is_active = Memo::new(move || {
                 selected_filtered.get() == Some(filtered_idx) && !is_disabled.get()
             });
@@ -135,17 +134,13 @@ pub fn build_palette_listbox(
             Node::new()
                 .debug_id(row_id.clone())
                 .test_id(row_id)
-                .aria(
-                    AriaProps::new()
-                        .role(AriaRole::Option)
-                        .selected(move || {
-                            Some(if is_active.get() {
-                                AriaTriState::True
-                            } else {
-                                AriaTriState::False
-                            })
-                        }),
-                )
+                .aria(AriaProps::new().role(AriaRole::Option).selected(move || {
+                    Some(if is_active.get() {
+                        AriaTriState::True
+                    } else {
+                        AriaTriState::False
+                    })
+                }))
                 .with(
                     InteractionProps::new()
                         .disabled(move || is_disabled.get())
@@ -189,9 +184,8 @@ pub fn build_palette_listbox(
                 })
                 .on_press(move |_| {
                     let action = untrack(|| {
-                        items_copy.with(|all| {
-                            state.with_mut(|s| s.activate_filtered(all, filtered_idx))
-                        })
+                        items_copy
+                            .with(|all| state.with_mut(|s| s.activate_filtered(all, filtered_idx)))
                     });
                     if let CommandPaletteAction::Execute(orig_idx) = action {
                         let _ = execute_orig_index.try_call(orig_idx);
