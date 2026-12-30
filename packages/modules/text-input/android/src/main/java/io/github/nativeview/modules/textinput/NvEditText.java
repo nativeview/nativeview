@@ -150,7 +150,7 @@ final class NvEditText extends EditText {
         pendingKeyboard = false;
         post(() -> {
             final InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
-            if (keyboard != null && isFocused()) keyboard.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT);
+            if (keyboard != null && isFocused()) keyboard.showSoftInput(this, 0);
         });
     }
 
