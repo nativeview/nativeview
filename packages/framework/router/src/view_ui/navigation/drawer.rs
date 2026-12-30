@@ -353,16 +353,19 @@ impl View for DrawerNavigator {
                         .width_px(g.width)
                         .background(use_theme_values().color(nativeview_abi::SemanticColor::Card))
                         .z_index(if g.kind == DrawerType::Back { 0 } else { 3 });
-                    if docked.get() {
-                        if g.right {
-                            style.inset_right_px(0.)
-                        } else {
-                            style.inset_left_px(0.)
-                        }
+                    // Layout events report the untransformed origin. Anchor the
+                    // panel where its children take input and move only the
+                    // remaining distance while the drawer is in flight.
+                    let (style, anchor) = if g.right {
+                        (style.inset_right_px(0.), bounds.get().1 - g.width)
                     } else {
+                        (style.inset_left_px(0.), 0.)
+                    };
+                    let offset = g.panel_x - anchor;
+                    if offset == 0. {
                         style
-                            .inset_left_px(0.)
-                            .transform(Transform2D::translate(g.panel_x, 0.))
+                    } else {
+                        style.transform(Transform2D::translate(offset, 0.))
                     }
                 })
                 .child(Panel {

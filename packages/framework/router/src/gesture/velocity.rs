@@ -1,104 +1,143 @@
-//! Velocity of a navigation drag along one axis, in logical pixels per second.
-
+//! Directional velocity in logical pixels per second. Hardware samples can
+//! arrive in bursts and several positions can share one host timestamp.
 use nativeview_physics::VelocityTrackerConfig;
+
+const DRAG: VelocityTrackerConfig = VelocityTrackerConfig::DRAG;
+const MIN_US: u64 = DRAG.min_dt_ms.as_u64() * 1_000;
+const WINDOW_US: u64 = DRAG.pause_reset_ms.as_u64() * 1_000;
+// One mark per resolvable interval, including the ends of the window.
+const CAPACITY: usize = (WINDOW_US.div_ceil(MIN_US) as usize + 1).next_power_of_two();
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct Mark {
+    pos: f32,
+    us: u64,
+}
+
+impl Mark {
+    fn speed_from(self, from: Self) -> f32 {
+        let span = self.us - from.us;
+        if span == 0 {
+            return 0.;
+        }
+        let distance = f64::from(self.pos) - f64::from(from.pos);
+        let speed = (distance * 1_000_000. / span.max(MIN_US) as f64) as f32;
+        speed.clamp(-DRAG.max_velocity, DRAG.max_velocity)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct DragVelocity {
-    // Hosts can deliver many coordinates with one timestamp. Only elapsed time
-    // advances the distance anchor, but every coordinate can reverse the drag.
-    anchor: f32,
-    anchor_us: u64,
-    // If the whole flick arrived in one end-stamped batch, its first
-    // coordinate alone cannot describe the travel since the press.
-    first_interval_us: u64,
+    // The press or turning point is exact. Subsequent marks are the first
+    // coordinates delivered in distinct time intervals, independent of how
+    // many samples the host drains together.
+    origin: Mark,
+    // Last coordinate sharing the press stamp, for comparing the ends of
+    // two coalesced groups without charging the first group's travel twice.
+    origin_tail: f32,
+    marks: [Mark; CAPACITY],
+    head: usize,
+    len: usize,
+    last_us: u64,
     pub(super) latest: f32,
     pub(super) speed: f32,
 }
 
 impl DragVelocity {
     pub(super) const fn new(position: f32, us: u64) -> Self {
-        Self { anchor: position, latest: position, anchor_us: us, first_interval_us: 0, speed: 0. }
+        Self {
+            origin: Mark { pos: position, us },
+            origin_tail: position,
+            marks: [Mark { pos: 0., us: 0 }; CAPACITY],
+            head: 0,
+            len: 0,
+            last_us: us,
+            latest: position,
+            speed: 0.,
+        }
     }
 
-    fn elapsed(&mut self, position: f32, us: u64) -> Option<u64> {
-        let elapsed = us.checked_sub(self.anchor_us)?;
-        if !position.is_finite() {
-            return None;
+    fn newest(&self) -> Mark {
+        if self.len == 0 {
+            self.origin
+        } else {
+            self.marks[(self.head + self.len - 1) % CAPACITY]
         }
-        if elapsed > VelocityTrackerConfig::DRAG.pause_reset_ms.as_u64() * 1_000 {
-            *self = Self::new(position, us);
-            return None;
-        }
-        Some(elapsed)
     }
 
-    /// Measure a lift from the newest coordinate. Charging a coalesced
-    /// batch to the short time since its end would invent a fling.
-    pub(super) fn lift(&mut self, position: f32, us: u64, flipped: bool) {
-        let Some(elapsed) = self.elapsed(position, us) else { return };
-        let config = VelocityTrackerConfig::DRAG;
-        let minimum = config.min_dt_ms.as_u64() * 1_000;
-        let sign = if flipped { -1. } else { 1. };
-        if self.first_interval_us > 0 && self.latest != self.anchor {
-            let tail = (self.latest - self.anchor) * sign;
-            self.speed = (self.speed + tail * 1_000_000. / self.first_interval_us as f32)
-                .clamp(-config.max_velocity, config.max_velocity);
+    fn record(&mut self, next: Mark) {
+        if next.us - self.newest().us < MIN_US {
+            return;
         }
-        if self.speed != 0. {
-            let step = (position - self.latest) * sign;
-            // Less than one reliable sample of additional travel in the same
-            // direction cannot replace the measured velocity. A reversal can.
-            if step * self.speed >= 0. && step.abs() <= self.speed.abs() * minimum as f32 / 1_000_000. {
-                return;
+        while self.len > 0 && next.us - self.marks[self.head].us > WINDOW_US {
+            self.head = (self.head + 1) % CAPACITY;
+            self.len -= 1;
+            if self.len == 0 {
+                // A more recent move within the last batch can still be in
+                // the window even when its first coordinate has expired.
+                self.origin = Mark { pos: self.latest, us: self.last_us };
+                self.origin_tail = self.latest;
             }
-            self.anchor = self.latest;
         }
-        let interval = if elapsed == 0 { 0 } else { elapsed.max(minimum) };
-        self.measure(position, us, flipped, interval);
+        self.marks[(self.head + self.len) % CAPACITY] = next;
+        self.len += 1;
+    }
+
+    /// Retire the entire old direction before considering elapsed time. Even
+    /// two events with the same timestamp can establish a turning point.
+    fn accept(&mut self, next: Mark) -> bool {
+        if !next.pos.is_finite() || next.us < self.last_us {
+            return false;
+        }
+        if next.us - self.last_us > WINDOW_US {
+            *self = Self::new(next.pos, next.us);
+            return false;
+        }
+        if (next.pos - self.latest) * (self.latest - self.origin.pos) < 0. {
+            *self = Self::new(self.latest, self.last_us);
+        }
+        true
     }
 
     pub(super) fn sample(&mut self, position: f32, us: u64, flipped: bool) {
-        if let Some(elapsed) = self.elapsed(position, us) {
-            self.measure(position, us, flipped, elapsed);
+        let next = Mark { pos: position, us };
+        if !self.accept(next) || position == self.latest {
+            return;
         }
+        if us == self.origin.us {
+            self.origin_tail = position;
+        }
+        self.record(next);
+        self.latest = position;
+        self.last_us = us;
+        let speed = if self.len >= 2 {
+            self.newest().speed_from(self.marks[self.head])
+        } else {
+            self.newest().speed_from(self.origin)
+        };
+        self.speed = if flipped { -speed } else { speed };
     }
 
-    fn measure(&mut self, position: f32, us: u64, flipped: bool, elapsed: u64) {
-        let config = VelocityTrackerConfig::DRAG;
-        let grouped = self.latest != self.anchor;
-        // A stationary lift preserves measured momentum. If all the movement
-        // shared the press timestamp, this can be the first measurable interval.
-        if position == self.latest && (!grouped || self.speed != 0.) {
+    pub(super) fn lift(&mut self, position: f32, us: u64, flipped: bool) {
+        let end = Mark { pos: position, us };
+        if !self.accept(end) {
             return;
         }
-
-        let sign = if flipped { -1. } else { 1. };
-        let step = (position - self.latest) * sign;
-        let reversed = step * self.speed < 0. || step * (self.latest - self.anchor) * sign < 0.;
-        if reversed {
-            // Start the new direction at the turning point, including when that
-            // point and the reversal are in the same timestamp group.
-            self.speed = 0.;
-            self.first_interval_us = 0;
-            self.anchor = self.latest;
+        // Two independent motion marks already describe the release. On
+        // shorter traces, the lift can supply the only complete interval.
+        if self.len < 2 {
+            let speed = if self.len == 1 && us - self.newest().us < MIN_US {
+                // The lift shares the final interval. Compare like endpoints
+                // of the two groups, in addition to the first-to-first slope.
+                let tail = Mark { pos: self.latest, us: self.last_us };
+                tail.speed_from(Mark { pos: self.origin_tail, us: self.origin.us })
+            } else {
+                end.speed_from(self.origin)
+            };
+            if speed.abs() > self.speed.abs() {
+                self.speed = if flipped { -speed } else { speed };
+            }
         }
         self.latest = position;
-        if elapsed == 0 {
-            return;
-        }
-        self.first_interval_us = if !grouped && !reversed && self.speed == 0. { elapsed } else { 0 };
-        let distance = (position - self.anchor) * sign;
-        let instantaneous = (distance * 1_000_000. / elapsed as f32)
-            .clamp(-config.max_velocity, config.max_velocity);
-        // A host can stamp a group at its end, making that first sample
-        // only a fraction of a complete interval. The next interval has
-        // the complete displacement between two distinct timestamp anchors.
-        self.speed = if self.speed == 0. || grouped {
-            instantaneous
-        } else {
-            config.alpha * instantaneous + (1. - config.alpha) * self.speed
-        };
-        self.anchor = position;
-        self.anchor_us = us;
     }
 }

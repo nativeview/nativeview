@@ -107,3 +107,59 @@ fn a_sidebar_leaves_room_for_the_page() {
         assert!((page.x - expected).abs() < 1. && (page.width - (width - expected)).abs() < 1., "{width}: {page:?}");
     }
 }
+
+/// The viewport reported to a child is its resting rectangle. The transform
+/// accounts only for the part of the trip that remains.
+#[test]
+fn the_drawer_layout_anchor_and_slide_agree_on_every_frame() {
+    use nativeview_tables::tables::Transform;
+    for edge in [DrawerEdge::Leading, DrawerEdge::Trailing] {
+        for rtl in [false, true] {
+            for kind in [DrawerType::Front, DrawerType::Back, DrawerType::Slide] {
+                let slot = Rc::new(Cell::new(None));
+                let out = slot.clone();
+                let mut s = ReactiveSurface::new(SID, move || {
+                    DrawerNavigator::new(LazyChildren::new(move || {
+                        out.set(try_use_drawer());
+                        Text("Panel")
+                    }), Text("Content"))
+                        .drawer_width_px(300.)
+                        .drawer_type(kind)
+                        .edge(edge)
+                        .rtl(rtl)
+                });
+                let mut screen = HeadlessBackend::new();
+                screen.set_viewport(SID, Viewport { width: 400., height: 640., scale_factor: 1. });
+                s.commit_to(FrameId(1), &mut screen).expect("mount");
+                layout(&mut s, "nv-drawer", 400.);
+                s.commit_to(FrameId(2), &mut screen).expect("measure");
+                let drawer = slot.get().expect("drawer");
+                let panel = mounted_node(&s, "nv-drawer-panel");
+                let right = (edge == DrawerEdge::Trailing) ^ rtl;
+                let anchor = if right { 100. } else { 0. };
+                let mut frames = [0; 2];
+                for frame in 3..123 {
+                    if frame == 3 { assert!(s.run_in_runtime(|| drawer.open())); }
+                    if frame == 63 { assert!(s.run_in_runtime(|| drawer.close())); }
+                    s.tick(frame * 16);
+                    s.commit_to(FrameId(frame), &mut screen).expect("frame");
+                    let fraction = s.run_in_runtime(|| drawer.progress());
+                    if fraction == 0. { continue }
+                    if fraction < 1. { frames[usize::from(frame >= 63)] += 1; }
+                    let rect = screen.layout_of(panel).expect("visible panel");
+                    let dx = s.store().try_row::<Transform>(panel).map_or(0., |r| r.translate_x());
+                    let expected = match kind {
+                        DrawerType::Back => anchor,
+                        _ if right => 400. - 300. * fraction,
+                        _ => 300. * (fraction - 1.),
+                    };
+                    assert!((rect.x + dx - expected).abs() < 0.001, "{edge:?} rtl={rtl} {kind:?}");
+                    assert_eq!(rect.x, anchor, "{edge:?} rtl={rtl} {kind:?}");
+                    if fraction == 1. { assert_eq!(dx, 0.); }
+                }
+                assert!(frames.iter().all(|n| *n > 1), "{frames:?}");
+                assert!(!s.run_in_runtime(|| drawer.is_open()));
+            }
+        }
+    }
+}

@@ -213,26 +213,92 @@ fn menu_paint_order_controls_the_back_key() {
     }
 }
 
+fn directional_drawer(rtl: bool, edge: DrawerEdge, width: f32, panel: impl View + 'static) -> impl View {
+    use nativeview_interop::traits::{Locale, TraitOverrides};
+    use nativeview_view::TraitScope;
+    let drawer = DrawerNavigator::new(panel, page("main"))
+        .edge(edge).drawer_width_px(width).reduced_motion(true);
+    let language = if rtl { "ar" } else { "en" };
+    TraitScope::new(TraitOverrides::new().with::<Locale>(Locale::new(language)), AnyView::new(drawer))
+}
+
 #[test]
 fn the_open_drawer_panel_allows_its_own_page_to_swipe() {
-    for routed in [false, true] {
-        let app = App::default();
-        let out = app.clone();
-        let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-            let drawer = out.drawer.clone();
-            DrawerNavigator::new(
-                LazyChildren::new(move || {
-                    drawer.set(try_use_drawer());
-                    out.page(if routed { Host::Router } else { Host::Signal }, ())
-                }),
-                page("main"),
-            ).drawer_width_px(300.).reduced_motion(true)
-        });
-        let _runtime = surface.runtime().enter();
-        let mut h = Hand::new(runtime(surface), NV_POINTER_TYPE_TOUCH);
-        app.open_panel(&mut h);
-        h.swipe([6., 80., 206.], 200.);
-        assert_eq!(app.backs(), 1, "routed={routed}");
-        assert!(app.drawer.get().expect("panel").is_open());
+    let mut failures = Vec::new();
+    for rtl in [false, true] {
+        for edge in [DrawerEdge::Leading, DrawerEdge::Trailing] {
+            for width in [300., 372., 400.] {
+                for host in [Host::Signal, Host::Router] {
+                    for flick in [false, true] {
+                        let app = App::default();
+                        let out = app.clone();
+                        let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                            let drawer = out.drawer.clone();
+                            directional_drawer(rtl, edge, width, LazyChildren::new(move || {
+                                drawer.set(try_use_drawer());
+                                out.page(host, ())
+                            }))
+                        });
+                        let _runtime = surface.runtime().enter();
+                        let mut h = Hand::new(runtime(surface), NV_POINTER_TYPE_TOUCH);
+                        app.open_panel(&mut h);
+                        let drawer = app.drawer.get().expect("panel");
+                        let right = (edge == DrawerEdge::Trailing) ^ rtl;
+                        let left = if right { 400. - width } else { 0. };
+                        let x = |dx: f32| left + if rtl { width - 6. - dx } else { 6. + dx };
+                        let distance = if flick { 32. } else { width * 0.5 };
+                        h.down((x(0.), 200.));
+                        if !flick { h.ms += 450 }
+                        h.drag((x(distance), 200.));
+                        if !flick { h.ms += 120 }
+                        h.up((x(distance), 200.));
+                        h.frames(60);
+                        if app.backs() != 1 || !drawer.is_open() {
+                            failures.push((rtl, edge, width, host, flick, app.backs(), drawer.is_open()));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{} failures of 48: {failures:?}", failures.len());
+}
+
+/// Exercise the drawer's own contact without an inner handler. Opening and
+/// closing must move the same distance at both physical edges.
+#[test]
+fn opening_and_closing_a_drawer_track_the_same_physical_edge() {
+    for rtl in [false, true] {
+        for edge in [DrawerEdge::Leading, DrawerEdge::Trailing] {
+            for width in [300., 372., 400.] {
+                let slot = Rc::new(Cell::new(None));
+                let out = slot.clone();
+                let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                    directional_drawer(rtl, edge, width, LazyChildren::new(move || {
+                        out.set(try_use_drawer());
+                        page("panel")
+                    }))
+                });
+                let _runtime = surface.runtime().enter();
+                let mut h = Hand::new(runtime(surface), NV_POINTER_TYPE_TOUCH);
+                let drawer = slot.get().expect("drawer");
+                let right = (edge == DrawerEdge::Trailing) ^ rtl;
+                let x = |d: f32| if right { 394. - d } else { 6. + d };
+                h.down((x(0.), 200.));
+                h.drag((x(width / 2.), 200.));
+                assert_eq!(drawer.progress(), 0.5);
+                let half = drawer.geometry().expect("opening").panel_x;
+                assert_eq!(half, if right { 400. - width / 2. } else { -width / 2. });
+                h.up((x(width / 2.), 200.));
+                h.frames(2);
+                assert!(drawer.is_open());
+                h.down((x(width * 0.75), 200.));
+                h.drag((x(width * 0.25), 200.));
+                assert_eq!(drawer.geometry().expect("closing").panel_x, half);
+                h.up((x(width * 0.25), 200.));
+                h.frames(2);
+                assert!(!drawer.is_open());
+            }
+        }
     }
 }
