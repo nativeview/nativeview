@@ -164,9 +164,10 @@ fn verify(name: &str, size: f32, shape: &BoxShape, widths: [f32; 4]) {
 }
 
 /// For the mixed pen, use the known bottom arcs and analytically intersect the bow-tie
-/// diagonals. The other edges carry a unit circle. These fixtures have no concave joins.
+/// diagonals. Orient each segment with the filled face on its right. The other
+/// edges carry a unit circle. These fixtures have no concave joins.
 fn mixed_pen(name: &str, edges: &[(Point, Point)]) -> Vec<(Point, Point, f64)> {
-    if name == "teardrop" {
+    if matches!(name, "teardrop" | "circle") {
         return edges
             .iter()
             .map(|&(p, q)| (p, q, if q.0 < p.0 { 12. } else { 1. }))
@@ -177,23 +178,25 @@ fn mixed_pen(name: &str, edges: &[(Point, Point)]) -> Vec<(Point, Point, f64)> {
     let cross = (b.0 * t, b.1 * t);
     vec![
         (a, cross, 1.),
-        (cross, b, 12.),
-        (b, c, 1.),
-        (c, cross, 1.),
+        (b, cross, 12.),
+        (c, b, 1.),
+        (cross, c, 1.),
         (cross, d, 12.),
         (d, a, 1.),
     ]
 }
 
-/// Exact distance to a finite segment in coordinates where the ellipse is a unit disk.
+/// In ellipse coordinates, the inward strip has unit depth and ends at the
+/// perpendiculars through the endpoints. No round caps reach the opposite lobe.
 fn in_pen((x, y): Point, a: Point, b: Point, ry: f64) -> bool {
     if y < a.1.min(b.1) - ry || y > a.1.max(b.1) + ry {
         return false;
     }
     let (u, v) = (x - a.0, (y - a.1) / ry);
     let (dx, dy) = (b.0 - a.0, (b.1 - a.1) / ry);
-    let t = ((u * dx + v * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
-    (u - t * dx).powi(2) + (v - t * dy).powi(2) <= 1.
+    let length2 = dx * dx + dy * dy;
+    let depth = dx * v - dy * u;
+    (0.0..=length2).contains(&(u * dx + v * dy)) && depth >= 0. && depth * depth <= length2
 }
 
 const TOP: [f32; 4] = [20., 0., 0., 0.];
@@ -260,6 +263,7 @@ fn wide_crescents_are_bounded_by_the_shifted_outline() {
 
 #[test]
 fn each_side_of_a_circle_reaches_the_translated_arc() {
+    verify("circle", 160., &circle_path(160), MIXED);
     for i in 0..4 {
         let mut w = [0.; 4];
         w[i] = 24.;

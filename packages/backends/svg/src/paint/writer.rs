@@ -254,6 +254,9 @@ pub(crate) fn write_rrect_subpath(
 
 pub(super) type Point = (f32, f32);
 
+/// Allow for accumulated rounding in relative path coordinates and layout translation.
+pub(super) fn roundoff((x, y): Point) -> f32 { x.abs().max(y.abs()) * (4. * f32::EPSILON) }
+
 fn split([start, c1, c2, end]: [Point; 4], t: f32) -> [[Point; 4]; 2] {
     let at = |a: Point, b: Point| (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
     let (a, m, d) = (at(start, c1), at(c1, c2), at(c2, end));
@@ -381,19 +384,28 @@ impl<'a> Contour<'a> {
     /// measurement. Keep the control polygons too, for the arc-length upper bound.
     pub fn pieces(self, mut visit: impl FnMut(PathVerb, [Point; 4])) {
         let (mut start, mut cur) = ((0., 0.), (0., 0.));
+        let mut snap = 0_f32;
         self.emit(|v| {
+            // Snap the authored endpoint before subdivision. Otherwise the tiny
+            // closing chord gets its own normal and can even cross the first chord.
+            let mut endpoint = |p: Point| {
+                snap = snap.max(roundoff(p));
+                if (start.0 - p.0).hypot(start.1 - p.1) < snap { start } else { p }
+            };
             let end = match v {
-                PathVerb::MoveTo(x, y) => { start = (x, y); cur = start; start }
-                PathVerb::LineTo(x, y) => (x, y),
+                PathVerb::MoveTo(x, y) => { start = (x, y); cur = start; snap = roundoff(start).max(1e-4); start }
+                PathVerb::LineTo(x, y) => endpoint((x, y)),
                 PathVerb::Close => start,
                 PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-                    monotone([cur, (c1x, c1y), (c2x, c2y), (x, y)], |curve| subdivide(curve, 6, &mut |p| {
+                    let end = endpoint((x, y));
+                    monotone([cur, (c1x, c1y), (c2x, c2y), end], |curve| subdivide(curve, 6, &mut |p| {
                         visit(PathVerb::LineTo(p[3].0, p[3].1), p);
                     }));
-                    cur = (x, y);
+                    cur = end;
                     return;
                 }
             };
+            let v = if matches!(v, PathVerb::LineTo(..)) { PathVerb::LineTo(end.0, end.1) } else { v };
             visit(v, [cur, cur, end, end]);
             cur = end;
         });

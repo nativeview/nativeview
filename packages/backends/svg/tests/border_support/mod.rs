@@ -26,8 +26,8 @@ pub(crate) struct Case {
     pub(crate) style: BorderStyle,
     pub(crate) shift: f32,
     pub(crate) origin: (f32, f32),
-    /// How far down a long page the box is.
-    pub(crate) down: f32,
+    /// Scroll the box back into view without changing its layout coordinates.
+    pub(crate) scroll: (f32, f32),
 }
 
 pub(crate) struct Shot {
@@ -63,7 +63,7 @@ impl Case {
             style: BorderStyle::Solid,
             shift: 0.,
             origin: (PAD as f32, PAD as f32),
-            down: 0.,
+            scroll: (0., 0.),
         }
     }
 
@@ -84,8 +84,8 @@ impl Case {
         let node = tx.create();
         tx.edit::<Layout>(node)
             .position(Position::Absolute)
-            .inset_left(Length::points(self.origin.0))
-            .inset_top(Length::points(self.origin.1 + self.down))
+            .inset_left(Length::points(self.origin.0 + self.scroll.0))
+            .inset_top(Length::points(self.origin.1 + self.scroll.1))
             .width(Length::points(self.size.0))
             .height(Length::points(self.size.1));
         let mut sides = BoxBorders::EMPTY;
@@ -100,8 +100,8 @@ impl Case {
             .corner_curve(self.curve)
             .border_shape(shape.as_ref())
             .box_borders(Some(&sides));
-        if self.shift != 0. || self.down != 0. {
-            tx.edit::<Transform>(node).translate_x(self.shift).translate_y(self.shift - self.down);
+        if self.shift != 0. || self.scroll != (0., 0.) {
+            tx.edit::<Transform>(node).translate_x(self.shift - self.scroll.0).translate_y(self.shift - self.scroll.1);
         }
         tx.set_children(NodeId::ROOT, &[node]);
         tx.commit_into(&mut changes);

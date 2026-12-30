@@ -60,7 +60,7 @@ fn borders_far_down_a_page_look_like_those_at_its_top() {
     for shape in [l_shape(), BoxShape::regular_polygon(6, 10.), BoxShape::ellipse(50., 50., 50., 50.)] {
         for widths in [[0., 0., 0., 3.], [4., 0., 2., 1.]] {
             let top = Case::shape(100., 100., shape.clone(), widths);
-            let far = Case { down: 40_000., ..Case::shape(100., 100., shape.clone(), widths) }.shoot();
+            let far = Case { scroll: (0., 40_000.), ..Case::shape(100., 100., shape.clone(), widths) }.shoot();
             let off = difference(&top.shoot(), &far);
             assert!(off <= 72, "{shape:?} {widths:?}: {off}\n{}", far.svg);
         }
@@ -498,5 +498,42 @@ fn nested_cubic_rings_keep_their_winding_and_reuse_the_first_export() {
         assert_eq!(shot.alpha(500, 0), 255);
         assert_eq!(shot.alpha(500, 1000), 0);
         assert_eq!(shot.alpha(0, 0), 0);
+    }
+}
+
+#[test]
+fn reflex_join_crossing_an_axis_uses_both_ellipses_in_either_winding() {
+    let [a, b] = [
+        "M0 0H44L80 96L116 0H160V160H0Z",
+        "M0 0V160H160V0H116L80 96L44 0Z",
+    ].map(|d| Case::shape(160., 160., BoxShape::from_svg_path(d), [24., 6., 2., 12.]).shoot());
+    assert!(difference(&a, &b) <= 1);
+    // The two flanks meet below the tip with a 24px vertical radius.
+    for x in 79..=80 {
+        assert_eq!(a.alpha(x, 118), 255);
+        assert_eq!(a.alpha(x, 120), 0);
+    }
+}
+
+#[test]
+fn stacked_bars_keep_their_own_widths_in_both_directions() {
+    let path = "M0 0H160V50H0Z M0 54V104H160V54Z M0 110H160V160H0Z";
+    for widths in [[1., 1., 24., 1.], [24., 1., 1., 1.]] {
+        let shot = Case::shape(160., 160., BoxShape::from_svg_path(path), widths).shoot();
+        for top in [0, 54, 110] {
+            for x in 1..159 {
+                assert_eq!(shot.column(x, top..top + 25), widths[0]);
+                assert_eq!(shot.column(x, top + 25..top + 50), widths[2]);
+            }
+        }
+    }
+}
+
+#[test]
+fn nonfinite_widths_leave_no_trace_in_the_other_sides() {
+    let render = |w| Case::shape(100., 100., l_shape(), [w, 24., 1., 1.]).shoot();
+    let reference = render(0.);
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert_eq!(difference(&render(invalid), &reference), 0);
     }
 }
