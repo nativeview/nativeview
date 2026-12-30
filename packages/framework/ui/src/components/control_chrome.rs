@@ -22,14 +22,18 @@ use crate::components::tooltip::{TooltipTriggerContext, apply_tooltip_disabled_p
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::{Theme, cached_theme_style, ui_preset_key, use_theme};
 
-/// Effective RTL: an explicit `direction` prop wins over the ambient [`Locale`].
+/// The direction in which people read a component: its own `direction` if it has one, or else that of the ambient [`Locale`].
+///
+/// A component with an order from start to end sets this on its outermost node. Reversing its rows instead would turn them
+/// round twice in an app that sets a direction itself.
+pub fn use_reading_direction(direction: Option<LayoutDirection>) -> LayoutDirection {
+    let is_rtl = use_trait::<Locale>().is_rtl();
+    direction.unwrap_or(if is_rtl { LayoutDirection::Rtl } else { LayoutDirection::Ltr })
+}
+
+/// Whether people read a component from right to left. See [`use_reading_direction`].
 pub fn use_is_rtl(direction: Option<LayoutDirection>) -> bool {
-    let ambient = use_trait::<Locale>().is_rtl();
-    match direction {
-        Some(LayoutDirection::Rtl) => true,
-        Some(LayoutDirection::Ltr) => false,
-        None => ambient,
-    }
+    use_reading_direction(direction).is_rtl()
 }
 
 /// Dynamic-Type-scaled slider geometry.

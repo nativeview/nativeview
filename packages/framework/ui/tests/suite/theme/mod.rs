@@ -7,6 +7,7 @@ mod contrast;
 mod dynamic_type_reflow;
 mod keyboard;
 mod platform_look;
+mod reading_direction;
 mod safe_area;
 #[cfg(all(feature = "overlays", feature = "motion"))]
 mod recipe_controls;

@@ -19,7 +19,7 @@ use crate::components::cell_paint_grid::state::{
     CellPaintTone, use_cell_paint_grid,
 };
 use crate::components::interactive::{InteractionProps, use_instance_id, with_pressable_states};
-use crate::parts::use_is_rtl;
+use crate::parts::{use_is_rtl, use_reading_direction};
 use crate::theme::use_theme;
 
 /// Context passed to a custom [`CellPaintGrid`] `render_cell` callback.
@@ -251,6 +251,7 @@ pub fn CellPaintGrid(
         .style(move || {
             let t = use_theme();
             TypedStyle::new()
+                .direction(use_reading_direction(dir_copy.get()))
                 .flex_direction(FlexDirection::Column)
                 .gap(2.0)
                 .width_pct(100.0)
@@ -264,14 +265,9 @@ pub fn CellPaintGrid(
     if !col_hdrs.is_empty() {
         let mut hdr_row = Node::new()
             .aria(AriaProps::new().role(AriaRole::Row))
-            .style(move || {
-                let is_rtl = use_is_rtl(dir_copy.get());
+            .style(|| {
                 TypedStyle::new()
-                    .flex_direction(if is_rtl {
-                        FlexDirection::RowReverse
-                    } else {
-                        FlexDirection::Row
-                    })
+                    .flex_direction(FlexDirection::Row)
                     .gap(2.0)
                     .width_pct(100.0)
             });
@@ -402,14 +398,9 @@ pub fn CellPaintGrid(
     for r in 0..row_count {
         let mut row_node = Node::new()
             .aria(AriaProps::new().role(AriaRole::Row))
-            .style(move || {
-                let is_rtl = use_is_rtl(dir_copy.get());
+            .style(|| {
                 TypedStyle::new()
-                    .flex_direction(if is_rtl {
-                        FlexDirection::RowReverse
-                    } else {
-                        FlexDirection::Row
-                    })
+                    .flex_direction(FlexDirection::Row)
                     .gap(2.0)
                     .width_pct(100.0)
             });

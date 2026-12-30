@@ -170,11 +170,7 @@ pub fn render_time_grid_view(
     let mut headers_inner = Node::new().style(move || {
         let t = use_theme();
         TypedStyle::new()
-            .flex_direction(if is_rtl {
-                FlexDirection::RowReverse
-            } else {
-                FlexDirection::Row
-            })
+            .flex_direction(FlexDirection::Row)
             .flex_grow(1.0)
             .min_width_px(0.0)
             .gap(t.spacing.xs)
@@ -331,11 +327,7 @@ pub fn render_time_grid_view(
         .style(move || {
             let t = use_theme();
             TypedStyle::new()
-                .flex_direction(if is_rtl {
-                    FlexDirection::RowReverse
-                } else {
-                    FlexDirection::Row
-                })
+                .flex_direction(FlexDirection::Row)
                 .flex_grow(1.0)
                 .min_width_px(0.0)
                 .gap(t.spacing.xs)

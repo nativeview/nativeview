@@ -28,7 +28,7 @@ use crate::components::schedule::types::{
 use crate::components::schedule::views_extra::{
     render_agenda_view, render_month_view, render_overflow_popover,
 };
-use crate::parts::use_is_rtl;
+use crate::parts::{use_is_rtl, use_reading_direction};
 use crate::theme::use_theme;
 
 /// Context passed to a custom [`TimeGridScheduleView`] `render_event` callback.
@@ -275,6 +275,7 @@ pub fn TimeGridScheduleView(
             let t = use_theme();
             TypedStyle::new()
                 .position(Position::Relative)
+                .direction(use_reading_direction(dir_copy.get()))
                 .flex_direction(FlexDirection::Column)
                 .width_pct(100.0)
                 .min_width_px(0.0)

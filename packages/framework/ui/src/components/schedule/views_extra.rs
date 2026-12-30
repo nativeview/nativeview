@@ -75,11 +75,7 @@ pub fn render_month_view(
             .style(move || {
                 let t = use_theme();
                 TypedStyle::new()
-                    .flex_direction(if is_rtl {
-                        FlexDirection::RowReverse
-                    } else {
-                        FlexDirection::Row
-                    })
+                    .flex_direction(FlexDirection::Row)
                     .gap(t.spacing.xs)
                     .width_pct(100.0)
             });

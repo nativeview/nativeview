@@ -58,6 +58,7 @@ pub use nativeview_timer::{now_ms, sleep_ms};
 pub use crate::components::control_chrome::{
     SliderMetrics, compact_toggle_chip, compact_toolbar_button, slider_fill_style,
     slider_rail_style, slider_thumb_style, slider_track_style, use_is_rtl,
+    use_reading_direction,
 };
 pub use crate::components::feedback::tooltip::{
     TooltipTriggerContext, apply_tooltip_disabled_pointer_events, merge_aria_describedby,

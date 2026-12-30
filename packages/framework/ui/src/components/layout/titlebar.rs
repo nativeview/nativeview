@@ -15,13 +15,14 @@ use nativeview_interop::traits::{
 };
 use nativeview_reactive::{untrack, Callback, CopyProp, StoredValue};
 use nativeview_style::TypedStyle;
+use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AlignSelf, AriaRole, Display, Interaction, UserSelect};
 use nativeview_view::{
     component, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp,
     TraitValueScope, View,
 };
 
-use crate::parts::{compact_toolbar_button, use_is_rtl};
+use crate::parts::{compact_toolbar_button, use_is_rtl, use_reading_direction};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
@@ -192,13 +193,9 @@ pub fn WindowTitlebar(
 
     let mut content_row = Node::new().style(move || {
         let theme = use_theme();
-        let rtl = use_is_rtl(None);
         TypedStyle::new()
-            .flex_direction(if rtl {
-                FlexDirection::RowReverse
-            } else {
-                FlexDirection::Row
-            })
+            .direction(use_reading_direction(None))
+            .flex_direction(FlexDirection::Row)
             .flex_grow(1.0)
             .min_width_px(0.0)
             .align_self(AlignSelf::Stretch)
@@ -237,6 +234,8 @@ pub fn WindowTitlebar(
                 theme.spacing.xs,
             );
             TypedStyle::new()
+                // The system decides on which side its buttons are, and not the direction of the language.
+                .direction(LayoutDirection::Ltr)
                 .flex_direction(if show_controls && controls_left {
                     FlexDirection::RowReverse
                 } else {
@@ -268,6 +267,8 @@ pub fn WindowTitlebar(
             .style(move || {
                 let theme = use_theme();
                 let mut st = TypedStyle::new()
+                    // Systems have these in the order of the language, too.
+                    .direction(use_reading_direction(None))
                     .flex_row()
                     .gap(theme.spacing.xs)
                     .align_items(FlexAlign::Center);
