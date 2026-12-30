@@ -184,23 +184,35 @@ impl ActionFormState {
 
     /// Once an array owns a path, stale indices can never fall back to scalar storage.
     pub fn ensure(&mut self, name: &str) -> Option<&mut Field> {
-        let id = self.token();
-        let (fields, key) = if let Some((arr, idx, sub)) = parse_array_path(name)
-            && let Some(array) = self.arrays.iter_mut().find(|a| a.name == arr)
-        {
-            (&mut array.rows.get_mut(idx)?.fields, sub)
-        } else {
-            (&mut self.fields, name)
-        };
-        if let Some(i) = fields.iter().position(|f| f.name == key) {
-            return fields.get_mut(i);
-        }
-        fields.push(Field {
-            id,
-            name: key.to_owned(),
-            ..Field::default()
+        let array_loc = parse_array_path(name).and_then(|(arr, idx, sub)| {
+            let a_idx = self.arrays.iter().position(|a| a.name == arr)?;
+            Some((a_idx, idx, sub))
         });
-        fields.last_mut()
+        if let Some((a_idx, idx, sub)) = array_loc {
+            let row = self.arrays[a_idx].rows.get(idx)?;
+            if let Some(pos) = row.fields.iter().position(|f| f.name == sub) {
+                return self.arrays[a_idx].rows[idx].fields.get_mut(pos);
+            }
+            let id = self.token();
+            let fields = &mut self.arrays[a_idx].rows[idx].fields;
+            fields.push(Field {
+                id,
+                name: sub.to_owned(),
+                ..Field::default()
+            });
+            fields.last_mut()
+        } else {
+            if let Some(pos) = self.fields.iter().position(|f| f.name == name) {
+                return self.fields.get_mut(pos);
+            }
+            let id = self.token();
+            self.fields.push(Field {
+                id,
+                name: name.to_owned(),
+                ..Field::default()
+            });
+            self.fields.last_mut()
+        }
     }
 
     pub fn remove(&mut self, id: u64) -> Option<Field> {
@@ -262,6 +274,7 @@ impl ActionFormState {
             if let Some(f) = row.fields.iter_mut().find(|f| f.name == sub) {
                 if f.value.is_none() {
                     f.value = Some((value.clone(), value));
+                    f.revision = f.revision.wrapping_add(1);
                     cancelled.extend(f.cancel());
                     f.async_error = None;
                 }

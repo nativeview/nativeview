@@ -55,6 +55,10 @@ where
     P::Error: DomainStatus + core::fmt::Debug,
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
+    pub(super) fn has_controller(self) -> bool {
+        self.prepare.try_with(Option::is_some).unwrap_or(false)
+    }
+
     pub(super) fn submit(self, text: &str) {
         let Ok(prepare) = self.prepare.try_with(Clone::clone) else {
             return;

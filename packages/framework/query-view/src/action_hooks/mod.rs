@@ -12,11 +12,11 @@ use nativeview_query::{ActionKey, OptimisticDropGuard, OptimisticTx, Shared};
 use nativeview_reactive::{LocalSignal, StoredValue};
 use nativeview_rpc::{Action, CallReply, CborCodec, Procedure, RpcCodec, RpcError};
 
-use crate::bridge::{consume_bridge, ErasedQueryClient, QueryBridge};
+use crate::bridge::{ErasedQueryClient, QueryBridge, consume_bridge};
 
-pub use self::optimistic::{use_optimistic_action, UseOptimisticAction};
-pub(crate) use self::state::{EntityOptimisticDropGuard, PendingGuard};
+pub use self::optimistic::{UseOptimisticAction, use_optimistic_action};
 use self::state::ActionUiState;
+pub(crate) use self::state::{EntityOptimisticDropGuard, PendingGuard};
 
 pub(crate) type ActionOnSettledFn<A, O> = fn(&A, &O, &nativeview_query::EntityStore);
 
@@ -42,11 +42,13 @@ where
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
     #[inline]
-    fn track_clear_epoch(&self) -> u64 {
-        self.bridge.with(|b| {
-            b.clear_trigger().track();
-            b.client().clear_epoch()
-        })
+    fn track_clear_epoch(&self) -> Option<u64> {
+        self.bridge
+            .try_with(|b| {
+                b.clear_trigger().track();
+                b.client().clear_epoch()
+            })
+            .ok()
     }
 
     /// Returns `true` while one or more invocations of this action are in flight.
@@ -59,9 +61,18 @@ where
     /// (zero heap allocations).
     #[inline]
     pub fn pending_count(&self) -> u32 {
-        let cur_clear = self.track_clear_epoch();
+        let Some(cur_clear) = self.track_clear_epoch() else {
+            return 0;
+        };
         self.ui
-            .with(|st| if st.last_clear_epoch == cur_clear { st.pending_count } else { 0 })
+            .try_with(|st| {
+                if st.last_clear_epoch == cur_clear {
+                    st.pending_count
+                } else {
+                    0
+                }
+            })
+            .unwrap_or(0)
     }
 
     /// Returns `true` while one or more invocations scoped to `key` are in flight (zero heap
@@ -69,41 +80,51 @@ where
     #[inline]
     pub fn is_pending_key(&self, key: impl Into<ActionKey>) -> bool {
         let key = key.into();
-        let cur_clear = self.track_clear_epoch();
-        self.ui.with(|st| {
-            if st.last_clear_epoch != cur_clear {
-                return false;
-            }
-            st.keys
-                .iter()
-                .find(|e| e.key == key)
-                .is_some_and(|e| e.pending_count > 0)
-        })
+        let Some(cur_clear) = self.track_clear_epoch() else {
+            return false;
+        };
+        self.ui
+            .try_with(|st| {
+                if st.last_clear_epoch != cur_clear {
+                    return false;
+                }
+                st.keys
+                    .iter()
+                    .find(|e| e.key == key)
+                    .is_some_and(|e| e.pending_count > 0)
+            })
+            .unwrap_or(false)
     }
 
     /// Returns the most recent successful output of this action in the current session, if any.
     #[inline]
     pub fn data(&self) -> Option<Shared<P::Output>> {
-        let cur_clear = self.track_clear_epoch();
-        self.ui.with(|st| {
-            if st.last_clear_epoch != cur_clear {
-                return None;
-            }
-            st.data.as_ref().map(Shared::clone)
-        })
+        let cur_clear = self.track_clear_epoch()?;
+        self.ui
+            .try_with(|st| {
+                if st.last_clear_epoch != cur_clear {
+                    return None;
+                }
+                st.data.as_ref().map(Shared::clone)
+            })
+            .ok()
+            .flatten()
     }
 
     /// Returns the most recent RPC or transport error from this action in the current session, if
     /// any.
     #[inline]
     pub fn error(&self) -> Option<Shared<RpcError<P::Error>>> {
-        let cur_clear = self.track_clear_epoch();
-        self.ui.with(|st| {
-            if st.last_clear_epoch != cur_clear {
-                return None;
-            }
-            st.error.as_ref().map(Shared::clone)
-        })
+        let cur_clear = self.track_clear_epoch()?;
+        self.ui
+            .try_with(|st| {
+                if st.last_clear_epoch != cur_clear {
+                    return None;
+                }
+                st.error.as_ref().map(Shared::clone)
+            })
+            .ok()
+            .flatten()
     }
 
     /// Returns the most recent error recorded for `key` in the current session, if any (zero heap
@@ -111,16 +132,19 @@ where
     #[inline]
     pub fn error_for_key(&self, key: impl Into<ActionKey>) -> Option<Shared<RpcError<P::Error>>> {
         let key = key.into();
-        let cur_clear = self.track_clear_epoch();
-        self.ui.with(|st| {
-            if st.last_clear_epoch != cur_clear {
-                return None;
-            }
-            st.keys
-                .iter()
-                .find(|e| e.key == key)
-                .and_then(|e| e.error.as_ref().map(Shared::clone))
-        })
+        let cur_clear = self.track_clear_epoch()?;
+        self.ui
+            .try_with(|st| {
+                if st.last_clear_epoch != cur_clear {
+                    return None;
+                }
+                st.keys
+                    .iter()
+                    .find(|e| e.key == key)
+                    .and_then(|e| e.error.as_ref().map(Shared::clone))
+            })
+            .ok()
+            .flatten()
     }
 
     /// Clears the recorded error for `key` without affecting other keys or in-flight requests.
@@ -230,14 +254,21 @@ where
         P::Output: Clone,
         Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
     {
-        let bridge = self.bridge.with(Clone::clone);
-        let (client, mut pending_guard) = self.begin_pending_guard_for(key);
+        let Some(bridge) = self.try_bridge() else {
+            return Err(Shared::new(RpcError::Transport(
+                nativeview_rpc::TransportError::new("action scope disposed"),
+            )));
+        };
+        let (client, mut pending_guard) = self.begin_pending_guard_for(&bridge, key);
         let opt_handle = client.apply_optimistic(optimistic);
         if opt_handle.touched_count() > 0 {
             let _ = bridge.flush_dirty_slots();
         }
 
-        match client.execute_action_with_handle::<P>(&args, opt_handle).await {
+        match client
+            .execute_action_with_handle::<P>(&args, opt_handle)
+            .await
+        {
             Ok((reply, _refetch)) => {
                 pending_guard.finish_ok(Shared::new(reply.value.clone()));
                 Ok(reply)
@@ -254,9 +285,10 @@ where
     /// increments `pending_count` and `latest_seq`, and returns an RAII guard BEFORE spawning.
     pub(crate) fn begin_pending_guard_for(
         &self,
+        bridge: &QueryBridge,
         key: Option<ActionKey>,
     ) -> (ErasedQueryClient, PendingGuard<P::Output, P::Error>) {
-        let client = self.bridge.with(|b| b.client().clone());
+        let client = bridge.client().clone();
         let start_clear_epoch = client.clear_epoch();
         let ui = self.ui;
         let mut req_seq = 0u64;
@@ -282,8 +314,8 @@ where
         )
     }
 
-    pub(crate) fn bridge(&self) -> QueryBridge {
-        self.bridge.with(Clone::clone)
+    pub(crate) fn try_bridge(&self) -> Option<QueryBridge> {
+        self.bridge.try_with(Clone::clone).ok()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -304,7 +336,9 @@ where
         let res = if let Some(guard) = opt_guard.as_mut()
             && let Some(opt_handle) = guard.handle.take()
         {
-            client.execute_action_with_handle::<P>(&args, opt_handle).await
+            client
+                .execute_action_with_handle::<P>(&args, opt_handle)
+                .await
         } else {
             client.execute_action::<P>(&args).await
         };
@@ -365,8 +399,12 @@ where
     }
 
     /// Scoped variant of [`Self::run_optimistic`] tracking pending and error state under `key`.
-    pub fn run_optimistic_keyed<Opt>(&self, key: impl Into<ActionKey>, args: P::Args, optimistic: Opt)
-    where
+    pub fn run_optimistic_keyed<Opt>(
+        &self,
+        key: impl Into<ActionKey>,
+        args: P::Args,
+        optimistic: Opt,
+    ) where
         P::Output: Clone,
         Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
     {
@@ -377,8 +415,13 @@ where
     where
         Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
     {
-        let bridge = self.bridge.with(Clone::clone);
-        let (client, mut pending_guard) = self.begin_pending_guard_for(key);
+        let Some(bridge) = self.try_bridge() else {
+            return;
+        };
+        if !bridge.is_alive() {
+            return;
+        }
+        let (client, mut pending_guard) = self.begin_pending_guard_for(&bridge, key);
         let opt_handle = client.apply_optimistic(optimistic);
         if opt_handle.touched_count() > 0 {
             let _ = bridge.flush_dirty_slots();

@@ -10,20 +10,20 @@ use core::future::Future;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::rc::Rc;
 
+pub use nativeview_query::{DynTransport, ErasedQueryClient, erased_query_client_with_clock};
 use nativeview_query::{
     EntityId, EntityStore, OptimisticDropGuard, OptimisticTx, QueryHandle, QuerySlotId,
     RealtimeBridge, Shared, SlotTaskTable, SuspenseIdAllocator,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub use nativeview_query::{erased_query_client, erased_ssr_query_client};
-pub use nativeview_query::{erased_query_client_with_clock, DynTransport, ErasedQueryClient};
 use nativeview_reactive::{
-    notify_triggers, spawn_in_scope, try_use_context, ScopeId, SlotTriggerTable, StoredValue,
-    SurfaceWaker, Task, Trigger,
+    ScopeId, SlotTriggerTable, StoredValue, SurfaceWaker, Task, Trigger, notify_triggers,
+    spawn_in_scope, try_use_context,
 };
 use nativeview_rpc::{Action, CborCodec, Procedure, Query, RpcCodec};
 
-use crate::entities::bridge::{push_unique_trigger, EntityBridge, EntityRecordToken};
+use crate::entities::bridge::{EntityBridge, EntityRecordToken, push_unique_trigger};
 use crate::sleep::SleepHandle;
 
 pub use self::provider::QueryClientProvider;
@@ -224,6 +224,12 @@ impl QueryBridge {
         self.self_value
     }
 
+    /// Returns `true` while the owning [`QueryClientProvider`] is still mounted.
+    #[inline]
+    pub(crate) fn is_alive(&self) -> bool {
+        self.slots.borrow().alive
+    }
+
     /// Increments the active enabled-subscriber count for `slot`.
     pub(crate) fn inc_slot_enabled(&self, slot: QuerySlotId) {
         let mut slots = self.slots.borrow_mut();
@@ -317,7 +323,10 @@ impl QueryBridge {
     /// Spawns a future inside [`QueryClientProvider`]'s scope so leaf unmounts never cancel
     /// shared fetches or mutations while provider unmount cancels them cleanly.
     #[inline]
-    pub(crate) fn spawn_in_provider(&self, fut: impl Future<Output = ()> + 'static) -> Option<Task> {
+    pub(crate) fn spawn_in_provider(
+        &self,
+        fut: impl Future<Output = ()> + 'static,
+    ) -> Option<Task> {
         if !self.slots.borrow().alive {
             return None;
         }
@@ -361,11 +370,11 @@ impl QueryBridge {
         }) else {
             return;
         };
-        let prev = self
-            .slots
-            .borrow_mut()
-            .slot_tasks
-            .replace(handle, inv_ver, seq, task, clear_epoch);
+        let prev =
+            self.slots
+                .borrow_mut()
+                .slot_tasks
+                .replace(handle, inv_ver, seq, task, clear_epoch);
         if let Some(prev) = prev {
             prev.task.cancel();
         }

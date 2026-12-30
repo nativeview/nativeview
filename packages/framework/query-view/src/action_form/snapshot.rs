@@ -1,6 +1,6 @@
 //! Capture immutable wire data once. Only an unchanged registration can accept its reply.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use nativeview_reactive::Task;
 use nativeview_rpc::{DEFAULT_MAX_FORM_FIELDS, FormPairs};
@@ -36,7 +36,7 @@ pub(super) struct ValidationOutcome {
 }
 
 struct Check<'a> {
-    name: &'a str,
+    name: String,
     value: &'a str,
     validators: Vec<FieldValidatorFn>,
     async_error: Option<String>,
@@ -53,10 +53,10 @@ impl Validation<'_> {
             if let Some(message) = &error {
                 outcome
                     .sync_errors
-                    .push((check.name.to_owned(), message.clone()));
+                    .push((check.name.clone(), message.clone()));
             }
             if let Some(message) = error.or(check.async_error) {
-                outcome.all_errors.push((check.name.to_owned(), message));
+                outcome.all_errors.push((check.name, message));
             }
         }
         outcome
@@ -101,33 +101,18 @@ impl ActionFormState {
     }
 
     pub fn validation<'a>(&self, snap: &'a SubmittedSnapshot) -> Validation<'a> {
-        let mut seen = BTreeSet::new();
         let mut checks = Vec::new();
-        for (name, val) in snap.pairs.as_slice() {
-            let Some(f) = self.field(name) else { continue };
-            seen.insert(f.id);
-            let async_error = (snap.controlled || f.current() == val)
+        for (name, f) in self.named() {
+            let value = snap.pairs.get(name.as_ref()).unwrap_or("");
+            let async_error = (snap.controlled || f.current() == value)
                 .then(|| f.async_error.clone())
                 .flatten();
             if !f.validators.is_empty() || async_error.is_some() {
                 checks.push(Check {
-                    name,
-                    value: val,
+                    name: name.into_owned(),
+                    value,
                     validators: f.validators.clone(),
                     async_error,
-                });
-            }
-        }
-        for (name, stamp) in &snap.stamps {
-            if !seen.contains(&stamp.id)
-                && let Some(f) = self.by_id(stamp.id)
-                && !f.validators.is_empty()
-            {
-                checks.push(Check {
-                    name,
-                    value: "",
-                    validators: f.validators.clone(),
-                    async_error: None,
                 });
             }
         }
@@ -157,7 +142,9 @@ impl ActionFormState {
         let mut applied = Vec::new();
         let mut unknown = Vec::new();
         for (name, msg) in errors {
-            if name.is_empty() || snap.pairs.get(&name).is_none() {
+            if name.is_empty()
+                || (snap.pairs.get(&name).is_none() && !snap.stamps.contains_key(&name))
+            {
                 unknown.push(if name.is_empty() {
                     msg.clone()
                 } else {

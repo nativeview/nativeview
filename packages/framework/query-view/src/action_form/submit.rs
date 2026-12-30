@@ -197,17 +197,18 @@ where
     CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
 {
     fn reject(&self, settle: Option<Settle>, outcome: ValidationOutcome, message: Option<String>) {
-        let _ = self.ctrl.state.try_write(|st| {
-            st.apply_validation_errors(&outcome.sync_errors);
-            if let Some(msg) = &message {
-                st.form_error = Some(msg.clone());
-            }
-            st.record_rejection();
-        });
         if let Some(cb) = settle {
             cb(FormSettlement::Rejected {
                 fields: &outcome.all_errors,
                 message: message.as_deref(),
+            });
+        } else {
+            let _ = self.ctrl.state.try_write(|st| {
+                st.apply_validation_errors(&outcome.sync_errors);
+                if let Some(msg) = &message {
+                    st.form_error = Some(msg.clone());
+                }
+                st.record_rejection();
             });
         }
         if let Some(cb) = self.rejected {
@@ -301,7 +302,15 @@ where
         let on_error = self.error;
         let on_rejected = self.rejected;
         let action = ctrl.action;
-        let _ = state.try_write(ActionFormState::clear_errors);
+        let Some(bridge) = ctrl.action.try_bridge() else {
+            return;
+        };
+        if !bridge.is_alive() {
+            return;
+        }
+        if state.try_write(ActionFormState::clear_errors).is_err() {
+            return;
+        }
         let key = match &optimistic {
             Some(OnceOptimistic::Mode(FormOptimisticMode::DefaultOptimistic {
                 action_key,
@@ -309,9 +318,8 @@ where
             })) => Some(action_key(&typed_args)),
             _ => None,
         };
-        let bridge = ctrl.action.bridge();
         let entities = bridge.entity_store().clone();
-        let (client, pending_guard) = ctrl.action.begin_pending_guard_for(key);
+        let (client, pending_guard) = ctrl.action.begin_pending_guard_for(&bridge, key);
         let req_seq = pending_guard.req_seq;
         let start_clear_epoch = pending_guard.start_clear_epoch;
 
@@ -397,6 +405,9 @@ where
                     }
                 }
                 Err(err) => {
+                    if !state.is_alive() {
+                        return;
+                    }
                     let errors = match err.as_ref() {
                         RpcError::Domain { error, .. } => {
                             error.field_errors().map(|e| e.to_pairs())
@@ -405,27 +416,30 @@ where
                     }
                     .filter(|list| !list.is_empty());
                     let message = errors.is_none().then(|| err.to_string());
-                    let original = settle.as_ref().and_then(|_| errors.clone());
-                    let Ok(rejected) = state.try_write(|st| {
-                        let rejected = if let Some(list) = errors {
-                            st.apply_server_field_errors(list, &snap)
-                        } else {
-                            st.form_error.clone_from(&message);
-                            Vec::new()
-                        };
-                        if message.is_some() || !rejected.is_empty() {
-                            st.record_rejection();
-                        }
-                        rejected
-                    }) else {
-                        return;
-                    };
-                    if let Some(cb) = settle {
+                    let rejected = if let Some(cb) = settle {
+                        let fields = errors.unwrap_or_default();
                         cb(FormSettlement::Rejected {
-                            fields: original.as_deref().unwrap_or(&rejected),
+                            fields: &fields,
                             message: message.as_deref(),
                         });
-                    }
+                        fields
+                    } else {
+                        let Ok(rejected) = state.try_write(|st| {
+                            let rejected = if let Some(list) = errors {
+                                st.apply_server_field_errors(list, &snap)
+                            } else {
+                                st.form_error.clone_from(&message);
+                                Vec::new()
+                            };
+                            if message.is_some() || !rejected.is_empty() {
+                                st.record_rejection();
+                            }
+                            rejected
+                        }) else {
+                            return;
+                        };
+                        rejected
+                    };
                     if !rejected.is_empty()
                         && let Some(cb) = on_rejected
                     {

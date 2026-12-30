@@ -567,4 +567,5 @@ fn use_action_clear_epoch_isolation_and_per_key_concurrency() {
     );
 }
 
+mod lifecycle;
 mod settlement;

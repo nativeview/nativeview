@@ -7,9 +7,9 @@ use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::rc::Rc;
 
 use nativeview_query::{
-    run_outbox_flusher, EntityStore, ErasedQueryClient, OutboxDispatcher, OutboxFlushConfig,
-    RealtimeBridgeConfig, RealtimeDecoder, RealtimeSource, Shared, UnauthorizedCallback,
-    UnauthorizedEvent, UnauthorizedSource,
+    EntityStore, ErasedQueryClient, OutboxDispatcher, OutboxFlushConfig, RealtimeBridgeConfig,
+    RealtimeDecoder, RealtimeSource, Shared, UnauthorizedCallback, UnauthorizedEvent,
+    UnauthorizedSource, run_outbox_flusher,
 };
 use nativeview_reactive::{
     create_child_scope, current_scope_id, current_surface_waker, in_scope, on_cleanup_in_scope,
@@ -17,12 +17,12 @@ use nativeview_reactive::{
 };
 use nativeview_view::{ChildTarget, MountCx, View};
 
-use crate::sleep::{default_sleep_callback, SleepHandle};
+use crate::sleep::{SleepHandle, default_sleep_callback};
 
-use super::session::{
-    new_unauth_queue, push_unauth_event, UiRemoteClearCallback, UiUnauthorizedCallback,
-};
 use super::QueryBridge;
+use super::session::{
+    UiRemoteClearCallback, UiUnauthorizedCallback, new_unauth_queue, push_unauth_event,
+};
 
 struct OutboxProviderConfig {
     dispatcher: Shared<dyn OutboxDispatcher>,
@@ -304,26 +304,34 @@ pub(super) fn missing_provider() -> QueryBridge {
     const MISSING: &str = "nativeview-query-view hooks must be called inside a QueryClientProvider";
     struct MissingProvider;
     impl Transport for MissingProvider {
-        fn call_raw<'a>(&'a self, _:RawCall) -> BoxFuture<'a,Result<RawReply,TransportError>>{
+        fn call_raw<'a>(&'a self, _: RawCall) -> BoxFuture<'a, Result<RawReply, TransportError>> {
             Box::pin(std::future::ready(Err(TransportError::new(MISSING))))
         }
     }
 
     nativeview_reactive::throw_ui_error(MISSING);
-    let scope=current_scope_id();
-    let client=erased_query_client_with_clock(
+    let scope = current_scope_id();
+    let client = erased_query_client_with_clock(
         MissingProvider,
         Shared::new(ManualClock::new(0)),
         QueryClientConfig::default(),
     );
-    let entities=EntityStore::with_clock(client.clock());
-    let bridge=QueryBridge::new_full(
-        client,entities,scope,current_surface_waker(),SleepHandle(default_sleep_callback()),
-        new_unauth_queue(),Shared::new(AtomicBool::new(false)),Shared::new(AtomicU64::new(0)),
-        None,None,false,
+    let entities = EntityStore::with_clock(client.clock());
+    let bridge = QueryBridge::new_full(
+        client,
+        entities,
+        scope,
+        current_surface_waker(),
+        SleepHandle(default_sleep_callback()),
+        new_unauth_queue(),
+        Shared::new(AtomicBool::new(false)),
+        Shared::new(AtomicU64::new(0)),
+        None,
+        None,
+        false,
     );
     bridge.self_value.set(Some(bridge.clone()));
     bridge.mark_unmounted();
-    provide_context_in_scope(scope,bridge.clone());
+    provide_context_in_scope(scope, bridge.clone());
     bridge
 }

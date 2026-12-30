@@ -5,7 +5,7 @@ use nativeview_query::{ActionKey, OptimisticAction, OptimisticDropGuard, Shared}
 use nativeview_rpc::{CallReply, CborCodec, RpcCodec, RpcError};
 
 use super::state::EntityOptimisticDropGuard;
-use super::{use_action, UseAction};
+use super::{UseAction, use_action};
 
 impl<P> UseAction<P>
 where
@@ -20,9 +20,14 @@ where
     /// cancellation/unmount, and invokes `P::on_settled` BEFORE retiring entity overlays on
     /// success (zero flicker).
     pub fn run_default(&self, args: P::Args) {
+        let Some(bridge) = self.try_bridge() else {
+            return;
+        };
+        if !bridge.is_alive() {
+            return;
+        }
         let key = P::action_key(&args);
-        let bridge = self.bridge.with(Clone::clone);
-        let (client, mut pending_guard) = self.begin_pending_guard_for(Some(key));
+        let (client, mut pending_guard) = self.begin_pending_guard_for(&bridge, Some(key));
 
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();
@@ -48,7 +53,10 @@ where
             let Some(query_handle) = query_guard.handle.take() else {
                 return;
             };
-            match client.execute_action_with_handle::<P>(&args, query_handle).await {
+            match client
+                .execute_action_with_handle::<P>(&args, query_handle)
+                .await
+            {
                 Ok((reply, _refetch)) => {
                     let entity_handle = entity_guard.handle.take();
                     if entities.clear_epoch() == start_entity_epoch {
@@ -79,9 +87,13 @@ where
     where
         P::Output: Clone,
     {
+        let Some(bridge) = self.try_bridge() else {
+            return Err(Shared::new(RpcError::Transport(
+                nativeview_rpc::TransportError::new("action scope disposed"),
+            )));
+        };
         let key = P::action_key(&args);
-        let bridge = self.bridge.with(Clone::clone);
-        let (client, pending_guard) = self.begin_pending_guard_for(Some(key));
+        let (client, pending_guard) = self.begin_pending_guard_for(&bridge, Some(key));
 
         let entities = bridge.entity_store().clone();
         let start_entity_epoch = entities.clear_epoch();

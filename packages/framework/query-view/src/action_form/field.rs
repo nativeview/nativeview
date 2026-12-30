@@ -279,10 +279,9 @@ where
                     return;
                 }
             }
-            let previous = tx.store().try_row::<Interaction>(node);
-            let autofocus = previous.as_ref().is_some_and(|i| i.autofocus());
-            let token = previous
-                .as_ref()
+            let token = tx
+                .store()
+                .try_row::<Interaction>(node)
                 .map_or(FocusRequestToken::None, |i| i.focus_request());
             let blocked = matches!(next, Some((false, _)))
                 && super::focus::document_position(tx.store(), node).is_none();
@@ -291,9 +290,7 @@ where
                 if let Some(reveal) = &self.reveal {
                     reveal(node);
                 }
-                if !error || autofocus {
-                    tx.edit::<Interaction>(node).focus_request(token.next());
-                }
+                tx.edit::<Interaction>(node).focus_request(token.next());
             }
             tx.edit::<Interaction>(node)
                 .focusable(true)
@@ -331,13 +328,19 @@ where
                     && !ev.repeat()
                     && ev.key_code() != 229
                     && UseActionForm::<P>::should_submit_on_enter(self.multiline, ev.shift())
+                    && state.is_alive()
                 {
-                    cx.prevent_default();
-                    if let Some(ctx) = context {
-                        ctx.submit("");
-                    } else {
+                    if ctrl.is_pending() || ctrl.is_validating() {
+                        cx.prevent_default();
+                    } else if let Some(ctx) = context {
+                        if ctx.has_controller() || ctrl.has_authoritative_controlled_values() {
+                            cx.prevent_default();
+                            ctx.submit("");
+                        }
+                    } else if ctrl.has_authoritative_controlled_values() {
+                        cx.prevent_default();
                         ctrl.submission(self.reset_on_success, None, None)
-                            .run(super::submit::Source::Browser(""));
+                            .run(super::submit::Source::Controlled);
                     }
                 }
             }),

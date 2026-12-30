@@ -104,18 +104,21 @@ where
         let ((id, owner), task) = self
             .state
             .try_write(|st| {
-                let owner = st.token();
                 let f = st.ensure(name)?;
                 let id = f.id;
+                let fill = f.value.is_none();
                 let mut task = None;
-                if scoped {
-                    f.owner = Some(owner);
-                }
-                if f.value.is_none() {
+                if fill {
                     f.value = Some((initial.clone(), initial));
                     f.revision = f.revision.wrapping_add(1);
                     f.async_error = None;
                     task = f.cancel();
+                }
+                let owner = if scoped || fill { st.token() } else { 0 };
+                if scoped && let Some(f) = st.by_id_mut(id) {
+                    f.owner = Some(owner);
+                }
+                if fill {
                     st.input_source = InputSource::Controlled;
                 }
                 Some(((id, owner), task))
