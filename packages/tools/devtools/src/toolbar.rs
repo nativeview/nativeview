@@ -4,7 +4,7 @@
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, FlexWrap};
+use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow, WhiteSpace};
 use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show, Text, View};
 
 use crate::dock::DevToolsDockMode;
@@ -14,6 +14,33 @@ use crate::state::{
     OVERLAY_STACKING, OVERLAY_WARNINGS,
 };
 use crate::structure::actions::guarded_chip;
+
+/// Keep related controls together on a single scrollable line. The outer toolbar can
+/// still wrap between groups without taking the entire height of a shallow dock.
+pub(crate) fn strip_style() -> TypedStyle {
+    TypedStyle::new()
+        .flex_row()
+        .flex_shrink(0.0)
+        .min_width_px(0.0)
+        .max_width_pct(100.0)
+        .overflow_x(Overflow::Auto)
+        .overflow_y(Overflow::Hidden)
+}
+
+pub(crate) fn strip_items(gap: f32) -> Node {
+    Node::new().style(
+        TypedStyle::new()
+            .flex_row()
+            .flex_shrink(0.0)
+            .white_space(WhiteSpace::NoWrap)
+            .align_items(FlexAlign::Center)
+            .gap(gap),
+    )
+}
+
+fn group(content: Node) -> Node {
+    Node::new().style(strip_style()).child(content)
+}
 
 fn chip_button(
     test_id: &'static str,
@@ -105,16 +132,9 @@ pub(crate) fn toolbar_view(
                 .border_width(1.0)
                 .border_color(p.border)
         })
-        .child(
-            // Left group: Pick + Tabs
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .gap(4.0),
-                )
+        // Left group: Pick + Tabs
+        .child(group(
+            strip_items(4.0)
                 .child(chip_button(
                     "nv-dt-pick",
                     "Pick",
@@ -315,17 +335,10 @@ pub(crate) fn toolbar_view(
                             .into_any_view()
                     },
                 )),
-        )
-        .child(
-            // Middle group: Overlay flags + Refresh
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .gap(3.0),
-                )
+        ))
+        // Middle group: Overlay flags + Refresh
+        .child(group(
+            strip_items(3.0)
                 .child(flag_chip(
                     state.clone(),
                     pal,
@@ -397,17 +410,10 @@ pub(crate) fn toolbar_view(
                     pal,
                     move || s_refresh.refresh(),
                 )),
-        )
-        .child(
-            // Right group: Dock mode (Right / Bottom / Pop out) + Theme + Close
-            Node::new()
-                .style(
-                    TypedStyle::new()
-                        .flex_row()
-                        .flex_wrap(FlexWrap::Wrap)
-                        .align_items(FlexAlign::Center)
-                        .gap(3.0),
-                )
+        ))
+        // Right group: Dock mode (Right / Bottom / Pop out) + Theme + Close
+        .child(group(
+            strip_items(3.0)
                 .child(chip_button(
                     "nv-dt-dock-right",
                     "Right",
@@ -461,5 +467,5 @@ pub(crate) fn toolbar_view(
                     let s_c = s_close.clone();
                     chip_button("nv-dt-close", "×", || false, pal, move || s_c.close())
                 })),
-        )
+        ))
 }

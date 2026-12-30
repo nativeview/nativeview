@@ -45,7 +45,7 @@ where
     F: FnMut(SourceRequest) -> DevToolsResponse + Send + 'static,
 {
     let (tx, rx) = mpsc::channel::<(SourceRequest, Arc<Mutex<ReplySlot>>)>();
-    std::thread::Builder::new()
+    if let Err(error) = std::thread::Builder::new()
         .name("nv-devtools-source".to_owned())
         .spawn(move || {
             while let Ok((request, slot)) = rx.recv() {
@@ -60,7 +60,14 @@ where
                 }
             }
         })
-        .expect("spawn nv-devtools source worker");
+    {
+        return Rc::new(move |_, reply| {
+            reply(DevToolsResponse::Error {
+                code: 503,
+                message: format!("failed to start devtools source worker: {error}"),
+            });
+        });
+    }
 
     Rc::new(move |request: SourceRequest, reply: SourceReply| {
         let slot = Arc::new(Mutex::new(ReplySlot {

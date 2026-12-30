@@ -7,7 +7,7 @@ use nativeview_abi::FlexAlign;
 use nativeview_engine::devtools::NodeDetailInfo;
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, FlexWrap};
+use nativeview_tables::tables::{CursorKind, FlexWrap, OverflowWrap};
 use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View};
 
 use crate::MONO_FONT;
@@ -228,6 +228,8 @@ fn summary_pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
             let p = pal();
             TypedStyle::new()
                 .flex_row()
+                .flex_wrap(FlexWrap::Wrap)
+                .max_width_pct(100.0)
                 .align_items(FlexAlign::Center)
                 .gap(4.0)
                 .padding_xy(5.0, 2.0)
@@ -238,7 +240,10 @@ fn summary_pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
             Node::new()
                 .style(move || {
                     let p = pal();
-                    TypedStyle::new().font_size(9.5).text_color(p.text_muted)
+                    TypedStyle::new()
+                        .flex_shrink(0.0)
+                        .font_size(9.5)
+                        .text_color(p.text_muted)
                 })
                 .child(Text(label)),
         )
@@ -247,6 +252,7 @@ fn summary_pill<P: Fn() -> DevToolsPalette + Copy + 'static>(
                 .style(move || {
                     let p = pal();
                     TypedStyle::new()
+                        .overflow_wrap(OverflowWrap::Anywhere)
                         .font_family(MONO_FONT)
                         .font_size(10.0)
                         .font_weight(600)

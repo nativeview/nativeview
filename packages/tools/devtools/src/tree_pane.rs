@@ -1,20 +1,25 @@
 //! Searchable Elements & `#[component]` tree pane with collapsible subtrees, live hover sync,
 //! and bottom component/source breadcrumb bar.
 
+mod row;
+
 use std::collections::{BTreeMap, BTreeSet};
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_engine::devtools::TreeNodeInfo;
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_engine::devtools::{SourcePlace, TreeNodeInfo};
 use nativeview_reactive::{ReadSignal, untrack};
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, Interaction, Overflow};
+use nativeview_tables::tables::{AriaRole, CursorKind, Interaction, Overflow};
 use nativeview_ui::Input;
-use nativeview_view::{For, Modifier, MountCx, Node, Show, Text, View, view};
+use nativeview_view::{For, Match, Modifier, MountCx, Node, Text, View, view};
 
-use crate::MONO_FONT;
 use crate::palette::DevToolsPalette;
+use crate::pressable::pressable;
+use crate::source::link::short_place;
 use crate::state::DevToolsState;
+use crate::{MONO_FONT, ellipsized_label};
+use row::tree_row_view;
 
 struct FocusableTree;
 
@@ -187,7 +192,7 @@ pub(crate) fn tree_pane_view(
     let s_drag_cancel = state.clone();
     let s_pane_sz = state.clone();
     let s_crumb = state.clone();
-    let s_crumb_open = state.clone();
+    let s_place = state.clone();
 
     let s_dock = state.clone();
     Node::new()
@@ -255,16 +260,15 @@ pub(crate) fn tree_pane_view(
                 .with(FocusableTree)
                 .style(
                     TypedStyle::new()
-                        .flex_col()
+                        .flex_row()
+                        .align_items(FlexAlign::FlexStart)
                         .flex_grow(1.0)
                         .flex_shrink(1.0)
                         .flex_basis_px(0.0)
                         .min_height_px(0.0)
                         .min_width_px(0.0)
-                        .overflow_x(Overflow::Hidden)
-                        .overflow_y(Overflow::Auto)
-                        .padding_xy(4.0, 4.0)
-                        .gap(1.0),
+                        .overflow(Overflow::Auto)
+                        .padding(4.0),
                 )
                 .on_pointer(InteractionEvent::PointerLeave, move |_| {
                     s_leave.hover_node(None);
@@ -321,13 +325,25 @@ pub(crate) fn tree_pane_view(
                         }
                     }
                 })
-                .child(For::new(
-                    move || s_rows.visible_tree_rows(),
-                    |n: &TreeNodeInfo| n.node_id,
-                    move |row: ReadSignal<TreeNodeInfo>| {
-                        tree_row_view(s_row_render.clone(), pal, row)
-                    },
-                )),
+                // One intrinsic-width column gives both native and DOM scroll containers a
+                // real content extent. Short rows still fill the pane and share its scroll offset.
+                .child(
+                    Node::new()
+                        .style(
+                            TypedStyle::new()
+                                .flex_col()
+                                .flex_shrink(0.0)
+                                .min_width_pct(100.0)
+                                .gap(1.0),
+                        )
+                        .child(For::new(
+                            move || s_rows.visible_tree_rows(),
+                            |n: &TreeNodeInfo| n.node_id,
+                            move |row: ReadSignal<TreeNodeInfo>| {
+                                tree_row_view(s_row_render.clone(), pal, row)
+                            },
+                        )),
+                ),
         )
         .child(
             // Bottom breadcrumb bar: component stack + place of the element
@@ -339,6 +355,8 @@ pub(crate) fn tree_pane_view(
                         .flex_row()
                         .flex_shrink(0.0)
                         .align_items(FlexAlign::Center)
+                        .min_width_px(0.0)
+                        .overflow(Overflow::Hidden)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(8.0)
                         .padding_xy(8.0, 4.0)
@@ -350,283 +368,54 @@ pub(crate) fn tree_pane_view(
                     Node::new()
                         .style(move || {
                             let p = pal();
-                            TypedStyle::new()
+                            ellipsized_label()
+                                .flex_1()
                                 .font_family(MONO_FONT)
                                 .font_size(10.5)
                                 .text_color(p.text_muted)
                         })
                         .child(Text(move || {
-                            let Some(d) = s_crumb.detail.get() else {
-                                return "Select a node to inspect".to_owned();
-                            };
-                            if d.components.is_empty() {
-                                return format!("#{} <{}>", d.node_id.raw(), d.primary_table);
-                            }
-                            let names: Vec<&str> =
-                                d.components.iter().map(|c| c.name.as_str()).collect();
-                            format!("{} \u{203a} #{}", names.join(" \u{203a} "), d.node_id.raw())
+                            s_crumb.detail.with(|detail| {
+                                let Some(d) = detail.as_ref() else {
+                                    return "Select a node to inspect".to_owned();
+                                };
+                                if d.components.is_empty() {
+                                    return format!("#{} <{}>", d.node_id.raw(), d.primary_table);
+                                }
+                                let names: Vec<&str> =
+                                    d.components.iter().map(|c| c.name.as_str()).collect();
+                                format!(
+                                    "{} \u{203a} #{}",
+                                    names.join(" \u{203a} "),
+                                    d.node_id.raw()
+                                )
+                            })
                         })),
                 )
-                .child(
-                    Node::new()
-                        .test_id("nv-dt-source-jump")
-                        .style(move || {
-                            let p = pal();
-                            TypedStyle::new()
-                                .cursor(CursorKind::Pointer)
-                                .font_family(MONO_FONT)
-                                .font_size(10.5)
-                                .text_color(p.accent)
+                .child(Match::new(
+                    move || {
+                        s_place
+                            .detail
+                            .with(|detail| detail.as_ref().and_then(|d| d.place.clone()))
+                    },
+                    move |place: &Option<SourcePlace>| {
+                        place.as_ref().map(|place| {
+                            let s = state.clone();
+                            let target = place.clone();
+                            let node = Node::new().test_id("nv-dt-source-jump").style(move || {
+                                ellipsized_label()
+                                    .max_width_pct(50.0)
+                                    .cursor(CursorKind::Pointer)
+                                    .font_family(MONO_FONT)
+                                    .font_size(10.5)
+                                    .text_color(pal().accent)
+                            });
+                            pressable(node, AriaRole::Link, place.to_string(), move || {
+                                s.open_source(&target)
+                            })
+                            .child(Text(short_place(place)))
                         })
-                        .on_press(move |_| {
-                            if let Some(d) = untrack(|| s_crumb_open.detail.get())
-                                && let Some(place) = d.place
-                            {
-                                s_crumb_open.open_source(&place);
-                            }
-                        })
-                        .child(Text({
-                            let s_src = state;
-                            move || {
-                                s_src
-                                    .detail
-                                    .get()
-                                    .and_then(|d| d.place)
-                                    .map(|place| place.to_string())
-                                    .unwrap_or_default()
-                            }
-                        })),
-                ),
+                    },
+                )),
         )
-}
-
-fn tree_row_view(
-    state: DevToolsState,
-    pal: impl Fn() -> DevToolsPalette + Copy + 'static,
-    row: ReadSignal<TreeNodeInfo>,
-) -> impl View {
-    let node = untrack(|| row.get());
-    let nid = node.node_id.raw();
-    let depth = node.depth;
-    let has_children = node.child_count > 0;
-    let tag_label = format!("<{}>", node.primary_table);
-    let id_label = format!("#{nid}");
-    // Show the `[Component]` pill only when entering a component boundary (differs from parent)
-    // so nested subtrees stay clean while `TreeSnapshot` and breadcrumbs retain the full stack.
-    let parent_comp = untrack(|| {
-        state.tree.get().and_then(|t| {
-            t.nodes
-                .iter()
-                .find(|p| p.node_id == node.parent_id)
-                .and_then(|p| p.component.clone())
-        })
-    });
-    let comp_label = node
-        .component
-        .clone()
-        .filter(|c| parent_comp.as_deref() != Some(c.as_str()));
-    let tid_label = node.test_id.clone();
-    let txt_label = node.text_preview.clone();
-
-    let s_sel = state.clone();
-    let s_click = state.clone();
-    let s_hover = state.clone();
-    let s_toggle = state.clone();
-    let s_collapsed = state.clone();
-
-    let row_node = Node::new()
-        .test_id(format!("nv-dt-row-{nid}"))
-        .style(move || {
-            let p = pal();
-            let is_selected = s_sel.selected_id.get() == Some(nid);
-            let is_hovered = s_sel.hovered_id.get() == Some(nid);
-            let base = TypedStyle::new()
-                .position_relative()
-                .cursor(CursorKind::Pointer)
-                .flex_row()
-                .align_items(FlexAlign::Center)
-                .gap(5.0)
-                .padding_y(3.0)
-                .padding_left(6.0 + f32::from(depth.min(20)) * 12.0)
-                .padding_right(6.0)
-                .border_radius(4.0)
-                .bg(if is_selected {
-                    p.bg_selected
-                } else if is_hovered {
-                    p.bg_elevated
-                } else {
-                    ColorRgba::TRANSPARENT
-                });
-            crate::structure::drag_view::apply_row_drag_style(
-                base,
-                s_sel.drag_indicator_for_row(nid),
-                p,
-            )
-        })
-        .on_press(move |_| {
-            if !s_click.consume_suppressed_tree_press() {
-                s_click.select_node(nid);
-            }
-        })
-        .on_pointer(InteractionEvent::PointerEnter, move |_| {
-            s_hover.hover_node(Some(nid));
-        });
-
-    crate::structure::drag_view::attach_row_drag_handlers(row_node, state.clone(), nid)
-        .child(crate::structure::drag_view::drop_line_view(
-            state.clone(),
-            pal,
-            nid,
-            true,
-        ))
-        .child(crate::structure::drag_view::drop_line_view(
-            state, pal, nid, false,
-        ))
-        .child(
-            // Expand/collapse disclosure chevron
-            Node::new()
-                .test_id(format!("nv-dt-toggle-{nid}"))
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new()
-                        .width_px(14.0)
-                        .align_items(FlexAlign::Center)
-                        .justify_content(FlexJustify::Center)
-                        .font_size(10.0)
-                        .text_color(p.text_muted)
-                })
-                .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                    if has_children {
-                        cx.stop_propagation();
-                    }
-                })
-                .on_press(move |cx| {
-                    if has_children {
-                        cx.stop_propagation();
-                        s_toggle.toggle_collapse(nid);
-                    }
-                })
-                .child(Text(move || {
-                    if !has_children {
-                        "·"
-                    } else if s_collapsed.collapsed.get().contains(&nid) {
-                        "▸"
-                    } else {
-                        "▾"
-                    }
-                })),
-        )
-        .child(
-            Node::new()
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new()
-                        .font_family(MONO_FONT)
-                        .font_size(10.5)
-                        .text_color(p.text_muted)
-                })
-                .child(Text(id_label)),
-        )
-        .child(
-            Node::new()
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new()
-                        .font_family(MONO_FONT)
-                        .font_size(11.0)
-                        .font_weight(600)
-                        .text_color(p.tag)
-                })
-                .child(Text(tag_label)),
-        )
-        .child(Show::new(comp_label.is_some(), move || {
-            let name = comp_label.clone().unwrap_or_default();
-            Node::new()
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new()
-                        .padding_xy(4.0, 1.0)
-                        .border_radius(3.0)
-                        .bg(p.component_bg)
-                        .font_family(MONO_FONT)
-                        .font_size(10.0)
-                        .font_weight(600)
-                        .text_color(p.component)
-                })
-                .child(Text(name))
-        }))
-        .child(Show::new(tid_label.is_some(), move || {
-            let tid = format!("#{}", tid_label.clone().unwrap_or_default());
-            Node::new()
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new()
-                        .font_family(MONO_FONT)
-                        .font_size(10.5)
-                        .text_color(p.attr)
-                })
-                .child(Text(tid))
-        }))
-        .child(Show::new(txt_label.is_some(), move || {
-            let t = format!("{:?}", txt_label.clone().unwrap_or_default());
-            Node::new()
-                .style(move || {
-                    let p = pal();
-                    TypedStyle::new().font_size(10.5).text_color(p.text)
-                })
-                .child(Text(t))
-        }))
-        .child(Show::new(
-            move || row.get().warnings != 0,
-            move || {
-                Node::new()
-                    .style(move || {
-                        let p = pal();
-                        TypedStyle::new()
-                            .padding_xy(4.0, 1.0)
-                            .border_radius(3.0)
-                            .bg(p.warn_bg)
-                            .font_size(9.5)
-                            .font_weight(700)
-                            .text_color(p.warn)
-                    })
-                    .child(Text("WARN"))
-            },
-        ))
-        .child(Show::new(
-            move || row.get().has_overrides,
-            move || {
-                Node::new()
-                    .style(move || {
-                        let p = pal();
-                        TypedStyle::new()
-                            .padding_xy(4.0, 1.0)
-                            .border_radius(3.0)
-                            .bg(p.edited_bg)
-                            .font_size(9.5)
-                            .font_weight(700)
-                            .text_color(p.edited)
-                    })
-                    .child(Text("edited"))
-            },
-        ))
-        .child(Show::new(
-            move || row.get().rect.is_some(),
-            move || {
-                Node::new()
-                    .style(move || {
-                        let p = pal();
-                        TypedStyle::new()
-                            .font_family(MONO_FONT)
-                            .font_size(10.0)
-                            .text_color(p.text_muted)
-                    })
-                    .child(Text(move || {
-                        row.get()
-                            .rect
-                            .map(|r| format!("{:.0}×{:.0}", r.width, r.height))
-                            .unwrap_or_default()
-                    }))
-            },
-        ))
 }

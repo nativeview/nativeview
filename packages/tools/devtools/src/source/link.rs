@@ -10,7 +10,7 @@ use nativeview_view::{Node, Text, View};
 use crate::palette::DevToolsPalette;
 use crate::pressable::pressable;
 use crate::state::DevToolsState;
-use crate::MONO_FONT;
+use crate::{MONO_FONT, ellipsized_label};
 
 /// `card.rs:12`, enough to recognize a place next to its full path in the accessible name.
 pub(crate) fn short_place(place: &SourcePlace) -> String {
@@ -81,24 +81,17 @@ pub(crate) fn place_row<P: Fn() -> DevToolsPalette + Copy + 'static>(
     opens(row, state, place)
         .child(
             Node::new()
-                .style(move || TypedStyle::new().flex_shrink(0.0).text_color(pal().text_muted))
+                .style(move || ellipsized_label().max_width_pct(50.0).text_color(pal().text_muted))
                 .child(Text(label)),
         )
         .child(
             Node::new()
-                .style(move || {
-                    TypedStyle::new()
-                        .flex_grow(1.0)
-                        .flex_shrink(1.0)
-                        .min_width_px(0.0)
-                        .max_lines(1)
-                        .text_color(pal().text)
-                })
+                .style(move || ellipsized_label().flex_1().text_color(pal().text))
                 .child(Text(place.code.clone().unwrap_or_default())),
         )
         .child(
             Node::new()
-                .style(move || TypedStyle::new().flex_shrink(0.0).text_color(pal().accent))
+                .style(move || ellipsized_label().max_width_pct(50.0).text_color(pal().accent))
                 .child(Text(short_place(place))),
         )
 }
@@ -119,21 +112,19 @@ pub(crate) fn component_path<P: Fn() -> DevToolsPalette + Copy + 'static>(
             .text_color(pal().component)
     });
     for (i, component) in components.iter().enumerate() {
-        if i > 0 {
-            path = path.child(
-                Node::new()
-                    .style(move || TypedStyle::new().text_color(pal().text_muted))
-                    .child(Text("\u{203a}")),
-            );
-        }
-        let name = Text(component.name.clone());
-        path = match &component.defined {
-            Some(place) => {
-                let link = Node::new().style(TypedStyle::new().cursor(cursor(state)));
-                path.child(opens(link, state, place).child(name))
-            }
-            None => path.child(name),
+        // A separator belongs to the following name even when the path spans lines.
+        let name = if i == 0 {
+            component.name.clone()
+        } else {
+            format!("\u{203a} {}", component.name)
         };
+        let style = ellipsized_label().max_width_pct(100.0);
+        let item = if let Some(place) = &component.defined {
+            opens(Node::new().style(style.cursor(cursor(state))), state, place)
+        } else {
+            Node::new().style(style)
+        };
+        path = path.child(item.child(Text(name)));
     }
     path
 }

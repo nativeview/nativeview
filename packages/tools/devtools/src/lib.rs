@@ -32,7 +32,7 @@ mod warnings_pane;
 use nativeview_abi::{InteractionEvent, SurfaceId};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::Overflow;
+use nativeview_tables::tables::{Overflow, TextOverflow, WhiteSpace};
 use nativeview_ui::{Theme, ThemeProvider};
 use nativeview_view::{AnyView, IntoAnyView, Node, Show, View, view};
 
@@ -64,6 +64,16 @@ pub use story::{
 
 pub(crate) const MONO_FONT: &str =
     "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+/// A flex item whose single line truncates at its allocated width on native and Web.
+fn ellipsized_label() -> TypedStyle {
+    TypedStyle::new()
+        .min_width_px(0.0)
+        .overflow(Overflow::Hidden)
+        .white_space(WhiteSpace::NoWrap)
+        .max_lines(1)
+        .text_overflow(TextOverflow::Ellipsis)
+}
 
 /// Top-level Elements & Styles DevTools panel view backed by [`DevToolsState`].
 pub fn devtools_view(state: DevToolsState) -> impl View {

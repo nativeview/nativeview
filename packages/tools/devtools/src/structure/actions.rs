@@ -5,7 +5,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_engine::devtools::SourcePlacement;
 use nativeview_reactive::untrack;
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap};
+use nativeview_tables::tables::{AriaRole, CursorKind, WhiteSpace};
 use nativeview_view::{Node, Show, Text, View};
 
 use crate::palette::DevToolsPalette;
@@ -51,6 +51,8 @@ pub(crate) fn guarded_chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
             p.bg_subtle
         };
         let base = TypedStyle::new()
+            .flex_shrink(0.0)
+            .white_space(WhiteSpace::NoWrap)
             .cursor(if ok {
                 CursorKind::Pointer
             } else {
@@ -126,10 +128,7 @@ pub(crate) fn tree_action_strip_view<P: Fn() -> DevToolsPalette + Copy + 'static
                         .test_id("nv-dt-structure-bar")
                         .style(move || {
                             let p = pal();
-                            TypedStyle::new()
-                                .flex_row()
-                                .flex_wrap(FlexWrap::Wrap)
-                                .flex_shrink(0.0)
+                            crate::toolbar::strip_style()
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::SpaceBetween)
                                 .gap(4.0)
@@ -139,14 +138,7 @@ pub(crate) fn tree_action_strip_view<P: Fn() -> DevToolsPalette + Copy + 'static
                                 .border_bottom_color(p.border)
                         })
                         .child(
-                            Node::new()
-                                .style(
-                                    TypedStyle::new()
-                                        .flex_row()
-                                        .flex_wrap(FlexWrap::Wrap)
-                                        .align_items(FlexAlign::Center)
-                                        .gap(4.0),
-                                )
+                            crate::toolbar::strip_items(4.0)
                                 .child(action_button(
                                     "nv-dt-act-insert",
                                     "+ Insert",
@@ -221,6 +213,8 @@ pub(crate) fn tree_action_strip_view<P: Fn() -> DevToolsPalette + Copy + 'static
                                     .style(move || {
                                         let p = pal();
                                         TypedStyle::new()
+                                            .flex_shrink(0.0)
+                                            .white_space(WhiteSpace::NoWrap)
                                             .padding_xy(6.0, 2.0)
                                             .border_radius(4.0)
                                             .border_width(1.0)

@@ -55,12 +55,7 @@ struct InspectedFixture {
 
 impl InspectedFixture {
     fn new() -> Self {
-        let viewport = Viewport {
-            width: 400.0,
-            height: 300.0,
-            scale_factor: 1.0,
-        };
-        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
+        Self::with_view(|| {
             view! {
                 Node(
                     test_id: "app-root",
@@ -69,7 +64,16 @@ impl InspectedFixture {
                     DemoCard(title: "Live Card".to_owned())
                 }
             }
-        });
+        })
+    }
+
+    fn with_view<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
+        let viewport = Viewport {
+            width: 400.0,
+            height: 300.0,
+            scale_factor: 1.0,
+        };
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, root);
         surface.set_component_trace_enabled(true);
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(SurfaceId::ROOT, viewport);
@@ -464,3 +468,6 @@ fn the_inspector_shows_and_opens_the_places_in_the_source() {
         "an editor that does not open says why"
     );
 }
+
+#[path = "panel_e2e/tree_layout.rs"]
+mod tree_layout;
