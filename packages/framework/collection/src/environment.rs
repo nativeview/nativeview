@@ -6,6 +6,7 @@ use nativeview_i18n::{
 use nativeview_query::EntityId;
 
 use crate::column::MAX_DAYS;
+use crate::near::Around;
 
 const SECONDS_PER_DAY: i64 = 86_400;
 
@@ -101,6 +102,8 @@ pub(crate) enum Span {
     Month,
     Quarter,
     Year,
+    /// Spans that are known by how many days from today they begin, and not by a day.
+    Around(Around),
 }
 
 impl Span {
@@ -119,13 +122,31 @@ impl Span {
                 first_of(date.year, (date.month - 1) / 3 * 3 + 1)
             }
             Self::Year => first_of(date(day).year, 1),
+            Self::Around(around) => around.start(day),
         }
     }
 
-    /// The day at the same place in the span that starts at `start`. A 31st becomes the last day of a shorter month.
-    pub(crate) fn move_to(self, day: i64, start: i64, week_start: Weekday) -> i64 {
-        match self {
-            Self::Day => start,
+    /// Whether a span begins there.
+    pub(crate) fn is_start(self, start: i64, week_start: Weekday) -> bool {
+        let day = match self {
+            Self::Around(around) => around.today + start,
+            _ => start,
+        };
+        self.start(day, week_start) == start
+    }
+
+    /// The day at the same place in the span that starts at `start`, or its first day if there is none yet. A 31st
+    /// becomes the last day of a shorter month. `None` if the span is `the next 30 days` or another that does not say
+    /// which day.
+    pub(crate) fn move_to(self, day: Option<i64>, start: i64, week_start: Weekday) -> Option<i64> {
+        if let Self::Around(around) = self {
+            return around.only_day(start);
+        }
+        let Some(day) = day else {
+            return Some(start);
+        };
+        Some(match self {
+            Self::Day | Self::Around(_) => start,
             Self::Week => start + days_into_week(day, week_start),
             Self::Month | Self::Quarter | Self::Year => {
                 let (date, target) = (date(day), date(start));
@@ -133,7 +154,7 @@ impl Span {
                 let month = target.month + into;
                 to_day(target.year, month, date.day.min(days_in_month(target.year, month)))
             }
-        }
+        })
     }
 }
 

@@ -278,19 +278,34 @@ impl Collection {
         };
         let affected = self.views.iter().filter(|(_, view)| is_affected(&view.uses));
         let affected: Vec<ViewId> = affected.map(|(id, _)| *id).collect();
-        for id in affected {
+        self.open_again(&affected);
+    }
+
+    /// Records have other ids now, as new ones do once the server knows them. `id` gives those that have.
+    ///
+    /// Views whose filter mentions one of them go on with its new id. The records themselves change with
+    /// [`apply`](Self::apply).
+    pub fn rename(&mut self, id: impl Fn(&EntityId) -> Option<EntityId>) {
+        let views = self.views.iter_mut().filter_map(|(view, open)| open.spec.rename(&id).then_some(*view));
+        let affected: Vec<ViewId> = views.collect();
+        self.open_again(&affected);
+    }
+
+    /// Computes these views from the beginning.
+    fn open_again(&mut self, views: &[ViewId]) {
+        for id in views {
             // The view opened before, and the schema is the same, so it opens again.
             let Some(Ok(mut view)) = self
                 .views
-                .get(&id)
+                .get(id)
                 .map(|view| view.spec.clone())
                 .map(|spec| self.compile(spec))
             else {
                 continue;
             };
-            view.revision = self.views[&id].revision;
+            view.revision = self.views[id].revision;
             view.fill(self.rows());
-            self.views.insert(id, view);
+            self.views.insert(*id, view);
         }
     }
 

@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use nativeview_collection_view::prelude::*;
 use nativeview_query::{
-    CommitOutcome, EntityId, EntityRow, EntityValue, FieldMap, MutationKind, MutationQueue, OutboxError, SnapshotStamp,
+    CommitOutcome, EntityId, EntityRow, EntityStore, EntityValue, FieldMap, MutationKind, MutationQueue, OutboxError, SnapshotStamp,
 };
 use nativeview_reactive::{LocalSignal, Signal, create_child_scope, create_effect, dispose_scope, in_scope};
 
@@ -334,11 +334,7 @@ fn a_new_record_stays_where_it_is_when_the_server_names_it() {
     let id = app.run(|| deals.insert([deal("d", "won")])).unwrap().remove(0);
     let boards = app.watch(move || view.read(board));
     taken(&boards);
-    app.store.with_cache_and_outbox(|cache, outbox| {
-        let token = outbox.begin_dispatch(outbox.mutations()[0].id, 2_000).unwrap();
-        let outcome = CommitOutcome { server_id: Some("d".into()), server_row: None, stamp: None };
-        assert!(outbox.commit_mutation(cache, token, outcome));
-    });
+    server_names(&app.store, &id, "d");
     app.frame();
     assert_eq!(taken(&boards), [Some("lead: a b | won: c d".to_owned())]);
     // A component that still has the old id reads and writes the record.
@@ -346,6 +342,91 @@ fn a_new_record_stays_where_it_is_when_the_server_names_it() {
         deals.write(vec![(id.clone(), set("title", "Dee"))]).unwrap();
         assert_eq!(deals.with_record(&id, |deal| deal.unwrap()["title"].clone()), text("Dee"));
     });
+}
+
+/// Gives a new record the id that the server has for it.
+fn server_names(store: &EntityStore, record: &EntityId, id: &str) {
+    store.with_cache_and_outbox(|cache, outbox| {
+        let mutation = outbox.mutations().iter().find(|mutation| mutation.record_id == *record).unwrap().id;
+        let token = outbox.begin_dispatch(mutation, 2_000).unwrap();
+        let outcome = CommitOutcome { server_id: Some(id.into()), server_row: None, stamp: None };
+        assert!(outbox.commit_mutation(cache, token, outcome));
+    });
+}
+
+/// The page of a new deal, with its tasks. Nobody has to give it another id.
+#[test]
+fn a_filter_follows_a_new_record_when_the_server_names_it() {
+    let app = App::new();
+    let deals = app.deals;
+    let schema = Schema::new(
+        "tasks",
+        vec![Field::new("title", FieldType::Text), Field::new("deal", FieldType::reference("deals"))],
+    )
+    .unwrap();
+    let deal_id = app.run(|| deals.insert([deal("d", "won")])).unwrap().remove(0);
+    let (look, page, tasks) = app.run(|| {
+        let look = Signal::new("list".to_owned());
+        let id = deal_id.clone();
+        let page = deals.use_view(move || ViewSpec { filter: Some(Formula::Id.equals(id.clone())), ..ViewSpec::default() });
+        let id = deal_id.clone();
+        let tasks = use_collection(&app.store, schema, Environment::default).use_view(move || ViewSpec {
+            filter: Some(field("deal").equals(id.clone())),
+            layout: Layout { kind: look.get(), ..Layout::default() },
+            ..ViewSpec::default()
+        });
+        (look, page, tasks)
+    });
+    let ids = |view: ViewRef<'_>| view.root().records().map(|id| id.as_str().to_owned()).collect::<Vec<_>>();
+    let add = || {
+        app.run(|| {
+            let (mut new, others) = tasks.fields_at(place_at(&[], None), 1).unwrap();
+            assert!(others.is_empty());
+            new[0].insert("title".to_owned(), text("Call"));
+            tasks.collection().insert(new).unwrap().remove(0)
+        })
+    };
+    let name = |id: &EntityId| id.as_str().to_owned();
+    let first = add();
+    let pages = app.watch(move || page.read(ids).unwrap());
+    let lists = app.watch(move || tasks.read(ids).unwrap());
+    assert_eq!((taken(&pages), taken(&lists)), (vec![vec![name(&deal_id)]], vec![vec![name(&first)]]));
+
+    server_names(&app.store, &deal_id, "d");
+    app.frame();
+    assert_eq!(taken(&pages), [["d"]]);
+    app.run(|| assert_eq!(tasks.read(ids).unwrap(), [name(&first)]));
+    // The next one belongs to it, too. So it does after the view is laid out in another way, by its old id.
+    let second = add();
+    app.run(|| assert_eq!(tasks.read(ids).unwrap(), [name(&first), name(&second)]));
+    app.run(|| look.set("table".to_owned()));
+    app.frame();
+    app.run(|| {
+        assert_eq!(tasks.read(|view| view.spec().layout.kind.clone()).unwrap(), "table");
+        assert_eq!(tasks.read(ids).unwrap(), [name(&first), name(&second)]);
+        let deal = tasks.collection().with_record(&second, |task| task.unwrap()["deal"].clone());
+        assert_eq!(deal, EntityValue::Ref("d".into()));
+    });
+}
+
+/// The deal gets its id before there is a task.
+#[test]
+fn a_filter_knows_the_new_id_when_the_first_record_comes() {
+    let app = App::new();
+    let id = app.run(|| app.deals.insert([deal("d", "won")])).unwrap().remove(0);
+    let schema = Schema::new("tasks", vec![Field::new("deal", FieldType::reference("deals"))]).unwrap();
+    let deal = id.clone();
+    let view = app.run(|| {
+        use_collection(&app.store, schema, Environment::default)
+            .use_view(move || ViewSpec { filter: Some(field("deal").equals(deal.clone())), ..ViewSpec::default() })
+    });
+    server_names(&app.store, &id, "d");
+    app.frame();
+    let fields = FieldMap::from([("deal".to_owned(), EntityValue::Ref("d".into()))]);
+    app.store.apply_table_snapshot("tasks", [EntityRow::new("t", fields, 3)], SnapshotStamp::new(3, 3), false);
+    app.frame();
+    let ids = |view: ViewRef<'_>| view.root().records().map(|id| id.as_str().to_owned()).collect::<Vec<_>>();
+    app.run(|| assert_eq!(view.read(ids).unwrap(), ["t"]));
 }
 
 #[test]
@@ -405,12 +486,7 @@ fn whoever_reads_a_record_by_its_first_name_still_hears_of_it() {
     };
     let seen: Vec<_> = ids.iter().map(titles).collect();
     for (at, id) in ids.iter().enumerate() {
-        app.store.with_cache_and_outbox(|cache, outbox| {
-            let mutation = outbox.mutations().iter().find(|m| m.record_id == *id).unwrap().id;
-            let token = outbox.begin_dispatch(mutation, 2_000).unwrap();
-            let outcome = CommitOutcome { server_id: Some(format!("s{at}").into()), server_row: None, stamp: None };
-            assert!(outbox.commit_mutation(cache, token, outcome));
-        });
+        server_names(&app.store, id, &format!("s{at}"));
     }
     app.frame();
     seen.iter().for_each(|seen| drop(taken(seen)));

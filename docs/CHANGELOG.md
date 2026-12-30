@@ -40,6 +40,17 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Guest WASM hardening & deduplication (`packages/framework/guest-wasm/`)**: fixed `--no-default-features` (no-runner) Clippy and test compilation (`tests/no_engine.rs`), extracted dedicated cancel-pipe accept-loop wakeup (`src/policy/proxy/accept.rs`), deduplicated `JscBackend::call_collect_overrides` / `call_render` (`runner/jsc/calls.rs`) and `validate_and_clamp_memory` / `validate_and_clamp_table` (`runner/sandbox.rs`) while pruning both resolved entries from `NEAR_DUP_RUST_ALLOWLIST`, and aligned `milestone1_e2e` (`tests/e2e_fixture/published.rs`) to invoke the real `nv build -t wasm-guest --release` publication pipeline while keeping the production 16 MiB guest loader cap intact.
 - **Hot-reload equivalence (`packages/tools/cli/tests/hot_reload_equivalence*`)**: fixed the `add_child` structural-edit regression so live-patchable cases compare against a fresh render and undo cleanly (`139/139` `guest-wasm` default incl. `2/2` `milestone1_e2e`, `68/68` no-engine, `11/11` `hot_reload_equivalence`, Clippy `-D warnings`, Opus 5.6 `# READY`).
 
+## Collections: Groups Around Today, One Record & New Records
+
+- **`GroupBy::Ahead`** divides dates by how far ahead they are: before today, today, tomorrow, the next 7 days, the next 30 days, and later. **`GroupBy::Ago`** does the same backwards. Today and the day next to it always have a group, so that people can drop something there. A record that is put into `Tomorrow` gets that date, and a time keeps its hour. The groups move on at midnight, in the time zone of whoever looks.
+- **`Formula::Id`** is the record itself, so a view can show one record (`Formula::Id.equals(id)`) or some of them, without a field for it.
+- **New records**: when the server gives a new record its own id, open views whose filter mentions the old one go on with the new one (`Collection::rename`), and closed groups stay closed (`Outline::rename`). Before, a list of the tasks of a new deal went empty at that moment.
+
+## Router: A List Stays Beside Its Details
+
+- **`RoutePresentation::Split`** keeps the list of a navigator beside the details that people go through, also when they open one detail from another. On a phone, and for details that have no list, the details have the whole window.
+- **`detail_width`** on `RouterProvider`, `Tabs` and `NestedOutlet` says which share of the width the details get (0.2 to 0.8, default 0.65).
+
 ## Collections: The Gallery
 
 - **`CollectionView`** has a fourth layout, `layout.kind = "gallery"`: records as cards next to each other, as many as there is room for. It is the list with several columns, so groups, headings that stay at the top, the selection, rules, texts and the editor of the title are those of the list. The cards of a row are as high as each other.

@@ -13,6 +13,7 @@ use crate::batch::{Batch, Changed};
 use crate::column::{CHECKED, Column, UNCHECKED};
 use crate::environment::Span;
 use crate::formula::{Compiler, FormulaError, Test, Uses};
+use crate::near::Around;
 use crate::schema::FieldType;
 use crate::view::{Aggregate, Group, GroupBy, Order, Total, ViewSpec};
 
@@ -168,7 +169,7 @@ impl LiveView {
 }
 
 fn lets_in(filter: Option<&Test>, rows: Rows<'_>, row: u32) -> bool {
-    filter.is_none_or(|filter| filter.holds(rows.columns, rows.environment, row as usize))
+    filter.is_none_or(|filter| filter.holds(rows, row as usize))
 }
 
 impl<'a> Compiler<'a> {
@@ -198,12 +199,19 @@ fn nested(id: &str, compiler: &mut Compiler<'_>) -> Result<Box<Nest>, ViewError>
 
 fn level(group: &Group, compiler: &mut Compiler<'_>) -> Result<Level, ViewError> {
     let (field, kind) = compiler.known(&group.field)?;
+    let around = match group.by {
+        GroupBy::Ahead | GroupBy::Ago => {
+            Some(Around { today: compiler.environment.today(), is_ahead: group.by == GroupBy::Ahead })
+        }
+        _ => None,
+    };
     let span = match group.by {
         GroupBy::Day => Some(Span::Day),
         GroupBy::Week => Some(Span::Week),
         GroupBy::Month => Some(Span::Month),
         GroupBy::Quarter => Some(Span::Quarter),
         GroupBy::Year => Some(Span::Year),
+        GroupBy::Ahead | GroupBy::Ago => around.map(Span::Around),
         GroupBy::Value | GroupBy::Range { .. } | GroupBy::Initial => None,
     };
     let divide = match (group.by, span, kind) {
@@ -220,6 +228,7 @@ fn level(group: &Group, compiler: &mut Compiler<'_>) -> Result<Level, ViewError>
     compiler.sorts(field, kind);
     compiler.uses.time_zone |= matches!(divide, Divide::Times(_));
     compiler.uses.week_start |= span == Some(Span::Week);
+    compiler.uses.today |= around.is_some();
     let mut always = match kind {
         _ if group.hide_empty => Vec::new(),
         FieldType::Checkbox => vec![Key::Code(UNCHECKED), Key::Code(CHECKED)],
@@ -228,7 +237,7 @@ fn level(group: &Group, compiler: &mut Compiler<'_>) -> Result<Level, ViewError>
             let codes = options.iter().filter_map(|option| column.known_code(&option.id));
             codes.map(Key::Code).collect()
         }
-        _ => Vec::new(),
+        _ => around.map_or_else(Vec::new, |around| around.days().map(|start| Key::Number(start as f64)).into()),
     };
     if group.order == Order::Descending {
         always.reverse();

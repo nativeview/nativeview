@@ -1,6 +1,6 @@
 //! A view as lines from top to bottom, for everything that scrolls: [`Outline`].
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use nativeview_query::{EntityId, EntityValue};
@@ -17,8 +17,8 @@ const NO_PARENT: usize = usize::MAX;
 /// [`update`](Self::update) when the [`revision`](ViewRef::revision) of the view changes.
 #[derive(Debug, Clone, Default)]
 pub struct Outline {
-    /// Paths of the groups that people closed.
-    closed: HashSet<Box<[u8]>>,
+    /// The groups that people closed, by the bytes of their paths.
+    closed: HashMap<Box<[u8]>, Box<[EntityValue]>>,
     /// Records that people closed.
     closed_records: HashSet<EntityId>,
     /// One bit for each row of the collection, set if it is one of those. Empty if none is closed.
@@ -170,7 +170,7 @@ impl Outline {
             // Most of the time everything is open, and nobody has to know what the group is called.
             let is_open = self.closed.is_empty() || {
                 push_value(path, &group.value());
-                !self.closed.contains(path.as_slice())
+                !self.closed.contains_key(path.as_slice())
             };
             let folds = self.folds.len();
             let len = if is_open && group.is_innermost() { self.fold(view, group) } else { 0 };
@@ -355,7 +355,7 @@ impl Outline {
     /// Whether a group is open.
     #[must_use]
     pub fn is_open(&self, path: &[EntityValue]) -> bool {
-        !self.closed.contains(key_of(path).as_slice())
+        !self.closed.contains_key(key_of(path).as_slice())
     }
 
     /// Opens or closes a group, and says whether that is something new. Call [`update`](Self::update) afterwards.
@@ -363,7 +363,8 @@ impl Outline {
     /// It stays closed if it is gone for a while, as when its last record moves out and another one in.
     pub fn set_open(&mut self, path: &[EntityValue], open: bool) -> bool {
         let key = key_of(path);
-        if open { self.closed.remove(key.as_slice()) } else { self.closed.insert(key.into()) }
+        let before = if open { self.closed.remove(key.as_slice()) } else { self.closed.insert(key.into(), path.into()) };
+        before.is_some() == open
     }
 
     /// Whether what is below a record is shown.
@@ -386,6 +387,16 @@ impl Outline {
         for (old, new) in new {
             self.closed_records.remove(&old);
             self.closed_records.insert(new);
+        }
+        // Records can divide others into groups.
+        let mut old = Vec::new();
+        for (key, path) in &mut self.closed {
+            if path.iter_mut().fold(false, |any, value| value.rename_refs(&id) | any) {
+                old.push(key.clone());
+            }
+        }
+        for path in old.iter().filter_map(|key| self.closed.remove(key)).collect::<Vec<_>>() {
+            self.closed.insert(key_of(&path).into(), path);
         }
     }
 

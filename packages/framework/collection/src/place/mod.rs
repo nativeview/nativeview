@@ -250,8 +250,8 @@ impl Collection {
             let is_group = match &key {
                 // A day in the middle of a month is no month.
                 Key::Number(number) => match level.divide {
-                    Divide::Times(span) => {
-                        span.start(*number as i64, self.environment.week_start) as f64 == *number
+                    Divide::Days(span) | Divide::Times(span) => {
+                        span.is_start(*number as i64, self.environment.week_start)
                     }
                     _ => level.start(*number, &self.environment) == *number,
                 },
@@ -281,6 +281,7 @@ impl Collection {
         mut values: Vec<(usize, Cell)>,
     ) -> Result<Vec<(usize, Cell)>, PlaceError> {
         let places = || shown.view.shape.levels.iter().zip(path);
+        let mut unclear = None;
         for (depth, (level, to)) in places().enumerate() {
             let Some(column) = self.columns.get(level.field) else {
                 continue;
@@ -295,9 +296,11 @@ impl Collection {
             // What another division of the same field asks for stays.
             let stays = |key: &&Key| places().any(|(other, to)| other.field == level.field && to == *key);
             let from = from.get(depth).and_then(Option::as_ref).filter(|key| !stays(key));
-            let moved = self.move_to(level, cell, from, to);
-            let ambiguous = || PlaceError::Ambiguous(self.schema.fields()[level.field].id.clone());
-            values[at].1 = moved.ok_or_else(ambiguous)?;
+            match self.move_to(level, cell, from, to) {
+                Some(moved) => values[at].1 = moved,
+                // Another division can still say which value it is, as a day in the next 30.
+                None => unclear = unclear.or(Some(level.field)),
+            }
         }
         // A path can ask for two things at once that exclude each other, as March and a day in April.
         let holds = |(level, key): (&Level, &Key)| {
@@ -314,7 +317,8 @@ impl Collection {
         if places().all(holds) && values.iter().all(fits) {
             Ok(values)
         } else {
-            Err(PlaceError::NoGroup)
+            let ambiguous = |field: usize| PlaceError::Ambiguous(self.schema.fields()[field].id.clone());
+            Err(unclear.map_or(PlaceError::NoGroup, ambiguous))
         }
     }
 
@@ -347,19 +351,19 @@ impl Collection {
             (Cell::Number(old), Key::Number(start)) => {
                 let first = *start as i64;
                 let week_start = environment.week_start;
-                let within = |span: Span, day: i64| span.move_to(day, first, week_start);
+                let old = (!old.is_nan()).then_some(*old as i64);
+                let within = |span: Span, day: Option<i64>| span.move_to(day, first, week_start);
                 Cell::Number(match level.divide {
                     Divide::Value => *start,
                     Divide::Range(_) | Divide::Initial => return None,
-                    Divide::Days(_) if old.is_nan() => *start,
-                    Divide::Days(span) => within(span, *old as i64) as f64,
-                    Divide::Times(_) if old.is_nan() => {
-                        environment.start_of_day(first).map_or(f64::NAN, |ms| ms as f64)
-                    }
+                    Divide::Days(span) => within(span, old)? as f64,
                     Divide::Times(span) => {
-                        let ms = *old as i64;
-                        let day = within(span, environment.day_of(ms));
-                        environment.move_to_day(ms, day).map_or(f64::NAN, |ms| ms as f64)
+                        let day = within(span, old.map(|ms| environment.day_of(ms)))?;
+                        let there = match old {
+                            Some(ms) => environment.move_to_day(ms, day),
+                            None => environment.start_of_day(day),
+                        };
+                        there.map_or(f64::NAN, |ms| ms as f64)
                     }
                 })
             }

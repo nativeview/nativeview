@@ -54,6 +54,8 @@ const GROUPINGS: Names<GroupBy> = &[
     ("month", GroupBy::Month),
     ("quarter", GroupBy::Quarter),
     ("year", GroupBy::Year),
+    ("ahead", GroupBy::Ahead),
+    ("ago", GroupBy::Ago),
     ("initial", GroupBy::Initial),
 ];
 
@@ -248,6 +250,7 @@ impl Formula {
             Self::Value(EntityValue::List(items)) => call("list", &mut items.iter().cloned()),
             Self::Value(value) => value.clone(),
             Self::Field(id) => call("field", &mut std::iter::once(EntityValue::from(id.as_str()))),
+            Self::Id => call("id", &mut none),
             Self::Now => call("now", &mut none),
             Self::Today => call("today", &mut none),
             Self::Me => call("me", &mut none),
@@ -292,6 +295,7 @@ impl Formula {
         Some(match (operator, arguments) {
             ("list", items) => Self::Value(EntityValue::List(items.to_vec())),
             ("field", [id]) => Self::Field(id.as_str()?.to_owned()),
+            ("id", []) => Self::Id,
             ("now", []) => Self::Now,
             ("today", []) => Self::Today,
             ("me", []) => Self::Me,

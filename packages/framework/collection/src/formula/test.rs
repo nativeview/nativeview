@@ -4,8 +4,10 @@
 
 use std::cmp::Ordering;
 
-use crate::column::{Columns, Text, canonical};
-use crate::environment::Environment;
+use nativeview_query::EntityId;
+
+use crate::column::{Text, canonical};
+use crate::live::tree::Rows;
 
 use super::{Arithmetic, Comparison};
 
@@ -30,6 +32,8 @@ pub(crate) enum Test {
     ContainsIds(usize, usize),
     Text(Comparison, TextValue, TextValue),
     NoText(TextValue),
+    /// The row has this record.
+    Is(EntityId),
 }
 
 /// A number computed from one row.
@@ -84,8 +88,9 @@ impl Comparison {
 }
 
 impl Test {
-    pub(crate) fn holds(&self, columns: &Columns, environment: &Environment, row: usize) -> bool {
-        let holds = |test: &Self| test.holds(columns, environment, row);
+    pub(crate) fn holds(&self, rows: Rows<'_>, row: usize) -> bool {
+        let columns = rows.columns;
+        let holds = |test: &Self| test.holds(rows, row);
         let ids = |field: usize| {
             let column = columns.get(field);
             let codes = column.map_or(&[][..], |column| column.codes_in(row));
@@ -101,16 +106,13 @@ impl Test {
                 results.iter().any(|result| holds(result) == holding)
             }
             Self::Number(comparison, a, b) => {
-                let (a, b) = (
-                    a.value(columns, environment, row),
-                    b.value(columns, environment, row),
-                );
+                let (a, b) = (a.value(rows, row), b.value(rows, row));
                 match a.partial_cmp(&b) {
                     Some(order) => comparison.accepts(order),
                     None => comparison.without_value(a.is_nan() && b.is_nan()),
                 }
             }
-            Self::NoNumber(number) => number.value(columns, environment, row).is_nan(),
+            Self::NoNumber(number) => number.value(rows, row).is_nan(),
             Self::OneOf(field, codes) => columns
                 .get(*field)
                 .is_some_and(|column| column.has_one_of(row, codes)),
@@ -127,7 +129,7 @@ impl Test {
                 ids(*b).next().is_some() && ids(*b).all(|id| ids(*a).any(|other| id == other))
             }
             Self::Text(comparison, a, b) => {
-                let (a, b) = (a.value(columns, row), b.value(columns, row));
+                let (a, b) = (a.value(rows, row), b.value(rows, row));
                 let (Some(a), Some(b)) = (a, b) else {
                     return comparison.without_value(a.is_none() && b.is_none());
                 };
@@ -138,35 +140,32 @@ impl Test {
                     comparison => comparison.accepts(a.folded().cmp(b.folded())),
                 }
             }
-            Self::NoText(text) => text.value(columns, row).is_none(),
+            Self::NoText(text) => text.value(rows, row).is_none(),
+            Self::Is(id) => rows.ids.get(row).is_some_and(|there| there.as_ref() == Some(id)),
         }
     }
 }
 
 impl Number {
     /// `NaN` if there is none.
-    fn value(&self, columns: &Columns, environment: &Environment, row: usize) -> f64 {
+    fn value(&self, rows: Rows<'_>, row: usize) -> f64 {
         match self {
             Self::Constant(number) => *number,
-            Self::Field(field) => columns.get(*field).map_or(f64::NAN, |column| column.number(row)),
+            Self::Field(field) => rows.columns.get(*field).map_or(f64::NAN, |column| column.number(row)),
             Self::DayOf(time) => {
-                let ms = time.value(columns, environment, row);
-                if ms.is_nan() { ms } else { environment.day_of(ms as i64) as f64 }
+                let ms = time.value(rows, row);
+                if ms.is_nan() { ms } else { rows.environment.day_of(ms as i64) as f64 }
             }
-            Self::Calculate(arithmetic, a, b) => {
-                let a = a.value(columns, environment, row);
-                let b = b.value(columns, environment, row);
-                arithmetic.apply(a, b)
-            }
+            Self::Calculate(arithmetic, a, b) => arithmetic.apply(a.value(rows, row), b.value(rows, row)),
         }
     }
 }
 
 impl TextValue {
-    fn value<'a>(&'a self, columns: &'a Columns, row: usize) -> Option<&'a Text> {
+    fn value<'a>(&'a self, rows: Rows<'a>, row: usize) -> Option<&'a Text> {
         match self {
             Self::Constant(text) => Some(text),
-            Self::Field(field) => columns.get(*field)?.text(row),
+            Self::Field(field) => rows.columns.get(*field)?.text(row),
         }
     }
 }

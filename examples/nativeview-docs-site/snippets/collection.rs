@@ -70,6 +70,17 @@ pub fn as_gallery(spec: LocalSignal<ViewSpec>) {
 }
 // endregion: collection_pictures
 
+// region: collection_today
+pub fn unpaid_by_due_date() -> ViewSpec {
+    ViewSpec {
+        filter: Some(!field("paid").equals(true)),
+        groups: vec![Group::by("due", GroupBy::Ahead)],
+        sort: vec![Sort::ascending("due")],
+        ..ViewSpec::default()
+    }
+}
+// endregion: collection_today
+
 // region: collection_rules
 pub fn orders_to_read(orders: UseCollection, spec: LocalSignal<ViewSpec>) -> UseTable {
     orders.use_table(spec, Rules::read_only)

@@ -147,7 +147,7 @@ impl Random {
             };
         }
         let title = *self.pick(&["ac", "E", "ä", "2", "", "nothing"]);
-        match self.below(31) {
+        match self.below(33) {
             0 => field("title").contains(title),
             1 => field("title").starts_with(title),
             2 => field("title").ends_with(title),
@@ -181,6 +181,8 @@ impl Random {
             27 => field("done").one_of([Formula::Value(EntityValue::Null)]),
             28 => field("done").equals(EntityValue::Null),
             29 => field("due").equals(Formula::Today + 1),
+            30 => Formula::Id.equals(self.id()),
+            31 => Formula::Id.one_of([Formula::Me, self.id().into()]),
             _ => field(*self.pick(&KINDS)).empty(),
         }
     }
@@ -196,6 +198,8 @@ impl Random {
             GroupBy::Month,
             GroupBy::Quarter,
             GroupBy::Year,
+            GroupBy::Ahead,
+            GroupBy::Ago,
         ];
         let id = *self.pick(&KINDS);
         let by = match id {

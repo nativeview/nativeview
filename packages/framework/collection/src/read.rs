@@ -114,7 +114,8 @@ impl<'a> ViewRef<'a> {
 impl<'a> GroupRef<'a> {
     /// What the records have in common: `Null` if they have no value, and for the root.
     ///
-    /// Numbers in ranges are known by the first number of the range, dates in spans by the first day of the span.
+    /// Numbers in ranges are known by the first number of the range, dates in spans by the first day of the span,
+    /// and dates around today by how many days from today the group begins, see [`Near`](crate::Near).
     #[must_use]
     pub fn value(&self) -> EntityValue {
         let (shape, collection) = (&self.shown.view.shape, self.shown.collection);

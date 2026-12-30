@@ -34,6 +34,8 @@ pub enum Formula {
     Value(EntityValue),
     /// The value of the field with this id.
     Field(String),
+    /// The record itself, as a reference to it says it: `Formula::Id.equals(id)` is true for one record.
+    Id,
     /// The current time.
     Now,
     /// The current day.
@@ -150,6 +152,20 @@ impl Formula {
     #[must_use]
     pub fn one_of<V: Into<Self>>(self, options: impl IntoIterator<Item = V>) -> Self {
         Self::OneOf(Box::new(self), options.into_iter().map(Into::into).collect())
+    }
+
+    /// Records that it mentions have other ids now, as new ones do once the server knows them. `id` gives those that
+    /// have. Returns whether it mentions one of them.
+    pub fn rename(&mut self, id: &impl Fn(&EntityId) -> Option<EntityId>) -> bool {
+        let all = |formulas: &mut [Self]| formulas.iter_mut().fold(false, |any, formula| formula.rename(id) | any);
+        match self {
+            Self::Value(value) => value.rename_refs(id),
+            Self::Field(_) | Self::Id | Self::Now | Self::Today | Self::Me => false,
+            Self::DayOf(a) | Self::Not(a) | Self::Empty(a) => a.rename(id),
+            Self::All(tests) | Self::Any(tests) => all(tests),
+            Self::OneOf(a, options) => a.rename(id) | all(options),
+            Self::Compare(_, a, b) | Self::Calculate(_, a, b) => a.rename(id) | b.rename(id),
+        }
     }
 
     /// True if both conditions are.

@@ -157,6 +157,7 @@ fn scenes(kind: &'static str) -> Vec<(&'static str, Box<Spoken>)> {
     all.push(("groups with totals", groups));
     all.push(("ranges of numbers", show(grouped("amount", GroupBy::Range { start: 0.0, size: 25.0 }))));
     all.push(("quarters", show(grouped("closes", GroupBy::Quarter))));
+    all.push(("dates around today", show(grouped("closes", GroupBy::Ahead))));
     let mut boxes = show(grouped("done", GroupBy::Value));
     boxes.sheet.act(|table| table.set(&"b".into(), "done", &EntityValue::Bool(true)));
     all.push(("groups of checkboxes", boxes));
@@ -411,6 +412,13 @@ fn english() -> Vec<(Phrase<'static>, &'static str)> {
         (Phrase::NotChecked, "Not checked"),
         (Phrase::Range { from: "10", to: "20" }, "10 to 20"),
         (Phrase::Quarter { quarter: 4, year: "2026" }, "Q4 2026"),
+        (Phrase::Near(Near::Earlier), "Earlier"),
+        (Phrase::Near(Near::Last(30)), "Last 30 days"),
+        (Phrase::Near(Near::Yesterday), "Yesterday"),
+        (Phrase::Near(Near::Today), "Today"),
+        (Phrase::Near(Near::Tomorrow), "Tomorrow"),
+        (Phrase::Near(Near::Next(7)), "Next 7 days"),
+        (Phrase::Near(Near::Later), "Later"),
         (Phrase::New, "New"),
         (Phrase::NewRecord, "New record"),
         (Phrase::AddTo("Won"), "Add a record to Won"),

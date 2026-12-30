@@ -25,7 +25,7 @@ fn shown(collection: &Collection, view: ViewId, path: &[EntityValue]) -> Vec<Ent
 
 /// Whether many values belong to a group, so that a record from elsewhere cannot be put there.
 fn is_ambiguous(group: &Group) -> bool {
-    matches!(group.by, GroupBy::Range { .. } | GroupBy::Initial)
+    matches!(group.by, GroupBy::Range { .. } | GroupBy::Initial | GroupBy::Ahead | GroupBy::Ago)
 }
 
 /// Whether a path can ask one field for two things at once.
@@ -97,7 +97,7 @@ fn a_record_is_where_it_was_put() {
             // What the filter does not let in at its new place is gone from the view.
             let oracle = Oracle { schema: &schema, environment: &environment, table: &table };
             let accepts = |id: &&EntityId| {
-                spec.filter.as_ref().is_none_or(|filter| oracle.accepts(filter, &table[*id]))
+                spec.filter.as_ref().is_none_or(|filter| oracle.accepts(filter, (id, &table[*id])))
             };
             let visible: Vec<EntityId> = records.iter().filter(accepts).cloned().collect();
             assert!(records.iter().all(|id| new.contains(id) == visible.contains(id)), "{context}\n{changes:?}");
@@ -171,7 +171,7 @@ fn a_new_record_is_where_it_was_made() {
                 let new = shown(&collection, view, &to);
                 // The filter can ask for more than one value says.
                 let oracle = Oracle { schema: &schema, environment: &environment, table: &table };
-                let accepted = spec.filter.as_ref().is_none_or(|filter| oracle.accepts(filter, &record));
+                let accepted = spec.filter.as_ref().is_none_or(|filter| oracle.accepts(filter, (&id, &record)));
                 assert_eq!(new.contains(&id), accepted, "seed {seed}: {record:?} {to:?} {spec:?}");
                 if accepted && collection.view(view).unwrap().is_ordered_by_hand() && spec.sort.len() < 2 {
                     let mut expected = old;

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::rc::Rc;
 
-use nativeview_collection_view::prelude::{Aggregate, FieldType, Order, Problem, ViewError};
+use nativeview_collection_view::prelude::{Aggregate, FieldType, Near, Order, Problem, ViewError};
 
 /// Something a [`CollectionView`](super::CollectionView) says in words of its own, and what that is about.
 ///
@@ -105,6 +105,8 @@ pub enum Phrase<'a> {
         /// The year.
         year: &'a str,
     },
+    /// `Tomorrow`, `Next 7 days`: a group of dates around today.
+    Near(Near),
 
     /// `New`: the line below the records that adds one.
     New,
@@ -206,6 +208,8 @@ impl fmt::Display for Phrase<'_> {
             Self::No(field) => return write!(f, "No {}", field.to_lowercase()),
             Self::Range { from, to } => return write!(f, "{from} to {to}"),
             Self::Quarter { quarter, year } => return write!(f, "Q{quarter} {year}"),
+            Self::Near(Near::Last(days)) => return write!(f, "Last {days} days"),
+            Self::Near(Near::Next(days)) => return write!(f, "Next {days} days"),
             Self::AddTo(group) => return write!(f, "Add a record to {group}"),
             Self::DeleteRecord(record) => return write!(f, "Delete {record}"),
             Self::PickedUp(record) => return write!(f, "{record} picked up"),
@@ -227,6 +231,11 @@ impl fmt::Display for Phrase<'_> {
             Self::Untitled => "Untitled",
             Self::Checked => "Checked",
             Self::NotChecked => "Not checked",
+            Self::Near(Near::Earlier) => "Earlier",
+            Self::Near(Near::Yesterday) => "Yesterday",
+            Self::Near(Near::Today) => "Today",
+            Self::Near(Near::Tomorrow) => "Tomorrow",
+            Self::Near(Near::Later) => "Later",
             Self::New => "New",
             Self::NewRecord => "New record",
             Self::Delete => "Delete",

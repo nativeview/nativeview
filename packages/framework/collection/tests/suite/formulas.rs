@@ -205,6 +205,10 @@ fn what_does_not_go_together_is_refused_before_any_record_is_read() {
         field("watchers").equals(Formula::Me),
         field("watchers").differs(Formula::Me),
         Formula::Me.equals(field("watchers")),
+        Formula::Id.equals("record"),
+        Formula::Id.above(EntityId::from("record")),
+        Formula::Id.contains(EntityId::from("record")),
+        field("above").equals(Formula::Id),
         // A box can be empty, whether it is cannot.
         field("done").empty().empty(),
         field("done").empty().equals(EntityValue::Null),
@@ -234,6 +238,27 @@ fn what_does_not_go_together_is_refused_before_any_record_is_read() {
     }
     let refused = shows_in(environment(), deep, FieldMap::new());
     assert_eq!(refused, Err(ViewError::Filter(FormulaError::TooDeep)));
+}
+
+#[test]
+fn a_condition_can_be_about_the_record_itself() {
+    let record = || Formula::from(EntityId::from("record"));
+    let other = || Formula::from(EntityId::from("other"));
+    let shows = |filter: Formula| shows(filter, FieldMap::new());
+    assert!(shows(Formula::Id.equals(record())) && shows(record().equals(Formula::Id)));
+    assert!(!shows(Formula::Id.equals(other())) && !shows(other().equals(Formula::Id)));
+    assert!(!shows(Formula::Id.differs(record())) && shows(Formula::Id.differs(other())));
+    assert!(shows(Formula::Id.one_of([other(), record()])) && !shows(Formula::Id.one_of([other()])));
+    assert!(shows(Formula::Id.equals(Formula::Id)) && !shows(Formula::Id.differs(Formula::Id)));
+    assert!(!shows(Formula::Id.empty()) && !shows(Formula::Id.equals(EntityValue::Null)));
+
+    // People find themselves among all people. Who is not signed in finds nobody.
+    for (me, is_me) in [(Some("record"), true), (Some("other"), false), (None, false)] {
+        let environment = || Environment { me: me.map(EntityId::from), ..environment() };
+        let shows = |filter| shows_in(environment(), filter, FieldMap::new()).unwrap();
+        assert_eq!(shows(Formula::Id.equals(Formula::Me)), is_me, "{me:?}");
+        assert_eq!(shows(Formula::Id.differs(Formula::Me)), !is_me, "{me:?}");
+    }
 }
 
 #[test]

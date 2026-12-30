@@ -348,6 +348,14 @@ fn a_heading_shows_what_its_records_have_in_common() {
     has(heading(by("closes", GroupBy::Month), &|_| ()), &["December 2026"]);
     has(heading(by("closes", GroupBy::Quarter), &|_| ()), &["Q4 2026"]);
     has(heading(by("closes", GroupBy::Year), &|_| ()), &["2026"]);
+    let on = |day: i64| move |sheet: &mut Sheet| {
+        let environment = sheet.environment;
+        sheet.act(|_| environment.set(Environment { now_ms: day * DAY_MS, ..Environment::default() }));
+    };
+    has(heading(by("closes", GroupBy::Ahead), &on(LAST_DAY - 1)), &["Tomorrow"]);
+    has(heading(by("closes", GroupBy::Ahead), &on(LAST_DAY - 5)), &["Today", "Next 7 days"]);
+    has(heading(by("closes", GroupBy::Ago), &on(LAST_DAY + 1)), &["Yesterday"]);
+    has(heading(by("closes", GroupBy::Ago), &on(LAST_DAY + 9)), &["Last 30 days"]);
     has(heading(by("amount", GroupBy::Range { start: 0.0, size: 25.0 }), &|_| ()), &["0 to 25", "25 to 50", "50 to 75"]);
 }
 

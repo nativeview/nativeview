@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use nativeview_collection_view::prelude::{ChoiceOption, Field, FieldType, GroupBy, Names, UseTable};
+use nativeview_collection_view::prelude::{ChoiceOption, Field, FieldType, GroupBy, Names, Near, UseTable};
 use nativeview_i18n::{
     CalendarDate, DateStyle, LocaleId, NumberFormatOptions, TimeStyle, TimeZoneId, ZonedDateTime,
     format_date, format_date_time_skeleton, format_integer, format_number, format_time,
@@ -165,6 +165,7 @@ pub(super) fn group_text(frame: CollectionFrame, field: &Field, by: GroupBy, val
             let year = words.with(|language| span(language, GroupBy::Year, *day))?;
             frame.say(Phrase::Quarter { quarter: (date(*day)?.month - 1) / 3 + 1, year: &year })
         }
+        (GroupBy::Ahead | GroupBy::Ago, value) => frame.say(Phrase::Near(Near::of(by, value)?)),
         // For a time too, this is a day and no time.
         (GroupBy::Day, EntityValue::Int(day)) => words.with(|language| language.day(*day))?,
         (GroupBy::Month | GroupBy::Year | GroupBy::Week, EntityValue::Int(day)) => {

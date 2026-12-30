@@ -59,6 +59,7 @@ impl State {
         self.is_behind.store(false, Ordering::Release);
         let mut told = Vec::new();
         let (watch, records) = (&self.watch, &self.records);
+        self.collection.rename(|id| named(watch, id));
         self.collection.update(|put| {
             watch.visit_changes(&mut |id, fields| {
                 put(id, fields);
@@ -76,11 +77,6 @@ impl State {
         told
     }
 
-    /// The id a record has now, if it is another one. It gets one once the server knows it.
-    fn named(&self, record: &EntityId) -> Option<EntityId> {
-        record.is_temp().then(|| self.watch.store().resolve_id(record)).filter(|id| id != record)
-    }
-
     fn views_told(&mut self, told: &mut Vec<Trigger>) {
         for view in &mut self.views {
             let revision = self.collection.view(view.id).map_or(view.revision, |shown| shown.revision());
@@ -89,6 +85,11 @@ impl State {
             }
         }
     }
+}
+
+/// The id a record has now, if it is another one. It gets one once the server knows it.
+fn named(watch: &TableWatch, record: &EntityId) -> Option<EntityId> {
+    record.is_temp().then(|| watch.store().resolve_id(record)).filter(|id| id != record)
 }
 
 fn slot_of(record: &EntityId) -> usize {
@@ -202,7 +203,7 @@ impl UseCollection {
     /// The store is locked meanwhile: `read` must not use it.
     pub fn with_record<R>(self, record: &EntityId, read: impl FnOnce(Option<&FieldMap>) -> R) -> R {
         self.look(|state| {
-            let named = state.named(record);
+            let named = named(&state.watch, record);
             let record = named.as_ref().unwrap_or(record);
             state.records[slot_of(record)].track();
             state.watch.with_record(record, read)
@@ -216,7 +217,7 @@ impl UseCollection {
 
     /// The id a record has now, if it is another one.
     pub(crate) fn named(self, record: &EntityId) -> Option<EntityId> {
-        self.look(|state| state.named(record))
+        self.look(|state| named(&state.watch, record))
     }
 
     /// The id a record has now. A new one gets another once the server knows it.
@@ -379,10 +380,13 @@ impl UseView {
         };
         // The view reads values from the store, and has to find there what the other views have been told.
         let mut told = state.catch_up();
+        // The component can still have the id that a record had when it was new.
+        let mut asked = spec.clone();
+        asked.rename(&|id| named(&state.watch, id));
         let opened = match before {
             // Hiding or resizing a column is no reason to read all records again.
-            Some(before) if state.collection.arrange(before, &spec) => Ok(before),
-            _ => state.collection.open(spec.clone(), &state.watch),
+            Some(before) if state.collection.arrange(before, &asked) => Ok(before),
+            _ => state.collection.open(asked, &state.watch),
         };
         if let Ok(id) = opened {
             if before != Some(id) {

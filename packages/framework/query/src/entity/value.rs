@@ -181,29 +181,16 @@ impl EntityValue {
     /// Rewrites every [`EntityValue::Ref`] matching `tmp_id` to `server_id`. Returns `true` if
     /// any reference was updated.
     pub fn rewrite_temp_id(&mut self, tmp_id: &EntityId, server_id: &EntityId) -> bool {
+        self.rename_refs(&|id| (id == tmp_id).then(|| server_id.clone()))
+    }
+
+    /// Gives every [`EntityValue::Ref`] in this value the id that `id` returns for the one it has. Returns `true` if
+    /// any reference was updated.
+    pub fn rename_refs(&mut self, id: &impl Fn(&EntityId) -> Option<EntityId>) -> bool {
         match self {
-            Self::Ref(id) if id == tmp_id => {
-                *id = server_id.clone();
-                true
-            }
-            Self::List(items) => {
-                let mut changed = false;
-                for item in items {
-                    if item.rewrite_temp_id(tmp_id, server_id) {
-                        changed = true;
-                    }
-                }
-                changed
-            }
-            Self::Map(map) => {
-                let mut changed = false;
-                for val in map.values_mut() {
-                    if val.rewrite_temp_id(tmp_id, server_id) {
-                        changed = true;
-                    }
-                }
-                changed
-            }
+            Self::Ref(old) => id(old).map(|new| *old = new).is_some(),
+            Self::List(items) => items.iter_mut().fold(false, |any, item| item.rename_refs(id) | any),
+            Self::Map(map) => map.values_mut().fold(false, |any, value| value.rename_refs(id) | any),
             _ => false,
         }
     }

@@ -123,13 +123,14 @@ impl Oracle<'_> {
         }
     }
 
-    pub fn accepts(&self, filter: &Formula, record: &FieldMap) -> bool {
+    pub fn accepts(&self, filter: &Formula, record: Record<'_>) -> bool {
         self.eval(filter, record) == Plain::Bool(true)
     }
 
-    fn eval(&self, formula: &Formula, record: &FieldMap) -> Plain {
+    fn eval(&self, formula: &Formula, record: Record<'_>) -> Plain {
         let eval = |formula: &Formula| self.eval(formula, record);
         match formula {
+            Formula::Id => Plain::Record(Some(record.0.as_str().to_owned())),
             Formula::Value(value) => match value {
                 EntityValue::Bool(value) => Plain::Bool(*value),
                 EntityValue::Int(value) => Plain::Number(*value as f64),
@@ -140,7 +141,7 @@ impl Oracle<'_> {
                 }
                 _ => Plain::Nothing,
             },
-            Formula::Field(id) => self.plain(record, id),
+            Formula::Field(id) => self.plain(record.1, id),
             Formula::Now => Plain::Number(self.environment.now_ms as f64),
             Formula::Today => Plain::Number(self.environment.today() as f64),
             Formula::Me => Plain::Record(self.environment.me.as_ref().map(|me| me.as_str().to_owned())),
@@ -240,6 +241,7 @@ impl Oracle<'_> {
             (Plain::Ids(a, _), Plain::Ids(b, _)) => {
                 equal && a.len() == b.len() && a.iter().all(|id| b.contains(id))
             }
+            (Plain::Record(Some(a)), Plain::Record(Some(b))) => equal && a == b,
             // Nobody is nobody, not even the same nobody.
             (Plain::Record(None), _) | (_, Plain::Record(None)) => false,
             // A box that is not checked is empty.
@@ -271,7 +273,7 @@ impl Oracle<'_> {
     pub fn view(&self, spec: &ViewSpec) -> Expected {
         let above = |id: &EntityId| self.above(spec.nest.as_ref()?, id);
         let is_match =
-            |id: &EntityId| spec.filter.as_ref().is_none_or(|filter| self.accepts(filter, &self.table[id]));
+            |id: &EntityId| spec.filter.as_ref().is_none_or(|filter| self.accepts(filter, (id, &self.table[id])));
         // What is above a record that is shown is shown too.
         let mut ids: BTreeSet<EntityId> = BTreeSet::new();
         for id in self.table.keys().filter(|id| is_match(id)) {
@@ -354,7 +356,11 @@ impl Oracle<'_> {
                     FieldType::Choice { options, .. } => members.extend(options.iter().map(|option| {
                         (Plain::Ids(vec![option.id.clone()], false), Vec::new())
                     })),
-                    _ => {}
+                    _ => members.extend(match group.by {
+                        GroupBy::Ahead => vec![(Plain::Number(0.0), Vec::new()), (Plain::Number(1.0), Vec::new())],
+                        GroupBy::Ago => vec![(Plain::Number(-1.0), Vec::new()), (Plain::Number(0.0), Vec::new())],
+                        _ => Vec::new(),
+                    }),
                 }
             }
             for record in records {
@@ -429,7 +435,12 @@ impl Oracle<'_> {
                 }
                 span => {
                     let day = if time { self.environment.day_of(number as i64) } else { number as i64 };
-                    self.first_day(span, day) as f64
+                    match span {
+                        GroupBy::Ahead => from_today(day - self.environment.today()) as f64,
+                        // The same seen from the other side.
+                        GroupBy::Ago => 0.0 - from_today(self.environment.today() - day) as f64,
+                        _ => self.first_day(span, day) as f64,
+                    }
                 }
             })],
             other => vec![other],
@@ -474,8 +485,6 @@ impl Oracle<'_> {
                 _ => None,
             })
             .collect();
-        // The tests only add up multiples of a quarter, which is exact in any order.
-        let sum = numbers.iter().sum::<f64>();
         let some = |value: f64| (!numbers.is_empty()).then_some(value);
         match aggregate {
             Aggregate::Count => None,
@@ -485,9 +494,7 @@ impl Oracle<'_> {
                 let mut seen: Vec<Plain> = Vec::new();
                 for value in values.into_iter().filter(|value| !is_nothing(value)) {
                     let each = match value {
-                        Plain::Ids(ids, _) => {
-                            ids.into_iter().map(|id| Plain::Record(Some(id))).collect()
-                        }
+                        Plain::Ids(ids, _) => ids.into_iter().map(|id| Plain::Record(Some(id))).collect(),
                         value => vec![value],
                     };
                     for value in each {
@@ -498,12 +505,50 @@ impl Oracle<'_> {
                 }
                 Some(seen.len() as f64)
             }
-            Aggregate::Sum => some(sum),
-            Aggregate::Average => some(sum / numbers.len() as f64),
+            Aggregate::Sum => some(sum(&numbers)),
+            Aggregate::Average => some(sum(&numbers) / numbers.len() as f64),
             Aggregate::Min => some(numbers.iter().copied().fold(f64::INFINITY, f64::min)),
             Aggregate::Max => some(numbers.iter().copied().fold(f64::NEG_INFINITY, f64::max)),
         }
     }
+}
+
+/// What the numbers are together, rounded once at the end. This keeps what each addition loses, as `fsum` of Python does.
+fn sum(numbers: &[f64]) -> f64 {
+    let mut parts: Vec<f64> = Vec::new();
+    for number in numbers {
+        let mut rest = *number;
+        let mut smaller = Vec::new();
+        for part in parts {
+            let (whole, lost) = add(rest, part);
+            smaller.extend((lost != 0.0).then_some(lost));
+            rest = whole;
+        }
+        smaller.push(rest);
+        parts = smaller;
+    }
+    let mut parts = parts.into_iter().rev();
+    let mut sum = parts.next().unwrap_or(0.0);
+    while let Some(part) = parts.next() {
+        let (whole, lost) = add(sum, part);
+        sum = whole;
+        if lost != 0.0 {
+            // Exactly a half was rounded to the even number, but the next part says that it was more than that.
+            let more = parts.next().is_some_and(|next| (next > 0.0) == (lost > 0.0));
+            if more && add(sum, lost * 2.0).1 == 0.0 {
+                sum += lost * 2.0;
+            }
+            break;
+        }
+    }
+    sum
+}
+
+/// What two numbers are together, and what is lost by rounding it.
+fn add(one: f64, other: f64) -> (f64, f64) {
+    let (large, small) = if one.abs() < other.abs() { (other, one) } else { (one, other) };
+    let whole = large + small;
+    (whole, small - (whole - large))
 }
 
 fn fits(comparison: Comparison, order: Ordering) -> bool {
@@ -521,6 +566,18 @@ fn fits(comparison: Comparison, order: Ordering) -> bool {
 fn found_as(text: &str) -> String {
     let folded = fold(text);
     if folded.is_empty() { text.to_owned() } else { folded }
+}
+
+/// Where the group begins that is this many days ahead.
+const fn from_today(days: i64) -> i64 {
+    match days {
+        ..=-1 => -1,
+        0 => 0,
+        1 => 1,
+        2..=7 => 2,
+        8..=30 => 8,
+        31.. => 31,
+    }
 }
 
 fn is_nothing(value: &Plain) -> bool {

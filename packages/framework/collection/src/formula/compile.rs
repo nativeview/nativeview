@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use nativeview_query::EntityValue;
+use nativeview_query::{EntityId, EntityValue};
 
 use crate::column::{CHECKED, Column, Columns, NO_CODE, Text, UNCHECKED, canonical};
 use crate::environment::Environment;
@@ -83,6 +83,8 @@ enum Part {
     Ids(usize),
     /// A record. `None` is a person who is not signed in.
     Record(Option<String>),
+    /// The record that the condition is about.
+    Id,
     Nothing,
 }
 
@@ -96,6 +98,7 @@ impl Part {
             Self::Text(_) => "a text",
             Self::Ids(_) => "a choice or reference",
             Self::Record(_) => "a record",
+            Self::Id => "the record itself",
             Self::Nothing => "nothing",
         }
     }
@@ -170,6 +173,7 @@ impl<'a> Compiler<'a> {
                     FieldType::Choice { .. } | FieldType::Reference { .. } => Part::Ids(field),
                 }
             }
+            Formula::Id => Part::Id,
             Formula::Now => {
                 self.uses.now = true;
                 Part::Number(Number::Constant(self.environment.now_ms as f64), Unit::Time)
@@ -316,6 +320,11 @@ impl<'a> Compiler<'a> {
             (a @ (Part::Text(_) | Part::Record(_)), b @ Part::Ids(_)) if equality => {
                 self.compare(comparison, b, a)
             }
+            // Nobody is no record.
+            (Part::Id, Part::Record(record)) | (Part::Record(record), Part::Id) if equality => {
+                Ok(or_not(record.map_or(Test::Always(false), |id| Test::Is(EntityId(id)))))
+            }
+            (Part::Id, Part::Id) if equality => Ok(Test::Always(comparison == Equal)),
             (Part::Record(a), Part::Record(b)) if equality => {
                 Ok(Test::Always((a.is_some() && a == b) == (comparison == Equal)))
             }
@@ -331,6 +340,7 @@ impl<'a> Compiler<'a> {
             // A checkbox without a value is not checked.
             Part::Checkbox(field) => Test::OneOf(field, [UNCHECKED].into()),
             Part::Record(record) => Test::Always(record.is_none()),
+            Part::Id => Test::Always(false),
             Part::Nothing => Test::Always(true),
             other @ Part::Test(_) => return Err(mismatch(&other, &Part::Nothing)),
         })

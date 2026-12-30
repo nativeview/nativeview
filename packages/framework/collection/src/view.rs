@@ -35,6 +35,13 @@ pub struct ViewSpec {
     pub layout: Layout,
 }
 
+impl ViewSpec {
+    /// Records that the filter mentions have other ids now, see [`Formula::rename`].
+    pub fn rename(&mut self, id: &impl Fn(&EntityId) -> Option<EntityId>) -> bool {
+        self.filter.as_mut().is_some_and(|filter| filter.rename(id))
+    }
+}
+
 /// One key of the order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sort {
@@ -63,8 +70,8 @@ pub struct Group {
     pub by: GroupBy,
     /// Order of the groups. The group of records without a value comes last either way.
     pub order: Order,
-    /// Leaves out options no record has. Without it, every option of a choice has its group, so that people can
-    /// drop the first record into it.
+    /// Leaves out groups no record is in. Without it, every option of a choice has its group, so that people can
+    /// drop the first record into it. So do today and the day next to it with [`GroupBy::Ahead`] and [`GroupBy::Ago`].
     pub hide_empty: bool,
 }
 
@@ -84,6 +91,12 @@ pub enum GroupBy {
     Quarter,
     /// The year of a date.
     Year,
+    /// How far ahead a date is: today, tomorrow, the next 7 days, the next 30, and later. What is before today is one
+    /// group. [`Near`](crate::Near) says which is which.
+    Ahead,
+    /// How long ago a date was: today, yesterday, the last 7 days, the last 30, and earlier. What is after today is one
+    /// group.
+    Ago,
     /// Ranges of a number: `start..start + size`, and so on in both directions. They are decimal: with a size of
     /// 0.01, 0.35 is the first number of its range.
     Range {

@@ -381,6 +381,15 @@ What people see and what they can do are separate. A `ViewSpec` holds fields, fi
 
 </LangOnly>
 
+Dates can be grouped by day, week, month, quarter, or year. `GroupBy::Ahead` groups them by how soon they are: before today, today, tomorrow, the next 7 days, the next 30 days, and later. `GroupBy::Ago` does the same for the past. The groups move on at midnight:
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/collection.rs region=collection_today
+```
+
+</LangOnly>
+
 Set `layout.kind` on the view to table, list, board, or gallery to choose the layout yourself, or let people choose it:
 
 <LangOnly lang="rust">
