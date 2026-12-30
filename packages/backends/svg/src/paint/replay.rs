@@ -199,10 +199,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                             0.0
                         };
                         self.flush_scopes_for_shape(rect, shape, inset_px, path_pad);
-                        borders::paint_border_shape_styled(
-                            &mut self.bufs.defs, &mut self.bufs.body, rect, shape, stroke_w,
-                            inset_px, color, border_style, None,
-                        );
+                        borders::paint_border_shape_styled(self.bufs, rect, shape, stroke_w, inset_px, color, border_style, None);
                     }
                 }
             }
@@ -226,11 +223,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                     if !rect.is_finite_non_empty() || !ring.width.is_finite() || ring.width <= 0.0 || ring.color.a() == 0 {
                         return;
                     }
-                    let offset = if ring.offset_width.is_finite() && ring.offset_width > 0.0 {
-                        ring.offset_width
-                    } else {
-                        0.0
-                    };
+                    let offset = super::writer::safe_radius(ring.offset_width);
                     let shape = (shape_idx != u32::MAX)
                         .then(|| scene.arenas().shape(shape_idx))
                         .flatten()
@@ -246,10 +239,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                     } else {
                         self.flush_scopes(expanded(rect, ring.width + offset));
                     }
-                    borders::paint_focus_ring(
-                        &mut self.bufs.defs, &mut self.bufs.body,
-                        rect, radius, ring, shape, corner_curve,
-                    );
+                    borders::paint_focus_ring(self.bufs, rect, radius, ring, shape, corner_curve);
                 }
             }
             LocalPaintOp::DrawShapeShadow {

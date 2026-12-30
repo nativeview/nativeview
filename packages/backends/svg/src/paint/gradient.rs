@@ -2,6 +2,7 @@
 //! with premultiplied-alpha-safe transparent stop handling and cross-box deduplication.
 
 use nativeview_abi::ColorRgba;
+use nativeview_abi::num::write_f32;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::paint::{
     BackgroundFill, ConicGradient, GradientStop, normalize_stops_in_place, sample_normalized_stops,
@@ -9,7 +10,7 @@ use nativeview_tables::paint::{
 };
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{write_alpha, write_hex_rgb, write_num, write_pair, write_scale};
+use super::writer::{sanitize_rect, write_alpha, write_hex_rgb, write_scale};
 
 /// Resolved fill style ready to be written onto an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +20,12 @@ pub(crate) enum ResolvedFill {
     Gradient(DefId),
     /// Multi-wedge clipped conic sweep rendered inline by the shape/rrect caller.
     Conic,
+}
+
+fn write_position(out: &mut String, x: f32, y: f32) {
+    write_f32(out, x);
+    out.push(' ');
+    write_f32(out, y);
 }
 
 pub(super) fn linear_fill(
@@ -39,7 +46,7 @@ pub(super) fn linear_fill(
         for (attr, v) in [(" x1", x1), (" y1", y1), (" x2", x2), (" y2", y2)] {
             out.push_str(attr);
             out.push_str("=\"");
-            write_num(out, v);
+            write_f32(out, v);
             out.push('"');
         }
         out.push('>');
@@ -65,21 +72,21 @@ pub(super) fn radial_fill(
             out.push_str(" gradientUnits=\"userSpaceOnUse\"");
         }
         out.push_str(" cx=\"");
-        write_num(out, cx);
+        write_f32(out, cx);
         out.push_str("\" cy=\"");
-        write_num(out, cy);
+        write_f32(out, cy);
         out.push_str("\" r=\"");
-        write_scale(out, r);
+        if r > super::writer::MAX_COORD_ABS { write_f32(out, r); } else { write_scale(out, r); }
         out.push('"');
         if rx != ry {
             out.push_str(" gradientTransform=\"translate(");
-            write_pair(out, cx, cy);
+            write_position(out, cx, cy);
             out.push_str(") scale(");
             write_scale(out, rx / r);
             out.push(' ');
             write_scale(out, ry / r);
             out.push_str(") translate(");
-            write_pair(out, -cx, -cy);
+            write_position(out, -cx, -cy);
             out.push_str(")\"");
         }
         out.push('>');
@@ -103,6 +110,9 @@ pub(crate) fn resolve_background_fill(
     if !rect.is_finite_non_empty() {
         return ResolvedFill::None;
     }
+    // A clipped element has a different object bounding box. Keep paint coordinates
+    // in the original user space, including centers and endpoints outside the viewport.
+    let use_bbox_units = use_bbox_units && rect == sanitize_rect(rect);
     match fill {
         BackgroundFill::Solid(c) => {
             if c.a == 0 {
@@ -195,17 +205,11 @@ pub(crate) fn write_conic_wedges_from(
         let x1 = cx + radius * a1.sin();
         let y1 = cy - radius * a1.cos();
         body.push_str("<path d=\"M");
-        write_num(body, cx);
-        body.push(' ');
-        write_num(body, cy);
+        write_position(body, cx, cy);
         body.push('L');
-        write_num(body, x0);
-        body.push(' ');
-        write_num(body, y0);
+        write_position(body, x0, y0);
         body.push('L');
-        write_num(body, x1);
-        body.push(' ');
-        write_num(body, y1);
+        write_position(body, x1, y1);
         body.push_str("Z\"");
         super::writer::write_fill_attrs(body, color);
         body.push_str("/>");

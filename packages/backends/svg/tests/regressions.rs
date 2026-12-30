@@ -395,3 +395,77 @@ fn high_aspect_radial_gradient_and_mask_avoid_singular_scale_transform() {
         "singular radial shape fill scale: {svg}"
     );
 }
+
+fn scrolled_box(scroll: f32, height: f32, style: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId)) -> tiny_skia::Pixmap {
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Layout>(NodeId::ROOT).width(Length::points(100.)).height(Length::points(100.));
+    let node = tx.create();
+    tx.edit::<Layout>(node)
+        .position(Position::Absolute)
+        .inset_top(Length::points(-scroll))
+        .width(Length::points(100.))
+        .height(Length::points(height));
+    style(&mut tx, node);
+    tx.set_children(NodeId::ROOT, &[node]);
+    tx.commit_into(&mut changes);
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 100., height: 100., scale_factor: 1. });
+    backend.commit(&store, &changes).expect("commit scrolled gradient or border");
+    let svg = backend.export_svg(&store);
+    render_pixmap(&svg, 100, 100)
+}
+
+#[test]
+fn distant_box_origin_preserves_both_bottom_corners() {
+    let render = |height| scrolled_box(height - 100., height, |tx, node| {
+        let mut sides = BoxBorders::EMPTY;
+        for (i, w) in [1., 1., 5., 1.].into_iter().enumerate() {
+            sides.set_side_width(i, w);
+            sides.set_side_color(i, Rgba::WHITE);
+            sides.set_side_style(i, BorderStyle::Solid);
+        }
+        tx.edit::<Visual>(node).border_radius(20.).box_borders(Some(&sides));
+    });
+    let reference = render(100.);
+    let actual = render(1_000_300.);
+    for x in 0..100 {
+        for y in 75..100 {
+            let want = reference.pixel(x, y).unwrap().alpha();
+            let got = actual.pixel(x, y).unwrap().alpha();
+            assert!(want.abs_diff(got) <= 16, "({x},{y}) got {got}, expected {want}");
+        }
+    }
+}
+
+#[test]
+fn gradient_positions_use_the_complete_scrolled_box() {
+    let stops = [
+        GradientStop::new(0., ColorRgba::rgb(0, 0, 0)),
+        GradientStop::new(1., ColorRgba::WHITE),
+    ];
+    let mut samples = Vec::new();
+    for fill in [BackgroundFill::linear(180., stops), BackgroundFill::radial(0.5, 0., 2., stops)] {
+        let gradient = BackgroundFillRes(fill);
+        for (scroll, expected) in [(1_200_000., 153u8), (1_800_000., 230)] {
+            let pixmap = scrolled_box(scroll, 2_000_000., |tx, node| {
+                tx.edit::<Visual>(node).background_fill(Some(&gradient));
+            });
+            let px = pixmap.pixel(50, 50).unwrap();
+            assert_eq!(px.alpha(), 255);
+            assert_eq!((px.green(), px.blue()), (px.red(), px.red()));
+            samples.push((px.red(), expected));
+        }
+    }
+    // The sample lies due south of a remote center, halfway through the sweep.
+    // The half-wedge start offset keeps it away from a seam.
+    let conic = BackgroundFillRes(BackgroundFill::conic_deg(0.5, 0., 2.5, stops));
+    let image = scrolled_box(1_800_000., 2_000_000., |tx, node| {
+        tx.edit::<Visual>(node).background_fill(Some(&conic));
+    });
+    let px = image.pixel(50, 50).unwrap();
+    assert_eq!(px.alpha(), 255);
+    samples.push((px.red(), 126));
+    assert!(samples.iter().all(|(got, want)| got.abs_diff(*want) <= 2), "{samples:?}");
+}

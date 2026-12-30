@@ -9,7 +9,7 @@ use nativeview_tables::tables::CornerCurve;
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{resolve_background_fill, write_conic_wedges, ResolvedFill};
 use super::writer::{
-    Contour, fill_rule_str, open_ref_group, safe_radius, write_box_shape_subpath, write_fill_attrs,
+    Contour, fill_rule_str, open_ref_group, safe_radius, write_fill_attrs,
     write_num, write_rect_subpath, write_ref_attr, write_rrect_element_open, write_rrect_subpath,
     write_stroke_attrs,
 };
@@ -76,15 +76,21 @@ pub(crate) fn intern_rrect_clip(defs: &mut DefRegistry, rect: LayoutRect, radius
 
 /// Interns the clip and reports whether it contains a contour. An empty clip hides everything.
 pub(super) fn intern_shape_clip(defs: &mut DefRegistry, path: Contour<'_>) -> (DefId, bool) {
+    intern_path_clip(defs, path.shape, |out| { path.write(out, &mut true); })
+}
+
+pub(super) fn intern_path_clip(defs: &mut DefRegistry, shape: &BoxShape, write: impl FnOnce(&mut String)) -> (DefId, bool) {
     let mut has_contour = false;
     let id = defs.intern(DefKind::Clip, "<clipPath", |out| {
         out.push_str("><path d=\"");
-        has_contour = path.write(out, &mut true);
+        let mark = out.len();
+        write(out);
+        has_contour = out.len() > mark;
         if !has_contour {
             out.push_str("M0 0");
         }
         out.push_str("\" clip-rule=\"");
-        out.push_str(fill_rule_str(path.shape));
+        out.push_str(fill_rule_str(shape));
         out.push_str("\"/></clipPath>");
     });
     (id, has_contour)
@@ -112,86 +118,54 @@ pub(crate) fn intern_inverse_path_clip(
     }))
 }
 
-pub(crate) fn paint_border_shape(
-    defs: &mut DefRegistry,
-    body: &mut String,
+pub(super) fn paint_border_shape(
+    buffers: &mut super::SvgDocumentBuffers,
     rect: LayoutRect,
     shape: &BoxShape,
     width: f32,
-    inset_px: f32,
+    inset: f32,
     color: ColorRgba,
 ) {
-    if !rect.is_finite_non_empty() || !width.is_finite() || width <= 0.0 || !inset_px.is_finite() || color.a == 0 || shape.is_none() {
+    if !rect.is_finite_non_empty() || !width.is_finite() || width <= 0.0 || !inset.is_finite() || color.a == 0 || shape.is_none() {
         return;
     }
-    if inset_px == 0.0 {
-        if let (clip_id, true) = intern_shape_clip(defs, Contour::new(rect, shape, 0.0)) {
-            emit_clipped_shape_stroke(defs, body, clip_id, rect, shape, width * 2.0, color);
-        }
+    let (defs, out) = (&mut buffers.defs, &mut buffers.body);
+    let path = buffers.polygons.contour(rect, shape, inset);
+    // Paths ignore insets. Keep either the inner or outer half of the stroke instead.
+    let clip = if inset == 0.0 {
+        let (id, true) = intern_shape_clip(defs, path) else { return };
+        Some(id)
+    } else if !matches!(shape, BoxShape::Path(_)) {
+        let mark = out.len();
+        out.push_str("<path d=\"");
+        let mut first = true;
+        if !path.write(out, &mut first) { out.truncate(mark); return; }
+        buffers.polygons.contour(rect, shape, inset + width).write(out, &mut first);
+        out.push_str("\" fill-rule=\"evenodd\"");
+        write_fill_attrs(out, color);
+        out.push_str("/>");
         return;
-    }
-    if matches!(shape, BoxShape::Path(_)) {
-        // `emit_box_shape` ignores `inset_px` for `BoxShape::Path`; stroke instead of self-canceling evenodd.
-        if inset_px < 0.0 {
-            let pad = (-inset_px + width).max(width) + 4.0;
-            let mut has_path = false;
-            let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
-                out.push_str("><path d=\"");
-                let mut first = true;
-                write_rect_subpath(out, rect.x - pad, rect.y - pad, rect.x + rect.width + pad, rect.y + rect.height + pad, &mut first);
-                has_path = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
-                out.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
-            });
-            if !has_path {
-                return;
-            }
-            let sw = if (inset_px + width).abs() <= 1e-3 { width * 2.0 } else { width };
-            emit_clipped_shape_stroke(defs, body, clip_id, rect, shape, sw, color);
-            return;
-        }
-        let mark = body.len();
-        body.push_str("<path d=\"");
-        if !write_box_shape_subpath(body, rect, shape, 0.0, &mut true) {
-            body.truncate(mark);
-            return;
-        }
-        body.push_str("\" fill=\"none\"");
-        write_stroke_attrs(body, color);
-        body.push_str(" stroke-width=\"");
-        write_num(body, width);
-        body.push_str("\" stroke-linejoin=\"round\"/>");
-        return;
-    }
-    let mark = body.len();
-    body.push_str("<path d=\"");
-    let mut first = true;
-    if !write_box_shape_subpath(body, rect, shape, inset_px, &mut first) {
-        body.truncate(mark);
-        return;
-    }
-    let _ = write_box_shape_subpath(body, rect, shape, inset_px + width, &mut first);
-    body.push_str("\" fill-rule=\"evenodd\"");
-    write_fill_attrs(body, color);
-    body.push_str("/>");
-}
-
-fn emit_clipped_shape_stroke(
-    defs: &DefRegistry,
-    body: &mut String,
-    clip_id: DefId,
-    rect: LayoutRect,
-    shape: &BoxShape,
-    stroke_w: f32,
-    color: ColorRgba,
-) {
-    open_ref_group(body, defs.id_prefix(), "clip-path", clip_id);
-    body.push_str("<path d=\"");
-    let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut true);
-    body.push_str("\" fill=\"none\"");
-    write_stroke_attrs(body, color);
-    body.push_str(" stroke-width=\"");
-    write_num(body, stroke_w);
-    body.push_str("\" stroke-linejoin=\"round\"/></g>");
+    } else if inset < 0.0 {
+        let pad = width - inset + 4.0;
+        buffers.path_scratch_a.clear();
+        path.write(&mut buffers.path_scratch_a, &mut true);
+        let Some(id) = intern_inverse_path_clip(defs, rect.x - pad, rect.y - pad,
+            rect.x + rect.width + pad, rect.y + rect.height + pad, &buffers.path_scratch_a) else { return };
+        Some(id)
+    } else {
+        None
+    };
+    if let Some(id) = clip { open_ref_group(out, defs.id_prefix(), "clip-path", id); }
+    let mark = out.len();
+    out.push_str("<path d=\"");
+    if !path.write(out, &mut true) { out.truncate(mark); return; }
+    out.push_str("\" fill=\"none\"");
+    write_stroke_attrs(out, color);
+    out.push_str(" stroke-width=\"");
+    let half = inset == 0.0 || (inset < 0.0 && (inset + width).abs() <= 1e-3);
+    write_num(out, if half { width * 2.0 } else { width });
+    out.push_str("\" stroke-linejoin=\"round\"/>");
+    if clip.is_some() { out.push_str("</g>"); }
 }
 
 pub(crate) fn paint_fill_rrect_gradient(

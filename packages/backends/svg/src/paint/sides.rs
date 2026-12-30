@@ -14,14 +14,12 @@ use nativeview_tables::tables::{BorderStyle, CornerCurve, DashPattern, ResolvedB
 use super::borders::{paint_border_rrect_styled, paint_border_shape_styled, write_dash_attrs};
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::filter::expanded;
-use super::primitives::intern_shape_clip;
+use super::primitives::{intern_path_clip, intern_shape_clip};
 use super::writer::{
-    Contour, open_ref_group, rrect_shape, safe_radius, write_pair,
+    Contour, Point, halves, open_ref_group, rrect_shape, safe_radius, subdivide, write_pair,
     write_box_shape_subpath, write_fill_attrs, write_num, write_path_verb, write_rect_attrs,
     write_rect_subpath, write_rrect_element_open, write_stroke_attrs,
 };
-
-type Point = (f32, f32);
 
 /// CSS Backgrounds 3 §5.5: the factor (`<= 1`) that keeps the extents of the corners
 /// `[TL, TR, BR, BL]` from overlapping on any edge of a `w` × `h` box.
@@ -149,36 +147,47 @@ impl Edge {
     fn is_line(&self) -> bool { self.points[0] == self.points[1] && self.points[2] == self.points[3] }
 }
 
-fn halves([start, c1, c2, end]: [Point; 4]) -> [[Point; 4]; 2] {
-    let mid = |a: Point, b: Point| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-    let (a, m, d) = (mid(start, c1), mid(c1, c2), mid(c2, end));
-    let (a2, d2) = (mid(a, m), mid(m, d));
-    let center = mid(a2, d2);
-    [[start, a, a2, center], [center, d2, d, end]]
+/// Strictly monotone polar angle through exactly one revolution proves that a polygon
+/// is simple. A pentagram has consistent turns too, but crosses the axis four times.
+fn polygon_facing(vertices: &[PolyVertex], rect: LayoutRect) -> Option<bool> {
+    let at = |p: &PolyVertex| (f64::from(p.x.resolve(rect.width)), f64::from(p.y.resolve(rect.height)));
+    let (x, y) = vertices.iter().map(at).fold((0., 0.), |(x, y), (a, b)| (x + a, y + b));
+    let n = vertices.len() as f64;
+    let relative = |(a, b): (f64, f64)| (a - x / n, b - y / n);
+    let mut prev = relative(at(vertices.last()?));
+    let (mut crossings, mut direction) = (0, None);
+    for next in vertices.iter().map(at).map(relative) {
+        let cross = prev.0 * next.1 - prev.1 * next.0;
+        if cross == 0.0 || *direction.get_or_insert(cross > 0.0) != (cross > 0.0) { return None; }
+        crossings += usize::from((prev.1 > 0.0) != (next.1 > 0.0));
+        prev = next;
+    }
+    direction.filter(|_| crossings == 2)
 }
 
 /// Classify each distinct edge once, including the closing join of each contour.
 fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>, [wt, wr, wb, wl]: [f32; 4]) {
     let rect = path.rect;
-    // Signed area in screen coordinates. A polygon has one contour, including at reflex
-    // vertices. Authored subpaths can bound holes, so probe their filled side separately.
     let clockwise = match path.shape {
-        BoxShape::RoundedPolygon(v) => {
-            let at = |p: &PolyVertex| (f64::from(p.x.resolve(rect.width)), f64::from(p.y.resolve(rect.height)));
-            let area = v.iter().zip(v.iter().cycle().skip(1)).map(|(a, b)| {
-                let ((x, y), (u, v)) = (at(a), at(b));
-                x * v - y * u
-            }).sum::<f64>();
-            Some(area >= 0.0)
-        }
+        BoxShape::RoundedPolygon(v) => polygon_facing(v, rect),
         BoxShape::Path(_) => None,
         _ => Some(true),
     };
+    // A non-star polygon needs local even-odd tests. Replaying the engine fillet
+    // solver per probe would allocate twice per edge above its stack limit.
+    let cache = path.facing().filter(|_| clockwise.is_none());
+    let saved = cache.and_then(|c| c.get());
+    let (mut rays, mut facing) = (Vec::new(), Vec::new());
+    if cache.is_some() && saved.is_none() {
+        path.pieces(|_, [a, _, _, b]| {
+            if a.1 != b.1 { rays.push((a, b)); }
+        });
+    }
     // Along an axis both sides fit; the thinner one keeps the round cap inside the next edge.
     let side = |n: f32, near: f32, far: f32| if n.abs() < 1e-3 { near.min(far) } else if n > 0.0 { near } else { far };
     let pen_of = |(nx, ny): Point| (side(nx, wl, wr), side(ny, wt, wb));
     let join = |l: Point, t: Point, n: Point| (l.0 * t.0 + l.1 * t.1 < -0.02).then(|| pen_of((l.0 + n.0, l.1 + n.1)));
-    let (mut start, mut cur, mut inside) = ((0.0, 0.0), (0.0, 0.0), clockwise);
+    let (mut start, mut cur) = ((0.0, 0.0), (0.0, 0.0));
     let (mut head, mut last) = (None, None);
     edges.clear();
     path.emit(|verb| {
@@ -190,10 +199,17 @@ fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>, [wt, wr, wb, wl]: [f
             let len = tx.hypot(ty);
             if len < 1e-4 { return; }
             let (tx, ty) = (tx / len, ty / len);
-            let right = *inside.get_or_insert_with(|| {
-                let mx = (p0.0 + 3.0 * (c1.0 + c2.0) + p3.0) * 0.125 - rect.x;
-                let my = (p0.1 + 3.0 * (c1.1 + c2.1) + p3.1) * 0.125 - rect.y;
-                box_shape_contains_point(path.shape, mx - ty * 0.05, my + tx * 0.05, rect.width, rect.height)
+            let right = clockwise.or_else(|| saved.map(|s| s[edges.len()])).unwrap_or_else(|| {
+                let x = (p0.0 + 3.0 * (c1.0 + c2.0) + p3.0) * 0.125 - ty * 0.05;
+                let y = (p0.1 + 3.0 * (c1.1 + c2.1) + p3.1) * 0.125 + tx * 0.05;
+                if cache.is_none() {
+                    return box_shape_contains_point(path.shape, x - rect.x, y - rect.y, rect.width, rect.height);
+                }
+                let inside = rays.iter().fold(false, |hit, &(a, b)| {
+                    hit ^ ((a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1))
+                });
+                facing.push(inside);
+                inside
             });
             let n = if right { (-ty, tx) } else { (ty, -tx) };
             let pen = pen_of(n);
@@ -204,7 +220,7 @@ fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>, [wt, wr, wb, wl]: [f
             last = Some(n);
         };
         match verb {
-            PathVerb::MoveTo(x, y) => (start, cur, head, last, inside) = ((x, y), (x, y), None, None, clockwise),
+            PathVerb::MoveTo(x, y) => (start, cur, head, last) = ((x, y), (x, y), None, None),
             PathVerb::LineTo(x, y) => edge([from, from, (x, y), (x, y)]),
             PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
                 // Split a quarter turn so that each half can face its own side.
@@ -215,9 +231,36 @@ fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>, [wt, wr, wb, wl]: [f
                 if let (Some((i, t, n)), Some(l)) = (head.take(), last.take()) {
                     edges[i].joint = join(l, t, n);
                 }
-                inside = clockwise;
             }
         }
+    });
+    if let Some(cache) = cache && saved.is_none() { let _ = cache.set(facing); }
+}
+
+/// A pen with one zero radius sweeps a segment. Emit its bands as consistently
+/// wound subpaths of one fill so shared edges cancel without antialiasing seams.
+/// Where the curve turns parallel to the pen, stop at the tangent instead of
+/// sweeping back around the end of the arc onto the opposite side.
+fn sweep(out: &mut String, edge: &Edge, pen: Point) {
+    let axes = |(x, y): Point| if pen.0 == 0.0 { (x, y) } else { (y, x) };
+    let radius = pen.0.max(pen.1);
+    let points = edge.points.map(axes);
+    let [a, b, c, d] = points;
+    let mut lo = f32::NEG_INFINITY;
+    let mut hi = f32::INFINITY;
+    for (p, q) in [(a, b), (d, c)] {
+        if p.0 == q.0 && p.1 != q.1 {
+            if p.1 < q.1 { lo = p.1; } else { hi = p.1; }
+        }
+    }
+    subdivide(points, 5, &mut |[a, _, _, b]| {
+        let (l, r) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+        for (verb, (u, v), offset) in [('M', l, -radius), ('L', r, -radius), ('L', r, radius), ('L', l, radius)] {
+            let (x, y) = axes((u, (v + offset).max(lo).min(hi)));
+            out.push(verb);
+            write_pair(out, x, y);
+        }
+        out.push('Z');
     });
 }
 
@@ -238,11 +281,14 @@ fn intern_pen_mask(
         for (i, pen) in pens.into_iter().enumerate() {
             if pens[..i].contains(&pen) { continue; }
             let mark = out.len();
-            // Limit curved pens to 20:1. Straight pens need no such correction and
-            // widening their round caps would leak ink around a concave corner.
-            let curved = edges.iter().any(|e| e.pen == Some(pen) && !e.is_line());
+            if pen.0.min(pen.1) == 0.0 {
+                out.push_str("<path fill=\"#fff\" d=\"");
+                let start = out.len();
+                for edge in edges.iter().filter(|e| e.pen == Some(pen)) { sweep(out, edge, pen); }
+                if out.len() == start { out.truncate(mark); } else { out.push_str("\"/>"); }
+                continue;
+            }
             let least = (b.width.max(b.height) * 2e-6).max(0.01);
-            let least = if curved { least.max(0.05 * pen.0.max(pen.1)) } else { least };
             let (px, py) = (pen.0.max(least), pen.1.max(least));
             let local = |(x, y): Point| ((x - b.x) / px, (y - b.y) / py);
             out.push_str("<path transform=\"translate(");
@@ -259,23 +305,19 @@ fn intern_pen_mask(
                     down = false;
                 }
                 if edge.pen != Some(pen) { down = false; continue; }
-                let points = edge.points.map(local);
-                let [p0, _, _, (x, y)] = points;
-                if !down || edge.first { write_path_verb(out, PathVerb::MoveTo(p0.0, p0.1), &mut first); }
+                if !down || edge.first {
+                    let (x, y) = local(edge.points[0]);
+                    write_path_verb(out, PathVerb::MoveTo(x, y), &mut first);
+                }
                 down = true;
                 if edge.is_line() {
+                    let (x, y) = local(edge.points[3]);
                     write_path_verb(out, PathVerb::LineTo(x, y), &mut first);
-                    continue;
-                }
-                let mut cubic = |[_, (c1x, c1y), (c2x, c2y), (x, y)]: [Point; 4]| {
-                    write_path_verb(out, PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }, &mut first);
-                };
-                // Even at the aspect limit a shallow arc can look collinear in pen space.
-                // Preserve intermediate points on that arc without changing its tangents.
-                if pen.0.min(pen.1) < least {
-                    halves(points).into_iter().flat_map(halves).for_each(cubic);
                 } else {
-                    cubic(points);
+                    subdivide(edge.points, 5, &mut |points| {
+                        let [_, (c1x, c1y), (c2x, c2y), (x, y)] = points.map(local);
+                        write_path_verb(out, PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }, &mut first);
+                    });
                 }
             }
             if first { out.truncate(mark); continue; }
@@ -352,14 +394,14 @@ pub(crate) fn paint_box_borders(
     let sharp = shape.is_none() && r <= 0.01;
     let rounded = rrect_shape(r, curve);
     let sh = shape.unwrap_or(&rounded);
-    let path = buffers.polygons.contour(rect, sh);
+    let path = buffers.polygons.contour(rect, sh, 0.0);
     let Some(b) = path.bounds().filter(|b| b.is_finite_non_empty()) else { return };
     let pad = if matches!(sh, BoxShape::Path(_)) { widths.into_iter().fold(0.0, f32::max) * 0.5 } else { 0.0 };
-    buffers.scopes.filters.include(expanded(b, pad));
+    buffers.scopes.filters.include(expanded(super::writer::sanitize_rect(b), pad));
     if borders.is_uniform_border() {
         let (width, color, style) = (widths[0], ColorRgba::from(sides[0].color), sides[0].style);
         if let Some(sh) = shape {
-            paint_border_shape_styled(defs, out, rect, sh, width, 0.0, color, style, borders.dash);
+            paint_border_shape_styled(buffers, rect, sh, width, 0.0, color, style, borders.dash);
         } else {
             paint_border_rrect_styled(out, rect, radius, width, color, curve, style, borders.dash);
         }
@@ -374,7 +416,14 @@ pub(crate) fn paint_box_borders(
         let inner = InnerEdge::new(rect, sh, b, widths);
         reach = inner.as_ref().map(|edge| edge.reach);
         if inner.as_ref().is_none_or(|edge| edge.protrudes) {
-            let outer = intern_shape_clip(defs, path).0;
+            let outer = if inner.is_some() {
+                intern_shape_clip(defs, path)
+            } else {
+                intern_path_clip(defs, sh, |out| {
+                    let mut first = true;
+                    path.pieces(|v, _| write_path_verb(out, v, &mut first));
+                })
+            }.0;
             open_ref_group(out, defs.id_prefix(), "clip-path", outer);
             groups += 1;
         }
@@ -418,6 +467,7 @@ pub(crate) fn paint_box_borders(
     // Inside a group the wedges start outside of the box: the group alone antialiases its edge.
     let bleed = 1.0 / widths.into_iter().filter(|&w| w > 0.0).fold(f32::MAX, f32::min).max(0.05);
     for (i, side) in sides.iter().enumerate() {
+        let (defs, out) = (&mut buffers.defs, &mut buffers.body);
         let (width, color) = (widths[i], ColorRgba::from(side.color));
         if width == 0.0 || color.a == 0 { continue; }
         if solid(i) {
@@ -440,7 +490,7 @@ pub(crate) fn paint_box_borders(
         });
         open_ref_group(out, defs.id_prefix(), "clip-path", clip);
         if !sharp {
-            paint_border_shape_styled(defs, out, rect, sh, width, 0.0, color, side.style, borders.dash);
+            paint_border_shape_styled(buffers, rect, sh, width, 0.0, color, side.style, borders.dash);
         } else if side.style == BorderStyle::Double {
             let band = width / 3.0;
             write_side_line(out, rect, i, band * 0.5, band, color, side.style, None);
@@ -448,9 +498,9 @@ pub(crate) fn paint_box_borders(
         } else {
             write_side_line(out, rect, i, width * 0.5, width, color, side.style, borders.dash);
         }
-        out.push_str("</g>");
+        buffers.body.push_str("</g>");
     }
-    for _ in 0..groups { out.push_str("</g>"); }
+    for _ in 0..groups { buffers.body.push_str("</g>"); }
 }
 
 #[allow(clippy::too_many_arguments)]

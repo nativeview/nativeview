@@ -141,7 +141,8 @@ impl<'a> SvgReplaySink<'a> {
     }
 
     fn flush_pending(&mut self) {
-        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
+        let b = &mut *self.bufs;
+        b.scopes.flush(&mut b.defs, &mut b.stop_scratch, &mut b.body, &mut b.polygons);
     }
 
     #[inline]
@@ -160,10 +161,10 @@ impl<'a> SvgReplaySink<'a> {
     ) {
         self.flush_pending();
         if self.bufs.scopes.filters.is_active()
-            && let Some(bounds) = writer::Contour::new(rect, shape, inset_px).bounds()
+            && let Some(bounds) = self.bufs.polygons.contour(rect, shape, inset_px).bounds()
         {
             let bounds = if extra_pad > 0.0 { filter::expanded(bounds, extra_pad) } else { bounds };
-            self.bufs.scopes.filters.include(bounds);
+            self.bufs.scopes.filters.include(writer::sanitize_rect(bounds));
         }
     }
 
@@ -184,9 +185,9 @@ impl<'a> SvgReplaySink<'a> {
     fn paint_fill_shape(&mut self, rect: LayoutRect, shape: &BoxShape, fill: &BackgroundFill) {
         if !rect.is_finite_non_empty() || shape.is_none() { return; }
         self.flush_pending();
-        let path = self.bufs.polygons.contour(rect, shape);
+        let path = self.bufs.polygons.contour(rect, shape, 0.0);
         if self.bufs.scopes.filters.is_active() && let Some(bounds) = path.bounds() {
-            self.bufs.scopes.filters.include(bounds);
+            self.bufs.scopes.filters.include(writer::sanitize_rect(bounds));
         }
         primitives::paint_fill_shape(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body, path, fill);
     }

@@ -216,3 +216,193 @@ fn a_large_polygon_fill_and_stroke_track_changes_to_shape_and_bounds() {
         assert_eq!(shot.alpha(right + 1, 80), 0);
     }
 }
+
+fn circle_path(d: i32) -> BoxShape {
+    let (r, a, b) = (d / 2, d * 9 / 40, d * 31 / 40);
+    BoxShape::from_svg_path(&format!(
+        "M{r} 0C{b} 0 {d} {a} {d} {r}S{b} {d} {r} {d}S0 {b} 0 {r}S{a} 0 {r} 0Z"
+    ))
+}
+
+#[test]
+fn thin_and_uneven_pens_follow_large_arcs() {
+    use nativeview_tables::shape::CornerSpec;
+    let mut errors = Vec::new();
+    let mut precise = Vec::new();
+    for d in [400, 800] {
+        let size = d as f32;
+        let corner = CornerSpec::superellipse(size * 0.5, 2.);
+        let shapes = [
+            ("circle", circle_path(d), [0., 0., size / 400., 0.]),
+            ("superellipse", BoxShape::corners(corner, corner, corner, corner), [1., 1., 12., 1.]),
+        ];
+        for (name, shape, widths) in shapes {
+            let shot = Case::shape(size, size, shape, widths).shoot();
+            // The central half of the lower arc is shallow enough that the 1px horizontal
+            // radius of the 12px pen adds under 0.02px to its vertical footprint.
+            let mut worst = (0., 0);
+            for x in d / 4..3 * d / 4 {
+                let error = shot.column(x, d / 2..d) - widths[2];
+                if error.abs() > f32::abs(worst.0) { worst = (error, x); }
+            }
+            errors.push((name, d, worst));
+            // Four samples per pixel distinguish subpixel geometry from native coverage rounding.
+            let (w, h) = (2 * d as usize, d as usize / 2);
+            let pad = border_support::PAD as f32;
+            let transform = tiny_skia::Transform::from_row(
+                4., 0., 0., 4., -4. * pad - size, -4. * (pad + size) + h as f32,
+            );
+            let rgba = parity_support::rasterize_svg_transformed(&shot.svg, w as u32, h as u32, transform);
+            let mut max_error = 0f32;
+            for x in 0..w {
+                let ink = (0..h).map(|y| u32::from(rgba[(y * w + x) * 4 + 3])).sum::<u32>();
+                max_error = max_error.max((ink as f32 / (4. * 255.) - widths[2]).abs());
+            }
+            precise.push((name, d, max_error));
+        }
+    }
+    eprintln!("Worst column errors {errors:?} at 4x {precise:?}");
+    assert!(precise.iter().all(|(_, _, e)| *e <= 0.15), "{precise:?}");
+    assert!(errors.iter().all(|(_, _, (e, _))| e.abs() <= 0.15), "{errors:?}");
+}
+
+#[test]
+fn opposite_winding_lobes_face_opposite_sides() {
+    let eight = BoxShape::from_svg_path("M0 0H100L50 50L0 100H100L50 50Z");
+    let mut coverage = Vec::new();
+    for widths in [[0., 0., 6., 0.], [6., 0., 0., 0.]] {
+        let shot = Case::shape(100., 100., eight.clone(), widths).shoot();
+        coverage.push((shot.column(50, 0..15), shot.column(50, 85..100)));
+    }
+    assert_eq!(coverage, [(0., 6.), (6., 0.)]);
+}
+
+#[test]
+fn crossing_edges_do_not_reverse_the_left_wall() {
+    let points = [(0., 0.), (100., 100.), (100., 0.), (0., 100.)];
+    let bow = BoxShape::from_svg_path("M0 0L100 100V0L0 100Z");
+    let polygon = BoxShape::polygon(points.map(|(x, y)| (DimCoord::px(x), DimCoord::px(y))));
+    for shape in [bow, polygon] {
+        let shot = Case::shape(100., 100., shape, [0., 10., 0., 0.]).shoot();
+        for x in 0..100 {
+            if (30..70).contains(&x) { continue; }
+            assert_eq!(shot.alpha(x, 50), if x >= 90 { 255 } else { 0 }, "x={x}\n{}", shot.svg);
+        }
+    }
+}
+
+#[test]
+fn a_hole_sharing_its_first_edge_with_the_box_keeps_its_top_rim() {
+    let notch = BoxShape::from_svg_path("evenodd,M0 0H100V100H0Z M0 30V70H60V30Z");
+    let shot = Case::shape(100., 100., notch, [0., 0., 8., 0.]).shoot();
+    for y in 0..100 {
+        let ink = (22..30).contains(&y) || y >= 92;
+        assert_eq!(shot.alpha(30, y), if ink { 255 } else { 0 }, "y={y}\n{}", shot.svg);
+    }
+}
+
+#[test]
+fn one_rounded_vertex_cannot_widen_a_distant_concave_joint() {
+    let vertices = [(0., 0.), (50., 0.), (50., 50.), (100., 50.), (100., 100.), (0., 100.)];
+    let mut vertices = vertices.map(|(x, y)| PolyVertex::new(DimCoord::px(x), DimCoord::px(y)));
+    vertices[0] = vertices[0].with_radius(12.);
+    let shot = Case::shape(100., 100., BoxShape::polygon(vertices), [20., 0., 0., 0.]).shoot();
+    for y in 50..70 {
+        assert_eq!(shot.alpha(49, y), 0, "leak at y={y}\n{}", shot.svg);
+        assert_eq!(shot.alpha(50, y), 255, "gap at y={y}");
+    }
+}
+
+#[test]
+fn every_single_side_stops_at_the_midline() {
+    for side in 0..4 {
+        let mut widths = [0.; 4];
+        widths[side] = 24.;
+        let shot = Case::shape(160., 160., circle_path(160), widths).shoot();
+        let ink = |u, v| match side {
+            0 => shot.alpha(u, v),
+            1 => shot.alpha(159 - v, u),
+            2 => shot.alpha(u, 159 - v),
+            _ => shot.alpha(v, u),
+        };
+        for u in 0..160 {
+            for v in 80..160 { assert_eq!(ink(u, v), 0, "side {side} beyond midline at ({u},{v})"); }
+        }
+        let thickness = (0..80).map(|v| f32::from(ink(80, v)) / 255.).sum::<f32>();
+        assert!((thickness - 24.).abs() <= 0.15, "side {side}: {thickness}");
+    }
+}
+
+#[test]
+fn a_cubic_with_coincident_endpoints_still_encloses_a_border() {
+    let loop_path = BoxShape::from_svg_path("M80 0C230 160 -70 160 80 0Z");
+    let shot = Case::shape(160., 160., loop_path, [1., 1., 6., 1.]).shoot();
+    let ink = shot.column(80, 90..130);
+    assert!((ink - 6.).abs() <= 0.15, "bottom ink {ink}");
+}
+
+#[test]
+fn every_polygon_border_and_clip_reuses_its_warm_geometry() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, NodeId, Rgba};
+    use nativeview_tables::shape::BoxShapeRes;
+    use nativeview_tables::tables::{BorderStyle, Visual};
+
+    let mut measurements = Vec::new();
+    for count in [65, 1024] {
+        for (style, widths) in [
+            (BorderStyle::Solid, [4.; 4]),
+            (BorderStyle::Dashed, [4.; 4]),
+            (BorderStyle::Dashed, [2., 4., 6., 8.]),
+            (BorderStyle::None, [0.; 4]),
+        ] {
+            let mut case = Case::polygon(count, 0., true).colors(WHITE);
+            case.style = style;
+            case.widths = widths;
+            let (mut backend, mut store) = case.prepare(1.);
+            let clip = style == BorderStyle::None;
+            if clip {
+                let shape = BoxShapeRes(case.shape.clone().expect("polygon"));
+                let node = store.children(NodeId::ROOT)[0];
+                let mut tx = store.tx();
+                tx.edit::<Visual>(node).border_shape(None).clip_path(Some(&shape)).background(Rgba::WHITE);
+                let mut changes = ChangeSet::default();
+                tx.commit_into(&mut changes);
+                backend.commit(&store, &changes).expect("commit");
+            }
+            let mut svg = backend.export_svg(&store);
+            let first = svg.clone();
+            let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+            measurements.push((count, style, widths, stats.allocs));
+            assert_eq!(first, svg);
+            let (w, h) = case.pixels();
+            let rgba = parity_support::rasterize_svg_rgba(&svg, w as u32, h as u32);
+            let shot = border_support::Shot { svg, w, rgba };
+            assert_eq!(shot.alpha(80, 80), if clip { 255 } else { 0 });
+            assert_eq!(shot.alpha(2, 2), 0);
+            assert!((60..100).any(|x| shot.alpha(x, 1) > 160), "{count} {style:?}");
+        }
+    }
+    assert!(measurements.iter().all(|m| m.3 == 0), "{measurements:?}");
+}
+
+#[test]
+fn a_large_concave_polygon_reuses_its_edge_classifications() {
+    // A U has no point from which every edge is visible.
+    let u = [(0., 0.), (40., 0.), (40., 100.), (120., 100.), (120., 0.), (160., 0.), (160., 160.), (0., 160.)];
+    let shape = BoxShape::polygon((0..1024).map(|i| {
+        let ((x, y), (a, b)) = (u[i / 128], u[(i / 128 + 1) % u.len()]);
+        let t = (i % 128) as f32 / 128.;
+        (DimCoord::px(x + t * (a - x)), DimCoord::px(y + t * (b - y)))
+    }));
+    let case = Case::shape(160., 160., shape, [5., 2., 3., 1.]);
+    let (mut backend, store) = case.prepare(1.);
+    let mut svg = backend.export_svg(&store);
+    let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+    assert_eq!(stats.allocs, 0, "{stats:?}");
+    let (w, h) = case.pixels();
+    let rgba = parity_support::rasterize_svg_rgba(&svg, w as u32, h as u32);
+    let shot = border_support::Shot { svg, w, rgba };
+    assert_eq!(shot.column(80, 90..110), 5.);
+    assert_eq!(shot.column(80, 150..160), 3.);
+}

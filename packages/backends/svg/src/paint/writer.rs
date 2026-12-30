@@ -244,11 +244,49 @@ pub(crate) fn write_rrect_subpath(
     write_box_shape_subpath(out, rect, &rrect_shape(r, curve), 0.0, first);
 }
 
+pub(super) type Point = (f32, f32);
+
+pub(super) fn halves([start, c1, c2, end]: [Point; 4]) -> [[Point; 4]; 2] {
+    let mid = |a: Point, b: Point| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+    let (a, m, d) = (mid(start, c1), mid(c1, c2), mid(c2, end));
+    let (a2, d2) = (mid(a, m), mid(m, d));
+    let center = mid(a2, d2);
+    [[start, a, a2, center], [center, d2, d, end]]
+}
+
+/// The control hull bounds the distance from the finite chord, including
+/// coincident endpoints and collinear reversals. Work in layout pixels before
+/// scaling by the pen. Six bisections bound output to 64 pieces per cubic.
+pub(super) fn subdivide(points: [Point; 4], depth: u8, emit: &mut impl FnMut([Point; 4])) {
+    let [(x, y), a, b, (u, v)] = points;
+    let (dx, dy) = (u - x, v - y);
+    let len2 = dx * dx + dy * dy;
+    let deviation = |p: Point| {
+        let (x, y) = (p.0 - x, p.1 - y);
+        let t = if len2 > 0.0 { ((x * dx + y * dy) / len2).clamp(0., 1.) } else { 0. };
+        (x - t * dx).hypot(y - t * dy)
+    };
+    if depth > 0 && deviation(a).max(deviation(b)) > 0.04 {
+        for half in halves(points) { subdivide(half, depth - 1, emit); }
+    } else {
+        emit(points);
+    }
+}
+
+#[derive(Default)]
+struct Polygon {
+    rect: LayoutRect,
+    shape: BoxShape,
+    inset: f32,
+    verbs: Vec<PathVerb>,
+    facing: std::sync::OnceLock<Vec<bool>>,
+}
+
 /// Keep large polygons in replay order across exports because the engine fillet solver
 /// needs heap scratch above 64 vertices. A changed shape or box invalidates its own slot.
 #[derive(Default)]
 pub(super) struct PolygonCache {
-    slots: Vec<(LayoutRect, BoxShape, Vec<PathVerb>)>,
+    slots: Vec<Polygon>,
     used: usize,
 }
 
@@ -258,22 +296,23 @@ impl PolygonCache {
         self.used = 0;
     }
 
-    pub fn contour<'a>(&'a mut self, rect: LayoutRect, shape: &'a BoxShape) -> Contour<'a> {
-        let mut path = Contour::new(rect, shape, 0.0);
+    pub fn contour<'a>(&'a mut self, rect: LayoutRect, shape: &'a BoxShape, inset: f32) -> Contour<'a> {
+        let mut path = Contour::new(rect, shape, inset);
         if matches!(shape, BoxShape::RoundedPolygon(v) if v.len() > 64) {
-            // The fill and the border of one shape share the same resolved polygon.
-            if self.slots[..self.used].last().is_none_or(|(r, s, _)| *r != rect || s != shape) {
+            // The outer clip, the dashed centerline and the inner edge can have distinct offsets.
+            let matches = |p: &Polygon| p.rect == rect && p.inset == inset && &p.shape == shape;
+            if !self.slots[..self.used].last().is_some_and(matches) {
                 if self.used == self.slots.len() { self.slots.push(Default::default()); }
                 self.used += 1;
             }
-            let (bounds, source, verbs) = &mut self.slots[self.used - 1];
-            if *bounds != rect || source != shape {
-                *bounds = rect;
-                *source = shape.clone();
-                verbs.clear();
-                path.emit(|v| verbs.push(v));
+            let slot = &mut self.slots[self.used - 1];
+            if !matches(slot) {
+                (slot.rect, slot.shape, slot.inset) = (rect, shape.clone(), inset);
+                slot.verbs.clear();
+                slot.facing.take();
+                path.emit(|v| slot.verbs.push(v));
             }
-            path.verbs = Some(verbs);
+            path.polygon = Some(slot);
         }
         path
     }
@@ -285,21 +324,47 @@ pub(super) struct Contour<'a> {
     pub rect: LayoutRect,
     pub shape: &'a BoxShape,
     inset: f32,
-    verbs: Option<&'a [PathVerb]>,
+    polygon: Option<&'a Polygon>,
 }
 
 impl<'a> Contour<'a> {
     pub fn new(rect: LayoutRect, shape: &'a BoxShape, inset: f32) -> Self {
-        Self { rect, shape, inset, verbs: None }
+        Self { rect, shape, inset, polygon: None }
     }
 
     pub fn emit(self, emit: impl FnMut(PathVerb)) {
         let r = self.rect;
-        if let Some(verbs) = self.verbs {
-            verbs.iter().copied().for_each(emit);
+        if let Some(polygon) = self.polygon {
+            polygon.verbs.iter().copied().for_each(emit);
         } else {
             emit_box_shape(self.shape, r.x, r.y, r.width, r.height, self.inset, emit);
         }
+    }
+
+    /// Share the adaptive chords across the pen clip, winding probes and dash
+    /// measurement. Keep the control polygons too, for the arc-length upper bound.
+    pub fn pieces(self, mut visit: impl FnMut(PathVerb, [Point; 4])) {
+        let (mut start, mut cur) = ((0., 0.), (0., 0.));
+        self.emit(|v| {
+            let end = match v {
+                PathVerb::MoveTo(x, y) => { start = (x, y); cur = start; start }
+                PathVerb::LineTo(x, y) => (x, y),
+                PathVerb::Close => start,
+                PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
+                    subdivide([cur, (c1x, c1y), (c2x, c2y), (x, y)], 6, &mut |p| {
+                        visit(PathVerb::LineTo(p[3].0, p[3].1), p);
+                    });
+                    cur = (x, y);
+                    return;
+                }
+            };
+            visit(v, [cur, cur, end, end]);
+            cur = end;
+        });
+    }
+
+    pub fn facing(self) -> Option<&'a std::sync::OnceLock<Vec<bool>>> {
+        self.polygon.map(|p| &p.facing)
     }
 
     pub fn write(self, out: &mut String, first: &mut bool) -> bool {
@@ -308,12 +373,11 @@ impl<'a> Contour<'a> {
         out.len() > mark
     }
 
-    /// The sanitized control-point hull, or None for an empty path.
+    /// The control-point hull in layout space. Only the serialized geometry is clipped.
     pub fn bounds(self) -> Option<LayoutRect> {
         let (mut min_x, mut min_y, mut max_x, mut max_y) =
             (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
         let mut push = |x: f32, y: f32| {
-            let (x, y) = (sanitize_coord(x), sanitize_coord(y));
             min_x = min_x.min(x);
             min_y = min_y.min(y);
             max_x = max_x.max(x);

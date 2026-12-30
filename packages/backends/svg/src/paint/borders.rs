@@ -2,19 +2,16 @@
 //! layout-neutral focus rings (`ring-offset`, `ring-offset-color`, `ring-inset`).
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::{
-    box_shape_perimeter, emit_box_shape, resolve_dash_pattern, rrect_perimeter, LayoutRect,
-    PathVerb,
-};
-use nativeview_tables::shape::{BoxShape, BoxShapeView, CornerSpec, DimCoord};
+use nativeview_engine::{resolve_dash_pattern, rrect_perimeter, LayoutRect};
+use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{
     BorderStyle, CornerCurve, DashPattern, OutlineOuterBox, ResolvedRing, StrokeCap,
 };
 
-use super::defs::DefRegistry;
+use super::SvgDocumentBuffers;
 use super::primitives::{paint_border_rrect, paint_border_shape};
 use super::writer::{
-    safe_radius, write_box_shape_subpath, write_num, write_rrect_element_open, write_stroke_attrs,
+    Contour, safe_radius, write_num, write_rrect_element_open, write_stroke_attrs,
 };
 
 #[inline]
@@ -48,64 +45,15 @@ pub(super) fn write_dash_attrs(
     out.push('"');
 }
 
-/// Computes the centerline perimeter of `shape` inset by `inset_px`, delegating analytic shapes
-/// directly to [`box_shape_perimeter`].
-fn shape_inset_perimeter(shape: &BoxShape, w: f32, h: f32, inset_px: f32) -> f32 {
-    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 || !inset_px.is_finite() {
-        return 0.0;
-    }
-    let shrink = |corners: [CornerSpec; 4], min_dim: f32| {
-        corners.map(|c| CornerSpec::new(DimCoord::px((c.radius.resolve(min_dim) - inset_px).max(0.0)), c.kind))
-    };
-    match shape {
-        BoxShape::None => box_shape_perimeter(BoxShapeView::None, w, h),
-        BoxShape::Capsule => box_shape_perimeter(BoxShapeView::Capsule, (w - 2.0 * inset_px).max(0.0), (h - 2.0 * inset_px).max(0.0)),
-        BoxShape::Circle { cx, cy, radius } => {
-            let r = (radius.resolve(w.hypot(h) * core::f32::consts::FRAC_1_SQRT_2) - inset_px).max(0.0);
-            box_shape_perimeter(BoxShapeView::Circle { cx: *cx, cy: *cy, radius: DimCoord::px(r) }, w, h)
-        }
-        BoxShape::Ellipse { cx, cy, rx, ry } => {
-            let (rx_m, ry_m) = ((rx.resolve(w) - inset_px).max(0.0), (ry.resolve(h) - inset_px).max(0.0));
-            box_shape_perimeter(BoxShapeView::Ellipse { cx: *cx, cy: *cy, rx: DimCoord::px(rx_m), ry: DimCoord::px(ry_m) }, w, h)
-        }
-        BoxShape::Rect { corners } => box_shape_perimeter(
-            BoxShapeView::Rect { corners: shrink(*corners, w.min(h)) },
-            (w - 2.0 * inset_px).max(0.0),
-            (h - 2.0 * inset_px).max(0.0),
-        ),
-        BoxShape::Inset { top, right, bottom, left, corners } => {
-            let (iw_o, ih_o) = ((w - left.resolve(w) - right.resolve(w)).max(0.0), (h - top.resolve(h) - bottom.resolve(h)).max(0.0));
-            box_shape_perimeter(
-                BoxShapeView::Rect { corners: shrink(*corners, iw_o.min(ih_o)) },
-                (iw_o - 2.0 * inset_px).max(0.0),
-                (ih_o - 2.0 * inset_px).max(0.0),
-            )
-        }
-        BoxShape::RoundedPolygon(_) | BoxShape::Path(_) => {
-            let (mut start, mut cur, mut open, mut total) = ((0.0f32, 0.0f32), (0.0f32, 0.0f32), false, 0.0f32);
-            emit_box_shape(shape, 0.0, 0.0, w, h, inset_px, |v| match v {
-                PathVerb::MoveTo(x, y) => { start = (x, y); cur = (x, y); open = true; }
-                PathVerb::LineTo(x, y) => { total += (x - cur.0).hypot(y - cur.1); cur = (x, y); }
-                PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-                    let mut prev = cur;
-                    let bez = |p0: f32, c1: f32, c2: f32, p3: f32, t: f32| {
-                        let m = 1.0 - t;
-                        m * m * m * p0 + 3.0 * m * m * t * c1 + 3.0 * m * t * t * c2 + t * t * t * p3
-                    };
-                    for step in 1..=4 {
-                        let t = step as f32 * 0.25;
-                        let p = (bez(cur.0, c1x, c2x, x, t), bez(cur.1, c1y, c2y, y, t));
-                        total += (p.0 - prev.0).hypot(p.1 - prev.1);
-                        prev = p;
-                    }
-                    cur = (x, y);
-                }
-                PathVerb::Close if open => { total += (start.0 - cur.0).hypot(start.1 - cur.1); cur = start; open = false; }
-                PathVerb::Close => {}
-            });
-            total
-        }
-    }
+/// Measure the same inset geometry we stroke. For a cubic the chord and control
+/// polygon bound its length from below and above, converging under subdivision.
+fn perimeter(path: Contour<'_>) -> f32 {
+    let len = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut total = 0.;
+    path.pieces(|_, [a, b, c, d]| {
+        total += 0.5 * (len(a, b) + len(b, c) + len(c, d) + len(a, d));
+    });
+    total
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -171,8 +119,7 @@ pub(crate) fn paint_border_rrect_styled(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn paint_border_shape_styled(
-    defs: &mut DefRegistry,
-    out: &mut String,
+    buffers: &mut SvgDocumentBuffers,
     rect: LayoutRect,
     shape: &BoxShape,
     width: f32,
@@ -181,36 +128,24 @@ pub(crate) fn paint_border_shape_styled(
     style: BorderStyle,
     dash: Option<DashPattern>,
 ) {
-    if !rect.is_finite_non_empty()
-        || !width.is_finite()
-        || width <= 0.0
-        || !inset_px.is_finite()
-        || color.a == 0
-        || shape.is_none()
-    {
-        return;
-    }
     match style {
         BorderStyle::None => {}
-        BorderStyle::Solid => paint_border_shape(defs, out, rect, shape, width, inset_px, color),
-        BorderStyle::Double => {
-            if width < 1.5 {
-                paint_border_shape(defs, out, rect, shape, width, inset_px, color);
-                return;
-            }
+        BorderStyle::Double if width >= 1.5 => {
             let band = width / 3.0;
-            paint_border_shape(defs, out, rect, shape, band, inset_px, color);
-            paint_border_shape(defs, out, rect, shape, band, inset_px + width - band, color);
+            paint_border_shape(buffers, rect, shape, band, inset_px, color);
+            paint_border_shape(buffers, rect, shape, band, inset_px + width - band, color);
         }
+        BorderStyle::Solid | BorderStyle::Double => paint_border_shape(buffers, rect, shape, width, inset_px, color),
         BorderStyle::Dashed | BorderStyle::Dotted => {
-            let mid_inset = inset_px + 0.5 * width;
+            let path = buffers.polygons.contour(rect, shape, inset_px + 0.5 * width);
+            let out = &mut buffers.body;
             let mark = out.len();
             out.push_str(r#"<path d=""#);
-            if !write_box_shape_subpath(out, rect, shape, mid_inset, &mut true) {
+            if !path.write(out, &mut true) {
                 out.truncate(mark);
                 return;
             }
-            let perimeter = shape_inset_perimeter(shape, rect.width, rect.height, mid_inset);
+            let perimeter = if dash.is_some() { perimeter(path) } else { 0.0 };
             out.push_str(r#"" fill="none""#);
             write_stroke_attrs(out, color);
             out.push_str(r#" stroke-width=""#);
@@ -223,8 +158,7 @@ pub(crate) fn paint_border_shape_styled(
 }
 
 pub(crate) fn paint_focus_ring(
-    defs: &mut DefRegistry,
-    out: &mut String,
+    buffers: &mut SvgDocumentBuffers,
     rect: LayoutRect,
     radius: f32,
     ring: ResolvedRing,
@@ -234,59 +168,21 @@ pub(crate) fn paint_focus_ring(
     if !rect.is_finite_non_empty() || !ring.width.is_finite() || ring.width <= 0.0 || ring.color.a() == 0 {
         return;
     }
-    let offset = if ring.offset_width.is_finite() && ring.offset_width > 0.0 {
-        ring.offset_width
-    } else {
-        0.0
-    };
-    let ring_col = ColorRgba::from(ring.color);
-    let offset_col = ColorRgba::from(ring.offset_color);
-
-    if let Some(sh) = shape.filter(|s| !s.is_none()) {
-        if ring.inset {
-            if offset > 0.0 && offset_col.a > 0 {
-                paint_border_shape(defs, out, rect, sh, offset, 0.0, offset_col);
-            }
-            paint_border_shape(defs, out, rect, sh, ring.width, offset, ring_col);
-        } else {
-            if offset > 0.0 && offset_col.a > 0 {
-                paint_border_shape(defs, out, rect, sh, offset, -offset, offset_col);
-            }
-            paint_border_shape(defs, out, rect, sh, ring.width, -(offset + ring.width), ring_col);
-        }
-        return;
-    }
-
-    if ring.inset {
-        if offset > 0.0 && offset_col.a > 0 {
-            paint_border_rrect(out, rect, radius, offset, offset_col, curve);
-        }
-        let (iw, ih) = (rect.width - 2.0 * offset, rect.height - 2.0 * offset);
-        if iw > 0.0 && ih > 0.0 {
-            paint_border_rrect(
-                out,
-                LayoutRect { x: rect.x + offset, y: rect.y + offset, width: iw, height: ih },
-                (safe_radius(radius) - offset).max(0.0),
-                ring.width,
-                ring_col,
-                curve,
-            );
-        }
-    } else {
-        for (band_w, band_off, col) in [(offset, 0.0, offset_col), (ring.width, offset, ring_col)] {
-            if band_w > 0.0
-                && col.a > 0
-                && let Some(ob) = OutlineOuterBox::compute(rect.x, rect.y, rect.width, rect.height, radius, band_w, band_off)
-            {
-                paint_border_rrect(
-                    out,
-                    LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height },
-                    ob.outer_radius,
-                    ob.stroke_width,
-                    col,
-                    curve,
-                );
-            }
+    let offset = safe_radius(ring.offset_width);
+    for (width, gap, color) in [(offset, 0.0, ring.offset_color), (ring.width, offset, ring.color)] {
+        if width <= 0.0 || color.a() == 0 { continue; }
+        if let Some(sh) = shape.filter(|s| !s.is_none()) {
+            let inset = if ring.inset { gap } else { -(gap + width) };
+            paint_border_shape(buffers, rect, sh, width, inset, color.into());
+        } else if ring.inset {
+            let inner = LayoutRect {
+                x: rect.x + gap, y: rect.y + gap,
+                width: rect.width - 2.0 * gap, height: rect.height - 2.0 * gap,
+            };
+            paint_border_rrect(&mut buffers.body, inner, (safe_radius(radius) - gap).max(0.0), width, color.into(), curve);
+        } else if let Some(ob) = OutlineOuterBox::compute(rect.x, rect.y, rect.width, rect.height, radius, width, gap) {
+            let outer = LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height };
+            paint_border_rrect(&mut buffers.body, outer, ob.outer_radius, ob.stroke_width, color.into(), curve);
         }
     }
 }
@@ -360,6 +256,7 @@ mod tests {
 
     #[test]
     fn inset_shape_percent_corner_radius_resolves_against_outer_box_before_inset() {
+        use nativeview_tables::shape::{CornerSpec, DimCoord};
         let shape = BoxShape::Inset {
             top: DimCoord::px(10.0),
             right: DimCoord::px(10.0),
@@ -369,7 +266,8 @@ mod tests {
         };
         // Outer inset box is 80x80 (`min_dim = 80`), so 25% = 20px; after `inset_px = 4` the
         // centerline box is 72x72 with `r = 20 - 4 = 16` (NOT `0.25 * 72 - 4 = 14`).
-        let got = shape_inset_perimeter(&shape, 100.0, 100.0, 4.0);
+        let rect = LayoutRect { width: 100., height: 100., ..LayoutRect::default() };
+        let got = perimeter(Contour::new(rect, &shape, 4.0));
         let expected = rrect_perimeter(72.0, 72.0, 16.0, CornerCurve::Circular);
         assert!(
             (got - expected).abs() < 0.05,
