@@ -84,16 +84,18 @@ impl MemoryPrint {
         self.state().jobs.clone()
     }
 
+    // Both invoking and destroying an arbitrary completion can reenter this host.
+    fn take_completion(&self, id: u64) -> Option<Done> {
+        let mut state = self.state();
+        if state.active.as_ref()?.0 != id {
+            return None;
+        }
+        state.active.take().map(|(_, done)| done)
+    }
+
     /// Completes the active job `id` with `result`. Returns `false` if `id` is stale or inactive.
     pub fn complete(&self, id: u64, result: Result<PrintResult, NvModStatus>) -> bool {
-        let done = {
-            let mut st = self.state();
-            if st.active.as_ref().is_some_and(|(active_id, _)| *active_id == id) {
-                st.active.take().map(|(_, cb)| cb)
-            } else {
-                None
-            }
-        };
+        let done = self.take_completion(id);
         if let Some(cb) = done {
             cb(result);
             true
@@ -180,9 +182,35 @@ impl PrintAsyncBackend for MemoryPrint {
     }
 
     fn cancel(&self, id: u64) {
-        let mut st = self.state();
-        if st.active.as_ref().is_some_and(|(active_id, _)| *active_id == id) {
-            let _ = st.active.take();
+        drop(self.take_completion(id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn cancelled_callback_captures_are_dropped_outside_the_state_lock() {
+        struct Capture {
+            host: Arc<MemoryPrint>,
         }
+        impl Drop for Capture {
+            fn drop(&mut self) {
+                assert!(
+                    self.host.0.try_lock().is_ok(),
+                    "reentrant cancellation would deadlock"
+                );
+            }
+        }
+        let host = Arc::new(MemoryPrint::default());
+        let capture = Capture {
+            host: Arc::clone(&host),
+        };
+        let id = host
+            .print_current(PrintOptions::new(""), Box::new(move |_| drop(capture)))
+            .expect("queued");
+        host.cancel(id);
     }
 }

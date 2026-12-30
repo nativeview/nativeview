@@ -196,3 +196,71 @@ test('mobile printHtml and printPdf sever tab.opener, wait for load off about:bl
     URL.revokeObjectURL = origRevoke;
   }
 });
+
+function desktop(t, document = {}) {
+  const win = Object.assign(makeTargetWindow(), { document });
+  const prev = globalThis.window;
+  globalThis.window = win;
+  t.after(() => { globalThis.window = prev; });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Desktop' } });
+  return { win, host: createPrintHost(undefined, rt) };
+}
+
+test('invalid margins, ranges, and copy counts never present a print dialog', async t => {
+  const { win, host } = desktop(t);
+  for (const extra of [
+    { copies: NaN }, { copies: 1.5 }, { paperSize: 4, customWidthPt: 72 },
+    { margins: { ...defaultOpts.margins, topPt: 580 } },
+    ...['1,,2', '1-0', '4294967296', '+1', '3-2'].map(pageRanges => ({ pageRanges })),
+  ]) {
+    const job = host.printCurrent({ ...defaultOpts, ...extra }, 18);
+    win.emit('afterprint');
+    await assert.rejects(job, { code: rt.InvalidArg });
+  }
+  assert.equal(win.printed, 0);
+});
+
+test('missing PDF frame window never prints the caller document', async t => {
+  const frame = { style: {}, remove() {} };
+  const { win, host } = desktop(t, { createElement: () => frame, body: { appendChild() {} } });
+  const revoked = t.mock.method(URL, 'revokeObjectURL', () => {});
+  const job = host.printPdf(new TextEncoder().encode('%PDF-1.7\n%%EOF'), defaultOpts, 1);
+  frame.onload();
+  win.emit('afterprint');
+  await assert.rejects(job, { code: rt.IoError });
+  assert.equal(win.printed, 0);
+  assert.equal(revoked.mock.callCount(), 1);
+});
+
+test('iframe insertion errors release the PDF job and URL exactly once', async t => {
+  const frame = { style: {}, remove() {} };
+  const { win, host } = desktop(t, {
+    createElement: () => frame,
+    body: { appendChild() { throw new Error('insertion failed'); } },
+  });
+  const revoked = t.mock.method(URL, 'revokeObjectURL', () => {});
+  await assert.rejects(host.printPdf(new TextEncoder().encode('%PDF-1.7\n%%EOF'), defaultOpts, 1));
+  assert.equal(revoked.mock.callCount(), 1);
+  assert.equal(frame.onload, null);
+  const retry = host.printCurrent(defaultOpts, 2);
+  win.emit('afterprint');
+  assert.equal((await retry).outcome, 0);
+});
+
+test('invalid PDF version headers are rejected before creating a blob', async t => {
+  const { host } = desktop(t);
+  await assert.rejects(host.printPdf(new TextEncoder().encode('%PDF-bad\n'), defaultOpts, 4), { code: rt.InvalidArg });
+});
+
+test('print CSS preserves positive fractional content area', async t => {
+  let css = '';
+  const { win, host } = desktop(t, {
+    createElement: () => ({ setAttribute() {} }),
+    head: { appendChild(el) { css = el.textContent; } },
+  });
+  const job = host.printCurrent({ ...defaultOpts, paperSize: 4, customWidthPt: 72, customHeightPt: 100,
+    margins: { ...defaultOpts.margins, topPt: 35.999 } }, 1);
+  win.emit('afterprint');
+  await job;
+  assert.match(css, /35\.999pt/);
+});

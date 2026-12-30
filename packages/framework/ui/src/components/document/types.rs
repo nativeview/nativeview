@@ -77,6 +77,17 @@ impl Default for PageMargins {
     }
 }
 
+/// Maximum page size in default PDF user space (200 inches).
+pub(crate) const MAX_PAGE_PT: f32 = 14_400.0;
+pub(crate) const MAX_FONT_PT: f32 = 1_000.0;
+
+pub(crate) fn page_size(width: f32, height: f32) -> (f32, f32) {
+    (
+        finite_pos(width, PageSpec::A4.width_pt).clamp(72., MAX_PAGE_PT),
+        finite_pos(height, PageSpec::A4.height_pt).clamp(72., MAX_PAGE_PT),
+    )
+}
+
 /// Physical page dimensions, margin bands, and widow/orphan typography rules (in points, `72 pt/in`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageSpec {
@@ -148,10 +159,7 @@ impl PageSpec {
     /// Returns sanitized `(width_pt, height_pt)` guaranteeing finite positive page dimensions.
     #[inline]
     pub fn sanitized_size(&self) -> (f32, f32) {
-        (
-            finite_pos(self.width_pt, 595.28).max(72.0),
-            finite_pos(self.height_pt, 841.89).max(72.0),
-        )
+        page_size(self.width_pt, self.height_pt)
     }
 
     /// Returns the sanitized usable content rectangle `(x, y, width, height)` in top-left page points.
@@ -164,10 +172,19 @@ impl PageSpec {
         let mb = finite_non_neg(self.margins.bottom, 54.0).min(ph * 0.35);
         let hh = finite_non_neg(self.header_height_pt, 0.0).min(ph * 0.15);
         let fh = finite_non_neg(self.footer_height_pt, 0.0).min(ph * 0.15);
-        let x = ml;
-        let y = mt + hh;
-        let w = (pw - ml - mr).max(36.0);
-        let h = (ph - mt - mb - hh - fh).max(36.0);
+        // Preserve the minimum body area by shrinking opposing insets proportionally.
+        // Simply extending the body downwards can cover the entire running footer.
+        let axis = |extent: f32, before: f32, after: f32| {
+            let available = extent - 36.0;
+            let reserved = before + after;
+            if reserved > available {
+                (before * (available / reserved), 36.0)
+            } else {
+                (before, extent - reserved)
+            }
+        };
+        let (x, w) = axis(pw, ml, mr);
+        let (y, h) = axis(ph, mt + hh, mb + fh);
         (x, y, w, h)
     }
 }

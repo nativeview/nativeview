@@ -52,40 +52,41 @@ pub fn resolve_paper_dimensions_pt(
     }
 }
 
+fn page_number(value: &str) -> Result<u32, NvModStatus> {
+    let digits = value.trim();
+    if !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(NvModStatus::InvalidArg);
+    }
+    digits
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0)
+        .ok_or(NvModStatus::InvalidArg)
+}
+
+fn page_ranges(raw: &str) -> impl Iterator<Item = Result<PageRange, NvModStatus>> + '_ {
+    let raw = raw.trim();
+    raw.split(',')
+        .filter(move |_| !raw.is_empty())
+        .map(|token| {
+            let (start, end) = if let Some((a, b)) = token.split_once('-') {
+                (page_number(a)?, page_number(b)?)
+            } else {
+                let page = page_number(token)?;
+                (page, page)
+            };
+            (start <= end)
+                .then_some(PageRange { start, end })
+                .ok_or(NvModStatus::InvalidArg)
+        })
+}
+
 /// Validates a comma-separated 1-based page range string such as `""`, `"1-3,5"`, or `"2"`.
 ///
 /// Hosts that do not expose programmatic page-range pre-selection in their OS print dialog still
 /// validate `options.page_ranges` through this parser and let the user refine ranges in the OS UI.
 pub fn parse_page_ranges(raw: &str) -> Result<Vec<PageRange>, NvModStatus> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return Ok(Vec::new());
-    }
-    let mut out = Vec::new();
-    for part in trimmed.split(',') {
-        let token = part.trim();
-        if token.is_empty() {
-            return Err(NvModStatus::InvalidArg);
-        }
-        if let Some((a, b)) = token.split_once('-') {
-            let start: u32 = a.trim().parse().map_err(|_| NvModStatus::InvalidArg)?;
-            let end: u32 = b.trim().parse().map_err(|_| NvModStatus::InvalidArg)?;
-            if start == 0 || end < start {
-                return Err(NvModStatus::InvalidArg);
-            }
-            out.push(PageRange { start, end });
-        } else {
-            let page: u32 = token.parse().map_err(|_| NvModStatus::InvalidArg)?;
-            if page == 0 {
-                return Err(NvModStatus::InvalidArg);
-            }
-            out.push(PageRange {
-                start: page,
-                end: page,
-            });
-        }
-    }
-    Ok(out)
+    page_ranges(raw).collect()
 }
 
 /// Validates [`PageMargins`] ensuring all four insets are finite and non-negative.
@@ -123,16 +124,24 @@ pub fn validate_options(options: &PrintOptions) -> Result<(f64, f64), NvModStatu
     {
         return Err(NvModStatus::InvalidArg);
     }
-    let _ = parse_page_ranges(&options.page_ranges)?;
+    for range in page_ranges(&options.page_ranges) {
+        range?;
+    }
     Ok(dims)
 }
 
-/// Validates raw PDF bytes: non-empty, within [`MAX_PDF_BYTES`], and starting with `%PDF-`.
+/// Checks the payload bound and PDF version line. The print provider parses the document body.
 pub fn validate_pdf_bytes(pdf_bytes: &[u8]) -> Result<(), NvModStatus> {
-    if pdf_bytes.len() < 8 || pdf_bytes.len() > MAX_PDF_BYTES || !pdf_bytes.starts_with(b"%PDF-") {
-        return Err(NvModStatus::InvalidArg);
+    if pdf_bytes.len() <= MAX_PDF_BYTES
+        && matches!(
+            pdf_bytes.strip_prefix(b"%PDF-"),
+            Some([b'0'..=b'9', b'.', b'0'..=b'9', b'\n' | b'\r', ..])
+        )
+    {
+        Ok(())
+    } else {
+        Err(NvModStatus::InvalidArg)
     }
-    Ok(())
 }
 
 /// Validates HTML markup payload: non-empty (not whitespace-only) and within [`MAX_HTML_BYTES`].
@@ -141,6 +150,19 @@ pub fn validate_html(html: &str) -> Result<(), NvModStatus> {
         return Err(NvModStatus::InvalidArg);
     }
     Ok(())
+}
+
+// Keep whole points readable without rounding away fractional printable space.
+struct Points(f64);
+
+impl std::fmt::Display for Points {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.0.fract() == 0. {
+            write!(f, "{:.2}pt", self.0)
+        } else {
+            write!(f, "{}pt", self.0)
+        }
+    }
 }
 
 /// Builds a CSS `@page` rule and `print-color-adjust` declaration matching `options`.
@@ -155,7 +177,7 @@ pub fn format_css_page_rule(options: &PrintOptions) -> Result<String, NvModStatu
         PaperSize::Letter => format!("letter {orient}"),
         PaperSize::Legal => format!("legal {orient}"),
         PaperSize::A5 => format!("A5 {orient}"),
-        PaperSize::Custom => format!("{w:.2}pt {h:.2}pt"),
+        PaperSize::Custom => format!("{} {}", Points(w), Points(h)),
     };
     let adjust = if options.print_backgrounds {
         "exact"
@@ -165,12 +187,12 @@ pub fn format_css_page_rule(options: &PrintOptions) -> Result<String, NvModStatu
     let mut css = String::with_capacity(160);
     let _ = write!(
         css,
-        "@page {{ size: {size_css}; margin: {:.2}pt {:.2}pt {:.2}pt {:.2}pt; }}\n\
+        "@page {{ size: {size_css}; margin: {} {} {} {}; }}\n\
          @media print {{ html, body {{ -webkit-print-color-adjust: {adjust}; print-color-adjust: {adjust}; }} }}",
-        options.margins.top_pt,
-        options.margins.right_pt,
-        options.margins.bottom_pt,
-        options.margins.left_pt,
+        Points(options.margins.top_pt),
+        Points(options.margins.right_pt),
+        Points(options.margins.bottom_pt),
+        Points(options.margins.left_pt),
     );
     Ok(css)
 }

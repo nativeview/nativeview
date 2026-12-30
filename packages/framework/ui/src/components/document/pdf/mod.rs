@@ -7,8 +7,8 @@
 //! - Full **Unicode TrueType font subsetting** (`Type0` / `CIDFontType2` / `Identity-H`,
 //!   `/ToUnicode` CMap, real `hmtx` `/W` glyph advance widths, recursive composite glyph closure)
 //!   when TrueType (`.ttf`) font bytes are configured via [`PdfFontSet`].
-//! - **Embedded Image XObjects** ([`PdfImage`]): zero-recompression JPEG `DCTDecode` passthrough
-//!   and PNG (1/2/4/8/16-bit, Adam7, `PLTE`, `tRNS`) / raw RGB / RGBA `FlateDecode` with automatic
+//! - **Embedded Image XObjects** ([`PdfImage`]): JPEG `DCTDecode` passthrough
+//!   and upright EXIF baseline JPEG / PNG (1/2/4/8/16-bit, Adam7, `PLTE`, `tRNS`) / raw RGB / RGBA `FlateDecode` with automatic
 //!   `/SMask` alpha channel and `xxh64` deduplication across pages.
 //! - ISO 32000-1 compliance: `/Pages /Count >= 1`, bounded finite coordinates, `/ExtGState` alpha
 //!   transparency, UTF-16BE `/Info` metadata strings, `\nendstream` EOL separation, and exact
@@ -16,6 +16,7 @@
 
 mod encode;
 pub mod image;
+mod jpeg;
 mod png;
 mod stream;
 pub mod subset;
@@ -195,3 +196,6 @@ pub fn export_document_pdf_with_options(
     let paginated = paginate_document_with_fonts(spec, &options.fonts);
     export_pdf_with_options(&paginated, options)
 }
+
+#[cfg(test)]
+mod image_tests;

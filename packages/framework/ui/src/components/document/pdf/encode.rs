@@ -8,10 +8,9 @@ use flate2::Compression;
 use flate2::write::ZlibEncoder;
 use nativeview_abi::{ColorRgba, xxh64};
 
-/// ISO 32000-1 Annex C maximum user-space page dimension (14,400 pt = 200 in).
-pub(crate) const MAX_PDF_PAGE_PT: f32 = 14_400.0;
 pub(crate) const MAX_PDF_COORD: f32 = 1_000_000.0;
-pub(crate) const MAX_PDF_FONT_PT: f32 = 1_000.0;
+/// Smallest strictly positive value representable by the writer's two decimal places.
+pub(crate) const MIN_OPERAND: f32 = 0.01;
 
 #[inline]
 pub(crate) fn clamp_pdf(v: f32) -> f32 {
@@ -24,7 +23,7 @@ pub(crate) fn clamp_pdf(v: f32) -> f32 {
 
 #[inline]
 pub(crate) fn clamp_pdf_pos(v: f32, fallback: f32, max_val: f32) -> f32 {
-    super::super::types::finite_pos(v, fallback).min(max_val)
+    super::super::types::finite_pos(v, fallback).clamp(MIN_OPERAND, max_val)
 }
 
 #[inline]
@@ -75,7 +74,17 @@ pub(crate) fn encode_pdf_string(s: &str, out: &mut Vec<u8>) {
                 out.extend_from_slice(b"\\)");
                 continue;
             }
-            '\n' | '\r' => b' ',
+            '\n' | '\r' | '\t' | '\x08' | '\x0c' => {
+                out.push(b'\\');
+                out.push(match ch {
+                    '\n' => b'n',
+                    '\r' => b'r',
+                    '\t' => b't',
+                    '\x08' => b'b',
+                    _ => b'f',
+                });
+                continue;
+            }
             '\u{20AC}' => 0x80,
             '\u{201A}' => 0x82,
             '\u{0192}' => 0x83,

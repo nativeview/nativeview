@@ -5,17 +5,32 @@
 use nativeview_abi::xxh64;
 
 use super::encode::flate_compress;
-use super::png::{encode_png, parse_png_header};
+use super::{jpeg, png};
+use nativeview_codec::raster::{ImageDecodeLimits, checked_png_rgba_len};
 
 /// Maximum supported image dimension in pixels (prevents corrupt-header OOM).
 pub(crate) const MAX_IMAGE_DIM: u32 = 16_384;
 /// Maximum decoded pixel count (16 megapixels = 64 MiB RGBA upper bound).
 pub(crate) const MAX_DECODED_PIXELS: u64 = 16_777_216;
 
+pub(super) const LIMITS: ImageDecodeLimits = ImageDecodeLimits {
+    max_dimension: MAX_IMAGE_DIM,
+    max_pixels: MAX_DECODED_PIXELS,
+    // 16-bit RGBA plus scanline filters and chunk overhead.
+    max_source_bytes: MAX_DECODED_PIXELS as usize * 9,
+};
+
+pub(super) fn valid_size(w: u32, h: u32) -> bool {
+    w <= LIMITS.max_dimension
+        && h <= LIMITS.max_dimension
+        && u64::from(w) * u64::from(h) <= LIMITS.max_pixels
+        && checked_png_rgba_len(w, h).is_some()
+}
+
 /// Pixel encoding carried by [`PdfImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PdfImageFormat {
-    /// Raw JPEG bitstream passed straight through via `/Filter /DCTDecode`.
+    /// JPEG bitstream (baseline EXIF frames use upright pixels), normally passed via `/Filter /DCTDecode`.
     Jpeg,
     /// Raw PNG bitstream decoded and re-encoded as `/Filter /FlateDecode` (+ `/SMask` if translucent).
     Png,
@@ -40,10 +55,10 @@ pub struct PdfImage {
 }
 
 impl PdfImage {
-    /// Creates a JPEG image embedded directly with `/Filter /DCTDecode` (zero recompression).
+    /// Creates a JPEG image normally embedded with `/Filter /DCTDecode` (zero recompression).
     pub fn jpeg(bytes: impl Into<Vec<u8>>) -> Self {
         let data = bytes.into();
-        let (width, height) = parse_valid_jpeg_header(&data)
+        let (width, height) = jpeg::parse(&data)
             .map(|h| (h.width, h.height))
             .unwrap_or((0, 0));
         Self {
@@ -57,8 +72,8 @@ impl PdfImage {
     /// Creates a PNG image decoded into `/Filter /FlateDecode` RGB/Gray + optional `/SMask` alpha.
     pub fn png(bytes: impl Into<Vec<u8>>) -> Self {
         let data = bytes.into();
-        let (width, height) = parse_png_header(&data)
-            .map(|h| (h.width, h.height))
+        let (width, height) = png::decode(&data)
+            .map(|(h, _)| (h.width, h.height))
             .unwrap_or((0, 0));
         Self {
             format: PdfImageFormat::Png,
@@ -93,10 +108,8 @@ impl PdfImage {
     /// and export never disagree.
     pub fn dimensions(&self) -> Option<(u32, u32)> {
         match self.format {
-            PdfImageFormat::Jpeg => {
-                parse_valid_jpeg_header(&self.data).map(|j| (j.width, j.height))
-            }
-            PdfImageFormat::Png => encode_png(&self.data).map(|p| (p.width, p.height)),
+            PdfImageFormat::Jpeg => jpeg::parse(&self.data).map(|j| (j.width, j.height)),
+            PdfImageFormat::Png => png::decode(&self.data).map(|(p, _)| (p.width, p.height)),
             PdfImageFormat::Rgb => validate_raw_dims(self.width, self.height, 3, self.data.len()),
             PdfImageFormat::Rgba => validate_raw_dims(self.width, self.height, 4, self.data.len()),
         }
@@ -104,13 +117,10 @@ impl PdfImage {
 }
 
 fn validate_raw_dims(width: u32, height: u32, bpp: u64, byte_len: usize) -> Option<(u32, u32)> {
-    if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
+    if !valid_size(width, height) {
         return None;
     }
-    let count = u64::from(width).checked_mul(u64::from(height))?;
-    if count > MAX_DECODED_PIXELS {
-        return None;
-    }
+    let count = u64::from(width) * u64::from(height);
     let expected = usize::try_from(count.checked_mul(bpp)?).ok()?;
     (byte_len == expected).then_some((width, height))
 }
@@ -162,86 +172,30 @@ impl PdfImageRegistry {
 fn encode_pdf_image(image: &PdfImage) -> Option<EncodedPdfImage> {
     match image.format {
         PdfImageFormat::Jpeg => encode_jpeg(&image.data),
-        PdfImageFormat::Png => encode_png(&image.data),
+        PdfImageFormat::Png => {
+            let (p, gray) = png::decode(&image.data)?;
+            encode_rgba(p.width, p.height, &p.rgba, gray)
+        }
         PdfImageFormat::Rgb => encode_rgb(image.width, image.height, &image.data),
-        PdfImageFormat::Rgba => encode_rgba(image.width, image.height, &image.data),
+        PdfImageFormat::Rgba => encode_rgba(image.width, image.height, &image.data, false),
     }
-}
-
-struct JpegHeader {
-    width: u32,
-    height: u32,
-    color_space: &'static str,
-}
-
-fn parse_valid_jpeg_header(data: &[u8]) -> Option<JpegHeader> {
-    if data.len() < 4 || data[0] != 0xFF || data[1] != 0xD8 {
-        return None;
-    }
-    let mut pos = 2usize;
-    while pos + 1 < data.len() {
-        while pos < data.len() && data[pos] != 0xFF {
-            pos += 1;
-        }
-        while pos < data.len() && data[pos] == 0xFF {
-            pos += 1;
-        }
-        if pos >= data.len() {
-            break;
-        }
-        let marker = data[pos];
-        pos += 1;
-        if marker == 0xD9 || marker == 0xDA {
-            break;
-        }
-        if (0xD0..=0xD8).contains(&marker) || marker == 0x01 {
-            continue;
-        }
-        let seg_len = usize::from(u16::from_be_bytes([*data.get(pos)?, *data.get(pos + 1)?]));
-        if seg_len < 2 || pos + seg_len > data.len() {
-            return None;
-        }
-        if matches!(marker, 0xC0..=0xC2) {
-            if seg_len < 8 {
-                return None;
-            }
-            let bits = data[pos + 2];
-            if bits != 8 {
-                return None;
-            }
-            let height = u32::from(u16::from_be_bytes([data[pos + 3], data[pos + 4]]));
-            let width = u32::from(u16::from_be_bytes([data[pos + 5], data[pos + 6]]));
-            let components = data[pos + 7];
-            let color_space = match components {
-                1 => "/DeviceGray",
-                3 => "/DeviceRGB",
-                4 => "/DeviceCMYK",
-                _ => return None,
-            };
-            if width == 0 || height == 0 || width > MAX_IMAGE_DIM || height > MAX_IMAGE_DIM {
-                return None;
-            }
-            if u64::from(width) * u64::from(height) > MAX_DECODED_PIXELS {
-                return None;
-            }
-            return Some(JpegHeader {
-                width,
-                height,
-                color_space,
-            });
-        }
-        pos += seg_len;
-    }
-    None
 }
 
 fn encode_jpeg(data: &[u8]) -> Option<EncodedPdfImage> {
-    let hdr = parse_valid_jpeg_header(data)?;
+    let hdr = jpeg::parse(data)?;
+    if let Some(frame) = hdr.upright {
+        return encode_rgba(
+            frame.width,
+            frame.height,
+            &frame.rgba,
+            hdr.space == "/DeviceGray",
+        );
+    }
     Some(EncodedPdfImage {
         width: hdr.width,
         height: hdr.height,
         bits_per_component: 8,
-        color_space: hdr.color_space,
+        color_space: hdr.space,
         filter: "/DCTDecode",
         stream: data.to_vec(),
         smask_stream: None,
@@ -261,14 +215,15 @@ fn encode_rgb(width: u32, height: u32, pixels: &[u8]) -> Option<EncodedPdfImage>
     })
 }
 
-fn encode_rgba(width: u32, height: u32, pixels: &[u8]) -> Option<EncodedPdfImage> {
+fn encode_rgba(width: u32, height: u32, pixels: &[u8], gray: bool) -> Option<EncodedPdfImage> {
     validate_raw_dims(width, height, 4, pixels.len())?;
     let px = (width as usize) * (height as usize);
-    let mut rgb = Vec::with_capacity(px * 3);
+    let channels = if gray { 1 } else { 3 };
+    let mut colors = Vec::with_capacity(px * channels);
     let mut alpha = Vec::with_capacity(px);
     let mut has_alpha = false;
     for chunk in pixels.as_chunks::<4>().0 {
-        rgb.extend_from_slice(&chunk[0..3]);
+        colors.extend_from_slice(&chunk[..channels]);
         alpha.push(chunk[3]);
         if chunk[3] < 255 {
             has_alpha = true;
@@ -283,9 +238,9 @@ fn encode_rgba(width: u32, height: u32, pixels: &[u8]) -> Option<EncodedPdfImage
         width,
         height,
         bits_per_component: 8,
-        color_space: "/DeviceRGB",
+        color_space: if gray { "/DeviceGray" } else { "/DeviceRGB" },
         filter: "/FlateDecode",
-        stream: flate_compress(&rgb)?,
+        stream: flate_compress(&colors)?,
         smask_stream,
     })
 }

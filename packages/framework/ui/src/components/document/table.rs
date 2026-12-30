@@ -20,8 +20,22 @@ pub(crate) struct WrappedRow {
 }
 
 #[inline]
+fn cell_padding(col_w: f32) -> f32 {
+    TABLE_PAD_X.min((col_w - TABLE_FONT_SIZE).max(0.) * 0.5)
+}
+
 fn cell_inner_width(col_w: f32) -> f32 {
-    (col_w - TABLE_PAD_X * 2.0).max(16.0)
+    col_w - cell_padding(col_w) * 2.
+}
+
+const ONE_LINE: f32 = TABLE_LINE_HEIGHT + 2. * TABLE_PAD_Y;
+
+fn start_height(header: f32, row: f32, height: f32) -> f32 {
+    if header + row <= height {
+        header + row
+    } else {
+        (header + row.min(ONE_LINE)).min(height)
+    }
 }
 
 pub(crate) fn compute_col_widths(content_w: f32, col_count: usize, weights: &[f32]) -> Vec<f32> {
@@ -105,7 +119,7 @@ pub(crate) fn min_table_start_height(
         )
         .height
     });
-    (header_h + first_row_h).min(content_h)
+    start_height(header_h, first_row_h, content_h)
 }
 
 impl Paginator<'_> {
@@ -146,7 +160,7 @@ impl Paginator<'_> {
                 for (offset, li) in (line_start..line_end).enumerate() {
                     if let Some(line) = lines.get(li) {
                         self.push_prim(PagePrimitive::Text {
-                            x: col_x + TABLE_PAD_X,
+                            x: col_x + cell_padding(w),
                             y: self.cursor_y + TABLE_PAD_Y + offset as f32 * TABLE_LINE_HEIGHT,
                             width: text_w,
                             font,
@@ -194,97 +208,73 @@ impl Paginator<'_> {
             .collect();
 
         let header_h = header_wrapped.as_ref().map_or(0.0, |h| h.height);
-        let min_first_row_h = wrapped_rows
-            .first()
-            .map_or(0.0, |r| r.height.min(TABLE_LINE_HEIGHT + TABLE_PAD_Y * 2.0));
-        if self.page_has_content() && self.remaining() < header_h + min_first_row_h {
+        let first = wrapped_rows.first().map_or(0.0, |row| row.height);
+        if self.page_has_content()
+            && self.remaining() + 1e-3 < start_height(header_h, first, self.ch)
+        {
             self.new_page();
         }
 
-        let mut header_on_fresh_page = false;
-        if let Some(ref hdr) = header_wrapped {
-            let was_empty = !self.page_has_content();
+        // A header too tall to leave one body line is rendered once, across as many
+        // pages as needed. Repeating it would prevent progress on every new page.
+        let repeat = header_wrapped
+            .as_ref()
+            .filter(|_| repeat_header && header_h + ONE_LINE <= self.ch);
+        if let Some(header) = &header_wrapped {
+            self.flow_row(header, &widths, true, None);
+        }
+        let fresh_capacity = self.ch - repeat.map_or(0., |h| h.height);
+        for (index, row) in wrapped_rows.iter().enumerate() {
+            if row.height > self.remaining() + 1e-3
+                && row.height <= fresh_capacity + 1e-3
+                && (index > 0 || header_wrapped.is_none())
+                && self.page_has_content()
+            {
+                self.start_table_page(&widths, repeat);
+            }
+            self.flow_row(row, &widths, false, repeat);
+        }
+        self.cursor_y += 10.0;
+    }
+
+    fn start_table_page(&mut self, widths: &[f32], repeat: Option<&WrappedRow>) {
+        self.new_page();
+        if let Some(header) = repeat {
             self.render_wrapped_row_slice(
-                hdr,
+                header,
                 0,
-                hdr.max_lines,
-                &widths,
+                header.max_lines,
+                widths,
                 PdfFont::SansBold,
                 Some(TABLE_HEADER_BG),
             );
-            header_on_fresh_page = was_empty;
         }
+    }
 
-        for row in &wrapped_rows {
-            // Normal row fits on current page?
-            if row.height <= self.remaining() + 1e-3 {
-                self.render_wrapped_row_slice(row, 0, row.max_lines, &widths, PdfFont::Sans, None);
-                header_on_fresh_page = false;
-                continue;
+    fn flow_row(
+        &mut self,
+        row: &WrappedRow,
+        widths: &[f32],
+        header: bool,
+        repeat: Option<&WrappedRow>,
+    ) {
+        let font = if header {
+            PdfFont::SansBold
+        } else {
+            PdfFont::Sans
+        };
+        let fill = header.then_some(TABLE_HEADER_BG);
+        let mut start = 0;
+        while start < row.max_lines {
+            if self.remaining() + 1e-3 < ONE_LINE {
+                self.start_table_page(widths, repeat);
             }
-            // Start a fresh page only if we haven't JUST emitted a lone header on a fresh page.
-            let fits_below_fresh_header =
-                row.height <= (self.ch - if repeat_header { header_h } else { 0.0 }) + 1e-3;
-            if self.page_has_content() && !header_on_fresh_page && fits_below_fresh_header {
-                self.new_page();
-                if repeat_header && let Some(ref hdr) = header_wrapped {
-                    self.render_wrapped_row_slice(
-                        hdr,
-                        0,
-                        hdr.max_lines,
-                        &widths,
-                        PdfFont::SansBold,
-                        Some(TABLE_HEADER_BG),
-                    );
-                }
-                self.render_wrapped_row_slice(row, 0, row.max_lines, &widths, PdfFont::Sans, None);
-                header_on_fresh_page = false;
-                continue;
-            }
-
-            // Oversized row (or not enough room on current page): split line-by-line across pages
-            // so it never overflows the footer or creates an orphaned header-only page.
-            let mut line_cursor = 0usize;
-            while line_cursor < row.max_lines {
-                let min_slice = TABLE_LINE_HEIGHT + TABLE_PAD_Y * 2.0;
-                if self.page_has_content() && !header_on_fresh_page && self.remaining() < min_slice
-                {
-                    self.new_page();
-                    if repeat_header && let Some(ref hdr) = header_wrapped {
-                        self.render_wrapped_row_slice(
-                            hdr,
-                            0,
-                            hdr.max_lines,
-                            &widths,
-                            PdfFont::SansBold,
-                            Some(TABLE_HEADER_BG),
-                        );
-                    }
-                }
-                let avail_lines = ((self.remaining() - TABLE_PAD_Y * 2.0 + 1e-3)
-                    / TABLE_LINE_HEIGHT)
-                    .floor()
-                    .max(1.0) as usize;
-                let end = (line_cursor + avail_lines).min(row.max_lines);
-                self.render_wrapped_row_slice(row, line_cursor, end, &widths, PdfFont::Sans, None);
-                header_on_fresh_page = false;
-                line_cursor = end;
-                if line_cursor < row.max_lines {
-                    self.new_page();
-                    if repeat_header && let Some(ref hdr) = header_wrapped {
-                        self.render_wrapped_row_slice(
-                            hdr,
-                            0,
-                            hdr.max_lines,
-                            &widths,
-                            PdfFont::SansBold,
-                            Some(TABLE_HEADER_BG),
-                        );
-                        header_on_fresh_page = true;
-                    }
-                }
-            }
+            let capacity = ((self.remaining() - 2. * TABLE_PAD_Y + 1e-3) / TABLE_LINE_HEIGHT)
+                .floor()
+                .max(1.) as usize;
+            let end = (start + capacity).min(row.max_lines);
+            self.render_wrapped_row_slice(row, start, end, widths, font, fill);
+            start = end;
         }
-        self.cursor_y += 10.0;
     }
 }

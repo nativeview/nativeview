@@ -5,8 +5,10 @@
 //! to a CJK/Fullwidth/Emoji-aware width model (`~1.0em` for East Asian Wide & Emoji characters)
 //! so non-ASCII lines wrap cleanly inside the page content box.
 
+use nativeview_engine::editing::grapheme_indices;
 use ttf_parser::{Face, GlyphId};
 
+use super::pdf::subset::metrics_face;
 use super::types::{PdfFont, finite_pos};
 
 /// Returns `true` for East Asian Wide / Fullwidth ideographs, Kana, Hangul, CJK punctuation, and
@@ -77,20 +79,28 @@ fn char_width(ch: char, font: PdfFont, size: f32, face: Option<&Face<'_>>) -> f3
 #[inline]
 pub fn estimate_text_width(text: &str, font: PdfFont, font_size: f32) -> f32 {
     let size = finite_pos(font_size, 10.5);
-    let mut width = 0.0_f32;
-    for ch in text.chars() {
-        width += estimate_char_width(ch, font, size);
-    }
-    width
+    text_width(text, font, size, None)
 }
 
-#[inline]
-fn text_width(text: &str, font: PdfFont, size: f32, face: Option<&Face<'_>>) -> f32 {
-    let mut width = 0.0_f32;
-    for ch in text.chars() {
-        width += char_width(ch, font, size, face);
+fn cluster_width(cluster: &str, font: PdfFont, size: f32, face: Option<&Face<'_>>) -> f32 {
+    if face.is_some() {
+        cluster
+            .chars()
+            .map(|ch| char_width(ch, font, size, face))
+            .sum()
+    } else {
+        cluster
+            .chars()
+            .next()
+            .filter(|ch| !nativeview_abi::is_zero_width_or_invisible_format(*ch))
+            .map_or(0., |ch| estimate_char_width(ch, font, size))
     }
-    width
+}
+
+fn text_width(text: &str, font: PdfFont, size: f32, face: Option<&Face<'_>>) -> f32 {
+    grapheme_indices(text)
+        .map(|(_, cluster)| cluster_width(cluster, font, size, face))
+        .sum()
 }
 
 fn push_hard_wrapped(
@@ -103,13 +113,13 @@ fn push_hard_wrapped(
 ) -> (String, f32) {
     let mut chunk = String::new();
     let mut chunk_w = 0.0_f32;
-    for ch in token.chars() {
-        let cw = char_width(ch, font, size, face);
+    for (_, cluster) in grapheme_indices(token) {
+        let cw = cluster_width(cluster, font, size, face);
         if chunk_w + cw > limit && !chunk.is_empty() {
             out.push(std::mem::take(&mut chunk));
             chunk_w = 0.0;
         }
-        chunk.push(ch);
+        chunk.push_str(cluster);
         chunk_w += cw;
     }
     (chunk, chunk_w)
@@ -124,24 +134,19 @@ fn wrap_mono_line(
 ) {
     let mut current = String::new();
     let mut cur_w = 0.0_f32;
-    for ch in line.chars() {
-        if ch == '\t' {
-            let sw = char_width(' ', PdfFont::Mono, size, face);
-            for _ in 0..4 {
-                if cur_w + sw > limit + 1e-3 && !current.is_empty() {
-                    out.push(std::mem::take(&mut current));
-                    cur_w = 0.0;
-                }
-                current.push(' ');
-                cur_w += sw;
-            }
+    for (_, cluster) in grapheme_indices(line) {
+        let (piece, count) = if cluster == "\t" {
+            (" ", 4)
         } else {
-            let cw = char_width(ch, PdfFont::Mono, size, face);
+            (cluster, 1)
+        };
+        let cw = cluster_width(piece, PdfFont::Mono, size, face);
+        for _ in 0..count {
             if cur_w + cw > limit + 1e-3 && !current.is_empty() {
                 out.push(std::mem::take(&mut current));
-                cur_w = 0.0;
+                cur_w = 0.;
             }
-            current.push(ch);
+            current.push_str(piece);
             cur_w += cw;
         }
     }
@@ -151,7 +156,7 @@ fn wrap_mono_line(
 /// Word-wraps `text` in O(N) into lines fitting within `max_width` points, preserving explicit `\n`
 /// newlines, preserving leading/internal whitespace for [`PdfFont::Mono`] code blocks, emitting
 /// empty strings for whitespace-only lines, and safely splitting overly long single words or wide
-/// CJK/emoji runs at UTF-8 character boundaries.
+/// CJK/emoji runs at extended grapheme boundaries.
 pub fn wrap_text_lines(text: &str, font: PdfFont, font_size: f32, max_width: f32) -> Vec<String> {
     wrap_text_lines_with_ttf(text, font, font_size, max_width, None)
 }
@@ -167,7 +172,7 @@ pub fn wrap_text_lines_with_ttf(
 ) -> Vec<String> {
     let size = finite_pos(font_size, 10.5);
     let limit = finite_pos(max_width, 72.0);
-    let face = ttf_bytes.and_then(|b| Face::parse(b, 0).ok());
+    let face = ttf_bytes.and_then(metrics_face);
     let space_w = char_width(' ', font, size, face.as_ref());
     let mut out = Vec::new();
 

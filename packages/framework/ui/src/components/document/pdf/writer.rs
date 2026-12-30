@@ -4,8 +4,8 @@
 
 use std::fmt::Write as _;
 
-use super::super::types::{PageSpec, PaginatedDocument, PaginatedPage, PdfFont};
-use super::encode::{MAX_PDF_PAGE_PT, clamp_pdf_pos, encode_pdf_text_string, flate_compress};
+use super::super::types::{PageSpec, PaginatedDocument, PaginatedPage, PdfFont, page_size};
+use super::encode::{encode_pdf_text_string, flate_compress};
 use super::image::{EncodedPdfImage, PdfImageRegistry};
 use super::stream::{PageStream, ResolvedSubsets, build_page_stream};
 use super::subset::EmbeddedFontSubset;
@@ -92,9 +92,16 @@ fn write_embedded_type0_font(w: &mut PdfObjBuf, type0_id: usize, sub: &EmbeddedF
     );
     w.write_obj(type0_id, type0.as_bytes());
 
+    let mapping = if let Some(map) = &sub.cid_to_gid {
+        let id = w.alloc_id();
+        w.write_stream(id, "", map);
+        format!("{id} 0 R")
+    } else {
+        "/Identity".to_owned()
+    };
     let widths = sub.format_widths_array();
     let cid = format!(
-        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {desc_id} 0 R /CIDToGIDMap /Identity /DW 1000 /W {widths} >>",
+        "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {desc_id} 0 R /CIDToGIDMap {mapping} /DW 1000 /W {widths} >>",
         sub.base_font
     );
     w.write_obj(cid_id, cid.as_bytes());
@@ -245,8 +252,7 @@ pub(crate) fn write_pdf_document(
         .zip(page_streams.iter())
         .zip(page_obj_ids.iter())
     {
-        let pw = clamp_pdf_pos(page.width_pt, 595.28, MAX_PDF_PAGE_PT);
-        let ph = clamp_pdf_pos(page.height_pt, 841.89, MAX_PDF_PAGE_PT);
+        let (pw, ph) = page_size(page.width_pt, page.height_pt);
 
         let ext_gstate = if stream.alphas.is_empty() {
             String::new()

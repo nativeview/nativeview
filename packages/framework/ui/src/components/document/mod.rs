@@ -22,3 +22,6 @@ pub use types::{
     PaginatedDocument, PaginatedPage, PdfFont,
 };
 pub use wrap::{estimate_text_width, wrap_text_lines, wrap_text_lines_with_ttf};
+
+#[cfg(test)]
+mod tests;

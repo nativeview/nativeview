@@ -9,8 +9,8 @@ use crate::Theme;
 use super::pdf::PdfFontSet;
 use super::table::min_table_start_height;
 use super::types::{
-    DocumentBlock, DocumentSpec, PagePrimitive, PageSpec, PageTextAlign, PaginatedDocument,
-    PaginatedPage, PdfFont, finite_non_neg, finite_pos,
+    DocumentBlock, DocumentSpec, MAX_FONT_PT, PagePrimitive, PageSpec, PageTextAlign,
+    PaginatedDocument, PaginatedPage, PdfFont, finite_non_neg, finite_pos,
 };
 use super::wrap::wrap_text_lines_with_ttf;
 
@@ -118,8 +118,14 @@ impl<'a> Paginator<'a> {
         }
     }
 
+    fn paragraph_metrics(&self, size: f32, spacing: f32) -> (f32, f32) {
+        let fs = finite_pos(size, 10.5).min(MAX_FONT_PT).min(self.ch);
+        let lh = (fs * finite_pos(spacing, 1.45).max(1.0)).min(self.ch);
+        (fs, lh)
+    }
+
     fn measure_callout_height(&self, title: &str, body: &str) -> f32 {
-        let inner_w = (self.cw - CALLOUT_PAD * 2.0 - 4.0).max(24.0);
+        let inner_w = self.cw - CALLOUT_PAD * 2.0 - 4.0;
         let title_lines = self.wrap(title, PdfFont::SansBold, 10.5, inner_w);
         let body_lines = self.wrap(body, PdfFont::Sans, 9.5, inner_w);
         CALLOUT_PAD * 2.0
@@ -159,8 +165,7 @@ impl<'a> Paginator<'a> {
                 line_height,
                 ..
             } => {
-                let fs = finite_pos(*font_size, 10.5);
-                let lh = fs * finite_pos(*line_height, 1.45).max(1.0);
+                let (fs, lh) = self.paragraph_metrics(*font_size, *line_height);
                 let lines = self.wrap(text, *font, fs, self.cw).len();
                 let o = self.spec.orphans.max(1) as usize;
                 let w = self.spec.widows.max(1) as usize;
@@ -202,34 +207,18 @@ impl<'a> Paginator<'a> {
         width_pt: Option<f32>,
         height_pt: Option<f32>,
     ) -> (f32, f32) {
-        let (nat_w, nat_h) = (nat_dims.0 as f32, nat_dims.1 as f32);
-        let aspect = (nat_w / nat_h.max(1.0)).clamp(0.05, 20.0);
-        let (mut w, mut h) = match (width_pt, height_pt) {
-            (Some(wp), Some(hp)) => (finite_pos(wp, nat_w), finite_pos(hp, nat_h)),
-            (Some(wp), None) => {
-                let fw = finite_pos(wp, nat_w);
-                (fw, fw / aspect)
-            }
-            (None, Some(hp)) => {
-                let fh = finite_pos(hp, nat_h);
-                (fh * aspect, fh)
-            }
-            (None, None) => {
-                let fw = nat_w.min(self.cw);
-                (fw, fw / aspect)
-            }
+        // A valid image always has positive dimensions. Use f64 for the intermediate
+        // ratio so even a requested f32::MAX extent can be fitted without overflowing.
+        let (nw, nh) = (f64::from(nat_dims.0), f64::from(nat_dims.1));
+        let axis = |value: Option<f32>| value.filter(|v| v.is_finite() && *v > 0.).map(f64::from);
+        let (w, h) = match (axis(width_pt), axis(height_pt)) {
+            (Some(w), Some(h)) => (w, h),
+            (Some(w), None) => (w, w * nh / nw),
+            (None, Some(h)) => (h * nw / nh, h),
+            (None, None) => (nw, nh),
         };
-        if w > self.cw {
-            let scale = self.cw / w.max(1.0);
-            w = self.cw;
-            h *= scale;
-        }
-        if h > self.ch {
-            let scale = self.ch / h.max(1.0);
-            h = self.ch;
-            w *= scale;
-        }
-        (w.max(1.0), h.max(1.0))
+        let scale = (f64::from(self.cw) / w).min(f64::from(self.ch) / h).min(1.);
+        ((w * scale) as f32, (h * scale) as f32)
     }
 
     fn layout_paragraph(
@@ -241,8 +230,7 @@ impl<'a> Paginator<'a> {
         color: ColorRgba,
         space_after: f32,
     ) {
-        let fs = finite_pos(font_size, 10.5);
-        let lh = fs * finite_pos(line_height, 1.45).max(1.0);
+        let (fs, lh) = self.paragraph_metrics(font_size, line_height);
         let sa = finite_non_neg(space_after, 8.0);
         let lines = self.wrap(text, font, fs, self.cw);
         let orphans = self.spec.orphans.max(1) as usize;
@@ -329,7 +317,7 @@ impl<'a> Paginator<'a> {
     }
 
     fn layout_callout(&mut self, title: &str, body: &str, accent: ColorRgba, bg: ColorRgba) {
-        let inner_w = (self.cw - CALLOUT_PAD * 2.0 - 4.0).max(24.0);
+        let inner_w = self.cw - CALLOUT_PAD * 2.0 - 4.0;
         let title_lines = self.wrap(title, PdfFont::SansBold, 10.5, inner_w);
         let body_lines = self.wrap(body, PdfFont::Sans, 9.5, inner_w);
         let box_h = CALLOUT_PAD * 2.0
@@ -542,7 +530,7 @@ pub fn paginate_document_with_fonts(spec: &DocumentSpec, fonts: &PdfFontSet) -> 
                 color,
                 space_after,
             } => {
-                let th = finite_pos(*thickness, 0.75);
+                let th = finite_pos(*thickness, 0.75).min(p.ch);
                 let sa = finite_non_neg(*space_after, 10.0);
                 if p.page_has_content() && p.remaining() < th + 4.0 {
                     p.new_page();

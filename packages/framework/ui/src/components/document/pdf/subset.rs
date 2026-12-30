@@ -5,15 +5,14 @@
 //! `OS/2` tables, remapping original glyph IDs to contiguous subset GIDs `0..N` while recursively
 //! pulling in and rewriting composite glyph component indices.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use ttf_parser::{Face, GlyphId, name_id};
 
 use super::encode::{sanitize_ps_name, subset_tag};
 
-const MAX_SUBSET_GLYPHS: usize = 65_534;
-const MAX_COMPOSITE_COMPONENTS: usize = 256;
+mod glyf;
 
 /// Subsetted TrueType font ready to embed as PDF `Type0` + `CIDFontType2` + `/ToUnicode` CMap.
 #[derive(Debug, Clone)]
@@ -27,8 +26,10 @@ pub(crate) struct EmbeddedFontSubset {
     pub(crate) italic_angle: f32,
     pub(crate) stem_v: i16,
     pub(crate) flags: u32,
-    pub(crate) char_to_new_gid: HashMap<char, u16>,
-    /// Advance widths in 1000-unit PDF glyph space, indexed by contiguous subset GID `0..N`.
+    char_to_cid: HashMap<char, u16>,
+    /// Explicit big-endian CID → GID entries only when several scalars share a glyph.
+    pub(crate) cid_to_gid: Option<Vec<u8>>,
+    /// Advance widths in 1000-unit PDF glyph space, indexed by CID `0..N`.
     pub(crate) widths_1000: Vec<u16>,
     /// Valid minimal TrueType (`sfnt`) binary for `/FontFile2`.
     pub(crate) ttf_bytes: Vec<u8>,
@@ -37,11 +38,11 @@ pub(crate) struct EmbeddedFontSubset {
 }
 
 impl EmbeddedFontSubset {
-    /// Maps UTF-8 `text` into contiguous subset glyph IDs for `<XXXX...>` `Identity-H` strings.
-    pub(crate) fn encode_text_gids(&self, text: &str) -> Vec<u16> {
+    /// Maps UTF-8 `text` into character codes for `<XXXX...>` `Identity-H` strings.
+    pub(crate) fn encode_text_cids(&self, text: &str) -> Vec<u16> {
         let mut gids = Vec::with_capacity(text.chars().count());
         for ch in text.chars() {
-            let gid = self.char_to_new_gid.get(&ch).copied().unwrap_or(0);
+            let gid = self.char_to_cid.get(&ch).copied().unwrap_or(0);
             gids.push(gid);
         }
         gids
@@ -52,7 +53,7 @@ impl EmbeddedFontSubset {
         let scale = font_size / 1000.0;
         let mut total_units = 0u64;
         for ch in text.chars() {
-            let gid = self.char_to_new_gid.get(&ch).copied().unwrap_or(0) as usize;
+            let gid = self.char_to_cid.get(&ch).copied().unwrap_or(0) as usize;
             let w = self.widths_1000.get(gid).copied().unwrap_or(0);
             total_units = total_units.saturating_add(u64::from(w));
         }
@@ -77,7 +78,7 @@ pub fn measure_ttf_text_width(font_data: &[u8], text: &str, font_size: f32) -> O
     if !font_size.is_finite() || font_size <= 0.0 {
         return None;
     }
-    let face = Face::parse(font_data, 0).ok()?;
+    let face = metrics_face(font_data)?;
     let upem = f32::from(face.units_per_em());
     if upem <= 0.0 {
         return None;
@@ -85,10 +86,25 @@ pub fn measure_ttf_text_width(font_data: &[u8], text: &str, font_size: f32) -> O
     let mut total = 0u64;
     for ch in text.chars() {
         let gid = face.glyph_index(ch).unwrap_or(GlyphId(0));
-        let adv = face.glyph_hor_advance(gid).unwrap_or(0);
+        let adv = face.glyph_hor_advance(gid)?;
         total = total.saturating_add(u64::from(adv));
     }
-    Some((total as f32 / upem) * font_size)
+    let width = (total as f32 / upem) * font_size;
+    width.is_finite().then_some(width)
+}
+
+/// The parser tolerates absent bearings and missing hmtx. Those faces cannot provide
+/// reliable advances for layout or a complete horizontal metrics table for embedding.
+pub(in crate::components::document) fn metrics_face(data: &[u8]) -> Option<Face<'_>> {
+    let face = Face::parse(data, 0).ok()?;
+    let tables = face.tables();
+    let metrics = tables.hmtx?;
+    let count = face.number_of_glyphs();
+    if metrics.metrics.len() > count || metrics.bearings.len() != count - metrics.metrics.len() {
+        return None;
+    }
+    tables.cmap?;
+    Some(face)
 }
 
 #[inline]
@@ -130,7 +146,9 @@ fn parse_sfnt_tables(data: &[u8]) -> Option<BTreeMap<[u8; 4], &[u8]>> {
         let length = read_be_u32(data, rec + 12)? as usize;
         let end = offset.checked_add(length)?;
         let slice = data.get(offset..end)?;
-        tables.insert(tag, slice);
+        if offset < dir_end || tables.insert(tag, slice).is_some() {
+            return None;
+        }
     }
     Some(tables)
 }
@@ -152,42 +170,8 @@ fn glyph_range(loca: &[u8], index_to_loc_format: i16, orig_gid: u16) -> Option<(
     }
 }
 
-/// Walks a composite `glyf` record, returning component original GIDs and their byte offsets.
-fn composite_component_refs(glyph_bytes: &[u8]) -> Vec<(usize, u16)> {
-    let mut refs = Vec::new();
-    let Some(num_contours) = read_be_i16(glyph_bytes, 0) else {
-        return refs;
-    };
-    if num_contours >= 0 || glyph_bytes.len() < 10 {
-        return refs;
-    }
-    let mut pos = 10usize;
-    for _ in 0..MAX_COMPOSITE_COMPONENTS {
-        let Some(flags) = read_be_u16(glyph_bytes, pos) else {
-            break;
-        };
-        let Some(comp_gid) = read_be_u16(glyph_bytes, pos + 2) else {
-            break;
-        };
-        refs.push((pos + 2, comp_gid));
-        pos += 4;
-        pos += if (flags & 0x0001) != 0 { 4 } else { 2 }; // ARG_1_AND_2_ARE_WORDS
-        if (flags & 0x0008) != 0 {
-            pos += 2; // WE_HAVE_A_SCALE
-        } else if (flags & 0x0040) != 0 {
-            pos += 4; // WE_HAVE_AN_X_AND_Y_SCALE
-        } else if (flags & 0x0080) != 0 {
-            pos += 8; // WE_HAVE_A_TWO_BY_TWO
-        }
-        if pos > glyph_bytes.len() || (flags & 0x0020) == 0 {
-            break; // MORE_COMPONENTS not set
-        }
-    }
-    refs
-}
-
-fn build_tounicode_cmap(new_gid_to_char: &BTreeMap<u16, char>) -> Vec<u8> {
-    let mut s = String::with_capacity(512 + new_gid_to_char.len() * 24);
+fn build_tounicode_cmap(cid_to_char: &BTreeMap<u16, char>) -> Vec<u8> {
+    let mut s = String::with_capacity(512 + cid_to_char.len() * 24);
     s.push_str(
         "/CIDInit /ProcSet findresource begin\n\
          12 dict begin\n\
@@ -199,7 +183,7 @@ fn build_tounicode_cmap(new_gid_to_char: &BTreeMap<u16, char>) -> Vec<u8> {
          <0000> <FFFF>\n\
          endcodespacerange\n",
     );
-    let entries: Vec<(u16, char)> = new_gid_to_char.iter().map(|(&g, &c)| (g, c)).collect();
+    let entries: Vec<(u16, char)> = cid_to_char.iter().map(|(&g, &c)| (g, c)).collect();
     for chunk in entries.chunks(100) {
         let _ = writeln!(s, "{} beginbfchar", chunk.len());
         for &(gid, ch) in chunk {
@@ -224,12 +208,10 @@ fn build_tounicode_cmap(new_gid_to_char: &BTreeMap<u16, char>) -> Vec<u8> {
 
 /// Builds a minimal valid `cmap` table containing a Format 12 (Unicode full repertoire) subtable
 /// so any external TrueType parser inspecting `/FontFile2` resolves every subset character cleanly.
-fn build_minimal_cmap(char_to_new_gid: &HashMap<char, u16>) -> Vec<u8> {
-    let mut pairs: Vec<(u32, u32)> = char_to_new_gid
+fn build_minimal_cmap(char_to_new_gid: &BTreeMap<char, u16>) -> Vec<u8> {
+    let pairs = char_to_new_gid
         .iter()
-        .map(|(&ch, &gid)| (ch as u32, u32::from(gid)))
-        .collect();
-    pairs.sort_unstable_by_key(|&(cp, _)| cp);
+        .map(|(&ch, &gid)| (ch as u32, u32::from(gid)));
 
     // Coalesce contiguous runs where both codepoint and GID step by +1.
     let mut groups: Vec<(u32, u32, u32)> = Vec::new();
@@ -335,17 +317,21 @@ fn assemble_sfnt(tables: BTreeMap<[u8; 4], Vec<u8>>) -> Option<Vec<u8>> {
 /// Subsets TrueType `font_data` to only the glyphs required by `used_chars` (plus `.notdef` and
 /// composite component dependencies). Returns `None` cleanly on corrupt, empty, or CFF-only fonts.
 pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<EmbeddedFontSubset> {
-    if font_data.is_empty() {
+    if used_chars.is_empty() || font_data.is_empty() {
         return None;
     }
-    let face = Face::parse(font_data, 0).ok()?;
+    let face = metrics_face(font_data)?;
     let tables = parse_sfnt_tables(font_data)?;
     let orig_head = *tables.get(b"head")?;
     let orig_hhea = *tables.get(b"hhea")?;
     let orig_maxp = *tables.get(b"maxp")?;
     let orig_loca = *tables.get(b"loca")?;
     let orig_glyf = *tables.get(b"glyf")?;
-    if orig_head.len() < 54 || orig_hhea.len() < 36 || orig_maxp.len() < 6 {
+    if orig_head.len() < 54
+        || orig_hhea.len() < 36
+        || orig_maxp.len() < 32
+        || read_be_u32(orig_maxp, 0)? != 0x10000
+    {
         return None;
     }
 
@@ -359,101 +345,50 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
     }
     let orig_num_glyphs = face.number_of_glyphs();
 
-    // 1. Collect original GIDs needed by used characters + recursive composite glyph closure.
-    let mut included_orig: BTreeSet<u16> = BTreeSet::new();
-    let mut queue: VecDeque<u16> = VecDeque::new();
-    included_orig.insert(0);
-    queue.push_back(0);
-
-    let mut char_to_orig: BTreeMap<char, u16> = BTreeMap::new();
+    let mut char_to_gid = BTreeMap::new();
     for &ch in used_chars {
-        let orig_gid = face.glyph_index(ch).map(|g| g.0).unwrap_or(0);
-        char_to_orig.insert(ch, orig_gid);
-        if included_orig.len() < MAX_SUBSET_GLYPHS && included_orig.insert(orig_gid) {
-            queue.push_back(orig_gid);
-        }
+        char_to_gid
+            .entry(ch)
+            .or_insert_with(|| face.glyph_index(ch).unwrap_or(GlyphId(0)).0);
     }
-
-    while let Some(gid) = queue.pop_front() {
-        if gid >= orig_num_glyphs {
-            continue;
-        }
-        let Some((start, end)) = glyph_range(orig_loca, index_to_loc_format, gid) else {
-            continue;
-        };
-        if start == end || end > orig_glyf.len() {
-            continue;
-        }
-        for (_, comp_gid) in composite_component_refs(&orig_glyf[start..end]) {
-            if comp_gid < orig_num_glyphs
-                && included_orig.len() < MAX_SUBSET_GLYPHS
-                && included_orig.insert(comp_gid)
-            {
-                queue.push_back(comp_gid);
-            }
-        }
+    let selected = glyf::Outlines {
+        glyf: orig_glyf,
+        loca: orig_loca,
+        format: index_to_loc_format,
+        count: orig_num_glyphs,
     }
-
-    // 2. Map original GIDs -> contiguous subset GIDs `0..N` (0 stays 0).
-    let orig_list: Vec<u16> = included_orig.into_iter().collect();
-    let mut orig_to_new: HashMap<u16, u16> = HashMap::with_capacity(orig_list.len());
-    for (new_idx, &orig_gid) in orig_list.iter().enumerate() {
-        orig_to_new.insert(orig_gid, u16::try_from(new_idx).ok()?);
+    .collect(char_to_gid.values().copied())?;
+    let mut orig_to_new = HashMap::with_capacity(selected.len());
+    for (idx, &orig) in selected.keys().enumerate() {
+        orig_to_new.insert(orig, u16::try_from(idx).ok()?);
     }
-
-    let mut char_to_new_gid: HashMap<char, u16> = HashMap::with_capacity(char_to_orig.len());
-    let mut new_gid_to_char: BTreeMap<u16, char> = BTreeMap::new();
-    for (ch, orig_gid) in char_to_orig {
-        let new_gid = orig_to_new.get(&orig_gid).copied().unwrap_or(0);
-        char_to_new_gid.insert(ch, new_gid);
-        if new_gid != 0 {
-            new_gid_to_char.entry(new_gid).or_insert(ch);
-        }
+    for gid in char_to_gid.values_mut() {
+        *gid = *orig_to_new.get(gid)?;
     }
 
     // 3. Rebuild `glyf`, `loca` (32-bit long format), `hmtx`, and PDF 1000-unit widths.
-    let num_glyphs = u16::try_from(orig_list.len()).ok()?;
-    let mut new_glyf: Vec<u8> = Vec::with_capacity(orig_list.len() * 64);
-    let mut new_loca: Vec<u8> = Vec::with_capacity((orig_list.len() + 1) * 4);
-    let mut new_hmtx: Vec<u8> = Vec::with_capacity(orig_list.len() * 4);
-    let mut widths_1000: Vec<u16> = Vec::with_capacity(orig_list.len());
+    let num_glyphs = u16::try_from(selected.len()).ok()?;
+    let mut new_glyf: Vec<u8> = Vec::with_capacity(selected.len() * 64);
+    let mut new_loca: Vec<u8> = Vec::with_capacity((selected.len() + 1) * 4);
+    let mut new_hmtx: Vec<u8> = Vec::with_capacity(selected.len() * 4);
+    let mut widths_1000: Vec<u16> = Vec::with_capacity(selected.len());
 
-    for &orig_gid in &orig_list {
-        let glyf_start = u32::try_from(new_glyf.len()).ok()?;
-        new_loca.extend_from_slice(&glyf_start.to_be_bytes());
-
-        if orig_gid < orig_num_glyphs
-            && let Some((start, end)) = glyph_range(orig_loca, index_to_loc_format, orig_gid)
-            && start < end
-            && end <= orig_glyf.len()
-        {
-            let mut record = orig_glyf[start..end].to_vec();
-            for (gid_off, comp_orig) in composite_component_refs(&record) {
-                let remapped = orig_to_new.get(&comp_orig).copied().unwrap_or(0);
-                if let Some(slot) = record.get_mut(gid_off..gid_off + 2) {
-                    slot.copy_from_slice(&remapped.to_be_bytes());
-                }
-            }
-            new_glyf.extend_from_slice(&record);
-            while !new_glyf.len().is_multiple_of(4) {
-                new_glyf.push(0);
-            }
-        }
-
-        let adv = face.glyph_hor_advance(GlyphId(orig_gid)).unwrap_or(0);
-        let lsb = face.glyph_hor_side_bearing(GlyphId(orig_gid)).unwrap_or(0);
+    for (&orig_gid, outline) in &selected {
+        new_loca.extend_from_slice(&u32::try_from(new_glyf.len()).ok()?.to_be_bytes());
+        outline.write(&mut new_glyf, &orig_to_new)?;
+        let adv = face.glyph_hor_advance(GlyphId(orig_gid))?;
+        let lsb = face.glyph_hor_side_bearing(GlyphId(orig_gid))?;
         new_hmtx.extend_from_slice(&adv.to_be_bytes());
         new_hmtx.extend_from_slice(&lsb.to_be_bytes());
         let scaled = ((u64::from(adv) * 1000 + u64::from(upem) / 2) / u64::from(upem)).min(65535);
         widths_1000.push(scaled as u16);
     }
+    new_loca.extend_from_slice(&u32::try_from(new_glyf.len()).ok()?.to_be_bytes());
     // Ensure non-empty `glyf` stream even if all referenced glyphs are whitespace/empty outlines,
     // keeping every glyph's empty range (`start == end == 0`) strictly bounded by `glyf.len()`.
     if new_glyf.is_empty() {
         new_glyf.extend_from_slice(&[0u8; 4]);
     }
-    let glyf_end = u32::try_from(new_glyf.len()).ok()?;
-    new_loca.extend_from_slice(&glyf_end.to_be_bytes());
 
     // 4. Patch `head`, `hhea`, `maxp`, emit minimal `post` v3.0 & `cmap` Format 12.
     let mut new_head = orig_head[..54].to_vec();
@@ -482,7 +417,13 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
     out_tables.insert(*b"loca", new_loca);
     out_tables.insert(*b"glyf", new_glyf);
     out_tables.insert(*b"post", new_post);
-    out_tables.insert(*b"cmap", build_minimal_cmap(&char_to_new_gid));
+    out_tables.insert(*b"cmap", build_minimal_cmap(&char_to_gid));
+    // Glyph programs are retained, so their shared TrueType hint programs must follow.
+    for tag in [b"cvt ", b"fpgm", b"prep"] {
+        if let Some(bytes) = tables.get(tag) {
+            out_tables.insert(*tag, bytes.to_vec());
+        }
+    }
     if let Some(os2) = tables.get(b"OS/2") {
         out_tables.insert(*b"OS/2", os2.to_vec());
     }
@@ -493,7 +434,27 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
     }
 
     let ttf_bytes = assemble_sfnt(out_tables)?;
-    let tounicode_cmap = build_tounicode_cmap(&new_gid_to_char);
+    // A PDF character code can only have one ToUnicode destination. Keep the compact
+    // identity mapping for ordinary fonts, assigning independent CIDs to aliases and
+    // missing characters without duplicating any TrueType outlines.
+    let mut cid_to_char: BTreeMap<_, _> = char_to_gid.iter().map(|(&ch, &gid)| (gid, ch)).collect();
+    let mut cid_to_gid = None;
+    if cid_to_char.len() != char_to_gid.len() || cid_to_char.contains_key(&0) {
+        cid_to_char.clear();
+        let advances = std::mem::take(&mut widths_1000);
+        widths_1000.push(*advances.first()?);
+        let mut map = vec![0, 0];
+        for (&ch, gid) in &mut char_to_gid {
+            let cid = u16::try_from(widths_1000.len()).ok()?;
+            widths_1000.push(*advances.get(usize::from(*gid))?);
+            map.extend_from_slice(&gid.to_be_bytes());
+            cid_to_char.insert(cid, ch);
+            *gid = cid;
+        }
+        cid_to_gid = Some(map);
+    }
+    let char_to_cid = char_to_gid.into_iter().collect();
+    let tounicode_cmap = build_tounicode_cmap(&cid_to_char);
 
     // 5. Extract PDF FontDescriptor metrics in 1000-unit space.
     let scale_i16 = |v: i16| -> i16 {
@@ -547,9 +508,13 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
         italic_angle,
         stem_v,
         flags,
-        char_to_new_gid,
+        char_to_cid,
+        cid_to_gid,
         widths_1000,
         ttf_bytes,
         tounicode_cmap,
     })
 }
+
+#[cfg(test)]
+mod tests;

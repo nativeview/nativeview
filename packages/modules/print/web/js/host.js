@@ -2,43 +2,52 @@
 /** @typedef {import('../ts/print_hybrid.generated.js').PrintOptions} PrintOptions */
 /** @typedef {import('../ts/print_hybrid.generated.js').PrintResult} PrintResult */
 
-const PAPER_SIZES = /** @type {const} */ (['A4', 'letter', 'legal', 'A5']);
+const PAPER_SIZES = /** @type {const} */ ([
+  ['A4', 595.28, 841.89], ['letter', 612, 792], ['legal', 612, 1008], ['A5', 419.53, 595.28],
+]);
 const STYLE_ATTR = 'data-nv-print-page';
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const MAX_HTML_BYTES = 16 * 1024 * 1024;
 const PRINT_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; style-src 'unsafe-inline' 'self' https:; script-src 'none'; object-src 'none'">`;
 
+/** @param {string} ranges */
+function validateRanges(ranges) {
+  if (!ranges.trim()) return;
+  for (const token of ranges.split(',')) {
+    const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(token);
+    const start = Number(match?.[1]);
+    const end = Number(match?.[2] ?? start);
+    if (!(start >= 1 && end >= start && end <= 0xFFFFFFFF)) throw new TypeError('Invalid page range');
+  }
+}
+
 /** @param {PrintOptions} opts */
 function buildPageCss(opts) {
-  if (!opts || opts.copies < 1 || opts.copies > 999) throw new TypeError('Invalid copies');
+  if (!Number.isInteger(opts?.copies) || opts.copies < 1 || opts.copies > 999) throw new TypeError('Invalid copies');
+  validateRanges(opts.pageRanges);
   const m = opts.margins;
-  const ms = [m?.topPt, m?.rightPt, m?.bottomPt, m?.leftPt];
-  if (!ms.every(v => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 6480)) {
-    throw new TypeError('Invalid margins');
-  }
-  const orient = opts.orientation === 1 ? 'landscape' : 'portrait';
-  let size;
-  if (opts.paperSize === 4) {
-    const w = opts.customWidthPt;
-    const h = opts.customHeightPt;
-    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 72 || h < 72 || w > 14400 || h > 14400) {
-      throw new TypeError('Invalid custom paper size');
-    }
-    size = orient === 'landscape' ? `${h.toFixed(2)}pt ${w.toFixed(2)}pt` : `${w.toFixed(2)}pt ${h.toFixed(2)}pt`;
-  } else {
-    const preset = PAPER_SIZES[opts.paperSize];
-    if (!preset) throw new TypeError('Invalid paper size');
-    size = `${preset} ${orient}`;
-  }
+  const ms = [m.topPt, m.rightPt, m.bottomPt, m.leftPt];
+  if (!ms.every(v => Number.isFinite(v) && v >= 0 && v <= 6480)) throw new TypeError('Invalid margins');
+  const landscape = opts.orientation === 1;
+  const preset = opts.paperSize === 4 ? undefined : PAPER_SIZES[opts.paperSize];
+  const w = preset?.[1] ?? opts.customWidthPt;
+  const h = preset?.[2] ?? opts.customHeightPt;
+  if ((!preset && opts.paperSize !== 4) || !Number.isFinite(w) || !Number.isFinite(h) ||
+      w < 72 || h < 72 || w > 14400 || h > 14400) throw new TypeError('Invalid paper size');
+  const [width, height] = landscape ? [h, w] : [w, h];
+  if (m.leftPt + m.rightPt >= width || m.topPt + m.bottomPt >= height) throw new TypeError('Empty printable area');
+  const size = preset ? `${preset[0]} ${landscape ? 'landscape' : 'portrait'}` : `${width}pt ${height}pt`;
   const adjust = opts.printBackgrounds ? 'exact' : 'economy';
-  return `@page { size: ${size}; margin: ${m.topPt.toFixed(2)}pt ${m.rightPt.toFixed(2)}pt ${m.bottomPt.toFixed(2)}pt ${m.leftPt.toFixed(2)}pt; }\n` +
+  return `@page { size: ${size}; margin: ${ms.map(v => v + 'pt').join(' ')}; }\n` +
     `@media print { html, body { -webkit-print-color-adjust: ${adjust}; print-color-adjust: ${adjust}; } }`;
 }
 
 /** @param {Uint8Array} bytes */
 function isValidPdf(bytes) {
-  return bytes && bytes.byteLength >= 8 && bytes.byteLength <= MAX_PDF_BYTES &&
-    bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2D;
+  return bytes && bytes.byteLength >= 9 && bytes.byteLength <= MAX_PDF_BYTES &&
+    bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2D &&
+    bytes[5] >= 48 && bytes[5] <= 57 && bytes[6] === 46 && bytes[7] >= 48 && bytes[7] <= 57 &&
+    (bytes[8] === 10 || bytes[8] === 13);
 }
 
 /** @param {string} html */
@@ -152,13 +161,19 @@ export const createPrintHost = (_, rt) => {
   }
 
   /** Attaches `onload` and arms `active` BEFORE appending the iframe so `about:blank` never triggers early print and pre-load cancel works.
-   * @param {(iframe: any) => void} configure @param {number} id @param {() => void} revoke @param {string} jobName @param {any} fallbackWin @returns {Promise<PrintResult>} */
-  function printInIframe(configure, id, revoke, jobName, fallbackWin) {
-    const iframe = win.document.createElement('iframe');
-    iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
-    configure(iframe);
-    const cleanup = () => { iframe.onload = null; iframe.onerror = null; iframe.remove(); revoke(); };
+   * @param {(iframe: any) => void} configure @param {number} id @param {() => void} revoke @param {string} jobName @returns {Promise<PrintResult>} */
+  function printInIframe(configure, id, revoke, jobName) {
     return new Promise((resolve, reject) => {
+      /** @type {any} */
+      let iframe;
+      const cleanup = () => {
+        if (iframe) {
+          iframe.onload = null;
+          iframe.onerror = null;
+          iframe.remove();
+        }
+        revoke();
+      };
       let started = false;
       /** @param {unknown} err */
       const abortLoad = (err) => {
@@ -173,7 +188,7 @@ export const createPrintHost = (_, rt) => {
         started = true;
         iframe.onload = null;
         iframe.onerror = null;
-        const targetWin = iframe.contentWindow ?? fallbackWin;
+        const targetWin = iframe.contentWindow;
         if (!targetWin) {
           if (active?.id === id) active = undefined;
           cleanup();
@@ -182,10 +197,17 @@ export const createPrintHost = (_, rt) => {
         }
         waitForPrintWindow(targetWin, id, cleanup, jobName).then(resolve, reject);
       };
-      active = { id, cancel: () => abortLoad(rt.fail(rt.Cancelled, 'Print cancelled')) };
-      iframe.onload = startPrint;
-      iframe.onerror = () => abortLoad(rt.fail(rt.IoError, 'Failed to load print document'));
-      win.document.body.appendChild(iframe);
+      try {
+        iframe = win.document.createElement('iframe');
+        iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+        configure(iframe);
+        active = { id, cancel: () => abortLoad(rt.fail(rt.Cancelled, 'Print cancelled')) };
+        iframe.onload = startPrint;
+        iframe.onerror = () => abortLoad(rt.fail(rt.IoError, 'Failed to load print document'));
+        win.document.body.appendChild(iframe);
+      } catch (e) {
+        abortLoad(rt.fail(rt.IoError, String(e)));
+      }
     });
   }
 
@@ -208,7 +230,7 @@ export const createPrintHost = (_, rt) => {
 
     return printInIframe(
       iframe => { iframe.setAttribute?.('sandbox', 'allow-modals allow-same-origin'); iframe.srcdoc = docHtml; },
-      id, () => {}, options.jobName, null,
+      id, () => {}, options.jobName,
     );
   }
 
@@ -226,7 +248,7 @@ export const createPrintHost = (_, rt) => {
       return printInMobileTab(url, id, revoke, options.jobName, false);
     }
 
-    return printInIframe(iframe => { iframe.src = url; }, id, revoke, options.jobName, win);
+    return printInIframe(iframe => { iframe.src = url; }, id, revoke, options.jobName);
   }
 
   return {

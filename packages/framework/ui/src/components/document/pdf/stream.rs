@@ -3,11 +3,13 @@
 
 use std::fmt::Write as _;
 
-use super::super::types::{PagePrimitive, PageTextAlign, PaginatedPage, PdfFont, finite_non_neg};
+use super::super::types::{
+    MAX_FONT_PT, MAX_PAGE_PT, PagePrimitive, PageTextAlign, PaginatedPage, PdfFont, finite_non_neg,
+    page_size,
+};
 use super::super::wrap::estimate_text_width;
 use super::encode::{
-    MAX_PDF_FONT_PT, MAX_PDF_PAGE_PT, clamp_pdf, clamp_pdf_pos, encode_hex_u16, encode_pdf_string,
-    rgb_triplet,
+    MIN_OPERAND, clamp_pdf, clamp_pdf_pos, encode_hex_u16, encode_pdf_string, rgb_triplet,
 };
 use super::image::PdfImageRegistry;
 use super::subset::EmbeddedFontSubset;
@@ -56,6 +58,11 @@ fn ensure_alpha(
     *current_alpha = alpha;
 }
 
+fn extent(width: f32, height: f32) -> Option<(f32, f32)> {
+    let (w, h) = (clamp_pdf(width), clamp_pdf(height));
+    (w > 0. && h > 0.).then_some((w.max(MIN_OPERAND), h.max(MIN_OPERAND)))
+}
+
 pub(crate) fn build_page_stream(
     page: &PaginatedPage,
     subsets: &ResolvedSubsets,
@@ -66,7 +73,7 @@ pub(crate) fn build_page_stream(
     let mut alphas: Vec<u8> = Vec::new();
     let mut image_ids: Vec<usize> = Vec::new();
     let mut current_alpha = 255u8;
-    let ph = clamp_pdf_pos(page.height_pt, 841.89, MAX_PDF_PAGE_PT);
+    let (_, ph) = page_size(page.width_pt, page.height_pt);
 
     for prim in &page.primitives {
         match prim {
@@ -79,8 +86,9 @@ pub(crate) fn build_page_stream(
                 stroke,
             } => {
                 let rx = clamp_pdf(*x);
-                let rw = clamp_pdf(finite_non_neg(*width, 0.0));
-                let rh = clamp_pdf(finite_non_neg(*height, 0.0));
+                let Some((rw, rh)) = extent(*width, *height) else {
+                    continue;
+                };
                 let ry = clamp_pdf(ph - clamp_pdf(*y) - rh);
                 if let Some(fc) = fill
                     && fc.a > 0
@@ -96,10 +104,12 @@ pub(crate) fn build_page_stream(
                 }
                 if let Some((sc, sw)) = stroke
                     && sc.a > 0
+                    && sw.is_finite()
+                    && *sw > 0.
                 {
                     ensure_alpha(sc.a, &mut current_alpha, &mut alphas, &mut s, &mut tmp);
                     let (r, g, b) = rgb_triplet(*sc);
-                    let w = clamp_pdf_pos(*sw, 0.5, MAX_PDF_PAGE_PT);
+                    let w = clamp_pdf_pos(*sw, 0.5, MAX_PAGE_PT);
                     tmp.clear();
                     let _ = writeln!(
                         tmp,
@@ -121,7 +131,7 @@ pub(crate) fn build_page_stream(
                 }
                 ensure_alpha(color.a, &mut current_alpha, &mut alphas, &mut s, &mut tmp);
                 let (r, g, b) = rgb_triplet(*color);
-                let w = clamp_pdf_pos(*thickness, 0.5, MAX_PDF_PAGE_PT);
+                let w = clamp_pdf_pos(*thickness, 0.5, MAX_PAGE_PT);
                 let px1 = clamp_pdf(*x1);
                 let py1 = clamp_pdf(ph - clamp_pdf(*y1));
                 let px2 = clamp_pdf(*x2);
@@ -147,7 +157,7 @@ pub(crate) fn build_page_stream(
                     continue;
                 }
                 ensure_alpha(color.a, &mut current_alpha, &mut alphas, &mut s, &mut tmp);
-                let fs = clamp_pdf_pos(*font_size, 10.5, MAX_PDF_FONT_PT);
+                let fs = clamp_pdf_pos(*font_size, 10.5, MAX_FONT_PT);
                 let box_w = clamp_pdf(finite_non_neg(*width, 0.0));
                 let subset = subsets.for_font(*font);
                 let text_w = clamp_pdf(match subset {
@@ -170,8 +180,8 @@ pub(crate) fn build_page_stream(
                 );
                 s.extend_from_slice(tmp.as_bytes());
                 if let Some(sub) = subset {
-                    let gids = sub.encode_text_gids(text);
-                    encode_hex_u16(&gids, &mut s);
+                    let cids = sub.encode_text_cids(text);
+                    encode_hex_u16(&cids, &mut s);
                 } else {
                     encode_pdf_string(text, &mut s);
                 }
@@ -184,11 +194,9 @@ pub(crate) fn build_page_stream(
                 height,
                 image,
             } => {
-                let rw = clamp_pdf(finite_non_neg(*width, 0.0));
-                let rh = clamp_pdf(finite_non_neg(*height, 0.0));
-                if rw <= 0.0 || rh <= 0.0 {
+                let Some((rw, rh)) = extent(*width, *height) else {
                     continue;
-                }
+                };
                 let Some(im_idx) = images.insert(image) else {
                     continue;
                 };

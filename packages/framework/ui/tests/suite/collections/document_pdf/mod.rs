@@ -584,14 +584,11 @@ fn pdf_unicode_truetype_subsetting_emits_type0_cidfonttype2_tounicode_widths_and
 
 #[test]
 fn pdf_embedded_image_xobjects_jpeg_png_rgba_smask_dedup_and_corrupt_resilience() {
-    // Minimal valid JPEG SOI + SOF0 (4x2, 8-bit, 3 components RGB) + EOI
-    let fake_jpeg = vec![
-        0xFF, 0xD8, // SOI
-        0xFF, 0xC0, 0x00, 0x11, 8, 0, 2, 0, 4, 3, // SOF0: 8-bit, h=2, w=4, 3 comps
-        1, 0x11, 0, 2, 0x11, 1, 3, 0x11, 1,
-        0xFF, 0xD9, // EOI
-    ];
-    let jpeg_img = PdfImage::jpeg(fake_jpeg.clone());
+    use nativeview_codec::raster::{encode_jpeg, RgbaFrame};
+
+    let frame = RgbaFrame { width: 4, height: 2, rgba: vec![255; 4 * 2 * 4] };
+    let jpeg = encode_jpeg(&frame, 90).expect("4×2 baseline JPEG");
+    let jpeg_img = PdfImage::jpeg(jpeg);
     assert_eq!(jpeg_img.dimensions(), Some((4, 2)));
 
     // 2x1 RGBA PNG with 50% translucent pixel -> emits /FlateDecode + /SMask
