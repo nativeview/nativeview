@@ -131,12 +131,13 @@ pub fn InputMask(
         let Some((composing, changed)) = mask_handle.with_untracked(|s| {
             // A custom slot may reject its own transformed output. Check the
             // committed display before trying to parse a formatted parent echo.
-            let changed = s.raw() != text
-                && if raw {
-                    s.raw() != s.pattern().sanitize_raw(text)
-                } else {
-                    s.committed_formatted() != text && s.raw() != s.pattern().extract_raw(text)
-                };
+            let changed = if s.raw() == text {
+                !s.matches_raw(text)
+            } else if raw {
+                !s.matches_raw(&s.pattern().sanitize_raw(text))
+            } else {
+                s.committed_formatted() != text && !s.matches_raw(&s.pattern().extract_raw(text))
+            };
             (s.is_composing(), changed)
         }) else {
             return;

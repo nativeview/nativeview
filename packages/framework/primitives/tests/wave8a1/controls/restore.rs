@@ -121,3 +121,79 @@ fn raw_restore_respects_slot_boundaries_and_formatted_separators() {
     assert_eq!(state.apply_change("a").raw, "b");
     assert_eq!(state.apply_change("bb").raw, "bc");
 }
+
+#[test]
+fn separate_fields_share_the_custom_alphabet_across_threads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static LAST_SCALAR: AtomicUsize = AtomicUsize::new(0);
+    fn digit(ch: char) -> Option<char> {
+        if ch == char::MAX {
+            LAST_SCALAR.fetch_add(1, Ordering::Relaxed);
+        }
+        ch.is_ascii_digit().then_some(ch)
+    }
+    let barrier = std::sync::Barrier::new(16);
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| {
+                barrier.wait();
+                let state = InputMaskState::from_raw(pair(digit), "1x");
+                assert_eq!(state.raw(), "1");
+            });
+        }
+    });
+    assert!(
+        LAST_SCALAR.load(Ordering::Relaxed) <= 1,
+        "full scans: {}",
+        LAST_SCALAR.load(Ordering::Relaxed)
+    );
+}
+
+#[test]
+fn fifty_independent_fields_restore_without_repeating_a_unicode_scan() {
+    fn digit(c: char) -> Option<char> {
+        c.is_ascii_digit().then_some(c)
+    }
+    fn upper(c: char) -> Option<char> {
+        c.is_ascii_lowercase().then(|| c.to_ascii_uppercase())
+    }
+    for (kind, input, expected) in [
+        (MaskSlotKind::Digit, "1x", "1"),
+        (MaskSlotKind::AsciiUppercase, "ab", "AB"),
+        (MaskSlotKind::AsciiLowercase, "AB", "ab"),
+        (MaskSlotKind::Identity, "水1", "水1"),
+        (MaskSlotKind::Custom(digit), "1x", "1"),
+        (MaskSlotKind::Custom(upper), "ab", "AB"),
+    ] {
+        let field = || {
+            let pattern = MaskPattern::custom(vec![MaskToken::Slot(kind); 2]);
+            InputMaskState::from_raw(pattern, input)
+        };
+        // A callback can have an arbitrary non-ASCII preimage. Its first
+        // reverse lookup is shared. Built-ins are timed cold.
+        if matches!(kind, MaskSlotKind::Custom(_)) {
+            assert_eq!(field().raw(), expected);
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..50 {
+            assert_eq!(field().raw(), expected);
+        }
+        eprintln!("50 fresh {kind:?} {input:?} fields: {:?}", start.elapsed());
+    }
+}
+
+#[test]
+fn ascii_case_slots_are_idempotent_and_reject_non_letters() {
+    for (kind, expected) in [
+        (MaskSlotKind::AsciiUppercase, "AZ"),
+        (MaskSlotKind::AsciiLowercase, "az"),
+    ] {
+        let pattern = MaskPattern::custom(vec![MaskToken::Slot(kind); 2]);
+        assert_eq!(pattern.validate("é1!"), MaskValidationState::Empty);
+        let mut editor = InputMaskState::new(pattern.clone());
+        assert_eq!(editor.apply_change("éa9Z").raw, expected);
+        assert_eq!(pattern.format_raw(expected), expected);
+        assert_eq!(pattern.validate(expected), MaskValidationState::Complete);
+        assert_eq!(InputMaskState::from_raw(pattern, expected).raw(), expected);
+    }
+}

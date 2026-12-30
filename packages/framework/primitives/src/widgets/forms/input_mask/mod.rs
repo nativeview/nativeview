@@ -3,6 +3,7 @@
 
 mod edit_span;
 pub mod pattern;
+mod slot;
 pub mod state;
 
 pub use pattern::{

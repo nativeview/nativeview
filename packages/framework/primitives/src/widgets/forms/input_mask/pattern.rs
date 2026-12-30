@@ -2,60 +2,10 @@
 //! formatting/extraction, validation state, and exact UTF-8 display↔raw caret mapping for
 //! [`super::InputMaskState`].
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
-/// Character predicate and optional normalization transform for one editable mask slot.
-#[derive(Clone, Copy)]
-pub enum MaskSlotKind {
-    /// Matches ASCII digits `'0'..='9'`.
-    Digit,
-    /// Matches Unicode alphabetic characters (`char::is_alphabetic`).
-    Alpha,
-    /// Matches Unicode alphanumeric characters (`char::is_alphanumeric`).
-    Alphanumeric,
-    /// A pure function on Unicode scalars. `Some(out)` accepts and transforms, `None` rejects.
-    /// Restoring saved output can query the function on any scalar, including untyped ones.
-    Custom(fn(char) -> Option<char>),
-}
-
-impl core::fmt::Debug for MaskSlotKind {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Digit => f.write_str("Digit"),
-            Self::Alpha => f.write_str("Alpha"),
-            Self::Alphanumeric => f.write_str("Alphanumeric"),
-            Self::Custom(_) => f.write_str("Custom(..)"),
-        }
-    }
-}
-
-impl PartialEq for MaskSlotKind {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Digit, Self::Digit)
-            | (Self::Alpha, Self::Alpha)
-            | (Self::Alphanumeric, Self::Alphanumeric) => true,
-            (Self::Custom(a), Self::Custom(b)) => core::ptr::fn_addr_eq(*a, *b),
-            _ => false,
-        }
-    }
-}
-
-impl Eq for MaskSlotKind {}
-
-impl MaskSlotKind {
-    /// Validates and optionally normalizes a candidate input character for this slot.
-    #[inline]
-    #[must_use]
-    pub fn accept(self, ch: char) -> Option<char> {
-        match self {
-            Self::Digit => ch.is_ascii_digit().then_some(ch),
-            Self::Alpha => ch.is_alphabetic().then_some(ch),
-            Self::Alphanumeric => ch.is_alphanumeric().then_some(ch),
-            Self::Custom(f) => f(ch),
-        }
-    }
-}
+use super::slot::Alphabet;
+pub use super::slot::MaskSlotKind;
 
 /// One token in a compiled [`MaskPattern`]: either an editable slot or a fixed literal delimiter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,44 +45,6 @@ impl MaskValidationState {
     #[must_use]
     pub const fn is_empty(self) -> bool {
         matches!(self, Self::Empty)
-    }
-}
-
-// A transform need not accept its own output. Its image is a property of the
-// function alone, independent of slots, user input, or which clone was used.
-// Index short UTF-8 inputs first. Only a miss needs to examine the rest
-// of Unicode. Each index is bounded by one bit per code point.
-struct Alphabet {
-    kind: MaskSlotKind,
-    short: OnceLock<Box<[u64]>>,
-    long: OnceLock<Box<[u64]>>,
-}
-
-impl Alphabet {
-    fn contains(&self, ch: char) -> bool {
-        self.lookup(ch, &self.short, char::MIN..='\u{7ff}')
-            || self.lookup(ch, &self.long, '\u{800}'..=char::MAX)
-    }
-
-    fn lookup(
-        &self,
-        ch: char,
-        index: &OnceLock<Box<[u64]>>,
-        inputs: impl Iterator<Item = char>,
-    ) -> bool {
-        let bits = index.get_or_init(|| {
-            let mut bits = Vec::new();
-            for output in inputs.filter_map(|c| self.kind.accept(c)) {
-                let index = output as usize / 64;
-                if index >= bits.len() {
-                    bits.resize(index + 1, 0);
-                }
-                bits[index] |= 1 << (output as u32 % 64);
-            }
-            bits.into_boxed_slice()
-        });
-        bits.get(ch as usize / 64)
-            .is_some_and(|word| word & (1 << (ch as u32 % 64)) != 0)
     }
 }
 
@@ -197,11 +109,7 @@ impl MaskPattern {
             if let MaskToken::Slot(kind @ MaskSlotKind::Custom(_)) = token
                 && !alphabets.iter().any(|a| a.kind == kind)
             {
-                alphabets.push(Arc::new(Alphabet {
-                    kind,
-                    short: OnceLock::new(),
-                    long: OnceLock::new(),
-                }));
+                alphabets.push(Alphabet::shared(kind));
             }
         }
         Self {
@@ -410,33 +318,26 @@ impl MaskPattern {
         self.format_normalized(&self.sanitize_raw(raw_input))
     }
 
-    /// The output of a custom slot need not be a valid *input* to that same slot.
-    pub(super) fn format_normalized(&self, clean: &str) -> String {
-        if clean.is_empty() {
-            return String::new();
-        }
-        let mut out = String::with_capacity(self.tokens.len());
-        let mut raw_chars = clean.chars().peekable();
-        for &tok in &self.tokens {
-            match tok {
-                MaskToken::Literal(lit) => {
-                    if raw_chars.peek().is_some() || self.guide_char.is_some() {
-                        out.push(lit);
-                    } else {
-                        break;
-                    }
-                }
-                MaskToken::Slot(_) => {
-                    if let Some(ch) = raw_chars.next() {
-                        out.push(ch);
-                    } else if let Some(g) = self.guide_char {
-                        out.push(g);
-                    } else {
-                        break;
-                    }
-                }
+    pub(super) fn formatted_chars<'a>(&'a self, clean: &'a str) -> impl Iterator<Item = char> + 'a {
+        let mut chars = clean.chars().peekable();
+        self.tokens.iter().map_while(move |token| {
+            if clean.is_empty() || (chars.peek().is_none() && self.guide_char.is_none()) {
+                return None;
             }
-        }
+            match *token {
+                MaskToken::Literal(c) => Some(c),
+                MaskToken::Slot(_) => chars.next().or(self.guide_char),
+            }
+        })
+    }
+
+    pub(super) fn format_normalized(&self, clean: &str) -> String {
+        let mut out = String::with_capacity(if clean.is_empty() {
+            0
+        } else {
+            self.tokens.len()
+        });
+        out.extend(self.formatted_chars(clean));
         out
     }
 

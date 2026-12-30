@@ -594,4 +594,6 @@ void run_apple_text_input_selection_tests() {
   test_multiline_crlf_boundaries();
   test_backspace_during_rejected_commit();
   test_newline_history();
+  test_full_storage_edit_does_not_hide_the_mark();
+  test_ime_newline_history();
 }

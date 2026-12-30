@@ -47,7 +47,8 @@ static NSNotificationName const historyNotifications[] = {
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
   [center removeObserver:self name:NSTextViewDidChangeSelectionNotification object:_observedEditor];
   for (auto name : historyNotifications) [center removeObserver:self name:name object:_observedHistory];
-  [center removeObserver:self name:NSTextStorageDidProcessEditingNotification object:_observedEditor.textStorage];
+  [center removeObserver:self name:NSTextStorageWillProcessEditingNotification object:_observedEditor.textStorage];
+  if (_observedEditor.textStorage.delegate == self) _observedEditor.textStorage.delegate = nil;
   _editedRange.reset();
   _observedHistory = nil;
   _observedEditor = nil;
@@ -56,7 +57,7 @@ static NSNotificationName const historyNotifications[] = {
 
 - (void)nvInputFieldDidAttachEditor:(NSTextField *)field {
   NSTextView *editor = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
-  if (editor == nil || _nodeId == 0u || _endingEditing) return;
+  if (!editor || !_nodeId || _endingEditing) return;
   NSUndoManager *history = editor.undoManager;
   const bool attached = editor == _observedEditor && field == _observedField;
   if (attached && history == _observedHistory) return;
@@ -64,11 +65,12 @@ static NSNotificationName const historyNotifications[] = {
   _observedField = field;
   _observedEditor = editor;
   _observedHistory = history;
+  if (!editor.textStorage.delegate) editor.textStorage.delegate = self;
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
   [center addObserver:self selector:@selector(_editorChanged:)
                  name:NSTextViewDidChangeSelectionNotification object:editor];
   [center addObserver:self selector:@selector(_storageEdited:)
-                 name:NSTextStorageDidProcessEditingNotification object:editor.textStorage];
+                 name:NSTextStorageWillProcessEditingNotification object:editor.textStorage];
   if (history) for (auto name : historyNotifications) {
     [center addObserver:self selector:@selector(_editorChanged:) name:name object:history];
   }
@@ -95,6 +97,17 @@ static NSNotificationName const historyNotifications[] = {
   // Tab can select this same field again inside -[NSTextField textDidEndEditing:].
   if (field.currentEditor != nil) [self nvInputFieldDidAttachEditor:field];
   else [self notifyFocus:NO];
+}
+
+// TextKit also writes marked text directly and can commit it via unmarkText.
+// Normalize inside that edit, before selection callbacks and NSCell's own rewrite.
+- (void)textStorage:(NSTextStorage *)storage willProcessEditing:(NSTextStorageEditActions)mask
+              range:(NSRange)range changeInLength:(NSInteger)delta {
+  if (!(mask & NSTextStorageEditedCharacters) || !_observedField.usesSingleLineMode) return;
+  NSCharacterSet *breaks = NSCharacterSet.newlineCharacterSet;
+  for (NSUInteger i = range.location; i < NSMaxRange(range); ++i)
+    if ([breaks characterIsMember:[storage.string characterAtIndex:i]])
+      [storage replaceCharactersInRange:NSMakeRange(i, 1) withString:@" "];
 }
 
 - (void)_storageEdited:(NSNotification *)note {
@@ -131,9 +144,9 @@ static NSNotificationName const historyNotifications[] = {
     }
     const NSUInteger length = editor.string.length;
     if (range.location > length || range.length > length - range.location) return;
-    // TextKit signals selection first with the old mark over the new string,
-    // then with the actual replacement, which can include surrounding text.
-    if (editor == _observedEditor && _editedRange && !NSEqualRanges(range, *_editedRange)) return;
+    // Attributes can enlarge the edited range. Only a mark already being
+    // updated can temporarily point at the old text during replacement.
+    if (st->is_composing(_nodeId) && _editedRange && !NSEqualRanges(range, *_editedRange)) return;
     preedit = [editor.string substringWithRange:range];
   } else if (editor) {
     selection = nv::text_input::apple::utf8_selection_from_nsrange(text.UTF8String ?: "", editor.selectedRange);
@@ -154,15 +167,16 @@ static NSNotificationName const historyNotifications[] = {
   NSTextField *field = _observedField;
   if (!editor || field.currentEditor != editor) return;
   const bool history = note.object != editor;
-  if (history && note.object != editor.undoManager) return;
   const auto st = _state.lock();
-  if (!st) return;
+  if (!st || (history && note.object != editor.undoManager)) return;
   // Once another undo group opens, the mark no longer owns the top of the stack.
   if (history && [note.name isEqualToString:NSUndoManagerDidOpenUndoGroupNotification]) {
     if (auto *node = st->editable_node(_nodeId); node && node->composing) node->preedit_history = nil;
     return;
   }
-  if (history || editor.hasMarkedText || editor.markedRange.length > 0 || st->is_composing(_nodeId)) {
+  // A commit can move the selection before NSCell has finished processing
+  // its replacement. Only the text notification may mutate that edit.
+  if (history || editor.hasMarkedText || editor.markedRange.length > 0) {
     [self _editField:field editor:editor];
     return;
   }
@@ -189,14 +203,10 @@ static NSNotificationName const historyNotifications[] = {
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {
-  if (commandSelector != @selector(insertNewline:) || ![control isKindOfClass:[NSTextField class]] || _nodeId == 0u) {
-    return NO;
-  }
+  if (commandSelector != @selector(insertNewline:) || ![control isKindOfClass:NSTextField.class] || !_nodeId) return NO;
   NSTextField *field = (NSTextField *)control;
-  if (!field.editable || !field.enabled) return NO;
   const auto st = _state.lock();
-  if (!st) return NO;
-  if (textView.hasMarkedText || textView.markedRange.length > 0) return NO;
+  if (!st || !field.editable || !field.enabled || textView.hasMarkedText || textView.markedRange.length) return NO;
   if (!field.usesSingleLineMode) {
     if (!textView.editable) return NO;
     [textView insertNewlineIgnoringFieldEditor:nil];

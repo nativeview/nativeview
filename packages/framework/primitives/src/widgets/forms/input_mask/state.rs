@@ -245,9 +245,20 @@ impl InputMaskState {
         self.commit_raw(self.pattern.extract_raw(value), usize::MAX, false)
     }
 
+    /// Whether these normalized slots already describe the committed display.
+    /// A typed literal prefix can be visible even when the slots are empty.
+    #[must_use]
+    pub fn matches_raw(&self, raw: &str) -> bool {
+        raw == self.raw
+            && self
+                .pattern
+                .formatted_chars(raw)
+                .eq(self.committed_formatted().chars())
+    }
+
     /// Sets unmasked characters. An echo of the stored slots is already normalized.
     pub fn set_raw(&mut self, raw: &str) -> MaskEditResult {
-        if raw == self.raw && self.formatted == self.pattern.format_normalized(raw) {
+        if self.matches_raw(raw) {
             return self.snapshot(false);
         }
         self.commit_raw(self.pattern.sanitize_raw(raw), usize::MAX, false)

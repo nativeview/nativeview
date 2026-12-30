@@ -122,3 +122,106 @@ void test_multiline_crlf_boundaries() {
 }
 
 }  // namespace
+
+// An input method and a highlighter can contribute to one TextKit edit.
+// The invalidated span then includes attributes outside the marked text.
+@interface WholeFieldStyler : NSObject <NSTextStorageDelegate>
+@property(nonatomic) BOOL expanded;
+@end
+
+@implementation WholeFieldStyler
+- (void)textStorage:(NSTextStorage *)storage willProcessEditing:(NSTextStorageEditActions)mask
+              range:(NSRange)range changeInLength:(NSInteger)delta {
+  if (mask & NSTextStorageEditedCharacters)
+    [storage addAttribute:NSForegroundColorAttributeName value:NSColor.labelColor range:NSMakeRange(0, storage.length)];
+}
+- (void)textStorage:(NSTextStorage *)storage didProcessEditing:(NSTextStorageEditActions)mask
+              range:(NSRange)range changeInLength:(NSInteger)delta {
+  if (mask & NSTextStorageEditedCharacters) self.expanded = NSEqualRanges(range, NSMakeRange(0, 5));
+}
+@end
+
+namespace {
+
+void test_full_storage_edit_does_not_hide_the_mark() {
+  for (NSUInteger caret : {0u, 2u, 4u}) {
+    reset_app("1234");
+    SelectionTestApp::max_length = 4;
+    SelectionTestApp::listen_selection = false;
+    LiveInput live(137u);
+    NSTextView *editor = live.focus();
+    WholeFieldStyler *styler = [WholeFieldStyler new];
+    editor.textStorage.delegate = styler;
+    editor.selectedRange = NSMakeRange(caret, 0);
+    SelectionTestApp::batches.clear();
+    [editor setMarkedText:@"ま" selectedRange:NSMakeRange(1, 0) replacementRange:editor.selectedRange];
+    CHECK(styler.expanded && NSEqualRanges(editor.markedRange, NSMakeRange(caret, 1)));
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "ま");
+    [editor setMarkedText:@"まり" selectedRange:NSMakeRange(2, 0) replacementRange:editor.markedRange];
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "まり");
+    CHECK([live.window makeFirstResponder:nil]);
+    drain_editor_callbacks();
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+    CHECK([live.field.stringValue isEqualToString:@"1234"] && SelectionTestApp::value == "1234");
+  }
+}
+
+void check_ime_newlines(NSString *input, NSString *normal, uint32_t limit, NSUInteger caret,
+                        bool unmark, bool multiline = false, NSString *before = @"1234") {
+  reset_app(before.UTF8String);
+  SelectionTestApp::max_length = limit;
+  SelectionTestApp::multiline = multiline;
+  LiveInput live(138u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(caret, 0);
+  SelectionTestApp::batches.clear();
+  NSString *mark = unmark ? input : @"ま";
+  [editor setMarkedText:mark selectedRange:NSMakeRange(mark.length, 0) replacementRange:editor.selectedRange];
+  CHECK(editor.hasMarkedText && SelectionTestApp::value == before.UTF8String);
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, (unmark ? normal : mark).UTF8String);
+  if (unmark) [editor unmarkText];
+  else [editor insertText:input replacementRange:NSMakeRange(NSNotFound, 0)];
+  drain_editor_callbacks();
+  CHECK(!editor.hasMarkedText);
+  const NSUInteger available = limit ? limit - std::min<NSUInteger>(before.length, limit) : normal.length;
+  NSString *kept = [normal substringToIndex:std::min(normal.length, available)];
+  NSString *expected = [before stringByReplacingCharactersInRange:NSMakeRange(caret, 0) withString:kept];
+  CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(caret + kept.length, 0)));
+  if (!kept.length) {
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+    finish_edit_event();
+    CHECK([editor.string isEqualToString:before] && SelectionTestApp::value == before.UTF8String);
+    CHECK(!editor.undoManager.canUndo && !editor.undoManager.canRedo);
+  } else {
+    expect_commit(kept.UTF8String, expected.UTF8String, caret + [kept lengthOfBytesUsingEncoding:NSUTF8StringEncoding]);
+    check_editor_history(editor, before, expected);
+  }
+}
+
+void test_ime_newline_history() {
+  check_ime_newlines(@"a\n", @"a ", 0, 4, false);
+  check_ime_newlines(@"a\n", @"a ", 5, 4, false);
+  check_ime_newlines(@"間\r\nx", @"間  x", 6, 2, false);
+  check_ime_newlines(@"x\r\ny", @"x\r\ny", 0, 2, false, true);
+  check_ime_newlines(@"x\ny", @"x\ny", 0, 0, true, true);
+  check_ime_newlines(@"a\n", @"a ", 5, 4, true);
+  check_ime_newlines(@"\n", @" ", 4, 4, false);
+  check_ime_newlines(@"\r\n", @"  ", 4, 4, false);
+  check_ime_newlines(@"間\n", @"間 ", 4, 4, false);
+  NSString *address = @"12 Main Street, Springfield";
+  check_ime_newlines(@"間\n", @"間 ", 20, address.length, false, false, address);
+  NSArray<NSString *> *lines = @[@"\n", @"\r", @"\r\n", @"\u2028", @"\u2029"];
+  std::mt19937 rng(138);
+  const auto failures = ::g_failures;
+  for (unsigned i = 0; i < 125; ++i) @autoreleasepool {
+    NSString *line = lines[i % lines.count];
+    NSString *prefix = rng() % 2 ? @"a" : @"";
+    NSString *mark = [NSString stringWithFormat:@"%@%@b", prefix, line];
+    NSString *normal = [NSString stringWithFormat:@"%@%@b", prefix, line.length == 2 ? @"  " : @" "];
+    const uint32_t limit = std::array{0u, 4u, 5u, 6u, 8u}[i / 5 % 5];
+    check_ime_newlines(mark, normal, limit, i / 25, true);
+  }
+  std::printf("Marked newlines + unmark: 125 cases, %d failures\n", ::g_failures - failures);
+}
+
+}  // namespace

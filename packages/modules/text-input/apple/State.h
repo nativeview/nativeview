@@ -34,12 +34,10 @@ struct AppleTextInputNodeState {
   __weak NvPlatformView *_Nullable view = nil;
   __weak NvAppleComponentHost *_Nullable host = nil;
   nv::text_input::ControlledText controlled;
-  bool composing = false;
-  bool focused = false;
+  bool composing = false, focused = false;
   bool read_only = false, disabled = false, secure = false;
   bool base_style_synced = false;
-  bool listens_selection_change = false;
-  bool listens_selection_rect = false;
+  bool listens_selection_change = false, listens_selection_rect = false;
   /// A synchronous `Change` dispatch is in flight: controlled `selection_gen` updates published
   /// during it wait (as `pending_selection`) until the verdict text is final.
   bool awaiting_verdict = false;
@@ -49,8 +47,7 @@ struct AppleTextInputNodeState {
   uint64_t style_rev = 0u;
   nv::text_input::ControlledSelectionRect selection_rect;
   AppleRectInputCache rect_input_cache;
-  std::string last_committed;
-  std::string comp_text;
+  std::string last_committed, comp_text;
   std::optional<nv::text_input::TextSelection> last_selection;
   std::optional<nv::text_input::TextSelection> pending_selection;
   std::optional<uint32_t> pending_selection_gen;

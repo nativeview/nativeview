@@ -305,3 +305,15 @@ fn controlled_mask_restores_saved_outputs_before_the_first_edit() {
     assert_eq!(field(&h).0, "★");
     assert_eq!(h.surface.in_root_scope(|| handle.raw()), "★");
 }
+
+#[test]
+fn clearing_a_controlled_value_removes_a_typed_phone_prefix() {
+    let (mut h, handle, value) = controlled_mask(MaskPattern::us_phone(), "");
+    h.change_text_with_selection("m", "(", TextSelection::collapsed(1));
+    assert_eq!(field(&h).0, "(");
+    assert_eq!(h.surface.in_root_scope(|| handle.raw()), "");
+    h.surface.in_root_scope(|| value.set(String::new()));
+    h.render();
+    assert_eq!(field(&h).0, "");
+    assert_eq!(h.surface.in_root_scope(|| handle.formatted()), "");
+}
