@@ -172,6 +172,18 @@ fn every_docs_content_file_is_embedded() {
         nativeview_docs_site::EMBEDDED_DOCS_BLOB_DEFLATE.len(),
         nativeview_docs_site::EMBEDDED_DOCS_RAW_LEN,
     );
+    assert!(
+        nativeview_docs_site::site::EMBEDDED_SEARCH_INDEX_DEFLATE.len()
+            < nativeview_docs_site::site::EMBEDDED_SEARCH_INDEX_RAW_LEN / 2,
+        "expected >2x compression on embedded search index (compressed={}, raw={})",
+        nativeview_docs_site::site::EMBEDDED_SEARCH_INDEX_DEFLATE.len(),
+        nativeview_docs_site::site::EMBEDDED_SEARCH_INDEX_RAW_LEN,
+    );
+    let site = nativeview_docs_site::embedded_compiled_site();
+    assert!(
+        !site.search_index.query("notifications", 5).is_empty(),
+        "deflated embedded search index must roundtrip decode cleanly"
+    );
 }
 
 #[test]

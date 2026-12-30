@@ -22,12 +22,13 @@ include!(concat!(
     "/embedded_docs_content.generated.rs"
 ));
 
-/// Pre-encoded binary `search.nv-idx` generated at compile time by `build.rs`. A browser fetches
-/// `/search.nv-idx` at hydration time instead, so its `.wasm` does not carry the ~489 KiB index.
+/// Deflated binary `search.nv-idx` generated at compile time by `build.rs`. A browser fetches
+/// `/search.nv-idx` at hydration time instead, so its `.wasm` does not carry the index; native
+/// hosts and Companion WASM guests inflate it on first site access (~75% smaller in binary).
 #[cfg(not(all(target_arch = "wasm32", feature = "web")))]
-pub const EMBEDDED_SEARCH_INDEX_BYTES: &[u8] = include_bytes!(concat!(
+pub const EMBEDDED_SEARCH_INDEX_DEFLATE: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),
-    "/embedded_search_index.generated.nv-idx"
+    "/embedded_search_index.generated.deflate"
 ));
 
 /// Official repository URL used by navbar links and "Edit this page" links.
@@ -193,6 +194,22 @@ fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
     String::from_utf8(raw).expect("embedded doc entry is valid UTF-8")
 }
 
+/// Inflates and decodes the build-time embedded search index.
+#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+fn decode_embedded_search_index() -> SearchIndex {
+    let Some(raw) = inflate_entry(
+        EMBEDDED_SEARCH_INDEX_DEFLATE,
+        (
+            0,
+            EMBEDDED_SEARCH_INDEX_DEFLATE.len() as u32,
+            EMBEDDED_SEARCH_INDEX_RAW_LEN as u32,
+        ),
+    ) else {
+        return SearchIndex::default();
+    };
+    SearchIndex::decode(&raw).unwrap_or_default()
+}
+
 /// The pre-compiled page `build.rs` embedded at index `asset_path`.
 #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
 fn embedded_page(asset_path: &str) -> Option<CompiledPage> {
@@ -276,12 +293,20 @@ pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     Arc::clone(SITE.get_or_init(|| {
         #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
         {
-            const NAV: &[u8] =
-                include_bytes!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.nv-nav"));
+            const NAV_DEFLATE: &[u8] = include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/embedded_pages.generated.nv-nav.deflate"
+            ));
+            let nav = inflate_entry(
+                NAV_DEFLATE,
+                (0, NAV_DEFLATE.len() as u32, EMBEDDED_NAV_RAW_LEN as u32),
+            )
+            .and_then(|raw| NavManifest::decode(&raw).ok())
+            .unwrap_or_default();
             Arc::new(CompiledSite::with_page_loader(
-                NavManifest::decode(NAV).unwrap_or_default(),
+                nav,
                 embedded_page,
-                SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default(),
+                decode_embedded_search_index(),
             ))
         }
         #[cfg(all(target_arch = "wasm32", feature = "web"))]
@@ -304,8 +329,7 @@ pub fn embedded_compiled_site() -> Arc<CompiledSite> {
                 }
             }
             let (nav, prev_next) = build_navigation(&source, &pages);
-            let search_index =
-                SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default();
+            let search_index = decode_embedded_search_index();
             Arc::new(CompiledSite::new(pages, nav, prev_next, search_index))
         }
     }))
