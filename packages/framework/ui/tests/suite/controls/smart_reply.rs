@@ -14,6 +14,7 @@ use nativeview_ai::{
     AiProvider, BoxFuture, FnAiProvider, SmartReplyRequest, SmartReplySuggestion,
 };
 use nativeview_reactive::LocalSignal;
+use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Accessibility, AriaRole, Display, Layout};
 use nativeview_text_input::{
     effective_conversation_context, ConversationContext, TextInput as TextInputTable,
@@ -89,6 +90,44 @@ fn native_text_input_and_input_propagate_conversation_context_and_suppress_for_p
             "password fields must suppress conversation_context"
         );
     }
+}
+
+#[test]
+fn input_without_context_has_the_same_field_tree_as_a_build_without_ai() {
+    let h = UiHarness::new(|| Input::builder().test_id("plain").build());
+    let field = h.find("plain");
+    let store = h.surface.store();
+    let root = store.parent(field).expect("input root");
+    assert_eq!(store.children(root), &[field], "no unused reply listbox before the field");
+}
+
+#[test]
+fn input_accepts_a_conversation_that_arrives_after_mount() {
+    #[component]
+    fn LateContext() -> impl View {
+        let active = LocalSignal::new(false);
+        view! {
+            ThemeProvider(theme: Theme::DARK) {
+                Button(test_id: "toggle-context", on_press: move |()| active.set(!active.peek())) {
+                    "Toggle"
+                }
+                Input(
+                    test_id: "reply",
+                    conversation_context: move || active.get().then(sample_lunch_context),
+                    suggestion_display_mode: SuggestionDisplayMode::Always,
+                )
+            }
+        }
+    }
+
+    let mut h = UiHarness::new(|| LateContext::builder().build());
+    let field = h.find("reply");
+    assert!(h.surface.store().find_by_test_id("suggestion-chip-0").is_none());
+    h.press("toggle-context");
+    let _ = h.find("suggestion-chip-0");
+    h.press("toggle-context");
+    assert!(h.surface.store().find_by_test_id("suggestion-chip-0").is_none());
+    assert_eq!(h.find("reply"), field);
 }
 
 #[test]

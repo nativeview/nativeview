@@ -20,14 +20,19 @@ import {
 // Wait for the actual module request, so identity and replay are checked on the new document.
 async function beforeWasm(cdp, url, inspect) {
   await cdp.send("Fetch.enable", { patterns: [{ urlPattern: "*.wasm", requestStage: "Request" }] });
-  const paused = cdp.waitForEvent("Fetch.requestPaused");
+  const pausedIds = [];
+  const off = cdp.on("Fetch.requestPaused", ({ requestId }) => pausedIds.push(requestId));
+  const first = cdp.waitForEvent("Fetch.requestPaused");
   try {
     await cdp.send("Page.navigate", { url });
-    const { requestId } = await paused.promise;
+    await first.promise;
     await inspect();
-    await cdp.send("Fetch.continueRequest", { requestId });
+    for (const requestId of pausedIds.splice(0)) {
+      await cdp.send("Fetch.continueRequest", { requestId }).catch(() => {});
+    }
   } finally {
-    paused.cancel();
+    off();
+    first.cancel();
     await cdp.send("Fetch.disable");
   }
 }
@@ -297,7 +302,10 @@ export async function runSsgSnapshotSuite({ cdp, setAllowExpectedOfflineWasmErro
       cdp,
       `(() => {
         const ctrl = window.__nvController;
+        const app = document.getElementById("app");
         const rootAfter = document.querySelector('#app [data-nv-id="1"]');
+        const savedChunks = JSON.parse(localStorage.getItem('nv:chunks:studio:v' + app.dataset.nvSchema) || '[]');
+        const initialChunks = Array.isArray(document.__nvHost?._initialChunks) ? document.__nvHost._initialChunks : [];
         return {
           restored: ctrl.restored_from_snapshot(),
           hydrated: ctrl.is_hydrated(),
@@ -306,6 +314,8 @@ export async function runSsgSnapshotSuite({ cdp, setAllowExpectedOfflineWasmErro
           adopted: Number(ctrl.hydration_adopted_count()),
           replayed: Number(ctrl.hydration_replayed_events()),
           rootIdentityPreserved: window.__nvSnapRootBefore === rootAfter,
+          savedChunks,
+          initialChunks,
         };
       })()`
     );
@@ -316,7 +326,9 @@ export async function runSsgSnapshotSuite({ cdp, setAllowExpectedOfflineWasmErro
       snapHydrateStats.replaced !== 0 ||
       !(snapHydrateStats.adopted > 20) ||
       !(snapHydrateStats.replayed >= 1) ||
-      !snapHydrateStats.rootIdentityPreserved
+      !snapHydrateStats.rootIdentityPreserved ||
+      !snapHydrateStats.savedChunks.includes("studio_docs") ||
+      !snapHydrateStats.initialChunks.includes("studio_docs")
     ) {
       throw new Error(`Snapshot hydration invariant failed: ${JSON.stringify(snapHydrateStats)}`);
     }

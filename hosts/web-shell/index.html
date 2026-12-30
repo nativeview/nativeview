@@ -513,14 +513,17 @@
 						window.__nvController = controller;
 						if (split && appEntry && !wantSsrDemo && !params.get("sync") && !params.get("wt")) {
 							// Record only modules this bundle actually loaded, alongside its lifecycle save.
+							window.__nvChunkListeners?.abort();
+							const chunkEvents = new AbortController();
+							window.__nvChunkListeners = chunkEvents;
 							const rememberChunks = () => {
 								try {
 									if (split._loadedChunks.size) localStorage.setItem(chunkKey, JSON.stringify([...split._loadedChunks]));
 									else localStorage.removeItem(chunkKey);
 								} catch {}
 							};
-							window.addEventListener("pagehide", rememberChunks);
-							document.addEventListener("visibilitychange", () => { if (document.hidden) rememberChunks(); });
+							window.addEventListener("pagehide", rememberChunks, { signal: chunkEvents.signal });
+							document.addEventListener("visibilitychange", () => { if (document.hidden) rememberChunks(); }, { signal: chunkEvents.signal });
 						}
 						// An offline first visit has no mounted app or snapshot to remember.
 						if (defaultApp && params.get("reset") !== "1") {

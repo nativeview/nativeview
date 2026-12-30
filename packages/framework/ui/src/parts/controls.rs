@@ -388,6 +388,11 @@ pub fn input_ai_suggestions_view(
 ) -> AnyView {
     #[cfg(feature = "ai")]
     {
+        // Plain fields must hydrate identically when only the prerenderer enables AI.
+        // Reactive context may become available after the field has mounted.
+        if !conversation_context.is_reactive() && conversation_context.with(Option::is_none) {
+            return AnyView::empty();
+        }
         let gated_ctx = nativeview_view::OptProp::Derived(Box::new(move || {
             if secure.get() || disabled.get() || read_only.get() {
                 None
