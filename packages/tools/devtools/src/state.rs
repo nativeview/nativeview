@@ -375,20 +375,13 @@ impl DevToolsState {
         self.expand_ancestors(node_id);
         self.selected_id.set(Some(node_id));
         self.editing.set(None);
-        let flags = untrack(|| self.overlay_flags.get());
-        let ensure_box = if flags == 0 {
-            Some(OVERLAY_BOX_MODEL)
-        } else {
-            None
-        };
+        // A tree selection updates the pin without opening the inspector
+        // over the dock. Picker completion and toolbar toggles own the flags.
         let _ = self.request(&DevToolsRequest::SetOverlay {
-            flags: ensure_box,
+            flags: None,
             selected: Some(Some(node_id)),
             hovered: None,
         });
-        if let Some(f) = ensure_box {
-            self.overlay_flags.set(f);
-        }
         self.fetch_detail(node_id);
         self.on_selection_changed_for_component_page();
     }

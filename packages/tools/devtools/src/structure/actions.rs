@@ -124,7 +124,7 @@ pub(crate) fn tree_action_strip_view<P: Fn() -> DevToolsPalette + Copy + 'static
             Node::new()
                 .style(TypedStyle::new().flex_col().flex_shrink(0.0))
                 .child(
-                    Node::new()
+                    crate::toolbar::strip(|| true)
                         .test_id("nv-dt-structure-bar")
                         .style(move || {
                             let p = pal();

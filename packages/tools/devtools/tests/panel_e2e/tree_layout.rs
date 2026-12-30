@@ -15,11 +15,28 @@ const DEPTH: usize = 20;
 const FILE: &str = "src/components/administration/preferences/notification_settings_card.rs";
 
 fn panel(opened: Rc<RefCell<Vec<SourcePlace>>>) -> (ReactiveRuntimeApp, DevToolsState) {
+    configured_panel(opened, Rc::new(std::cell::Cell::new(true)), Rc::default())
+}
+
+fn configured_panel(
+    opened: Rc<RefCell<Vec<SourcePlace>>>,
+    connected: Rc<std::cell::Cell<bool>>,
+    edits: Rc<RefCell<Vec<nativeview_engine::devtools::SourceEdit>>>,
+) -> (ReactiveRuntimeApp, DevToolsState) {
     let mut fixture = InspectedFixture::with_view(|| {
         (0..DEPTH - 1).fold(Node::new(), |child, _| Node::new().child(child))
     });
     let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
         if let DevToolsRequest::Source(request) = req {
+            if !connected.get() {
+                return DevToolsResponse::Error {
+                    code: 503,
+                    message: "Source unavailable".into(),
+                };
+            }
+            if let SourceRequest::Edit(edit) = request {
+                edits.borrow_mut().push(edit.clone());
+            }
             if let SourceRequest::Open(place) = request {
                 opened.borrow_mut().push(place.clone());
             }
@@ -303,13 +320,20 @@ fn tree_selection_disclosure_and_source_jump_survive_scrolling() {
 /// Check the same dock with platform font metrics and the desktop pointer router.
 #[cfg(feature = "skia")]
 #[test]
-fn desktop_tree_disclosure_in_bottom_dock() {
+fn desktop_docks_reveal_keyboard_selection_and_route_disclosure_clicks() {
     use nativeview_backend_skia_desktop::{
         DesktopSession, RuntimeAppDesktopBridge, write_pixel_buffer_png,
     };
 
-    for (width, height) in [(320., 260.), (900., 500.)] {
+    for (width, height, mode) in [
+        (320., 260., DevToolsDockMode::Bottom),
+        (420., 760., DevToolsDockMode::Right),
+        (900., 500., DevToolsDockMode::Bottom),
+    ] {
         let (app, state) = panel(Rc::default());
+        toolbar::with_plugins(&app, &state, mode);
+        app.surface()
+            .run_in_runtime(|| state.dark_mode.set(width != 900.));
         let mut session = DesktopSession::new(
             RuntimeAppDesktopBridge::new(app),
             PANEL,
@@ -321,6 +345,7 @@ fn desktop_tree_disclosure_in_bottom_dock() {
             ColorRgba::WHITE,
             false,
         );
+        session.render_and_rasterize().unwrap();
         session.render_and_rasterize().unwrap();
         session.render_and_rasterize().unwrap();
         if let Some(dir) = std::env::var_os("NV_DEVTOOLS_TREE_SHOTS") {
@@ -342,5 +367,73 @@ fn desktop_tree_disclosure_in_bottom_dock() {
                 assert_eq!(state.visible_tree_rows().len(), count);
             });
         }
+        let list = session
+            .store()
+            .get_by_test_id("nv-devtools-tree-list")
+            .unwrap();
+        let view = session.layout_of(list).unwrap();
+        session.focus_node(Some(list)).unwrap();
+        session
+            .handle_scroll_logical(view.x + view.width / 2., view.y + view.height / 2., 75., 0.)
+            .unwrap();
+        session.render_and_rasterize().unwrap();
+        let x = session.backend().scroll_offset(list).0;
+        assert!(x > 0.);
+        for _ in 0..10 {
+            session
+                .handle_keydown("ArrowDown", false, false, false, false)
+                .unwrap();
+            session.render_and_rasterize().unwrap();
+        }
+        session
+            .app()
+            .app()
+            .surface()
+            .run_in_runtime(|| assert_eq!(state.selected_id.get(), Some(11)));
+        let row = session.store().get_by_test_id("nv-dt-row-11").unwrap();
+        let r = session
+            .backend()
+            .visual_rect_of(session.store(), row)
+            .unwrap();
+        assert!(
+            r.y >= view.y && r.y + r.height <= view.y + view.height,
+            "{r:?} outside {view:?}"
+        );
+        assert_eq!(session.backend().scroll_offset(list).0, x);
+        if let Some(dir) = std::env::var_os("NV_DEVTOOLS_TREE_SHOTS") {
+            let file = std::path::PathBuf::from(dir).join(format!("selected-{width}.png"));
+            write_pixel_buffer_png(session.pixel_buffer(), &file).unwrap();
+        }
     }
+}
+
+mod navigation;
+mod rows;
+mod source;
+mod toolbar;
+
+fn viewport(width: f32, height: f32) -> Viewport {
+    Viewport {
+        width,
+        height,
+        scale_factor: 1.,
+    }
+}
+
+fn key(
+    app: &mut ReactiveRuntimeApp,
+    backend: &mut HeadlessBackend,
+    id: NodeId,
+    key: &str,
+    frame: u64,
+) {
+    let mut batch = EventBatchBuf::new();
+    batch.push_key_down(nativeview_abi::KeyEventInput::new(
+        PANEL,
+        id,
+        TimestampUs(frame),
+        key,
+    ));
+    app.surface_mut().dispatch_events(batch.as_validated());
+    draw(app, backend, frame);
 }

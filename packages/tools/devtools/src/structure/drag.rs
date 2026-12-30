@@ -282,11 +282,12 @@ impl DevToolsState {
         if height <= 0.0 {
             return;
         }
-        let mut rects = untrack(|| self.source.structure.row_rects.get());
+        let rects = self.source.structure.row_rects;
         let entry = (top, height);
-        if rects.get(&node_id).copied() != Some(entry) {
-            rects.insert(node_id, entry);
-            self.source.structure.row_rects.set(rects);
+        if untrack(|| rects.with(|rows| rows.get(&node_id).copied())) != Some(entry) {
+            rects.with_mut(|rows| {
+                rows.insert(node_id, entry);
+            });
         }
     }
 
@@ -313,12 +314,12 @@ impl DevToolsState {
         }
     }
 
-    /// Records the Elements tree pane viewport size for clamping floating popovers.
+    /// Keep popover height independent of the width used by every visible row.
     pub(crate) fn record_tree_pane_size(&self, width: f32, height: f32) {
-        if width > 0.0 && height > 0.0 {
-            let prev = untrack(|| self.source.structure.pane_size.get());
-            if (prev.0 - width).abs() > 0.5 || (prev.1 - height).abs() > 0.5 {
-                self.source.structure.pane_size.set((width, height));
+        let ui = self.source.structure;
+        for (signal, next) in [(ui.pane_width, width), (ui.pane_height, height)] {
+            if next.is_finite() && next > 0. && (untrack(|| signal.get()) - next).abs() > 0.5 {
+                signal.set(next);
             }
         }
     }

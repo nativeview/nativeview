@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::task::{Context, Poll, Waker};
 
 use nativeview_engine::devtools::{DevToolsResponse, SourceRequest};
-use nativeview_reactive::{ScopeId, spawn_in_scope};
+use nativeview_reactive::{ScopeId, spawn_in_scope, try_is_scope_alive};
 
 use super::edit::{SourceFn, SourceReply};
 
@@ -44,8 +44,8 @@ pub fn async_source_callback<F>(mut send: F) -> SourceFn
 where
     F: FnMut(SourceRequest) -> DevToolsResponse + Send + 'static,
 {
-    let (tx, rx) = mpsc::channel::<(SourceRequest, Arc<Mutex<ReplySlot>>)>();
-    if let Err(error) = std::thread::Builder::new()
+    let (tx, rx) = mpsc::channel::<Work>();
+    let worker = std::thread::Builder::new()
         .name("nv-devtools-source".to_owned())
         .spawn(move || {
             while let Ok((request, slot)) = rx.recv() {
@@ -59,17 +59,32 @@ where
                     w.wake();
                 }
             }
-        })
-    {
-        return Rc::new(move |_, reply| {
-            reply(DevToolsResponse::Error {
-                code: 503,
-                message: format!("failed to start devtools source worker: {error}"),
-            });
         });
-    }
+    source_client(worker.map(|_| tx))
+}
+
+type Work = (SourceRequest, Arc<Mutex<ReplySlot>>);
+
+fn source_client(worker: std::io::Result<mpsc::Sender<Work>>) -> SourceFn {
+    let tx = match worker {
+        Ok(tx) => tx,
+        Err(error) => {
+            return Rc::new(move |_, reply| {
+                reply(DevToolsResponse::Error {
+                    code: 503,
+                    message: format!("failed to start devtools source worker: {error}"),
+                });
+            });
+        }
+    };
 
     Rc::new(move |request: SourceRequest, reply: SourceReply| {
+        // A request may mutate source. Never dispatch it if there is no
+        // live runtime to receive its result.
+        if try_is_scope_alive(ScopeId::ROOT) != Some(true) {
+            reply(unavailable());
+            return;
+        }
         let slot = Arc::new(Mutex::new(ReplySlot {
             response: None,
             waker: None,
@@ -92,10 +107,36 @@ where
         .is_none()
             && let Some(cb) = reply_cell.borrow_mut().take()
         {
-            cb(DevToolsResponse::Error {
-                code: 503,
-                message: "no active reactive runtime for async source reply".to_owned(),
-            });
+            cb(unavailable());
         }
     })
+}
+
+fn unavailable() -> DevToolsResponse {
+    DevToolsResponse::Error {
+        code: 503,
+        message: "no active reactive runtime for async source reply".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_worker_start_reports_503_on_every_request() {
+        let ask = source_client(Err(std::io::Error::other("thread limit reached")));
+        for request in [SourceRequest::Undo, SourceRequest::Read(Vec::new())] {
+            let reply = Rc::new(RefCell::new(None));
+            let out = Rc::clone(&reply);
+            ask(
+                request,
+                Box::new(move |answer| *out.borrow_mut() = Some(answer)),
+            );
+            assert!(
+                matches!(&*reply.borrow(), Some(DevToolsResponse::Error { code: 503, message })
+                    if message.contains("thread limit reached"))
+            );
+        }
+    }
 }

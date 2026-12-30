@@ -6,31 +6,28 @@ mod row;
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_engine::LayoutRect;
 use nativeview_engine::devtools::{SourcePlace, TreeNodeInfo};
-use nativeview_reactive::{ReadSignal, untrack};
-use nativeview_store::NodeId;
+use nativeview_primitives::{
+    ScrollIntoViewBehavior, ScrollIntoViewOptions, use_scroll_into_view_controller,
+};
+use nativeview_reactive::{LocalSignal, Memo, ReadSignal, create_effect, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, CursorKind, Interaction, Overflow};
+use nativeview_tables::tables::{Overflow, OverflowAnchor, ScrollAxes, WhiteSpace};
 use nativeview_ui::Input;
-use nativeview_view::{For, Match, Modifier, MountCx, Node, Text, View, view};
+use nativeview_view::{
+    For, Match, Node, ScrollProps, Text, View, use_node_rect, use_node_ref, view,
+};
 
 use crate::palette::DevToolsPalette;
-use crate::pressable::pressable;
-use crate::source::link::short_place;
+use crate::source::link::breadcrumb_source;
 use crate::state::DevToolsState;
 use crate::{MONO_FONT, ellipsized_label};
 use row::tree_row_view;
 
-struct FocusableTree;
-
-impl Modifier for FocusableTree {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        cx.tx
-            .edit::<Interaction>(node)
-            .focusable(true)
-            .tab_index(Some(0));
-    }
-}
+const TREE_GUTTER: f32 = 4.;
+/// Reserve a second gutter underneath revealed rows for overlay scrollbars.
+const TREE_BOTTOM: f32 = TREE_GUTTER * 2.;
 
 impl DevToolsState {
     /// Computes visible tree rows honoring `search_query` (retaining ancestors of matches) and
@@ -46,17 +43,17 @@ impl DevToolsState {
         if needle.is_empty() {
             let mut out = Vec::with_capacity(tree.nodes.len());
             let mut skip_depth: Option<u16> = None;
-            for node in &tree.nodes {
+            for node in tree.nodes {
                 if let Some(sd) = skip_depth {
                     if node.depth > sd {
                         continue;
                     }
                     skip_depth = None;
                 }
-                out.push(node.clone());
                 if node.child_count > 0 && collapsed.contains(&node.node_id.raw()) {
                     skip_depth = Some(node.depth);
                 }
+                out.push(node);
             }
             return out;
         }
@@ -176,6 +173,26 @@ fn matches_query(n: &TreeNodeInfo, needle: &str) -> bool {
         .any(|s| nativeview_abi::contains_ignore_ascii_case(s, needle))
 }
 
+/// The snapshot is preorder. Record component boundaries while each parent is
+/// still on the path, so a change to the parent also updates a keyed child.
+fn display_rows(state: &DevToolsState, deepest: LocalSignal<u16>) -> Vec<TreeNodeInfo> {
+    let mut rows = state.visible_tree_rows();
+    let mut path = Vec::new();
+    let mut max_depth = 0;
+    for node in &mut rows {
+        max_depth = max_depth.max(node.depth);
+        path.truncate(usize::from(node.depth));
+        let inherited = path.last() == Some(&node.component);
+        path.push(if inherited {
+            node.component.take()
+        } else {
+            node.component.clone()
+        });
+    }
+    deepest.set_if_changed(max_depth);
+    rows
+}
+
 /// Renders the searchable Elements & Components tree pane with bottom breadcrumb bar.
 pub(crate) fn tree_pane_view(
     state: DevToolsState,
@@ -193,6 +210,46 @@ pub(crate) fn tree_pane_view(
     let s_pane_sz = state.clone();
     let s_crumb = state.clone();
     let s_place = state.clone();
+
+    let deepest = LocalSignal::new(0);
+    let width = state.source.structure.pane_width;
+    let indent = Memo::new(move || row::indent_step(width.get(), deepest.get()));
+
+    // The full column is wider than its viewport. Reveal only the selected
+    // row's vertical span at the current horizontal viewport center, including
+    // negative RTL offsets. User scrolling alone must never re-pin selection.
+    let reveal = use_scroll_into_view_controller(
+        ScrollIntoViewOptions::nearest()
+            .nested(false)
+            .behavior(ScrollIntoViewBehavior::Instant),
+    );
+    let list = use_node_ref();
+    let viewport = use_node_rect(list);
+    let column = use_node_ref();
+    let content = use_node_rect(column);
+    let scroll_x = LocalSignal::new(0.);
+    let selected = state.selected_id;
+    let bounds = state.source.structure.row_rects;
+    let target = Memo::new(move || {
+        let id = selected.get()?;
+        bounds.with(|rows| rows.get(&id).copied()).map(|r| (id, r))
+    });
+    create_effect(move || {
+        let (Some((_, (top, height))), Some(node), Some(view), Some(col)) =
+            (target.get(), column.get(), viewport.get(), content.get())
+        else {
+            return;
+        };
+        reveal.scroll_to_node_rect(
+            node,
+            LayoutRect {
+                x: view.x + view.width / 2. + untrack(|| scroll_x.get()) - col.x,
+                y: top - col.y,
+                width: 0.,
+                height,
+            },
+        );
+    });
 
     let s_dock = state.clone();
     Node::new()
@@ -257,7 +314,18 @@ pub(crate) fn tree_pane_view(
             // Scrollable focusable tree rows with keyboard navigation & pointer drag-to-reorder
             Node::new()
                 .test_id("nv-devtools-tree-list")
-                .with(FocusableTree)
+                .with(crate::pressable::Reachable)
+                .node_ref(list)
+                // Collapsing a branch can change the indent of every row.
+                // Content anchoring would also shift the horizontal offset.
+                .with(
+                    ScrollProps::new()
+                        .axes(ScrollAxes::Both)
+                        .scroll_padding_top(TREE_GUTTER)
+                        .scroll_padding_bottom(TREE_BOTTOM)
+                        .overflow_anchor(OverflowAnchor::None),
+                )
+                .with(reveal.container())
                 .style(
                     TypedStyle::new()
                         .flex_row()
@@ -268,12 +336,14 @@ pub(crate) fn tree_pane_view(
                         .min_height_px(0.0)
                         .min_width_px(0.0)
                         .overflow(Overflow::Auto)
-                        .padding(4.0),
+                        .padding(TREE_GUTTER)
+                        .padding_bottom(TREE_BOTTOM),
                 )
                 .on_pointer(InteractionEvent::PointerLeave, move |_| {
                     s_leave.hover_node(None);
                 })
                 .on_scroll(move |cx| {
+                    scroll_x.set_if_changed(cx.event().x());
                     s_scroll.record_tree_scroll_top(cx.event().y());
                 })
                 .on_pointer(InteractionEvent::PointerMove, move |cx| {
@@ -329,6 +399,8 @@ pub(crate) fn tree_pane_view(
                 // real content extent. Short rows still fill the pane and share its scroll offset.
                 .child(
                     Node::new()
+                        .node_ref(column)
+                        .with(reveal.container())
                         .style(
                             TypedStyle::new()
                                 .flex_col()
@@ -337,10 +409,10 @@ pub(crate) fn tree_pane_view(
                                 .gap(1.0),
                         )
                         .child(For::new(
-                            move || s_rows.visible_tree_rows(),
+                            move || display_rows(&s_rows, deepest),
                             |n: &TreeNodeInfo| n.node_id,
                             move |row: ReadSignal<TreeNodeInfo>| {
-                                tree_row_view(s_row_render.clone(), pal, row)
+                                tree_row_view(s_row_render.clone(), pal, row, indent)
                             },
                         )),
                 ),
@@ -358,8 +430,8 @@ pub(crate) fn tree_pane_view(
                         .min_width_px(0.0)
                         .overflow(Overflow::Hidden)
                         .justify_content(FlexJustify::SpaceBetween)
-                        .gap(8.0)
-                        .padding_xy(8.0, 4.0)
+                        .gap(6.0)
+                        .padding_xy(6.0, 4.0)
                         .bg(p.bg_subtle)
                         .border_width(1.0)
                         .border_color(p.border)
@@ -367,54 +439,71 @@ pub(crate) fn tree_pane_view(
                 .child(
                     Node::new()
                         .style(move || {
-                            let p = pal();
-                            ellipsized_label()
-                                .flex_1()
+                            TypedStyle::new()
+                                .flex_row()
+                                .align_items(FlexAlign::Center)
+                                // The ID supplies the minimum intrinsic width. The
+                                // path grows only into space left by the source.
+                                .flex_grow(1.)
+                                .flex_shrink(0.)
+                                .gap(3.)
+                                .overflow(Overflow::Hidden)
                                 .font_family(MONO_FONT)
                                 .font_size(10.5)
-                                .text_color(p.text_muted)
+                                .text_color(pal().text_muted)
                         })
-                        .child(Text(move || {
-                            s_crumb.detail.with(|detail| {
-                                let Some(d) = detail.as_ref() else {
-                                    return "Select a node to inspect".to_owned();
-                                };
-                                if d.components.is_empty() {
-                                    return format!("#{} <{}>", d.node_id.raw(), d.primary_table);
-                                }
-                                let names: Vec<&str> =
-                                    d.components.iter().map(|c| c.name.as_str()).collect();
-                                format!(
-                                    "{} \u{203a} #{}",
-                                    names.join(" \u{203a} "),
-                                    d.node_id.raw()
+                        .child(
+                            Node::new()
+                                .style(ellipsized_label().width_px(0.).flex_grow(1.))
+                                .child(Text(move || {
+                                    s_crumb.detail.with(|detail| {
+                                        let Some(d) = detail else {
+                                            return "Select a node to inspect".to_owned();
+                                        };
+                                        if d.components.is_empty() {
+                                            return format!("<{}> › ", d.primary_table);
+                                        }
+                                        let mut path = String::new();
+                                        for component in &d.components {
+                                            path.push_str(&component.name);
+                                            path.push_str(" › ");
+                                        }
+                                        path
+                                    })
+                                })),
+                        )
+                        .child(
+                            Node::new()
+                                .style(
+                                    TypedStyle::new()
+                                        .flex_shrink(0.)
+                                        .white_space(WhiteSpace::NoWrap),
                                 )
-                            })
-                        })),
+                                .child(Text({
+                                    let detail = state.detail;
+                                    move || {
+                                        detail.with(|d| {
+                                            d.as_ref()
+                                                .map(|d| format!("#{}", d.node_id.raw()))
+                                                .unwrap_or_default()
+                                        })
+                                    }
+                                })),
+                        ),
                 )
                 .child(Match::new(
                     move || {
-                        s_place
-                            .detail
-                            .with(|detail| detail.as_ref().and_then(|d| d.place.clone()))
+                        (
+                            s_place.has_source(),
+                            s_place
+                                .detail
+                                .with(|d| d.as_ref().and_then(|d| d.place.clone())),
+                        )
                     },
-                    move |place: &Option<SourcePlace>| {
-                        place.as_ref().map(|place| {
-                            let s = state.clone();
-                            let target = place.clone();
-                            let node = Node::new().test_id("nv-dt-source-jump").style(move || {
-                                ellipsized_label()
-                                    .max_width_pct(50.0)
-                                    .cursor(CursorKind::Pointer)
-                                    .font_family(MONO_FONT)
-                                    .font_size(10.5)
-                                    .text_color(pal().accent)
-                            });
-                            pressable(node, AriaRole::Link, place.to_string(), move || {
-                                s.open_source(&target)
-                            })
-                            .child(Text(short_place(place)))
-                        })
+                    move |(_, place): &(bool, Option<SourcePlace>)| {
+                        place
+                            .as_ref()
+                            .map(|place| breadcrumb_source(&state, pal, place))
                     },
                 )),
         )

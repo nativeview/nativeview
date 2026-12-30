@@ -116,29 +116,4 @@ impl DevToolsPalette {
             }
         }
     }
-
-    /// Projects this chrome palette onto [`nativeview_view::devtools::kit::DtPalette`] for shared
-    /// DevTools UI primitives (`dt_chip_padded`, etc.).
-    #[inline]
-    pub(crate) const fn to_dt_palette(self) -> nativeview_view::devtools::kit::DtPalette {
-        nativeview_view::devtools::kit::DtPalette {
-            dark: self.dark,
-            bg: self.bg,
-            bg_subtle: self.bg_subtle,
-            bg_elevated: self.bg_elevated,
-            bg_selected: self.bg_selected,
-            border: self.border,
-            text: self.text,
-            text_muted: self.text_muted,
-            accent: self.accent,
-            accent_fg: self.accent_fg,
-            success: self.edited,
-            success_bg: self.edited_bg,
-            warn: self.warn,
-            warn_bg: self.warn_bg,
-            error: self.error,
-            error_bg: self.error_bg,
-            tag: self.tag,
-        }
-    }
 }

@@ -66,6 +66,7 @@ impl DevToolsState {
     /// Whether the currently selected node sits inside a component whose Component Page can open.
     pub fn can_open_component_page(&self) -> bool {
         self.has_source()
+            && self.source.component_page.status.with(Option::is_some)
             && self
                 .detail
                 .with(|d| d.as_ref().is_some_and(|d| !d.components.is_empty()))
@@ -113,9 +114,13 @@ impl DevToolsState {
                 status.open
             }
             DevToolsResponse::Error { message, .. } => {
+                // A passive status probe also discovers apps built without
+                // component support. Surface errors for an active session.
+                if untrack(||self.component_page_open()){
+                    self.status_error.set(Some(message));
+                }
                 self.source.component_page.open.set(false);
                 self.source.component_page.status.set(None);
-                self.status_error.set(Some(message));
                 false
             }
             _ => untrack(|| self.source.component_page.open.get()),

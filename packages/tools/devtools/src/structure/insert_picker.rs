@@ -239,7 +239,7 @@ pub(crate) fn insert_picker_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                 .test_id("nv-dt-insert-picker")
                 .style(move || {
                     let p = pal();
-                    let (_, pane_h) = s_pane_h.source.structure.pane_size.get();
+                    let pane_h = s_pane_h.source.structure.pane_height.get();
                     TypedStyle::new()
                         .position_absolute()
                         .inset_top_px(8.0)

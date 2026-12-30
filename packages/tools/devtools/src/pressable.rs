@@ -9,7 +9,7 @@ use nativeview_tables::tables::{AriaRole, Interaction};
 use nativeview_view::{AriaProps, Modifier, MountCx, Node};
 
 /// Can be reached with Tab.
-struct Reachable;
+pub(crate) struct Reachable;
 
 impl Modifier for Reachable {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {

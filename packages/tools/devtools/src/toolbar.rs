@@ -2,62 +2,193 @@
 //! switcher for Mode B right/bottom ↔ Mode A detached pop-out, theme toggle, and close button).
 
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_reactive::untrack;
+use nativeview_primitives::{
+    ScrollAffordance, ScrollIntoViewBehavior, ScrollIntoViewController, ScrollIntoViewOptions,
+    use_scroll_into_view_controller,
+};
+use nativeview_reactive::{Memo, create_effect, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow, WhiteSpace};
-use nativeview_view::{AnyView, ForKeyed, IntoAnyView, Node, Show, Text, View};
+use nativeview_tables::tables::{
+    AriaRole, AriaTriState, CursorKind, FlexWrap, Overflow, ScrollAxes, Scrollbars, WhiteSpace,
+};
+use nativeview_view::{
+    AnyView, AriaProps, ForKeyed, IntoAnyView, Node, ScrollProps, Show, Text, View, WhenModifier,
+};
 
 use crate::dock::DevToolsDockMode;
 use crate::palette::DevToolsPalette;
+use crate::pressable::pressable;
 use crate::state::{
     DevToolsState, DevToolsTab, OVERLAY_BOX_MODEL, OVERLAY_PAINT_FLASHES, OVERLAY_PICKER,
     OVERLAY_STACKING, OVERLAY_WARNINGS,
 };
 use crate::structure::actions::guarded_chip;
 
-/// Keep related controls together on a single scrollable line. The outer toolbar can
-/// still wrap between groups without taking the entire height of a shallow dock.
+const RING_SPACE: f32 = 4.;
+const EDGE_FADE: f32 = 20.;
+
+/// One scroll policy for toolbar groups and the structural action strip.
+pub(crate) fn strip(compact: impl Fn() -> bool + Copy + 'static) -> Node {
+    Node::new()
+        .with(
+            ScrollProps::new()
+                .axes(move || {
+                    if compact() {
+                        ScrollAxes::Horizontal
+                    } else {
+                        ScrollAxes::None
+                    }
+                })
+                .scrollbars(Scrollbars::Never)
+                .fading_edge_length(move || if compact() { EDGE_FADE } else { 0. })
+                .scroll_padding_left(EDGE_FADE)
+                .scroll_padding_right(EDGE_FADE),
+        )
+        .with(WhenModifier::new(compact, ScrollAffordance::horizontal))
+}
+
 pub(crate) fn strip_style() -> TypedStyle {
-    TypedStyle::new()
+    group_style(true)
+}
+
+fn group_style(compact: bool) -> TypedStyle {
+    let base = TypedStyle::new()
         .flex_row()
-        .flex_shrink(0.0)
-        .min_width_px(0.0)
-        .max_width_pct(100.0)
-        .overflow_x(Overflow::Auto)
-        .overflow_y(Overflow::Hidden)
+        .flex_shrink(0.)
+        .min_width_px(0.)
+        .max_width_pct(100.);
+    if compact {
+        base.overflow_x(Overflow::Auto).overflow_y(Overflow::Hidden)
+    } else {
+        base.flex_wrap(FlexWrap::Wrap)
+    }
+}
+
+fn items(style: TypedStyle, gap: f32) -> TypedStyle {
+    style
+        .white_space(WhiteSpace::NoWrap)
+        .align_items(FlexAlign::Center)
+        .gap(gap)
 }
 
 pub(crate) fn strip_items(gap: f32) -> Node {
-    Node::new().style(
-        TypedStyle::new()
-            .flex_row()
-            .flex_shrink(0.0)
-            .white_space(WhiteSpace::NoWrap)
-            .align_items(FlexAlign::Center)
-            .gap(gap),
-    )
+    Node::new().style(items(TypedStyle::new().flex_row().flex_shrink(0.), gap))
 }
 
-fn group(content: Node) -> Node {
-    Node::new().style(strip_style()).child(content)
+fn group(compact: Memo<bool>, gap: f32) -> Node {
+    strip(move || compact.get())
+        .style(move || items(group_style(compact.get()), gap).padding(RING_SPACE))
+}
+
+fn chip_style(p: DevToolsPalette, active: bool, errors: bool, warnings: bool) -> TypedStyle {
+    let (bg, fg, border) = if active {
+        (p.accent, p.accent_fg, p.accent)
+    } else if errors {
+        (p.error_bg, p.error, p.error)
+    } else if warnings {
+        (p.warn_bg, p.warn, p.warn)
+    } else {
+        (p.bg_elevated, p.text, p.border)
+    };
+    TypedStyle::new()
+        .flex_shrink(0.)
+        .white_space(WhiteSpace::NoWrap)
+        .cursor(CursorKind::Pointer)
+        .padding_xy(7., 3.)
+        .border_radius(5.)
+        .border_width(1.)
+        .border_color(border)
+        .bg(bg)
+        .text_color(fg)
+        .font_size(11.)
+        .font_weight(if active || errors || warnings {
+            600
+        } else {
+            500
+        })
 }
 
 fn chip_button(
     test_id: &'static str,
-    label: impl Into<String>,
+    label: &'static str,
     active: impl Fn() -> bool + 'static,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
-    on_press: impl Fn() + 'static,
+    on_press: impl Fn() + Clone + 'static,
 ) -> AnyView {
-    nativeview_view::devtools::kit::dt_chip_padded(
-        test_id,
-        label,
-        active,
-        move || pal().to_dt_palette(),
-        7.0,
-        3.0,
-        on_press,
-    )
+    let node = Node::new()
+        .test_id(test_id)
+        .style(move || chip_style(pal(), active(), false, false));
+    pressable(node, AriaRole::Button, label, on_press)
+        .child(Text(label))
+        .into_any_view()
+}
+
+fn tab_key(tab: &DevToolsTab) -> String {
+    match tab {
+        DevToolsTab::Elements => "elements".into(),
+        DevToolsTab::Reactivity => "reactivity".into(),
+        DevToolsTab::A11y => "a11y".into(),
+        DevToolsTab::Timeline => "timeline".into(),
+        DevToolsTab::Warnings => "warnings".into(),
+        DevToolsTab::Plugin(id) => format!("plugin-{id}"),
+    }
+}
+
+fn tab_button(
+    state: &DevToolsState,
+    pal: impl Fn() -> DevToolsPalette + Copy + 'static,
+    reveal: ScrollIntoViewController,
+    tab: DevToolsTab,
+    title: String,
+) -> AnyView {
+    let key = tab_key(&tab);
+    let active = state.active_tab;
+    let selected = tab.clone();
+    let is_active = Memo::new(move || active.with(|current| *current == selected));
+    let (a11y, warnings, tree) = (state.a11y, state.warnings, state.tree);
+    let accessibility = tab == DevToolsTab::A11y;
+    let diagnostics = tab == DevToolsTab::Warnings;
+    let node = Node::new()
+        .test_id(format!("nv-dt-tab-{key}"))
+        .with(reveal.item(key))
+        .on_focus(move |cx| reveal.scroll_to_node(cx.current_target()))
+        .aria(AriaProps::new().selected(move || Some(AriaTriState::from(is_active.get()))))
+        .style(move || {
+            let error = accessibility && a11y.with(|a| a.error_count > 0);
+            let warn = (accessibility && a11y.with(|a| a.warning_count > 0))
+                || (diagnostics && warnings.with(|w| !w.is_empty()));
+            chip_style(pal(), is_active.get(), error, warn)
+        });
+    let state = state.clone();
+    let action = tab.clone();
+    pressable(node, AriaRole::Tab, title.clone(), move || {
+        if let DevToolsTab::Plugin(id) = &action {
+            state.select_plugin_tab(id);
+            return;
+        }
+        state.active_tab.set(action.clone());
+        match action {
+            DevToolsTab::Reactivity => state.refresh_reactivity(),
+            DevToolsTab::A11y => state.refresh_a11y(),
+            DevToolsTab::Timeline => state.refresh_timeline(),
+            _ => {}
+        }
+    })
+    .child(Text(move || {
+        let count = match tab {
+            DevToolsTab::Elements => {
+                Some(tree.with(|t| t.as_ref().map_or(0, |t| t.total_live_nodes)) as usize)
+            }
+            DevToolsTab::A11y => a11y.with(|a| {
+                let count = a.error_count + a.warning_count;
+                (count > 0).then_some(count as usize)
+            }),
+            DevToolsTab::Warnings => Some(warnings.with(Vec::len)),
+            _ => None,
+        };
+        count.map_or_else(|| title.clone(), |n| format!("{title} ({n})"))
+    }))
+    .into_any_view()
 }
 
 fn flag_chip(
@@ -75,7 +206,6 @@ fn flag_chip(
         pal,
         move || state.toggle_overlay_flag(bit),
     )
-    .into_any_view()
 }
 
 /// Renders the compact DevTools top chrome bar.
@@ -85,19 +215,29 @@ pub(crate) fn toolbar_view(
 ) -> impl View {
     let s_pick = state.clone();
     let s_pick_on = state.clone();
-    let s_tab_el = state.clone();
-    let s_tab_el_on = state.clone();
-    let s_tab_el_cnt = state.clone();
-    let s_tab_r = state.clone();
-    let s_tab_r_on = state.clone();
-    let s_tab_a = state.clone();
-    let s_tab_a_on = state.clone();
-    let s_tab_a_cnt = state.clone();
-    let s_tab_t = state.clone();
-    let s_tab_t_on = state.clone();
-    let s_tab_w = state.clone();
-    let s_tab_w_on = state.clone();
-    let s_tab_w_cnt = state.clone();
+    let size = state.source.structure.root_size;
+    let dock = state.dock_mode;
+    let compact = Memo::new(move || {
+        let height = size.get().1;
+        if height > 0. {
+            height <= crate::DEFAULT_DOCK_BOTTOM_HEIGHT
+        } else {
+            dock.get() == DevToolsDockMode::Bottom
+        }
+    });
+    let reveal = use_scroll_into_view_controller(
+        ScrollIntoViewOptions::nearest()
+            .nested(false)
+            .behavior(ScrollIntoViewBehavior::Instant),
+    );
+    let active = state.active_tab;
+    let reveal_active = move || {
+        if compact.get() {
+            active.with(|tab| reveal.scroll_to_id(&tab_key(tab)));
+        }
+    };
+    create_effect(reveal_active);
+    let tab = |kind, label: &str| tab_button(&state, pal, reveal, kind, label.into());
     let s_plugins = state.clone();
     let s_plugin_tab = state.clone();
     let s_src_hist = state.clone();
@@ -126,15 +266,19 @@ pub(crate) fn toolbar_view(
                 .flex_shrink(0.0)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
-                .gap(6.0)
-                .padding_xy(8.0, 6.0)
+                .column_gap(4.)
+                .padding_xy(4., 2.)
                 .bg(p.bg_subtle)
                 .border_width(1.0)
                 .border_color(p.border)
         })
         // Left group: Pick + Tabs
-        .child(group(
-            strip_items(4.0)
+        .child(
+            group(compact, 4.)
+                .with(reveal.container())
+                // Wrapping and changes in dock width move buttons after the
+                // active-tab effect has run. Reveal against the new geometry.
+                .on_layout(move |_| untrack(reveal_active))
                 .child(chip_button(
                     "nv-dt-pick",
                     "Pick",
@@ -142,153 +286,11 @@ pub(crate) fn toolbar_view(
                     pal,
                     move || s_pick.toggle_overlay_flag(OVERLAY_PICKER),
                 ))
-                .child(
-                    Node::new()
-                        .test_id("nv-dt-tab-elements")
-                        .style(move || {
-                            let p = pal();
-                            let active = s_tab_el_on.active_tab.get() == DevToolsTab::Elements;
-                            TypedStyle::new()
-                                .cursor(CursorKind::Pointer)
-                                .padding_xy(8.0, 3.0)
-                                .border_radius(5.0)
-                                .bg(if active { p.accent } else { p.bg_elevated })
-                                .border_width(1.0)
-                                .border_color(if active { p.accent } else { p.border })
-                                .text_color(if active { p.accent_fg } else { p.text })
-                                .font_size(11.0)
-                                .font_weight(if active { 600 } else { 500 })
-                        })
-                        .on_press(move |_| s_tab_el.active_tab.set(DevToolsTab::Elements))
-                        .child(Text(move || {
-                            let count = s_tab_el_cnt.tree.get().map_or(0, |t| t.total_live_nodes);
-                            format!("Elements ({count})")
-                        })),
-                )
-                .child(chip_button(
-                    "nv-dt-tab-reactivity",
-                    "Reactivity",
-                    move || s_tab_r_on.active_tab.get() == DevToolsTab::Reactivity,
-                    pal,
-                    move || {
-                        s_tab_r.active_tab.set(DevToolsTab::Reactivity);
-                        s_tab_r.refresh_reactivity();
-                    },
-                ))
-                .child(
-                    Node::new()
-                        .test_id("nv-dt-tab-a11y")
-                        .style(move || {
-                            let p = pal();
-                            let active = s_tab_a_on.active_tab.get() == DevToolsTab::A11y;
-                            let a = s_tab_a_on.a11y.get();
-                            let has_err = a.error_count > 0;
-                            let has_warn = a.warning_count > 0;
-                            TypedStyle::new()
-                                .cursor(CursorKind::Pointer)
-                                .padding_xy(8.0, 3.0)
-                                .border_radius(5.0)
-                                .bg(if active {
-                                    p.accent
-                                } else if has_err {
-                                    p.error_bg
-                                } else if has_warn {
-                                    p.warn_bg
-                                } else {
-                                    p.bg_elevated
-                                })
-                                .border_width(1.0)
-                                .border_color(if active {
-                                    p.accent
-                                } else if has_err {
-                                    p.error
-                                } else if has_warn {
-                                    p.warn
-                                } else {
-                                    p.border
-                                })
-                                .text_color(if active {
-                                    p.accent_fg
-                                } else if has_err {
-                                    p.error
-                                } else if has_warn {
-                                    p.warn
-                                } else {
-                                    p.text
-                                })
-                                .font_size(11.0)
-                                .font_weight(if active || has_err || has_warn {
-                                    600
-                                } else {
-                                    500
-                                })
-                        })
-                        .on_press(move |_| {
-                            s_tab_a.active_tab.set(DevToolsTab::A11y);
-                            s_tab_a.refresh_a11y();
-                        })
-                        .child(Text(move || {
-                            let a = s_tab_a_cnt.a11y.get();
-                            let total = a.error_count + a.warning_count;
-                            if total == 0 {
-                                "A11y".to_owned()
-                            } else {
-                                format!("A11y ({total})")
-                            }
-                        })),
-                )
-                .child(chip_button(
-                    "nv-dt-tab-timeline",
-                    "Perf",
-                    move || s_tab_t_on.active_tab.get() == DevToolsTab::Timeline,
-                    pal,
-                    move || {
-                        s_tab_t.active_tab.set(DevToolsTab::Timeline);
-                        s_tab_t.refresh_timeline();
-                    },
-                ))
-                .child(
-                    Node::new()
-                        .test_id("nv-dt-tab-warnings")
-                        .style(move || {
-                            let p = pal();
-                            let active = s_tab_w_on.active_tab.get() == DevToolsTab::Warnings;
-                            let has_warn = !s_tab_w_on.warnings.get().is_empty();
-                            TypedStyle::new()
-                                .cursor(CursorKind::Pointer)
-                                .padding_xy(8.0, 3.0)
-                                .border_radius(5.0)
-                                .bg(if active {
-                                    p.accent
-                                } else if has_warn {
-                                    p.warn_bg
-                                } else {
-                                    p.bg_elevated
-                                })
-                                .border_width(1.0)
-                                .border_color(if active {
-                                    p.accent
-                                } else if has_warn {
-                                    p.warn
-                                } else {
-                                    p.border
-                                })
-                                .text_color(if active {
-                                    p.accent_fg
-                                } else if has_warn {
-                                    p.warn
-                                } else {
-                                    p.text
-                                })
-                                .font_size(11.0)
-                                .font_weight(if active || has_warn { 600 } else { 500 })
-                        })
-                        .on_press(move |_| s_tab_w.active_tab.set(DevToolsTab::Warnings))
-                        .child(Text(move || {
-                            let n = s_tab_w_cnt.warnings.get().len();
-                            format!("Warnings ({n})")
-                        })),
-                )
+                .child(tab(DevToolsTab::Elements, "Elements"))
+                .child(tab(DevToolsTab::Reactivity, "Reactivity"))
+                .child(tab(DevToolsTab::A11y, "A11y"))
+                .child(tab(DevToolsTab::Timeline, "Perf"))
+                .child(tab(DevToolsTab::Warnings, "Warnings"))
                 .child(ForKeyed::new(
                     move || {
                         s_plugins
@@ -305,40 +307,13 @@ pub(crate) fn toolbar_view(
                             .collect::<Vec<_>>()
                     },
                     move |(id, title)| {
-                        let pid_active = id.clone();
-                        let pid_click = id.clone();
-                        let s_act = s_plugin_tab.clone();
-                        let s_clk = s_plugin_tab.clone();
-                        Node::new()
-                            .test_id(format!("nv-dt-tab-plugin-{id}"))
-                            .style(move || {
-                                let p_pal = pal();
-                                let active = s_act.active_tab.get()
-                                    == DevToolsTab::Plugin(pid_active.clone());
-                                TypedStyle::new()
-                                    .cursor(CursorKind::Pointer)
-                                    .padding_xy(8.0, 3.0)
-                                    .border_radius(5.0)
-                                    .bg(if active {
-                                        p_pal.accent
-                                    } else {
-                                        p_pal.bg_elevated
-                                    })
-                                    .border_width(1.0)
-                                    .border_color(if active { p_pal.accent } else { p_pal.border })
-                                    .text_color(if active { p_pal.accent_fg } else { p_pal.text })
-                                    .font_size(11.0)
-                                    .font_weight(if active { 600 } else { 500 })
-                            })
-                            .on_press(move |_| s_clk.select_plugin_tab(&pid_click))
-                            .child(Text(title))
-                            .into_any_view()
+                        tab_button(&s_plugin_tab, pal, reveal, DevToolsTab::Plugin(id), title)
                     },
                 )),
-        ))
+        )
         // Middle group: Overlay flags + Refresh
-        .child(group(
-            strip_items(3.0)
+        .child(
+            group(compact, 3.)
                 .child(flag_chip(
                     state.clone(),
                     pal,
@@ -378,6 +353,7 @@ pub(crate) fn toolbar_view(
                             .style(
                                 TypedStyle::new()
                                     .flex_row()
+                                    .flex_shrink(0.)
                                     .align_items(FlexAlign::Center)
                                     .gap(3.0),
                             )
@@ -410,10 +386,10 @@ pub(crate) fn toolbar_view(
                     pal,
                     move || s_refresh.refresh(),
                 )),
-        ))
+        )
         // Right group: Dock mode (Right / Bottom / Pop out) + Theme + Close
-        .child(group(
-            strip_items(3.0)
+        .child(
+            group(compact, 3.)
                 .child(chip_button(
                     "nv-dt-dock-right",
                     "Right",
@@ -436,11 +412,11 @@ pub(crate) fn toolbar_view(
                     move || s_pop.set_dock_mode(DevToolsDockMode::Detached),
                 ))
                 .child(
-                    Node::new()
-                        .test_id("nv-dt-theme")
-                        .style(move || {
+                    pressable(
+                        Node::new().test_id("nv-dt-theme").style(move || {
                             let p = pal();
                             TypedStyle::new()
+                                .flex_shrink(0.)
                                 .cursor(CursorKind::Pointer)
                                 .padding_xy(6.0, 3.0)
                                 .border_radius(5.0)
@@ -449,23 +425,26 @@ pub(crate) fn toolbar_view(
                                 .bg(p.bg_elevated)
                                 .text_color(p.text_muted)
                                 .font_size(11.0)
-                        })
-                        .on_press(move |_| {
+                        }),
+                        AriaRole::Button,
+                        "Switch theme",
+                        move || {
                             let cur = untrack(|| s_theme.dark_mode.get());
                             s_theme.dark_mode.set(!cur);
                             s_theme.poll_active_plugin();
-                        })
-                        .child(Text(move || {
-                            if s_theme_lbl.dark_mode.get() {
-                                "Light"
-                            } else {
-                                "Dark"
-                            }
-                        })),
+                        },
+                    )
+                    .child(Text(move || {
+                        if s_theme_lbl.dark_mode.get() {
+                            "Light"
+                        } else {
+                            "Dark"
+                        }
+                    })),
                 )
                 .child(Show::new(s_close.has_close_callback(), move || {
                     let s_c = s_close.clone();
                     chip_button("nv-dt-close", "×", || false, pal, move || s_c.close())
                 })),
-        ))
+        )
 }
