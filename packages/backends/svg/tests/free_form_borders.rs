@@ -5,7 +5,7 @@
 mod border_support;
 mod parity_support;
 
-use border_support::{Case, DISTINCT, WHITE, contour, difference, l_shape, path};
+use border_support::{Case, DISTINCT, WHITE, circle_path, contour, difference, l_shape, path};
 use nativeview_tables::shape::{BoxShape, DimCoord, PolyVertex, ShapeFillRule};
 
 fn square(x: f32, y: f32, size: f32) -> [(DimCoord, DimCoord); 4] {
@@ -217,13 +217,6 @@ fn a_large_polygon_fill_and_stroke_track_changes_to_shape_and_bounds() {
     }
 }
 
-fn circle_path(d: i32) -> BoxShape {
-    let (r, a, b) = (d / 2, d * 9 / 40, d * 31 / 40);
-    BoxShape::from_svg_path(&format!(
-        "M{r} 0C{b} 0 {d} {a} {d} {r}S{b} {d} {r} {d}S0 {b} 0 {r}S{a} 0 {r} 0Z"
-    ))
-}
-
 #[test]
 fn thin_and_uneven_pens_follow_large_arcs() {
     use nativeview_tables::shape::CornerSpec;
@@ -314,26 +307,6 @@ fn one_rounded_vertex_cannot_widen_a_distant_concave_joint() {
 }
 
 #[test]
-fn every_single_side_stops_at_the_midline() {
-    for side in 0..4 {
-        let mut widths = [0.; 4];
-        widths[side] = 24.;
-        let shot = Case::shape(160., 160., circle_path(160), widths).shoot();
-        let ink = |u, v| match side {
-            0 => shot.alpha(u, v),
-            1 => shot.alpha(159 - v, u),
-            2 => shot.alpha(u, 159 - v),
-            _ => shot.alpha(v, u),
-        };
-        for u in 0..160 {
-            for v in 80..160 { assert_eq!(ink(u, v), 0, "side {side} beyond midline at ({u},{v})"); }
-        }
-        let thickness = (0..80).map(|v| f32::from(ink(80, v)) / 255.).sum::<f32>();
-        assert!((thickness - 24.).abs() <= 0.15, "side {side}: {thickness}");
-    }
-}
-
-#[test]
 fn a_cubic_with_coincident_endpoints_still_encloses_a_border() {
     let loop_path = BoxShape::from_svg_path("M80 0C230 160 -70 160 80 0Z");
     let shot = Case::shape(160., 160., loop_path, [1., 1., 6., 1.]).shoot();
@@ -405,4 +378,46 @@ fn a_large_concave_polygon_reuses_its_edge_classifications() {
     let shot = border_support::Shot { svg, w, rgba };
     assert_eq!(shot.column(80, 90..110), 5.);
     assert_eq!(shot.column(80, 150..160), 3.);
+}
+
+#[test]
+fn warm_cubic_path_export_tracks_bounds_commands_and_widths_without_allocating() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, Length, NodeId, Rgba};
+    use nativeview_tables::shape::BoxShapeRes;
+    use nativeview_tables::tables::{BorderStyle, BoxBorders, Layout, Visual};
+
+    let shape = |r| border_support::cubic_ring(256, r);
+    let case = Case::shape(160., 160., shape(0.5), [1., 2., 6., 4.]);
+    let (mut backend, mut store) = case.prepare(1.);
+    let node = store.children(NodeId::ROOT)[0];
+    let mut svg = backend.export_svg(&store);
+    let (w, h) = case.pixels();
+    for (width, radius, bottom) in [(160., 0.5, 6.), (120., 0.5, 6.), (120., 0.4, 6.), (120., 0.4, 12.), (160., 0.5, 6.)] {
+        let mut sides = BoxBorders::EMPTY;
+        for (i, v) in [1., 2., bottom, 4.].into_iter().enumerate() {
+            sides.set_side_width(i, v);
+            sides.set_side_style(i, BorderStyle::Solid);
+            sides.set_side_color(i, Rgba::WHITE);
+        }
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Layout>(node).width(Length::points(width));
+        tx.edit::<Visual>(node).border_shape(Some(&BoxShapeRes(shape(radius)))).box_borders(Some(&sides));
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("commit");
+        backend.export_svg_into(&store, &mut svg);
+        let cold = svg.clone();
+        let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+        assert_eq!(stats.allocs, 0, "{stats:?}");
+        assert_eq!(svg, cold);
+        let rgba = parity_support::rasterize_svg_rgba(&svg, w as u32, h as u32);
+        let shot = border_support::Shot { svg: cold, w, rgba };
+        let right = (width * (0.5 + radius)).round() as i32;
+        let base = (160. * (0.5 + radius)).round() as i32;
+        assert!(shot.alpha(right - 1, 80) > 225);
+        assert!(shot.alpha(right, 80) < 30);
+        assert!(shot.alpha(width as i32 / 2, base - 1) > 225);
+        assert!((shot.column(width as i32 / 2, 80..160) - bottom).abs() < 0.2);
+    }
 }

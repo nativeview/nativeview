@@ -169,3 +169,31 @@ pub(crate) fn difference(a: &Shot, b: &Shot) -> u8 {
     let pairs = a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0);
     pairs.map(|(a, b)| a[3].abs_diff(b[3])).fold(0, u8::max)
 }
+
+pub(crate) fn circle_path(d: i32) -> BoxShape {
+    let (r, a, b) = (d / 2, d * 9 / 40, d * 31 / 40);
+    BoxShape::from_svg_path(&format!(
+        "M{r} 0C{b} 0 {d} {a} {d} {r}S{b} {d} {r} {d}S0 {b} 0 {r}S{a} 0 {r} 0Z"
+    ))
+}
+
+
+/// A responsive cubic ring, with enough independent verbs to expose per-edge path replay.
+pub(crate) fn cubic_ring(count: usize, radius: f32) -> BoxShape {
+    let step = std::f32::consts::TAU / count as f32;
+    let offset = 4. / 3. * (step * 0.25).tan();
+    let at = |i, tangent| {
+        let (s, c) = (i as f32 * step).sin_cos();
+        (DimCoord::frac(0.5 + radius * (c - tangent * s)), DimCoord::frac(0.5 + radius * (s + tangent * c)))
+    };
+    let (x, y) = at(0, 0.);
+    let mut cmds = vec![ShapeCmd::MoveTo(x, y)];
+    for i in 0..count {
+        let (c1x, c1y) = at(i, offset);
+        let (c2x, c2y) = at(i + 1, -offset);
+        let (x, y) = at((i + 1) % count, 0.);
+        cmds.push(ShapeCmd::CubicTo { c1x, c1y, c2x, c2y, x, y });
+    }
+    cmds.push(ShapeCmd::Close);
+    BoxShape::path(cmds)
+}

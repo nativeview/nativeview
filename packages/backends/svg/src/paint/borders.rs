@@ -137,7 +137,7 @@ pub(crate) fn paint_border_shape_styled(
         }
         BorderStyle::Solid | BorderStyle::Double => paint_border_shape(buffers, rect, shape, width, inset_px, color),
         BorderStyle::Dashed | BorderStyle::Dotted => {
-            let path = buffers.polygons.contour(rect, shape, inset_px + 0.5 * width);
+            let path = buffers.contours.contour(rect, shape, inset_px + 0.5 * width);
             let out = &mut buffers.body;
             let mark = out.len();
             out.push_str(r#"<path d=""#);

@@ -108,7 +108,28 @@ mod native {
         group.finish();
     }
 
-    criterion_group!(benches, bench_svg_export, bench_polygon_pens);
+    fn bench_cubic_pens(c: &mut Criterion) {
+        use super::border_support::{Case, cubic_ring};
+        let mut group = c.benchmark_group("svg_cubic_pens");
+        for count in [256, 1024, 4094] {
+            let case = Case::shape(160., 160., cubic_ring(count, 0.5), [1., 1., 12., 1.]);
+            let (mut backend, store) = case.prepare(1.);
+            let mut out = backend.export_svg(&store);
+            group.throughput(criterion::Throughput::Elements(count as u64));
+            group.bench_function(format!("warm/{count}"), |b| {
+                b.iter(|| {
+                    backend.export_svg_into(black_box(&store), &mut out);
+                    black_box(out.len())
+                });
+            });
+            group.bench_function(format!("cold/{count}"), |b| {
+                b.iter_batched(|| case.prepare(1.), |(mut backend, store)| backend.export_svg(&store), criterion::BatchSize::SmallInput);
+            });
+        }
+        group.finish();
+    }
+
+    criterion_group!(benches, bench_svg_export, bench_polygon_pens, bench_cubic_pens);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

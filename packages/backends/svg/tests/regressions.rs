@@ -396,7 +396,7 @@ fn high_aspect_radial_gradient_and_mask_avoid_singular_scale_transform() {
     );
 }
 
-fn scrolled_box(scroll: f32, height: f32, style: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId)) -> tiny_skia::Pixmap {
+fn scrolled_svg(scroll: f32, height: f32, style: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId)) -> String {
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
@@ -413,8 +413,11 @@ fn scrolled_box(scroll: f32, height: f32, style: impl FnOnce(&mut nativeview_sto
     let mut backend = SvgBackend::new();
     backend.set_viewport(SurfaceId::ROOT, Viewport { width: 100., height: 100., scale_factor: 1. });
     backend.commit(&store, &changes).expect("commit scrolled gradient or border");
-    let svg = backend.export_svg(&store);
-    render_pixmap(&svg, 100, 100)
+    backend.export_svg(&store)
+}
+
+fn scrolled_box(scroll: f32, height: f32, style: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId)) -> tiny_skia::Pixmap {
+    render_pixmap(&scrolled_svg(scroll, height, style), 100, 100)
 }
 
 #[test]
@@ -468,4 +471,77 @@ fn gradient_positions_use_the_complete_scrolled_box() {
     assert_eq!(px.alpha(), 255);
     samples.push((px.red(), 126));
     assert!(samples.iter().all(|(got, want)| got.abs_diff(*want) <= 2), "{samples:?}");
+}
+
+#[test]
+fn conic_chords_cover_the_far_corners_of_a_scrolled_box() {
+    let gradient = BackgroundFillRes(BackgroundFill::conic_deg(0.5, 0., 2.5, [
+        GradientStop::new(0., ColorRgba::rgb(0, 0, 0)),
+        GradientStop::new(1., ColorRgba::WHITE),
+    ]));
+    let mut missing = Vec::new();
+    for h in [10_000., 2_000_000.] {
+        let image = scrolled_box(h - 100., h, |tx, node| {
+            tx.edit::<Visual>(node).background_fill(Some(&gradient));
+        });
+        let gaps = image.pixels().iter().filter(|p| p.alpha() != 255).count();
+        if gaps > 0 { missing.push((h, gaps)); }
+    }
+    assert!(missing.is_empty(), "(box height, uncovered pixels): {missing:?}");
+}
+
+#[test]
+fn scrolled_gradient_keeps_close_stops_distinct_and_short_offsets_compact() {
+    let gradient = BackgroundFillRes(BackgroundFill::linear(180., [
+        GradientStop::new(0., ColorRgba::WHITE),
+        GradientStop::new(0.6, ColorRgba::WHITE),
+        GradientStop::new(0.60003, ColorRgba::rgb(0, 0, 0)),
+        GradientStop::new(1., ColorRgba::rgb(0, 0, 0)),
+    ]));
+    let svg = scrolled_svg(1_200_000., 2_000_000., |tx, node| {
+        tx.edit::<Visual>(node).background_fill(Some(&gradient));
+    });
+    let doc = Document::parse(&svg).unwrap();
+    let offsets: Vec<_> = doc.descendants().filter_map(|n| n.attribute("offset")).collect();
+    assert_eq!(offsets, ["0", "0.6", "0.60003", "1"]);
+    let image = render_pixmap(&svg, 100, 100);
+    assert!(image.pixel(50, 5).unwrap().red() > 220);
+    assert!(image.pixel(50, 55).unwrap().red() < 35);
+}
+
+#[test]
+fn scrolled_contours_keep_one_pixel_walls_and_five_pixel_base() {
+    use nativeview_tables::shape::PolyVertex;
+    let mut sides = BoxBorders::EMPTY;
+    for (i, w) in [1., 1., 5., 1.].into_iter().enumerate() {
+        sides.set_side_width(i, w);
+        sides.set_side_color(i, Rgba::WHITE);
+        sides.set_side_style(i, BorderStyle::Solid);
+    }
+    let mut errors = Vec::new();
+    for kind in ["superellipse", "polygon", "path"] {
+        let render = |h: f32| scrolled_box(h - 100., h, |tx, node| {
+            let corner = CornerSpec::superellipse(20., 2.);
+            let shape = BoxShapeRes(match kind {
+                "polygon" => BoxShape::polygon([(0., 0.), (100., 0.), (100., h), (0., h)].map(|(x, y)| {
+                    PolyVertex::new(DimCoord::px(x), DimCoord::px(y)).with_radius(20.)
+                })),
+                "path" => BoxShape::from_svg_path(&format!("M0 0H100V{h}H0Z")),
+                _ => BoxShape::corners(corner, corner, corner, corner),
+            });
+            tx.edit::<Visual>(node).border_shape(Some(&shape)).box_borders(Some(&sides));
+        });
+        let reference = render(200.);
+        for height in [600_000., 1_000_300., 2_000_000.] {
+            let image = render(height);
+            let mismatch = (0..100).flat_map(|x| (0..100).map(move |y| (x, y))).filter(|&(x, y)| {
+                let want = if y < 70 { if x == 0 || x == 99 { 255 } else { 0 } }
+                    else if (30..70).contains(&x) { if y >= 95 { 255 } else { 0 } }
+                    else { reference.pixel(x, y).unwrap().alpha() };
+                image.pixel(x, y).unwrap().alpha().abs_diff(want) > 16
+            }).count();
+            if mismatch > 0 { errors.push((kind, height, mismatch)); }
+        }
+    }
+    assert!(errors.is_empty(), "(shape, height, mismatched pixels): {errors:?}");
 }

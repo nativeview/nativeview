@@ -35,7 +35,7 @@ use self::writer::write_vector_document_envelope;
 pub struct SvgDocumentBuffers {
     pub(crate) defs: DefRegistry,
     pub(crate) body: String,
-    polygons: writer::PolygonCache,
+    contours: writer::ContourCache,
     edges: Vec<sides::Edge>,
     pub(crate) scopes: ScopeStack,
     pub(crate) stop_scratch: Vec<GradientStop>,
@@ -55,7 +55,7 @@ impl SvgDocumentBuffers {
     pub fn clear(&mut self) {
         self.defs.clear();
         self.body.clear();
-        self.polygons.rewind();
+        self.contours.rewind();
         self.scopes.clear();
         self.stop_scratch.clear();
         self.path_scratch_a.clear();
@@ -142,7 +142,7 @@ impl<'a> SvgReplaySink<'a> {
 
     fn flush_pending(&mut self) {
         let b = &mut *self.bufs;
-        b.scopes.flush(&mut b.defs, &mut b.stop_scratch, &mut b.body, &mut b.polygons);
+        b.scopes.flush(&mut b.defs, &mut b.stop_scratch, &mut b.body, &mut b.contours);
     }
 
     #[inline]
@@ -161,7 +161,7 @@ impl<'a> SvgReplaySink<'a> {
     ) {
         self.flush_pending();
         if self.bufs.scopes.filters.is_active()
-            && let Some(bounds) = self.bufs.polygons.contour(rect, shape, inset_px).bounds()
+            && let Some(bounds) = self.bufs.contours.contour(rect, shape, inset_px).bounds()
         {
             let bounds = if extra_pad > 0.0 { filter::expanded(bounds, extra_pad) } else { bounds };
             self.bufs.scopes.filters.include(writer::sanitize_rect(bounds));
@@ -185,7 +185,7 @@ impl<'a> SvgReplaySink<'a> {
     fn paint_fill_shape(&mut self, rect: LayoutRect, shape: &BoxShape, fill: &BackgroundFill) {
         if !rect.is_finite_non_empty() || shape.is_none() { return; }
         self.flush_pending();
-        let path = self.bufs.polygons.contour(rect, shape, 0.0);
+        let path = self.bufs.contours.contour(rect, shape, 0.0);
         if self.bufs.scopes.filters.is_active() && let Some(bounds) = path.bounds() {
             self.bufs.scopes.filters.include(writer::sanitize_rect(bounds));
         }

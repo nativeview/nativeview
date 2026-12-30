@@ -6,9 +6,8 @@
 use core::array::from_fn;
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::shape::box_shape_contains_point;
 use nativeview_engine::{LayoutRect, PathVerb, emit_box_shape};
-use nativeview_tables::shape::{BoxShape, CornerKind, PolyVertex};
+use nativeview_tables::shape::{BoxShape, CornerKind, PolyVertex, ShapeFillRule};
 use nativeview_tables::tables::{BorderStyle, CornerCurve, DashPattern, ResolvedBoxBorders};
 
 use super::borders::{paint_border_rrect_styled, paint_border_shape_styled, write_dash_attrs};
@@ -16,7 +15,7 @@ use super::defs::{DefId, DefKind, DefRegistry};
 use super::filter::expanded;
 use super::primitives::{intern_path_clip, intern_shape_clip};
 use super::writer::{
-    Contour, Point, halves, open_ref_group, rrect_shape, safe_radius, subdivide, write_pair,
+    Contour, Point, open_ref_group, rrect_shape, safe_radius, sanitize_coord, write_pair, write_position,
     write_box_shape_subpath, write_fill_attrs, write_num, write_path_verb, write_rect_attrs,
     write_rect_subpath, write_rrect_element_open, write_stroke_attrs,
 };
@@ -135,16 +134,23 @@ impl InnerEdge {
     }
 }
 
-/// One stroke and the optional round joint that closes the gap at a concave turn.
+/// A crossing-free chord of the clip. Store normals, so widths can change
+/// without invalidating the geometry or replaying the winding calculation.
+#[derive(Clone, Copy)]
 pub(super) struct Edge {
-    points: [Point; 4],
-    pen: Option<Point>,
+    a: Point,
+    b: Point,
+    normal: Point,
     joint: Option<Point>,
     first: bool,
 }
 
 impl Edge {
-    fn is_line(&self) -> bool { self.points[0] == self.points[1] && self.points[2] == self.points[3] }
+    fn new(a: Point, b: Point, right: bool, first: bool) -> Self {
+        let (x, y) = (a.1 - b.1, b.0 - a.0);
+        let length = if right { x.hypot(y) } else { -x.hypot(y) };
+        Self { a, b, normal: (x / length, y / length), joint: None, first }
+    }
 }
 
 /// Strictly monotone polar angle through exactly one revolution proves that a polygon
@@ -165,162 +171,162 @@ fn polygon_facing(vertices: &[PolyVertex], rect: LayoutRect) -> Option<bool> {
     direction.filter(|_| crossings == 2)
 }
 
-/// Classify each distinct edge once, including the closing join of each contour.
-fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>, [wt, wr, wb, wl]: [f32; 4]) {
-    let rect = path.rect;
+/// Sweep along the axis with less projected overlap. Only edges in the active
+/// strip can intersect this chord or contribute to a ray cast at its midpoint.
+/// Rotate (rather than reflect) to preserve which side of the chord is on the right.
+fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule, rect: LayoutRect) {
+    let (sx, sy) = edges.iter().fold((0., 0.), |(x, y), e| (x + (e.b.0 - e.a.0).abs(), y + (e.b.1 - e.a.1).abs()));
+    let rotate = sx * rect.height > sy * rect.width;
+    let project = |(x, y): Point| if rotate { (-f64::from(y), f64::from(x)) } else { (f64::from(x), f64::from(y)) };
+    let mut spans: Vec<_> = edges.iter().enumerate().map(|(i, e)| {
+        let (a, b) = (project(e.a), project(e.b));
+        (a.0.min(b.0), a.0.max(b.0), i, a, b)
+    }).collect();
+    spans.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut active, mut cuts, mut pieces) = (Vec::<usize>::new(), Vec::new(), Vec::new());
+    const EPS: f64 = 1e-7;
+    for (pos, &(lo, hi, i, (x, y), (u, v))) in spans.iter().enumerate() {
+        active.retain(|&j| spans[j].1 >= lo - EPS);
+        let nearby = active.iter().map(|&j| &spans[j]).chain(spans[pos..].iter().take_while(|s| s.0 <= hi + EPS));
+        let (dx, dy) = (u - x, v - y);
+        cuts.clear();
+        for &(_, _, j, (a, b), (c, d)) in nearby.clone() {
+            if i == j || b.min(d) > y.max(v) || b.max(d) < y.min(v) { continue; }
+            let det = dx * (d - b) - dy * (c - a);
+            let s = ((a - x) * dy - (b - y) * dx) / det;
+            let t = ((a - x) * (d - b) - (b - y) * (c - a)) / det;
+            if (0.0..=1.0).contains(&s) && t > EPS && t < 1. - EPS { cuts.push(t); }
+        }
+        cuts.sort_unstable_by(f64::total_cmp);
+        let edge = edges[i];
+        let (mut prev, mut a) = (0., edge.a);
+        for t in cuts.iter().copied().chain([1.]) {
+            if t - prev <= EPS { continue; }
+            let mid = (t + prev) * 0.5;
+            let shift = (EPS / dx.hypot(dy)).min((t - prev) * 0.01);
+            let (px, py) = (x + mid * dx - shift * dy, y + mid * dy + shift * dx);
+            let mut winding = 0;
+            for &(_, _, _, (l, top), (r, bottom)) in nearby.clone() {
+                if (l > px) != (r > px) && py < top + (bottom - top) * ((px - l) / (r - l)) {
+                    winding += if r > l { 1 } else { -1 };
+                }
+            }
+            let right = if rule == ShapeFillRule::EvenOdd { winding & 1 != 0 } else { winding != 0 };
+            let b = if t == 1. { edge.b } else if rotate { ((y + t * dy) as f32, -(x + t * dx) as f32) }
+                else { ((x + t * dx) as f32, (y + t * dy) as f32) };
+            if a != b { pieces.push((i, Edge::new(a, b, right, edge.first && a == edge.a))); }
+            (prev, a) = (t, b);
+        }
+        active.push(pos);
+    }
+    pieces.sort_by_key(|p| p.0);
+    edges.clear();
+    edges.extend(pieces.into_iter().map(|p| p.1));
+}
+
+fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>) {
     let clockwise = match path.shape {
-        BoxShape::RoundedPolygon(v) => polygon_facing(v, rect),
+        BoxShape::RoundedPolygon(v) => polygon_facing(v, path.rect),
         BoxShape::Path(_) => None,
         _ => Some(true),
     };
-    // A non-star polygon needs local even-odd tests. Replaying the engine fillet
-    // solver per probe would allocate twice per edge above its stack limit.
-    let cache = path.facing().filter(|_| clockwise.is_none());
-    let saved = cache.and_then(|c| c.get());
-    let (mut rays, mut facing) = (Vec::new(), Vec::new());
-    if cache.is_some() && saved.is_none() {
-        path.pieces(|_, [a, _, _, b]| {
-            if a.1 != b.1 { rays.push((a, b)); }
-        });
-    }
-    // Along an axis both sides fit; the thinner one keeps the round cap inside the next edge.
-    let side = |n: f32, near: f32, far: f32| if n.abs() < 1e-3 { near.min(far) } else if n > 0.0 { near } else { far };
-    let pen_of = |(nx, ny): Point| (side(nx, wl, wr), side(ny, wt, wb));
-    let join = |l: Point, t: Point, n: Point| (l.0 * t.0 + l.1 * t.1 < -0.02).then(|| pen_of((l.0 + n.0, l.1 + n.1)));
-    let (mut start, mut cur) = ((0.0, 0.0), (0.0, 0.0));
-    let (mut head, mut last) = (None, None);
     edges.clear();
-    path.emit(|verb| {
-        let from = cur;
-        let mut edge = |points: [Point; 4]| {
-            let [p0, c1, c2, p3] = points;
-            cur = p3;
-            let (tx, ty) = (p3.0 - p0.0 + (c2.0 - c1.0), p3.1 - p0.1 + (c2.1 - c1.1));
-            let len = tx.hypot(ty);
-            if len < 1e-4 { return; }
-            let (tx, ty) = (tx / len, ty / len);
-            let right = clockwise.or_else(|| saved.map(|s| s[edges.len()])).unwrap_or_else(|| {
-                let x = (p0.0 + 3.0 * (c1.0 + c2.0) + p3.0) * 0.125 - ty * 0.05;
-                let y = (p0.1 + 3.0 * (c1.1 + c2.1) + p3.1) * 0.125 + tx * 0.05;
-                if cache.is_none() {
-                    return box_shape_contains_point(path.shape, x - rect.x, y - rect.y, rect.width, rect.height);
-                }
-                let inside = rays.iter().fold(false, |hit, &(a, b)| {
-                    hit ^ ((a.1 > y) != (b.1 > y) && x < a.0 + (y - a.1) * (b.0 - a.0) / (b.1 - a.1))
-                });
-                facing.push(inside);
-                inside
-            });
-            let n = if right { (-ty, tx) } else { (ty, -tx) };
-            let pen = pen_of(n);
-            let pen = ((pen.0 * n.0).hypot(pen.1 * n.1) >= 0.01).then_some(pen);
-            let joint = last.and_then(|l| join(l, (tx, ty), n));
-            head.get_or_insert((edges.len(), (tx, ty), n));
-            edges.push(Edge { points, pen, joint, first: last.is_none() });
-            last = Some(n);
-        };
-        match verb {
-            PathVerb::MoveTo(x, y) => (start, cur, head, last) = ((x, y), (x, y), None, None),
-            PathVerb::LineTo(x, y) => edge([from, from, (x, y), (x, y)]),
-            PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-                // Split a quarter turn so that each half can face its own side.
-                halves([from, (c1x, c1y), (c2x, c2y), (x, y)]).into_iter().for_each(edge);
-            }
-            PathVerb::Close => {
-                edge([from, from, start, start]);
-                if let (Some((i, t, n)), Some(l)) = (head.take(), last.take()) {
-                    edges[i].joint = join(l, t, n);
-                }
-            }
-        }
+    let mut first = true;
+    path.pieces(|verb, [a, _, _, b]| {
+        if matches!(verb, PathVerb::MoveTo(..)) { first = true; }
+        else if a != b { edges.push(Edge::new(a, b, clockwise.unwrap_or(true), first)); first = false; }
     });
-    if let Some(cache) = cache && saved.is_none() { let _ = cache.set(facing); }
+    if clockwise.is_none() { split_crossings(edges, path.shape.fill_rule(), path.rect); }
+    // A concave corner needs a round joint using both adjacent widths.
+    let mut head = 0;
+    for i in 0..edges.len() {
+        let e = edges[i];
+        if e.first { head = i; }
+        let j = if i + 1 == edges.len() || edges[i + 1].first { head } else { i + 1 };
+        let next = &mut edges[j];
+        let (dx, dy) = (next.b.0 - next.a.0, next.b.1 - next.a.1);
+        let (x, y) = e.normal;
+        if e.b == next.a && x * dx + y * dy < -0.02 * dx.hypot(dy) {
+            next.joint = Some((x + next.normal.0, y + next.normal.1));
+        }
+    }
 }
 
-/// A pen with one zero radius sweeps a segment. Emit its bands as consistently
-/// wound subpaths of one fill so shared edges cancel without antialiasing seams.
-/// Where the curve turns parallel to the pen, stop at the tangent instead of
-/// sweeping back around the end of the arc onto the opposite side.
+/// A zero-radius axis degenerates the elliptical pen to a segment. Consistent
+/// winding unites overlapping strips. Only the outer shape clips their reach.
 fn sweep(out: &mut String, edge: &Edge, pen: Point) {
-    let axes = |(x, y): Point| if pen.0 == 0.0 { (x, y) } else { (y, x) };
+    let axes = |(x, y): Point| if pen.0 == 0. { (x, y) } else { (y, x) };
     let radius = pen.0.max(pen.1);
-    let points = edge.points.map(axes);
-    let [a, b, c, d] = points;
-    let mut lo = f32::NEG_INFINITY;
-    let mut hi = f32::INFINITY;
-    for (p, q) in [(a, b), (d, c)] {
-        if p.0 == q.0 && p.1 != q.1 {
-            if p.1 < q.1 { lo = p.1; } else { hi = p.1; }
-        }
+    let (a, b) = (axes(edge.a), axes(edge.b));
+    let (l, r) = if a.0 <= b.0 { (a, b) } else { (b, a) };
+    if l.0 == r.0 { return; }
+    for (verb, (u, v), offset) in [('M', l, -radius), ('L', r, -radius), ('L', r, radius), ('L', l, radius)] {
+        let (x, y) = axes((u, v + offset));
+        out.push(verb);
+        write_pair(out, x, y);
     }
-    subdivide(points, 5, &mut |[a, _, _, b]| {
-        let (l, r) = if a.0 <= b.0 { (a, b) } else { (b, a) };
-        for (verb, (u, v), offset) in [('M', l, -radius), ('L', r, -radius), ('L', r, radius), ('L', l, radius)] {
-            let (x, y) = axes((u, (v + offset).max(lo).min(hi)));
-            out.push(verb);
-            write_pair(out, x, y);
-        }
-        out.push('Z');
-    });
+    out.push('Z');
 }
 
 fn intern_pen_mask(
     defs: &mut DefRegistry,
-    edges: &mut Vec<Edge>,
+    scratch: &mut Vec<Edge>,
     path: Contour<'_>,
     b: LayoutRect,
-    widths: [f32; 4],
+    [wt, wr, wb, wl]: [f32; 4],
 ) -> DefId {
-    classify_edges(edges, path, widths);
-    let [wt, wr, wb, wl] = widths;
+    let edges = if let Some(slot) = path.facing() {
+        slot.get_or_init(|| {
+            let mut edges = Vec::new();
+            classify_edges(&mut edges, path);
+            edges
+        })
+    } else {
+        classify_edges(scratch, path);
+        &*scratch
+    };
+    let side = |n: f32, near: f32, far: f32| if n == 0. { near.min(far) } else if n > 0. { near } else { far };
+    let pen_of = |(x, y): Point| (side(x, wl, wr), side(y, wt, wb));
     let pens = [(wl, wt), (wr, wt), (wr, wb), (wl, wb)];
     defs.intern(DefKind::Mask, "<mask", |out| {
         out.push_str(" maskUnits=\"userSpaceOnUse\"");
         write_rect_attrs(out, expanded(b, 1.0));
         out.push('>');
         for (i, pen) in pens.into_iter().enumerate() {
-            if pens[..i].contains(&pen) { continue; }
+            if pen == (0., 0.) || pens[..i].contains(&pen) { continue; }
             let mark = out.len();
             if pen.0.min(pen.1) == 0.0 {
                 out.push_str("<path fill=\"#fff\" d=\"");
                 let start = out.len();
-                for edge in edges.iter().filter(|e| e.pen == Some(pen)) { sweep(out, edge, pen); }
+                for e in edges.iter().filter(|e| pen_of(e.normal) == pen) { sweep(out, e, pen); }
                 if out.len() == start { out.truncate(mark); } else { out.push_str("\"/>"); }
                 continue;
             }
-            let least = (b.width.max(b.height) * 2e-6).max(0.01);
-            let (px, py) = (pen.0.max(least), pen.1.max(least));
-            let local = |(x, y): Point| ((x - b.x) / px, (y - b.y) / py);
+            // Keep the origin near the visible end, even when the box spans
+            // the entire coordinate range. Clip before converting to pen units.
+            let (ox, oy) = (b.x.max(0.), b.y.max(0.));
+            let local = |(x, y): Point| ((sanitize_coord(x) - ox) / pen.0, (sanitize_coord(y) - oy) / pen.1);
             out.push_str("<path transform=\"translate(");
-            write_pair(out, b.x, b.y);
+            write_pair(out, ox, oy);
             out.push_str(") scale(");
-            write_pair(out, px, py);
+            write_pair(out, pen.0, pen.1);
             out.push_str(")\" d=\"");
-            let (mut first, mut down) = (true, false);
-            for edge in edges.iter() {
-                if edge.joint == Some(pen) {
-                    let (x, y) = local(edge.points[0]);
-                    write_path_verb(out, PathVerb::MoveTo(x, y), &mut first);
-                    write_path_verb(out, PathVerb::LineTo(x + 0.002, y), &mut first);
-                    down = false;
+            let start = out.len();
+            let mut last = None;
+            let point = |out: &mut String, op, (x, y)| { out.push(op); write_position(out, x, y); };
+            for e in edges {
+                if e.joint.map(pen_of) == Some(pen) {
+                    let (x, y) = local(e.a);
+                    point(out, 'M', (x, y));
+                    point(out, 'L', (x + 0.002, y));
+                    last = None;
                 }
-                if edge.pen != Some(pen) { down = false; continue; }
-                if !down || edge.first {
-                    let (x, y) = local(edge.points[0]);
-                    write_path_verb(out, PathVerb::MoveTo(x, y), &mut first);
-                }
-                down = true;
-                if edge.is_line() {
-                    let (x, y) = local(edge.points[3]);
-                    write_path_verb(out, PathVerb::LineTo(x, y), &mut first);
-                } else {
-                    subdivide(edge.points, 5, &mut |points| {
-                        let [_, (c1x, c1y), (c2x, c2y), (x, y)] = points.map(local);
-                        write_path_verb(out, PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }, &mut first);
-                    });
-                }
+                if pen_of(e.normal) != pen { last = None; continue; }
+                if e.first || last != Some(e.a) { point(out, 'M', local(e.a)); }
+                point(out, 'L', local(e.b));
+                last = Some(e.b);
             }
-            if first { out.truncate(mark); continue; }
+            if out.len() == start { out.truncate(mark); continue; }
             out.push_str("\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>");
         }
         out.push_str("</mask>");
@@ -394,7 +400,7 @@ pub(crate) fn paint_box_borders(
     let sharp = shape.is_none() && r <= 0.01;
     let rounded = rrect_shape(r, curve);
     let sh = shape.unwrap_or(&rounded);
-    let path = buffers.polygons.contour(rect, sh, 0.0);
+    let path = buffers.contours.contour(rect, sh, 0.0);
     let Some(b) = path.bounds().filter(|b| b.is_finite_non_empty()) else { return };
     let pad = if matches!(sh, BoxShape::Path(_)) { widths.into_iter().fold(0.0, f32::max) * 0.5 } else { 0.0 };
     buffers.scopes.filters.include(expanded(super::writer::sanitize_rect(b), pad));

@@ -17,7 +17,7 @@ use super::filter::intern_fading_edge_masks;
 use super::filter::FilterLayers;
 use super::mask::{cutout_region, intern_cutout_mask_def, intern_mask_def, mask_region};
 use super::primitives::{intern_rrect_clip, intern_shape_clip};
-use super::writer::{PolygonCache, open_ref_group, safe_radius, write_alpha, write_transform_attr};
+use super::writer::{ContourCache, open_ref_group, safe_radius, write_alpha, write_transform_attr};
 
 /// A scope whose filter payload is the stage list itself.
 pub(crate) type DeferredScope = nativeview_compositor::DeferredScope<FilterStages>;
@@ -77,7 +77,7 @@ impl ScopeStack {
         defs: &mut DefRegistry,
         stop_scratch: &mut Vec<GradientStop>,
         body: &mut String,
-        polygons: &mut PolygonCache,
+        contours: &mut ContourCache,
     ) {
         let masks = &self.masks;
         self.scopes.flush_to(self.scopes.len(), |scope, scopes| {
@@ -114,7 +114,7 @@ impl ScopeStack {
                     if shape.is_none() {
                         0
                     } else {
-                        let path = polygons.contour(rect, shape, safe_radius(inset_px));
+                        let path = contours.contour(rect, shape, safe_radius(inset_px));
                         let clip = intern_shape_clip(defs, path).0;
                         open_ref_group(body, defs.id_prefix(), "clip-path", clip);
                         self.filters.begin_clip(path.bounds().unwrap_or_default());

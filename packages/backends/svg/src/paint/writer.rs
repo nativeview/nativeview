@@ -59,7 +59,7 @@ pub(crate) fn write_num(out: &mut String, v: f32) {
     nativeview_abi::num::write_f32(out, sanitize_coord(v));
 }
 
-fn write_fixed(out: &mut String, v: f32, places: u8) {
+pub(super) fn write_fixed(out: &mut String, v: f32, places: u8) {
     let mut buffer = [0; 24];
     let value = nativeview_abi::num::format_f64_fixed(&mut buffer, f64::from(v), places);
     out.push_str(value.trim_end_matches('0').trim_end_matches('.'));
@@ -128,7 +128,11 @@ pub(crate) fn write_rect_attrs(out: &mut String, r: LayoutRect) {
 /// Filter bounds already include clamped source coordinates, padding on both sides
 /// and a possible rotation. Clamping the extent again can cut off the entire source.
 pub(super) fn write_region(out: &mut String, r: LayoutRect) {
-    for (name, value) in [(" x",r.x),(" y",r.y),(" width",r.width),(" height",r.height)] {
+    write_values(out, [(" x", r.x), (" y", r.y), (" width", r.width), (" height", r.height)]);
+}
+
+pub(super) fn write_values(out: &mut String, attrs: impl IntoIterator<Item = (&'static str, f32)>) {
+    for (name, value) in attrs {
         out.push_str(name);
         out.push_str("=\"");
         nativeview_abi::num::write_f32(out, value);
@@ -160,7 +164,7 @@ pub(crate) fn write_scale(out: &mut String, v: f32) {
 
 pub(crate) use nativeview_abi::write_hex_rgb;
 
-fn write_paint(out: &mut String, color: ColorRgba, paint: &str, opacity: &str) {
+pub(super) fn write_paint(out: &mut String, color: ColorRgba, paint: &str, opacity: &str) {
     out.push_str(paint);
     write_hex_rgb(out, color);
     out.push('"');
@@ -179,10 +183,14 @@ pub(crate) fn write_stroke_attrs(out: &mut String, color: ColorRgba) {
     write_paint(out, color, " stroke=\"", " stroke-opacity=\"");
 }
 
-pub(super) fn write_pair(out: &mut String, x: f32, y: f32) {
-    write_num(out, x);
+pub(super) fn write_position(out: &mut String, x: f32, y: f32) {
+    nativeview_abi::num::write_f32(out, x);
     out.push(' ');
-    write_num(out, y);
+    nativeview_abi::num::write_f32(out, y);
+}
+
+pub(super) fn write_pair(out: &mut String, x: f32, y: f32) {
+    write_position(out, sanitize_coord(x), sanitize_coord(y));
 }
 
 /// Formats one [`PathVerb`] into an SVG `d="..."` buffer.
@@ -246,18 +254,46 @@ pub(crate) fn write_rrect_subpath(
 
 pub(super) type Point = (f32, f32);
 
-pub(super) fn halves([start, c1, c2, end]: [Point; 4]) -> [[Point; 4]; 2] {
-    let mid = |a: Point, b: Point| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-    let (a, m, d) = (mid(start, c1), mid(c1, c2), mid(c2, end));
-    let (a2, d2) = (mid(a, m), mid(m, d));
-    let center = mid(a2, d2);
+fn split([start, c1, c2, end]: [Point; 4], t: f32) -> [[Point; 4]; 2] {
+    let at = |a: Point, b: Point| (a.0 + t * (b.0 - a.0), a.1 + t * (b.1 - a.1));
+    let (a, m, d) = (at(start, c1), at(c1, c2), at(c2, end));
+    let (a2, d2) = (at(a, m), at(m, d));
+    let center = at(a2, d2);
     [[start, a, a2, center], [center, d2, d, end]]
+}
+
+/// Partition at every change of normal quadrant before flattening. For each
+/// derivative a*t² + 2*b*t + c, use the product of roots for the smaller root.
+/// The same formula gives the single linear root when a = 0.
+fn monotone(mut curve: [Point; 4], mut emit: impl FnMut([Point; 4])) {
+    let mut cuts = [0.; 4];
+    let mut n = 0;
+    for axis in [curve.map(|p| p.0), curve.map(|p| p.1)] {
+        let [p, u, v, q] = axis.map(f64::from);
+        let (a, b, c) = (q - p + 3. * (u - v), p - 2. * u + v, u - p);
+        let disc = b * b - a * c;
+        if disc < 0. { continue; }
+        let r = -b - disc.sqrt().copysign(b);
+        for t in [(r / a) as f32, (c / r) as f32] {
+            if t > 0. && t < 1. { cuts[n] = t; n += 1; }
+        }
+    }
+    cuts[..n].sort_unstable_by(f32::total_cmp);
+    let mut prev = 0.;
+    for &t in &cuts[..n] {
+        if t - prev <= f32::EPSILON { continue; }
+        let [piece, rest] = split(curve, (t - prev) / (1. - prev));
+        emit(piece);
+        curve = rest;
+        prev = t;
+    }
+    emit(curve);
 }
 
 /// The control hull bounds the distance from the finite chord, including
 /// coincident endpoints and collinear reversals. Work in layout pixels before
 /// scaling by the pen. Six bisections bound output to 64 pieces per cubic.
-pub(super) fn subdivide(points: [Point; 4], depth: u8, emit: &mut impl FnMut([Point; 4])) {
+fn subdivide(points: [Point; 4], depth: u8, emit: &mut impl FnMut([Point; 4])) {
     let [(x, y), a, b, (u, v)] = points;
     let (dx, dy) = (u - x, v - y);
     let len2 = dx * dx + dy * dy;
@@ -267,30 +303,30 @@ pub(super) fn subdivide(points: [Point; 4], depth: u8, emit: &mut impl FnMut([Po
         (x - t * dx).hypot(y - t * dy)
     };
     if depth > 0 && deviation(a).max(deviation(b)) > 0.04 {
-        for half in halves(points) { subdivide(half, depth - 1, emit); }
+        for half in split(points, 0.5) { subdivide(half, depth - 1, emit); }
     } else {
         emit(points);
     }
 }
 
 #[derive(Default)]
-struct Polygon {
+struct CachedContour {
     rect: LayoutRect,
     shape: BoxShape,
     inset: f32,
     verbs: Vec<PathVerb>,
-    facing: std::sync::OnceLock<Vec<bool>>,
+    facing: std::sync::OnceLock<Vec<super::sides::Edge>>,
 }
 
-/// Keep large polygons in replay order across exports because the engine fillet solver
-/// needs heap scratch above 64 vertices. A changed shape or box invalidates its own slot.
+/// Replay path and polygon verbs and lazy pen classifications across exports.
+/// Shape (including the fill rule), layout, and inset determine the contour.
 #[derive(Default)]
-pub(super) struct PolygonCache {
-    slots: Vec<Polygon>,
+pub(super) struct ContourCache {
+    slots: Vec<CachedContour>,
     used: usize,
 }
 
-impl PolygonCache {
+impl ContourCache {
     pub fn rewind(&mut self) {
         self.slots.truncate(self.used);
         self.used = 0;
@@ -298,9 +334,9 @@ impl PolygonCache {
 
     pub fn contour<'a>(&'a mut self, rect: LayoutRect, shape: &'a BoxShape, inset: f32) -> Contour<'a> {
         let mut path = Contour::new(rect, shape, inset);
-        if matches!(shape, BoxShape::RoundedPolygon(v) if v.len() > 64) {
+        if matches!(shape, BoxShape::Path(_) | BoxShape::RoundedPolygon(_)) {
             // The outer clip, the dashed centerline and the inner edge can have distinct offsets.
-            let matches = |p: &Polygon| p.rect == rect && p.inset == inset && &p.shape == shape;
+            let matches = |p: &CachedContour| p.rect == rect && p.inset == inset && &p.shape == shape;
             if !self.slots[..self.used].last().is_some_and(matches) {
                 if self.used == self.slots.len() { self.slots.push(Default::default()); }
                 self.used += 1;
@@ -312,7 +348,7 @@ impl PolygonCache {
                 slot.facing.take();
                 path.emit(|v| slot.verbs.push(v));
             }
-            path.polygon = Some(slot);
+            path.cached = Some(slot);
         }
         path
     }
@@ -324,18 +360,18 @@ pub(super) struct Contour<'a> {
     pub rect: LayoutRect,
     pub shape: &'a BoxShape,
     inset: f32,
-    polygon: Option<&'a Polygon>,
+    cached: Option<&'a CachedContour>,
 }
 
 impl<'a> Contour<'a> {
     pub fn new(rect: LayoutRect, shape: &'a BoxShape, inset: f32) -> Self {
-        Self { rect, shape, inset, polygon: None }
+        Self { rect, shape, inset, cached: None }
     }
 
     pub fn emit(self, emit: impl FnMut(PathVerb)) {
         let r = self.rect;
-        if let Some(polygon) = self.polygon {
-            polygon.verbs.iter().copied().for_each(emit);
+        if let Some(cached) = self.cached {
+            cached.verbs.iter().copied().for_each(emit);
         } else {
             emit_box_shape(self.shape, r.x, r.y, r.width, r.height, self.inset, emit);
         }
@@ -351,9 +387,9 @@ impl<'a> Contour<'a> {
                 PathVerb::LineTo(x, y) => (x, y),
                 PathVerb::Close => start,
                 PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-                    subdivide([cur, (c1x, c1y), (c2x, c2y), (x, y)], 6, &mut |p| {
+                    monotone([cur, (c1x, c1y), (c2x, c2y), (x, y)], |curve| subdivide(curve, 6, &mut |p| {
                         visit(PathVerb::LineTo(p[3].0, p[3].1), p);
-                    });
+                    }));
                     cur = (x, y);
                     return;
                 }
@@ -363,8 +399,8 @@ impl<'a> Contour<'a> {
         });
     }
 
-    pub fn facing(self) -> Option<&'a std::sync::OnceLock<Vec<bool>>> {
-        self.polygon.map(|p| &p.facing)
+    pub fn facing(self) -> Option<&'a std::sync::OnceLock<Vec<super::sides::Edge>>> {
+        self.cached.map(|p| &p.facing)
     }
 
     pub fn write(self, out: &mut String, first: &mut bool) -> bool {
@@ -413,9 +449,7 @@ pub(crate) fn write_rrect_element_open(
     radius: f32,
     curve: CornerCurve,
 ) {
-    let r = safe_radius(radius)
-        .min(rect.width * 0.5)
-        .min(rect.height * 0.5);
+    let r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
     if curve == CornerCurve::Continuous && r > 0.01 {
         out.push_str("<path d=\"");
         let mut first = true;
@@ -514,5 +548,25 @@ mod tests {
             s.push_str("<g>a\0b\x1fcé\u{fffe}سلام\u{ffff}🎉d</g>");
         });
         assert_eq!(out, "<prefix>\x01é</prefix><g>abcéسلام🎉d</g>");
+    }
+
+    #[test]
+    fn path_classification_is_retained_across_replay_and_invalidated_by_bounds_or_commands() {
+        let mut cache = ContourCache::default();
+        let rect = LayoutRect { x: 0., y: 0., width: 100., height: 100. };
+        let path = BoxShape::from_svg_path("M0 0L100 100V0L0 100Z");
+        let slot = cache.contour(rect, &path, 0.).facing().expect("path classification cache");
+        assert!(slot.set(Vec::new()).is_ok());
+        cache.rewind();
+        assert!(cache.contour(rect, &path, 0.).facing().unwrap().get().is_some());
+        for (bounds, shape) in [
+            (LayoutRect { width: 80., ..rect }, path),
+            (LayoutRect { width: 80., ..rect }, BoxShape::from_svg_path("M0 0L100 90V0L0 100Z")),
+        ] {
+            cache.rewind();
+            let slot = cache.contour(bounds, &shape, 0.).facing().unwrap();
+            assert!(slot.get().is_none());
+            assert!(slot.set(Vec::new()).is_ok());
+        }
     }
 }

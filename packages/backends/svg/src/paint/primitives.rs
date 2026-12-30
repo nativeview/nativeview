@@ -130,7 +130,7 @@ pub(super) fn paint_border_shape(
         return;
     }
     let (defs, out) = (&mut buffers.defs, &mut buffers.body);
-    let path = buffers.polygons.contour(rect, shape, inset);
+    let path = buffers.contours.contour(rect, shape, inset);
     // Paths ignore insets. Keep either the inner or outer half of the stroke instead.
     let clip = if inset == 0.0 {
         let (id, true) = intern_shape_clip(defs, path) else { return };
@@ -140,7 +140,7 @@ pub(super) fn paint_border_shape(
         out.push_str("<path d=\"");
         let mut first = true;
         if !path.write(out, &mut first) { out.truncate(mark); return; }
-        buffers.polygons.contour(rect, shape, inset + width).write(out, &mut first);
+        buffers.contours.contour(rect, shape, inset + width).write(out, &mut first);
         out.push_str("\" fill-rule=\"evenodd\"");
         write_fill_attrs(out, color);
         out.push_str("/>");

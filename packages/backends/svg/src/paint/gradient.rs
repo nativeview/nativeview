@@ -10,7 +10,7 @@ use nativeview_tables::paint::{
 };
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{sanitize_rect, write_alpha, write_hex_rgb, write_scale};
+use super::writer::{sanitize_rect, write_position, write_scale, write_values};
 
 /// Resolved fill style ready to be written onto an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,12 +20,6 @@ pub(crate) enum ResolvedFill {
     Gradient(DefId),
     /// Multi-wedge clipped conic sweep rendered inline by the shape/rrect caller.
     Conic,
-}
-
-fn write_position(out: &mut String, x: f32, y: f32) {
-    write_f32(out, x);
-    out.push(' ');
-    write_f32(out, y);
 }
 
 pub(super) fn linear_fill(
@@ -40,15 +34,8 @@ pub(super) fn linear_fill(
         return ResolvedFill::Solid(last.color);
     }
     ResolvedFill::Gradient(defs.intern(DefKind::Gradient, "<linearGradient", |out| {
-        if !bbox {
-            out.push_str(" gradientUnits=\"userSpaceOnUse\"");
-        }
-        for (attr, v) in [(" x1", x1), (" y1", y1), (" x2", x2), (" y2", y2)] {
-            out.push_str(attr);
-            out.push_str("=\"");
-            write_f32(out, v);
-            out.push('"');
-        }
+        if !bbox { out.push_str(" gradientUnits=\"userSpaceOnUse\""); }
+        write_values(out, [(" x1", x1), (" y1", y1), (" x2", x2), (" y2", y2)]);
         out.push('>');
         write_gradient_stops(out, stops);
         out.push_str("</linearGradient>");
@@ -68,14 +55,9 @@ pub(super) fn radial_fill(
     }
     let r = max_r;
     ResolvedFill::Gradient(defs.intern(DefKind::Gradient, "<radialGradient", |out| {
-        if !bbox {
-            out.push_str(" gradientUnits=\"userSpaceOnUse\"");
-        }
-        out.push_str(" cx=\"");
-        write_f32(out, cx);
-        out.push_str("\" cy=\"");
-        write_f32(out, cy);
-        out.push_str("\" r=\"");
+        if !bbox { out.push_str(" gradientUnits=\"userSpaceOnUse\""); }
+        write_values(out, [(" cx", cx), (" cy", cy)]);
+        out.push_str(" r=\"");
         if r > super::writer::MAX_COORD_ABS { write_f32(out, r); } else { write_scale(out, r); }
         out.push('"');
         if rx != ry {
@@ -182,12 +164,14 @@ pub(crate) fn write_conic_wedges_from(
     let stops = prepare_stops(raw_stops, stop_scratch);
     let max_dx = (cx - rect.x).abs().max((rect.x + rect.width - cx).abs());
     let max_dy = (cy - rect.y).abs().max((rect.y + rect.height - cy).abs());
-    let radius = max_dx.hypot(max_dy) + 2.0;
-    if !radius.is_finite() || radius <= 0.0 {
-        return;
-    }
+    const OVERLAP: f32 = 0.004;
     let start_rad = start_rad % core::f32::consts::TAU;
-    let step = core::f32::consts::TAU / (SEGMENTS as f32);
+    let step = core::f32::consts::TAU / SEGMENTS as f32;
+    // The nearest point on a wedge's outer chord must clear the farthest corner.
+    let cosine = ((step + OVERLAP) * 0.5).cos();
+    if cosine <= 0.0 { return; }
+    let radius = (max_dx.hypot(max_dy) + 2.0) / cosine;
+    if !radius.is_finite() { return; }
     for i in 0..SEGMENTS {
         let t = (i as f32 + 0.5) / (SEGMENTS as f32);
         let color = sample_normalized_stops(stops, t);
@@ -196,7 +180,7 @@ pub(crate) fn write_conic_wedges_from(
         }
         // Slight angular overlap (0.004 rad) prevents hairline anti-aliasing seams on opaque wedges,
         // while translucent wedges use exact non-overlapping boundaries to avoid 72 dark radial seams.
-        let overlap = if color.a == 255 { 0.004f32 } else { 0.0f32 };
+        let overlap = if color.a == 255 { OVERLAP } else { 0.0 };
         // CSS 0 rad = 12 o'clock (0, -1), sweeping clockwise: x = cx + r*sin(a), y = cy - r*cos(a).
         let a0 = start_rad + (i as f32) * step;
         let a1 = start_rad + ((i + 1) as f32) * step + overlap;
@@ -277,14 +261,7 @@ pub(crate) fn write_gradient_stops(out: &mut String, stops: &[GradientStop]) {
 #[inline]
 fn write_one_stop(out: &mut String, offset: f32, color: ColorRgba) {
     out.push_str("<stop offset=\"");
-    write_alpha(out, offset);
-    out.push_str("\" stop-color=\"");
-    write_hex_rgb(out, color);
-    out.push('"');
-    if color.a < 255 {
-        out.push_str(" stop-opacity=\"");
-        write_alpha(out, f32::from(color.a) / 255.0);
-        out.push('"');
-    }
+    super::writer::write_fixed(out, offset, 6);
+    super::writer::write_paint(out, color, "\" stop-color=\"", " stop-opacity=\"");
     out.push_str("/>");
 }
