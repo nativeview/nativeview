@@ -128,7 +128,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     }
 
     pub(crate) fn sync_scroll_physics_nodes(&mut self, store: &NodeStore, from_physics_step: bool) {
-        self.reconcile_overlays_if_open(store);
+        self.follow_scroll(store);
         let count = if from_physics_step {
             self.layout_tree.scene().last_physics_visual_changed().len()
         } else {

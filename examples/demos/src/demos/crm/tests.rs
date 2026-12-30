@@ -363,6 +363,41 @@ fn on_a_phone_a_page_is_over_the_list() {
     assert!(desk.has("deals-root") && !desk.has("crm-page"));
 }
 
+/// On a large phone, a field is wider than its menu wants to be. The menu gets as wide, and so do its choices. In a low window,
+/// they scroll to the last one.
+#[test]
+fn the_choices_of_a_field_fill_its_menu() {
+    for height in [912.0, 330.0] {
+        let mut desk = Desk::new((420.0, height));
+        desk.go(Part::Deals);
+        desk.open("deals", "Alpine Outdoor shop");
+        let mut lines = (0..12).map(|at| format!("crm-details-line-{at}")).filter(|id| desk.has(id));
+        let stage = lines.find(|id| desk.text(id).contains("Stage")).expect("the stage of the deal");
+        desk.press(&stage);
+        desk.draw(&format!("crm-12-stage-{height}"));
+        let menu = desk.screen.layout_tree().scene().open_overlays().last().copied().expect("the menu is open");
+        let id = desk.surface.store().row::<DebugId>(menu.node).test_id().to_owned();
+        let anchor = desk.rect(id.strip_suffix("-menu").expect("the menu of an editor"));
+        assert_eq!((menu.origin_x, menu.width), (anchor.x, anchor.width), "in a window {height} high");
+        assert!(menu.origin_y >= 0.0 && menu.origin_y + menu.height <= height, "{menu:?} in a window {height} high");
+
+        let id = id.replace("-menu", "-list");
+        let (list, row) = (desk.rect(&id), desk.rect(&format!("{id}-0")));
+        let edge = list.x - desk.screen.layout_of(menu.node).expect("the menu").x;
+        assert!((1.0..12.0).contains(&edge), "{list:?} in {menu:?}");
+        assert_eq!([list.width, row.width], [menu.width - 2.0 * edge; 2], "in a window {height} high");
+        let node = desk.node(&id);
+        let (_, reach) = desk.screen.set_scroll_offset(desk.surface.store(), node, 0.0, f32::MAX);
+        assert_eq!(reach > 0.0, height < 400.0, "they scroll in a window {height} high");
+        desk.wait(4);
+        desk.draw(&format!("crm-12-stage-{height}-end"));
+        let last = desk.node(&format!("{id}-4"));
+        let last = desk.screen.layout_tree().scene().visual_rect_of(desk.surface.store(), last).expect("the last choice");
+        let end = menu.origin_y + menu.height;
+        assert!((end - 12.0..end).contains(&(last.y + last.height)), "{last:?} in {menu:?}");
+    }
+}
+
 /// People go down a list, open something, and come back to where they were.
 #[test]
 fn a_list_is_where_people_left_it() {

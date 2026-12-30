@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use nativeview_engine::ext::slot_registry::SlotRegistry;
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_layout::overlay::{FittedOverlay, OverlayLimits, Size};
 use nativeview_layout::{
     HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedTextStyle, SizeConstraints,
     StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
@@ -14,7 +15,6 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, RowPatchView, TableSet, Tab
 use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::rules::RuleSummaryMask;
 
-use crate::anchor::SubtreeRelayoutRequest;
 use crate::YogaUnavailableError;
 use crate::ffi::{
     YGConfigRef, YGNodeRef, nv_yg_config_free, nv_yg_config_new,
@@ -23,6 +23,7 @@ use crate::ffi::{
     nv_yg_node_set_fixed_size,
 };
 use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
+use crate::overlay_fit::YogaOverlayFit;
 use crate::responsive::{MAX_CONTAINER_PASSES, YogaResponsiveState, display_env_of};
 
 /// Real React Native Yoga C++20 implementation of [`StoreLayoutEngine`].
@@ -65,6 +66,8 @@ pub struct YogaLayoutEngine {
     pub(crate) top_layer: TopLayerIndex,
     /// Top-layer roots currently attached as direct Yoga children of `active_root`.
     pub(crate) hoisted_overlays: Vec<NodeId>,
+    /// The hoisted overlays that something has asked for, each with its limits and its size within them.
+    pub(crate) overlay_fits: Vec<YogaOverlayFit>,
     /// Set when `top_layer`'s hoisted set changed, so attachments are reconciled once.
     pub(crate) overlays_dirty: bool,
     /// Completed hoist re-attachment passes (regression guard against per-frame reconciles).
@@ -152,6 +155,7 @@ impl YogaLayoutEngine {
             layout_dirty: true,
             top_layer: TopLayerIndex::new(),
             hoisted_overlays: Vec::new(),
+            overlay_fits: Vec::new(),
             overlays_dirty: true,
             hoist_reconciles: 0,
             overlay_hoist_scratch: Vec::new(),
@@ -459,6 +463,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         if self.deferred_stretch_count > 0 {
             self.relayout_deferred_stretched_subtrees(store, viewport, interaction);
         }
+        self.refit_overlays(store, viewport, interaction);
         self.resolve_in_tree_anchors_with_scene(store, viewport, interaction, &|_| (0.0, 0.0), &[]);
         self.last_pass = Some(pass_key);
         if self.measurer_panicked.swap(false, Ordering::AcqRel) {
@@ -528,6 +533,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.resp.reset();
         self.top_layer.clear();
         self.hoisted_overlays.clear();
+        self.overlay_fits.clear();
         self.overlays_dirty = true;
         self.active_root = NodeId::ROOT;
         self.tree_seeded = false;
@@ -595,29 +601,24 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.cq_basis_of(id)
     }
 
-    fn relayout_overlay_with_size(
+    fn measure_overlay(
         &mut self,
         store: &NodeStore,
-        _root: NodeId,
         id: NodeId,
-        (known_w, known_h): (Option<f32>, Option<f32>),
-        viewport: Viewport,
+        limits: &OverlayLimits,
+        _interaction: Option<&InteractionTracker>,
+    ) -> Option<Size> {
+        self.measure_overlay_within(store, id, limits)
+    }
+
+    fn fit_overlay(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        limits: &OverlayLimits,
         interaction: Option<&InteractionTracker>,
-    ) -> Option<(f32, f32)> {
-        let cur = self.computed_rects.get(&id).copied()?;
-        self.relayout_subtree_with_size(
-            store,
-            SubtreeRelayoutRequest {
-                id,
-                origin_x: cur.x,
-                origin_y: cur.y,
-                known_w,
-                known_h,
-                viewport,
-                clear_min_max: false,
-            },
-            interaction,
-        )
+    ) -> Option<FittedOverlay> {
+        self.fit_overlay_within(store, id, limits, interaction)
     }
 
     fn has_in_tree_anchors(&self) -> bool {

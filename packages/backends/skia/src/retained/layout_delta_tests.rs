@@ -14,7 +14,7 @@ use nativeview_tables::tables::{
 
 use crate::SkiaBackend;
 
-fn assert_matches_full_resync(backend: &mut SkiaBackend, store: &NodeStore, label: &str) {
+pub(super) fn assert_matches_full_resync(backend: &mut SkiaBackend, store: &NodeStore, label: &str) {
     let inc_ops = backend.materialize_display_list().ops.clone();
     let saved = backend.scene.clone();
     backend.sync_full_scene(store);

@@ -69,7 +69,7 @@ pub fn HoverCardGroup(
 /// Touch contacts never open it by hover: use `open_on_click` or keyboard focus.
 ///
 /// Positioning is resolved automatically at runtime via `Overlay::anchor_id` (CSS Anchor
-/// Positioning / JS fallback on Web; `LaidOutScene::compute_resolved_overlay` across Skia and all
+/// Positioning / JS fallback on Web; `LaidOutScene::reconcile_overlays_with_transform` across Skia and all
 /// native hosts, including inline [`crate::TextSpan`] anchors). Pass `anchor_id` to anchor to an
 /// external node instead of the wrapped trigger; `anchor_rect` and `viewport` are purely optional
 /// overrides for deterministic SSR/headless clamping.

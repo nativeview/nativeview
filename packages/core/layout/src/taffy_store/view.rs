@@ -29,7 +29,7 @@ use crate::{
 use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
 use super::calc::CalcContext;
-use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
+use super::container::{anchor::overlay::OverlayFit, scope::{ActiveContainer, ContainerRecord, GenSlots}};
 use super::contents::BoxChildren;
 use super::flex1d::FlexScratch;
 use super::subgrid::SubgridScratch;
@@ -83,6 +83,9 @@ pub(super) struct LayoutView<'s> {
     pub(super) container_records: &'s mut GenSlots<ContainerRecord>,
     pub(super) anchor_fallbacks: Option<&'s GenSlots<ResolvedAnchorFallback>>,
     pub(super) boundary_records: Option<&'s mut GenSlots<BoundaryRecord>>,
+    pub(super) overlay_fits: Option<&'s mut Vec<OverlayFit>>,
+    /// The overlay that is computed with its final size, whatever its style says of it.
+    pub(super) sized_overlay: Option<taffy::NodeId>,
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
@@ -169,6 +172,7 @@ impl<'s> LayoutView<'s> {
         flags.set(StyleViewFlags::IS_ROOT, is_root);
         flags.set(StyleViewFlags::HOISTED, !is_root && self.top_layer.is_hoisted(id));
         flags.set(StyleViewFlags::ROOT_FILLS_VIEWPORT, self.root_fills_viewport);
+        flags.set(StyleViewFlags::IS_SIZED, self.sized_overlay == Some(n));
         flags.set(StyleViewFlags::RTL, self.resolved_rtl[i]);
         flags.set(StyleViewFlags::HAS_TRANSFORM, has_tf);
         flags.set(StyleViewFlags::LIST_ITEM, node_flags.contains(NodeStyleFlags::LIST_ITEM));
@@ -182,6 +186,13 @@ impl<'s> LayoutView<'s> {
             effective,
             flags,
         }
+    }
+
+    pub(super) fn compute_child(&mut self, n: taffy::NodeId, inputs: LayoutInput) -> LayoutOutput {
+        if (self.container_node_count > 0 || self.has_anchor_fallbacks) && self.is_out_of_flow_candidate(self.id_of(n)) {
+            return self.compute_out_of_flow_child(n, inputs);
+        }
+        self.compute_child_layout_inner(n, inputs)
     }
 
     #[inline]
@@ -551,12 +562,8 @@ impl LayoutPartialTree for LayoutView<'_> {
             return;
         }
         let i = ix(n);
-        self.boxes[i] = UnroundedBox {
-            x: layout.location.x,
-            y: layout.location.y,
-            w: layout.size.width,
-            h: layout.size.height,
-        };
+        let size = self.fitted_overlay_size(n).unwrap_or(layout.size);
+        self.boxes[i] = UnroundedBox { x: layout.location.x, y: layout.location.y, w: size.width, h: size.height };
         if let Some(edges) = self.box_edges.as_deref_mut() {
             let ov = layout.scrollable_overflow_rect.rect();
             edges[i] = ResolvedBoxEdges {
@@ -574,12 +581,7 @@ impl LayoutPartialTree for LayoutView<'_> {
             self.clear_hoisted_children(n);
             return compute_hidden_layout(self, n);
         }
-        if (self.container_node_count > 0 || self.has_anchor_fallbacks)
-            && self.is_out_of_flow_candidate(self.id_of(n))
-        {
-            return self.compute_out_of_flow_child(n, inputs);
-        }
-        self.compute_child_layout_inner(n, inputs)
+        if self.is_hoisted_overlay(n) { self.compute_overlay(n, inputs) } else { self.compute_child(n, inputs) }
     }
 }
 

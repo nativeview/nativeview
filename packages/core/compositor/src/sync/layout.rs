@@ -1,7 +1,7 @@
 //! O(changed) subtree-scoped incremental `LAYOUT` delta sync for [`super::CompositorScene`].
 
 use nativeview_abi::NodeId;
-use nativeview_layout::{InspectorHeatTracker, StackingNodeRole, StoreLayoutEngine};
+use nativeview_layout::{InspectorHeatTracker, LaidOutScene, StackingNodeRole, StoreLayoutEngine};
 use nativeview_store::ChangeSet;
 use nativeview_engine::semantics::is_subtree_closed_overlay;
 
@@ -18,6 +18,20 @@ use crate::property_tree::TF_SHOW_SCROLLBARS;
 use crate::{CompositorScene, SceneDirtyKind};
 
 impl CompositorScene {
+    /// The nodes with other corners, unless this scene has taken them over already.
+    pub(crate) fn take_corners<'a, L: StoreLayoutEngine>(&mut self, scene: &'a LaidOutScene<L>) -> &'a [NodeId] {
+        let [epoch, _] = scene.changed_epochs();
+        let is_known = core::mem::replace(&mut self.synced_changes[0], epoch) == epoch;
+        if is_known { &[] } else { scene.changed_concentric() }
+    }
+
+    /// The paragraphs that look different, unless this scene has taken them over already.
+    pub(crate) fn take_paragraphs<'a, L: StoreLayoutEngine>(&mut self, scene: &'a LaidOutScene<L>) -> &'a [NodeId] {
+        let [_, epoch] = scene.changed_epochs();
+        let is_known = core::mem::replace(&mut self.synced_changes[1], epoch) == epoch;
+        if is_known { &[] } else { scene.changed_paragraphs() }
+    }
+
     fn queue_touched_and_paragraphs<
         L: StoreLayoutEngine,
         H: CompositorFrameHooks,
@@ -45,14 +59,10 @@ impl CompositorScene {
                 mark(self, target);
             }
         }
-        for &id in env.layout_scene.changed_concentric() {
+        let (corners, paragraphs) = (self.take_corners(env.layout_scene), self.take_paragraphs(env.layout_scene));
+        for &id in corners.iter().chain(paragraphs) {
             if env.store.is_connected(id) {
                 mark(self, id);
-            }
-        }
-        for &pid in env.layout_scene.changed_paragraphs() {
-            if env.store.is_connected(pid) {
-                mark(self, pid);
             }
         }
         cur_touched

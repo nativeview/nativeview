@@ -6,7 +6,7 @@
 use nativeview_engine::FocusRecoveryResult;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::{
-    DebugId, Interaction, Responsive, Scroll, Transform as TransformTable,
+    DebugId, Interaction, Overlay, Responsive, Scroll, Transform as TransformTable,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -46,8 +46,9 @@ impl<L: StoreLayoutEngine> CommitHooks<L> for NoCommitHooks {}
 pub struct CommitOutcome {
     /// A layout pass ran (rects may have changed), including a focus-driven re-layout.
     pub layout_ran: bool,
-    /// `true` when `layout_ran` came solely from scroll-triggered in-tree anchor updates (no
-    /// layout pass, fallback relayout, focus relayout, or anchor/transform table mutation ran).
+    /// `true` when `layout_ran` came solely from scroll-triggered updates of in-tree anchors and of
+    /// overlays that have more or less room (no layout pass, fallback relayout, focus relayout, or
+    /// anchor/transform table mutation ran).
     pub scroll_only_anchor_update: bool,
     /// Deterministic focus recovery applied after overlays were reconciled.
     pub focus: FocusRecoveryResult,
@@ -98,6 +99,13 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     #[inline]
     pub fn unpublished_paragraphs(&self) -> &[NodeId] {
         self.paragraph_changes.unpublished()
+    }
+
+    /// The epochs of [`Self::changed_concentric`] and of [`Self::changed_paragraphs`]. Who has taken those over does not have to
+    /// do it again until there is another epoch.
+    #[inline]
+    pub fn changed_epochs(&self) -> [u64; 2] {
+        [self.concentric_changes.epoch(), self.paragraph_changes.epoch()]
     }
 
     /// Everything that has changed so far is in a published frame.
@@ -183,6 +191,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if ran {
             self.layout_epoch = self.layout_epoch.wrapping_add(1);
         }
+        self.after_boxes_changed(store, ran);
+        if !ran && self.scroll.last_top_spacers.is_empty() {
+            self.scroll.captured_anchors.clear();
+        }
+        self.last_layout_ran = ran;
+        ran
+    }
+
+    /// Cuts the texts again that are too long for their boxes, records those that look different, and forgets how far
+    /// containers with new boxes scroll.
+    pub(super) fn after_boxes_changed(&mut self, store: &NodeStore, ran: bool) {
         self.apply_text_overflow(store, ran);
         if let Some(paragraphs) = self.layout.paragraphs() {
             self.paragraph_changes.record(paragraphs.dirty_layout_paragraphs());
@@ -198,11 +217,51 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             resp_epoch,
             |id| cascade.display(store, id),
         );
-        if !ran && self.scroll.last_top_spacers.is_empty() {
-            self.scroll.captured_anchors.clear();
+    }
+
+    /// Clamps the scroll offsets once more after boxes have changed again. [`Self::last_reconciled_scroll_nodes`] keeps the
+    /// nodes of the time before.
+    pub(super) fn reconcile_scroll_offsets_again(&mut self, store: &NodeStore) {
+        let mut before = core::mem::take(&mut self.scroll.commit_changed);
+        before.clear();
+        before.extend_from_slice(&self.scroll.changed_scratch);
+        let _ = self.reconcile_scroll_offsets(store);
+        for &id in &before {
+            if !self.scroll.changed_scratch.contains(&id) {
+                self.scroll.changed_scratch.push(id);
+            }
         }
-        self.last_layout_ran = ran;
+        self.scroll.commit_changed = before;
+    }
+
+    /// Joins the changed rects of the engine with those of the passes before in this commit, which it forgets with every
+    /// pass. Returns what [`Self::changed_rects`] is from then on.
+    pub(super) fn join_changed_rects(&mut self) -> Option<bool> {
+        if self.commit_changed_override.is_none() {
+            self.commit_changed_rects.clear();
+        }
+        let is_exact = self.commit_changed_override != Some(false)
+            && self.layout.changed_rects().map(|changed| self.commit_changed_rects.extend(changed)).is_some();
+        self.commit_changed_override = Some(is_exact);
+        self.commit_changed_override
+    }
+
+    /// Another layout pass in the same commit.
+    fn recompute_layout_again(&mut self, store: &NodeStore) -> bool {
+        let before = self.join_changed_rects();
+        let ran = self.recompute_layout(store);
+        self.commit_changed_override = before;
+        self.join_changed_rects();
+        self.last_layout_ran = true;
         ran
+    }
+
+    /// Forgets the changed rects and scroll offsets of the last commit. A backend that has synced them calls this before it
+    /// follows a scroll or an animation between two commits, so that they are what those have changed.
+    pub fn clear_changed_rects(&mut self) {
+        self.commit_changed_override = None;
+        self.layout.clear_changed_rects();
+        self.scroll.changed_scratch.clear();
     }
 
     /// Applies one committed `ChangeSet` (empty on clean ticks): the only commit entry point.
@@ -223,11 +282,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.paragraph_changes.begin_commit();
         self.sync_changes(store, changes);
         let ran = self.recompute_layout(store);
+        let mut overlays_ran = ran && self.fit_opened_overlays(store, |id, b| hooks.resolve_transform(id, b));
         let _ = self.reconcile_scroll_offsets_if_needed(store, changes, ran);
         let hooks_dirty = hooks.after_layout(self, store, changes);
         // Offsets moved by layout clamping above or by wheel / physics input since the last
         // reconcile: anchored overlays and in-tree anchors follow them here, once.
-        let scrolled = self.scroll.take_moved();
+        let mut scrolled = self.scroll.take_moved();
         let non_scroll_anchor_trigger = ran
             || hooks_dirty
             || changes.table(TransformTable::slot()).is_some()
@@ -240,59 +300,46 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             });
             in_tree_anchors_ran = true;
         }
-        self.reconcile_overlays_if_needed(
+        overlays_ran |= self.reconcile_overlays_if_needed(
             store,
             changes,
             ran || scrolled || hooks_dirty,
             |id, b| hooks.resolve_transform(id, b),
         );
-        let mut fallback_layout_ran = false;
-        if self.overlays.take_fallback_needs_relayout() {
-            fallback_layout_ran = self.recompute_layout(store);
-            if fallback_layout_ran {
-                self.reconcile_overlays_with_transform(store, |id, b| hooks.resolve_transform(id, b));
-                let _ = self.overlays.take_fallback_needs_relayout();
+        let mut second_layout_ran = false;
+        if self.overlays.take_needs_layout() {
+            second_layout_ran = self.recompute_layout_again(store);
+            if second_layout_ran {
+                self.reconcile_scroll_offsets_again(store);
+                let _ = self.follow_anchors(store, |id, b| hooks.resolve_transform(id, b));
+                let _ = self.overlays.take_needs_layout();
             }
         }
-        let (focus, focus_layout_ran) =
-            self.reconcile_focus_after_commit(store, changes, ran || fallback_layout_ran);
+        let has_new_rects = ran || in_tree_anchors_ran || overlays_ran || second_layout_ran;
+        let (focus, focus_layout_ran) = self.reconcile_focus_after_commit(store, changes, has_new_rects);
         if focus_layout_ran {
-            // `last_reconciled_scroll_nodes` reports this commit's union of both scroll passes.
-            let scroll = &mut self.scroll;
-            scroll.commit_changed.clear();
-            scroll
-                .commit_changed
-                .extend_from_slice(&scroll.changed_scratch);
-            let _ = self.reconcile_scroll_offsets_if_needed(store, changes, true);
-            let scroll = &mut self.scroll;
-            for &id in &scroll.commit_changed {
-                if !scroll.changed_scratch.contains(&id) {
-                    scroll.changed_scratch.push(id);
-                }
-            }
-            self.reconcile_overlays_if_needed(store, changes, true, |id, b| {
-                hooks.resolve_transform(id, b)
-            });
-            let _ = self.overlays.take_fallback_needs_relayout();
+            self.reconcile_scroll_offsets_again(store);
+            let _ = self.follow_anchors(store, |id, b| hooks.resolve_transform(id, b));
+            let _ = self.overlays.take_needs_layout();
         } else if self.scroll.take_moved() {
-            if self.layout.has_in_tree_anchors() {
-                self.reconcile_in_tree_anchors_with_transform(store, |id, b| {
-                    hooks.resolve_transform(id, b)
-                });
-            }
-            self.reconcile_overlays_if_needed(store, changes, true, |id, b| {
-                hooks.resolve_transform(id, b)
-            });
-            let _ = self.overlays.take_fallback_needs_relayout();
+            scrolled = true;
+            in_tree_anchors_ran |= self.layout.has_in_tree_anchors();
+            overlays_ran |= self.follow_anchors(store, |id, b| hooks.resolve_transform(id, b));
+            let _ = self.overlays.take_needs_layout();
+        }
+        if self.commit_changed_override.is_some() {
+            self.join_changed_rects();
         }
         self.focus_policy.on_scene_commit(store);
         self.concentric_changes.end_commit();
         self.paragraph_changes.end_commit();
-        let layout_ran = ran || in_tree_anchors_ran || fallback_layout_ran || focus_layout_ran;
-        let scroll_only_anchor_update = in_tree_anchors_ran
+        let layout_ran = has_new_rects || in_tree_anchors_ran || overlays_ran || focus_layout_ran;
+        let has_other_overlays = overlays_ran && changes.table(Overlay::slot()).is_some();
+        let scroll_only_anchor_update = layout_ran
             && scrolled
             && !non_scroll_anchor_trigger
-            && !fallback_layout_ran
+            && !has_other_overlays
+            && !second_layout_ran
             && !focus_layout_ran;
         CommitOutcome {
             layout_ran,

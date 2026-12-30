@@ -46,7 +46,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     .set_scroll_offset_clamped(store, node_id, x, y)
             };
         if changed {
-            self.reconcile_overlays_if_open(store);
+            self.follow_scroll(store);
             self.update_scene_scroll(store, node_id, clamped_x, clamped_y);
         }
         (clamped_x, clamped_y)
@@ -157,7 +157,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             scrolled_containers,
         );
         if changed {
-            self.reconcile_overlays_if_open(store);
+            self.follow_scroll(store);
             for &(pid, cx, cy) in moved_buf[..moved_len].iter().chain(&moved_overflow) {
                 self.update_scene_scroll(store, pid, cx, cy);
             }
@@ -201,7 +201,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             scrolled_containers,
         );
         if changed {
-            self.reconcile_overlays_if_open(store);
+            self.follow_scroll(store);
             for &(pid, cx, cy) in moved_buf[..moved_len].iter().chain(&moved_overflow) {
                 self.update_scene_scroll(store, pid, cx, cy);
             }

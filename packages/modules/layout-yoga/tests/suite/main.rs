@@ -10,6 +10,7 @@ mod clipped_parity;
 mod containing_block;
 mod leaf_measure_hooks;
 mod measure_root;
+mod overlay_fit;
 mod paragraph;
 mod parity;
 mod parity_units;

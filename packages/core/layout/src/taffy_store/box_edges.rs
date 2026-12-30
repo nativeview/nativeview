@@ -15,6 +15,7 @@ use crate::{
     StoreLayoutEngine, SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 
+use crate::overlay::{FittedOverlay, OverlayLimits, Size};
 use super::container::scope::committed_container_env;
 use super::dry_run::InheritView;
 use super::{TaffyStoreLayout, gen_tag};
@@ -313,6 +314,7 @@ impl TaffyStoreLayout {
         self.container_records.release();
         self.boundary_records.release();
         self.dirty_boundaries.clear();
+        self.overlay_fits.clear();
         self.resolved_container_scope.release();
         self.anchor_fallbacks.release();
         self.overlay_anchor_fallbacks.clear();
@@ -604,24 +606,17 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::sync_overlay_anchor_fallbacks(self, store, overlays, interaction)
     }
 
-    fn relayout_overlay_with_size(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        id: NodeId,
-        known_size: (Option<f32>, Option<f32>),
-        viewport: Viewport,
-        interaction: Option<&InteractionTracker>,
-    ) -> Option<(f32, f32)> {
-        TaffyStoreLayout::relayout_overlay_with_size(
-            self,
-            store,
-            root,
-            id,
-            known_size,
-            viewport,
-            interaction,
-        )
+    fn measure_overlay(&mut self, store: &NodeStore, id: NodeId, limits: &OverlayLimits, interaction: Option<&InteractionTracker>) -> Option<Size> {
+        TaffyStoreLayout::measure_overlay(self, store, id, limits, interaction)
+    }
+
+    fn fit_overlay(&mut self, store: &NodeStore, id: NodeId, limits: &OverlayLimits, interaction: Option<&InteractionTracker>) -> Option<FittedOverlay> {
+        TaffyStoreLayout::fit_overlay(self, store, id, limits, interaction)
+    }
+
+    fn clear_changed_rects(&mut self) {
+        self.changed_rects.clear();
+        self.all_rects_changed = false;
     }
 
     fn has_in_tree_anchors(&self) -> bool {

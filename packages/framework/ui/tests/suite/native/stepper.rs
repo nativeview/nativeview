@@ -208,11 +208,12 @@ fn native_stepper_handles_events_dedup_commit_only_keys_disabled_web_and_skia() 
         nativeview_stepper_skia::register(skia.table_registry_mut());
         skia.set_viewport(
             SurfaceId::ROOT,
-            Viewport { width: 120.0, height: 48.0, scale_factor: 1.0 },
+            // The tooltip has room below the stepper. In a lower window it would be on it.
+            Viewport { width: 240.0, height: 96.0, scale_factor: 1.0 },
         );
         skia.commit(h.surface.store(), h.surface.last_changes())
             .expect("skia commit");
-        let mut surf = CpuSkiaSurface::new_with_scale(120, 48, 1.0).expect("cpu surface");
+        let mut surf = CpuSkiaSurface::new_with_scale(240, 96, 1.0).expect("cpu surface");
         let (scene, registry) = skia.scene_paint_parts();
         surf.render_scene_cached_with_plugins(
             scene,
@@ -221,7 +222,7 @@ fn native_stepper_handles_events_dedup_commit_only_keys_disabled_web_and_skia() 
             Some((h.surface.store(), registry)),
         )
         .expect("skia render");
-        let mut buf = PixelBuffer::new(120, 48);
+        let mut buf = PixelBuffer::new(240, 96);
         surf.copy_to_pixel_buffer(&mut buf).expect("readback");
         assert!(buf.get_rgb(12, 8).unwrap().0 > 200);
     }

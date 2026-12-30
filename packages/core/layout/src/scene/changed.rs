@@ -12,11 +12,14 @@ pub(crate) struct NodeSet {
 
 impl NodeSet {
     pub(crate) fn extend(&mut self, ids: &[NodeId]) {
+        // Room for all of them at once: the first frame has every node of the app.
+        let end = ids.iter().map(|id| id.index() + 1).max().unwrap_or(0);
+        if end > self.places.len() {
+            self.places.resize(end, 0);
+        }
+        self.nodes.reserve(ids.len());
         for &id in ids {
             let index = id.index();
-            if index >= self.places.len() {
-                self.places.resize(index + 1, 0);
-            }
             match self.places[index] {
                 0 => {
                     self.nodes.push(id);
@@ -48,6 +51,8 @@ pub(crate) struct Changed {
     since_commit: NodeSet,
     unpublished: NodeSet,
     is_committing: bool,
+    /// Grows with everything that is recorded, and never starts again.
+    epoch: u64,
 }
 
 impl Changed {
@@ -66,6 +71,7 @@ impl Changed {
         if ids.is_empty() {
             return;
         }
+        self.epoch += 1;
         self.unpublished.extend(ids);
         if self.is_committing { self.in_commit.extend(ids) } else { self.since_commit.extend(ids) }
     }
@@ -75,6 +81,12 @@ impl Changed {
     pub(crate) fn latest(&self) -> &[NodeId] {
         let since = self.since_commit.as_slice();
         if since.is_empty() { self.in_commit.as_slice() } else { since }
+    }
+
+    /// The same one as long as nothing was recorded.
+    #[inline]
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     /// What changed since [`Self::publish`].
@@ -160,6 +172,22 @@ mod tests {
         changed.record(&[a]);
         changed.end_commit();
         assert_eq!((changed.latest(), changed.unpublished()), (&[a][..], &[a, b, c, d][..]));
+    }
+
+    #[test]
+    fn the_epoch_says_whether_there_is_something_new() {
+        let mut store = NodeStore::new();
+        let [a] = nodes(&mut store);
+        let mut changed = Changed::default();
+        changed.record(&[a]);
+        let seen = changed.epoch();
+        changed.record(&[]);
+        changed.begin_commit();
+        changed.end_commit();
+        changed.reset();
+        assert_eq!(changed.epoch(), seen);
+        changed.record(&[a]);
+        assert_ne!(changed.epoch(), seen, "the same node has changed once more");
     }
 
     #[test]

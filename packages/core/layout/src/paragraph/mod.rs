@@ -538,14 +538,11 @@ impl ParagraphStore {
     }
 
     pub(super) fn reset_frame_deltas(&mut self) {
-        self.dirty_layout_paras.clear();
-        self.dirty_paint_paras.clear();
+        self.begin_step();
         self.box_to_inline.clear();
         self.inline_to_box.clear();
         self.dirty_paras.clear();
         Self::bump_epoch(&mut self.dirty_epoch, &mut self.dirty_stamp);
-        Self::bump_epoch(&mut self.paint_dirty_epoch, &mut self.paint_dirty_stamp);
-        Self::bump_epoch(&mut self.layout_dirty_epoch, &mut self.layout_dirty_stamp);
     }
 }
 

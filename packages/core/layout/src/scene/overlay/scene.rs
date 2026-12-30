@@ -1,23 +1,17 @@
 //! Top-layer floating [`Overlay`] reconciliation and visual-rect queries on [`LaidOutScene`].
 //!
 //! Resolves viewport-space top-layer origins for every hoisted `nv.overlay` root of the layout
-//! engine's [`crate::TopLayerIndex`] (anchored via `DebugId::id` through
-//! [`crate::overlay::compute_overlay_position`], or viewport-centered for unanchored modals)
-//! using reusable zero-alloc dense storage.
+//! engine's [`crate::TopLayerIndex`] using reusable zero-alloc dense storage. [`super::place`]
+//! resolves each of them.
 
-use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFallbackKind, AnchorSizeMatch, DebugId, Layout as NvLayout, Overlay, OverlayFlags,
-    OverlayLayer, Position as NvPosition, ResolvedAnchorFallback, Responsive,
+    DebugId, Layout as NvLayout, Overlay, Position as NvPosition, ResolvedAnchorFallback, Responsive,
     Transform as TransformTable,
 };
 use nativeview_tables::transform::Transform2D;
 
-use crate::overlay::{
-    PositionOptions, Rect, Size, Viewport as OverlayViewport, compute_overlay_position,
-};
 use crate::anchor::AnchorIndex;
 use crate::{MAX_TREE_DEPTH, StoreLayoutEngine};
 
@@ -42,8 +36,9 @@ pub struct OverlayState {
     /// Reusable buffer of `(anchor_node, visual_rect)` for `position: fixed` in-tree anchors.
     pub(crate) fixed_anchor_rects: Vec<(NodeId, LayoutRect)>,
     /// Set by `reconcile_overlays_with_transform` when a layout-affecting anchored-fallback rule
-    /// flipped on an overlay descendant and requires one localized re-layout pass.
-    pub(crate) fallback_needs_relayout: bool,
+    /// flipped on an overlay descendant, or something outside of an overlay has to follow its new
+    /// size: the commit runs another layout pass.
+    pub(crate) needs_layout: bool,
     /// Resolved anchor `NodeId`s for currently open anchored overlays (empty when only unanchored
     /// modals or zero overlays are open), enabling O(1) composite-frame gating.
     anchored_nodes: Vec<NodeId>,
@@ -118,7 +113,7 @@ impl OverlayState {
         self.anchor_index.clear();
         self.fallback_scratch.clear();
         self.fixed_anchor_rects.clear();
-        self.fallback_needs_relayout = false;
+        self.needs_layout = false;
         self.anchored_nodes.clear();
         self.bump_generation();
     }
@@ -184,8 +179,8 @@ impl OverlayState {
     }
 
     #[inline]
-    pub(crate) fn take_fallback_needs_relayout(&mut self) -> bool {
-        core::mem::replace(&mut self.fallback_needs_relayout, false)
+    pub(crate) fn take_needs_layout(&mut self) -> bool {
+        core::mem::take(&mut self.needs_layout)
     }
 }
 
@@ -233,23 +228,20 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Fast-path guard around [`Self::reconcile_overlays_with_transform`] for the commit
     /// pipeline: skips all work in `O(1)` when neither the hoisted set nor any overlay input
-    /// (`layout`, `scroll`, `transform`, `DebugId`, `Responsive`, tree structure) changed.
+    /// (`layout`, `scroll`, `transform`, `DebugId`, `Responsive`, tree structure) changed. Returns
+    /// whether the contents of an overlay were laid out again.
     pub(crate) fn reconcile_overlays_if_needed(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
         layout_or_scroll_changed: bool,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    ) {
+    ) -> bool {
         let top_layer = self.layout.top_layer();
         let top_layer_gen = top_layer.generation();
-        if top_layer.hoisted().is_empty() {
-            if !self.overlays.resolved.is_empty() {
-                self.overlays.clear_indices();
-                let _ = self.sync_overlay_anchor_fallbacks(store);
-            }
+        if top_layer.hoisted().is_empty() && self.overlays.resolved.is_empty() {
             self.overlays.top_layer_generation = top_layer_gen;
-            return;
+            return false;
         }
         if !layout_or_scroll_changed
             && self.overlays.top_layer_generation == top_layer_gen
@@ -261,60 +253,128 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             && changes.table(TransformTable::slot()).is_none()
             && changes.table(NvLayout::slot()).is_none()
         {
-            return;
+            return false;
         }
-        self.reconcile_overlays_with_transform(store, resolve_transform);
+        self.reconcile_overlays_with_transform(store, resolve_transform)
     }
 
-    /// Reconciles viewport-space top-layer coordinates for every hoisted overlay root of the
-    /// layout engine's [`crate::TopLayerIndex`], in its document paint order (O(1) fast-exit
-    /// when nothing is hoisted; zero heap allocations in steady state). Anchor visual rects are
-    /// read through `resolve_transform` so animated anchor transforms reposition anchored
-    /// overlays in lockstep (backends call this directly after scroll-only frames).
+    /// Gives an overlay that this commit has opened its room before the lists in it are scrolled: how far a request reaches
+    /// depends on it. Returns whether the contents of an overlay were laid out again.
+    pub(crate) fn fit_opened_overlays(
+        &mut self,
+        store: &NodeStore,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> bool {
+        let top_layer = self.layout.top_layer();
+        if top_layer.hoisted().is_empty() || top_layer.generation() == self.overlays.top_layer_generation {
+            return false;
+        }
+        self.resolve_overlays(store, resolve_transform, false)
+    }
+
+    /// Everything that is placed by another box follows it after a layout pass, a scroll or a step of an animation: the
+    /// boxes that are anchored in the tree, and the overlays. Returns like [`Self::reconcile_overlays_with_transform`].
+    pub fn follow_anchors(
+        &mut self,
+        store: &NodeStore,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+    ) -> bool {
+        self.reconcile_in_tree_anchors_with_transform(store, &resolve_transform);
+        self.reconcile_overlays_with_transform(store, &resolve_transform)
+    }
+
+    /// Reconciles the place and the size of every hoisted overlay root of the layout engine's
+    /// [`crate::TopLayerIndex`], in its document paint order (O(1) fast-exit when nothing is hoisted;
+    /// zero heap allocations in steady state). Anchor visual rects are read through
+    /// `resolve_transform` so animated anchor transforms reposition anchored overlays in lockstep.
+    ///
+    /// Returns whether the contents of an overlay were laid out again, because it has more or less
+    /// room or its anchor has another width. Backends that call this between two commits, after
+    /// scrolling or for an animation, call [`Self::clear_changed_rects`] before it, and sync
+    /// [`Self::changed_rects`] after it like those of a commit.
     pub fn reconcile_overlays_with_transform(
         &mut self,
         store: &NodeStore,
         resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    ) {
-        self.overlays.clear_indices();
+    ) -> bool {
         self.scroll.take_moved();
+        self.overlays.reconcile_count =
+            self.overlays.reconcile_count.wrapping_add(u64::from(!self.layout.top_layer().hoisted().is_empty()));
+        self.resolve_overlays(store, resolve_transform, true)
+    }
+
+    /// Resolves the overlays from the lowest to the topmost, so one that is anchored in another one finds it in place.
+    /// `clamps_scroll`: offsets that a list with more room does not reach any more are clamped.
+    fn resolve_overlays(
+        &mut self,
+        store: &NodeStore,
+        resolve_transform: impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
+        clamps_scroll: bool,
+    ) -> bool {
+        let had_overlays = !self.overlays.resolved.is_empty();
+        self.overlays.clear_indices();
         let top_layer = self.layout.top_layer();
         self.overlays.top_layer_generation = top_layer.generation();
         let hoisted_len = top_layer.hoisted().len();
         if hoisted_len == 0 {
-            return;
+            if had_overlays {
+                let _ = self.sync_overlay_anchor_fallbacks(store);
+            }
+            return false;
         }
         let any_anchored = top_layer.hoisted().iter().any(|&id| {
             store
                 .try_row::<Overlay>(id)
                 .is_some_and(|ov| !ov.anchor_id().is_empty())
         });
-        self.overlays.reconcile_count = self.overlays.reconcile_count.wrapping_add(1);
 
         let mut anchor_index = core::mem::take(&mut self.overlays.anchor_index);
         if any_anchored {
             anchor_index.rebuild_named(store);
         }
 
+        let mut is_laid_out = false;
         for i in 0..hoisted_len {
             let id = self.layout.top_layer().hoisted()[i];
             let Some(ov) = store.try_row::<Overlay>(id) else {
                 continue;
             };
-            let ro =
-                self.compute_resolved_overlay(store, id, ov, &mut anchor_index, &resolve_transform);
+            let (ro, fitted) =
+                self.resolve_overlay(store, id, ov, &mut anchor_index, &resolve_transform);
             if !ro.anchor.is_null() && !self.overlays.anchored_nodes.contains(&ro.anchor) {
                 self.overlays.anchored_nodes.push(ro.anchor);
             }
             let slot_idx = self.overlays.resolved.len() as u32;
             self.overlays.resolved.push(ro);
             self.overlays.set_index(id, slot_idx);
+            self.overlays.needs_layout |= fitted.needs_pass;
+            if fitted.is_laid_out {
+                is_laid_out = true;
+                self.follow_overlay_layout(store, clamps_scroll);
+                if self.layout.has_in_tree_anchors() {
+                    self.overlays.anchor_index = anchor_index;
+                    self.reconcile_in_tree_anchors_with_transform(store, &resolve_transform);
+                    anchor_index = core::mem::take(&mut self.overlays.anchor_index);
+                }
+            }
         }
         self.overlays.topmost_modal = topmost_modal_index(&self.overlays.resolved).map(|i| i as u32);
         self.overlays.bump_generation();
         self.overlays.anchor_index = anchor_index;
         if self.sync_overlay_anchor_fallbacks(store) {
-            self.overlays.fallback_needs_relayout = true;
+            self.overlays.needs_layout = true;
+        }
+        is_laid_out
+    }
+
+    /// Everything that depends on boxes follows those of an overlay that was laid out again, as after a pass.
+    fn follow_overlay_layout(&mut self, store: &NodeStore, clamps_scroll: bool) {
+        self.layout_epoch = self.layout_epoch.wrapping_add(1);
+        self.last_layout_ran = true;
+        self.concentric_changes.record(self.layout.changed_concentric());
+        self.after_boxes_changed(store, true);
+        if clamps_scroll {
+            self.reconcile_scroll_offsets_again(store);
         }
     }
 
@@ -400,240 +460,5 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 .sync_overlay_anchor_fallbacks(store, &scratch, Some(&self.interaction));
         self.overlays.fallback_scratch = scratch;
         needs_relayout
-    }
-
-    fn compute_resolved_overlay(
-        &mut self,
-        store: &NodeStore,
-        id: NodeId,
-        ov: nativeview_tables::tables::OverlayRef<'_>,
-        anchor_index: &mut AnchorIndex,
-        resolve_transform: &impl Fn(NodeId, Option<Transform2D>) -> Option<Transform2D>,
-    ) -> ResolvedOverlay {
-        let base_rect = self.layout.layout_of(id).unwrap_or_default();
-        let opts = ov.options();
-        let layer = ov.layer();
-        let presentation = ov.presentation();
-        let is_modal = layer == OverlayLayer::Modal;
-        let has_backdrop_scrim = is_modal || opts.contains(OverlayFlags::BACKDROP_SCRIM);
-        let light_dismiss = opts.light_dismiss_on(layer);
-        let close_on_escape = opts.closes_on_escape();
-        let backdrop_color = ColorRgba::from(ov.backdrop_color());
-        let pad = if ov.viewport_padding_px().is_finite() {
-            ov.viewport_padding_px().max(0.0)
-        } else {
-            0.0
-        };
-        let vp_w = if self.viewport.width.is_finite() {
-            self.viewport.width.max(0.0)
-        } else {
-            0.0
-        };
-        let vp_h = if self.viewport.height.is_finite() {
-            self.viewport.height.max(0.0)
-        } else {
-            0.0
-        };
-
-        let anchor_id = ov.anchor_id();
-        let anchor = anchor_index.lookup_scoped(store, id, anchor_id, true);
-        if let Some(aid) = anchor
-            && let Some(ar) = self.visual_rect_of_with_transform(store, aid, resolve_transform)
-        {
-            let auto_size = opts.contains(OverlayFlags::AUTO_SIZE);
-            let size_match = ov.size_match();
-            let pos_opts = PositionOptions {
-                placement: ov.placement(),
-                offset: ov.offset_px(),
-                viewport_padding: pad,
-                flip: opts.contains(OverlayFlags::FLIP),
-                shift: opts.contains(OverlayFlags::SHIFT),
-                auto_size,
-                fallback_placements: Vec::new(),
-            };
-            let vp_max_w = (vp_w - 2.0 * pad).max(0.0);
-            let vp_max_h = (vp_h - 2.0 * pad).max(0.0);
-            let mut effective_base_w = if size_match.matches_width() {
-                ar.width
-            } else if auto_size {
-                base_rect.width.max(ar.width)
-            } else {
-                base_rect.width
-            };
-            let mut effective_base_h = if size_match.matches_height() {
-                ar.height
-            } else {
-                base_rect.height
-            };
-            if pos_opts.shift || auto_size {
-                effective_base_w = effective_base_w.min(vp_max_w);
-                effective_base_h = effective_base_h.min(vp_max_h);
-            }
-            if size_match != AnchorSizeMatch::None {
-                let kw = size_match.matches_width().then_some(effective_base_w);
-                let kh = size_match.matches_height().then_some(effective_base_h);
-                let w_diff = kw.is_some_and(|w| (w - base_rect.width).abs() > 1e-3);
-                let h_diff = kh.is_some_and(|h| (h - base_rect.height).abs() > 1e-3);
-                if (w_diff || h_diff)
-                    && let Some((rw, rh)) = self.layout.relayout_overlay_with_size(
-                        store,
-                        NodeId::ROOT,
-                        id,
-                        (kw, kh),
-                        self.viewport,
-                        Some(&self.interaction),
-                    )
-                {
-                    effective_base_w = rw;
-                    effective_base_h = rh;
-                    if pos_opts.shift || auto_size {
-                        effective_base_w = effective_base_w.min(vp_max_w);
-                        effective_base_h = effective_base_h.min(vp_max_h);
-                    }
-                }
-            }
-            let computed = compute_overlay_position(
-                Rect::new(ar.x, ar.y, ar.width, ar.height),
-                Size::new(effective_base_w, effective_base_h),
-                OverlayViewport::new(vp_w, vp_h),
-                &pos_opts,
-            );
-            let width = computed
-                .max_width
-                .map_or(effective_base_w, |mw| effective_base_w.min(mw));
-            let height = computed
-                .max_height
-                .map_or(effective_base_h, |mh| effective_base_h.min(mh));
-            return ResolvedOverlay {
-                node: id,
-                origin_x: computed.x,
-                origin_y: computed.y,
-                width,
-                height,
-                placement: computed.placement,
-                layer,
-                presentation,
-                is_modal,
-                has_backdrop_scrim,
-                light_dismiss,
-                close_on_escape,
-                backdrop_color,
-                anchor: aid,
-                fallback: computed.fallback,
-            };
-        }
-
-        // Unanchored overlay: center modals when no explicit inset overrides are set; resolve
-        // explicit viewport insets (`inset_bottom: 0`, `inset_left: 0`, `inset_right: 0`, …)
-        // directly against the viewport so bottom sheets & corner overlays dock identically to Web.
-        let l = self.style_cascade().overlay_box_layout(store, id);
-        let (cq_w, cq_h) = {
-            let (cw, ch) = self.layout.committed_cq_basis(id);
-            (
-                if cw > 0.0 { cw } else { vp_w },
-                if ch > 0.0 { ch } else { vp_h },
-            )
-        };
-        let resolve_len = |len: nativeview_store::Length, ref_size: f32| -> Option<f32> {
-            len.resolve_with_container(ref_size, cq_w, cq_h)
-                .filter(|v| v.is_finite())
-        };
-        let (inset_top, inset_right, inset_bottom, inset_left) = (
-            resolve_len(l.inset_top, vp_h),
-            resolve_len(l.inset_right, vp_w),
-            resolve_len(l.inset_bottom, vp_h),
-            resolve_len(l.inset_left, vp_w),
-        );
-        let has_explicit_inset = inset_top.is_some()
-            || inset_right.is_some()
-            || inset_bottom.is_some()
-            || inset_left.is_some();
-
-        let mut w = (l.width.is_percent() || l.width.is_container_relative())
-            .then(|| resolve_len(l.width, vp_w))
-            .flatten()
-            .map_or(base_rect.width, |pw| pw.max(0.0));
-        let mut h = (l.height.is_percent() || l.height.is_container_relative())
-            .then(|| resolve_len(l.height, vp_h))
-            .flatten()
-            .map_or(base_rect.height, |ph| ph.max(0.0));
-        if has_explicit_inset {
-            if let (Some(lv), Some(rv)) = (inset_left, inset_right)
-                && l.width.is_auto()
-            {
-                w = (vp_w - lv - rv).max(0.0);
-            }
-            if let (Some(tv), Some(bv)) = (inset_top, inset_bottom)
-                && l.height.is_auto()
-            {
-                h = (vp_h - tv - bv).max(0.0);
-            }
-        }
-        if let Some(min_w) = resolve_len(l.min_width, vp_w) {
-            w = w.max(min_w.max(0.0));
-        }
-        if let Some(max_w) = resolve_len(l.max_width, vp_w) {
-            w = w.min(max_w.max(0.0));
-        }
-        if let Some(min_h) = resolve_len(l.min_height, vp_h) {
-            h = h.max(min_h.max(0.0));
-        }
-        if let Some(max_h) = resolve_len(l.max_height, vp_h) {
-            h = h.min(max_h.max(0.0));
-        }
-        if opts.contains(OverlayFlags::AUTO_SIZE)
-            || opts.contains(OverlayFlags::SHIFT)
-            || (is_modal && !has_explicit_inset)
-        {
-            w = w.min((vp_w - 2.0 * pad).max(0.0));
-            h = h.min((vp_h - 2.0 * pad).max(0.0));
-        }
-        let (mut ox, mut oy) = if has_explicit_inset {
-            let x = if let Some(lv) = inset_left {
-                lv
-            } else if let Some(rv) = inset_right {
-                vp_w - rv - w
-            } else {
-                base_rect.x
-            };
-            let y = if let Some(tv) = inset_top {
-                tv
-            } else if let Some(bv) = inset_bottom {
-                vp_h - bv - h
-            } else {
-                base_rect.y
-            };
-            (x, y)
-        } else if is_modal {
-            (((vp_w - w) * 0.5).max(pad), ((vp_h - h) * 0.5).max(pad))
-        } else {
-            (base_rect.x, base_rect.y)
-        };
-        if opts.contains(OverlayFlags::SHIFT) {
-            let max_x = (vp_w - pad - w).max(pad);
-            let max_y = (vp_h - pad - h).max(pad);
-            ox = ox.clamp(pad, max_x);
-            oy = oy.clamp(pad, max_y);
-        }
-        ResolvedOverlay {
-            node: id,
-            origin_x: ox,
-            origin_y: oy,
-            width: w,
-            height: h,
-            placement: ov.placement(),
-            layer,
-            presentation,
-            is_modal,
-            has_backdrop_scrim,
-            light_dismiss,
-            close_on_escape,
-            backdrop_color,
-            anchor: anchor.unwrap_or(NodeId::NULL),
-            fallback: ResolvedAnchorFallback::new(
-                AnchorFallbackKind::None,
-                Some(ov.placement().side()),
-            ),
-        }
     }
 }

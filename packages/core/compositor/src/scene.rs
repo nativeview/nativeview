@@ -101,6 +101,8 @@ pub struct CompositorScene {
     pub(crate) promoted: Vec<NodeId>,
     pub(crate) stacking_store_key: (u64, u64),
     pub(crate) last_responsive_epoch: u64,
+    /// The [`nativeview_layout::LaidOutScene::changed_epochs`] of the corners and the texts that this scene has.
+    pub(crate) synced_changes: [u64; 2],
     pub(crate) last_top_layer_gen: u64,
     pub(crate) stats: SceneSyncStats,
     pub(crate) walk_scratch: Vec<WalkFrame>,
@@ -145,6 +147,7 @@ impl CompositorScene {
             promoted: Vec::new(),
             stacking_store_key: (0, 0),
             last_responsive_epoch: 0,
+            synced_changes: [0; 2],
             last_top_layer_gen: 0,
             stats: SceneSyncStats::default(),
             walk_scratch: Vec::new(),
@@ -481,7 +484,7 @@ impl CompositorScene {
         {
             kind = SceneDirtyKind::LayoutOrTree;
         } else if (!plugin_dirty_nodes.is_empty()
-            || !env.layout_scene.changed_concentric().is_empty())
+            || env.layout_scene.changed_epochs()[0] != self.synced_changes[0])
             && matches!(kind, SceneDirtyKind::None | SceneDirtyKind::CompositeOnly)
         {
             kind = SceneDirtyKind::PaintOnly;

@@ -287,3 +287,96 @@ fn a_never_published_view_still_carries_every_fact() {
         }
     }
 }
+
+/// `(x, y, width, height)` of `node` in the published frame.
+fn published_rect(rt: &SurfaceRuntime, node: NodeId) -> (f32, f32, f32, f32) {
+    let guard = rt.acquire_scene().expect("acquire");
+    let v = guard.view();
+    assert!(node.index() < v.node_capacity as usize && !v.rects.is_null());
+    // SAFETY: reader lock held; the runtime guarantees `node_capacity` rects.
+    let rect = unsafe { std::slice::from_raw_parts(v.rects, v.node_capacity as usize) }[node.index()];
+    (rect.x, rect.y, rect.width, rect.height)
+}
+
+/// A menu that gets another size while a page scrolls, without any change of the app, is published with its contents.
+#[test]
+fn the_contents_of_a_menu_are_published_as_large_as_the_menu() {
+    const WINDOW: f32 = 300.0;
+    let mut rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: WINDOW, height: WINDOW, scale_factor: 1.0 })
+        .build();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (page, anchor, menu, list, row) = {
+        let mut tx = store.tx();
+        let [page, spacer, anchor, filler, menu, list, row] = core::array::from_fn(|_| tx.create());
+        tx.edit::<Layout>(page)
+            .width(Length::points(WINDOW))
+            .height(Length::points(WINDOW))
+            .flex_direction(FlexDirection::Column);
+        tx.edit::<Visual>(page).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(page);
+        for (node, width, height) in [(spacer, 10.0, 200.0), (anchor, 252.0, 36.0), (filler, 10.0, 600.0)] {
+            tx.edit::<Layout>(node).width(Length::points(width)).height(Length::points(height)).flex_shrink(0.0);
+        }
+        tx.edit::<DebugId>(anchor).id("stage");
+        tx.edit::<Layout>(menu).flex_direction(FlexDirection::Column);
+        tx.edit::<Overlay>(menu)
+            .layer(OverlayLayer::Menu)
+            .anchor_id("stage")
+            .placement(OverlayPlacement::BottomStart)
+            .offset_px(4.0)
+            .viewport_padding_px(8.0)
+            .options(OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT | OverlayFlags::AUTO_SIZE);
+        tx.edit::<Layout>(list).flex_direction(FlexDirection::Column).min_height(Length::points(0.0));
+        tx.edit::<Visual>(list).overflow_y(Overflow::Scroll);
+        tx.edit::<Scroll>(list);
+        tx.edit::<Layout>(row).min_width(Length::points(232.0)).height(Length::points(128.0)).flex_shrink(0.0);
+        tx.set_children(list, &[row]);
+        tx.set_children(menu, &[list]);
+        tx.set_children(page, &[spacer, anchor, filler]);
+        tx.set_children(NodeId::ROOT, &[page, menu]);
+        tx.commit_into(&mut changes);
+        (page, anchor, menu, list, row)
+    };
+    let mut enc = WireEncoder::default();
+    let mut buf = Vec::new();
+    enc.encode(&store, &changes, &mut buf);
+    rt.submit_nv02(&buf).expect("submit");
+
+    // The painted menu, the list in it, and the row in the list have the width of the anchor, and the room there is.
+    let check = |rt: &SurfaceRuntime, y: f32, height: f32| {
+        let (_, overlays, moved) = read_overlays(rt);
+        let [overlay] = overlays[..] else { panic!("one overlay: {overlays:?}") };
+        assert_eq!((overlay.node_id, overlay.y, overlay.width, overlay.height), (menu, y, 252.0, height));
+        let (_, _, width, list_height) = published_rect(rt, list);
+        assert_eq!((width, list_height), (252.0, height), "the list");
+        let (_, _, width, row_height) = published_rect(rt, row);
+        assert_eq!((width, row_height), (252.0, 128.0), "the row");
+        moved
+    };
+    let _ = check(&rt, 200.0 - 4.0 - 128.0, 128.0);
+    for (by, y, height) in [(60.0, 8.0, 128.0), (10.0, 170.0, 122.0), (5.0, 165.0, 127.0), (15.0, 150.0, 128.0)] {
+        rt.scroll_by(page, 0.0, by).expect("scroll_by");
+        assert!(rt.tick(0.0).expect("tick after scrolling"));
+        let moved = check(&rt, y, height);
+        // Hosts move and resize what is in this list only.
+        if height != 128.0 {
+            assert!(moved.contains(&(list.index() as u32)), "the list is in {moved:?}");
+        }
+        assert!(!moved.contains(&(row.index() as u32)), "the row stays as it is: {moved:?}");
+    }
+
+    // The anchor gets wider and narrower: the row has to follow.
+    for width in [280.0, 252.0] {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(anchor).width(Length::points(width));
+        tx.commit_into(&mut changes);
+        buf.clear();
+        enc.encode(&store, &changes, &mut buf);
+        rt.submit_nv02(&buf).expect("submit");
+        let (_, overlays, moved) = read_overlays(&rt);
+        assert_eq!((overlays[0].width, published_rect(&rt, row).2), (width, width));
+        assert!(moved.contains(&(row.index() as u32)), "the row is in {moved:?}");
+    }
+}

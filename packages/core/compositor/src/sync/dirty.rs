@@ -40,7 +40,11 @@ impl CompositorScene {
         nodes: &[NodeId],
         mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) {
-        if !self.initialized || (nodes.is_empty() && env.layout_scene.changed_concentric().is_empty()) {
+        if !self.initialized {
+            return;
+        }
+        let corners = self.take_corners(env.layout_scene);
+        if nodes.is_empty() && corners.is_empty() {
             return;
         }
         let mut damage = DamageRegion::empty();
@@ -52,7 +56,7 @@ impl CompositorScene {
                 self.enqueue_dirty_with_divide_children(env.store, target);
             }
         }
-        for &id in env.layout_scene.changed_concentric() {
+        for &id in corners {
             if env.store.is_connected(id) { self.enqueue_dirty(id); }
         }
         if self.has_display_none_transition(env) {
@@ -102,13 +106,14 @@ impl CompositorScene {
         damage: &mut DamageRegion,
     ) {
         self.begin_dirty_queue();
+        let (corners, paragraphs) = (self.take_corners(env.layout_scene), self.take_paragraphs(env.layout_scene));
 
         for id in changes
             .touched
             .iter()
             .copied()
             .chain(plugin_dirty_nodes.iter().copied())
-            .chain(env.layout_scene.changed_concentric().iter().copied())
+            .chain(corners.iter().copied())
         {
             if env.store.is_connected(id)
                 && let Some(target) = lift_inline_to_paragraph(env, id)
@@ -116,7 +121,7 @@ impl CompositorScene {
                 self.enqueue_dirty_with_divide_children(env.store, target);
             }
         }
-        for &pid in env.layout_scene.changed_paragraphs() {
+        for &pid in paragraphs {
             if env.store.is_connected(pid) {
                 self.enqueue_dirty(pid);
             }

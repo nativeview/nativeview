@@ -443,6 +443,8 @@ impl DryRunScratch {
             container_records: &mut self.container_records,
             anchor_fallbacks: None,
             boundary_records: None,
+            overlay_fits: None,
+            sized_overlay: None,
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: inherit.resp_memo_slot,

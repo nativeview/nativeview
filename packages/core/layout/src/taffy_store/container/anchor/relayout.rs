@@ -1,5 +1,5 @@
-//! Localized anchored-subtree relayout, overlay `size_match` relayout, and `@container
-//! anchored(fallback: ...)` propagation & cleanup for [`TaffyStoreLayout`].
+//! Localized anchored-subtree relayout, and `@container anchored(fallback: ...)` propagation & cleanup for
+//! [`TaffyStoreLayout`].
 
 use std::cell::RefCell;
 
@@ -18,7 +18,7 @@ use super::super::scope::{
     ActiveContainer, ContainerScope, enclosing_anchor_fallback, scope_with_anchors,
 };
 use super::super::super::TaffyStoreLayout;
-use super::super::super::view::LayoutView;
+use super::super::super::view::{LayoutView, tid_from_nv};
 
 #[inline]
 fn resolve_constraint(
@@ -125,54 +125,6 @@ impl TaffyStoreLayout {
             None
         };
         (kw, kh)
-    }
-
-    /// Re-lays out a hoisted overlay subtree `id` with matched anchor dimensions
-    /// `known_size = (known_w, known_h)` (clamped by `id`'s `min_*`/`max_*`), updating `id` and
-    /// all its children's committed rects.
-    pub(crate) fn relayout_overlay_with_size(
-        &mut self,
-        store: &NodeStore,
-        root: NodeId,
-        id: NodeId,
-        known_size: (Option<f32>, Option<f32>),
-        viewport: Viewport,
-        interaction: Option<&InteractionTracker>,
-    ) -> Option<(f32, f32)> {
-        if !store.is_live(id) || !self.has_valid_rect(id) {
-            return None;
-        }
-        let (known_w, known_h) = known_size;
-        let size_match = match (known_w.is_some(), known_h.is_some()) {
-            (true, true) => AnchorSizeMatch::Both,
-            (true, false) => AnchorSizeMatch::Width,
-            (false, true) => AnchorSizeMatch::Height,
-            (false, false) => return None,
-        };
-        let clamped =
-            self.clamp_matched_size(store, id, size_match, known_w, known_h, viewport);
-        let cur = self.rects[id.index()];
-        let (out_w, out_h) = self.compute_anchored_subtree_layout(
-            store,
-            root,
-            id,
-            clamped,
-            viewport,
-            interaction,
-        );
-        self.commit_anchored_subtree_round(
-            store,
-            root,
-            id,
-            LayoutRect {
-                x: cur.x,
-                y: cur.y,
-                width: out_w,
-                height: out_h,
-            },
-            interaction,
-        );
-        Some((out_w, out_h))
     }
 
     /// Syncs top-layer overlay [`ResolvedAnchorFallback`] values from `LaidOutScene::overlays`
@@ -391,6 +343,46 @@ impl TaffyStoreLayout {
         interaction: Option<&InteractionTracker>,
     ) -> (f32, f32) {
         let (known_w, known_h) = known_size;
+        let inputs = LayoutInput {
+            run_mode: RunMode::PerformLayout,
+            sizing_mode: SizingMode::InherentSize,
+            axis: RequestedAxis::Both,
+            known_dimensions: TaffySize {
+                width: known_w,
+                height: known_h,
+            },
+            known_dimensions_are_definite: TaffySize {
+                width: known_w.is_some(),
+                height: known_h.is_some(),
+            },
+            parent_size: TaffySize {
+                width: Some(viewport.width),
+                height: Some(viewport.height),
+            },
+            available_space: TaffySize {
+                width: AvailableSpace::Definite(known_w.unwrap_or(viewport.width)),
+                height: AvailableSpace::Definite(known_h.unwrap_or(viewport.height)),
+            },
+            vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
+        };
+        self.caches[id.index()].clear();
+        self.with_subtree_view(store, root, id, viewport, interaction, |view| {
+            let out = view.compute_child_layout_inner(tid_from_nv(id), inputs);
+            (out.size.width, out.size.height)
+        })
+    }
+
+    /// Runs `run` on the committed tree to lay out or to measure the box `id` alone, under the container scope of its
+    /// flat-tree ancestors.
+    pub(super) fn with_subtree_view<R>(
+        &mut self,
+        store: &NodeStore,
+        root: NodeId,
+        id: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+        run: impl FnOnce(&mut LayoutView<'_>) -> R,
+    ) -> R {
         let enclosing = if self.container_node_count > 0 || self.has_anchor_fallbacks {
             scope_with_anchors(
                 store,
@@ -401,7 +393,6 @@ impl TaffyStoreLayout {
         } else {
             ContainerScope::default()
         };
-        self.caches[id.index()].clear();
         self.flex_scratch.clear();
         self.subgrid_scratch.clear();
         let calc_scratch = self.calc_scratch.get_mut();
@@ -433,7 +424,9 @@ impl TaffyStoreLayout {
             cached_env_hash: &mut self.cached_env_hash,
             container_records: &mut self.container_records,
             anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
-            boundary_records: None,
+            boundary_records: (self.boundary_candidate_count > 0).then_some(&mut self.boundary_records),
+            overlay_fits: Some(&mut self.overlay_fits),
+            sized_overlay: None,
             active_container: ActiveContainer::detached(enclosing),
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,
@@ -460,30 +453,7 @@ impl TaffyStoreLayout {
             #[cfg(test)]
             flex1d_hits: &mut self.flex1d_hits,
         };
-        let inputs = LayoutInput {
-            run_mode: RunMode::PerformLayout,
-            sizing_mode: SizingMode::InherentSize,
-            axis: RequestedAxis::Both,
-            known_dimensions: TaffySize {
-                width: known_w,
-                height: known_h,
-            },
-            known_dimensions_are_definite: TaffySize {
-                width: known_w.is_some(),
-                height: known_h.is_some(),
-            },
-            parent_size: TaffySize {
-                width: Some(viewport.width),
-                height: Some(viewport.height),
-            },
-            available_space: TaffySize {
-                width: AvailableSpace::Definite(known_w.unwrap_or(viewport.width)),
-                height: AvailableSpace::Definite(known_h.unwrap_or(viewport.height)),
-            },
-            vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
-        };
-        let out = view.compute_child_layout_inner(taffy::NodeId::from(id.index() as u64), inputs);
-        (out.size.width, out.size.height)
+        run(&mut view)
     }
 
     pub(super) fn commit_anchored_subtree_round(

@@ -16,6 +16,7 @@ use nativeview_tables::media::{ConditionalTier, MediaEnv};
 use nativeview_tables::shape::RectShape;
 use nativeview_tables::tables::ResolvedAnchorFallback;
 
+use crate::overlay::{FittedOverlay, OverlayLimits, OwnSize, Size};
 use crate::{LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, TextMeasurer, TopLayerIndex};
 
 /// Direct `NodeStore` layout engine trait implemented by `TaffyStoreLayout` (behind `feature = "taffy"`), real
@@ -286,21 +287,36 @@ pub trait StoreLayoutEngine: Send {
         false
     }
 
-    /// Re-lays out a hoisted overlay subtree `id` constrained to matched dimensions
-    /// `known_size = (known_w, known_h)` (for `Overlay::size_match`), returning the resolved
-    /// `(width, height)` so overlay children (`width: 100%` rows, wrapped text) lay out at the
-    /// matched size.
-    fn relayout_overlay_with_size(
+    /// The size that the hoisted overlay `id` would have within `limits` ([`OverlayLimits::fit`]). It does not depend on
+    /// the limits that it has, and nothing is laid out. `None` without a box.
+    fn measure_overlay(
         &mut self,
         _store: &NodeStore,
-        _root: NodeId,
-        _id: NodeId,
-        _known_size: (Option<f32>, Option<f32>),
-        _viewport: Viewport,
+        id: NodeId,
+        limits: &OverlayLimits,
         _interaction: Option<&InteractionTracker>,
-    ) -> Option<(f32, f32)> {
-        None
+    ) -> Option<Size> {
+        let rect = self.layout_of(id)?;
+        Some(limits.fit(&OwnSize::from(Size::new(rect.width, rect.height)), |_| rect.height))
     }
+
+    /// Holds the hoisted overlay `id` within `limits` from now on, in every pass. If it has another size there, its contents
+    /// are laid out again at once, and their nodes are added to [`Self::changed_rects`]. `None` without a box.
+    ///
+    /// An engine that lays overlays out at their own size only leaves the contents as they are.
+    fn fit_overlay(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        limits: &OverlayLimits,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<FittedOverlay> {
+        let size = self.measure_overlay(store, id, limits, interaction)?;
+        Some(FittedOverlay { size, ..FittedOverlay::default() })
+    }
+
+    /// Empties [`Self::changed_rects`], for what is laid out between two passes.
+    fn clear_changed_rects(&mut self) {}
 
     /// Returns `true` when the engine has live or previously active in-tree anchored nodes
     /// (`Responsive::anchor_target`). O(1) gate for scene-level scroll/transform reconciliation.
@@ -504,16 +520,28 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
         (**self).sync_overlay_anchor_fallbacks(store, overlays, interaction)
     }
 
-    fn relayout_overlay_with_size(
+    fn measure_overlay(
         &mut self,
         store: &NodeStore,
-        root: NodeId,
         id: NodeId,
-        known_size: (Option<f32>, Option<f32>),
-        viewport: Viewport,
+        limits: &OverlayLimits,
         interaction: Option<&InteractionTracker>,
-    ) -> Option<(f32, f32)> {
-        (**self).relayout_overlay_with_size(store, root, id, known_size, viewport, interaction)
+    ) -> Option<Size> {
+        (**self).measure_overlay(store, id, limits, interaction)
+    }
+
+    fn fit_overlay(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        limits: &OverlayLimits,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<FittedOverlay> {
+        (**self).fit_overlay(store, id, limits, interaction)
+    }
+
+    fn clear_changed_rects(&mut self) {
+        (**self).clear_changed_rects();
     }
 
     fn has_in_tree_anchors(&self) -> bool {

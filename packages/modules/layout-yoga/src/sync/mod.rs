@@ -18,6 +18,7 @@ use crate::ffi::{
     nv_yg_node_set_children,
 };
 use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
+use crate::overlay_fit::outside_lengths;
 use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
 use crate::sizing::{
@@ -51,35 +52,38 @@ impl YogaLayoutEngine {
         true
     }
 
-    pub(crate) fn sync_node_props(&mut self, store: &NodeStore, id: NodeId, epoch: u32) {
-        self.sync_node_props_impl(store, id, epoch, false, None, None);
+    /// Applies the Yoga props of `id`, and returns them.
+    pub(crate) fn sync_node_props(
+        &mut self, store: &NodeStore, id: NodeId, epoch: u32,
+    ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
+        self.sync_node_props_impl(store, id, epoch, false, None, None)
     }
 
     pub(crate) fn sync_node_props_with_interaction(
         &mut self, store: &NodeStore, id: NodeId, epoch: u32, interaction: Option<&InteractionTracker>,
     ) {
-        self.sync_node_props_impl(store, id, epoch, false, None, interaction);
+        let _ = self.sync_node_props_impl(store, id, epoch, false, None, interaction);
     }
 
     /// Re-applies Yoga layout props for a deferred stretched-row `%`-height descendant.
     pub(crate) fn sync_node_props_deferred(&mut self, store: &NodeStore, id: NodeId, allow_deferred: bool) {
-        self.sync_node_props_impl(store, id, 0, allow_deferred, None, None);
+        let _ = self.sync_node_props_impl(store, id, 0, allow_deferred, None, None);
     }
 
     /// Applies full synced Yoga props (preserving folded padding/border/state insets) with
-    /// temporary width/height overrides for localized subtree relayout.
+    /// temporary width/height overrides of the border box for localized subtree relayout.
     pub(crate) fn sync_node_props_with_size_override(
         &mut self, store: &NodeStore, id: NodeId, known_w: Option<f32>, known_h: Option<f32>, clear_min_max: bool,
     ) {
-        self.sync_node_props_impl(store, id, 0, false, Some((known_w, known_h, clear_min_max)), None);
+        let _ = self.sync_node_props_impl(store, id, 0, false, Some((known_w, known_h, clear_min_max)), None);
     }
 
     fn sync_node_props_impl(
         &mut self, store: &NodeStore, id: NodeId, epoch: u32, allow_deferred: bool,
         size_override: Option<(Option<f32>, Option<f32>, bool)>,
         interaction: Option<&InteractionTracker>,
-    ) {
-        if store.is_inline(id) { return; }
+    ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
+        if store.is_inline(id) { return None; }
         let resolved_resp = self.resolve_node_responsive(store, id, interaction);
         let cq_basis = self.cq_basis_of(id);
         let media_env = self.resp.media_env;
@@ -104,7 +108,7 @@ impl YogaLayoutEngine {
         });
         let eff_display_env = crate::responsive::display_env_of(&self.resp, interaction).display(store, id);
         let rtl = self.resolved_rtl.get(id.index()).copied().unwrap_or(false);
-        let Some(entry) = self.nodes.get_mut(&id) else { return };
+        let entry = self.nodes.get_mut(&id)?;
         if !has_base_pct { entry.resolved_pct_insets = None; }
         let mut eff_display = if let Some(ref r) = resolved_resp {
             if r.show_on_hidden { Display::None }
@@ -238,17 +242,17 @@ impl YogaLayoutEngine {
                 if rtl { (hang, free) } else { (free, hang) };
         }
         if let Some((kw, kh, clear_mm)) = size_override {
+            let outside = outside_lengths(&props, &ext);
             if let Some(w) = kw {
                 props.width_tag = 1;
-                props.width_val = w;
+                props.width_val = (w - outside.width).max(0.0);
                 if clear_mm { (props.min_width_tag, props.max_width_tag) = (0, 0); }
             }
             if let Some(h) = kh {
                 props.height_tag = 1;
-                props.height_val = h;
+                props.height_val = (h - outside.height).max(0.0);
                 if clear_mm { (props.min_height_tag, props.max_height_tag) = (0, 0); }
             }
-            if clear_mm && kw.is_some() && kh.is_some() { ext.box_sizing = 0; }
             if ext.direction == 0 && self.resolved_rtl.get(id.index()).copied().unwrap_or(false) {
                 ext.direction = 2;
             }
@@ -286,6 +290,7 @@ impl YogaLayoutEngine {
             entry.detach_and_free_measure_state();
         }
         if epoch != 0 { entry.synced_epoch = epoch; }
+        Some((props, ext))
     }
 
     /// Propagates inherited `Typography` + `Direction` from `root` down the box tree (stopping at

@@ -1,5 +1,5 @@
 //! Post-layout in-tree element anchoring (`Responsive::anchor_target` + `anchor-scope: all` +
-//! `anchor-fill`) and `Overlay::size_match` localized subtree relayout for [`YogaLayoutEngine`].
+//! `anchor-fill`) and localized subtree relayout for [`YogaLayoutEngine`].
 
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
 use nativeview_layout::overlay::{
@@ -111,10 +111,42 @@ impl YogaLayoutEngine {
             viewport,
             clear_min_max,
         } = req;
+        let (out_w, out_h) = self.calculate_subtree(store, id, (known_w, known_h), clear_min_max, viewport)?;
+        self.collect_rects_from(
+            store,
+            id,
+            Some(LayoutRect {
+                x: origin_x,
+                y: origin_y,
+                width: out_w,
+                height: out_h,
+            }),
+            viewport.width,
+            interaction,
+        );
+        // Restore author layout props so subsequent full passes do not keep matched overrides.
+        let _ = self.sync_node_props(store, id, 0);
+        Some((out_w, out_h))
+    }
+
+    /// Calculates the Yoga subtree `id` with the `known` ones of its two sides, and returns the size of its box. Its node
+    /// keeps them until the next [`Self::sync_node_props`].
+    pub(crate) fn calculate_subtree(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        known: (Option<f32>, Option<f32>),
+        clear_min_max: bool,
+        viewport: Viewport,
+    ) -> Option<(f32, f32)> {
         let yg = self.nodes.get(&id)?.yg_node;
-        self.sync_node_props_with_size_override(store, id, known_w, known_h, clear_min_max);
-        let avail_w = known_w.unwrap_or(viewport.width);
-        let avail_h = known_h.unwrap_or(viewport.height);
+        let committed = self.computed_rects.get(&id).copied()?;
+        let (own, _) = self.sync_node_props(store, id, 0)?;
+        // Yoga makes a root as large as the space for it. So a side that is not known is the committed one if it does not
+        // follow from the other one, and otherwise there is no such space.
+        let width = known.0.unwrap_or(committed.width);
+        let height = known.1.or((own.height_tag != 0).then_some(committed.height));
+        self.sync_node_props_with_size_override(store, id, Some(width), height, clear_min_max);
         {
             let _scope = ActiveYogaMeasureScope::enter(
                 store,
@@ -129,27 +161,12 @@ impl YogaLayoutEngine {
             // across `nv_yg_node_calculate_layout`.
             unsafe {
                 nv_yg_config_set_point_scale_factor(self.config, scale);
-                nv_yg_node_calculate_layout(yg, avail_w, avail_h);
+                nv_yg_node_calculate_layout(yg, width, height.unwrap_or(f32::NAN));
             }
         }
         // SAFETY: `yg` is a live owned Yoga node after `calculate_layout`.
         let raw = unsafe { nv_yg_node_get_layout_rect(yg) };
-        let (out_w, out_h) = (raw.width, raw.height);
-        self.collect_rects_from(
-            store,
-            id,
-            Some(LayoutRect {
-                x: origin_x,
-                y: origin_y,
-                width: out_w,
-                height: out_h,
-            }),
-            viewport.width,
-            interaction,
-        );
-        // Restore author layout props so subsequent full passes do not keep matched overrides.
-        self.sync_node_props(store, id, 0);
-        Some((out_w, out_h))
+        Some((raw.width, raw.height))
     }
 
     fn translate_subtree_rects(&mut self, store: &NodeStore, root: NodeId, dx: f32, dy: f32) {

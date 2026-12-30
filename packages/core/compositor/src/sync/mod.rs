@@ -248,6 +248,7 @@ impl CompositorScene {
         for &pid in env.layout_scene.changed_paragraphs() {
             mark_touched(&mut self.touched_epoch_marks, pid, cur_touched);
         }
+        self.synced_changes = env.layout_scene.changed_epochs();
         if include_dirty_scratch {
             for i in 0..self.dirty_nodes_scratch.len() {
                 let id = self.dirty_nodes_scratch[i];

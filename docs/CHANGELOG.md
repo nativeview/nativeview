@@ -4,6 +4,15 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Overlays Lay Out Their Contents at the Size They Get
+
+- **`nativeview-layout`**: the contents of a menu, popover or dialog have the size of its box. `OverlayFlags::AUTO_SIZE` widens an overlay to its anchor and holds it in the room there is, but its contents kept the layout of the size before: the highlighted row of a select on a phone ended 25 points before the edge of the menu, and a list in a low window reached below the menu and could not be scrolled to its end. The rules are those of a browser: the width of the anchor beats `max_width`, the height follows from the width, a list with `min_height: 0` gets lower and scrolls, and the side that a menu takes depends on the size that it wants, not on where it was.
+- **One rule for every layout engine**: `OverlayLimits::fit` says how large an overlay is, and `StoreLayoutEngine::{measure_overlay, fit_overlay}` lay it out, with Taffy in the same pass. They replace `relayout_overlay_with_size`, which only knew `size_match`.
+- **Between two commits**: when a page scrolls or an anchor is animated, Skia and the TUI lay out and draw again only what gets another size. On the TUI, boxes that are anchored in the tree move with a page that scrolls. After hovering and moving the focus, they stay beside an anchor in a page that has scrolled.
+- **Compositor**: moving the focus drew every text of the last commit again. It takes over what has changed once now.
+- **Yoga**: a box that matches only the width of its anchor is as high as its contents, not as high as the window.
+- Open: limits of the app on the web and `@container` rules on Yoga ([docs/BACKLOG.md](./BACKLOG.md)).
+
 ## Wave 12C-1 — Skia `text_align`, RTL Start-Anchored Overflow, Nested `DropdownMenu`/`ContextMenu` Submenus & AAT Mark Spacing
 
 - **Skia text-input alignment & RTL shaping (`packages/modules/text-input/`, `packages/backends/skia/src/text/`, `packages/backends/web/`)**: honored `Typography::text_align` (`Start`, `End`, `Left`, `Center`, `Right`) across single-line, multiline, wrapped, styled, and placeholder Skia fields in LTR and RTL; anchored overflowing single-line scroll and placeholders to the writing-direction start edge across edits and `Home`/`End` navigation; emitted Web `text-align: inherit`; and preserved letter-spaced AAT Hebrew combining-mark offsets alongside GPOS guards (`46,200` RTL alignment checks, `400` random edit sessions, `84/84` placeholder-vs-blurred checks).

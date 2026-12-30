@@ -148,6 +148,80 @@ impl Size {
     }
 }
 
+/// What surrounds an overlay asks something of its size: its anchor, and the room there is. These are the limits besides those
+/// of its own style, in logical points. [`Self::fit`] is the one rule by which every layout engine follows them, and that of CSS
+/// for `width: anchor-size(width)`, `min-width: anchor-size(width)`, `max-width` and `max-height`. The contents are laid out at
+/// the size that comes out of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OverlayLimits {
+    /// The width of its anchor, for an overlay that matches it.
+    pub width: Option<f32>,
+    /// The height of its anchor, for an overlay that matches it.
+    pub height: Option<f32>,
+    /// The width of its anchor, for an overlay that grows to it.
+    pub min_width: f32,
+    /// How wide the room is. It counts more than every other width, except for the padding.
+    pub max_width: f32,
+    /// How high the room is. As in CSS, a `min_height` of its own counts more.
+    pub max_height: f32,
+}
+
+/// The size of an overlay by its own style and contents, and what its style allows.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnSize {
+    /// The size without any [`OverlayLimits`].
+    pub size: Size,
+    /// `min_width` and `min_height`.
+    pub min: Size,
+    /// `max_width` and `max_height`.
+    pub max: Size,
+    /// Padding and border: no box is smaller.
+    pub insets: Size,
+}
+
+impl From<Size> for OwnSize {
+    /// A box of which nothing else is known.
+    fn from(size: Size) -> Self {
+        let zero = Size::new(0.0, 0.0);
+        Self { size, min: zero, max: Size::new(f32::INFINITY, f32::INFINITY), insets: zero }
+    }
+}
+
+impl OverlayLimits {
+    /// An overlay has its own size.
+    pub const NONE: Self =
+        Self { width: None, height: None, min_width: 0.0, max_width: f32::INFINITY, max_height: f32::INFINITY };
+
+    /// The size of an overlay within these limits. `height_at` says how high it is by its style and contents when it has
+    /// another width than its own.
+    pub fn fit(&self, own: &OwnSize, height_at: impl FnOnce(f32) -> f32) -> Size {
+        let width = self
+            .width
+            .map_or(own.size.width, |width| width.min(own.max.width).max(own.min.width))
+            .max(self.min_width)
+            .min(self.max_width)
+            .max(own.insets.width);
+        let height = match self.height {
+            Some(height) => height.min(own.max.height),
+            None if width == own.size.width => own.size.height,
+            None => height_at(width).min(own.max.height),
+        };
+        Size::new(width, height.min(self.max_height).max(own.min.height).max(own.insets.height))
+    }
+}
+
+/// An overlay after [`crate::StoreLayoutEngine::fit_overlay`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FittedOverlay {
+    /// The size of its box.
+    pub size: Size,
+    /// It has another size than before, and its contents were laid out again.
+    pub is_laid_out: bool,
+    /// Something outside of it may have to follow, such as a `fixed` box in it, or an `order` that a `@container` rule
+    /// sets. The next [`crate::StoreLayoutEngine::compute_layout`] runs a pass.
+    pub needs_pass: bool,
+}
+
 /// Logical viewport dimensions (`[0, width] × [0, height]`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Viewport {
@@ -284,7 +358,7 @@ fn push_unique_arr<const N: usize>(buf: &mut [Placement; N], len: &mut usize, p:
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct SolverCtx {
     anchor: Rect,
     overlay: Size,
@@ -445,14 +519,20 @@ impl SolverCtx {
     }
 }
 
-/// Computes the collision-flipped, viewport-clamped, optionally auto-sized position and arrow
-/// offset for an overlay anchored to `anchor` within `viewport` with **0 heap allocations**.
-pub fn compute_overlay_position(
-    anchor: Rect,
-    overlay: Size,
-    viewport: Viewport,
-    options: &PositionOptions,
-) -> ComputedPosition {
+/// The side of its anchor that an overlay takes, before its size is known there ([`choose_placement`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ChosenPlacement {
+    ctx: SolverCtx,
+    requested: Placement,
+    shift: bool,
+    /// The side, and the alignment along it.
+    pub placement: Placement,
+}
+
+/// Chooses the side of `anchor` for an overlay that wants to be as large as `wanted`. Where it does not fit, it takes the
+/// side with the most room. The choice must not depend on the last one, so `wanted` is its size before the room there holds
+/// it.
+pub fn choose_placement(anchor: Rect, wanted: Size, viewport: Viewport, options: &PositionOptions) -> ChosenPlacement {
     let vp_w = sanitize_non_neg(viewport.width);
     let vp_h = sanitize_non_neg(viewport.height);
     let raw_pad = sanitize_non_neg(options.viewport_padding);
@@ -463,75 +543,93 @@ pub fn compute_overlay_position(
             sanitize_non_neg(anchor.width),
             sanitize_non_neg(anchor.height),
         ),
-        overlay: Size::new(
-            sanitize_non_neg(overlay.width),
-            sanitize_non_neg(overlay.height),
-        ),
+        overlay: Size::new(sanitize_non_neg(wanted.width), sanitize_non_neg(wanted.height)),
         offset: sanitize_finite(options.offset),
         vp_w,
         vp_h,
         pad_x: raw_pad.min(vp_w * 0.5),
         pad_y: raw_pad.min(vp_h * 0.5),
     };
+    ChosenPlacement {
+        ctx,
+        requested: options.placement,
+        shift: options.shift,
+        placement: ctx.pick_placement(options),
+    }
+}
 
-    let chosen = ctx.pick_placement(options);
-    let flipped = chosen != options.placement;
-
-    let (max_width, max_height, eff_size) = if options.auto_size {
-        let avail_main = ctx.available_main_space(chosen.side());
-        let avail_w = if chosen.side().is_vertical() {
-            (ctx.vp_w - 2.0 * ctx.pad_x).max(0.0)
+impl ChosenPlacement {
+    /// How large an overlay can be there: away from the anchor up to the edge of the viewport, and along it as large as the
+    /// viewport.
+    pub fn room(&self) -> Size {
+        let ctx = self.ctx;
+        let away = ctx.available_main_space(self.placement.side());
+        if self.placement.side().is_vertical() {
+            Size::new((ctx.vp_w - 2.0 * ctx.pad_x).max(0.0), away)
         } else {
-            avail_main
-        };
-        let avail_h = if chosen.side().is_vertical() {
-            avail_main
-        } else {
-            (ctx.vp_h - 2.0 * ctx.pad_y).max(0.0)
-        };
-        (
-            Some(avail_w),
-            Some(avail_h),
-            Size::new(ctx.overlay.width.min(avail_w), ctx.overlay.height.min(avail_h)),
-        )
-    } else {
-        (None, None, ctx.overlay)
-    };
-
-    let (mut x, mut y) = ctx.raw_coords(eff_size, chosen);
-    let mut shifted = false;
-
-    if options.shift {
-        let max_x = (ctx.vp_w - ctx.pad_x - eff_size.width).max(ctx.pad_x);
-        let clamped_x = x.max(ctx.pad_x).min(max_x);
-        if (clamped_x - x).abs() > EPS {
-            x = clamped_x;
-            shifted = true;
-        }
-        let max_y = (ctx.vp_h - ctx.pad_y - eff_size.height).max(ctx.pad_y);
-        let clamped_y = y.max(ctx.pad_y).min(max_y);
-        if (clamped_y - y).abs() > EPS {
-            y = clamped_y;
-            shifted = true;
+            Size::new(away, (ctx.vp_h - 2.0 * ctx.pad_y).max(0.0))
         }
     }
 
-    let (arrow_x, arrow_y) = if chosen.side().is_vertical() {
-        (Some((ctx.anchor.center_x() - x).max(0.0).min(eff_size.width)), None)
-    } else {
-        (None, Some((ctx.anchor.center_y() - y).max(0.0).min(eff_size.height)))
-    };
+    /// Where an overlay of `size` stands there.
+    pub fn position(&self, size: Size) -> ComputedPosition {
+        let ctx = self.ctx;
+        let (mut x, mut y) = ctx.raw_coords(size, self.placement);
+        let mut shifted = false;
 
+        if self.shift {
+            let max_x = (ctx.vp_w - ctx.pad_x - size.width).max(ctx.pad_x);
+            let clamped_x = x.max(ctx.pad_x).min(max_x);
+            if (clamped_x - x).abs() > EPS {
+                x = clamped_x;
+                shifted = true;
+            }
+            let max_y = (ctx.vp_h - ctx.pad_y - size.height).max(ctx.pad_y);
+            let clamped_y = y.max(ctx.pad_y).min(max_y);
+            if (clamped_y - y).abs() > EPS {
+                y = clamped_y;
+                shifted = true;
+            }
+        }
+
+        let (arrow_x, arrow_y) = if self.placement.side().is_vertical() {
+            (Some((ctx.anchor.center_x() - x).max(0.0).min(size.width)), None)
+        } else {
+            (None, Some((ctx.anchor.center_y() - y).max(0.0).min(size.height)))
+        };
+
+        ComputedPosition {
+            x,
+            y,
+            placement: self.placement,
+            arrow_x,
+            arrow_y,
+            max_width: None,
+            max_height: None,
+            flipped: self.placement != self.requested,
+            shifted,
+            fallback: ResolvedAnchorFallback::from_placements(self.requested, self.placement),
+        }
+    }
+}
+
+/// Computes the collision-flipped, viewport-clamped, optionally auto-sized position and arrow
+/// offset for an overlay anchored to `anchor` within `viewport` with **0 heap allocations**.
+pub fn compute_overlay_position(
+    anchor: Rect,
+    overlay: Size,
+    viewport: Viewport,
+    options: &PositionOptions,
+) -> ComputedPosition {
+    let chosen = choose_placement(anchor, overlay, viewport, options);
+    let size = chosen.ctx.overlay;
+    if !options.auto_size {
+        return chosen.position(size);
+    }
+    let room = chosen.room();
     ComputedPosition {
-        x,
-        y,
-        placement: chosen,
-        arrow_x,
-        arrow_y,
-        max_width,
-        max_height,
-        flipped,
-        shifted,
-        fallback: ResolvedAnchorFallback::from_placements(options.placement, chosen),
+        max_width: Some(room.width),
+        max_height: Some(room.height),
+        ..chosen.position(Size::new(size.width.min(room.width), size.height.min(room.height)))
     }
 }

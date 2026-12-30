@@ -6,6 +6,7 @@ mod hit_outset;
 mod hit_zero_alloc;
 mod inert_hit_walk;
 mod overflow_clip_and_clip_path;
+mod overlay_fit;
 mod overlay_zero_alloc;
 mod spatial_hit_test;
 mod stacking_cache;

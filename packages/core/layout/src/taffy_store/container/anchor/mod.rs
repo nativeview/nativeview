@@ -1,7 +1,8 @@
 //! Post-layout in-tree element anchoring (`anchor_target` + `anchor-fill` size matching),
-//! `Overlay::size_match` localized relayout, and `@container anchored(fallback: ...)` propagation
-//! for [`TaffyStoreLayout`].
+//! the sizes of hoisted overlays, and `@container anchored(fallback: ...)` propagation for
+//! [`TaffyStoreLayout`].
 
+pub(in crate::taffy_store) mod overlay;
 mod relayout;
 
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};

@@ -265,7 +265,7 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         self.layout_scene.hit_test(store, x, y)
     }
 
-    /// Scrolls `scroll_id` by `(dx, dy)` logical points, reconciles open top-layer overlays,
+    /// Scrolls `scroll_id` by `(dx, dy)` logical points, moves what is anchored in it with it,
     /// syncs the compositor scroll offset, and repaints the cell grid when the offset moved.
     pub fn scroll_by(&mut self, store: &NodeStore, scroll_id: NodeId, dx: f32, dy: f32) -> bool {
         let (clamped_x, clamped_y, changed) =
@@ -273,14 +273,15 @@ impl<L: StoreLayoutEngine> TuiBackend<L> {
         if !changed {
             return false;
         }
-        if !self.layout_scene.open_overlays().is_empty() {
-            let hooks = &self.frame_hooks;
-            self.layout_scene
-                .reconcile_overlays_with_transform(store, |id, base| {
-                    hooks.resolve_transform(id, base)
-                });
-        }
+        let hooks = &self.frame_hooks;
+        self.layout_scene.clear_changed_rects();
+        let is_laid_out =
+            self.layout_scene.follow_anchors(store, |id, base| hooks.resolve_transform(id, base));
+        let has_moved = is_laid_out || self.layout_scene.layout_engine().has_in_tree_anchors();
         self.with_compositor(store, |compositor, env| {
+            if has_moved {
+                compositor.sync_layout_delta(env, &[], None);
+            }
             let _ = compositor.update_scroll(env, scroll_id, clamped_x, clamped_y);
         });
         if self.auto_paint {

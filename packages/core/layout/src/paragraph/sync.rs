@@ -509,6 +509,14 @@ impl ParagraphStore {
         (layout_changed, paint_changed)
     }
 
+    /// Forgets which paragraphs look different, before another step that says so. A paragraph can change in each of them.
+    pub(crate) fn begin_step(&mut self) {
+        self.dirty_layout_paras.clear();
+        self.dirty_paint_paras.clear();
+        Self::bump_epoch(&mut self.paint_dirty_epoch, &mut self.paint_dirty_stamp);
+        Self::bump_epoch(&mut self.layout_dirty_epoch, &mut self.layout_dirty_stamp);
+    }
+
     /// Recompiles only the paragraphs affected by interactive pseudo-state changes (`:hover`,
     /// `:active`, `:focus`, `:disabled`) in O(dirty * runs) with 0 tree walks and 0 allocations.
     pub fn sync_interaction_dirty(
@@ -519,12 +527,9 @@ impl ParagraphStore {
         responsive: Option<ResponsiveTextEnv<'_>>,
     ) -> (&[NodeId], &[NodeId]) {
         self.ensure_capacity(store.capacity());
-        self.dirty_layout_paras.clear();
-        self.dirty_paint_paras.clear();
+        self.begin_step();
         self.dirty_paras.clear();
         Self::bump_epoch(&mut self.dirty_epoch, &mut self.dirty_stamp);
-        Self::bump_epoch(&mut self.paint_dirty_epoch, &mut self.paint_dirty_stamp);
-        Self::bump_epoch(&mut self.layout_dirty_epoch, &mut self.layout_dirty_stamp);
 
         self.invalidate_marker_memo();
         self.marker_lists.clear();

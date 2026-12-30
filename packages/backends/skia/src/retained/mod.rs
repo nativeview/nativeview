@@ -16,6 +16,8 @@ mod layout_delta_tests;
 #[cfg(test)]
 mod oracle;
 #[cfg(test)]
+mod overlay_fit_tests;
+#[cfg(test)]
 pub(crate) use oracle::tests as oracle_tests;
 
 pub use bridge::{

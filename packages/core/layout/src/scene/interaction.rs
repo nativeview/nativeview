@@ -70,7 +70,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
         if relayout {
-            self.reconcile_overlays_with_transform(store, |_, base| base);
+            let _ = self.follow_anchors(store, |_, base| base);
         }
         relayout
     }

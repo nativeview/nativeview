@@ -21,7 +21,7 @@ use crate::{
 };
 
 use boundary::BoundaryRecord;
-use container::anchor::AnchorIndex;
+use container::anchor::{AnchorIndex, overlay::OverlayFit};
 use container::scope::{ActiveContainer, ContainerRecord, ContainerScope, GenSlots};
 use contents::BoxChildren;
 use dry_run::DryRunScratch;
@@ -128,6 +128,8 @@ pub struct TaffyStoreLayout {
     container_records: GenSlots<ContainerRecord>,
     /// Per relayout-boundary node: saved layout input & parent origin for boundary relayout.
     boundary_records: GenSlots<BoundaryRecord>,
+    /// The hoisted overlays, each with its limits and its size within them.
+    overlay_fits: Vec<OverlayFit>,
     /// Disjoint dirty relayout containment boundaries accumulated since the last pass.
     dirty_boundaries: Vec<NodeId>,
     /// Set when a full-root pass is required (root/viewport/topology/non-boundary edit).
@@ -263,6 +265,7 @@ impl TaffyStoreLayout {
             cached_env_hash: Vec::new(),
             container_records: GenSlots::default(),
             boundary_records: GenSlots::default(),
+            overlay_fits: Vec::new(),
             dirty_boundaries: Vec::new(),
             full_layout_needed: true,
             boundary_passes: 0,
@@ -510,6 +513,7 @@ impl TaffyStoreLayout {
             self.promote_dirty_boundaries_to_root(store, root);
         }
 
+        self.overlay_fits.retain(|fit| fit.is_hoisted(&self.top_layer));
         self.flex_scratch.clear();
         self.subgrid_scratch.clear();
         let calc_scratch = self.calc_scratch.get_mut();
@@ -540,6 +544,8 @@ impl TaffyStoreLayout {
             anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
             boundary_records: (self.boundary_candidate_count > 0)
                 .then_some(&mut self.boundary_records),
+            overlay_fits: Some(&mut self.overlay_fits),
+            sized_overlay: None,
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,

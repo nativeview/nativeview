@@ -377,10 +377,10 @@ fn skia_composite_only_transform_moves_anchored_overlay_and_reemits_on_auto_size
     assert_eq!(px.get_rgb(50, 55), Some((16, 185, 129)));
     assert_eq!(px.get_rgb(130, 80), Some((255, 255, 255)));
 
-    // CompositeOnly Transform moves anchor to (80, 50, 30, 20):
+    // A Transform moves the anchor to (80, 50, 30, 20):
     // Available height below (70 + 4 = 74) within 120 - 8 = 112 is only 38px (< 50px)!
-    // AUTO_SIZE must shrink overlay height to 38px and re-emit its chunk so (100, 95) is emerald
-    // while (100, 115) stays white!
+    // AUTO_SIZE must shrink overlay height to 38px, lay its contents out in it, and re-emit its
+    // chunk so (100, 95) is emerald while (100, 115) stays white!
     {
         let mut tx = store.tx();
         tx.edit::<Transform>(anchor).translate_x(70.0).translate_y(40.0);
@@ -389,7 +389,7 @@ fn skia_composite_only_transform_moves_anchored_overlay_and_reemits_on_auto_size
     skia.commit(&store, &changes).unwrap();
     assert_eq!(
         skia.scene().stats().last_dirty_kind,
-        Some(SceneDirtyKind::CompositeOnly)
+        Some(SceneDirtyKind::LayoutOrTree)
     );
     skia.rasterize(&mut px, ColorRgba::WHITE);
     assert_eq!(px.get_rgb(50, 55), Some((255, 255, 255)));

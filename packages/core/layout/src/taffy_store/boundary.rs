@@ -401,6 +401,8 @@ impl TaffyStoreLayout {
                 anchor_fallbacks: self.has_anchor_fallbacks.then_some(&self.anchor_fallbacks),
                 boundary_records: (self.boundary_candidate_count > 0)
                     .then_some(&mut self.boundary_records),
+                overlay_fits: None,
+                sized_overlay: None,
                 active_container: ActiveContainer::detached(enclosing),
                 measure_paragraphs: std::cell::RefCell::new(&mut self.measure_paragraphs),
                 resp_memo_slot: &self.resp_memo_slot,

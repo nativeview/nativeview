@@ -44,6 +44,8 @@ define_bitflags! {
         const LIST_ITEM = 1 << 5;
         /// A list marker box (`GeneratedText::ListMarker`).
         const LIST_MARKER = 1 << 6;
+        /// Its size is set: `min` and `max` sizes do not count any more.
+        const IS_SIZED = 1 << 7;
     }
 }
 
@@ -380,6 +382,7 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn min_size(&self) -> Size<LengthPercentageAuto> {
+        if self.flags.contains(StyleViewFlags::IS_SIZED) { return Size::auto(); }
         let l = self.layout();
         Size {
             width: self.lpa(l.min_width()),
@@ -389,6 +392,7 @@ impl CoreStyle for StyleView<'_> {
 
     #[inline]
     fn max_size(&self) -> Size<LengthPercentageAuto> {
+        if self.flags.contains(StyleViewFlags::IS_SIZED) { return Size::auto(); }
         let l = self.layout();
         let max = Size { width: self.lpa(l.max_width()), height: self.lpa(l.max_height()) };
         if self.aspect_ratio().is_some() { ratio::max_size(self.size(), max) } else { max }

@@ -66,6 +66,8 @@ mod measure;
 #[cfg(nv_has_rn_yoga)]
 mod measure_root;
 #[cfg(nv_has_rn_yoga)]
+mod overlay_fit;
+#[cfg(nv_has_rn_yoga)]
 mod overlay_sync;
 #[cfg(nv_has_rn_yoga)]
 mod real;

@@ -14,6 +14,7 @@ use nativeview_abi::table::{
 };
 use nativeview_abi::{NvLayoutRect, NvNodeRow, NvSceneView};
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport};
+use nativeview_layout::overlay::{FittedOverlay, OverlayLimits, Size};
 use nativeview_layout::{
     DynLayoutEngine, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, SizeConstraints,
     StoreLayoutEngine, SurfaceMeasure, TaffyStoreLayout, TextMeasurer, TopLayerIndex,
@@ -246,9 +247,13 @@ impl StoreLayoutEngine for CountingLayoutEngine {
     fn sync_overlay_anchor_fallbacks(&mut self, store: &NodeStore, overlays: &[(NodeId, ResolvedAnchorFallback)], interaction: Option<&InteractionTracker>) -> bool {
         self.inner.sync_overlay_anchor_fallbacks(store, overlays, interaction)
     }
-    fn relayout_overlay_with_size(&mut self, store: &NodeStore, root: NodeId, id: NodeId, known_size: (Option<f32>, Option<f32>), vp: Viewport, interaction: Option<&InteractionTracker>) -> Option<(f32, f32)> {
-        self.inner.relayout_overlay_with_size(store, root, id, known_size, vp, interaction)
+    fn measure_overlay(&mut self, store: &NodeStore, id: NodeId, limits: &OverlayLimits, interaction: Option<&InteractionTracker>) -> Option<Size> {
+        self.inner.measure_overlay(store, id, limits, interaction)
     }
+    fn fit_overlay(&mut self, store: &NodeStore, id: NodeId, limits: &OverlayLimits, interaction: Option<&InteractionTracker>) -> Option<FittedOverlay> {
+        self.inner.fit_overlay(store, id, limits, interaction)
+    }
+    fn clear_changed_rects(&mut self) { self.inner.clear_changed_rects(); }
     fn has_in_tree_anchors(&self) -> bool { self.inner.has_in_tree_anchors() }
     fn reconcile_in_tree_anchors_with_scene(&mut self, store: &NodeStore, root: NodeId, vp: Viewport, interaction: Option<&InteractionTracker>, scroll_offset: &dyn Fn(NodeId) -> (f32, f32), fixed: &[(NodeId, LayoutRect)]) -> bool {
         self.inner.reconcile_in_tree_anchors_with_scene(store, root, vp, interaction, scroll_offset, fixed)

@@ -104,7 +104,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         if !self.scene.is_initialized() {
             return;
         }
-        let mut refresh_overlays = false;
+        let (mut refresh_overlays, mut is_laid_out) = (false, false);
         if self.layout_tree.scene().any_overlay_anchor_affected(store, nodes) {
             let any_tf_changed = nodes.iter().any(|&id| {
                 let eff_tf = self
@@ -116,15 +116,18 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             });
             if any_tf_changed {
                 let frame_hooks = &self.frame_hooks;
-                self.layout_tree
-                    .scene_mut()
-                    .reconcile_overlays_with_transform(store, |id, base| {
-                        frame_hooks.resolve_transform(id, base)
-                    });
+                let scene = self.layout_tree.scene_mut();
+                scene.clear_changed_rects();
+                is_laid_out = scene.reconcile_overlays_with_transform(store, |id, base| {
+                    frame_hooks.resolve_transform(id, base)
+                });
                 refresh_overlays = true;
             }
         }
         let env = sync_env!(self, store);
+        if is_laid_out {
+            self.scene.sync_layout_delta(&env, &[], None);
+        }
         self.scene.update_composite_nodes(&env, nodes, refresh_overlays);
     }
 
@@ -172,14 +175,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.patch_scene_plugin_epoch_nodes(store, nodes);
     }
 
-    pub(crate) fn reconcile_overlays_if_open(&mut self, store: &NodeStore) {
-        if self.layout_tree.scene().layout_engine().has_in_tree_anchors() {
-            let frame_hooks = &self.frame_hooks;
-            self.layout_tree
-                .scene_mut()
-                .reconcile_in_tree_anchors_with_transform(store, |id, base| {
-                    frame_hooks.resolve_transform(id, base)
-                });
+    /// What is anchored follows its anchor. Returns whether the contents of an overlay were laid out again, so that the
+    /// retained scene needs a layout delta.
+    fn follow_anchors(&mut self, store: &NodeStore) -> bool {
+        let frame_hooks = &self.frame_hooks;
+        let scene = self.layout_tree.scene_mut();
+        let is_laid_out = scene.follow_anchors(store, |id, base| frame_hooks.resolve_transform(id, base));
+        if is_laid_out || scene.layout_engine().has_in_tree_anchors() {
             let (mut moved, mut paint) = (std::mem::take(&mut self.motion_scratch), std::mem::take(&mut self.motion_paint_scratch));
             moved.clear();
             paint.clear();
@@ -192,13 +194,15 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             if !moved.is_empty() { self.update_scene_rect_override_nodes(store, &moved); }
             (self.motion_scratch, self.motion_paint_scratch) = (moved, paint);
         }
-        if !self.layout_tree.scene().open_overlays().is_empty() {
-            let frame_hooks = &self.frame_hooks;
-            self.layout_tree
-                .scene_mut()
-                .reconcile_overlays_with_transform(store, |id, base| {
-                    frame_hooks.resolve_transform(id, base)
-                });
+        is_laid_out
+    }
+
+    /// What is anchored follows a container that has scrolled since the last commit.
+    pub(crate) fn follow_scroll(&mut self, store: &NodeStore) {
+        self.layout_tree.scene_mut().clear_changed_rects();
+        if self.follow_anchors(store) && self.scene.is_initialized() {
+            let env = sync_env!(self, store);
+            self.scene.sync_layout_delta(&env, &[], None);
         }
     }
 
@@ -208,7 +212,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             return;
         }
         if !self.frame_hooks.is_empty() {
-            self.reconcile_overlays_if_open(store);
+            let _ = self.follow_anchors(store);
         }
         let env = sync_env!(self, store);
         self.scene.sync_layout_delta(&env, dirty_nodes, None);
