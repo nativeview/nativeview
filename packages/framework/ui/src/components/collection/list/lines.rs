@@ -7,19 +7,20 @@ use nativeview_collection_view::prelude::{Formula, Group, Line, Shown, Sort};
 use nativeview_query::EntityId;
 use nativeview_reactive::{LocalSignal, Memo, StoredValue, batch, create_effect, untrack};
 use nativeview_virtual_list::{
-    AnchorConfig, AnchorSnapshot, InitialAnchor, ItemKey, RevealPhase, ScrollAlign, StickyMode, VirtualListController,
-    VirtualListControllerConfig,
+    AnchorConfig, AnchorSnapshot, GridColumns, GridLayoutConfig, InitialAnchor, InlineDirection, ItemKey, Px16, RevealPhase,
+    ScrollAlign, StickyMode, VirtualListController, VirtualListControllerConfig,
 };
 
-use super::{List, Stop};
-use crate::components::collection::board::Cards;
+use super::{List, SIDE, Stop, card};
+use crate::components::collection::cards::Cards;
 use crate::components::collection::CollectionFrame;
+use crate::components::collection::gallery::Columns;
 use crate::components::collection::group::{Path, Room};
 
 /// How high most lines are, before the scale of the text.
 pub(super) const HEIGHT: f32 = 62.0;
 /// Headings of more groups in groups than this do not stay at the top, or they would leave no room on a phone.
-const PINNED: u16 = 2;
+pub(super) const PINNED: u16 = 2;
 
 /// The lines of the table that a list shows: all of them, or those below the heading of a group.
 ///
@@ -165,9 +166,10 @@ pub(in crate::components::collection) struct Seen {
     revealed: Option<ItemKey>,
 }
 
-pub(super) fn scroller(taken: &Taken, height: f32, seen: Seen) -> VirtualListController {
+/// What scrolls the lines. `columns` makes it one of cards next to each other.
+pub(super) fn scroller(taken: &Taken, height: f32, columns: Option<Columns>, seen: Seen) -> VirtualListController {
     let usual = VirtualListControllerConfig::default();
-    VirtualListController::new(VirtualListControllerConfig {
+    let config = VirtualListControllerConfig {
         item_count: taken.lines,
         item_size_estimate: height,
         sticky_mode: StickyMode::Stack { max_depth: PINNED },
@@ -176,6 +178,22 @@ pub(super) fn scroller(taken: &Taken, height: f32, seen: Seen) -> VirtualListCon
             ..usual.anchor
         },
         ..usual
+    };
+    let Some(Columns { width, is_rtl }) = columns else {
+        return VirtualListController::new(config);
+    };
+    let (gap, side) = (Px16::from_f32(card::GUTTER), Px16::from_f32(SIDE));
+    VirtualListController::for_grid(config, GridLayoutConfig {
+        direction: if is_rtl { InlineDirection::Rtl } else { InlineDirection::Ltr },
+        columns: GridColumns::AutoFit { min_item_width_px: width, max_columns: None },
+        main_gap_px16: gap,
+        cross_gap_px16: gap,
+        // Below the last one, there is room for the shadow.
+        padding_start_px16: gap,
+        padding_end_px16: gap,
+        cross_padding_start_px16: side,
+        cross_padding_end_px16: side,
+        ..GridLayoutConfig::default()
     })
 }
 
@@ -219,6 +237,13 @@ pub(super) fn line_of(frame: CollectionFrame, path: &Path) -> Option<usize> {
 }
 
 impl List {
+    /// How many columns a place of the scroller takes up. Only cards share a row.
+    pub(super) fn span(self, place: usize, columns: usize) -> usize {
+        let line = self.line_at(place);
+        let is_heading = self.headings.with_untracked(|all| all.binary_search_by_key(&line, |heading| heading.line).is_ok());
+        if is_heading || line >= self.now(Part::end) { columns } else { 1 }
+    }
+
     /// What the scroller shows. This is behind [`part`](Self::part) until it takes the lines in.
     pub(super) fn now<R>(self, read: impl FnOnce(&Part) -> R) -> R {
         self.taken.with(|taken| read(&taken.part))
@@ -295,17 +320,21 @@ impl List {
             // The last line of a page is the first of the next, so that people see where they are.
             let page = f64::from(room) * lines as f64 / extent - 1.0;
             // In a board, that is one of the stage that people are in.
-            let is_here = room > 0.0 && (self.cards.is_none() || self.cursor.get().is_some());
+            let is_here = room > 0.0 && (self.is_whole() || self.cursor.get().is_some());
             if page.is_finite() && is_here {
                 frame.page.set(page.max(1.0) as usize);
             }
         });
     }
 
+    /// Keeps the card in the hand mounted, also when it is scrolled away.
+    pub(in crate::components::collection) fn follow_hand(self, cards: Cards) {
+        create_effect(move || self.scroller.keep(cards.drag.kept()));
+    }
+
     /// Follows what the board around the cards does.
     pub(super) fn follow_cards(self, cards: Cards) {
-        // The card in the hand stays mounted, also when it is scrolled away.
-        create_effect(move || self.scroller.keep(cards.drag.kept()));
+        self.follow_hand(cards);
         // The table only knows of the records that people go to.
         create_effect(move || {
             if self.stop.with(Option::is_some) && let Some(line) = untrack(|| self.cursor.get()) {
@@ -367,7 +396,7 @@ impl List {
     /// Which totals the heading of a group has room for.
     pub(in crate::components::collection) fn room(self) -> Room {
         let above = self.fields.with(|fields| fields.end.as_ref().map(|field| field.id.clone()));
-        Room { above, is_narrow: self.cards.is_some() || !self.is_wide.get() }
+        Room { above, is_narrow: !self.is_whole() || !self.is_wide.get() }
     }
 
     /// Whether people see the title in a line. The scroller also has lines just outside of what they see, and headings

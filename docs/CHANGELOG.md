@@ -40,6 +40,16 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Guest WASM hardening & deduplication (`packages/framework/guest-wasm/`)**: fixed `--no-default-features` (no-runner) Clippy and test compilation (`tests/no_engine.rs`), extracted dedicated cancel-pipe accept-loop wakeup (`src/policy/proxy/accept.rs`), deduplicated `JscBackend::call_collect_overrides` / `call_render` (`runner/jsc/calls.rs`) and `validate_and_clamp_memory` / `validate_and_clamp_table` (`runner/sandbox.rs`) while pruning both resolved entries from `NEAR_DUP_RUST_ALLOWLIST`, and aligned `milestone1_e2e` (`tests/e2e_fixture/published.rs`) to invoke the real `nv build -t wasm-guest --release` publication pipeline while keeping the production 16 MiB guest loader cap intact.
 - **Hot-reload equivalence (`packages/tools/cli/tests/hot_reload_equivalence*`)**: fixed the `add_child` structural-edit regression so live-patchable cases compare against a fresh render and undo cleanly (`139/139` `guest-wasm` default incl. `2/2` `milestone1_e2e`, `68/68` no-engine, `11/11` `hot_reload_equivalence`, Clippy `-D warnings`, Opus 5.6 `# READY`).
 
+## Collections: The Gallery
+
+- **`CollectionView`** has a fourth layout, `layout.kind = "gallery"`: records as cards next to each other, as many as there is room for. It is the list with several columns, so groups, headings that stay at the top, the selection, rules, texts and the editor of the title are those of the list. The cards of a row are as high as each other.
+  - `CollectionLook::rows` says how wide a card is at least: two compact ones fit on a phone.
+  - ← and → go to the card beside, ↑ and ↓ stay in the column, also past a heading or a row with fewer cards. From right to left they are the other way round.
+  - Cards are dragged, moved with the keys and have a menu as on a board. Between groups that changes the field, and where people set the order, a card goes between two others.
+- **Pictures**: `layout.roles` names the field with the `cover` on top of a card, in a gallery and on a board, or with the `avatar` beside the name, in a list too. A text is the address of a picture, and a `Column` with `render` draws any other. A record without one shows its initials.
+- **`nativeview_primitives::dnd`**: in a gap between two items, `PointerWithinThenClosestCenter` finds the closest item of the container that the pointer is in. In a grid (`DndAxis::Grid`) that is the row the pointer is in, also beside and below its cards. Over the place that an item was taken from, that is one of its neighbours, which means the same place.
+- **`nativeview-virtual-list`**: `VirtualList` has `get_col_span`, so that a heading goes from one side of a grid to the other. Headings stay at the top of grids and masonry too, and a recycled slot says how large it is (`RecycledSlot::main_size`).
+
 ## Dragging In A Scrolled Page
 
 - **`nativeview_primitives::dnd`** compares the pointer with where people see containers and items. The engine keeps the rectangle of the layout and takes away what is scrolled: the containers around it, and everything around the root. The item in the hand is under the pointer in a scrolled page, a drop goes where people see it go, and items that are scrolled away or behind a heading (`ScrollContainerState::header`) cannot be hit.

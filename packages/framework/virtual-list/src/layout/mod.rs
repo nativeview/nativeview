@@ -318,6 +318,10 @@ pub trait VirtualLayout {
         viewport_cross_px16: Px16,
     ) -> Option<PlacedItem>;
 
+    /// Where the item at `index` starts along the main axis, or `None` if it is out of bounds. A search asks for many
+    /// items, so this does not work out the rest of [`Self::item_frame`].
+    fn item_start(&self, index: usize, sizes: &SizeModel) -> Option<Px16Sum>;
+
     /// Populates `out` with all items intersecting the overscanned viewport and returns the
     /// conserved [`VisibleWindow`]. Must perform zero heap allocations when `out` has capacity.
     fn compute_visible(

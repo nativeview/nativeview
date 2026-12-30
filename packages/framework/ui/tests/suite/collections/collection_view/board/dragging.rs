@@ -119,6 +119,22 @@ fn a_card_goes_between_others_where_people_set_the_order() {
 }
 
 /// Two cards are dropped on one of them: they stay where that one is.
+/// The room between two cards is no place of its own: in the middle of it, one half is that behind the upper card, and the
+/// other one that in front of the lower card, which is the same.
+#[test]
+fn a_card_can_be_dropped_in_the_room_between_two_others() {
+    for nudge in [-1.0, 1.0] {
+        let mut board = by_hand();
+        take(&mut board, "deals-card-1", MOUSE);
+        let (upper, lower) = (board.rect("deals-card-5"), board.rect("deals-card-6"));
+        let between = (upper.x + 40.0, (upper.y + upper.height + lower.y) / 2.0 + nudge);
+        carry(&mut board, "deals-card-1", MOUSE, between);
+        assert!((board.middle("deals-mark").1 - between.1 + nudge).abs() < 1.5);
+        drop_at(&mut board, "deals-card-1", MOUSE, between);
+        assert_eq!(board.stages(), "lead: B E | won: C A D");
+    }
+}
+
 #[test]
 fn cards_that_are_dropped_on_themselves_come_together() {
     let mut board = by_hand();

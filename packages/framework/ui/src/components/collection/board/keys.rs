@@ -2,14 +2,13 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
 use nativeview_collection_view::prelude::{CellAt, Command, CursorStep, Line, Outcome};
 use nativeview_reactive::untrack;
-use nativeview_tables::tables::Interaction;
-use nativeview_view::{Modifier, TypedEventModifier};
+use nativeview_view::Modifier;
 
 use super::{Board, Lane};
-use crate::components::collection::act::{commands, gives_up};
+use crate::components::collection::act::commands;
+use crate::components::collection::cards::menu;
 use crate::components::collection::group::Path;
 use crate::components::collection::list::{Stop, adds};
 
@@ -32,42 +31,12 @@ pub(super) const SHORTCUTS: &str =
 /// | ⌘ Enter, Ctrl Enter | Add a card to the stage |
 /// | Escape, Back | Let go of what is dragged, or close the menu |
 pub(super) fn keys(board: Board) -> impl Modifier {
-    let menus = board.cards.menus;
-    let menu = TypedEventModifier::<Interaction> {
-        event: InteractionEvent::KeyDown,
-        listener: Rc::new(move |cx| {
-            let ev = cx.event();
-            if ev.is_composing() || ev.in_text_input() || untrack(|| board.frame.table.editing()).is_some() {
-                return;
-            }
-            let is_done = if untrack(|| menus.is_open()) {
-                // What means something in the menu never comes here.
-                let is_left = gives_up(ev.key()) || ev.key() == "Tab";
-                if is_left {
-                    menus.close();
-                    board.frame.focus();
-                }
-                is_left
-            } else {
-                let is_asked = ev.key() == "ArrowDown" && ev.alt() && !ev.shift() && !ev.meta() && !ev.ctrl();
-                is_asked && !untrack(|| board.is_busy()) && untrack(|| board.open_menu_here())
-            };
-            if is_done {
-                cx.prevent_default();
-                cx.stop_propagation();
-            }
-        }),
-    };
-    let is_busy = move || untrack(|| board.is_busy());
+    let is_busy = move || untrack(|| board.cards.is_busy());
+    let menu = menu::keys(board.cards, move || board.open_menu_here());
     (commands(board.frame, is_busy, move |command| untrack(|| board.run(command))), menu, adds(board.all, is_busy))
 }
 
 impl Board {
-    /// Whether something else has the keys: a menu, or a drag that has to end first.
-    pub(super) fn is_busy(self) -> bool {
-        self.cards.menus.is_open() || self.cards.drag.coord.is_dragging()
-    }
-
     /// The stage that the keys go from, and the place in it: 0 is its heading, and the cards come next. After the stages
     /// that are open come the headings of those that people have hidden.
     pub(super) fn place(self) -> Option<(usize, usize)> {

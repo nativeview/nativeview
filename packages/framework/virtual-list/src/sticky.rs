@@ -3,7 +3,7 @@
 //! are pinned at once.
 
 use crate::estimator::ItemKey;
-use crate::layout::ItemCatalog;
+use crate::layout::{ItemCatalog, VirtualLayout};
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
 
@@ -106,15 +106,14 @@ impl StickyHeaderEngine {
 
     /// Computes the pinned headers from sorted [`StickySpec`] entries into `out`, with zero heap allocations (e.g.
     /// level `0` section header with level `1` subsection header stacked underneath, with
-    /// smooth push-out when an equal-or-shallower header approaches).
-    #[allow(clippy::too_many_arguments)]
+    /// smooth push-out when an equal-or-shallower header approaches). `layout` says where the items are, so that it
+    /// can have several columns.
     pub fn compute(
         &self,
         specs: &[StickySpec],
+        layout: &dyn VirtualLayout,
         sizes: &SizeModel,
         catalog: &dyn ItemCatalog,
-        gap_px16: Px16,
-        padding_start_px16: Px16,
         scroll_offset_px16: Px16Sum,
         out: &mut Vec<StickyHeaderPlacement>,
     ) {
@@ -132,14 +131,11 @@ impl StickyHeaderEngine {
         // Binary search last spec whose natural offset <= scroll_offset_px16 + accumulated stack.
         // Start from last spec <= scroll_offset_px16, then expand forward if nested children have
         // already reached their stacked slot below parent headers.
-        let Some(mut anchor_pos) = last_at_or_before(
-            specs,
-            len,
-            sizes,
-            gap_px16,
-            padding_start_px16,
-            scroll_offset_px16,
-        ) else {
+        let start_of = |spec: &StickySpec| layout.item_start(spec.index, sizes);
+        let is_reached = |spec: &StickySpec| {
+            spec.index < len && start_of(spec).is_some_and(|start| start <= scroll_offset_px16)
+        };
+        let Some(mut anchor_pos) = specs.partition_point(is_reached).checked_sub(1) else {
             return;
         };
 
@@ -187,8 +183,7 @@ impl StickyHeaderEngine {
                 break;
             }
             let last_level = specs[chain[chain_len - 1]].level;
-            let next_nat = item_offset(next.index, sizes, gap_px16, padding_start_px16);
-            if next.level > last_level && next_nat <= stack_cursor {
+            if next.level > last_level && start_of(&next).is_some_and(|start| start <= stack_cursor) {
                 chain[chain_len] = next_pos;
                 chain_len += 1;
                 stack_cursor = stack_cursor.saturating_add_px16(sizes.size_of(next.index));
@@ -204,7 +199,9 @@ impl StickyHeaderEngine {
         let emit_count = chain_len.min(depth_cap);
         for (depth, &pos) in chain[..emit_count].iter().enumerate() {
             let spec = specs[pos];
-            let natural = item_offset(spec.index, sizes, gap_px16, padding_start_px16);
+            let Some(natural) = start_of(&spec) else {
+                break;
+            };
             let size = sizes.size_of(spec.index);
             let desired_end = cursor.saturating_add_px16(size);
 
@@ -214,8 +211,7 @@ impl StickyHeaderEngine {
                     break;
                 }
                 if next.level <= spec.level {
-                    let next_nat = item_offset(next.index, sizes, gap_px16, padding_start_px16);
-                    if next_nat < desired_end {
+                    if let Some(next_nat) = start_of(next).filter(|start| *start < desired_end) {
                         push = desired_end
                             .saturating_sub(next_nat)
                             .min(Px16Sum::from_px16(size))
@@ -239,39 +235,4 @@ impl StickyHeaderEngine {
             cursor = pinned.saturating_add_px16(size);
         }
     }
-}
-
-#[inline]
-fn item_offset(index: usize, sizes: &SizeModel, gap_px16: Px16, padding_start_px16: Px16) -> Px16Sum {
-    let gap_sum = (index as u64).saturating_mul(u64::from(gap_px16.raw()));
-    Px16Sum::from_px16(padding_start_px16)
-        .saturating_add(sizes.offset_of(index))
-        .saturating_add(Px16Sum(gap_sum))
-}
-
-fn last_at_or_before(
-    specs: &[StickySpec],
-    len: usize,
-    sizes: &SizeModel,
-    gap_px16: Px16,
-    padding_start_px16: Px16,
-    scroll_offset_px16: Px16Sum,
-) -> Option<usize> {
-    let mut lo = 0usize;
-    let mut hi = specs.len();
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let idx = specs[mid].index;
-        if idx >= len {
-            hi = mid;
-            continue;
-        }
-        let off = item_offset(idx, sizes, gap_px16, padding_start_px16);
-        if off <= scroll_offset_px16 {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo.checked_sub(1)
 }

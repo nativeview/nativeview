@@ -280,7 +280,7 @@ fn property_600_randomized_sequences_preserve_all_invariants() {
             // 4. Sticky header sanity.
             let headers = (0..items.len()).step_by(7).enumerate();
             let headers: Vec<StickySpec> = headers.map(|(at, index)| StickySpec { index, level: (at % 3) as u16 }).collect();
-            sticky.compute(&headers, &sizes, &catalog, gap, pad_s, scroll, &mut sticky_out);
+            sticky.compute(&headers, &layout, &sizes, &catalog, scroll, &mut sticky_out);
             assert!(sticky_out.iter().all(|header| header.pushed_by_px16 <= header.main_size_px16));
             for w in sticky_out.windows(2) {
                 assert!(w[0].index < w[1].index);

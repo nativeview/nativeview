@@ -1,4 +1,5 @@
-//! [`CollectionView`]: the records of a collection as a table, a list, a board, or in a way of the app.
+//! [`CollectionView`]: the records of a collection as a table, a list, a board, a gallery, or in a way of
+//! the app.
 
 use nativeview_collection_view::prelude::UseTable;
 use nativeview_query::EntityId;
@@ -10,15 +11,21 @@ use nativeview_view::{
 };
 
 use crate::components::collection::{
-    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, board, list, table,
+    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, board, gallery, list,
+    table,
 };
 use crate::parts::{use_instance_id, use_is_rtl};
 
-/// The records of a collection as a table, a list or a board, in which people find, change, sort and group them.
+/// The records of a collection as a table, a list, a board or a gallery, in which people find, change, sort and group them.
 ///
 /// `table` holds everything that people do, and [`ViewSpec`](nativeview_collection_view::prelude::ViewSpec) what is
-/// shown. Its `layout.kind` is `"table"`, `"list"`, `"board"` or the name of one of the `layouts`. With any other name, or
-/// none, a wide collection is a table and a narrow one a list. The stages of a board are the outermost groups of the view.
+/// shown. Its `layout.kind` is `"table"`, `"list"`, `"board"`, `"gallery"` or the name of one of the `layouts`. With any
+/// other name, or none, a wide collection is a table and a narrow one a list. The stages of a board are the outermost groups
+/// of the view.
+///
+/// `layout.roles` can name fields with pictures: the `cover` on top of a card, and the `avatar` beside what a record is
+/// called in a list or on a card. Such a field holds the address of the picture, or a [`Column`] draws it. If the `avatar`
+/// is the first field, there are the initials of the record.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn CollectionView(
@@ -27,7 +34,7 @@ pub fn CollectionView(
     /// How fields are shown, where that should not follow from their type.
     #[prop(default)]
     columns: Vec<Column>,
-    /// Layouts of the app, besides the table, the list and the board.
+    /// Layouts of the app, besides those of this library.
     #[prop(default)]
     layouts: Vec<CollectionLayout>,
     /// Lines, height of the records, and the footer.
@@ -79,6 +86,7 @@ pub fn CollectionView(
             "list" => Kind::List,
             "table" => Kind::Table,
             "board" => Kind::Board,
+            "gallery" => Kind::Gallery,
             _ if (1.0..LIST_BELOW).contains(&width.get()) => Kind::List,
             _ => Kind::Table,
         }
@@ -103,6 +111,7 @@ pub fn CollectionView(
                 Kind::Table => table::layout(frame).into_any_view(),
                 Kind::List => list::layout(frame).into_any_view(),
                 Kind::Board => board::layout(frame).into_any_view(),
+                Kind::Gallery => gallery::layout(frame).into_any_view(),
                 Kind::Own(own) => layouts.with(|layouts| layouts[*own].clone()).render(frame),
             },
         ))
@@ -113,6 +122,7 @@ enum Kind {
     Table,
     List,
     Board,
+    Gallery,
     /// The one of the app at this place.
     Own(usize),
 }

@@ -13,7 +13,7 @@ use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::lines::{Found, HEIGHT};
-use super::{List, SIDE, Stop, counted, fields, roomy};
+use super::{List, SIDE, Stop, card, counted, fields, picture, roomy};
 use crate::components::collection::{CellContext, Phrase, cell, parts};
 use crate::components::interactive::{InteractionProps, active_bg, hover_bg};
 use crate::theme::{Theme, use_theme};
@@ -238,6 +238,12 @@ fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
         .child(chevron)
 }
 
+/// The round picture beside what a record is called, if the view has one.
+pub(super) fn avatar(list: List, record: &EntityId, fields: &fields::Fields) -> Option<impl View + use<>> {
+    let is_name = |field: &Rc<Field>| fields.title.as_ref().is_some_and(|title| title.id == field.id);
+    fields.avatar.as_ref().map(|field| picture::avatar(list, record, field, is_name(field)))
+}
+
 /// The box in front of a record, if there is one.
 pub(super) fn boxed(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> Option<impl View + use<>> {
     let (frame, table) = (list.frame, list.frame.table);
@@ -259,6 +265,7 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
     let cell = |field: &Rc<Field>| CellContext { is_end_aligned: false, ..frame.context(record, field) };
     let at_end = |cell: CellContext| CellContext { is_end_aligned: true, ..cell };
     let check = boxed(list, record, fields, line);
+    let avatar = avatar(list, record, fields);
     let title = title(list, record, fields, line);
     let more: Vec<_> = fields.more.iter().map(cell).collect();
     // How many of them say something.
@@ -304,6 +311,7 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
     });
     (
         check,
+        avatar,
         Node::new()
             .style(|| TypedStyle::new().flex_col().flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0).gap(3.0))
             .child(first)
@@ -410,19 +418,25 @@ pub(super) fn end(list: List) -> impl View {
                 .aria(AriaProps::new().role(AriaRole::TreeItem).label(move || frame.say(Phrase::NewRecord)))
                 .style(move || {
                     let theme = use_theme();
-                    let edges = list.edges.get();
+                    let (left, right) = list.sides(false);
                     let style = TypedStyle::new()
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .gap(8.0)
                         .width_pct(100.0)
                         .min_height_px(theme.scaled_control_px(LOW).max(LOW))
-                        .padding_left(SIDE + edges.left)
-                        .padding_right(SIDE + edges.right)
+                        .padding_left(left)
+                        .padding_right(right)
                         .color(theme.text.secondary)
                         .font_size(frame.text_size(&theme))
                         .cursor(CursorKind::Pointer);
                     let style = hovered(style, &theme, list.cards.map_or(theme.surface.base, |cards| cards.ground.get()));
+                    // In a gallery, it looks like a card that is not there yet.
+                    let style = if list.has_columns() {
+                        style.padding_xy(card::PADDING, 0.0).radius(theme.radius.lg)
+                    } else {
+                        style
+                    };
                     if has_ring.get() { style.outline(2.0, theme.border.focus).outline_offset(-2.0) } else { style }
                 })
                 .on_press(move |cx| {

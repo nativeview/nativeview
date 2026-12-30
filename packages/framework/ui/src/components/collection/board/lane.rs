@@ -8,9 +8,10 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, ScrollSnapAlign, ScrollSnapStop};
 use nativeview_view::{AriaProps, Node, Show, View};
 
-use super::drag::group_id;
-use super::menu::What;
-use super::{Board, Cards, GAP, SIDE, around};
+use super::{Board, GAP, SIDE, around};
+use crate::components::collection::cards::Cards;
+use crate::components::collection::cards::drag::group_id;
+use crate::components::collection::cards::menu::What;
 use crate::components::collection::group::{Path, Section, key_of};
 use crate::components::collection::list::{CARD_SIDE, List, Part, Stop};
 use crate::components::collection::{Phrase, parts};

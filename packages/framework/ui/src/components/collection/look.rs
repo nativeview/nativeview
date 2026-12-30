@@ -10,7 +10,7 @@ pub enum GridLines {
     All,
 }
 
-/// How high records are.
+/// How much room records take: their height in a table, and the width of their cards in a gallery.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum RowSize {
     /// As many as possible.
@@ -31,6 +31,16 @@ impl RowSize {
             Self::Roomy => 42.0,
         }
     }
+
+    /// Width of a card in a gallery at least, before the scale of the text.
+    pub(crate) const fn card_width(self) -> f32 {
+        match self {
+            // Two of them fit on a phone.
+            Self::Compact => 150.0,
+            Self::Medium => 220.0,
+            Self::Roomy => 300.0,
+        }
+    }
 }
 
 /// How a collection looks, apart from the theme.
@@ -38,7 +48,7 @@ impl RowSize {
 pub struct CollectionLook {
     /// The lines between cells.
     pub lines: GridLines,
-    /// How high records are.
+    /// How much room records take.
     pub rows: RowSize,
     /// Leaves out the line at the end that counts and totals.
     pub is_footer_hidden: bool,

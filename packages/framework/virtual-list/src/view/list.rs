@@ -51,6 +51,10 @@ pub fn VirtualList(
     /// Optional item archetype resolver `(index) -> ItemType` (defaults to `ItemType::DEFAULT`).
     #[prop(optional, strip_option, into)]
     get_item_type: Option<Callback<usize, ItemType>>,
+    /// How many columns an item takes up, `(index, columns) -> span`, with a controller from
+    /// [`VirtualListController::for_grid`]. Without it, every item takes one.
+    #[prop(optional, strip_option, into)]
+    get_col_span: Option<Callback<(usize, usize), usize>>,
     /// Initial estimated main-axis item extent in logical pixels (default `48.0`).
     #[prop(default = 48.0f32)]
     item_size_estimate: f32,
@@ -218,7 +222,7 @@ pub fn VirtualList(
             get_item_type,
             get_item_size,
             get_load_state,
-            get_col_span: None,
+            get_col_span,
             on_range_needed,
             on_start_reached,
             on_end_reached,

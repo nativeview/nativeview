@@ -205,19 +205,17 @@ fn hot_paths_perform_zero_heap_allocations_at_100k() {
             let scroll = Px16Sum::from_px_u64(50_000 + step * 240);
             push_engine.compute(
                 &sticky_specs,
+                &layout,
                 &sizes,
                 &catalog,
-                Px16::from_px_u32(8),
-                Px16::from_px_u32(16),
                 scroll,
                 &mut sticky_out,
             );
             stack_engine.compute(
                 &sticky_specs,
+                &layout,
                 &sizes,
                 &catalog,
-                Px16::from_px_u32(8),
-                Px16::from_px_u32(16),
                 scroll,
                 &mut sticky_out,
             );

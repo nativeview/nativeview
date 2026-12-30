@@ -271,6 +271,7 @@ impl ControllerEngine {
             });
             set_if_changed(slot.main_offset, main_offset);
             set_if_changed(slot.cross_offset, placed.cross_offset_px16.to_f32());
+            set_if_changed(slot.main_size, placed.main_size_px16.to_f32());
             set_if_changed(slot.cross_size, self.item_explicit_cross_size(placed));
             let fixed = self.fixed_main_for_index(assigned.index);
             set_if_changed(slot.fixed_main_size, fixed);
@@ -334,6 +335,7 @@ impl ControllerEngine {
                 active: true,
                 main_offset,
                 cross_offset: placed.cross_offset_px16.to_f32(),
+                main_size: placed.main_size_px16.to_f32(),
                 cross_size: self.item_explicit_cross_size(placed),
                 fixed_main_size: self.fixed_main_for_index(assigned.index),
                 load_state: self.load_state_for(assigned.index),
@@ -351,6 +353,7 @@ impl ControllerEngine {
             active: false,
             main_offset: 0.0,
             cross_offset: 0.0,
+            main_size: 0.0,
             cross_size: 0.0,
             fixed_main_size: self.fixed_item_size_px16.map(Px16::to_f32),
             load_state: ItemLoadState::Ready,

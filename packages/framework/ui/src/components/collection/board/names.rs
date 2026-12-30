@@ -99,7 +99,7 @@ impl Names {
                     let ev = cx.event();
                     let is_plain = !(ev.meta() || ev.ctrl() || ev.alt() || ev.shift());
                     // A drag has the keys until it ends.
-                    let is_free = is_plain && !untrack(|| self.board.is_busy());
+                    let is_free = is_plain && !untrack(|| self.board.cards.is_busy());
                     if is_free && untrack(|| self.press(ev.key())) {
                         self.has_ring.set(true);
                         cx.prevent_default();

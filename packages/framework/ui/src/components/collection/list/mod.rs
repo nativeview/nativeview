@@ -10,6 +10,7 @@ mod fields;
 mod heading;
 mod keys;
 mod lines;
+mod picture;
 mod record;
 
 use std::rc::Rc;
@@ -17,7 +18,7 @@ use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::SetSemantics;
-use nativeview_collection_view::prelude::{CellAt, UseTable};
+use nativeview_collection_view::prelude::{CellAt, Line, UseTable};
 use nativeview_primitives::SwipeReveal;
 use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::{LocalSignal, Memo, StoredValue, untrack};
@@ -29,15 +30,15 @@ use nativeview_view::{
     View, table_effect, use_node_ref,
 };
 use nativeview_virtual_list::{
-    AriaConfig, ItemType, RecycledSlot, StickyHeaderPlacement, StickySpec, VirtualList, VirtualListController,
+    AriaConfig, ItemType, Px16, RecycledSlot, StickyHeaderPlacement, StickySpec, VirtualList, VirtualListController,
 };
 
 use self::fields::Fields;
 pub(super) use self::card::{SIDE as CARD_SIDE, content as card_content};
 pub(super) use self::keys::adds;
 pub(super) use self::lines::{Part, Seen};
-use self::lines::{End, Heading, Item, Taken};
-use super::board::Cards;
+use self::lines::{End, Heading, Item, PINNED, Taken};
+use super::cards::{Cards, menu::What};
 use super::edges::{self, Edges};
 use super::footer::footer;
 use super::group::Path;
@@ -106,6 +107,8 @@ pub(super) struct List {
     taken: StoredValue<Taken>,
     /// Where people were in this list when it was on the screen before.
     seen: Seen,
+    /// The card in a gallery that people came to from above or below, and how far from the side the first one of them was.
+    column: StoredValue<Option<(usize, Px16)>>,
     /// Counts up when the scroller has the lines that the table shows. What is in the lines follows this and not the
     /// table: else a line would show the next record for a moment, before it moves on.
     shown: LocalSignal<u64>,
@@ -151,18 +154,28 @@ impl List {
         let width = LocalSignal::new(0.0_f32);
         let others = lines::others(frame);
         let taken = Taken::now(frame, others, part, end);
+        let fields = Memo::new(move || Fields::of(frame));
+        let columns = cards.and_then(|cards| cards.columns);
+        let height = match columns {
+            Some(columns) if untrack(|| fields.with(|fields| fields.cover.is_some())) => {
+                card::HEIGHT + columns.width / picture::COVER
+            }
+            _ if cards.is_some() => card::HEIGHT,
+            _ => lines::HEIGHT,
+        };
         Self {
             frame,
             cards,
             seen,
-            scroller: lines::scroller(&taken, if cards.is_some() { card::HEIGHT } else { lines::HEIGHT }, seen),
-            fields: Memo::new(move || Fields::of(frame)),
+            scroller: lines::scroller(&taken, height, columns, seen),
+            fields,
             part,
             end,
             others,
             headings: LocalSignal::new(untrack(|| part.with(|part| Heading::all(frame, part)))),
             taken: StoredValue::new(taken),
             shown,
+            column: StoredValue::new(None),
             stop,
             cursor: Memo::new(move || {
                 shown.get();
@@ -180,7 +193,7 @@ impl List {
         }
     }
 
-    fn view(self, node: NodeRef) -> impl View {
+    pub(super) fn view(self, node: NodeRef) -> Node {
         let frame = self.frame;
         self.follow();
         let is_empty = Memo::new(move || frame.table.lines() == 0);
@@ -245,6 +258,49 @@ impl List {
         self.scroller
     }
 
+    pub(super) const fn frame(self) -> CollectionFrame {
+        self.frame
+    }
+
+    /// Whether cards stand next to each other in it.
+    fn has_columns(self) -> bool {
+        self.cards.is_some_and(|cards| cards.columns.is_some())
+    }
+
+    /// Whether it is all that people see of the collection, and not one stage of a board.
+    fn is_whole(self) -> bool {
+        self.cards.is_none() || self.has_columns()
+    }
+
+    /// The room at the left and at the right of what goes from one side of the list to the other. In a gallery the scroller
+    /// has it, but not for a heading that `is_pinned`.
+    fn sides(self, is_pinned: bool) -> (f32, f32) {
+        if self.has_columns() {
+            let side = if is_pinned { SIDE } else { 0.0 };
+            return (side, side);
+        }
+        let edges = self.edges.get();
+        (SIDE + edges.left, SIDE + edges.right)
+    }
+
+    /// Opens the menu of the card that the keys go from, and says whether there is one.
+    pub(super) fn open_menu_here(self) -> bool {
+        let Some(cards) = self.cards.filter(|_| self.stop.with(Option::is_none)) else {
+            return false;
+        };
+        let card = self.cursor.get().and_then(|line| {
+            self.frame.table.line(line, |shown, found| match found {
+                Line::Record { id, .. } => Some(What::Card(id.clone(), shown.outline.path(shown.view, line).into())),
+                Line::Heading { .. } => None,
+            })
+        });
+        let Some(card) = card.flatten() else {
+            return false;
+        };
+        cards.menus.open(card);
+        true
+    }
+
     fn lines(self) -> impl View {
         let headings = Memo::new(move || {
             self.headings.with(|headings| {
@@ -257,13 +313,22 @@ impl List {
         });
         // The box around a list with headings at its top has no size of its own.
         Node::new()
-            .style(|| {
+            .with(self.cards.and_then(|cards| {
+                let headings = move || {
+                    let levels = self.frame.table.spec().with(|spec| spec.groups.len()).min(usize::from(PINNED));
+                    levels as f32 * heading::height()
+                };
+                Some(cards.drag.gallery(self.scroller, cards.columns?, headings))
+            }))
+            .style(move || {
+                // Lines and headings go below what the system covers at the sides. Cards have to be beside it.
+                let edges = if self.has_columns() { self.edges.get() } else { Edges::default() };
                 TypedStyle::new()
                     .position_absolute()
                     .inset_top_px(0.0)
-                    .inset_right_px(0.0)
+                    .inset_right_px(edges.right)
                     .inset_bottom_px(0.0)
-                    .inset_left_px(0.0)
+                    .inset_left_px(edges.left)
             })
             .child(
                 VirtualList::builder()
@@ -277,6 +342,7 @@ impl List {
                         Some(Item::Heading(..)) => 1,
                         _ => 2,
                     }))
+                    .get_col_span(move |(place, columns): (usize, usize)| self.span(place, columns))
                     .sticky_headers(move || Some(headings.get().into()))
                     .render_sticky_header(move |pinned: StickyHeaderPlacement| {
                         match untrack(|| self.item(self.line_at(pinned.index))) {
@@ -285,7 +351,7 @@ impl List {
                         }
                     })
                     .render_recycled_item(move |slot: RecycledSlot| self.line(slot).into_any_view())
-                    .with(if self.cards.is_none() { self.stop_for_keys() } else { ModifierList::new() })
+                    .with(if self.is_whole() { self.stop_for_keys() } else { ModifierList::new() })
                     .nv_style(move || {
                         let theme = use_theme();
                         // The ring is around the line that the keys go from. Without one it is around the list.
@@ -362,7 +428,7 @@ impl List {
             Some(Item::Record(record, group)) => match self.cards {
                 Some(cards) => {
                     let group = group.clone().or_else(|| self.group()).unwrap_or_default();
-                    card::card(self, cards, record.clone(), &group, line).into_any_view()
+                    card::card(self, cards, record.clone(), &group, line, slot.main_size).into_any_view()
                 }
                 None => record::record(self, record.clone(), line).into_any_view(),
             },

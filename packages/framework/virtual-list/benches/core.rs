@@ -124,10 +124,9 @@ mod native {
                     let slots = stack.sync(&visible);
                     sticky.compute(
                         &sticky_specs,
+                        &layout,
                         &sizes,
                         &catalog,
-                        Px16::from_px_u32(8),
-                        Px16::ZERO,
                         scroll,
                         &mut sticky_out,
                     );

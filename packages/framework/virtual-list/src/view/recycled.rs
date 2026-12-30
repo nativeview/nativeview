@@ -26,6 +26,9 @@ pub struct RecycledSlot {
     pub epoch: ReadSignal<u64>,
     /// Whether the slot holds an item now. Without one it is not shown, and waits with the `index` it had last.
     pub active: ReadSignal<bool>,
+    /// How much room the item has along the main axis. In a grid that is the height of the row, which its tallest item
+    /// decides: a smaller one can draw its background as large as that, but must not take the room itself.
+    pub main_size: ReadSignal<f32>,
     /// Immutable item archetype assigned to this slot.
     pub item_type: ItemType,
 }
@@ -92,6 +95,7 @@ pub(crate) struct SlotSignals {
     pub load_state: LocalSignal<ItemLoadState>,
     pub main_offset: LocalSignal<f32>,
     pub cross_offset: LocalSignal<f32>,
+    pub main_size: LocalSignal<f32>,
     pub cross_size: LocalSignal<f32>,
     pub fixed_main_size: LocalSignal<Option<f32>>,
     /// Main size the slot is held at while it shows another item's content, so rows below it do
@@ -118,6 +122,7 @@ impl SlotSignals {
             load_state: LocalSignal::new(init.load_state),
             main_offset: LocalSignal::new(init.main_offset),
             cross_offset: LocalSignal::new(init.cross_offset),
+            main_size: LocalSignal::new(init.main_size),
             cross_size: LocalSignal::new(init.cross_size),
             fixed_main_size: LocalSignal::new(init.fixed_main_size),
             held_main_size: LocalSignal::new(None),
@@ -133,6 +138,7 @@ impl SlotSignals {
             key: self.key.read_only(),
             epoch: self.epoch.read_only(),
             active: self.active.read_only(),
+            main_size: self.main_size.read_only(),
             item_type: self.item_type,
         }
     }

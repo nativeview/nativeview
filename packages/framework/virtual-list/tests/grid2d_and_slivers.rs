@@ -161,6 +161,9 @@ impl VirtualLayout for DummyCustomLayout {
             measured: sizes.is_measured(i),
         })
     }
+    fn item_start(&self, i: usize, sizes: &SizeModel) -> Option<Px16Sum> {
+        (i < sizes.len()).then(|| sizes.offset_of(i))
+    }
     fn compute_visible(
         &self,
         sizes: &SizeModel,

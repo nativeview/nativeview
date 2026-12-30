@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_collection_view::prelude::{Field, FieldType, GroupBy};
-use nativeview_query::EntityValue;
+use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::{Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
@@ -150,19 +150,36 @@ fn person(frame: CollectionFrame, field: Field, id: EntityValue) -> impl View {
     let name = Memo::new(move || name(frame, &field, &id).unwrap_or_default().into_owned());
     Node::new()
         .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0))
-        .child(
-            Avatar::builder()
-                .name(move || name.get())
-                .size(move || use_theme().scaled_control_px(18.0))
-                .decorative(true)
-                .bg(move || {
-                    let theme = use_theme();
-                    Some(wash(&theme, color(&theme, hue)))
-                })
-                .nv_style(move || Some(TypedStyle::new().color(use_theme().text.primary)))
-                .build(),
-        )
+        .child(face(move || name.get(), hue, 18.0, None))
         .child(Text(move || name.get()).style(one_line))
+}
+
+/// The hue of the face of a record, wherever it is.
+pub(crate) fn hue_of(record: &EntityId) -> Option<f32> {
+    tint(&FieldType::reference(""), &EntityValue::Ref(record.clone()))
+}
+
+/// Initials in a circle of this size before the scale of the text, and a picture over them if there is one. The name
+/// stands beside it.
+pub(crate) fn face(
+    name: impl Fn() -> String + 'static,
+    hue: Option<f32>,
+    size: f32,
+    picture: Option<AnyView>,
+) -> AnyView {
+    let face = Avatar::builder()
+        .name(name)
+        .size(move || use_theme().scaled_control_px(size))
+        .decorative(true)
+        .bg(move || {
+            let theme = use_theme();
+            Some(wash(&theme, color(&theme, hue)))
+        })
+        .nv_style(move || Some(TypedStyle::new().color(use_theme().text.primary)));
+    match picture {
+        Some(picture) => face.picture(picture).build().into_any_view(),
+        None => face.build().into_any_view(),
+    }
 }
 
 /// A box that a press checks or unchecks.

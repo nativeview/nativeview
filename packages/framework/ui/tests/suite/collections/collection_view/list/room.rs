@@ -47,7 +47,7 @@ fn a_keyboard_takes_only_the_room_that_it_covers() {
             let page = Node::new().style(|| TypedStyle::new().flex_col().width_px(390.0)).child(space).child(list);
             TraitScope::new(traits, page).into_any_view()
         });
-        let mut phone = Phone { sheet, opened: Rc::default() };
+        let mut phone = Phone::from(sheet);
         phone.settle();
         phone.surface.store().row::<Layout>(phone.node("deals-below")).min_height()
     };

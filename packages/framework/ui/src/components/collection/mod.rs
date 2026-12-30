@@ -1,12 +1,15 @@
-//! [`CollectionView`]: the records of a collection as a table, a list, a board, or in a way of the app.
+//! [`CollectionView`]: the records of a collection as a table, a list, a board, a gallery, or in a way of
+//! the app.
 
 mod act;
 pub mod board;
+mod cards;
 mod cell;
 mod column;
 mod edges;
 mod footer;
 pub mod frame;
+pub mod gallery;
 mod group;
 pub mod list;
 mod look;

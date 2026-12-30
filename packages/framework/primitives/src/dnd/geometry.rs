@@ -211,6 +211,12 @@ impl DndRect {
         DndPoint::new(self.x + self.width * 0.5, self.y + self.height * 0.5)
     }
 
+    /// The point in it that is closest to `p`.
+    #[inline]
+    pub fn closest_to(self, p: DndPoint) -> DndPoint {
+        DndPoint::new(p.x.max(self.x).min(self.right()), p.y.max(self.y).min(self.bottom()))
+    }
+
     /// Rectangle area (`0.0` when degenerate).
     #[inline]
     pub fn area(self) -> f32 {

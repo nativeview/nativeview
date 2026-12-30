@@ -4,7 +4,7 @@ use super::*;
 
 impl Phone {
     /// The names in the menu, with a mark at those that cannot be chosen now.
-    fn menu(&self) -> Vec<String> {
+    pub(in super::super) fn menu(&self) -> Vec<String> {
         let html = self.html();
         let items = html.match_indices("data-testid=\"deals-menu-item-").filter_map(|(at, _)| {
             let start = html[..at].rfind('<')?;
@@ -18,7 +18,7 @@ impl Phone {
         items.collect()
     }
 
-    pub(super) fn choose(&mut self, item: &str) {
+    pub(in super::super) fn choose(&mut self, item: &str) {
         self.tap(&format!("deals-menu-item-{item}"));
         self.settle();
     }

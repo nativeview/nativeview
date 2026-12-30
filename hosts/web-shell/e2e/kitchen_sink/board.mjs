@@ -4,7 +4,7 @@
  */
 
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
-import { ALT, MOD, SHIFT, expect, key, textOf } from "./collection_helpers.mjs";
+import { ALT, MOD, SHIFT, expect, key, mouse, textOf } from "./collection_helpers.mjs";
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -14,7 +14,11 @@ const stagesOf = (evalJs, cdp) => evalJs(cdp, `(() => {
   return [...document.querySelectorAll('[data-testid^="ks-deals-lane-"]')].map((lane) => {
     const r = lane.getBoundingClientRect();
     const heading = lane.querySelector('[data-testid^="ks-deals-line-"]');
-    const cards = [...lane.querySelectorAll('[data-testid^="ks-deals-card-"]')].map((card) => {
+    const cards = [...lane.querySelectorAll('[data-testid^="ks-deals-card-"]')].filter((card) => {
+      // One that is scrolled away is there too, but nobody can touch it.
+      const c = card.getBoundingClientRect();
+      return card.contains(document.elementFromPoint(c.left + 40, c.top + 22));
+    }).map((card) => {
       const c = card.getBoundingClientRect();
       return { id: card.dataset.testid, x: c.left + c.width / 2, y: c.top + c.height / 2, title: { x: c.left + 40, y: c.top + 22 }, height: c.height, width: c.width, says: card.getAttribute('aria-label') ?? card.textContent };
     }).filter((card) => card.height > 0).sort((a, b) => a.y - b.y);
@@ -28,9 +32,7 @@ async function choose({ cdp, evalJs }, item) {
     const r = document.querySelector('[data-testid="ks-deals-menu-item-${item}"]').getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   })()`);
-  for (const [type, buttons] of [["mouseMoved", 0], ["mousePressed", 1], ["mouseReleased", 0]]) {
-    await cdp.send("Input.dispatchMouseEvent", { type, ...at, button: buttons || type === "mouseReleased" ? "left" : "none", buttons, clickCount: 1 });
-  }
+  for (const [type, buttons] of [["mouseMoved", 0], ["mousePressed", 1], ["mouseReleased", 0]]) await mouse(cdp, type, at.x, at.y, buttons);
 }
 
 const countIn = (label) => Number(/(\d+) records?/.exec(label ?? "")?.[1] ?? Number.NaN);
@@ -62,18 +64,17 @@ async function dragCard({ cdp, evalJs, waitForCondition, qaDir }) {
   const [lead, talks] = await stagesOf(evalJs, cdp);
   // People take a card where its title is, which is a node of its own.
   const card = lead.cards[1].title;
-  const mouse = (type, x, y, buttons = 1) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
-  await mouse("mouseMoved", card.x, card.y, 0);
-  await mouse("mousePressed", card.x, card.y);
+  await mouse(cdp, "mouseMoved", card.x, card.y, 0);
+  await mouse(cdp, "mousePressed", card.x, card.y);
   const to = { x: (talks.left + talks.right) / 2, y: (talks.top + talks.bottom) / 2 };
   for (let step = 1; step <= 12; step++) {
-    await mouse("mouseMoved", card.x + ((to.x - card.x) * step) / 12, card.y + ((to.y - card.y) * step) / 12);
+    await mouse(cdp, "mouseMoved", card.x + ((to.x - card.x) * step) / 12, card.y + ((to.y - card.y) * step) / 12);
     await wait(16);
   }
   await waitForCondition(cdp, "The card in the hand", () => Boolean(document.querySelector('[data-testid="ks-deals-hand"]')));
   await expectInHand({ cdp, evalJs }, to.x, to.y);
   await capturePng(cdp, qaDir, "board-2-dragged");
-  await mouse("mouseReleased", to.x, to.y, 0);
+  await mouse(cdp, "mouseReleased", to.x, to.y, 0);
   await waitForCondition(cdp, "Nothing in the hand", () => !document.querySelector('[data-testid="ks-deals-hand"]'));
   const after = await stagesOf(evalJs, cdp);
   expect(countIn(after[0].label) === countIn(lead.label) - 1 && countIn(after[1].label) === countIn(talks.label) + 1,

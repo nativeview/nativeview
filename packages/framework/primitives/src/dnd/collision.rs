@@ -58,8 +58,9 @@ pub enum CollisionDetector {
     ClosestCorners = 2,
     /// Matches the target with the greatest overlap ratio against the dragged rectangle.
     RectIntersection = 3,
-    /// Prefers [`Self::PointerWithin`] when the pointer is directly over a target, falling back
-    /// to [`Self::ClosestCenter`] across gaps, gutters, and outside edges.
+    /// The item under the pointer. In a gap between the items of a container, the closest one, and in a grid also beside
+    /// and below them. The container itself is hit in front of the first item of a list and behind the last. Outside of all
+    /// containers, this is the same as [`Self::ClosestCenter`].
     #[default]
     PointerWithinThenClosestCenter = 4,
 }
@@ -216,8 +217,13 @@ pub fn detect_collision(
             detect_rect_intersection(pointer, active_rect, targets)
         }
         CollisionDetector::PointerWithinThenClosestCenter => {
-            detect_pointer_within(pointer, targets)
-                .or_else(|| detect_closest_center(pointer, active_rect, targets))
+            match detect_pointer_within(pointer, targets) {
+                Some(hit) if hit.item.is_none() => {
+                    Some(detect_closest_item(pointer, hit.container, targets).unwrap_or(hit))
+                }
+                None => detect_closest_center(pointer, active_rect, targets),
+                hit => hit,
+            }
         }
     }
 }
@@ -246,6 +252,53 @@ fn detect_pointer_within(pointer: DndPoint, targets: &[CollisionTarget]) -> Opti
         }
     }
     best.map(|(t, score)| make_hit(pointer, t, score))
+}
+
+/// The items of a container that people see.
+fn items_of(container: DndContainerId, targets: &[CollisionTarget]) -> impl Iterator<Item = &CollisionTarget> {
+    targets.iter().filter(move |cand| cand.container == container && cand.item.is_some() && cand.seen.is_valid())
+}
+
+/// The item of a container that is closest to a pointer in a gap between its items. In front of the first item of a list
+/// and behind the last, there is none.
+fn detect_closest_item(
+    pointer: DndPoint,
+    container: DndContainerId,
+    targets: &[CollisionTarget],
+) -> Option<CollisionHit> {
+    let axis = items_of(container, targets).next()?.axis;
+    let in_list = |at: f32, middle: fn(DndRect) -> f32| {
+        let mut has = [false; 2];
+        for item in items_of(container, targets) {
+            has[0] |= middle(item.seen) <= at;
+            has[1] |= middle(item.seen) >= at;
+        }
+        has == [true; 2]
+    };
+    // A grid is read row by row. What is lower than others in its row leaves room below it, which is a part of that row, as
+    // is the room behind its last item and the gap below it.
+    let row = match axis {
+        DndAxis::Vertical if !in_list(pointer.y, |rect| rect.center().y) => return None,
+        DndAxis::Horizontal if !in_list(pointer.x, |rect| rect.center().x) => return None,
+        DndAxis::Vertical | DndAxis::Horizontal => None,
+        DndAxis::Grid => {
+            let tops = || items_of(container, targets).map(|item| item.rect.y);
+            tops().filter(|top| *top <= pointer.y).reduce(f32::max).or_else(|| tops().reduce(f32::min))
+        }
+    };
+    let mut best: Option<(&CollisionTarget, f32)> = None;
+    for item in items_of(container, targets) {
+        let closest = item.seen.closest_to(pointer);
+        let score = match row {
+            Some(row) if (item.rect.y - row).abs() > 1.0 => continue,
+            Some(_) => (pointer.x - closest.x).abs(),
+            None => pointer.distance_sq(closest),
+        };
+        if best.is_none_or(|(prev, prev_score)| is_better_min(score, item, prev_score, prev)) {
+            best = Some((item, score));
+        }
+    }
+    best.map(|(item, score)| make_hit(pointer, item, score))
 }
 
 fn detect_closest_center(

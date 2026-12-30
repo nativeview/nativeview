@@ -14,10 +14,10 @@ use super::{CellContext, CollectionLook, Column, Phrase, Phrases, cell};
 use crate::components::interactive::InteractionProps;
 use crate::theme::Theme;
 
-/// A way of an app to show a collection, besides the table, the list and the board.
+/// A way of an app to show a collection, besides those of this library.
 ///
-/// A view shows it if its `layout.kind` is the name of the layout. One that is called `"table"`, `"list"` or `"board"`
-/// takes the place of that one.
+/// A view shows it if its `layout.kind` is the name of the layout. One that is called `"table"`, `"list"`,
+/// `"board"` or `"gallery"` takes the place of that one.
 ///
 /// ```rust
 /// use nativeview_ui::prelude::*;

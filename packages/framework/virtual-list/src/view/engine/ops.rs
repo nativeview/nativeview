@@ -545,14 +545,11 @@ impl ControllerEngine {
             self.sticky_buf.clear();
             return;
         }
-        let gap_px16 = Px16::from_f32(self.config.gap);
-        let pad_start_px16 = Px16::from_f32(self.config.padding_start);
         self.sticky_engine.compute(
             &self.sticky_specs,
+            &*self.layout,
             &self.sizes,
             catalog,
-            gap_px16,
-            pad_start_px16,
             logical_scroll,
             &mut self.sticky_buf,
         );

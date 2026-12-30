@@ -1,4 +1,4 @@
-//! Compiled source for the section on tables, lists, and boards of `docs/content/guides/ui-components.mdx`, and its live demo.
+//! Compiled source for the section on tables, lists, boards, and galleries of `docs/content/guides/ui-components.mdx`, and its live demo.
 #![allow(dead_code, clippy::expect_used)]
 
 // region: collection_view
@@ -48,7 +48,7 @@ pub fn Orders(store: EntityStore) -> impl View {
 // region: collection_layouts
 #[component]
 pub fn LayoutSwitch(spec: LocalSignal<ViewSpec>) -> impl View {
-    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List"), ("board", "Board")];
+    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List"), ("board", "Board"), ("gallery", "Gallery")];
     view! {
         SegmentedControl(
             options: layouts.map(|(id, name)| ListOption::new(id, name)).to_vec(),
@@ -60,6 +60,15 @@ pub fn LayoutSwitch(spec: LocalSignal<ViewSpec>) -> impl View {
     }
 }
 // endregion: collection_layouts
+
+// region: collection_pictures
+pub fn as_gallery(spec: LocalSignal<ViewSpec>) {
+    spec.with_mut(|spec| {
+        spec.layout.kind = "gallery".to_owned();
+        spec.layout.roles = [("cover".to_owned(), "photo".to_owned())].into();
+    });
+}
+// endregion: collection_pictures
 
 // region: collection_rules
 pub fn orders_to_read(orders: UseCollection, spec: LocalSignal<ViewSpec>) -> UseTable {

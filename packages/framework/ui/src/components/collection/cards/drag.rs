@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nativeview_abi::Key64;
 use nativeview_collection_view::prelude::{CellAt, Line, Moved, Place, Shown, UseTable};
 use nativeview_primitives::dnd::{
-    ContainerDescriptor, DndAnnouncementKind, DndAnnouncements, DndContainerId, DndEvent, DndItemId, DragDropConfig,
+    ContainerDescriptor, DndAnnouncementKind, DndAxis, DndAnnouncements, DndContainerId, DndEvent, DndItemId, DragDropConfig,
     DragDropCoordinator, Draggable, DropPosition, DropZoneConfig, Droppable, ItemDescriptor, ScrollContainerState,
 };
 use nativeview_query::{EntityId, EntityValue};
@@ -15,6 +15,7 @@ use nativeview_reactive::{Callback, LocalSignal, Memo, StoredValue, create_effec
 use nativeview_view::Modifier;
 use nativeview_virtual_list::{ItemKey, VirtualListController};
 
+use super::super::gallery::Columns;
 use crate::components::collection::group::Path;
 use crate::components::collection::{CollectionFrame, Phrase};
 
@@ -40,38 +41,43 @@ impl Known {
 /// Cards in the hand.
 #[derive(Clone, Copy)]
 pub(in crate::components::collection) struct Drag {
-    pub(super) coord: DragDropCoordinator,
+    pub(in crate::components::collection) coord: DragDropCoordinator,
     table: UseTable,
+    /// The cards are those of a gallery.
+    columns: Option<Columns>,
     known: StoredValue<Known>,
     hand: LocalSignal<Option<Hand>>,
 }
 
 /// What people hold.
 #[derive(Clone, PartialEq)]
-pub(super) struct Hand {
+pub(in crate::components::collection) struct Hand {
     /// The one that they took.
-    pub(super) front: Moved,
+    pub(in crate::components::collection) front: Moved,
     /// All that go with it, in the order in which people see them.
-    pub(super) cards: Rc<[Moved]>,
+    pub(in crate::components::collection) cards: Rc<[Moved]>,
     /// The line of the first. It stays mounted, also when it is scrolled away: it hears where the pointer is.
     key: Option<ItemKey>,
 }
 
 /// A card on the screen.
-pub(super) struct Card {
+pub(in crate::components::collection) struct Card {
     line: usize,
     /// Its place among all records.
     at: usize,
     /// Whether others are below it.
-    pub(super) has_children: bool,
+    pub(in crate::components::collection) has_children: bool,
     moved: Moved,
 }
 
 /// The row of stages, and that of their names.
 const ROWS: [DndContainerId; 2] = [DndContainerId::of("nv-board-row"), DndContainerId::of("nv-board-names")];
 
+/// The place of all cards in a gallery. The headings of its groups are places of their own.
+const GALLERY: DndContainerId = DndContainerId::of("nv-gallery");
+
 /// The stage that a group is in, which is the outermost one.
-pub(super) fn stage_of(group: &[EntityValue]) -> Path {
+pub(in crate::components::collection) fn stage_of(group: &[EntityValue]) -> Path {
     group.iter().take(1).cloned().collect()
 }
 
@@ -80,7 +86,7 @@ fn id_of(record: &EntityId, group: &[EntityValue]) -> DndItemId {
     DndItemId::of(&format!("{record:?} {group:?}"))
 }
 
-pub(super) fn group_id(group: &Path) -> DndContainerId {
+pub(in crate::components::collection) fn group_id(group: &Path) -> DndContainerId {
     DndContainerId::of(&format!("{group:?}"))
 }
 
@@ -90,7 +96,7 @@ fn name_id(group: &Path) -> DndContainerId {
 }
 
 impl Drag {
-    pub(super) fn new(frame: CollectionFrame) -> Self {
+    pub(in crate::components::collection) fn new(frame: CollectionFrame, columns: Option<Columns>) -> Self {
         let own = Rc::new(RefCell::new(None::<Self>));
         let hears = {
             let own = Rc::clone(&own);
@@ -104,6 +110,7 @@ impl Drag {
         let drag = Self {
             coord: DragDropCoordinator::new(DragDropConfig::default(), Some(hears)),
             table: frame.table,
+            columns,
             known: StoredValue::new(Known::default()),
             hand: LocalSignal::new(None),
         };
@@ -120,7 +127,7 @@ impl Drag {
         line: Memo<usize>,
         name: N,
     ) -> impl Modifier + use<N> {
-        let (id, lane) = (id_of(record, group), group_id(&stage_of(group)));
+        let (id, lane) = (id_of(record, group), if self.columns.is_some() { GALLERY } else { group_id(&stage_of(group)) });
         self.known.with_mut(|known| known.cards.insert(id, (record.clone(), line)));
         on_cleanup(move || {
             let _is_there = self.known.try_write(|known| {
@@ -138,7 +145,7 @@ impl Drag {
     }
 
     /// Makes a node the place of a group. `cards` scrolls the ones that it has, below a heading as high as this.
-    pub(super) fn place(
+    pub(in crate::components::collection) fn place(
         self,
         group: &Path,
         cards: Option<(VirtualListController, fn() -> f32)>,
@@ -151,7 +158,7 @@ impl Drag {
             disabled: !self.takes(&group),
             // A hidden stage is only a name.
             is_label: cards.is_none(),
-            parent_container: cards.map(|_| ROWS[0]),
+            parent_container: if self.columns.is_some() { Some(GALLERY) } else { cards.map(|_| ROWS[0]) },
             scroll: cards.map(|(_, heading)| ScrollContainerState {
                 allow_y: true,
                 nesting_depth: 1,
@@ -166,9 +173,33 @@ impl Drag {
         }
     }
 
+    /// Makes the scroller of a gallery the place of its cards. The `headings` of that height stay at its top.
+    pub(in crate::components::collection) fn gallery(
+        self,
+        cards: VirtualListController,
+        columns: Columns,
+        headings: impl Fn() -> f32 + 'static,
+    ) -> Droppable {
+        create_effect(move || {
+            let (offset, extent) = (cards.scroll_offset().get() as f32, cards.total_extent().get() as f32);
+            untrack(|| self.coord.update_container_scroll(GALLERY, 0.0, offset, 0.0, extent));
+        });
+        let place = Droppable::new(move || ContainerDescriptor {
+            axis: DndAxis::Grid,
+            rtl: columns.is_rtl,
+            scroll: Some(ScrollContainerState {
+                allow_y: true,
+                header: headings(),
+                ..ScrollContainerState::new(GALLERY)
+            }),
+            ..ContainerDescriptor::new(GALLERY, "")
+        });
+        place.scroll_to(move |_, y| cards.scroll_to_offset(f64::from(y)))
+    }
+
     /// Makes the name of a stage another place of its group. When people hold a card there for a moment, they see the
     /// stage.
-    pub(super) fn name(self, group: &Path, name: impl Fn() -> String + 'static) -> Droppable {
+    pub(in crate::components::collection) fn name(self, group: &Path, name: impl Fn() -> String + 'static) -> Droppable {
         let id = name_id(group);
         self.knows(id, group);
         let group = Rc::clone(group);
@@ -197,13 +228,13 @@ impl Drag {
     }
 
     /// What shows a stage while people hold a card over its name.
-    pub(super) fn shows(self, show: impl Fn(&Path) + 'static) {
+    pub(in crate::components::collection) fn shows(self, show: impl Fn(&Path) + 'static) {
         self.known.with_mut(|known| known.show = Some(Rc::new(show)));
     }
 
     /// Makes a row go on when people hold a card at one of its ends, if it `moves`: that of the names, or that of the
     /// stages. Nothing is dropped on the row itself.
-    pub(super) fn row(
+    pub(in crate::components::collection) fn row(
         self,
         row: VirtualListController,
         is_rtl: bool,
@@ -227,12 +258,12 @@ impl Drag {
     }
 
     /// The hand, for as long as something is in it.
-    pub(super) fn hand(self) -> Option<Hand> {
+    pub(in crate::components::collection) fn hand(self) -> Option<Hand> {
         self.hand.get()
     }
 
     /// The stage that the card in the hand comes from.
-    pub(super) fn from(self) -> Option<Path> {
+    pub(in crate::components::collection) fn from(self) -> Option<Path> {
         self.hand.with(|hand| Some(stage_of(&hand.as_ref()?.front.from)))
     }
 
@@ -253,20 +284,28 @@ impl Drag {
         self.hand.with(|hand| hand.as_ref()?.key)
     }
 
-    /// Whether a card would go into this group if people let go of it now.
-    pub(super) fn is_over(self, group: &Path) -> bool {
-        self.coord.is_container_over(group_id(group)) || self.coord.is_container_over(name_id(group))
+    /// Whether a card would go into this group if people let go of it now. If the order is theirs, a mark in a gallery
+    /// shows more than this.
+    pub(in crate::components::collection) fn is_over(self, group: &Path) -> bool {
+        let is_beside = || {
+            let card = self.coord.active_target().and_then(|hit| self.found(hit.item?));
+            card.is_some_and(|card| card.moved.from[..] == group[..])
+        };
+        self.coord.is_container_over(group_id(group))
+            || self.coord.is_container_over(name_id(group))
+            || (self.columns.is_some() && !self.is_by_hand() && is_beside())
     }
 
     /// Whether the order of the cards is one that people set by hand.
-    pub(super) fn is_by_hand(self) -> bool {
+    pub(in crate::components::collection) fn is_by_hand(self) -> bool {
         self.table.view().read(|view| view.is_ordered_by_hand()).unwrap_or(false)
     }
 
-    /// Whether people can bring cards to another stage.
-    pub(super) fn can_move(self) -> bool {
+    /// Whether people can bring cards to another group, or in a gallery to another place.
+    pub(in crate::components::collection) fn can_move(self) -> bool {
         let field = self.table.spec().with(|spec| spec.groups.first().map(|group| group.field.clone()));
-        self.table.rules(|rules| field.is_some_and(|field| rules.of(&field).is_possible())) && self.table.editing().is_none()
+        let has_groups = self.table.rules(|rules| field.is_some_and(|field| rules.of(&field).is_possible()));
+        (has_groups || (self.columns.is_some() && self.is_by_hand())) && self.table.editing().is_none()
     }
 
     /// Whether a group takes the cards in the hand. An empty hand can go everywhere.
@@ -275,12 +314,12 @@ impl Drag {
     }
 
     /// Whether cards can go to a stage. The one where they are now is one, too.
-    pub(super) fn can_move_to(self, cards: &[Moved], group: &Path) -> bool {
+    pub(in crate::components::collection) fn can_move_to(self, cards: &[Moved], group: &Path) -> bool {
         self.table.can_place(cards, Place { group, ..Place::default() })
     }
 
     /// Moves cards to the end of a stage, and says whether they are there. They stay in the inner groups that they are in.
-    pub(super) fn move_to(self, cards: &[Moved], group: &Path) -> bool {
+    pub(in crate::components::collection) fn move_to(self, cards: &[Moved], group: &Path) -> bool {
         self.table.place(cards, Place { group, ..Place::default() })
     }
 
@@ -314,7 +353,7 @@ impl Drag {
     }
 
     /// The card, and with it all that are selected if it is one of them.
-    pub(super) fn all_with(self, card: &Card) -> Vec<Moved> {
+    pub(in crate::components::collection) fn all_with(self, card: &Card) -> Vec<Moved> {
         let selected = self.table.selected_records();
         if selected.contains(&card.moved) { selected } else { vec![card.moved.clone()] }
     }
@@ -329,12 +368,12 @@ impl Drag {
     }
 
     /// What people mean when they do something with a card: it, and all that are selected with it.
-    pub(super) fn take(self, record: &EntityId, group: &Path) -> Vec<Moved> {
+    pub(in crate::components::collection) fn take(self, record: &EntityId, group: &Path) -> Vec<Moved> {
         self.card_of(record, group).map(|card| self.with_selected(card)).unwrap_or_default()
     }
 
     /// A card that is on the screen.
-    pub(super) fn card_of(self, record: &EntityId, group: &Path) -> Option<Card> {
+    pub(in crate::components::collection) fn card_of(self, record: &EntityId, group: &Path) -> Option<Card> {
         self.found(id_of(record, group))
     }
 
@@ -353,11 +392,17 @@ impl Drag {
     }
 
     fn drop(self, hand: &Hand, place: DndContainerId, on: Option<DndItemId>, position: DropPosition) {
-        let Some(stage) = self.known.with(|known| known.group(place)) else {
+        let front = &hand.front;
+        let on = on.and_then(|on| self.found(on));
+        // The cards of a gallery are in one place, whatever their group is.
+        let stage = match &on {
+            Some(card) if self.columns.is_some() => Some(Path::from(&card.moved.from[..])),
+            _ => self.known.with(|known| known.group(place)),
+        };
+        let Some(stage) = stage else {
             return;
         };
-        let front = &hand.front;
-        let group = match on.filter(|_| self.is_by_hand()).and_then(|on| self.found(on)) {
+        let group = match on.filter(|_| self.is_by_hand()) {
             Some(card) => {
                 let beside = self.table.read(|shown| Beside::find(shown, &card, position, &hand.cards));
                 // Nobody can put a card below itself.

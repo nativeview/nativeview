@@ -8,8 +8,6 @@
 //! Where there is no room for more, one stage is there at a time. The names of all of them stand above it, and a card
 //! that is held over a name goes there.
 
-mod drag;
-mod hand;
 mod keys;
 mod lane;
 mod menu;
@@ -20,7 +18,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use nativeview_abi::{ColorRgba, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_primitives::dnd::Root;
 use nativeview_reactive::{LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
@@ -34,8 +32,7 @@ use nativeview_virtual_list::{
     VirtualListControllerConfig,
 };
 
-pub(super) use self::drag::Drag;
-pub(super) use self::menu::Menus;
+use super::cards::{Cards, Drag, Menus, hand};
 use super::edges::{self, Edges};
 use super::footer::footer;
 use super::group::{Path, key_of};
@@ -106,15 +103,6 @@ impl Lane {
     }
 }
 
-/// What makes the records of a list cards.
-#[derive(Clone, Copy)]
-pub(super) struct Cards {
-    pub(super) drag: Drag,
-    pub(super) menus: Menus,
-    /// The surface that they lie on.
-    pub(super) ground: Memo<ColorRgba>,
-}
-
 /// A place on the board: the column, and the line in it.
 type Spot = (usize, usize);
 
@@ -170,9 +158,10 @@ impl Board {
         let inner = Memo::new(move || Edges { left: 0.0, right: 0.0, ..edges.get() });
         let shared = Shared::new(inner);
         let cards = Cards {
-            drag: Drag::new(frame),
+            drag: Drag::new(frame, None),
             menus: Menus::new(frame),
             ground: Memo::new(|| use_theme().surface.base),
+            columns: None,
         };
         Self {
             frame,
@@ -262,7 +251,7 @@ impl Board {
                     .test_id(frame.id(format_args!("below")))
                     .style(move || TypedStyle::new().flex_shrink(0.0).min_height_px(self.edges.get().below)),
             )
-            .child(hand::hand(self))
+            .child(hand::hand(self.cards, self.all))
             .child(menu::panel(self));
         Root::builder().coordinator(self.cards.drag.coord).nv_style(around()).children(board.into_any_view()).build()
     }

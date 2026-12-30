@@ -226,6 +226,11 @@ impl VirtualLayout for MasonryLayout {
         })
     }
 
+    #[inline]
+    fn item_start(&self, index: usize, sizes: &SizeModel) -> Option<Px16Sum> {
+        (index < sizes.len()).then(|| self.item_rect(index))?.map(|rect| rect.main_offset_px16)
+    }
+
     fn compute_visible(
         &self,
         sizes: &SizeModel,

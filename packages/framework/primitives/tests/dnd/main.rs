@@ -6,6 +6,7 @@ nativeview_test_support::install_counting_allocator!();
 mod attach_cases;
 mod edge_cases;
 mod engine_cases;
+mod gap_cases;
 mod pointer_cases;
 mod scrolled_cases;
 mod surface_cases;

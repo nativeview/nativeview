@@ -5,6 +5,7 @@
  */
 
 import { runBoardSuite } from "./board.mjs";
+import { runGallerySuite } from "./gallery.mjs";
 import { ALT, MOD, SHIFT, expect, key, textOf } from "./collection_helpers.mjs";
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
 
@@ -28,6 +29,8 @@ export async function runCollectionSuite(ctx) {
   await listOnPhone(ctx);
   await setViewport(cdp, 1280, 840, false);
   await runBoardSuite(ctx);
+  await setViewport(cdp, 1280, 840, false);
+  await runGallerySuite(ctx);
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
   await scrollSheet({ cdp, evalJs, waitForCondition, clickElement });
@@ -93,8 +96,13 @@ async function sortFromHeader({ cdp, evalJs, waitForCondition, clickElement }) {
       .map((el) => [Number(el.dataset.testid.split("-").at(-2)), el.textContent]).sort((a, b) => a[0] - b[0]).map(([, name]) => name);
     return names.length > 5 && names.every((name, i) => i === 0 || names[i - 1].localeCompare(name, "en") <= 0);
   });
-  const sorted = await evalJs(cdp, `document.querySelector('[data-testid="ks-deals-head-0"]')?.closest('[aria-sort]')?.getAttribute('aria-sort')`);
-  expect(sorted === "ascending", "screen readers hear the order", sorted);
+  const order = () => evalJs(cdp, `document.querySelector('[data-testid="ks-deals-head-0"]').closest('[aria-sort]')?.getAttribute('aria-sort') ?? "none"`);
+  expect((await order()) === "ascending", "screen readers hear the order", await order());
+  // From Z to A, and then in the order that people have set by hand.
+  await clickElement(cdp, findByTestId("ks-deals-head-0"), "Sort the other way round");
+  expect((await order()) === "descending", "the other way round", await order());
+  await clickElement(cdp, findByTestId("ks-deals-head-0"), "Do not sort");
+  expect((await order()) === "none", "a third click takes the order away", await order());
   await clickElement(cdp, findByTestId("ks-deals-grouped"), "Groups again");
   console.log("    PASS Collection table: a click on a header sorts");
 }

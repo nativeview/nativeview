@@ -68,7 +68,7 @@ impl Phone {
     }
 
     /// Scrolls something to where it was asked to.
-    fn follow(&mut self, id: &str) {
+    pub(super) fn follow(&mut self, id: &str) {
         let row = self.surface.store().try_row::<Scroll>(self.node(id));
         let to = row.map(|row| (row.requested_scroll_x(), row.requested_scroll_y())).unwrap_or_default();
         scroll(self, id, to.0.unwrap_or(0.0), to.1.unwrap_or(0.0));

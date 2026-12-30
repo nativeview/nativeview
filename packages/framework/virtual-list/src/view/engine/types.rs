@@ -212,6 +212,7 @@ pub(crate) struct MountedItemInit {
     pub active: bool,
     pub main_offset: f32,
     pub cross_offset: f32,
+    pub main_size: f32,
     pub cross_size: f32,
     pub fixed_main_size: Option<f32>,
     pub load_state: ItemLoadState,

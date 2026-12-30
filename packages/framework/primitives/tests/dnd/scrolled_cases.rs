@@ -3,7 +3,7 @@
 use nativeview_abi::{NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_TOUCH};
 use nativeview_primitives::dnd::{
     AutoScrollConfig, CollisionDetector, ContainerDescriptor, DndContainerId, DndEvent, DndItemId, DndPoint, DndRect,
-    DragDropConfig, DragDropEngine, ItemDescriptor, ScrollContainerState, compute_auto_scroll_velocity,
+    DragDropConfig, DragDropEngine, DropPosition, ItemDescriptor, ScrollContainerState, compute_auto_scroll_velocity,
 };
 
 /// The heading of a lane.
@@ -113,8 +113,9 @@ fn a_card_goes_to_the_hand_from_where_people_see_it() {
             engine.set_outer_scroll(Some(at(0.0, 100.0)), 117);
         }
         assert_eq!(hand(&engine), DndRect::new(10.0, 160.0, 200.0, 100.0), "{knows_before_the_drag}");
-        // Under the pointer is the card that the layout has at 240, and that is the one in the hand. So it is the lane.
-        assert_eq!(over(&engine), None);
+        // Under the pointer is the place of the card in the hand. Behind the one above is where it was.
+        assert_eq!(over(&engine), Some(card("left", 1)));
+        assert_eq!(engine.active_target().map(|hit| hit.position), Some(DropPosition::After));
         drag(&mut engine, at(250.0, 190.0), 132);
         assert_eq!(over(&engine), Some(card("right", 2)));
     }

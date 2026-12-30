@@ -359,7 +359,7 @@ Pass a custom `trigger` view to `Popover` or a dropdown menu while keeping its l
 
 Enable `gliding` and `hover_glide` on a tab list to share the same anchor-glide indicator on horizontal or vertical tab bars.
 
-## Table, list, and board views
+## Table, list, board, and gallery views
 
 `CollectionView` shows the records of a store and lets people work on them. Describe the fields once. Each type brings its own cell, editor, sort order, and grouping. A wide view is a table, and a narrow one is a list with a tap target for every record. You need the `collections` feature of `nativeview-ui`.
 
@@ -381,7 +381,7 @@ What people see and what they can do are separate. A `ViewSpec` holds fields, fi
 
 </LangOnly>
 
-Set `layout.kind` on the view to table, list, or board to choose the layout yourself, or let people choose it:
+Set `layout.kind` on the view to table, list, board, or gallery to choose the layout yourself, or let people choose it:
 
 <LangOnly lang="rust">
 
@@ -392,9 +392,22 @@ Set `layout.kind` on the view to table, list, or board to choose the layout your
 
 A board has a stage for every group, with the records as cards, the number of cards, and their totals. Group by a choice to get a stage for every option, also for those without records. Dragging a card to another stage changes that field of the record. So does the menu of the card, which people also reach with the keyboard and a screen reader. A view that is grouped by a second field keeps those groups inside every stage. Add a field of type `Rank` and leave `sort` empty to let people put cards in an order of their own. On a narrow screen, one stage is visible at a time. The names of all stages stand above it, and people can drop a card on a name.
 
+A gallery puts the same cards next to each other, as many as there is room for. `rows` in the `CollectionLook` chooses how wide they are at least.
+
+Cards can have pictures. In `layout.roles`, name the text field with the address of a picture as the `cover`, and it stands on top of the cards of a gallery or a board. As the `avatar`, it is a small round picture beside the name, also in a list. Records without a picture show their initials.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/collection.rs region=collection_pictures
+```
+
+</LangOnly>
+
+For a picture that does not come from an address, give the field a `Column` with `render`.
+
 | To change | Use |
 |---|---|
-| Row height, grid lines, the footer, and boxes around stages | `look` with a `CollectionLook` |
+| Row height, width of cards, grid lines, the footer, and boxes around stages | `look` with a `CollectionLook` |
 | The text, width, cell, or editor of one field | `columns` with a `Column` |
 | What happens when a record is opened | `on_open` |
 | What stands in an empty collection | `empty` |

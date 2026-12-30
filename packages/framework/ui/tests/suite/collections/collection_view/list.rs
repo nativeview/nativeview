@@ -40,6 +40,12 @@ impl std::ops::DerefMut for Phone {
     }
 }
 
+impl From<Sheet> for Phone {
+    fn from(sheet: Sheet) -> Self {
+        Self { sheet, opened: Rc::default() }
+    }
+}
+
 impl Phone {
     fn new(spec: ViewSpec) -> Self {
         Self::with(spec, TraitOverrides::new(), CollectionLook::default())
@@ -90,7 +96,7 @@ impl Phone {
     }
 
     /// The first letters of the labels.
-    fn lines(&self) -> String {
+    pub(super) fn lines(&self) -> String {
         self.labels().iter().map(|label| label.split(',').next().unwrap_or_default().to_owned()).collect::<Vec<_>>().join(" ")
     }
 
@@ -120,11 +126,11 @@ impl Phone {
     }
 
     /// The line of the keyboard.
-    fn cursor(&self) -> String {
+    pub(super) fn cursor(&self) -> String {
         attribute(&self.tag("deals-grid"), "aria-activedescendant")
     }
 
-    fn keys(&mut self, keys: &str) {
+    pub(super) fn keys(&mut self, keys: &str) {
         for key in keys.split(' ') {
             self.key("deals-grid", key);
         }
@@ -180,7 +186,7 @@ impl Phone {
         self.surface.store().try_row::<nativeview_tables::tables::Transform>(front).map_or(0.0, |row| row.translate_x())
     }
 
-    fn scroll(&mut self, y: f32) {
+    pub(super) fn scroll(&mut self, y: f32) {
         let node = self.node("deals-grid");
         self.send(|batch, timestamp| {
             batch.push_scroll(ScrollEventInput {
@@ -207,7 +213,7 @@ impl Phone {
     }
 
     /// Where the list was asked to scroll to last.
-    fn asked_to_scroll(&self) -> Option<f32> {
+    pub(super) fn asked_to_scroll(&self) -> Option<f32> {
         let grid = self.node("deals-grid");
         self.surface.store().try_row::<nativeview_tables::tables::Scroll>(grid)?.requested_scroll_y()
     }

@@ -134,6 +134,11 @@ impl VirtualLayout for LinearLayout {
         })
     }
 
+    #[inline]
+    fn item_start(&self, index: usize, sizes: &SizeModel) -> Option<Px16Sum> {
+        (index < sizes.len()).then(|| self.item_offset(index, sizes))
+    }
+
     fn compute_visible(
         &self,
         sizes: &SizeModel,

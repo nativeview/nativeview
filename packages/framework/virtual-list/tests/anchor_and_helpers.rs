@@ -515,6 +515,7 @@ fn render_stack_two_pass_preservation_typed_isolation_and_zero_pool() {
 fn sticky_headers_stack_by_level_and_push_out_their_siblings() {
     let sizes = SizeModel::new(40, Px16::from_px_u32(40));
     let catalog = IndexCatalog::new(40);
+    let layout = LinearLayout::new(LinearLayoutConfig::default());
     let headers = [0usize, 10, 20].map(|index| StickySpec { index, level: 0 });
     let mut out: Vec<StickyHeaderPlacement> = Vec::new();
 
@@ -522,10 +523,9 @@ fn sticky_headers_stack_by_level_and_push_out_their_siblings() {
     let push_engine = StickyHeaderEngine::new(StickyMode::Push);
     push_engine.compute(
         &headers,
+        &layout,
         &sizes,
         &catalog,
-        Px16::ZERO,
-        Px16::ZERO,
         Px16Sum::from_px_u64(380),
         &mut out,
     );
@@ -538,10 +538,9 @@ fn sticky_headers_stack_by_level_and_push_out_their_siblings() {
     let stack_engine = StickyHeaderEngine::new(StickyMode::Stack { max_depth: 3 });
     stack_engine.compute(
         &headers,
+        &layout,
         &sizes,
         &catalog,
-        Px16::ZERO,
-        Px16::ZERO,
         Px16Sum::from_px_u64(500),
         &mut out,
     );
@@ -559,10 +558,9 @@ fn sticky_headers_stack_by_level_and_push_out_their_siblings() {
     ];
     stack_engine.compute(
         &specs,
+        &layout,
         &sizes,
         &catalog,
-        Px16::ZERO,
-        Px16::ZERO,
         Px16Sum::from_px_u64(340),
         &mut out,
     );
@@ -579,10 +577,9 @@ fn sticky_headers_stack_by_level_and_push_out_their_siblings() {
     ];
     stack_engine.compute(
         &max_level_specs,
+        &layout,
         &sizes,
         &catalog,
-        Px16::ZERO,
-        Px16::ZERO,
         Px16Sum::from_px_u64(60),
         &mut out,
     );

@@ -23,6 +23,10 @@ pub(super) struct Fields {
     pub(super) end: Option<Rc<Field>>,
     /// The second line. The last of several stands at its end.
     pub(super) more: Vec<Rc<Field>>,
+    /// The picture on top of a card.
+    pub(super) cover: Option<Rc<Field>>,
+    /// The round picture beside the title.
+    pub(super) avatar: Option<Rc<Field>>,
 }
 
 impl Fields {
@@ -32,7 +36,12 @@ impl Fields {
             let divides = |group: &Group| group.field == field.id && group.by == GroupBy::Value;
             !field.kind.is_many() && frame.table.spec().with(|spec| spec.groups.iter().any(divides))
         };
-        let mut fields = Self::default();
+        // The view names these, also if they are none of the fields that it shows.
+        let role = |name: &str| {
+            let field = frame.table.spec().with(|spec| spec.layout.roles.get(name).cloned());
+            field.and_then(|field| frame.field(&field))
+        };
+        let mut fields = Self { cover: role("cover"), avatar: role("avatar"), ..Self::default() };
         let mut rest: Vec<(usize, Rc<Field>)> =
             frame.table.fields().iter().enumerate().filter_map(|(at, field)| Some((at, frame.field(field)?))).collect();
         // More boxes would say nothing without their names.
@@ -41,12 +50,14 @@ impl Fields {
             if is_box && fields.check.is_none() {
                 fields.check = Some(Rc::clone(field));
             }
-            !is_box
+            !is_box && fields.cover.as_ref().is_none_or(|cover| cover.id != field.id)
         });
         let mut rest = rest.into_iter();
         (fields.title_at, fields.title) = rest.next().map_or((0, None), |(at, field)| (at, Some(field)));
         // The heading above the record says what its group has in common.
-        for (_, field) in rest.filter(|(_, field)| !is_shared(field)) {
+        let is_picture = |field: &Field| fields.avatar.as_ref().is_some_and(|avatar| avatar.id == field.id);
+        let rest: Vec<_> = rest.map(|(_, field)| field).filter(|field| !is_shared(field) && !is_picture(field)).collect();
+        for field in rest {
             if fields.end.is_none() && cell::is_end_aligned(frame, &field) {
                 fields.end = Some(field);
             } else if fields.more.len() < MORE {

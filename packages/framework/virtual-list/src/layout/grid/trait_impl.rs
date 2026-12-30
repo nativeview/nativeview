@@ -80,6 +80,12 @@ impl VirtualLayout for GridLayout {
         })
     }
 
+    #[inline]
+    fn item_start(&self, index: usize, sizes: &SizeModel) -> Option<Px16Sum> {
+        let (row, ..) = self.item_cell(index, sizes.len())?;
+        Some(self.row_offset(row, sizes))
+    }
+
     fn compute_visible(
         &self,
         sizes: &SizeModel,

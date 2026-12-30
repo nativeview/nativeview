@@ -6,10 +6,15 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_view::{AriaProps, Node, Show, View};
 
-use super::{List, Part, SIDE, Stop, counted, roomy};
+use super::{List, Part, Stop, counted, roomy};
 use crate::components::collection::group::{Path, Section};
 use crate::components::collection::{Phrase, parts};
 use crate::theme::use_theme;
+
+/// How high a heading is.
+pub(super) fn height() -> f32 {
+    use_theme().scaled_control_px(44.0).max(44.0)
+}
 
 /// The heading of the group at the end of a path. All of it opens and closes the group.
 ///
@@ -43,29 +48,39 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
         })
     };
     let can_add = Memo::new(move || table.rules(|rules| rules.add));
+    // In a gallery, people can drop a card on a group that is closed, or go past all that is in it.
+    let gallery = list.cards.filter(|cards| cards.columns.is_some());
+    let is_over = Memo::new({
+        let path = path.clone();
+        move || gallery.is_some_and(|cards| cards.drag.is_over(&path))
+    });
+    // The copy at the top lies over the cards, and is no place of its own.
+    let place = gallery.filter(|_| line.is_some()).map(|cards| cards.drag.place(&path, None, move || group.name()));
     let into = path.clone();
     Node::new()
         .debug_id(id)
         .test_id(id)
         .aria(aria)
         .with(line.map(|line| counted(list, line)))
+        .with(place)
         .style(move || {
             let theme = use_theme();
-            let edges = list.edges.get();
+            let (left, right) = list.sides(line.is_none());
             let style = TypedStyle::new()
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .gap(8.0)
                 .width_pct(100.0)
-                .min_height_px(theme.scaled_control_px(44.0).max(44.0))
-                .padding_left(SIDE + edges.left)
-                .padding_right(SIDE + edges.right)
+                .min_height_px(height())
+                .padding_left(left)
+                .padding_right(right)
                 .color(theme.text.primary)
                 .font_size(theme.typography.ui.size)
                 .font_weight(550)
                 .cursor(CursorKind::Pointer);
             let style = match list.cards {
                 // Between cards, it is only a text. Those that go below it do not shine through.
+                Some(_) if is_over.get() => style.bg(parts::tinted(&theme)).radius(theme.radius.md),
                 Some(cards) => style.bg(cards.ground.get()),
                 None => {
                     let style = style.border_bottom_width(1.0).border_bottom_color(theme.border.subtle);

@@ -1,5 +1,5 @@
-//! The deals of a small company in a [`CollectionView`]: as a table, a list or a board, grouped, and with parts below a
-//! deal.
+//! The deals of a small company in a [`CollectionView`]: as a table, a list, a board or a gallery, grouped, and with
+//! parts below a deal.
 
 use std::rc::Rc;
 
@@ -36,6 +36,13 @@ const STAGES: [(&str, &str, Tint); 5] = [
     ("lost", "Lost", Tint::Hue(25)),
 ];
 const TAGS: [&str; 4] = ["Renewal", "Partner", "Inbound", "Large"];
+/// Two colours that go over into each other, as pictures. Every company has one of them.
+const LOGOS: [&str; 4] = [
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAATklEQVR42mOwSih2SK90y633KWkNrO4Ob5oY2zE9uX8eA1bRzGlLGLCK5s9ZxYBVtHTxBgasolWrtjFgFW3YuIcBq2jb9kMMWEV79p0AAEpwY+Wu7/U0AAAAAElFTkSuQmCC",
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAT0lEQVR42mM4UmFzvNbhVJPr2XbPiz2+VyYGXp8Wdmt2FANW0bsL4hiwij5YmsyAVfTxqnQGrKLP12czYBV9tSWfAavo250lDFhFP+yrAACRVXPBfs8vnAAAAABJRU5ErkJggg==",
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAATUlEQVR42mMIy3OIKXFNqvLMaPDLaw8q6Q2vmhzdMDOBAato2/xUBqyiPUszGbCKTlqdx4BVdMamIgasovN2lDNgFV2yr5oBq+iqIw0AdYZeQc1PCtMAAAAASUVORK5CYII=",
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAATklEQVR42mOo8Mir8ytpCa7siqyfENc6LaV7TuaERfnTGLCKriidw4BVdF3VQgasolsaljNgFd3VupYBq+iB7s0MWEWPTdjBgFX0zLR9ANn6acEy2XGoAAAAAElFTkSuQmCC",
+];
 
 /// The time that the store writes on changes, on every platform.
 pub(super) struct SinceStart;
@@ -57,6 +64,7 @@ fn deals() -> Result<Schema, SchemaError> {
         Field::new("tags", FieldType::choices(TAGS)).named("Tags"),
         Field::new("signed", FieldType::Checkbox).named("Signed"),
         Field::new("parent", FieldType::reference("deals")).named("Part of"),
+        Field::new("logo", FieldType::Text).named("Logo"),
         // Where people have put a deal among others.
         Field::new("place", FieldType::Rank),
     ])
@@ -66,6 +74,7 @@ fn deal(at: usize) -> EntityRow {
     // Every sixth deal has two parts.
     let (company, part) = (COMPANIES[at * 7 % COMPANIES.len()], at % 6);
     let parent = (1..=2).contains(&part).then(|| at - part);
+    let logo = LOGOS[parent.unwrap_or(at) * 7 % COMPANIES.len() % LOGOS.len()];
     let title = match parent {
         Some(parent) => format!("{}, {}", COMPANIES[parent * 7 % COMPANIES.len()], PARTS[at % PARTS.len()]),
         None => format!("{company} {}", 2025 + at % 3),
@@ -77,6 +86,7 @@ fn deal(at: usize) -> EntityRow {
         ("closes".to_owned(), EntityValue::Int(NEW_YEAR + (at * 53 % 320) as i64)),
         ("tags".to_owned(), EntityValue::List((0..at % 3).map(|tag| EntityValue::from(TAGS[(at + tag) % TAGS.len()])).collect())),
         ("signed".to_owned(), EntityValue::Bool(at.is_multiple_of(4))),
+        ("logo".to_owned(), format!("data:image/png;base64,{logo}").into()),
     ]);
     if !at.is_multiple_of(9) {
         fields.insert("owner".to_owned(), EntityValue::Ref(person_id(at % PEOPLE.len())));
@@ -132,8 +142,9 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
     let (can_edit, look) = (LocalSignal::new(true), LocalSignal::new(CollectionLook::default()));
     let opened = LocalSignal::new(None::<EntityId>);
     let table = use_deals(spec, can_edit)?;
-    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List"), ("board", "Board")];
+    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List"), ("board", "Board"), ("gallery", "Gallery")];
     let heights = [("compact", "Compact"), ("medium", "Medium"), ("roomy", "Roomy")];
+    let logos = [("", "No logos"), ("cover", "Large"), ("avatar", "Round")];
     let euros = Column::new("amount").format(|value| match value {
         EntityValue::Float(amount) => format!("€{}", grouped(*amount)),
         _ => String::new(),
@@ -148,7 +159,7 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
                     options: layouts.map(|(id, name)| ListOption::new(id, name)).to_vec(),
                     value: move || Some(spec.with(|spec| spec.layout.kind.clone())),
                     accessibility_label: "Layout",
-                    nv_style: TypedStyle::new().width_px(340.0).max_width_pct(100.0),
+                    nv_style: TypedStyle::new().width_px(430.0).max_width_pct(100.0),
                     test_id: "ks-deals-layout",
                     on_change: move |kind: String| spec.with_mut(|spec| spec.layout = Layout { kind, ..spec.layout.clone() }),
                 )
@@ -159,13 +170,23 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
                         RowSize::Medium => "medium",
                         RowSize::Roomy => "roomy",
                     }.to_owned()),
-                    accessibility_label: "Height of the rows",
+                    accessibility_label: "Size of the rows and cards",
                     nv_style: TypedStyle::new().width_px(264.0).max_width_pct(100.0),
                     test_id: "ks-deals-rows",
                     on_change: move |rows: String| look.with_mut(|look| look.rows = match rows.as_str() {
                         "compact" => RowSize::Compact,
                         "roomy" => RowSize::Roomy,
                         _ => RowSize::Medium,
+                    }),
+                )
+                SegmentedControl(
+                    options: logos.map(|(id, name)| ListOption::new(id, name)).to_vec(),
+                    value: move || Some(spec.with(|spec| spec.layout.roles.keys().next().cloned().unwrap_or_default())),
+                    accessibility_label: "Logos",
+                    nv_style: TypedStyle::new().width_px(264.0).max_width_pct(100.0),
+                    test_id: "ks-deals-logos",
+                    on_change: move |role: String| spec.with_mut(|spec| {
+                        spec.layout.roles = (!role.is_empty()).then(|| (role, "logo".to_owned())).into_iter().collect();
                     }),
                 )
                 Switch(

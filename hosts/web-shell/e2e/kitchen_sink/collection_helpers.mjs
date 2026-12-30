@@ -1,4 +1,4 @@
-/** What the browser tests of tables, lists and boards share. */
+/** What the browser tests of tables, lists, boards and galleries share. */
 
 import { pressKey } from "../helpers.mjs";
 
@@ -18,6 +18,10 @@ export const key = (cdp, name, modifiers = 0) => {
 };
 
 export const textOf = (evalJs, cdp, id) => evalJs(cdp, `document.querySelector('[data-testid="${id}"]')?.textContent ?? null`);
+
+/** What the mouse does at a place on the screen. */
+export const mouse = (cdp, type, x, y, buttons = 1) =>
+  cdp.send("Input.dispatchMouseEvent", { type, x, y, button: buttons || type === "mouseReleased" ? "left" : "none", buttons, clickCount: 1 });
 
 export function expect(is, what, detail) {
   if (!is) throw new Error(`Collection: ${what}: ${JSON.stringify(detail)}`);

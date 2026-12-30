@@ -2,6 +2,7 @@
 
 mod board;
 mod cells;
+mod gallery;
 mod layouts;
 mod list;
 mod phrases;
