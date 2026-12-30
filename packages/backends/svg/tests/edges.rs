@@ -288,14 +288,135 @@ fn foreground_plugins_cannot_inherit_each_others_clip_stack() {
 }
 
 #[test]
-fn projective_fallback_matches_origin_and_jacobian() {
+fn projective_fallback_matches_subtree_center_and_jacobian() {
     let mut m = Mat4::from_affine_2d(&[4., 1., -2., 6., 12., 14.]).0;
     m[3] = 0.125;
     m[7] = -0.25;
     m[15] = 2.;
-    let svg = export(|s| {
+    let origin_rect = LayoutRect { x: -15., y: -10., width: 30., height: 20. };
+    let svg_origin = export(|s| {
+        s.push_transform_3d(m);
+        s.paint_backdrop(origin_rect, ColorRgba::BLACK);
+    });
+    assert!(svg_origin.contains("matrix(1.625 0.0625 -0.25 3.875 6 7)"), "{svg_origin}");
+
+    let svg_off = export(|s| {
         s.push_transform_3d(m);
         s.paint_backdrop(RECT, ColorRgba::BLACK);
     });
-    assert!(svg.contains("matrix(1.625 0.0625 -0.25 3.875 6 7)"), "{svg}");
+    assert!(!svg_off.contains("matrix(1.625 0.0625 -0.25 3.875 6 7)"), "{svg_off}");
+    let doc = Document::parse(&svg_off).unwrap();
+    let tf = doc.descendants().find_map(|n| n.attribute("transform")).expect("transform group");
+    let nums: Vec<f64> = tf
+        .strip_prefix("matrix(")
+        .and_then(|v| v.strip_suffix(')'))
+        .expect("matrix attr")
+        .split_whitespace()
+        .map(|s| s.parse::<f64>().unwrap())
+        .collect();
+    assert_eq!(nums.len(), 6, "{tf}");
+    let (cx, cy) = (17.0f64, 13.0f64);
+    let (ex, ey) = Mat4(m).map_point_2d(cx as f32, cy as f32).unwrap();
+    let mx = nums[0] * cx + nums[2] * cy + nums[4];
+    let my = nums[1] * cx + nums[3] * cy + nums[5];
+    assert!((mx - f64::from(ex)).abs() < 0.02 && (my - f64::from(ey)).abs() < 0.02, "{tf}");
+}
+
+#[test]
+fn sub_rounding_translation_omits_noop_translate_group() {
+    let svg_noop = export(|s| {
+        s.push_transform([1., 0., 0., 1., 1e-4, -4e-4]);
+        s.paint_backdrop(RECT, ColorRgba::WHITE);
+        s.pop_transform();
+    });
+    assert!(!svg_noop.contains("translate(0 0)") && !svg_noop.contains(" transform="), "{svg_noop}");
+
+    let svg_real = export(|s| {
+        s.push_transform([1., 0., 0., 1., 1e-3, 0.]);
+        s.paint_backdrop(RECT, ColorRgba::WHITE);
+        s.pop_transform();
+    });
+    assert!(svg_real.contains("transform=\"translate(0.001 0)\""), "{svg_real}");
+}
+
+#[test]
+fn border_style_none_and_non_finite_shadow_border_width_skip_flushing_scopes() {
+    use nativeview_tables::shape::{BoxShape, BoxShapeRes};
+    use nativeview_tables::tables::BorderStyle;
+
+    // Seed a real CompositorScene containing a shape at arena index 0.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(30.)).height(Length::points(20.));
+        let shape = BoxShapeRes(BoxShape::circle(10., 10., 8.));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE).border_shape(Some(&shape));
+        tx.commit_into(&mut changes);
+    }
+    let mut backend = SvgBackend::new();
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 30., height: 20., scale_factor: 1. });
+    backend.commit(&store, &changes).unwrap();
+    let scene = backend.compositor();
+    assert!(scene.arenas().shape(0).is_some());
+
+    let svg = export(|s| {
+        s.push_opacity(0.5);
+        s.push_filter(&FilterList::from([Filter::Blur(2.)]).lower());
+        s.paint_local_op(
+            scene,
+            LocalPaintOp::StrokeRoundedRect {
+                local_rect: RECT,
+                radius: 4.,
+                width: 2.,
+                color: ColorRgba::WHITE,
+                corner_curve: CornerCurve::Circular,
+                border_style: BorderStyle::None,
+            },
+            0.,
+            0.,
+            30.,
+            20.,
+        );
+        s.paint_local_op(
+            scene,
+            LocalPaintOp::StrokeShape {
+                local_rect: RECT,
+                shape_idx: 0,
+                width: 2.,
+                inset_px: 0.,
+                color: ColorRgba::WHITE,
+                border_style: BorderStyle::None,
+            },
+            0.,
+            0.,
+            30.,
+            20.,
+        );
+        for bw in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for inset in [false, true] {
+                s.paint_local_op(
+                    scene,
+                    LocalPaintOp::DrawShadow {
+                        radius: 4.,
+                        offset_x: 0.,
+                        offset_y: 2.,
+                        blur_radius: 4.,
+                        spread_radius: 0.,
+                        color: ColorRgba::BLACK,
+                        border_width: bw,
+                        inset,
+                        corner_curve: CornerCurve::Circular,
+                    },
+                    0.,
+                    0.,
+                    30.,
+                    20.,
+                );
+            }
+        }
+        s.pop_filter();
+        s.pop_opacity();
+    });
+    assert!(!svg.contains("<defs>") && !svg.contains("<g ") && !svg.contains("opacity=\"0.5\""), "{svg}");
 }

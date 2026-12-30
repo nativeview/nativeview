@@ -55,10 +55,11 @@ pub(super) fn radial_fill(
     bbox: bool,
 ) -> ResolvedFill {
     let Some(last) = stops.last() else { return ResolvedFill::None };
-    if stops.len() == 1 || rx <= 1e-6 || ry <= 1e-6 || !rx.is_finite() || !ry.is_finite() {
+    let (min_r, max_r) = (rx.min(ry), rx.max(ry));
+    if stops.len() == 1 || !rx.is_finite() || !ry.is_finite() || min_r <= 1e-6 || (min_r / max_r) < 1e-6 {
         return ResolvedFill::Solid(last.color);
     }
-    let r = rx.max(ry);
+    let r = max_r;
     ResolvedFill::Gradient(defs.intern(DefKind::Gradient, "<radialGradient", |out| {
         if !bbox {
             out.push_str(" gradientUnits=\"userSpaceOnUse\"");

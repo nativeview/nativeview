@@ -9,8 +9,9 @@ use nativeview_tables::tables::CornerCurve;
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{resolve_background_fill, write_conic_wedges, ResolvedFill};
 use super::writer::{
-    safe_radius, write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
-    write_rrect_element_open, write_rrect_subpath, write_stroke_attrs,
+    fill_rule_str, open_clip_group, safe_radius, write_box_shape_subpath, write_fill_attrs,
+    write_num, write_rect_subpath, write_rrect_element_open, write_rrect_subpath,
+    write_stroke_attrs,
 };
 
 pub(crate) fn paint_fill_rrect(
@@ -64,14 +65,6 @@ pub(crate) fn paint_border_rrect(
     body.push_str("/>");
 }
 
-#[inline]
-fn vector_fill_rule(shape: &BoxShape) -> &'static str {
-    match shape.fill_rule() {
-        nativeview_tables::ShapeFillRule::NonZero => "nonzero",
-        nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
-    }
-}
-
 pub(crate) fn paint_fill_shape(
     body: &mut String,
     rect: LayoutRect,
@@ -89,7 +82,7 @@ pub(crate) fn paint_fill_shape(
         return;
     }
     body.push_str("\" fill-rule=\"");
-    body.push_str(vector_fill_rule(shape));
+    body.push_str(fill_rule_str(shape));
     body.push('"');
     write_fill_attrs(body, color);
     body.push_str("/>");
@@ -136,7 +129,7 @@ pub(crate) fn paint_border_shape(
             let mut first = true;
             has_outer = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
             out.push_str("\" clip-rule=\"");
-            out.push_str(vector_fill_rule(shape));
+            out.push_str(fill_rule_str(shape));
             out.push_str("\"/></clipPath>");
         });
         if !has_outer {
@@ -200,9 +193,8 @@ fn emit_clipped_shape_stroke(
     stroke_w: f32,
     color: ColorRgba,
 ) {
-    body.push_str("<g clip-path=\"");
-    clip_id.write_url(defs.id_prefix(), body);
-    body.push_str("\"><path d=\"");
+    open_clip_group(body, defs.id_prefix(), clip_id);
+    body.push_str("<path d=\"");
     let mut first = true;
     let _ = write_box_shape_subpath(body, rect, shape, 0.0, &mut first);
     body.push_str("\" fill=\"none\"");
@@ -237,9 +229,7 @@ pub(crate) fn paint_fill_rrect_gradient(
                     write_rrect_element_open(out, rect, radius, curve);
                     out.push_str("/></clipPath>");
                 });
-                body.push_str("<g clip-path=\"");
-                clip_id.write_url(defs.id_prefix(), body);
-                body.push_str("\">");
+                open_clip_group(body, defs.id_prefix(), clip_id);
                 write_conic_wedges(body, stop_scratch, rect, cg);
                 body.push_str("</g>");
             }
@@ -270,7 +260,7 @@ pub(crate) fn paint_fill_shape_gradient(
                 return;
             }
             body.push_str("\" fill-rule=\"");
-            body.push_str(vector_fill_rule(shape));
+            body.push_str(fill_rule_str(shape));
             body.push_str("\" fill=\"");
             gid.write_url(defs.id_prefix(), body);
             body.push_str("\"/>");
@@ -283,15 +273,13 @@ pub(crate) fn paint_fill_shape_gradient(
                     let mut first = true;
                     has_path = write_box_shape_subpath(out, rect, shape, 0.0, &mut first);
                     out.push_str("\" clip-rule=\"");
-                    out.push_str(vector_fill_rule(shape));
+                    out.push_str(fill_rule_str(shape));
                     out.push_str("\"/></clipPath>");
                 });
                 if !has_path {
                     return;
                 }
-                body.push_str("<g clip-path=\"");
-                clip_id.write_url(defs.id_prefix(), body);
-                body.push_str("\">");
+                open_clip_group(body, defs.id_prefix(), clip_id);
                 write_conic_wedges(body, stop_scratch, rect, cg);
                 body.push_str("</g>");
             }

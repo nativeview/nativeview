@@ -280,15 +280,74 @@ fn directional_filter_keeps_shape_geometry_outside_the_layout_box() {
     assert!(mass > 40. && along > 15. && cross < 6., "{mass} {along} {cross} {svg}");
 }
 
-// Render a second time in a native SVG implementation when collecting the live check.
 #[test]
-fn export_live_samples() {
-    for angle in
-        [0., 30., 45., 90., 135., 180., 225., 270., 315., -30., -135., 721.25, f32::NAN, f32::INFINITY]
-    {
-        println!("LIVE-SVG {angle} {}", dot(angle, 10., 6.));
+fn clamped_source_coords_and_huge_unions_keep_valid_filter_regions() {
+    // 1. Rect outside MAX_COORD_ABS: filter region must cover the serialized clamped <rect>.
+    let far = LayoutRect { x: 2e6, y: 10., width: 50., height: 50. };
+    let svg_far = document(|s| {
+        s.push_filter(&FilterList::from([Filter::Blur(2.)]).lower());
+        s.paint_backdrop(far, ColorRgba::WHITE);
+        s.pop_filter();
+    });
+    let doc_far = Document::parse(&svg_far).unwrap();
+    let f = doc_far.descendants().find(|n| n.has_tag_name("filter")).unwrap();
+    let r = doc_far.descendants().find(|n| n.has_tag_name("rect")).unwrap();
+    let attr = |n: usvg::roxmltree::Node<'_, '_>, k| n.attribute(k).unwrap().parse::<f32>().unwrap();
+    let (fx, fy, fw, fh) = (attr(f, "x"), attr(f, "y"), attr(f, "width"), attr(f, "height"));
+    let (rx, ry, rw, rh) = (attr(r, "x"), attr(r, "y"), attr(r, "width"), attr(r, "height"));
+    assert!(
+        fx <= rx && fx + fw >= rx + rw && fy <= ry && fy + fh >= ry + rh,
+        "filter region [{fx}..{}, {fy}..{}] disjoint from rect [{rx}..{}, {ry}..{}]: {svg_far}",
+        fx + fw,
+        fy + fh,
+        rx + rw,
+        ry + rh
+    );
+
+    // 2. Rotated directional blur on huge unclamped x=1e20 must not collapse height="0".
+    let huge = LayoutRect { x: 1e20, y: 0., width: 50., height: 50. };
+    let svg_rot = document(|s| {
+        s.push_filter(&FilterList::from([Filter::DirectionalBlur { angle: 45., blur: 2. }]).lower());
+        s.paint_backdrop(huge, ColorRgba::WHITE);
+        s.pop_filter();
+    });
+    let doc_rot = Document::parse(&svg_rot).unwrap();
+    let f_rot = doc_rot.descendants().find(|n| n.has_tag_name("filter")).unwrap();
+    let (rw_rot, rh_rot) = (attr(f_rot, "width"), attr(f_rot, "height"));
+    assert!(rw_rot > 50. && rh_rot > 50., "collapsed filter region ({rw_rot}x{rh_rot}): {svg_rot}");
+
+    // 3. Visible rect unioned with +/-2e38 extremes must not overflow union or drop the visible rect.
+    let svg_union = document(|s| {
+        s.push_filter(&FilterList::from([Filter::DirectionalBlur { angle: 45., blur: 2. }]).lower());
+        s.paint_backdrop(LayoutRect { x: -2e38, y: 20., width: 10., height: 10. }, ColorRgba::WHITE);
+        s.paint_backdrop(LayoutRect { x: 2e38, y: 20., width: 10., height: 10. }, ColorRgba::WHITE);
+        s.paint_backdrop(LayoutRect { x: 20., y: 20., width: 20., height: 20. }, ColorRgba::WHITE);
+        s.pop_filter();
+    });
+    let doc_u = Document::parse(&svg_union).unwrap();
+    let f_u = doc_u.descendants().find(|n| n.has_tag_name("filter")).unwrap();
+    assert!(attr(f_u, "width") > 0. && attr(f_u, "height") > 0., "{svg_union}");
+    let rgba = rasterize_svg_rgba(&svg_union, 128, 128);
+    assert!(
+        rgba[4 * (30 * 128 + 30) + 3] > 100,
+        "visible rect inside filter was clipped/dropped after huge union: {svg_union}"
+    );
+}
+
+#[test]
+fn near_cardinal_directional_blur_avoids_noop_rotate_groups() {
+    for angle in [1e-8, -1e-8, 180. + 1e-8] {
+        let svg = dot(angle, 10., 6.);
+        assert!(
+            svg.contains("stdDeviation=\"10 0\"") && !svg.contains("rotate("),
+            "angle={angle} emitted noop rotate: {svg}"
+        );
     }
-    for sigma in [0., f32::NAN, f32::INFINITY] {
-        println!("LIVE-SVG none {}", dot(45., sigma, 6.));
+    for angle in [90. - 1e-8, -90. + 1e-8, 270. - 1e-8] {
+        let svg = dot(angle, 10., 6.);
+        assert!(
+            svg.contains("stdDeviation=\"0 10\"") && !svg.contains("rotate("),
+            "angle={angle} emitted noop rotate: {svg}"
+        );
     }
 }

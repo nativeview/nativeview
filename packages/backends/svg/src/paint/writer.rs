@@ -3,16 +3,32 @@
 use core::fmt::Write as _;
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::shape::{PathVerb, emit_box_shape, emit_continuous_rrect};
+use nativeview_engine::shape::{
+    ContinuousCornerParams, PathVerb, emit_box_shape, emit_continuous_rrect,
+};
 use nativeview_engine::LayoutRect;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 
+use super::defs::DefId;
+
 /// Maximum absolute coordinate emitted into path and geometry attributes.
 pub(crate) const MAX_COORD_ABS: f32 = 1e6;
 
-/// Circular quarter-arc cubic Bézier handle factor (`4/3 * tan(π/8)`).
-const CIRCLE_KAPPA: f32 = 0.552_284_8;
+#[inline]
+pub(crate) const fn fill_rule_str(shape: &BoxShape) -> &'static str {
+    match shape.fill_rule() {
+        nativeview_tables::ShapeFillRule::NonZero => "nonzero",
+        nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
+    }
+}
+
+#[inline]
+pub(crate) fn open_clip_group(out: &mut String, prefix: &str, id: DefId) {
+    out.push_str("<g clip-path=\"");
+    id.write_url(prefix, out);
+    out.push_str("\">");
+}
 
 /// Sanitizes a coordinate to a finite value within `[-MAX_COORD_ABS, MAX_COORD_ABS]`.
 #[inline]
@@ -58,20 +74,33 @@ pub(crate) fn xml_char(c: char) -> bool {
 pub(crate) fn write_fragment(out: &mut String, write: impl FnOnce(&mut String)) {
     let start = out.len();
     write(out);
-    if let Some(tail) = out.get(start..) && !tail.chars().all(xml_char) {
-        let mut bytes = 0;
-        out.retain(|c| {
-            bytes += c.len_utf8();
-            bytes <= start || xml_char(c)
-        });
+    let Some(first_bad) = out.get(start..).and_then(|t| t.char_indices().find_map(|(i, c)| (!xml_char(c)).then_some(i))) else {
+        return;
+    };
+    // SAFETY: `start` and `first_bad` are UTF-8 char boundaries; we copy complete valid UTF-8
+    // characters within `&mut vec[start..]` (`write_pos <= read`) and truncate at `start + write_pos`.
+    let vec = unsafe { out.as_mut_vec() };
+    let slice = &mut vec[start..];
+    let (mut read, mut write_pos) = (first_bad, first_bad);
+    while read < slice.len() {
+        let b0 = slice[read];
+        let len = (if b0 < 0x80 { 1usize } else if b0 < 0xE0 { 2 } else if b0 < 0xF0 { 3 } else { 4 }).min(slice.len() - read);
+        if core::str::from_utf8(&slice[read..read + len]).ok().and_then(|s| s.chars().next()).is_some_and(xml_char) {
+            if write_pos != read { slice.copy_within(read..read + len, write_pos); }
+            write_pos += len;
+        }
+        read += len;
     }
+    vec.truncate(start + write_pos);
+}
+
+#[inline]
+pub(crate) fn sanitize_rect(r: LayoutRect) -> LayoutRect {
+    LayoutRect { x: sanitize_coord(r.x), y: sanitize_coord(r.y), width: sanitize_coord(r.width), height: sanitize_coord(r.height) }
 }
 
 pub(crate) fn write_rect_attrs(out: &mut String, r: LayoutRect) {
-    write_region(out, LayoutRect {
-        x: sanitize_coord(r.x), y: sanitize_coord(r.y),
-        width: sanitize_coord(r.width), height: sanitize_coord(r.height),
-    });
+    write_region(out, sanitize_rect(r));
 }
 
 /// Filter bounds already include clamped source coordinates, padding on both sides
@@ -205,6 +234,41 @@ pub(crate) fn write_rect_subpath(out: &mut String, l: f32, t: f32, r: f32, b: f3
     out.push('Z');
 }
 
+/// Appends a closed asymmetric rounded-rectangle subpath with per-corner lead-ins `(px, py)`
+/// scaled from `c` (`ContinuousCornerParams` circular or G2 continuous).
+pub(crate) fn write_asymmetric_rrect_subpath(
+    out: &mut String,
+    rect: LayoutRect,
+    c: ContinuousCornerParams,
+    px: [f32; 4],
+    py: [f32; 4],
+    first: &mut bool,
+) {
+    let (l, t, ri, b, inv_p) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, 1.0 / c.p);
+    let corner = |out: &mut String, first: &mut bool, rx: f32, ry: f32, map: &dyn Fn(f32, f32) -> (f32, f32)| {
+        if rx <= 0.01 || ry <= 0.01 { return; }
+        let segs: &[[(f32, f32); 3]] = if c.is_circular {
+            &[[c.c2a, c.c2b, c.p2]]
+        } else {
+            &[[(c.c1a_x, 0.0), (c.c1b_x, 0.0), c.p1], [c.c2a, c.c2b, c.p2], [(0.0, c.c1b_x), (0.0, c.c1a_x), (0.0, c.p)]]
+        };
+        for &[(u1, v1), (u2, v2), (ue, ve)] in segs {
+            let ((c1x, c1y), (c2x, c2y), (x, y)) = (map(u1, v1), map(u2, v2), map(ue, ve));
+            write_path_verb(out, PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }, first);
+        }
+    };
+    write_path_verb(out, PathVerb::MoveTo(l + px[0], t), first);
+    write_path_verb(out, PathVerb::LineTo(ri - px[1], t), first);
+    corner(out, first, px[1], py[1], &|u, v| (ri - u * px[1] * inv_p, t + v * py[1] * inv_p));
+    write_path_verb(out, PathVerb::LineTo(ri, b - py[2]), first);
+    corner(out, first, px[2], py[2], &|u, v| (ri - v * px[2] * inv_p, b - u * py[2] * inv_p));
+    write_path_verb(out, PathVerb::LineTo(l + px[3], b), first);
+    corner(out, first, px[3], py[3], &|u, v| (l + u * px[3] * inv_p, b - v * py[3] * inv_p));
+    write_path_verb(out, PathVerb::LineTo(l, t + py[0]), first);
+    corner(out, first, px[0], py[0], &|u, v| (l + v * px[0] * inv_p, t + u * py[0] * inv_p));
+    write_path_verb(out, PathVerb::Close, first);
+}
+
 /// Appends a closed circular or G2 continuous (squircle) rounded-rectangle subpath to `out`.
 pub(crate) fn write_rrect_subpath(
     out: &mut String,
@@ -213,44 +277,18 @@ pub(crate) fn write_rrect_subpath(
     curve: CornerCurve,
     first: &mut bool,
 ) {
-    if !rect.is_finite_non_empty() {
-        return;
-    }
-    let r = safe_radius(radius)
-        .min(rect.width * 0.5)
-        .min(rect.height * 0.5);
+    if !rect.is_finite_non_empty() { return; }
+    let r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
     if r <= 0.01 {
-        write_rect_subpath(
-            out,
-            rect.x,
-            rect.y,
-            rect.x + rect.width,
-            rect.y + rect.height,
-            first,
-        );
+        write_rect_subpath(out, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height, first);
         return;
     }
     if curve == CornerCurve::Continuous {
         emit_continuous_rrect(rect.x, rect.y, rect.width, rect.height, r, |verb| {
             write_path_verb(out, verb, first);
         });
-        return;
-    }
-    let (kr, l, t, ri, b) = (r * CIRCLE_KAPPA, rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
-    let verbs = [
-        PathVerb::MoveTo(l + r, t),
-        PathVerb::LineTo(ri - r, t),
-        PathVerb::CubicTo { c1x: ri - r + kr, c1y: t, c2x: ri, c2y: t + r - kr, x: ri, y: t + r },
-        PathVerb::LineTo(ri, b - r),
-        PathVerb::CubicTo { c1x: ri, c1y: b - r + kr, c2x: ri - r + kr, c2y: b, x: ri - r, y: b },
-        PathVerb::LineTo(l + r, b),
-        PathVerb::CubicTo { c1x: l + r - kr, c1y: b, c2x: l, c2y: b - r + kr, x: l, y: b - r },
-        PathVerb::LineTo(l, t + r),
-        PathVerb::CubicTo { c1x: l, c1y: t + r - kr, c2x: l + r - kr, c2y: t, x: l + r, y: t },
-        PathVerb::Close,
-    ];
-    for v in verbs {
-        write_path_verb(out, v, first);
+    } else if let Some(c) = ContinuousCornerParams::compute_smoothed(rect.width, rect.height, r, 0.0) {
+        write_asymmetric_rrect_subpath(out, rect, c, [c.p; 4], [c.p; 4], first);
     }
 }
 
@@ -343,7 +381,7 @@ pub(crate) fn write_transform_attr(out: &mut String, m: [f32; 6]) {
     }
     let [a, b, c, d, tx, ty] = m;
     let is_translate = [a, b, c, d] == [1., 0., 0., 1.];
-    if is_translate && tx == 0. && ty == 0. {
+    if is_translate && tx.abs() < 5e-4 && ty.abs() < 5e-4 {
         return;
     }
     if is_translate {
@@ -413,4 +451,20 @@ pub(crate) fn write_vector_document_envelope(
     }
     write_body(out);
     out.push_str("</svg>");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_fragment_compacts_only_appended_tail_in_place() {
+        // Put a forbidden char in the prefix to prove `write_fragment` never rescans or mutates
+        // `out[..start]`, while stripping every XML-forbidden char from the newly appended tail.
+        let mut out = String::from("<prefix>\x01é</prefix>");
+        write_fragment(&mut out, |s| {
+            s.push_str("<g>a\0b\x1fcé\u{fffe}سلام\u{ffff}🎉d</g>");
+        });
+        assert_eq!(out, "<prefix>\x01é</prefix><g>abcéسلام🎉d</g>");
+    }
 }

@@ -13,7 +13,7 @@ use nativeview_tables::tables::CornerCurve;
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::primitives::intern_inverse_path_clip;
 use super::writer::{
-    write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
+    open_clip_group, write_box_shape_subpath, write_fill_attrs, write_num, write_rect_subpath,
     write_rrect_element_open, write_rrect_subpath,
 };
 
@@ -177,9 +177,8 @@ pub(crate) fn paint_box_shadow(
     };
     let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame_bounds));
 
-    body.push_str("<g clip-path=\"");
-    clip_id.write_url(defs.id_prefix(), body);
-    body.push_str("\"><path d=\"");
+    open_clip_group(body, defs.id_prefix(), clip_id);
+    body.push_str("<path d=\"");
     let mut first = true;
     write_rect_subpath(body, outer_l, outer_t, outer_r, outer_b, &mut first);
     write_rrect_subpath(body, hole_rect, clamped_hole_r, hole_curve, &mut first);
@@ -260,9 +259,7 @@ pub(crate) fn paint_shape_shadow(
             None
         };
         if let Some(cid) = cutout_clip {
-            body.push_str("<g clip-path=\"");
-            cid.write_url(defs.id_prefix(), body);
-            body.push_str("\">");
+            open_clip_group(body, defs.id_prefix(), cid);
         }
         body.push_str("<path d=\"");
         body.push_str(scratch_a);
@@ -324,9 +321,8 @@ pub(crate) fn paint_shape_shadow(
     };
     let filter_id = sigma.map(|s| intern_gaussian_filter(defs, s, frame_bounds));
 
-    body.push_str("<g clip-path=\"");
-    clip_id.write_url(defs.id_prefix(), body);
-    body.push_str("\"><path d=\"");
+    open_clip_group(body, defs.id_prefix(), clip_id);
+    body.push_str("<path d=\"");
     let mut first = true;
     write_rect_subpath(body, outer_l, outer_t, outer_r, outer_b, &mut first);
     body.push(' ');

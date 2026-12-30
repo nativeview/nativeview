@@ -8,7 +8,7 @@ use nativeview_tables::tables::{MaskImage, MaskImageKind, MaskMode};
 
 use super::defs::{DefId, DefKind, DefRegistry};
 use super::gradient::{ResolvedFill, linear_fill, prepare_stops, radial_fill, write_conic_wedges_from};
-use super::writer::{write_box_shape_subpath, write_fill_attrs, write_rect_attrs, xml_char};
+use super::writer::{fill_rule_str, write_box_shape_subpath, write_fill_attrs, write_rect_attrs, xml_char};
 use nativeview_abi::num::finite_or_f32;
 
 /// Interns a deduplicated luminance `<mask>` punching `shapes` out of `rect`.
@@ -38,12 +38,8 @@ pub(crate) fn intern_cutout_mask_def<'a>(
             let mark = out.len();
             out.push_str("<path d=\"");
             if write_box_shape_subpath(out, rect, shape, 0.0, &mut first) {
-                let rule = match shape.fill_rule() {
-                    nativeview_tables::ShapeFillRule::NonZero => "nonzero",
-                    nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
-                };
                 out.push_str("\" fill=\"#000\" fill-rule=\"");
-                out.push_str(rule);
+                out.push_str(fill_rule_str(shape));
                 out.push_str("\"/>");
             } else {
                 out.truncate(mark);

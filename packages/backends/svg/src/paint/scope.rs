@@ -17,7 +17,8 @@ use super::filter::intern_fading_edge_masks;
 use super::filter::FilterLayers;
 use super::mask::{intern_cutout_mask_def, intern_mask_def};
 use super::writer::{
-    write_alpha, write_box_shape_subpath, write_rrect_element_open, write_transform_attr,
+    fill_rule_str, open_clip_group, write_alpha, write_box_shape_subpath,
+    write_rrect_element_open, write_transform_attr,
 };
 
 /// A scope whose filter payload is the stage list itself.
@@ -44,7 +45,11 @@ impl ScopeStack {
     #[inline]
     pub(crate) fn push(&mut self, scope: DeferredScope) {
         let scope = match scope {
-            DeferredScope::Transform3D(m) => DeferredScope::Transform(flatten(m)),
+            DeferredScope::Transform3D(m)
+                if !m.iter().all(|v| v.is_finite()) || (m[3] == 0.0 && m[7] == 0.0) =>
+            {
+                DeferredScope::Transform(flatten_at(m, 0.0, 0.0))
+            }
             other => other,
         };
         self.scopes.push(scope);
@@ -95,7 +100,10 @@ impl ScopeStack {
                     }
                     opened
                 }
-                DeferredScope::Transform3D(_) => 0, // reduced to Transform at push
+                DeferredScope::Transform3D(_) => {
+                    self.filters.begin_transform_3d(body.len());
+                    0
+                }
                 DeferredScope::Clip(rect, radius, curve) => {
                     let clip_id = defs.intern(DefKind::Clip, "<clipPath", |out| {
                         out.push('>');
@@ -107,9 +115,7 @@ impl ScopeStack {
                         }
                         out.push_str("</clipPath>");
                     });
-                    body.push_str("<g clip-path=\"");
-                    clip_id.write_url(defs.id_prefix(), body);
-                    body.push_str("\">");
+                    open_clip_group(body, defs.id_prefix(), clip_id);
                     1
                 }
                 DeferredScope::ShapeClip(rect, shape_idx, inset_px) => {
@@ -128,21 +134,15 @@ impl ScopeStack {
                             let non_empty =
                                 write_box_shape_subpath(out, rect, shape, inset, &mut first);
                             if non_empty {
-                                let rule = match shape.fill_rule() {
-                                    nativeview_tables::ShapeFillRule::NonZero => "nonzero",
-                                    nativeview_tables::ShapeFillRule::EvenOdd => "evenodd",
-                                };
                                 out.push_str("\" clip-rule=\"");
-                                out.push_str(rule);
+                                out.push_str(fill_rule_str(shape));
                                 out.push_str("\"/>");
                             } else {
                                 out.push_str("M0 0\"/>");
                             }
                             out.push_str("</clipPath>");
                         });
-                        body.push_str("<g clip-path=\"");
-                        clip_id.write_url(defs.id_prefix(), body);
-                        body.push_str("\">");
+                        open_clip_group(body, defs.id_prefix(), clip_id);
                         1
                     }
                 }
@@ -241,6 +241,9 @@ impl ScopeStack {
                 count = self.filters.end(defs, &stages);
             }
             DeferredScope::Transform(m) if count > 0 => self.filters.end_transform(m),
+            DeferredScope::Transform3D(m) => {
+                count = self.filters.end_transform_3d(m);
+            }
             _ => {}
         }
         for _ in 0..count {
@@ -256,7 +259,7 @@ impl ScopeStack {
     }
 }
 
-fn emit_transform_group(body: &mut String, m: [f32; 6]) -> u8 {
+pub(super) fn emit_transform_group(body: &mut String, m: [f32; 6]) -> u8 {
     let mark = body.len();
     body.push_str("<g");
     let before_attr = body.len();
@@ -270,17 +273,25 @@ fn emit_transform_group(body: &mut String, m: [f32; 6]) -> u8 {
     }
 }
 
-/// Keep homogeneous division when the plane has constant w. For varying w, SVG's affine
-/// fallback is the first-order Taylor expansion of (x'/w,y'/w) at the local origin.
-fn flatten(matrix: [f32; 16]) -> [f32; 6] {
-    if !matrix.iter().all(|v| v.is_finite()) {
-        return Mat4::IDENTITY.to_affine_2d();
+/// Keeps exact homogeneous division when `w` is constant (`p == 0 && q == 0`). For varying `w`,
+/// returns the first-order Taylor expansion of `(x'/w, y'/w)` at `(cx, cy)`, culling to `[0.; 6]`
+/// whenever `w <= W_EPS` or any output entry overflows to non-finite.
+pub(super) fn flatten_at(matrix: [f32; 16], cx: f32, cy: f32) -> [f32; 6] {
+    const W_EPS: f64 = 1e-6;
+    if !matrix.iter().all(|v| v.is_finite()) { return Mat4::IDENTITY.to_affine_2d(); }
+    let [a, b, c, d, e, f] = [matrix[0], matrix[1], matrix[4], matrix[5], matrix[12], matrix[13]].map(f64::from);
+    let [p, q, w0] = [matrix[3], matrix[7], matrix[15]].map(f64::from);
+    if p == 0.0 && q == 0.0 {
+        if w0 <= W_EPS { return [0.0; 6]; }
+        let out = [a / w0, b / w0, c / w0, d / w0, e / w0, f / w0].map(|v| v as f32);
+        return if out.iter().all(|v| v.is_finite()) { out } else { [0.0; 6] };
     }
-    let m = Mat4(matrix);
-    let Some((tx, ty)) = m.map_point_2d(0., 0.) else {
-        return [0.; 6];
-    };
-    let [a,b,c,d,_,_] = m.to_affine_2d();
-    let (p,q,w) = (matrix[3], matrix[7], matrix[15]);
-    [(a-tx*p)/w, (b-ty*p)/w, (c-tx*q)/w, (d-ty*q)/w, tx, ty]
+    if !cx.is_finite() || !cy.is_finite() { return [0.0; 6]; }
+    let (cx, cy) = (f64::from(cx), f64::from(cy));
+    let wc = p * cx + q * cy + w0;
+    if !wc.is_finite() || wc <= W_EPS { return [0.0; 6]; }
+    let (tx_c, ty_c) = ((a * cx + c * cy + e) / wc, (b * cx + d * cy + f) / wc);
+    let (j00, j10, j01, j11) = ((a - tx_c * p) / wc, (b - ty_c * p) / wc, (c - tx_c * q) / wc, (d - ty_c * q) / wc);
+    let out = [j00, j10, j01, j11, tx_c - j00 * cx - j01 * cy, ty_c - j10 * cx - j11 * cy].map(|v| v as f32);
+    if out.iter().all(|v| v.is_finite()) { out } else { [0.0; 6] }
 }

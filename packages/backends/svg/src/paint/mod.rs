@@ -144,7 +144,7 @@ impl<'a> SvgReplaySink<'a> {
     #[inline]
     fn flush_scopes(&mut self, bounds: LayoutRect) {
         self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
-        self.bufs.scopes.filters.include(bounds);
+        self.bufs.scopes.filters.include(writer::sanitize_rect(bounds));
     }
 
     #[inline]

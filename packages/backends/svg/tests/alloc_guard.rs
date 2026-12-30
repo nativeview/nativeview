@@ -204,14 +204,18 @@ fn warm_masks_and_directional_groups_reuse_storage_for_long_prefixes() {
     let rect=LayoutRect{x:1.,y:2.,width:50.,height:40.};
     let stages=FilterList::from([Filter::Blur(1.),Filter::DirectionalBlur{angle:37.,blur:4.},Filter::Saturate(0.5)]).lower();
     let mask=MaskImage::linear(45.,[GradientStop::new(0.,ColorRgba::WHITE),GradientStop::new(1.,ColorRgba::TRANSPARENT)]);
+    let mut persp = nativeview_tables::transform::Mat4::perspective(300.).mul(&nativeview_tables::transform::Mat4::rotate_y(45.)).0;
+    persp[12] = 20.;
     let mut render=|out:&mut String| {
         buffers.clear();
         let mut s=SvgReplaySink::new(&mut buffers,1.);
+        s.push_transform_3d(persp);
         s.push_mask_layer(rect,&mask);
         s.push_filter(&stages);
         s.paint_backdrop(rect,ColorRgba::WHITE);
         s.pop_filter();
         s.pop_mask_layer();
+        s.pop_transform();
         out.clear();
         buffers.finish_into(100.,100.,None,false,out);
     };

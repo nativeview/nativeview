@@ -118,7 +118,7 @@ impl<'a> SvgPainter<'a> {
             return;
         }
         self.group_opened = true;
-        if self.world.x.abs() > 1e-4 || self.world.y.abs() > 1e-4 {
+        if self.world.x.abs() >= 5e-4 || self.world.y.abs() >= 5e-4 {
             self.body.push_str("<g transform=\"translate(");
             write_num(self.body, self.world.x);
             self.body.push(' ');
@@ -211,10 +211,10 @@ impl<'a> SvgPainter<'a> {
             write_stroke_attrs(out, color);
             if fraction < 1.0 {
                 out.push_str(" stroke-linecap=\"round\" stroke-dasharray=\"");
-                let circumference = core::f32::consts::TAU * radius;
-                write_num(out, fraction * circumference);
+                let circumference = core::f64::consts::TAU * f64::from(radius);
+                nativeview_abi::num::write_f64(out, f64::from(fraction) * circumference);
                 out.push(' ');
-                write_num(out, circumference);
+                nativeview_abi::num::write_f64(out, circumference);
                 out.push_str("\" transform=\"rotate(-90 ");
                 write_num(out, cx);
                 out.push(' ');
@@ -456,5 +456,25 @@ mod tests {
         p.stroke_ring(f32::MAX, 1., 0.5, ColorRgba::WHITE);
         p.finish();
         assert!(!buffers.body.contains("stroke-dasharray=\"0 0\""));
+    }
+
+    #[test]
+    fn stroke_ring_large_radius_preserves_unclamped_circumference_ratio() {
+        let mut buffers = crate::SvgDocumentBuffers::default();
+        let world = LayoutRect { x: 0., y: 0., width: 30., height: 20. };
+        let mut p = SvgPainter::new(&mut buffers, None, world, 0., ColorRgba::WHITE, false, false);
+        p.stroke_ring(500_000.0, 4.0, 0.25, ColorRgba::WHITE);
+        p.finish();
+        let body = &buffers.body;
+        let da = body
+            .split("stroke-dasharray=\"")
+            .nth(1)
+            .and_then(|s| s.split('"').next())
+            .expect("stroke-dasharray");
+        let mut parts = da.split_whitespace().map(|v| v.parse::<f64>().unwrap());
+        let dash = parts.next().unwrap();
+        let gap = parts.next().unwrap();
+        assert!(gap > 3_000_000.0, "circumference clamped in dasharray={da}: {body}");
+        assert!((dash / gap - 0.25).abs() < 1e-5, "ratio wrong in dasharray={da}: {body}");
     }
 }

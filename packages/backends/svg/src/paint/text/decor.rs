@@ -13,7 +13,7 @@ pub(super) fn emit_offset_rect(
     local: LayoutRect,
     color: ColorRgba,
 ) {
-    if color.a == 0 || !local.is_finite_non_empty() {
+    if color.a == 0 || !origin.x.is_finite() || !origin.y.is_finite() || !local.is_finite_non_empty() {
         return;
     }
     let dst = LayoutRect {
@@ -28,11 +28,11 @@ pub(super) fn emit_offset_rect(
 }
 
 pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDecorStroke) {
-    if s.color.a == 0 || !s.rect.is_finite_non_empty() {
+    if s.color.a == 0 || !origin.x.is_finite() || !origin.y.is_finite() || !s.rect.is_finite_non_empty() {
         return;
     }
-    let x = origin.x + s.rect.x;
-    let y = origin.y + s.rect.y;
+    let (x, y) = (origin.x + s.rect.x, origin.y + s.rect.y);
+    if !x.is_finite() || !y.is_finite() { return; }
     let w = s.rect.width;
     let h = s.rect.height.max(1.0);
     match s.style {
@@ -84,7 +84,7 @@ pub(super) fn emit_decor_stroke(body: &mut String, origin: LayoutRect, s: TextDe
             let limit = super::super::writer::MAX_COORD_ABS;
             let end = (x + w).min(limit);
             let x = x.max(-limit);
-            if x >= end { return; }
+            if !(x.is_finite() && end.is_finite() && x < end) { return; }
             let cy = y + h * 0.5;
             let amp = (h * 1.1).max(1.3);
             let step = (h * 2.6).max(3.2);

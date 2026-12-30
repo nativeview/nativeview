@@ -4,8 +4,7 @@ use nativeview_compositor::SceneParagraph;
 use nativeview_hash::xxh64;
 use nativeview_tables::tables::TextAlign;
 use nativeview_text::{
-    canonical_f32, wrap_width_from_rect, CosmicTextEngine, ShapedParagraph, ShapedRuns,
-    TextLayoutParams,
+    wrap_width_from_rect, CosmicTextEngine, ShapedParagraph, ShapedRuns, TextLayoutParams,
 };
 use rustc_hash::FxHashMap;
 
@@ -63,7 +62,7 @@ impl TextShapingCache {
         self.sync_epoch(engine.font_epoch());
         let wrap_width = wrap_width_from_rect(box_width);
         let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, box_width);
-        let width_bits = canonical_f32(box_width).to_bits();
+        let width_bits = nativeview_abi::num::canonical_f32_bits(box_width);
         let fs_bits = params.font_size_bits();
         let key = plain_cache_key(text, fs_bits, params.font_weight, params.text_align, width_bits);
 
@@ -102,7 +101,7 @@ impl TextShapingCache {
         box_width: f32,
     ) -> Option<&ShapedParagraph> {
         self.sync_epoch(engine.font_epoch());
-        let width_bits = canonical_f32(box_width).to_bits();
+        let width_bits = nativeview_abi::num::canonical_f32_bits(box_width);
         let key = paragraph_cache_key(para.paint_hash, width_bits);
 
         let hit = self
@@ -155,4 +154,23 @@ fn paragraph_cache_key(paint_hash: u64, width_bits: u32) -> u64 {
     buf[0..8].copy_from_slice(&paint_hash.to_le_bytes());
     buf[8..12].copy_from_slice(&width_bits.to_le_bytes());
     xxh64(&buf, 0x5041_524B)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_shaping_cache_canonicalizes_nan_payloads_and_signed_zeros() {
+        let engine = nativeview_export_fonts::bundled_export_text_engine();
+        let mut cache = TextShapingCache::default();
+        let nan_a = f32::from_bits(0x7fc0_0001);
+        let nan_b = f32::from_bits(0x7fc0_0002);
+        let _ = cache.get_or_shape_plain(&engine, "abc", 14., 400, TextAlign::Left, 0.0);
+        let _ = cache.get_or_shape_plain(&engine, "abc", 14., 400, TextAlign::Left, -0.0);
+        let _ = cache.get_or_shape_plain(&engine, "abc", 14., 400, TextAlign::Left, nan_a);
+        let _ = cache.get_or_shape_plain(&engine, "abc", 14., 400, TextAlign::Left, nan_b);
+        let _ = cache.get_or_shape_plain(&engine, "abc", 14., 400, TextAlign::Left, f32::INFINITY);
+        assert_eq!(cache.plain.len(), 1, "all canonical-zero widths must share one cache entry");
+    }
 }

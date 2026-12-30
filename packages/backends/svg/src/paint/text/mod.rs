@@ -18,7 +18,8 @@ use nativeview_text::{
 use super::defs::{DefKind, DefRegistry};
 use super::primitives::paint_border_rrect;
 use super::writer::{
-    write_fill_attrs, write_font_coord, write_num, write_rrect_element_open, write_scale,
+    open_clip_group, write_fill_attrs, write_font_coord, write_num, write_rrect_element_open,
+    write_scale,
 };
 use decor::{emit_decor_stroke, emit_offset_rect};
 
@@ -255,9 +256,7 @@ fn open_rect_clip(defs: &mut DefRegistry, body: &mut String, rect: LayoutRect) {
         write_rrect_element_open(out, rect, 0.0, CornerCurve::Circular);
         out.push_str("/></clipPath>");
     });
-    body.push_str("<g clip-path=\"");
-    clip_id.write_url(defs.id_prefix(), body);
-    body.push_str("\">");
+    open_clip_group(body, defs.id_prefix(), clip_id);
 }
 
 #[inline]
@@ -414,6 +413,36 @@ mod tests {
             rect, color:ColorRgba::BLACK,style:TextDecorationStyle::Wavy,
         });
         assert!(out.is_empty(),"fully unrepresentable wave {out}");
+    }
+
+    #[test]
+    fn decor_ignores_non_finite_origin_without_emitting_or_looping() {
+        let rect = LayoutRect { x: 0., y: 0., width: 100., height: 2. };
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for origin in [
+                LayoutRect { x: bad, y: 0., width: 100., height: 20. },
+                LayoutRect { x: 0., y: bad, width: 100., height: 20. },
+            ] {
+                for style in [
+                    TextDecorationStyle::Solid,
+                    TextDecorationStyle::Double,
+                    TextDecorationStyle::Dotted,
+                    TextDecorationStyle::Dashed,
+                    TextDecorationStyle::Wavy,
+                ] {
+                    let mut out = String::new();
+                    decor::emit_decor_stroke(
+                        &mut out,
+                        origin,
+                        TextDecorStroke { rect, color: ColorRgba::BLACK, style },
+                    );
+                    assert!(out.is_empty(), "non-finite origin {origin:?} {style:?} emitted: {out}");
+                }
+                let mut out = String::new();
+                decor::emit_offset_rect(&mut out, origin, rect, ColorRgba::BLACK);
+                assert!(out.is_empty(), "non-finite offset rect emitted: {out}");
+            }
+        }
     }
 
     #[cfg(not(target_arch="wasm32"))]

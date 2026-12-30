@@ -5,7 +5,7 @@ use nativeview_compositor::{snap_world_rect, translate_rect, CompositorScene, Lo
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::FilterStages;
 use nativeview_tables::shape::BoxShape;
-use nativeview_tables::tables::{BlendMode, CornerCurve, FadingEdgeExtents, MaskImage};
+use nativeview_tables::tables::{BlendMode, BorderStyle, CornerCurve, FadingEdgeExtents, MaskImage};
 
 use crate::table_system::SvgPainter;
 
@@ -133,7 +133,8 @@ impl ReplaySink for SvgReplaySink<'_> {
             } => {
                 let rect = LayoutRect { x: wx, y: wy, width, height };
                 if color.a == 0 || !rect.is_finite_non_empty() || !blur_radius.is_finite()
-                    || !spread_radius.is_finite() || !offset_x.is_finite() || !offset_y.is_finite() {
+                    || !spread_radius.is_finite() || !offset_x.is_finite() || !offset_y.is_finite()
+                    || !border_width.is_finite() {
                     return;
                 }
                 self.flush_scopes(shadow_bounds(rect, offset_x, offset_y, blur_radius, spread_radius, inset));
@@ -165,7 +166,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                 local_rect, radius, width: stroke_w, color, corner_curve, border_style,
             } => {
                 let rect = translate_rect(local_rect, wx, wy);
-                if rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && color.a > 0 {
+                if border_style != BorderStyle::None && rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && color.a > 0 {
                     self.flush_scopes(rect);
                     borders::paint_border_rrect_styled(
                         &mut self.bufs.body, rect, radius, stroke_w, color, corner_curve,
@@ -201,12 +202,7 @@ impl ReplaySink for SvgReplaySink<'_> {
                     && !shape.is_none()
                 {
                     let rect = translate_rect(local_rect, wx, wy);
-                    if rect.is_finite_non_empty()
-                        && stroke_w.is_finite()
-                        && stroke_w > 0.0
-                        && inset_px.is_finite()
-                        && color.a > 0
-                    {
+                    if border_style != BorderStyle::None && rect.is_finite_non_empty() && stroke_w.is_finite() && stroke_w > 0.0 && inset_px.is_finite() && color.a > 0 {
                         let path_pad = if matches!(shape, BoxShape::Path(_)) {
                             (-inset_px).max(0.0) + stroke_w
                         } else {

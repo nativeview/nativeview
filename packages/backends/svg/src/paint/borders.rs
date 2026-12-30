@@ -2,6 +2,7 @@
 //! and decoupled layout-neutral focus rings (`ring-offset`, `ring-offset-color`, `ring-inset`).
 
 use nativeview_abi::ColorRgba;
+use nativeview_engine::shape::ContinuousCornerParams;
 use nativeview_engine::{
     box_shape_perimeter, emit_box_shape, resolve_dash_pattern, rrect_perimeter, LayoutRect,
     PathVerb,
@@ -12,11 +13,12 @@ use nativeview_tables::tables::{
     StrokeCap,
 };
 
-use super::defs::DefRegistry;
+use super::defs::{DefKind, DefRegistry};
 use super::primitives::{paint_border_rrect, paint_border_shape};
 use super::writer::{
-    safe_radius, write_box_shape_subpath, write_num, write_rrect_element_open,
-    write_stroke_attrs,
+    box_shape_bounds, fill_rule_str, open_clip_group, safe_radius, write_asymmetric_rrect_subpath,
+    write_box_shape_subpath, write_fill_attrs, write_num, write_path_verb, write_rect_subpath,
+    write_rrect_element_open, write_rrect_subpath, write_stroke_attrs,
 };
 
 #[inline]
@@ -56,98 +58,54 @@ fn shape_inset_perimeter(shape: &BoxShape, w: f32, h: f32, inset_px: f32) -> f32
     if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 || !inset_px.is_finite() {
         return 0.0;
     }
+    let shrink = |corners: [CornerSpec; 4], min_dim: f32| {
+        corners.map(|c| CornerSpec::new(DimCoord::px((c.radius.resolve(min_dim) - inset_px).max(0.0)), c.kind))
+    };
     match shape {
         BoxShape::None => box_shape_perimeter(BoxShapeView::None, w, h),
-        BoxShape::Capsule => {
-            let mw = (w - 2.0 * inset_px).max(0.0);
-            let mh = (h - 2.0 * inset_px).max(0.0);
-            box_shape_perimeter(BoxShapeView::Capsule, mw, mh)
-        }
+        BoxShape::Capsule => box_shape_perimeter(BoxShapeView::Capsule, (w - 2.0 * inset_px).max(0.0), (h - 2.0 * inset_px).max(0.0)),
         BoxShape::Circle { cx, cy, radius } => {
-            let r = (radius.resolve(w.hypot(h) * core::f32::consts::FRAC_1_SQRT_2) - inset_px)
-                .max(0.0);
-            box_shape_perimeter(
-                BoxShapeView::Circle { cx: *cx, cy: *cy, radius: DimCoord::px(r) },
-                w,
-                h,
-            )
+            let r = (radius.resolve(w.hypot(h) * core::f32::consts::FRAC_1_SQRT_2) - inset_px).max(0.0);
+            box_shape_perimeter(BoxShapeView::Circle { cx: *cx, cy: *cy, radius: DimCoord::px(r) }, w, h)
         }
         BoxShape::Ellipse { cx, cy, rx, ry } => {
-            let rx_m = (rx.resolve(w) - inset_px).max(0.0);
-            let ry_m = (ry.resolve(h) - inset_px).max(0.0);
+            let (rx_m, ry_m) = ((rx.resolve(w) - inset_px).max(0.0), (ry.resolve(h) - inset_px).max(0.0));
+            box_shape_perimeter(BoxShapeView::Ellipse { cx: *cx, cy: *cy, rx: DimCoord::px(rx_m), ry: DimCoord::px(ry_m) }, w, h)
+        }
+        BoxShape::Rect { corners } => box_shape_perimeter(
+            BoxShapeView::Rect { corners: shrink(*corners, w.min(h)) },
+            (w - 2.0 * inset_px).max(0.0),
+            (h - 2.0 * inset_px).max(0.0),
+        ),
+        BoxShape::Inset { top, right, bottom, left, corners } => {
+            let (iw_o, ih_o) = ((w - left.resolve(w) - right.resolve(w)).max(0.0), (h - top.resolve(h) - bottom.resolve(h)).max(0.0));
             box_shape_perimeter(
-                BoxShapeView::Ellipse {
-                    cx: *cx,
-                    cy: *cy,
-                    rx: DimCoord::px(rx_m),
-                    ry: DimCoord::px(ry_m),
-                },
-                w,
-                h,
+                BoxShapeView::Rect { corners: shrink(*corners, iw_o.min(ih_o)) },
+                (iw_o - 2.0 * inset_px).max(0.0),
+                (ih_o - 2.0 * inset_px).max(0.0),
             )
         }
-        BoxShape::Rect { corners } => {
-            let mw = (w - 2.0 * inset_px).max(0.0);
-            let mh = (h - 2.0 * inset_px).max(0.0);
-            let min_dim = w.min(h);
-            let shrunk = corners.map(|c| {
-                let r = (c.radius.resolve(min_dim) - inset_px).max(0.0);
-                CornerSpec::new(DimCoord::px(r), c.kind)
-            });
-            box_shape_perimeter(BoxShapeView::Rect { corners: shrunk }, mw, mh)
-        }
-        BoxShape::Inset { top, right, bottom, left, corners } => {
-            let iw_outer = (w - left.resolve(w) - right.resolve(w)).max(0.0);
-            let ih_outer = (h - top.resolve(h) - bottom.resolve(h)).max(0.0);
-            let min_dim = iw_outer.min(ih_outer);
-            let iw = (iw_outer - 2.0 * inset_px).max(0.0);
-            let ih = (ih_outer - 2.0 * inset_px).max(0.0);
-            let shrunk = corners.map(|c| {
-                let r = (c.radius.resolve(min_dim) - inset_px).max(0.0);
-                CornerSpec::new(DimCoord::px(r), c.kind)
-            });
-            box_shape_perimeter(BoxShapeView::Rect { corners: shrunk }, iw, ih)
-        }
         BoxShape::RoundedPolygon(_) | BoxShape::Path(_) => {
-            let mut start = (0.0f32, 0.0f32);
-            let mut cur = (0.0f32, 0.0f32);
-            let mut open = false;
-            let mut total = 0.0f32;
+            let (mut start, mut cur, mut open, mut total) = ((0.0f32, 0.0f32), (0.0f32, 0.0f32), false, 0.0f32);
             emit_box_shape(shape, 0.0, 0.0, w, h, inset_px, |v| match v {
-                PathVerb::MoveTo(x, y) => {
-                    start = (x, y);
-                    cur = (x, y);
-                    open = true;
-                }
-                PathVerb::LineTo(x, y) => {
-                    total += (x - cur.0).hypot(y - cur.1);
-                    cur = (x, y);
-                }
+                PathVerb::MoveTo(x, y) => { start = (x, y); cur = (x, y); open = true; }
+                PathVerb::LineTo(x, y) => { total += (x - cur.0).hypot(y - cur.1); cur = (x, y); }
                 PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
                     let mut prev = cur;
+                    let bez = |p0: f32, c1: f32, c2: f32, p3: f32, t: f32| {
+                        let m = 1.0 - t;
+                        m * m * m * p0 + 3.0 * m * m * t * c1 + 3.0 * m * t * t * c2 + t * t * t * p3
+                    };
                     for step in 1..=4 {
                         let t = step as f32 * 0.25;
-                        let mt = 1.0 - t;
-                        let px = mt * mt * mt * cur.0
-                            + 3.0 * mt * mt * t * c1x
-                            + 3.0 * mt * t * t * c2x
-                            + t * t * t * x;
-                        let py = mt * mt * mt * cur.1
-                            + 3.0 * mt * mt * t * c1y
-                            + 3.0 * mt * t * t * c2y
-                            + t * t * t * y;
-                        total += (px - prev.0).hypot(py - prev.1);
-                        prev = (px, py);
+                        let p = (bez(cur.0, c1x, c2x, x, t), bez(cur.1, c1y, c2y, y, t));
+                        total += (p.0 - prev.0).hypot(p.1 - prev.1);
+                        prev = p;
                     }
                     cur = (x, y);
                 }
-                PathVerb::Close => {
-                    if open {
-                        total += (start.0 - cur.0).hypot(start.1 - cur.1);
-                        cur = start;
-                        open = false;
-                    }
-                }
+                PathVerb::Close if open => { total += (start.0 - cur.0).hypot(start.1 - cur.1); cur = start; open = false; }
+                PathVerb::Close => {}
             });
             total
         }
@@ -268,6 +226,130 @@ pub(crate) fn paint_border_shape_styled(
     }
 }
 
+fn write_quad_d(out: &mut String, pts: [(f32, f32); 4]) {
+    for (k, (px, py)) in pts.into_iter().enumerate() {
+        out.push(if k == 0 { 'M' } else { 'L' });
+        write_num(out, px);
+        out.push(' ');
+        write_num(out, py);
+    }
+    out.push('Z');
+}
+
+fn side_wedge_pts(rect: LayoutRect, widths: [f32; 4], ext: f32, side_idx: usize) -> [(f32, f32); 4] {
+    let [wt, wr, wb, wl] = widths;
+    let sx = if wl + wr > rect.width && wl + wr > 0.0 { rect.width / (wl + wr) } else { 1.0 };
+    let sy = if wt + wb > rect.height && wt + wb > 0.0 { rect.height / (wt + wb) } else { 1.0 };
+    let [wt, wr, wb, wl] = [wt * sy, wr * sx, wb * sy, wl * sx];
+    let pt = |dx: f32, dy: f32, opp_x: f32, opp_y: f32| -> (f32, f32) {
+        if ext <= 0.0 || (dx == 0.0 && dy == 0.0) { return (dx, dy); }
+        if dx == 0.0 { return (0.0, dy.max(ext).min((rect.height - opp_y).max(dy))); }
+        if dy == 0.0 { return (dx.max(ext).min((rect.width - opp_x).max(dx)), 0.0); }
+        let t = (ext / dx.max(dy)).max(1.0).min(((rect.width - opp_x) / dx).min((rect.height - opp_y) / dy).max(1.0));
+        (dx * t, dy * t)
+    };
+    let ((tl_x, tl_y), (tr_x, tr_y)) = (pt(wl, wt, wr, wb), pt(wr, wt, wl, wb));
+    let ((br_x, br_y), (bl_x, bl_y)) = (pt(wr, wb, wl, wt), pt(wl, wb, wr, wt));
+    let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+    match side_idx {
+        0 => [(x0, y0), (x1, y0), (x1 - tr_x, y0 + tr_y), (x0 + tl_x, y0 + tl_y)],
+        1 => [(x1, y0), (x1, y1), (x1 - br_x, y1 - br_y), (x1 - tr_x, y0 + tr_y)],
+        2 => [(x1, y1), (x0, y1), (x0 + bl_x, y1 - bl_y), (x1 - br_x, y1 - br_y)],
+        _ => [(x0, y1), (x0, y0), (x0 + tl_x, y0 + tl_y), (x0 + bl_x, y1 - bl_y)],
+    }
+}
+
+fn open_rrect_annulus(
+    defs: &mut DefRegistry,
+    out: &mut String,
+    rect: LayoutRect,
+    outer_r: f32,
+    widths: [f32; 4],
+    curve: CornerCurve,
+) -> (f32, u8) {
+    let max_s = if curve == CornerCurve::Continuous { 1.0 } else { 0.0 };
+    let Some(c) = ContinuousCornerParams::compute_smoothed(rect.width, rect.height, outer_r, max_s) else {
+        return (0.0, 0);
+    };
+    let [wt, wr, wb, wl] = widths;
+    let (iw, ih) = (rect.width - wl - wr, rect.height - wt - wb);
+    let mut px = [(c.p - wl).max(0.0), (c.p - wr).max(0.0), (c.p - wr).max(0.0), (c.p - wl).max(0.0)];
+    let mut py = [(c.p - wt).max(0.0), (c.p - wt).max(0.0), (c.p - wb).max(0.0), (c.p - wb).max(0.0)];
+    for (x, y) in px.iter_mut().zip(&mut py) { if *x <= 0.01 || *y <= 0.01 { (*x, *y) = (0.0, 0.0); } }
+    let mut scale = 1.0f32;
+    if iw > 0.0 && ih > 0.0 {
+        for (sum, lim) in [(px[0] + px[1], iw), (px[3] + px[2], iw), (py[0] + py[3], ih), (py[1] + py[2], ih)] {
+            if sum > lim && sum > 0.0 { scale = scale.min(lim / sum); }
+        }
+        if scale < 1.0 { for (x, y) in px.iter_mut().zip(&mut py) { *x *= scale; *y *= scale; } }
+    }
+    let mut clips = 0u8;
+    if iw > 0.0 && ih > 0.0 && scale < 1.0 {
+        let outer = defs.intern(DefKind::Clip, "<clipPath", |s| {
+            s.push('>'); write_rrect_element_open(s, rect, outer_r, curve); s.push_str("/></clipPath>");
+        });
+        open_clip_group(out, defs.id_prefix(), outer);
+        clips += 1;
+    }
+    let annulus = defs.intern(DefKind::Clip, "<clipPath", |s| {
+        s.push_str("><path d=\"");
+        let mut first = true;
+        write_rrect_subpath(s, rect, outer_r, curve, &mut first);
+        if iw > 0.0 && ih > 0.0 {
+            write_asymmetric_rrect_subpath(s, LayoutRect { x: rect.x + wl, y: rect.y + wt, width: iw, height: ih }, c, px, py, &mut first);
+            s.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
+        } else { s.push_str("\"/></clipPath>"); }
+    });
+    open_clip_group(out, defs.id_prefix(), annulus);
+    (c.p, clips + 1)
+}
+
+fn open_shape_annulus(
+    defs: &mut DefRegistry,
+    out: &mut String,
+    rect: LayoutRect,
+    sh: &BoxShape,
+    widths: [f32; 4],
+) -> Option<(LayoutRect, f32, u8)> {
+    let sb = box_shape_bounds(rect, sh, 0.0).filter(|b| b.is_finite_non_empty())?;
+    let mut has_outer = false;
+    let outer = defs.intern(DefKind::Clip, "<clipPath", |s| {
+        s.push_str("><path d=\"");
+        has_outer = write_box_shape_subpath(s, rect, sh, 0.0, &mut true);
+        s.push_str("\" clip-rule=\""); s.push_str(fill_rule_str(sh)); s.push_str("\"/></clipPath>");
+    });
+    if !has_outer { return None; }
+    open_clip_group(out, defs.id_prefix(), outer);
+    let [wt, wr, wb, wl] = widths;
+    let (iw, ih) = (sb.width - wl - wr, sb.height - wt - wb);
+    let mut clips = 1u8;
+    if iw > 0.0 && ih > 0.0 {
+        let (sx, sy) = (iw / sb.width, ih / sb.height);
+        let (ox, oy) = (sb.x + wl - sb.x * sx, sb.y + wt - sb.y * sy);
+        let inner = defs.intern(DefKind::Clip, "<clipPath", |s| {
+            s.push_str("><path d=\"");
+            let mut first = true;
+            write_rect_subpath(s, sb.x - 4.0, sb.y - 4.0, sb.x + sb.width + 4.0, sb.y + sb.height + 4.0, &mut first);
+            emit_box_shape(sh, rect.x, rect.y, rect.width, rect.height, 0.0, |v| {
+                let tv = match v {
+                    PathVerb::MoveTo(x, y) => PathVerb::MoveTo(ox + x * sx, oy + y * sy),
+                    PathVerb::LineTo(x, y) => PathVerb::LineTo(ox + x * sx, oy + y * sy),
+                    PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => PathVerb::CubicTo {
+                        c1x: ox + c1x * sx, c1y: oy + c1y * sy, c2x: ox + c2x * sx, c2y: oy + c2y * sy,
+                        x: ox + x * sx, y: oy + y * sy,
+                    },
+                    PathVerb::Close => PathVerb::Close,
+                };
+                write_path_verb(s, tv, &mut first);
+            });
+            s.push_str("\" clip-rule=\"evenodd\"/></clipPath>");
+        });
+        open_clip_group(out, defs.id_prefix(), inner);
+        clips += 1;
+    }
+    Some((sb, sb.width.min(sb.height) * 0.5, clips))
+}
+
 pub(crate) fn paint_box_borders(
     defs: &mut DefRegistry,
     out: &mut String,
@@ -277,59 +359,63 @@ pub(crate) fn paint_box_borders(
     shape: Option<&BoxShape>,
     curve: CornerCurve,
 ) {
-    if !rect.is_finite_non_empty() || !borders.has_visible_border() {
+    if !rect.is_finite_non_empty() || !borders.has_visible_border() { return; }
+    let shape = shape.filter(|s| !s.is_none());
+    let widths = borders.sides.map(|s| if s.style == BorderStyle::None { 0. } else { safe_radius(s.width) });
+    if borders.is_uniform_border() {
+        let side = borders.sides[0];
+        if widths[0] > 0.0 && side.color.a() > 0 {
+            let color = ColorRgba::from(side.color);
+            if let Some(sh) = shape {
+                paint_border_shape_styled(defs, out, rect, sh, widths[0], 0.0, color, side.style, borders.dash);
+            } else {
+                paint_border_rrect_styled(out, rect, radius, widths[0], color, curve, side.style, borders.dash);
+            }
+        }
         return;
     }
-    let shape = shape.filter(|s| !s.is_none());
-    let uniform = borders.is_uniform_border();
-    let widths = borders.sides.map(|s| if s.style == BorderStyle::None { 0. } else { safe_radius(s.width) });
-    let (x, y, w, h) = (rect.x, rect.y, rect.width, rect.height);
-    let corners = [(x,y), (x+w,y), (x+w,y+h), (x,y+h)];
-    // Extend each shared miter along the ratio of adjacent widths until it reaches
-    // a midline. The wedge includes the curved part of each side beyond its straight band.
-    let miter = |i: usize| {
-        let dx = widths[if i == 0 || i == 3 { 3 } else { 1 }];
-        let dy = widths[if i < 2 { 0 } else { 2 }];
-        let k = (dx / w).max(dy / h);
-        let (x, y) = corners[i];
-        if k <= 0.0 { return (x, y); }
-        let sx = if i == 0 || i == 3 { 0.5 } else { -0.5 };
-        let sy = if i < 2 { 0.5 } else { -0.5 };
-        (x + sx * dx / k, y + sy * dy / k)
-    };
-
+    let outer_r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
+    let (wedge_box, ext, clips) = if let Some(sh) = shape {
+        let Some(opened) = open_shape_annulus(defs, out, rect, sh, widths) else { return };
+        opened
+    } else if outer_r > 0.01 {
+        let (ext, clips) = open_rrect_annulus(defs, out, rect, outer_r, widths, curve);
+        (rect, ext, clips)
+    } else { (rect, 0.0, 0) };
     for (i, side) in borders.sides.iter().enumerate() {
         let width = widths[i];
-        if width == 0. || side.color.a() == 0 {
+        if width == 0.0 || side.color.a() == 0 { continue; }
+        let pts = side_wedge_pts(wedge_box, widths, ext, i);
+        let color = ColorRgba::from(side.color);
+        if side.style == BorderStyle::Solid || (side.style == BorderStyle::Double && width < 1.5) {
+            out.push_str("<path d=\""); write_quad_d(out, pts); out.push('"'); write_fill_attrs(out, color); out.push_str("/>");
             continue;
         }
-        if !uniform {
-            let j = (i+1) % 4;
-            let clip = defs.intern(super::defs::DefKind::Clip, "<clipPath", |out| {
-                out.push_str("><path d=\"M");
-                for (x,y) in [corners[i], corners[j], miter(j), miter(i)] {
-                    write_num(out, x);
-                    out.push(' ');
-                    write_num(out, y);
-                    out.push(' ');
-                }
-                out.push_str("Z\"/></clipPath>");
-            });
-            out.push_str("<g clip-path=\"");
-            clip.write_url(defs.id_prefix(), out);
-            out.push_str("\">");
-        }
-        let color = ColorRgba::from(side.color);
+        let wedge = defs.intern(DefKind::Clip, "<clipPath", |s| { s.push_str("><path d=\""); write_quad_d(s, pts); s.push_str("\"/></clipPath>"); });
+        open_clip_group(out, defs.id_prefix(), wedge);
         if let Some(sh) = shape {
             paint_border_shape_styled(defs, out, rect, sh, width, 0.0, color, side.style, borders.dash);
-        } else if !uniform && safe_radius(radius) <= 0.01 && matches!(side.style,BorderStyle::Dashed|BorderStyle::Dotted) {
+        } else if ext == 0.0 && side.style != BorderStyle::Double {
             emit_side_line(out, rect, i, width * 0.5, width, color, side.style, borders.dash);
+        } else if ext == 0.0 {
+            let band = width / 3.0;
+            for off in [0.0, width - band] {
+                let strip = match i {
+                    0 => LayoutRect { x: rect.x, y: rect.y + off, width: rect.width, height: band },
+                    1 => LayoutRect { x: rect.x + rect.width - off - band, y: rect.y, width: band, height: rect.height },
+                    2 => LayoutRect { x: rect.x, y: rect.y + rect.height - off - band, width: rect.width, height: band },
+                    _ => LayoutRect { x: rect.x + off, y: rect.y, width: band, height: rect.height },
+                };
+                write_rrect_element_open(out, strip, 0.0, CornerCurve::Circular);
+                write_fill_attrs(out, color);
+                out.push_str("/>");
+            }
         } else {
             paint_border_rrect_styled(out, rect, radius, width, color, curve, side.style, borders.dash);
         }
-        if uniform { break; }
         out.push_str("</g>");
     }
+    for _ in 0..clips { out.push_str("</g>"); }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -405,8 +491,7 @@ pub(crate) fn paint_focus_ring(
         if offset > 0.0 && offset_col.a > 0 {
             paint_border_rrect(out, rect, radius, offset, offset_col, curve);
         }
-        let iw = rect.width - 2.0 * offset;
-        let ih = rect.height - 2.0 * offset;
+        let (iw, ih) = (rect.width - 2.0 * offset, rect.height - 2.0 * offset);
         if iw > 0.0 && ih > 0.0 {
             paint_border_rrect(
                 out,
@@ -418,28 +503,20 @@ pub(crate) fn paint_focus_ring(
             );
         }
     } else {
-        if offset > 0.0
-            && offset_col.a > 0
-            && let Some(ob) = OutlineOuterBox::compute(rect.x, rect.y, rect.width, rect.height, radius, offset, 0.0)
-        {
-            paint_border_rrect(
-                out,
-                LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height },
-                ob.outer_radius,
-                ob.stroke_width,
-                offset_col,
-                curve,
-            );
-        }
-        if let Some(ob) = OutlineOuterBox::compute(rect.x, rect.y, rect.width, rect.height, radius, ring.width, offset) {
-            paint_border_rrect(
-                out,
-                LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height },
-                ob.outer_radius,
-                ob.stroke_width,
-                ring_col,
-                curve,
-            );
+        for (band_w, band_off, col) in [(offset, 0.0, offset_col), (ring.width, offset, ring_col)] {
+            if band_w > 0.0
+                && col.a > 0
+                && let Some(ob) = OutlineOuterBox::compute(rect.x, rect.y, rect.width, rect.height, radius, band_w, band_off)
+            {
+                paint_border_rrect(
+                    out,
+                    LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height },
+                    ob.outer_radius,
+                    ob.stroke_width,
+                    col,
+                    curve,
+                );
+            }
         }
     }
 }

@@ -8,23 +8,18 @@ use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::{FilterStage, FilterStages};
 use nativeview_tables::tables::{FadingEdgeExtents, fading_edge_mask_stops};
-use nativeview_tables::transform::{Mat4, affine_map_aabb};
+use nativeview_tables::transform::Mat4;
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{write_alpha, write_hex_rgb, write_num, write_rect_attrs, write_scale};
+use super::writer::{sanitize_coord, write_alpha, write_hex_rgb, write_num, write_rect_attrs, write_scale};
 
 /// One Gaussian on a rotated X axis has covariance R diag(σ², 0) Rᵀ. A pair of
 /// independent X/Y blurs would lose the off-diagonal term σ² sin(θ) cos(θ).
 /// Rotation about any common pivot is equivalent by translation invariance.
 fn direction(angle: f32) -> f32 {
     let a = nativeview_abi::num::finite_or_zero(angle) % 180.0;
-    if a > 90.0 {
-        a - 180.0
-    } else if a < -90.0 {
-        a + 180.0
-    } else {
-        a
-    }
+    let a = if a > 90.0 { a - 180.0 } else if a < -90.0 { a + 180.0 } else { a };
+    if a.abs() < 5e-8 { 0.0 } else if (a.abs() - 90.0).abs() < 5e-8 { 90.0 } else { a }
 }
 
 fn rotation(stage: &FilterStage) -> f32 {
@@ -179,7 +174,7 @@ fn intern_filter(defs: &mut DefRegistry, slice: &[FilterStage], bounds: LayoutRe
                     if vertical {
                         out.push_str("0 ");
                     }
-                    write_scale(out, sigma);
+                    write_scale(out, sigma.max(0.0));
                     if !vertical {
                         out.push_str(" 0");
                     }
@@ -245,81 +240,75 @@ fn intern_axis_mask(
     })
 }
 
-/// Filter regions are hard clips. Measure the painted subtree in its own coordinate system
-/// before interning each filter. Splice opening tags into the final output in paint order,
-/// so neither a second replay nor shifting the whole body at each nested pop is necessary.
+#[derive(Clone, Copy)]
+enum LayerKind { Filter(usize), Transform2D, Transform3D(usize) }
+
+/// Filter regions and varying-`w` 3D transforms depend on measured subtree bounds in their own
+/// coordinate system; opening tags splice into the body in paint order without a second replay.
 #[derive(Default)]
 pub(super) struct FilterLayers {
-    frames: Vec<(LayoutRect, usize)>,
+    frames: Vec<(LayoutRect, LayerKind)>,
     openings: Vec<(usize, Range<usize>)>,
     tags: String,
 }
 
 impl FilterLayers {
-    pub fn clear(&mut self) {
-        self.frames.clear();
-        self.openings.clear();
-        self.tags.clear();
-    }
+    pub fn clear(&mut self) { self.frames.clear(); self.openings.clear(); self.tags.clear(); }
 
     pub fn begin(&mut self, offset: usize) {
-        self.frames.push((LayoutRect::default(), self.openings.len()));
+        self.frames.push((LayoutRect::default(), LayerKind::Filter(self.openings.len())));
         self.openings.push((offset, 0..0));
     }
 
     pub fn begin_transform(&mut self) {
-        if !self.frames.is_empty() {
-            self.frames.push((LayoutRect::default(), 0));
-        }
+        if !self.frames.is_empty() { self.frames.push((LayoutRect::default(), LayerKind::Transform2D)); }
+    }
+
+    pub fn begin_transform_3d(&mut self, offset: usize) {
+        self.frames.push((LayoutRect::default(), LayerKind::Transform3D(self.openings.len())));
+        self.openings.push((offset, 0..0));
     }
 
     #[inline]
-    pub fn is_active(&self) -> bool {
-        !self.frames.is_empty()
-    }
+    pub fn is_active(&self) -> bool { !self.frames.is_empty() }
 
     pub fn include(&mut self, rect: LayoutRect) {
         let Some((r, _)) = self.frames.last_mut() else { return };
-        if !rect.is_finite_non_empty()
-            || !(rect.x + rect.width).is_finite()
-            || !(rect.y + rect.height).is_finite()
-        {
-            return;
-        }
-        if !r.is_finite_non_empty() {
-            *r = rect;
-            return;
-        }
-        let x = r.x.min(rect.x);
-        let y = r.y.min(rect.y);
-        r.width = (r.x + r.width).max(rect.x + rect.width) - x;
-        r.height = (r.y + r.height).max(rect.y + rect.height) - y;
-        r.x = x;
-        r.y = y;
+        let (rect_r, rect_b) = (rect.x + rect.width, rect.y + rect.height);
+        if !rect.is_finite_non_empty() || !rect_r.is_finite() || !rect_b.is_finite() { return; }
+        if !r.is_finite_non_empty() { *r = rect; return; }
+        let (x, y) = (r.x.min(rect.x), r.y.min(rect.y));
+        let (w, h) = ((r.x + r.width).max(rect_r) - x, (r.y + r.height).max(rect_b) - y);
+        if w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0 { *r = LayoutRect { x, y, width: w, height: h }; }
     }
 
     pub fn end_transform(&mut self, m: [f32; 6]) {
-        if let Some((r, _)) = self.frames.pop()
+        if matches!(self.frames.last(), Some((_, LayerKind::Transform2D)))
+            && let Some((r, _)) = self.frames.pop()
             && r.is_finite_non_empty()
         {
-            self.include(mapped(r, m));
+            self.include(mapped(r, m.map(sanitize_coord)));
         }
     }
 
+    pub fn end_transform_3d(&mut self, matrix: [f32; 16]) -> u8 {
+        let Some((r, LayerKind::Transform3D(slot))) = self.frames.pop() else { return 0 };
+        let (cx, cy) = if r.is_finite_non_empty() { (r.x + r.width * 0.5, r.y + r.height * 0.5) } else { (0.0, 0.0) };
+        let m = super::scope::flatten_at(matrix, cx, cy);
+        let start = self.tags.len();
+        let count = super::scope::emit_transform_group(&mut self.tags, m);
+        if let Some((_, tags)) = self.openings.get_mut(slot) { *tags = start..self.tags.len(); }
+        if r.is_finite_non_empty() { self.include(mapped(r, m.map(sanitize_coord))); }
+        count
+    }
+
     pub fn end(&mut self, defs: &mut DefRegistry, stages: &FilterStages) -> u8 {
-        let Some((r, slot)) = self.frames.pop() else { return 0 };
-        if !r.is_finite_non_empty() {
-            return 0;
-        }
-        // The compositor budgets 3 sigma per kernel. Allow a fourth for tails and a pixel
-        // for the two resampling steps when changing basis. Include prior stages' outsets
-        // even in outer graphs: SVG object bounding boxes exclude all filter effects.
+        let Some((r, LayerKind::Filter(slot))) = self.frames.pop() else { return 0 };
+        if !r.is_finite_non_empty() { return 0; }
         let bounds = expanded(r, stages.paint_outset() * (4.0 / 3.0) + 1.0);
         let start = self.tags.len();
         let count = open_groups(defs, &mut self.tags, stages.as_slice(), bounds);
-        if let Some((_, tags)) = self.openings.get_mut(slot) {
-            *tags = start..self.tags.len();
-        }
+        if let Some((_, tags)) = self.openings.get_mut(slot) { *tags = start..self.tags.len(); }
         self.include(bounds);
         count
     }
@@ -327,26 +316,52 @@ impl FilterLayers {
     pub fn write_body(&self, out: &mut String, body: &str) {
         let mut start = 0;
         for (offset, tags) in &self.openings {
-            if let Some(chunk) = body.get(start..*offset) {
-                out.push_str(chunk);
-                start = *offset;
-            }
-            if let Some(tag) = self.tags.get(tags.clone()) {
-                out.push_str(tag);
-            }
+            if let Some(chunk) = body.get(start..*offset) { out.push_str(chunk); start = *offset; }
+            if let Some(tag) = self.tags.get(tags.clone()) { out.push_str(tag); }
         }
-        if let Some(rest) = body.get(start..) {
-            out.push_str(rest);
-        }
+        if let Some(rest) = body.get(start..) { out.push_str(rest); }
     }
 }
 
 fn mapped(r: LayoutRect, m: [f32; 6]) -> LayoutRect {
-    let (x, y, right, bottom) = affine_map_aabb(&m, r.x, r.y, r.x + r.width, r.y + r.height);
-    LayoutRect { x, y, width: right - x, height: bottom - y }
+    let (x0, y0) = (f64::from(r.x), f64::from(r.y));
+    let (x1, y1) = (x0 + f64::from(r.width), y0 + f64::from(r.height));
+    let [a, b, c, d, tx, ty] = m.map(f64::from);
+    let (mut min_x, mut min_y, mut max_x, mut max_y) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (px, py) in [(x0, y0), (x1, y0), (x1, y1), (x0, y1)] {
+        let (mx, my) = (a * px + c * py + tx, b * px + d * py + ty);
+        if !mx.is_finite() || !my.is_finite() { return LayoutRect::default(); }
+        (min_x, min_y, max_x, max_y) = (min_x.min(mx), min_y.min(my), max_x.max(mx), max_y.max(my));
+    }
+    let (x, y, w, h) = (min_x as f32, min_y as f32, (max_x - min_x) as f32, (max_y - min_y) as f32);
+    if x.is_finite() && y.is_finite() && w.is_finite() && h.is_finite() {
+        LayoutRect { x, y, width: w, height: h }
+    } else { LayoutRect::default() }
 }
 
 pub(super) fn expanded(r: LayoutRect, pad: f32) -> LayoutRect {
-    let pad = pad.min(super::writer::MAX_COORD_ABS);
-    LayoutRect { x: r.x - pad, y: r.y - pad, width: r.width + 2.0 * pad, height: r.height + 2.0 * pad }
+    let pad = if pad.is_finite() { pad.clamp(0.0, super::writer::MAX_COORD_ABS) } else { 0.0 };
+    let (x, y, width, height) = (r.x - pad, r.y - pad, r.width + 2.0 * pad, r.height + 2.0 * pad);
+    if x.is_finite() && y.is_finite() && width.is_finite() && height.is_finite() {
+        LayoutRect { x, y, width, height }
+    } else { r }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn negative_directional_blur_sigma_never_emits_negative_std_deviation() {
+        let mut defs = DefRegistry::default();
+        let bounds = LayoutRect { x: 0.0, y: 0.0, width: 20.0, height: 20.0 };
+        let stages = [FilterStage::DirectionalBlur { sigma: -4.0, angle_deg: 30.0 }];
+        let _ = intern_filter(&mut defs, &stages, bounds);
+        assert!(
+            !defs.as_str().contains("stdDeviation=\"-"),
+            "negative stdDeviation emitted: {}",
+            defs.as_str()
+        );
+        assert!(defs.as_str().contains("stdDeviation=\"0 0\""), "{}", defs.as_str());
+    }
 }
