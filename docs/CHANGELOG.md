@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 11L — `nativeview-ssr`, `nativeview-server` & `nativeview-web-delivery` Conformance Hardening
+
+- **HTML5/CSP/URL SSR & streaming hardening (`packages/framework/ssr`, `packages/framework/web-delivery`)**: enforced CSP3 base64 nonce validation and forwarded `page.style_nonce` to `early_start_script_tag_with_nonce` and `speculation_script_tag_with_nonce`; validated `font_preloads` (`href`/`mime`), `with_canonical`/`with_manifest`/`with_apple_touch_icon`, `boot_plan.islands` + resolved link entries, and `early_start::validate_fetch_url` against control chars and protocol-relative/`/\` URLs; escaped `\u{2028}`/`\u{2029}` in `escape_script_json`; replaced naive quote scanning in `extract_state_snapshot` with a WHATWG HTML5 §13.2.5.8/§13.2.5.32–40 attribute state machine; isolated streaming-only helpers behind `#[cfg(any(feature = "hyper", feature = "wasip2"))] mod streaming`; eliminated the post-headers `Instant + keepalive_interval` overflow panic window via `checked_add`.
+- **HTTP RPC, CORS/CSRF, framing & multipart conformance (`packages/framework/server`)**: hardened exact `Origin` authority checks, response header validation (`controls.rs`), `check_body_size` pre-poll/post-read + `GET`/`HEAD` framing validation, RFC 9110 §12.5.1 empty/OWS-only `Accept` handling, RFC 9110 §5.6.6 media/multipart parameter syntax + part `Content-Type` validation, `parse_rpc_http_reply` fail-closed header handling, and duplicate-`Authorization` fail-closed (`403`) + Bearer `Cookie`-stripping parity across HTTP, `execute_raw_rpc`, and `execute_trusted_direct` (`174/174` nextest, host/`--no-default-features`/`wasm32-wasip2`/`wasm32-unknown-unknown` Clippy `-D warnings`, 2-pass cross-model `# READY`).
+
+---
+
 ## Wave 11I — `nativeview-lsp` UTF-16 Incremental Rope Sync, URI Normalization & `view!`/`tw!`/`#[story]` Intelligence
 
 - **Sub-quadratic UTF-16 incremental sync & protocol hardening (`packages/tools/lsp/src/{rope,text,server,uri}.rs`)**: implemented a zero-copy AVL piece-tree `Rope` with associative `(bytes, utf16, breaks, starts_lf, ends_cr)` summaries handling `\r\n`/`\n`/`\r`, surrogate-pair boundaries, exact `rangeLength`, `MAX_MESSAGE_BYTES`, and atomic batch rollback (`10,000` batched edits on ~100 KiB cut from `38.87s` to `0.48s`); normalized file URIs (percent-encoding, drive letters, Windows separators, localhost/UNC, dot segments); enforced document version/open lifecycle; validated `colorPresentation` params up front and returned `[]` on valid requests for malformed tokens/out-of-bounds ranges; added LSP 3.17 hierarchical `CodeActionKind::Empty` (`""`) + dot-prefix matching.

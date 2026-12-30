@@ -35,6 +35,7 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Postpon
 - [ ] **13 Flutter backend tests failing on `main`**: `runtime_canvas_view_test` (5 cases: `RenderAnnotatedRegion` vs `RenderNvCanvas`), `top_layer_close_request_test`, `top_layer_light_dismiss_test`, `angular_drag_live`, `corner_shape_live`, `lists_live`, `truncation_live`, `virtual_list_live`, and `paragraph_measure`.
 - [ ] **`rustc-codegen-js` boxed trait-object conversion gap (`Rc::<T, A>::allocate_for_ptr_in`)**: compiling `nativeview-docs-site` with `rustc-codegen-js` fails converting a boxed `dyn Fn` focus callback into `Rc<dyn Fn>`, blocking end-to-end JS docs hydration.
 - [ ] **Backend/host production LOC ratchet drift & unused `base64` manifest warning on `main`**: `backend_prod_loc_within_ratchet` (13 backends over ceiling, e.g. `web-runtime` 7,696 vs 6,954, `skia` 17,793 vs 17,611) and `host_prod_loc_within_ratchet` (6 hosts over ceiling) fail on clean `main`; `packages/backends/skia/Cargo.toml` also warns about unused `base64`.
+- [ ] **SSR `wasm32-unknown-unknown` `Cargo.toml` & direct `DocumentHead::link` follow-ups** (discovered in Wave 11L): add `[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]` `getrandom` `wasm_js` entry and gate `nativeview-query-view` under `--no-default-features` in `packages/framework/ssr/Cargo.toml`, and harden `DocumentHead::link` directly in `packages/backends/web/src/ssr/head.rs` against protocol-relative `//` and empty-authority `https://` URLs (matching `SsrPageOptions`).
 
 ---
 
