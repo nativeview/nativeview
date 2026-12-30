@@ -68,11 +68,9 @@ pub(super) fn lower_block_stmts(cx: &LowerCx<'_>, block: &IrBlock) -> Vec<Stmt> 
                     } else {
                         None
                     };
-                    if cx.type_size(*pointee) > 1
-                        && let Some(kind) = operand::scalar_slot_kind(cx.types, *pointee)
-                    {
+                    if let Some(spec) = super::call::copy_spec_arg(cx, *pointee) {
                         args.push(clone_arg.unwrap_or_else(jsast::undefined));
-                        args.push(jsast::string(kind));
+                        args.push(spec);
                     } else if let Some(c) = clone_arg {
                         args.push(c);
                     }

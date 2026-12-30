@@ -305,9 +305,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
             );
         };
         let leaf = crate::value::leaf_unsized_tail(self.tcx, tail_ty);
-        let shape = crate::value::peel_transparent(self.tcx, tail_ty);
-        let is_slice = matches!(shape.kind(), ty::Slice(_));
-        let is_str = matches!(shape.kind(), ty::Str);
+        let is_slice = matches!(leaf.kind(), ty::Slice(_));
+        let is_str = matches!(leaf.kind(), ty::Str);
         let is_dyn_tail = matches!(leaf.kind(), ty::Dynamic(..));
         if !is_slice && !is_str && !is_dyn_tail {
             return (
@@ -335,6 +334,14 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 return (JsPlace::Deref(record), Some(Tail::Field { meta }), Some(fat));
             }
             return (JsPlace::Deref(fat.clone()), None, Some(fat));
+        }
+        if crate::value::unsized_tail(self.tcx, tail_ty).is_some() {
+            let meta = match tail {
+                Tail::Field { meta } | Tail::Block { meta, .. } => meta,
+            };
+            let field = field_expr(record, key);
+            let fat = ptr::fat_dyn(field.clone(), meta.clone());
+            return (JsPlace::Deref(field), Some(Tail::Field { meta }), Some(fat));
         }
         let place = match tail {
             Tail::Field { meta } => {

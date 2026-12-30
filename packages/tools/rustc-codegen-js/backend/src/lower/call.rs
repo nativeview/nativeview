@@ -196,6 +196,15 @@ pub(super) fn lower_call(
     out
 }
 
+pub(super) fn copy_spec_arg(cx: &LowerCx<'_>, ty: crate::ir::TypeId) -> Option<Expr> {
+    let stride = cx.type_size(ty);
+    match super::operand::scalar_slot_kind(cx.types, ty) {
+        Some(kind) if kind != "u8" => Some(jsast::string(kind)),
+        _ if stride > 1 => Some(jsast::num(stride as f64)),
+        _ => None,
+    }
+}
+
 fn lower_intrinsic(
     cx: &LowerCx<'_>,
     name: &str,
@@ -271,16 +280,9 @@ fn lower_intrinsic(
                 } else {
                     None
                 };
-                if stride > 1 {
-                    if name == "copy" {
-                        call_args.push(clone_arg.unwrap_or_else(jsast::undefined));
-                        call_args.push(jsast::num(stride as f64));
-                    } else if let Some(kind) = super::operand::scalar_slot_kind(cx.types, ty) {
-                        call_args.push(clone_arg.unwrap_or_else(jsast::undefined));
-                        call_args.push(jsast::string(kind));
-                    } else if let Some(c) = clone_arg {
-                        call_args.push(c);
-                    }
+                if let Some(spec) = copy_spec_arg(cx, ty) {
+                    call_args.push(clone_arg.unwrap_or_else(jsast::undefined));
+                    call_args.push(spec);
                 } else if let Some(c) = clone_arg {
                     call_args.push(c);
                 }

@@ -7,16 +7,26 @@ import "./runs.js";
 import "./casts.js";
 import "./heap.js";
 import "./linear.js";
+import "./linear_views.js";
 
 const rt = globalThis.__rt;
 
-test("record projections work before linear memory has been initialized", () => {
+test("record projections and typed copy guards work before linear memory has been initialized", () => {
+  assert.equal(rt.U8, undefined);
   const meta = [null, 8, 4];
   const record = { head: 5, tail: { value: 17 } };
   assert.deepEqual(rt.fat_field_ptr(record, 0, "head"), { buf: record, off: "head" });
   assert.equal(rt.fat_field_ptr(record, 4, "tail", meta), record.tail);
   const items = [3, 5, 8];
   assert.deepEqual(rt.tail_slice({ items }, "items", 3, 4), { buf: items, off: 0, len: 3 });
+  assert.throws(
+    () => rt.copy_nonoverlapping({ buf: undefined, off: 0 }, { buf: [1], off: 0 }, 1, undefined, "u32"),
+    /names no buffer/,
+  );
+  assert.throws(
+    () => rt.copy({ buf: undefined, off: 0 }, { buf: [1], off: 0 }, 1, undefined, "u32"),
+    /names no buffer/,
+  );
 });
 
 test("dynamic tail layout pads both the header and the full allocation", () => {
@@ -137,4 +147,70 @@ test("copy preserves overlap across numeric and slot views of the same bytes", (
   rt.copy({ buf: dest, off: 0 }, base, 4);
   assert.deepEqual(dest, [1, 2, 3, 3]);
   rt.dealloc(base, 4, 1);
+});
+
+test("linear tail_slice returns typed multi-byte and bool views", () => {
+  const base = rt.lin_alloc(20, 4);
+  rt.DV.setUint32(base + 8, 0x11223344, true);
+  rt.DV.setUint32(base + 12, 0x55667788, true);
+  rt.DV.setUint32(base + 16, 0x99aabbcc, true);
+  const words = rt.tail_slice(base, "tail", 3, 8, "u32");
+  assert.equal(words.buf, rt.U32);
+  assert.equal(words.len, 3);
+  assert.equal(words.buf[words.off], 0x11223344);
+  assert.equal(words.buf[words.off + 2], 0x99aabbcc);
+  words.buf[words.off + 1] = 0xdeadbeef;
+  assert.equal(rt.DV.getUint32(base + 12, true), 0xdeadbeef);
+  const fromSlot = rt.tail_slice({ buf: rt.U8, off: base }, "tail", 3, 8, "u32");
+  assert.equal(fromSlot.buf, rt.U32);
+  assert.equal(fromSlot.buf[fromSlot.off + 1], 0xdeadbeef);
+  rt.dealloc(base, 20, 4);
+
+  const fbase = rt.lin_alloc(12, 4);
+  rt.U8.set([1, 0, 1], fbase + 8);
+  const flags = rt.tail_slice(fbase, "tail", 3, 8, "bool");
+  assert.equal(flags.buf, rt._bool_view);
+  assert.equal(flags.buf[flags.off], true);
+  assert.equal(flags.buf[flags.off + 1], false);
+  flags.buf[flags.off + 1] = true;
+  assert.equal(rt.U8[fbase + 9], 1);
+  rt.dealloc(fbase, 12, 4);
+});
+
+test("copy bridges mixed linear/JS multi-byte scalars, handles typed-view overlap, and rejects untyped stride > 1", () => {
+  const base = rt.lin_alloc(16, 4);
+  rt.DV.setUint32(base, 0x11223344, true);
+  rt.DV.setUint32(base + 4, 0x55667788, true);
+  rt.DV.setUint32(base + 8, 0x99aabbcc, true);
+  const jsArr = [0, 0, 0, 0];
+  rt.copy({ buf: jsArr, off: 1 }, base, 3, undefined, "u32");
+  assert.deepEqual(jsArr, [0, 0x11223344, 0x55667788, 0x99aabbcc]);
+
+  const srcArr = [0xa1a2a3a4, 0xb1b2b3b4, 0xc1c2c3c4];
+  rt.copy(base, { buf: srcArr, off: 0 }, 3, undefined, "u32");
+  assert.equal(rt.DV.getUint32(base, true), 0xa1a2a3a4);
+  assert.equal(rt.DV.getUint32(base + 4, true), 0xb1b2b3b4);
+  assert.equal(rt.DV.getUint32(base + 8, true), 0xc1c2c3c4);
+
+  // Overlapping copy between a linear U32 view and numeric byte address.
+  rt.copy({ buf: rt.U32, off: (base >>> 2) + 1 }, base, 3, undefined, "u32");
+  assert.equal(rt.DV.getUint32(base, true), 0xa1a2a3a4);
+  assert.equal(rt.DV.getUint32(base + 4, true), 0xa1a2a3a4);
+  assert.equal(rt.DV.getUint32(base + 8, true), 0xb1b2b3b4);
+  assert.equal(rt.DV.getUint32(base + 12, true), 0xc1c2c3c4);
+
+  // Object-mode overlapping copy on typed linear views omits `spec` and must infer element stride.
+  rt.copy({ buf: rt.U32, off: base >>> 2 }, { buf: rt.U32, off: (base >>> 2) + 2 }, 2);
+  assert.equal(rt.DV.getUint32(base, true), 0xb1b2b3b4);
+  assert.equal(rt.DV.getUint32(base + 4, true), 0xc1c2c3c4);
+
+  assert.throws(
+    () => rt.copy({ buf: jsArr, off: 0 }, base, 3, undefined, 4),
+    /scalar kind/,
+  );
+  assert.throws(
+    () => rt.copy(base, { buf: jsArr, off: 0 }, 3, undefined, 4),
+    /scalar kind/,
+  );
+  rt.dealloc(base, 16, 4);
 });

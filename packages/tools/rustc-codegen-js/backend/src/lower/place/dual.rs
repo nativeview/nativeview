@@ -110,6 +110,31 @@ pub(super) fn dual_scalar_read(ptr: Expr, scalar: ScalarKind) -> Expr {
     }
 }
 
+fn js_discriminant_tag(info: &crate::ir::TypeInfo, variant: u32) -> Option<(Expr, bool)> {
+    match &info.kind {
+        TypeKind::Enum { js_repr, variants, .. } => {
+            let tag = match js_repr {
+                EnumJsRepr::Number => {
+                    super::super::operand::enum_number_variant_expr(info, variant)
+                }
+                EnumJsRepr::State => jsast::num(variant as f64),
+                EnumJsRepr::Tag { .. } => {
+                    if crate::value::use_int_tags() {
+                        jsast::num(f64::from(variant))
+                    } else {
+                        let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
+                        jsast::string(name)
+                    }
+                }
+            };
+            let is_object_tag = matches!(js_repr, EnumJsRepr::Tag { fieldless: false } | EnumJsRepr::State);
+            Some((tag, is_object_tag))
+        }
+        TypeKind::Coroutine { .. } => Some((jsast::num(variant as f64), true)),
+        _ => None,
+    }
+}
+
 pub(in crate::lower) fn lower_set_discriminant(
     cx: &LowerCx<'_>,
     place: &IrPlace,
@@ -128,63 +153,193 @@ pub(in crate::lower) fn lower_set_discriminant(
             let lin = store_discriminant(info, ptr.clone(), variant).into_iter().collect();
             let slot_expr =
                 jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr.clone(), "off"));
-            let js_stmt = match &info.kind {
-                TypeKind::Enum { js_repr: EnumJsRepr::Tag { fieldless }, variants, .. } => {
-                    let tag = if crate::value::use_int_tags() {
-                        jsast::num(f64::from(variant))
-                    } else {
-                        let name = variants.get(variant as usize).map_or("", |v| v.name.as_str());
-                        jsast::string(name)
-                    };
-                    if *fieldless {
-                        jsast::assign_stmt(slot_expr, tag)
-                    } else {
-                        jsast::assign_stmt(jsast::member(slot_expr, crate::value::tag_key()), tag)
-                    }
+            let js_stmt = match js_discriminant_tag(info, variant) {
+                Some((tag, true)) => {
+                    jsast::assign_stmt(jsast::member(slot_expr, crate::value::tag_key()), tag)
                 }
-                _ => jsast::expr_stmt(jsast::undefined()),
+                Some((tag, false)) => jsast::assign_stmt(slot_expr, tag),
+                None => jsast::expr_stmt(jsast::undefined()),
             };
             let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr]);
             out.push(jsast::if_else(is_num, lin, vec![js_stmt]));
         }
-        ResolvedPlace::DualScalarPtr { .. }
-        | ResolvedPlace::DualPtr { .. }
-        | ResolvedPlace::DualSlotPtr { .. } => {}
-        ResolvedPlace::JsVar { expr, .. } => match &info.kind {
-            TypeKind::Enum { js_repr, variants, .. } => {
-                let tag = match js_repr {
-                    EnumJsRepr::Number => {
-                        super::super::operand::enum_number_variant_expr(info, variant)
-                    }
-                    EnumJsRepr::State => jsast::num(variant as f64),
-                    EnumJsRepr::Tag { .. } => {
-                        if crate::value::use_int_tags() {
-                            jsast::num(f64::from(variant))
-                        } else {
-                            let name =
-                                variants.get(variant as usize).map_or("", |v| v.name.as_str());
-                            jsast::string(name)
-                        }
-                    }
-                };
-                match js_repr {
-                    EnumJsRepr::Tag { fieldless: false } | EnumJsRepr::State => {
-                        out.push(jsast::assign_stmt(
-                            jsast::member(expr, crate::value::tag_key()),
-                            tag,
-                        ));
-                    }
-                    _ => out.push(jsast::assign_stmt(expr, tag)),
+        ResolvedPlace::DualSlotPtr { ptr, .. } => {
+            let Some((tag, is_object_tag)) = js_discriminant_tag(info, variant) else {
+                return out;
+            };
+            let (bind_ptr, ptr) = cx.temp(ptr);
+            out.push(bind_ptr);
+            if !is_object_tag {
+                let lin = vec![jsast::expr_stmt(jsast::rt_call(
+                    "lin_obj_set",
+                    vec![ptr.clone(), tag.clone()],
+                ))];
+                out.push(dual_slot_write(ptr, tag, lin));
+                return out;
+            }
+            let tk = crate::value::tag_key();
+            let fresh_obj = || jsast::object_of(vec![(tk, tag.clone())]);
+            let is_obj = |e: &Expr| {
+                jsast::binary(
+                    BinOp::And,
+                    e.clone(),
+                    jsast::binary(
+                        BinOp::StrictEq,
+                        jsast::call(jsast::id("Object"), vec![e.clone()]),
+                        e.clone(),
+                    ),
+                )
+            };
+            let (bind_cur, cur) = cx.temp(jsast::undefined());
+            out.push(bind_cur);
+            let lin_branch = vec![
+                jsast::assign_stmt(cur.clone(), jsast::rt_call("lin_obj_get", vec![ptr.clone()])),
+                jsast::if_else(
+                    is_obj(&cur),
+                    vec![jsast::assign_stmt(jsast::member(cur.clone(), tk), tag.clone())],
+                    vec![jsast::expr_stmt(jsast::rt_call(
+                        "lin_obj_set",
+                        vec![ptr.clone(), fresh_obj()],
+                    ))],
+                ),
+            ];
+            let has_slot = jsast::binary(
+                BinOp::And,
+                jsast::binary(BinOp::StrictNe, jsast::member(ptr.clone(), "buf"), jsast::undefined()),
+                jsast::binary(BinOp::StrictNe, jsast::member(ptr.clone(), "off"), jsast::undefined()),
+            );
+            let slot_expr =
+                jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr.clone(), "off"));
+            let slot_branch = vec![
+                jsast::assign_stmt(cur.clone(), slot_expr.clone()),
+                jsast::if_else(
+                    is_obj(&cur),
+                    vec![jsast::assign_stmt(jsast::member(cur, tk), tag.clone())],
+                    vec![jsast::assign_stmt(slot_expr, fresh_obj())],
+                ),
+            ];
+            let direct_branch = vec![jsast::assign_stmt(jsast::member(ptr.clone(), tk), tag)];
+            let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr]);
+            out.push(jsast::if_else(
+                is_num,
+                lin_branch,
+                vec![jsast::if_else(has_slot, slot_branch, direct_branch)],
+            ));
+        }
+        ResolvedPlace::DualScalarPtr { .. } | ResolvedPlace::DualPtr { .. } => {}
+        ResolvedPlace::JsVar { expr, .. } => {
+            if let Some((tag, is_object_tag)) = js_discriminant_tag(info, variant) {
+                if is_object_tag {
+                    out.push(jsast::assign_stmt(
+                        jsast::member(expr, crate::value::tag_key()),
+                        tag,
+                    ));
+                } else {
+                    out.push(jsast::assign_stmt(expr, tag));
                 }
             }
-            TypeKind::Coroutine { .. } => {
-                out.push(jsast::assign_stmt(
-                    jsast::member(expr, crate::value::tag_key()),
-                    jsast::num(variant as f64),
-                ));
-            }
-            _ => {}
-        },
+        }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::classify::ByteSet;
+    use crate::ir::body::*;
+    use crate::ir::types::{EnumByteLayout, EnumJsRepr, FieldLayout, ScalarKind, VariantLayout};
+    use crate::ir::{TypeId, TypeInfo, TypeKind, TypeTable};
+    use crate::jsast::{self, Style};
+
+    #[test]
+    fn set_discriminant_on_dual_slot_ptr_updates_or_initializes_payload_enum_tag() {
+        let mut types = TypeTable::default();
+        let unit = TypeId(0);
+        let i32_ty = TypeId(1);
+        let opt_i32 = TypeId(2);
+        let raw_opt = TypeId(3);
+        types.insert(
+            unit,
+            TypeInfo {
+                size: 0,
+                align: 1,
+                is_sized: true,
+                is_zst: true,
+                is_indirect_js: false,
+                kind: TypeKind::Tuple { fields: vec![] },
+            },
+        );
+        types.insert(
+            i32_ty,
+            TypeInfo {
+                size: 4,
+                align: 4,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: false,
+                kind: TypeKind::Scalar(ScalarKind::Int { bits: 32, signed: true }),
+            },
+        );
+        types.insert(
+            opt_i32,
+            TypeInfo {
+                size: 8,
+                align: 4,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: true,
+                kind: TypeKind::Enum {
+                    js_repr: EnumJsRepr::Tag { fieldless: false },
+                    byte_layout: EnumByteLayout::Direct {
+                        tag_offset: 0,
+                        tag_size: 4,
+                        tag_signed: false,
+                        discriminants: vec![(0, 0), (1, 1)],
+                    },
+                    variants: vec![
+                        VariantLayout { name: "None".into(), fields: vec![] },
+                        VariantLayout {
+                            name: "Some".into(),
+                            fields: vec![FieldLayout { name: "_0".into(), ty: i32_ty, offset: 4 }],
+                        },
+                    ],
+                },
+            },
+        );
+        types.insert(
+            raw_opt,
+            TypeInfo {
+                size: 4,
+                align: 4,
+                is_sized: true,
+                is_zst: false,
+                is_indirect_js: false,
+                kind: TypeKind::Ptr { pointee: opt_i32, is_raw: true, is_mut: true },
+            },
+        );
+        let ir_fn = IrFn {
+            arg_count: 1,
+            tracks_caller: false,
+            locals: vec![
+                IrLocal { name: "_0".into(), ty: unit, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "p".into(), ty: raw_opt, is_param: true, bare_borrowed: false, spread_arity: None },
+            ],
+            blocks: vec![IrBlock {
+                stmts: vec![IrStmt::SetDiscriminant {
+                    place: IrPlace { local: 1, projections: vec![IrPlaceElem::Deref] },
+                    ty: opt_i32,
+                    variant: 1,
+                }],
+                term: IrTerm::Return,
+            }],
+        };
+        let bs = ByteSet::default();
+        let mut pool = crate::lower::LinStaticPool::default();
+        let mut zombies = Vec::new();
+        let stmt = crate::lower::lower_fn("test_dual_discr", &ir_fn, &types, &bs, &mut pool, &mut zombies);
+        let js = jsast::program_to_string_styled(&[stmt], Style::Compact);
+        assert!(js.contains("__rt.lin_obj_get("), "expected linear handle update: {js}");
+        assert!(js.contains("__rt.lin_obj_set("), "expected linear handle init: {js}");
+        assert!(js.contains(".buf[") && js.contains("TAG"), "expected JS slot tag update: {js}");
+    }
 }

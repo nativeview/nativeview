@@ -93,40 +93,231 @@ globalThis.__rt._scales = (a, b, op) => {
 // and handles the overlap itself. Otherwise the loop runs away from the
 // overlap: upwards when the destination is below the source, downwards when it
 // is above.
-globalThis.__rt.copy = (dst, src, count, clone, stride) => {
-  if (count === 0) return;
-  if (typeof dst === "number" && typeof src === "number") {
-    return globalThis.__rt.lin_copy(dst, src, count * (stride || 1));
-  }
-  if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
-  if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
-  if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
-  if (
-    globalThis.__rt.U8 !== undefined &&
-    dst && src && typeof dst === "object" && typeof src === "object" &&
-    dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8
-  ) {
-    return globalThis.__rt.lin_copy(dst.off, src.off, count * (stride || 1));
-  }
-  globalThis.__rt._scales(dst, src, "copy");
-  const d = globalThis.__rt._run(dst, count, "copy");
-  const s = globalThis.__rt._run(src, count, "copy");
-  if (clone === undefined && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
-    d.buf.copyWithin(d.off, s.off, s.off + s.n);
-    return;
-  }
-  const each = clone === undefined ? (v) => v : clone;
-  const put = globalThis.__rt._put;
-  if (typeof d.off !== "number" || typeof s.off !== "number") {
-    put(d.buf, d.off, each(s.buf[s.off]));
-    return;
-  }
-  if (d.buf === s.buf && d.off > s.off) {
-    for (let i = s.n - 1; i >= 0; i--) put(d.buf, d.off + i, each(s.buf[s.off + i]));
-  } else {
-    for (let i = 0; i < s.n; i++) put(d.buf, d.off + i, each(s.buf[s.off + i]));
-  }
-};
+// Shared linear-memory copy & DataView scalar-bridge helper used by both `copy`
+// and `copy_nonoverlapping`. `spec` is either a scalar kind (`"u32"`, `"bool"`,
+// etc.), a numeric byte stride (`> 1` for untyped non-scalar layouts), or omitted.
+(() => {
+  const strideOf = (spec) =>
+    typeof spec === "number" ? (spec || 1) :
+    spec === "u16" || spec === "i16" ? 2 :
+    spec === "u32" || spec === "i32" || spec === "f32" ? 4 :
+    spec === "u64" || spec === "i64" || spec === "f64" ? 8 : 1;
+
+  const viewStride = (b) =>
+    b && ArrayBuffer.isView(b) && b.BYTES_PER_ELEMENT ? b.BYTES_PER_ELEMENT : 1;
+
+  const linViewAddr = (p) => {
+    const rt = globalThis.__rt;
+    const u8 = rt.U8;
+    if (
+      u8 === undefined || p === null || typeof p !== "object" ||
+      p.sc !== undefined || typeof p.off !== "number"
+    ) return -1;
+    if (p.buf === u8 || p.buf === rt._bool_view) return p.off >>> 0;
+    if (p.buf && ArrayBuffer.isView(p.buf) && p.buf.buffer === u8.buffer && p.buf.BYTES_PER_ELEMENT) {
+      return (p.buf.byteOffset + (p.off | 0) * p.buf.BYTES_PER_ELEMENT) >>> 0;
+    }
+    return -1;
+  };
+
+  const dvRead = (dv, o, kind) => {
+    if (kind === "u8") return dv.getUint8(o);
+    if (kind === "i8") return dv.getInt8(o);
+    if (kind === "bool") return dv.getUint8(o) !== 0;
+    if (kind === "u32") return dv.getUint32(o, true);
+    if (kind === "i32") return dv.getInt32(o, true);
+    if (kind === "f32") return dv.getFloat32(o, true);
+    if (kind === "u16") return dv.getUint16(o, true);
+    if (kind === "i16") return dv.getInt16(o, true);
+    if (kind === "u64") return dv.getBigUint64(o, true);
+    if (kind === "i64") return dv.getBigInt64(o, true);
+    return dv.getFloat64(o, true);
+  };
+
+  const dvWrite = (dv, o, kind, v) => {
+    if (kind === "u8") dv.setUint8(o, v & 0xff);
+    else if (kind === "i8") dv.setInt8(o, v);
+    else if (kind === "bool") dv.setUint8(o, v ? 1 : 0);
+    else if (kind === "u32") dv.setUint32(o, v, true);
+    else if (kind === "i32") dv.setInt32(o, v, true);
+    else if (kind === "f32") dv.setFloat32(o, v, true);
+    else if (kind === "u16") dv.setUint16(o, v, true);
+    else if (kind === "i16") dv.setInt16(o, v, true);
+    else if (kind === "u64") dv.setBigUint64(o, v, true);
+    else if (kind === "i64") dv.setBigInt64(o, v, true);
+    else dv.setFloat64(o, v, true);
+  };
+
+  const copyLinear = (dst, src, count, spec, op) => {
+    const rt = globalThis.__rt;
+    const u8 = rt.U8;
+    if (u8 === undefined || dst === null || src === null || typeof dst !== "object" || typeof src !== "object") {
+      return false;
+    }
+    const dLin = linViewAddr(dst);
+    const sLin = linViewAddr(src);
+    if (dLin >= 0 && sLin >= 0) {
+      const stride = spec !== undefined ? strideOf(spec) : Math.max(viewStride(dst.buf), viewStride(src.buf));
+      rt.lin_copy(dLin, sLin, count * stride);
+      return true;
+    }
+    if (dst.buf !== u8 && src.buf !== u8) return false;
+    if (dst.sc !== undefined || src.sc !== undefined) return false;
+    if (typeof spec === "string") {
+      const stride = strideOf(spec);
+      const dv = rt.DV;
+      if (src.buf === u8) {
+        const d = rt._run(dst, count, op);
+        const base = src.off >>> 0;
+        if (typeof d.off === "string") {
+          if (count !== 1) {
+            throw new Error("rustc_codegen_js: `" + op + "` over " + count + " elements at field `" + d.off + "`");
+          }
+          d.buf[d.off] = dvRead(dv, base, spec);
+          return true;
+        }
+        for (let i = 0; i < count; i++) {
+          d.buf[d.off + i] = dvRead(dv, (base + i * stride) >>> 0, spec);
+        }
+        return true;
+      }
+      const s = rt._run(src, count, op);
+      const base = dst.off >>> 0;
+      if (typeof s.off === "string") {
+        if (count !== 1) {
+          throw new Error("rustc_codegen_js: `" + op + "` over " + count + " elements at field `" + s.off + "`");
+        }
+        dvWrite(dv, base, spec, s.buf[s.off]);
+        return true;
+      }
+      for (let i = 0; i < count; i++) {
+        dvWrite(dv, (base + i * stride) >>> 0, spec, s.buf[s.off + i]);
+      }
+      return true;
+    }
+    if (typeof spec === "number" && spec > 1) {
+      throw new Error(
+        "rustc_codegen_js: `" + op + "` between linear memory and a JS buffer requires a scalar kind for stride " +
+          spec,
+      );
+    }
+    return false;
+  };
+
+  globalThis.__rt.copy = (dst, src, count, clone, spec) => {
+    if (count === 0) return;
+    if (typeof dst === "number" && typeof src === "number") {
+      return globalThis.__rt.lin_copy(dst, src, count * strideOf(spec));
+    }
+    if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
+    if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
+    if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
+    if (copyLinear(dst, src, count, spec, "copy")) return;
+    globalThis.__rt._scales(dst, src, "copy");
+    const d = globalThis.__rt._run(dst, count, "copy");
+    const s = globalThis.__rt._run(src, count, "copy");
+    if (clone === undefined && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
+      d.buf.copyWithin(d.off, s.off, s.off + s.n);
+      return;
+    }
+    const each = clone === undefined ? (v) => v : clone;
+    const put = globalThis.__rt._put;
+    if (typeof d.off !== "number" || typeof s.off !== "number") {
+      put(d.buf, d.off, each(s.buf[s.off]));
+      return;
+    }
+    if (d.buf === s.buf && d.off > s.off) {
+      for (let i = s.n - 1; i >= 0; i--) put(d.buf, d.off + i, each(s.buf[s.off + i]));
+    } else {
+      for (let i = 0; i < s.n; i++) put(d.buf, d.off + i, each(s.buf[s.off + i]));
+    }
+  };
+
+  // copy_nonoverlapping(dst, src, count, clone, kind): the same move, without the
+  // overlap, so the direction never matters. When `kind` names a multi-byte scalar
+  // (`u16`, `i16`, `u32`, `i32`, `f32`, `u64`, `i64`, `f64`) and one side is in
+  // linear memory (`__rt.U8`) while the other is a JS array, convert through `DV`.
+  globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
+    if (count === 0) return;
+    if (typeof dst === "number" && typeof src === "number") {
+      return globalThis.__rt.lin_copy(dst, src, count * strideOf(kind));
+    }
+    if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
+    if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
+    if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
+    if (copyLinear(dst, src, count, kind, "copy_nonoverlapping")) return;
+    // Packing bytes from a `[u8]` / linear buffer into a scaled scalar (`&mut u16`/`u32`/`u64`
+    // cast to `*mut u8`, e.g. `core::hash::sip::u8to64_le`).
+    if (
+      dst !== null && typeof dst === "object" && (dst.sc === 2 || dst.sc === 4 || dst.sc === 8) &&
+      (typeof src === "number" || (src !== null && typeof src === "object" && src.sc === undefined))
+    ) {
+      const sc = dst.sc;
+      const sBuf = typeof src === "number" ? globalThis.__rt.U8 : src.buf;
+      const sOff = typeof src === "number" ? src >>> 0 : src.off;
+      const n = count / sc;
+      const base = dst.off / sc;
+      for (let k = 0; k < n; k++) {
+        const o = sOff + k * sc;
+        if (sc === 2) {
+          dst.buf[base + k] = (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8);
+        } else if (sc === 4) {
+          dst.buf[base + k] = (
+            (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
+            ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
+          ) >>> 0;
+        } else {
+          let lo = (
+            (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
+            ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
+          ) >>> 0;
+          let hi = (
+            (sBuf[o + 4] & 0xff) | ((sBuf[o + 5] & 0xff) << 8) |
+            ((sBuf[o + 6] & 0xff) << 16) | ((sBuf[o + 7] & 0xff) << 24)
+          ) >>> 0;
+          dst.buf[base + k] = (BigInt(hi) << 32n) | BigInt(lo);
+        }
+      }
+      return;
+    }
+    // Unpacking a scaled scalar (`&u16`/`u32`/`u64` cast to `*const u8`) into a `[u8]` / linear buffer.
+    if (
+      src !== null && typeof src === "object" && (src.sc === 2 || src.sc === 4 || src.sc === 8) &&
+      (typeof dst === "number" || (dst !== null && typeof dst === "object" && dst.sc === undefined))
+    ) {
+      const sc = src.sc;
+      const dBuf = typeof dst === "number" ? globalThis.__rt.U8 : dst.buf;
+      const dOff = typeof dst === "number" ? dst >>> 0 : dst.off;
+      const n = count / sc;
+      const base = src.off / sc;
+      for (let k = 0; k < n; k++) {
+        const o = dOff + k * sc;
+        const v = src.buf[base + k];
+        if (sc === 8) {
+          let b = typeof v === "bigint" ? v : BigInt(v);
+          for (let j = 0; j < 8; j++) {
+            dBuf[o + j] = Number((b >> BigInt(j * 8)) & 0xffn);
+          }
+        } else {
+          const u = v >>> 0;
+          for (let j = 0; j < sc; j++) {
+            dBuf[o + j] = (u >>> (j * 8)) & 0xff;
+          }
+        }
+      }
+      return;
+    }
+    globalThis.__rt._scales(dst, src, "copy_nonoverlapping");
+    const d = globalThis.__rt._run(dst, count, "copy_nonoverlapping");
+    const s = globalThis.__rt._run(src, count, "copy_nonoverlapping");
+    const each = clone === undefined ? (v) => v : clone;
+    if (typeof d.off !== "number" || typeof s.off !== "number") {
+      globalThis.__rt._put(d.buf, d.off, each(s.buf[s.off]));
+      return;
+    }
+    for (let i = 0; i < s.n; i++) globalThis.__rt._put(d.buf, d.off + i, each(s.buf[s.off + i]));
+  };
+})();
 
 // The one element store the copies share, and the one place where storing is
 // not an assignment.
@@ -184,144 +375,6 @@ globalThis.__rt.swap = (x, y, clone) => {
   const vy = out(y);
   globalThis.__rt._put(x.buf, x.off, vy);
   globalThis.__rt._put(y.buf, y.off, vx);
-};
-
-// copy_nonoverlapping(dst, src, count, clone, kind): the same move, without the
-// overlap, so the direction never matters. When `kind` names a multi-byte scalar
-// (`u16`, `i16`, `u32`, `i32`, `f32`, `u64`, `i64`, `f64`) and one side is in
-// linear memory (`__rt.U8`) while the other is a JS array, convert through `DV`.
-globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
-  if (count === 0) return;
-  const strideOf = (k) =>
-    k === "u16" || k === "i16" ? 2 :
-    k === "u32" || k === "i32" || k === "f32" ? 4 :
-    k === "u64" || k === "i64" || k === "f64" ? 8 : 1;
-  if (typeof dst === "number" && typeof src === "number") {
-    return globalThis.__rt.lin_copy(dst, src, count * (kind ? strideOf(kind) : 1));
-  }
-  if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
-  if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
-  if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
-  if (
-    globalThis.__rt.U8 !== undefined &&
-    dst && src && typeof dst === "object" && typeof src === "object" &&
-    dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8
-  ) {
-    return globalThis.__rt.lin_copy(dst.off, src.off, count * (kind ? strideOf(kind) : 1));
-  }
-  if (kind && (dst.buf === globalThis.__rt.U8 || src.buf === globalThis.__rt.U8)) {
-    const stride = strideOf(kind);
-    const dv = globalThis.__rt.DV;
-    if (src.buf === globalThis.__rt.U8) {
-      const base = src.off >>> 0;
-      const dBuf = dst.buf, dOff = dst.off | 0;
-      for (let i = 0; i < count; i++) {
-        const o = (base + i * stride) >>> 0;
-        let v;
-        if (kind === "u8") v = dv.getUint8(o);
-        else if (kind === "i8") v = dv.getInt8(o);
-        else if (kind === "bool") v = dv.getUint8(o) !== 0;
-        else if (kind === "u32") v = dv.getUint32(o, true);
-        else if (kind === "i32") v = dv.getInt32(o, true);
-        else if (kind === "f32") v = dv.getFloat32(o, true);
-        else if (kind === "u16") v = dv.getUint16(o, true);
-        else if (kind === "i16") v = dv.getInt16(o, true);
-        else if (kind === "u64") v = dv.getBigUint64(o, true);
-        else if (kind === "i64") v = dv.getBigInt64(o, true);
-        else v = dv.getFloat64(o, true);
-        dBuf[dOff + i] = v;
-      }
-      return;
-    }
-    const base = dst.off >>> 0;
-    const sBuf = src.buf, sOff = src.off | 0;
-    for (let i = 0; i < count; i++) {
-      const o = (base + i * stride) >>> 0;
-      const v = sBuf[sOff + i];
-      if (kind === "u8") dv.setUint8(o, v & 0xff);
-      else if (kind === "i8") dv.setInt8(o, v);
-      else if (kind === "bool") dv.setUint8(o, v ? 1 : 0);
-      else if (kind === "u32") dv.setUint32(o, v, true);
-      else if (kind === "i32") dv.setInt32(o, v, true);
-      else if (kind === "f32") dv.setFloat32(o, v, true);
-      else if (kind === "u16") dv.setUint16(o, v, true);
-      else if (kind === "i16") dv.setInt16(o, v, true);
-      else if (kind === "u64") dv.setBigUint64(o, v, true);
-      else if (kind === "i64") dv.setBigInt64(o, v, true);
-      else dv.setFloat64(o, v, true);
-    }
-    return;
-  }
-  // Packing bytes from a `[u8]` / linear buffer into a scaled scalar (`&mut u16`/`u32`/`u64`
-  // cast to `*mut u8`, e.g. `core::hash::sip::u8to64_le`).
-  if (
-    dst !== null && typeof dst === "object" && (dst.sc === 2 || dst.sc === 4 || dst.sc === 8) &&
-    (typeof src === "number" || (src !== null && typeof src === "object" && src.sc === undefined))
-  ) {
-    const sc = dst.sc;
-    const sBuf = typeof src === "number" ? globalThis.__rt.U8 : src.buf;
-    const sOff = typeof src === "number" ? src >>> 0 : src.off;
-    const n = count / sc;
-    const base = dst.off / sc;
-    for (let k = 0; k < n; k++) {
-      const o = sOff + k * sc;
-      if (sc === 2) {
-        dst.buf[base + k] = (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8);
-      } else if (sc === 4) {
-        dst.buf[base + k] = (
-          (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
-          ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
-        ) >>> 0;
-      } else {
-        let lo = (
-          (sBuf[o] & 0xff) | ((sBuf[o + 1] & 0xff) << 8) |
-          ((sBuf[o + 2] & 0xff) << 16) | ((sBuf[o + 3] & 0xff) << 24)
-        ) >>> 0;
-        let hi = (
-          (sBuf[o + 4] & 0xff) | ((sBuf[o + 5] & 0xff) << 8) |
-          ((sBuf[o + 6] & 0xff) << 16) | ((sBuf[o + 7] & 0xff) << 24)
-        ) >>> 0;
-        dst.buf[base + k] = (BigInt(hi) << 32n) | BigInt(lo);
-      }
-    }
-    return;
-  }
-  // Unpacking a scaled scalar (`&u16`/`u32`/`u64` cast to `*const u8`) into a `[u8]` / linear buffer.
-  if (
-    src !== null && typeof src === "object" && (src.sc === 2 || src.sc === 4 || src.sc === 8) &&
-    (typeof dst === "number" || (dst !== null && typeof dst === "object" && dst.sc === undefined))
-  ) {
-    const sc = src.sc;
-    const dBuf = typeof dst === "number" ? globalThis.__rt.U8 : dst.buf;
-    const dOff = typeof dst === "number" ? dst >>> 0 : dst.off;
-    const n = count / sc;
-    const base = src.off / sc;
-    for (let k = 0; k < n; k++) {
-      const o = dOff + k * sc;
-      const v = src.buf[base + k];
-      if (sc === 8) {
-        let b = typeof v === "bigint" ? v : BigInt(v);
-        for (let j = 0; j < 8; j++) {
-          dBuf[o + j] = Number((b >> BigInt(j * 8)) & 0xffn);
-        }
-      } else {
-        const u = v >>> 0;
-        for (let j = 0; j < sc; j++) {
-          dBuf[o + j] = (u >>> (j * 8)) & 0xff;
-        }
-      }
-    }
-    return;
-  }
-  globalThis.__rt._scales(dst, src, "copy_nonoverlapping");
-  const d = globalThis.__rt._run(dst, count, "copy_nonoverlapping");
-  const s = globalThis.__rt._run(src, count, "copy_nonoverlapping");
-  const each = clone === undefined ? (v) => v : clone;
-  if (typeof d.off !== "number" || typeof s.off !== "number") {
-    globalThis.__rt._put(d.buf, d.off, each(s.buf[s.off]));
-    return;
-  }
-  for (let i = 0; i < s.n; i++) globalThis.__rt._put(d.buf, d.off + i, each(s.buf[s.off + i]));
 };
 
 // write_bytes(dst, byte, count): sets `count` elements to the value that byte

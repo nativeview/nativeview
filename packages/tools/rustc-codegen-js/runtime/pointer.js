@@ -487,13 +487,17 @@ globalThis.__rt.tail_rec = (p) => {
   return p;
 };
 
-// tail_slice(p, key, meta, offset): projects the unsized slice tail of a raw
-// `*mut RcInner<[T]>` / `*mut ArcInner<[T]>`. Coercions from `Rc<[T; N]>` /
-// `Arc<[T; N]>` store the array in `rec[key]`; `retype_rc` allocations place
-// the elements in `p.buf` immediately after the header at `p.off + 1`.
-globalThis.__rt.tail_slice = (p, key, meta, offset = 0) => {
-  if (typeof p === "number") return globalThis.__rt.slice(p + offset, meta);
-  if (p?.buf && p.buf === globalThis.__rt.U8) return globalThis.__rt.slice(p.off + offset, meta);
+// tail_slice(p, key, meta, offset, kind): projects the unsized slice tail of a raw
+// `*mut RcInner<[T]>` / `*mut ArcInner<[T]>` or linear struct with a slice/`str` tail.
+// Coercions from `Rc<[T; N]>` / `Arc<[T; N]>` store the array in `rec[key]`;
+// `retype_rc` allocations place the elements in `p.buf` immediately after the header
+// at `p.off + 1`. Linear addresses forward `kind` so multi-byte and `bool` slice tails
+// get typed views (`U32`, `_bool_view`, etc.) instead of raw `U8` bytes.
+globalThis.__rt.tail_slice = (p, key, meta, offset = 0, kind) => {
+  if (typeof p === "number") return globalThis.__rt.slice((p + offset) >>> 0, meta, kind);
+  if (p?.buf && p.buf === globalThis.__rt.U8) {
+    return globalThis.__rt.slice((p.off + offset) >>> 0, meta, kind);
+  }
   const isSlot = p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined;
   const rec = isSlot ? p.buf[p.off] : p;
   const field = rec[key];

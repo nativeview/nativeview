@@ -166,17 +166,28 @@ pub(in crate::lower) fn resolve_place(
                                 let meta = jsast::member(tmp.clone(), "meta");
                                 let base = jsast::member(tmp, "ptr");
                                 let shape = super::cast::peel_transparent(cx.types, *field_ty);
-                                if matches!(
-                                    cx.types.get(shape).map(|i| &i.kind),
-                                    Some(TypeKind::Slice(_) | TypeKind::Str)
-                                ) {
-                                    jsast::rt_call("tail_slice", vec![base, name, meta, jsast::num(off)])
-                                } else {
-                                    let ptr = jsast::rt_call(
-                                        "fat_field_ptr",
-                                        vec![base, jsast::num(off), name, meta.clone()],
-                                    );
-                                    crate::ptr::fat_dyn(ptr, meta)
+                                match cx.types.get(shape).map(|i| &i.kind) {
+                                    Some(TypeKind::Slice(elem)) => {
+                                        let mut args = vec![base, name, meta, jsast::num(off)];
+                                        if let Some(kind) =
+                                            super::operand::scalar_slot_kind(cx.types, *elem)
+                                            && kind != "u8"
+                                        {
+                                            args.push(jsast::string(kind));
+                                        }
+                                        jsast::rt_call("tail_slice", args)
+                                    }
+                                    Some(TypeKind::Str) => jsast::rt_call(
+                                        "tail_slice",
+                                        vec![base, name, meta, jsast::num(off)],
+                                    ),
+                                    _ => {
+                                        let ptr = jsast::rt_call(
+                                            "fat_field_ptr",
+                                            vec![base, jsast::num(off), name, meta.clone()],
+                                        );
+                                        crate::ptr::fat_dyn(ptr, meta)
+                                    }
                                 }
                             } else {
                                 jsast::rt_call(
