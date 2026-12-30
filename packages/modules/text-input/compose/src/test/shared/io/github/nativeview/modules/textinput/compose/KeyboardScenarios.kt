@@ -7,6 +7,13 @@ import android.widget.EditText
 import android.view.inputmethod.EditorInfo
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.InputModeManager
@@ -52,7 +59,9 @@ abstract class KeyboardScenarios {
     private val registry = NvComposeComponentRegistry().register(NvTextInputComposeComponent())
     private val scene get() = host.scene
 
-    private fun start(s: TestScene, focus: Int = 2, keyboard: Boolean = true) {
+    private fun start(
+        s: TestScene, focus: Int = 2, keyboard: Boolean = true, sibling: @Composable () -> Unit = {},
+    ) {
         host = FakeRuntimeHost(s)
         controller = NvSurfaceController(host, registry)
         controller.start(NvSource.Paired("ws://pair.example.test:9000/nativeview-wire"))
@@ -60,7 +69,10 @@ abstract class KeyboardScenarios {
         compose.setContent {
             view = LocalView.current
             input = LocalInputModeManager.current
-            NvSurface(controller, Modifier.size(300.dp, 280.dp))
+            Column {
+                NvSurface(controller, Modifier.size(300.dp, 280.dp))
+                sibling()
+            }
         }
         if (keyboard) compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
         if (focus != 0) compose.onNodeWithTag("node$focus", useUnmergedTree = true).requestFocus()
@@ -99,15 +111,19 @@ abstract class KeyboardScenarios {
     }
     private fun downs() = host.rings.filter { it.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_KEY_DOWN) }
 
-    @Test
-    fun aHostedEditTextKeepsBareShortcutCharacters() {
-        lateinit var field: EditText
+    private fun registerEditor(created: (EditText) -> Unit) {
         val factory = object : NvNativeComponentFactory {
             override fun create(context: Context, props: ByteArray, emit: NvNativeComponentFactory.Emitter): View =
-                EditText(context).also { field = it }
+                EditText(context).also(created)
             override fun update(view: View, props: ByteArray) {}
         }
         registry.register(NvNativeComponentComposeComponent(NvNativeComponentRegistry().register("Editor", factory)))
+    }
+
+    @Test
+    fun aHostedEditTextKeepsBareShortcutCharacters() {
+        lateinit var field: EditText
+        registerEditor { field = it }
         val s = TestScene().node(2, 1, 0f, 0f, 220f, 48f)
         s.set(s.table(NativeComponent.KEY, NativeComponent.WORDS), 2, NativeComponent.COMPONENT, "Editor")
         start(s, focus = 0)
@@ -404,5 +420,121 @@ abstract class KeyboardScenarios {
     protected open fun checkIme(view: View, visible: Boolean) {
         // Robolectric has no system input method. Both runners check the actual input connection.
         compose.runOnIdle { assertEquals(visible, view.onCheckIsTextEditor()) }
+    }
+
+    @Test
+    fun aHostedEditorKeepsTouchFocusWhenSendChanges() = editBesideSend(hosted = true, touch = true)
+
+    @Test
+    fun aHostedEditorKeepsFocusWhenSendFinishesLoading() = editBesideSend(hosted = true, touch = false)
+
+    @Test
+    fun anOutsideComposeEditorKeepsFocusWhenSendFinishesLoading() = editBesideSend(hosted = false, touch = false)
+
+    @Test
+    fun anOutsideComposeEditorKeepsTouchFocusWhenSendChanges() = editBesideSend(hosted = false, touch = true)
+
+    private fun editBesideSend(hosted: Boolean, touch: Boolean) {
+        registry.register(NvButtonComposeComponent())
+        lateinit var editor: EditText
+        if (hosted) registerEditor { editor = it }
+        fun controls(label: String, loading: Boolean): TestScene {
+            val s = TestScene()
+            if (hosted) {
+                s.target(2).set(s.table(NativeComponent.KEY, NativeComponent.WORDS), 2, NativeComponent.COMPONENT, "Editor")
+            }
+            s.target(4).press(4)
+            s.table(Button.KEY, Button.WORDS).set(4, Button.LABEL, label).set(4, Button.LOADING, loading)
+            return if (touch) s.focusMove(4, 1) else s
+        }
+        var outside by mutableStateOf("")
+        start(controls("Send", false), focus = if (touch) 0 else 4, keyboard = !touch) {
+            if (!hosted) BasicTextField(outside, { outside = it }, Modifier.testTag("external").size(220.dp, 48.dp))
+        }
+        if (!touch) {
+            host.onSend = { r ->
+                if (r.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS)) {
+                    host.onSend = null
+                    host.scene = controls("Sending", true)
+                    host.render()
+                }
+            }
+            keys(KeyEvent.KEYCODE_ENTER)
+            assertEquals(listOf(scene.id(4)), nodes(NvAbi.INTERACTION_EVENT_PRESS))
+        }
+        val field = compose.onNodeWithTag(if (hosted) "node2" else "external")
+        field.performTouchInput { click() }
+        fun assertEditor() {
+            if (hosted) compose.runOnIdle { assertTrue("hosted editor lost focus", editor.hasFocus()) }
+            else field.assertIsFocused()
+        }
+        assertEditor()
+        if (touch) {
+            compose.runOnIdle { assertTrue(view.isInTouchMode) }
+            checkIme(if (hosted) editor else view, true)
+        }
+        keys(KeyEvent.KEYCODE_A)
+        compose.runOnIdle { host.scene = controls("Queued", true); host.render() }
+        assertEditor()
+        keys(KeyEvent.KEYCODE_B)
+        compose.runOnIdle { host.scene = controls("Send again", false); host.render() }
+        assertEditor()
+        keys(KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_D)
+        assertEquals("abcd", if (hosted) editor.text.toString() else outside)
+        keys(KeyEvent.KEYCODE_ENTER)
+        assertEquals(if (touch) 0 else 1, nodes(NvAbi.INTERACTION_EVENT_PRESS).size)
+    }
+
+    @Test
+    fun animatedButtonLabelsDoNotBlockDpadNavigation() {
+        registry.register(NvButtonComposeComponent())
+        fun buttons(frame: Int): TestScene {
+            val s = TestScene()
+            val table = s.table(Button.KEY, Button.WORDS)
+            for (id in 2..4) {
+                s.target(id).press(id)
+                table.set(id, Button.LABEL, "Item $id ($frame)")
+            }
+            return s
+        }
+        start(buttons(0), 4)
+        var from = 4
+        for ((i, target) in listOf(3, 2, 3, 4, 3).withIndex()) {
+            compose.runOnIdle {
+                host.scene = buttons(i + 1)
+                host.render()
+                stroke(if (target < from) KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN)
+            }
+            compose.waitForIdle()
+            assertEquals("move $i", scene.id(target), controller.focusedNodeId)
+            compose.onNodeWithTag("node$target").assertIsFocused()
+            from = target
+        }
+    }
+
+    @Test
+    fun pointerEventsNoneCannotLeakActivationToTheFirstButton() {
+        fun buttons(blocked: Boolean): TestScene {
+            val s = TestScene().target(2).press(2).target(4).press(4)
+            if (blocked) s.set(s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS),
+                4, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
+            return s
+        }
+        start(buttons(false), 4)
+        host.onSend = { r ->
+            if (r.isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS)) {
+                host.onSend = null
+                host.scene = buttons(true)
+                host.render()
+            }
+        }
+        keys(KeyEvent.KEYCODE_ENTER)
+        keys(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_CENTER)
+        assertEquals(listOf(scene.id(4)), nodes(NvAbi.INTERACTION_EVENT_PRESS))
+        assertEquals(emptyList<Int>(), nodes(NvAbi.INTERACTION_EVENT_FOCUS))
+        assertEquals(scene.id(4), controller.focusedNodeId)
+        compose.runOnIdle { host.scene = buttons(false); host.render() }
+        keys(KeyEvent.KEYCODE_ENTER)
+        assertEquals(List(2) { scene.id(4) }, nodes(NvAbi.INTERACTION_EVENT_PRESS))
     }
 }

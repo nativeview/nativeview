@@ -4,6 +4,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +39,7 @@ class NvFocusHolder internal constructor() {
             targets.get(id)?.requestFocus()
             // Clickables can refuse the focus in touch mode. A previous editor must lose
             // its input connection even if the new engine target has no native receiver.
-            if (nativeNode != id) take()
+            if (nativeNode != 0 && nativeNode != id) take()
         } finally {
             moving = false
         }
@@ -50,9 +51,10 @@ class NvFocusHolder internal constructor() {
     internal var updating by mutableIntStateOf(0)
 
     internal fun prepareChange(previous: NvNode, current: NvNode?) {
-        if (previous.id == nativeNode && (previous.pressable != current?.pressable || previous.component != current.component)) {
-            updating = nativeNode
-        }
+        if (previous.id != nativeNode || current == null) return
+        if (previous.pressable != current.pressable || previous.pointerEventsNone != current.pointerEventsNone ||
+            previous.interactiveActivation != current.interactiveActivation || previous.componentSlot != current.componentSlot
+        ) updating = nativeNode
     }
 
     internal fun report(id: Int, focused: Boolean, owner: Int): Boolean {
@@ -96,16 +98,22 @@ class NvFocusHolder internal constructor() {
 internal fun NvSurfaceFocus(controller: NvSurfaceController) {
     val id = controller.focusedNodeId
     val modal = controller.scene.topmostModal
-    // A synchronous focus handler can send the engine back to its original id. Observe
-    // the native owner too, and retry a parked target when its component changes.
     val holder = controller.focusHolder
-    val native = holder.nativeNode
-    val pending = if (id != 0 && id != native) controller.scene[id] else null
-    LaunchedEffect(holder, id, native, holder.updating, pending, modal, controller.scene.sceneEpoch, LocalInputModeManager.current.inputMode) {
-        holder.updating = 0
+    // An explicit move can enter the surface. Retrying belongs to the current receiver,
+    // so the surface leaves a hosted AndroidView or a field outside it alone.
+    // A modal opened in touch mode may only become keyboard-focusable on the first key.
+    val inputMode = LocalInputModeManager.current.inputMode
+    LaunchedEffect(holder, id, modal, controller.scene.sceneEpoch, if (modal != 0) inputMode else null) {
         if (controller.focusedNodeId != id) return@LaunchedEffect
-        if (id != 0) holder.moveTo(id)
-        else if (modal != 0) holder.take()
+        if (id != 0) holder.moveTo(id) else if (modal != 0) holder.take()
+    }
+    val native = holder.nativeNode
+    if (native != 0 || holder.holds || holder.updating != 0) {
+        val parked = if (holder.holds && id != 0) controller.scene[id] else null
+        LaunchedEffect(holder, id, native, holder.updating, parked, inputMode) {
+            holder.updating = 0
+            if (id != 0 && controller.focusedNodeId == id && (holder.nativeNode != 0 || holder.holds)) holder.moveTo(id)
+        }
     }
 }
 
@@ -132,22 +140,27 @@ internal fun Modifier.nvNodeFocus(
         onDispose { if (targets.get(node.id) === target) targets.remove(node.id) }
     }
     if (ownsInput) return focusRequester(target)
-    val track = remember(controller, node.id) {
-        var focused = false
-        Modifier.focusRequester(target).onFocusChanged {
-            // The initial inactive notification must not cancel an engine focus request.
-            if (focused != it.isFocused) {
-                focused = it.isFocused
-                controller.focusChanged(node.id, focused)
-            }
+    val input = if (component == null) null else node.component
+    val receiver = remember(controller, node.id) { NativeReceiver(input) }
+    if (receiver.applied !== input) SideEffect { receiver.applied = input }
+    val base = focusRequester(target).onFocusChanged {
+        if (receiver.focused != it.isFocused) {
+            // A leaf may remove its own focus target (for example while loading). Guard only
+            // a real loss during replacement, never a property update preceding a D-pad key.
+            if (!it.isFocused && receiver.applied !== input) controller.focusHolder.updating = node.id
+            receiver.focused = it.isFocused
+            controller.focusChanged(node.id, it.isFocused)
         }
     }
-    val base = then(track)
     if (component != null || clickable) return base
     // A plain focused child has no activation default. Stop the event before it reaches
     // a clickable ancestor or Compose's default Enter traversal.
-    if (!node.interactiveActivation) return base.onKeyEvent { it.isActivationKey() }.focusable()
+    if (!node.interactiveActivation || node.pointerEventsNone) return base.onKeyEvent { it.isActivationKey() }.focusable()
     return base.nvKeyActivation(node.id) {
         controller.press(node.id, node.width / 2f, node.height / 2f)
     }.focusable()
+}
+
+private class NativeReceiver(var applied: NvComponentSnapshot?) {
+    var focused = false
 }
