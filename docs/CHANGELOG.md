@@ -4,6 +4,12 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 12B-1 — Flutter Backend Suite, Paragraph Cache Ownership, Widgets-Only `NvPairedSurface` & `virtual-list` Fling-Settle Fix
+
+- **Flutter backend production fixes (`packages/backends/flutter/lib/src/{scene_text_measure,scene_canvas_controller,paired_surface,connection_bar}.dart`, `pubspec.yaml`)**: decoupled cached `TextPainter` glyph layout from per-call node ownership and rejected invalid non-placeholder font sizes while preserving zero-width `InlineBlock` placeholders; synced initial `closeTarget`/`interceptsBack` on `NvSceneCanvasController` with coalesced post-frame updates on silent `publish(notify: false)` and clean notifier disposal; replaced Material imports with a widgets-only (`package:flutter/widgets.dart`) shared connection bar compatible across `WidgetsApp`, legacy `package:flutter/material.dart`, and `material_ui` hosts while keeping Dart `^3.6.0` / Flutter `>=3.27.0` and zero analyzer infos on Flutter 3.50.1 (-14 production LOC).
+- **`virtual-list` fling-settle prepare fix (`packages/framework/virtual-list/src/view/{engine/ops,controller/internal,container,slot}.rs`)**: settled expired flings inside `on_prepare_rect` before storing fresh `prepared_window` lookahead ranges and guarded delayed settle frame jobs against clearing idle prepared windows (`184/184` Rust tests, Clippy `-D warnings`, `wasm32`).
+- **All 13 Flutter backend tests resolved & consolidated (`packages/backends/flutter/test/`)**: fixed `runtime_canvas_view_test` (×5, with strict horizontal-only overflow clipping), `top_layer_close_request_test`, `top_layer_light_dismiss_test`, `angular_drag_live`, `corner_shape_live`, `lists_live`, `truncation_live`, `virtual_list_live`, and `paragraph_measure`, consolidating duplicated live-runtime setup (`210/210` Flutter tests, `36/36` + `15/15` sleep-swept `virtual_list_live_test` runs, `20/20` host-compatibility cases, 2-pass Opus 5.6 `# READY`).
+
 ## Wave 11D — Motion Pillar 4 Gesture Showcase, Derived-Click Suppression & `KvStore` Visit-Decay Persistence
 
 - **Pillar 4 interactive gesture showcase & `DragController`/`EdgeSwipe` hardening (`examples/demos/src/demos/motion_catalog/gestures/`, `packages/modules/motion/src/{drag/*,direct/drag_solver.rs,value/*}`)**: shipped the bottom-sheet detents, swipe-to-reveal inbox row with full-swipe commit, and `.edge_swipe_scrub(..)` photo-dismissal showcase cards with Escape takeover cancellation, accessible `"Show action"`/`"Hide action"` labels, focus return, and reduced-motion snapping; tracked owning drag recognizers so nested handles and second-finger taps never cancel active drags; resumed interrupted settle targets in both `DragController` and `direct/drag_solver.rs`; preserved `EdgeSwipe::begin_from` across failed taps; and sampled `start_progress` without holding `RefCell` borrows.
@@ -29,7 +35,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **`nativeview_primitives::dnd`** compares the pointer with where people see containers and items. The engine keeps the rectangle of the layout and takes away what is scrolled: the containers around it, and everything around the root. The item in the hand is under the pointer in a scrolled page, a drop goes where people see it go, and items that are scrolled away or behind a heading (`ScrollContainerState::header`) cannot be hit.
 - **`use_scroll_around`** (`nativeview-view`) says how far the scrollers around a node are scrolled, and listens to them only while somebody asks.
-- **`DragOverlay::is_aside`** makes the preview small and puts it below the pointer, for targets that it would cover. The board uses it over the names of stages on a phone and over hidden stages.
+- **`ContainerDescriptor::is_label`** (`is_label` on `DroppableContainer`) says that a container is only the name of a place. Over it, the preview shrinks and hangs below the pointer, and an item that is dropped there fades out in place. The board uses it for the names of stages on a phone and for hidden stages.
+- **A drag holds on to the pointer at its own item**, also when people took it at a part that goes away during the drag. The end of the capture of that part no longer ends the drag. After Escape or Back, letting go of the pointer is no click on the item.
+- **`DragDropCoordinator::lands_as`** tells under which id a dropped item goes on, so that it flies to its new place if its id depends on the container.
+- While nobody holds anything, scrolling and layout cost the drag engine nothing: it looks where things are when people take one.
+- When a node takes a pointer from one inside it, it no longer hears a `LostPointerCapture` for that. This ended gestures that had just begun, such as a pan that starts on a child.
 - **Web**: a finger that a gesture has taken no longer scrolls the page. Before, the browser took it back after the first few points and ended the gesture. Moves and releases of a finger say that they are captured, as on every other host.
 - **Web**: an open overlay with `position:absolute` and no anchor belongs to its surface and not to the window, as on every other host. Browsers without CSS anchor positioning or `anchor-scope` place it by script.
 - **Web**: a captured pointer is heard also if its owner does not listen itself, for example by a drag that watches the whole surface. Before, the browser backend dropped these moves and releases.
@@ -50,6 +60,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`nativeview_primitives::dnd`**: `Draggable` and `Droppable` are modifiers for nodes that have roles and keys of their own. `Sortable`, `Container` and `Handle` are made of them. A disabled item can no longer be picked up.
 - **`VirtualListController::keep`**: the item in the hand stays mounted while it is scrolled away.
 - **`StageBoard` is gone.** `CollectionView` takes its place, and `SparklineTone` is a type of its own.
+- **After a review**:
+  - A card can go to a stage far away: the stage that it comes from stays mounted while the row of stages scrolls.
+  - The names of stages on a phone stay where they are while people hold a card. With the keyboard they are tabs: the arrows go from name to name, and Enter opens a hidden stage.
+  - The menu of a card means all cards that are selected with it, also for Delete. Steps and stages that are not possible are disabled (`UseTable::can_step`, `can_place`).
+  - Records below others stand further in and can be shown and hidden, and a card that is dropped behind one lands behind all that is below it.
+  - A record with several tags can have two cards in one stage. Only the one that people take is in the hand.
+  - Screen readers no longer hear of a card that is scrolled away.
 
 ## Collections — Three Reviews of the Table and the List
 
