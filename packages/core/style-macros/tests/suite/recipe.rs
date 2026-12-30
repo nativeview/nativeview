@@ -301,10 +301,10 @@ fn recipe_for_override_shares_props_slots_and_replaces_styles_from_scratch() {
     assert!((r.label().style().opacity - 0.8).abs() < 1e-5);
 
     // Per-slot methods work directly on `for` recipes and reuse `Copy` props across closures.
-    let root_from_method = (move || FlatButtonRecipe.root(def_props))();
-    let label_from_method = (move || FlatButtonRecipe.label(def_props))();
-    assert_eq!(root_from_method.resolve(&theme, &env), *r.root());
-    assert_eq!(label_from_method.resolve(&theme, &env), *r.label());
+    let root_from_method = move || FlatButtonRecipe.root(def_props);
+    let label_from_method = move || FlatButtonRecipe.label(def_props);
+    assert_eq!(root_from_method().resolve(&theme, &env), *r.root());
+    assert_eq!(label_from_method().resolve(&theme, &env), *r.label());
 
     // Untouched slot (`icon`) stays completely empty (does NOT inherit ButtonRecipe's `shrink-0`).
     let specs = FlatButtonRecipe.resolve_specs(&def_props, &FlatButtonRecipeSlots::default());
@@ -396,10 +396,10 @@ fn recipe_generated_enums_expose_const_case_list_and_variant_cases_trait() {
 
     // `VariantCases` trait matches the inherent constants and works with `bool`.
     assert_eq!(<ButtonVariant as VariantCases>::ALL, ButtonVariant::ALL);
-    assert!(!<ButtonVariant as VariantCases>::IS_BOOL);
+    const { assert!(!<ButtonVariant as VariantCases>::IS_BOOL) };
     assert_eq!(ButtonVariant::Ghost.case_name(), "Ghost");
     assert_eq!(<bool as VariantCases>::ALL, &[false, true]);
-    assert!(<bool as VariantCases>::IS_BOOL);
+    const { assert!(<bool as VariantCases>::IS_BOOL) };
     assert_eq!(false.case_name(), "false");
     assert_eq!(true.case_name(), "true");
 

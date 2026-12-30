@@ -155,10 +155,12 @@ recipe! {
     }
 }
 
+#[expect(clippy::extra_unused_type_parameters, reason = "the statics of `tw!` have to compile in generic functions")]
 fn generic_static_tw<T>() -> StyleSpec {
     tw!("flex gap-[8px] p-[16px] bg-white rounded-[8px] hover:bg-slate-100")
 }
 
+#[expect(clippy::extra_unused_type_parameters, reason = "the statics of `tw!` have to compile in generic functions")]
 fn generic_const_tw<T>() -> StyleSpec {
     tw!("flex items-center bg-card text-card-foreground border border-border")
 }

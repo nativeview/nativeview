@@ -189,3 +189,26 @@ fn all_style_macros_compile_and_execute_without_prelude_or_imports() {
         theme.color(::nativeview_style::SemanticColor::Primary)
     );
 }
+
+/// Clippy asks for `FRAC_PI_4` and `PI` where code spells them out. Here nobody does: the first is what
+/// 45 degrees come to, the second is a length. This file denies warnings, so linting it is the check.
+#[test]
+fn numbers_that_look_like_constants_are_no_lint_of_the_app() {
+    let theme = ::nativeview_style::ThemeValues::light();
+    let env = ::nativeview_style::StyleEnv::new(::nativeview_style::PlatformKind::Ios);
+
+    let is_padded = |spec: &::nativeview_style::StyleSpec| {
+        (spec.resolve(&theme, &env).layout().padding.top * 100.0 - 314.0).abs() < 1e-3
+    };
+
+    let packed = ::nativeview_style::tw!("bg-conic-45 from-[#ff0000] to-[#0000ff] p-[3.14px]");
+    ::core::assert!(::core::matches!(packed, ::nativeview_style::StyleSpec::Packed(_)));
+    ::core::assert!(is_padded(&packed));
+
+    const CONSTANT: ::nativeview_style::StyleSpec = ::nativeview_style::tw!("p-[3.14px]");
+    ::core::assert!(::core::matches!(CONSTANT, ::nativeview_style::StyleSpec::ConstPacked(_)));
+    ::core::assert!(is_padded(&CONSTANT));
+
+    let themed = ::nativeview_style::tw!("ios:p-[3.14px] bg-conic-45 from-primary to-accent");
+    ::core::assert!(is_padded(&themed));
+}

@@ -144,11 +144,16 @@ pub fn compile_tw_layers(lits: &[&syn::LitStr], records: bool) -> syn::Result<To
             body
         });
     }
+    // The lowering writes these numbers: 45 degrees are no misspelled `FRAC_PI_4`.
     let style = quote! {
         #[allow(unused_imports, unused_mut, unused_variables)]
         use ::nativeview_style::__macro_support::StylePatchExt as _;
-        let mut __nv_style = ::nativeview_style::TypedStyle::new();
-        #(#bodies)*
+        #[allow(clippy::approx_constant)]
+        let __nv_style = {
+            let mut __nv_style = ::nativeview_style::TypedStyle::new();
+            #(#bodies)*
+            __nv_style
+        };
     };
     if is_static {
         return Ok(quote! {

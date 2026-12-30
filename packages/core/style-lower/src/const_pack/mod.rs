@@ -101,6 +101,7 @@ fn const_packed_style(layers: &[Layer]) -> syn::Result<Option<TokenStream>> {
     };
     Ok(Some(quote! {
         {
+            #[allow(clippy::approx_constant)]
             const __NV_BUILDER: #ms::ConstStyleBuilder = #builder;
             const __NV_LEN: ::core::primitive::usize = __NV_BUILDER.word_len();
             static __NV_WORDS: [::core::primitive::u32; __NV_LEN] =
