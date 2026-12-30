@@ -130,17 +130,23 @@ pub fn InputMask(
     // Change in one host batch, so replay the latest parent value after the whole batch.
     let pending = StoredValue::new(false);
     let sync_external = move |text: &str, raw: bool| {
-        let needs_update = mask_handle
-            .with_untracked(|s| {
-                s.raw() != text
-                    && if raw {
-                        s.raw() != s.pattern().sanitize_raw(text)
-                    } else {
-                        s.formatted() != text && s.raw() != s.pattern().extract_raw(text)
-                    }
-            })
-            .unwrap_or(false);
-        if needs_update {
+        let Some((composing, changed)) = mask_handle.with_untracked(|s| {
+            let composing = s.is_composing();
+            // The displayed preedit may differ from the committed slots, or happen to
+            // match a new parent value. Compare parent writes against the slots.
+            let changed = s.raw() != text
+                && if raw {
+                    s.raw() != s.pattern().sanitize_raw(text)
+                } else {
+                    (composing || s.formatted() != text) && s.raw() != s.pattern().extract_raw(text)
+                };
+            (composing, changed)
+        }) else {
+            return;
+        };
+        if composing {
+            pending.set(changed);
+        } else if changed {
             let _ = mask_handle.write(|s| {
                 if raw {
                     s.set_raw(text)
@@ -153,11 +159,10 @@ pub fn InputMask(
     };
     if is_controlled {
         create_effect(move || {
-            let value = external();
-            if mask_handle.with_untracked(InputMaskState::is_composing) == Some(true) {
-                pending.set(value.is_some());
-            } else if let Some((text, raw)) = value {
+            if let Some((text, raw)) = external() {
                 sync_external(&text, raw);
+            } else {
+                pending.set(false);
             }
         });
     }

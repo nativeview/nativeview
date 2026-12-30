@@ -189,7 +189,7 @@ pub fn EmojiPicker(
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     let ev = cx.event();
-                    if is_ime_composition_event(ev) {
+                    if is_ime_composition_event(ev) || ev.has_primary_modifier() || ev.alt() {
                         return;
                     }
                     let rtl = untrack(|| use_is_rtl(dir_copy.get()));

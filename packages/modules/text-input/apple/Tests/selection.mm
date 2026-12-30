@@ -16,6 +16,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /// Focuses `field` as a click or Tab does: `makeFirstResponder:` in its window (one is created
@@ -367,6 +368,46 @@ void test_appkit_selection_tracking_controlled_gen_and_echo_suppression() {
   EXPECT(SelectionTestApp::focus_events.back() == NV_INTERACTION_EVENT_BLUR);
 }
 
+// The field editor can announce its new range before controlTextDidChange. The edit must
+// carry that range itself so a mask still knows the selection the user edited.
+void test_field_editor_reports_edits_atomically_and_moves_separately() {
+  reset_app("1234");
+  LiveInput live(107u);
+  NSTextView *editor = live.focus();
+  auto &batches = SelectionTestApp::batches;
+  const auto expect_change = [&](std::string_view text, uint32_t caret) {
+    EXPECT(batches.size() == 1u && batches.front().size() == 1u);
+    if (!batches.empty() && !batches.front().empty()) {
+      const auto &ev = batches.front().front();
+      EXPECT(ev.kind == NV_TEXT_INPUT_EVENT_CHANGE && ev.text == text && is_selection(ev, caret, caret));
+    }
+    batches.clear();
+  };
+  const auto expect_move = [&](uint32_t anchor, uint32_t focus) {
+    const auto changes = selection_changes();
+    EXPECT(batches.size() == 1u && changes.size() == 1u && is_selection(changes.front(), anchor, focus));
+    batches.clear();
+  };
+
+  batches.clear();
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  expect_move(2u, 2u);
+  [editor insertText:@"5" replacementRange:NSMakeRange(NSNotFound, 0u)];
+  expect_change("12534", 3u);
+  [editor deleteBackward:nil];
+  expect_change("1234", 2u);
+  [editor deleteForward:nil];
+  expect_change("124", 2u);
+  [editor moveLeft:nil];
+  expect_move(1u, 1u);
+  editor.selectedRange = NSMakeRange(1u, 2u);
+  expect_move(1u, 3u);
+  [editor deleteForward:nil];
+  expect_change("1", 1u);
+  [editor moveLeft:nil];
+  expect_move(0u, 0u);
+}
+
 // Focus by click / Tab / `makeFirstResponder:` reports the caret before any keystroke: AppKit's
 // `controlTextDidBeginEditing:` only fires on the first text mutation.
 void test_focus_before_typing_emits_selection_change() {
@@ -555,6 +596,7 @@ void test_preserving_selection_clamps_to_composed_characters() {
 void run_apple_text_input_selection_tests() {
   test_utf8_utf16_nsrange_clamping_and_surrogates();
   test_appkit_selection_tracking_controlled_gen_and_echo_suppression();
+  test_field_editor_reports_edits_atomically_and_moves_separately();
   test_focus_before_typing_emits_selection_change();
   test_read_only_field_focus_emits_selection_change();
   test_unfocused_selection_gen_flushes_on_focus();

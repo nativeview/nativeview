@@ -285,36 +285,22 @@ impl InputMaskState {
         };
 
         let old_raw_len = self.raw.chars().count();
-        let mut raw_start = self
+        let raw_start = self
             .pattern
             .raw_index_from_display_char(old_raw_len, span.start);
-        let mut raw_end = self
+        let raw_end = self
             .pattern
             .raw_index_from_display_char(old_raw_len, span.old_end);
         let inserted: String = new_chars[span.start..span.new_end].iter().collect();
-        let deleted = &old_chars[span.start..span.old_end];
 
-        // Pure deletion across literal delimiters or guide placeholders with no inserted chars:
-        // - Backspace over a literal or trailing guide placeholder deletes the preceding raw slot.
-        // - Forward Delete over a literal deletes the following raw slot.
-        if inserted.is_empty() && raw_start == raw_end {
-            let deleted_has_literal = (span.start..span.old_end)
-                .any(|i| matches!(self.pattern.tokens().get(i), Some(MaskToken::Literal(_))));
-            let deleted_has_guide = self
-                .pattern
-                .guide_char()
-                .is_some_and(|guide| deleted.contains(&guide));
-            if deleted_has_literal || deleted_has_guide {
-                let is_forward_delete = deleted_has_literal
-                    && self.selection.is_collapsed()
-                    && self.selection.start <= span.start
-                    && raw_end < old_raw_len;
-                if is_forward_delete {
-                    raw_end += 1;
-                } else {
-                    raw_start = raw_start.saturating_sub(1);
-                }
-            }
+        // When the host removed only literals or guide slots, use the same direction
+        // rules as an explicit key press. Forward Delete never reaches behind the caret.
+        if inserted.is_empty() && span.start < span.old_end && raw_start == raw_end {
+            return if self.selection.is_collapsed() && self.selection.start <= span.start {
+                self.apply_delete()
+            } else {
+                self.apply_backspace()
+            };
         }
 
         // The inserted segment is read from `raw_start` on, leaving out mask literals so pasting
@@ -335,8 +321,7 @@ impl InputMaskState {
         if self.is_composing() {
             return self.snapshot(false);
         }
-        let raw_chars: Vec<char> = self.raw.chars().collect();
-        let raw_len = raw_chars.len();
+        let raw_len = self.raw.chars().count();
         let mut start = self
             .pattern
             .raw_index_from_display_char(raw_len, self.selection.start);
@@ -358,8 +343,7 @@ impl InputMaskState {
         if self.is_composing() {
             return self.snapshot(false);
         }
-        let raw_chars: Vec<char> = self.raw.chars().collect();
-        let raw_len = raw_chars.len();
+        let raw_len = self.raw.chars().count();
         let start = self
             .pattern
             .raw_index_from_display_char(raw_len, self.selection.start);

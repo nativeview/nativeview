@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use nativeview_primitives::input_mask::{
     InputMaskState, MaskPattern, MaskSelection, MaskSlotKind, MaskToken, MaskValidationState,
-    use_input_mask,
+    char_to_byte, use_input_mask,
 };
 use nativeview_reactive::{ReactiveRuntime, create_effect, flush};
 
@@ -55,6 +55,34 @@ fn input_mask_grammar_presets_escaped_literals_and_custom_transform() {
     ]);
     assert_eq!(hex_pat.format_raw("a0f"), "#A0F");
     assert_eq!(hex_pat.extract_raw("#z9c!e"), "9CE");
+}
+
+#[test]
+fn forward_delete_in_unfilled_slots_preserves_the_value_and_caret() {
+    for guide in ['_', '·'] {
+        let pattern = MaskPattern::parse("99/99/9999").with_guide(Some(guide));
+        let mut state = InputMaskState::with_initial(pattern, "1");
+        let shown = "1_/__/____".replace('_', &guide.to_string());
+        assert_eq!(state.formatted(), shown);
+        for (start, end) in [(4, 5), (1, 2), (2, 3), (3, 5), (5, 10), (9, 10)] {
+            state.set_selection_chars(start, start);
+            let mut next = shown.clone();
+            let from = state.caret_byte();
+            let to = char_to_byte(&shown, end);
+            next.replace_range(from..to, "");
+            let result = state.apply_change_at(&next, Some(from));
+            assert_eq!(result.raw, "1", "Delete at {start}..{end}");
+            assert_eq!(result.formatted, shown);
+            assert_eq!(result.caret_byte, from);
+            assert!(!result.changed);
+        }
+
+        // Backspace at the other side of the same guide still deletes the last slot.
+        state.set_selection_chars(5, 5);
+        let next = "1_/_/____".replace('_', &guide.to_string());
+        let result = state.apply_change_at(&next, Some(char_to_byte(&next, 4)));
+        assert!(result.raw.is_empty());
+    }
 }
 
 #[test]

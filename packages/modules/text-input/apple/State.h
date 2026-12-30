@@ -11,6 +11,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 namespace nv::text_input::apple {
@@ -83,8 +84,8 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
   /// The field editor attached (focus by click, Tab, `makeFirstResponder:`, read-only selection):
   /// emits focus, applies a deferred controlled selection, else reports the live selection.
   void handle_editor_attached(uint32_t node_id, NvPlatformView *_Nullable view);
-  void handle_selection_change(uint32_t node_id, std::optional<nv::text_input::TextSelection> selection,
-                               BOOL has_marked);
+  void handle_selection_change(uint32_t node_id, std::string_view shown,
+                               std::optional<nv::text_input::TextSelection> selection, BOOL has_marked);
   void emit_selection_rect(uint32_t node_id, uint32_t query_start, uint32_t query_end, uint32_t query_gen);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
                    NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection,

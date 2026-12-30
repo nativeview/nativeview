@@ -119,9 +119,9 @@
     return;
   }
   NSString *edText = editor.string ?: @"";
-  const std::string utf8 = edText.UTF8String ?: "";
+  const std::string_view utf8 = edText.UTF8String ?: "";
   const auto sel = nv::text_input::apple::utf8_selection_from_nsrange(utf8, editor.selectedRange);
-  st->handle_selection_change(_nodeId, sel, NO);
+  st->handle_selection_change(_nodeId, utf8, sel, NO);
 }
 
 - (void)nvInputFieldDidAttachEditor:(NSTextField *)field {
@@ -256,9 +256,9 @@
     return;
   }
   NSString *curText = text ?: @"";
-  const std::string utf8 = curText.UTF8String ?: "";
+  const std::string_view utf8 = curText.UTF8String ?: "";
   const auto sel = nv::text_input::apple::read_text_input_selection(input, utf8);
-  st->handle_selection_change(_nodeId, sel, NO);
+  st->handle_selection_change(_nodeId, utf8, sel, NO);
 }
 
 - (void)textFieldDidChangeSelection:(UITextField *)textField {

@@ -62,59 +62,28 @@ fn input_mask_ui_numeric_mode_formatting_raw_complete_and_ime_guard() {
     assert!(complete_log.borrow().is_empty());
 
     // Realistic IME flow: CompositionStart -> CompositionEnd("") cancel preserves "(415) 555"!
-    let ts1 = TimestampUs(h.next_ts());
-    let ts2 = TimestampUs(h.next_ts());
-    let mut b1 = EventBatchBuf::new();
-    b1.push_composition(
-        SurfaceId::ROOT,
-        input_id,
-        ts1,
-        TextInputEvent::CompositionStart,
-        "あ",
-    );
-    b1.push_composition(
-        SurfaceId::ROOT,
-        input_id,
-        ts2,
-        TextInputEvent::CompositionEnd,
-        "",
-    );
-    let _ = h.dispatch_events(b1.as_validated());
-    h.render();
+    send(&mut h, |b, [start, end]| {
+        b.push_composition(SurfaceId::ROOT, input_id, start, TextInputEvent::CompositionStart, "あ");
+        b.push_composition(SurfaceId::ROOT, input_id, end, TextInputEvent::CompositionEnd, "");
+    });
     assert_eq!(
         formatted_log.borrow().last().map(String::as_str),
         Some("(415) 555"),
         "IME cancel must not wipe existing masked value"
     );
 
-    // Realistic commit batch: [CompositionEnd(slice), Change(full_buffer)] masks & fires on_complete.
-    let ts3 = TimestampUs(h.next_ts());
-    let ts4 = TimestampUs(h.next_ts());
-    let ts5 = TimestampUs(h.next_ts());
-    let mut b2 = EventBatchBuf::new();
-    b2.push_composition(
-        SurfaceId::ROOT,
-        input_id,
-        ts3,
-        TextInputEvent::CompositionStart,
-        "0199",
-    );
-    b2.push_composition(
-        SurfaceId::ROOT,
-        input_id,
-        ts4,
-        TextInputEvent::CompositionEnd,
-        "0199",
-    );
-    b2.push_text_change_with_selection(
-        SurfaceId::ROOT,
-        input_id,
-        ts5,
-        "(415) 5550199",
-        TextSelection::collapsed(13),
-    );
-    let _ = h.dispatch_events(b2.as_validated());
-    h.render();
+    // A commit reports its slice and the full edited buffer together.
+    send(&mut h, |b, [start, end, edit]| {
+        b.push_composition(SurfaceId::ROOT, input_id, start, TextInputEvent::CompositionStart, "0199");
+        b.push_composition(SurfaceId::ROOT, input_id, end, TextInputEvent::CompositionEnd, "0199");
+        b.push_text_change_with_selection(
+            SurfaceId::ROOT,
+            input_id,
+            edit,
+            "(415) 5550199",
+            TextSelection::collapsed(13),
+        );
+    });
 
     assert_eq!(
         formatted_log.borrow().last().map(String::as_str),
@@ -340,6 +309,23 @@ fn check_edit(h: &UiHarness, expected: &str, caret: u32) {
 }
 
 #[test]
+fn a_caret_move_then_an_edit_keeps_the_pre_edit_side_of_the_separator() {
+    for (before, shown, caret) in [(3, "13/45/678", 1), (2, "12/45/678", 2)] {
+        let mut h = mask(MaskPattern::date_mdy(), "12345678");
+        let id = h.find("m");
+        // Both keys remove the slash and leave the same native caret. Only the user's
+        // earlier SelectionChange distinguishes Backspace from forward Delete.
+        send(&mut h, |b, [moved, edited]| {
+            b.push_selection_change(SurfaceId::ROOT, id, moved, TextSelection::collapsed(before));
+            b.push_text_change_with_selection(
+                SurfaceId::ROOT, id, edited, "1234/5678", TextSelection::collapsed(2),
+            );
+        });
+        check_edit(&h, shown, caret);
+    }
+}
+
+#[test]
 fn backspace_and_forward_delete_use_the_side_of_the_literal_before_the_edit() {
     for (pat, initial, before, deleted, expected, after) in [
         ("(999) 999-9999", "4155550199", 1, 0, "(415) 555-0199", 1),
@@ -524,6 +510,66 @@ fn unicode_guides_empty_masks_and_custom_normalizers_use_valid_host_offsets() {
     splice(&mut h, 0, 0, "a");
     splice(&mut h, 1, 1, "b");
     check_edit(&h, "AB", 2);
+}
+
+#[test]
+fn unrelated_form_writes_during_composition_preserve_the_commit() {
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Form {
+        name: String,
+        checked: bool,
+        changes: usize,
+    }
+
+    for (raw, parent) in [(false, "abc"), (false, "a!bc"), (true, "a!bc")] {
+        let signal = Rc::new(Cell::new(None));
+        let out = Rc::clone(&signal);
+        let mut h = UiHarness::new(move || {
+            let form = LocalSignal::new(Form { name: "abc".into(), ..Form::default() });
+            out.set(Some(form));
+            let value = TextProp::Derived(Box::new(move || std::borrow::Cow::Owned(form.get().name)));
+            let mask = InputMask::builder()
+                .test_id("m")
+                .pattern(MaskPattern::parse("aaaa"))
+                .on_change(move |text: String| {
+                    form.try_write(|f| {
+                        f.name = text;
+                        f.changes += 1;
+                    }).expect("live form");
+                });
+            let input = if raw {
+                mask.raw_value(value).build()
+            } else {
+                mask.value(value).build()
+            };
+            ThemeProvider::builder()
+                .theme(Theme::LIGHT)
+                .children(AnyView::new(input))
+                .build()
+        });
+        let form = signal.get().expect("form");
+        let id = h.find("m");
+        assert_eq!(field(&h).0, "abc");
+        send(&mut h, |b, [at]| {
+            b.push_composition(SurfaceId::ROOT, id, at, TextInputEvent::CompositionStart, "e");
+        });
+        h.surface.in_root_scope(|| {
+            form.try_write(|f| {
+                f.checked = true;
+                parent.clone_into(&mut f.name);
+            }).expect("live form");
+        });
+        h.render();
+        send(&mut h, |b, [end, edit]| {
+            b.push_composition(SurfaceId::ROOT, id, end, TextInputEvent::CompositionEnd, "é");
+            b.push_text_change_with_selection(
+                SurfaceId::ROOT, id, edit, "abcé", TextSelection::collapsed(5),
+            );
+        });
+        let expected = Form { name: "abcé".into(), checked: true, changes: 1 };
+        assert_eq!(h.surface.in_root_scope(|| form.get()), expected);
+        check_edit(&h, "abcé", 5);
+    }
 }
 
 #[test]

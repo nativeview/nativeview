@@ -130,6 +130,73 @@ fn marquee_ui_dual_track_clone_pause_hover_focus_and_reduced_motion() {
 }
 
 #[test]
+fn web_focus_pauses_for_a_descendant_without_bubbling_to_ordinary_listeners() {
+    use nativeview_backend_web::events::{WebEventState, resolve_focus_dispatch};
+
+    let controller = Rc::new(Cell::new(None));
+    let out = Rc::clone(&controller);
+    let callbacks = Rc::new(RefCell::new(Vec::new()));
+    let focus = Rc::clone(&callbacks);
+    let blur = Rc::clone(&callbacks);
+    let mut h = UiHarness::new(move || {
+        let ctrl = use_marquee(50.0);
+        out.set(Some(ctrl));
+        let marquee = Marquee::builder()
+            .test_id("ticker")
+            .controller(Some(ctrl))
+            .children(nativeview_view::ChildrenFn::new(|| {
+                AnyView::new(
+                    Node::new()
+                        .aria(nativeview_view::AriaProps::new().role(nativeview_tables::tables::AriaRole::Link))
+                        .with(nativeview_ui::parts::InteractionProps::new().focusable(true))
+                        .child(Text("Open article")),
+                )
+            }))
+            .build();
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Node::new()
+                    .test_id("parent")
+                    .on_focus(move |_| focus.borrow_mut().push(InteractionEvent::Focus))
+                    .on_blur(move |_| blur.borrow_mut().push(InteractionEvent::Blur))
+                    .child(marquee),
+            ))
+            .build()
+    });
+
+    let mut web = WebEventState::new();
+    web.sync(h.surface.store(), h.surface.last_changes(), |_, _, _| {});
+    let ctrl = controller.get().expect("marquee");
+    let root = h.find("ticker");
+    let strip = h.children_of(root)[0];
+    let track = h.children_of(strip)[0];
+    let link = h.children_of(track)[0];
+    let parent = h.find("parent");
+    for event in [InteractionEvent::Focus, InteractionEvent::Blur] {
+        assert!(!web.listens::<Interaction>(link, event));
+        assert!(web.listens::<Interaction>(root, event));
+        let chain = std::iter::successors(Some(link), |&id| h.surface.store().parent(id));
+        let target = resolve_focus_dispatch(&web, chain, event).expect("dispatch descendant");
+        assert_eq!(target, link);
+        super::super::send(&mut h, |batch, [at]| {
+            if event == InteractionEvent::Focus {
+                batch.push_focus(SurfaceId::ROOT, target, at);
+            } else {
+                batch.push_blur(SurfaceId::ROOT, target, at);
+            }
+        });
+        assert_eq!(h.surface.in_root_scope(|| ctrl.is_paused()), event == InteractionEvent::Focus);
+        assert!(callbacks.borrow().is_empty());
+    }
+    super::super::send(&mut h, |batch, [start, end]| {
+        batch.push_focus(SurfaceId::ROOT, parent, start);
+        batch.push_blur(SurfaceId::ROOT, parent, end);
+    });
+    assert_eq!(callbacks.borrow().as_slice(), [InteractionEvent::Focus, InteractionEvent::Blur]);
+}
+
+#[test]
 fn marquee_reverse_primary_track_focus_pause_and_preserved_external_paused_state() {
     let ctrl_ref: Rc<Cell<Option<MarqueeController>>> = Rc::new(Cell::new(None));
     let ctrl_slot = Rc::clone(&ctrl_ref);

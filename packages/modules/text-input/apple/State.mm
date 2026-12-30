@@ -302,7 +302,8 @@ void TextInputPluginState::handle_editor_attached(uint32_t node_id, NvPlatformVi
     apply_pending_selection_if_needed(node_id, view, has_marked);
     return;
   }
-  handle_selection_change(node_id, read_text_input_selection(view, view_shown_utf8(view)), has_marked);
+  const std::string shown = view_shown_utf8(view);
+  handle_selection_change(node_id, shown, read_text_input_selection(view, shown), has_marked);
 }
 
 void TextInputPluginState::emit_selection_rect(uint32_t node_id, uint32_t query_start, uint32_t query_end,
@@ -331,7 +332,7 @@ void TextInputPluginState::emit_selection_rect(uint32_t node_id, uint32_t query_
   }
 }
 
-void TextInputPluginState::handle_selection_change(uint32_t node_id,
+void TextInputPluginState::handle_selection_change(uint32_t node_id, std::string_view shown,
                                                    std::optional<nv::text_input::TextSelection> selection,
                                                    BOOL has_marked) {
   auto it = nodes.find(node_id);
@@ -344,6 +345,9 @@ void TextInputPluginState::handle_selection_change(uint32_t node_id,
     }
     return;
   }
+  // AppKit and UIKit can report the post-edit range before the text edit. Change carries
+  // that range, so keep the previous selection until the matching text is committed.
+  if (shown != st.last_committed) return;
   const TextSelection sel = *selection;
   st.pending_selection.reset();
   const bool sel_changed = !st.last_selection.has_value() || *st.last_selection != sel;

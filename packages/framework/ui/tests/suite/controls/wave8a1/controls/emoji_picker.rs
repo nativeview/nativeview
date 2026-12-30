@@ -404,6 +404,24 @@ fn no_search_results_can_be_cleared_without_moving_focus() {
 }
 
 #[test]
+fn modified_category_navigation_preserves_browser_shortcuts() {
+    let mut h = picker(None);
+    let tab = "ep-tab-smileys";
+    for modifier in [EventFlags::MOD_META, EventFlags::MOD_ALT, EventFlags::MOD_CTRL] {
+        for key in ["ArrowLeft", "ArrowRight", "Home", "End"] {
+            h.keydown_with(tab, key, modifier);
+            let prevented = h.surface.take_default_prevented();
+            let stop = h
+                .surface
+                .store()
+                .try_row::<Interaction>(h.find(tab))
+                .and_then(|row| row.tab_index());
+            assert_eq!((stop, prevented), (Some(0), false), "{modifier:?} {key}");
+        }
+    }
+}
+
+#[test]
 fn tab_arrows_update_the_host_focus_along_with_the_tab_stop() {
     let mut h = picker(None);
     for (from, key, to) in [
