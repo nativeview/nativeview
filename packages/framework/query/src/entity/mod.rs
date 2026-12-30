@@ -67,6 +67,8 @@ pub struct EntityCache {
     pub(super) dirty_records: Vec<(String, EntityId)>,
     pub(super) dirty_tables: Vec<String>,
     pub(super) pending_temp_promotions: Vec<TempIdPromotion>,
+    /// A record got another id. Any table can have been asked for what refers to it by the first one.
+    pub(super) has_renamed: bool,
     pub(super) outbox_dirty: bool,
     pub(super) defer_notifications: bool,
     pub(super) deferred: PendingNotifications,
@@ -498,7 +500,10 @@ impl EntityCache {
         if changed.is_empty() {
             return;
         }
-        let tables: BTreeSet<String> = changed.iter().map(|k| k.table.clone()).collect();
+        let mut tables: BTreeSet<String> = changed.iter().map(|k| k.table.clone()).collect();
+        if core::mem::take(&mut self.has_renamed) {
+            tables.extend(self.table_subs_by_name.keys().cloned());
+        }
         self.notify_changed_with_tables(changed, &tables);
     }
 

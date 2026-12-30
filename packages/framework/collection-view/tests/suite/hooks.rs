@@ -409,6 +409,27 @@ fn a_filter_follows_a_new_record_when_the_server_names_it() {
     });
 }
 
+/// Somebody else adds a task to the deal, and that arrives before this device hears what id the deal got.
+#[test]
+fn a_filter_finds_what_came_before_the_new_id() {
+    let app = App::new();
+    let id = app.run(|| app.deals.insert([deal("d", "won")])).unwrap().remove(0);
+    let schema = Schema::new("tasks", vec![Field::new("deal", FieldType::reference("deals"))]).unwrap();
+    let deal = id.clone();
+    let view = app.run(|| {
+        use_collection(&app.store, schema, Environment::default)
+            .use_view(move || ViewSpec { filter: Some(field("deal").equals(deal.clone())), ..ViewSpec::default() })
+    });
+    let fields = FieldMap::from([("deal".to_owned(), EntityValue::Ref("d".into()))]);
+    app.store.apply_table_snapshot("tasks", [EntityRow::new("t", fields, 3)], SnapshotStamp::new(3, 3), false);
+    app.frame();
+    let ids = |view: ViewRef<'_>| view.root().records().map(|id| id.as_str().to_owned()).collect::<Vec<_>>();
+    app.run(|| assert_eq!(view.read(ids).unwrap(), [] as [&str; 0]));
+    server_names(&app.store, &id, "d");
+    app.frame();
+    app.run(|| assert_eq!(view.read(ids).unwrap(), ["t"]));
+}
+
 /// The deal gets its id before there is a task.
 #[test]
 fn a_filter_knows_the_new_id_when_the_first_record_comes() {

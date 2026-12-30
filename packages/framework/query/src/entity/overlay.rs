@@ -463,6 +463,7 @@ impl EntityCache {
         for (tbl_name, rid) in dirty_list {
             self.mark_record_dirty(&tbl_name, &rid);
         }
+        self.has_renamed = true;
         self.pending_temp_promotions.push(TempIdPromotion {
             table: table.to_owned(),
             tmp_id: tmp_id.clone(),

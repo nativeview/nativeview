@@ -69,7 +69,7 @@ fn a_record_that_is_added_to_an_outer_group_stays_in_it() {
     let can = |group: &[EntityValue]| sheet.act(|table| table.can_add_to(group));
     assert!(can(&[text("won")]) && can(&[text("lead")]) && !can(&[text("lead"), day(-1)]));
     let added = |add: &dyn Fn(UseTable) -> Option<EntityId>| {
-        let new = sheet.act(|table| add(table)).unwrap_or_else(|| panic!("{:?}", sheet.problem()));
+        let new = sheet.act(add).unwrap_or_else(|| panic!("{:?}", sheet.problem()));
         let values = ["stage", "due"].map(|field| sheet.act(|table| table.value(&new, field)));
         sheet.act(UseTable::leave);
         sheet.undo();
