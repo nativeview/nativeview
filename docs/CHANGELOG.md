@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 11N — `nativeview-search` Unicode Highlighting Safety, Incremental `Index`/`Facets` & `IntentMap` Hardening
+
+- **Unicode-safe highlighting, excerpts & folding (`packages/framework/search/src/{words,excerpt,index}.rs`)**: guaranteed valid UTF-8 `char_indices()` highlight spans across combining marks, multi-byte Greek NFC/NFD tonos/dialytika folding, voiced kana, and mark-led tokens; shared `inside_offset` between ranking (`standing_for`) and highlighting so closed prefixes surface later `INSIDE` matches; sorted `Index::rank` `(document, f64)` scores before clamping/narrowing to `f32`.
+- **Incremental `Index`/`Facets` & `IntentMap` hardening (`src/{index/edit,index/ranking,facets,set,intent/mod,intent/builder}.rs`)**: added atomic `Index::{replace,remove,replace_intents}` and `Facets::{replace,remove}` with exact posting frequencies, empty-vocab pruning, capacity-independent `DocumentSet` equality/`add_all` resizing, zero-alloc per-slot phrase-rewrite coverage (`Slot`, `covered: [bool; MAX_QUERY_WORDS]`), multi-word directional `synonym_group` concept reuse without reverse edges, `exact_phrase: 0.0` token-intent preservation, scalar-count fuzzy prefix gating, and complete `scratch.clear()` on early returns (`66/66` nextest, Clippy `--all-targets -D warnings`, `wasm32-unknown-unknown`, steady-state zero-alloc guards, 2-pass cross-model `# READY` with `0 P0`/`0 P1`/`0 P2`).
+
+---
+
 ## Wave 11G — Apple Hosts Automatic `ColorScheme` & `HighContrast` Trait Propagation + macOS Test Suite Repairs
 
 - **Automatic Apple OS appearance & contrast propagation (`packages/backends/apple`, `hosts/{ios,macos}-shell`)**: wired initial and live OS `ColorScheme` and `HighContrast` changes directly through existing generated `NV_EVENT_WINDOW_COLOR_SCHEME` / `NV_EVENT_WINDOW_HIGH_CONTRAST` + `WindowStateLatch` (zero ABI/core changes):
