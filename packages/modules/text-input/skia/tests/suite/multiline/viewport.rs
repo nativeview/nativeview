@@ -137,3 +137,113 @@ fn fallback_boxes_stay_on_their_own_line_in_a_long_selection() {
         assert!((b.x + b.width - 208.0).abs() < 0.01);
     }
 }
+
+fn rtl_overflow_cases(mut check: impl FnMut(&mut Field, &str)) {
+    use TextAlign::*;
+    for word in ["שלום", "مرحبا"] {
+        let value = format!("{word} ").repeat(20);
+        for direction in [Direction::Ltr, Direction::Rtl] {
+            for align in [Start, End, Left, Right, Center, Justify] {
+                let mut f = field(
+                    &value,
+                    Setup {
+                        single: true,
+                        height: 44.0,
+                        ..Setup::default()
+                    },
+                );
+                f.align(align, direction);
+                f.put(value.len(), value.len());
+                f.press("Home", NONE);
+                assert_eq!(f.selection(), (0, 0));
+                check(&mut f, word);
+            }
+        }
+    }
+}
+
+#[test]
+fn rtl_overflow_reveals_inserted_words_after_home() {
+    rtl_overflow_cases(|f, word| {
+        let mut events = EventBatchBuf::new();
+        f.backend.handle_focused_ime(
+            &f.store,
+            SurfaceId::ROOT,
+            TimestampUs(2),
+            nativeview_layout::EditImeEvent::Commit(word),
+            &mut events,
+        );
+        assert!(f.value().starts_with(&format!("{word}{word}")));
+        f.read(|t| {
+            let inserted = t.selection_rect(0..word.len(), false, 1.0, 0);
+            assert!(
+                inserted.is_range && !inserted.clipped && inserted.width > 0.0,
+                "{word}: {inserted:?}"
+            );
+            let caret = t.caret(word.len());
+            assert!(
+                (caret.x - inserted.x).abs() < 0.01,
+                "{caret:?} {inserted:?}"
+            );
+        });
+    });
+}
+
+#[test]
+fn latin_prefix_in_an_overflowing_rtl_line_remains_visible() {
+    rtl_overflow_cases(|f, _| {
+        for (i, key) in ["a", "b", "c"].iter().enumerate() {
+            f.press(key, NONE);
+            f.read(|t| {
+                let inserted = t.selection_rect(0..i + 1, false, 1.0, 0);
+                assert!(!inserted.clipped && inserted.width > 0.0, "{inserted:?}");
+            });
+        }
+    });
+}
+
+#[test]
+fn rtl_overflow_reveals_preedit_even_when_its_cursor_is_at_the_start() {
+    rtl_overflow_cases(|f, word| {
+        for text in ["ne", word] {
+            for cursor in [text.len(), 0] {
+                f.system
+                    .set_ime_preedit(Some(text.into()), Some((cursor, cursor)));
+                f.read(|t| {
+                    let boxes = t.preedit_boxes();
+                    let width: f32 = boxes.iter().map(|b| b.width).sum();
+                    let full = FieldText::new(
+                        &f.store,
+                        f.backend.text_engine(),
+                        f.node,
+                        LayoutRect {
+                            width: 3000.0,
+                            height: 44.0,
+                            ..LayoutRect::default()
+                        },
+                        t.shown(),
+                        None,
+                    );
+                    let expected: f32 = full.boxes(0..text.len()).iter().map(|b| b.width).sum();
+                    assert!(
+                        (width - expected).abs() < 0.1,
+                        "{word} / {text}: {width} of {expected}"
+                    );
+                });
+            }
+        }
+    });
+}
+
+#[test]
+fn overflowing_rtl_placeholder_starts_at_the_same_edge_as_a_blurred_value() {
+    rtl_overflow_cases(|f, word| {
+        let hint = format!("{word} ").repeat(20);
+        f.backend.set_focused_node(&f.store, None);
+        f.read(|t| {
+            let placeholder = t.placeholder(f.backend.text_engine(), &hint);
+            assert_eq!(placeholder.origin(), t.origin());
+            assert!(!placeholder.boxes(0..word.len()).is_empty());
+        });
+    });
+}

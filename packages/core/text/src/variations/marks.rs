@@ -7,18 +7,25 @@
 use cosmic_text::skrifa::raw::TableProvider;
 use cosmic_text::skrifa::raw::tables::kerx::{Subtable4Actions, SubtableKind};
 use cosmic_text::skrifa::{FontRef, GlyphId};
-use cosmic_text::{FontSystem, ShapeGlyph};
+use cosmic_text::{AttrsList, FontSystem, ShapeGlyph};
 
-pub(super) fn attach(fs: &mut FontSystem, glyphs: &mut [ShapeGlyph]) {
-    // At this point shaping has resolved substitutions and fallback. Keep joining
-    // and advances intact. Only a mark and its own base can form an attachment.
+/// Returns the tracking removed from nonspacing marks so later tab stops can
+/// use the same advances as layout.
+pub(super) fn attach(fs: &mut FontSystem, attrs: &AttrsList, glyphs: &mut [ShapeGlyph]) -> f32 {
+    let mut removed = 0.0;
     for cluster in glyphs.chunk_by_mut(|a, b| {
         a.start == b.start && a.font_id == b.font_id && a.font_weight == b.font_weight
     }) {
         if cluster.len() < 2 {
             continue;
         }
-        let mut bases = cluster.iter().filter(|g| g.x_advance > 0.0);
+        // cosmic-text adds tracking to every glyph, including zero-advance marks.
+        // Compare with the exact spacing used for this cluster, in em units.
+        let spacing = attrs
+            .get_span(cluster[0].start)
+            .letter_spacing_opt
+            .map_or(0.0, |s| s.0);
+        let mut bases = cluster.iter().filter(|g| g.x_advance > spacing);
         let Some(base) = bases.next() else { continue };
         if bases.next().is_some() {
             continue;
@@ -34,12 +41,23 @@ pub(super) fn attach(fs: &mut FontSystem, glyphs: &mut [ShapeGlyph]) {
             continue;
         };
         let Ok(kerx) = reference.kerx() else { continue };
+        // Match the horizontal shaping plan. morx takes precedence over GSUB,
+        // otherwise a GSUB + GPOS face uses OpenType even if it also has kerx.
+        if reference.morx().is_err() && reference.gsub().is_ok() && reference.gpos().is_ok() {
+            continue;
+        }
         let units = f32::from(font.metrics().units_per_em);
         if units <= 0.0 {
             continue;
         }
         let id = GlyphId::new(u32::from(base.glyph_id));
         let origin = (base.x_offset, base.y_offset);
+        // Tracking belongs to the cluster, including when a particular mark
+        // needs no positioning action (for instance a cantillation mark).
+        for mark in cluster.iter_mut().filter(|g| g.x_advance == spacing) {
+            removed += mark.x_advance;
+            mark.x_advance = 0.0;
+        }
         for table in kerx.subtables().iter().flatten() {
             if !table.process_direction() || table.is_vertical() || table.is_variable() {
                 continue;
@@ -74,6 +92,7 @@ pub(super) fn attach(fs: &mut FontSystem, glyphs: &mut [ShapeGlyph]) {
             }
         }
     }
+    removed
 }
 
 fn displacement(

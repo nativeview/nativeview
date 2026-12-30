@@ -329,17 +329,92 @@ fn touch_pointer_bypasses_corridor_and_switches_immediately() {
         10_000,
         NV_POINTER_TYPE_TOUCH,
     ));
-    b.push_pointer(ptr(
-        share_trig,
-        InteractionEvent::PointerEnter,
-        175.0,
-        155.0,
-        26_000,
-        NV_POINTER_TYPE_TOUCH,
-    ));
+    b.push_pointer(PointerEventInput {
+        buttons: 1,
+        ..ptr(
+            share_trig,
+            InteractionEvent::PointerEnter,
+            175.0,
+            155.0,
+            26_000,
+            NV_POINTER_TYPE_TOUCH,
+        )
+    });
     surface.dispatch_events(b.as_validated());
     surface.commit_to(FrameId(5), &mut headless).unwrap();
 
-    assert!(surface.store().find_by_test_id("share-sub-content").is_some());
-    assert!(surface.store().find_by_test_id("export-sub-content").is_none());
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("share-sub-content")
+            .is_some()
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("export-sub-content")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_fresh_touch_waits_for_activation_and_repeat_taps_keep_the_panel_open() {
+    let mut surface = build_export_share_menu();
+    let mut headless = HeadlessBackend::new();
+    open_menu_and_export(&mut surface, &mut headless);
+    let share = surface
+        .store()
+        .find_by_test_id("share-trigger")
+        .expect("Share");
+    let mut enter = EventBatchBuf::new();
+    enter.push_pointer(ptr(
+        share,
+        InteractionEvent::PointerEnter,
+        175.0,
+        155.0,
+        30_000,
+        NV_POINTER_TYPE_TOUCH,
+    ));
+    surface.dispatch_events(enter.as_validated());
+    surface
+        .commit_to(FrameId(5), &mut headless)
+        .expect("touch enter");
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("export-sub-content")
+            .is_some()
+    );
+    assert!(
+        surface
+            .store()
+            .find_by_test_id("share-sub-content")
+            .is_none()
+    );
+    for frame in 6..=8 {
+        let mut tap = EventBatchBuf::new();
+        tap.push_press(
+            SurfaceId::ROOT,
+            share,
+            TimestampUs(frame * 10_000),
+            175.0,
+            155.0,
+        );
+        surface.dispatch_events(tap.as_validated());
+        surface
+            .commit_to(FrameId(frame), &mut headless)
+            .expect("tap");
+        assert!(
+            surface
+                .store()
+                .find_by_test_id("share-sub-content")
+                .is_some()
+        );
+        assert!(
+            surface
+                .store()
+                .find_by_test_id("export-sub-content")
+                .is_none()
+        );
+    }
 }

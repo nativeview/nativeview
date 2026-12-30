@@ -7,13 +7,15 @@ use std::rc::Rc;
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{Callback, LocalSignal, untrack};
+use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_store::ValidatedEvent;
 use nativeview_view::{EventCx, NodeRef};
 
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::{CorridorConfig, HoverCorridorController};
+#[cfg(feature = "overlays")]
+use crate::menu::hover::Branch;
 
 #[cfg(feature = "overlays")]
 use super::corridor::PendingHover;
@@ -41,9 +43,7 @@ pub(super) struct MenuLevelContext {
     #[cfg(feature = "overlays")]
     pub commit_pending: Callback<()>,
     #[cfg(feature = "overlays")]
-    pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
+    pub branch: Branch,
     pub active_sub_level: Rc<RefCell<Option<MenuLevelContext>>>,
 }
 
@@ -69,7 +69,7 @@ impl MenuLevelContext {
                         let key = h.submenu_id.unwrap_or(h.item_id);
                         let _ = open_sub.try_set(Some(key));
                         let _ = open_cb.try_call(());
-                    } else if untrack(|| open_sub.get()).is_some() {
+                    } else if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
                         let _ = open_sub.try_set(None);
                     }
                 }
@@ -87,9 +87,7 @@ impl MenuLevelContext {
             #[cfg(feature = "overlays")]
             commit_pending,
             #[cfg(feature = "overlays")]
-            active_sub_trigger_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_content_rect: Rc::new(RefCell::new(None)),
+            branch: Branch::default(),
             active_sub_level: Rc::new(RefCell::new(None)),
         }
     }
@@ -154,21 +152,22 @@ impl MenuLevelContext {
 
     /// The pointer left row `id`: no row is highlighted (unless the highlight moved on already).
     pub fn clear_active_of(&self, id: &str) {
-        if self.roving.with_untracked(|r| r.active_id() == Some(id)) {
+        if self.roving.try_with_untracked(|r| r.active_id() == Some(id)).unwrap_or(false) {
             self.clear_active();
         }
     }
 
     /// Highlights no row, whichever was.
     pub fn clear_active(&self) {
-        if self.roving.with_untracked(|r| r.active_id().is_some()) {
+        if self.roving.try_with_untracked(|r| r.active_id().is_some()).unwrap_or(false) {
             let _ = self.roving.try_write(RovingFocus::clear_active);
         }
     }
 
     /// The pointer went to a control next to the rows: no row is highlighted, no submenu open.
     pub fn leave_rows(&self) {
-        if untrack(|| self.open_sub.get()).is_some() {
+        self.active_sub_level.borrow_mut().take();
+        if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
             let _ = self.open_sub.try_set(None);
         }
         self.clear_active();
@@ -182,12 +181,12 @@ impl MenuLevelContext {
     /// Whether row `id` holds the keyboard focus: it is highlighted, and no row of its open
     /// submenu `child` is. The focus is always on the deepest highlighted row.
     pub fn holds_focus(&self, id: &str, child: Option<&Self>) -> bool {
-        self.roving.with(|r| r.active_id() == Some(id)) && !child.is_some_and(Self::is_highlighted)
+        self.roving.try_with(|r| r.active_id() == Some(id)).unwrap_or(false) && !child.is_some_and(Self::is_highlighted)
     }
 
     /// Whether any row is highlighted.
     pub fn is_highlighted(&self) -> bool {
-        self.roving.with(|r| r.active_id().is_some())
+        self.roving.try_with(|r| r.active_id().is_some()).unwrap_or(false)
     }
 
     pub fn activate_id(&self, id: &str) -> bool {
@@ -208,8 +207,9 @@ impl MenuLevelContext {
     // A hover cascade can open several levels under one browser activation. Leaving a
     // level is menu navigation: if the browser handles it, it closes the whole group.
     fn leave_deepest_submenu(&self) -> bool {
-        if self.open_sub.with_untracked(Option::is_some)
-            && let Some(child) = self.active_sub_level.borrow().clone()
+        let active = self.active_sub_level.borrow().clone();
+        if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false)
+            && let Some(child) = active
             && child.leave_deepest_submenu()
         {
             return true;
@@ -294,7 +294,7 @@ pub(super) fn handle_menu_keydown(
             let target = explicit_item_id.map(str::to_owned).or_else(|| {
                 level
                     .roving
-                    .with_untracked(|r| r.active_id().map(str::to_owned))
+                    .try_with_untracked(|r| r.active_id().map(str::to_owned)).ok().flatten()
             });
             if let Some(id) = target
                 && level.open_submenu_for(&id)
@@ -312,7 +312,7 @@ pub(super) fn handle_menu_keydown(
             let target = explicit_item_id.map(str::to_owned).or_else(|| {
                 level
                     .roving
-                    .with_untracked(|r| r.active_id().map(str::to_owned))
+                    .try_with_untracked(|r| r.active_id().map(str::to_owned)).ok().flatten()
             });
             if let Some(id) = target {
                 cx.stop_propagation();

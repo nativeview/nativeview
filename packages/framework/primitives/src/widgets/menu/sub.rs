@@ -18,10 +18,10 @@ use nativeview_view::{AnyModifier, ModifierList, TypedEventModifier};
 use super::sub_kbd::MenuLevelKbd;
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::{
-    CorridorConfig, CorridorDecision, HoverCorridorController, PointerSample, layout_to_rect,
+    CorridorConfig, HoverCorridorController, PointerSample,
 };
 #[cfg(feature = "overlays")]
-use crate::positioning::Rect;
+use super::hover::Branch;
 
 #[inline]
 pub(super) fn is_rtl_locale() -> bool {
@@ -46,13 +46,7 @@ pub(super) struct MenuLevel {
     #[cfg(feature = "overlays")]
     pub commit_pending: Callback<()>,
     #[cfg(feature = "overlays")]
-    pub active_sub_id: Rc<RefCell<Option<String>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_trigger_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_content_rect: Rc<RefCell<Option<ReadSignal<Option<LayoutRect>>>>>,
-    #[cfg(feature = "overlays")]
-    pub active_sub_level: Rc<RefCell<Option<MenuLevel>>>,
+    pub branch: Branch,
 }
 
 impl MenuLevel {
@@ -84,7 +78,8 @@ impl MenuLevel {
         let commit_pending = {
             let pending_cb = Rc::clone(&pending);
             Callback::new(move |()| {
-                if let Some(h) = pending_cb.borrow_mut().take() {
+                let next = pending_cb.borrow_mut().take();
+                if let Some(h) = next {
                     if let Some(cb) = h.open_sub {
                         let _ = cb.try_call(());
                     } else if open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
@@ -103,13 +98,7 @@ impl MenuLevel {
             #[cfg(feature = "overlays")]
             commit_pending,
             #[cfg(feature = "overlays")]
-            active_sub_id: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_trigger_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_content_rect: Rc::new(RefCell::new(None)),
-            #[cfg(feature = "overlays")]
-            active_sub_level: Rc::new(RefCell::new(None)),
+            branch: Branch::default(),
         }
     }
 
@@ -129,15 +118,12 @@ impl MenuLevel {
         cont: ReadSignal<Option<LayoutRect>>,
         child: MenuLevel,
     ) {
-        *self.active_sub_id.borrow_mut() = Some(sub_id);
-        *self.active_sub_trigger_rect.borrow_mut() = Some(trig);
-        *self.active_sub_content_rect.borrow_mut() = Some(cont);
-        *self.active_sub_level.borrow_mut() = Some(child);
+        self.branch.attach(sub_id, trig, cont, &child.branch);
     }
 
     #[cfg(feature = "overlays")]
     pub fn clear_sub_geometry_if(&self, sub_id: &str) {
-        // Clear pending hover for this sibling independently of `active_sub_id`.
+        // A pending sibling may be removed while a different panel stays open.
         if self
             .pending
             .borrow()
@@ -147,55 +133,8 @@ impl MenuLevel {
         {
             self.pending.borrow_mut().take();
         }
-        if self.active_sub_id.borrow().as_deref() == Some(sub_id) {
+        if self.branch.detach(sub_id) {
             self.clear_corridor();
-            *self.active_sub_id.borrow_mut() = None;
-            *self.active_sub_trigger_rect.borrow_mut() = None;
-            *self.active_sub_content_rect.borrow_mut() = None;
-            *self.active_sub_level.borrow_mut() = None;
-        }
-    }
-
-    #[cfg(feature = "overlays")]
-    fn active_rects(&self) -> (Option<Rect>, Option<Rect>) {
-        let trig = self
-            .active_sub_trigger_rect
-            .borrow()
-            .and_then(|s| s.try_with(|v| *v).ok().flatten())
-            .map(layout_to_rect);
-        let cont = self
-            .active_sub_content_rect
-            .borrow()
-            .and_then(|s| s.try_with(|v| *v).ok().flatten())
-            .map(layout_to_rect);
-        (trig, cont)
-    }
-
-    #[cfg(feature = "overlays")]
-    fn rects(&self, buf: &mut [Rect; 8]) -> (Option<Rect>, Option<Rect>, usize) {
-        let (trig, cont) = self.active_rects();
-        let mut count = 0usize;
-        if let Some(child) = self.active_sub_level.borrow().as_ref() {
-            child.collect_descendants(buf, &mut count);
-        }
-        (trig, cont, count)
-    }
-
-    #[cfg(feature = "overlays")]
-    fn collect_descendants(&self, out: &mut [Rect; 8], count: &mut usize) {
-        if *count >= out.len() || !self.open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
-            return;
-        }
-        if let Some(r) = self
-            .active_sub_content_rect
-            .borrow()
-            .and_then(|s| s.try_with(|v| *v).ok().flatten())
-        {
-            out[*count] = layout_to_rect(r);
-            *count += 1;
-        }
-        if let Some(child) = self.active_sub_level.borrow().as_ref() {
-            child.collect_descendants(out, count);
         }
     }
 
@@ -207,19 +146,13 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     pub fn arm_from_leave(&self, sample: PointerSample, sub_id: &str) {
-        let _ = self.corridor.arm_for_open_submenu(
-            &self.open_sub,
-            sub_id,
-            sample,
-            || self.active_rects(),
-            self.commit_pending,
-        );
+        self.branch.arm(self.corridor, self.open_sub, sub_id, sample, self.commit_pending);
     }
 
     #[cfg(feature = "overlays")]
     pub fn on_item_enter(&self, sample: PointerSample, hover: PendingSubHover) {
-        if let Some(open_id) = untrack(|| self.open_sub.get())
-            && hover.submenu_id.as_deref() == Some(open_id.as_str())
+        if hover.submenu_id.is_some()
+            && self.open_sub.try_with_untracked(|id| id == &hover.submenu_id).unwrap_or(false)
         {
             self.clear_corridor();
             return;
@@ -229,40 +162,13 @@ impl MenuLevel {
             return;
         }
         *self.pending.borrow_mut() = Some(hover);
-        let mut buf = [Rect::default(); 8];
-        let (trig, cont, n) = self.rects(&mut buf);
-        match self
-            .corridor
-            .on_pointer_move(sample, trig, cont, &buf[..n], self.commit_pending)
-        {
-            CorridorDecision::Hold { .. } => {}
-            CorridorDecision::InsideTarget => self.clear_corridor(),
-            CorridorDecision::CommitNow | CorridorDecision::Inactive => {
-                if let Some(h) = self.pending.borrow_mut().take() {
-                    self.commit(h);
-                }
-            }
-        }
+        self.on_panel_move(sample);
     }
 
     #[cfg(feature = "overlays")]
     pub fn on_panel_move(&self, sample: PointerSample) {
-        if !self.corridor.is_active() {
-            return;
-        }
-        let mut buf = [Rect::default(); 8];
-        let (trig, cont, n) = self.rects(&mut buf);
-        match self
-            .corridor
-            .on_pointer_move(sample, trig, cont, &buf[..n], self.commit_pending)
-        {
-            CorridorDecision::Hold { .. } | CorridorDecision::Inactive => {}
-            CorridorDecision::InsideTarget => self.clear_corridor(),
-            CorridorDecision::CommitNow => {
-                if let Some(h) = self.pending.borrow_mut().take() {
-                    self.commit(h);
-                }
-            }
+        if self.corridor.is_active() {
+            self.branch.motion(self.corridor, sample, &self.pending, self.commit_pending);
         }
     }
 

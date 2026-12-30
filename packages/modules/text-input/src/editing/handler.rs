@@ -326,7 +326,7 @@ impl EditHandler for TextInputEditController {
                 }
                 st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(caret);
                 st.focus.selection_anchor = anchor;
-                st.finish_edit(ctx, node);
+                st.finish_edit(ctx, node, None);
                 ctx.events.push_selection_change(
                     ctx.surface_id,
                     node,

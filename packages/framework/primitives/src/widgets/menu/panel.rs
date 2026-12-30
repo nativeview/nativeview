@@ -16,6 +16,12 @@ pub(crate) const fn is_hover_pointer(pointer_type: u8) -> bool {
     pointer_type != nativeview_abi::NV_POINTER_TYPE_TOUCH
 }
 
+/// Touch generates an enter before the press. Only an already-held contact
+/// scrubbing across the menu should open a panel on enter.
+pub(crate) fn opens_on_enter(event: &nativeview_store::ValidatedEvent<'_>) -> bool {
+    is_hover_pointer(event.pointer_type()) || event.pointer_buttons() != 0
+}
+
 #[cfg(feature = "web-html")]
 pub(crate) fn invoker(mods: &mut nativeview_view::ModifierList, id: &str) {
     use nativeview_web_html::{

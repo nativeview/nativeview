@@ -44,6 +44,8 @@ pub struct FieldText<'a> {
     layout: TextLayout,
     rect: LayoutRect,
     scroll: (f32, f32),
+    // Physical position of the viewport at the shaped line’s logical start.
+    start_scroll: f32,
 }
 
 impl<'a> FieldText<'a> {
@@ -62,7 +64,7 @@ impl<'a> FieldText<'a> {
         let focus = focused.then_some((state, *scroll_x));
         let field = Self::new(store, measurer, node, rect, value, focus);
         if focused {
-            *scroll_x = field.scroll.0;
+            *scroll_x = field.inline_scroll();
         }
         field
     }
@@ -77,7 +79,7 @@ impl<'a> FieldText<'a> {
     }
 
     /// Lays out the field `node` showing `value`. `focus` is the editing state when the field has
-    /// the focus and its last horizontal scroll offset. Composition and caret visibility
+    /// the focus and its scroll distance from the start of the line. Composition and caret visibility
     /// are resolved against that viewport.
     pub fn new(
         store: &'a NodeStore,
@@ -151,15 +153,29 @@ impl<'a> FieldText<'a> {
             layout,
             rect,
             scroll: (0.0, 0.0),
+            start_scroll: 0.0,
         };
         if let Some(caret) = caret {
             out.scroll_to(caret, previous_x);
-        } else if rtl && !multiline && !out.layout.cells
-            && let Some(line) = out.layout.lines.first()
-        {
-            out.scroll.0 = (out.line_placement(line).1 - rect.width).max(0.0);
+        } else {
+            out.show_start();
         }
         out
+    }
+
+    fn show_start(&mut self) {
+        if !self.multiline && !self.layout.cells
+            && let Some(line) = self.layout.lines.first()
+            && (self.rtl || line.rtl)
+        {
+            self.scroll.0 = (self.line_placement(line).1 - self.rect.width).max(0.0);
+        }
+    }
+
+    // Only the distance from the start survives a change of text. In a right-to-left
+    // line, inserting a glyph moves the left edge even if the viewport stays still.
+    fn inline_scroll(&self) -> f32 {
+        (self.scroll.0 - self.start_scroll).abs()
     }
 
     /// Resolved byte offset in `self.shown` for the live caret: honors `preedit_cursor` while
@@ -198,15 +214,21 @@ impl<'a> FieldText<'a> {
                     self.rect.width - caret_gw
                 }
                 None => {
-                    // Alignment consumes spare space only. An end-aligned insertion point at
-                    // the right edge is drawn inside the box without scrolling a fitting line.
                     let Some(line) = self.layout.lines.first() else { return };
                     let (shift, width) = self.line_placement(line);
                     if width > self.rect.width {
                         let room = (self.rect.width - CARET_WIDTH).max(0.0);
                         let x = (caret.x + shift).clamp(0.0, width);
                         let previous = if previous_x.is_finite() { previous_x } else { 0.0 };
-                        self.scroll.0 = previous.clamp((x - room).max(0.0), x.min(width - room));
+                        // Direction comes from shaping, independent of physical alignment.
+                        // Leave the caret gutter at the logical end of the line.
+                        self.start_scroll = if line.rtl { width - self.rect.width } else { 0.0 };
+                        let limit = if line.rtl { self.start_scroll } else { width - room };
+                        let left = if line.rtl { limit - previous } else { previous };
+                        self.scroll.0 = left.clamp((x - room).max(0.0).min(limit), x.min(limit));
+                        if let Some(preedit) = self.preedit.clone() {
+                            self.reveal(preedit, shown);
+                        }
                     }
                     return;
                 }
@@ -236,14 +258,44 @@ impl<'a> FieldText<'a> {
 
     // Navigation does not change shaping. Reuse this layout for the new insertion point.
     pub(super) fn scroll_after(mut self, caret: usize) -> f32 {
-        self.scroll_to(caret, self.scroll.0);
-        self.scroll.0
+        self.scroll_to(caret, self.inline_scroll());
+        self.inline_scroll()
     }
 
-    /// Lays out the hint as plain text in the same box. It never inherits value spans,
-    /// password masking, composition or scrolling, and never moves the empty field's caret.
+    /// Keep a fitting insertion visible as well as its caret. At a bidi boundary the
+    /// nearest caret can belong to a different run, so use the actual cluster extents.
+    fn reveal(&mut self, range: Range<usize>, caret: usize) {
+        let Some(line) = self.layout.lines.first() else { return };
+        let (shift, width) = self.line_placement(line);
+        if width <= self.rect.width || range.is_empty() {
+            return;
+        }
+        let edge = self.layout.caret(&self.shown, caret).x + shift;
+        let mut left = edge;
+        let mut right = edge + CARET_WIDTH;
+        for c in &self.layout.clusters[line.clusters.clone()] {
+            if c.start < range.end && range.start < c.end {
+                left = left.min(c.x + shift);
+                right = right.max(c.x + shift + c.width);
+            }
+        }
+        let lower = (right.min(width) - self.rect.width).max(0.0);
+        if lower <= left {
+            self.scroll.0 = self.scroll.0.clamp(lower, left);
+        }
+    }
+
+    pub(super) fn scroll_after_insert(mut self, range: Range<usize>) -> f32 {
+        let shown = self.to_shown(range.start)..self.to_shown(range.end);
+        let end = shown.end;
+        self.reveal(shown, end);
+        self.inline_scroll()
+    }
+
+    /// The hint uses the same starting edge as a blurred value, with its own
+    /// layout and no value spans, password masking or composition.
     pub fn placeholder(&self, measurer: &dyn TextMeasurer, text: &'a str) -> Self {
-        Self {
+        let mut hint = Self {
             value: text,
             shown: Cow::Borrowed(text),
             layout: measurer.text_layout(text, &self.style, &[], self.wrap_width()),
@@ -252,8 +304,11 @@ impl<'a> FieldText<'a> {
             secure: false,
             ranges: Vec::new(),
             scroll: (0.0, 0.0),
+            start_scroll: 0.0,
             ..*self
-        }
+        };
+        hint.show_start();
+        hint
     }
 
     /// The text drawn: with bullets for a password, and with the text being composed.

@@ -44,6 +44,7 @@ enum Activation {
     Hover,
     HoverPress,
     Touch,
+    Scrub,
     Click,
     Pen,
 }
@@ -72,19 +73,25 @@ fn context_menu_and_dropdown_open_on_mouse_press_or_pen_hover() {
     }
 }
 
-fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation) {
-    let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+fn mounted_menu(
+    context: bool,
+    scroll: bool,
+    rtl: bool,
+    picked: &std::rc::Rc<std::cell::RefCell<Vec<String>>>,
+) -> (ReactiveSurface, SkiaBackend) {
     let log = picked.clone();
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let mut items = vec![
-            MenuItem::new("copy", "Copy"),
-            MenuItem::new("export", "Export").children(vec![
-                MenuItem::new("image", "Image").children(vec![
+            MenuItem::new("open", "Open"),
+            MenuItem::new("share", "Share").children(vec![
+                MenuItem::new("mail", "Mail"),
+                MenuItem::new("export", "Export").children(vec![
                     MenuItem::new("png", "PNG"),
                     MenuItem::new("jpeg", "JPEG"),
                 ]),
                 MenuItem::new("pdf", "PDF"),
             ]),
+            MenuItem::new("view", "View").children(vec![MenuItem::new("zoom", "Zoom")]),
             MenuItem::new("print", "Print"),
         ];
         if scroll {
@@ -153,15 +160,21 @@ fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation)
             .commit_to(FrameId(2), &mut skia)
             .expect("context menu");
     }
+    (surface, skia)
+}
+
+fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation) {
+    let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (mut surface, mut skia) = mounted_menu(context, scroll, rtl, &picked);
     let root = surface
         .store()
         .find_by_test_id("file-menu")
         .expect("root menu");
-    let copy = surface
+    let first = surface
         .store()
-        .find_by_test_id("file-item-copy")
-        .expect("Copy row");
-    let list = surface.store().parent(copy).expect("scrollable list");
+        .find_by_test_id("file-item-open")
+        .expect("Open row");
+    let list = surface.store().parent(first).expect("scrollable list");
     let visual = surface
         .store()
         .try_row::<Visual>(root)
@@ -182,8 +195,8 @@ fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation)
         );
     }
     for (frame, trigger, panel, item) in [
-        (2, "export", "file-menu", "image"),
-        (3, "image", "file-sub-content-export", "png"),
+        (2, "share", "file-menu", "export"),
+        (3, "export", "file-sub-content-share", "png"),
     ] {
         let anchor = surface
             .store()
@@ -195,7 +208,7 @@ fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation)
         let (x, y) = (a.x + a.width * 0.5, a.y + a.height * 0.5);
         let mut events = EventBatchBuf::new();
         let pointer_type = match activation {
-            Activation::Touch => NV_POINTER_TYPE_TOUCH,
+            Activation::Touch | Activation::Scrub => NV_POINTER_TYPE_TOUCH,
             Activation::Pen => NV_POINTER_TYPE_PEN,
             _ => NV_POINTER_TYPE_MOUSE,
         };
@@ -203,6 +216,7 @@ fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation)
         if activation != Activation::Click {
             events.push_pointer(PointerEventInput {
                 pointer_type,
+                buttons: u16::from(activation == Activation::Scrub),
                 ..PointerEventInput::at(
                     SurfaceId::ROOT,
                     anchor,
@@ -309,7 +323,7 @@ fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation)
             press(790.0, 470.0).light_dismissed(layers).count(),
             layers.len()
         );
-        let ordinary = skia.visual_rect_of(store, copy).expect("menu layout");
+        let ordinary = skia.visual_rect_of(store, first).expect("menu layout");
         assert_eq!(
             press(ordinary.x + 10.0, ordinary.y + ordinary.height - 8.0)
                 .light_dismissed(layers)
@@ -380,4 +394,129 @@ fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation)
     press.push_press(SurfaceId::ROOT, target, TimestampUs(5000), x, y);
     surface.dispatch_events(press.as_validated());
     assert_eq!(picked.borrow().as_slice(), ["pdf"]);
+}
+
+#[test]
+fn context_menu_held_touch_opens_submenus_before_release() {
+    exercise_menu(true, false, false, Activation::Scrub);
+}
+
+#[test]
+fn context_menu_hover_reopens_after_switching_to_a_sibling() {
+    revisit(true, "view");
+}
+
+#[test]
+fn context_menu_hover_reopens_after_visiting_a_leaf() {
+    revisit(true, "open");
+}
+
+#[test]
+fn dropdown_sibling_survives_focus_return_from_the_closed_panel() {
+    revisit(false, "view");
+}
+
+fn revisit(context: bool, sibling: &str) {
+    use nativeview_abi::LayoutEventInput;
+    use nativeview_tables::tables::Interaction;
+    let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (mut surface, mut skia) = mounted_menu(context, false, false, &picked);
+    let mut frame = 2;
+    let mut previous = None;
+    let _ = surface.poll_work(std::task::Waker::noop());
+    for name in ["share", "export", sibling, "share", "mail"] {
+        let find = |name| {
+            surface
+                .store()
+                .find_by_test_id(&format!("file-item-{name}"))
+                .expect(name)
+        };
+        let id = find(name);
+        let rect = skia.visual_rect_of(surface.store(), id).expect("row");
+        let (x, y) = (rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+        assert_eq!(skia.hit_test(surface.store(), x, y), Some(id));
+        let ts = TimestampUs(frame * 1_000);
+        let mut batch = EventBatchBuf::new();
+        // Send mounted trigger and panel geometry, including the grandchild that
+        // will unmount while its pointer corridor is still armed.
+        for key in ["share", "export", "view"] {
+            for part in ["item", "sub-content"] {
+                let Some(node) = surface
+                    .store()
+                    .find_by_test_id(&format!("file-{part}-{key}"))
+                else {
+                    continue;
+                };
+                let r = skia
+                    .visual_rect_of(surface.store(), node)
+                    .expect("item or panel");
+                batch.push_layout(LayoutEventInput {
+                    surface: SurfaceId::ROOT,
+                    node,
+                    timestamp: ts,
+                    x: r.x,
+                    y: r.y,
+                    width: r.width,
+                    height: r.height,
+                });
+            }
+        }
+        let pointer = |node, kind, x, y| PointerEventInput {
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            flags: nativeview_abi::EventFlags::NO_BUBBLE,
+            ..PointerEventInput::at(SurfaceId::ROOT, node, ts, kind, x, y)
+        };
+        if let Some((old, a, b)) = previous.take() {
+            batch.push_pointer(pointer(old, InteractionEvent::PointerLeave, a, b));
+        }
+        batch.push_pointer(pointer(id, InteractionEvent::PointerEnter, x, y));
+        surface.dispatch_events(batch.as_validated());
+        frame += 1;
+        surface.commit_to(FrameId(frame), &mut skia).expect("hover");
+        if !context && name == "view" {
+            let mut focus = EventBatchBuf::new();
+            let trigger = surface
+                .store()
+                .find_by_test_id("file-item-share")
+                .expect("previous trigger");
+            focus.push_focus(SurfaceId::ROOT, trigger, ts);
+            surface.dispatch_events(focus.as_validated());
+            frame += 1;
+            surface
+                .commit_to(FrameId(frame), &mut skia)
+                .expect("focus returned");
+        }
+        let child = match name {
+            "share" => Some("mail"),
+            "export" => Some("png"),
+            "view" => Some("zoom"),
+            _ => None,
+        };
+        if let Some(child) = child {
+            assert!(
+                surface
+                    .store()
+                    .find_by_test_id(&format!("file-item-{child}"))
+                    .is_some(),
+                "{name} did not stay open"
+            );
+        }
+        if name == "mail" {
+            if context {
+                assert!(
+                    surface
+                        .store()
+                        .try_row::<Interaction>(id)
+                        .expect("row")
+                        .autofocus(),
+                    "the remounted row must receive the hover"
+                );
+            }
+            let mut press = EventBatchBuf::new();
+            press.push_press(SurfaceId::ROOT, id, ts, x, y);
+            surface.dispatch_events(press.as_validated());
+            assert_eq!(picked.borrow().as_slice(), ["mail"]);
+        }
+        previous = Some((id, x, y));
+    }
 }

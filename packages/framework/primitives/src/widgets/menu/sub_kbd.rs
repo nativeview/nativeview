@@ -327,14 +327,16 @@ impl MenuLevelKbd {
         let _ = self.roving.try_write(|r| {
             let _ = r.set_active_id(id);
         });
-        let close_other = self
-            .active_child
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.parent_trigger_id.as_deref() != Some(id));
-        if close_other {
+        if self.has_other_child(id) {
             self.close_active_child_inner();
         }
+    }
+
+    pub fn has_other_child(&self, id: &str) -> bool {
+        self.active_child
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.parent_trigger_id.as_deref() != Some(id))
     }
 
     pub fn is_active_id(&self, id: &str) -> bool {

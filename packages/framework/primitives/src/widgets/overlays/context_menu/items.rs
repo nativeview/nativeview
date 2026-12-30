@@ -150,7 +150,7 @@ fn build_action_item(
     let tab_index = level.map(|lvl| {
         let id_tab = item_id.clone();
         OptProp::Derived(Box::new(move || {
-            Some(lvl.roving.with(|r| r.tab_index_for_id(&id_tab) as i16))
+            lvl.roving.try_with(|r| r.tab_index_for_id(&id_tab) as i16).ok()
         }))
     });
 
@@ -304,18 +304,24 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     let closed_level: Rc<RefCell<Option<MenuLevelContext>>> = Rc::default();
     let level_on_close = Rc::clone(&closed_level);
     create_effect(move || {
-        if !open.get()
+        if open.try_with(|v| !*v).unwrap_or(false)
             && let Some(level) = level_on_close.borrow().as_ref()
         {
-            level.clear_active();
+            #[cfg(feature = "overlays")]
+            level.clear_corridor();
+            level.leave_rows();
         }
     });
 
     if let Some(parent) = parent_level.clone() {
+        let parent_cleanup = parent.clone();
+        let removed = sub_id.clone();
+        on_cleanup(move || parent_cleanup.remove_sub(&removed));
         let sub_id_watch = sub_id.clone();
         create_effect(move || {
-            let active_sub = parent.open_sub.get();
-            if active_sub.as_deref() != Some(sub_id_watch.as_str()) && untrack(|| open.get()) {
+            if parent.open_sub.try_with(|id| id.as_deref() != Some(sub_id_watch.as_str())).unwrap_or(false)
+                && open.try_with_untracked(|v| *v).unwrap_or(false)
+            {
                 let _ = open.try_set(false);
             }
         });
@@ -326,10 +332,8 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     let parent_for_ctx = parent_level.clone();
     let close_cb = Callback::new(move |()| {
         let _ = open.try_set(false);
-        if let Some(parent) = parent_level.as_ref()
-            && untrack(|| parent.open_sub.get()).as_deref() == Some(sub_id_close.as_str())
-        {
-            let _ = parent.open_sub.try_set(None);
+        if let Some(parent) = parent_level.as_ref() {
+            parent.remove_sub(&sub_id_close);
         }
     });
     let level = MenuLevelContext::new(Some(close_cb));
@@ -394,14 +398,14 @@ pub fn SubTrigger(
         let (s_open, s_lvl) = (s.open, s.level.clone());
         let parent_open = parent_level.clone();
         #[cfg(feature = "overlays")]
-        let (trig_rect, cont_rect) = (s.trigger_rect, s.content_rect);
+        let (trig_rect, cont_rect, id) = (s.trigger_rect, s.content_rect, s.id.clone());
         Callback::new(move |()| {
             if let Some(p) = parent_open.as_ref() {
                 #[cfg(feature = "overlays")]
-                p.set_active_sub_geometry(trig_rect, cont_rect);
+                p.branch.attach(id.clone(), trig_rect, cont_rect, &s_lvl.branch);
                 *p.active_sub_level.borrow_mut() = Some(s_lvl.clone());
             }
-            if !untrack(|| s_open.get()) {
+            if s_open.try_with_untracked(|v| !*v).unwrap_or(false) {
                 s_lvl.clear_active();
             }
             let _ = s_open.try_set(true);
@@ -413,7 +417,7 @@ pub fn SubTrigger(
         let parent = parent_level.clone();
         let id = item_id.clone();
         Callback::new(move |()| {
-            if untrack(|| dis_copy.get() || open.get()) {
+            if untrack(|| dis_copy.get()) || open.try_with_untracked(|v| *v).unwrap_or(true) {
                 return;
             }
             if let Some(level) = &parent {
@@ -483,7 +487,7 @@ pub fn SubTrigger(
     let expanded = sub.as_ref().map(|s| {
         let s_open = s.open;
         OptProp::Derived(Box::new(move || {
-            Some(if s_open.get() {
+            Some(if s_open.try_with(|v| *v).unwrap_or(false) {
                 AriaTriState::True
             } else {
                 AriaTriState::False
@@ -494,7 +498,7 @@ pub fn SubTrigger(
     let tab_index = parent_level.map(|lvl| {
         let id_tab = item_id.clone();
         OptProp::Derived(Box::new(move || {
-            Some(lvl.roving.with(|r| r.tab_index_for_id(&id_tab) as i16))
+            lvl.roving.try_with(|r| r.tab_index_for_id(&id_tab) as i16).ok()
         }))
     });
 
@@ -540,7 +544,7 @@ pub fn SubContent(
     let nv_copy = nv_style.into_copy();
     let is_open = Prop::Derived(Box::new({
         let sub = sub.clone();
-        move || sub.as_ref().is_some_and(|s| s.open.get())
+        move || sub.as_ref().is_some_and(|s| s.open.try_with(|v| *v).unwrap_or(false))
     }));
 
     Show::new(is_open, move || {

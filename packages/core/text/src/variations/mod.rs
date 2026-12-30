@@ -213,7 +213,9 @@ impl Variations {
                     i += n;
                 }
                 if span.level.is_rtl() {
-                    marks::attach(fs, &mut word.glyphs);
+                    let removed = marks::attach(fs, input.attrs_list(), &mut word.glyphs);
+                    x -= removed;
+                    advance_changed |= removed != 0.0;
                 }
             }
         }

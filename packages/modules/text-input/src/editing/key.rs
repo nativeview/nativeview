@@ -208,7 +208,7 @@ pub(crate) fn handle_key_inner(
             }
             st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(end);
             st.focus.selection_anchor = 0;
-            st.finish_edit(ctx, node);
+            st.finish_edit(ctx, node, None);
             emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,

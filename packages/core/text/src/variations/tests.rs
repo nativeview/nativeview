@@ -147,6 +147,134 @@ fn rtl_combining_marks_stay_with_their_base_across_font_runs() {
     }
 }
 
+// The Arial Hebrew reference is hb-shape's horizontal offset for qamats under
+// shin with a shin dot, 70 design units in a 1000-unit em.
+#[cfg(target_os = "macos")]
+fn hebrew_face(opentype: bool) -> Option<CosmicTextEngine> {
+    let mut font = std::fs::read("/System/Library/Fonts/ArialHB.ttc").ok()?;
+    if opentype {
+        // Leave kerx present while selecting the GSUB + GPOS layout path.
+        for tag in font.as_chunks_mut::<4>().0 {
+            if tag == b"morx" {
+                tag.copy_from_slice(b"mory");
+            }
+        }
+    }
+    let mut db = fontdb::Database::new();
+    db.load_font_data(font);
+    db.set_sans_serif_family("Arial Hebrew");
+    Some(CosmicTextEngine::with_locale_and_db("he", db))
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn letter_spacing_does_not_move_hebrew_marks_off_their_base() {
+    let Some(engine) = hebrew_face(false) else {
+        return;
+    };
+    for text in ["שָׁלוֹם", "לשָׁל", "abc שָׁלוֹם"] {
+        for spacing in [0.0, 0.4, 2.0, -1.0] {
+            let mut style = nativeview_layout::TextStyle::sized(40.0);
+            style.letter_spacing = spacing;
+            engine.with_shaped_text(text, &style, &[], None, |buffer| {
+                let run = buffer.layout_runs().next().expect("line");
+                let start = text.find('ש').expect("shin");
+                let glyphs: Vec<_> = run.glyphs.iter().filter(|g| g.start == start).collect();
+                let base = glyphs.iter().find(|g| g.w > 0.0).expect("base");
+                let mark = glyphs.iter().find(|g| g.w == 0.0).expect("qamats");
+                let x = mark.x + mark.x_offset * mark.font_size
+                    - base.x
+                    - base.x_offset * base.font_size;
+                assert!(
+                    (x - 2.8).abs() < 0.01,
+                    "{text}: spacing {spacing} put mark at {x}"
+                );
+            });
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn tracking_moves_whole_hebrew_clusters_including_cantillation() {
+    let Some(engine) = hebrew_face(false) else {
+        return;
+    };
+    for text in ["בְּרֵאשִׁ֖ית", "פָֽ֝רַשְׂתִּי", "יְרוּשָׁלַ֔םִ"]
+    {
+        let offsets = |spacing| {
+            let mut style = nativeview_layout::TextStyle::sized(40.0);
+            style.letter_spacing = spacing;
+            engine.with_shaped_text(text, &style, &[], None, |buffer| {
+                let mut out = Vec::new();
+                let run = buffer.layout_runs().next().expect("marked word");
+                for cluster in run.glyphs.chunk_by(|a, b| a.start == b.start) {
+                    let base = cluster
+                        .iter()
+                        .max_by(|a, b| a.w.total_cmp(&b.w))
+                        .expect("base");
+                    for g in cluster {
+                        out.push((g.x - base.x) + (g.x_offset - base.x_offset) * g.font_size);
+                    }
+                }
+                out
+            })
+        };
+        let natural = offsets(0.0);
+        for spacing in [0.4, 2.0, -1.0] {
+            let spaced = offsets(spacing);
+            assert_eq!(spaced.len(), natural.len());
+            assert!(
+                spaced
+                    .iter()
+                    .zip(&natural)
+                    .all(|(a, b)| (a - b).abs() < 0.01),
+                "{text}: {spacing}"
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn opentype_positioned_clusters_are_not_reattached_by_kerx() {
+    let Some(engine) = hebrew_face(true) else {
+        return;
+    };
+    let mut slot = engine.lock_font_system();
+    let input = BufferLine::new(
+        "שָׁלוֹם",
+        cosmic_text::LineEnding::None,
+        cosmic_text::AttrsList::new(&Attrs::new()),
+        Shaping::Advanced,
+    );
+    let mut line = ShapeLine::new(
+        &mut slot.fs,
+        input.text(),
+        input.attrs_list(),
+        Shaping::Advanced,
+        8,
+    );
+    let glyphs = &mut line.spans[0].words[0].glyphs;
+    let mark = glyphs
+        .iter_mut()
+        .find(|g| g.start == 0 && g.x_advance == 0.0)
+        .expect("positioned mark");
+    // Make any override observable even if both layout tables agree.
+    mark.x_offset = 0.125;
+    let crate::fallback::FontSystemSlot { fs, variations, .. } = &mut *slot;
+    variations.apply(fs, &mut line, &input, 40.0, None, 8);
+    assert_eq!(
+        line.spans[0].words[0]
+            .glyphs
+            .iter()
+            .find(|g| g.start == 0 && g.x_advance == 0.0)
+            .expect("mark")
+            .x_offset,
+        0.125
+    );
+}
+
 #[test]
 fn a_static_tab_uses_the_updated_variable_run_advance() {
     let engine = inter();

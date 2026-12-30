@@ -83,6 +83,7 @@ pub(crate) struct LiveRectKey {
 pub(crate) struct TextInputEditState {
     pub(crate) focus: TextFocusState,
     pub(crate) focus_gen: u64,
+    /// Distance from the logical start of the shaped line, independent of its width.
     pub(crate) scroll_x: f32,
     pub(crate) last_value_gen: u32,
     pub(crate) last_selection_gens: HashMap<NodeId, u32>,
@@ -117,7 +118,12 @@ impl TextInputEditState {
     }
 
     #[inline]
-    pub(super) fn finish_edit(&mut self, ctx: &nativeview_layout::EditCtx<'_>, node: NodeId) {
+    pub(super) fn finish_edit(
+        &mut self,
+        ctx: &nativeview_layout::EditCtx<'_>,
+        node: NodeId,
+        inserted: Option<std::ops::Range<usize>>,
+    ) {
         self.bump_focus_gen();
         // Text and composition changes need fresh advances. A host without geometry
         // yet resolves the viewport on the first subsequent layout instead.
@@ -126,7 +132,10 @@ impl TextInputEditState {
             && ctx.text_measurer.cell_grid_size().is_none()
             && let Some(rect) = (ctx.rect_of)(node)
         {
-            FieldText::for_navigation(self, ctx, node, rect);
+            let field = FieldText::for_navigation(self, ctx, node, rect);
+            if let Some(range) = inserted {
+                self.scroll_x = field.scroll_after_insert(range);
+            }
         }
     }
 

@@ -361,6 +361,7 @@ pub(crate) fn apply_text_change(
     new_caret: usize,
     composition_end: Option<&str>,
 ) {
+    let start = state.focus.selection_anchor.min(state.focus.caret_byte_index.raw());
     let clamped = clamp_grapheme_boundary(&new_value, new_caret);
     state.consume_pending_selection();
     state.focus.ime_preedit = None;
@@ -368,7 +369,7 @@ pub(crate) fn apply_text_change(
     state.focus.uncontrolled_value = Some(new_value.clone());
     state.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(clamped);
     state.focus.selection_anchor = clamped;
-    state.finish_edit(ctx, node);
+    state.finish_edit(ctx, node, (start < clamped).then_some(start..clamped));
     if let Some(committed) = composition_end {
         ctx.events.push_composition(
             ctx.surface_id,

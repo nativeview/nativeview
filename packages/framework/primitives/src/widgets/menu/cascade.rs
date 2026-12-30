@@ -120,7 +120,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     Node::new().data_slot("menu-sub").child(children)
 }
 
-/// Trigger opening/toggling the enclosing [`Sub`] submenu on hover, press, or `ArrowRight`.
+/// Opens the submenu on hover, a held drag, a press, or the arrow toward the submenu.
 #[component]
 pub fn SubTrigger(
     #[prop(default = false)] disabled: Prop<bool>,
@@ -173,7 +173,13 @@ pub fn SubTrigger(
         on_cleanup(move || p.kbd.unregister_item(&reg_id));
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::Focus,
-            listener: Rc::new(move |_| p_foc.kbd.set_active_id(&reg_foc)),
+            listener: Rc::new(move |cx| {
+                // Removing a focused panel restores focus to its old trigger, even
+                // when the pointer has already opened a different sibling.
+                if cx.event().focus_visible() || !p_foc.kbd.has_other_child(&reg_foc) {
+                    p_foc.kbd.set_active_id(&reg_foc);
+                }
+            }),
         }));
         mods.push(AnyModifier::new(nativeview_view::table_effect(
             Prop::Derived(Box::new(move || p_tab.kbd.tab_index_for(&reg_tab))),
@@ -192,7 +198,7 @@ pub fn SubTrigger(
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
             listener: Rc::new(move |cx| {
-                if !panel::is_hover_pointer(cx.event().pointer_type()) || untrack(|| dis_copy.get()) {
+                if !panel::opens_on_enter(cx.event()) || untrack(|| dis_copy.get()) {
                     return;
                 }
                 #[cfg(feature = "overlays")]
