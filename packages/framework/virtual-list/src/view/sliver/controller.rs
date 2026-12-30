@@ -123,9 +123,11 @@ impl SliverController {
         };
         let axis = config.axis;
         let ctrl = Self { engine: StoredValue::new(eng), signals };
-        nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), move || {
-            let (off, max) = (ctrl.scroll_offset().get(), (ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get())).max(0.0));
-            if axis == Axis::Horizontal { ((off, 0.0), (max, 0.0)) } else { ((0.0, off), (0.0, max)) }
+        nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), false, move || {
+            let (off, total, room) = (ctrl.scroll_offset().get(), ctrl.total_extent().get(), f64::from(ctrl.viewport_main().get()));
+            let max = (total - room).max(0.0);
+            (room > 0.0 && total > 0.0)
+                .then_some(if axis == Axis::Horizontal { ((off, 0.0), (max, 0.0)) } else { ((0.0, off), (0.0, max)) })
         }, move |x, y| ctrl.scroll_to_offset(if axis == Axis::Horizontal { x } else { y }));
         ctrl
     }

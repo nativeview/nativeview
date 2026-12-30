@@ -19,13 +19,11 @@ mod picture;
 pub mod record;
 pub mod table;
 pub mod view;
+mod width;
 
 pub use column::{CellContext, Column, ValueFormat};
 pub use frame::{CollectionFrame, CollectionLayout, CollectionParts, Reference};
 pub use look::{CollectionLook, GridLines, RowSize};
 pub use phrase::{Phrase, Phrases};
 pub use view::CollectionView;
-
-/// Below this width in logical pixels, a collection is a list unless its view says something else, and a board shows one
-/// stage at a time.
-pub const LIST_BELOW: f32 = 560.0;
+pub use width::LIST_BELOW;

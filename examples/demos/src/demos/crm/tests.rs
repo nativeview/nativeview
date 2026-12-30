@@ -1,6 +1,6 @@
 //! The CRM on screens of different sizes.
 
-use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, ScrollEventInput, SurfaceId, TimestampUs};
 use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
@@ -358,6 +358,28 @@ fn on_a_phone_a_page_is_over_the_list() {
     assert!(!desk.has("crm-details-root") && desk.text("crm-history").contains("Wants to start small"));
     desk.press("crm-back");
     assert!(desk.has("deals-root") && !desk.has("crm-page"));
+}
+
+/// People go down a list, open something, and come back to where they were.
+#[test]
+fn a_list_is_where_people_left_it() {
+    let mut desk = Desk::new((PHONE.0, 600.0));
+    let list = desk.node("tasks-grid");
+    let by = desk.screen.set_scroll_offset(desk.surface.store(), list, 0.0, 300.0);
+    assert!(by.1 > 200.0, "there is more than fits: {by:?}");
+    desk.send(|batch, timestamp| {
+        batch.push_scroll(ScrollEventInput {
+            surface: SurfaceId::ROOT, node: list, timestamp, x: 0.0, y: by.1, content_width: PHONE.0, content_height: 1_000.0,
+        });
+    });
+    desk.open("tasks", "Ask for floor plans");
+    assert!(desk.has("crm-page") && !desk.has("tasks-grid"));
+    // The router takes the list away as soon as the page above it has come in fully.
+    desk.wait(200);
+    assert!(!desk.surface.store().is_live(list));
+    desk.press("crm-back");
+    assert_eq!(desk.screen.scroll_offset(desk.node("tasks-grid")), by);
+    desk.draw("crm-11-back");
 }
 
 /// A part stays as people left it.

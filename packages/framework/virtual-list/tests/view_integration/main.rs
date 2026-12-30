@@ -42,6 +42,10 @@ struct Harness {
 
 impl Harness {
     fn new<V: View + 'static>(width: f32, height: f32, root: impl FnOnce() -> V + 'static) -> Self {
+        Self::of(width, height, ReactiveSurface::new(SurfaceId::ROOT, root))
+    }
+
+    fn of(width: f32, height: f32, surface: ReactiveSurface) -> Self {
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(
             SurfaceId::ROOT,
@@ -52,7 +56,7 @@ impl Harness {
             },
         );
         let mut h = Self {
-            surface: ReactiveSurface::new(SurfaceId::ROOT, root),
+            surface,
             backend,
             frame_id: FrameId::ZERO,
             ts_us: 16_000,
@@ -145,8 +149,8 @@ impl Harness {
     }
 }
 
-
 mod back_scroll_restore;
+mod built_again;
 mod modes_and_runtime;
 mod scroll_and_anchor;
 

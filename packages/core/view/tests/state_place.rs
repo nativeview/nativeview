@@ -184,6 +184,43 @@ fn scroll_memory_waits_for_containers_and_never_loses_what_was_not_claimed() {
     assert_eq!(memory.capture(), waiting[..1], "gone containers are forgotten");
 }
 
+#[test]
+fn a_container_that_goes_before_it_is_back_leaves_its_place_to_the_next() {
+    let memory = ScrollMemory::new();
+    let context = memory.clone();
+    let made = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&made);
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        nativeview_reactive::provide_context(context.clone());
+        let is_there = LocalSignal::new(true);
+        slot.borrow_mut().replace(is_there);
+        Show::new(move || is_there.get(), || Node::new().with(ScrollProps::new()))
+    });
+    let mut frame = 1;
+    let _ = surface.reconcile(FrameId(frame));
+    let is_there: LocalSignal<bool> = made.borrow().expect("a view");
+    let mut show = |shown: bool| {
+        surface.in_root_scope(|| is_there.set(shown));
+        frame += 1;
+        let _ = surface.reconcile(FrameId(frame));
+    };
+    let container = memory.capture()[0].container;
+    show(false);
+    assert_eq!(memory.capture(), [], "nobody waits for a start");
+
+    let wanted = [ScrollPosition { container, x: 0.0, y: 40.0 }];
+    memory.restore(&wanted);
+    for shown in [true, false, true, false] {
+        show(shown);
+        assert_eq!(memory.capture(), wanted, "{shown}");
+    }
+    // An entry of the history that people have not been to yet starts at the start.
+    show(true);
+    memory.restore(&[]);
+    show(false);
+    assert_eq!(memory.capture(), []);
+}
+
 #[component]
 fn CounterBox(initial: i32, out: Rc<RefCell<Option<Signal<i32>>>>) -> impl View {
     let count = Signal::new(initial);

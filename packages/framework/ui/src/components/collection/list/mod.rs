@@ -41,7 +41,8 @@ use super::cards::{Cards, menu::What};
 use super::edges::{self, Edges};
 use super::footer::footer;
 use super::group::Path;
-use super::{CollectionFrame, LIST_BELOW, parts, picture};
+use super::width::{LIST_BELOW, Width};
+use super::{CollectionFrame, parts, picture};
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::interactive::InteractionProps;
 use crate::shortcuts::use_is_apple_platform;
@@ -129,7 +130,7 @@ pub(super) struct List {
     is_aside: Memo<bool>,
     edges: Memo<Edges>,
     is_rtl: Memo<bool>,
-    width: LocalSignal<f32>,
+    width: Width,
     is_wide: Memo<bool>,
 }
 
@@ -158,7 +159,7 @@ impl List {
         let Shared { stop, has_ring, is_there, pulled, is_aside, edges } = shared;
         let end = Memo::new(move || part.with(|part| End::now(frame, part, edges.get().room)));
         let shown = LocalSignal::new(0);
-        let width = LocalSignal::new(0.0_f32);
+        let width = Width::new();
         let others = lines::others(frame);
         let taken = Taken::now(frame, others, part, end);
         let fields = Memo::new(move || Fields::of(frame));
@@ -196,7 +197,7 @@ impl List {
             edges,
             is_rtl: Memo::new(|| use_is_rtl(None)),
             width,
-            is_wide: Memo::new(move || width.get() >= LIST_BELOW),
+            is_wide: Memo::new(move || !width.is_below(LIST_BELOW)),
         }
     }
 

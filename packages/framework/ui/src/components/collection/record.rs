@@ -22,6 +22,7 @@ use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, Vi
 
 use super::cell::CELL_PADDING;
 use super::footer::footer_of_record;
+use super::width::Width;
 use super::{CellContext, CollectionFrame, Phrase, Reference, act, cell, parts, picture};
 use crate::components::interactive::{InteractionProps, hover_bg};
 use crate::theme::use_theme;
@@ -113,7 +114,7 @@ pub(super) fn layout(frame: CollectionFrame) -> impl View {
             untrack(|| table.run(Command::Collapse));
         }
     });
-    let width = LocalSignal::new(0.0_f32);
+    let width = Width::new();
     let page = Page {
         frame,
         record: Memo::new(move || {
@@ -129,10 +130,7 @@ pub(super) fn layout(frame: CollectionFrame) -> impl View {
         }),
         has_focus: LocalSignal::new(false),
         has_shift: StoredValue::new(false),
-        is_narrow: Memo::new(move || {
-            let width = width.get();
-            width > 0.0 && width < use_theme().scaled_control_px(NAMES + VALUES)
-        }),
+        is_narrow: Memo::new(move || width.is_below(use_theme().scaled_control_px(NAMES + VALUES))),
     };
     let places = Memo::new(move || Places::of(frame));
     let is_there = Memo::new(move || page.record.with(Option::is_some));

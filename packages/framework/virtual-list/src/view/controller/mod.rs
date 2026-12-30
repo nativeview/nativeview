@@ -57,7 +57,8 @@ impl VirtualListController {
         config.direction = layout.direction();
         config.positioning = layout.positioning();
         let persisted_anchor = Signal::new(PersistedAnchor::NONE);
-        if let Some(restored) = persisted_anchor.peek().to_snapshot() {
+        let restored = persisted_anchor.peek().to_snapshot();
+        if let Some(restored) = restored {
             config.anchor.initial_anchor = InitialAnchor::Snapshot(restored);
         }
         let initial_reveal = match config.anchor.initial_anchor {
@@ -98,13 +99,15 @@ impl VirtualListController {
         let ctrl = Self { engine: StoredValue::new(engine_val), signals };
         nativeview_view::ScrollMemory::bind(
             persisted_anchor.persistent_key(),
+            restored.is_some(),
             move || {
-                let offset = ctrl.scroll_offset().get();
-                let max = (ctrl.total_extent().get() - f64::from(ctrl.viewport_main().get())).max(0.0);
-                match axis {
+                let (offset, room) = (ctrl.scroll_offset().get(), f64::from(ctrl.viewport_main().get()));
+                let is_there = room > 0.0 && ctrl.item_count().get() > 0;
+                let max = (ctrl.total_extent().get() - room).max(0.0);
+                (is_there && ctrl.reveal_phase().get() == RevealPhase::Revealed).then_some(match axis {
                     crate::layout::Axis::Vertical => ((0.0, offset), (0.0, max)),
                     crate::layout::Axis::Horizontal => ((offset, 0.0), (max, 0.0)),
-                }
+                })
             },
             move |x, y| match axis {
                 crate::layout::Axis::Vertical => ctrl.scroll_to_offset(y),

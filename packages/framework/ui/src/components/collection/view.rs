@@ -3,16 +3,17 @@
 
 use nativeview_collection_view::prelude::UseTable;
 use nativeview_query::EntityId;
-use nativeview_reactive::{Callback, Memo, Signal, StoredValue, untrack};
+use nativeview_reactive::{Callback, Memo, StoredValue, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_view::{
     AnyView, IntoAnyView, KeyedRemount, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
 };
 
 use crate::components::collection::{
-    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, Reference, board,
-    gallery, list, record, table,
+    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, Phrases, Reference, board, gallery, list,
+    record, table,
 };
+use crate::components::collection::width::{LIST_BELOW, Width};
 use crate::parts::{use_instance_id, use_reading_direction};
 
 /// The records of a collection as a table, a list, a board or a gallery, in which people find, change, sort and group them.
@@ -82,7 +83,7 @@ pub fn CollectionView(
         id: use_instance_id("nv-collection", id.as_deref()).into(),
     });
     let layouts = StoredValue::new(layouts);
-    let width = Signal::new(0.0_f32);
+    let width = Width::new();
     let kind = Memo::new(move || {
         let kind = table.spec().with(|spec| spec.layout.kind.clone());
         if let Some(own) = layouts.with(|layouts| layouts.iter().position(|layout| layout.kind() == kind)) {
@@ -94,7 +95,7 @@ pub fn CollectionView(
             "board" => Kind::Board,
             "gallery" => Kind::Gallery,
             "record" => Kind::Record,
-            _ if (1.0..LIST_BELOW).contains(&width.get()) => Kind::List,
+            _ if width.is_below(LIST_BELOW) => Kind::List,
             _ => Kind::Table,
         }
     });

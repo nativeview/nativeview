@@ -1,0 +1,117 @@
+//! People leave a page with a collection and come back to it. A router takes the page away meanwhile, and keeps where it was
+//! scrolled to.
+
+use nativeview_abi::ScrollEventInput;
+use nativeview_interop::traits::{ContainerSize, TraitOverrides};
+use nativeview_reactive::provide_context;
+use nativeview_view::{ScrollMemory, Show, TraitScope};
+
+use super::*;
+
+/// A page of a phone with 205 deals.
+struct Page {
+    sheet: Sheet,
+    memory: ScrollMemory,
+    is_here: LocalSignal<bool>,
+}
+
+impl Page {
+    fn new(kind: &str, mut spec: ViewSpec) -> Self {
+        spec.layout.kind = kind.to_owned();
+        let (memory, made) = (ScrollMemory::new(), Rc::new(Cell::new(None)));
+        let (context, slot) = (memory.clone(), Rc::clone(&made));
+        let sheet = Sheet::on(Some(screen(390.0, 640.0)), deals(), spec, move |table| {
+            provide_context(context.clone());
+            let is_here = LocalSignal::new(true);
+            slot.set(Some(is_here));
+            let view = move || CollectionView::builder().table(table).test_id("deals").build();
+            Show::new(move || is_here.get(), view).into_any_view()
+        });
+        let mut page = Self { sheet, memory, is_here: made.get().expect("a page") };
+        let more = (0..200).map(|at| {
+            let stage = if at % 2 == 0 { "lead" } else { "won" };
+            let fields = [("title", text(&format!("Deal {at}"))), ("stage", text(stage))];
+            EntityRow::new(format!("z{at:03}"), FieldMap::from(fields.map(|(id, value)| (id.to_owned(), value))), 1)
+        });
+        page.sheet.store.apply_table_snapshot("deals", records().into_iter().chain(more), SnapshotStamp::new(2, 2), true);
+        page.sheet.wait(10);
+        page
+    }
+
+    /// Scrolls as a finger does it.
+    fn scroll(&mut self, id: &str, x: f32, y: f32) {
+        let node = self.sheet.node(id);
+        let (x, y) = self.sheet.screen.as_mut().expect("a screen").set_scroll_offset(self.sheet.surface.store(), node, x, y);
+        self.sheet.send(|batch, timestamp| {
+            batch.push_scroll(ScrollEventInput {
+                surface: SurfaceId::ROOT, node, timestamp, x, y, content_width: 1.0e4, content_height: 1.0e5,
+            });
+        });
+        self.sheet.wait(30);
+    }
+
+    fn at(&self, id: &str) -> (f32, f32) {
+        self.sheet.skia().scroll_offset(self.sheet.node(id))
+    }
+
+    /// Goes to another page and back.
+    fn leave_and_come_back(&mut self) {
+        let (memory, is_here) = (self.memory.clone(), self.is_here);
+        let kept = memory.capture();
+        self.sheet.act(|_| is_here.set(false));
+        self.sheet.wait(4);
+        assert!(!self.sheet.has("deals-root"));
+        self.sheet.act(|_| {
+            memory.restore(&kept);
+            is_here.set(true);
+        });
+        self.sheet.wait(60);
+    }
+}
+
+/// Nothing is built that a computer shows, only to be replaced as soon as the size is known.
+#[test]
+fn what_a_phone_shows_is_there_from_the_first_frame() {
+    let first = |window: f32, kind: &'static str| {
+        let mut spec = by_stage();
+        spec.layout.kind = kind.to_owned();
+        Sheet::on(None, deals(), spec, move |table| {
+            let traits = TraitOverrides::new().with::<ContainerSize>(ContainerSize::new(window, 700.0));
+            let view = move || CollectionView::builder().table(table).test_id("deals").build();
+            TraitScope::new(traits, view()).into_any_view()
+        })
+    };
+    let (phone, desk) = (first(390.0, ""), first(1_200.0, ""));
+    assert!(phone.has("deals-list") && !phone.has("deals-table"));
+    assert!(desk.has("deals-table") && !desk.has("deals-list"));
+    let (phone, mut desk) = (first(390.0, "board"), first(1_200.0, "board"));
+    assert!(phone.has("deals-names") && !desk.has("deals-names"));
+    // The collection can have less room than its window.
+    desk.resize("deals-root", 400.0, 600.0);
+    let board = desk.surface.store().parent(desk.node("deals-board")).expect("what is around the board");
+    let around = desk.surface.store().parent(board).expect("what is around the board");
+    desk.send(|batch, at| batch.push_resize(SurfaceId::ROOT, around, at, 400.0, 600.0));
+    assert!(desk.has("deals-names"));
+}
+
+#[test]
+fn a_collection_is_where_people_left_it() {
+    let grouped = || ViewSpec { groups: vec![Group::new("stage")], ..seeing(&["title", "stage"]) };
+    for (kind, spec, scroller, place) in [
+        ("list", seeing(&["title"]), "deals-grid", (0.0, 2_000.0)),
+        ("list", grouped(), "deals-grid", (0.0, 2_000.0)),
+        ("gallery", seeing(&["title"]), "deals-grid", (0.0, 2_000.0)),
+        ("table", seeing(&["title"]), "deals-body", (0.0, 2_000.0)),
+        ("table", grouped(), "deals-body", (0.0, 2_000.0)),
+        ("board", grouped(), "deals-lanes", (390.0, 0.0)),
+        ("board", grouped(), "deals-grid-0", (0.0, 2_000.0)),
+    ] {
+        let mut page = Page::new(kind, spec);
+        page.scroll(scroller, place.0, place.1);
+        assert_eq!(page.at(scroller), place, "{kind} {scroller}");
+        for _ in 0..2 {
+            page.leave_and_come_back();
+            assert_eq!(page.at(scroller), place, "{kind} {scroller}");
+        }
+    }
+}

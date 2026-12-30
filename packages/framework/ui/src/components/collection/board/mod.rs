@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_primitives::dnd::Root;
-use nativeview_reactive::{LocalSignal, Memo, StoredValue, create_effect, untrack};
+use nativeview_reactive::{Memo, StoredValue, create_effect, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, Interaction, ScrollSnapAxis, ScrollSnapStrictness, UserSelect};
@@ -37,7 +37,8 @@ use super::edges::{self, Edges};
 use super::footer::footer;
 use super::group::{Path, key_of};
 use super::list::{self, List, Part, Seen, Shared, Stop};
-use super::{CollectionFrame, LIST_BELOW, parts};
+use super::width::{LIST_BELOW, Width};
+use super::{CollectionFrame, parts};
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::interactive::InteractionProps;
 use crate::theme::use_theme;
@@ -53,17 +54,15 @@ const SIDE: f32 = 14.0;
 /// to each other, and it is a list.
 pub fn layout(frame: CollectionFrame) -> impl View {
     let frame = frame.for_list();
-    let width = LocalSignal::new(0.0_f32);
+    let width = Width::new();
     let left = StoredValue::new(Left::default());
     let kind = Memo::new(move || {
         let has_groups = frame.table.spec().with(|spec| !spec.groups.is_empty());
-        has_groups.then(|| Shape { is_rtl: use_is_rtl(None), is_narrow: (1.0..LIST_BELOW).contains(&width.get()) })
+        has_groups.then(|| Shape { is_rtl: use_is_rtl(None), is_narrow: width.is_below(LIST_BELOW) })
     });
     Node::new()
         .style(around)
-        .on_resize(move |cx| {
-            width.set_if_changed(cx.event().width());
-        })
+        .on_resize(move |cx| width.set(cx.event().width()))
         .child(KeyedRemount::new(move || kind.get(), move |shape: &Option<Shape>| match shape {
             Some(shape) => Board::new(frame, *shape, width, left).view().into_any_view(),
             None => list::layout(frame).into_any_view(),
@@ -113,7 +112,7 @@ struct Board {
     node: NodeRef,
     edges: Memo<Edges>,
     shape: Shape,
-    width: LocalSignal<f32>,
+    width: Width,
     /// The stages from the first to the last, as the view has them.
     stages: Memo<Rc<[Lane]>>,
     /// Those that stand next to each other.
@@ -132,7 +131,7 @@ struct Board {
 }
 
 impl Board {
-    fn new(frame: CollectionFrame, shape: Shape, width: LocalSignal<f32>, left: StoredValue<Left>) -> Self {
+    fn new(frame: CollectionFrame, shape: Shape, width: Width, left: StoredValue<Left>) -> Self {
         let node = use_node_ref();
         let edges = edges::follow(frame, node);
         let stages = Memo::new(move || {

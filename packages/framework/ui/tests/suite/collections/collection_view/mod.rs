@@ -3,6 +3,7 @@
 mod adding;
 mod board;
 mod cells;
+mod coming_back;
 mod gallery;
 mod layouts;
 mod list;
