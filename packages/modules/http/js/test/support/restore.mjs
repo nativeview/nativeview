@@ -11,10 +11,10 @@ async function locks(page) {
 }
 
 export function restoreTests({ inChrome, at, startGated }) {
-  for (const action of ['finish', 'close', 'deadline', 'pause']) {
-    inChrome('a stalled restore handles ' + action + ' before the opening snapshot resolves', async (page, t) => {
+  for (const action of ['finish', 'close', 'deadline', 'late cancel', 'pause', 'foreground pause', 'repeat pause']) {
+    inChrome('a stalled restore handles ' + action, async (page, t) => {
       const { run } = page;
-      const { key, response, retained, requests } = await startGated(page, 'stalled', action !== 'pause');
+      const { key, response, retained, requests } = await startGated(page, 'stalled', !action.endsWith('pause'));
       const staged = await run(`stageRestore('${action}')`);
       assert.equal(staged.key, key);
       if (action === 'finish') {
@@ -34,10 +34,13 @@ export function restoreTests({ inChrome, at, startGated }) {
         const aborted = await run('bounded(reportAborted)');
         const registered = await run(`reportRegistered(${JSON.stringify(key)})`);
         t.diagnostic(JSON.stringify({ staged, aborted, registered }));
-        if (action === 'pause') {
+        if (action === 'repeat pause') {
+          assert.ok(staged.first.length);
+          assert.deepEqual(staged.second, staged.first);
+        } else if (action.endsWith('pause')) {
           assert.deepEqual(staged.pause, { code: HttpStatus.Unsupported });
           assert.equal(staged.before, Queued);
-        } else if (action === 'deadline') {
+        } else if (action === 'deadline' || action === 'late cancel') {
           assert.equal(staged.timeout.state, Failed);
           assert.equal(staged.timeout.errorMessage, 'timeout');
         }

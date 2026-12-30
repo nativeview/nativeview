@@ -12,6 +12,12 @@ const upload = { transferId: 'original', url, mode, body: { tag: 'Bytes', value:
 const key = encodeFetchId('app', { ...upload, isUpload: true, destPath: null, expectedSha256: null });
 const turn = () => new Promise(setImmediate);
 
+async function assertReleased(id) {
+  if (!navigator.locks) return;
+  const { held, pending } = await navigator.locks.query();
+  assert.deepEqual([...held, ...pending].filter(lock => lock.name.includes(id)), []);
+}
+
 for (const outcome of ['abort', 'fetch-error', 'bad-status', 'missing worker', 'stalled match']) {
   test('a retired handle settles and releases its reader on ' + outcome, { timeout: 2500 }, async (t) => {
     const chrome = browser();
@@ -40,12 +46,26 @@ for (const outcome of ['abort', 'fetch-error', 'bad-status', 'missing worker', '
       assert.equal(info('original').errorMessage, 'HTTP 500');
     }
     if (outcome === 'fetch-error') assert.equal(info('original').errorMessage, 'fetch-error');
-    if (navigator.locks) {
-      const { held, pending } = await navigator.locks.query();
-      assert.deepEqual([...held, ...pending].filter(lock => lock.name.includes(key)), []);
-    }
+    await assertReleased(key);
   });
 }
+
+test('a successful POST can take longer than a retired handle to deliver response metadata', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const ready = Promise.withResolvers();
+  const chrome = browser(() => ({ answer: () => ready.promise }));
+  const { manager, info, states } = chrome.page();
+  t.after(() => manager.cancelAll());
+  const id = manager.startUpload(1n, upload);
+  await manager.waitForTransfer(id);
+  chrome.opened[0].emit(7, 'success');
+  await turn();
+  t.mock.timers.tick(1_100);
+  ready.resolve(new Response('saved', { status: 201 }));
+  await manager.waitForTransfer(id);
+  assert.deepEqual(states.map(s => s.state), [TransferStateCode.Queued, Running, TransferStateCode.Completed]);
+  assert.equal(info(id).statusCode, 201);
+});
 
 test('bad-status progress preserves the HTTP response status', async () => {
   const chrome = browser(() => ({ answer: () => new Response('unavailable', { status: 503 }) }));
@@ -76,6 +96,47 @@ test('a rejected post-attachment recheck leaves a healthy upload reporting progr
   assert.equal(reg.aborted, true);
   assert.equal(info(id).state, Cancelled);
 });
+
+for (const outcome of ['active', 'vanished', 'worker abort', 'cancel']) {
+  test('a transient recheck failure still follows an upload through ' + outcome, { timeout: 2500 }, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const chrome = browser();
+    const reg = registration(key, { answer: () => outcome === 'active' ? new Response() : new Promise(() => {}) });
+    chrome.regs.set(key, reg);
+    let lookups = 0;
+    chrome.backgroundFetch.get = async (id) => {
+      if (++lookups === 2) throw new Error('registration store temporarily unavailable');
+      return chrome.regs.get(id);
+    };
+    const { manager, info, states } = chrome.page();
+    t.after(() => manager.cancelAll());
+    const id = upload.transferId;
+    await manager.syncBackgroundTransfers(1n);
+    assert.equal(info(id).state, Running);
+    if (outcome === 'worker abort') {
+      chrome.regs.delete(key);
+      // The worker is the only signal while the retry clock is stopped.
+      await worker()(reg, 'abort');
+    } else if (outcome === 'cancel') {
+      manager.cancelTransfer(id);
+    } else if (outcome === 'vanished') {
+      chrome.regs.delete(key);
+    }
+    t.mock.timers.tick(1000);
+    await turn();
+    if (outcome === 'active') {
+      assert.equal(info(id).state, Running);
+      reg.emit(7, 'success');
+    }
+    t.mock.timers.tick(1000);
+    await turn();
+    const final = outcome === 'active' ? TransferStateCode.Completed : outcome === 'vanished' ? Failed : Cancelled;
+    assert.deepEqual(states.map(s => s.state), [Running, final]);
+    assert.equal(lookups, outcome === 'active' || outcome === 'vanished' ? 3 : 2);
+    await manager.waitForTransfer(id);
+    await assertReleased(key);
+  });
+}
 
 async function stalledRestore(t, download = false, onOpen) {
   const chrome = browser();
@@ -147,18 +208,45 @@ test('explicit cancellation after a conflicting deadline still reaches the origi
   assert.equal(chrome.calls.length, 1);
 });
 
-test('a restoring download rejects pause and a subsequent cancel reaches the browser', async (t) => {
-  const { manager, download, info, original, id, chrome, release } = await stalledRestore(t, true);
-  download(id);
-  await assert.rejects(manager.pauseTransfer(id), { code: HttpStatus.Unsupported });
-  assert.equal(info(id).state, TransferStateCode.Queued);
+for (const restart of [mode, { tag: 'Foreground' }]) {
+  test('a ' + restart.tag + ' restart rejects pause and cancels the browser download during restore', async (t) => {
+    const { manager, download, info, original, id, chrome, release } = await stalledRestore(t, true);
+    download(id, { mode: restart });
+    await assert.rejects(manager.pauseTransfer(id), { code: HttpStatus.Unsupported });
+    assert.equal(info(id).state, TransferStateCode.Queued);
+    manager.cancelTransfer(id);
+    release();
+    await manager.waitForTransfer(id);
+    await turn();
+    assert.equal(original.aborted, true);
+    assert.equal(info(id).state, Cancelled);
+    assert.equal(chrome.regs.size, 0);
+    assert.equal(chrome.calls.length, 1);
+  });
+}
+
+test('a late opening snapshot cannot invalidate an already issued pause token', async (t) => {
+  const chrome = browser();
+  const id = 'file';
+  const reg = registration(encodeFetchId('app', {
+    transferId: id, url, isUpload: false, destPath: id + '.bin', expectedSha256: null,
+  }));
+  chrome.regs.set(reg.id, reg);
+  const gate = Promise.withResolvers();
+  const { manager, download, info } = chrome.page({}, { serviceWorker: { getRegistration: () => gate.promise } });
+  t.after(() => manager.cancelAll());
+  // A timed download can pause in the page while worker discovery is still blocked.
+  download(id, { timeoutMs: 300 });
+  const token = await manager.pauseTransfer(id);
+  assert.ok(token);
+  gate.resolve({ active: {}, backgroundFetch: chrome.backgroundFetch });
+  await manager.syncBackgroundTransfers(1n);
+  assert.equal(info(id).state, TransferStateCode.Paused);
+  assert.deepEqual(await manager.pauseTransfer(id), token);
   manager.cancelTransfer(id);
-  release();
-  await manager.waitForTransfer(id);
   await turn();
-  assert.equal(original.aborted, true);
-  assert.equal(info(id).state, Cancelled);
-  assert.equal(chrome.calls.length, 1);
+  assert.equal(reg.aborted, true);
+  assert.equal(chrome.calls.length, 0);
 });
 
 test('a cancel on the timed-out ID upgrades pending cleanup without reopening the request', async (t) => {
@@ -171,6 +259,26 @@ test('a cancel on the timed-out ID upgrades pending cleanup without reopening th
   release();
   await turn();
   assert.equal(original.aborted, true);
+  assert.equal(info(id).errorMessage, 'timeout');
+});
+
+test('cancel still reaches the conflicting POST after deadline cleanup has finished', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { manager, info, original, id, chrome, release } = await stalledRestore(t);
+  manager.startUpload(1n, { ...upload, url: url + '/other', timeoutMs: 5 });
+  t.mock.timers.tick(5);
+  await manager.waitForTransfer(id);
+  release();
+  await manager.syncBackgroundTransfers(1n);
+  await turn();
+  t.mock.timers.tick(300);
+  assert.equal(info(id).errorMessage, 'timeout');
+  assert.equal(chrome.regs.get(key), original);
+  manager.cancelTransfer(id);
+  await turn();
+  assert.equal(original.aborted, true);
+  assert.equal(chrome.regs.size, 0);
+  assert.equal(chrome.calls.length, 1);
   assert.equal(info(id).errorMessage, 'timeout');
 });
 

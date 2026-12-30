@@ -37,9 +37,11 @@ export async function registerTransfer(manager, entry, plan, init, options) {
   const priorAbort = manager._pendingAborts.get(key);
   const opening = manager._restores.get(sessionId);
   const restore = opening?.pending;
-  entry.restoring = !!restore && !!options;
+  // Mode chooses a new transport. Either mode may be restarting a browser-owned ID.
+  entry.restoring = !!restore;
   const store = restore ? restore.then((snapshot) => {
-    entry.restoring = snapshot?.plans.has(transferId) ?? false;
+    // A late snapshot can only narrow ownership, never undo the finally below.
+    if (!snapshot?.plans.has(transferId)) entry.restoring = false;
     return snapshot?.bg;
   }) : manager.resolveBackgroundFetch();
   /** @type {Promise<BackgroundFetchRegistrationLike | null | undefined> | undefined} */
@@ -53,6 +55,9 @@ export async function registerTransfer(manager, entry, plan, init, options) {
   /** @param {boolean} explicit @param {Promise<string | false | undefined>} [previous] */
   const cancel = (explicit, previous) => {
     const request = lookup;
+    const paused = entry.info.state === TransferStateCode.Paused;
+    /** @type {(() => void) | undefined} */
+    let cancelConflict;
     const done = trackAbort(manager, sessionId, key, explicit, async () => {
       if (previous) {
         // Upgrade a deadline-only abort if it skipped a conflicting owner.
@@ -65,13 +70,15 @@ export async function registerTransfer(manager, entry, plan, init, options) {
       const bg = snapshot?.bg ?? (opening?.controller.signal.aborted
         ? await manager.resolveBackgroundFetch() : await store);
       if (!bg) return;
-      let target = explicit ? snapshot?.plans.get(transferId)?.id ?? id : id;
+      const original = snapshot?.plans.get(transferId);
+      if (paused && snapshot && !original) return;
+      let target = explicit ? original?.id ?? id : id;
       let reg = request && await request.catch(() => undefined);
       if (!reg) {
         reg = await bg.get(target);
-        if (!reg && explicit) {
-          const owner = (await backgroundPlans(bg, backgroundId)).get(transferId);
-          if (owner) {
+        if (!reg) {
+          const owner = explicit ? (await backgroundPlans(bg, backgroundId)).get(transferId) : original;
+          if (owner && (explicit || owner.id !== target)) {
             target = owner.id;
             reg = await bg.get(target);
           }
@@ -80,15 +87,21 @@ export async function registerTransfer(manager, entry, plan, init, options) {
       // A completed POST has already left the store. Only an explicit
       // cancellation authorizes replacing its exact opening snapshot.
       if (!reg) return explicit ? target : undefined;
-      if (reg.id !== id && !(explicit && backgroundId !== null &&
-          decodeFetchId(backgroundId, reg.id)?.transferId === transferId)) return;
+      if (reg.id !== id) {
+        if (backgroundId === null || decodeFetchId(backgroundId, reg.id)?.transferId !== transferId) return;
+        if (!explicit) {
+          // Keep the skipped handle, never a lookup that could abort a later reuse of the ID.
+          const conflict = reg;
+          cancelConflict = () => trackAbort(manager, sessionId, key, true, () => abortRegistration(bg, conflict));
+          return;
+        }
+      }
       return abortRegistration(bg, reg);
     });
     if (!explicit) {
-      // The timeout is already terminal locally. A cancel on that same ID
-      // can still widen cleanup until the browser has answered.
+      // An explicit cancel can arrive during cleanup or after it skipped a conflict.
       entry.cancelPending = () => cancel(true, done);
-      void done.then(() => { entry.cancelPending = undefined; });
+      void done.then(() => { if (entry.cancelPending) entry.cancelPending = cancelConflict; });
     }
   };
   entry.abortBackground = () => {
@@ -203,8 +216,10 @@ export async function registerTransfer(manager, entry, plan, init, options) {
   try {
     return await Promise.race([run(), interrupted]);
   } finally {
+    // A timed download can pause before worker discovery. Its token remains
+    // valid, but an explicit cancel must still reach a late browser owner.
+    if (!entry.bgReg && !(entry.pausing && entry.restoring)) entry.abortBackground = undefined;
     entry.restoring = false;
-    if (!entry.bgReg) entry.abortBackground = undefined;
     signal?.removeEventListener('abort', interrupt);
   }
 }

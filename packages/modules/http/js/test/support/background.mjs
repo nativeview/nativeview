@@ -119,6 +119,23 @@ export const backgroundScenarios = `
   window.stageRestore = async (action) => {
     const gate = Promise.withResolvers();
     const entered = Promise.withResolvers();
+    if (action === 'repeat pause') {
+      // Hold worker discovery for both the capabilities probe and session restore.
+      const owner = await load({ serviceWorker: { getRegistration: () => gate.promise } });
+      const sessionId = session({ backgroundSessionId: 'reports' }, owner);
+      const id = owner.client.startDownload(sessionId, {
+        ...transfer, transferId: 'stalled', mode: backgroundMode, url: location.origin + '/gate',
+        method: api.HttpMethod.Get, destPath: 'stalled.bin', expectedSha256: null,
+      });
+      const first = await owner.client.pauseTransfer(id);
+      const registration = await navigator.serviceWorker.ready;
+      const [key] = await registration.backgroundFetch.getIds();
+      gate.resolve(registration);
+      await owner.transfers.syncBackgroundTransfers(sessionId);
+      const second = await owner.client.pauseTransfer(id).then(text, failure);
+      owner.client.cancelTransfer(id);
+      return { key, first: text(first), second };
+    }
     window.releaseRestore = gate.resolve;
     const proto = BackgroundFetchManager.prototype;
     const list = proto.getIds;
@@ -130,17 +147,24 @@ export const backgroundScenarios = `
       return ids;
     };
     await openReports(false);
-    const id = submitReport('stalled', { path: action === 'deadline' ? '/other' : '/gate',
-      timeoutMs: action === 'deadline' ? 200 : 0, upload: action !== 'pause' });
+    const deadline = action === 'deadline' || action === 'late cancel';
+    const download = action.endsWith('pause');
+    const id = submitReport('stalled', { path: deadline ? '/other' : '/gate',
+      timeoutMs: deadline ? 5 : 0, upload: !download, foreground: action === 'foreground pause' });
     const [key] = await entered.promise;
-    if (action === 'deadline') {
+    if (deadline) {
       const timeout = await finishReport(id);
-      submitReport(id, { path: '/other' });
+      if (action === 'late cancel') {
+        gate.resolve();
+        await normal.transfers.syncBackgroundTransfers(sid);
+        await new Promise(resolve => setTimeout(resolve, 300));
+        if (!await reportRegistered(key)) throw new Error('deadline aborted the conflicting registration');
+      } else submitReport(id, { path: '/other' });
       cancelReport(id);
       gate.resolve();
       return { key, timeout };
     }
-    if (action === 'pause') {
+    if (download) {
       const pause = await client.pauseTransfer(id).then(() => null, failure);
       const before = reportInfo(id).state;
       cancelReport(id);

@@ -28,7 +28,7 @@ function send(port, message) {
 }
 
 /**
- * Ask about a retired handle only. A new fetch can reuse the same browser ID.
+ * Ask only while retirement is possible. A new fetch can reuse the same browser ID.
  * @param {string} id
  * @param {(reason: string) => void} receive
  */

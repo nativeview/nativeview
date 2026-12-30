@@ -8,9 +8,10 @@ import { cancelQuiet, checkedUrl } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { TransferStateCode } from './resume.js';
 
-// The worker retains records for five seconds. Leave time to read the
-// body after the browser has made response metadata available.
+// Only a vanished registration can leave us probing a record without
+// a terminal result. A confirmed response has no metadata deadline.
 const RECORD_PROBE_MS = 1_000;
+const RECHECK_DELAYS_MS = [50, 150, 450];
 
 /** @param {number} state */
 export const isFinished = (state) =>
@@ -122,13 +123,13 @@ export async function withResponse(id, read, signal) {
  * the response body. A late response still belongs to us and must be discarded.
  * @param {BackgroundFetchRegistrationLike} reg
  * @param {Promise<void>} released
+ * @param {string | undefined} reason
  * @returns {Promise<{response: Response, reason?: never} | {response?: never, reason: string}>}
  */
-function terminalRecord(reg, released) {
+function terminalRecord(reg, released, reason) {
   return new Promise((resolve) => {
     let settled = false;
     let missing = false;
-    let reason = reg.result === '' ? undefined : reg.failureReason || '';
     const unavailable = 'the browser no longer has the response';
     /** @param {Response} [response] */
     const finish = (response) => {
@@ -141,7 +142,7 @@ function terminalRecord(reg, released) {
       close?.();
       resolve(response ? { response } : { reason: reason || unavailable });
     };
-    const timer = setTimeout(finish, RECORD_PROBE_MS);
+    const timer = reason === undefined ? setTimeout(finish, RECORD_PROBE_MS) : undefined;
     const close = reason === undefined ? observeOutcome(reg.id, (outcome) => {
       reason = outcome;
       if (missing || (reason && reason !== 'bad-status')) finish();
@@ -200,9 +201,10 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
     if (reason === 'aborted') manager._setState(transferId, TransferStateCode.Cancelled);
     else manager._setState(transferId, TransferStateCode.Failed, null, reason);
   };
-  const settle = async () => {
+  /** @param {string | undefined} outcome */
+  const settle = async (outcome) => {
     try {
-      const { response, reason } = await terminalRecord(bgReg, released);
+      const { response, reason } = await terminalRecord(bgReg, released, outcome);
       if (!isCurrent()) {
         cancelQuiet(response?.body);
         return;
@@ -235,14 +237,20 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
     }
   };
 
-  const finish = () => {
+  /** @type {(() => void) | undefined} */
+  let stopChecking;
+  /** @param {string} [outcome] The worker can report a result before final progress. */
+  const finish = (outcome) => {
     if (!isCurrent()) return;
+    stopChecking?.();
     // Final progress can catch up while a stale handle is probing its record.
-    if (bgReg.result === 'failure' && bgReg.failureReason !== 'bad-status') {
-      fail(bgReg.failureReason || 'background fetch failed');
+    const reason = bgReg.result === 'success' ? '' : bgReg.result === 'failure'
+      ? bgReg.failureReason || 'background fetch failed' : outcome;
+    if (reason && reason !== 'bad-status') {
+      fail(reason);
     } else if (!settling) {
       settling = true;
-      attached.donePromise = settle();
+      attached.donePromise = settle(reason);
     }
   };
 
@@ -265,17 +273,42 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
   else if (isCurrent()) {
     // Chrome can retire the active registration between get() and listener
     // installation without updating this handle or delivering final progress.
-    const check = async () => {
-      try {
-        const active = await bg.get(bgReg.id);
+    /** @type {Promise<void>} */
+    const checked = new Promise((resolve) => {
+      let attempt = 0;
+      /** @type {ReturnType<typeof setTimeout> | undefined} */
+      let timer;
+      /** @type {(() => void) | undefined} */
+      let close;
+      stopChecking = () => {
+        stopChecking = undefined;
+        clearTimeout(timer);
+        close?.();
+        resolve();
+      };
+      void released.then(() => stopChecking?.());
+      const check = async () => {
+        if (!isCurrent()) return stopChecking?.();
+        let active;
+        try {
+          active = await bg.get(bgReg.id);
+        } catch {
+          if (!stopChecking) return;
+          if (bgReg.result !== '') return finish();
+          // Store failure is not evidence of retirement. Keep the worker
+          // listening even if the bounded retries exhaust their budget.
+          close ??= observeOutcome(bgReg.id, finish);
+          if (attempt < RECHECK_DELAYS_MS.length) timer = setTimeout(check, RECHECK_DELAYS_MS[attempt++]);
+          else resolve();
+          return;
+        }
+        if (!stopChecking) return;
         if (!active || bgReg.result !== '') finish();
-      } catch {
-        // An unavailable store says nothing about a live handle. Keep following progress.
-        if (bgReg.result !== '') finish();
-      }
-    };
-    const checked = check();
-    if (!settling) attached.donePromise = Promise.race([checked, released]);
+        else stopChecking();
+      };
+      void check();
+    });
+    if (!settling) attached.donePromise = checked;
   }
 }
 
