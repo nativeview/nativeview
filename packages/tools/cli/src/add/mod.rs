@@ -263,16 +263,16 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
     let mut crate_deps: BTreeSet<String> = BTreeSet::new();
     let mut ui_features: BTreeSet<String> = BTreeSet::new();
 
-    let custom_primitives = ui_cfg.primitives != DEFAULT_UI_PRIMITIVES;
     for resolved in &resolved_items {
         let item = &resolved.item;
+        let builtin = resolved.is_builtin.then_some(item.kind);
+        let primitives = primitives_path(&ui_cfg, ui_crate, builtin);
         for feat in &item.ui_features {
             ui_features.insert(feat.clone());
         }
         for dep in &item.crate_dependencies {
-            if custom_primitives && dep == "nativeview-primitives" {
-                let root = ui_cfg
-                    .primitives
+            if primitives != DEFAULT_UI_PRIMITIVES && dep == "nativeview-primitives" {
+                let root = primitives
                     .trim_start_matches("::")
                     .split("::")
                     .next()
@@ -302,10 +302,7 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
             if full.exists() && !args.force && !args.diff {
                 existing_paths.push(full.clone());
             }
-            let mut rendered = apply_ui_config_to_source(&file.content, &ui_cfg);
-            if resolved.is_builtin && ui_crate != DEFAULT_UI_CRATE {
-                rendered = rewrite_subcrates_for_ui_crate(&rendered, ui_crate);
-            }
+            let rendered = render_for_app(&file.content, &ui_cfg, ui_crate, builtin);
             this_item_files.push((full.clone(), rendered.clone()));
             targets.push((rel, full, rendered));
         }
@@ -436,25 +433,45 @@ fn report_update_issues(report: &AddReport) -> bool {
     failed
 }
 
-/// Applies `[ui].primitives` crate-path rewriting and optional `{{UI_PRESET}}` substitution to
-/// generated Rust source.
+/// Built-in components already depend on the UI crate, which re-exports its exact
+/// primitives version. Blocks and external registries keep their own dependencies.
+fn primitives_path<'a>(
+    ui: &'a UiSection,
+    ui_crate: &str,
+    builtin: Option<RegistryItemKind>,
+) -> &'a str {
+    if builtin == Some(RegistryItemKind::Component) && ui.primitives == DEFAULT_UI_PRIMITIVES {
+        match ui_crate {
+            DEFAULT_UI_CRATE => "nativeview_ui::primitives",
+            _ => "nativeview::primitives",
+        }
+    } else {
+        &ui.primitives
+    }
+}
+
+/// Apply the same app configuration to installs, Studio copies and three-way update bases.
+/// Resolve custom primitives before rewriting subcrates for the umbrella crate.
 #[doc(hidden)]
-pub fn apply_ui_config_to_source(source: &str, ui_cfg: &UiSection) -> String {
-    let mut out = if ui_cfg.primitives != DEFAULT_UI_PRIMITIVES {
-        rewrite_primitives_path(source, &ui_cfg.primitives)
+pub fn render_for_app(
+    source: &str,
+    ui: &UiSection,
+    ui_crate: &str,
+    builtin: Option<RegistryItemKind>,
+) -> String {
+    let primitives = primitives_path(ui, ui_crate, builtin);
+    let mut out = if primitives != DEFAULT_UI_PRIMITIVES && source.contains(DEFAULT_UI_PRIMITIVES) {
+        rewrite::rewrite_ident_path(source, DEFAULT_UI_PRIMITIVES, primitives)
     } else {
         source.to_owned()
     };
     if out.contains("{{UI_PRESET}}") {
-        out = out.replace("{{UI_PRESET}}", &ui_cfg.preset);
+        out = out.replace("{{UI_PRESET}}", &ui.preset);
+    }
+    if builtin.is_some() && ui_crate != DEFAULT_UI_CRATE {
+        out = rewrite_subcrates_for_ui_crate(&out, ui_crate);
     }
     out
-}
-
-/// Rewrites `nativeview_primitives::` module paths to `<custom_path>::` using `proc_macro2` token
-/// spans (preserving string literals, comments, and nested paths).
-fn rewrite_primitives_path(source: &str, custom_path: &str) -> String {
-    rewrite::rewrite_ident_path(source, "nativeview_primitives", custom_path)
 }
 
 fn write_file_checked(path: &Path, content: &str) -> Result<(), String> {

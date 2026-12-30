@@ -13,11 +13,55 @@ use nativeview_engine::devtools::{
 use nativeview_ui::source::COMPONENT_SOURCES;
 
 use super::RECIPE_SLOTS;
+use super::recipe_copy::variant_root;
 use super::tests::{
     line_col_of, mock_watch_loop, resolve_test_target_dir, run_cargo_check, workspace_root,
     write_fixture_cargo_toml,
 };
 use crate::source::{SharedSources, request_awaits_build_verify};
+
+/// Slider and RangeSlider both use SliderRecipe. Editing a local copy must select
+/// the component defined in that file, even when another control shares the recipe.
+#[test]
+fn adding_a_variant_to_an_installed_range_slider_uses_its_own_definition() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let ws = workspace_root();
+    write_fixture_cargo_toml(root, &ws, "nv-range-slider");
+    let args = crate::add::AddArgs {
+        components: vec!["range-slider".into()],
+        ..Default::default()
+    };
+    crate::add::run_add_in(&args, root).unwrap();
+    let lib = root.join("src/lib.rs");
+    fs::write(&lib, "pub mod ui;\n").unwrap();
+    let file = root.join("src/ui/range_slider.rs");
+    let original = fs::read_to_string(&file).unwrap();
+    let (line, col) = line_col_of(&original, "pub fn RangeSlider(");
+    let place = SourcePlace {
+        file: file.display().to_string(),
+        line,
+        col: col + "pub fn ".len() as u32,
+        ..SourcePlace::default()
+    };
+    let sources = SharedSources::with_library_roots(&[root.join("src")], &[ws.join("packages/framework/ui")]);
+    sources.lock().adopt_build([(&file.canonicalize().unwrap(), &original)]);
+    let watch = mock_watch_loop();
+    let response = sources.serve(
+        SourceRequest::Edit(SourceEdit {
+            place: place.clone(),
+            component: Some(place),
+            change: SourceChange::AddVariant { name: "Spotlight".into() },
+        }),
+        &watch,
+    );
+    assert!(matches!(response, DevToolsResponse::Source(_)), "{response:?}");
+    assert!(fs::read_to_string(&file).unwrap().contains("Spotlight"));
+    run_cargo_check(root, &ws);
+    let undo = sources.serve(SourceRequest::Undo, &watch);
+    assert!(matches!(undo, DevToolsResponse::Source(_)), "{undo:?}");
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+}
 
 #[test]
 fn h4_all_22_copyable_components_add_variant_and_compile_cleanly() {
@@ -115,17 +159,8 @@ nativeview-view = {{ path = "{view}" }}
         let fn_name = exports[0];
         let lib_content = fs::read_to_string(&lib_file_path).unwrap();
         let needle = format!("pub fn {fn_name}(");
-        let off = lib_content
-            .find(&needle)
-            .unwrap_or_else(|| panic!("could not find `{needle}` in {}", lib_file_path.display()));
-        let fn_ident_off = off + "pub fn ".len();
-        let line = lib_content[..fn_ident_off]
-            .bytes()
-            .filter(|&b| b == b'\n')
-            .count() as u32
-            + 1;
-        let line_start = lib_content[..fn_ident_off].rfind('\n').map_or(0, |i| i + 1);
-        let col = lib_content[line_start..fn_ident_off].chars().count() as u32 + 1;
+        let (line, col) = line_col_of(&lib_content, &needle);
+        let col = col + "pub fn ".len() as u32;
 
         let resp = sources.serve(
             SourceRequest::Edit(SourceEdit {
@@ -235,10 +270,7 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
         .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
-    let (l1, c1) = line_col_of(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
+    let (l1, c1) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let r1 = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {
@@ -260,18 +292,7 @@ pub fn SignalSkinApp(skin: LocalSignal<Skin>) -> impl View {
         "copy 1 failed: {r1:?}"
     );
 
-    let badge_start = controls_src.find("pub struct BadgeRecipe").unwrap();
-    let badge_off = badge_start
-        + controls_src[badge_start..]
-            .find("\"bg-primary border-primary\"")
-            .unwrap();
-    let l2 = controls_src[..badge_off]
-        .bytes()
-        .filter(|&b| b == b'\n')
-        .count() as u32
-        + 1;
-    let l2_start = controls_src[..badge_off].rfind('\n').map_or(0, |i| i + 1);
-    let c2 = controls_src[l2_start..badge_off].chars().count() as u32 + 1;
+    let (l2, c2) = variant_root(&controls_src, "BadgeRecipe", "Accent");
     let r2 = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {
@@ -405,10 +426,7 @@ fn h8_m4_m5_m6_and_recipe_slots_parity() {
     skew_sources
         .lock()
         .adopt_build([(&lib_canon, &lib_src.to_owned())]);
-    let (l, c) = line_col_of(
-        &controls_real,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
+    let (l, c) = variant_root(&controls_real, "ButtonRecipe", "Primary");
     let watch = mock_watch_loop();
     let skew_resp = skew_sources.serve(
         SourceRequest::Edit(SourceEdit {

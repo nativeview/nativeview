@@ -279,6 +279,26 @@ fn find_recipe_class_offset(src: &str, target: &RecipeClassAddress) -> Option<us
     found
 }
 
+/// Locate an editable variant slot by its recipe identity, independent of its current utilities.
+#[cfg(test)]
+pub(super) fn variant_root(src: &str, recipe: &str, variant: &str) -> (u32, u32) {
+    let tables = LexTables::tokenize(src).expect("recipe tokens");
+    let lex = tables.lex(src);
+    let mut position = None;
+    visit_recipe_literals(&lex, |name, address, start, _| {
+        if name == recipe
+            && let RecipeClassAddress::Variant { axis, arm, slot } = address
+            && axis == "variant"
+            && arm == variant
+            && slot.as_deref() == Some("root")
+        {
+            let at = lex.line_col(start);
+            assert!(position.replace((at.line, at.col)).is_none(), "ambiguous {recipe}::{variant}");
+        }
+    });
+    position.unwrap_or_else(|| panic!("missing {recipe}::{variant} root slot"))
+}
+
 fn visit_recipe_literals(
     lex: &Lex<'_>,
     mut on_lit: impl FnMut(&str, RecipeClassAddress, usize, usize),

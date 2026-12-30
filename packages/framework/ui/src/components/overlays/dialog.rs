@@ -42,7 +42,7 @@ use nativeview_primitives::focus::notify_focus_scope_restored;
 
 /// Where people tap with a finger, a dialog keeps the focus itself: its first field would open the on-screen keyboard over what
 /// the dialog says. A field that is the point of the dialog asks for the focus with `autofocus`.
-pub(crate) fn focus_stays_on_dialog() -> bool {
+pub fn focus_stays_on_dialog() -> bool {
     use_trait::<PointerKind>() == PointerKind::Coarse
 }
 

@@ -133,29 +133,9 @@ pub fn rewrite_subcrates_for_ui_crate(source: &str, target_crate: &str) -> Strin
     out
 }
 
-/// Renders one [`SourceFile`] of a `nativeview-ui` [`ComponentSource`] into editable user-crate
-/// Rust source using [`DEFAULT_UI_CRATE`] (`nativeview_ui`).
+/// Render the built-in registry source once. The app's primitive and umbrella paths
+/// are resolved together after the caller has loaded its UI configuration.
 pub fn render_ui_component_file(comp: &ComponentSource, file: &SourceFile) -> String {
-    render_ui_component_file_for_crate(comp, file, DEFAULT_UI_CRATE)
-}
-
-/// Renders one [`SourceFile`] of a `nativeview-ui` [`ComponentSource`] into editable user-crate
-/// Rust source targeting `target_crate` (e.g. `"nativeview_ui"` or `"nativeview::ui"`):
-/// 1. Strips crate-internal `#[cfg(test)]` items via `syn`.
-/// 2. Filters shared multi-component files (`forms.rs`, `overlays/mod.rs`) down to the requested
-///    component via `syn`.
-/// 3. Unwraps internal `#[cfg(feature = "...")]` attributes via `syn`.
-/// 4. Rewrites `crate::` -> `<target_crate>::` via `proc_macro2` token spans (preserving strings,
-///    comments, and `$crate::`).
-/// 5. On the primary file, embeds the editable `recipe! { pub struct <R> for
-///    <target_crate>::recipes::<R> { ... } }` override AND rewrites `match recipe_theme` calls so
-///    edits to the copied local recipe ALWAYS take effect under `None`, `ThemeProvider`, and
-///    `UiProvider` while still honoring active `skin` and `terminal` axes (C1).
-pub fn render_ui_component_file_for_crate(
-    comp: &ComponentSource,
-    file: &SourceFile,
-    target_crate: &str,
-) -> String {
     let mut src = file.content.to_owned();
 
     // 1. Strip crate-internal `#[cfg(test)]` / `#[cfg(all(test, ...))]` items.
@@ -174,22 +154,17 @@ pub fn render_ui_component_file_for_crate(
         src = rewrite_sidebar_sibling_imports(&src);
     }
 
-    // 5. Rewrite `crate::` -> `<target_crate>::` via `proc_macro2` token spans.
-    src = rewrite_crate_path(&src, target_crate);
+    // 5. Qualify internal paths before embedding a local recipe.
+    src = rewrite_crate_path(&src, DEFAULT_UI_CRATE);
 
     // 6. Embed the editable `recipe! { pub struct <R> for ... }` override on the primary file and
     //    rewire local resolution so user edits to the local recipe ALWAYS apply (C1).
     let is_primary = comp.files.first().is_some_and(|f| f.rel_path == file.rel_path);
     if is_primary && let Some(recipe_name) = comp.recipe_name {
-        src = embed_local_recipe(&src, recipe_name, target_crate);
+        src = embed_local_recipe(&src, recipe_name, DEFAULT_UI_CRATE);
     }
 
-    // 7. When targeting the umbrella `nativeview` crate (`nativeview::ui`), rewrite all
-    //    `nativeview_*` sub-crate paths to their `nativeview::*` re-exports so apps with ONLY
-    //    `nativeview = { features = ["core", "ui"] }` compile without extra sub-crate deps.
-    src = rewrite_subcrates_for_ui_crate(&src, target_crate);
-
-    // 8. Prepend a concise origin banner after any inner `//!` doc comments.
+    // 7. Prepend a concise origin banner after any inner `//!` doc comments.
     let banner = format!(
         "// Copied from `nativeview-ui` (`{}`) by `nv add`.\n",
         file.origin_path

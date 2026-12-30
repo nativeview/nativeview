@@ -12,7 +12,7 @@ use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::interaction::FocusModality;
 use nativeview_ui::prelude::*;
-use nativeview_view::{KeyedRemount, Text, view};
+use nativeview_view::{KeyedRemount, view};
 
 use crate::common::UiHarness;
 

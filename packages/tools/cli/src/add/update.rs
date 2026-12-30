@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use nativeview_ui::source::{COMPONENT_SOURCES, UI_CRATE_VERSION};
+use nativeview_ui::source::UI_CRATE_VERSION;
 
 use crate::manifest::{CopiedItemKind, CopiedItemOrigin, NvManifest, UiSection};
 
@@ -18,14 +18,10 @@ use super::origin::{
     upsert_copied_origin_in_toml, write_base_snapshot,
 };
 use super::recipe_embed::render_standalone_recipe_file;
-use super::recipes::{find_recipe, RecipeSource};
+use super::recipes::find_builtin_item;
 use super::registry::resolve_items_topological_with_source;
-use super::rewrite::rewrite_block_local_deps;
-use super::transform::{
-    detect_ui_crate_from_cargo_toml, render_ui_component_file_for_crate,
-    rewrite_subcrates_for_ui_crate,
-};
-use super::{apply_ui_config_to_source, AddArgs, AddReport, UpdateConflict};
+use super::transform::detect_ui_crate_from_cargo_toml;
+use super::{render_for_app, AddArgs, AddReport, UpdateConflict};
 
 /// One upstream file rendered for a three-way update.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,75 +467,36 @@ fn render_upstream_for_origin(
             .starts_with('@')
             .then(|| format!("{}/{}", origin.crate_name, origin.item))
     });
-    if let Some(spec) = third_party_spec {
-        let items =
-            resolve_items_topological_with_source(std::slice::from_ref(&spec), &ui_cfg.registries, project_root)?;
-        let target_item = items
+    let (item, version, builtin) = if let Some(spec) = third_party_spec {
+        let items = resolve_items_topological_with_source(
+            std::slice::from_ref(&spec),
+            &ui_cfg.registries,
+            project_root,
+        )?;
+        let item = items
             .into_iter()
             .find(|it| !it.is_builtin && it.spec.eq_ignore_ascii_case(&spec))
             .map(|r| r.item)
             .ok_or_else(|| format!("upstream registry item `{spec}` could not be resolved"))?;
-        let out = target_item
-            .files
-            .iter()
-            .map(|file| UpstreamFile {
-                rel_path: match_recorded_rel_path(origin, ui_cfg, &file.path),
-                content: apply_ui_config_to_source(&file.content, ui_cfg),
-            })
-            .collect();
-        return Ok((target_item.schema_version.to_string(), out));
-    }
-
-    // 2. Built-in `nativeview-ui` component (renders directly with recorded/detected `ui_crate`
-    //    so `nativeview::ui` umbrella apps never regress to `nativeview_ui`).
-    if origin.crate_name == "nativeview-ui"
-        && let Some(comp) = COMPONENT_SOURCES
-            .iter()
-            .find(|c| c.name.eq_ignore_ascii_case(&origin.item))
-    {
-        let out = comp
-            .files
-            .iter()
-            .map(|sf| {
-                let raw = render_ui_component_file_for_crate(comp, sf, ui_crate);
-                UpstreamFile {
-                    rel_path: match_recorded_rel_path(origin, ui_cfg, sf.rel_path),
-                    content: apply_ui_config_to_source(&raw, ui_cfg),
-                }
-            })
-            .collect();
-        return Ok((UI_CRATE_VERSION.to_owned(), out));
-    }
-
-    // 3. Built-in `nativeview-blocks` item (block / hook / theme / effect).
-    if let Some(recipe) = find_recipe(&origin.item) {
-        let out = match recipe.source {
-            RecipeSource::Ui(comp) => comp
-                .files
-                .iter()
-                .map(|sf| {
-                    let raw = render_ui_component_file_for_crate(comp, sf, ui_crate);
-                    UpstreamFile {
-                        rel_path: match_recorded_rel_path(origin, ui_cfg, sf.rel_path),
-                        content: apply_ui_config_to_source(&raw, ui_cfg),
-                    }
-                })
-                .collect(),
-            RecipeSource::Block(block) => {
-                let mut rendered =
-                    rewrite_block_local_deps(block.content, block.rel_path, block.registry_deps);
-                rendered = rewrite_subcrates_for_ui_crate(&rendered, ui_crate);
-                vec![UpstreamFile {
-                    rel_path: match_recorded_rel_path(origin, ui_cfg, block.rel_path),
-                    content: apply_ui_config_to_source(&rendered, ui_cfg),
-                }]
-            }
-        };
-        return Ok((UI_CRATE_VERSION.to_owned(), out));
-    }
-
-    Err(format!(
-        "upstream item `{}` (from `{}`) could not be resolved; verify `[ui.registries]` or `source` in nativeview.toml",
-        origin.item, origin.crate_name
-    ))
+        let version = item.schema_version.to_string();
+        (item, version, None)
+    } else {
+        let item = find_builtin_item(&origin.item).ok_or_else(|| {
+            format!(
+                "upstream item `{}` (from `{}`) could not be resolved; verify `[ui.registries]` or `source` in nativeview.toml",
+                origin.item, origin.crate_name
+            )
+        })?;
+        let kind = item.kind;
+        (item, UI_CRATE_VERSION.to_owned(), Some(kind))
+    };
+    let files = item
+        .files
+        .iter()
+        .map(|file| UpstreamFile {
+            rel_path: match_recorded_rel_path(origin, ui_cfg, &file.path),
+            content: render_for_app(&file.content, ui_cfg, ui_crate, builtin),
+        })
+        .collect();
+    Ok((version, files))
 }

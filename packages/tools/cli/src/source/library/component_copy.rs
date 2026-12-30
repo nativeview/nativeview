@@ -10,12 +10,12 @@ use nativeview_edit::{Document, StepOp, enclosing_component};
 use nativeview_engine::devtools::{SourceChange, SourceEdit, SourcePlace};
 use nativeview_ui::source::{COMPONENT_SOURCES, ComponentSource, UI_CRATE_VERSION};
 
-use crate::add::apply_ui_config_to_source;
 use crate::add::origin::{
     base_hash_hex, build_copied_origin_full, copied_key_for_item, upsert_copied_origin_in_toml,
 };
+use crate::add::render_for_app;
 use crate::add::rewrite::local_component_exports;
-use crate::add::transform::{DEFAULT_UI_CRATE, render_ui_component_file_for_crate};
+use crate::add::transform::{DEFAULT_UI_CRATE, render_ui_component_file};
 use crate::add::update_mod_rs;
 use crate::manifest::CopiedItemKind;
 
@@ -180,9 +180,11 @@ fn copy_component_and_apply(
     // 3. Render every file using the exact shared `nv add` rendering pipeline.
     let mut rendered_files: Vec<(PathBuf, String, String, String)> = Vec::new();
     for sf in comp.files {
-        let rendered = apply_ui_config_to_source(
-            &render_ui_component_file_for_crate(comp, sf, ui_crate),
+        let rendered = render_for_app(
+            &render_ui_component_file(comp, sf),
             &ui_cfg,
+            ui_crate,
+            Some(CopiedItemKind::Component),
         );
         let full = canonicalize_preserving_missing(&ui_dir.join(sf.rel_path));
         if full.exists() || sources.project.contains(&full) {

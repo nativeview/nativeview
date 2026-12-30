@@ -87,7 +87,13 @@ pub fn AlertDialog(
         .unwrap_or(&base_id)
         .to_owned();
 
+    // Keep the recipe inputs on the public component. Read traits when the shell resolves a slot.
+    let recipe_props = move |destructive| AlertDialogRecipeProps {
+        compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
+        destructive,
+    };
     let mut shell = AlertDialogShell::builder()
+        .recipe_props(recipe_props)
         .open(open_copy)
         .title(title.into_copy())
         .description(desc_copy)
@@ -148,7 +154,8 @@ pub fn AlertDialog(
 
 #[component]
 #[allow(clippy::too_many_arguments)]
-fn AlertDialogShell(
+fn AlertDialogShell<F: Fn(bool) -> AlertDialogRecipeProps + Copy + 'static>(
+    recipe_props: F,
     open: CopyProp<bool>,
     title: CopyProp<Cow<'static, str>>,
     description: CopyProp<Option<Cow<'static, str>>>,
@@ -180,10 +187,7 @@ fn AlertDialogShell(
     } = slots;
 
     let resolve_slots = move || {
-        let props = AlertDialogRecipeProps {
-            compact: matches!(use_trait::<SizeClass>(), SizeClass::Compact),
-            destructive: destructive.get(),
-        };
+        let props = recipe_props(destructive.get());
         match recipe_theme {
             Some(sig) => sig.with(|rt| rt.resolve_alert_dialog(&props)),
             None => AlertDialogRecipe.resolve_slots(&props),

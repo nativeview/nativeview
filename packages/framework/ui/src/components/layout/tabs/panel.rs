@@ -7,10 +7,10 @@ use nativeview_view::{
     AriaProps, ChildrenFn, Node, OptProp, OptTextProp, Prop, Show, View, component, table_effect,
 };
 
+use super::{TabsContext, TabsRecipeProps, resolve_tabs_slots};
 use crate::components::interactive::InteractionProps;
 use crate::focus::Orientation;
-use crate::parts::{TabsContext, resolve_tabs_slots};
-use crate::recipes::{TabsRecipeProps, merge_slot_and_class, try_use_recipe_theme};
+use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
 
 /// Content panel paired with a [`super::TabTrigger`] (`accessibilityRole="tabpanel"`, `aria-labelledby`).
 #[component]

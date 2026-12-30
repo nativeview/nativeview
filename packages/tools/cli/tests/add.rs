@@ -414,6 +414,34 @@ Authorization = "Bearer ${NV_TEST_REG_TOKEN}"
 }
 
 #[test]
+fn copied_button_uses_the_apps_primitives_on_install_and_update() {
+    for (dependency, config, expected) in [
+        ("nativeview-ui", "", "nativeview_ui::primitives"),
+        ("nativeview", "", "nativeview::primitives"),
+        ("nativeview-ui", "primitives = 'crate::controls'", "crate::controls"),
+        ("nativeview", "primitives = 'crate::controls'", "crate::controls"),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let cargo = format!("[dependencies]\n{dependency} = '0.2'\n");
+        fs::write(root.join("Cargo.toml"), &cargo).unwrap();
+        fs::write(root.join("nativeview.toml"), format!("[ui]\n{config}\n")).unwrap();
+        let mut args = AddArgs { components: vec!["button".into()], ..AddArgs::default() };
+        let report = run_add_in(&args, root).unwrap();
+        assert!(!report.crate_dependencies.iter().any(|d| d == "nativeview-primitives"));
+        let path = root.join("src/ui/button.rs");
+        let installed = fs::read_to_string(&path).unwrap();
+        assert!(installed.contains(&format!("use {expected}::")), "{installed}");
+
+        args.update = true;
+        let update = run_add_in(&args, root).unwrap();
+        assert!(update.update_errors.is_empty() && update.conflicts.is_empty(), "{update:?}");
+        assert_eq!(fs::read_to_string(path).unwrap(), installed);
+        assert_eq!(fs::read_to_string(root.join("Cargo.toml")).unwrap(), cargo);
+    }
+}
+
+#[test]
 fn manifest_wires_custom_primitives_path_and_preset_into_generated_files() {
     let tmp = TempDir::new().expect("tempdir");
     fs::write(

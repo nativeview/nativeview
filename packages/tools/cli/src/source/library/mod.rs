@@ -151,7 +151,6 @@ const NON_COPYABLE_UI_COMPONENTS: &[(&str, Option<&str>)] = &[
     ("FormView", None),
     ("SplitPane", None),
     ("ToastProvider", None),
-    ("RangeSlider", Some("SliderRecipe")),
 ];
 
 pub(crate) fn non_copyable_extra_component(name: &str) -> Option<Option<&'static str>> {

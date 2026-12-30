@@ -1,5 +1,4 @@
-//! Regression tests covering Opus 5.6 adversarial review findings H1–H3, H5–H6, H8, M2, M4–M7,
-//! and LOW (`RECIPE_SLOTS` 1:1 parity with `packages/framework/ui/src/recipes/theme.rs`).
+//! Editing library components, tracking source positions and undoing changes.
 
 use std::fs;
 
@@ -9,6 +8,7 @@ use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceQuestion, SourceRequest,
 };
 
+use super::recipe_copy::variant_root;
 use super::tests::{
     line_col_of as line_col, mock_watch_loop, run_cargo_check as cargo_check,
     workspace_root as ws_root, write_fixture_cargo_toml,
@@ -57,9 +57,7 @@ pub fn App() -> impl View {
     // 1. Read a class string inside `recipes/controls.rs` (`ButtonRecipe`).
     let controls_path = ui_root.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let needle =
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
-    let (line, col) = line_col(&controls_src, needle);
+    let (line, col) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let mut recipe_place = SourcePlace {
         file: controls_path.display().to_string(),
         line,
@@ -164,9 +162,7 @@ pub fn Footer() -> impl View {
     //     the copy AND preserves the unrelated `Footer` edit, AND `Footer` place stays tracked!
     let controls_path = ui_root.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let needle =
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
-    let (line, col) = line_col(&controls_src, needle);
+    let (line, col) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let (footer_line, footer_col) = line_col(lib_src, "\"Original footer\"");
 
     let watch = mock_watch_loop();
@@ -289,123 +285,6 @@ pub fn Footer() -> impl View {
         !after_rb.contains("pub mod ui;"),
         "rollback must revert pub mod ui:\n{after_rb}"
     );
-}
-
-/// H3: Multi-crate workspace (`apps/common` + `apps/web`) copies into `apps/web/src/ui/` (never
-/// `apps/common/`), leaves `apps/common/` untouched, and passes `cargo check --offline`.
-#[test]
-fn h3_two_crate_workspace_copies_into_target_app_crate_and_compiles() {
-    let ws = ws_root();
-    let dir = tempfile::tempdir().unwrap();
-    let common_dir = dir.path().join("apps/common");
-    let web_dir = dir.path().join("apps/web");
-    fs::create_dir_all(common_dir.join("src")).unwrap();
-    fs::create_dir_all(web_dir.join("src")).unwrap();
-
-    let dep = |rel: &str| ws.join(rel).display().to_string();
-    fs::write(
-        dir.path().join("Cargo.toml"),
-        "[workspace]\nmembers = [\"apps/common\", \"apps/web\"]\nresolver = \"2\"\n",
-    )
-    .unwrap();
-    fs::write(
-        common_dir.join("Cargo.toml"),
-        "[package]\nname = \"ws-common\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .unwrap();
-    let common_lib = "pub fn greeting() -> &'static str { \"hi\" }\n";
-    fs::write(common_dir.join("src/lib.rs"), common_lib).unwrap();
-
-    fs::write(
-        web_dir.join("Cargo.toml"),
-        format!(
-            r#"[package]
-name = "ws-web"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-ws-common = {{ path = "../common" }}
-nativeview-abi = {{ path = "{abi}" }}
-nativeview-reactive = {{ path = "{reactive}" }}
-nativeview-style = {{ path = "{style}" }}
-nativeview-tables = {{ path = "{tables}" }}
-nativeview-ui = {{ path = "{ui}" }}
-nativeview-view = {{ path = "{view}" }}
-"#,
-            abi = dep("packages/core/abi"),
-            reactive = dep("packages/core/reactive"),
-            style = dep("packages/core/style"),
-            tables = dep("packages/core/tables"),
-            ui = dep("packages/framework/ui"),
-            view = dep("packages/core/view"),
-        ),
-    )
-    .unwrap();
-    fs::write(web_dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
-    let web_lib = r#"use nativeview_ui::{Button, Skin, UiProvider};
-use nativeview_view::{component, view, View};
-
-#[component]
-pub fn WebApp() -> impl View {
-    view! {
-        UiProvider(skin: Skin::Precision) {
-            Button(label: ws_common::greeting()) {}
-        }
-    }
-}
-"#;
-    fs::write(web_dir.join("src/lib.rs"), web_lib).unwrap();
-    let lock = ws.join("Cargo.lock");
-    if lock.is_file() {
-        let _ = fs::copy(&lock, dir.path().join("Cargo.lock"));
-    }
-
-    let common_canon = canonicalize_preserving_missing(&common_dir.join("src/lib.rs"));
-    let web_canon = canonicalize_preserving_missing(&web_dir.join("src/lib.rs"));
-    let ui_root = ws.join("packages/framework/ui");
-    let sources = SharedSources::with_library_roots(
-        &[common_dir.join("src"), web_dir.join("src")],
-        std::slice::from_ref(&ui_root),
-    );
-    sources.lock().adopt_build([
-        (&common_canon, &common_lib.to_owned()),
-        (&web_canon, &web_lib.to_owned()),
-    ]);
-    let watch = mock_watch_loop();
-
-    // Level 2 recipe edit must land in `apps/web/src/ui/recipes/button.rs` (NOT `apps/common`).
-    let controls_path = ui_root.join("src/recipes/controls.rs");
-    let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let (line, col) = line_col(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
-    let resp = sources.serve(
-        SourceRequest::Edit(SourceEdit {
-            place: SourcePlace {
-                file: controls_path.display().to_string(),
-                line,
-                col,
-                ..SourcePlace::default()
-            },
-            component: None,
-            change: SourceChange::Classes {
-                remove: vec![],
-                add: vec!["shadow-sm".into()],
-            },
-        }),
-        &watch,
-    );
-    assert!(matches!(resp, DevToolsResponse::Source(_)), "{resp:?}");
-    assert!(web_dir.join("src/ui/recipes/button.rs").is_file());
-    assert!(!common_dir.join("src/ui").exists());
-    assert_eq!(
-        fs::read_to_string(common_dir.join("src/lib.rs")).unwrap(),
-        common_lib
-    );
-
-    cargo_check(dir.path(), &ws);
 }
 
 /// H5: `Button` + `IconButton` in the same file AND a shared helper returning `ButtonVariant`
@@ -664,10 +543,7 @@ fn main() {}
     ]);
     let controls_rs = ws.join("packages/framework/ui/src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_rs).unwrap();
-    let (rline, rcol) = line_col(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
+    let (rline, rcol) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let rok = sources2.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {

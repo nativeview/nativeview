@@ -25,6 +25,11 @@ use crate::source::{Sources, component_name_at_call};
 /// (relying on the generated `IntoProp` impl for `Button`) and qualify the switched call site.
 const OTHER_BUTTON_VARIANT_CONSUMERS: &[&str] = &["IconButton", "NativeButton", "FormSubmitButton"];
 
+fn primary_export(comp: &ComponentSource) -> Option<&'static str> {
+    let (_, exports) = crate::add::rewrite::local_component_exports(comp.name);
+    exports.first().copied()
+}
+
 /// Checks whether `edit` (`AddVariant`) targets an ALREADY-copied component in `sources.project`
 /// whose embedded `recipe!` still uses `for <ui_crate>::recipes::<R>`, and if so opens its closed
 /// enum + adds `variant_name` in one atomic `Project::apply_step`.
@@ -36,9 +41,13 @@ pub(super) fn try_open_existing_copied_component(
     let (def_path, call_site) = resolve_local_def_target(sources, edit)?;
     let def_text = sources.project.document(&def_path)?.text().to_owned();
     let (recipe_name, target_crate) = find_for_library_recipe(&def_text)?;
+    // A recipe can style several components. Only its local definition can identify the copy.
     let comp = COMPONENT_SOURCES
         .iter()
-        .find(|c| c.recipe_name == Some(recipe_name.as_str()))?;
+        .filter(|c| c.recipe_name == Some(recipe_name.as_str()))
+        .find(|c| {
+            primary_export(c).is_some_and(|name| nativeview_edit::component(&def_text, name).is_some())
+        })?;
 
     let app_root = detect_app_root_for(sources, Some(&def_path))?;
     let ui_crate = if target_crate.is_empty() {
@@ -222,8 +231,7 @@ pub(super) fn open_copied_component_and_add_variant(
         .expect("tracked def")
         .text()
         .to_owned();
-    let (_, exports) = crate::add::rewrite::local_component_exports(comp.name);
-    let comp_fn_name = exports.first().copied().ok_or_else(|| {
+    let comp_fn_name = primary_export(comp).ok_or_else(|| {
         format!(
             "cannot determine component function name for `{}`",
             comp.name

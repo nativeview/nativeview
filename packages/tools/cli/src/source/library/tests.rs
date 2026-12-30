@@ -5,6 +5,8 @@
 //! 3. Clean refusals for `Sheet`, `Slider`, and apps with existing `with_*_recipe` / `extend_*`
 //!    overrides (reporting exact `file:line`).
 
+mod workspaces;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -14,17 +16,14 @@ use nativeview_engine::devtools::{
     DevToolsResponse, SourceChange, SourceEdit, SourcePlace, SourceQuestion, SourceRequest,
 };
 
+use super::recipe_copy::variant_root;
 use crate::dev::control::WatchTrigger;
 use crate::manifest::NvManifest;
 use crate::source::{SharedSources, Show};
 
 pub(super) fn workspace_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(|p| p.parent())
-        .and_then(|p| p.parent())
+    nativeview_cargo::find_workspace_root(Path::new(env!("CARGO_MANIFEST_DIR")))
         .expect("workspace root")
-        .to_path_buf()
 }
 
 pub(super) fn resolve_test_target_dir(ws_root: &Path) -> PathBuf {
@@ -65,18 +64,11 @@ pub(super) fn mock_watch_loop() -> crossbeam_channel::Sender<WatchTrigger> {
     tx
 }
 
-pub(super) fn write_fixture_cargo_toml(dir: &Path, ws_root: &Path, pkg_name: &str) {
+/// A direct UI app can copy components without declaring a second primitives dependency.
+fn direct_ui_dependencies(ws_root: &Path) -> String {
     let dep = |rel: &str| ws_root.join(rel).display().to_string();
-    let toml = format!(
-        r#"[workspace]
-
-[package]
-name = "{pkg_name}"
-version = "0.1.0"
-edition = "2024"
-
-[dependencies]
-nativeview-abi = {{ path = "{abi}" }}
+    format!(
+        r#"nativeview-abi = {{ path = "{abi}" }}
 nativeview-reactive = {{ path = "{reactive}" }}
 nativeview-style = {{ path = "{style}" }}
 nativeview-tables = {{ path = "{tables}" }}
@@ -89,6 +81,21 @@ nativeview-view = {{ path = "{view}" }}
         tables = dep("packages/core/tables"),
         ui = dep("packages/framework/ui"),
         view = dep("packages/core/view"),
+    )
+}
+
+pub(super) fn write_fixture_cargo_toml(dir: &Path, ws_root: &Path, pkg_name: &str) {
+    let toml = format!(
+        r#"[workspace]
+
+[package]
+name = "{pkg_name}"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+{}"#,
+        direct_ui_dependencies(ws_root),
     );
     fs::write(dir.join("Cargo.toml"), toml).expect("write Cargo.toml");
     let lock_src = ws_root.join("Cargo.lock");
@@ -123,6 +130,15 @@ pub(super) fn line_col_of(src: &str, needle: &str) -> (u32, u32) {
     (line, col)
 }
 
+/// Watch the app's source while keeping the UI library read-only.
+fn watch_app(dir: &Path, ui: &Path, source: &str) -> (PathBuf, SharedSources) {
+    let path = dir.join("src/lib.rs");
+    fs::write(&path, source).unwrap();
+    let sources = SharedSources::with_library_roots(&[dir.join("src")], &[ui.to_owned()]);
+    sources.lock().adopt_build([(&path.canonicalize().unwrap(), &source.to_owned())]);
+    (path, sources)
+}
+
 #[test]
 fn level2_recipe_copy_via_for_wires_provider_compiles_and_undoes_atomically() {
     let ws_root = workspace_root();
@@ -144,26 +160,13 @@ pub fn App() -> impl View {
     }
 }
 "#;
-    let lib_path = dir.path().join("src/lib.rs");
-    fs::write(&lib_path, lib_src).unwrap();
-    let lib_canon = lib_path.canonicalize().unwrap();
-
-    // Watch ONLY `fixture/src`; register `packages/framework/ui` as a read-only non-watched dep!
     let ui_crate_dir = ws_root.join("packages/framework/ui");
-    let sources = SharedSources::with_library_roots(
-        &[dir.path().join("src")],
-        std::slice::from_ref(&ui_crate_dir),
-    );
-    sources
-        .lock()
-        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    let (lib_path, sources) = watch_app(dir.path(), &ui_crate_dir, lib_src);
 
     // Locate `ButtonRecipe`'s Primary root class string inside `packages/framework/ui/src/recipes/controls.rs`.
     let controls_path = ui_crate_dir.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let target_lit =
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"";
-    let (line, col) = line_col_of(&controls_src, target_lit);
+    let (line, col) = variant_root(&controls_src, "ButtonRecipe", "Primary");
 
     let triggers = mock_watch_loop();
     let edit = SourceEdit {
@@ -312,18 +315,8 @@ pub fn App() -> impl View {
     }
 }
 "#;
-    let lib_path = dir.path().join("src/lib.rs");
-    fs::write(&lib_path, lib_src).unwrap();
-    let lib_canon = lib_path.canonicalize().unwrap();
-
     let ui_crate_dir = ws_root.join("packages/framework/ui");
-    let sources = SharedSources::with_library_roots(
-        &[dir.path().join("src")],
-        std::slice::from_ref(&ui_crate_dir),
-    );
-    sources
-        .lock()
-        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    let (lib_path, sources) = watch_app(dir.path(), &ui_crate_dir, lib_src);
 
     let triggers = mock_watch_loop();
     let (btn_line, btn_col) = line_col_of(lib_src, "Button(variant:");
@@ -477,7 +470,6 @@ pub fn App() -> impl View {
 #[test]
 fn refuses_non_copyable_sheet_slider_and_existing_recipe_overrides_with_file_and_line() {
     let ws_root = workspace_root();
-    let ui_crate_dir = ws_root.join("packages/framework/ui");
     let dir = tempfile::tempdir().expect("tempdir");
     fs::create_dir_all(dir.path().join("src")).unwrap();
     fs::write(
@@ -503,17 +495,8 @@ pub fn App() -> impl View {
     }
 }
 "#;
-    let lib_path = dir.path().join("src/lib.rs");
-    fs::write(&lib_path, lib_src).unwrap();
-    let lib_canon = lib_path.canonicalize().unwrap();
-
-    let sources = SharedSources::with_library_roots(
-        &[dir.path().join("src")],
-        std::slice::from_ref(&ui_crate_dir),
-    );
-    sources
-        .lock()
-        .adopt_build([(&lib_canon, &lib_src.to_owned())]);
+    let ui_crate_dir = ws_root.join("packages/framework/ui");
+    let (lib_path, sources) = watch_app(dir.path(), &ui_crate_dir, lib_src);
     let triggers = mock_watch_loop();
 
     // 1. Refusal for `Sheet`
@@ -571,10 +554,7 @@ pub fn App() -> impl View {
     // 3. Refusal for Level-2 ButtonRecipe edit when `.with_button_recipe(...)` exists (line 7)
     let controls_path = ui_crate_dir.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let (btn_rec_l, btn_rec_c) = line_col_of(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
+    let (btn_rec_l, btn_rec_c) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let btn_rec_resp = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {
@@ -602,7 +582,7 @@ pub fn App() -> impl View {
     }
 
     // 4. Refusal for Level-2 BadgeRecipe edit when `.extend_badge(...)` exists (line 8)
-    let (badge_rec_l, badge_rec_c) = line_col_of(&controls_src, "\"bg-subtle border-border\"");
+    let (badge_rec_l, badge_rec_c) = variant_root(&controls_src, "BadgeRecipe", "Neutral");
     let badge_rec_resp = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {

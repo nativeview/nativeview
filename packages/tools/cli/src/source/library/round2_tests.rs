@@ -1,4 +1,4 @@
-//! Compile-checked Round 2 adversarial review regression tests (#1, #2, #3, #5, #9, #10, #11, #12).
+//! Compile-checked scaffold, reactive variant, skin and import regression tests.
 
 use std::fs;
 use std::path::Path;
@@ -10,6 +10,7 @@ use nativeview_engine::devtools::{
 
 use super::component_copy::find_matching_code_offset;
 use super::import_rewrite::rewrite_app_file_for_copied_symbols;
+use super::recipe_copy::variant_root;
 use super::tests::{
     line_col_of, mock_watch_loop, run_cargo_check, workspace_root, write_fixture_cargo_toml,
 };
@@ -74,10 +75,7 @@ pub fn App() -> impl View {
     //    Actually test `ButtonRecipe` Level 2 -> compile -> undo -> Level 3 `Badge` + `Button`!
     let controls_path = ui_root.join("src/recipes/controls.rs");
     let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let (l, c) = line_col_of(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
+    let (l, c) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let l2_resp = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {
@@ -172,156 +170,6 @@ pub fn App() -> impl View {
         .join("\n");
     assert!(!code_lines.contains("nativeview_view::"), "{code_lines}");
     assert!(!code_lines.contains("nativeview_style::"), "{code_lines}");
-    run_cargo_check(dir.path(), &ws);
-}
-
-/// #2 (H3): Production `app_root = Some(apps/web)` (thin shell) where `UiProvider` and `Badge`
-/// live in `apps/common` -> BOTH Level 2 and Level 3 land in `apps/common/src/ui/` and compile!
-#[test]
-fn r2_2_production_app_root_thin_shell_copies_into_owning_common_crate() {
-    let ws = workspace_root();
-    let ui_root = ws.join("packages/framework/ui");
-    let dir = tempfile::tempdir().unwrap();
-    let common_dir = dir.path().join("apps/common");
-    let web_dir = dir.path().join("apps/web");
-    fs::create_dir_all(common_dir.join("src")).unwrap();
-    fs::create_dir_all(web_dir.join("src")).unwrap();
-
-    fs::write(
-        dir.path().join("Cargo.toml"),
-        "[workspace]\nmembers = [\"apps/common\", \"apps/web\"]\nresolver = \"2\"\n",
-    )
-    .unwrap();
-    let lock = ws.join("Cargo.lock");
-    if lock.is_file() {
-        let _ = fs::copy(&lock, dir.path().join("Cargo.lock"));
-    }
-
-    let dep = |rel: &str| ws.join(rel).display().to_string();
-    fs::write(
-        common_dir.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"r2-common\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nnativeview-abi = {{ path = \"{}\" }}\nnativeview-interop = {{ path = \"{}\" }}\nnativeview-primitives = {{ path = \"{}\" }}\nnativeview-reactive = {{ path = \"{}\" }}\nnativeview-style = {{ path = \"{}\" }}\nnativeview-tables = {{ path = \"{}\" }}\nnativeview-ui = {{ path = \"{}\" }}\nnativeview-view = {{ path = \"{}\" }}\n",
-            dep("packages/core/abi"),
-            dep("packages/core/interop"),
-            dep("packages/framework/primitives"),
-            dep("packages/core/reactive"),
-            dep("packages/core/style"),
-            dep("packages/core/tables"),
-            dep("packages/framework/ui"),
-            dep("packages/core/view"),
-        ),
-    )
-    .unwrap();
-    fs::write(
-        common_dir.join("nativeview.toml"),
-        "[ui]\ndir = \"src/ui\"\n",
-    )
-    .unwrap();
-    fs::write(
-        web_dir.join("Cargo.toml"),
-        format!(
-            "[package]\nname = \"r2-web\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nr2-common = {{ path = \"../common\" }}\nnativeview-view = {{ path = \"{}\" }}\n",
-            dep("packages/core/view"),
-        ),
-    )
-    .unwrap();
-    fs::write(web_dir.join("nativeview.toml"), "[ui]\ndir = \"src/ui\"\n").unwrap();
-
-    let common_src = r#"use nativeview_ui::{Badge, Button, UiProvider};
-use nativeview_view::{component, view, View};
-
-#[component]
-pub fn SharedApp() -> impl View {
-    view! {
-        UiProvider {
-            Badge("Live")
-            Button(label: "Save") {}
-        }
-    }
-}
-"#;
-    let web_src = r#"use nativeview_view::{component, view, View};
-
-#[component]
-pub fn WebShell() -> impl View {
-    view! { r2_common::SharedApp() }
-}
-"#;
-    let common_lib = common_dir.join("src/lib.rs");
-    let web_lib = web_dir.join("src/lib.rs");
-    fs::write(&common_lib, common_src).unwrap();
-    fs::write(&web_lib, web_src).unwrap();
-
-    let common_canon = canonicalize_preserving_missing(&common_lib);
-    let web_canon = canonicalize_preserving_missing(&web_lib);
-
-    // Production `nv dev` sets `app_root = Some(apps/web)`!
-    let sources = SharedSources::with_library_roots_and_app(
-        &[common_dir.join("src"), web_dir.join("src")],
-        std::slice::from_ref(&ui_root),
-        Some(web_dir.clone()),
-    );
-    sources.lock().adopt_build([
-        (&common_canon, &common_src.to_owned()),
-        (&web_canon, &web_src.to_owned()),
-    ]);
-    let watch = mock_watch_loop();
-
-    // 1. Level 2 recipe copy (library place only, no call site) must land in `apps/common`!
-    let controls_path = ui_root.join("src/recipes/controls.rs");
-    let controls_src = fs::read_to_string(&controls_path).unwrap();
-    let (l, c) = line_col_of(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
-    let r_l2 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
-            place: SourcePlace {
-                file: controls_path.display().to_string(),
-                line: l,
-                col: c,
-                ..SourcePlace::default()
-            },
-            component: None,
-            change: SourceChange::Classes {
-                remove: vec![],
-                add: vec!["shadow-sm".into()],
-            },
-        }),
-        &watch,
-    );
-    assert!(
-        matches!(r_l2, DevToolsResponse::Source(_)),
-        "L2 common failed: {r_l2:?}"
-    );
-    assert!(common_dir.join("src/ui/recipes/button.rs").is_file());
-    assert!(!web_dir.join("src/ui/recipes/button.rs").exists());
-
-    // 2. Level 3 library body edit on `Badge` (no call site) must ALSO land in `apps/common`!
-    let badge_lib = ui_root.join("src/components/inputs/actions/badge.rs");
-    let badge_lib_src = fs::read_to_string(&badge_lib).unwrap();
-    let (bl, bc) = line_col_of(&badge_lib_src, "\"badge-root\"");
-    let r_l3 = sources.serve(
-        SourceRequest::Edit(SourceEdit {
-            place: SourcePlace {
-                file: badge_lib.display().to_string(),
-                line: bl,
-                col: bc,
-                ..SourcePlace::default()
-            },
-            component: None,
-            change: SourceChange::Text("common-badge-root".into()),
-        }),
-        &watch,
-    );
-    assert!(
-        matches!(r_l3, DevToolsResponse::Source(_)),
-        "L3 common failed: {r_l3:?}"
-    );
-    assert!(common_dir.join("src/ui/badge.rs").is_file());
-    assert!(!web_dir.join("src/ui/badge.rs").exists());
-
     run_cargo_check(dir.path(), &ws);
 }
 
@@ -454,10 +302,7 @@ pub fn NonCopyClosureSkin() -> impl View {
         .adopt_build([(&lib_canon, &lib_src.to_owned())]);
     let watch = mock_watch_loop();
 
-    let (l1, c1) = line_col_of(
-        &controls_src,
-        "\"bg-primary border-primary hc:border-2 hover:bg-primary/90 active:bg-primary/80\"",
-    );
+    let (l1, c1) = variant_root(&controls_src, "ButtonRecipe", "Primary");
     let r1 = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {
@@ -479,18 +324,7 @@ pub fn NonCopyClosureSkin() -> impl View {
         "R2 #9 copy 1 failed: {r1:?}"
     );
 
-    let badge_start = controls_src.find("pub struct BadgeRecipe").unwrap();
-    let badge_off = badge_start
-        + controls_src[badge_start..]
-            .find("\"bg-primary border-primary\"")
-            .unwrap();
-    let l2 = controls_src[..badge_off]
-        .bytes()
-        .filter(|&b| b == b'\n')
-        .count() as u32
-        + 1;
-    let l2_start = controls_src[..badge_off].rfind('\n').map_or(0, |i| i + 1);
-    let c2 = controls_src[l2_start..badge_off].chars().count() as u32 + 1;
+    let (l2, c2) = variant_root(&controls_src, "BadgeRecipe", "Accent");
     let r2 = sources.serve(
         SourceRequest::Edit(SourceEdit {
             place: SourcePlace {

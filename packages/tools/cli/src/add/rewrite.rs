@@ -279,6 +279,7 @@ pub fn local_component_exports(dep: &str) -> (&'static str, &'static [&'static s
         "switch" => ("switch", &["Switch"]),
         "radio_group" | "radio-group" => ("radio_group", &["RadioGroup"]),
         "slider" => ("slider", &["Slider"]),
+        "range_slider" | "range-slider" => ("range_slider", &["RangeSlider"]),
         "collapsible" => ("collapsible", &["Collapsible"]),
         "accordion" => ("accordion", &["Accordion", "AccordionItem", "Disclosure"]),
         "tabs" => ("tabs", &["TabsRoot", "TabList", "TabTrigger", "TabPanel"]),
