@@ -125,7 +125,7 @@ fn column(sheet: Sheet, slot: RecycledCell, field: Rc<Field>, is_first: bool) ->
         .child(
             Icon::builder().icon(cell::icon(&field)).size(|| IconSize::Px(use_theme().scaled_control_px(14.0))).build(),
         )
-        .child(Text(name.clone()).style(|| TypedStyle::new().min_width_px(0.0).max_lines(1)))
+        .child(Text(name.clone()).style(shared::one_line))
         .child(KeyedRemount::new(
             move || sorted.get(),
             |sorted: &Option<(Order, Option<usize>)>| {

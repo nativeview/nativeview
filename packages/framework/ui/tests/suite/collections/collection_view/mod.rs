@@ -234,11 +234,15 @@ impl Sheet {
 
     /// Moves a pointer to a place on the surface. The node is the one that hears of it.
     fn pointer(&mut self, id: &str, event: InteractionEvent, x: f32, y: f32, flags: EventFlags) {
+        self.one_pointer(1, id, event, x, y, flags);
+    }
+
+    fn one_pointer(&mut self, pointer_id: u32, id: &str, event: InteractionEvent, x: f32, y: f32, flags: EventFlags) {
         let node = self.node(id);
         self.send(|batch, at| {
             let buttons = u16::from(event != InteractionEvent::PointerUp);
             batch.push_pointer(PointerEventInput {
-                pointer_id: 1, buttons, pointer_type: 0, flags,
+                pointer_id, buttons, pointer_type: 0, flags,
                 ..PointerEventInput::at(SurfaceId::ROOT, node, at, event, x, y)
             });
         });

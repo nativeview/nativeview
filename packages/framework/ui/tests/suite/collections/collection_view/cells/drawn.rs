@@ -116,6 +116,49 @@ fn a_long_tag_leaves_room_for_the_number() {
     assert!(sheet.width_of(cell) <= 140.5, "{}", sheet.width_of(cell));
 }
 
+/// How wide the name of a tag in the first record is.
+fn width_of_tag(sheet: &Sheet, name: &str) -> f32 {
+    let store = sheet.surface.store();
+    let mut nodes = vec![sheet.node("deals-cell-0-1")];
+    while let Some(node) = nodes.pop() {
+        if store.try_row::<TextContent>(node).is_some_and(|row| row.text() == name) {
+            return sheet.width_of(node);
+        }
+        nodes.extend_from_slice(store.children(node));
+    }
+    panic!("the tag is there");
+}
+
+/// A name that wraps would end after a word, look as if it had room, and make the cell go back and forth.
+#[test]
+fn a_tag_of_several_words_ends_where_the_room_ends() {
+    for (names, scale) in [(["Annual Enterprise", "Q4"], 1.0), (["Harbour and Sons Ltd", "A"], 1.0), (["Annual Enterprise", "A"], 2.0)] {
+        let of = |width: f32| {
+            let columns = vec![Column::new("tags").width(width)];
+            let schema = schema_of(FieldType::choices(names));
+            let mut sheet = drawn(Theme::LIGHT.with_text_scale(scale), schema, columns, seeing(&["title", "tags", "amount"]));
+            sheet.set("a", "tags", many(&names));
+            sheet
+        };
+        let whole = width_of_tag(&of(800.0), names[0]);
+        let mut before = None;
+        for width in (90..500).step_by(5) {
+            let mut sheet = of(width as f32);
+            let first = (number(&sheet), width_of_tag(&sheet, names[0]));
+            for _ in 0..3 {
+                sheet.frame();
+            }
+            assert_eq!((number(&sheet), width_of_tag(&sheet, names[0])), first, "{names:?} {width}");
+            // It takes all of the room that is added, until it is whole.
+            if let Some(before) = before {
+                assert!(first.1 >= whole.min(before + 4.0_f32) - 0.5, "{names:?} {width}: {first:?} after {before} of {whole}");
+            }
+            before = Some(first.1);
+        }
+        assert_eq!(before, Some(whole));
+    }
+}
+
 /// The number takes its room only from where it stands.
 #[test]
 fn a_tag_is_whole_where_all_have_room() {
@@ -125,17 +168,7 @@ fn a_tag_is_whole_where_all_have_room() {
         sheet.set("a", "tags", many(&["Enterprise", "Q4"]));
         sheet
     };
-    let width = |sheet: &Sheet| {
-        let store = sheet.surface.store();
-        let mut nodes = vec![sheet.node("deals-cell-0-1")];
-        while let Some(node) = nodes.pop() {
-            if store.try_row::<TextContent>(node).is_some_and(|row| row.text() == "Enterprise") {
-                return sheet.width_of(node);
-            }
-            nodes.extend_from_slice(store.children(node));
-        }
-        panic!("the tag is there");
-    };
+    let width = |sheet: &Sheet| width_of_tag(sheet, "Enterprise");
     let whole = width(&of(600.0));
     let mut was_whole = false;
     for step in 100..240 {

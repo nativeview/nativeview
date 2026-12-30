@@ -1,12 +1,14 @@
 //! The editor of dates and times: a field to type in, with a calendar below it.
 
+use std::rc::Rc;
+
 use nativeview_abi::InteractionEvent;
 use nativeview_collection_view::prelude::FieldType;
 use nativeview_i18n::{CalendarDate, NameWidth};
 use nativeview_query::EntityValue;
 use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, create_effect, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_view::{IntoTextProp, Node, Show, View};
+use nativeview_view::{EventListener, IntoTextProp, Node, Show, View};
 
 use super::text::date;
 use super::{cover, input, is_edited, takes_focus};
@@ -18,6 +20,15 @@ use crate::components::date_picker_state::{DatePickerAction, DatePickerState};
 
 /// How far a finger moves at most in a tap, in logical pixels.
 const TAP: f32 = nativeview_abi::runtime::TOUCH_SLOP_DP as f32;
+
+/// A finger on the field, and where it went down.
+#[derive(Clone, Copy, PartialEq)]
+struct Finger {
+    id: u32,
+    x: f32,
+    y: f32,
+    is_up: bool,
+}
 
 /// The day that is meant by the text in the editor.
 fn meant(cell: &CellContext, text: &str) -> Option<CalendarDate> {
@@ -112,23 +123,25 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         }
     };
     let has_focus = LocalSignal::new(takes_focus(table));
-    // Where a finger is on the field. It brings the focus when it goes up, and browsers close the calendar before that.
-    let pressed = LocalSignal::new(None::<(f32, f32)>);
+    // A tap brings the focus after the finger has gone up, and the calendar can close before that.
+    let finger = LocalSignal::new(None::<Finger>);
     let field = input::field(frame, cell.clone(), &id, has_focus, key, leave.clone());
-    // A finger that has moved is no tap, so it brings no focus.
-    let release = {
+    // A finger that has moved or goes on to scroll is no tap, so it brings no focus.
+    let lift: EventListener = Rc::new({
         let leave = leave.clone();
-        move |x: f32, y: f32| {
-            let Some((from_x, from_y)) = untrack(|| pressed.get()) else { return };
-            if (x - from_x).hypot(y - from_y) <= TAP {
+        move |cx| {
+            let event = cx.event();
+            let Some(down) = untrack(|| finger.get()).filter(|down| !down.is_up && down.id == event.pointer_id()) else {
                 return;
-            }
-            pressed.set(None);
-            if !untrack(|| has_focus.get() || calendar.with(DatePickerState::is_open)) {
+            };
+            let is_near = (event.x() - down.x).hypot(event.y() - down.y) <= TAP;
+            let is_tap = event.interaction() == Some(InteractionEvent::PointerUp) && is_near;
+            finger.set(is_tap.then_some(Finger { is_up: true, ..down }));
+            if !is_tap && !untrack(|| has_focus.get() || calendar.with(DatePickerState::is_open)) {
                 leave();
             }
         }
-    };
+    });
 
     let callbacks = CalendarCallbacks {
         on_prev: Callback::new(move |()| calendar.with_mut(DatePickerState::prev_month)),
@@ -141,7 +154,7 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
         // The edit goes on as long as the field has the focus.
         on_close: Callback::new(move |()| {
             calendar.with_mut(DatePickerState::close);
-            if !untrack(|| has_focus.get() || pressed.get().is_some()) {
+            if !untrack(|| has_focus.get() || finger.get().is_some()) {
                 leave();
             }
         }),
@@ -176,10 +189,14 @@ pub(super) fn editor(frame: CollectionFrame, cell: CellContext, anchor: &str) ->
             Node::new()
                 .debug_id(trigger)
                 .on_pointer(InteractionEvent::PointerDown, move |cx| {
-                    pressed.set(Some((cx.event().x(), cx.event().y())));
+                    let event = cx.event();
+                    let is_first = untrack(|| finger.get()).is_none_or(|finger| finger.is_up);
+                    if is_first && event.pointer_button() == 0 {
+                        finger.set(Some(Finger { id: event.pointer_id(), x: event.x(), y: event.y(), is_up: false }));
+                    }
                 })
-                .on_pointer(InteractionEvent::PointerUp, move |cx| release(cx.event().x(), cx.event().y()))
-                .on_pointer(InteractionEvent::PointerCancel, move |_| pressed.set(None))
+                .on_pointer(InteractionEvent::PointerUp, { let lift = Rc::clone(&lift); move |cx| lift(cx) })
+                .on_pointer(InteractionEvent::PointerCancel, move |cx| lift(cx))
                 .style(|| TypedStyle::new().width_pct(100.0).height_pct(100.0).min_width_px(0.0))
                 .child(field),
         )

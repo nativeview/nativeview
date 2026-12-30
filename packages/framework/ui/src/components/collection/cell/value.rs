@@ -13,7 +13,7 @@ use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show,
 use super::color::{color, tint, wash};
 use super::several::several;
 use super::text::{group_name, group_text, name, text};
-use crate::components::collection::parts::reach;
+use crate::components::collection::parts::{one_line, reach};
 use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 use crate::components::primitives::avatar::Avatar;
 use crate::components::primitives::icon::{Icon, IconSource};
@@ -106,10 +106,6 @@ fn title(frame: CollectionFrame, cell: CellContext) -> impl View {
 /// A text that steps back where it stands for something that is missing.
 fn title_or_quiet(text: impl Fn() -> String + 'static, is_missing: Memo<bool>) -> impl View {
     Text(text).style(move || if is_missing.get() { one_line().color(use_theme().text.tertiary) } else { one_line() })
-}
-
-pub(crate) fn one_line() -> TypedStyle {
-    TypedStyle::new().min_width_px(0.0).max_lines(1)
 }
 
 /// The height of an option. Without a part of a pixel, it is the same wherever the option is.

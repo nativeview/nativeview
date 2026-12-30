@@ -223,10 +223,52 @@ fn a_tap_on_a_date_goes_on_with_the_keyboard() {
     close(&mut phone, DAYS);
     assert!(!phone.is_editing());
 
-    // A finger that goes on to scroll brings no focus.
+    // A finger that goes on to scroll brings no focus. The calendar closes before that or after.
+    for is_closed_first in [true, false] {
+        phone.tap(0, 0);
+        press(&mut phone, InteractionEvent::PointerDown);
+        if is_closed_first {
+            close(&mut phone, DAYS);
+            assert!(phone.is_editing());
+        }
+        press(&mut phone, InteractionEvent::PointerCancel);
+        if !is_closed_first {
+            assert!(phone.is_editing());
+            close(&mut phone, DAYS);
+        }
+        assert!(!phone.is_editing(), "{is_closed_first}");
+    }
+}
+
+#[test]
+fn only_the_finger_that_went_down_first_counts() {
+    let mut phone = phone();
+    let up = InteractionEvent::PointerUp;
     phone.tap(0, 0);
-    press(&mut phone, InteractionEvent::PointerDown);
-    press(&mut phone, InteractionEvent::PointerCancel);
+    phone.one_pointer(1, DAY, InteractionEvent::PointerDown, 10.0, 10.0, EventFlags::EMPTY);
+    close(&mut phone, DAYS);
+    phone.one_pointer(2, DAY, InteractionEvent::PointerDown, 80.0, 10.0, EventFlags::EMPTY);
+    phone.one_pointer(2, DAY, up, 80.0, 60.0, EventFlags::EMPTY);
+    assert!(phone.is_editing(), "the first one is still there");
+    phone.one_pointer(1, DAY, up, 12.0, 10.0, EventFlags::EMPTY);
+    assert!(phone.is_editing(), "it was a tap, so the focus comes");
+    phone.focus(DAY);
+    phone.blur(DAY);
+    assert!(!phone.is_editing());
+
+    // After a tap, another one counts.
+    phone.tap(0, 0);
+    phone.one_pointer(1, DAY, InteractionEvent::PointerDown, 10.0, 10.0, EventFlags::EMPTY);
+    phone.one_pointer(1, DAY, up, 10.0, 10.0, EventFlags::EMPTY);
+    phone.one_pointer(3, DAY, InteractionEvent::PointerDown, 10.0, 10.0, EventFlags::EMPTY);
+    close(&mut phone, DAYS);
+    phone.one_pointer(3, DAY, up, 10.0, 60.0, EventFlags::EMPTY);
+    assert!(!phone.is_editing());
+
+    // The other buttons of a mouse bring no focus.
+    phone.tap(0, 0);
+    let second = EventFlags::EMPTY.with_pointer_button(2);
+    phone.pointer(DAY, InteractionEvent::PointerDown, 10.0, 10.0, second);
     close(&mut phone, DAYS);
     assert!(!phone.is_editing());
 }

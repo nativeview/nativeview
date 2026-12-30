@@ -6,7 +6,7 @@ use nativeview_query::EntityValue;
 use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_style::color::composite;
-use nativeview_tables::tables::{AriaRole, CursorKind};
+use nativeview_tables::tables::{AriaRole, CursorKind, WhiteSpace};
 use nativeview_tables::{StylePatchExt, TextAlign};
 use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View, use_style_env};
 
@@ -155,9 +155,15 @@ pub(super) fn total(frame: CollectionFrame, field: &Field, aggregate: Aggregate,
     if aggregate == Aggregate::Sum { value } else { frame.say(Phrase::Total { aggregate, value: &value }) }
 }
 
+/// Text in one line. If there is not enough room, it takes all there is, and ends in dots.
+pub(super) fn one_line() -> TypedStyle {
+    // A line that wraps would end after the last word that has room.
+    TypedStyle::new().min_width_px(0.0).max_lines(1).white_space(WhiteSpace::NoWrap)
+}
+
 /// Text that says less than what is beside it.
 pub(super) fn quiet() -> TypedStyle {
-    TypedStyle::new().color(use_theme().text.secondary).font_weight(400).min_width_px(0.0).max_lines(1)
+    one_line().color(use_theme().text.secondary).font_weight(400)
 }
 
 /// What a collection without records says, and how to change that. `top` is what stands above it, and `add` adds one.

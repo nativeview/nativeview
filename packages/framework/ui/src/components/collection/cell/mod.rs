@@ -11,7 +11,7 @@ mod value;
 
 pub(crate) use icon::icon;
 pub(crate) use text::{Words, group_name, text};
-pub(crate) use value::{content, heading, one_line};
+pub(crate) use value::{content, heading};
 
 use nativeview_abi::{FlexAlign, InteractionEvent, ValidatedEvent};
 use nativeview_collection_view::prelude::{Field, FieldType, UseTable};

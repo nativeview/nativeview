@@ -129,11 +129,11 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
             })
         })
     });
-    // If only the first one can be seen, it leaves room for the number. The others are there because there is room.
-    let most = Memo::new(move || {
+    // How wide the first one can be, if it is the only one that can be seen. The others are there because there is room.
+    let most = move || {
         let is_alone = shown.get() == Some(1) && keys.with(Vec::len) > 1;
         is_alone.then(|| (room.with(|room| room.line) - GAP - number.get()).max(0.0))
-    });
+    };
     // As high as one of them alone. For a record, that depends on the font.
     let height = Memo::new(move || {
         let highest = keys.with(|keys| {
@@ -173,10 +173,14 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
             let view = entry(frame, &field, &key.0);
             Node::new()
                 .style(move || {
+                    // A line that is as wide as what is in it wants the same width with the number as without. So the number
+                    // takes its room from the one before it, and none from the line.
+                    let number = if more.get().is_some() { GAP + number.get() } else { 0.0 };
                     TypedStyle::new()
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .gap(GAP)
+                        .margin_inline_end(-number)
                         .height_px(height.get())
                         .min_width_px(0.0)
                         .max_width_pct(100.0)
@@ -184,16 +188,10 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                 })
                 .child(
                     Node::new()
-                        .style(move || {
-                            let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0);
-                            match most.get().filter(|_| at.get() == 0) {
-                                Some(most) => style.flex_shrink(0.0).max_width_px(most),
-                                None => style.max_width_pct(100.0),
-                            }
-                        })
+                        .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0))
                         .on_resize(move |cx| {
                             let size = Size { width: cx.event().width(), height: cx.event().height() };
-                            let most = untrack(|| most.get().filter(|_| at.get() == 0));
+                            let most = untrack(|| most().filter(|_| at.get() == 0));
                             let size = untrack(|| room.with(|room| room.whole(&key, size, most)));
                             if untrack(|| room.with(|room| room.size(&key))) != Some(size) {
                                 room.with_mut(|room| room.measure(&key, size));
@@ -205,9 +203,9 @@ fn line(frame: CollectionFrame, field: Field, keys: Memo<Vec<Key>>) -> impl View
                     Text(move || format!("+{}", more.get().unwrap_or(0)))
                         // Screen readers read the ones that cannot be seen.
                         .aria(AriaProps::new().hidden(true))
-                        .style(|| {
+                        .style(move || {
                             let theme = use_theme();
-                            let style = TypedStyle::new().flex_shrink(0.0).max_lines(1).tabular_nums();
+                            let style = TypedStyle::new().width_px(number.get()).flex_shrink(0.0).max_lines(1).tabular_nums();
                             style.color(theme.text.secondary).font_size(theme.typography.caption.size).font_weight(500)
                         })
                 }))

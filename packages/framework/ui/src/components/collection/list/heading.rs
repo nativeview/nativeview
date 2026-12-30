@@ -166,7 +166,7 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
 
 fn quiet() -> TypedStyle {
     let theme = use_theme();
-    TypedStyle::new().color(theme.text.secondary).font_weight(450).tabular_nums().min_width_px(0.0).max_lines(1)
+    parts::one_line().color(theme.text.secondary).font_weight(450).tabular_nums()
 }
 
 /// The totals that the view asks for, in the order in which a heading shows them.

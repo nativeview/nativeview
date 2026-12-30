@@ -224,22 +224,30 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
         Some(field) => title(list, cell(field), line).into_any_view(),
         None => {
             let record = record.clone();
-            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(cell::one_line).into_any_view()
+            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(parts::one_line).into_any_view()
         }
     };
     let more: Vec<_> = fields.more.iter().map(cell).collect();
-    let has_more = Memo::new({
+    // How many of them say something.
+    let filled = Memo::new({
         let more = more.clone();
-        move || more.iter().any(|cell| !fields::is_empty(frame, cell))
+        move || more.iter().filter(|cell| !fields::is_empty(frame, cell)).count()
     });
     let first = Node::new()
         .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).min_width_px(0.0))
         .child(Node::new().style(|| TypedStyle::new().flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0).font_weight(550)).child(title))
         .child(fields.end.as_ref().map(|field| value(list, cell(field), |style| style.max_width_pct(50.0))));
-    let second = Show::new(move || has_more.get(), move || {
+    let second = Show::new(move || filled.get() > 0, move || {
         let mut more = more.clone();
         // Of several, the last has its place at the end, also where the others are empty.
         let last = if more.len() > 1 { more.pop() } else { None };
+        let field = move |cell: CellContext, is_last: bool| {
+            let (shrink, most) = yielding(&cell.field.kind, is_last);
+            // One that has the line for itself takes all of it.
+            value(list, cell, move |style| {
+                style.flex_shrink(shrink).max_width_pct(if filled.get() > 1 { most } else { 100.0 })
+            })
+        };
         let row = Node::new()
             .style(|| {
                 let theme = use_theme();
@@ -252,24 +260,11 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
                     .color(theme.text.secondary)
                     .font_size(theme.typography.ui.size)
             })
-            .children(more.into_iter().map(|cell| {
-                // Names can end in dots, so they give way first. A single option is short, and a date says nothing if it is
-                // cut.
-                let (shrink, most) = match cell.field.kind {
-                    FieldType::Choice { many: false, .. } => (1.0, 50.0),
-                    FieldType::Date | FieldType::DateTime => (0.0, 100.0),
-                    _ => (NAME_SHRINK, 100.0),
-                };
-                value(list, cell, move |style| style.flex_shrink(shrink).max_width_pct(most)).into_any_view()
-            }).collect::<Vec<_>>());
+            .children(more.into_iter().map(|cell| field(cell, false).into_any_view()).collect::<Vec<_>>());
         let Some(last) = last else { return row };
-        let (shrink, most) = match last.field.kind {
-            FieldType::Date | FieldType::DateTime => (0.0, 100.0),
-            _ => (NAME_SHRINK, 45.0),
-        };
         // What is left of the line. It has no gap of its own.
         row.child(Node::new().style(|| TypedStyle::new().flex_grow(1.0).flex_basis_px(0.0).margin_inline_start(-GAP)))
-            .child(value(list, last, move |style| style.flex_shrink(shrink).max_width_pct(most)))
+            .child(field(last, true))
     });
     (
         check,
@@ -278,6 +273,18 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
             .child(first)
             .child(second),
     )
+}
+
+/// How much sooner than others a field in the second line gets shorter, and how much of the line it takes at most, in percent.
+fn yielding(kind: &FieldType, is_last: bool) -> (f32, f32) {
+    match kind {
+        // Half a date says nothing.
+        FieldType::Date | FieldType::DateTime => (0.0, 100.0),
+        // A single option is short.
+        FieldType::Choice { many: false, .. } => (1.0, 50.0),
+        // Names can end in dots, so they give way first.
+        _ => (NAME_SHRINK, if is_last { 50.0 } else { 100.0 }),
+    }
 }
 
 /// A value, or nothing if there is none, so that it leaves no gap.
@@ -315,7 +322,7 @@ fn title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
         .child(KeyedRemount::new(move || is_missing.get(), move |is_missing: &bool| {
             if *is_missing {
                 let says = Text(move || frame.say(Phrase::Untitled));
-                says.style(|| cell::one_line().color(use_theme().text.tertiary)).into_any_view()
+                says.style(|| parts::one_line().color(use_theme().text.tertiary)).into_any_view()
             } else {
                 cell::content(frame, cell.clone())
             }
@@ -376,7 +383,7 @@ pub(super) fn end(list: List) -> impl View {
                     }
                 })
                 .child(parts::line_icon(parts::PLUS, 16.0))
-                .child(Text(move || frame.say(Phrase::New)).style(cell::one_line))
+                .child(Text(move || frame.say(Phrase::New)).style(parts::one_line))
         }),
         Show::new(move || list.end.get().room > 0.0, move || {
             Node::new()

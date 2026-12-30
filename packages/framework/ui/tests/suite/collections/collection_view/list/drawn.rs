@@ -119,6 +119,60 @@ fn a_very_short_tag_takes_nothing_from_the_one_before_it() {
     }
 }
 
+/// The line of the tags is only as wide as they are. So one that is cut must not make it narrower with every frame.
+#[test]
+fn a_tag_that_is_cut_keeps_its_place_in_the_line() {
+    let names = ["Enterprise Renewal Account", "Q4"];
+    let schema = Schema::new("deals", vec![Field::new("title", FieldType::Text), Field::new("owner", FieldType::Text), Field::new("tags", FieldType::choices(names))]);
+    let schema = schema.unwrap();
+    for scale in [1.0, 1.5, 2.0] {
+        let mut before = 0.0;
+        for width in (280..=440).step_by(8) {
+            let mut phone = drawn(width as f32, Theme::LIGHT.with_text_scale(scale), "en-US", schema.clone(), seeing(&["title", "owner", "tags"]));
+            set(&mut phone, "a", "owner", text("Bartholomew Featherstonehaugh"));
+            set(&mut phone, "a", "tags", EntityValue::List(names.iter().map(|tag| text(tag)).collect()));
+            phone.catch_up();
+            let first = phone.text_rect(0, names[0]);
+            for _ in 0..8 {
+                phone.frame();
+            }
+            assert_eq!(phone.text_rect(0, names[0]), first, "{scale} {width}");
+            assert!(first.width >= before - 0.5 && first.width > 40.0, "{scale} {width}: {first:?} after {before}");
+            before = first.width;
+        }
+    }
+}
+
+/// An option takes the whole second line if nothing else is in it, and a name beside it gets shorter first.
+#[test]
+fn an_option_is_not_cut_while_there_is_room() {
+    let stage = "Waiting for the lawyers";
+    let schema = Schema::new("deals", vec![
+        Field::new("title", FieldType::Text),
+        Field::new("owner", FieldType::Text),
+        Field::new("stage", FieldType::choice([stage, "won"])),
+    ]);
+    let schema = schema.unwrap();
+    let on = |width: f32, scale: f32, fields: &[&str], owner: &str| {
+        let mut phone = drawn(width, Theme::LIGHT.with_text_scale(scale), "en-US", schema.clone(), seeing(fields));
+        set(&mut phone, "a", "stage", text(stage));
+        set(&mut phone, "a", "owner", text(owner));
+        phone.catch_up();
+        phone.text_rect(0, stage).width
+    };
+    for scale in [1.0, 2.0] {
+        let whole = on(1200.0, scale, &["title", "stage"], "");
+        for fields in [&["title", "stage"][..], &["title", "owner", "stage"], &["title", "stage", "owner"]] {
+            let width = on(340.0, scale, fields, "");
+            assert!(width >= whole.min(340.0 * 0.7), "{scale} {fields:?}: {width} of {whole}");
+        }
+    }
+    let whole = on(1200.0, 1.0, &["title", "stage"], "");
+    for fields in [["title", "owner", "stage"], ["title", "stage", "owner"]] {
+        assert_eq!(on(420.0, 1.0, &fields, "Bartholomew Featherstonehaugh"), whole, "{fields:?}");
+    }
+}
+
 /// A date is whole, with a time or without, and what stands beside it is not covered.
 #[test]
 fn a_date_with_a_time_is_whole_and_covers_nothing() {
