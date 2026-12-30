@@ -389,6 +389,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
                 if !sw.can_present() || matches!(sw.presenter, WindowPresenter::Vacant) {
+                    sw.mark_deferred_redraw();
                     sw.session.app_mut().ack_presented_frame();
                 } else {
                     sw.request_redraw();

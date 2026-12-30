@@ -286,5 +286,6 @@ impl<A: crate::DesktopApp> crate::session::DesktopSession<A> {
         self.a11y_needs_full_sync = false;
         self.last_frame_bytes.clear();
         let _ = self.report_host_environment();
+        self.app.apply_initial_viewport(self.surface_id, self.viewport);
     }
 }

@@ -82,6 +82,22 @@ pub fn scale_change_extent(current_physical: (u32, u32), session_physical: (u32,
     }
 }
 
+/// Applies the initial OS window physical extent and HiDPI scale on window spawn.
+/// When either physical dimension is zero (e.g. minimized or deferred configure), preserves the
+/// initial logical viewport and updates only the scale factor instead of collapsing to `1x1`.
+pub(crate) fn apply_initial_window_size<A: DesktopApp>(
+    session: &mut DesktopSession<A>,
+    physical_size: (u32, u32),
+    scale: f32,
+) -> Result<(), DesktopHostError> {
+    let (w, h) = physical_size;
+    if w > 0 && h > 0 {
+        session.resize(w, h, scale)
+    } else {
+        session.set_scale_factor(scale)
+    }
+}
+
 /// Window-independent half of a size/scale change: session layout, per-surface scale + theme
 /// broadcast, and window-manager / host bridge bounds update.
 pub fn apply_physical_size<A: DesktopApp>(
@@ -92,6 +108,9 @@ pub fn apply_physical_size<A: DesktopApp>(
     extent: Extent,
     scale: f32,
 ) -> Result<Viewport, DesktopHostError> {
+    if matches!(extent, Extent::Physical(0, _) | Extent::Physical(_, 0)) {
+        return Ok(session.viewport());
+    }
     let scale = if scale.is_finite() && scale > 0.0 {
         scale
     } else {
@@ -153,5 +172,37 @@ mod tests {
         assert_eq!(scale_change_extent((200, 100), (100, 50)), Extent::Physical(200, 100));
         assert_eq!(scale_change_extent((100, 50), (100, 50)), Extent::KeepLogical);
         assert_eq!(scale_change_extent((0, 50), (100, 50)), Extent::KeepLogical);
+    }
+
+    #[test]
+    fn apply_initial_window_size_preserves_viewport_on_zero_extent_and_resizes_nonzero() {
+        use nativeview_abi::ColorRgba;
+        use nativeview_view::Node;
+
+        let app = crate::ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, Node::new);
+        let mut session = DesktopSession::new(
+            app,
+            SurfaceId::ROOT,
+            Viewport { width: 420.0, height: 780.0, scale_factor: 1.0 },
+            ColorRgba::BLACK,
+            false,
+        );
+        session.ingest_frame().expect("initial ingest");
+
+        // Zero extent on window spawn must NOT collapse logical viewport to 1x1, while still
+        // applying the live OS scale factor.
+        for zero in [(0, 0), (0, 780), (420, 0)] {
+            apply_initial_window_size(&mut session, zero, 2.0).expect("zero spawn size");
+            assert_eq!(session.viewport().width, 420.0);
+            assert_eq!(session.viewport().height, 780.0);
+            assert_eq!(session.viewport().scale_factor, 2.0);
+        }
+
+        // Non-zero extent applies exact physical size / scale.
+        apply_initial_window_size(&mut session, (1280, 720), 2.0).expect("nonzero spawn size");
+        assert_eq!(session.physical_size(), (1280, 720));
+        assert_eq!(session.viewport().width, 640.0);
+        assert_eq!(session.viewport().height, 360.0);
+        assert_eq!(session.viewport().scale_factor, 2.0);
     }
 }

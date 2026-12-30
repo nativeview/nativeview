@@ -101,7 +101,6 @@ impl DesktopWindowHost<HotAppSlot> {
                 options.layout_engine, Some(Arc::clone(&host_services)),
             )?
         };
-        let _ = session.notify_viewport_resize();
         if options.initial_debug_overlay_flags != 0 {
             session.set_debug_overlay_flags_bits(options.initial_debug_overlay_flags);
         }
@@ -413,7 +412,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
         let size = window.inner_size();
         let scale = window.scale_factor() as f32;
-        if let Err(err) = session.resize(size.width.max(1), size.height.max(1), scale) {
+        if let Err(err) = crate::physical_size::apply_initial_window_size(
+            &mut session,
+            (size.width, size.height),
+            scale,
+        ) {
             eprintln!("[nativeview-backend-skia-desktop] initial resize/render failed for surface {surface_id}: {err}");
         }
         apply_window_state(&window, desc.state);
@@ -456,6 +459,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             last_telemetry: None,
             a11y_synced_store_gen: store_gen,
             redraw_pending: false,
+            deferred_redraw: false,
             tick_demand: TickDemand::Idle,
             next_tick_deadline: None,
             last_frame_time: None,
@@ -618,6 +622,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
                     let _ = sw.session.render_and_rasterize(); sw.request_redraw();
                 }
             }
+            HostWakeEvent::WindowVisibilityChanged => self.handle_window_visibility_changed(),
         }
     }
 

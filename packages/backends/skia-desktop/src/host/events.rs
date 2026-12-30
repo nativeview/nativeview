@@ -499,20 +499,28 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             WindowEvent::Occluded(occluded) => {
+                let mut flush_ack = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     sw.occluded = occluded;
-                    sw.redraw_pending = false;
-                    if occluded {
-                        if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
-                            hw.trim_gpu_memory(MemoryPressureLevel::Moderate);
-                        }
+                    if occluded && let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
+                        hw.trim_gpu_memory(MemoryPressureLevel::Moderate);
+                    }
+                    let outcome = crate::vsync::on_occluded_change(
+                        occluded,
+                        sw.can_present(),
+                        &mut sw.redraw_pending,
+                        &mut sw.deferred_redraw,
+                    );
+                    if outcome.ack_pending_frame {
                         sw.session.app_mut().ack_presented_frame();
-                    } else if !sw.hibernated {
-                        sw.request_redraw();
+                        flush_ack = true;
+                    }
+                    if outcome.request_redraw {
+                        sw.window.request_redraw();
                     }
                     sw.sync_vsync_pacer();
                 }
-                if occluded {
+                if flush_ack {
                     self.complete_reload_ack_for_window(window_id);
                 }
             }
@@ -534,10 +542,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     }
                     sw.last_frame_time = Some(frame_now);
                     let did_present = sw.present_pixels();
-                    ack_ready = did_present
-                        || sw.occluded
-                        || sw.hibernated
-                        || matches!(sw.presenter, WindowPresenter::Vacant);
+                    let can_present = did_present || sw.can_present();
+                    if !did_present && !sw.hibernated && !can_present {
+                        sw.mark_deferred_redraw();
+                    }
+                    ack_ready = crate::vsync::redraw_ack_ready(
+                        did_present,
+                        can_present,
+                        matches!(sw.presenter, WindowPresenter::Vacant),
+                    );
                     if ack_ready {
                         sw.session.app_mut().ack_presented_frame();
                     }

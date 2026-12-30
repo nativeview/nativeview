@@ -13,6 +13,13 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::mach_uptime_ns;
 mod linux;
+mod occlusion;
+#[cfg(test)]
+use occlusion::claim_redraw;
+pub(crate) use occlusion::{
+    drawable, flush_deferred_redraw_gate, on_occluded_change, on_visibility_changed,
+    redraw_ack_ready, request_redraw_gate,
+};
 mod windows;
 
 use std::time::{Duration, Instant};
@@ -30,18 +37,6 @@ use crate::DesktopApp;
 /// Factory creating a custom [`VsyncPacer`] per spawned OS window.
 pub type VsyncPacerFactory =
     Box<dyn FnMut(WindowId, EventLoopProxy<HostWakeEvent>) -> Box<dyn VsyncPacer> + Send>;
-
-/// Explicit damage can still reach a covered macOS window. Visibility queries
-/// involve AppKit, so avoid them on the normal (unoccluded) path.
-#[inline]
-pub(crate) fn drawable(occluded: bool, shown: impl FnOnce() -> bool) -> bool {
-    !occluded || (cfg!(target_os = "macos") && shown())
-}
-
-#[inline]
-pub(crate) fn claim_redraw(pending: &mut bool) -> bool {
-    !std::mem::replace(pending, true)
-}
 
 /// Converts a `winit` monitor refresh rate in millihertz into a per-frame [`Duration`].
 #[inline]
@@ -390,7 +385,7 @@ mod tests {
         let (manual, handle) = ManualVsyncPacer::new();
         let mut pacer = WindowVsyncPacer::from_custom(Box::new(manual));
         let mut pending = false;
-        let mut request = |covered, shown| drawable(covered, || shown) && claim_redraw(&mut pending);
+        let mut request = |covered, shown| drawable(covered, true, || shown) && claim_redraw(&mut pending);
         assert!(!request(true, false)); // minimized
         assert_eq!(request(true, true), cfg!(target_os = "macos"));
         assert!(!request(true, true));

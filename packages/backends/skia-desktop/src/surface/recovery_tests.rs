@@ -366,10 +366,53 @@ fn memory_pressure_bitmask_maps_correctly() {
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_system_observers_install_and_drop_cleanly() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use objc2_app_kit::{
+        NSWindowDidDeminiaturizeNotification, NSWorkspace,
+        NSWorkspaceActiveSpaceDidChangeNotification,
+    };
+    use objc2_foundation::{ns_string, NSNotificationCenter};
+
     use crate::macos_observers::MacOsSystemObservers;
+    use crate::multi_window::HostWakeEvent;
 
     for _ in 0..3 {
         let obs = MacOsSystemObservers::install(Arc::new(|_ev| {}));
         drop(obs);
     }
+
+    let visibility_hits = Arc::new(AtomicUsize::new(0));
+    let hits = Arc::clone(&visibility_hits);
+    let obs = MacOsSystemObservers::install(Arc::new(move |ev| {
+        if matches!(ev, HostWakeEvent::WindowVisibilityChanged) {
+            hits.fetch_add(1, Ordering::SeqCst);
+        }
+    }));
+
+    objc2::rc::autoreleasepool(|_| {
+        let app_center = NSNotificationCenter::defaultCenter();
+        let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: Posting standard AppKit notifications with `object: None` synchronously invokes
+        // registered observers on the posting thread without requiring an NSWindow.
+        unsafe {
+            app_center.postNotificationName_object(NSWindowDidDeminiaturizeNotification, None);
+            app_center.postNotificationName_object(ns_string!("NSApplicationDidUnhideNotification"), None);
+            ws_center.postNotificationName_object(NSWorkspaceActiveSpaceDidChangeNotification, None);
+        }
+        assert_eq!(
+            visibility_hits.load(Ordering::SeqCst),
+            3,
+            "deminiaturize, unhide, and active-Space notifications must all emit WindowVisibilityChanged"
+        );
+
+        drop(obs);
+        // SAFETY: Posting standard AppKit notifications with `object: None` is safe and confirms
+        // `Drop` unregistered the observer from both notification centers.
+        unsafe {
+            app_center.postNotificationName_object(NSWindowDidDeminiaturizeNotification, None);
+            ws_center.postNotificationName_object(NSWorkspaceActiveSpaceDidChangeNotification, None);
+        }
+        assert_eq!(visibility_hits.load(Ordering::SeqCst), 3);
+    });
 }

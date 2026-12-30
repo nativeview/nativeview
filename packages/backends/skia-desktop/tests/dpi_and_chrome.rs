@@ -30,6 +30,7 @@ type ScaleLog = Arc<Mutex<Vec<(SurfaceId, u16)>>>;
 struct ScaleRecordingBridge {
     core: Arc<CoreHostServices>,
     scales: ScaleLog,
+    bounds_updates: Arc<Mutex<Vec<(SurfaceId, WindowRect, f32)>>>,
 }
 
 impl ScaleRecordingBridge {
@@ -38,6 +39,7 @@ impl ScaleRecordingBridge {
         let bridge = Arc::new(Self {
             core: CoreHostServices::new(),
             scales: Arc::clone(&scales),
+            bounds_updates: Arc::new(Mutex::new(Vec::new())),
         });
         (bridge, scales)
     }
@@ -59,6 +61,18 @@ impl DesktopHostBridge for ScaleRecordingBridge {
             .expect("lock scales")
             .push((surface_id, scale_to_x100(scale_factor)));
         None
+    }
+
+    fn on_os_surface_bounds_changed(
+        &self,
+        surface_id: SurfaceId,
+        bounds: WindowRect,
+        scale_factor: f32,
+    ) {
+        self.bounds_updates
+            .lock()
+            .expect("lock bounds_updates")
+            .push((surface_id, bounds, scale_factor));
     }
 }
 
@@ -276,6 +290,77 @@ fn live_multi_dpi_transitions_preserve_logical_layout_hit_testing_and_physical_p
         .map(|&(_, s)| s)
         .collect();
     assert_eq!(&scales[..6], &[125, 125, 150, 200, 125, 100]);
+}
+
+#[test]
+fn apply_physical_size_zero_extent_early_returns_without_scale_or_bounds_desync() {
+    let (bridge, recorded_scales) = ScaleRecordingBridge::new();
+    let (app, _, _) = HitTestSceneApp::new();
+    let initial = Viewport {
+        width: 200.0,
+        height: 120.0,
+        scale_factor: 1.0,
+    };
+    let mut session = DesktopSession::new_with_bridge(
+        app,
+        SurfaceId::ROOT,
+        initial,
+        ColorRgba::rgb(0, 0, 0),
+        false,
+        LayoutEngineChoice::default(),
+        Some(Arc::clone(&bridge) as Arc<dyn DesktopHostBridge>),
+    )
+    .expect("create DesktopSession");
+    session.ingest_frame().expect("initial ingest");
+
+    let mut wm = WindowManager::new();
+    let desc = WindowDescriptor::new("Zero Extent Test", 200.0, 120.0)
+        .with_bounds(WindowRect::new(10.0, 20.0, 200.0, 120.0));
+    wm.open_window(SurfaceId::ROOT, SurfacePresentation::PrimaryWindow(desc))
+        .expect("register root window");
+    wm.set_bounds_with_scale(SurfaceId::ROOT, WindowRect::new(10.0, 20.0, 200.0, 120.0), 1.0)
+        .expect("seed bounds");
+    let _ = wm.drain_events();
+    recorded_scales.lock().expect("lock scales").clear();
+    bridge.bounds_updates.lock().expect("lock bounds_updates").clear();
+
+    for zero in [Extent::Physical(0, 0), Extent::Physical(0, 120), Extent::Physical(200, 0)] {
+        let vp = apply_physical_size(
+            &mut session,
+            bridge.as_ref(),
+            Some(&mut wm),
+            SurfaceId::ROOT,
+            zero,
+            2.0,
+        )
+        .expect("zero extent must succeed without error");
+        assert_eq!(vp, initial, "zero extent must preserve prior viewport");
+        assert_eq!(session.physical_size(), (200, 120));
+        assert_eq!(session.viewport().scale_factor, 1.0);
+        assert!(
+            recorded_scales.lock().expect("lock scales").is_empty(),
+            "zero extent must NOT broadcast scale_factor to host bridge (caused scale desync)"
+        );
+        assert!(wm.drain_events().is_empty(), "zero extent must NOT emit WindowManager events");
+        let managed = wm.get(SurfaceId::ROOT).expect("managed window");
+        assert_eq!(managed.descriptor.bounds, WindowRect::new(10.0, 20.0, 200.0, 120.0));
+
+        // Also test the live-host `window_manager: None` path: must NOT push stale scale to bridge!
+        let vp_live = apply_physical_size(
+            &mut session,
+            bridge.as_ref(),
+            None,
+            SurfaceId::ROOT,
+            zero,
+            2.0,
+        )
+        .expect("zero extent without wm");
+        assert_eq!(vp_live, initial);
+        assert!(
+            bridge.bounds_updates.lock().expect("lock bounds_updates").is_empty(),
+            "zero extent must NOT call on_os_surface_bounds_changed with desynced scale"
+        );
+    }
 }
 
 #[test]

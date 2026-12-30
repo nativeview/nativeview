@@ -44,9 +44,11 @@ mod imp {
     use objc2::runtime::AnyObject;
     use objc2::{define_class, msg_send, sel, AnyThread, DefinedClass};
     use objc2_app_kit::{
-        NSWorkspace, NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
+        NSWindowDidDeminiaturizeNotification, NSWindowDidMiniaturizeNotification, NSWorkspace,
+        NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceDidWakeNotification,
+        NSWorkspaceScreensDidWakeNotification,
     };
-    use objc2_foundation::NSObject;
+    use objc2_foundation::{ns_string, NSNotificationCenter, NSObject};
 
     use super::{
         dispatch_memory_pressure_mask_to_level, SystemObserverSink,
@@ -94,6 +96,11 @@ mod imp {
             #[unsafe(method(nvOnWorkspaceDidWake:))]
             fn on_workspace_did_wake(&self, _note: Option<&AnyObject>) {
                 (self.ivars())(HostWakeEvent::SystemWake);
+            }
+
+            #[unsafe(method(nvOnPresentationChanged:))]
+            fn on_presentation_changed(&self, _note: Option<&AnyObject>) {
+                (self.ivars())(HostWakeEvent::WindowVisibilityChanged);
             }
         }
     );
@@ -151,18 +158,38 @@ mod imp {
         fn install_workspace_observer(sink: SystemObserverSink) -> Option<Retained<SystemWakeObserver>> {
             autoreleasepool(|_| {
                 let observer = SystemWakeObserver::new(sink);
-                let center = NSWorkspace::sharedWorkspace().notificationCenter();
-                // SAFETY: `NSWorkspace*WakeNotification` are AppKit notification name constants,
-                // `observer` implements `nvOnWorkspaceDidWake:`, and `Drop` unregisters `observer`
-                // from `center` before dropping it.
+                let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+                let app_center = NSNotificationCenter::defaultCenter();
+                // SAFETY: All notification names are AppKit constants, `observer` implements
+                // `nvOnWorkspaceDidWake:` and `nvOnPresentationChanged:`, and `Drop` unregisters
+                // `observer` from both centers before dropping it.
                 unsafe {
                     for name in [
                         NSWorkspaceDidWakeNotification,
                         NSWorkspaceScreensDidWakeNotification,
                     ] {
-                        center.addObserver_selector_name_object(
+                        ws_center.addObserver_selector_name_object(
                             &observer,
                             sel!(nvOnWorkspaceDidWake:),
+                            Some(name),
+                            None,
+                        );
+                    }
+                    ws_center.addObserver_selector_name_object(
+                        &observer,
+                        sel!(nvOnPresentationChanged:),
+                        Some(NSWorkspaceActiveSpaceDidChangeNotification),
+                        None,
+                    );
+                    for name in [
+                        NSWindowDidDeminiaturizeNotification,
+                        NSWindowDidMiniaturizeNotification,
+                        ns_string!("NSApplicationDidUnhideNotification"),
+                        ns_string!("NSApplicationDidHideNotification"),
+                    ] {
+                        app_center.addObserver_selector_name_object(
+                            &observer,
+                            sel!(nvOnPresentationChanged:),
                             Some(name),
                             None,
                         );
@@ -204,10 +231,12 @@ mod imp {
         fn drop(&mut self) {
             if let Some(observer) = self.workspace_observer.take() {
                 autoreleasepool(|_| {
-                    let center = NSWorkspace::sharedWorkspace().notificationCenter();
-                    // SAFETY: Unregisters `observer` before its `Retained` drops.
+                    let ws_center = NSWorkspace::sharedWorkspace().notificationCenter();
+                    let app_center = NSNotificationCenter::defaultCenter();
+                    // SAFETY: Unregisters `observer` from both centers before its `Retained` drops.
                     unsafe {
-                        center.removeObserver(&observer);
+                        ws_center.removeObserver(&observer);
+                        app_center.removeObserver(&observer);
                     }
                 });
             }

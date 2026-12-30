@@ -460,8 +460,9 @@ pub trait DesktopApp {
     /// Updates the host's ambient OS [`ColorScheme`] (`Light` / `Dark`) on this app.
     /// Returns `true` when the active scheme changed and the session should re-render.
     fn set_color_scheme(&mut self, _scheme: ColorScheme) -> bool { false }
-    /// Applies the initial logical [`Viewport`] before Frame 0 for in-process apps that consume
-    /// viewport layout events (`SizeClass`, `ContainerSize`).
+    /// Applies the initial logical [`Viewport`] before Frame 0 (and after Tier-2 reload) for local
+    /// apps (in-process and `cdylib`) that consume viewport layout events (`SizeClass`,
+    /// `ContainerSize`).
     fn apply_initial_viewport(&mut self, _surface_id: SurfaceId, _viewport: Viewport) {}
     /// Synchronizes an in-process desktop session's active text measurer into the app.
     fn set_host_text_measurer(&mut self, _measurer: Option<nativeview_engine::HostTextMeasurer>) {}

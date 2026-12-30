@@ -361,3 +361,153 @@ fn desktop_session_applies_initial_viewport_traits_before_frame_zero() {
     session.ingest_frame().unwrap();
     assert_eq!(seen.borrow().as_slice(), &[(1280.0, 900.0, SizeClass::Expanded)]);
 }
+
+#[test]
+fn headless_dispatch_layout_events_delivers_dynamic_observers_scroll_seed_and_secondary_surface() {
+    use nativeview_backend_skia::SkiaBackend;
+    use nativeview_backend_skia_desktop::{dispatch_layout_events, render_surface_rgba};
+    use nativeview_reactive::LocalSignal;
+    use nativeview_style::TypedStyle;
+    use nativeview_tables::tables::Overflow;
+    use nativeview_view::{Node, ReactiveSurface, TypedEventModifier};
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    let secondary = SurfaceId::new(2, 0);
+    let attach_signal: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+    let attach_slot = Rc::clone(&attach_signal);
+    let settled_signal: Rc<Cell<Option<LocalSignal<u32>>>> = Rc::new(Cell::new(None));
+    let settled_slot = Rc::clone(&settled_signal);
+
+    let layout_seen = Rc::new(RefCell::new(Vec::<(SurfaceId, f32, f32)>::new()));
+    let resize_seen = Rc::new(RefCell::new(Vec::<(SurfaceId, f32, f32)>::new()));
+    let scroll_seen = Rc::new(RefCell::new(Vec::<(SurfaceId, f32, f32)>::new()));
+
+    let l_log = Rc::clone(&layout_seen);
+    let r_log = Rc::clone(&resize_seen);
+    let s_log = Rc::clone(&scroll_seen);
+
+    let mut surface = ReactiveSurface::new(secondary, move || {
+        let attach = LocalSignal::new(false);
+        let settled = LocalSignal::new(0u32);
+        attach_slot.set(Some(attach));
+        settled_slot.set(Some(settled));
+
+        let l_log = Rc::clone(&l_log);
+        let r_log = Rc::clone(&r_log);
+        let s_log = Rc::clone(&s_log);
+
+        Node::new()
+            .width(Length::percent(100.0))
+            .height(Length::percent(100.0))
+            .child(
+                // Fixed-size node that starts WITHOUT on_layout/on_resize and attaches them on
+                // Frame 2 with zero geometry change — requires `surface.last_changes()`!
+                Node::new()
+                    .width(Length::points(120.0))
+                    .height(Length::points(40.0))
+                    .when(move || attach.get(), move || {
+                        let log = Rc::clone(&l_log);
+                        TypedEventModifier::<Layout> {
+                            event: LayoutEvent::Layout,
+                            listener: Rc::new(move |cx| {
+                                log.borrow_mut().push((cx.event().surface(), cx.event().width(), cx.event().height()));
+                                settled.set(1);
+                            }),
+                        }
+                    })
+                    .when(move || attach.get(), move || {
+                        let log = Rc::clone(&r_log);
+                        TypedEventModifier::<Layout> {
+                            event: LayoutEvent::Resize,
+                            listener: Rc::new(move |cx| {
+                                log.borrow_mut().push((cx.event().surface(), cx.event().width(), cx.event().height()));
+                            }),
+                        }
+                    }),
+            )
+            .child(
+                // Scrollable container with ONLY `on_scroll` (no `on_resize`): initial scroll
+                // seeding requires `surface.last_changes()` (`Scroll` table changes)!
+                Node::new()
+                    .style(
+                        TypedStyle::col()
+                            .width_px(100.0)
+                            .height_px(80.0)
+                            .overflow(Overflow::Scroll),
+                    )
+                    .on_scroll(move |cx| {
+                        s_log.borrow_mut().push((
+                            cx.event().surface(),
+                            cx.event().width(),
+                            cx.event().height(),
+                        ));
+                    })
+                    .child(
+                        Node::new().style(
+                            TypedStyle::new()
+                                .width_px(100.0)
+                                .height_px(320.0)
+                                .flex_shrink(0.0),
+                        ),
+                    ),
+            )
+    });
+
+    let mut backend = SkiaBackend::new();
+
+    // Frame 1: initial scroll seeding must fire with secondary SurfaceId and content height 320,
+    // returning `true` because the `on_scroll` listener handled the seeded scroll event.
+    render_surface_rgba(&mut surface, &mut backend, FrameId(1), 240, 200, ColorRgba::TRANSPARENT)
+        .expect("frame 1");
+    assert!(
+        dispatch_layout_events(&mut surface, &mut backend),
+        "scroll seed listener handled event so dispatch_layout_events must return true"
+    );
+    assert_eq!(
+        scroll_seen.borrow().as_slice(),
+        &[(secondary, 100.0, 320.0)],
+        "Scroll container must receive initial scroll seed with secondary SurfaceId"
+    );
+    assert!(layout_seen.borrow().is_empty());
+    assert!(resize_seen.borrow().is_empty());
+
+    // Re-rendering without changes produces zero layout/scroll events -> returns `false`.
+    render_surface_rgba(&mut surface, &mut backend, FrameId(2), 240, 200, ColorRgba::TRANSPARENT)
+        .expect("frame 2 idle");
+    assert!(!dispatch_layout_events(&mut surface, &mut backend));
+
+    // Frame 3: dynamically attach on_layout + on_resize onto the unchanged 120x40 node; the
+    // on_layout observer mutates `settled`, so `dispatch_layout_events` returns `true`, allowing
+    // a bounded settle loop to commit the reactive update and stop once `false`.
+    {
+        let _enter = surface.runtime().enter();
+        attach_signal.get().expect("attach signal").set(true);
+    }
+    let mut frame = 3u64;
+    let mut passes = 0u32;
+    loop {
+        render_surface_rgba(&mut surface, &mut backend, FrameId(frame), 240, 200, ColorRgba::TRANSPARENT)
+            .expect("settle frame");
+        frame += 1;
+        passes += 1;
+        if !dispatch_layout_events(&mut surface, &mut backend) || passes >= 4 {
+            break;
+        }
+    }
+    assert_eq!(passes, 2, "bounded settle loop must run 1 dirty pass + 1 settled pass");
+    assert_eq!(
+        layout_seen.borrow().as_slice(),
+        &[(secondary, 120.0, 40.0)],
+        "newly attached on_layout on unchanged node must fire via surface.last_changes()"
+    );
+    assert_eq!(
+        resize_seen.borrow().as_slice(),
+        &[(secondary, 120.0, 40.0)],
+        "newly attached on_resize on unchanged node must fire via surface.last_changes()"
+    );
+    {
+        let _enter = surface.runtime().enter();
+        assert_eq!(settled_signal.get().expect("settled").get(), 1);
+    }
+}

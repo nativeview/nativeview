@@ -1,7 +1,7 @@
 //! Headless CPU-Skia frame capture, node-interior cropping, and synthetic press helpers shared by
 //! desktop showcases and offscreen smoke tests.
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, SurfaceId, TimestampUs};
+use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, TimestampUs};
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_tables::TestIdExt;
@@ -61,7 +61,7 @@ pub fn render_surface_rgba(
     height: u32,
     clear: ColorRgba,
 ) -> Result<Vec<u8>, String> {
-    backend.set_viewport(SurfaceId::ROOT, Viewport { width: width as f32, height: height as f32, scale_factor: 1.0 });
+    backend.set_viewport(surface.surface_id(), Viewport { width: width as f32, height: height as f32, scale_factor: 1.0 });
     surface.commit_to(frame_id, backend).map_err(|e| format!("commit frame {}: {e}", frame_id.0))?;
     let mut cpu = CpuSkiaSurface::new(width, height).map_err(|e| format!("create CpuSkiaSurface({width}x{height}): {e}"))?;
     let (scene, registry) = backend.scene_paint_parts();
@@ -117,20 +117,25 @@ pub fn render_node_interior(
     crop_rect_rgba(&full, width, height, rect, inset_px)
 }
 
-/// Delivers changed layout observations after a headless root-surface commit.
-pub fn dispatch_layout_events(surface: &mut ReactiveSurface, backend: &mut SkiaBackend) {
+/// Delivers changed layout, resize, and newly subscribed scroll observations after a headless
+/// surface commit, returning `true` when any observer dirtied app state.
+pub fn dispatch_layout_events(surface: &mut ReactiveSurface, backend: &mut SkiaBackend) -> bool {
     let mut batch = EventBatchBuf::new();
-    backend.push_changed_layout_events(surface.store(), &Default::default(), SurfaceId::ROOT, TimestampUs::ZERO, &mut batch);
-    if !batch.is_empty() {
-        surface.dispatch_events(batch.as_validated());
-    }
+    backend.push_changed_layout_events(
+        surface.store(),
+        surface.last_changes(),
+        surface.surface_id(),
+        TimestampUs::ZERO,
+        &mut batch,
+    );
+    !batch.is_empty() && surface.dispatch_events(batch.as_validated())
 }
 
 /// Dispatches a synthetic press event to the UI node identified by `test_id`.
 pub fn press_test_id(surface: &mut ReactiveSurface, test_id: &str) -> Result<(), String> {
     let node = surface.store().get_by_test_id(test_id).map_err(|e| format!("missing node with test_id `{test_id}`: {e}"))?;
     let mut batch = EventBatchBuf::with_capacity(1, 0);
-    batch.push_press(SurfaceId::ROOT, node, TimestampUs::ZERO, 4.0, 4.0);
+    batch.push_press(surface.surface_id(), node, TimestampUs::ZERO, 4.0, 4.0);
     surface.dispatch_events(batch.as_validated());
     Ok(())
 }

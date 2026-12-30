@@ -194,7 +194,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         return;
                     }
                 };
-                let _ = session.notify_viewport_resize();
                 let _ = session.ingest_frame();
                 if matches!(presentation, SurfacePresentation::Headless) {
                     self.insert_headless_surface(surface_id, session);

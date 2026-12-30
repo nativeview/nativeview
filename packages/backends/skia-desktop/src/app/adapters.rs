@@ -11,7 +11,7 @@ use nativeview_view::{ReactiveSurface, View};
 use nv_runtime::{InProcessApp, PairReplicaClient};
 use nativeview_store::wire::WireEncoder;
 
-use crate::app::hot_slot::dispatch_desktop_host_event;
+use crate::app::hot_slot::{dispatch_desktop_host_event, dispatch_initial_viewport};
 use crate::core_services::CoreHostServices;
 use crate::host_bridge::{DesktopHostBridge, DesktopHostEvent, MinimalDesktopHostBridge};
 use crate::{session, DesktopApp, DesktopHostError, DesktopPreviewOptions, DesktopWindowHost};
@@ -116,12 +116,7 @@ impl<A: RuntimeApp> DesktopApp for RuntimeAppDesktopBridge<A> {
     fn direct_surface_token(&self) -> SurfaceToken { self.hosted.direct_surface_token() }
     fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool { self.app_mut().set_color_scheme(scheme) }
     fn apply_initial_viewport(&mut self, surface_id: SurfaceId, viewport: nativeview_engine::Viewport) {
-        if !(viewport.width.is_finite() && viewport.height.is_finite() && viewport.width > 0.0 && viewport.height > 0.0) {
-            return;
-        }
-        let mut batch = nativeview_abi::EventBatchBuf::with_capacity(1, 0);
-        batch.push_viewport(surface_id, nativeview_abi::TimestampUs::ZERO, viewport.width, viewport.height);
-        let _ = self.app_mut().dispatch_events(batch.as_validated());
+        dispatch_initial_viewport(surface_id, viewport, |ev| self.app_mut().dispatch_events(ev));
     }
     fn set_host_text_measurer(&mut self, measurer: Option<nativeview_engine::HostTextMeasurer>) { self.app_mut().set_host_text_measurer(measurer); }
     fn tick(&mut self, now_ms: u64) -> bool { self.app_mut().tick(now_ms) }

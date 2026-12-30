@@ -73,6 +73,8 @@ pub enum HostWakeEvent {
         /// Canonical bottom-docked keyboard occlusion geometry in client DIPs.
         insets: nativeview_abi::KeyboardInsets,
     },
+    /// OS window visibility, miniaturization, or active-Space state changed (macOS AppKit).
+    WindowVisibilityChanged,
 }
 
 /// Optional callback invoked before closing a surface; returning `false` vetoes the close.
@@ -97,6 +99,37 @@ pub(crate) enum WindowPresenter {
     },
     /// No active presenter (suspended on backgrounding or awaiting bounded GPU recovery backoff).
     Vacant,
+}
+
+impl WindowPresenter {
+    /// Returns `true` when this window presents through a CPU backing store (`IOSurface` /
+    /// `Softbuffer`) that cannot stall in `CAMetalLayer::nextDrawable` or trip `SurfaceLost`.
+    #[inline]
+    pub(crate) const fn is_cpu(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            matches!(self, Self::IoSurface { .. } | Self::Softbuffer { .. })
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            matches!(self, Self::Softbuffer { .. })
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[inline]
+fn window_is_on_active_space(window: &Window) -> bool {
+    objc2::rc::autoreleasepool(|_| {
+        crate::macos_fast_launch::ns_window_obj(window)
+            .is_some_and(|ns_win| ns_win.isOnActiveSpace())
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+#[inline]
+fn window_is_on_active_space(_window: &Window) -> bool {
+    false
 }
 
 /// Per-OS-window state managed by [`crate::DesktopWindowHost`].
@@ -126,6 +159,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) last_telemetry: Option<FrameTelemetry>,
     pub(crate) a11y_synced_store_gen: u32,
     pub(crate) redraw_pending: bool,
+    pub(crate) deferred_redraw: bool,
     pub(crate) tick_demand: TickDemand,
     pub(crate) next_tick_deadline: Option<Instant>,
     pub(crate) last_frame_time: Option<Instant>,
@@ -135,18 +169,47 @@ pub struct SurfaceWindow<A: DesktopApp> {
 }
 
 impl<A: DesktopApp> SurfaceWindow<A> {
-    // AppKit reports a covered window as occluded even while its backing store is
-    // visible to window capture. Pause vsync, but still present explicit invalidations.
+    // AppKit reports a covered window as occluded even while its CPU backing store is
+    // visible to window capture on the active Space. Pause vsync, keep hardware Metal
+    // swapchains gated while occluded (avoiding 1s nextDrawable stalls and false SurfaceLost),
+    // and still present explicit invalidations for active-Space CPU presenters.
     pub(crate) fn can_present(&self) -> bool {
-        !self.hibernated && !self.recovery.suspended && crate::vsync::drawable(self.occluded, || {
-            self.window.is_visible() == Some(true) && self.window.is_minimized() == Some(false)
-        })
+        !self.hibernated
+            && !self.recovery.suspended
+            && crate::vsync::drawable(self.occluded, self.presenter.is_cpu(), || {
+                self.window.is_visible() == Some(true)
+                    && self.window.is_minimized() == Some(false)
+                    && window_is_on_active_space(&self.window)
+            })
     }
 
-    /// Coalesce explicit invalidations until winit delivers the next redraw.
+    /// Coalesce explicit invalidations until winit delivers the next redraw, or defer damage
+    /// while `!can_present()` so becoming presentable again (even behind another window) repaints.
     #[inline]
     pub(crate) fn request_redraw(&mut self) {
-        if self.can_present() && crate::vsync::claim_redraw(&mut self.redraw_pending) {
+        if crate::vsync::request_redraw_gate(
+            self.can_present(),
+            &mut self.redraw_pending,
+            &mut self.deferred_redraw,
+        ) {
+            self.window.request_redraw();
+        }
+    }
+
+    /// Records explicit damage deferred while `!can_present()` without scheduling a redraw yet.
+    #[inline]
+    pub(crate) fn mark_deferred_redraw(&mut self) {
+        self.deferred_redraw = true;
+    }
+
+    /// Schedules a single redraw if explicit damage was deferred while `!can_present()`.
+    #[inline]
+    pub(crate) fn flush_deferred_redraw(&mut self) {
+        if crate::vsync::flush_deferred_redraw_gate(
+            self.can_present(),
+            &mut self.redraw_pending,
+            &mut self.deferred_redraw,
+        ) {
             self.window.request_redraw();
         }
     }
@@ -334,6 +397,9 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                 }
             }
             WindowPresenter::Vacant => {}
+        }
+        if presented {
+            self.deferred_redraw = false;
         }
         if let Some(reason) = lost_reason {
             self.handle_context_loss(reason, Instant::now());

@@ -28,6 +28,32 @@ pub const RECOVERY_BACKOFFS: [Duration; 3] = [
     Duration::from_millis(500),
 ];
 
+/// Action taken when a direct-paint plugin signals asynchronous invalidation for a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PluginInvalidationAction {
+    /// Window can present now and has direct-paint ops: request a surgical redraw immediately.
+    RequestRedraw,
+    /// Window is non-hibernated with direct-paint ops but cannot present yet: defer until presentable.
+    DeferRedraw,
+    /// Window is hibernated or has no direct-paint ops: no redraw required.
+    Ignore,
+}
+
+#[inline]
+pub(crate) const fn plugin_invalidation_action(
+    can_present: bool,
+    hibernated: bool,
+    has_direct_paint_ops: bool,
+) -> PluginInvalidationAction {
+    if !has_direct_paint_ops || hibernated {
+        PluginInvalidationAction::Ignore
+    } else if can_present {
+        PluginInvalidationAction::RequestRedraw
+    } else {
+        PluginInvalidationAction::DeferRedraw
+    }
+}
+
 /// Action returned by [`PresenterRecoveryState`] when handling GPU context loss or rebuild failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecoveryDecision {
@@ -375,7 +401,34 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             if was_suspended && matches!(sw.presenter, WindowPresenter::Vacant) {
                 sw.try_rebuild_hardware_presenter(now);
+            } else if was_suspended {
+                sw.flush_deferred_redraw();
             }
+        }
+    }
+
+    /// Re-evaluates presentation eligibility after macOS deminiaturize, unhide, or Space-switch
+    /// notifications where `WindowEvent::Occluded` did not transition, scheduling a single redraw
+    /// for any window with deferred damage that is now presentable and flushing pending ACKs for
+    /// windows that became non-presentable.
+    pub(crate) fn handle_window_visibility_changed(&mut self) {
+        let mut ack_windows = Vec::new();
+        for (&wid, sw) in &mut self.windows {
+            let outcome = crate::vsync::on_visibility_changed(
+                sw.can_present(),
+                &mut sw.redraw_pending,
+                &mut sw.deferred_redraw,
+            );
+            if outcome.request_redraw {
+                sw.window.request_redraw();
+            }
+            if outcome.ack_pending_frame {
+                sw.session.app_mut().ack_presented_frame();
+                ack_windows.push(wid);
+            }
+        }
+        for wid in ack_windows {
+            self.complete_reload_ack_for_window(wid);
         }
     }
 
@@ -436,8 +489,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         for sw in self.windows.values_mut() {
             sw.session.backend().clear_plugin_wake_pending();
-            if !sw.occluded && !sw.hibernated && sw.session.has_direct_paint_ops() {
-                sw.request_redraw();
+            match plugin_invalidation_action(
+                sw.can_present(),
+                sw.hibernated,
+                sw.session.has_direct_paint_ops(),
+            ) {
+                PluginInvalidationAction::RequestRedraw => sw.request_redraw(),
+                PluginInvalidationAction::DeferRedraw => sw.mark_deferred_redraw(),
+                PluginInvalidationAction::Ignore => {}
             }
         }
     }

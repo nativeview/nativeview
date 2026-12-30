@@ -216,3 +216,151 @@ fn desktop_session_hot_dylib_drives_nv_iface_tick_hooks_across_frame0_tick_and_r
         "DesktopSession<HotAppSlot> must destroy cdylib tick hooks strictly before surface.destroy"
     );
 }
+
+#[test]
+fn desktop_session_hot_app_slot_delivers_initial_viewport_before_frame0_and_after_tier2_reload() {
+    use nativeview_engine::{HotPatchMsg, NvAppModule};
+
+    let dir = TempDirGuard::new("skia-hot-initial-viewport");
+    let log_file = dir.path().join("viewport.log");
+    let sid = SurfaceId::new(3, 0);
+    let frame1 = encode_root_frame();
+    let frame1_lit = format!("{frame1:?}");
+
+    let src = format!(
+        r#"
+        {SHARED_ABI_DEFS}
+        use std::io::Write;
+        const LOG: &str = r"{log}";
+        const ROOT_NODE: u32 = {root_raw}u32;
+        fn log(line: &str) {{
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG) {{
+                let _ = writeln!(f, "{{line}}");
+            }}
+        }}
+
+        struct AppState {{
+            frame1: Vec<u8>,
+            renders: u32,
+        }}
+        unsafe extern "C" fn create(surface: u32) -> *mut c_void {{
+            log(&format!("create:{{surface}}"));
+            Box::into_raw(Box::new(AppState {{ frame1: vec!{frame1_lit}, renders: 0 }})).cast()
+        }}
+        unsafe extern "C" fn destroy(h: *mut c_void) {{
+            drop(unsafe {{ Box::from_raw(h.cast::<AppState>()) }});
+        }}
+        unsafe extern "C" fn render(h: *mut c_void, _: u64) -> NvBufferSlice {{
+            let st = unsafe {{ &mut *h.cast::<AppState>() }};
+            st.renders += 1;
+            log(&format!("render:{{}}", st.renders));
+            if st.renders == 1 {{
+                NvBufferSlice {{ ptr: st.frame1.as_ptr(), len: st.frame1.len() }}
+            }} else {{
+                NvBufferSlice::EMPTY
+            }}
+        }}
+        unsafe extern "C" fn dispatch_events(_: *mut c_void, batch: NvEventBatch) -> u32 {{
+            if batch.events.is_null() || batch.event_count == 0 {{
+                return 0;
+            }}
+            let events = unsafe {{ std::slice::from_raw_parts(batch.events, batch.event_count as usize) }};
+            let mut handled = 0u32;
+            for ev in events {{
+                if ev.node == ROOT_NODE && ev.event == 0 {{
+                    let w = f32::from_bits(ev.payload[2]);
+                    let h = f32::from_bits(ev.payload[3]);
+                    log(&format!("viewport:{{}}:{{w:.0}}x{{h:.0}}", ev.surface));
+                    handled = 1;
+                }}
+            }}
+            handled
+        }}
+        unsafe extern "C" fn apply_hot_patch(_: *mut c_void, _: NvBufferSlice) -> u32 {{ 0 }}
+        unsafe extern "C" fn snapshot_state(_: *mut c_void) -> NvBufferSlice {{ NvBufferSlice::EMPTY }}
+        unsafe extern "C" fn restore_state(_: *mut c_void, _: NvBufferSlice) {{}}
+
+        static SURFACE: NvSurfaceApi = NvSurfaceApi {{
+            create, destroy, render, dispatch_events, poll_work: None, set_wake_callback: None,
+        }};
+        static DEV: NvDevApi = NvDevApi {{ apply_hot_patch, snapshot_state, restore_state }};
+
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn nv_get_interface(id: u32) -> *const c_void {{
+            match id {{
+                NV_IFACE_SURFACE => (&raw const SURFACE).cast(),
+                NV_IFACE_DEV => (&raw const DEV).cast(),
+                _ => std::ptr::null(),
+            }}
+        }}
+        "#,
+        log = log_file.display(),
+        root_raw = NodeId::ROOT.raw(),
+    );
+
+    let dylib = compile_test_cdylib(dir.path(), "skia_hot_viewport_probe", &src);
+    let slot = HotAppSlot::load(&dylib, sid).expect("load hot viewport slot");
+    let mut session = DesktopSession::new(
+        slot,
+        sid,
+        Viewport { width: 1280.0, height: 900.0, scale_factor: 1.0 },
+        ColorRgba::rgb(15, 23, 42),
+        false,
+    );
+
+    // Invalid viewports must be ignored without dispatching to the cdylib.
+    session.app_mut().apply_initial_viewport(
+        sid,
+        Viewport { width: 0.0, height: 900.0, scale_factor: 1.0 },
+    );
+    session.app_mut().apply_initial_viewport(
+        sid,
+        Viewport { width: f32::NAN, height: 900.0, scale_factor: 1.0 },
+    );
+    session.ingest_frame().expect("frame 0 ingest");
+
+    // Tier-2 DylibReload via handle_hot_patch must also deliver viewport before reloaded render.
+    let changed = session
+        .handle_hot_patch(HotPatchMsg::DylibReload {
+            generation: 2,
+            base_generation: 1,
+            dylib_path: dylib.to_string_lossy().into_owned(),
+            build_ms: 1,
+            place_remap: Vec::new(),
+        })
+        .expect("tier-2 dylib reload");
+    assert!(changed);
+
+    // Shared-module reload must also deliver viewport before reloaded render.
+    let shared_mod = NvAppModule::load_generation(&dylib, "nv-hotswap", 3).expect("load gen 3");
+    assert!(
+        session
+            .handle_shared_module_reload(&shared_mod, 3, 2, 1, &[], false)
+            .expect("shared module reload")
+    );
+
+    drop(session);
+
+    let expected_vp = format!("viewport:{}:1280x900", sid.raw());
+    let expected_create = format!("create:{}", sid.raw());
+    let lines: Vec<String> = std::fs::read_to_string(&log_file)
+        .expect("read viewport log")
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        lines,
+        vec![
+            expected_create.clone(),
+            expected_vp.clone(),
+            "render:1".to_owned(),
+            expected_create.clone(),
+            expected_vp.clone(),
+            "render:1".to_owned(),
+            expected_create,
+            expected_vp,
+            "render:1".to_owned(),
+        ],
+        "HotAppSlot must deliver initial viewport before Frame 0 and after both Tier-2 reload paths"
+    );
+}

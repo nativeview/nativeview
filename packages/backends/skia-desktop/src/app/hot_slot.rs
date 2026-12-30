@@ -18,6 +18,28 @@ use crate::core_services::CoreHostServices;
 use crate::host_bridge::DesktopHostEvent;
 use crate::{DesktopApp, DesktopHostError};
 
+pub(crate) fn dispatch_initial_viewport(
+    surface_id: SurfaceId,
+    viewport: nativeview_engine::Viewport,
+    dispatch: impl FnOnce(ValidatedEvents<'_>) -> bool,
+) {
+    if !(viewport.width.is_finite()
+        && viewport.height.is_finite()
+        && viewport.width > 0.0
+        && viewport.height > 0.0)
+    {
+        return;
+    }
+    let mut batch = nativeview_abi::EventBatchBuf::with_capacity(1, 0);
+    batch.push_viewport(
+        surface_id,
+        nativeview_abi::TimestampUs::ZERO,
+        viewport.width,
+        viewport.height,
+    );
+    let _ = dispatch(batch.as_validated());
+}
+
 pub(crate) fn dispatch_desktop_host_event<T>(
     target: Option<&mut T>,
     event: &DesktopHostEvent,
@@ -144,5 +166,8 @@ impl DesktopApp for HotAppSlot {
     fn direct_surface_token(&self) -> SurfaceToken { self.inner.direct_surface_token() }
     fn dispatch_host_event(&mut self, event: &DesktopHostEvent) -> bool {
         dispatch_desktop_host_event(Some(&mut self.inner), event, ManagedHotApp::dispatch_direct_event)
+    }
+    fn apply_initial_viewport(&mut self, surface_id: SurfaceId, viewport: nativeview_engine::Viewport) {
+        dispatch_initial_viewport(surface_id, viewport, |ev| self.inner.dispatch_events(ev));
     }
 }
