@@ -1,7 +1,7 @@
 //! Block recognition is iterative. List depth is capped by the clipboard's level limit,
 //! and nested quote markers stay literal inside the outer quote.
 
-use super::super::{BlockPlace, Count, HtmlBlock, HtmlRules, MAX_LEVEL};
+use super::super::{BlockPlace, Count, HtmlBlock, HtmlRules, MAX_COLUMNS, MAX_LEVEL};
 use super::inline;
 use crate::{Fragment, RichText};
 
@@ -125,7 +125,7 @@ pub(in crate::html) fn read(rules: &HtmlRules, source: &str) -> Fragment {
                 // A short row has empty cells. Keep even surplus cells to avoid data loss.
                 text.text.extend(std::iter::repeat_n(
                     '\t',
-                    columns.saturating_sub(cells.len()),
+                    columns.saturating_sub(cells.len().max(1)),
                 ));
                 inline::canonicalize(&mut text);
                 out.blocks
@@ -299,6 +299,7 @@ fn table_columns(header: &str, separator: &str) -> Option<usize> {
     }
     let columns = cells(separator);
     if columns.is_empty()
+        || columns.len() > MAX_COLUMNS
         || !columns.iter().all(|cell| {
             let left = cell.strip_prefix(':').unwrap_or(cell);
             let dashes = left.strip_suffix(':').unwrap_or(left);

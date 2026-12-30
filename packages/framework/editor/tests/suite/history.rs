@@ -300,6 +300,7 @@ fn missing_words_never_become_a_successful_empty_restore() {
         .version_history(d.client(1).doc())
         .unwrap();
     assert!(h.snapshot(1).is_err());
+    assert!(h.diff(1, 1).is_err());
     assert!(h.snapshot(h.len()).unwrap().structure().blocks.is_empty());
     assert!(d.try_act(1, |e, c, n| h.restore(e, c, n, 1)).is_err());
 }
@@ -351,4 +352,237 @@ fn partial_restore_of_a_delete_survives_time_travel_and_forward_restore() {
     assert_eq!(d.texts(0), ["abc"]);
     d.act(0, |e, c, n| e.undo(c, n));
     assert_eq!(d.texts(0), ["a"]);
+}
+
+#[test]
+fn compacted_span_tail_preserves_causal_order() {
+    let mut d = Desk::with(2, &["a"]);
+    let b1 = d.id(0, "a");
+    d.act(1, |e, c, n| e.insert_text(c, n, Position::new(b1, 1), "xyz", false));
+    d.sync();
+    d.act(0, |e, c, n| e.insert_block(c, n, Some(b1), TEXT, "b"));
+    d.sync();
+    d.act(1, |e, c, n| e.delete(c, n, Position::new(b1, 2), Position::new(b1, 4), false));
+    d.sync();
+    let stable = d.hub.room().doc().version_vector().clone();
+    d.people[0].editor.clear_history();
+    let stats = d.people[0].editor.compact(d.hub.room_mut().doc_mut(), &stable);
+    assert!(stats.doc.text.removed_chars >= 2);
+    let h = d.people[0].editor.version_history(d.hub.room().doc()).unwrap();
+    let peer2_pos = h.revisions().iter().position(|r| r.author() == PeerId(2)).unwrap();
+    let b2_pos = h.revisions().iter().rposition(|r| r.author() == PeerId(1)).unwrap();
+    assert!(peer2_pos < b2_pos && h.revisions()[b2_pos].lamport > h.revisions()[peer2_pos].lamport);
+}
+
+#[test]
+fn restore_clears_contested_and_proposed_rewrite_deletes() {
+    use super::rewrites::passage;
+    use nativeview_crdt::says::Stand;
+    use nativeview_crdt::{CrdtRecord, TextOp, VersionVector};
+
+    // Contested suggested rewrite: peer 0 accepts while partitioned peer 1 declines.
+    let mut d = Desk::with(2, &["14 days"]);
+    let p = passage(&d, 1, "14");
+    let part = d.act(1, |e, c, n| {
+        e.suggest(c, n, &[Edit::Rewrite { passage: p, text: "30".into() }])
+    });
+    d.sync();
+    let sid1 = d.people[1].sid;
+    d.hub.partition(sid1);
+    d.act(0, |e, c, n| e.accept(c, n, &[part], Keep::New));
+    d.act(1, |e, c, n| e.decline(c, n, &[part]));
+    d.hub.heal(sid1);
+    d.sync();
+    assert_eq!(d.blocks(0)[0].open.len(), 1);
+    let h = d.people[0].editor.version_history(d.client(0).doc()).unwrap();
+    d.act(0, |e, c, n| h.restore(e, c, n, 1));
+    d.sync();
+    d.check();
+    assert_eq!(d.texts(0), ["14 days"]);
+    assert!(d.blocks(0)[0].open.is_empty());
+    d.act(0, |e, c, n| e.undo(c, n));
+    d.sync();
+    assert_eq!(d.blocks(0)[0].open.len(), 1);
+
+    // Proposed-Unsaid rewrite at i >= index also switches its TextOp::Delete off.
+    let mut pd = Desk::with(2, &["14 days"]);
+    let blk = pd.id(0, "14 days");
+    let p2 = passage(&pd, 1, "14");
+    pd.act(1, |e, c, n| {
+        e.suggest(c, n, &[Edit::Rewrite { passage: p2, text: "30".into() }])
+    });
+    pd.sync();
+    let del_op = pd.client(0).doc().full_delta_since(&VersionVector::new()).records.into_iter()
+        .find_map(|r| match r {
+            CrdtRecord::Text { op: TextOp::Delete { op, .. }, .. } => Some(op),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(pd.client(0).doc().stand(blk.text_key(), del_op), Stand::Unsaid);
+    let ph = pd.people[0].editor.version_history(pd.client(0).doc()).unwrap();
+    pd.act(0, |e, c, n| ph.restore(e, c, n, 1));
+    assert_eq!(pd.client(0).doc().stand(blk.text_key(), del_op), Stand::Off);
+}
+
+#[test]
+fn join_onto_empty_block_with_higher_lamport_orders_after_target_birth() {
+    let mut d = Desk::with(3, &["second"]);
+    let b = d.id(0, "second");
+    let sid1 = d.people[1].sid;
+    d.hub.partition(sid1);
+    d.act(1, |e, c, n| e.insert_text(c, n, Position::new(b, 6), "!", false));
+    d.act(1, |e, c, n| {
+        e.format(c, n, Position::new(b, 0), Position::new(b, 1), BOLD, Some(&CrdtValue::Bool(true)))
+    });
+    d.act(1, |e, c, n| e.insert_block(c, n, None, TEXT, ""));
+    d.act(2, |e, c, n| e.insert_block(c, n, Some(b), TEXT, "third"));
+    d.hub.heal(sid1);
+    d.sync();
+    d.act(0, |e, c, n| e.join_with_previous(c, n, b));
+    d.sync();
+    let h = d.people[0].editor.version_history(d.client(0).doc()).unwrap();
+    let a_pos = h.revisions().iter().rposition(|r| r.author() == PeerId(2)).unwrap();
+    let join_pos = h.revisions().iter().rposition(|r| r.author() == PeerId(1)).unwrap();
+    assert!(join_pos > a_pos && h.revisions()[join_pos].lamport > h.revisions()[a_pos].lamport);
+    assert_eq!(h.snapshot(h.len()).unwrap().structure().blocks, d.blocks(0));
+}
+
+#[test]
+fn refused_and_compacted_rga_entries_never_emit_phantom_zero_peer() {
+    use nativeview_crdt::{OpId, VersionVector};
+    use nativeview_editor::Structure;
+    use nativeview_sync::{CrdtRecord, PeerPrincipal, RoomPolicy, SyncRejectReason};
+
+    struct RefusePeer2;
+    impl RoomPolicy for RefusePeer2 {
+        fn validate_record(
+            &self,
+            principal: &PeerPrincipal,
+            _: &nativeview_sync::SyncDoc,
+            _: &CrdtRecord,
+            _: &nativeview_sync::People,
+        ) -> Result<(), (SyncRejectReason, &'static str)> {
+            if principal.peer_id == PeerId(2) {
+                return Err((SyncRejectReason::Unauthorized, "no peer 2"));
+            }
+            Ok(())
+        }
+    }
+
+    // Part A: refused RGA entry leaves RgaRefused + synthetic RgaDelete(OpId::ZERO).
+    let mut rd = Desk::with_policy(2, 1, RefusePeer2);
+    let blk = rd.act(0, |e, c, n| e.insert_block(c, n, None, TEXT, "ok"));
+    rd.sync();
+    rd.act(1, |e, c, n| e.set_kind(c, n, blk, "heading"));
+    rd.sync();
+    let rh = rd.people[0].editor.version_history(rd.client(0).doc()).unwrap();
+    assert!(rh.revisions().iter().all(|r| r.author() != PeerId(0) && r.ids.id != OpId::ZERO));
+    assert!(!rh.diff(0, rh.len()).unwrap().authors.contains(&PeerId(0)));
+    assert_eq!(rh.snapshot(rh.len()).unwrap().structure().blocks, rd.blocks(0));
+
+    // Part B: compacted RGA tombstone pinned by sibling ordering keeps RgaDelete(OpId::ZERO).
+    let mut d = Desk::with(3, &["text"]);
+    let b = d.id(0, "text");
+    let sid2 = d.people[2].sid;
+    d.hub.partition(sid2);
+    d.act(0, |e, c, n| e.set_kind(c, n, b, "heading"));
+    d.sync();
+    d.act(1, |e, c, n| e.set_attribute(c, n, b, 7, Some("x")));
+    d.act(2, |e, c, n| e.set_attribute(c, n, b, 8, Some("y")));
+    d.hub.heal(sid2);
+    d.sync();
+    d.act(0, |e, c, n| e.set_kind(c, n, b, TEXT));
+    d.sync();
+    let stable = d.hub.room().doc().version_vector().clone();
+    d.people[0].editor.clear_history();
+    let stats = d.people[0].editor.compact(d.hub.room_mut().doc_mut(), &stable);
+    assert!(stats.pruned_log_entries >= 1);
+    let room_doc = d.hub.room().doc();
+    let has_zero_del = room_doc.full_delta_since(&VersionVector::new()).records.iter().any(|r| {
+        matches!(r, CrdtRecord::RgaDelete { remove_op, .. } if *remove_op == OpId::ZERO)
+    });
+    assert!(has_zero_del, "expected retained compacted RGA tombstone");
+    let h = d.people[0].editor.version_history(room_doc).unwrap();
+    assert!(h.revisions().iter().all(|r| r.author() != PeerId(0) && r.ids.id != OpId::ZERO));
+    assert!(!h.diff(0, h.len()).unwrap().authors.contains(&PeerId(0)));
+    let snap = h.snapshot(h.len()).unwrap();
+    assert_eq!(snap.structure().blocks, Structure::read(room_doc, DOC).blocks);
+    assert_eq!(snap.doc().canonical_digest(), room_doc.canonical_digest());
+}
+
+#[test]
+fn restore_reenables_partially_off_once_delete_without_minting_fresh_delete() {
+    use nativeview_crdt::text::IdSpan;
+    use nativeview_crdt::{CrdtRecord, TextOp, VersionVector};
+    let mut d = Desk::with(1, &["abc"]);
+    let id = d.id(0, "abc");
+    let first = d.client(0).doc().read_text(id.text_key()).unwrap().visible_spans().next().unwrap();
+    d.act(0, |e, c, n| e.delete(c, n, Position::new(id, 0), Position::new(id, 3), false));
+    d.act(0, |_, c, n| Ok(c.restore_text(id.text_key(), &[IdSpan::new(first.id, 1)], n)?));
+    assert_eq!(d.texts(0), ["a"]);
+    let count_deletes = |doc: &nativeview_sync::SyncDoc| {
+        doc.full_delta_since(&VersionVector::new()).records.iter().filter(|r| {
+            matches!(r, CrdtRecord::Text { op: TextOp::Delete { .. }, .. })
+        }).count()
+    };
+    assert_eq!(count_deletes(d.client(0).doc()), 1);
+    let h = d.people[0].editor.version_history(d.client(0).doc()).unwrap();
+    d.act(0, |e, c, n| h.restore(e, c, n, 2));
+    assert_eq!(d.texts(0), [""]);
+    assert_eq!(count_deletes(d.client(0).doc()), 1);
+    d.act(0, |e, c, n| e.undo(c, n));
+    assert_eq!(d.texts(0), ["a"]);
+}
+
+#[test]
+fn diff_reports_mark_only_edit_in_suggested_text_and_restore_checks_version_marks() {
+    use super::rewrites::{passage, rewrite};
+    use nativeview_editor::SuggestedEdit;
+    use nativeview_sync::TextCommand;
+
+    let mut d = Desk::with(2, &["hello"]);
+    let id = d.id(0, "hello");
+    let p = passage(&d, 1, "hello");
+    let rw_sug = d.act(1, |e, c, n| {
+        e.suggest(c, n, &[Edit::Rewrite { passage: p, text: "world".into() }])
+    });
+    let ins_sug = d.act(1, |e, c, n| {
+        e.suggest(c, n, &[Edit::Insert { after: Some(id), blocks: vec![(TEXT.into(), "added".into())] }])
+    });
+    d.sync();
+    let sugs = d.structure(1).suggestions;
+    let rw_key = match &sugs.iter().find(|s| s.id == rw_sug).unwrap().parts[0].edit {
+        SuggestedEdit::Rewrite { text, .. } => *text,
+        _ => panic!("expected rewrite"),
+    };
+    let ins_key = match &sugs.iter().find(|s| s.id == ins_sug).unwrap().parts[0].edit {
+        SuggestedEdit::Insert { blocks } => blocks[0].1,
+        _ => panic!("expected insert"),
+    };
+    for key in [rw_key, ins_key] {
+        d.act(1, |_, c, n| {
+            c.edit_text(key, &TextCommand::Mark { range: 0..5, kind: BOLD, value: Some(CrdtValue::Bool(true)) }, n)?;
+            Ok(())
+        });
+    }
+    d.sync();
+    let h = d.people[0].editor.version_history(d.client(0).doc()).unwrap();
+    assert_eq!(h.diff(3, 4).unwrap().suggestions, [rw_sug]);
+    assert_eq!(h.diff(4, 5).unwrap().suggestions, [ins_sug]);
+
+    // Open passage version marks are restored and verified by post-check.
+    let mut od = Desk::with(2, &["14 days"]);
+    rewrite(&mut od, 0, "14", "30");
+    rewrite(&mut od, 1, "14", "7 working");
+    od.sync();
+    let v_key = od.blocks(0)[0].open[0].versions[0].chars().next().unwrap().0;
+    od.act(0, |_, c, n| {
+        c.edit_text(v_key, &TextCommand::Mark { range: 0..2, kind: BOLD, value: Some(CrdtValue::Bool(true)) }, n)?;
+        Ok(())
+    });
+    od.sync();
+    let oh = od.people[0].editor.version_history(od.client(0).doc()).unwrap();
+    od.act(0, |e, c, n| oh.restore(e, c, n, 3));
+    od.sync();
+    assert!(od.blocks(0)[0].open[0].versions[0].marks(od.client(0).doc()).is_empty());
 }

@@ -141,6 +141,7 @@ fn is_simple_code(step: Option<&Step>) -> bool {
 
 /// Normalize a destination the same way when importing or exporting.
 fn address(to: &str) -> String {
+    let to = to.trim();
     let mut out = String::with_capacity(to.len());
     for c in to.chars() {
         match c {
@@ -291,6 +292,13 @@ pub(super) fn write(rules: &HtmlRules, fragment: &Fragment, clipboard: bool) -> 
             HtmlBlock::Heading(level) => {
                 // A heading is one line.
                 text = text.replace("\\\n", if clipboard { " " } else { "<br>" });
+                if !clipboard
+                    && let Some(last) = text.chars().next_back()
+                    && matches!(last, ' ' | '\t')
+                {
+                    text.pop();
+                    text.push_str(if last == '\t' { "&#9;" } else { "&#32;" });
+                }
                 format!("{} ", "#".repeat(level.clamp(1, 6).into()))
             }
             HtmlBlock::Quote => {

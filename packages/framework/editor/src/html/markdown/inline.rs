@@ -28,12 +28,15 @@ enum Piece<'a> {
 struct Scanner<'a> {
     pieces: Vec<Piece<'a>>,
     open: Vec<(Delimiter<'a>, usize)>,
+    excess_links: usize,
 }
 
 impl<'a> Scanner<'a> {
     fn begin(&mut self, mark: Delimiter<'a>, token: &'a str) {
         if self.open.len() < MAX_LEVEL {
             self.open.push((mark, self.pieces.len()));
+        } else if mark == Delimiter::Link {
+            self.excess_links += 1;
         }
         self.pieces.push(Piece::Literal(token));
     }
@@ -47,6 +50,9 @@ impl<'a> Scanner<'a> {
             return false;
         }
         self.open.truncate(i);
+        if delim == Delimiter::Link {
+            self.open.retain(|(key, _)| *key != Delimiter::Link);
+        }
         self.pieces[start] = Piece::Open(mark, value);
         self.pieces.push(Piece::Close);
         true
@@ -155,15 +161,21 @@ pub(super) fn canonicalize(text: &mut RichText) {
 pub(super) fn read(rules: &HtmlRules, source: &str) -> RichText {
     let mut scanner = Scanner::default();
     let mut rest = source;
-    let mut ticks = BTreeMap::new();
-    let mut last = BTreeMap::new();
-    for (i, _) in source.match_indices('`') {
-        if i > 0 && source.as_bytes()[i - 1] == b'`' {
-            continue;
-        }
-        let width = source[i..].bytes().take_while(|&b| b == b'`').count();
-        if let Some(prev) = last.insert(width, i) {
-            ticks.insert(prev, i);
+    // Index every maximal backtick run by width. Backslashes never escape inside a code
+    // span (CommonMark §6.1), while escaped openers outside code are already consumed by
+    // the `b'\\'` arm below before reaching `b'`'`.
+    let mut tick_runs: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    let bytes = source.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            tick_runs.entry(i - start).or_default().push(start);
+        } else {
+            i += 1;
         }
     }
     while !rest.is_empty() {
@@ -189,7 +201,11 @@ pub(super) fn read(rules: &HtmlRules, source: &str) -> RichText {
             }
             b'`' => {
                 let width = rest.bytes().take_while(|&b| b == b'`').count();
-                if let Some(&end) = ticks.get(&at) {
+                let end = tick_runs.get(&width).and_then(|runs| {
+                    let pos = runs.partition_point(|&start| start < at + width);
+                    runs.get(pos).copied()
+                });
+                if let Some(end) = end {
                     scanner.pieces.push(Piece::Code(&source[at + width..end]));
                     end + width - at
                 } else {
@@ -210,16 +226,33 @@ pub(super) fn read(rules: &HtmlRules, source: &str) -> RichText {
                 scanner.begin(Delimiter::Link, "[");
                 1
             }
-            b']' if scanner.open.iter().any(|(d, _)| *d == Delimiter::Link)
-                && let Some((n, to)) = destination(rest) =>
-            {
-                let value = if is_safe(&to) {
-                    CrdtValue::Utf8(address(&to))
+            b']' => {
+                if scanner.excess_links > 0 {
+                    scanner.excess_links -= 1;
+                    scanner.pieces.push(Piece::Literal("]"));
+                    1
+                } else if let Some(i) = scanner
+                    .open
+                    .iter()
+                    .rposition(|(d, _)| *d == Delimiter::Link)
+                {
+                    if let Some((n, to)) = destination(rest) {
+                        let value = if is_safe(&to) {
+                            CrdtValue::Utf8(address(&to))
+                        } else {
+                            CrdtValue::Bool(false)
+                        };
+                        scanner.end(Delimiter::Link, HtmlMark::Link, value);
+                        n
+                    } else {
+                        scanner.open.remove(i);
+                        scanner.pieces.push(Piece::Literal("]"));
+                        1
+                    }
                 } else {
-                    CrdtValue::Bool(false)
-                };
-                scanner.end(Delimiter::Link, HtmlMark::Link, value);
-                n
+                    scanner.pieces.push(Piece::Literal("]"));
+                    1
+                }
             }
             b'<' if rest.starts_with("<br>") => {
                 scanner.pieces.push(Piece::Letter('\n'));
@@ -294,6 +327,9 @@ fn destination(text: &str) -> Option<(usize, String)> {
         if angled {
             if c == '>' {
                 break;
+            }
+            if matches!(c, '<' | '\n' | '\r') {
+                return None;
             }
         } else {
             match c {

@@ -6,10 +6,10 @@ use std::ops::Range;
 
 use nativeview_crdt::text::IdSpan;
 use nativeview_crdt::{IdSet, PeerId};
-use nativeview_sync::SyncDoc;
+use nativeview_sync::{StateKey, SyncDoc};
 
 use super::{HistorySnapshot, VersionHistory};
-use crate::{Block, EditorError, Id, SegmentId, Suggestion};
+use crate::{Block, EditorError, Id, SegmentId, SuggestedEdit, Suggestion};
 
 /// Net changes between two arbitrary checkpoints, in either direction.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -58,10 +58,10 @@ impl VersionHistory {
     pub fn diff(&self, from: usize, to: usize) -> Result<HistoryDiff, EditorError> {
         self.check(from)?;
         self.check(to)?;
+        let a = self.snapshot(from)?;
         if from == to {
             return Ok(HistoryDiff::default());
         }
-        let a = self.snapshot(from)?;
         let b = self.snapshot(to)?;
         let authors = self.revisions[from.min(to)..from.max(to)]
             .iter()
@@ -74,6 +74,21 @@ impl VersionHistory {
             blocks: blocks(&a, &b),
             suggestions: suggestions(&a, &b),
         })
+    }
+}
+
+fn suggested_edit_changed(edit: &SuggestedEdit, a: &SyncDoc, b: &SyncDoc) -> bool {
+    let same_key = |key: StateKey| {
+        let ta = a.read_text(key);
+        let tb = b.read_text(key);
+        ta.map_or("", |t| t.as_str()) == tb.map_or("", |t| t.as_str())
+            && ta.map(|t| t.mark_spans()).unwrap_or_default()
+                == tb.map(|t| t.mark_spans()).unwrap_or_default()
+    };
+    match edit {
+        SuggestedEdit::Rewrite { text, .. } => !same_key(*text),
+        SuggestedEdit::Insert { blocks } => blocks.iter().any(|(_, key)| !same_key(*key)),
+        SuggestedEdit::Remove { .. } | SuggestedEdit::SetKind { .. } => false,
     }
 }
 
@@ -97,7 +112,7 @@ fn suggestions(a: &HistorySnapshot, b: &HistorySnapshot) -> Vec<Id> {
             x != y
                 || x.parts
                     .iter()
-                    .any(|part| part.edit.text(&a.doc) != part.edit.text(&b.doc))
+                    .any(|part| suggested_edit_changed(&part.edit, &a.doc, &b.doc))
         })
         .collect()
 }

@@ -235,3 +235,161 @@ fn mixed_unicode_and_punctuation_keep_all_text_across_round_trips() {
         }
     }
 }
+
+#[test]
+fn angled_link_destination_rejects_unescaped_open_angle_and_newlines() {
+    let r = rules();
+    for bad in ["[x](<a<b>)", "[x](<a\nb>)", "[x](<a\rb>)"] {
+        let f = r.from_markdown(bad);
+        assert_eq!(f.blocks[0].text.marks().count(), 0, "{bad:?}");
+    }
+    let escaped = r.from_markdown(r"[x](<https://a/b\<c>)");
+    assert_eq!(escaped.blocks[0].text.marks().count(), 1);
+    let dos = format!("[{}", "](<".repeat(50_000));
+    let f = r.from_markdown(&dos);
+    assert_eq!(f.blocks[0].text.as_str(), dos);
+    assert_eq!(f.blocks[0].text.marks().count(), 0);
+}
+
+#[test]
+fn gfm_table_rejects_excessive_columns_and_pads_zero_cell_rows() {
+    let r = rules();
+    // 0-cell "|" row in a 3-column table must emit columns-1 (2) tabs, not columns (3).
+    let table = r.from_markdown("| A | B | C |\n|---|---|---|\n|\n| x |");
+    assert_eq!(table.blocks.len(), 3);
+    assert_eq!(table.blocks[0].text.as_str(), "A\tB\tC");
+    assert_eq!(table.blocks[1].text.as_str(), "\t\t");
+    assert_eq!(table.blocks[2].text.as_str(), "x\t\t");
+
+    let one_col = r.from_markdown("| A |\n|---|\n|");
+    assert_eq!(one_col.blocks.len(), 2);
+    assert_eq!(one_col.blocks[1].text.as_str(), "");
+
+    // Wide table exceeding MAX_COLUMNS (256) is rejected as a table to prevent O(N^2) memory DoS.
+    let cols = 300;
+    let header = format!("{}|", "| a ".repeat(cols));
+    let sep = format!("{}|", "| - ".repeat(cols));
+    let body = "|\n".repeat(400);
+    let src = format!("{header}\n{sep}\n{body}");
+    let wide = r.from_markdown(&src);
+    let total_bytes: usize = wide.blocks.iter().map(|b| b.text.as_str().len()).sum();
+    assert!(
+        total_bytes <= src.len() * 2,
+        "wide table amplified {total_bytes} bytes from {} bytes",
+        src.len()
+    );
+}
+
+#[test]
+fn escaped_backtick_before_code_span_and_trailing_backslash_roundtrip() {
+    use nativeview_crdt::CrdtValue;
+    use nativeview_editor::{FragmentBlock, RichText};
+    let r = rules();
+    let code = MarkKind::new(4, MarkExpand::None);
+
+    let f = roundtrip(&r, r"\``code`");
+    assert_eq!(f.blocks[0].text.as_str(), "`code");
+    let marks: Vec<_> = f.blocks[0].text.marks().collect();
+    assert_eq!(marks, [(1..5, code, &CrdtValue::Bool(true))]);
+
+    let fragment = Fragment {
+        blocks: vec![
+            FragmentBlock {
+                kind: "p".into(),
+                text: RichText::new("`a").with_mark(1..2, code, CrdtValue::Bool(true)),
+                ..Default::default()
+            },
+            FragmentBlock {
+                kind: "p".into(),
+                text: RichText::new(r"foo\").with_mark(0..4, code, CrdtValue::Bool(true)),
+                ..Default::default()
+            },
+        ],
+    };
+    let md = r.to_markdown(&fragment);
+    assert_eq!(r.from_markdown(&md), fragment, "{md:?}");
+
+    let literal = r.from_markdown(r"\`a`");
+    assert_eq!(literal.blocks[0].text.as_str(), "`a`");
+    assert_eq!(literal.blocks[0].text.marks().count(), 0);
+}
+
+#[test]
+fn heading_trailing_whitespace_and_marks_roundtrip_losslessly() {
+    use nativeview_crdt::CrdtValue;
+    use nativeview_editor::{FragmentBlock, RichText};
+    let r = rules();
+    let bold = MarkKind::new(1, MarkExpand::None);
+    for text in [
+        RichText::new("hello "),
+        RichText::new("hello   "),
+        RichText::new("hello\t"),
+        RichText::new("hello \t "),
+        RichText::new("  "),
+        RichText::new("hello ").with_mark(0..5, bold, CrdtValue::Bool(true)),
+        RichText::new("hello ").with_mark(0..6, bold, CrdtValue::Bool(true)),
+        RichText::new("hello ").with_mark(5..6, bold, CrdtValue::Bool(true)),
+    ] {
+        let fragment = Fragment {
+            blocks: vec![FragmentBlock {
+                kind: "h1".into(),
+                text,
+                ..Default::default()
+            }],
+        };
+        let md = r.to_markdown(&fragment);
+        let parsed = r.from_markdown(&md);
+        assert_eq!(parsed, fragment, "{md:?}");
+        assert_eq!(r.to_markdown(&parsed), md);
+    }
+}
+
+#[test]
+fn link_url_trims_outer_whitespace_and_rejects_scheme_control_or_whitespace() {
+    use nativeview_crdt::CrdtValue;
+    let r = rules();
+    let link = MarkKind::new(5, MarkExpand::None);
+
+    let trimmed = roundtrip(&r, "[x](<  https://example.com  >)");
+    assert_eq!(trimmed.blocks[0].text.as_str(), "x");
+    let marks: Vec<_> = trimmed.blocks[0].text.marks().collect();
+    assert_eq!(
+        marks,
+        [(
+            0..1,
+            link,
+            &CrdtValue::Utf8("https://example.com".to_owned())
+        )]
+    );
+
+    for bad in [
+        "[x](<ht&#x09;tps://example.com>)",
+        "[x](<ht tps://example.com>)",
+        "[x](<&#x00;https://example.com>)",
+        "[x](<  javascript:alert(1)>)",
+        "[x](<java&#x09;script:alert(1)>)",
+    ] {
+        let f = r.from_markdown(bad);
+        assert_eq!(f.blocks[0].text.as_str(), "x", "{bad:?}");
+        assert_eq!(f.blocks[0].text.marks().count(), 0, "{bad:?}");
+    }
+}
+
+#[test]
+fn nested_literal_brackets_inside_markdown_link_text() {
+    use nativeview_crdt::CrdtValue;
+    let r = rules();
+    let link = MarkKind::new(5, MarkExpand::None);
+    let url = CrdtValue::Utf8("https://example.com".to_owned());
+
+    for (src, expected) in [
+        ("[a [b] c](https://example.com)", "a [b] c"),
+        ("[a [b] [c] d](https://example.com)", "a [b] [c] d"),
+        ("[a [b [c] d] e](https://example.com)", "a [b [c] d] e"),
+    ] {
+        let f = roundtrip(&r, src);
+        assert_eq!(f.blocks[0].text.as_str(), expected, "{src:?}");
+        let marks: Vec<_> = f.blocks[0].text.marks().collect();
+        assert_eq!(marks, [(0..expected.len(), link, &url)], "{src:?}");
+    }
+}

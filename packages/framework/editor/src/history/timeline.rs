@@ -15,28 +15,54 @@ pub(super) fn timeline(editor: &Editor, doc: &SyncDoc) -> Result<VersionHistory,
     let delta = doc.full_delta_since(&VersionVector::new());
     let mut births = Births::new();
     let mut entries = BTreeMap::new();
+    let mut refused = BTreeSet::new();
     for record in &delta.records {
-        if let CrdtRecord::RgaInsert {
-            namespace,
-            list_id,
-            id,
-            value,
-            ..
-        } = record
-            && StateKey::scoped(*namespace, *list_id, 0) == key
-            && let Some(entry) = Entry::from_value(value)
-        {
-            if matches!(
-                entry.change,
-                Change::New { .. } | Change::Replace { .. } | Change::Beside { .. }
-            ) {
-                births.insert(StateKey(log::text_of_entry(key, (*id).into())), *id);
+        match record {
+            CrdtRecord::RgaInsert {
+                namespace,
+                list_id,
+                id,
+                value,
+                ..
+            } if StateKey::scoped(*namespace, *list_id, 0) == key => {
+                if let Some(entry) = Entry::from_value(value) {
+                    if matches!(
+                        entry.change,
+                        Change::New { .. } | Change::Replace { .. } | Change::Beside { .. }
+                    ) {
+                        births.insert(StateKey(log::text_of_entry(key, (*id).into())), *id);
+                    }
+                    entries.insert(*id, entry);
+                }
             }
-            entries.insert(*id, entry);
+            CrdtRecord::RgaRefused {
+                namespace,
+                list_id,
+                id,
+                ..
+            } if StateKey::scoped(*namespace, *list_id, 0) == key => {
+                refused.insert(*id);
+            }
+            _ => {}
         }
     }
     let mut groups = BTreeMap::new();
+    let mut synthetic_deletes = Vec::new();
     for record in delta.records {
+        if let CrdtRecord::RgaDelete {
+            namespace,
+            list_id,
+            target_id,
+            remove_op,
+        } = &record
+            && StateKey::scoped(*namespace, *list_id, 0) == key
+            && *remove_op == OpId::ZERO
+        {
+            if !refused.contains(target_id) {
+                synthetic_deletes.push((*target_id, record));
+            }
+            continue;
+        }
         let ours = match &record {
             CrdtRecord::RgaInsert {
                 namespace, list_id, ..
@@ -62,6 +88,12 @@ pub(super) fn timeline(editor: &Editor, doc: &SyncDoc) -> Result<VersionHistory,
         }
     }
     let mut groups: Vec<_> = groups.into_values().collect();
+    for (target_id, record) in synthetic_deletes {
+        let at = groups.partition_point(|g| Id::from(g.ids.id) <= Id::from(target_id));
+        if at > 0 && groups[at - 1].ids.contains(target_id) {
+            groups[at - 1].records.push(record);
+        }
+    }
     for group in &mut groups {
         group.records.sort_unstable_by_key(|r| r.op_ids().id.seq);
     }
@@ -175,7 +207,7 @@ fn causal_order(
         }
         let mut depends = |id: OpId| {
             let at = groups.partition_point(|g| Id::from(g.ids.id) <= Id::from(id));
-            if at > 0 && at - 1 != i && groups[at - 1].ids.contains(id) {
+            if at > 0 && at - 1 != i && groups[at - 1].ids.id.peer == id.peer {
                 deps.insert(at - 1);
             }
         };
@@ -240,41 +272,47 @@ fn causal_order(
     Ok(order)
 }
 
+fn depend_segment(segment: crate::SegmentId, births: &Births, depends: &mut impl FnMut(OpId)) {
+    if let Some(id) = births.get(&segment.text_key()) {
+        depends(*id);
+    }
+    if let Some(id) = segment.separator {
+        depends(id.into());
+    }
+}
+
+fn depend_behind(behind: log::Behind, births: &Births, depends: &mut impl FnMut(OpId)) {
+    depend_segment(behind.segment, births, depends);
+    if let Some(id) = behind.char {
+        depends(id.into());
+    }
+}
+
 fn entry_dependencies(entry: &Entry, births: &Births, depends: &mut impl FnMut(OpId)) {
     if let Some(id) = entry.group {
         depends(id.into());
     }
     if let Some(segment) = entry.change.segment() {
-        if let Some(id) = births.get(&segment.text_key()) {
-            depends(*id);
-        }
-        if let Some(id) = segment.separator {
-            depends(id.into());
-        }
+        depend_segment(segment, births, depends);
     }
     match &entry.change {
         Change::New { place, .. } | Change::Put { place, .. } => {
             if let Some(place) = place {
                 depends(place.slot.into());
-                if let Some(id) = place.behind.char {
-                    depends(id.into());
-                }
+                depend_behind(place.behind, births, depends);
             }
             if let Change::Put {
                 through: Some(end), ..
-            } = entry.change
-                && let Some(id) = end.char
+            } = &entry.change
             {
-                depends(id.into());
+                depend_behind(*end, births, depends);
             }
         }
         Change::Hide { through: end, .. }
         | Change::Join {
             onto: Some(end), ..
         } => {
-            if let Some(id) = end.char {
-                depends(id.into());
-            }
+            depend_behind(*end, births, depends);
         }
         Change::Replace {
             stretches,
@@ -290,11 +328,7 @@ fn entry_dependencies(entry: &Entry, births: &Births, depends: &mut impl FnMut(O
                 for edge in [stretch.from, stretch.to] {
                     match edge {
                         Edge::Char(id) => depends(id.into()),
-                        Edge::Segment(segment) => {
-                            if let Some(id) = segment.separator {
-                                depends(id.into());
-                            }
-                        }
+                        Edge::Segment(segment) => depend_segment(segment, births, depends),
                         Edge::End => {}
                     }
                 }

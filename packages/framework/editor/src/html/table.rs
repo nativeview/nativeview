@@ -13,8 +13,7 @@ pub(super) struct Table {
     pub(super) start: usize,
 }
 
-/// A page can claim any number; a real table has fewer.
-const MAX_COLUMNS: usize = 256;
+use super::MAX_COLUMNS;
 
 impl Table {
     /// Begins a row.

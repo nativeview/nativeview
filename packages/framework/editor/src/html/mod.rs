@@ -292,6 +292,9 @@ impl HtmlRules {
 /// Deeper lists than this are taken as this deep.
 const MAX_LEVEL: usize = 32;
 
+/// A page or table can claim any number; a real table has fewer.
+const MAX_COLUMNS: usize = 256;
+
 struct BlockPlace {
     block: HtmlBlock,
     level: usize,
@@ -347,10 +350,10 @@ fn number(marker: &str) -> Option<u32> {
 
 /// Whether an address may be followed: nothing that runs in the page.
 fn is_safe(address: &str) -> bool {
-    let address: String = address
-        .chars()
-        .filter(|c| !c.is_control() && !c.is_whitespace())
-        .collect();
+    let address = address.trim();
+    if address.is_empty() || address.chars().any(char::is_control) {
+        return false;
+    }
     let scheme = address
         .split_once(':')
         .filter(|(scheme, _)| !scheme.contains(['/', '?', '#']));
@@ -358,7 +361,7 @@ fn is_safe(address: &str) -> bool {
         Some((scheme, _)) => ["http", "https", "mailto", "tel"]
             .iter()
             .any(|known| scheme.eq_ignore_ascii_case(known)),
-        None => !address.is_empty(),
+        None => true,
     }
 }
 

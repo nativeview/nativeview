@@ -1,10 +1,11 @@
 //! A restore uses the same operations as undo, including for edits by other peers.
 //! No character, entry, or history is copied over the live document.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_crdt::says::{About, Slot, Stand};
-use nativeview_crdt::{CrdtRecord, IdSet, TextOp};
+use nativeview_crdt::text::{DeleteSteps, IdSpan};
+use nativeview_crdt::{CrdtRecord, IdSet, OpId, PeerId, TextOp};
 use nativeview_sync::{StateKey, SyncClient, SyncDoc, SyncError};
 
 use super::VersionHistory;
@@ -14,7 +15,7 @@ use crate::{Editor, EditorError, Structure};
 struct Switches(BTreeMap<Slot, IdSet>);
 
 impl Switches {
-    fn add(&mut self, slot: Slot, ops: nativeview_crdt::text::IdSpan) {
+    fn add(&mut self, slot: Slot, ops: IdSpan) {
         self.0.entry(slot).or_default().insert(ops);
     }
     fn about(self) -> Vec<About> {
@@ -27,6 +28,35 @@ impl Switches {
             })
             .collect()
     }
+}
+
+/// Splits `ids` at any `Say` boundary in `say_cuts` so each returned sub-span has uniform `Stand`.
+fn uniform_subspans(
+    slot: Slot,
+    ids: IdSpan,
+    say_cuts: &BTreeMap<(Slot, PeerId), Vec<u64>>,
+) -> Vec<IdSpan> {
+    if ids.len <= 1 {
+        return vec![ids];
+    }
+    let Some(cuts) = say_cuts.get(&(slot, ids.id.peer)) else {
+        return vec![ids];
+    };
+    let start = ids.id.seq;
+    let end = start + u64::from(ids.len);
+    let lo = cuts.partition_point(|&seq| seq <= start);
+    let hi = cuts.partition_point(|&seq| seq < end);
+    if lo == hi {
+        return vec![ids];
+    }
+    let mut out = Vec::with_capacity(hi - lo + 1);
+    let mut cur = start;
+    for &cut in &cuts[lo..hi] {
+        out.push(IdSpan::new(OpId::new(ids.id.peer, cur), (cut - cur) as u32));
+        cur = cut;
+    }
+    out.push(IdSpan::new(OpId::new(ids.id.peer, cur), (end - cur) as u32));
+    out
 }
 
 impl VersionHistory {
@@ -54,9 +84,34 @@ impl VersionHistory {
             return Ok(());
         }
         let target = self.snapshot(index)?;
-        let mut keys = BTreeMap::<StateKey, Vec<_>>::new();
+        let mut say_cuts: BTreeMap<(Slot, PeerId), Vec<u64>> = BTreeMap::new();
+        if doc.says().has_says() {
+            for batch in &self.batches {
+                for rec in &batch.records {
+                    if let CrdtRecord::Say(say) = rec {
+                        for about in &say.about {
+                            for span in &about.ops {
+                                let cuts = say_cuts.entry((about.slot, span.id.peer)).or_default();
+                                cuts.push(span.id.seq);
+                                cuts.push(span.id.seq + u64::from(span.len));
+                            }
+                        }
+                    }
+                }
+            }
+            for cuts in say_cuts.values_mut() {
+                cuts.sort_unstable();
+                cuts.dedup();
+            }
+        }
+        let mut keys = BTreeMap::<StateKey, Vec<IdSpan>>::new();
+        let mut once_spans = BTreeMap::<(StateKey, OpId), IdSet>::new();
+        let mut clear_ops = BTreeMap::<StateKey, IdSet>::new();
+        let mut clear_once = BTreeMap::<StateKey, BTreeSet<OpId>>::new();
         let mut off = Switches::default();
         let mut on = Switches::default();
+        let mut scoped_off: Vec<(Slot, OpId, Vec<IdSpan>)> = Vec::new();
+        let mut scoped_on: Vec<(Slot, OpId, Vec<IdSpan>)> = Vec::new();
         for (i, batch) in self.batches.iter().enumerate() {
             for rec in &batch.records {
                 let key = match rec {
@@ -68,8 +123,36 @@ impl VersionHistory {
                     } => {
                         let key = StateKey::scoped(*namespace, *text_id, 0);
                         let deleted = keys.entry(key).or_default();
-                        if let TextOp::Delete { spans, .. } = op {
+                        if let TextOp::Delete {
+                            op: del_op,
+                            steps,
+                            spans,
+                        } = op
+                        {
                             deleted.extend_from_slice(spans);
+                            if *steps == DeleteSteps::Once {
+                                let set = once_spans.entry((key, *del_op)).or_default();
+                                for &span in spans {
+                                    set.insert(span);
+                                }
+                            }
+                            let slot = doc.slot_name(key);
+                            for sub in uniform_subspans(slot, rec.op_ids(), &say_cuts) {
+                                let live_stand = doc.stand(key, sub.id);
+                                let needs_clear = (live_stand == Stand::Contested
+                                    && (i >= index
+                                        || target.doc.stand(key, sub.id) != Stand::Contested))
+                                    || (i >= index
+                                        && doc.is_proposed(sub.id)
+                                        && live_stand == Stand::Unsaid);
+                                if needs_clear {
+                                    if *steps == DeleteSteps::Once {
+                                        clear_once.entry(key).or_default().insert(*del_op);
+                                    } else {
+                                        clear_ops.entry(key).or_default().insert(sub);
+                                    }
+                                }
+                            }
                         }
                         if !matches!(op, TextOp::Mark { .. }) {
                             continue;
@@ -99,25 +182,108 @@ impl VersionHistory {
                 continue;
             }
             let slot = doc.slot_name(key);
-            let effective = |doc: &SyncDoc| -> IdSet {
-                doc.read_text(key)
+            let effective = |d: &SyncDoc| -> (IdSet, BTreeMap<OpId, IdSet>) {
+                let mut ops = IdSet::default();
+                let mut once: BTreeMap<OpId, IdSet> = BTreeMap::new();
+                for del in d
+                    .read_text(key)
                     .into_iter()
                     .flat_map(|seq| seq.deletes_on(all))
-                    .map(|d| d.ops)
-                    .collect()
+                {
+                    if del.ops.len == 1 && once_spans.contains_key(&(key, del.ops.id)) {
+                        let entry = once.entry(del.ops.id).or_default();
+                        for span in del.chars {
+                            entry.insert(span);
+                        }
+                    } else {
+                        ops.insert(del.ops);
+                    }
+                }
+                (ops, once)
             };
-            let live = effective(doc);
-            let wanted = effective(&target.doc);
-            for span in live.iter().flat_map(|s| wanted.outside(s)) {
+            let (live_ops, mut live_once) = effective(doc);
+            let (wanted_ops, wanted_once) = effective(&target.doc);
+            for span in live_ops.iter().flat_map(|s| wanted_ops.outside(s)) {
                 off.add(slot, span);
             }
-            for span in wanted.iter().flat_map(|s| live.outside(s)) {
+            for span in wanted_ops.iter().flat_map(|s| live_ops.outside(s)) {
                 on.add(slot, span);
+            }
+            if let Some(cleared) = clear_ops.get(&key) {
+                for span in cleared.iter().flat_map(|s| wanted_ops.outside(s)) {
+                    off.add(slot, span);
+                }
+            }
+            let cleared_once = clear_once.get(&key);
+            let once_ids: BTreeSet<OpId> = live_once
+                .keys()
+                .chain(wanted_once.keys())
+                .chain(cleared_once.into_iter().flat_map(|s| s.iter()))
+                .copied()
+                .collect();
+            for op in once_ids {
+                let cleared = cleared_once.is_some_and(|s| s.contains(&op));
+                let live_chars = live_once.remove(&op).unwrap_or_default();
+                let wanted_chars = wanted_once.get(&op);
+                let Some(wanted_chars) = wanted_chars.filter(|w| !w.is_empty()) else {
+                    if !live_chars.is_empty() || cleared {
+                        off.add(slot, IdSpan::new(op, 1));
+                    }
+                    continue;
+                };
+                let wanted_is_full = once_spans
+                    .get(&(key, op))
+                    .is_some_and(|full| full.iter().all(|s| wanted_chars.outside(s).is_empty()));
+                if cleared || live_chars.is_empty() {
+                    if wanted_is_full {
+                        on.add(slot, IdSpan::new(op, 1));
+                    } else {
+                        if cleared {
+                            off.add(slot, IdSpan::new(op, 1));
+                        }
+                        scoped_on.push((slot, op, wanted_chars.iter().collect()));
+                    }
+                } else {
+                    let extra_off: Vec<IdSpan> = live_chars
+                        .iter()
+                        .flat_map(|s| wanted_chars.outside(s))
+                        .collect();
+                    let missing_on: Vec<IdSpan> = wanted_chars
+                        .iter()
+                        .flat_map(|s| live_chars.outside(s))
+                        .collect();
+                    if !extra_off.is_empty() {
+                        scoped_off.push((slot, op, extra_off));
+                    }
+                    if !missing_on.is_empty() {
+                        scoped_on.push((slot, op, missing_on));
+                    }
+                }
             }
         }
         editor.run(client, now_ms, false, |_, tx| {
             tx.say(false, off.about())?;
+            for (slot, op, chars) in scoped_off {
+                tx.say(
+                    false,
+                    vec![About {
+                        slot,
+                        ops: vec![IdSpan::new(op, 1)],
+                        chars,
+                    }],
+                )?;
+            }
             tx.say(true, on.about())?;
+            for (slot, op, chars) in scoped_on {
+                tx.say(
+                    true,
+                    vec![About {
+                        slot,
+                        ops: vec![IdSpan::new(op, 1)],
+                        chars,
+                    }],
+                )?;
+            }
             for &key in keys.keys() {
                 let Some(seq) = tx.client.doc().read_text(key) else {
                     continue;
@@ -157,6 +323,11 @@ impl VersionHistory {
                         || x.attributes != y.attributes
                         || x.text_with_versions(doc) != y.text_with_versions(&target.doc)
                         || x.marks(doc) != y.marks(&target.doc)
+                        || x.open != y.open
+                        || x.open
+                            .iter()
+                            .flat_map(|o| &o.versions)
+                            .any(|v| v.marks(doc) != v.marks(&target.doc))
                 })
             {
                 return Err(EditorError::OpenPassage);
