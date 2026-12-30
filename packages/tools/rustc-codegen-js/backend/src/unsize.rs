@@ -208,12 +208,8 @@ fn fatten<'tcx>(
                 }
             };
             if crate::value::is_zst(tcx, source) {
-                let slot = crate::ptr::dangling(tcx, source);
-                return crate::ptr::fat_slice(
-                    jsast::member(slot.clone(), crate::ptr::BUF),
-                    jsast::member(slot, crate::ptr::OFF),
-                    jsast::num(len as f64),
-                );
+                let buf = jsast::member(crate::ptr::dangling(tcx, source), crate::ptr::BUF);
+                return crate::ptr::fat_slice(buf, jsast::num(0), jsast::num(len as f64));
             }
             if !raw {
                 return crate::ptr::fat_slice(value, jsast::num(0), jsast::num(len as f64));

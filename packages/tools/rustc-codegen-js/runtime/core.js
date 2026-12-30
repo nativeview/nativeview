@@ -212,6 +212,7 @@ globalThis.__rt._own = (v) => {
   const rt = globalThis.__rt;
   if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
   if (!rt._struct_views.has(v)) return v;
+  if (Array.isArray(v)) return Array.from(v, (x) => rt._own(x));
   const own = {};
   for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
   return own;

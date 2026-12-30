@@ -73,6 +73,19 @@ fn points_to_str<'tcx>(
         .is_some_and(|pointee| matches!(crate::value::peel_pattern(pointee).kind(), ty::Str))
 }
 
+/// Whether `ty` is an `RcInner` / `ArcInner`-shaped struct (`strong` + `weak` refcount header),
+/// matching `runtime/heap.js`'s `box_new` / `rc_from_raw` detection.
+fn is_rc_inner<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    let ty = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
+    let ty::Adt(def, _) = ty.kind() else { return false };
+    if !def.is_struct() {
+        return false;
+    }
+    let fields = &def.non_enum_variant().fields;
+    let has = |target: &str| fields.iter().any(|f| f.name.as_str() == target);
+    has("strong") && has("weak")
+}
+
 /// The only value ever assigned to `place`, if that is a local.
 fn sole_value<'mir, 'tcx>(mir: &'mir Body<'tcx>, place: Place<'tcx>) -> Option<&'mir Rvalue<'tcx>> {
     let local = place.as_local()?;
@@ -103,7 +116,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         } else if is_indirect(self.tcx, walk.ty) {
             self.read(&walk.place)
         } else {
-            self.slot_of(walk.place, walk.ty)
+            self.slot_of(walk.place, walk.ty, walk.field_offset)
         };
         if !is_mut && matches!(crate::value::peel_pattern(walk.ty).kind(), ty::Str) {
             return jsast::rt_call("as_str", vec![expr]);
@@ -132,37 +145,42 @@ impl<'tcx> FnCx<'_, 'tcx> {
         if let Some(identity) = walk.identity {
             return identity;
         }
-        // `&raw const (*p).zst_field` (e.g. `Arc::<Zst>::into_raw`): keep `{ buf: parent, off: name }`
-        // so `rc_from_raw` / `Waker::from(Arc<Zst>)` can recover the enclosing allocation.
-        if crate::value::is_zst(self.tcx, walk.ty)
-            && let Some((PlaceElem::Field(field, _), prefix)) = place.projection.split_last()
-        {
-            let parent = Place { local: place.local, projection: self.tcx.mk_place_elems(prefix) };
-            let parent_walk = self.walk_place(parent, true);
-            if !crate::value::is_zst(self.tcx, parent_walk.ty)
-                && let Some(FieldKey::Name(name)) = field_key(self.tcx, parent_walk.ty, None, *field)
-            {
-                return ptr::slot(self.read(&parent_walk.place), jsast::string(name));
-            }
-        }
+        // `&raw const (*p).value` / `(*p).data` on `RcInner<Zst>` / `ArcInner<Zst>` (e.g.
+        // `Arc::<Zst>::into_raw` / `Waker::from(Arc<Zst>)`): keep `{ buf: parent, off: name, fo }`
+        // so `rc_from_raw` can recover the enclosing allocation. Ordinary ZST struct fields
+        // (`Holder.z`, `Holder16.a`) yield aligned dangling pointers matching `(&h.z) as *const T`.
         if crate::value::is_zst(self.tcx, walk.ty) {
+            if let Some((PlaceElem::Field(field, _), prefix)) = place.projection.split_last() {
+                let parent = Place { local: place.local, projection: self.tcx.mk_place_elems(prefix) };
+                let parent_walk = self.walk_place(parent, true);
+                if is_rc_inner(self.tcx, parent_walk.ty)
+                    && let Some(FieldKey::Name(name)) = field_key(self.tcx, parent_walk.ty, None, *field)
+                    && matches!(name.as_str(), "value" | "data")
+                {
+                    let offset = super::field_byte_offset(self.tcx, parent_walk.ty, None, *field);
+                    return ptr::field_slot(self.read(&parent_walk.place), name, offset);
+                }
+            }
             return ptr::dangling(self.tcx, walk.ty);
         }
         if !ptr::is_slot_pointee(self.tcx, walk.ty) {
             return self.read(&walk.place);
         }
-        self.slot_of(walk.place, walk.ty)
+        self.slot_of(walk.place, walk.ty, walk.field_offset)
     }
 
     /// The slot naming a place: the place walk, run backwards.
     ///
-    /// `A[B]` is `{ buf: A, off: B }` and `A.k` is `{ buf: A, off: "k" }`, both evaluating the key
-    /// once, here, which is what makes a slot capture it by value. A place that is not a
+    /// `A[B]` is `{ buf: A, off: B }` and `A.k` is `{ buf: A, off: "k", fo? }`, both evaluating the
+    /// key once, here, which is what makes a slot capture it by value. A place that is not a
     /// projection out of something is a value with nowhere to point: an aggregate is boxed into a
     /// slot by `__rt.box`, and a primitive local should have been boxed by the pre-pass, so
     /// reaching this with one is a bug rather than a shape to lower.
-    fn slot_of(&self, place: JsPlace, ty: Ty<'tcx>) -> Expr {
+    fn slot_of(&self, place: JsPlace, ty: Ty<'tcx>, field_offset: Option<u64>) -> Expr {
         match place {
+            JsPlace::Var(Expr::Member(base, name)) if field_offset.is_some_and(|off| off > 0) => {
+                ptr::field_slot(*base, name, field_offset.unwrap_or(0))
+            }
             JsPlace::Var(value @ (Expr::Index(..) | Expr::Member(..))) => {
                 ptr::to_place(&value).unwrap_or_else(jsast::undefined)
             }

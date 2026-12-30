@@ -99,8 +99,80 @@ fn a_pointer_is_its_address_to_whoever_holds_no_pointer() {
     has(transmuted(halves, ptr), &named("__rt.DV.getUint32(x,!0)"));
     has(transmuted(option, ptr), "__rt.from_handle(__rt.DV.getUint32(");
     assert!(!transmuted(holder, ptr).contains("from_addr"));
-    // A reference to an object is the object.
-    let of_object = "__rt.from_addr(__rt.from_handle(x>>>0),8)";
-    has(transmuted(word, object_ptr), &format!("return {of_object}"));
-    has(transmuted(word, object_ref), &format!("return __rt.tail_rec({of_object})"));
+    // A reference to an object is the object, passing hoisted target leaves to `from_addr`.
+    let obj_ptr_js = transmuted(word, object_ptr);
+    assert!(obj_ptr_js.contains("return __rt.from_addr(__rt.from_handle(x>>>0),8,void 0,leaves$"), "{obj_ptr_js}");
+    let obj_ref_js = transmuted(word, object_ref);
+    assert!(obj_ref_js.contains("return __rt.tail_rec(__rt.from_addr(__rt.from_handle(x>>>0),8,void 0,leaves$"), "{obj_ref_js}");
+}
+
+#[test]
+fn hybrid_zst_indexing_subslice_unsize_and_field_offsets() {
+    let mut t = Types::default();
+    let unit = t.unit();
+    let word = t.int(32, false);
+    let zst_arr = t.array(unit, 4);
+    let zst_sub = t.array(unit, 2);
+    let zst_slice = t.slice(unit);
+    let zst_slice_ref = t.ptr(zst_slice, false);
+    let zst_arr_ref = t.ptr(zst_arr, false);
+    let zst_ptr = t.ptr(unit, true);
+
+    // P3-1: ZST array-to-slice unsizing emits one `_dangling` call and `off:0`.
+    let unsize = cast(IrCastKind::Unsize { vtable: None }, (0, zst_slice_ref), (1, zst_arr_ref));
+    let js = lower(&func(zst_slice_ref, &[("a", zst_arr_ref)], &[], vec![unsize]), &t, &ByteSet::default());
+    assert_eq!(js.matches("_dangling").count(), 1, "expected single _dangling call: {js}");
+    assert!(js.contains("off:0"), "expected literal off:0: {js}");
+
+    // P1-4: ZST slice Subslice passes stride=0 to `__rt.subslice`.
+    let sub_slice = assign(
+        at(0, &[]),
+        IrRvalue::Ref {
+            is_mut: false,
+            place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::Subslice { from: 1, to: 1, from_end: true, ty: zst_slice }]),
+        },
+    );
+    let js = lower(&func(zst_slice_ref, &[("s", zst_slice_ref)], &[], vec![sub_slice]), &t, &ByteSet::default());
+    assert!(js.contains("__rt.subslice(s,1,1,!0,0)"), "expected stride=0 subslice: {js}");
+
+    // P1-4: ZST array Subslice does not emit window_slot on undefined.
+    let sub_arr = assign(
+        at(0, &[]),
+        IrRvalue::RawPtr {
+            is_mut: false,
+            place: at(1, &[IrPlaceElem::Subslice { from: 1, to: 1, from_end: true, ty: zst_sub }]),
+        },
+    );
+    let js = lower(&func(t.ptr(zst_sub, true), &[("a", zst_arr)], &[], vec![sub_arr]), &t, &ByteSet::default());
+    assert!(!js.contains("w:2"), "ZST array subslice must not build window_slot: {js}");
+    assert!(js.contains("__rt._dangling(1)"), "expected dangling pointer: {js}");
+
+    // P2-2: ZST ConstantIndex on DualSlotPtr yields dangling pointer, not undefined[1].
+    let arr_raw = t.ptr(zst_arr, true);
+    let const_idx = assign(
+        at(0, &[]),
+        IrRvalue::RawPtr {
+            is_mut: false,
+            place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::ConstantIndex { offset: 1, from_end: false }]),
+        },
+    );
+    let js = lower(&func(zst_ptr, &[("p", arr_raw)], &[], vec![const_idx]), &t, &ByteSet::default());
+    assert!(js.contains("__rt._dangling(1)"), "expected dangling on ZST ConstantIndex: {js}");
+
+    // P1-2: Non-zero field raw pointer carries `fo` byte offset; offset 0 omits `fo`.
+    let pair = t.record(8, &[("x", word, 0), ("y", word, 4)]);
+    let pair_ref = t.ptr(pair, false);
+    let word_ptr = t.ptr(word, true);
+    let raw_x = assign(at(0, &[]), IrRvalue::RawPtr {
+        is_mut: false,
+        place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::Field { index: 0, ty: word }]),
+    });
+    let js_x = lower(&func(word_ptr, &[("s", pair_ref)], &[], vec![raw_x]), &t, &ByteSet::default());
+    assert!(!js_x.contains("fo:"), "offset 0 should omit fo: {js_x}");
+    let raw_y = assign(at(0, &[]), IrRvalue::RawPtr {
+        is_mut: false,
+        place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::Field { index: 1, ty: word }]),
+    });
+    let js_y = lower(&func(word_ptr, &[("s", pair_ref)], &[], vec![raw_y]), &t, &ByteSet::default());
+    assert!(js_y.contains("fo:4"), "offset 4 should emit fo:4: {js_y}");
 }

@@ -43,6 +43,7 @@ pub const RUNTIME_SHIM_PARTS: &[&str] = &[
     "pointer",
     "runs",
     "casts",
+    "addrs",
     "text",
     "heap",
     "host",

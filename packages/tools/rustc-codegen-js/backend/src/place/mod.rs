@@ -83,6 +83,8 @@ struct Walk<'tcx> {
     /// The pointer a `&`-of-this-place is, when the place is the pointee of a fat pointer. `&*p`
     /// on an unsized pointee is `p` itself, metadata included.
     identity: Option<Expr>,
+    /// Byte offset of the final named field within its enclosing object, when known.
+    field_offset: Option<u64>,
 }
 
 impl<'tcx> FnCx<'_, 'tcx> {
@@ -103,6 +105,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
         };
         let mut variant: Option<VariantIdx> = None;
         let mut identity = None;
+        let mut field_offset = None;
         // Whether nothing may have been written yet where the walk stands. That is so behind a pointer
         // to write through, and in a union (`MaybeUninit`). One that a `Box` is taken apart for is not
         // such a pointer: it is `*const`, which nobody can write through.
@@ -141,6 +144,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                             place: JsPlace::Var(self.zombie(format!("cannot deref `{ty}`"))),
                             ty,
                             identity: None,
+                            field_offset: None,
                         };
                     };
                     let value = self.read(&current);
@@ -214,6 +218,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     };
                     ty = pointee;
                     variant = None;
+                    field_offset = None;
                 }
                 PlaceElem::Field(field, field_ty) => {
                     let key = field_key(self.tcx, ty, variant, field).unwrap_or_else(|| {
@@ -240,9 +245,13 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         current = next_place;
                         tail = next_tail;
                         identity = next_identity;
+                        field_offset = None;
                     } else if crate::value::is_zst(self.tcx, field_ty) {
                         current = JsPlace::Var(jsast::undefined());
+                        field_offset = None;
                     } else {
+                        field_offset = matches!(key, FieldKey::Name(_))
+                            .then(|| field_byte_offset(self.tcx, ty, variant, field));
                         let base = self.container(&current, ty, may_be_unwritten);
                         current = JsPlace::Var(field_expr(base, key));
                     }
@@ -261,6 +270,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     }
                     ty = elem;
                     variant = None;
+                    field_offset = None;
                 }
                 PlaceElem::ConstantIndex { offset, min_length: _, from_end } => {
                     let elem = self.element_ty(ty);
@@ -275,6 +285,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     }
                     ty = elem;
                     variant = None;
+                    field_offset = None;
                 }
                 PlaceElem::Subslice { from, to, from_end } => {
                     let base = self.read(&current);
@@ -284,6 +295,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         current = JsPlace::Deref(ptr::array_ref(window, width));
                     }
                     variant = None;
+                    field_offset = None;
                 }
                 // Neither produces JavaScript of its own, so the place -- and the metadata of the
                 // fat pointer it came through -- is exactly what it was.
@@ -305,7 +317,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
             }
         }
 
-        Walk { place: current, ty, identity }
+        Walk { place: current, ty, identity, field_offset }
     }
 
     /// The aggregate at `place`, a `ty` of which a part is about to be named. If it `may_be_unwritten`, it
@@ -431,9 +443,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
     ) -> (JsPlace, Ty<'tcx>) {
         let tcx = self.tcx;
         match base_ty.kind() {
-            ty::Slice(_) => {
+            ty::Slice(element) => {
                 // `[from:-to]` keeps the same buffer and moves the window; the length shrinks by
                 // `from` at the start and, when counted from the end, by `to` at the tail.
+                // ZST slices carry dangling provenance with `off: 0` so alignment never shifts.
                 let len = ptr::slot_len(base.clone());
                 let len = if from_end {
                     let trimmed = from + to;
@@ -445,11 +458,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 } else {
                     jsast::num(to.saturating_sub(from) as f64)
                 };
-                let value = ptr::fat_slice(
-                    ptr::slot_buf(base.clone()),
-                    offset(ptr::slot_off(base), jsast::num(from as f64)),
-                    len,
-                );
+                let off = if crate::value::is_zst(tcx, element) {
+                    jsast::num(0)
+                } else {
+                    offset(ptr::slot_off(base.clone()), jsast::num(from as f64))
+                };
+                let value = ptr::fat_slice(ptr::slot_buf(base), off, len);
                 (JsPlace::Deref(value), base_ty)
             }
             ty::Array(_, size) => {
@@ -457,8 +471,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 let end = if from_end { size.saturating_sub(to) } else { to };
                 let element = self.element_ty(base_ty);
                 let width = end.saturating_sub(from);
+                let rest_ty = Ty::new_array(tcx, element, width);
+                if crate::value::is_zst(tcx, rest_ty) {
+                    return (JsPlace::Var(jsast::undefined()), rest_ty);
+                }
                 let window = ptr::window_slot(base, jsast::num(from as f64), width);
-                (JsPlace::Array(window, width), Ty::new_array(tcx, element, width))
+                (JsPlace::Array(window, width), rest_ty)
             }
             _ => (JsPlace::Var(self.zombie(format!("cannot subslice `{base_ty}`"))), base_ty),
         }
@@ -518,4 +536,22 @@ fn offset(base: Expr, index: Expr) -> Expr {
         return base;
     }
     jsast::binary(JsBinOp::Add, base, index)
+}
+
+/// Byte offset of `field` inside `base_ty` (already downcast to `variant`), or 0 if unavailable.
+pub(super) fn field_byte_offset<'tcx>(
+    tcx: rustc_middle::ty::TyCtxt<'tcx>,
+    base_ty: Ty<'tcx>,
+    variant: Option<VariantIdx>,
+    field: rustc_abi::FieldIdx,
+) -> u64 {
+    let env = crate::value::typing_env();
+    let Ok(layout) = tcx.layout_of(env.as_query_input(base_ty)) else {
+        return 0;
+    };
+    let layout = match variant {
+        Some(v) => layout.for_variant(&rustc_middle::ty::layout::LayoutCx::new(tcx, env), v),
+        None => layout,
+    };
+    layout.fields.offset(field.as_usize()).bytes()
 }

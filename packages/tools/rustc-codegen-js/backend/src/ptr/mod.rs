@@ -81,6 +81,8 @@ pub(crate) use text::*;
 pub(crate) const BUF: &str = "buf";
 /// The offset half of a slot, counted in units of the pointee type.
 pub(crate) const OFF: &str = "off";
+/// The byte offset of an interior struct field within its enclosing aggregate, omitted when zero.
+pub(crate) const FIELD_OFF: &str = "fo";
 /// The element count a window slot spans.
 pub(crate) const WINDOW: &str = "w";
 /// The length of a fat slice pointer.
@@ -97,6 +99,15 @@ pub(crate) const META: &str = "meta";
 /// `{ buf, off }`: a pointer to `buf[off]`.
 pub(crate) fn slot(buf: Expr, off: Expr) -> Expr {
     jsast::object_of(vec![(BUF, buf), (OFF, off)])
+}
+
+/// `{ buf, off, fo? }`: a pointer to the named field `name` at byte `offset` of `buf`.
+pub(crate) fn field_slot(buf: Expr, name: String, offset: u64) -> Expr {
+    let mut entries = vec![(BUF, buf), (OFF, jsast::string(name))];
+    if offset > 0 {
+        entries.push((FIELD_OFF, jsast::num(offset as f64)));
+    }
+    jsast::object_of(entries)
 }
 
 /// The slot that names an assignable place, or `None` for any other value.

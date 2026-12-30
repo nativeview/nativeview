@@ -159,8 +159,10 @@ globalThis.__rt.ptr_eq = (a, b) => {
   const y = globalThis.__rt.lin_addr(b);
   if (x >= 0 && y >= 0) return x === y;
   // `NonNull::dangling()` is a number until it is cast to elements. See `_dangling`.
-  if (x >= 0) return globalThis.__rt._dangling_of.get(b?.buf) === x;
-  if (y >= 0) return globalThis.__rt._dangling_of.get(a?.buf) === y;
+  const da = globalThis.__rt._dangling_of.get(a?.buf);
+  const db = globalThis.__rt._dangling_of.get(b?.buf);
+  if (x >= 0 && db !== undefined) return db + (b.off | 0) === x;
+  if (y >= 0 && da !== undefined) return da + (a.off | 0) === y;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   globalThis.__rt._named(a, "ptr_eq");
   globalThis.__rt._named(b, "ptr_eq");
@@ -173,7 +175,8 @@ globalThis.__rt.ptr_eq = (a, b) => {
 // synthetic addresses, which orders by buffer first and by offset within it.
 globalThis.__rt.ptr_cmp = (a, b, size) => {
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
-      && !globalThis.__rt._is_byte_slot(a) && !globalThis.__rt._is_byte_slot(b) && a.buf === b.buf) {
+      && !globalThis.__rt._is_byte_slot(a) && !globalThis.__rt._is_byte_slot(b)
+      && a.buf === b.buf && typeof a.off === "number" && typeof b.off === "number") {
     globalThis.__rt._named(a, "ptr_cmp");
     return a.off < b.off ? -1 : a.off > b.off ? 1 : 0;
   }
@@ -318,6 +321,9 @@ globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
   const newLen = fromEnd ? Math.max(0, s.len - from - to) : Math.max(0, to - from);
   if (s.buf === globalThis.__rt.U8) {
     return { buf: s.buf, off: (s.off + from * stride) >>> 0, len: newLen };
+  }
+  if (stride === 0 || globalThis.__rt._dangling_of.has(s.buf)) {
+    return { buf: s.buf, off: 0, len: newLen };
   }
   return { buf: s.buf, off: (s.off | 0) + from, len: newLen };
 };

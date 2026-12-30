@@ -71,6 +71,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind) => {
     block.es = size;
     block.fresh = false;
     block.kind = kind;
+    rt._retyped?.(p.buf, size, kind);
     // A zeroed block holds zero *bytes*, and a zero element is not always the
     // number 0: it is `false` for a `bool`, `{ TAG: "None" }` for a niched
     // `None`, `{ x: 0, y: 0 }` for a struct. Only the compiler knows which, so the cast
@@ -107,6 +108,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind) => {
   // Buckets and control bytes in one allocation (`hashbrown`), or that header.
   block.hetero = true;
   block.fresh = false;
+  rt._retyped?.(p.buf, 1, undefined);
   return rt._strided(p.buf, at, size, isU64);
 };
 
@@ -201,6 +203,7 @@ globalThis.__rt.retype_rc = (p, header_mk, tail_es, len, path) => {
   block.hetero = false;
   block.hdr = 1;
   block.fresh = false;
+  globalThis.__rt._retyped?.(buf, undefined, undefined);
   return { ptr: { buf, off: 0 }, meta: len };
 };
 
@@ -236,6 +239,7 @@ globalThis.__rt.dyn_tail = (ptr, meta, prefix, align, tailSize = meta[1]) => {
     block.fresh = false;
     // A record has no uniform element stride, even when it occupies one byte.
     block.es = 0;
+    globalThis.__rt._retyped?.(ptr.buf, undefined, undefined);
     block.dynOffset = globalThis.__rt._dyn_offset(meta, prefix);
     block.dynAlign = Math.max(align, meta[2]);
     block.dynSize = tailSize;

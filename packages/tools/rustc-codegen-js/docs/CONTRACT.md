@@ -866,19 +866,26 @@ does, until that is freed or the garbage collector takes an object nobody else h
 string are never freed, so an address does not keep those: they stay while the call from JavaScript
 is running, and longer if something else has them. `__rt.expose` also records the layout of what
 was named: the element size, the [kind](#element-kinds) of a scalar, or [what an aggregate consists
-of](#a-struct-as-what-it-consists-of). `__rt.from_addr(addr, size, kind)` then finds the slot at
-that byte: a field of a `#[repr(C)]` struct, the next element of a `Vec` or a `Box`, a nested
-field, an array inside a struct, including a write through the recovered pointer, and the
-aggregate itself when the address is the start of one. That holds in linear memory for every byte,
-and in the object model for every byte that is the start of a value the layout names. Padding has
-no value. A type with more than 64 leaves is not described, and a read that is not the start of a
-named value goes through a recast view of the scalars that are there. A buffer that grows past its
-range is given a new one. `examples/core-tests/ownership/100_address_ranges.rs` and
-`examples/core-tests/ownership/101_struct_addresses.rs` are the fixtures.
+of](#a-struct-as-what-it-consists-of) (skipping fresh heap blocks until `__rt._retype` fixes their
+element layout). `__rt.from_addr(addr, size, kind, targetLeaves)` then finds the slot at that byte:
+a field of a `#[repr(C)]` struct, an interior field pointer (preserving its byte offset within the
+enclosing object and its key for `Rc::into_raw`), the next element of a `Vec` or a `Box`, a nested
+or single-field struct, an array or non-zero sub-array, a straddling struct, or another
+layout-compatible struct, tuple, or fixed array (for both reads and writes via a live target-shaped
+view). A boxed stack array shares its element buffer's address range so
+`(&raw const arr) as usize == arr.as_ptr() as usize`, and a non-zero array window scales by element
+size. That holds in linear memory for every byte, and in the object model for every byte covered by
+the recorded layout (padding has no value; types with more than 64 leaves are not described, and
+unaligned scalar reads go through a recast view). A buffer that grows past its range is given a new
+one. `examples/core-tests/ownership/100_address_ranges.rs`,
+`examples/core-tests/ownership/101_struct_addresses.rs`, and
+`examples/core-tests/ownership/103_address_edge_cases.rs` are the fixtures.
 
-A pointer to a zero sized place is a dangling pointer of that type's alignment
-(`__rt._dangling`): not null, aligned, and `start == end` for a slice of them, because the
-element size is zero. `examples/core-tests/ownership/102_zst_pointers.rs` is the fixture.
+A pointer, slice, subslice, or struct-field pointer to a zero sized place is a dangling pointer of
+that type's alignment (`__rt._dangling`, except `RcInner`/`ArcInner` payload fields used by
+`Rc::into_raw`/`Arc::into_raw`): not null, aligned, `start == end` for a slice of them, and
+round-tripping through `usize` with `ptr::eq`. `examples/core-tests/ownership/102_zst_pointers.rs`
+is the fixture.
 
 The scheme is chosen for four guarantees, not for convenience:
 

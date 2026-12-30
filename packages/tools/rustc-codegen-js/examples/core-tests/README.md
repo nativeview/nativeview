@@ -114,7 +114,8 @@ on `wasm32-unknown-unknown` and 64 and 8 on a 64 bit host).
 | `ownership/99_counted_arrays` | `Rc` and `Arc` slices of arrays, out of a `Vec`, an iterator and a box |
 | `ownership/100_address_ranges` | how long an exposed address lasts, and how far it leads: every byte of what `__rt.expose` named, and more of them than a table of pointers would hold |
 | `ownership/101_struct_addresses` | an exposed address of a `#[repr(C)]` struct, a `Box` or a `Vec` of them, plus a byte offset, recovered as a field, the next element, or the struct again, including a write |
-| `ownership/102_zst_pointers` | a pointer, a slice or a range of a zero sized place: a dangling alignment, not null, and `start == end` |
+| `ownership/102_zst_pointers` | a pointer, a slice, a subslice, a struct field, or a range of a zero sized place: a dangling alignment, not null, `start == end`, and `ptr::eq` round-trip |
+| `ownership/103_address_edge_cases` | fresh heap blocks exposed before retype, single-field and single-element aggregates, non-zero sub-arrays, straddling structs, layout-compatible aggregate recasts, interior field pointers, non-zero array windows, recast kind checks, and stack array identity |
 | `guard_as_chunks` | `as_chunks` over a flat buffer, which used to abort: the chunks are views of it |
 | `guard_erased_words`, `guard_erased_words_ext` | a JavaScript value put into raw words or bytes is reported at the application's cast, also when the cast itself is in `core` |
 | `guard_map_key` | a gap that is a **type** error: an aggregate cannot be a host `Map` key, and the sealed `MapKey` trait says so at the call site |

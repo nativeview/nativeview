@@ -467,7 +467,11 @@ pub(super) fn address(cx: &LowerCx<'_>, helper: &str, value: Expr, pointee: Type
 /// The pointer to a `pointee` outside `ByteSet` that the integer `addr` is the address of.
 pub(super) fn from_addr(cx: &LowerCx<'_>, addr: Expr, pointee: TypeId) -> Expr {
     let mut args = vec![addr, jsast::num(f64::from(cx.type_size(pointee).max(1)))];
-    args.extend(cx.elem_kind(pointee));
+    let (kind, leaves) = cx.address_layout(pointee);
+    if kind.is_some() || leaves.is_some() {
+        args.push(kind.unwrap_or_else(jsast::undefined));
+        args.extend(leaves);
+    }
     jsast::rt_call("from_addr", args)
 }
 

@@ -233,6 +233,7 @@ globalThis.__rt.unscale = (p, size, mk, kind) => {
       const bytes = p.buf.length;
       p.buf.length = Math.floor(bytes / size);
       rt._blocks.set(p.buf, { bytes, es: size, kind, fresh: false, zeroed: false });
+      rt._retyped?.(p.buf, size, kind);
       return { buf: p.buf, off: 0 };
     }
   }
@@ -395,9 +396,9 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
 
   // The values `p` points into, however it reads them: the buffer, the key when they are one place
   // rather than a run (a field), the kind, the size and the leaves of each, and the byte `p` is at.
-  const direct = ({ buf, off }, size, kind, leaves) => {
+  const direct = ({ buf, off, fo }, size, kind, leaves) => {
     const isField = typeof off === "string";
-    return { buf, key: isField ? off : undefined, kind, size, leaves, at: isField ? 0 : off * size };
+    return { buf, key: isField ? off : undefined, fo, kind, size, leaves, at: isField ? 0 : off * size };
   };
 
   // _storage(p, size, kind): the same, below the recast that `p` may be. `size` and `kind` describe the
@@ -525,18 +526,18 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
     let rest = 0;
     let isRead = true;
     while (isView(p)) {
-      if (isRecast(p)) {
-        const { to } = p instanceof ByteSlot ? p : recasts.get(p.buf);
-        const of = storage(p);
+      const s = isRecast(p) ? undefined : rt._strided_of.get(p.buf);
+      if (s === undefined || s.leaves !== undefined || (s.base + p.off * s.step) % s.unit !== 0) {
+        const to = s === undefined ? (p instanceof ByteSlot ? p : recasts.get(p.buf)).to : undefined;
+        const of = s === undefined ? storage(p) : { buf: s.buf, key: s.key, size: s.unit, leaves: s.leaves, at: s.base + p.off * s.step };
         const n = Math.floor(of.at / of.size);
         let found = valueAt(of, of.at);
-        // The aggregate itself has the bytes that nothing else in it does.
         if (found === undefined || found.kind === "") found = { buf: of.buf, off: of.key ?? n, start: n * of.size };
         rest += of.at - found.start;
-        isRead &&= found.kind !== undefined && sameKind(found.kind, to);
+        isRead &&= s === undefined && found.kind !== undefined && sameKind(found.kind, to);
         p = found;
       } else {
-        isRead &&= rt._strided_of.get(p.buf).w !== undefined;
+        isRead &&= s.w !== undefined;
         p = rt._below(p);
       }
     }

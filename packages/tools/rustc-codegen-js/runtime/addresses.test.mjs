@@ -281,6 +281,175 @@ test("a dangling pointer is a non-null aligned address", () => {
   }
 });
 
+test("P0-1: fresh heap block exposed before _retype recovers typed elements", () => {
+  const rt = loadRuntime();
+  const raw = rt.alloc(16, 4);
+  const addr = rt.expose(raw, 1, "u8");
+  const p32 = rt.unscale(raw, 4, () => 0, "u32");
+  p32.buf[p32.off] = 0x11223344;
+  p32.buf[p32.off + 1] = 0x55667788;
+  const r0 = rt.from_addr(addr, 4, "u32");
+  const r1 = rt.from_addr(addr + 4, 4, "u32");
+  assert.equal(r0.buf[r0.off], 0x11223344);
+  assert.equal(r1.buf[r1.off], 0x55667788);
+
+  const zraw = rt.alloc_zeroed(16, 4);
+  const zaddr = rt.expose(zraw, 1, "u8");
+  rt.unscale(zraw, 4, () => 0, "u32");
+  const zr1 = rt.from_addr(zaddr + 4, 4, "u32");
+  assert.equal(zr1.buf[zr1.off], 0);
+});
+
+const SINGLE = [[0, ["v"], "u32"]];
+const NEST_SINGLE = [[0, ["inner", "v"], "u32"], [4, ["z"], "u32"]];
+const ARR_S1_FIELD = [[0, [0, "x"], "u32"], [4, [0, "y"], "u32"]];
+const ARR_S1 = [[0, ["a", 0, "x"], "u32"], [4, ["a", 0, "y"], "u32"], [8, ["b"], "u32"]];
+const ARR_S2 = [[0, [0, "x"], "u32"], [4, [0, "y"], "u32"], [8, [1, "x"], "u32"], [12, [1, "y"], "u32"]];
+const ROWS3 = [[0, ["a"], "u32", 3], [12, ["b"], "u32"]];
+const ARR_U32_2 = [[0, [], "u32", 2]];
+const B_LEAVES = [[0, ["a"], "u32"], [4, ["b"], "u32"]];
+const TUP_U32_2 = [[0, [0], "u32"], [4, [1], "u32"]];
+
+test("P1-1 & P1-6: single-field, sub-array, straddling, and layout-compatible aggregate recovery", () => {
+  const rt = loadRuntime();
+  // NestSingle -> Single (must not over-descend into scalar `v`)
+  const ns = { inner: { v: 7 }, z: 8 };
+  const nsp = rt.expose(rt.box(ns), 8, undefined, NEST_SINGLE);
+  const singleSlot = rt.from_addr(nsp, 4, undefined, SINGLE);
+  assert.equal(singleSlot.buf[singleSlot.off].v, 7);
+  rt._put(singleSlot.buf, singleSlot.off, { v: 123 });
+  assert.equal(ns.inner.v, 123);
+
+  // ArrS1 -> [S; 1] and ArrS1 -> S
+  const as1 = { a: [{ x: 1, y: 2 }], b: 3 };
+  const asp = rt.expose(rt.box(as1), 12, undefined, ARR_S1);
+  const arrSlot = rt.from_addr(asp, 8, undefined, ARR_S1_FIELD);
+  assert.equal(rt.read_array(arrSlot, 1)[0].x, 1);
+  const elemSlot = rt.from_addr(asp, 8, undefined, S);
+  assert.equal(elemSlot.buf[elemSlot.off].y, 2);
+
+  // Non-zero sub-array [S; 3] + 8 -> [S; 2]
+  const arr3 = [{ x: 1, y: 2 }, { x: 3, y: 4 }, { x: 5, y: 6 }];
+  const ap = rt.expose({ buf: arr3, off: 0 }, 8, undefined, S);
+  const sub2 = rt.from_addr(ap + 8, 16, undefined, ARR_S2);
+  const vals = rt.read_array(sub2, 2);
+  assert.deepEqual([vals[0].x, vals[0].y, vals[1].x, vals[1].y], [3, 4, 5, 6]);
+  rt.write_array(sub2, [{ x: 30, y: 40 }, { x: 50, y: 60 }]);
+  assert.deepEqual([arr3[1].x, arr3[2].y], [30, 60]);
+
+  // Non-zero sub-array Rows3 + 4 -> [u32; 2]
+  const r3 = { a: [10, 20, 30], b: 40 };
+  const r3p = rt.expose(rt.box(r3), 16, undefined, ROWS3);
+  const subU32 = rt.from_addr(r3p + 4, 8, undefined, ARR_U32_2);
+  assert.deepEqual([...rt.read_array(subU32, 2)], [20, 30]);
+  rt.write_array(subU32, [200, 300]);
+  assert.deepEqual(r3.a, [10, 200, 300]);
+
+  // Straddling struct Nest + 4 -> S
+  const nest = { inner: { x: 10, y: 20 }, z: 30 };
+  const np = rt.expose(rt.box(nest), 12, undefined, NEST);
+  const strad = rt.from_addr(np + 4, 8, undefined, S);
+  assert.deepEqual([strad.buf[strad.off].x, strad.buf[strad.off].y], [20, 30]);
+  rt._put(strad.buf, strad.off, { x: 200, y: 300 });
+  assert.deepEqual([nest.inner.y, nest.z], [200, 300]);
+
+  // Layout-compatible aggregate recasts: S -> B, (u32, u32), [u32; 2]
+  const s = { x: 111, y: 222 };
+  const sx = rt.expose(rt.box(s), 8, undefined, S);
+  const asB = rt.from_addr(sx, 8, undefined, B_LEAVES);
+  assert.deepEqual([asB.buf[asB.off].a, asB.buf[asB.off].b], [111, 222]);
+  rt._put(asB.buf, asB.off, { a: 333, b: 444 });
+  assert.deepEqual([s.x, s.y], [333, 444]);
+  const asTup = rt.from_addr(sx, 8, undefined, TUP_U32_2);
+  assert.deepEqual([asTup.buf[asTup.off][0], asTup.buf[asTup.off][1]], [333, 444]);
+  rt._put(asTup.buf, asTup.off, [555, 666]);
+  assert.deepEqual([s.x, s.y], [555, 666]);
+  const asArr = rt.from_addr(sx, 8, undefined, ARR_U32_2);
+  assert.deepEqual([...rt.read_array(asArr, 2)], [555, 666]);
+  rt.write_array(asArr, [777, 888]);
+  assert.deepEqual([s.x, s.y], [777, 888]);
+});
+
+test("P1-2: interior field pointers keep distinct byte offsets and key", () => {
+  const rt = loadRuntime();
+  const s = { x: 11, y: 22 };
+  const px = rt.expose({ buf: s, off: "x" }, 4, "u32");
+  const py = rt.expose({ buf: s, off: "y", fo: 4 }, 4, "u32");
+  const ps = rt.expose(rt.box(s), 8, undefined, S);
+  assert.equal(px, ps);
+  assert.equal(py, ps + 4);
+  assert.notEqual(px, py);
+  const rx = rt.from_addr(px, 4, "u32"), ry = rt.from_addr(py, 4, "u32");
+  assert.deepEqual([rx.buf[rx.off], ry.buf[ry.off]], [11, 22]);
+
+  const tn = { first: { x: 1, y: 2 }, second: { x: 3, y: 4 } };
+  const p2 = rt.expose({ buf: tn, off: "second", fo: 8 }, 8, undefined, S);
+  const f0 = rt.from_addr(p2, 4, "u32"), f1 = rt.from_addr(p2 + 4, 4, "u32");
+  assert.deepEqual([f0.buf[f0.off], f1.buf[f1.off]], [3, 4]);
+  f1.buf[f1.off] = 99;
+  assert.equal(tn.second.y, 99);
+  const s2 = rt.from_addr(p2, 8, undefined, S);
+  assert.equal(s2.buf, tn);
+  assert.equal(s2.off, "second");
+
+  const rcInner = { strong: 1, weak: 1, value: { x: 51, y: 62 } };
+  const rcBox = rt.box_new(rcInner);
+  const rcp = rt.expose({ buf: rcInner, off: "value", fo: 8 }, 8, undefined, S);
+  const rx0 = rt.from_addr(rcp, 4, "u32"), rx1 = rt.from_addr(rcp + 4, 4, "u32");
+  assert.deepEqual([rx0.buf[rx0.off], rx1.buf[rx1.off]], [51, 62]);
+  const rcBack = rt.from_addr(rcp, 8, undefined, S);
+  assert.equal(rt.rc_from_raw(rcBack, 8), rcBox);
+});
+
+test("P1-3: non-zero array window pointer scales by element size, not window size", () => {
+  const rt = loadRuntime();
+  const flat = [{ x: 1, y: 2 }, { x: 3, y: 4 }, { x: 5, y: 6 }, { x: 7, y: 8 }];
+  const pw1 = { buf: flat, off: 2, w: 2 };
+  const aWin = rt.expose(pw1, 16, undefined, ARR_S2);
+  const aElem = rt.addr({ buf: flat, off: 2 }, 8);
+  assert.equal(aWin, aElem);
+  const u = rt.from_addr(aWin, 4, "u32");
+  assert.equal(u.buf[u.off], 5);
+  const s = rt.from_addr(aWin, 8, undefined, S);
+  assert.equal(s.buf[s.off].x, 5);
+
+  const uflat = [10, 20, 30, 40];
+  const upw1 = { buf: uflat, off: 2, w: 2 };
+  const uaWin = rt.expose(upw1, 8, undefined, ARR_U32_2);
+  assert.equal(uaWin, rt.addr({ buf: uflat, off: 2 }, 4));
+  const ur = rt.from_addr(uaWin, 4, "u32");
+  assert.equal(ur.buf[ur.off], 30);
+});
+
+test("P1-4, P2-1, P2-2: ZST subslice alignment, recast kind check, and boxed stack array identity", () => {
+  const rt = loadRuntime();
+  // P1-4: ZST subslice keeps off = 0 on dangling buffer
+  const d16 = rt._dangling(16);
+  const mid = rt.subslice({ buf: d16.buf, off: 0, len: 4 }, 1, 1, true, 0);
+  assert.equal(mid.off, 0);
+  assert.equal(mid.len, 2);
+  assert.equal(rt.addr(mid, 1), 16);
+  assert.ok(rt.ptr_eq(mid, 16));
+  assert.ok(!rt.ptr_eq({ buf: d16.buf, off: 1 }, 16));
+
+  // P2-1: recast view in range.others checks kind
+  const f = [1.5];
+  const asU32 = rt.recast({ buf: f, off: 0 }, "f32", "u32");
+  const fa = rt.expose(asU32, 4, "u32");
+  const asF32 = rt.from_addr(fa, 4, "f32");
+  assert.equal(asF32.buf[asF32.off], 1.5);
+  const backU32 = rt.from_addr(fa, 4, "u32");
+  assert.equal(backU32.buf[backU32.off], 0x3fc00000);
+
+  // P2-2: stack array rt.box(arr) shares address with { buf: arr, off: 0 }
+  const arr = [10, 20, 30];
+  const aBox = rt.expose(rt.box(arr), 12, undefined, [[0, [], "u32", 3]]);
+  const aPtr = rt.addr({ buf: arr, off: 0 }, 4);
+  assert.equal(aBox, aPtr);
+  const elem1 = rt.from_addr(aBox + 4, 4, "u32");
+  assert.equal(elem1.buf[elem1.off], 20);
+});
+
 test("the elements of a slice are what an import gets, whatever they are kept in", () => {
   const rt = loadBindgen().__rt, w = rt._wbg, { T } = w;
   const slice = (tag, elem) => ({ tag, inner: { tag: T.SLICE, inner: { tag: elem } } });

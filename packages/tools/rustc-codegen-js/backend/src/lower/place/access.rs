@@ -162,7 +162,7 @@ fn read_resolved(cx: &LowerCx<'_>, resolved: ResolvedPlace) -> Expr {
 }
 
 pub(in crate::lower) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec<Stmt> {
-    let (mut out, resolved, is_direct_ref) = resolve_target(cx, place);
+    let (mut out, resolved, is_direct_ref, _) = resolve_target(cx, place);
     write_resolved(cx, resolved, is_direct_ref, value, &mut out);
     out
 }
@@ -212,7 +212,28 @@ pub(in crate::lower) fn addr_of_place(
     place: &IrPlace,
     is_raw: bool,
 ) -> (Vec<Stmt>, Expr) {
-    let (pre, resolved, _) = resolve_target(cx, place);
+    if is_raw
+        && let Some((IrPlaceElem::Field { index, ty: field_ty }, prefix)) =
+            place.projections.split_last()
+        && cx.is_zst(*field_ty)
+    {
+        let parent = IrPlace { local: place.local, projections: prefix.to_vec() };
+        let (parent_pre, parent_resolved, _, _) = resolve_target(cx, &parent);
+        let parent_ty = match &parent_resolved {
+            ResolvedPlace::JsVar { ty, .. } | ResolvedPlace::DualSlotPtr { ty, .. } => Some(*ty),
+            _ => None,
+        };
+        if let Some(pty) = parent_ty.filter(|&ty| is_rc_inner_ir(cx, ty))
+            && let Some(name) =
+                super::super::operand::field_name_opt(cx.types, pty, None, *index as usize)
+            && matches!(name.as_str(), "value" | "data")
+        {
+            let off = super::super::operand::field_offset(cx.types, pty, None, *index as usize);
+            let parent_expr = read_resolved(cx, parent_resolved);
+            return (parent_pre, crate::ptr::field_slot(parent_expr, name, u64::from(off)));
+        }
+    }
+    let (pre, resolved, _, last_field_offset) = resolve_target(cx, place);
     let ptr = match resolved {
         ResolvedPlace::Linear { addr, ty } => {
             if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
@@ -240,10 +261,23 @@ pub(in crate::lower) fn addr_of_place(
                 || cx.types.get(ty).is_some_and(|i| !i.is_sized)
             {
                 expr
+            } else if last_field_offset > 0
+                && let Expr::Member(base, name) = expr
+            {
+                crate::ptr::field_slot(*base, name, u64::from(last_field_offset))
             } else {
                 crate::ptr::to_place(&expr).unwrap_or_else(|| jsast::rt_call("box", vec![expr]))
             }
         }
     };
     (pre, ptr)
+}
+
+fn is_rc_inner_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
+    let ty = super::super::cast::peel_transparent(cx.types, ty);
+    let Some(TypeKind::Struct { fields, .. }) = cx.types.get(ty).map(|i| &i.kind) else {
+        return false;
+    };
+    let has = |target: &str| fields.iter().any(|f| f.name == target);
+    has("strong") && has("weak")
 }

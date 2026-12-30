@@ -128,10 +128,13 @@ pub(super) fn lower_unsize(
                     ("len", jsast::num(*len as f64)),
                 ])
             } else {
-                let slot = jsast::rt_call("_dangling", vec![jsast::num(align as f64)]);
+                let buf = jsast::member(
+                    jsast::rt_call("_dangling", vec![jsast::num(align as f64)]),
+                    "buf",
+                );
                 jsast::object_of(vec![
-                    ("buf", jsast::member(slot.clone(), "buf")),
-                    ("off", jsast::member(slot, "off")),
+                    ("buf", buf),
+                    ("off", jsast::num(0)),
                     ("len", jsast::num(*len as f64)),
                 ])
             }

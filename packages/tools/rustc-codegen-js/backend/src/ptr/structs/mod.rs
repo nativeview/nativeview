@@ -139,7 +139,7 @@ impl Reprojected {
 fn field_in_sight(pointer: &Expr) -> Option<Expr> {
     let Expr::Object(entries) = pointer else { return None };
     match entries.as_slice() {
-        [(buf, object), (off, Expr::Str(name))]
+        [(buf, object), (off, Expr::Str(name)), ..]
             if buf == super::BUF && off == super::OFF && !matches!(object, Expr::Call(..)) =>
         {
             Some(jsast::member(object.clone(), name.clone()))

@@ -9,10 +9,28 @@ use crate::html::emit_js_fallback_boot_module;
 fn assemble_and_minify_real_runtime_shim() {
     let paths = resolve_toolchain_paths(Path::new(env!("CARGO_MANIFEST_DIR")))
         .expect("resolve workspace paths");
+    let env_sh = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rustc-codegen-js/scripts/env.sh");
+    let env_src = fs::read_to_string(&env_sh).expect("read rustc-codegen-js env.sh");
+    let env_parts = env_src
+        .lines()
+        .find_map(|line| line.strip_prefix("shim_parts=("))
+        .and_then(|rest| rest.strip_suffix(')'))
+        .expect("env.sh shim_parts")
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        env_parts, RUNTIME_SHIM_PARTS,
+        "web-pack RUNTIME_SHIM_PARTS must match rustc-codegen-js env.sh"
+    );
     let raw = assemble_shim_js(&paths.runtime_dir, false).expect("assemble raw shim");
     let min = assemble_shim_js(&paths.runtime_dir, true).expect("minify shim");
     assert!(raw.contains("initWbg"));
     assert!(min.contains("initWbg"));
+    // `pointer.js` no longer defines the address helpers; the packed shim must include `addrs.js`.
+    assert!(raw.contains("rt.expose ="), "packed shim must define expose");
+    assert!(raw.contains("rt.from_addr ="), "packed shim must define from_addr");
+    assert!(raw.contains("rt.addr ="), "packed shim must define addr");
     assert!(
         min.len() < raw.len(),
         "minified shim ({}) should be smaller than raw ({})",

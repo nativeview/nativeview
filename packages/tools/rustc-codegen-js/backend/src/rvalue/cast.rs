@@ -85,11 +85,16 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 {
                     converted
                 } else if let Some(pointee) = to_ty.builtin_deref(true)
-                    && crate::ptr::is_slot_pointee(self.tcx, pointee)
+                    && !matches!(value::peel_pattern(pointee).kind(), ty::Str)
+                    && pointee.is_sized(self.tcx, typing_env())
                 {
                     let size = crate::ptr::size_of(self.tcx, pointee).unwrap_or(1).max(1);
                     let mut args = vec![value, jsast::num(size as f64)];
-                    args.extend(self.cgu.elem_kind(pointee));
+                    let (kind, leaves) = self.cgu.address_layout(pointee);
+                    if kind.is_some() || leaves.is_some() {
+                        args.push(kind.unwrap_or_else(jsast::undefined));
+                        args.extend(leaves);
+                    }
                     jsast::rt_call("from_addr", args)
                 } else {
                     value

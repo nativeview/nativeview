@@ -18,6 +18,12 @@ struct Holder {
     z: (),
 }
 
+#[repr(C)]
+struct Holder16 {
+    n: u32,
+    a: A16,
+}
+
 #[inline(never)]
 fn check<T>(p: *const T, align: usize) {
     let start = p as usize;
@@ -27,6 +33,7 @@ fn check<T>(p: *const T, align: usize) {
     print_bool(!p.is_null());
     let back = start as *const T;
     print_bool(back.addr() == start);
+    print_bool(ptr::eq(p, back));
 }
 
 #[inline(never)]
@@ -77,16 +84,64 @@ fn heap() {
 fn field() {
     let h = Holder { n: 1, z: () };
     check(&raw const h.z, 1);
+    check((&h.z) as *const (), 1);
+    print_bool(ptr::eq(&raw const h.z, (&h.z) as *const ()));
     print_u32(h.n);
+
+    let h16 = Holder16 { n: 2, a: A16 };
+    check(&raw const h16.a, 16);
+    check((&h16.a) as *const A16, 16);
+    print_bool(ptr::eq(&raw const h16.a, (&h16.a) as *const A16));
+    print_u32(h16.n);
 }
 
-type Case = (&'static str, fn());
+#[inline(never)]
+fn subslice() {
+    let a = [A16, A16, A16, A16];
+    let [_, ref mid @ .., _] = a;
+    check(mid.as_ptr(), 16);
+    print_usize(mid.len());
+    print_bool(ptr::eq(mid.as_ptr(), a.as_ptr()));
 
-fn run(cases: &[Case]) {
-    for (name, case) in cases {
-        print_str(name);
-        case();
+    let aslice: &[A16] = &a;
+    if let [_, smid @ .., _] = aslice {
+        check(smid.as_ptr(), 16);
+        print_usize(smid.len());
+        print_bool(ptr::eq(smid.as_ptr(), aslice.as_ptr()));
     }
+
+    let z = [(); 4];
+    let [_, ref zmid @ .., _] = z;
+    check(zmid.as_ptr(), 1);
+    print_usize(zmid.len());
+
+    let zslice: &[()] = &z;
+    if let [_, zsmid @ .., _] = zslice {
+        check(zsmid.as_ptr(), 1);
+        print_usize(zsmid.len());
+        print_bool(ptr::eq(zsmid.as_ptr(), zslice.as_ptr()));
+    }
+}
+
+#[inline(never)]
+fn hybrid_zst() {
+    let _p = bytes();
+    let a = [A16, A16, A16, A16];
+    let [_, ref mid @ .., _] = a;
+    check(mid.as_ptr(), 16);
+    print_usize(mid.len());
+    check(&raw const a[2], 16);
+    let aslice: &[A16] = &a;
+    if let [_, smid @ .., _] = aslice {
+        check(smid.as_ptr(), 16);
+        print_usize(smid.len());
+        print_bool(ptr::eq(smid.as_ptr(), aslice.as_ptr()));
+    }
+    let b = Box::new([A16, A16, A16]);
+    check(&raw const (*b)[1], 16);
+    let h16 = Holder16 { n: 3, a: A16 };
+    check(&raw const h16.a, 16);
+    print_u32(h16.n);
 }
 
 #[unsafe(no_mangle)]
@@ -97,5 +152,7 @@ pub fn rust_entry() {
         ("unit", unit),
         ("heap", heap),
         ("field", field),
+        ("subslice", subslice),
+        ("hybrid_zst", hybrid_zst),
     ]);
 }

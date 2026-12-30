@@ -20,6 +20,7 @@ globalThis.__rt.offset = (p, count, size) => {
     return count === 0 ? p : globalThis.__rt._byte_slot({ ...globalThis.__rt._storage(p, size), at: count * size }, null);
   }
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
+  if (size === 0) return p;
   if (p.w !== undefined) return { buf: p.buf, off: p.off + count * p.w, w: p.w };
   return { buf: p.buf, off: p.off + count };
 };
@@ -343,7 +344,7 @@ globalThis.__rt._put = (buf, off, value) => {
   value = globalThis.__rt._own(value);
   const old = buf[off];
   if (
-    globalThis.__rt._boxed.has(buf) &&
+    (globalThis.__rt._boxed.has(buf) || globalThis.__rt._struct_views.has(old)) &&
     old !== null && typeof old === "object" && value !== null && typeof value === "object"
   ) {
     globalThis.__rt.overwrite(old, value);
@@ -407,6 +408,7 @@ globalThis.__rt.read_array = (p, n) => {
   if (p.w === undefined) {
     const v = p.buf[p.off];
     if (globalThis.__rt._view_home.has(v)) return Array.prototype.slice.call(v);
+    if (globalThis.__rt._struct_views.has(v)) return globalThis.__rt._own(v);
     return v;
   }
   return Array.prototype.slice.call(p.buf, p.off, p.off + n);
