@@ -102,6 +102,8 @@ inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, 
           content.height = std::max<CGFloat>(content.height, (cr.y - sr.y) + cr.height);
         }
       });
+      // Hidden, with all that is in it: without a size, the system would scroll it to its start.
+      if (content.width <= 0.0 && content.height <= 0.0) return;
       const float new_shift = is_rtl ? static_cast<float>(std::max<CGFloat>(0.0, -min_x)) : 0.0f;
       if (is_rtl) content.width = std::max<CGFloat>(content.width, sr.width) + new_shift;
       const float new_max_x = static_cast<float>(std::max<CGFloat>(0.0, content.width - sr.width));

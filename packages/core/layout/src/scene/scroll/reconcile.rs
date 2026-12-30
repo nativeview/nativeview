@@ -160,7 +160,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         let (prev_x, prev_y) = self.scroll.get(id);
         // Browsers keep the place of what is hidden, too. Its size would say that there is nowhere to go.
-        if rect.width <= 0.0 && rect.height <= 0.0 && self.is_in_hidden(store, id) {
+        if self.is_hidden(store, id) {
             out.push(ScrollReconcileEntry {
                 id,
                 x: prev_x,
@@ -254,8 +254,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         });
     }
 
-    /// Whether `id` or something around it has `display: none`.
-    fn is_in_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+    /// Whether `id` has no place on the screen because it, or something around it, has `display: none`.
+    pub fn is_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        // What is hidden has no size, so most calls end here.
+        if self.layout.layout_of(id).is_none_or(|rect| rect.width > 0.0 || rect.height > 0.0) {
+            return false;
+        }
         let cascade = self.style_cascade();
         std::iter::successors(Some(id), |id| store.parent(*id)).any(|id| cascade.display(store, id) == Display::None)
     }

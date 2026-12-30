@@ -412,8 +412,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, node_id) else {
             return (0.0, 0.0, false);
         };
-        let is_rtl = self.style_cascade().is_rtl(store, node_id);
-        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y, is_rtl)
+        self.set_scroll_offset_clamped_max(store, node_id, x, y, max_x, max_y)
     }
 
     /// [`Self::set_scroll_offset_clamped`] using pre-cached `(viewport_w, viewport_h, content_w,
@@ -433,20 +432,25 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let (allow_x, allow_y) = self.scroll_axes_allow(store, node_id);
         let max_x = if allow_x { (cw - vw).max(0.0) } else { 0.0 };
         let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
-        let is_rtl = self.style_cascade().is_rtl(store, node_id);
-        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y, is_rtl)
+        self.set_scroll_offset_clamped_max(store, node_id, x, y, max_x, max_y)
     }
 
+    /// What [is hidden](Self::is_hidden) stays where it is, as in a browser.
     #[inline]
     fn set_scroll_offset_clamped_max(
         &mut self,
+        store: &NodeStore,
         node_id: NodeId,
         x: f32,
         y: f32,
         max_x: f32,
         max_y: f32,
-        is_rtl: bool,
     ) -> (f32, f32, bool) {
+        if self.is_hidden(store, node_id) {
+            let (x, y) = self.scroll.get(node_id);
+            return (x, y, false);
+        }
+        let is_rtl = self.style_cascade().is_rtl(store, node_id);
         let (lo_x, hi_x) = if is_rtl { (-max_x, 0.0) } else { (0.0, max_x) };
         let clamped_x = if x.is_finite() { x.clamp(lo_x, hi_x) } else { 0.0 };
         let clamped_y = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };

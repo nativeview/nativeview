@@ -141,3 +141,36 @@ fn a_hidden_list_keeps_its_place() {
         assert_eq!((page.at(), page.scrolled), ((60.0, 340.0), 0));
     }
 }
+
+/// UIKit resets a list without a size to its start and says that it scrolled. In a browser, scrolling something hidden
+/// does nothing.
+#[test]
+fn nothing_scrolls_what_is_hidden() {
+    for (is_rtl, place) in [(false, (120.0, 340.0)), (true, (-120.0, 340.0))] {
+        let mut page = Page::new(is_rtl);
+        page.scene.set_scroll_offset_clamped(&page.store, page.list, place.0, place.1);
+        page.show(false);
+        let stays = (place.0, place.1, false);
+        let Page { store, scene, list, .. } = &mut page;
+        assert_eq!(scene.set_scroll_offset_clamped(store, *list, 0.0, 0.0), stays);
+        assert_eq!(scene.set_scroll_offset_clamped_with_bounds(store, *list, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), stays);
+        assert_eq!(scene.apply_scroll_delta(store, *list, -place.0, -place.1), stays);
+        assert_eq!(page.at(), place);
+        page.show(true);
+        assert_eq!(page.at(), place);
+        page.scene.apply_scroll_delta(&page.store, page.list, 0.0, 10.0);
+        assert_eq!(page.at(), (place.0, 350.0), "people can go on from there");
+    }
+}
+
+/// A list that has no size but is not hidden, such as one in a closed panel, still scrolls.
+#[test]
+fn a_list_without_a_size_scrolls() {
+    let mut page = Page::new(false);
+    page.change(|tx, nodes| {
+        tx.edit::<Layout>(nodes.page).width(Length::points(0.0)).height(Length::points(0.0));
+    });
+    assert!(!page.scene.is_hidden(&page.store, page.list));
+    page.scene.set_scroll_offset_clamped(&page.store, page.list, 0.0, 340.0);
+    assert_eq!(page.at(), (0.0, 340.0));
+}

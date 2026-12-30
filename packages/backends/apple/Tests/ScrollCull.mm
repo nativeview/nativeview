@@ -52,11 +52,14 @@ struct Screen {
   NvAppleSceneReconciler *rec =
       [[NvAppleSceneReconciler alloc] initWithAdapter:adapter resources:^NSData *(uint32_t, uint64_t) { return nil; }];
   uint32_t frame = 0u;
+  /// Where the list in the card is.
+  float list = 0.0f;
 
   /// Shows a new frame of the page at an offset.
   void sync(float y) {
     f.scrolls.clear();
     f.add_scroll_offset(kPage, 0.0f, y);
+    if (list != 0.0f) f.add_scroll_offset(kList, 0.0f, list);
     NvSceneView scene_view = f.view();
     scene_view.frame_id = ++frame;
     const auto scene = nv::host::SceneReader::open(&scene_view);
@@ -203,6 +206,47 @@ void test_what_a_hidden_view_becomes_is_not_missed() {
   }
 }
 
+/// People come back to a page where they left it, and so are the lists in it. While it is hidden, nothing in it has a
+/// size. Views that took over that size would scroll to their start.
+void test_a_page_is_where_it_was_after_it_was_hidden() {
+  constexpr float kPlace = 60.0f, kListPlace = 500.0f;
+  for (const bool is_shorter : {false, true}) {
+    Screen screen;
+    screen.list = kListPlace;
+    screen.sync(kPlace);
+    const auto scroller = [&](uint32_t index) { return (NSScrollView *)screen.view(index); };
+    const auto at = [&](uint32_t index) { return scroller(index).contentView.bounds.origin.y; };
+    const auto height = [&](uint32_t index) { return scroller(index).documentView.frame.size.height; };
+    NSScrollView *page = scroller(kPage), *list = scroller(kList);
+    CHECK(at(kPage) == kPlace && at(kList) == kListPlace, "both are where people scrolled them to");
+    const auto rects = screen.f.rects;
+    const auto show = [&](bool is_shown) {
+      screen.f.facts.box_kinds[kPage] = is_shown ? NV_BOX_KIND_BOX : NV_BOX_KIND_NONE;
+      screen.f.rects = rects;
+      if (!is_shown) std::fill(screen.f.rects.begin() + kPage, screen.f.rects.end(), NvLayoutRect{});
+    };
+    for (int times = 0; times < 2; ++times) {
+      show(false);
+      screen.sync(kPlace);
+      screen.sync(kPlace);
+      CHECK(page.hidden && page.frame.size.height == 0.0, "the page is hidden, and has no size");
+      CHECK(at(kPage) == kPlace && at(kList) == kListPlace, "nothing scrolls meanwhile");
+      CHECK(height(kPage) == 3000.0 && height(kList) == 940.0, "there is as much in them as before");
+      show(true);
+      if (is_shorter) {
+        screen.f.rects[kFar].y = 360.0f;
+        screen.list = 260.0f;
+      }
+      screen.sync(kPlace);
+      CHECK(!page.hidden && scroller(kPage) == page && scroller(kList) == list, "both are back");
+      CHECK(at(kPage) == kPlace, "the page is where it was");
+      CHECK(at(kList) == (is_shorter ? 260.0 : kListPlace), "and so is the list, or at its end if that is nearer now");
+      CHECK(height(kList) == (is_shorter ? 340.0 : 940.0), "it knows what is in it");
+      if (is_shorter) break;
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -211,6 +255,7 @@ int main() {
     test_a_list_goes_with_its_card();
     test_a_list_stays_while_people_type_in_it();
     test_what_a_hidden_view_becomes_is_not_missed();
+    test_a_page_is_where_it_was_after_it_was_hidden();
   }
   return finish_checks("nv_apple_scroll_cull_test");
 }
