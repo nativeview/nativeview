@@ -27,7 +27,9 @@ class LocalSyncTransport implements NvServiceTransport {
     const w = new _nv.WireWriter();
     switch (methodId) {
       case SyncMethods.createRoom: {
-        _nv.decodeRawStr(request);
+        if (_nv.decodeRawStr(request).length === 0) {
+          throw new _nv.DirectError(_nv.ModStatus.InvalidArg, 'room name must not be empty');
+        }
         this.nextRoom += 1n;
         w.putU64(this.nextRoom);
         return w.toBytes();
@@ -106,6 +108,13 @@ function main(): void {
     room.close();
   }
   // #endregion quickstart
+
+  try {
+    sync.createRoom('').close();
+    throw new Error('expected InvalidArg for an empty room name');
+  } catch (error) {
+    if (!(error instanceof _nv.DirectError) || error.code !== _nv.ModStatus.InvalidArg) throw error;
+  }
 
   console.log('TypeScript SyncClient example passed');
 }

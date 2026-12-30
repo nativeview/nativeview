@@ -23,6 +23,9 @@ class LocalSyncTransport final : public nv::host::ServiceTransport {
     WireWriter w;
     switch (method_id) {
       case NV_MOD_SYNC_METHOD_CREATE_ROOM: {
+        if (request.empty()) {
+          return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_INVALID_ARG, "room name must not be empty"));
+        }
         if (!nv_utf8_valid(request.data(), request.size())) {
           return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_CODEC, "invalid UTF-8 room name"));
         }
@@ -112,6 +115,12 @@ int main() {
     return 1;
   }
   // #endregion quickstart
+
+  auto invalid = sync.create_room("");
+  if (invalid.has_value() || invalid.error().code() != NV_MOD_INVALID_ARG) {
+    std::cerr << "expected InvalidArg for an empty room name\n";
+    return 1;
+  }
 
   std::cout << "C++ SyncClient example passed\n";
   return 0;

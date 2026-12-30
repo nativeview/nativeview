@@ -414,12 +414,56 @@ Authorization = "Bearer ${NV_TEST_REG_TOKEN}"
 }
 
 #[test]
+fn nv_add_button_reports_only_the_umbrella_dependency() {
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("Cargo.toml"), "[dependencies]\nnativeview = '0.2'\n").unwrap();
+    let output = nv_bin().current_dir(tmp.path()).args(["add", "button"]).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(stdout.lines().last(), Some("Ensure these crates are in Cargo.toml: nativeview"));
+}
+
+#[test]
+fn custom_primitives_rewrite_registry_imports_without_changing_comments_or_strings() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    fs::write(root.join("nativeview.toml"), "[ui]\nprimitives = 'crate::controls'\n").unwrap();
+    let source = r#"use nativeview_primitives as prims;
+mod bare { pub use nativeview_primitives; }
+mod legacy { pub extern crate nativeview_primitives; }
+use ::nativeview_primitives::c;
+// use nativeview_primitives as prims;
+const S: &str = "extern crate nativeview_primitives;";"#;
+    let item = serde_json::json!({
+        "name": "sample",
+        "crate_dependencies": ["nativeview-primitives", "other-dep"],
+        "files": [{"path": "sample.rs", "content": source}],
+    });
+    fs::write(root.join("sample.json"), item.to_string()).unwrap();
+    let args = AddArgs { components: vec!["./sample.json".into()], ..AddArgs::default() };
+    let report = run_add_in(&args, root).unwrap();
+    assert_eq!(report.crate_dependencies, ["other-dep"]);
+    let installed = fs::read_to_string(root.join("src/ui/sample.rs")).unwrap();
+    syn::parse_file(&installed).unwrap();
+    assert_eq!(
+        installed,
+        r#"use crate::controls as prims;
+mod bare { pub use crate::controls as nativeview_primitives; }
+mod legacy { pub use crate::controls as nativeview_primitives; }
+use crate::controls::c;
+// use nativeview_primitives as prims;
+const S: &str = "extern crate nativeview_primitives;";"#
+    );
+}
+
+#[test]
 fn copied_button_uses_the_apps_primitives_on_install_and_update() {
     for (dependency, config, expected) in [
         ("nativeview-ui", "", "nativeview_ui::primitives"),
         ("nativeview", "", "nativeview::primitives"),
         ("nativeview-ui", "primitives = 'crate::controls'", "crate::controls"),
         ("nativeview", "primitives = 'crate::controls'", "crate::controls"),
+        ("nativeview", "primitives = '::acme::headless'", "::acme::headless"),
     ] {
         let tmp = TempDir::new().unwrap();
         let root = tmp.path();
@@ -428,7 +472,14 @@ fn copied_button_uses_the_apps_primitives_on_install_and_update() {
         fs::write(root.join("nativeview.toml"), format!("[ui]\n{config}\n")).unwrap();
         let mut args = AddArgs { components: vec!["button".into()], ..AddArgs::default() };
         let report = run_add_in(&args, root).unwrap();
-        assert!(!report.crate_dependencies.iter().any(|d| d == "nativeview-primitives"));
+        if expected == "::acme::headless" {
+            assert_eq!(report.crate_dependencies, ["acme", "nativeview"]);
+        } else if dependency == "nativeview" {
+            assert_eq!(report.crate_dependencies, ["nativeview"]);
+        } else {
+            assert!(report.crate_dependencies.iter().any(|d| d == "nativeview-ui"));
+            assert!(!report.crate_dependencies.iter().any(|d| d == "nativeview-primitives"));
+        }
         let path = root.join("src/ui/button.rs");
         let installed = fs::read_to_string(&path).unwrap();
         assert!(installed.contains(&format!("use {expected}::")), "{installed}");

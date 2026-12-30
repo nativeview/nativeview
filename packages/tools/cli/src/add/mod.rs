@@ -263,25 +263,21 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
     let mut crate_deps: BTreeSet<String> = BTreeSet::new();
     let mut ui_features: BTreeSet<String> = BTreeSet::new();
 
+    let primitives_crate = rewrite::external_root(&ui_cfg.primitives);
     for resolved in &resolved_items {
         let item = &resolved.item;
         let builtin = resolved.is_builtin.then_some(item.kind);
-        let primitives = primitives_path(&ui_cfg, ui_crate, builtin);
-        for feat in &item.ui_features {
-            ui_features.insert(feat.clone());
-        }
-        for dep in &item.crate_dependencies {
-            if primitives != DEFAULT_UI_PRIMITIVES && dep == "nativeview-primitives" {
-                let root = primitives
-                    .trim_start_matches("::")
-                    .split("::")
-                    .next()
-                    .unwrap_or_default();
-                if !root.is_empty() && !matches!(root, "crate" | "self" | "super") {
-                    crate_deps.insert(root.replace('_', "-"));
+        ui_features.extend(item.ui_features.iter().cloned());
+        // External registries can declare dependencies that do not appear in the source.
+        if !resolved.is_builtin {
+            for dep in &item.crate_dependencies {
+                if dep == "nativeview-primitives" {
+                    if let Some(root) = primitives_crate {
+                        crate_deps.insert(root.replace('_', "-"));
+                    }
+                } else {
+                    crate_deps.insert(dep.clone());
                 }
-            } else {
-                crate_deps.insert(dep.clone());
             }
         }
         let mut this_item_files = Vec::new();
@@ -303,6 +299,9 @@ pub fn run_add_in(args: &AddArgs, project_root: &Path) -> Result<AddReport, Stri
                 existing_paths.push(full.clone());
             }
             let rendered = render_for_app(&file.content, &ui_cfg, ui_crate, builtin);
+            if resolved.is_builtin {
+                rewrite::collect_nativeview_crates(&rendered, primitives_crate, &mut crate_deps);
+            }
             this_item_files.push((full.clone(), rendered.clone()));
             targets.push((rel, full, rendered));
         }

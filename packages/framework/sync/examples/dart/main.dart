@@ -20,7 +20,9 @@ final class _LocalSyncTransport implements NvServiceTransport {
     final w = WireWriter();
     switch (methodId) {
       case SyncDirectConstants.methodCreateRoom:
-        nvDecodeRawStr(request);
+        if (nvDecodeRawStr(request).isEmpty) {
+          throw DirectException(ModStatus.invalidArg.code, 'room name must not be empty');
+        }
         w.putU64(++_nextRoom);
         return w.toBytes();
       case SyncDirectConstants.methodDestroyRoom:
@@ -96,6 +98,13 @@ void main() {
     room.close();
   }
   // #endregion quickstart
+
+  try {
+    sync.createRoom('').close();
+    throw StateError('expected InvalidArg for an empty room name');
+  } on DirectException catch (error) {
+    if (error.statusCode != ModStatus.invalidArg.code) rethrow;
+  }
 
   print('Dart SyncClient example passed');
 }

@@ -152,103 +152,134 @@ fn rewrite_token_stream(
     apply_edits(source, edits)
 }
 
-/// Rewrites path-leading `<from_ident>::` tokens to `<to_path>::` using `proc_macro2` token spans.
-///
-/// Never touches string literals, raw strings, char literals, comments, `$crate::` macro hygiene,
-/// or trailing path segments like `foo::crate::`.
+/// Rewrites root paths and imports without changing aliases, nested path segments or macro hygiene.
 pub fn rewrite_ident_path(source: &str, from_ident: &str, to_path: &str) -> String {
-    rewrite_token_stream(source, |s, idx, stream, edits| {
-        collect_ident_path_edits(s, idx, stream, from_ident, to_path, edits);
+    rewrite_token_stream(source, |src, index, stream, edits| {
+        visit_path_roots(stream, false, &mut |root| {
+            if root.ident != from_ident {
+                return;
+            }
+            // An extern declaration cannot name a module. Change just its keywords so
+            // visibility, attributes and comments between the tokens survive.
+            if let Some((external, krate)) = root.extern_crate {
+                let (start, end) = index.span_range(src, external);
+                let (c, e) = index.span_range(src, krate);
+                edits.push((start, end, "use".to_owned()));
+                let c = if src[end..c].trim().is_empty() { end } else { c };
+                edits.push((c, e, String::new()));
+            }
+            let mut path = to_path;
+            if let Some((first, last)) = root.absolute {
+                if external_root(to_path).is_none() {
+                    let start = index.offset(src, first.start());
+                    let end = index.offset(src, last.end());
+                    edits.push((start, end, String::new()));
+                } else {
+                    path = path.trim_start_matches("::");
+                }
+            }
+            let (s, e) = index.span_range(src, root.ident.span());
+            let replacement = if root.bare && path.rsplit("::").next() != Some(from_ident) {
+                format!("{path} as {from_ident}")
+            } else {
+                path.to_owned()
+            };
+            edits.push((s, e, replacement));
+        });
     })
 }
 
-/// Returns `true` if `trees[i]` is immediately preceded by a path-continuation separator (`::`,
-/// single `.`, or `$`), while returning `false` for a single `:` (named argument, type ascription,
-/// or struct field initializer) and for `..` (struct update / range syntax).
-#[doc(hidden)]
-pub fn is_preceded_by_path_sep(trees: &[TokenTree], i: usize) -> bool {
-    let dollar = i > 0 && matches!(trees.get(i - 1), Some(TokenTree::Punct(p)) if p.as_char() == '$');
-    let single_dot = i > 0
-        && matches!(trees.get(i - 1), Some(TokenTree::Punct(p)) if p.as_char() == '.')
-        && !(i >= 2 && matches!(trees.get(i - 2), Some(TokenTree::Punct(p)) if p.as_char() == '.'));
-    let double_colon = i >= 2
-        && matches!(
-            (trees.get(i - 2), trees.get(i - 1)),
-            (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
-                if p1.as_char() == ':' && p2.as_char() == ':'
-        );
-    dollar || single_dot || double_colon
+fn colons(tokens: &[TokenTree]) -> bool {
+    matches!(tokens, [TokenTree::Punct(a), TokenTree::Punct(b), ..]
+        if a.as_char() == ':' && a.spacing() == proc_macro2::Spacing::Joint && b.as_char() == ':')
 }
 
-fn collect_ident_path_edits(
-    src: &str,
-    index: &LineIndex,
-    stream: TokenStream,
-    from_ident: &str,
-    to_path: &str,
-    edits: &mut Vec<(usize, usize, String)>,
-) {
-    let trees: Vec<TokenTree> = stream.into_iter().collect();
-    for i in 0..trees.len() {
-        match &trees[i] {
-            TokenTree::Group(g) => {
-                collect_ident_path_edits(src, index, g.stream(), from_ident, to_path, edits);
+/// Returns true for a path continuation, field access or macro variable, excluding ranges.
+#[doc(hidden)]
+pub fn is_preceded_by_path_sep(trees: &[TokenTree], i: usize) -> bool {
+    let before = &trees[..i];
+    matches!(before, [.., TokenTree::Punct(p)] if p.as_char() == '$')
+        || (matches!(before, [.., TokenTree::Punct(p)] if p.as_char() == '.')
+            && !matches!(before, [.., TokenTree::Punct(p), _] if p.as_char() == '.'))
+        || (i >= 2 && colons(&before[i - 2..]))
+}
+
+struct PathRoot<'a> {
+    ident: &'a proc_macro2::Ident,
+    absolute: Option<(Span, Span)>,
+    extern_crate: Option<(Span, Span)>,
+    bare: bool,
+}
+
+/// Walk Rust paths once per pass, including paths inside unparsed macro bodies. Use groups
+/// with a prefix contain only suffixes, whereas an unqualified group can import several crates.
+fn visit_path_roots(stream: TokenStream, use_group: bool, visit: &mut impl FnMut(PathRoot<'_>)) {
+    use TokenTree::{Group, Ident, Punct};
+    let trees: Vec<_> = stream.into_iter().collect();
+    for (i, token) in trees.iter().enumerate() {
+        let before = &trees[..i];
+        let after = &trees[i + 1..];
+        let absolute = i >= 2 && colons(&before[i - 2..]);
+        let prefix = if absolute { &before[..i - 2] } else { before };
+        let imported = matches!(prefix.last(), Some(Ident(kw)) if kw == "use")
+            || (use_group && (prefix.is_empty() || matches!(prefix.last(), Some(Punct(p)) if p.as_char() == ',')));
+        if let Group(group) = token {
+            if !absolute || group.delimiter() != Delimiter::Brace {
+                visit_path_roots(group.stream(), imported, visit);
             }
-            TokenTree::Ident(id) if id == from_ident => {
-                let followed_by_colons = matches!(
-                    (trees.get(i + 1), trees.get(i + 2)),
-                    (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
-                        if p1.as_char() == ':' && p2.as_char() == ':'
-                );
-                if followed_by_colons && !is_preceded_by_path_sep(&trees, i) {
-                    let (s, e) = index.span_range(src, id.span());
-                    edits.push((s, e, to_path.to_owned()));
-                }
+            continue;
+        }
+        let Ident(ident) = token else { continue };
+        if absolute {
+            if !imported && matches!(prefix.last(), Some(Ident(_)) | Some(Group(_))) {
+                continue;
             }
-            _ => {}
+            if matches!(prefix.last(), Some(Punct(p)) if p.as_char() == '>') {
+                continue;
+            }
+        } else if is_preceded_by_path_sep(&trees, i) {
+            continue;
+        }
+        let extern_crate = match before {
+            [.., Ident(e), Ident(c)] if e == "extern" && c == "crate" => Some((e.span(), c.span())),
+            _ => None,
+        };
+        let qualified = colons(after);
+        if qualified || imported || extern_crate.is_some() {
+            visit(PathRoot {
+                ident,
+                absolute: absolute.then(|| (trees[i - 2].span(), trees[i - 1].span())),
+                extern_crate,
+                bare: !qualified && !matches!(after.first(), Some(Ident(kw)) if kw == "as"),
+            });
         }
     }
 }
 
-/// Scans every `proc_macro2` token stream in `files` for external `nativeview_*` crate paths and
-/// returns the exact sorted, deduplicated list of Cargo crate names (with `_` normalized to `-`).
+pub(super) fn external_root(path: &str) -> Option<&str> {
+    path.trim_start_matches("::")
+        .split("::")
+        .next()
+        .filter(|root| !matches!(*root, "" | "crate" | "self" | "super"))
+}
+
+/// Returns the sorted Cargo crate names used by a built-in registry item.
 pub fn scan_nativeview_crate_deps(files: &[RegistryFile]) -> Vec<String> {
     let mut crates = BTreeSet::new();
     for file in files {
-        if let Ok(stream) = file.content.parse::<TokenStream>() {
-            collect_nativeview_crates(stream, &mut crates);
-        }
+        collect_nativeview_crates(&file.content, None, &mut crates);
     }
     crates.into_iter().collect()
 }
 
-fn collect_nativeview_crates(stream: TokenStream, out: &mut BTreeSet<String>) {
-    let trees: Vec<TokenTree> = stream.into_iter().collect();
-    for i in 0..trees.len() {
-        match &trees[i] {
-            TokenTree::Group(g) => collect_nativeview_crates(g.stream(), out),
-            TokenTree::Ident(id) => {
-                let name = id.to_string();
-                if !name.starts_with("nativeview_") {
-                    continue;
-                }
-                let followed_by_colons = matches!(
-                    (trees.get(i + 1), trees.get(i + 2)),
-                    (Some(TokenTree::Punct(p1)), Some(TokenTree::Punct(p2)))
-                        if p1.as_char() == ':' && p2.as_char() == ':'
-                );
-                let is_bare_use = i > 0
-                    && matches!(trees.get(i - 1), Some(TokenTree::Ident(prev)) if prev == "use")
-                    && matches!(
-                        trees.get(i + 1),
-                        Some(TokenTree::Punct(p)) if p.as_char() == ';'
-                    );
-                if (followed_by_colons || is_bare_use) && !is_preceded_by_path_sep(&trees, i) {
-                    out.insert(name.replace('_', "-"));
-                }
+pub(super) fn collect_nativeview_crates(source: &str, custom: Option<&str>, out: &mut BTreeSet<String>) {
+    if let Ok(stream) = source.parse::<TokenStream>() {
+        visit_path_roots(stream, false, &mut |root| {
+            let name = root.ident.to_string();
+            if name == "nativeview" || name.starts_with("nativeview_") || Some(name.as_str()) == custom {
+                out.insert(name.replace('_', "-"));
             }
-            _ => {}
-        }
+        });
     }
 }
 
@@ -534,6 +565,45 @@ recipe! { struct R { variants: { variant: crate::ButtonVariant {} } } }
         assert!(out.contains("use nativeview_ui::parts::FieldText;"), "{out}");
         assert!(out.contains("use other::crate_like::Thing;"), "{out}");
         assert!(out.contains("variant: nativeview_ui::ButtonVariant"), "{out}");
+    }
+
+    #[test]
+    fn primitive_imports_preserve_bindings_and_only_rewrite_path_roots() {
+        let rewrite = |src| rewrite_ident_path(src, "nativeview_primitives", "crate::controls");
+        for (src, expected) in [
+            ("use nativeview_primitives as prims;", "use crate::controls as prims;"),
+            ("use nativeview_primitives;", "use crate::controls as nativeview_primitives;"),
+            ("extern crate nativeview_primitives;", "use crate::controls as nativeview_primitives;"),
+            ("pub extern crate nativeview_primitives as p;", "pub use crate::controls as p;"),
+            ("use ::nativeview_primitives::c;", "use crate::controls::c;"),
+            ("use ::nativeview_primitives as p;", "use crate::controls as p;"),
+            ("use other::nativeview_primitives::c;", "use other::nativeview_primitives::c;"),
+        ] {
+            assert_eq!(rewrite(src), expected, "{src}");
+        }
+        let untouched = r##"// extern crate nativeview_primitives;
+const S: &str = r#"use ::nativeview_primitives::c;"#;
+/* use nativeview_primitives as prims; */
+const T: &str = "use nativeview_primitives;";"##;
+        assert_eq!(rewrite(untouched), untouched);
+    }
+
+    #[test]
+    fn imports_and_reported_roots_agree_for_absolute_and_grouped_paths() {
+        let src = r#"use ::nativeview_primitives::c;
+use {nativeview_primitives as p, nativeview_ui::Button};
+use other::{nativeview_primitives::Keep};
+extern /* keep */ crate nativeview_primitives as alias;
+const TEXT: &str = "use nativeview_phantom;";"#;
+        let output = rewrite_ident_path(src, "nativeview_primitives", "::acme::headless");
+        syn::parse_file(&output).unwrap();
+        assert!(output.contains("use ::acme::headless::c;"), "{output}");
+        assert!(output.contains("use {::acme::headless as p,"), "{output}");
+        assert!(output.contains("use other::{nativeview_primitives::Keep};"), "{output}");
+        assert!(output.contains("/* keep */"), "{output}");
+        let mut crates = BTreeSet::new();
+        collect_nativeview_crates(&output, Some("acme"), &mut crates);
+        assert_eq!(crates.into_iter().collect::<Vec<_>>(), ["acme", "nativeview-ui"]);
     }
 
     #[test]

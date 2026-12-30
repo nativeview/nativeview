@@ -1,37 +1,45 @@
 ---
-title: "Local-First Storage & CRDTs"
-description: "Zero-unsafe Frame-0 NV02 keyframe boot (Frame0File), crash-atomic StateFile persistence (NV_STATE), and zero-dependency binary CRDT engine (NvCrdtDelta)."
+title: "Local-first storage and CRDT sync"
+description: "Restore the last saved screen, keep drafts on disk, and merge changes made by peers while offline."
+type: explanation
 order: 6
 ---
 
-# Local-First Storage & CRDTs
+# Local-first storage and CRDT sync
 
-Native View Engine includes built-in cold-start persistence (`Frame0File`, `StateFile`) and an offline-first binary CRDT (`NvCrdtDelta`) without requiring external SQLite or JSON glue.
+You can show a saved screen at launch, restore a draft after a crash, and merge edits made on disconnected devices. Each task uses a different kind of saved data.
 
-## Frame-0 `NV02` Keyframe Boot (`Frame0File` / `frame0.nv02`)
+## The first screen
 
-`packages/core/engine/src/persistence/` persists Frame 0 as a single standard `NV02` keyframe (`frame == 1`) followed by a 40-byte little-endian footer (`Frame0Footer`):
+`Frame0File` saves the first screen in `frame0.nv02`. At launch, the app checks that the saved frame matches the current build and environment. If either has changed, the app renders a fresh frame. When the saved frame matches, the app still lays it out for the current window size and display scale.
+
+The file contains one `NV02` keyframe followed by a 40-byte little-endian footer.
 
 | Offset (from end) | Size | Field | Description |
 | :--- | :--- | :--- | :--- |
-| `-40..-36` | 4 B | `node_count` | Exact live `NodeStore` node count used to pre-size arenas in O(1) allocations |
-| `-36..-32` | 4 B | `flags` | Format flags (`0`) |
-| `-32..-24` | 8 B | `table_schema_hash` | Deterministic `XXH64` over `CORE_TABLE_DESCS` (`core_tables_schema_hash()`) |
-| `-24..-16` | 8 B | `app_build_id` | Identity of the app build: path, size and modification time of its binary, and its version |
-| `-16..-8` | 8 B | `env_hash` | Hash of what the first frame depends on: window size, display scale, text size, light or dark, language and direction, launch props |
-| `-8..0` | 8 B | `payload_xxh64` | `XXH64` over the entire `NV02` payload + first 32 footer bytes |
+| `-40..-36` | 4 B | `node_count` | Number of live nodes to reserve space for |
+| `-36..-32` | 4 B | `flags` | Format flags, currently zero |
+| `-32..-24` | 8 B | `table_schema_hash` | Hash of the table schema |
+| `-24..-16` | 8 B | `app_build_id` | Identity of the app binary and its version |
+| `-16..-8` | 8 B | `env_hash` | Hash of window size, display scale, text size, appearance, language, direction, and launch properties |
+| `-8..0` | 8 B | `payload_xxh64` | Checksum of the keyframe and the first 32 footer bytes |
 
-Booting `frame0.nv02` decodes directly into a pre-sized `StoreWireReplica` and computes fresh live Taffy layout at the actual launch viewport and DPI — eliminating stale baked rects with zero `mmap` and zero `unsafe` (`< 2 ms` for 1,000 nested nodes).
+## Drafts and other app state
 
-The macOS, iOS and Skia desktop shells build both ids with `Frame0Environment`, C hosts through `NvRuntimeApi::frame0_key`. A frame saved by another build or in another environment is not shown; the app then renders its first frame as usual.
+Use `StateFile` to persist a draft or workspace between launches. The default file name is `state.nv`. Its 24-byte header stores the eight-byte `NV_STATE` signature, a schema version, the payload length, and a checksum covering the header prefix and payload.
 
-## Crash-Atomic State Persistence (`StateFile` / `state.nv`)
+On save, the app writes a temporary file in the same directory and atomically renames it into place. With the default settings, it syncs the file before the rename and the directory afterwards.
 
-Application state (`WorkspaceState` `NV_STUDIO_STATE`, `SignalArchive` `NV_SIG1`, `FormDraftStore`) persists via `StateFile`, which wraps an arbitrary binary payload in a 24-byte `NV_STATE` header (`magic: 8B | schema_version: u32 | payload_len: u32 | xxh64: u64` covering header prefix + payload) and writes via exclusive `create_new` sibling temp file → `sync_all()` → atomic `rename()` → parent-directory `sync_all()`. Corrupt files are quarantined to `<file>.corrupt`; I/O and schema-version mismatches never delete user data.
+| On opening the file | Result |
+| :--- | :--- |
+| The schema matches and the checksum passes | The app loads the saved data. |
+| The file is corrupt or oversized | The app sets it aside with a `.corrupt` suffix and starts with empty state. |
+| The schema is older | The app saves the old file with a version suffix and starts with empty state. |
+| The schema is newer | The app returns a schema mismatch and leaves the file in place. |
 
-## Zero-Dependency Binary CRDT Engine (`NvCrdtDelta`)
+## How offline edits merge
 
-`packages/core/crdt/` (`nativeview-crdt`) implements a suite of state- and delta-based CRDTs depending only on `nativeview-codec` and `nativeview-hash`, with compact binary delta sync (`NvCrdtDelta`):
+A conflict-free replicated data type (CRDT) defines how peers combine changes. Choose one based on what should happen when two people edit the same data offline.
 
 | Primitive | Type | Semantics |
 | :--- | :--- | :--- |
@@ -42,193 +50,66 @@ Application state (`WorkspaceState` `NV_STUDIO_STATE`, `SignalArchive` `NV_SIG1`
 | **Replicated Growable Array** | `RgaList<T>` | Ordered sequences with causal insertion and tombstoning (collaborative doc blocks, checklists, kanban order) |
 | **Collaborative Text** | `TextSeq` | Text that merges by character, with overlapping formatting marks, stable anchors, and undo of one's own edits |
 
-### Interactive Multi-Peer CRDT Simulator
+### Try concurrent edits
 
-Simulate concurrent offline edits, network partitions, and `NvCrdtDelta` delta healing across peers live:
+Edit the title on each peer while they're disconnected. Sync the peers and compare their titles, vote totals, and tags. A single title wins, the votes add up, and both peers keep the tags.
 
 <LiveDemo id="crdt-simulator" hydrate="load" height={340} />
 
-### `NvCrdtDelta` Binary Delta Wire Layout
+### Binary delta format
 
-Defined in `packages/core/crdt/src/wire.rs` (minimum 34 bytes, strict bounds `MAX_WIRE_BYTES = 16 MiB`, `MAX_RECORDS = 1_000_000`):
+A peer sends its changes in an `NvCrdtDelta` packet (minimum 38 bytes). The decoder accepts up to 16 MiB per packet and one million records. A unit groups consecutive operations that the receiver accepts or refuses together.
 
 ```text
-magic("NV_CRDT": 8B) | version(u16=2) | sender(u64)
+magic("NV_CRDT\0": 8B) | version(u16=5) | sender(u64)
   | vv_len(u32) + [peer: u64, seq: u64]*
+  | unit_count(u32) + [id: OpId, len: u32, proposed: bool]*
   | record_count(u32) + [rec_len: u32, tag: u8, body]*
   | checksum(u64 XXH64 over all preceding bytes)
 ```
 
-Supported record tags: `1 = LwwSet`, `2 = GCounterSet`, `3 = PnCounterSet`, `4 = OrSetAddU64`, `5 = OrSetRemove`, `6 = RgaInsert`, `7 = RgaDelete`, `8 = OrSetAddStr`, `9 = Text` (insert, delete, or mark), `10 = Skipped` (operations the sender does not pass on).
+| Operation | Record tags |
+| :--- | :--- |
+| Register | `1 = LwwSet` |
+| Counter | `2 = GCounterSet`, `3 = PnCounterSet` |
+| Set | `4 = OrSetAddU64`, `5 = OrSetRemove`, `8 = OrSetAddString` |
+| Ordered list | `6 = RgaInsert`, `7 = RgaDelete`, `11 = RgaRefused` |
+| Text | `9 = Text` |
+| Omitted operation | `10 = Skipped` |
+| Statement | `12 = Say`, `13 = Unsay` |
 
 <LangOnly lang="rust">
 
-Create a peer, update CRDT primitives, and encode a checksummed `NvCrdtDelta` packet directly with `nativeview-crdt`:
-
-```rust title="Creating a peer, mutating CRDTs, and encoding an NvCrdtDelta packet" highlight="4-15"
-use nativeview_crdt::{
-    CrdtRecord, CrdtValue, HlcClock, LwwRegister, NvCrdtDelta, OpId, OrSet, PeerId, RgaList,
-    VersionVector,
-};
-
-let peer = PeerId(1);
-let mut clock = HlcClock::with_initial(peer, 1_700_000_000_000);
-let mut title = LwwRegister::default();
-let ts = clock.tick(1_700_000_000_010);
-title.set("Q4 Architecture Spec".into(), ts);
-
-let mut tags = OrSet::<String>::new();
-let tag_op = OpId::new(peer, 1);
-tags.add("local-first".into(), tag_op);
-
-let mut blocks = RgaList::<String>::new();
-let block_op = OpId::new(peer, 2);
-blocks.insert_after(None, block_op, "Intro paragraph".into());
-
-let mut vv = VersionVector::new();
-vv.observe(block_op);
-let delta = NvCrdtDelta::new(
-    peer,
-    vv,
-    vec![CrdtRecord::LwwSet {
-        namespace: 1,
-        entity_id: 1,
-        field_id: 1,
-        op_id: OpId::new(peer, 3),
-        timestamp: ts,
-        value: CrdtValue::Utf8("Q4 Architecture Spec".into()),
-    }],
-);
-let wire_bytes = delta.encode().unwrap();
-let decoded = NvCrdtDelta::decode(&wire_bytes).unwrap();
-```
+The [Rust quickstart for binary deltas](https://github.com/nativeview/nativeview/blob/main/packages/core/crdt/README.md#quick-start) shows how to create a peer, edit a register, and encode and decode a packet with `nativeview-crdt`.
 
 </LangOnly>
 
-## Sync Rooms & CRDTs Across Languages
+## Sync rooms across languages
 
-`nativeview-sync` exposes this CRDT room engine (Last-Write-Wins registers, ordered RGA lists, PN-Counters, ephemeral presence, and push change events) through `SyncClient` across all 6 SDK languages. See the [Sync module](/modules/sync) and [Sync Getting Started](/modules/sync/getting-started) for installation and transport loading.
+Follow [Sync setup](/modules/sync/getting-started) to install the SDK and configure a transport. Choose a nonempty room name. An empty name returns `InvalidArg`.
+
+The Rust example connects two clients in memory and shows the second client receiving a title change. The other SDK examples write and read a title and a vote count in one room.
 
 <LangTabs>
 
-```rust title="Rust (nativeview-sync)"
-use nativeview_sync::{
-    MemorySyncHub, RoomConfig, RoomId, StateKey, SyncClient, SyncKey,
-    SystemSyncRandom,
-};
-
-const TITLE: SyncKey<String> = SyncKey::of("doc.title");
-const VOTES: StateKey = StateKey::of("votes");
-
-let room_id = RoomId::of("design-review");
-let mut hub = MemorySyncHub::new(RoomConfig::new(room_id));
-
-let alice = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
-let bob = hub.add_client(SyncClient::new(room_id, &SystemSyncRandom).unwrap());
-hub.pump_until_idle(1_000, 8).unwrap();
-
-hub.client_mut(alice)
-    .unwrap()
-    .set_lww(TITLE.state_key(), &"Launch Plan".to_owned(), 1_010)
-    .unwrap();
-hub.client_mut(alice).unwrap().pn_increment(VOTES, 3).unwrap();
-hub.pump_until_idle(1_020, 8).unwrap();
-
-assert_eq!(hub.client(bob).unwrap().doc().read_lww_str(TITLE.state_key()), Some("Launch Plan"));
-assert_eq!(hub.client(bob).unwrap().doc().read_pn_counter(VOTES), Some(3));
+```rust file=../../../packages/nativeview/examples/03_multiplayer_sync.rs
 ```
 
-```swift title="Swift (NativeViewSyncDirect)"
-import NativeViewSyncDirect
-
-let sync = SyncClient()
-let room = try sync.createRoom(roomName: "design-review")
-
-_ = try sync.setLww(room: room, key: "doc.title", value: .text("Launch Plan"), nowMs: 1_000)
-let title = try sync.getLww(room: room, key: "doc.title")
-precondition(title == .text("Launch Plan"))
-
-_ = try sync.counterIncrement(room: room, key: "votes", delta: 3)
-let votes = try sync.counterValue(room: room, key: "votes")
-precondition(votes == 3)
+```swift file=../../../packages/framework/sync/examples/swift/Sources/SyncSwiftExample/main.swift region=quickstart
 ```
 
-```kotlin title="Kotlin (io.github.nativeview.hybrid.SyncClient)"
-import io.github.nativeview.hybrid.SyncClient
-import io.github.nativeview.hybrid.SyncValue
-
-SyncClient().use { sync ->
-    sync.createRoom("design-review").use { room ->
-        sync.setLww(room, "doc.title", SyncValue.Text("Launch Plan"), 1_000L)
-        val title = sync.getLww(room, "doc.title")
-        check(title == SyncValue.Text("Launch Plan"))
-
-        sync.counterIncrement(room, "votes", 3L)
-        check(sync.counterValue(room, "votes") == 3L)
-    }
-}
+```kotlin file=../../../packages/framework/sync/examples/kotlin/Main.kt region=quickstart
 ```
 
-```dart title="Dart (package:nativeview_sync_dart/ffi.dart)"
-import 'package:nativeview_sync_dart/ffi.dart';
-
-final sync = SyncClient();
-final room = sync.createRoom('design-review');
-try {
-  sync.setLww(room, 'doc.title', const SyncValueText('Launch Plan'), 1000);
-  final title = sync.getLww(room, 'doc.title');
-  if (title != const SyncValueText('Launch Plan')) {
-    throw StateError('expected Launch Plan');
-  }
-
-  sync.counterIncrement(room, 'votes', 3);
-  if (sync.counterValue(room, 'votes') != 3) {
-    throw StateError('expected 3 votes');
-  }
-} finally {
-  room.close();
-}
+```dart file=../../../packages/framework/sync/examples/dart/main.dart region=quickstart
 ```
 
-```cpp title="C++20 (<nv/sync/SyncHybridSpec.generated.hpp>)"
-#include <nv/sync/SyncHybridSpec.generated.hpp>
-
-nv::hybrid::SyncClient sync;
-auto room = sync.create_room("design-review").value();
-
-(void)sync.set_lww(room, "doc.title", nv::hybrid::SyncValue{nv::hybrid::SyncValue::Text{"Launch Plan"}}, 1000u).value();
-auto title = sync.get_lww(room, "doc.title").value();
-if (!title.has_value() || *title != nv::hybrid::SyncValue{nv::hybrid::SyncValue::Text{"Launch Plan"}}) {
-  return 1;
-}
-
-(void)sync.counter_increment(room, "votes", 3u).value();
-if (sync.counter_value(room, "votes").value() != 3) {
-  return 1;
-}
+```cpp file=../../../packages/framework/sync/examples/cpp/main.cpp region=quickstart
 ```
 
-```typescript title="TypeScript (@nativeview/sync)"
-import { SyncClient } from '@nativeview/sync';
-
-const sync = new SyncClient();
-const room = sync.createRoom('design-review');
-try {
-  sync.setLww(room, 'doc.title', { tag: 'Text', value: 'Launch Plan' }, 1_000n);
-  const title = sync.getLww(room, 'doc.title');
-  if (!title || title.tag !== 'Text' || title.value !== 'Launch Plan') {
-    throw new Error('expected Launch Plan');
-  }
-
-  sync.counterIncrement(room, 'votes', 3n);
-  if (sync.counterValue(room, 'votes') !== 3n) {
-    throw new Error('expected 3 votes');
-  }
-} finally {
-  room.close();
-}
+```typescript file=../../../packages/framework/sync/examples/typescript/main.ts region=quickstart
 ```
 
 </LangTabs>
 
-In `examples/studio-workspace`, collaborative room state and 30 Hz remote presence cursors run on `nativeview-sync`, `nativeview-sync-view`, `nativeview-sync-web`, and `examples/studio-workspace/server` (`nativeview-sync-server`) across Browser WASM (WSS/WebTransport), Native Rust QUIC (`WireSyncTransport`), and 0-JS HTTP/2 Declarative Shadow DOM peers alongside crash-atomic `StateFile` persistence.
+For an app that combines saved state, shared documents, and live cursors, see the [collaborative workspace example](https://github.com/nativeview/nativeview/tree/main/examples/studio-workspace) and the [Sync module](/modules/sync).

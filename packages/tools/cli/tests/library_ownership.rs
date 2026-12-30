@@ -118,7 +118,6 @@ nativeview-backend-headless = {{ path = "{headless}" }}
 nativeview-interop = {{ path = "{interop}" }}
 nativeview-motion = {{ path = "{motion}" }}
 nativeview-physics = {{ path = "{physics}" }}
-nativeview-primitives = {{ path = "{primitives}" }}
 nativeview-reactive = {{ path = "{reactive}" }}
 nativeview-store = {{ path = "{store}", features = ["devtools"] }}
 nativeview-style = {{ path = "{style}" }}
@@ -131,7 +130,6 @@ nativeview-view = {{ path = "{view}" }}
         interop = dep("packages/core/interop"),
         motion = dep("packages/modules/motion"),
         physics = dep("packages/core/physics"),
-        primitives = dep("packages/framework/primitives"),
         reactive = dep("packages/core/reactive"),
         store = dep("packages/core/store"),
         style = dep("packages/core/style"),

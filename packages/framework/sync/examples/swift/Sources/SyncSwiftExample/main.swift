@@ -15,7 +15,9 @@ private final class LocalSyncTransport: NvServiceTransport, @unchecked Sendable 
         var w = WireWriter()
         switch methodId {
         case SyncDirectConstants.methodCreateRoom:
-            _ = try nvDecodeRawStr(request)
+            guard try !nvDecodeRawStr(request).isEmpty else {
+                throw DirectError.status(ModStatus.invalidArg.rawValue)
+            }
             let id = state.withLock { s -> UInt64 in s.0 += 1; return s.0 }
             w.putU64(id)
             return w.bytes
@@ -93,6 +95,12 @@ struct SyncSwiftExampleMain {
         let votes = try sync.counterValue(room: room, key: "votes")
         precondition(votes == 3)
         // #endregion quickstart
+
+        do {
+            _ = try sync.createRoom("")
+            print("expected InvalidArg for an empty room name")
+            exit(EXIT_FAILURE)
+        } catch DirectError.status(ModStatus.invalidArg.rawValue) {}
 
         print("Swift SyncClient example passed")
     }

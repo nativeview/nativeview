@@ -109,7 +109,6 @@ edition = "2024"
 nativeview-abi = {{ path = "{abi}" }}
 nativeview-interop = {{ path = "{interop}" }}
 nativeview-motion = {{ path = "{motion}" }}
-nativeview-primitives = {{ path = "{primitives}" }}
 nativeview-reactive = {{ path = "{reactive}" }}
 nativeview-style = {{ path = "{style}" }}
 nativeview-tables = {{ path = "{tables}" }}
@@ -119,7 +118,6 @@ nativeview-view = {{ path = "{view}" }}
         abi = dep("packages/core/abi"),
         interop = dep("packages/core/interop"),
         motion = dep("packages/modules/motion"),
-        primitives = dep("packages/framework/primitives"),
         reactive = dep("packages/core/reactive"),
         style = dep("packages/core/style"),
         tables = dep("packages/core/tables"),
