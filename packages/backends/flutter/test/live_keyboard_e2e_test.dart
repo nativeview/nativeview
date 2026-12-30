@@ -12,29 +12,6 @@ import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
-int _findTestIdInTree(NvSceneTree t, String testId) {
-  final table = t.s.findTable(DebugIdTable.key);
-  for (var i = 1; i < t.s.nodeCapacity; i++) {
-    final r = t.s.rowOf(table, i);
-    if (r >= 0 && t.s.str(table!, r, DebugIdTable.testId) == testId) {
-      return t.s.nodeId(i);
-    }
-  }
-  return 0;
-}
-
-int _byTestId(NvCanvasController c, String testId) => c.withTree((t) => _findTestIdInTree(t, testId));
-
-String _textByTestId(NvCanvasController c, String testId) => c.withTree((t) {
-      final id = _findTestIdInTree(t, testId);
-      if (id == 0) return '';
-      final idx = t.s.indexOf(id);
-      if (idx < 0) return '';
-      final table = t.s.findTable(TextTable.key);
-      final row = t.s.rowOf(table, idx);
-      return row >= 0 ? t.s.str(table!, row, TextTable.text) : '';
-    });
-
 void main() {
   late NvCanvasController c;
   final seen = <RuntimeEvent>[];
@@ -93,11 +70,11 @@ void main() {
     // 2. Real printable '/' and Primary+K shortcuts through dispatch_events_ex -> updated NvSceneView text.
     // Focus a non-text button first (the first focusable in kitchen-sink may be a search TextInput
     // which sets NV_EVENT_FLAG_IN_TEXT_INPUT and suppresses plain '/').
-    final modalOpener = _byTestId(c, 'ks-shortcut-modal-open');
+    final modalOpener = liveNode(c, 'ks-shortcut-modal-open');
     expect(modalOpener, isNot(0));
     c.reportFocus(modalOpener, focused: true);
     await settle(tester, c);
-    expect(_textByTestId(c, 'ks-shortcut-status'), 'cmdk=0 slash=0');
+    expect(liveText(c, 'ks-shortcut-status'), 'cmdk=0 slash=0');
     final frameBeforeSlash = c.session.metrics().frameId;
     seen.clear();
     await tester.sendKeyEvent(LogicalKeyboardKey.slash);
@@ -105,7 +82,7 @@ void main() {
     expect(seen.any((e) => e.interaction == NvInteractionEvent.keyDown && e.key == '/' && e.code == 'Slash'), isTrue);
     expect(seen.any((e) => e.interaction == NvInteractionEvent.keyUp && e.code == 'Slash'), isTrue);
     expect(c.session.metrics().frameId, greaterThan(frameBeforeSlash));
-    expect(_textByTestId(c, 'ks-shortcut-status'), 'cmdk=0 slash=1',
+    expect(liveText(c, 'ks-shortcut-status'), 'cmdk=0 slash=1',
         reason: 'live libnv_runtime processed printable / shortcut and republished scene');
 
     final primaryKey = Platform.isMacOS ? LogicalKeyboardKey.metaLeft : LogicalKeyboardKey.controlLeft;
@@ -116,13 +93,13 @@ void main() {
     await tester.sendKeyUpEvent(primaryKey);
     await settle(tester, c);
     expect(c.session.metrics().frameId, greaterThan(frameBeforeCmdK));
-    expect(_textByTestId(c, 'ks-shortcut-status'), 'cmdk=1 slash=1',
+    expect(liveText(c, 'ks-shortcut-status'), 'cmdk=1 slash=1',
         reason: 'live libnv_runtime processed Primary+K shortcut and republished scene');
 
     // 3. Enter on focused button activates it in live libnv_runtime (removes row 0 + opens modal; Escape closes modal).
-    final remove0 = _byTestId(c, 'ks-recovery-remove-0');
+    final remove0 = liveNode(c, 'ks-recovery-remove-0');
     expect(remove0, isNot(0));
-    expect(_byTestId(c, 'ks-recovery-row-0'), isNot(0));
+    expect(c.withTree((t) => slotByTestId(t, 'ks-recovery-row-0')), isNot(0));
     c.reportFocus(remove0, focused: true);
     await settle(tester, c);
     expect(c.focusedNodeId, remove0);
@@ -133,7 +110,7 @@ void main() {
     await settle(tester, c);
     expect(seen.any((e) => e.interaction == NvInteractionEvent.keyDown && e.nodeId == remove0 && e.key == 'Enter'), isTrue);
     expect(c.session.metrics().frameId, greaterThan(frameBeforeEnter));
-    expect(_byTestId(c, 'ks-recovery-row-0'), 0, reason: 'Enter activated ks-recovery-remove-0 inside libnv_runtime');
+    expect(c.withTree((t) => slotByTestId(t, 'ks-recovery-row-0')), 0, reason: 'Enter activated ks-recovery-remove-0 inside libnv_runtime');
 
     c.reportFocus(modalOpener, focused: true);
     await settle(tester, c);
@@ -149,7 +126,7 @@ void main() {
     expect(c.closeRequestTarget.value, 0, reason: 'Escape close-request closed modal via libnv_runtime');
 
     // 4. Focusing a real TextInput node suppresses plain '/' shortcut and routes Backspace / printable keys to it.
-    final inputNode = _byTestId(c, 'ks-shortcut-input');
+    final inputNode = liveNode(c, 'ks-shortcut-input');
     expect(inputNode, isNot(0));
     c.reportFocus(inputNode, focused: true);
     await settle(tester, c);
@@ -161,7 +138,7 @@ void main() {
     await settle(tester, c);
     expect(seen.any((e) => e.interaction == NvInteractionEvent.keyDown && e.nodeId == inputNode && e.code == 'Slash'), isTrue);
     expect(seen.any((e) => e.interaction == NvInteractionEvent.keyDown && e.nodeId == inputNode && e.key == 'Backspace'), isTrue);
-    expect(_textByTestId(c, 'ks-shortcut-status'), 'cmdk=1 slash=1',
+    expect(liveText(c, 'ks-shortcut-status'), 'cmdk=1 slash=1',
         reason: 'plain / shortcut stays suppressed while live TextInput node is focused');
   });
 
@@ -183,8 +160,8 @@ void main() {
     ));
     await settle(tester, c);
 
-    final inputNode = _byTestId(c, 'ks-shortcut-input');
-    final modalOpener = _byTestId(c, 'ks-shortcut-modal-open');
+    final inputNode = liveNode(c, 'ks-shortcut-input');
+    final modalOpener = liveNode(c, 'ks-shortcut-modal-open');
     expect(inputNode, isNot(0));
     expect(modalOpener, isNot(0));
 

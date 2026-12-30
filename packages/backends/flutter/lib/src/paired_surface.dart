@@ -3,7 +3,7 @@
 /// [NvCanvasView]; input flows back through the same runtime.
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:nativeview_host/ffi.dart';
 import 'package:nativeview_host/nativeview_host.dart' show NvDisplayCornerRadiiData;
 

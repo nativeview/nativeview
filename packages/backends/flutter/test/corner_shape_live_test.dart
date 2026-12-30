@@ -1,118 +1,86 @@
 // Live `libnv_runtime` + Kitchen Sink corner-shape card through Flutter's `NvCanvasController`:
-// pressing a corner style publishes the in-flight shape as a runtime-owned `nv.res.box_shape`
-// resource (generation 255) behind the tile's `Visual::border_shape`, which the scene painter
-// draws, and the authored shape once the transition settles. `NV_SHOTS_DIR` saves PNGs of the
-// card mid-transition and settled.
-import 'dart:io';
-import 'dart:ui' as ui;
-
-import 'package:flutter/rendering.dart';
+// round tiles use a scalar radius. The cascade composes other corner kinds into shape resources.
+// Both a settled composed shape and an in-flight transition can have a runtime-owned id, so
+// compare actual geometry payloads and validate the path Flutter draws.
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
-int _slotByTestId(NvSceneTree t, String testId) {
-  final table = t.s.findTable(DebugIdTable.key);
-  for (var i = 1; i < t.s.nodeCapacity; i++) {
-    if (!t.s.isLive(i)) continue;
-    final r = t.s.rowOf(table, i);
-    if (r >= 0 && t.s.str(table!, r, DebugIdTable.testId) == testId) return i;
-  }
-  return 0;
-}
+typedef _Tile = ({int resource, int kind, int curve, double radius, Key64? shape});
 
-/// The tile's published `Visual::border_shape` resource id.
-int _borderShape(NvCanvasController c, String testId) => c.withTree((t) {
-      final slot = _slotByTestId(t, testId);
-      expect(slot, isNot(0), reason: '$testId must be mounted');
-      final table = t.s.findTable(VisualTable.key);
+_Tile _tile(NvCanvasController c, String testId) => c.withTree((t) {
+      final slot = liveSlot(t, testId);
+      final table = t.visual!;
       final row = t.s.rowOf(table, slot);
-      return row >= 0 ? table!.resource(row, VisualTable.borderShape) : 0;
+      expect(row, greaterThanOrEqualTo(0));
+      final resource = table.resource(row, VisualTable.borderShape);
+      Key64? shape;
+      if (resource != 0) {
+        final bytes = c.resources.payload(resource, expectedKind: VisualTable.borderShapeResourceKind)!;
+        final rect = t.visualRect(slot);
+        final path = nvBoxShapePath(t.boxShapes, bytes, rect);
+        expect(path?.contains(rect.center), isTrue, reason: 'the published tile resolves to a filled path');
+        shape = xxh64(bytes);
+      }
+      return (
+        resource: resource,
+        kind: table.enumValue(row, VisualTable.cornerShape),
+        curve: table.enumValue(row, VisualTable.cornerCurve),
+        radius: table.f32(row, VisualTable.borderRadius),
+        shape: shape,
+      );
     });
 
-Future<void> _press(WidgetTester tester, NvCanvasController c, String testId) async {
-  final id = c.withTree((t) {
-    final slot = _slotByTestId(t, testId);
-    expect(slot, isNot(0), reason: '$testId must be mounted');
-    return t.s.nodeId(slot);
-  });
-  c.dispatch([RuntimeEvent.press(id, 1.0, 1.0, timestampUs: 1_000_000)]);
-  await tester.pump(const Duration(milliseconds: 16));
-}
-
-Future<void> _frames(WidgetTester tester, int n) async {
-  for (var i = 0; i < n; i++) {
-    await tester.pump(const Duration(milliseconds: 16));
-  }
-}
-
-Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
-  final dir = Platform.environment['NV_SHOTS_DIR'];
-  if (dir == null || dir.isEmpty) return;
-  await tester.runAsync(() async {
-    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await boundary.toImage();
-    final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    File('$dir/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
-  });
-}
-
 void main() {
-  late NvCanvasController c;
+  testKitchenSink('Kitchen Sink corner tiles animate their corner shape on libnv_runtime', (tester, c) async {
+    final key = await mountGallery(tester, c, const Size(1280, 960), section: 'motion');
+    await revealInGallery(tester, c, 'ks-corner-tile');
+    _Tile tile() => _tile(c, 'ks-corner-tile');
+    final round = tile();
+    expect(round.radius, 40);
+    expect(round.kind, NvCornerShapeKind.round);
+    expect(round.resource, 0, reason: 'the initial radius needs no override');
 
-  setUp(() => c = openKitchenSink());
-
-  tearDown(() {
-    if (!c.isDisposed) c.dispose();
-  });
-
-  testWidgets('Kitchen Sink corner tiles animate their corner shape on libnv_runtime', (tester) async {
-    final key = GlobalKey();
-    tester.view.physicalSize = const Size(1280, 6000);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: RepaintBoundary(
-            key: key,
-            child: SizedBox.fromSize(size: const Size(1280, 6000), child: NvCanvasView(controller: c)),
-          ),
-        ),
-      ),
-    );
-    await settle(tester, c);
-    expect(c.setProps({'section': 'motion'}), isTrue);
-    await _frames(tester, 30);
-    final authored = _borderShape(c, 'ks-corner-tile');
-    expect(authored, isNot(0), reason: 'the tile has a border shape (round corners of radius 40)');
-    expect(authored >> 24, isNot(255));
-
-    for (final kind in ['bevel', 'scoop', 'squircle', 'notch', 'round']) {
-      await _press(tester, c, 'ks-corner-kind-$kind');
-      await _frames(tester, 20);
-      final mid = _borderShape(c, 'ks-corner-tile');
-      expect(mid >> 24, 255, reason: 'mid-transition to $kind publishes the runtime-owned shape');
-      await _shot(tester, key, 'flutter-mid-$kind');
-      await _frames(tester, 40);
-      final end = _borderShape(c, 'ks-corner-tile');
-      expect(end >> 24, isNot(255), reason: 'settled on the authored $kind shape');
-      await _shot(tester, key, 'flutter-end-$kind');
+    final settledShapes = <Key64>{};
+    for (final (kind, expected) in [
+      ('bevel', NvCornerShapeKind.bevel),
+      ('scoop', NvCornerShapeKind.scoop),
+      ('squircle', NvCornerShapeKind.squircle),
+      ('notch', NvCornerShapeKind.notch),
+      ('round', NvCornerShapeKind.round),
+    ]) {
+      final start = tile();
+      await pressLive(tester, c, 'ks-corner-kind-$kind', frames: 21);
+      final mid = tile();
+      expect(mid.resource >> 24, 255, reason: 'mid-transition to $kind publishes the runtime-owned shape');
+      expect(mid.shape, isNot(start.shape));
+      await captureLive(tester, key, 'flutter-mid-$kind');
+      await settle(tester, c, frames: 40);
+      final end = tile();
+      expect(end.kind, expected);
+      expect(end.radius, 40);
+      expect(end.shape, isNot(mid.shape), reason: 'the transition reached its destination');
+      if (expected == NvCornerShapeKind.round) {
+        expect(end, round, reason: 'returning to round removes the override');
+      } else {
+        expect(end.resource, isNot(0));
+        expect(settledShapes.add(end.shape!), isTrue, reason: 'each named shape has distinct geometry');
+      }
+      await settle(tester, c);
+      expect(tile(), end, reason: 'settled $kind shape is stable across frames');
+      await captureLive(tester, key, 'flutter-end-$kind');
     }
 
-    // Circular -> continuous curve on scalar corners: a shape only while animating.
-    expect(_borderShape(c, 'ks-corner-curve-tile'), 0);
-    await _press(tester, c, 'ks-corner-curve');
-    await _frames(tester, 20);
-    expect(_borderShape(c, 'ks-corner-curve-tile') >> 24, 255);
-    await _frames(tester, 40);
-    expect(_borderShape(c, 'ks-corner-curve-tile'), 0);
+    _Tile curve() => _tile(c, 'ks-corner-curve-tile');
+    expect(curve().resource, 0);
+    expect(curve().curve, NvCornerCurve.circular);
+    await pressLive(tester, c, 'ks-corner-curve', frames: 21);
+    expect(curve().resource >> 24, 255);
+    await settle(tester, c, frames: 40);
+    expect(curve().resource, 0);
+    expect(curve().curve, NvCornerCurve.continuous);
     expect(c.lastError, isNull);
-    await tester.pumpWidget(const SizedBox());
-    c.dispose();
   });
 }

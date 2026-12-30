@@ -1,57 +1,13 @@
 // Display corner radii inference, MethodChannel override, embedded surface edge-masking,
 // and live `NV_EVENT_WINDOW_DISPLAY_CORNERS` emission through Flutter's `NvCanvasView`.
 import 'dart:async' show Completer;
-import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
-
-int _slotByTestId(NvSceneTree t, String testId) {
-  final table = t.s.findTable(DebugIdTable.key);
-  for (var i = 1; i < t.s.nodeCapacity; i++) {
-    if (!t.s.isLive(i)) continue;
-    final r = t.s.rowOf(table, i);
-    if (r >= 0 && t.s.str(table!, r, DebugIdTable.testId) == testId) return i;
-  }
-  return 0;
-}
-
-Future<void> _press(WidgetTester tester, NvCanvasController c, String testId) async {
-  final id = c.withTree((t) {
-    final slot = _slotByTestId(t, testId);
-    expect(slot, isNot(0), reason: '$testId must be mounted');
-    return t.s.nodeId(slot);
-  });
-  c.dispatch([RuntimeEvent.press(id, 1.0, 1.0, timestampUs: 1_000_000)]);
-  await tester.pump(const Duration(milliseconds: 16));
-}
-
-Future<void> _settleRealTime(WidgetTester tester, NvCanvasController c, {int ms = 500}) async {
-  final steps = (ms / 30).ceil();
-  for (var i = 0; i < steps; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
-    await tester.pump(const Duration(milliseconds: 16));
-  }
-  expect(c.lastError, isNull);
-}
-
-Future<void> _saveShot(WidgetTester tester, GlobalKey key, String name) async {
-  final dir = Platform.environment['NV_SHOTS_DIR'];
-  if (dir == null || dir.isEmpty) return;
-  Directory(dir).createSync(recursive: true);
-  await tester.runAsync(() async {
-    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await boundary.toImage();
-    final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    File('$dir/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
-  });
-}
 
 void main() {
   group('inferDisplayCornerRadii & parsePlatformDisplayCorners', () {
@@ -573,29 +529,29 @@ void main() {
         await settle(tester, c);
         expect(c.reportedDisplayCorners, iphoneCorners);
         expect(c.setProps({'section': 'overlays'}), isTrue);
-        await _settleRealTime(tester, c, ms: 250);
-        await _saveShot(tester, key, 'flutter-rounded-drawer-stage-closed');
+        await pumpNative(tester, c, ms: 250);
+        await captureLive(tester, key, 'flutter-rounded-drawer-stage-closed');
 
         // Open floating concentric Bottom Drawer and verify sheet + pinned Done footer mount.
-        await _press(tester, c, 'ks-rounded-drawer-bottom');
-        await _settleRealTime(tester, c, ms: 650);
-        expect(c.withTree((t) => _slotByTestId(t, 'ks-rounded-drawer-sheet') != 0), isTrue);
-        expect(c.withTree((t) => _slotByTestId(t, 'ks-rounded-drawer-done') != 0), isTrue);
-        await _saveShot(tester, key, 'flutter-rounded-drawer-bottom-open');
+        await pressLive(tester, c, 'ks-rounded-drawer-bottom', frames: 1);
+        await pumpNative(tester, c, ms: 650);
+        expect(c.withTree((t) => slotByTestId(t, 'ks-rounded-drawer-sheet') != 0), isTrue);
+        expect(c.withTree((t) => slotByTestId(t, 'ks-rounded-drawer-done') != 0), isTrue);
+        await captureLive(tester, key, 'flutter-rounded-drawer-bottom-open');
 
         // Dismiss via pinned Done footer button.
-        await _press(tester, c, 'ks-rounded-drawer-done');
-        await _settleRealTime(tester, c, ms: 650);
-        expect(c.withTree((t) => _slotByTestId(t, 'ks-rounded-drawer-sheet') == 0), isTrue);
+        await pressLive(tester, c, 'ks-rounded-drawer-done', frames: 1);
+        await pumpNative(tester, c, ms: 650);
+        expect(c.withTree((t) => slotByTestId(t, 'ks-rounded-drawer-sheet') == 0), isTrue);
 
         // Open Liquid Glass floating concentric Drawer.
-        await _press(tester, c, 'ks-rounded-drawer-glass');
-        await _settleRealTime(tester, c, ms: 650);
-        expect(c.withTree((t) => _slotByTestId(t, 'ks-rounded-drawer-sheet') != 0), isTrue);
-        await _saveShot(tester, key, 'flutter-rounded-drawer-glass-open');
+        await pressLive(tester, c, 'ks-rounded-drawer-glass', frames: 1);
+        await pumpNative(tester, c, ms: 650);
+        expect(c.withTree((t) => slotByTestId(t, 'ks-rounded-drawer-sheet') != 0), isTrue);
+        await captureLive(tester, key, 'flutter-rounded-drawer-glass-open');
 
-        await _press(tester, c, 'ks-rounded-drawer-close');
-        await _settleRealTime(tester, c, ms: 650);
+        await pressLive(tester, c, 'ks-rounded-drawer-close', frames: 1);
+        await pumpNative(tester, c, ms: 650);
       });
     });
   });

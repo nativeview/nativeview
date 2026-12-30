@@ -1,7 +1,7 @@
 // Close requests on the live runtime + kitchen sink ([INV:close-request-single-path]): `Escape` and
 // system Back are forwarded as plain key DOWN + UP to the focused node (else the root); the runtime
-// closes the overlay that owns the request; the host consumes the press iff the `close_target`
-// scene fact was non-zero at its first DOWN and never sends `close`.
+// closes the overlay that owns the request; the host consumes the press when the overlay or the app takes it,
+// and never sends `close` itself.
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -9,20 +9,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
-
-/// Raw `NodeId` of the live node whose `DebugId.test_id` is [testId], or `0`.
-int _byTestId(NvCanvasController c, String testId) => c.withTree((t) {
-      final table = t.s.findTable(DebugIdTable.key);
-      for (var i = 1; i < t.s.nodeCapacity; i++) {
-        final r = t.s.rowOf(table, i);
-        if (r >= 0 && t.s.str(table!, r, DebugIdTable.testId) == testId) {
-          return t.s.nodeId(i);
-        }
-      }
-      return 0;
-    });
+import 'src/support.dart';
 
 void main() {
+  group('live runtime', _runtimeTests);
+
+  test('an in-memory canvas adopts its first close target and releases its Back notifier', () {
+    final b = SceneBuilder();
+    const rect = Rect.fromLTWH(0, 0, 200, 200);
+    final root = b.node(rect);
+    final modal = b.node(rect, parent: root);
+    b
+      ..attach(overlayShape, modal)
+      ..overlay(modal, rect, flags: nvOverlayFlagModal | nvOverlayFlagCloseOnEscape)
+      ..closeTarget = modal;
+    final controller = FakeNvCanvasController(b.build());
+    expect(controller.closeRequestTarget.value, modal);
+    expect(controller.interceptsBack.value, isTrue);
+    b.closeTarget = 0;
+    controller.publish(b.build());
+    expect(controller.closeRequestTarget.value, 0);
+    expect(controller.interceptsBack.value, isFalse);
+    final back = controller.interceptsBack;
+    controller.dispose();
+    expect(() => back.addListener(() {}), throwsFlutterError);
+  });
+}
+
+void _runtimeTests() {
   late NvCanvasController c;
   final seen = <RuntimeEvent>[];
 
@@ -45,7 +59,7 @@ void main() {
   bool sentClose() => seen.any((e) => e.isCustom && e.name == 'close');
 
   Future<void> openModal(WidgetTester tester) async {
-    final opener = _byTestId(c, 'ks-shortcut-modal-open');
+    final opener = liveNode(c, 'ks-shortcut-modal-open');
     expect(opener, isNot(0), reason: 'kitchen sink mounts the scoped-modal opener');
     c.dispatch([RuntimeEvent.press(opener, 1, 1)]);
     await settle(tester, c);
@@ -74,7 +88,7 @@ void main() {
         reason: 'keep_mounted: the closed modal stays alive, hidden');
   });
 
-  testWidgets('system Back pops the route iff no overlay owns the request, forwarding GoBack', (tester) async {
+  testWidgets('system Back closes the modal, then pops when the app passes GoBack through', (tester) async {
     final navigator = GlobalKey<NavigatorState>();
     await tester.pumpWidget(Directionality(
       textDirection: TextDirection.ltr,
@@ -95,17 +109,35 @@ void main() {
     expect(c.closeRequestTarget.value, 0, reason: 'the runtime closed the modal');
     expect(find.byType(NvCanvasView), findsOneWidget, reason: 'the route stayed');
 
+    expect(c.withTree((t) => t.s.facts.backHandler), isNot(0));
+    expect(c.interceptsBack.value, isTrue);
     seen.clear();
-    await navigator.currentState!.maybePop(); // what `WidgetsApp.didPopRoute` does for system Back
+    await navigator.currentState!.maybePop();
+    await tester.pumpAndSettle();
+    expect(keyDowns(), ['GoBack'], reason: 'the app gets first refusal even without a modal');
+    expect(keyUps(), ['GoBack']);
+    expect(sentClose(), isFalse);
+    expect(find.byType(NvCanvasView), findsNothing, reason: 'the route popped');
+
+    // With neither a handler nor a modal there is no interception or synthetic key pair.
+    final empty = NvCanvasController.open(runtimeLibrary: runtimeLib('NV_RUNTIME_LIB', 'nv_runtime'))..onEvent = seen.add;
+    addTearDown(empty.dispose);
+    navigator.currentState!.push(PageRouteBuilder<void>(pageBuilder: (_, __, ___) => liveHost(empty)));
+    await settle(tester, empty);
+    expect(find.byType(NvCanvasView), findsOneWidget);
+    expect(empty.interceptsBack.value, isFalse);
+    seen.clear();
+    await navigator.currentState!.maybePop();
     await tester.pumpAndSettle();
     expect(keyDowns(), isEmpty, reason: 'nothing open: the system handles Back');
+    expect(keyUps(), isEmpty);
     expect(find.byType(NvCanvasView), findsNothing, reason: 'the route popped');
   });
 
   testWidgets('a primary press focuses its node, which then gets the close keys first', (tester) async {
     await tester.pumpWidget(liveHost(c, autofocus: true));
     await settle(tester, c);
-    final opener = _byTestId(c, 'ks-shortcut-modal-open');
+    final opener = liveNode(c, 'ks-shortcut-modal-open');
     expect(opener, isNot(0));
     final openerAt = c.withTree((t) => t.visualRect(t.s.indexOf(opener))).center;
 
@@ -120,7 +152,7 @@ void main() {
 
     // Open the modal without a prior focused opener -> modal open traps focus into its first focusable.
     await openModal(tester);
-    final button = _byTestId(c, 'ks-shortcut-modal-close');
+    final button = liveNode(c, 'ks-shortcut-modal-close');
     expect(button, isNot(0), reason: 'the modal mounts its close button');
     expect(c.focusedNodeId, isNot(0), reason: 'opening a modal traps focus inside it');
     final at = c.withTree((t) => t.visualRect(t.s.indexOf(button))).center;
@@ -153,7 +185,7 @@ void main() {
   testWidgets('opening a modal traps focus into it and closing via Escape restores its opener', (tester) async {
     await tester.pumpWidget(liveHost(c, autofocus: true));
     await settle(tester, c);
-    final opener = _byTestId(c, 'ks-shortcut-modal-open');
+    final opener = liveNode(c, 'ks-shortcut-modal-open');
     expect(opener, isNot(0));
 
     // Focus the opener before opening the modal.

@@ -17,6 +17,7 @@ class NvSceneCanvasController extends ChangeNotifier implements NvCanvasControll
   NvSceneCanvasController({SceneReader? scene, required NvSceneResources resources})
       : _scene = scene,
         _resources = resources {
+    if (scene != null) _syncCloseRequest(scene);
     nvRegisterCanvasNotifier(this, () { if (!_disposed) notifyListeners(); });
   }
 
@@ -37,8 +38,14 @@ class NvSceneCanvasController extends ChangeNotifier implements NvCanvasControll
   void publish(SceneReader next, {bool notify = true}) {
     _scene = next;
     _frameCount++;
-    _closeTarget.value = next.facts.closeTarget;
+    _syncCloseRequest(next);
     if (notify) notifyListeners();
+  }
+
+  void _syncCloseRequest(SceneReader scene) {
+    final facts = scene.facts;
+    _closeTarget.value = facts.closeTarget;
+    interceptsBack.value = facts.closeTarget != 0 || facts.backHandler != 0;
   }
 
   /// Applies dispatched [events] (already forwarded to [onEvent]) to the app state.
@@ -197,6 +204,7 @@ class NvSceneCanvasController extends ChangeNotifier implements NvCanvasControll
   void dispose() {
     _disposed = true;
     _closeTarget.dispose();
+    interceptsBack.dispose();
     _focused.dispose();
     super.dispose();
   }

@@ -22,14 +22,14 @@ final class NvFlutterParagraphMeasurer {
   final double Function() devicePixelRatio;
 
   static const int _maxCached = 512;
-  final Map<NvParagraphKey, _Shaped> _cache = <NvParagraphKey, _Shaped>{};
+  final _cache = <NvParagraphKey, TextPainter>{};
 
   /// Content-box size of [paragraph] wrapped within [maxWidth] (`infinity` = one line per hard
   /// break): the longest laid-out line and the total height.
   NvLeafMeasureSize? measure(NvMeasuredParagraph paragraph, double maxWidth) {
-    final shaped = _shape(paragraph);
-    if (shaped == null) return null;
-    final p = shaped.painter..layout(maxWidth: maxWidth.isFinite ? maxWidth : double.infinity);
+    final p = _shape(paragraph);
+    if (p == null) return null;
+    p.layout(maxWidth: maxWidth.isFinite ? maxWidth : double.infinity);
     return NvLeafMeasureSize(p.width, p.height);
   }
 
@@ -40,12 +40,12 @@ final class NvFlutterParagraphMeasurer {
     NvMeasuredParagraph paragraph,
     double maxWidth,
   ) {
-    final shaped = _shape(paragraph);
-    if (shaped == null) return null;
+    final p = _shape(paragraph);
+    if (p == null) return null;
     final limit = maxWidth.isFinite ? maxWidth : double.infinity;
     // Pass `minWidth: limit` so centered/right/RTL placeholder coordinates match `nvLayoutInBox`
     // painting, while returning tight longest-line `outWidth` matching `TextWidthBasis.longestLine`.
-    final p = shaped.painter..layout(minWidth: limit.isFinite ? limit : 0.0, maxWidth: limit);
+    p.layout(minWidth: limit.isFinite ? limit : 0.0, maxWidth: limit);
     var tightWidth = 0.0;
     for (final line in p.computeLineMetrics()) {
       if (line.width > tightWidth) tightWidth = line.width;
@@ -54,11 +54,13 @@ final class NvFlutterParagraphMeasurer {
     final rawBoxes = p.inlinePlaceholderBoxes;
     final out = <NvPlaceholderBox>[];
     if (rawBoxes != null && rawBoxes.isNotEmpty) {
-      final n = rawBoxes.length < shaped.placeholderNodeIds.length ? rawBoxes.length : shaped.placeholderNodeIds.length;
-      for (var i = 0; i < n; i++) {
-        final b = rawBoxes[i];
+      var i = 0;
+      for (final run in paragraph.runs) {
+        if (i == rawBoxes.length) break;
+        if (run.runFlags & textRunFlagPlaceholder == 0) continue;
+        final b = rawBoxes[i++];
         out.add(NvPlaceholderBox(
-          nodeId: shaped.placeholderNodeIds[i],
+          nodeId: run.nodeId,
           x: b.left,
           y: b.top,
           width: (b.right - b.left).clamp(0.0, double.infinity),
@@ -73,15 +75,19 @@ final class NvFlutterParagraphMeasurer {
   /// [paragraph] is laid out in a [boxWidth]-wide box the way [NvScenePainter] paints it (aligned
   /// across the box, unwrapped under `nowrap` / `pre`), or `0` (trailing whitespace, padding, hidden run).
   int hitTest(NvMeasuredParagraph paragraph, double boxWidth, double x, double y) {
-    final shaped = _shape(paragraph);
-    if (shaped == null) return 0;
-    final p = nvLayoutInBox(shaped.painter, boxWidth, devicePixelRatio(), whiteSpace: paragraph.whiteSpace);
+    final runs = <(int, NvRunKey)>[];
+    final p = _shape(paragraph, hits: runs);
+    if (p == null) return 0;
+    nvLayoutInBox(p, boxWidth, devicePixelRatio(), whiteSpace: paragraph.whiteSpace);
     if (y < 0 || y > p.height) return 0;
     final point = Offset(x, y);
-    for (var i = 0; i < shaped.nodeIds.length; i++) {
-      if (shaped.hidden[i] || shaped.ends[i] == shaped.starts[i]) continue;
-      for (final box in p.getBoxesForSelection(TextSelection(baseOffset: shaped.starts[i], extentOffset: shaped.ends[i]))) {
-        if (box.toRect().contains(point)) return shaped.nodeIds[i];
+    var end = 0;
+    for (final (id, run) in runs) {
+      final start = end;
+      end += run.text.length;
+      if (run.hidden) continue;
+      for (final box in p.getBoxesForSelection(TextSelection(baseOffset: start, extentOffset: end))) {
+        if (box.toRect().contains(point)) return id;
       }
     }
     return 0;
@@ -93,32 +99,29 @@ final class NvFlutterParagraphMeasurer {
   /// Drops every cached painter (memory pressure, disposal).
   void trim() {
     for (final s in _cache.values) {
-      s.painter.dispose();
+      s.dispose();
     }
     _cache.clear();
   }
 
-  _Shaped? _shape(NvMeasuredParagraph paragraph) {
+  // The cache owns only glyph layout. Equal text and styles can belong to different nodes.
+  TextPainter? _shape(NvMeasuredParagraph paragraph, {List<(int, NvRunKey)>? hits}) {
     final keys = <NvRunKey>[];
-    final nodeIds = <int>[];
-    final hidden = <bool>[];
-    final placeholderNodeIds = <int>[];
     for (final run in paragraph.runs) {
       final isPh = (run.runFlags & textRunFlagPlaceholder) != 0;
       final text = isPh ? '\uFFFC' : paragraph.runText(run);
       if (text.isEmpty) continue;
-      keys.add(nvRunKey(text, run, paragraph.runFontFamily(run),
-          fallbackSize: isPh ? 16.0 : 0,
+      // Placeholder fontSize encodes the box width and can legitimately be zero.
+      if (!isPh && (!run.fontSize.isFinite || run.fontSize <= 0)) return null;
+      final key = nvRunKey(text, run, paragraph.runFontFamily(run),
+          fallbackSize: 0,
           fallbackFamily: defaultFontFamily,
           variations: paragraph.runVariations(run),
-          features: paragraph.runFeatures(run)));
-      nodeIds.add(run.nodeId);
-      hidden.add((run.runFlags & textRunFlagHidden) != 0);
-      if (isPh) placeholderNodeIds.add(run.nodeId);
+          features: paragraph.runFeatures(run));
+      keys.add(key);
+      hits?.add((run.nodeId, key));
     }
-    // Placeholder runs encode outer widget width in `fontSize` (legally 0.0 for empty InlineBlock);
-    // only non-placeholder text runs require positive `size`.
-    if (keys.isEmpty || keys.any((k) => !k.placeholder && !(k.size > 0))) return null;
+    if (keys.isEmpty) return null;
     final align = nvTextAlign(paragraph.textAlign);
     final dir = paragraph.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
     final maxLines = paragraph.maxLines == 0 ? null : paragraph.maxLines;
@@ -126,35 +129,9 @@ final class NvFlutterParagraphMeasurer {
     final hit = _cache.remove(key);
     if (hit != null) return _cache[key] = hit;
     if (_cache.length >= _maxCached) {
-      final oldest = _cache.keys.first;
-      _cache.remove(oldest)!.painter.dispose();
+      _cache.remove(_cache.keys.first)!.dispose();
     }
-    final starts = <int>[], ends = <int>[];
-    var at = 0;
-    for (final k in keys) {
-      starts.add(at);
-      at += k.text.length;
-      ends.add(at);
-    }
-    return _cache[key] = _Shaped(
-      nvParagraphPainter(keys,
-          align: align, textDirection: dir, maxLines: maxLines, widthBasis: TextWidthBasis.longestLine),
-      nodeIds,
-      hidden,
-      starts,
-      ends,
-      placeholderNodeIds,
-    );
+    return _cache[key] = nvParagraphPainter(keys,
+        align: align, textDirection: dir, maxLines: maxLines, widthBasis: TextWidthBasis.longestLine);
   }
-}
-
-/// A cached painter with each visible run's owning node and UTF-16 range.
-final class _Shaped {
-  _Shaped(this.painter, this.nodeIds, this.hidden, this.starts, this.ends, this.placeholderNodeIds);
-  final TextPainter painter;
-  final List<int> nodeIds;
-  final List<bool> hidden;
-  final List<int> starts;
-  final List<int> ends;
-  final List<int> placeholderNodeIds;
 }

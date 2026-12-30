@@ -1,7 +1,7 @@
 import 'dart:ffi' as ffi;
 import 'dart:io' show Platform;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 /// Runs a compiled NV app (`nv_get_interface` cdylib) on `libnv_runtime`, rendered directly on

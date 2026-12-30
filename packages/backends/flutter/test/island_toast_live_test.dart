@@ -4,28 +4,16 @@
 //    `NvCanvasView` pushes `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` so Kitchen Sink reads `Dynamic Island`.
 // 2. Triggers Island Info, Action (asserting `Action Hits: 1`), Glass, Rapid Retarget, and
 //    simulated Punch-Hole/Notch modes while saving PNG screenshots when `NV_SHOTS_DIR` is set.
-import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
 
-int _slotByTestId(NvSceneTree t, String testId) {
-  final table = t.s.findTable(DebugIdTable.key);
-  for (var i = 1; i < t.s.nodeCapacity; i++) {
-    if (!t.s.isLive(i)) continue;
-    final r = t.s.rowOf(table, i);
-    if (r >= 0 && t.s.str(table!, r, DebugIdTable.testId) == testId) return i;
-  }
-  return 0;
-}
-
 String _textByTestId(NvSceneTree t, String testId) {
-  final slot = _slotByTestId(t, testId);
+  final slot = slotByTestId(t, testId);
   if (slot == 0) return '';
   final textTable = t.s.findTable(TextTable.key);
   final r = t.s.rowOf(textTable, slot);
@@ -39,7 +27,7 @@ String _textByTestId(NvSceneTree t, String testId) {
       buf.write(t.s.str(textTable!, tr, TextTable.text));
     }
     for (final childId in t.s.children(s)) {
-      final cs = childId & 0x000FFFFF;
+      final cs = t.s.indexOf(childId);
       if (cs > 0 && cs < t.s.nodeCapacity && t.s.isLive(cs)) walk(cs);
     }
   }
@@ -47,46 +35,8 @@ String _textByTestId(NvSceneTree t, String testId) {
   return buf.toString();
 }
 
-Future<void> _press(WidgetTester tester, NvCanvasController c, String testId) async {
-  final id = c.withTree((t) {
-    final slot = _slotByTestId(t, testId);
-    expect(slot, isNot(0), reason: '$testId must be mounted');
-    return t.s.nodeId(slot);
-  });
-  c.dispatch([RuntimeEvent.press(id, 1.0, 1.0, timestampUs: 1_000_000)]);
-  await tester.pump(const Duration(milliseconds: 16));
-}
-
-Future<void> _settleRealTime(WidgetTester tester, NvCanvasController c, {int ms = 500}) async {
-  final steps = (ms / 25).ceil();
-  for (var i = 0; i < steps; i++) {
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
-    await tester.pump(const Duration(milliseconds: 16));
-  }
-  expect(c.lastError, isNull);
-}
-
-Future<void> _shot(WidgetTester tester, GlobalKey key, String name) async {
-  final dir = Platform.environment['NV_SHOTS_DIR'];
-  if (dir == null || dir.isEmpty) return;
-  await tester.runAsync(() async {
-    final boundary = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final image = await boundary.toImage();
-    final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    File('$dir/$name.png').writeAsBytesSync(png!.buffer.asUint8List());
-  });
-}
-
 void main() {
-  late NvCanvasController c;
-
-  setUp(() => c = openKitchenSink());
-
-  tearDown(() {
-    if (!c.isDisposed) c.dispose();
-  });
-
-  testWidgets('Kitchen Sink Display Cutout readout & Island Toasts run live on Flutter', (tester) async {
+  testKitchenSink('Kitchen Sink Display Cutout readout & Island Toasts run live on Flutter', (tester, c) async {
     final key = GlobalKey();
     const viewSize = Size(430, 860);
     tester.view.physicalSize = viewSize;
@@ -125,7 +75,7 @@ void main() {
     );
     await settle(tester, c);
     expect(c.setProps({'section': 'overlays'}), isTrue);
-    await _settleRealTime(tester, c, ms: 250);
+    await pumpNative(tester, c, stepMs: 25, ms: 250);
 
     // 1. Live Flutter MediaQuery DisplayFeature must reach Rust `use_window_display_cutout()`.
     final osReadout = c.withTree((t) => _textByTestId(t, 'ks-cutout-os-readout'));
@@ -133,37 +83,37 @@ void main() {
     expect(osReadout, contains('126×37pt'));
 
     // 2. Trigger Island Toast with Action button out of the Dynamic Island.
-    await _press(tester, c, 'ks-island-toast-action');
-    await _settleRealTime(tester, c, ms: 450);
+    await pressLive(tester, c, 'ks-island-toast-action', frames: 1);
+    await pumpNative(tester, c, stepMs: 25, ms: 450);
     final activeCount = c.withTree((t) => _textByTestId(t, 'ks-island-active-count'));
-    final vpSlot = c.withTree((t) => _slotByTestId(t, 'ks-island-toast-viewport'));
-    final shellSlot = c.withTree((t) => _slotByTestId(t, 'ks-island-toast-viewport-shell'));
+    final vpSlot = c.withTree((t) => slotByTestId(t, 'ks-island-toast-viewport'));
+    final shellSlot = c.withTree((t) => slotByTestId(t, 'ks-island-toast-viewport-shell'));
     expect(vpSlot, isNot(0), reason: 'activeCount=$activeCount vpSlot=$vpSlot shellSlot=$shellSlot');
-    await _shot(tester, key, 'flutter-island-toast-dynamic-island');
+    await captureLive(tester, key, 'flutter-island-toast-dynamic-island');
 
     // Click the Action ("Undo") button inside the Island Toast and verify Action Hits increments.
-    await _press(tester, c, 'ks-island-toast-viewport-action');
-    await _settleRealTime(tester, c, ms: 250);
+    await pressLive(tester, c, 'ks-island-toast-viewport-action', frames: 1);
+    await pumpNative(tester, c, stepMs: 25, ms: 250);
     final hitsText = c.withTree((t) => _textByTestId(t, 'ks-island-action-hits'));
     expect(hitsText, contains('Action Hits: 1'));
 
     // 3. Switch to simulated Punch-Hole + Liquid Glass and trigger Island Success.
-    await _press(tester, c, 'ks-cutout-mode-punch-hole');
-    await _press(tester, c, 'ks-island-toast-glass');
-    await _press(tester, c, 'ks-island-toast-success');
-    await _settleRealTime(tester, c, ms: 450);
-    await _shot(tester, key, 'flutter-island-toast-punch-hole-glass');
+    await pressLive(tester, c, 'ks-cutout-mode-punch-hole', frames: 1);
+    await pressLive(tester, c, 'ks-island-toast-glass', frames: 1);
+    await pressLive(tester, c, 'ks-island-toast-success', frames: 1);
+    await pumpNative(tester, c, stepMs: 25, ms: 450);
+    await captureLive(tester, key, 'flutter-island-toast-punch-hole-glass');
 
     // 4. Rapid mid-flight spring retargeting.
-    await _press(tester, c, 'ks-cutout-mode-dynamic-island');
-    await _press(tester, c, 'ks-island-toast-retarget');
-    await _settleRealTime(tester, c, ms: 90);
-    await _shot(tester, key, 'flutter-island-toast-retarget-midflight');
-    await _settleRealTime(tester, c, ms: 450);
-    await _shot(tester, key, 'flutter-island-toast-retarget-settled');
+    await pressLive(tester, c, 'ks-cutout-mode-dynamic-island', frames: 1);
+    await pressLive(tester, c, 'ks-island-toast-retarget', frames: 1);
+    await pumpNative(tester, c, stepMs: 25, ms: 90);
+    await captureLive(tester, key, 'flutter-island-toast-retarget-midflight');
+    await pumpNative(tester, c, stepMs: 25, ms: 450);
+    await captureLive(tester, key, 'flutter-island-toast-retarget-settled');
   });
 
-  testWidgets('an embedded canvas sees the cutout from where it is, also after it moved', (tester) async {
+  testKitchenSink('an embedded canvas sees the cutout from where it is, also after it moved', (tester, c) async {
     const window = Size(430, 900);
     tester.view.physicalSize = window;
     tester.view.devicePixelRatio = 1.0;
@@ -199,19 +149,19 @@ void main() {
     );
     await settle(tester, c);
     expect(c.setProps({'section': 'overlays'}), isTrue);
-    await _settleRealTime(tester, c, ms: 250);
+    await pumpNative(tester, c, stepMs: 25, ms: 250);
     String readout() => c.withTree((t) => _textByTestId(t, 'ks-cutout-os-readout'));
     // The pill's lower 28 points, from the canvas's own corner.
     expect(readout(), contains('(142, 0) 126×28pt'));
 
     top.value = 40;
     await tester.pump();
-    await _settleRealTime(tester, c, ms: 250);
+    await pumpNative(tester, c, stepMs: 25, ms: 250);
     expect(readout(), contains('(142, 0) 126×8pt'));
 
     top.value = 100;
     await tester.pump();
-    await _settleRealTime(tester, c, ms: 250);
+    await pumpNative(tester, c, stepMs: 25, ms: 250);
     expect(readout(), isNot(contains('Dynamic Island')), reason: 'the canvas is clear of the cutout');
   });
 }

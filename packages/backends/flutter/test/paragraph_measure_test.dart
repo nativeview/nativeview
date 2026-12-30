@@ -130,6 +130,36 @@ void main() {
     expect(m.measure(_paragraph('x', [_run(0, 1, 1, size: 0)]), double.infinity), isNull);
   });
 
+  test('rejects invalid text sizes without treating zero-width placeholders as text', () {
+    final m = NvFlutterParagraphMeasurer(devicePixelRatio: () => 1.0);
+    addTearDown(m.trim);
+    for (final size in [0.0, -1.0, double.nan, double.infinity, double.negativeInfinity]) {
+      final p = _paragraph('ab', [_run(0, 1, 21), _run(1, 1, 22, size: size)]);
+      expect(m.measure(p, 100), isNull, reason: 'invalid size $size');
+      expect(m.hitTest(p, 100, 1, 1), 0);
+      expect(m.layoutPlaceholders(p, 100), isNull);
+    }
+    expect(m.cachedParagraphs, 0);
+    final empty = _paragraph('', [_run(0, 0, 23, size: 0, flags: textRunFlagPlaceholder)]);
+    expect(m.layoutPlaceholders(empty, 100)!.$2.single.width, 0);
+  });
+
+  test('reused glyphs and placeholder boxes belong to the current paragraph', () {
+    final m = NvFlutterParagraphMeasurer(devicePixelRatio: () => 1.0);
+    addTearDown(m.trim);
+    for (final id in [21, 31, 21]) {
+      final p = _paragraph('abc', [
+        _run(0, 0, 1),
+        _run(0, 3, id),
+        _run(3, 0, id + 1, flags: textRunFlagPlaceholder),
+      ]);
+      final size = m.measure(p, 100)!;
+      expect(m.hitTest(p, 100, 2, size.height / 2), id);
+      expect(m.layoutPlaceholders(p, 100)!.$2.single.nodeId, id + 1);
+    }
+    expect(m.cachedParagraphs, 1, reason: 'ownership does not affect shaping');
+  });
+
   test('hit-tests the run under a point, skipping hidden runs and empty space', () {
     final m = NvFlutterParagraphMeasurer(devicePixelRatio: () => 1.0);
     addTearDown(m.trim);

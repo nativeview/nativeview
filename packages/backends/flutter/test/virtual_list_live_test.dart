@@ -117,29 +117,17 @@ void _expectRowVisibleInScroller(NvCanvasController c, String needle) {
 }
 
 void main() {
-  late NvCanvasController c;
-
-  setUp(() => c = openKitchenSink());
-
-  tearDown(() {
-    if (!c.isDisposed) c.dispose();
-  });
-
-  testWidgets('Kitchen Sink VirtualList modes render visible rows inside scroll viewports', (tester) async {
+  Future<void> openLayout(WidgetTester tester, NvCanvasController c) async {
     const surface = Size(420, 900);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox.fromSize(size: surface, child: NvCanvasView(controller: c)),
-        ),
-      ),
-    );
+    await tester.binding.setSurfaceSize(surface);
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(liveHost(c, size: surface));
     await settle(tester, c);
-
-    // Navigate to Layout & Virtualization via mobile nav pill.
     await _pressButtonByLabel(tester, c, 'Layout');
+  }
+
+  testKitchenSink('Kitchen Sink VirtualList modes render visible rows inside scroll viewports', (tester, c) async {
+    await openLayout(tester, c);
 
     // 1. Primary 1,000-row VirtualList: Jump #500 + Prepend +3.
     _expectRowVisibleInScroller(c, 'Row #0 — Variable Height Telemetry Entry');
@@ -194,19 +182,8 @@ void main() {
     _expectRowVisibleInScroller(c, 'Recycled Row #99999');
   });
 
-  testWidgets('rapid wheel steps keep continuous visible rows with zero blank frames and honor ScrollEvent::Prepare', (tester) async {
-    const surface = Size(420, 900);
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Align(
-          alignment: Alignment.topLeft,
-          child: SizedBox.fromSize(size: surface, child: NvCanvasView(controller: c)),
-        ),
-      ),
-    );
-    await settle(tester, c);
-    await _pressButtonByLabel(tester, c, 'Layout');
+  testKitchenSink('rapid wheel steps keep continuous visible rows with zero blank frames and honor ScrollEvent::Prepare', (tester, c) async {
+    await openLayout(tester, c);
 
     final scrollerId = c.withTree((t) {
       final slot = _findTextNode(t, 'Row #0 — Variable Height Telemetry Entry');
@@ -248,13 +225,15 @@ void main() {
         stats: _rowStatsInScroller(t, sc, 'Row #'),
       );
     });
+    // Extend the current window beyond the wheel's automatic lookahead. A disjoint rect
+    // describes a jump, for which a virtual list can supply waiting slots instead.
     expect(
       c.dispatchScrollPrepare(
         scrollerId,
         0.0,
-        beforePrepare.offsetY + beforePrepare.vpRect.height,
+        beforePrepare.offsetY,
         beforePrepare.vpRect.width,
-        beforePrepare.vpRect.height * 2.0,
+        beforePrepare.vpRect.height * 4.0,
       ),
       isTrue,
     );

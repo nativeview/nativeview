@@ -5,10 +5,10 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' show MaterialApp, Scaffold;
 import 'package:nativeview_flutter/nativeview_flutter.dart';
 
 import 'src/live_runtime.dart';
@@ -38,6 +38,8 @@ void main() {
     await tester.pumpWidget(liveHost(c));
     await settle(tester, c);
     expect(c.frameCount, greaterThan(0));
+    expect(tester.getSize(canvasSurface), liveSurface);
+    expect(c.withTree((t) => t.rectOf(t.root)), Offset.zero & liveSurface);
     final (live, right, firstText) = c.withTree((t) {
       var n = 0, maxRight = 0.0;
       String? text;
@@ -47,7 +49,14 @@ void main() {
           continue;
         }
         n++;
-        maxRight = t.rectOf(i).right > maxRight ? t.rectOf(i).right : maxRight;
+        // A horizontal scroll strip lays out its offscreen tabs beyond the surface.
+        var r = t.visualRect(i);
+        var parent = t.s.indexOf(t.s.parentId(i));
+        for (var depth = 0; parent > 0 && depth < t.s.nodeCapacity; depth++) {
+          if (t.clipsChildren(parent)) r = r.intersect(t.visualRect(parent));
+          parent = t.s.indexOf(t.s.parentId(parent));
+        }
+        if (!r.isEmpty && r.right > maxRight) maxRight = r.right;
         final row = t.s.rowOf(textTable, i);
         if (text == null && row >= 0 && !t.isDisplayNone(i)) {
           final s = t.s.str(textTable!, row, TextTable.text).trim();
@@ -69,7 +78,7 @@ void main() {
       });
     }
 
-    walk(tester.getSemantics(find.byType(NvCanvasView)));
+    walk(tester.getSemantics(canvasSurface));
     expect(labels.where((l) => l.isNotEmpty).length, greaterThan(3));
     expect(labels.any((l) => l.contains(firstText!)), isTrue, reason: '"$firstText" in $labels');
     semantics.dispose();
@@ -81,36 +90,30 @@ void main() {
     await tester.pumpWidget(liveHost(c));
     await settle(tester, c);
 
-    final targets = c.withTree((t) => [
-          for (var i = 1; i < t.s.nodeCapacity; i++)
-            if (t.s.isLive(i) && t.eventMask(i) & NvInteractionEventSet.press != 0)
-              if (t.visualRect(i).center case final center
-                  when (Offset.zero & liveSurface).contains(center) && t.deepestAt(center, (j) => j == i) == i)
-                center,
-        ]);
-    expect(targets, isNotEmpty, reason: 'kitchen sink exposes visible press targets');
-    expect(c.session.hitTest(targets.first.dx, targets.first.dy), isNotNull, reason: 'runtime hit-test agrees');
+    // Use a stable action. The first pressable in scene order may open a drawer or change tabs.
+    final button = liveNode(c, 'ks-counter-inc');
+    final target = (await revealInGallery(tester, c, 'ks-counter-inc')).center;
+    expect((Offset.zero & liveSurface).contains(target), isTrue);
+    expect(c.withTree((t) => t.eventMask(t.s.indexOf(button)) & NvInteractionEventSet.press), isNot(0));
+    expect(c.session.hitTest(target.dx, target.dy), isNotNull, reason: 'runtime hit-test agrees');
+    expect(liveText(c, 'ks-counter-value'), 'Count: 0');
+    seen.clear();
     // Idle for 2 s: the first tick after it must not advance animations by the wall-clock gap.
     await tester.pump(const Duration(seconds: 2));
     final before = c.withTree(_texts);
     final framesBefore = c.frameCount;
-    var changed = false;
-    for (final target in targets.take(30)) {
-      await tester.tapAt(target);
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(c.lastFrameDelta, lessThanOrEqualTo(NvCanvasController.maxFrameDelta));
-      await settle(tester, c);
-      if (c.withTree(_texts) != before) {
-        changed = true;
-        break;
-      }
-    }
+    await tester.tapAt(target);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(c.lastFrameDelta, lessThanOrEqualTo(NvCanvasController.maxFrameDelta));
+    await settle(tester, c);
+    expect(c.focusedNodeId, button);
+    expect(liveText(c, 'ks-counter-value'), 'Count: 1');
     // The canvas sends only untargeted raw samples: the core resolves the target, `Press`, slop.
     // Press focus stays host-side, so Focus/Blur events are the only non-raw events on `onEvent`.
     expect(seen.map((e) => e.interaction), containsAllInOrder([NvInteractionEvent.pointerDown, NvInteractionEvent.pointerUp]));
     final nonFocus = seen.where((e) => e.interaction != NvInteractionEvent.focus && e.interaction != NvInteractionEvent.blur);
     expect(nonFocus.every((e) => e.isRawPointer && e.nodeId == 0), isTrue, reason: 'raw samples only, never a host Press');
-    expect(changed, isTrue, reason: 'a tap reaches the app (core Press) and changes the painted text');
+    expect(c.withTree(_texts), isNot(before), reason: 'a tap reaches the app (core Press) and changes the painted text');
     final down = seen.firstWhere((e) => e.interaction == NvInteractionEvent.pointerDown);
     expect(down.pointerType, nvPointerTypeTouch, reason: 'tapAt is a touch contact');
     expect(down.pointerId, isNot(0), reason: 'the Flutter pointer id is forwarded');
@@ -120,36 +123,32 @@ void main() {
     seen.clear();
     final textBeforeCancel = c.withTree(_texts);
     final cancelled = TestPointer(7, PointerDeviceKind.touch);
-    await tester.sendEventToBinding(cancelled.down(targets.first));
+    await tester.sendEventToBinding(cancelled.down(target));
     await tester.sendEventToBinding(cancelled.cancel());
     await settle(tester, c);
     expect(seen.map((e) => e.interaction), [NvInteractionEvent.pointerDown, NvInteractionEvent.pointerCancel]);
+    expect(c.focusedNodeId, button);
     expect(c.withTree(_texts), textBeforeCancel, reason: 'a cancelled contact never presses');
     expect(c.frameCount, greaterThan(framesBefore));
     expect(() => c.sendCommand('bad', {'v': Object()}), throwsArgumentError);
 
-    final (scroller, at) = c.withTree((t) {
-      for (var i = 1; i < t.s.nodeCapacity; i++) {
-        if (t.s.isLive(i) && t.isScrollContainer(i) && !t.isDisplayNone(i)) {
-          final r = t.visualRect(i).intersect(Offset.zero & liveSurface);
-          if (!r.isEmpty && t.contentSize(i).height > t.rectOf(i).height + 50) {
-            return (t.s.nodeId(i), r.center);
-          }
-        }
-      }
-      return (0, Offset.zero);
+    final scroller = liveNode(c, 'ks-main-scroll');
+    final at = c.withTree((t) {
+      final i = t.s.indexOf(scroller);
+      expect(t.contentSize(i).height, greaterThan(t.rectOf(i).height + 50));
+      return t.visualRect(i).center;
     });
-    expect(scroller, isNot(0), reason: 'kitchen sink has a visible overflowing scroll container');
-    expect(c.scrollableAt(at), isNotNull);
+    expect(c.scrollableAt(at), scroller);
     double shiftY() => c.withTree((t) => t.scrollShift(t.s.indexOf(scroller)).dy);
 
     seen.clear();
+    final beforeWheel = shiftY();
     final pointer = TestPointer(1, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(pointer.hover(at));
     await tester.sendEventToBinding(pointer.scroll(const Offset(0, 80)));
     await settle(tester, c);
     final afterWheel = shiftY();
-    expect(afterWheel, greaterThan(0), reason: 'wheel scroll published as a visual shift');
+    expect(afterWheel, closeTo(beforeWheel + 80, 0.5), reason: 'wheel scroll published as a visual shift');
     expect(seen.map((e) => e.interaction), contains(NvInteractionEvent.wheel));
 
     // A touch drag past the slop: the core gesture arena scrolls the chain (no host slop / scroll).
@@ -230,7 +229,7 @@ void main() {
     Widget host(NvScenePainter? p) => Directionality(
         textDirection: TextDirection.ltr, child: NvCanvasView(controller: c, painter: p));
     await tester.pumpWidget(host(null));
-    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
+    final render = tester.renderObject<RenderNvCanvas>(canvasSurface);
     final owned = render.painter;
     expect(owned.isDisposed, isFalse);
     await tester.pumpWidget(host(custom));
@@ -261,7 +260,7 @@ void main() {
         );
 
     await tester.pumpWidget(host(tablePainters: [pA]));
-    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
+    final render = tester.renderObject<RenderNvCanvas>(canvasSurface);
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, isEmpty);
@@ -294,7 +293,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(body: NvPairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
     ));
-    final render = tester.renderObject<RenderNvCanvas>(find.byType(NvCanvasView));
+    final render = tester.renderObject<RenderNvCanvas>(canvasSurface);
     final owned = render.painter;
     expect(owned.tablePainters, [pA]);
     expect(owned.layerPainters, [lA]);
@@ -401,58 +400,21 @@ void main() {
   });
 
   testWidgets('hit_outset expands pointer taps without shifting layout in Kitchen Sink Overlays', (tester) async {
-    int slotOf(NvSceneTree t, String testId) {
-      final table = t.s.findTable(DebugIdTable.key);
-      if (table == null) return -1;
-      for (var i = 1; i < t.s.nodeCapacity; i++) {
-        if (!t.s.isLive(i)) continue;
-        final r = t.s.rowOf(table, i);
-        if (r >= 0 && t.s.str(table, r, DebugIdTable.testId) == testId) return i;
-      }
-      return -1;
-    }
-
-    String textOf(String testId) => c.withTree((t) {
-          final slot = slotOf(t, testId);
-          if (slot < 0) return '';
-          final tt = t.s.findTable(TextTable.key);
-          final r = t.s.rowOf(tt, slot);
-          return r >= 0 ? t.s.str(tt!, r, TextTable.text) : '';
-        });
-
     const wide = Size(1280, 900);
     await tester.binding.setSurfaceSize(wide);
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(Directionality(
-      textDirection: TextDirection.ltr,
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: SizedBox.fromSize(size: wide, child: NvCanvasView(controller: c)),
-      ),
-    ));
+    await tester.pumpWidget(liveHost(c, size: wide));
     await settle(tester, c);
 
     // Navigate to Overlays.
-    final navCenter = c.withTree((t) => t.visualRect(slotOf(t, 'ks-nav-overlays')).center);
+    final navCenter = c.withTree((t) => t.visualRect(liveSlot(t, 'ks-nav-overlays')).center);
     await tester.tapAt(navCenter);
     await settle(tester, c);
 
-    // Scroll until `ks-hit-outset` is inside the visible viewport.
-    for (var step = 0; step < 25; step++) {
-      final r = c.withTree((t) {
-        final s = slotOf(t, 'ks-hit-outset');
-        return s < 0 ? Rect.zero : t.visualRect(s);
-      });
-      if (!r.isEmpty && r.top >= 40 && r.bottom <= wide.height - 40) break;
-      final drag = await tester.startGesture(const Offset(700, 600));
-      await drag.moveBy(const Offset(0, -240));
-      await drag.up();
-      await settle(tester, c);
-    }
-
+    await revealInGallery(tester, c, 'ks-hit-outset');
     final (plainId, outsetId, plainRect, outsetRect) = c.withTree((t) {
-      final p = slotOf(t, 'ks-hit-plain');
-      final o = slotOf(t, 'ks-hit-outset');
+      final p = liveSlot(t, 'ks-hit-plain');
+      final o = liveSlot(t, 'ks-hit-outset');
       return (t.s.nodeId(p), t.s.nodeId(o), t.visualRect(p), t.visualRect(o));
     });
     expect(plainId, isNot(0));
@@ -470,15 +432,15 @@ void main() {
 
     await tester.tapAt(plainMiss);
     await settle(tester, c);
-    expect(textOf('ks-hit-plain-count'), 'Presses: 0');
+    expect(liveText(c, 'ks-hit-plain-count'), 'Presses: 0');
 
     await tester.tapAt(outsetHit);
     await settle(tester, c);
-    expect(textOf('ks-hit-outset-count'), 'Presses: 1');
+    expect(liveText(c, 'ks-hit-outset-count'), 'Presses: 1');
 
     await tester.tapAt(outsetMiss);
     await settle(tester, c);
-    expect(textOf('ks-hit-outset-count'), 'Presses: 1');
+    expect(liveText(c, 'ks-hit-outset-count'), 'Presses: 1');
   });
 
   testWidgets('controller swap and disposal tear down cleanly', (tester) async {
