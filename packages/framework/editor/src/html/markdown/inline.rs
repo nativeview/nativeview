@@ -50,6 +50,7 @@ impl<'a> Scanner<'a> {
             return false;
         }
         self.open.truncate(i);
+        self.excess_links = 0;
         if delim == Delimiter::Link {
             self.open.retain(|(key, _)| *key != Delimiter::Link);
         }

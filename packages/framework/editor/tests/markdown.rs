@@ -392,4 +392,17 @@ fn nested_literal_brackets_inside_markdown_link_text() {
         let marks: Vec<_> = f.blocks[0].text.marks().collect();
         assert_eq!(marks, [(0..expected.len(), link, &url)], "{src:?}");
     }
+
+    // Overflowed `[` inside a closed emphasis scope must not leak excess_links into a later link.
+    let overflow = format!("*a {} b* [ok](https://example.com)", "[".repeat(35));
+    let f = roundtrip(&r, &overflow);
+    let ok_start = f.blocks[0].text.as_str().rfind("ok").unwrap();
+    assert!(
+        f.blocks[0]
+            .text
+            .marks()
+            .any(|(range, kind, val)| range == (ok_start..ok_start + 2) && kind == link && val == &url),
+        "expected [ok] link after truncated excess brackets: {:?}",
+        f.blocks[0].text
+    );
 }

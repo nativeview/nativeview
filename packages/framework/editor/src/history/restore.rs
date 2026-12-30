@@ -9,7 +9,25 @@ use nativeview_crdt::{CrdtRecord, IdSet, OpId, PeerId, TextOp};
 use nativeview_sync::{StateKey, SyncClient, SyncDoc, SyncError};
 
 use super::VersionHistory;
-use crate::{Editor, EditorError, Structure};
+use crate::{Editor, EditorError, OpenPassage, Structure};
+
+/// Compares open-passage structure and version marks while ignoring `chosen_by`, which records
+/// the forward-only decision audit trail (including `Say(true)` emitted by restore itself).
+fn same_open(x: &[OpenPassage], doc: &SyncDoc, y: &[OpenPassage], target: &SyncDoc) -> bool {
+    x.len() == y.len()
+        && x.iter().zip(y).all(|(ox, oy)| {
+            ox.id == oy.id
+                && ox.at == oy.at
+                && ox.versions.len() == oy.versions.len()
+                && ox.versions.iter().zip(&oy.versions).all(|(vx, vy)| {
+                    vx.id == vy.id
+                        && vx.authors == vy.authors
+                        && vx.parts == vy.parts
+                        && vx.is_open == vy.is_open
+                        && vx.marks(doc) == vy.marks(target)
+                })
+        })
+}
 
 #[derive(Default)]
 struct Switches(BTreeMap<Slot, IdSet>);
@@ -323,11 +341,7 @@ impl VersionHistory {
                         || x.attributes != y.attributes
                         || x.text_with_versions(doc) != y.text_with_versions(&target.doc)
                         || x.marks(doc) != y.marks(&target.doc)
-                        || x.open != y.open
-                        || x.open
-                            .iter()
-                            .flat_map(|o| &o.versions)
-                            .any(|v| v.marks(doc) != v.marks(&target.doc))
+                        || !same_open(&x.open, doc, &y.open, &target.doc)
                 })
             {
                 return Err(EditorError::OpenPassage);

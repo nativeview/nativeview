@@ -586,3 +586,39 @@ fn diff_reports_mark_only_edit_in_suggested_text_and_restore_checks_version_mark
     od.sync();
     assert!(od.blocks(0)[0].open[0].versions[0].marks(od.client(0).doc()).is_empty());
 }
+
+#[test]
+fn restore_reopens_concurrent_rewrite_passage_after_choose_and_undo() {
+    use super::rewrites::{rewrite, seen};
+
+    // After choose(): restoring to concurrent-rewrite checkpoint 3 must succeed despite chosen_by audit.
+    let mut d = Desk::with(2, &["14 days"]);
+    rewrite(&mut d, 0, "14", "30");
+    rewrite(&mut d, 1, "14", "7 working");
+    d.sync();
+    let open = d.blocks(0)[0].open[0].clone();
+    assert_eq!(seen(&d, 0), ["{30|7 working} days"]);
+    d.act(0, |e, c, n| e.choose(c, n, open.id, open.versions[0].id));
+    d.sync();
+    assert!(d.blocks(0)[0].open.is_empty());
+    let h = d.people[0].editor.version_history(d.client(0).doc()).unwrap();
+    d.act(0, |e, c, n| h.restore(e, c, n, 3));
+    d.sync();
+    d.check();
+    assert_eq!(seen(&d, 0), ["{30|7 working} days"]);
+
+    // After undo(): restoring to concurrent-rewrite checkpoint 3 must also succeed.
+    let mut ud = Desk::with(2, &["14 days"]);
+    rewrite(&mut ud, 0, "14", "30");
+    rewrite(&mut ud, 1, "14", "7 working");
+    ud.sync();
+    assert_eq!(seen(&ud, 0), ["{30|7 working} days"]);
+    ud.act(0, |e, c, n| e.undo(c, n));
+    ud.sync();
+    assert!(ud.blocks(0)[0].open.is_empty());
+    let uh = ud.people[0].editor.version_history(ud.client(0).doc()).unwrap();
+    ud.act(0, |e, c, n| uh.restore(e, c, n, 3));
+    ud.sync();
+    ud.check();
+    assert_eq!(seen(&ud, 0), ["{30|7 working} days"]);
+}
