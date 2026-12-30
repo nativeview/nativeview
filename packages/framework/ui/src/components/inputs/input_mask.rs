@@ -13,13 +13,16 @@ use std::borrow::Cow;
 
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
-    Callback, LocalSignal, Memo, StoredValue, Trigger, create_effect, untrack,
+    Callback, CopyProp, FieldSignal, FlatStr, LocalSignal, Memo, MemoState, ReadSignal,
+    SharedAtomHandle, SharedSignal, SharedSignalHandle, Signal, StoredValue, Trigger,
+    create_effect, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
 #[cfg(feature = "text-input")]
 use nativeview_view::{
     IntoOptTextProp, ModifierList, OptProp, OptTextProp, Prop, TextProp, View, component,
+    markers::{FnOptTextMarker, FnTextMarker},
 };
 
 #[cfg(feature = "text-input")]
@@ -49,75 +52,76 @@ impl MaskBinding {
     }
 }
 
+// Keep conversion, subscription and ownership in IntoOptTextProp.
 #[cfg(feature = "text-input")]
-mod binding {
-    use super::*;
-    use nativeview_reactive::{
-        CopyProp, FieldSignal, FlatStr, ReadSignal, SharedAtomHandle, SharedSignal,
-        SharedSignalHandle, Signal,
-    };
-    use nativeview_view::markers::{FnOptTextMarker, FnTextMarker};
-
-    // Keep conversion, subscription and ownership in IntoOptTextProp.
-    macro_rules! bindings {
-        ($shared:literal; $($ty:ty),+ $(,)?) => {$(
-            impl From<$ty> for MaskBinding {
-                fn from(input: $ty) -> Self {
-                    Self { text: input.into_opt_text_prop(), shared: $shared }
-                }
+macro_rules! bindings {
+    ($shared:literal; $($ty:ty),+ $(,)?) => {$(
+        impl From<$ty> for MaskBinding {
+            fn from(input: $ty) -> Self {
+                Self { text: input.into_opt_text_prop(), shared: $shared }
             }
-        )+};
-    }
-
-    type Text = Cow<'static, str>;
-    bindings!(false; TextProp, OptTextProp, String, Option<String>, &'static str, Text, Signal<FlatStr>);
-    macro_rules! handles {
-        ($($handle:ident),+) => {$(
-            bindings!(false; $handle<String>, $handle<Option<String>>, $handle<Text>,
-                $handle<Option<Text>>, $handle<&'static str>, $handle<Option<&'static str>>);
-        )+};
-    }
-    handles!(LocalSignal, ReadSignal, Memo, CopyProp);
-    bindings!(false; FieldSignal<String>, FieldSignal<Option<String>>, FieldSignal<Text>, FieldSignal<Option<Text>>);
-    bindings!(true; SharedSignal<String>, SharedSignal<Option<String>>,
-        SharedSignalHandle<String>, SharedSignalHandle<Option<String>>,
-        SharedAtomHandle<String>, SharedAtomHandle<Option<String>>);
-
-    trait Projection {
-        type Marker;
-    }
-    impl Projection for String {
-        type Marker = FnTextMarker<Self>;
-    }
-    impl Projection for &'static str {
-        type Marker = FnTextMarker<Self>;
-    }
-    impl Projection for Text {
-        type Marker = FnTextMarker<Self>;
-    }
-    impl<S> Projection for Option<S> {
-        type Marker = FnOptTextMarker<S>;
-    }
-
-    impl<F, R: Projection> From<F> for MaskBinding
-    where
-        F: Fn() -> R + IntoOptTextProp<R::Marker>,
-    {
-        fn from(read: F) -> Self {
-            read.into_opt_text_prop().into()
         }
-    }
+    )+};
+}
 
-    #[cfg(feature = "origins")]
-    impl nativeview_view::origins::template::LiveScalar for MaskBinding {
-        fn from_live_expr(
-            expr: &nativeview_view::__macro_support::LiveExpr,
-        ) -> Result<Self, String> {
-            use nativeview_view::origins::template::{LiveProp, LivePropL7TextProp};
-            (&&&&&&LiveProp::<OptTextProp>::new())
-                .nv_live_parse(expr)
-                .map(Self::from)
-        }
+#[cfg(feature = "text-input")]
+type Text = Cow<'static, str>;
+#[cfg(feature = "text-input")]
+bindings!(false; TextProp, OptTextProp, String, Option<String>, &'static str, Text, Signal<FlatStr>);
+#[cfg(feature = "text-input")]
+macro_rules! handles {
+    ($($handle:ident),+) => {$(
+        bindings!(false; $handle<String>, $handle<Option<String>>, $handle<Text>,
+            $handle<Option<Text>>, $handle<&'static str>, $handle<Option<&'static str>>);
+    )+};
+}
+#[cfg(feature = "text-input")]
+handles!(LocalSignal, ReadSignal, Memo, CopyProp);
+#[cfg(feature = "text-input")]
+bindings!(false; FieldSignal<String>, FieldSignal<Option<String>>, FieldSignal<Text>, FieldSignal<Option<Text>>);
+#[cfg(feature = "text-input")]
+bindings!(true; SharedSignal<String>, SharedSignal<Option<String>>,
+    SharedSignalHandle<String>, SharedSignalHandle<Option<String>>,
+    SharedAtomHandle<String>, SharedAtomHandle<Option<String>>);
+
+#[cfg(feature = "text-input")]
+trait Projection {
+    type Marker;
+}
+#[cfg(feature = "text-input")]
+impl Projection for String {
+    type Marker = FnTextMarker<Self>;
+}
+#[cfg(feature = "text-input")]
+impl Projection for &'static str {
+    type Marker = FnTextMarker<Self>;
+}
+#[cfg(feature = "text-input")]
+impl Projection for Text {
+    type Marker = FnTextMarker<Self>;
+}
+#[cfg(feature = "text-input")]
+impl<S> Projection for Option<S> {
+    type Marker = FnOptTextMarker<S>;
+}
+
+#[cfg(feature = "text-input")]
+impl<F, R: Projection> From<F> for MaskBinding
+where
+    F: Fn() -> R + IntoOptTextProp<R::Marker>,
+{
+    fn from(read: F) -> Self {
+        read.into_opt_text_prop().into()
+    }
+}
+
+#[cfg(all(feature = "text-input", feature = "origins"))]
+impl nativeview_view::origins::template::LiveScalar for MaskBinding {
+    fn from_live_expr(expr: &nativeview_view::__macro_support::LiveExpr) -> Result<Self, String> {
+        use nativeview_view::origins::template::{LiveProp, LivePropL7TextProp};
+        (&&&&&&LiveProp::<OptTextProp>::new())
+            .nv_live_parse(expr)
+            .map(Self::from)
     }
 }
 
@@ -132,6 +136,7 @@ pub fn InputMask(
     /// `MaskPattern::parse("999-aaa")`, or `MaskPattern::custom(...)`).
     pattern: Prop<MaskPattern>,
     /// Controlled raw or formatted value. Leave unset for uncontrolled editing.
+    /// With both change callbacks, leading literals wait for the first raw slot before reconciliation.
     #[prop(default, into)]
     value: MaskBinding,
     /// Controlled slot data. Takes priority over the formatted value.
@@ -226,7 +231,7 @@ pub fn InputMask(
     };
 
     // Sync external pattern changes without subscribing to `mask_handle.state`.
-    create_effect(move || {
+    let sync_pattern = move || {
         let next_pat = pattern_copy.get();
         let needs_update = mask_handle
             .with_untracked(|s| *s.pattern() != next_pat)
@@ -234,7 +239,8 @@ pub fn InputMask(
         if needs_update {
             publish_external(mask_handle.write(|s| s.set_pattern(next_pat)));
         }
-    });
+    };
+    create_effect(sync_pattern);
 
     // Keep parent writes separate from preedit. A commit can deliver CompositionEnd and
     // Change in one host batch, so replay the latest parent value after the whole batch.
@@ -269,59 +275,97 @@ pub fn InputMask(
             }));
         }
     };
-    // A controlled edit can be refused, truncated or replaced. Sample the
-    // accepted state after the parent and pattern effects have reconciled it.
-    let before_edit = StoredValue::new(None::<MaskValidationState>);
-    let report_validation = move |previous: MaskValidationState| {
-        let Some(current) = mask_handle.with_untracked(InputMaskState::validation) else {
+    // A revert to the old value can precede a later answer. An accepted
+    // transition instead owns its payload, even if a callback clears the code.
+    enum Validation {
+        Waiting(Memo<Option<MaskValidationState>>),
+        Ready(MaskValidationState, Option<String>),
+    }
+    let before_edit = StoredValue::new(None::<Validation>);
+    // Only pull this memo on a revert. A handle write invalidates it even when
+    // set_value("") resets an already empty field or replaces a same-length code.
+    let baseline =
+        is_controlled.then(|| Memo::new(move || mask_handle.with(InputMaskState::validation)));
+    let report_validation = move |previous: MaskValidationState, candidate: Option<&str>| {
+        let Some(report) = mask_handle.with_untracked(|state| {
+            let current = state.validation();
+            if current == previous {
+                let baseline = baseline?;
+                if candidate? == state.formatted() {
+                    return None;
+                }
+                untrack(|| baseline.get());
+                return Some(Validation::Waiting(baseline));
+            }
+            let completed = (current.is_complete() && on_complete.is_some())
+                .then(|| state.formatted().to_owned());
+            Some(Validation::Ready(current, completed))
+        }) else {
             return;
         };
-        if current == previous {
+        let _ = before_edit.try_set(report);
+    };
+    // Finish each accepted transition before another input event can observe
+    // or overwrite it. At batch end the scope-owned effect also lets an
+    // enclosing Show remove the field without firing callbacks after removal.
+    let deliver = move || {
+        let Ok(Some(Validation::Ready(current, completed))) = before_edit
+            .try_write(|slot| slot.take_if(|report| matches!(report, Validation::Ready(..))))
+        else {
             return;
-        }
+        };
         if let Some(cb) = on_validation_change {
             let _ = cb.try_call(current);
         }
-        if current.is_complete()
-            && let Some(cb) = on_complete
+        if let (Some(text), Some(cb)) = (completed, on_complete)
             && before_edit.is_alive()
-            && let Some(text) = mask_handle.with_untracked(|s| s.formatted().to_owned())
         {
             let _ = cb.try_call(text);
         }
     };
-    // A rejected edit can leave the parent's value unchanged. Reconcile
-    // once the callbacks have run, even if the parent emitted no signal.
-    let slots_edited = is_controlled.then(Trigger::new);
-    // With both callbacks, the formatted value may only be a caption.
-    let literal_edited = (on_change.is_some()
-        && on_raw_change.is_none()
-        && !matches!(&value.text, OptTextProp::Static(None)))
-    .then(Trigger::new);
-    if let Some(slots_edited) = slots_edited {
-        let raw_value = raw_value.mount();
-        let value = value.mount();
-        create_effect(move || {
-            slots_edited.track();
-            raw_value.with_str(|raw| {
-                if let Some(text) = raw {
-                    sync_external(text, true);
-                } else {
-                    // Only a formatted parent can accept or refuse a literal.
-                    if let Some(literal_edited) = literal_edited {
-                        literal_edited.track();
-                    }
-                    value.with_str(|formatted| match formatted {
+    let reconcile = is_controlled.then(|| {
+        let edited = Trigger::new();
+        let bindings = StoredValue::new((raw_value.mount(), value.mount()));
+        let read_parent = move |literal: bool| {
+            let _ = bindings.try_with(|(raw_value, value)| {
+                raw_value.with_str(|raw| match raw {
+                    Some(text) if !literal => sync_external(text, true),
+                    Some(_) => {}
+                    None => value.with_str(|formatted| match formatted {
                         Some(text) => sync_external(text, false),
                         None => pending.set(false),
-                    });
-                }
+                    }),
+                });
             });
-            if let Ok(Some(previous)) = before_edit.try_write(Option::take) {
-                untrack(|| report_validation(previous));
-            }
+        };
+        create_effect(move || {
+            edited.track();
+            let waiting = before_edit.with(|slot| match slot {
+                Some(Validation::Waiting(baseline)) => Some(*baseline),
+                _ => None,
+            });
+            // Only a write during read_parent can answer a pending edit. A
+            // write before it belongs to a newer edit or an imperative reset.
+            let previous = waiting
+                .filter(|m| m.state() == Some(MemoState::Clean))
+                .and_then(|m| untrack(|| m.get()));
+            read_parent(false);
+            untrack(|| {
+                if let Some(baseline) = waiting
+                    && baseline.state() != Some(MemoState::Clean)
+                {
+                    let _ = before_edit.try_set(None);
+                    if let Some(previous) = previous
+                        && !pending.get()
+                    {
+                        report_validation(previous, None);
+                    }
+                }
+                deliver();
+            });
         });
-    }
+        (read_parent, edited)
+    });
 
     let emit_result = move |prev_val: MaskValidationState, res: MaskEditResult, raw_input: &str| {
         if mask_handle.with_untracked(InputMaskState::is_composing) != Some(false) {
@@ -341,20 +385,26 @@ pub fn InputMask(
         {
             let _ = cb.try_call(res.raw);
         }
-        let edited = if res.raw_changed {
-            slots_edited
-        } else {
-            literal_edited
-        };
-        if res.changed
-            && let Some(edited) = edited
+        if !res.changed || !before_edit.is_alive() {
+            return;
+        }
+        if let Some((read_parent, _)) = reconcile
+            && (res.raw_changed || (on_change.is_some() && on_raw_change.is_none()))
         {
-            let _ = before_edit.try_write(|before| {
-                before.get_or_insert(prev_val);
+            untrack(|| {
+                if pattern_copy.is_reactive() {
+                    sync_pattern();
+                }
+                read_parent(!res.raw_changed);
             });
-            let _ = edited.try_notify();
-        } else if res.validation != prev_val && before_edit.is_alive() {
-            report_validation(prev_val);
+        }
+        if res.raw_changed {
+            report_validation(prev_val, Some(&res.formatted));
+            if let Some((_, edited)) = reconcile {
+                let _ = edited.try_notify();
+            } else {
+                deliver();
+            }
         }
     };
 
@@ -427,12 +477,15 @@ pub fn InputMask(
             mask_handle.set_selection_bytes(sel.anchor as usize, sel.focus as usize);
         })
         .on_composition_start(move |_: String| {
+            deliver();
             let _ = mask_handle.write(InputMaskState::begin_composition);
         })
         .on_composition_end(move |_: String| finish())
         .on_change_with_selection(move |(next, post): (String, Option<TextSelection>)| {
-            if pending.get()
-                && mask_handle.with_untracked(InputMaskState::is_composing) == Some(false)
+            deliver();
+            if !pending.is_alive()
+                || pending.get()
+                    && mask_handle.with_untracked(InputMaskState::is_composing) == Some(false)
             {
                 return;
             }
@@ -445,13 +498,17 @@ pub fn InputMask(
         })
         .on_blur(move |()| {
             finish();
+            deliver();
             if let Some(cb) = on_blur {
                 let _ = cb.try_call(());
             }
         });
 
     if let Some(cb) = on_submit {
-        input_b = input_b.on_submit(cb);
+        input_b = input_b.on_submit(move |text: String| {
+            deliver();
+            let _ = cb.try_call(text);
+        });
     }
 
     input_b.build()

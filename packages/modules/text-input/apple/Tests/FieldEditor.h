@@ -1,6 +1,6 @@
 #pragma once
 
-#import "LiveInput.h"
+#import "Live.h"
 #import "../State.h"
 #import <Carbon/Carbon.h>
 

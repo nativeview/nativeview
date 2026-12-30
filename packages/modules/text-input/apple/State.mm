@@ -497,9 +497,9 @@ void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
         // The displayed baseline still changed even though no setter ran.
         live.record_host_write();
       }
-    } else if (TARGET_OS_OSX && live.disabled) {
-      // AppKit can copy the mark to the cell while disabling it. The app
-      // receives an empty composition end, so restore the last accepted edit.
+    } else if (TARGET_OS_OSX && (live.disabled || live.read_only)) {
+      // AppKit can copy the mark to the cell when editing becomes unavailable.
+      // An empty composition end leaves the last accepted edit in effect.
       write_text_input_preserving_selection(live.view, nv::apple::nsstring_from_utf8_or_empty(live.last_committed));
     }
   }

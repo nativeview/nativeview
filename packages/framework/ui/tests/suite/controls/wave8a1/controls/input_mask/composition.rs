@@ -4,6 +4,8 @@ use super::*;
 
 #[path = "controlled.rs"]
 mod controlled;
+#[path = "validation.rs"]
+mod validation;
 
 #[test]
 fn unrelated_form_writes_during_composition_preserve_the_commit() {

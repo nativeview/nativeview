@@ -253,9 +253,12 @@ void test_multiline_crlf_boundaries() {
 }
 
 void test_disable_cancels_the_mark_but_normal_blur_commits() {
+  enum class Lock { Disabled, RefusedBlur, ReadOnly };
   for (bool multiline : {false, true}) {
     for (uint32_t limit : {0u, 7u}) {
-      for (bool refuse : {false, true}) @autoreleasepool {
+      for (auto mode : {Lock::Disabled, Lock::RefusedBlur, Lock::ReadOnly}) @autoreleasepool {
+        const bool refuse = mode == Lock::RefusedBlur;
+        const bool read_only = mode == Lock::ReadOnly;
         reset_app("First ");
         SelectionTestApp::multiline = multiline;
         SelectionTestApp::disabled = false;
@@ -270,16 +273,20 @@ void test_disable_cancels_the_mark_but_normal_blur_commits() {
         CHECK(SelectionTestApp::value == "First " && editor.hasMarkedText);
 
         window.refuseBlur = refuse;
-        SelectionTestApp::disabled = true;
+        SelectionTestApp::disabled = !read_only;
+        SelectionTestApp::read_only = read_only;
         live.rerender();
         window.refuseBlur = NO;
         drain_editor_callbacks();
         CHECK(window.refused == refuse);
-        CHECK(!live.field.enabled && live.field.currentEditor == nil);
+        CHECK(live.field.enabled == read_only && !live.field.editable);
+        if (read_only) CHECK(live.field.selectable && !live.field.currentEditor.editable);
+        else CHECK(live.field.currentEditor == nil);
         expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
         CHECK([live.field.stringValue isEqualToString:@"First "] && SelectionTestApp::value == "First ");
 
         SelectionTestApp::disabled = false;
+        SelectionTestApp::read_only = false;
         live.rerender();
         editor = live.focus();
         CHECK(!editor.hasMarkedText && [editor.string isEqualToString:@"First "]);
