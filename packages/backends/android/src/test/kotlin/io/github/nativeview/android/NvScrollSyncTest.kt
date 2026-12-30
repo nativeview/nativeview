@@ -7,9 +7,11 @@ import android.widget.ScrollView
 import android.widget.TextView
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvTables
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.shadows.ShadowLooper
 
 /** Synchronous mid-draw scroll layout and speculative fling `ScrollEvent::Prepare` on real Android Views. */
 class NvScrollSyncTest : RendererTestBase() {
@@ -139,6 +141,30 @@ class NvScrollSyncTest : RendererTestBase() {
         assertEquals(500, content.width)
         assertEquals(1000, content.height)
         assertEquals(1000, inner.height)
+    }
+
+    /** While a scroll view animates, it tells its listener every step twice. */
+    @Test
+    fun theRuntimeIsWhereAFlingIs() {
+        val s = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f).node(3, 2, 0f, 0f, 200f, 3000f)
+            .node(4, 1, 0f, 100f, 200f, 100f).node(5, 4, 0f, 100f, 3000f, 100f)
+        val scroll = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s.set(scroll, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s.set(scroll, 4, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.HORIZONTAL)
+        apply(s)
+        val down = view(s, 2) as ScrollView
+        val across = view(s, 4) as HorizontalScrollView
+        for (view in listOf(down, across)) {
+            layout(view, 200, 100)
+            host.rings.clear()
+            if (view === down) down.fling(4000) else across.fling(4000)
+            repeat(200) { view.computeScroll(); ShadowLooper.idleMainLooper(16L, TimeUnit.MILLISECONDS) }
+            val at = view.scrollX.toFloat() to view.scrollY.toFloat()
+            assertTrue("$at", at.first + at.second > 200f)
+            assertEquals(at, host.offsets[s.id(if (view === down) 2 else 4)])
+            assertEquals(host.scrolls().distinct(), host.scrolls())
+        }
     }
 
     @Test

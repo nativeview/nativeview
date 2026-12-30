@@ -18,6 +18,8 @@ class FakeFrameHost : FrameHost {
     val resourceCalls = ArrayList<Int>()
     /** What [readScene] reads: the scene on the screen. */
     var scene: TestScene? = null
+    /** Where the runtime has every container that [scrollBy] moved. */
+    val offsets = HashMap<Int, Pair<Float, Float>>()
     private var kind = Key64.ZERO
     var synchronous = false
     /** Runs inside [send] with the recorded events: a local app's frame in answer. */
@@ -42,7 +44,12 @@ class FakeFrameHost : FrameHost {
 
     override fun dispatchesSynchronously(): Boolean = synchronous
 
-    override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
+    override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int {
+        val (x, y) = offsets[nodeId] ?: (0f to 0f)
+        offsets[nodeId] = x + dx to y + dy
+        return 0
+    }
+
     override fun pressHit(x: Float, y: Float): Long = 0L
 
     override fun <T> readScene(read: Function<SceneReader, T>): T? = scene?.let { read.apply(it.reader()) }

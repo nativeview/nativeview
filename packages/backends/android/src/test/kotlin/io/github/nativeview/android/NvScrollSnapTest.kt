@@ -65,6 +65,25 @@ class NvScrollSnapTest : RendererTestBase() {
         assertEquals(300f to 1, rest())
     }
 
+    /** The runtime answers every step with a frame that has its own offset, and does not hold up the view with that. */
+    @Test
+    fun aFlingGoesToTheNextStageWhileTheRuntimeAnswers() {
+        val s = board(1L, stages = 4)
+        val view = show(s)
+        var frame = 1L
+        host.answer = {
+            if (it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SCROLL)) {
+                val (x, y) = host.offsets.getValue(s.id(2))
+                apply(board(++frame, stages = 4, dirty = intArrayOf()).scroll(2, x, y))
+            }
+        }
+        swipe(view, releasedAt = 155, velocity = 2_000)
+        assertEquals(300f to 1, rest())
+        assertEquals(300f to 0f, host.offsets[s.id(2)])
+        swipe(view, releasedAt = 180, velocity = -2_000)
+        assertEquals(0f to 0, rest())
+    }
+
     @Test
     fun aSlowDragGoesToTheNearestStage() {
         val view = show(board(1L, stages = 4))
