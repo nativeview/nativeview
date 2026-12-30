@@ -15,6 +15,7 @@ import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.withLock
 
 /**
  * Full L4 Android CameraX 1.5.3 Direct-FFI camera host (`interface_id = 0x0019`, `surface_scoped = true`).
@@ -30,7 +31,7 @@ class AndroidCameraHost(
     private val pipelineFactory: CameraSessionPipelineFactory = CameraXSessionPipeline.DEFAULT_FACTORY,
     private val diskSpaceProvider: CameraDiskSpaceProvider = StatFsDiskSpaceProvider,
     private val mainExecutor: Executor = defaultCameraMainExecutor(),
-    rampScheduler: ScheduledExecutorService? = null,
+    private val rampScheduler: ScheduledExecutorService? = null,
     permissionChecker: (String) -> Int = { perm ->
         ContextCompat.checkSelfPermission(context.applicationContext ?: context, perm)
     },
@@ -38,8 +39,6 @@ class AndroidCameraHost(
     private val barcodeDecoder: CameraBarcodeDecoder = NativeBarcodeDecoder,
 ) : CameraProvider, AutoCloseable {
 
-    private val ownsRampScheduler: Boolean = rampScheduler == null
-    private val rampScheduler: ScheduledExecutorService = rampScheduler ?: defaultCameraRampScheduler()
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     private val sessions = LinkedHashMap<Int, ManagedCameraSession>()
@@ -163,6 +162,7 @@ class AndroidCameraHost(
                     pipeline = pipelineFactory.create(appContext, diskSpaceProvider, mainExecutor),
                     state = if (config.active) CameraSessionState.Active else CameraSessionState.Ready,
                     initialZoom = CameraPolicySupport.clampZoom(config.zoom, device),
+                    sharedScheduler = rampScheduler,
                     surfaceProvider = pendingSurf?.first,
                     previewView = pendingSurf?.second,
                     frameCallback = pendingFrameCallbacks[sid],
@@ -216,7 +216,6 @@ class AndroidCameraHost(
         if (resolveErr != null || device == null) return onDone(resolveErr ?: WireCodec.ModStatus.NOT_FOUND.code)
 
         val nextZoom = CameraPolicySupport.clampZoom(config.zoom, device)
-        val nextState = if (config.active) CameraSessionState.Active else CameraSessionState.Ready
         var earlyErr: Int? = null
         var sess: ManagedCameraSession? = null
         var owner: androidx.lifecycle.LifecycleOwner? = null
@@ -239,10 +238,11 @@ class AndroidCameraHost(
         val target = sess!!
         val nextScanner = if (config.barcodeScan.enabled) BarcodeSessionScanner(config.barcodeScan, barcodeDecoder) else null
         val effFrameCb = BarcodeSessionScanner.composeFrameCallback(target, lock, events, forceAttach = nextScanner != null || hasUserFrameCb)
+        val activation = target.prepareConfiguration(config.active)
         target.pipeline.bind(sessionId, config, device, format, owner, surf, effFrameCb) { status ->
             var emitState: CameraSessionState? = null
             var finalStatus = status
-            synchronized(target.zoom) {
+            target.zoom.lock.withLock {
                 val ok = status == WireCodec.ModStatus.OK.code
                 val active = !ok && target.pipeline.isActive
                 synchronized(lock) {
@@ -251,16 +251,18 @@ class AndroidCameraHost(
                     } else if (ok) {
                         target.zoom.reset(nextZoom)
                         target.device = device
-                        target.state = nextState
+                        target.state = target.commitConfiguration(activation)
                         target.barcodeScanner = nextScanner
-                        emitState = nextState
+                        emitState = target.state
                     } else if (!active) {
                         target.zoom.cancel()
                         if (target.state != CameraSessionState.Ready) emitState = CameraSessionState.Ready
                         target.state = CameraSessionState.Ready
                     }
                 }
-                if (finalStatus != WireCodec.ModStatus.CANCELLED.code && (ok || active)) target.restoreZoom()
+                if (finalStatus != WireCodec.ModStatus.CANCELLED.code && (ok || active)) {
+                    target.restoreControls(if (ok) activation else null)
+                }
             }
             if (emitState != null) events.emitSessionStateChanged(target.ownerSurfaceToken, sessionId, emitState!!)
             onDone(finalStatus)
@@ -272,8 +274,8 @@ class AndroidCameraHost(
         withZoomSession(surfaceToken, sessionId) { session ->
             if (!active) session.zoom.cancel()
             synchronized(lock) { session.state = nextState }
-            session.pipeline.setActive(active)
-            if (active) session.restoreZoom()
+            session.setActive(active)
+            if (active) session.restoreControls()
         }
         events.emitSessionStateChanged(surfaceToken, sessionId, nextState)
     }
@@ -282,6 +284,7 @@ class AndroidCameraHost(
         sessions.remove(s.sessionId)
         pendingSurfaceProviders.remove(s.sessionId)
         pendingFrameCallbacks.remove(s.sessionId)
+        s.zoom.retire()
         s.state = CameraSessionState.Closed
     }
 
@@ -302,7 +305,7 @@ class AndroidCameraHost(
     // Drop the host lock before waiting for a delivery, then recheck membership after the wait.
     private inline fun withZoomSession(surface: Long, id: Int, action: (ManagedCameraSession) -> Unit) {
         val session = synchronized(lock) { requireSessionLocked(surface, id) }
-        synchronized(session.zoom) {
+        session.zoom.lock.withLock {
             if (synchronized(lock) { sessions[id] !== session }) {
                 throw DirectException(WireCodec.ModStatus.NOT_FOUND.code, "session $id closed")
             }
@@ -351,7 +354,13 @@ class AndroidCameraHost(
 
     override fun rampZoom(surfaceToken: Long, sessionId: Int, zoom: Float, rate: Float) {
         withZoomSession(surfaceToken, sessionId) {
-            it.zoom.start(rampScheduler, rampTickMs, CameraPolicySupport.validateAndClampZoomRamp(zoom, rate, it.device))
+            val request = CameraPolicySupport.validateAndClampZoomRamp(zoom, rate, it.device)
+            it.zoom.start(it.rampScheduler, rampTickMs, request) { failure ->
+                events.emitError(
+                    surfaceToken, sessionId, CameraErrorCode.ManualControlUnsupported.rawValue,
+                    "Zoom ramp stopped after repeated camera control failures. ${failure.message.orEmpty()}",
+                )
+            }
         }
     }
 
@@ -477,6 +486,9 @@ class AndroidCameraHost(
         val s = sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
             ?: return@synchronized null to WireCodec.ModStatus.NOT_FOUND.code
         if (s.recordingActive != expectActive) return@synchronized null to WireCodec.ModStatus.INVALID_ARG.code
+        if (!expectActive && s.state != CameraSessionState.Active) {
+            return@synchronized null to WireCodec.ModStatus.UNSUPPORTED.code
+        }
         if (markActive) s.recordingActive = true
         s to null
     }
@@ -488,8 +500,8 @@ class AndroidCameraHost(
             owned to permissions.drainLocked(surfaceToken)
         }
         for (cb in toCancel) cb()
+        toClose.releaseAll()
         for (s in toClose) {
-            s.release()
             events.emitSessionStateChanged(surfaceToken, s.sessionId, CameraSessionState.Closed)
         }
     }
@@ -519,16 +531,13 @@ class AndroidCameraHost(
         }
         previous?.clearCallbacks()
         for (cb in toCancel) cb()
-        for (s in toRelease) s.release()
+        toRelease.releaseAll()
         if (availabilityRegistered) {
             val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
             runCatching { manager?.unregisterAvailabilityCallback(availabilityCallback) }
             availabilityRegistered = false
         }
         events.detachSink()
-        if (ownsRampScheduler) {
-            rampScheduler.shutdownNow()
-        }
     }
 
     private fun requireSessionLocked(surfaceToken: Long, sessionId: Int): ManagedCameraSession {

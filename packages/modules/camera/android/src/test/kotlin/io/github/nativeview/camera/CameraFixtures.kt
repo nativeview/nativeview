@@ -140,6 +140,7 @@ internal object CameraFixtures {
         var lastManualExp: Pair<Float, Long>? = null
         var lastWb: Triple<CameraWhiteBalanceMode, Float, Float>? = null
         var last3aLock: Triple<Boolean, Boolean, Boolean>? = null
+        val releaseSignal = CountDownLatch(1)
         var released = false
         var paused = false
         var surfaceProviderCount = 0
@@ -286,7 +287,10 @@ internal object CameraFixtures {
             )
         }
 
-        override fun release() { released = true }
+        override fun release() {
+            released = true
+            releaseSignal.countDown()
+        }
     }
 
     fun withRampScheduler(test: (ScheduledThreadPoolExecutor) -> Unit) {
@@ -333,7 +337,7 @@ internal object CameraFixtures {
             entered.countDown()
             check(calling.await(10, TimeUnit.SECONDS)) { "Host lock held during zoom delivery" }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
-            while (!returned.await(1, TimeUnit.MILLISECONDS) && caller.state != Thread.State.BLOCKED) {
+            while (!returned.await(1, TimeUnit.MILLISECONDS) && caller.state != Thread.State.WAITING) {
                 check(System.nanoTime() < deadline) { "Caller stalled during zoom" }
             }
         }

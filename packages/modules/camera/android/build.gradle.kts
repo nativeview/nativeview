@@ -111,6 +111,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 
     // JUnit 4 + Vintage Engine + Robolectric (Compose + CameraX lifecycle tests)
+    testImplementation("androidx.concurrent:concurrent-futures:1.1.0")
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.14.5")
     testImplementation("org.robolectric:robolectric:4.14.1")

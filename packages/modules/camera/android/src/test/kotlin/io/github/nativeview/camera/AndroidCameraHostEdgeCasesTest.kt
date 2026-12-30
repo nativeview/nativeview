@@ -1,14 +1,10 @@
 package io.github.nativeview.camera
 
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.camera.core.Camera
-import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
-import androidx.camera.core.UseCase
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -133,40 +129,7 @@ class AndroidCameraHostEdgeCasesTest {
             null
         } as Camera
 
-        var failAfterUnbind = false
-        val fakeBackend = object : CameraXBindBackend {
-            override fun requestProvider(
-                appContext: Context,
-                executor: Executor,
-                onReady: (ProcessCameraProvider?) -> Unit,
-                onError: (Throwable) -> Unit,
-            ) = onReady(null)
-
-            override fun bindUseCases(
-                provider: ProcessCameraProvider?,
-                appContext: Context,
-                mainExecutor: Executor,
-                spec: CameraXBindSpec,
-                surfaceProvider: Preview.SurfaceProvider?,
-                frameCallback: CameraFrameCallback?,
-                hasPreviewView: Boolean,
-                jpegQuality: Int,
-                bitrateBps: Int,
-                prevUseCases: List<UseCase>,
-                attachAnalyzer: (ImageAnalysis, Int, CameraFrameCallback?) -> Unit,
-                onBeforeUnbind: () -> Unit,
-            ): CameraXBoundState {
-                if (prevUseCases.isNotEmpty()) onBeforeUnbind()
-                if (failAfterUnbind) {
-                    failAfterUnbind = false
-                    throw IllegalStateException("rebind boom")
-                }
-                val p = Preview.Builder().build()
-                return CameraXBoundState(throwingCam, p, null, null, null, listOf(p))
-            }
-
-            override fun unbindUseCases(provider: ProcessCameraProvider?, useCases: List<UseCase>) {}
-        }
+        val fakeBackend = CameraXTestBackend { throwingCam }
 
         val pipeline = CameraXSessionPipeline(
             context = RuntimeEnvironment.getApplication(),
@@ -177,17 +140,17 @@ class AndroidCameraHostEdgeCasesTest {
         var status = -1
         pipeline.bind(1, CameraSessionConfig(deviceId = "0", active = true), backDevice, null, owner, null, null) { status = it }
         assertEquals(WireCodec.ModStatus.OK.code, status)
-        assertEquals(1, controlAttempts)
+        assertEquals("zoom, torch and 3A must each be attempted", 3, controlAttempts)
         assertEquals("0", pipeline.boundDeviceForTest?.id)
         assertEquals("0", pipeline.lastBindSpecDeviceIdForTest)
         assertTrue(pipeline.isActive)
         assertEquals(1, pipeline.boundUseCaseCountForTest)
 
         // Rollback control-application throw must not mask IO_ERROR or corrupt restored bind.
-        failAfterUnbind = true
+        fakeBackend.failAfterUnbind = true
         pipeline.bind(1, CameraSessionConfig(deviceId = "1", active = true), frontDevice, null, owner, null, null) { status = it }
         assertEquals(WireCodec.ModStatus.IO_ERROR.code, status)
-        assertEquals(2, controlAttempts)
+        assertEquals("rollback must independently restore the same controls", 6, controlAttempts)
         assertEquals("0", pipeline.boundDeviceForTest?.id)
         assertTrue(pipeline.isActive)
         assertEquals(1, pipeline.boundUseCaseCountForTest)

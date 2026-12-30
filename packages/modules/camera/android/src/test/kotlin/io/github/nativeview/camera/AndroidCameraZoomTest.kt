@@ -7,10 +7,12 @@ import io.github.nativeview.camera.CameraFixtures.createHost
 import io.github.nativeview.camera.CameraFixtures.withRampInFlight
 import io.github.nativeview.camera.CameraFixtures.withZoomSession
 import io.github.nativeview.host.WireCodec
+import io.github.nativeview.hybrid.CameraErrorCode
 import io.github.nativeview.hybrid.CameraSessionConfig
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -173,19 +175,138 @@ class AndroidCameraZoomTest {
     }
 
     @Test
+    fun permanentRampFailureStopsAfterFourAttemptsAndReportsOnce() = withZoomSession { host, sid, pipe, scheduler ->
+        val attempts = AtomicInteger()
+        val finished = CountDownLatch(1)
+        val errors = mutableListOf<Triple<Long, Int, Int>>()
+        host.events.observer = object : CameraEventObserver {
+            override fun onError(targetToken: Long, sessionId: Int, code: Int, message: String) {
+                errors.add(Triple(targetToken, sessionId, code))
+                finished.countDown()
+            }
+        }
+        pipe.beforeZoom = {
+            if (attempts.incrementAndGet() > 4) finished.countDown()
+            error("permanent failure")
+        }
+        host.rampZoom(1L, sid, 3f, 2f)
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        assertEquals(4, attempts.get())
+        scheduler.assertNoPendingRamp()
+        assertEquals(listOf(Triple(1L, sid, CameraErrorCode.ManualControlUnsupported.rawValue)), errors)
+        assertEquals(1f, host.currentZoomOf(sid))
+        assertTrue(pipe.zoomHistory.isEmpty())
+        pipe.beforeZoom = {}
+        host.setZoom(1L, sid, 2f)
+        assertEquals(2f, host.currentZoomOf(sid))
+    }
+
+    @Test
+    fun successfulStepsResetConsecutiveFailureCount() = withZoomSession { host, sid, pipe, scheduler ->
+        val attempts = AtomicInteger()
+        val rejected = setOf(1, 2, 4, 5)
+        val reached = CountDownLatch(1)
+        pipe.beforeZoom = {
+            if (attempts.incrementAndGet() in rejected) error("temporary failure")
+        }
+        pipe.onZoom = { if (it == 2f) reached.countDown() }
+        host.rampZoom(1L, sid, 2f, 1f)
+        assertTrue(reached.await(5, TimeUnit.SECONDS))
+        scheduler.assertNoPendingRamp()
+        assertEquals(2f, host.currentZoomOf(sid))
+    }
+
+    private fun withBlockedRamp(checkOther: (AndroidCameraHost, Int, FakePipeline) -> Unit) {
+        val pipes = ArrayList<FakePipeline>()
+        createHost(pipelinesOut = pipes).use { host ->
+            val a = host.open(1L, "0")
+            val b = host.open(2L, "1")
+            val entered = CountDownLatch(1)
+            val unblock = CountDownLatch(1)
+            pipes[0].beforeZoom = {
+                entered.countDown()
+                check(unblock.await(10, TimeUnit.SECONDS))
+            }
+            host.rampZoom(1L, a, 3f, 1f)
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                checkOther(host, b, pipes[1])
+            } finally {
+                unblock.countDown()
+            }
+        }
+        assertTrue(pipes[0].releaseSignal.await(5, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun blockedRampDoesNotDelaySecondSessionsRamp() = withBlockedRamp { host, b, pipe ->
+        val reached = CountDownLatch(1)
+        pipe.onZoom = { if (it == 2f) reached.countDown() }
+        host.rampZoom(2L, b, 2f, 8f)
+        assertTrue("session B's ramp stalled behind A", reached.await(2, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun closeStopsOtherSessionsBeforeWaitingForBlockedRamp() = withBlockedRamp { host, _, pipe ->
+        val closer = Executors.newSingleThreadExecutor()
+        try {
+            val result = closer.submit { host.close() }
+            assertTrue("session B still bound behind A", pipe.releaseSignal.await(2, TimeUnit.SECONDS))
+            assertFalse(result.isDone)
+        } finally {
+            closer.shutdown()
+        }
+    }
+
+    @Test
+    fun twoInFlightRampsCanFinishClosingIndependently() = withBlockedRamp { host, b, pipe ->
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        pipe.beforeZoom = {
+            entered.countDown()
+            check(unblock.await(10, TimeUnit.SECONDS))
+        }
+        host.rampZoom(2L, b, 2f, 1f)
+        val closer = Executors.newSingleThreadExecutor()
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            lateinit var worker: Thread
+            val closing = CountDownLatch(1)
+            val result = closer.submit {
+                worker = Thread.currentThread()
+                closing.countDown()
+                host.close()
+            }
+            assertTrue(closing.await(5, TimeUnit.SECONDS))
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (worker.state != Thread.State.WAITING) {
+                check(!result.isDone && System.nanoTime() < deadline)
+                check(!pipe.releaseSignal.await(1, TimeUnit.MILLISECONDS))
+            }
+            unblock.countDown()
+            assertTrue("B should close as soon as its tick returns", pipe.releaseSignal.await(2, TimeUnit.SECONDS))
+            assertFalse(result.isDone)
+        } finally {
+            unblock.countDown()
+            closer.shutdown()
+        }
+    }
+
+    private fun AndroidCameraHost.open(token: Long, device: String): Int {
+        var sid = -1
+        openSession(token, token, CameraSessionConfig(deviceId = device, active = true)) { status, id ->
+            assertEquals(WireCodec.ModStatus.OK.code, status)
+            sid = id!!
+        }
+        return sid
+    }
+
+    @Test
     fun blockedZoomDoesNotDelayAnotherSessionsZoomOrClose() {
         val pipes = ArrayList<FakePipeline>()
         createHost(pipelinesOut = pipes).use { host ->
-            fun open(token: Long, device: String): Int {
-                var sid = -1
-                host.openSession(token, token, CameraSessionConfig(deviceId = device, active = true)) { status, id ->
-                    assertEquals(WireCodec.ModStatus.OK.code, status)
-                    sid = id!!
-                }
-                return sid
-            }
-            val a = open(1L, "0")
-            val b = open(2L, "1")
+            val a = host.open(1L, "0")
+            val b = host.open(2L, "1")
             val entered = CountDownLatch(1)
             val release = CountDownLatch(1)
             val pool = Executors.newFixedThreadPool(2)

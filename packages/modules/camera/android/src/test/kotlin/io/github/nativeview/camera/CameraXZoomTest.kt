@@ -4,10 +4,13 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
+import androidx.concurrent.futures.CallbackToFutureAdapter
 import androidx.lifecycle.LifecycleOwner
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.lifecycle.LifecycleRegistry
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraSessionConfig
+import io.github.nativeview.hybrid.CameraTorchMode
 import io.github.nativeview.hybrid.RecordingOptions
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
@@ -41,7 +44,10 @@ class CameraXZoomTest {
     private val scheduler = RampScheduler().apply { removeOnCancelPolicy = true }
     private lateinit var host: AndroidCameraHost
     private var sid = -1
+    private lateinit var lifecycle: LifecycleRegistry
     private var onWrite: (Float) -> Unit = {}
+    private var zoomResult: ListenableFuture<Void>? = null
+    private val torchWrites = mutableListOf<Boolean>()
     private val mainTasks = ArrayDeque<Runnable>()
     private var deferMain = false
     private val lenses = mutableListOf<List<Float>>()
@@ -51,12 +57,19 @@ class CameraXZoomTest {
         val writes = CopyOnWriteArrayList<Float>()
         lenses.add(writes)
         val control = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(CameraControl::class.java)) { _, method, args ->
-            if (method.name == "setZoomRatio") {
-                val ratio = args!![0] as Float
-                writes.add(ratio)
-                onWrite(ratio)
+            when (method.name) {
+                "setZoomRatio" -> {
+                    val ratio = args!![0] as Float
+                    writes.add(ratio)
+                    onWrite(ratio)
+                    zoomResult.also { zoomResult = null }
+                }
+                "enableTorch" -> {
+                    torchWrites.add(args!![0] as Boolean)
+                    null
+                }
+                else -> null
             }
-            null
         } as CameraControl
         Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Camera::class.java)) { _, method, _ ->
             if (method.name == "getCameraControl") control else null
@@ -70,6 +83,7 @@ class CameraXZoomTest {
             override val lifecycle = LifecycleRegistry(this)
             override fun requestPermissions(permissions: Array<String>, onResult: (Map<String, Boolean>) -> Unit) {}
         }
+        lifecycle = delegate.lifecycle
         host = AndroidCameraHost(
             context = RuntimeEnvironment.getApplication(),
             activityDelegate = delegate,
@@ -109,6 +123,50 @@ class CameraXZoomTest {
         assertZoom(zoom)
         assertEquals("stale zoom in the CameraX bind request", zoom, boundZoom, 0f)
         assertEquals("exactly one zoom command on the new camera", listOf(zoom), lenses.last())
+    }
+
+    @Test
+    fun failedFutureIsRetriedOnEnsureAppliedEvenForTheSameRatio() {
+        zoomResult = CallbackToFutureAdapter.getFuture { it.setException(IllegalStateException("inactive")) }
+        host.setZoom(1L, sid, 3f)
+        host.setActive(1L, sid, true)
+        assertEquals(listOf(1f, 3f, 3f), lenses.single())
+    }
+
+    @Test
+    fun cancelledFutureIsRetriedOnSameTargetRamp() {
+        val pending = CallbackToFutureAdapter.getFuture<Void> { "pending zoom" }
+        zoomResult = pending
+        host.setZoom(1L, sid, 3f)
+        assertTrue(pending.cancel(false))
+        host.rampZoom(1L, sid, 3f, 1f)
+        assertEquals(listOf(1f, 3f, 3f), lenses.single())
+        assertTrue(scheduler.queue.isEmpty())
+    }
+
+    @Test
+    fun obsoleteCompletionCannotInvalidateANewerWriteOfTheSameRatio() {
+        val pending = CallbackToFutureAdapter.getFuture<Void> { "older zoom" }
+        zoomResult = pending
+        host.setZoom(1L, sid, 3f)
+        host.setActive(1L, sid, false)
+        host.setActive(1L, sid, true)
+        assertTrue(pending.cancel(false))
+        host.setActive(1L, sid, true)
+        assertReboundAt(3f)
+    }
+
+    @Test
+    fun zoomExceptionCannotSuppressTorchOnRollback() {
+        host.setTorch(1L, sid, CameraTorchMode.On)
+        torchWrites.clear()
+        onWrite = {
+            onWrite = {}
+            error("zoom unavailable")
+        }
+        backend.failAfterUnbind = true
+        configure("1", 1f, WireCodec.ModStatus.IO_ERROR.code)
+        assertEquals(listOf(true), torchWrites)
     }
 
     @Test
@@ -187,6 +245,30 @@ class CameraXZoomTest {
     }
 
     @Test
+    fun lifecycleObserverFollowsOnlyTheBoundCamera() {
+        assertEquals(1, lifecycle.observerCount)
+        configure("0", 2f)
+        assertEquals(1, lifecycle.observerCount)
+        host.setActive(1L, sid, false)
+        assertEquals(0, lifecycle.observerCount)
+        host.setActive(1L, sid, true)
+        assertEquals(1, lifecycle.observerCount)
+        host.closeSession(1L, sid)
+        assertEquals(0, lifecycle.observerCount)
+    }
+
+    @Test
+    fun pauseBeforeQueuedRecordingPreventsBitrateRebind() {
+        deferMain = true
+        var status: Int? = null
+        host.startRecording(1L, 3L, sid, RecordingOptions(outputPath = "video.mp4", videoBitrateBps = 2_000_000)) { status = it }
+        host.setActive(1L, sid, false)
+        while (mainTasks.isNotEmpty()) mainTasks.removeFirst().run()
+        assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, status)
+        assertEquals(listOf("0"), backend.bindHistory)
+    }
+
+    @Test
     fun bitrateRebindKeepsCurrentZoom() {
         host.setZoom(1L, sid, 3f)
         var status: Int? = null
@@ -217,12 +299,12 @@ class CameraXZoomTest {
         }
         assertTrue(ready.await(5, TimeUnit.SECONDS))
         // Run the old tick exactly when the new control receives its first 1x write.
-        // If publication already holds the delivery monitor the worker will wait for it.
+        // If publication already holds the delivery lock the worker will wait for it.
         onWrite = {
             onWrite = {}
             start.countDown()
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
-            while (!done.await(1, TimeUnit.MILLISECONDS) && worker.state != Thread.State.BLOCKED) {
+            while (!done.await(1, TimeUnit.MILLISECONDS) && worker.state != Thread.State.WAITING) {
                 check(System.nanoTime() < deadline)
             }
         }

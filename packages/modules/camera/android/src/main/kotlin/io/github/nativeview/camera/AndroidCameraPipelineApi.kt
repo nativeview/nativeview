@@ -43,7 +43,7 @@ interface CameraSessionPipeline {
 
     /**
      * Submit a ratio or throw synchronously if it cannot be accepted. This runs under
-     * the session zoom monitor. Never block waiting for the caller or main thread.
+     * the session zoom delivery lock. Never block waiting for the caller or main thread.
      */
     fun setZoom(zoom: Float)
 

@@ -14,6 +14,8 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraDeviceInfo
@@ -32,6 +34,7 @@ import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.withLock
 import kotlin.math.roundToInt
 
 /**
@@ -62,6 +65,20 @@ class CameraXSessionPipeline internal constructor(
     private val released = AtomicBoolean(false)
     internal val zoom = CameraZoomController { ratio -> camera?.cameraControl?.setZoomRatio(ratio) }
     private val controls3a = CameraX3aController()
+    private var torch = CameraTorchMode.Off
+    private var exposureBias: Float? = null
+    private var observedLifecycle: Lifecycle? = null
+    private val lifecycleObserver = LifecycleEventObserver { owner, event ->
+        if (owner.lifecycle !== observedLifecycle || released.get()) return@LifecycleEventObserver
+        when (event) {
+            Lifecycle.Event.ON_STOP -> zoom.invalidate()
+            Lifecycle.Event.ON_START -> zoom.lock.withLock {
+                if (isActive) camera?.let(::applyLiveControls)
+            }
+            Lifecycle.Event.ON_DESTROY -> stopObserving()
+            else -> Unit
+        }
+    }
     private val snapshotHelper = CameraXSnapshotHelper(appContext, mainExecutor, ioExecutor, released)
 
     @Volatile private var cameraProvider: ProcessCameraProvider? = null
@@ -70,7 +87,7 @@ class CameraXSessionPipeline internal constructor(
     @Volatile private var imageCapture: ImageCapture? = null
     @Volatile private var videoCapture: VideoCapture<Recorder>? = null
     @Volatile private var imageAnalysis: ImageAnalysis? = null
-    @Volatile private var sessionActive: Boolean = false
+    internal val activation = CameraActivation()
 
     private var boundUseCases: List<UseCase> = emptyList()
     private var lastBindSpec: CameraXBindSpec? = null
@@ -82,7 +99,7 @@ class CameraXSessionPipeline internal constructor(
     private var videoBitrateBps: Int = 0
     private val recording = CameraXRecording(appContext, diskSpaceProvider, ioExecutor, stateLock, released)
 
-    override val isActive: Boolean get() = synchronized(stateLock) { sessionActive }
+    override val isActive: Boolean get() = !released.get() && activation.current.active
 
     internal val boundDeviceForTest: CameraDeviceInfo? get() = synchronized(stateLock) { lastBindSpec?.device }
     internal val isSessionActiveForTest: Boolean get() = isActive
@@ -103,6 +120,7 @@ class CameraXSessionPipeline internal constructor(
         if (released.get()) return onDone(WireCodec.ModStatus.CANCELLED.code)
         val owner = lifecycleOwner ?: return onDone(WireCodec.ModStatus.INVALID_ARG.code)
         val nextSpec = CameraXBindSpec(sessionId, config, device, format, owner)
+        val requested = activation.prepare(config.active)
         val (startSurfVer, startFrameVer) = synchronized(stateLock) {
             surfaceProviderVersion to frameCallbackVersion
         }
@@ -118,21 +136,21 @@ class CameraXSessionPipeline internal constructor(
                     cameraProvider = provider
                     val request = synchronized(stateLock) {
                         Binding(
-                            nextSpec,
+                            nextSpec, requested,
                             if (surfaceProviderVersion != startSurfVer) lastSurfaceProvider else surfaceProvider,
                             if (frameCallbackVersion != startFrameVer) lastFrameCallback else frameCallback,
                             photoJpegQuality, videoBitrateBps,
                         )
                     }
-                    if (config.active) {
+                    if (activation.resolve(requested).active) {
                         bindUseCasesOnMain(provider, request, startSurfVer, startFrameVer)
                     } else {
                         val prevUseCases = synchronized(stateLock) { boundUseCases }
                         if (prevUseCases.isNotEmpty()) bindBackend.unbindUseCases(provider, prevUseCases)
-                        synchronized(zoom) {
+                        zoom.lock.withLock {
                             synchronized(stateLock) {
                                 clearBoundUseCasesLocked()
-                                commitLocked(request, startSurfVer, startFrameVer, active = false)
+                                commitLocked(request, startSurfVer, startFrameVer)
                             }
                         }
                         snapshotHelper.clearCachedFrame()
@@ -158,13 +176,30 @@ class CameraXSessionPipeline internal constructor(
         boundUseCases = bound.boundUseCases
     }
 
+    // Register after CameraX so it has activated the control before our ON_START.
+    // Ignore synchronous catch-up events during registration. Publication replays once.
+    private fun observe(owner: LifecycleOwner) {
+        stopObserving()
+        val lifecycle = owner.lifecycle
+        lifecycle.addObserver(lifecycleObserver)
+        observedLifecycle = lifecycle
+    }
+
+    private fun stopObserving() {
+        observedLifecycle?.removeObserver(lifecycleObserver)
+        observedLifecycle = null
+        zoom.invalidate()
+    }
+
     private fun clearBoundUseCasesLocked() {
+        stopObserving()
         camera = null; preview = null; imageCapture = null; videoCapture = null; imageAnalysis = null
         boundUseCases = emptyList()
     }
 
     private class Binding(
         val spec: CameraXBindSpec,
+        val activation: CameraActivation.Request,
         val surface: Preview.SurfaceProvider?,
         val frame: CameraFrameCallback?,
         val quality: Int,
@@ -172,18 +207,21 @@ class CameraXSessionPipeline internal constructor(
     )
 
     private fun currentBindingLocked(bitrate: Int = videoBitrateBps) = lastBindSpec?.let {
-        Binding(it, lastSurfaceProvider, lastFrameCallback, photoJpegQuality, bitrate)
+        Binding(it, activation.current, lastSurfaceProvider, lastFrameCallback, photoJpegQuality, bitrate)
     }
 
     // Called with zoom then stateLock held. Only an explicit bind replaces the spec.
     // Invalidate queued ticks before exposing the new control, ahead of host completion.
-    private fun commitLocked(request: Binding, surfVer: Int, frameVer: Int, active: Boolean) {
+    private fun commitLocked(request: Binding, surfVer: Int, frameVer: Int) {
         val spec = request.spec
-        if (spec !== lastBindSpec) zoom.reset(CameraPolicySupport.clampZoom(spec.config.zoom, spec.device))
+        if (spec !== lastBindSpec) {
+            zoom.reset(CameraPolicySupport.clampZoom(spec.config.zoom, spec.device))
+            torch = spec.config.torch
+        }
         lastBindSpec = spec
         if (surfaceProviderVersion == surfVer) lastSurfaceProvider = request.surface
         if (frameCallbackVersion == frameVer) lastFrameCallback = request.frame
-        sessionActive = active
+        activation.commit(request.activation)
         photoJpegQuality = request.quality
         videoBitrateBps = request.bitrate
         recording.width = spec.format?.videoWidth?.takeIf { it > 0 } ?: 1920
@@ -201,7 +239,7 @@ class CameraXSessionPipeline internal constructor(
         val oldCases: List<UseCase>
         synchronized(stateLock) {
             previous = currentBindingLocked()
-            wasActive = sessionActive
+            wasActive = isActive
             oldCases = boundUseCases
         }
 
@@ -217,22 +255,18 @@ class CameraXSessionPipeline internal constructor(
             )
         }
 
-        fun publish(binding: Binding, bound: CameraXBoundState): Unit = synchronized(zoom) {
+        fun publish(binding: Binding, bound: CameraXBoundState): Unit = zoom.lock.withLock {
             if (released.get()) {
                 runCatching { bindBackend.unbindUseCases(provider, bound.boundUseCases) }
-                return@synchronized
+                return@withLock
             }
             synchronized(stateLock) {
-                if (binding === request) commitLocked(binding, surfVer, frameVer, active = true)
-                else sessionActive = true
+                if (binding === request) commitLocked(binding, surfVer, frameVer)
                 applyBoundStateLocked(bound)
             }
-            val cam = bound.camera ?: return@synchronized
-            runCatching {
-                zoom.rebind()
-                if (binding.spec.device.hasTorch) cam.cameraControl.enableTorch(binding.spec.config.torch == CameraTorchMode.On)
-                synchronized(stateLock) { controls3a.applyMergedLocked(cam) }
-            }
+            val cam = bound.camera ?: return@withLock
+            observe(binding.spec.owner)
+            applyLiveControls(cam)
         }
 
         var unbound = false
@@ -248,7 +282,7 @@ class CameraXSessionPipeline internal constructor(
                 } else {
                     synchronized(stateLock) {
                         clearBoundUseCasesLocked()
-                        sessionActive = false
+                        activation.commit(request.activation.copy(active = false))
                     }
                     snapshotHelper.clearCachedFrame()
                 }
@@ -258,10 +292,22 @@ class CameraXSessionPipeline internal constructor(
         publish(request, bound)
     }
 
+    // A vendor control can fail independently of the others and of a successful bind.
+    private fun applyLiveControls(cam: Camera) {
+        runCatching { zoom.rebind() }
+        synchronized(stateLock) {
+            if (lastBindSpec?.device?.hasTorch == true) {
+                runCatching { cam.cameraControl.enableTorch(torch == CameraTorchMode.On) }
+            }
+            runCatching { controls3a.applyMergedLocked(cam) }
+            runCatching { exposureBias?.let { applyExposureBias(cam, it) } }
+        }
+    }
+
     private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback?) {
         analysis.setAnalyzer(analysisExecutor) { image ->
             try {
-                if (sessionActive) {
+                if (isActive) {
                     snapshotHelper.updateFromImageProxy(image)
                     callback?.onFrame(sessionId, image)
                 }
@@ -294,10 +340,10 @@ class CameraXSessionPipeline internal constructor(
     }
 
     override fun setActive(active: Boolean) {
-        synchronized(stateLock) { sessionActive = active }
+        val requested = activation.set(active)
         if (!active) snapshotHelper.clearCachedFrame()
         mainExecutor.execute {
-            if (released.get()) return@execute
+            if (released.get() || activation.current !== requested) return@execute
             if (!active) {
                 snapshotHelper.clearCachedFrame()
                 val toUnbind = synchronized(stateLock) {
@@ -311,16 +357,22 @@ class CameraXSessionPipeline internal constructor(
     }
 
     private fun rebindOnMain(bitrate: Int? = null) {
-        val request = synchronized(stateLock) { currentBindingLocked(bitrate ?: videoBitrateBps) } ?: return
+        val request = synchronized(stateLock) {
+            if (!isActive) return
+            currentBindingLocked(bitrate ?: videoBitrateBps)
+        } ?: return
         if (!released.get()) runCatching { bindUseCasesOnMain(cameraProvider, request) }
     }
 
     override fun setZoom(zoom: Float) {
-        synchronized(this.zoom) { this.zoom.ensureApplied(zoom) }
+        this.zoom.lock.withLock { this.zoom.ensureApplied(zoom) }
     }
 
     override fun setTorch(mode: CameraTorchMode) {
-        camera?.cameraControl?.enableTorch(mode == CameraTorchMode.On)
+        synchronized(stateLock) {
+            torch = mode
+            camera?.cameraControl?.enableTorch(mode == CameraTorchMode.On)
+        }
     }
 
     override fun focusPoint(x: Float, y: Float) {
@@ -331,7 +383,13 @@ class CameraXSessionPipeline internal constructor(
     }
 
     override fun setExposureBias(ev: Float) {
-        val cam = camera ?: return
+        synchronized(stateLock) {
+            exposureBias = ev
+            camera?.let { applyExposureBias(it, ev) }
+        }
+    }
+
+    private fun applyExposureBias(cam: Camera, ev: Float) {
         val state = cam.cameraInfo.exposureState
         if (!state.isExposureCompensationSupported) return
         val step = state.exposureCompensationStep.toFloat()
@@ -413,7 +471,7 @@ class CameraXSessionPipeline internal constructor(
     }
 
     override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
-        if (!sessionActive) return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
+        if (!isActive) return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
         val isFront = synchronized(stateLock) { lastBindSpec?.device?.position == CameraPosition.Front }
         snapshotHelper.takeSnapshot(opts, isFront, onDone)
     }
@@ -425,12 +483,13 @@ class CameraXSessionPipeline internal constructor(
         onRecordingFinalized: () -> Unit,
         onStarted: (Int) -> Unit,
     ) {
+        if (!isActive) return onStarted(WireCodec.ModStatus.UNSUPPORTED.code)
         val startedNotified = AtomicBoolean(false)
         val notifyStarted: (Int) -> Unit = { st -> if (startedNotified.compareAndSet(false, true)) onStarted(st) }
         val reqBitrate = opts.videoBitrateBps.takeIf { it > 0 } ?: 0
         fun start() {
             val vc = videoCapture
-            if (vc == null || released.get()) {
+            if (vc == null || !isActive) {
                 notifyStarted(WireCodec.ModStatus.UNSUPPORTED.code)
             } else {
                 recording.start(vc, opts, onProgress, onAutoStoppedDiskFull, onRecordingFinalized, notifyStarted)
