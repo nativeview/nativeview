@@ -1,8 +1,6 @@
 //! Row highlight: hover, keyboard and scrub handling of a row, and the safe-polygon hover corridor
 //! of [`super::state::MenuLevelContext`].
 
-#[cfg(feature = "overlays")]
-use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
@@ -162,16 +160,12 @@ impl MenuLevelContext {
     }
 
     /// Click priority on a sibling item: cancels corridor and commits hover immediately.
-    /// Returns `true` when the corridor was active and committed on `PointerDown`.
     #[cfg(feature = "overlays")]
-    pub fn handle_item_pointer_down(&self, pointer_id: u32, hover: PendingHover) -> bool {
+    pub fn handle_item_pointer_down(&self, pointer_id: u32, hover: PendingHover) {
         if self.corridor.is_active() {
             let _ = self.corridor.on_pointer_down(pointer_id);
             self.pending_hover.borrow_mut().take();
             self.commit_hover(hover);
-            true
-        } else {
-            false
         }
     }
 
@@ -191,7 +185,6 @@ pub(super) fn attach_item_interactions(
     item_id: String,
     submenu_id: Option<String>,
     open_sub_on_hover: Option<Callback<()>>,
-    #[cfg(feature = "overlays")] opened_on_down: Option<Rc<Cell<bool>>>,
 ) {
     if let Some(lvl) = level.clone() {
         let id_key = item_id.clone();
@@ -214,6 +207,9 @@ pub(super) fn attach_item_interactions(
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
             listener: Rc::new(move |cx| {
+                if hover_enter.submenu_id.is_some() && !crate::menu::panel::is_hover_pointer(cx.event().pointer_type()) {
+                    return;
+                }
                 #[cfg(feature = "overlays")]
                 {
                     let sample = PointerSample::from_event(cx.event());
@@ -251,10 +247,8 @@ pub(super) fn attach_item_interactions(
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
                 listener: Rc::new(move |cx| {
-                    if lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone())
-                        && let Some(flag) = opened_on_down.as_ref()
-                    {
-                        flag.set(true);
+                    if hover_down.submenu_id.is_none() || crate::menu::panel::is_hover_pointer(cx.event().pointer_type()) {
+                        lvl.handle_item_pointer_down(cx.event().pointer_id(), hover_down.clone());
                     }
                 }),
             }));

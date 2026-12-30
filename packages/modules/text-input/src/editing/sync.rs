@@ -138,7 +138,7 @@ pub(crate) fn ime_in_field(
             } else {
                 st.focus.ime_preedit = Some(text.to_owned());
                 st.focus.ime_preedit_cursor = cursor;
-                st.bump_focus_gen();
+                st.finish_edit(ctx, node);
                 let kind = if was_composing {
                     TextInputEvent::CompositionUpdate
                 } else {

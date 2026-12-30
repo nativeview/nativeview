@@ -177,14 +177,7 @@ impl SkiaTableSystem for TextInputSkiaSystem {
     }
 
     fn draw_direct(&self, store: &NodeStore, node: NodeId, ctx: &mut DirectPaintCtx<'_>) {
-        let focus_key = self.controller.focus_paint_key(node);
-        paint::draw_text_input_cached(
-            store,
-            node,
-            focus_key,
-            || self.controller.field_focus(node),
-            ctx,
-        );
+        paint::draw_text_input_cached(store, node, &self.controller, ctx);
     }
 
     fn register_companions(&self, registry: &mut SkiaTableRegistry) {

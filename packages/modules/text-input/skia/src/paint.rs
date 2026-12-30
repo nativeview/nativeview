@@ -9,15 +9,14 @@ use nativeview_backend_skia::{
     RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
     IME_PREEDIT_UNDERLINE_COLOR,
 };
-use nativeview_text_input::editing::{FieldFocus, field_style_hash};
+use nativeview_text_input::editing::{FieldFocus, TextInputEditController, field_style_hash};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_text_input::{InputKind, TextInput, TextInputSpansView, painted_spans};
 use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{
-    is_secure_node, raw_text_input_value, sanitize_scale, snap_caret_rect,
-    FieldText,
+    is_secure_node, sanitize_scale, snap_caret_rect,
 };
 use crate::spans_paint::draw_field_text;
 
@@ -135,8 +134,7 @@ impl DirectPluginCache for TextInputPictureCache {
 pub(crate) fn draw_text_input_cached(
     store: &NodeStore,
     id: NodeId,
-    focus_key: u64,
-    read_focus: impl FnOnce() -> FieldFocus,
+    controller: &TextInputEditController,
     ctx: &mut DirectPaintCtx<'_>,
 ) {
     let Some(ti) = store.try_row::<TextInput>(id) else {
@@ -151,8 +149,7 @@ pub(crate) fn draw_text_input_cached(
         ctx.with_cache::<TextInputPictureCache, _>(|cache, _| {
             cache.entries.remove(&id);
         });
-        let focus = read_focus();
-        draw_text_input_direct(store, id, &focus, ctx);
+        draw_text_input_direct(store, id, controller, ctx);
         return;
     }
     let rect = ctx.rect();
@@ -168,7 +165,7 @@ pub(crate) fn draw_text_input_cached(
         style_hash: field_style_hash(store, id),
         spans_hash,
         plugin_epoch: ctx.plugin_epoch(),
-        focus_key,
+        focus_key: controller.focus_paint_key(id),
     };
     let canvas = ctx.target();
     let hit = ctx.with_cache::<TextInputPictureCache, _>(|cache, _| {
@@ -184,7 +181,6 @@ pub(crate) fn draw_text_input_cached(
     if hit {
         return;
     }
-    let focus = read_focus();
     let bounds = LayoutRect {
         x: rect.x - 1.0,
         y: rect.y - 1.0,
@@ -192,7 +188,7 @@ pub(crate) fn draw_text_input_cached(
         height: rect.height + 2.0,
     };
     if let Some(pic) = ctx.record_picture(bounds, |child| {
-        draw_text_input_direct(store, id, &focus, child);
+        draw_text_input_direct(store, id, controller, child);
     }) {
         canvas.draw_picture(&pic, None, None);
         ctx.with_cache::<TextInputPictureCache, _>(|cache, _| {
@@ -208,7 +204,7 @@ pub(crate) fn draw_text_input_cached(
 fn draw_text_input_direct(
     store: &NodeStore,
     id: NodeId,
-    focus: &FieldFocus,
+    controller: &TextInputEditController,
     ctx: &mut DirectPaintCtx<'_>,
 ) {
     let Some(ti) = store.try_row::<TextInput>(id) else {
@@ -222,21 +218,10 @@ fn draw_text_input_direct(
     let scale = sanitize_scale(ctx.scale_factor());
     let text_color = ctx.inherited_text_color();
 
-    let FieldFocus { state: focus, caret, ring, scroll_x } = focus;
+    let snapshot = controller.field_focus(id);
+    let field = controller.field_for_paint(store, ctx.text_engine(), id, rect, &snapshot);
+    let FieldFocus { state: focus, caret, ring } = &snapshot;
     let is_focused = focus.focused_node == Some(id);
-    let value = focus
-        .uncontrolled_value
-        .as_deref()
-        .filter(|_| is_focused)
-        .unwrap_or_else(|| raw_text_input_value(store, id));
-    let field = FieldText::new(
-        store,
-        ctx.text_engine(),
-        id,
-        rect,
-        value,
-        is_focused.then_some((focus, *scroll_x)),
-    );
     let text_rect = field.rect();
     let preedit = field.preedit();
 

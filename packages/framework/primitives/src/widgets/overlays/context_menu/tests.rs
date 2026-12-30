@@ -574,35 +574,20 @@ fn custom_mode_popover_close_single_path_reusable_with_reactive_attrs_focus_and_
     surface.commit_to(FrameId(6), &mut headless).unwrap();
     let content2 = surface.store().find_by_test_id("cm-content").unwrap();
 
-    // P1 #6: Hover opens SubContent with PositionMode::Absolute; ArrowLeft closes & clears open_sub.
+    // The trigger anchors an independent panel. ArrowLeft closes it and clears open_sub.
     let sub_trigger2 = surface.store().find_by_test_id("sub-trigger").unwrap();
     let mut hover = EventBatchBuf::new();
-    hover.push_pointer(PointerEventInput {
-        surface: SurfaceId::ROOT,
-        node: sub_trigger2,
-        timestamp: TimestampUs(35),
-        event: InteractionEvent::PointerEnter,
-        x: 0.0,
-        y: 0.0,
-        pointer_id: 1,
-        buttons: 0,
-        pointer_type: 0,
-        primary: true,
-        flags: EventFlags::EMPTY,
-        norm: None,
-    });
+    hover.push_pointer(PointerEventInput::at(
+        SurfaceId::ROOT, sub_trigger2, TimestampUs(35), InteractionEvent::PointerEnter, 0.0, 0.0,
+    ));
     surface.dispatch_events(hover.as_validated());
     surface.commit_to(FrameId(7), &mut headless).unwrap();
     let sub_content = surface.store().find_by_test_id("sub-content").unwrap();
-    assert_eq!(
-        surface
-            .store()
-            .try_row::<Layout>(sub_content)
-            .unwrap()
-            .position(),
-        Position::Absolute,
-        "SubContent must be positioned absolutely beside SubTrigger"
-    );
+    let panel = surface.store().try_row::<Overlay>(sub_content).expect("anchored submenu");
+    assert_eq!(panel.layer(), OverlayLayer::Menu);
+    assert_eq!(panel.anchor_id(), "explicit-sub-trigger");
+    assert_eq!(panel.return_focus_id(), panel.anchor_id());
+    assert!(panel.options().contains(OverlayFlags::OPEN));
 
     keys.clear();
     keys.push_key_down(KeyEventInput {

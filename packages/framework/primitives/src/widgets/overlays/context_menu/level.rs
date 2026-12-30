@@ -205,6 +205,18 @@ impl MenuLevelContext {
         }
     }
 
+    // A hover cascade can open several levels under one browser activation. Leaving a
+    // level is menu navigation: if the browser handles it, it closes the whole group.
+    fn leave_deepest_submenu(&self) -> bool {
+        if self.open_sub.with_untracked(Option::is_some)
+            && let Some(child) = self.active_sub_level.borrow().clone()
+            && child.leave_deepest_submenu()
+        {
+            return true;
+        }
+        self.parent_close_sub.is_some_and(|close| close.try_call(()).is_some())
+    }
+
     pub fn open_submenu_for(&self, id: &str) -> bool {
         let target = {
             let list = self.items.borrow();
@@ -230,6 +242,7 @@ impl MenuLevelContext {
 #[derive(Clone)]
 pub(super) struct SubmenuContext {
     pub id: String,
+    pub trigger_id: Rc<RefCell<String>>,
     pub open: LocalSignal<bool>,
     pub level: MenuLevelContext,
     #[cfg(feature = "overlays")]
@@ -246,9 +259,8 @@ pub(super) struct SubmenuContext {
 
 /// Shared keyboard dispatcher for root [`super::Content`] and nested [`super::SubContent`].
 ///
-/// `Escape` is intentionally NOT intercepted here so it flows through the single close-request
-/// path (`[INV:close-request-single-path]`: `OverlayFlags::CLOSE_ON_ESCAPE` + `with_overlay_close`
-/// / `LaidOutScene::close_request_target()` / browser CloseWatcher).
+/// The root menu closes through the host's close request. Only navigation back to
+/// a parent level consumes a key, as in the dropdown menu.
 pub(super) fn handle_menu_keydown(
     cx: &mut EventCx<'_, ValidatedEvent<'_>>,
     level: &MenuLevelContext,
@@ -256,6 +268,11 @@ pub(super) fn handle_menu_keydown(
 ) {
     let ev = cx.event();
     if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
+        return;
+    }
+    if ev.is_close_request_key_down() && level.leave_deepest_submenu() {
+        cx.stop_propagation();
+        cx.prevent_default();
         return;
     }
     let is_rtl = nativeview_interop::traits::try_use_trait::<nativeview_interop::traits::Locale>()

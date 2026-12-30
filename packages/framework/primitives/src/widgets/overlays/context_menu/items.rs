@@ -2,12 +2,10 @@
 //! [`super`] (`context_menu`).
 
 use std::borrow::Cow;
-#[cfg(feature = "overlays")]
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{Dimension, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 use nativeview_context_menu::{MenuActionAttributes, MenuItemState};
 use nativeview_reactive::{
     Callback, CopyProp, LocalSignal, create_effect, on_cleanup, provide_context, try_use_context,
@@ -17,7 +15,7 @@ use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, TypedEventModifier, View, WhenModifier, component, table_fn,
+    Show, TypedEventModifier, View, WhenModifier, component,
 };
 #[cfg(feature = "overlays")]
 use nativeview_view::{use_node_rect, use_node_ref};
@@ -25,6 +23,7 @@ use nativeview_view::{use_node_rect, use_node_ref};
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
+use crate::menu::panel;
 use crate::pressable::{PressActivationKeys, Pressable};
 
 use super::corridor::{attach_item_interactions, follow_focus};
@@ -142,8 +141,6 @@ fn build_action_item(
             lvl_mod.clone(),
             id_mod.clone(),
             None,
-            None,
-            #[cfg(feature = "overlays")]
             None,
         );
         inner
@@ -296,8 +293,7 @@ pub fn Separator(#[prop(default)] class: Prop<StyleSpec>) -> impl View {
         .class(class)
 }
 
-/// Nested submenu container (`Sub` + `SubTrigger` + `SubContent`) positioned relatively so
-/// [`SubContent`] floats beside [`SubTrigger`] without expanding the parent menu vertically.
+/// Submenu state shared by its trigger and floating content.
 #[component]
 pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     let parent_level = try_use_context::<MenuLevelContext>();
@@ -345,6 +341,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
 
     provide_context(SubmenuContext {
         id: sub_id,
+        trigger_id: Rc::default(),
         open,
         level,
         #[cfg(feature = "overlays")]
@@ -358,10 +355,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
         #[cfg(feature = "overlays")]
         content_rect,
     });
-    Node::new()
-        .data_slot("context-menu-sub")
-        .style(TypedStyle::new().position_relative())
-        .child(children)
+    Node::new().data_slot("context-menu-sub").child(children)
 }
 
 /// Trigger opening the enclosing [`Sub`] submenu on hover, press, or `ArrowRight`.
@@ -391,7 +385,10 @@ pub fn SubTrigger(
             .map(|s| format!("{}-trigger", s.id))
             .unwrap_or_else(|| use_instance_id("nv-cm-sub-trigger", None)),
     };
-    let submenu_id = sub.as_ref().map(|s| s.id.clone());
+    let submenu_id = sub.as_ref().map(|s| {
+        s.trigger_id.borrow_mut().clone_from(&item_id);
+        s.id.clone()
+    });
 
     let open_sub_cb = sub.as_ref().map(|s| {
         let (s_open, s_lvl) = (s.open, s.level.clone());
@@ -411,31 +408,20 @@ pub fn SubTrigger(
         })
     });
 
-    #[cfg(feature = "overlays")]
-    let opened_on_down = Rc::new(Cell::new(false));
     let press_cb = sub.as_ref().map(|s| {
-        let (s_open, s_lvl, parent, sub_key) =
-            (s.open, s.level.clone(), parent_level.clone(), s.id.clone());
-        #[cfg(feature = "overlays")]
-        let (flag, trig_rect, cont_rect) =
-            (Rc::clone(&opened_on_down), s.trigger_rect, s.content_rect);
+        let open = s.open;
+        let parent = parent_level.clone();
+        let id = item_id.clone();
         Callback::new(move |()| {
-            #[cfg(feature = "overlays")]
-            if flag.replace(false) {
+            if untrack(|| dis_copy.get() || open.get()) {
                 return;
             }
-            // Hovering, scrubbing or touching the row opened it already: pressing keeps it open.
-            if untrack(|| s_open.get()) {
-                return;
+            if let Some(level) = &parent {
+                level.set_active(&id);
+                level.open_submenu_for(&id);
+            } else if let Some(activate) = open_sub_cb {
+                let _ = activate.try_call(());
             }
-            let _ = s_open.try_set(true);
-            if let Some(p) = parent.as_ref() {
-                #[cfg(feature = "overlays")]
-                p.set_active_sub_geometry(trig_rect, cont_rect);
-                *p.active_sub_level.borrow_mut() = Some(s_lvl.clone());
-                let _ = p.open_sub.try_set(Some(sub_key.clone()));
-            }
-            s_lvl.focus_first();
         })
     });
 
@@ -468,8 +454,6 @@ pub fn SubTrigger(
     let lvl_mod = parent_level.clone();
     let id_mod = item_id.clone();
     let sub_mod = submenu_id.clone();
-    #[cfg(feature = "overlays")]
-    let opened_flag_mod = Rc::clone(&opened_on_down);
     mods.push(WhenModifier::new(enabled_prop, move || {
         let mut inner = ModifierList::new();
         attach_item_interactions(
@@ -478,8 +462,6 @@ pub fn SubTrigger(
             id_mod.clone(),
             sub_mod.clone(),
             open_sub_cb,
-            #[cfg(feature = "overlays")]
-            Some(Rc::clone(&opened_flag_mod)),
         );
         #[cfg(feature = "overlays")]
         if let (Some(p), Some(sid)) = (lvl_mod.clone(), sub_mod.clone()) {
@@ -492,6 +474,10 @@ pub fn SubTrigger(
         }
         inner
     }));
+    #[cfg(feature = "web-html")]
+    if let Some(s) = &sub {
+        panel::invoker(&mut mods, &s.id);
+    }
     mods.extend_list(with);
 
     let expanded = sub.as_ref().map(|s| {
@@ -540,9 +526,7 @@ pub fn SubTrigger(
     b.build()
 }
 
-/// Floating content surface for an open [`Sub`] submenu (`role="menu"`), positioned absolutely
-/// beside its [`SubTrigger`] with vertical roving focus (`ArrowUp`/`ArrowDown`/`Home`/`End`) and
-/// `ArrowLeft` close-to-parent.
+/// Anchored submenu with vertical roving focus and close-to-parent navigation.
 #[component]
 pub fn SubContent(
     #[prop(default)] test_id: OptTextProp,
@@ -561,12 +545,6 @@ pub fn SubContent(
 
     Show::new(is_open, move || {
         let mut mods = ModifierList::new();
-        mods.push(table_fn(|tx, node| {
-            tx.edit::<Interaction>(node)
-                .focusable(true)
-                .tab_index(Some(-1))
-                .roving_focus_group(true);
-        }));
         if let Some(s) = sub.as_ref() {
             provide_context(s.level.clone());
             let lvl_key = s.level.clone();
@@ -600,27 +578,18 @@ pub fn SubContent(
         let mut node = Node::new()
             .test_id(move || tid_copy.get())
             .data_slot("context-menu-sub-content")
-            .aria(AriaProps::new().role(AriaRole::Menu))
             .class(move || class_copy.get())
-            .style(move || {
-                let is_rtl = nativeview_interop::traits::try_use_trait::<
-                    nativeview_interop::traits::Locale,
-                >()
-                .is_some_and(|l| l.is_rtl());
-                let base = TypedStyle::new().position_absolute().inset_top_px(0.0);
-                let positioned = if is_rtl {
-                    base.inset_right(Dimension::Percent(100.0))
-                } else {
-                    base.inset_left(Dimension::Percent(100.0))
-                };
-                positioned.merge_opt(nv_copy.get().as_ref())
-            })
+            .style(move || nv_copy.get().unwrap_or_default())
             .with(mods);
-        #[cfg(feature = "overlays")]
-        if let Some(s) = sub.as_ref() {
-            node = node.node_ref(s.content_ref);
+        if let Some(s) = sub.as_ref()
+            && let Some(close) = s.level.parent_close_sub
+        {
+            node = panel::submenu(node, &s.id, s.trigger_id.borrow().clone(), s.open, close);
+            #[cfg(feature = "overlays")]
+            {
+                node = node.node_ref(s.content_ref);
+            }
         }
-        node = node.child(children.call());
-        node
+        node.child(children.call())
     })
 }

@@ -1,8 +1,6 @@
 //! Cascading submenu view components (`Sub`, `SubTrigger`, `SubContent`) for [`super`].
 
 use std::borrow::Cow;
-#[cfg(feature = "overlays")]
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -12,15 +10,14 @@ use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
 use nativeview_reactive::{
-    Callback, CopyProp, LocalSignal, create_effect, on_cleanup, provide_context, try_use_context, untrack,
+    Callback, LocalSignal, create_effect, on_cleanup, provide_context, try_use_context, untrack,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
-    AriaHasPopup, AriaRole, AriaTriState, Interaction, Overlay, OverlayFlags, OverlayLayer,
-    OverlayPlacement,
+    AriaHasPopup, AriaRole, AriaTriState, Interaction,
 };
 use nativeview_view::{
-    AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
+    AnyModifier, AnyView, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     Show, TypedEventModifier, View, component,
 };
 #[cfg(feature = "overlays")]
@@ -32,7 +29,7 @@ use crate::focus::notify_focus_scope;
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
-use crate::overlay::with_overlay_close;
+use super::panel;
 use crate::pressable::{PressActivationKeys, Pressable};
 
 #[derive(Clone)]
@@ -185,36 +182,6 @@ pub fn SubTrigger(
             },
         )));
     }
-    #[cfg(feature = "overlays")]
-    let opened_on_down = Rc::new(Cell::new(false));
-    let toggle_cb = sub.as_ref().map(|s| {
-        let (s_open, p_lvl, sid) = (s.open, parent_level.clone(), s.id.clone());
-        #[cfg(feature = "overlays")]
-        let (flag, tr, cr, cl) = (
-            Rc::clone(&opened_on_down),
-            s.trigger_rect,
-            s.content_rect,
-            s.level.clone(),
-        );
-        Callback::new(move |()| {
-            #[cfg(feature = "overlays")]
-            if flag.replace(false) {
-                return;
-            }
-            if untrack(|| dis_copy.get()) {
-                return;
-            }
-            let next = !untrack(|| s_open.get());
-            #[cfg(feature = "overlays")]
-            if next && let Some(p) = p_lvl.as_ref() {
-                p.set_active_sub_geometry(sid.clone(), tr, cr, cl.clone());
-            }
-            let _ = s_open.try_set(next);
-            if let Some(p) = p_lvl.as_ref() {
-                let _ = p.open_sub.try_set(next.then(|| sid.clone()));
-            }
-        })
-    });
     if let (Some(p), Some(s)) = (parent_level.clone(), sub.as_ref()) {
         let hover_enter = PendingSubHover {
             #[cfg(feature = "overlays")]
@@ -225,7 +192,7 @@ pub fn SubTrigger(
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
             listener: Rc::new(move |cx| {
-                if untrack(|| dis_copy.get()) {
+                if !panel::is_hover_pointer(cx.event().pointer_type()) || untrack(|| dis_copy.get()) {
                     return;
                 }
                 #[cfg(feature = "overlays")]
@@ -256,14 +223,11 @@ pub fn SubTrigger(
                 submenu_id: Some(s.id.clone()),
                 open_sub: open_cb,
             };
-            let flag_down = Rc::clone(&opened_on_down);
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
                 listener: Rc::new(move |cx| {
-                    if !untrack(|| dis_copy.get())
-                        && p.on_item_down(cx.event().pointer_id(), hover_down.clone())
-                    {
-                        flag_down.set(true);
+                    if panel::is_hover_pointer(cx.event().pointer_type()) && !untrack(|| dis_copy.get()) {
+                        p.on_item_down(cx.event().pointer_id(), hover_down.clone());
                     }
                 }),
             }));
@@ -303,6 +267,10 @@ pub fn SubTrigger(
             }),
         }));
     }
+    #[cfg(feature = "web-html")]
+    if let Some(s) = &sub {
+        panel::invoker(&mut mods, &s.id);
+    }
     mods.extend_list(with);
 
     let expanded = sub.as_ref().map(|s| {
@@ -330,7 +298,7 @@ pub fn SubTrigger(
     if let Some(exp) = expanded {
         b = b.aria_expanded(exp);
     }
-    if let Some(cb) = toggle_cb {
+    if let Some(cb) = open_cb {
         b = b.on_press(cb);
     }
     #[cfg(feature = "overlays")]
@@ -419,43 +387,17 @@ pub fn SubContent(
         let mut node = Node::new()
             .test_id(move || tid_copy.get())
             .data_slot("menu-sub-content")
-            .aria(AriaProps::new().role(AriaRole::Menu))
-            .with(nativeview_view::table_fn(|tx, n| {
-                tx.edit::<Interaction>(n)
-                    .focusable(true)
-                    .tab_index(Some(-1i16))
-                    .roving_focus_group(true);
-            }))
             .class(move || class_copy.get())
             .style(move || nv_copy.get().unwrap_or_default())
             .with(mods);
         if let Some(s) = sub.as_ref() {
-            // Keep the content in the menu's event/focus tree, but give each level its own
-            // top-layer root. The live trigger rect already includes ancestor scroll and motion.
-            let anchor = s.trigger_id.borrow().clone().unwrap_or_default();
-            node = node.debug_id(format!("{}-content", s.id))
-                .with(nativeview_view::table_effect(
-                    Prop::Derived(Box::new(is_rtl_locale)),
-                    move |tx, node, &rtl| {
-                        tx.edit::<Overlay>(node)
-                            .layer(OverlayLayer::Menu)
-                            .anchor_id(&anchor)
-                            .return_focus_id(&anchor)
-                            .placement(if rtl { OverlayPlacement::LeftStart } else { OverlayPlacement::RightStart })
-                            .options(OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT
-                                | OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE);
-                        #[cfg(feature = "web-html")]
-                        {
-                            use nativeview_web_html::{HtmlSemantics, PopoverMode};
-                            tx.edit::<HtmlSemantics>(node).popover(Some(PopoverMode::Auto)).data_nv_open(true);
-                        }
-                    },
-                ));
             let open = s.open;
             let parent = s.parent_level.clone();
-            node = with_overlay_close(
+            node = panel::submenu(
                 node,
-                CopyProp::from_derived(move || open.get()),
+                &s.id,
+                s.trigger_id.borrow().clone().unwrap_or_default(),
+                open,
                 Callback::new(move |()| {
                     if let Some(level) = &parent {
                         level.kbd.close_active_child();

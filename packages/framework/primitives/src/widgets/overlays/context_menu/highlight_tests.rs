@@ -178,6 +178,17 @@ fn the_real_focus_is_on_the_deepest_highlighted_row() {
 }
 
 #[test]
+fn escape_on_a_submenu_trigger_leaves_just_its_open_level() {
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.surface.store().find_by_test_id("sub-one").is_some());
+    m.key(more, "Escape");
+    assert!(m.surface.store().find_by_test_id("sub-one").is_none());
+    assert_eq!(m.focused(), ["more"]);
+}
+
+#[test]
 fn the_keyboard_enters_and_leaves_a_submenu_with_the_focus() {
     let mut m = Menu::open();
     let content = m.node("content");

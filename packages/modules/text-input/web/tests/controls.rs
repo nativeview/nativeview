@@ -50,6 +50,34 @@ impl WebTableSystem for AllCapsNonControlSystem {
 }
 
 #[test]
+fn plain_controls_inherit_alignment_without_overriding_their_own_style() {
+    use nativeview_tables::tables::{TextAlign, Typography};
+    let mut web = WebBackend::new();
+    web.register_table_system(TextInputWebSystem::new());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    let parent = tx.create();
+    let input = tx.create();
+    let area = tx.create();
+    let own = tx.create();
+    tx.set_children(NodeId::ROOT, &[parent]);
+    tx.set_children(parent, &[input, area, own]);
+    tx.edit::<Typography>(parent).text_align(TextAlign::Center);
+    tx.edit::<Typography>(own).text_align(TextAlign::Right);
+    tx.edit::<TextInput>(input).value("name");
+    tx.edit::<TextInput>(area).multiline(true).value("notes");
+    tx.edit::<TextInput>(own).value("price");
+    tx.commit_into(&mut changes);
+    web.commit(&store, &changes).expect("commit");
+    let page = web.render_ssr(&store);
+    let css = format!("{}{}", page.html, page.style_css);
+    assert!(css.contains("text-align:inherit"), "{css}");
+    assert!(css.contains("text-align:right"), "{css}");
+    assert!(css.contains("text-align:center"), "{css}");
+}
+
+#[test]
 fn value_control_is_opt_in_and_text_input_never_hijacks_other_controls() {
     let mut web = WebBackend::new();
     let ti_sys = TextInputWebSystem::new();

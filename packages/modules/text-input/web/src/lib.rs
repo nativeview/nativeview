@@ -312,6 +312,11 @@ impl WebTableSystem for TextInputWebSystem {
                     "input[style*=\"--nv-placeholder-color\"]::placeholder,textarea[style*=\"--nv-placeholder-color\"]::placeholder{color:var(--nv-placeholder-color);opacity:1}",
                 );
             }
+            // The UA gives native controls their own alignment. Restore inheritance
+            // below authored typography, including responsive rules and state styles.
+            if !is_rich(ti) {
+                out.push_base_class_rule("nv-ti", "text-align:inherit;");
+            }
             rich::resolve_rich_style(ti, out);
         }
     }

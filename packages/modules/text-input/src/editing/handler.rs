@@ -190,6 +190,7 @@ impl EditHandler for TextInputEditController {
         let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index.raw());
         let field = FieldText::for_navigation(&mut st, ctx, node, visual_rect);
         let (range, drags) = clicked(field.value, field.hit(x, y), click_count);
+        st.scroll_x = field.scroll_after(range.end);
         st.focus.selection_anchor = range.start;
         st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(range.end);
         st.dragging_node = drags.then_some(node);
@@ -225,7 +226,9 @@ impl EditHandler for TextInputEditController {
             return None;
         }
         let visual_rect = visual_rect?;
-        let clamped = FieldText::for_navigation(&mut st, ctx, node, visual_rect).hit(x, y);
+        let field = FieldText::for_navigation(&mut st, ctx, node, visual_rect);
+        let clamped = field.hit(x, y);
+        st.scroll_x = field.scroll_after(clamped);
         if clamped == st.focus.caret_byte_index.raw() {
             return None;
         }
@@ -323,7 +326,7 @@ impl EditHandler for TextInputEditController {
                 }
                 st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(caret);
                 st.focus.selection_anchor = anchor;
-                st.bump_focus_gen();
+                st.finish_edit(ctx, node);
                 ctx.events.push_selection_change(
                     ctx.surface_id,
                     node,

@@ -4,6 +4,7 @@
 
 mod axes;
 mod buffer;
+mod marks;
 pub use axes::{FontAxes, variation_key};
 pub use buffer::ShapedText;
 
@@ -210,6 +211,9 @@ impl Variations {
                     let n = self.glyphs.len();
                     word.glyphs.splice(i..end, self.glyphs.drain(..));
                     i += n;
+                }
+                if span.level.is_rtl() {
+                    marks::attach(fs, &mut word.glyphs);
                 }
             }
         }

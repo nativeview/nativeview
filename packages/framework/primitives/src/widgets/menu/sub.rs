@@ -267,14 +267,13 @@ impl MenuLevel {
     }
 
     #[cfg(feature = "overlays")]
-    pub fn on_item_down(&self, pointer_id: u32, hover: PendingSubHover) -> bool {
+    pub fn on_item_down(&self, pointer_id: u32, hover: PendingSubHover) {
         if !self.corridor.is_active() {
-            return false;
+            return;
         }
         let _ = self.corridor.on_pointer_down(pointer_id);
         self.pending.borrow_mut().take();
         self.commit(hover);
-        true
     }
 
     #[cfg(feature = "overlays")]
@@ -474,7 +473,7 @@ pub fn attach_leaf_corridor_modifiers(mods: &mut ModifierList) {
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerDown,
             listener: Rc::new(move |cx| {
-                let _ = lvl.on_item_down(
+                lvl.on_item_down(
                     cx.event().pointer_id(),
                     PendingSubHover {
                         submenu_id: None,

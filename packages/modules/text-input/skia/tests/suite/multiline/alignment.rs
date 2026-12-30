@@ -4,7 +4,7 @@ use super::*;
 use nativeview_tables::tables::{Direction, TextAlign};
 
 impl Field {
-    fn align(&mut self, align: TextAlign, direction: Direction) {
+    pub(super) fn align(&mut self, align: TextAlign, direction: Direction) {
         let mut changes = ChangeSet::default();
         let mut tx = self.store.tx();
         tx.edit::<Typography>(self.node).text_align(align);

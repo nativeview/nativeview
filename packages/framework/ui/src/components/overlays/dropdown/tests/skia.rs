@@ -1,36 +1,78 @@
 //! Exercise actual cascading menu panels, including the clip and scroll stack of the list.
 
 use nativeview_abi::{
-    ColorRgba, EventBatchBuf, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE, PointerEventInput,
-    SurfaceId, TimestampUs,
+    ColorRgba, EventBatchBuf, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE,
+    NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH, PointerEventInput, SurfaceId, TimestampUs,
 };
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_interop::traits::{Locale, TraitOverrides};
+use nativeview_interop::traits::{Locale, ReducedMotion, TraitOverrides};
 use nativeview_layout::PressOutcome;
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Overflow, OverlayLayer, Visual};
 
-use nativeview_view::{ReactiveSurface, TraitScope, view};
+use nativeview_primitives::PresentationPolicy;
+use nativeview_view::{AnyView, ReactiveSurface, TraitScope, view};
 
-use crate::prelude::{DropdownMenu, MenuItem, Theme, ThemeProvider, TypedStyle};
+use crate::prelude::{ContextMenu, DropdownMenu, MenuItem, Theme, ThemeProvider, TypedStyle};
 
 #[test]
 fn dropdown_submenus_paint_and_hit_outside_the_root_list() {
-    exercise_menu(false, false);
+    exercise_menu(false, false, false, Activation::Hover);
 }
 
 #[test]
 fn dropdown_submenus_track_scroll_and_dismiss_only_levels_above_the_press() {
-    exercise_menu(true, false);
+    exercise_menu(false, true, false, Activation::Hover);
 }
 
 #[test]
 fn dropdown_submenus_open_on_the_left_in_rtl() {
-    exercise_menu(false, true);
+    exercise_menu(false, false, true, Activation::Hover);
 }
 
-fn exercise_menu(scroll: bool, rtl: bool) {
+#[test]
+fn context_menu_cascades_through_a_rounded_scroll_panel() {
+    for rtl in [false, true] {
+        exercise_menu(true, false, rtl, Activation::Hover);
+        exercise_menu(true, true, rtl, Activation::Hover);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Activation {
+    Hover,
+    HoverPress,
+    Touch,
+    Click,
+    Pen,
+}
+
+#[test]
+fn dropdown_touch_enter_waits_for_the_press() {
+    exercise_menu(false, false, false, Activation::Touch);
+}
+
+#[test]
+fn context_menu_touch_enter_waits_for_the_press() {
+    exercise_menu(true, false, false, Activation::Touch);
+}
+
+#[test]
+fn dropdown_press_keeps_a_hovered_trigger_open() {
+    exercise_menu(false, false, false, Activation::HoverPress);
+}
+
+#[test]
+fn context_menu_and_dropdown_open_on_mouse_press_or_pen_hover() {
+    for context in [false, true] {
+        for activation in [Activation::Click, Activation::Pen, Activation::HoverPress] {
+            exercise_menu(context, false, false, activation);
+        }
+    }
+}
+
+fn exercise_menu(context: bool, scroll: bool, rtl: bool, activation: Activation) {
     let picked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let log = picked.clone();
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
@@ -51,17 +93,35 @@ fn exercise_menu(scroll: bool, rtl: bool) {
         let locale = Locale::new(if rtl { "ar" } else { "en-US" });
         let left = if rtl { 560.0 } else { 24.0 };
         let log = log.clone();
+        let widget = if context {
+            AnyView::new(view! {
+                ContextMenu(
+                    test_id: "file", items: items, presentation: PresentationPolicy::CUSTOM,
+                    viewport: crate::positioning::Viewport::new(800.0,480.0),
+                    on_select: move |item: String| log.borrow_mut().push(item),
+                ) { "File" }
+            })
+        } else {
+            AnyView::new(view! {
+                DropdownMenu(
+                    open: true, test_id: "file", trigger_label: "File", items: items,
+                    on_select: move |item: String| log.borrow_mut().push(item),
+                )
+            })
+        };
         let menu = view! {
             ThemeProvider(theme: Theme::LIGHT) {
                 Node(style: TypedStyle::col().padding(24.0).padding_left(left)) {
-                    DropdownMenu(
-                        open: true, test_id: "file", trigger_label: "File", items: items,
-                        on_select: move |item: String| log.borrow_mut().push(item),
-                    )
+                    {widget}
                 }
             }
         };
-        TraitScope::new(TraitOverrides::new().with::<Locale>(locale), menu)
+        TraitScope::new(
+            TraitOverrides::new()
+                .with::<Locale>(locale)
+                .with::<ReducedMotion>(true),
+            menu,
+        )
     });
     let mut skia = SkiaBackend::new();
     skia.set_viewport(
@@ -75,6 +135,24 @@ fn exercise_menu(scroll: bool, rtl: bool) {
     surface
         .commit_to(FrameId(1), &mut skia)
         .expect("menu layout");
+    if context {
+        let trigger = surface
+            .store()
+            .find_by_test_id("file-trigger")
+            .expect("context trigger");
+        let mut events = EventBatchBuf::new();
+        events.push_context_menu(
+            SurfaceId::ROOT,
+            trigger,
+            TimestampUs(100),
+            if rtl { 550.0 } else { 30.0 },
+            35.0,
+        );
+        surface.dispatch_events(events.as_validated());
+        surface
+            .commit_to(FrameId(2), &mut skia)
+            .expect("context menu");
+    }
     let root = surface
         .store()
         .find_by_test_id("file-menu")
@@ -89,7 +167,14 @@ fn exercise_menu(scroll: bool, rtl: bool) {
         .try_row::<Visual>(root)
         .expect("rounded panel");
     assert!(visual.border_radius() > 0.0);
-    assert_eq!(visual.overflow_y(), Overflow::Hidden);
+    assert_eq!(
+        visual.overflow_y(),
+        if context {
+            Overflow::Auto
+        } else {
+            Overflow::Hidden
+        }
+    );
     if scroll {
         assert_eq!(
             skia.set_scroll_offset(surface.store(), list, 0.0, 10.0).1,
@@ -107,22 +192,64 @@ fn exercise_menu(scroll: bool, rtl: bool) {
         let a = skia
             .visual_rect_of(surface.store(), anchor)
             .expect("menu layout");
+        let (x, y) = (a.x + a.width * 0.5, a.y + a.height * 0.5);
         let mut events = EventBatchBuf::new();
-        events.push_pointer(PointerEventInput {
-            pointer_type: NV_POINTER_TYPE_MOUSE,
-            ..PointerEventInput::at(
-                SurfaceId::ROOT,
-                anchor,
-                TimestampUs(frame * 1000),
-                InteractionEvent::PointerEnter,
-                a.x + a.width * 0.5,
-                a.y + a.height * 0.5,
-            )
-        });
-        surface.dispatch_events(events.as_validated());
-        surface
-            .commit_to(FrameId(frame), &mut skia)
-            .expect("menu layout");
+        let pointer_type = match activation {
+            Activation::Touch => NV_POINTER_TYPE_TOUCH,
+            Activation::Pen => NV_POINTER_TYPE_PEN,
+            _ => NV_POINTER_TYPE_MOUSE,
+        };
+        let time = frame * 1000;
+        if activation != Activation::Click {
+            events.push_pointer(PointerEventInput {
+                pointer_type,
+                ..PointerEventInput::at(
+                    SurfaceId::ROOT,
+                    anchor,
+                    TimestampUs(time),
+                    InteractionEvent::PointerEnter,
+                    x,
+                    y,
+                )
+            });
+            surface.dispatch_events(events.as_validated());
+            surface
+                .commit_to(FrameId(frame * 2), &mut skia)
+                .expect("enter");
+            let mounted = surface
+                .store()
+                .find_by_test_id(&format!("file-item-{item}"))
+                .is_some();
+            assert_eq!(
+                mounted,
+                activation != Activation::Touch,
+                "touch must wait for activation"
+            );
+        }
+        if matches!(
+            activation,
+            Activation::Click | Activation::Touch | Activation::HoverPress
+        ) {
+            let mut press = EventBatchBuf::new();
+            for event in [InteractionEvent::PointerDown, InteractionEvent::PointerUp] {
+                press.push_pointer(PointerEventInput {
+                    pointer_type,
+                    ..PointerEventInput::at(
+                        SurfaceId::ROOT,
+                        anchor,
+                        TimestampUs(time + 1),
+                        event,
+                        x,
+                        y,
+                    )
+                });
+            }
+            press.push_press(SurfaceId::ROOT, anchor, TimestampUs(time + 2), x, y);
+            surface.dispatch_events(press.as_validated());
+            surface
+                .commit_to(FrameId(frame * 2 + 1), &mut skia)
+                .expect("press");
+        }
         let store = surface.store();
         let parent = skia
             .visual_rect_of(store, store.find_by_test_id(panel).expect("menu node"))
@@ -152,6 +279,22 @@ fn exercise_menu(scroll: bool, rtl: bool) {
         let submenu = *layers.last().expect("topmost submenu");
         assert_eq!(submenu.layer, OverlayLayer::Menu);
         assert_eq!(submenu.anchor, anchor);
+        #[cfg(feature = "web-html")]
+        {
+            use nativeview_web_html::{HtmlInvoker, HtmlSemantics, PopoverAction, SemanticElement};
+            let semantics = store
+                .try_row::<HtmlSemantics>(anchor)
+                .expect("submenu button");
+            assert_eq!(semantics.element(), Some(SemanticElement::Button));
+            assert_eq!(semantics.popover_action(), Some(PopoverAction::Show));
+            let invoker = store
+                .try_row::<HtmlInvoker>(anchor)
+                .expect("popover invoker");
+            let id = store
+                .try_row::<nativeview_tables::tables::DebugId>(submenu.node)
+                .expect("panel id");
+            assert_eq!(invoker.popover_target(), id.id());
+        }
         assert!(submenu.light_dismiss && submenu.close_on_escape);
         assert!(submenu.backdrop().is_none());
         assert!((submenu.origin_y - a.y).abs() <= 1.0, "{a:?} {submenu:?}");
@@ -222,7 +365,7 @@ fn exercise_menu(scroll: bool, rtl: bool) {
     );
     surface.dispatch_events(events.as_validated());
     surface
-        .commit_to(FrameId(4), &mut skia)
+        .commit_to(FrameId(8), &mut skia)
         .expect("menu layout");
     assert_eq!(skia.layout_tree().scene().open_overlays().len(), 2);
     assert!(surface.store().find_by_test_id("file-item-png").is_none());

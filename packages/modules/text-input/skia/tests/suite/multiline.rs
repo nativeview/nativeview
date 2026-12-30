@@ -13,6 +13,7 @@ use nativeview_text_input::{TextInput, TextInputSpan, TextInputSpanFlags, TextIn
 use nativeview_text_input_skia::TextInputSkiaSystem;
 
 mod alignment;
+mod viewport;
 
 const SHIFT: EventFlags = EventFlags::MOD_SHIFT;
 const NONE: EventFlags = EventFlags::EMPTY;

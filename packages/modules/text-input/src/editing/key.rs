@@ -53,7 +53,6 @@ pub(crate) fn caret_after(
     let (font_size, font_weight) = resolved_typography(ctx.store, node);
     let field = FieldText::for_navigation(st, ctx, node, visual_rect);
     let current = field.value;
-    let mut next_goal = None;
     let next = match (step, selection) {
         // Without Shift, an arrow first leaves the selection at its edge.
         (CaretStep::Left, Some((start, _))) if !extend => start,
@@ -82,14 +81,15 @@ pub(crate) fn caret_after(
                 Some((start, end)) if !extend => if down { end } else { start },
                 _ => caret,
             };
-            let x = goal_x.unwrap_or_else(|| field.caret(from).x);
-            next_goal = Some(x);
-                                return (field.next_line(from, down, x), next_goal)
+            let x = goal_x.unwrap_or_else(|| field.goal_x(from));
+            return (field.next_line(from, down, x), Some(x));
         }
         (CaretStep::TextStart, _) => 0,
         (CaretStep::TextEnd, _) => current.len(),
     };
-    (Some(clamp_grapheme_boundary(current, next)), next_goal)
+    let next = clamp_grapheme_boundary(current, next);
+    st.scroll_x = field.scroll_after(next);
+    (Some(next), None)
 }
 
 pub(crate) fn handle_key_inner(
@@ -208,7 +208,7 @@ pub(crate) fn handle_key_inner(
             }
             st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(end);
             st.focus.selection_anchor = 0;
-            st.bump_focus_gen();
+            st.finish_edit(ctx, node);
             emit_selection(st, ctx, node);
             EditKeyOutcome::Consumed {
                 visual_changed: true,

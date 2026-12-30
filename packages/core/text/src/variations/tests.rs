@@ -113,6 +113,41 @@ fn a_weight_change_inside_an_rtl_word_keeps_cluster_order_in_both_paragraph_dire
 }
 
 #[test]
+fn rtl_combining_marks_stay_with_their_base_across_font_runs() {
+    use nativeview_layout::{StyledRange, TextStyle};
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    for text in ["שָׁלוֹם", "سَلَام", "abc שָׁלוֹם", "abc سَلَام"] {
+        let start = if text.starts_with("abc ") { 4 } else { 0 };
+        let end = start + if text[start..].starts_with('ש') { 6 } else { 4 };
+        let bold = [StyledRange { start, end, font_weight: 800, italic: false, monospace: false }];
+        for ranges in [&[][..], &bold[..]] {
+            engine.with_shaped_text(text, &TextStyle::sized(40.0), ranges, None, |buffer| {
+                let run = buffer.layout_runs().next().expect("marked word");
+                // Some Arabic fonts assign an advance to the vowel too. Both ink
+                // origins must stay inside the advance of the same shaped cluster.
+                let mut count = 0;
+                for cluster in run.glyphs.chunk_by(|a, b| a.start == b.start) {
+                    if cluster[0].start < start {
+                        continue;
+                    }
+                    count += 1;
+                    let min = cluster.iter().map(|g| g.x).fold(f32::INFINITY, f32::min);
+                    let max = cluster.iter().map(|g| g.x + g.w).fold(f32::NEG_INFINITY, f32::max);
+                    for g in cluster {
+                        let x = g.x + g.x_offset * g.font_size;
+                        assert!(x >= min - 0.5 && x <= max + 0.5, "{text} {ranges:?} at {x}: {cluster:?}");
+                    }
+                }
+                assert!(count >= 2, "{text} should have several distinct clusters");
+            });
+        }
+    }
+}
+
+#[test]
 fn a_static_tab_uses_the_updated_variable_run_advance() {
     let engine = inter();
     engine.load_font_bytes(crate::tests::build_minimal_test_ttf(

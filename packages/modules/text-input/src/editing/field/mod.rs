@@ -47,22 +47,33 @@ pub struct FieldText<'a> {
 }
 
 impl<'a> FieldText<'a> {
-    // Record the viewport before moving the caret. As long as its new position stays
-    // visible, a click, drag or arrow key should leave the glyphs under the pointer.
+    // Every focused layout, including paint, queries and edits, starts with the viewport
+    // resolved by the previous one. An unfocused field never changes that viewport.
+    pub(super) fn tracked(
+        store: &'a NodeStore,
+        measurer: &dyn TextMeasurer,
+        node: NodeId,
+        rect: LayoutRect,
+        state: &'a TextFocusState,
+        scroll_x: &mut f32,
+    ) -> Self {
+        let focused = state.focused_node == Some(node);
+        let value = super::effective_value_str_parts(state, store, node).unwrap_or_default();
+        let focus = focused.then_some((state, *scroll_x));
+        let field = Self::new(store, measurer, node, rect, value, focus);
+        if focused {
+            *scroll_x = field.scroll.0;
+        }
+        field
+    }
+
     pub(super) fn for_navigation(
         st: &'a mut super::TextInputEditState,
         ctx: &EditCtx<'a>,
         node: NodeId,
         rect: LayoutRect,
     ) -> Self {
-        let focused = st.focus.focused_node == Some(node);
-        let value = super::effective_value_str_parts(&st.focus, ctx.store, node).unwrap_or_default();
-        let focus = focused.then_some((&st.focus, st.scroll_x));
-        let field = Self::new(ctx.store, ctx.text_measurer, node, rect, value, focus);
-        if focused {
-            st.scroll_x = field.scroll.0;
-        }
-        field
+        Self::tracked(ctx.store, ctx.text_measurer, node, rect, &st.focus, &mut st.scroll_x)
     }
 
     /// Lays out the field `node` showing `value`. `focus` is the editing state when the field has
@@ -143,6 +154,10 @@ impl<'a> FieldText<'a> {
         };
         if let Some(caret) = caret {
             out.scroll_to(caret, previous_x);
+        } else if rtl && !multiline && !out.layout.cells
+            && let Some(line) = out.layout.lines.first()
+        {
+            out.scroll.0 = (out.line_placement(line).1 - rect.width).max(0.0);
         }
         out
     }
@@ -217,6 +232,12 @@ impl<'a> FieldText<'a> {
             }
             self.scroll.0 = sx;
         }
+    }
+
+    // Navigation does not change shaping. Reuse this layout for the new insertion point.
+    pub(super) fn scroll_after(mut self, caret: usize) -> f32 {
+        self.scroll_to(caret, self.scroll.0);
+        self.scroll.0
     }
 
     /// Lays out the hint as plain text in the same box. It never inherits value spans,
@@ -327,7 +348,7 @@ impl<'a> FieldText<'a> {
             match self.style.text_align {
                 TextAlign::Center => free * 0.5,
                 TextAlign::Right => free,
-                TextAlign::Start if self.rtl => free,
+                TextAlign::Start | TextAlign::Justify if self.rtl => free,
                 TextAlign::End if !self.rtl => free,
                 _ => 0.0,
             }
@@ -349,37 +370,52 @@ impl<'a> FieldText<'a> {
         self.layout.lines.get(index).map_or(0.0, |line| self.line_placement(line).0)
     }
 
-    // Multiple selection fragments can share a bidi line. Measure its extent only once.
-    fn place_boxes(&self, boxes: &mut [CaretRect]) {
+    fn place_boxes(&self, range: Range<usize>, boxes: &mut [CaretRect]) {
         let (ox, oy) = self.origin();
-        let mut last = None;
-        let mut shift = 0.0;
-        let mut blank = false;
-        for b in boxes {
-            if last != Some(b.y) {
-                last = Some(b.y);
-                let index = self.line_at_y(b.y);
-                shift = self.line_shift(index);
-                blank = self.layout.lines.get(index).is_some_and(|l| l.start == l.end);
+        // The layout emits one group of fragments per selected line, in line order.
+        // Match by index. Multiplying a fractional line height by n and adding it
+        // n times can give different edges even when the lines touch.
+        let first = self.layout.line_at(range.start);
+        let selected = self.layout.lines.iter().skip(first)
+            .take_while(|line| line.start < range.end)
+            .filter(|line| {
+                if line.start == line.end {
+                    return range.start <= line.start;
+                }
+                self.layout.clusters[line.clusters.clone()].iter()
+                    .any(|c| c.start.max(range.start) < c.end.min(range.end))
+            });
+        for (line, fragments) in selected.zip(boxes.chunk_by_mut(|a, b| a.y == b.y)) {
+            let shift = self.line_placement(line).0;
+            for b in fragments {
+                b.x += shift;
+                if line.start == line.end {
+                    // A selected blank line has a synthetic marker with no glyph advance.
+                    b.x = b.x.min((self.rect.width - b.width).max(0.0));
+                }
+                b.x += ox;
+                b.y += oy;
             }
-            b.x += shift;
-            if blank {
-                // A selected blank line has a synthetic marker with no glyph advance.
-                b.x = b.x.min((self.rect.width - b.width).max(0.0));
-            }
-            b.x += ox;
-            b.y += oy;
         }
     }
 
-    fn caret_in(&self, shown: usize) -> LayoutRect {
+    fn insertion(&self, shown: usize) -> LayoutRect {
         let c = self.layout.caret(&self.shown, shown);
         let cw = self.cell_width.unwrap_or(CARET_WIDTH).min(self.rect.width);
         let x = c.x + self.line_shift(self.layout.line_at(shown));
-        let mut rect = self.placed(x, c.y, cw, c.height);
+        self.placed(x, c.y, cw, c.height)
+    }
+
+    /// The insertion edge, before fitting the painted bar into the viewport.
+    pub(super) fn goal_x(&self, offset: usize) -> f32 {
+        self.insertion(self.resolved_caret_shown(offset)).x
+    }
+
+    fn caret_in(&self, shown: usize) -> LayoutRect {
+        let mut rect = self.insertion(shown);
         let right = self.rect.x + self.rect.width;
         if rect.x <= right + f32::EPSILON * right.abs() {
-            rect.x = rect.x.min(right - cw);
+            rect.x = rect.x.min(right - rect.width);
         }
         rect
     }
@@ -400,8 +436,8 @@ impl<'a> FieldText<'a> {
 
     fn boxes_in(&self, shown: Range<usize>) -> Vec<LayoutRect> {
         let (left, right) = (self.rect.x, self.rect.x + self.rect.width);
-        let mut boxes = self.layout.boxes(&self.shown, shown);
-        self.place_boxes(&mut boxes);
+        let mut boxes = self.layout.boxes(&self.shown, shown.clone());
+        self.place_boxes(shown, &mut boxes);
         boxes.into_iter()
             .filter_map(|b| {
                 let mut b = LayoutRect { x: b.x, y: b.y, width: b.width, height: b.height };

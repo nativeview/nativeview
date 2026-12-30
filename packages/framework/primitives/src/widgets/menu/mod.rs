@@ -3,6 +3,7 @@
 //! [`crate::hover_corridor::HoverCorridor`] support for cascading submenus.
 
 mod cascade;
+pub(crate) mod panel;
 mod sub;
 mod sub_kbd;
 

@@ -108,14 +108,26 @@ pub struct FieldFocus {
     pub caret: bool,
     /// Whether it is the focused control itself, not a region around it.
     pub ring: bool,
-    /// Last horizontal scroll offset of the focused field, in logical points.
-    pub scroll_x: f32,
 }
 
 impl TextInputEditState {
     #[inline]
     pub(crate) fn bump_focus_gen(&mut self) {
         self.focus_gen = self.focus_gen.wrapping_add(1).max(1);
+    }
+
+    #[inline]
+    pub(super) fn finish_edit(&mut self, ctx: &nativeview_layout::EditCtx<'_>, node: NodeId) {
+        self.bump_focus_gen();
+        // Text and composition changes need fresh advances. A host without geometry
+        // yet resolves the viewport on the first subsequent layout instead.
+        if self.focus.focused_node == Some(node)
+            && !geometry::is_multiline_node(ctx.store, node)
+            && ctx.text_measurer.cell_grid_size().is_none()
+            && let Some(rect) = (ctx.rect_of)(node)
+        {
+            FieldText::for_navigation(self, ctx, node, rect);
+        }
     }
 
     #[inline]
@@ -213,9 +225,8 @@ impl TextInputEditController {
         let st = self.lock_state();
         let caret = st.focus.focused_node == Some(node);
         let ring = caret && st.region.node.is_none();
-        let scroll_x = if caret { st.scroll_x } else { 0.0 };
         let Some(range) = st.region.selected_in(node) else {
-            return FieldFocus { state: st.focus.clone(), caret, ring, scroll_x };
+            return FieldFocus { state: st.focus.clone(), caret, ring };
         };
         let mut state = if caret { st.focus.clone() } else { TextFocusState::default() };
         state.focused_node = Some(node);
@@ -226,7 +237,7 @@ impl TextInputEditController {
         };
         state.selection_anchor = anchor;
         state.caret_byte_index = nativeview_engine::editing::CaretByteIndex(caret_idx);
-        FieldFocus { state, caret, ring, scroll_x }
+        FieldFocus { state, caret, ring }
     }
 
     /// Returns a non-zero paint cache invalidation key when `node` is focused, else `0`.
@@ -260,10 +271,33 @@ impl TextInputEditController {
         visual_rect: LayoutRect,
         read: impl FnOnce(&FieldText<'_>) -> R,
     ) -> Option<R> {
-        let st = self.lock_state();
-        let value = effective_value_str(&st, store, node)?;
-        let focus = (st.focus.focused_node == Some(node)).then_some((&st.focus, st.scroll_x));
-        Some(read(&FieldText::new(store, measurer, node, visual_rect, value, focus)))
+        if !is_text_input_node(store, node) {
+            return None;
+        }
+        let mut st = self.lock_state();
+        let state = &mut *st;
+        let field = FieldText::tracked(store, measurer, node, visual_rect, &state.focus, &mut state.scroll_x);
+        Some(read(&field))
+    }
+
+    /// Lay out the focus snapshot used to record a field. A region can show a selection
+    /// in several fields, but only its live caret owns the viewport.
+    pub fn field_for_paint<'a>(
+        &self,
+        store: &'a NodeStore,
+        measurer: &dyn TextMeasurer,
+        node: NodeId,
+        rect: LayoutRect,
+        focus: &'a FieldFocus,
+    ) -> FieldText<'a> {
+        if focus.caret {
+            let mut st = self.lock_state();
+            if st.focus.focused_node == Some(node) {
+                return FieldText::tracked(store, measurer, node, rect, &focus.state, &mut st.scroll_x);
+            }
+        }
+        let mut detached = 0.0;
+        FieldText::tracked(store, measurer, node, rect, &focus.state, &mut detached)
     }
 
     /// Computes the surface-space bounding rectangle of `query` on `node` (live caret/selection or
@@ -300,9 +334,10 @@ impl TextInputEditController {
             crate::TextRectQuery::Range { start, end } => (start as usize)..(end as usize),
         };
         let state = &mut *st;
-        let value = effective_value_str_parts(&state.focus, store, node)?;
-        let focus = focused.then_some((&state.focus, state.scroll_x));
-        let field = FieldText::new(store, measurer, node, visual_rect, value, focus);
+        if !is_text_input_node(store, node) {
+            return None;
+        }
+        let field = FieldText::tracked(store, measurer, node, visual_rect, &state.focus, &mut state.scroll_x);
         Some(field.selection_rect_with_scratch(
             range,
             live_composing,
@@ -405,7 +440,6 @@ impl TextInputEditController {
                 let Some(value) = effective_value_str_parts(focus_ref, store, node) else {
                     return;
                 };
-                let focus = is_focused.then_some((focus_ref, st.scroll_x));
                 let range = match query {
                     crate::TextRectQuery::LiveSelection => {
                         if is_focused {
@@ -422,7 +456,7 @@ impl TextInputEditController {
                     crate::TextRectQuery::Caret(off) => (off as usize)..(off as usize),
                     crate::TextRectQuery::Range { start, end } => (start as usize)..(end as usize),
                 };
-                let field = FieldText::new(store, text_measurer, node, visual_rect, value, focus);
+                let field = FieldText::tracked(store, text_measurer, node, visual_rect, focus_ref, &mut st.scroll_x);
                 field.selection_rect_with_scratch(
                     range,
                     live_composing,

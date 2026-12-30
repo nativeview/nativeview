@@ -121,13 +121,13 @@ impl<'a> FieldText<'a> {
         let vp_right = vp.x + vp.width;
         let vp_bottom = vp.y + vp.height;
         boxes_scratch.clear();
-        self.layout.boxes_into(&self.shown, shown_range, boxes_scratch);
+        self.layout.boxes_into(&self.shown, shown_range.clone(), boxes_scratch);
         let mut min_x = f32::INFINITY;
         let mut min_y = f32::INFINITY;
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         let mut clipped = false;
-        self.place_boxes(boxes_scratch);
+        self.place_boxes(shown_range, boxes_scratch);
         for &placed in boxes_scratch.iter() {
             let r_end = placed.x + placed.width;
             let r_bot = placed.y + placed.height;
