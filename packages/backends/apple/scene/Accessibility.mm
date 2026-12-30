@@ -16,9 +16,35 @@
 /// A line of a tree, as VoiceOver finds it. UIKit hides everything inside of an element, and such a line can have controls
 /// inside. So its view is a container, and lists this before the controls (`-accessibilityElements`).
 @interface NvTreeItemElement : UIAccessibilityElement
+/// Makes the line the parent of these controls, and no longer that of others it has listed before.
+- (void)nvList:(NSArray<UIView *> *)controls;
 @end
 
-@implementation NvTreeItemElement
+/// Who VoiceOver takes for the parent of `view`; `nil` for the view it is in. iOS sets this for whatever an element lists and
+/// never takes it back. Views are used again: a line that is in what was its checkbox before would be above and below itself,
+/// and VoiceOver would look for its parents for ever.
+static void nv_set_accessibility_parent(UIView *view, UIView *_Nullable parent) {
+  if ([view respondsToSelector:@selector(setAccessibilityContainer:)]) {
+    [(UIAccessibilityElement *)view setAccessibilityContainer:parent];
+  }
+}
+
+@implementation NvTreeItemElement {
+  NSHashTable<UIView *> *_listed;
+}
+
+- (void)nvList:(NSArray<UIView *> *)controls {
+  UIView *line = self.accessibilityContainer;
+  for (UIView *view in _listed) {
+    if ([(UIAccessibilityElement *)view accessibilityContainer] == line) nv_set_accessibility_parent(view, nil);
+  }
+  _listed = controls.count > 0u ? [NSHashTable weakObjectsHashTable] : nil;
+  for (UIView *view in controls) {
+    [_listed addObject:view];
+    nv_set_accessibility_parent(view, line);
+  }
+}
+
 - (CGRect)accessibilityFrame {
   UIView *line = self.accessibilityContainer;
   return line != nil ? UIAccessibilityConvertFrameToScreenCoordinates(line.bounds, line) : CGRectZero;
@@ -169,15 +195,30 @@ std::string format_uikit_item_value(const NodeSemantics &sem, std::string_view c
   return out;
 }
 
+#if !TARGET_OS_OSX
+/// The view is no line of a tree any more.
+static void drop_tree_item(NvAppliedAccessibility *applied) {
+  [applied->treeItem nvList:@[]];
+  applied->treeItem = nil;
+}
+#endif
+
 void clear_node_accessibility_cache(NvPlatformView *_Nullable view) {
   if (view == nil) return;
-  if (objc_getAssociatedObject(view, &kNvAppliedA11yKey) != nil) {
-    objc_setAssociatedObject(view, &kNvAppliedA11yKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  }
+  NvAppliedAccessibility *applied =
+      static_cast<NvAppliedAccessibility *>(objc_getAssociatedObject(view, &kNvAppliedA11yKey));
+  if (applied == nil) return;
+#if !TARGET_OS_OSX
+  drop_tree_item(applied);
+#endif
+  objc_setAssociatedObject(view, &kNvAppliedA11yKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 void reset_node_accessibility_for_recycle(NvPlatformView *_Nullable view) {
   if (view == nil) return;
+#if !TARGET_OS_OSX
+  nv_set_accessibility_parent(view, nil);
+#endif
   if (objc_getAssociatedObject(view, &kNvAppliedA11yKey) == nil) return;
 #if TARGET_OS_OSX
   view.accessibilityElement = NO;
@@ -204,7 +245,7 @@ void reset_node_accessibility_for_recycle(NvPlatformView *_Nullable view) {
   if (![view isKindOfClass:[UIControl class]]) view.accessibilityValue = nil;
   view.accessibilityTraits = UIAccessibilityTraitNone;
 #endif
-  objc_setAssociatedObject(view, &kNvAppliedA11yKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+  clear_node_accessibility_cache(view);
 }
 
 void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSemantics &sem) {
@@ -335,7 +376,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     view.accessibilityTraits = UIAccessibilityTraitNone;
     a11yTarget = cached->treeItem;
   } else {
-    cached->treeItem = nil;
+    drop_tree_item(cached);
   }
   a11yTarget.isAccessibilityElement = isUiKitElement;
   if (a11yTarget == view) {
@@ -458,6 +499,7 @@ void apply_node_accessibility(NvPlatformView *view, NodeKind kind, const NodeSem
     const CGFloat by = is_rtl ? CGRectGetMaxX(other) - CGRectGetMaxX(one) : CGRectGetMinX(one) - CGRectGetMinX(other);
     return by < 0.0 ? NSOrderedAscending : by > 0.0 ? NSOrderedDescending : NSOrderedSame;
   }];
+  [applied->treeItem nvList:elements];
   [elements insertObject:applied->treeItem atIndex:0u];
   return elements;
 }

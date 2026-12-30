@@ -56,6 +56,9 @@ NSString *labels(UIView *view) {
   return [all componentsJoinedByString:@"|"];
 }
 
+/// Who iOS takes for the parent of this view.
+NSObject *_Nullable parent_of(NSObject *view) { return [(UIAccessibilityElement *)view accessibilityContainer]; }
+
 }  // namespace
 
 bool run_accessibility_probe(UIWindow *window, std::string &outFailReason) {
@@ -158,6 +161,61 @@ bool run_accessibility_probe(UIWindow *window, std::string &outFailReason) {
   nv::apple::apply_node_accessibility(line, NodeKind::Container, lineSem);
   nv::apple::reset_node_accessibility_for_recycle(line);
   says(line, @"Delete|Harbour|Signed", @"a line that is used again");
+
+  // iOS remembers which line has listed a view, and VoiceOver goes on in that line. Views are used again, and then it must not
+  // remember: a line that is in what was its checkbox before would be above and below itself, and who asks for its parents
+  // would never come back.
+  const auto put_line = [&](CGRect frame) { return put(tree, frame, semantics(A11yRole::TreeItem, "Lumen, 72 euros")); };
+  const auto put_box = [&](UIView *in) { return put(put(in, in.bounds, semantics(A11yRole::Group, "")), CGRectMake(0, 0, 40, 40), semantics(A11yRole::CheckBox, "Signed")); };
+  // What iOS does when somebody listens.
+  const auto listen = [](UIView *view) {
+    for (NSInteger i = 0; i < view.accessibilityElementCount; ++i) (void)[view accessibilityElementAtIndex:i];
+  };
+  const auto way_up_ends = [](NSObject *from) {
+    size_t steps = 0u;
+    for (NSObject *next = from; next != nil && steps < 100u; ++steps) next = parent_of(next);
+    return steps < 100u;
+  };
+  const auto take_out = [](UIView *view) { [view removeFromSuperview]; nv::apple::reset_node_accessibility_for_recycle(view); };
+  UIView *one = put_line(CGRectMake(0, 0, 300, 60)), *other = put_line(CGRectMake(0, 60, 300, 60));
+  UIView *box = put_box(one), *group = box.superview;
+  listen(one);
+  expect(parent_of(box) == one, @"the line is the parent of its checkbox");
+  take_out(one);
+  expect(parent_of(box) == group, @"a line that is used again is no parent any more");
+  [tree addSubview:one];
+  nv::apple::apply_node_accessibility(one, NodeKind::Container, semantics(A11yRole::TreeItem, "Lumen, 72 euros"));
+  listen(one);
+  take_out(one);
+  [tree addSubview:group];
+  [box addSubview:one];
+  expect(way_up_ends(one) && way_up_ends(box), @"a line in what was its checkbox");
+  take_out(one);
+  take_out(group);
+
+  // The checkbox moves to another line, once as it is and once to be used again.
+  [other addSubview:group];
+  listen(other);
+  expect(parent_of(box) == other, @"the parent in another line");
+  take_out(box);
+  expect(parent_of(box) == nil, @"a checkbox that is used again has no parent");
+  [tree addSubview:box];
+  expect(parent_of(box) == tree, @"the parent of what was a checkbox");
+
+  // A field comes and goes while its line stays, and a line can become something else.
+  UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 40, 20)];
+  [group addSubview:field];
+  listen(other);
+  expect(parent_of(field) == other, @"the line is the parent of its field");
+  [tree addSubview:field];
+  listen(other);
+  expect(parent_of(field) == tree, @"the parent of a field that has left its line");
+  [group addSubview:field];
+  listen(other);
+  nv::apple::apply_node_accessibility(other, NodeKind::Container, semantics(A11yRole::Group, ""));
+  expect(parent_of(field) == group, @"the parent in a line that is a group now");
+  [other removeFromSuperview];
+  [box removeFromSuperview];
 
   // A list keeps its rule: an item with controls is a container, one without them an element.
   UIView *list = put(nil, CGRectMake(0, 0, 300, 200), semantics(A11yRole::List, "News"));
