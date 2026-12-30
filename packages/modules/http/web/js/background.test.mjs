@@ -188,6 +188,19 @@ test('immediate cancellation during restore reaches the original registration', 
   assert.deepEqual(sent, []);
 });
 
+test('explicit cancellation of a conflicting restart aborts the caller’s original upload', async () => {
+  const chrome = browser();
+  const { manager, request, info, sent, original } = await pendingReport(chrome);
+  const id = manager.startUpload(1n, { ...request, url: url + '/new' });
+  manager.cancelTransfer(id);
+  await manager.waitForTransfer(id);
+  await settled();
+  assert.equal(original.aborted, true);
+  assert.equal(info(id).state, Cancelled);
+  assert.equal(chrome.calls.length, 1);
+  assert.deepEqual(sent, []);
+});
+
 test('a conflicting restart fails and leaves the original transfer visible and cancellable', async () => {
   for (const change of [{ url: url + '/elsewhere' }, { method: 'PUT' }, { mode: { tag: 'Foreground' }, url: url + '/page' }]) {
     const chrome = browser();
@@ -591,3 +604,31 @@ test('cancelling a finished background transfer changes nothing', async () => {
   assert.equal(states.at(-1).state, Completed);
   assert.equal(DEC.decode(manager.getDownloadedBytes('dl')), 'content');
 });
+
+for (const stage of ['restore', 'claim', 'submit', 'concurrent progress']) {
+  test('a registration that disappears before progress is observed settles exactly once during ' + stage, async () => {
+    const chrome = browser();
+    const id = encodeFetchId('app', { transferId: 'stale', url, isUpload: false, destPath: 'stale.bin', expectedSha256: null });
+    const answer = response();
+    const reg = registration(id, { answer: () => answer });
+    let reads = 0;
+    const match = reg.matchAll;
+    reg.matchAll = () => { ++reads; return match(); };
+    if (stage !== 'submit') chrome.regs.set(id, reg);
+    chrome.backgroundFetch.fetch = async () => reg;
+    chrome.backgroundFetch.get = async () => {
+      if (chrome.regs.delete(id)) return reg;
+      if (stage === 'concurrent progress') reg.emit(7, 'success');
+      return stage === 'claim' ? null : undefined;
+    };
+    const { manager, download, info, states } = chrome.page();
+    if (stage === 'claim' || stage === 'submit') await manager.waitForTransfer(download('stale'));
+    else await manager.syncBackgroundTransfers(1n);
+    await manager.waitForTransfer('stale');
+    assert.equal(info('stale').state, Completed);
+    assert.equal(DEC.decode(manager.getDownloadedBytes('stale')), 'content');
+    reg.emit(7, 'success');
+    assert.equal(reads, 1);
+    assert.equal(states.filter((s) => s.state === Completed).length, 1);
+  });
+}

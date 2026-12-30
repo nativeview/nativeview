@@ -63,3 +63,6 @@ export async function backgroundPlans(bg, backgroundId) {
   }
   return plans;
 }
+
+/** @param {string | null} backgroundId @param {string} transferId */
+export const registrationKey = (backgroundId, transferId) => 'nv-http:' + JSON.stringify([backgroundId, transferId]);

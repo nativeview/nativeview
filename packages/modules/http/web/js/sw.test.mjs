@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { browser, replaceBrowserProperty, worker } from './test/browser.mjs';
+import { encodeFetchId } from './plan.js';
+import { browser, registration, replaceBrowserProperty, worker } from './test/browser.mjs';
 import { TransferStateCode } from './transfer.js';
 
 for (const valid of [true, false]) {
@@ -117,4 +118,75 @@ test('a page without BroadcastChannel can read the response and the worker still
   assert.equal(info('offline').state, TransferStateCode.Completed);
   t.mock.timers.tick(5000);
   await held;
+});
+
+test('a pause during submission cannot release a reader that Chrome goes on to accept', webLocks, async (t) => {
+  const chrome = browser();
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const { fetch } = chrome.backgroundFetch;
+  chrome.backgroundFetch.fetch = async (...args) => {
+    const reg = await fetch(...args);
+    entered.resolve(reg);
+    await gate.promise;
+    return reg;
+  };
+  const { manager, info, download } = chrome.page();
+  const id = download('pausing');
+  const reg = await entered.promise;
+  t.after(() => manager.cancelTransfer(id));
+  const pause = assert.rejects(manager.pauseTransfer(id), /cannot pause/);
+  gate.resolve();
+  await pause;
+  let released = false;
+  const lifetime = worker()(reg).then(() => { released = true; });
+  await new Promise(setImmediate);
+  assert.equal(released, false);
+  reg.emit(7, 'success');
+  await lifetime;
+  assert.equal(info(id).state, TransferStateCode.Completed);
+});
+
+for (const finish of ['cancel', 'success']) {
+  test('a stalled post-attachment check cannot block ' + finish, async (t) => {
+    const chrome = browser();
+    const entered = Promise.withResolvers();
+    const gate = Promise.withResolvers();
+    t.after(() => gate.resolve(undefined));
+    const { fetch } = chrome.backgroundFetch;
+    chrome.backgroundFetch.fetch = async (...args) => {
+      const reg = await fetch(...args);
+      chrome.backgroundFetch.get = () => { entered.resolve(reg); return gate.promise; };
+      return reg;
+    };
+    const { manager, download, info } = chrome.page();
+    const id = download('checking');
+    const reg = await entered.promise;
+    let done = false;
+    void manager.waitForTransfer(id).then(() => { done = true; });
+    if (finish === 'cancel') manager.cancelTransfer(id);
+    else reg.emit(7, 'success');
+    await new Promise(setImmediate);
+    assert.equal(info(id).state, finish === 'cancel' ? TransferStateCode.Cancelled : TransferStateCode.Completed);
+    assert.equal(done, true);
+  });
+}
+
+test('closing a session releases a restore reader even when its lookup never replies', webLocks, async (t) => {
+  const chrome = browser();
+  const reg = registration(encodeFetchId('app', {
+    transferId: 'closing', url: 'https://a.test/file', isUpload: false, destPath: 'file.bin', expectedSha256: null,
+  }));
+  chrome.regs.set(reg.id, reg);
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve(undefined));
+  chrome.backgroundFetch.get = () => { entered.resolve(); return gate.promise; };
+  const page = chrome.page();
+  await entered.promise;
+  page.manager.cancelSession(1n);
+  let released = false;
+  void worker()(reg).then(() => { released = true; });
+  await new Promise(setImmediate);
+  assert.equal(released, true);
 });

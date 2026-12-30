@@ -2,6 +2,7 @@
 /** Transfers that the browser carries on its own (Background Fetch). */
 
 import { retainResponse } from './sw.js';
+import { registrationKey } from './plan.js';
 import { checksumProblem } from './foreground.js';
 import { cancelQuiet, checkedUrl } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
@@ -13,7 +14,10 @@ export const isFinished = (state) =>
   state === TransferStateCode.Failed ||
   state === TransferStateCode.Cancelled;
 
-/** @typedef {import('./transfer.js').BackgroundFetchRegistrationLike} BackgroundFetchRegistrationLike */
+/**
+ * @typedef {import('./transfer.js').BackgroundFetchRegistrationLike} BackgroundFetchRegistrationLike
+ * @typedef {(entry: import('./transfer.js').TransferEntry) => Promise<void>} HoldResponse
+ */
 
 /**
  * The record of a new transfer.
@@ -42,13 +46,79 @@ export function newEntry(info, own) {
 }
 
 /**
+ * A finished fetch can no longer be aborted. Only a live registration can
+ * block its replacement. An unreadable store still cannot authorize a POST.
+ * @param {import('./transfer.js').BackgroundFetchManagerLike} bg
+ * @param {BackgroundFetchRegistrationLike} reg
+ * @returns {Promise<string | false>}
+ */
+export async function abortRegistration(bg, reg) {
+  try {
+    if (await reg.abort()) return reg.id;
+  } catch {
+    // As with false, the browser may already have removed the registration.
+  }
+  return (await bg.get(reg.id))?.result === '' ? false : reg.id;
+}
+
+/**
+ * Keep a successful abort's exact browser ID until the opening snapshot expires.
+ * Restarts share the creation key even when the new plan has a different URL.
+ * @param {import('./transfer.js').BrowserTransferManager} manager
+ * @param {bigint} sessionId
+ * @param {string} key
+ * @param {() => Promise<string | false | undefined>} abort
+ */
+export function trackAbort(manager, sessionId, key, abort) {
+  const pending = manager._pendingAborts;
+  const restoring = manager._restores.get(sessionId)?.pending;
+  const done = abort().catch(/** @returns {false} */ () => false);
+  pending.set(key, done);
+  void Promise.allSettled([done, restoring]).then(() => {
+    if (pending.get(key) === done) pending.delete(key);
+  });
+}
+
+/**
+ * Hold the reader through lookup and submission, then hand it to the attached
+ * entry. A pause can interrupt a lookup but cannot undo a submitted fetch.
+ * @template T
+ * @param {string} id
+ * @param {(hold: HoldResponse) => Promise<T>} read
+ * @param {AbortSignal} [signal]
+ */
+export async function withResponse(id, read, signal) {
+  const { release, released } = await retainResponse(id, signal);
+  /** @type {import('./transfer.js').TransferEntry | undefined} */
+  let owner;
+  const interrupt = () => { if (!owner) release(); };
+  signal?.addEventListener('abort', interrupt, { once: true });
+  try {
+    signal?.throwIfAborted();
+    return await read((entry) => {
+      owner = entry;
+      entry.releaseResponse = release;
+      return released;
+    });
+  } finally {
+    signal?.removeEventListener('abort', interrupt);
+    if (!owner?.bgReg || owner.releaseResponse !== release) {
+      if (owner?.releaseResponse === release) owner.releaseResponse = undefined;
+      release();
+    }
+  }
+}
+
+/**
  * Follows a background fetch, and takes over its content when it has succeeded.
  * @param {import('./transfer.js').BrowserTransferManager} manager
  * @param {bigint} sessionId
  * @param {import('./plan.js').BackgroundPlan} plan
+ * @param {import('./transfer.js').BackgroundFetchManagerLike} bg
  * @param {BackgroundFetchRegistrationLike} bgReg
+ * @param {HoldResponse} hold
  */
-export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
+export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold) {
   const { transferId, url, isUpload, destPath, expectedSha256 } = plan;
   const policy = manager.schemePolicy(sessionId);
   const bytes = isUpload ? bgReg.uploaded : bgReg.downloaded;
@@ -70,16 +140,16 @@ export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
   } else {
     Object.assign(entry.info, info);
   }
-  entry.releaseResponse ??= retainResponse(bgReg.id);
+  const released = hold(entry);
   entry.bgReg = bgReg;
 
   const attached = entry;
+  const key = registrationKey(manager.sessions.get(sessionId)?.backgroundId ?? null, transferId);
+  attached.abortBackground = () => trackAbort(manager, sessionId, key, () => abortRegistration(bg, bgReg));
   // The browser goes on reporting after a transfer was cancelled, when another may have its ID.
   const isCurrent = () => manager.transfers.get(transferId) === attached && !isFinished(attached.info.state);
   let settling = false;
   const settle = async () => {
-    if (settling) return;
-    settling = true;
     if (bgReg.result === 'failure') {
       const reason = bgReg.failureReason || 'background fetch failed';
       if (reason === 'aborted') manager._setState(transferId, TransferStateCode.Cancelled);
@@ -118,6 +188,13 @@ export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
     }
   };
 
+  const finish = () => {
+    if (!settling && isCurrent()) {
+      settling = true;
+      attached.donePromise = settle();
+    }
+  };
+
   const onBgProgress = () => {
     if (!isCurrent()) return;
     const currentBytes = isUpload ? Number(bgReg.uploaded ?? 0) : Number(bgReg.downloaded ?? 0);
@@ -126,14 +203,28 @@ export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
       : bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
     const done = bgReg.result !== '';
     manager._recordProgress(transferId, currentBytes, currentTotal, done);
-    if (done && !settling && isCurrent()) attached.donePromise = settle();
+    if (done) finish();
   };
 
   if (typeof bgReg.addEventListener === 'function') {
     bgReg.addEventListener('progress', onBgProgress);
   }
   manager._setState(transferId, state, null, attached.info.errorMessage);
-  if (bgReg.result === 'success' && isCurrent()) attached.donePromise = settle();
+  if (bgReg.result !== '') finish();
+  else if (isCurrent()) {
+    // Chrome can retire the active registration between get() and listener
+    // installation without updating this handle or delivering final progress.
+    const check = async () => {
+      try {
+        const active = await bg.get(bgReg.id);
+        if (!active || bgReg.result !== '') finish();
+      } catch (error) {
+        if (!settling && isCurrent()) manager._setState(transferId, TransferStateCode.Failed, null, String(error));
+      }
+    };
+    const checked = check();
+    if (!settling) attached.donePromise = Promise.race([checked, released]);
+  }
 }
 
 /**

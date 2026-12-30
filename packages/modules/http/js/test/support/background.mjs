@@ -106,6 +106,37 @@ export const backgroundScenarios = `
   };
   window.cancelReport = (id) => client.cancelTransfer(id);
   window.reportUrls = () => client.listTransfers(sid).map((t) => t.url);
+  window.busyTask = () => {
+    const start = performance.now();
+    while (performance.now() - start < 200) {}
+  };
+  window.cancelOnReload = async (replace) => {
+    await openReports(false);
+    const first = startReport('rotate', { path: replace ? '/gate' : '/other', payload: 'v1' });
+    cancelReport('rotate');
+    const next = replace && startReport('rotate', { path: '/target', payload: 'v2' });
+    busyTask();
+    await Promise.all([first, next]);
+    await normal.transfers.syncBackgroundTransfers(sid);
+    return finishReport('rotate');
+  };
+  window.busyRestore = async (id) => {
+    // Start the server clock when Chrome has actually received get(), so the sweep
+    // includes a reply before the page can even process its first registration.
+    const proto = BackgroundFetchManager.prototype;
+    const get = proto.get;
+    proto.get = function (key) {
+      proto.get = get;
+      const pending = get.call(this, key);
+      lookingUp(key);
+      setTimeout(busyTask);
+      setTimeout(busyTask);
+      busyTask();
+      return pending;
+    };
+    await restoreReports();
+    return Promise.race([finishReport(id), new Promise(resolve => setTimeout(() => resolve(reportInfo(id)), 6000))]);
+  };
   window.restoreReports = async () => {
     await openReports(false);
     await normal.transfers.syncBackgroundTransfers(sid);
@@ -126,6 +157,55 @@ export const backgroundScenarios = `
       sw.getRegistration = get;
       gate.resolve();
     }
+  };
+  window.restartAfterEnd = async (reason) => {
+    const id = 'ended';
+    const entered = Promise.withResolvers();
+    const { backgroundFetch } = await navigator.serviceWorker.ready;
+    let outcome;
+    let first;
+    if (reason === 'refused') {
+      // Chrome refuses the next delegation in a page that already submitted one.
+      const owner = await startReport('owner', { path: '/held' });
+      if (!owner.delegated) throw new Error('no active Chrome delegation');
+      const proto = BackgroundFetchManager.prototype;
+      const submit = proto.fetch;
+      proto.fetch = function (...args) {
+        proto.fetch = submit;
+        const pending = submit.apply(this, args);
+        entered.resolve();
+        return pending.catch((error) => { outcome = 'refused'; throw error; });
+      };
+      first = startReport(id, { payload: 'v1' });
+    } else {
+      // Stop inside the real response read, after Chrome removed the active registration.
+      const read = Response.prototype.arrayBuffer;
+      Response.prototype.arrayBuffer = function () {
+        Response.prototype.arrayBuffer = read;
+        entered.resolve();
+        return read.call(this);
+      };
+      first = startReport(id, { upload: false });
+    }
+    await entered.promise;
+    if (reason !== 'refused') {
+      const reg = normal.transfers.transfers.get(id).bgReg;
+      const abort = reg.abort.bind(reg);
+      reg.abort = async () => {
+        const aborted = await abort();
+        if (aborted || await backgroundFetch.get(reg.id)) return aborted;
+        outcome = reason;
+        // Chrome returns false here. Also exercise a rejected abort on the same retired record.
+        if (reason === 'reject') throw new DOMException('registration gone', 'InvalidStateError');
+        return aborted;
+      };
+    }
+    cancelReport(id);
+    const replacement = startReport(id, { payload: 'v2' });
+    await Promise.all([first, replacement]);
+    const done = await finishReport(id);
+    if (reason === 'refused') cancelReport('owner');
+    return { outcome, done };
   };
   window.finishReport = async (id) => {
     const terminal = [api.HttpTransferState.Completed, api.HttpTransferState.Failed, api.HttpTransferState.Cancelled];
@@ -194,4 +274,13 @@ export async function blockReader({ cdp, run }, response) {
   await promise;
   response.end('ok');
   return busy;
+}
+
+/** Answer independently of the reloaded page's busy main thread. */
+export async function busyReload({ cdp, run }, id, response, delay) {
+  const { promise } = cdp.waitForEvent('Runtime.bindingCalled', ({ name }) => name === 'lookingUp');
+  const done = run(`busyRestore('${id}')`);
+  await promise;
+  setTimeout(() => response.end('ok'), delay);
+  return done;
 }

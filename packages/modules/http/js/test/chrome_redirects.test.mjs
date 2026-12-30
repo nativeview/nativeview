@@ -10,84 +10,12 @@ import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { HttpStatus } from '../../web/js/transport.js';
 import { TransferStateCode } from '../../web/js/transfer.js';
-import { backgroundScenarios, blockReader, denyLocks, serveWorker } from './support/background.mjs';
+import { PAGE } from './support/page.mjs';
+import { blockReader, busyReload, denyLocks, serveWorker } from './support/background.mjs';
 import { chromeFor, serveModule, withPage } from './support/chrome.mjs';
 
 const { InvalidArg, IoError, PermissionDenied, Unsupported } = HttpStatus;
 const { Completed, Failed } = TransferStateCode;
-
-const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</title><script type="module">
-  import * as api from '/http/js/web.js';
-  import { decodeFetchId } from '/http/web/js/plan.js';
-  const load = (options) => api.loadHttpWasm(fetch('/http.wasm'), null, undefined, options);
-  const [normal, navigatorFirst] = await Promise.all([load({}), load({ preferNavigatorBeacon: true })]);
-  const { client } = normal;
-  const text = (bytes) => new TextDecoder().decode(bytes);
-  const request = ({ body = '', web = null, ...options }) => ({
-    method: api.HttpMethod.Get, headers: [], body: new TextEncoder().encode(body), bodySource: null, followRedirects: true,
-    timeoutMs: 5000, connectTimeoutMs: 0, readTimeoutMs: 0, maxResponseBytes: 0, sessionId: 0n, customMethod: null,
-    redirectPolicyOverride: null, cachePolicyOverride: null,
-    webOptions: web && { credentials: 0, mode: 0, referrerPolicy: null, integrity: null, priority: 0, keepalive: false, ...web },
-    ...options,
-  });
-  const session = (options, { client } = normal) => options === null ? 0n : client.createSession({
-    engine: api.HttpEngine.Platform, ssrfPolicy: api.HttpSsrfPolicy.AllowAll, schemePolicy: api.HttpSchemePolicy.HttpAndHttps,
-    tls: { minVersion: api.HttpTlsVersion.Tls12, maxVersion: api.HttpTlsVersion.Tls13, spkiSha256Pins: [], extraCaPem: [], clientIdentity: null },
-    proxy: { tag: 'System' },
-    cache: { policy: api.HttpCachePolicy.UseProtocol, memoryCapacityBytes: 0n, diskCapacityBytes: 0n, diskPath: null },
-    cookies: { mode: api.HttpCookieMode.SharedWithWebView, storagePath: null },
-    constraints: { allowsCellular: true, allowsExpensive: true, allowsConstrained: true, waitsForConnectivity: false },
-    redirectPolicy: { tag: 'Follow', maxHops: 5 }, defaultHeaders: [], userAgent: null,
-    tracePropagation: api.HttpTracePropagation.Disabled, backgroundSessionId: null, ...options,
-  });
-  const failure = (error) => { if (error.code === undefined) throw error; return { code: error.code }; };
-
-  window.tracing = { tracePropagation: api.HttpTracePropagation.W3cTraceContext };
-  window.send = (options, own = null) => client.sendWithSession(session(own), request(options)).then(
-    ({ status, body, finalUrl, headers }) => ({ status, body: text(body), finalUrl, headers: headers.length }), failure);
-
-  window.stream = async (options, own = null) => {
-    const listening = new AbortController();
-    const seen = { status: null, body: '', finalUrl: null };
-    let id;
-    const reading = [
-      (async () => { for await (const e of client.responseHead(listening.signal)) if (e.streamId === id) Object.assign(seen, { status: e.head.status, finalUrl: e.head.finalUrl, headers: e.head.headers.length }); })(),
-      (async () => { for await (const e of client.streamChunk(listening.signal)) if (e.streamId === id) seen.body += text(e.chunk); })(),
-    ].map((loop) => loop.catch(() => {}));
-    const closed = (async () => { for await (const e of client.streamClosed(listening.signal)) if (e.streamId === id) return e.status; })();
-    try { id = client.openStream(session(own), request(options), 65536); } catch (error) { listening.abort(); return failure(error); }
-    const status = await closed;
-    listening.abort();
-    await Promise.all(reading);
-    return status === 0 ? seen : { code: status };
-  };
-
-  window.push = (options) => {
-    try {
-      const id = client.openStream(0n, request({ ...options, method: api.HttpMethod.Post, bodySource: { tag: 'Stream' } }), 65536);
-      client.cancelStream(id);
-      return { opened: true };
-    } catch (error) { return failure(error); }
-  };
-
-  window.beacon = (options, own = null, first = false) => {
-    const target = first ? navigatorFirst : normal;
-    try { return target.client.sendBeacon(session(own, target), request({ method: api.HttpMethod.Post, ...options })); } catch (error) { return failure(error); }
-  };
-
-  const transfer = { transferId: 'one', headers: [], conflictPolicy: api.HttpConflictPolicy.Overwrite, constraints: null, timeoutMs: 5000, mode: { tag: 'Foreground' } };
-  const outcome = async (id, { transfers } = normal) => {
-    await transfers.waitForTransfer(id);
-    const { state, statusCode, errorMessage } = transfers.transfers.get(id).info;
-    const bytes = transfers.getDownloadedBytes(id);
-    return { state, statusCode, errorMessage, body: bytes && text(bytes) };
-  };
-  window.download = (url, own = null) => outcome(client.startDownload(session(own), { ...transfer, transferId: null, url, method: api.HttpMethod.Get, destPath: 'f', expectedSha256: null }));
-  window.upload = (url, own = null) => outcome(client.startUpload(session(own), { ...transfer, transferId: null, url, method: api.HttpMethod.Post, body: { tag: 'Bytes', value: new Uint8Array([1]) } }));
-
-  ${backgroundScenarios}
-  window.__harnessReady = true;
-</script>`;
 
 /** Everything the servers were asked, in order: `[server, method, path, body, Sec-Fetch-Mode]`. */
 let hits = [];
@@ -396,6 +324,14 @@ inChrome('a background download with a deadline times out while the server holds
   assert.deepEqual(seen(), ['page GET /held']);
 });
 
+// Local cancellation releases waitForTransfer even when a browser lookup stalls.
+// Chrome confirms removal separately, in the worker's backgroundfetchabort event.
+async function assertAborted(run, id) {
+  assert.ok(id);
+  assert.equal(await run('reportAborted'), id);
+  assert.equal(await run('reportRegistered(' + json(id) + ')'), false);
+}
+
 for (const cancel of ['now', 'attached']) {
   inChrome('a reloaded WASM client cancels the original POST ' + cancel + ' without sending it twice', async ({ run, open, cdp }) => {
     await grant(cdp);
@@ -411,8 +347,7 @@ for (const cancel of ['now', 'attached']) {
     assert.equal(again.id, first.id);
     assert.deepEqual(seen(), ['page POST /held']);
     assert.equal(again.state, TransferStateCode.Cancelled);
-    assert.equal(await run('reportRegistered(' + json(first.active) + ')'), false);
-    assert.equal(await run('reportAborted'), first.active);
+    await assertAborted(run, first.active);
     assert.deepEqual(seen(), ['page POST /held']);
   });
 }
@@ -535,8 +470,7 @@ for (const delayed of [false, true]) {
     assert.equal(result.done.errorMessage, 'timeout');
     assert.ok(result.elapsed >= 290 && result.elapsed < 1500, json(result));
     t.diagnostic(`Timed out ${phase} after ${result.elapsed.toFixed(1)} ms`);
-    assert.equal(await run('reportAborted'), first.active);
-    assert.equal(await run('reportRegistered(' + json(first.active) + ')'), false);
+    await assertAborted(run, first.active);
     assert.deepEqual(seen(), ['page POST /held']);
   });
 }
@@ -628,3 +562,59 @@ inChrome('a cold worker releases the POST response promptly after Chrome restart
   assert.ok(held < 1500);
   assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), [['POST', '/gate', 'cold']]);
 });
+
+inChrome('a busy reloaded tab completes each POST even when progress races the lookup', async (page, t) => {
+  const { cdp, open, run } = page;
+  await grant(cdp);
+  await cdp.send('Runtime.addBinding', { name: 'lookingUp' });
+  const expected = [];
+  const outcomes = [];
+  await run('openReports()');
+  for (const delay of [0, 150, 300, 350, 400, 450, 500]) {
+    const id = 'reload-' + delay;
+    reportArrived = Promise.withResolvers();
+    retention = Promise.withResolvers();
+    const start = await run(`startReport('${id}', { path: '/gate' })`);
+    assert.equal(start.delegated, true, json(start));
+    const response = await reportArrived.promise;
+    await open(at.page + '/?delay=' + delay);
+    const done = await busyReload(page, id, response, delay);
+    const held = await retention.promise;
+    t.diagnostic(`${delay} ms, worker held ${held.toFixed(1)} ms, ${json(done)}`);
+    outcomes.push(done);
+    expected.push(['POST', '/gate', id]);
+    assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), expected);
+  }
+  assert.deepEqual(outcomes, expected.map(() => complete(true, true)));
+}, { timeout: 240_000 });
+
+for (const replace of [false, true]) {
+  inChrome(replace ? 'a same-tick restart during reload sends one POST to the rotated URL'
+    : 'cancel during a conflicting start on reload aborts the original POST', async ({ run, open, cdp }, t) => {
+    await grant(cdp);
+    reportArrived = Promise.withResolvers();
+    await run('openReports()');
+    assert.equal((await run("startReport('rotate', { path: '/gate', payload: 'v1' })")).delegated, true);
+    const [original] = await run('navigator.serviceWorker.ready.then(r => r.backgroundFetch.getIds())');
+    await open(at.page + '/?rotated');
+    const done = await run(`cancelOnReload(${replace})`);
+    t.diagnostic('Reload ' + json({ done, hits }));
+    if (replace) assert.deepEqual(done, complete(true, done.delegated));
+    else assert.equal(done.state, TransferStateCode.Cancelled);
+    await assertAborted(run, original);
+    assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), replace ? [['POST', '/target', 'v2']] : []);
+  });
+}
+
+for (const reason of ['false', 'reject', 'refused']) {
+  inChrome('a WASM restart after cancellation with no active registration, ' + reason, async ({ cdp, run }, t) => {
+    await grant(cdp);
+    await run('openReports()');
+    const result = await run(`restartAfterEnd('${reason}')`);
+    t.diagnostic('Restart ' + json({ reason, result, hits }));
+    assert.equal(result.outcome, reason);
+    assert.deepEqual(result.done, complete(true, result.done.delegated));
+    assert.deepEqual(hits.filter((hit) => hit[3] === 'v2').map((hit) => hit.slice(1, 4)), [['POST', '/target', 'v2']]);
+    assert.ok(!hits.some((hit) => hit[3] === 'v1'));
+  });
+}

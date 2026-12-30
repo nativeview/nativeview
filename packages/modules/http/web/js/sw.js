@@ -31,18 +31,25 @@ function acknowledgeResponse(id) {
 }
 
 /**
- * Queue the reader synchronously so even a success event during registration waits for it.
- * The browser releases its lock automatically when the document goes away.
+ * The lock callback runs only after the grant. Keep it alive until the reader
+ * releases the record, independently of the shorter creation lock.
  * @param {string} id
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<{release: () => void, released: Promise<void>}>}
  */
-export function retainResponse(id) {
-  /** @type {() => void} */
-  let release = () => {};
-  /** @type {Promise<void>} */
-  const done = new Promise((resolve) => { release = resolve; });
-  const fallback = () => done.then(() => acknowledgeResponse(id));
-  void withWebLock(readLockName(id), { mode: 'shared' }, () => done, fallback).catch(fallback);
-  return release;
+export function retainResponse(id, signal) {
+  return new Promise((resolve, reject) => {
+    const hold = () => {
+      /** @type {() => void} */
+      let release = () => {};
+      /** @type {Promise<void>} */
+      const released = new Promise((done) => { release = done; });
+      resolve({ release, released });
+      return released;
+    };
+    const fallback = () => hold().then(() => acknowledgeResponse(id));
+    void withWebLock(readLockName(id), { mode: 'shared', signal }, hold, fallback).catch(reject);
+  });
 }
 
 /** @param {string} id @param {AbortSignal} signal @returns {Promise<void>} */

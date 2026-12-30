@@ -12,9 +12,9 @@ import {
   parseContentRange,
   shouldEmitTransferProgress,
 } from './resume.js';
-import { abortRegistration, clearDeadline, registerTransfer } from './registration.js';
+import { clearDeadline, registerTransfer } from './registration.js';
 import { backgroundPlans } from './plan.js';
-import { attachBackgroundFetch, isFinished, newEntry } from './background.js';
+import { attachBackgroundFetch, isFinished, newEntry, withResponse } from './background.js';
 import { runForegroundDownload, runForegroundUpload } from './foreground.js';
 
 export {
@@ -65,7 +65,7 @@ export {
  *   bgReg: BackgroundFetchRegistrationLike | null, pausing: boolean, cancelled: boolean,
  *   donePromise: Promise<void>, resumeToken: Uint8Array | null, lastEmitMs: number, lastEmitBytes: number,
  *   completedBytes: Uint8Array | null, deadline?: ReturnType<typeof setTimeout> | null,
- *   releaseResponse?: () => void, abortPending?: () => void,
+ *   releaseResponse?: () => void, abortBackground?: () => void,
  * }} TransferEntry
  * @typedef {{ transferId: string, bytesTransferred: bigint, totalBytes: bigint | null }} BrowserTransferProgress
  * @typedef {{
@@ -81,7 +81,7 @@ export {
  * }} BackgroundFetchRegistrationLike
  * @typedef {{
  *   fetch: (id: string, requests: Array<string | Request>, options?: { title?: string, downloadTotal?: number }) => Promise<BackgroundFetchRegistrationLike>,
- *   get: (id: string) => Promise<BackgroundFetchRegistrationLike | undefined>,
+ *   get: (id: string) => Promise<BackgroundFetchRegistrationLike | null | undefined>,
  *   getIds: () => Promise<string[]>,
  * }} BackgroundFetchManagerLike
  * @typedef {{ active?: object | null, backgroundFetch?: BackgroundFetchManagerLike }} ServiceWorkerRegistrationLike
@@ -126,9 +126,9 @@ export class BrowserTransferManager {
     /** @type {Map<string, { chunks: Uint8Array[], bytesWritten: number }>} */
     this.partials = new Map();
     this._bgFetchAvailable = false;
-    /** @type {Map<bigint, ReturnType<BrowserTransferManager['_restore']>>} */
+    /** @type {Map<bigint, { pending: ReturnType<BrowserTransferManager['_restore']>, controller: AbortController }>} */
     this._restores = new Map();
-    /** @type {Map<string, Promise<boolean | undefined>>} */
+    /** @type {Map<string, Promise<string | false | undefined>>} */
     this._pendingAborts = new Map();
     /** @type {Map<bigint, Session>} */
     this.sessions = new Map();
@@ -214,7 +214,7 @@ export class BrowserTransferManager {
   async _fetchInBackground(entry, plan, init, options) {
     const { sessionId, transferId } = entry.info;
     try {
-      return await registerTransfer(this, entry, plan, init, options, this._restores.get(sessionId));
+      return await registerTransfer(this, entry, plan, init, options, this._restores.get(sessionId)?.pending);
     } catch (error) {
       if (this.transfers.get(transferId) !== entry || entry.info.state !== TransferStateCode.Queued) return true;
       if (entry.pausing) return false;
@@ -228,8 +228,8 @@ export class BrowserTransferManager {
     return this._bgFetchAvailable;
   }
 
-  /** @param {bigint} sessionId */
-  async _restore(sessionId) {
+  /** @param {bigint} sessionId @param {AbortSignal} signal */
+  async _restore(sessionId, signal) {
     const session = this.sessions.get(sessionId);
     const backgroundId = session?.backgroundId;
     const bg = await this.resolveBackgroundFetch();
@@ -239,9 +239,17 @@ export class BrowserTransferManager {
       if (this.sessions.get(sessionId) !== session) break;
       // A synchronous start owns its queued entry and reconciles it from this same snapshot.
       if (this.transfers.has(transferId)) continue;
-      const reg = await bg.get(id);
-      if (this.sessions.get(sessionId) !== session) break;
-      if (reg && !this.transfers.has(transferId)) attachBackgroundFetch(this, sessionId, plan, reg);
+      try {
+        await withResponse(id, async (hold) => {
+          const reg = await bg.get(id);
+          if (reg && this.sessions.get(sessionId) === session && !this.transfers.has(transferId)) {
+            attachBackgroundFetch(this, sessionId, plan, bg, reg, hold);
+          }
+        }, signal);
+      } catch (error) {
+        if (!signal.aborted) throw error;
+        break;
+      }
     }
     return { bg, plans };
   }
@@ -249,14 +257,18 @@ export class BrowserTransferManager {
   /** @param {bigint} sessionId */
   async syncBackgroundTransfers(sessionId) {
     if (this.sessions.get(sessionId)?.backgroundId == null) return this.listTransfers(sessionId);
-    const pending = this._restores.get(sessionId) ?? this._restore(sessionId);
-    this._restores.set(sessionId, pending);
+    let restore = this._restores.get(sessionId);
+    if (!restore) {
+      const controller = new AbortController();
+      restore = { controller, pending: this._restore(sessionId, controller.signal) };
+      this._restores.set(sessionId, restore);
+    }
     try {
-      await pending;
+      await restore.pending;
     } catch {
       // Listing is best effort. A concurrent start observes the lookup failure directly.
     } finally {
-      if (this._restores.get(sessionId) === pending) this._restores.delete(sessionId);
+      if (this._restores.get(sessionId) === restore) this._restores.delete(sessionId);
     }
     return this.listTransfers(sessionId);
   }
@@ -272,7 +284,7 @@ export class BrowserTransferManager {
     this.transfers.set(transferId, entry);
     entry.deadline = startTimer(() => {
       if (entry.cancelled || entry.pausing || this.transfers.get(transferId) !== entry) return;
-      abortRegistration(this, entry);
+      entry.abortBackground?.();
       entry.abortController?.abort('timeout');
       // A lookup has no native abort signal, and Background Fetch has no deadline of its own.
       if (entry.info.state === TransferStateCode.Queued || entry.bgReg) {
@@ -530,7 +542,7 @@ export class BrowserTransferManager {
     entry.cancelled = true;
     entry.pausing = false;
     if (entry.partialKey) this.partials.delete(entry.partialKey);
-    abortRegistration(this, entry);
+    entry.abortBackground?.();
     if (entry.bgReg) {
       this._setState(transferId, TransferStateCode.Cancelled);
       return;
@@ -544,6 +556,7 @@ export class BrowserTransferManager {
   /** @param {bigint} sessionId */
   cancelSession(sessionId) {
     this.sessions.delete(sessionId);
+    this._restores.get(sessionId)?.controller.abort();
     this._restores.delete(sessionId);
     for (const [id, entry] of this.transfers) {
       if (entry.info.sessionId === sessionId) {
@@ -579,6 +592,12 @@ export class BrowserTransferManager {
   /** @param {string} transferId */
   async waitForTransfer(transferId) {
     const entry = this.transfers.get(transferId);
-    if (entry) await entry.donePromise;
+    if (!entry) return;
+    // Attachment can hand off to a liveness check, then to the response read.
+    let pending;
+    do {
+      pending = entry.donePromise;
+      await pending;
+    } while (pending !== entry.donePromise);
   }
 }

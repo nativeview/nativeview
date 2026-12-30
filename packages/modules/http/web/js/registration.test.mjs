@@ -141,6 +141,7 @@ test('two tabs starting different requests with one ID can only register the fir
     const tails = new Map();
     replaceBrowserProperty(t, 'locks', () => ({
       request(key, options, call) {
+        if (options.mode === 'shared') return call();
         const next = (tails.get(key) ?? Promise.resolve()).then(call);
         tails.set(key, next);
         return next;
@@ -188,52 +189,55 @@ async function restart(chrome, serviceWorker) {
 }
 
 for (const stage of ['restore', 'lookup', 'attached', 'submission']) {
-  test('a same-tick restart waits for cancellation during ' + stage + ' before sending the replacement', async () => {
-    const chrome = browser();
-    const entered = Promise.withResolvers();
-    const release = Promise.withResolvers();
-    const aborted = Promise.withResolvers();
-    const delayAbort = (reg) => {
-      const abort = reg.abort.bind(reg);
-      reg.abort = async () => { await aborted.promise; return abort(); };
-    };
-    if (stage !== 'submission') {
-      const first = chrome.page();
-      await first.manager.waitForTransfer(first.manager.startUpload(1n, upload));
-      chrome.closePages();
-      delayAbort(chrome.opened[0]);
-    }
-    if (stage === 'lookup' || stage === 'submission') {
-      const key = stage === 'lookup' ? 'get' : 'fetch';
-      const invoke = chrome.backgroundFetch[key];
-      chrome.backgroundFetch[key] = async (...args) => {
-        chrome.backgroundFetch[key] = invoke;
-        entered.resolve();
-        await release.promise;
-        const reg = await invoke(...args);
-        if (key === 'fetch') delayAbort(reg);
-        return reg;
+  for (const target of [url, url + '/rotated']) {
+    test(`a same-tick restart during ${stage} waits for cancellation before sending to ${target}`, async () => {
+      const chrome = browser();
+      const entered = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const aborted = Promise.withResolvers();
+      const delayAbort = (reg) => {
+        const abort = reg.abort.bind(reg);
+        reg.abort = async () => { await aborted.promise; return abort(); };
       };
-    }
-    const { manager, info } = chrome.page();
-    const id = manager.startUpload(1n, upload);
-    if (stage === 'attached') await manager.waitForTransfer(id);
-    if (stage === 'lookup' || stage === 'submission') await entered.promise;
-    manager.cancelTransfer(id);
-    manager.startUpload(1n, { ...upload, body: { tag: 'Bytes', value: new TextEncoder().encode('v2') } });
-    release.resolve();
-    await turn();
-    assert.equal(info(id).state, Queued);
-    assert.equal(chrome.calls.length, 1);
-    aborted.resolve();
-    await manager.waitForTransfer(id);
-    assert.equal(chrome.opened[0].aborted, true);
-    assert.equal(chrome.calls.length, 2);
-    assert.equal(await chrome.calls[1].requests[0].text(), 'v2');
-    chrome.opened[1].emit(7, 'success');
-    await manager.waitForTransfer(id);
-    assert.equal(info(id).state, Completed);
-  });
+      if (stage !== 'submission') {
+        const first = chrome.page();
+        await first.manager.waitForTransfer(first.manager.startUpload(1n, upload));
+        chrome.closePages();
+        delayAbort(chrome.opened[0]);
+      }
+      if (stage === 'lookup' || stage === 'submission') {
+        const key = stage === 'lookup' ? 'get' : 'fetch';
+        const invoke = chrome.backgroundFetch[key];
+        chrome.backgroundFetch[key] = async (...args) => {
+          chrome.backgroundFetch[key] = invoke;
+          entered.resolve();
+          await release.promise;
+          const reg = await invoke(...args);
+          if (key === 'fetch') delayAbort(reg);
+          return reg;
+        };
+      }
+      const { manager, info } = chrome.page();
+      const id = manager.startUpload(1n, upload);
+      if (stage === 'attached') await manager.waitForTransfer(id);
+      if (stage === 'lookup' || stage === 'submission') await entered.promise;
+      manager.cancelTransfer(id);
+      manager.startUpload(1n, { ...upload, url: target, body: { tag: 'Bytes', value: new TextEncoder().encode('v2') } });
+      release.resolve();
+      await turn();
+      assert.equal(info(id).state, Queued);
+      assert.equal(chrome.calls.length, 1);
+      aborted.resolve();
+      await manager.waitForTransfer(id);
+      assert.equal(chrome.opened[0].aborted, true);
+      assert.equal(chrome.calls.length, 2);
+      assert.equal(chrome.calls[1].requests[0].url, target);
+      assert.equal(await chrome.calls[1].requests[0].text(), 'v2');
+      chrome.opened[1].emit(7, 'success');
+      await manager.waitForTransfer(id);
+      assert.equal(info(id).state, Completed);
+    });
+  }
 }
 
 for (const stop of ['timeout', 'timeout then close', 'close']) {
@@ -492,4 +496,142 @@ test('a same-ID owner that becomes visible during refusal confirmation prevents 
   assert.equal(info('ul').state, Running);
   manager.cancelTransfer('ul');
   assert.equal(winner.aborted, true);
+});
+
+for (const stage of ['restore', 'claim', 'submit']) {
+  test('the shared grant precedes every browser get and fetch during ' + stage, async (t) => {
+    const chrome = browser();
+    const id = encodeFetchId('app', { ...upload, isUpload: true, destPath: null, expectedSha256: null });
+    if (stage !== 'submit') chrome.regs.set(id, registration(id));
+    const grant = Promise.withResolvers();
+    t.after(grant.resolve);
+    const held = new Set();
+    replaceBrowserProperty(t, 'locks', () => ({
+      async request(name, { mode }, run) {
+        if (mode !== 'shared') return run();
+        await grant.promise;
+        held.add(name);
+        try { return await run(); } finally { held.delete(name); }
+      },
+    }));
+    const calls = [];
+    for (const method of ['get', 'fetch']) {
+      const invoke = chrome.backgroundFetch[method];
+      chrome.backgroundFetch[method] = (key, ...args) => {
+        calls.push([method, held.has('nv-http-bgfetch:' + key)]);
+        return invoke(key, ...args);
+      };
+    }
+    const { manager, info } = chrome.page();
+    const ready = stage === 'restore' ? manager.syncBackgroundTransfers(1n)
+      : manager.waitForTransfer(manager.startUpload(1n, upload));
+    await turn();
+    assert.deepEqual(calls, []);
+    grant.resolve();
+    await ready;
+    assert.equal(info('ul').state, Running);
+    assert.ok(calls.some(([method]) => method === 'get'));
+    assert.equal(calls.some(([method]) => method === 'fetch'), stage === 'submit');
+    assert.ok(calls.every(([, protectedRead]) => protectedRead), JSON.stringify(calls));
+    manager.cancelTransfer('ul');
+    await turn();
+    assert.equal(held.size, 0);
+  });
+}
+
+test('a stale ID discovered on reload releases its shared lock when get finds nothing', async (t) => {
+  const chrome = browser();
+  const id = encodeFetchId('app', { ...upload, isUpload: true, destPath: null, expectedSha256: null });
+  const held = [];
+  replaceBrowserProperty(t, 'locks', () => ({
+    async request(name, { mode }, run) {
+      held.push(mode);
+      try { return await run(); } finally { held.push('released'); }
+    },
+  }));
+  chrome.backgroundFetch.getIds = async () => [id];
+  const { manager } = chrome.page();
+  assert.deepEqual(await manager.syncBackgroundTransfers(1n), []);
+  await turn();
+  assert.deepEqual(held, ['shared', 'released']);
+});
+
+test('an abort already settled while another ID is restoring invalidates only the cancelled snapshot', async () => {
+  const chrome = browser();
+  const first = chrome.page();
+  for (const transferId of ['ul', 'other']) {
+    await first.manager.waitForTransfer(first.manager.startUpload(1n, { ...upload, transferId }));
+  }
+  chrome.closePages();
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const { get } = chrome.backgroundFetch;
+  chrome.backgroundFetch.get = async (id) => {
+    if (id === chrome.opened[1].id) { entered.resolve(); await gate.promise; }
+    return get(id);
+  };
+  const { manager, info } = chrome.page();
+  await entered.promise;
+  assert.equal(info('ul').state, Running);
+  manager.cancelTransfer('ul');
+  await turn();
+  assert.equal(chrome.opened[0].aborted, true);
+  const id = manager.startUpload(1n, { ...upload, url: url + '/rotated' });
+  gate.resolve();
+  await manager.waitForTransfer(id);
+  assert.equal(info(id).state, Running, info(id).errorMessage ?? 'unexpected transfer state');
+  assert.equal(chrome.calls[2].requests[0].url, url + '/rotated');
+  assert.equal(chrome.opened[1].aborted, false);
+  manager.cancelSession(1n);
+});
+
+for (const outcome of ['false', 'reject', 'terminal', 'active', 'unknown']) {
+  test('an unsuccessful abort checks browser ownership before restart when ' + outcome, async () => {
+    const chrome = browser();
+    const { manager, info } = chrome.page();
+    const id = manager.startUpload(1n, upload);
+    await manager.waitForTransfer(id);
+    const [reg] = chrome.opened;
+    const { get } = chrome.backgroundFetch;
+    reg.abort = async () => {
+      chrome.backgroundFetch.get = async (key) => {
+        if (key !== reg.id || outcome === 'active') return get(key);
+        if (outcome === 'unknown') throw new Error('store unavailable');
+        if (outcome === 'terminal') return { ...reg, result: 'success' };
+        chrome.regs.delete(key);
+        return outcome === 'reject' ? null : undefined;
+      };
+      if (outcome === 'reject' || outcome === 'active') throw new Error('abort failed');
+      return false;
+    };
+    manager.cancelTransfer(id);
+    manager.startUpload(1n, { ...upload, url: url + '/new' });
+    await manager.waitForTransfer(id);
+    const blocked = outcome === 'active' || outcome === 'unknown';
+    assert.equal(info(id).state, blocked ? Failed : Running, info(id).errorMessage ?? 'unexpected transfer state');
+    assert.equal(chrome.calls.length, blocked ? 1 : 2);
+    manager.cancelSession(1n);
+  });
+}
+
+test('cancellation while Chrome refuses submission leaves the ID available for a new upload', async () => {
+  const chrome = browser();
+  const { manager, info } = chrome.page();
+  const { fetch } = chrome.backgroundFetch;
+  const entered = Promise.withResolvers();
+  const refused = Promise.withResolvers();
+  chrome.backgroundFetch.fetch = () => {
+    chrome.backgroundFetch.fetch = fetch;
+    entered.resolve();
+    return refused.promise;
+  };
+  const id = manager.startUpload(1n, upload);
+  await entered.promise;
+  manager.cancelTransfer(id);
+  manager.startUpload(1n, upload);
+  refused.reject(new TypeError('no permission'));
+  await manager.waitForTransfer(id);
+  assert.equal(info(id).state, Running, info(id).errorMessage ?? 'unexpected transfer state');
+  assert.equal(chrome.calls.length, 1);
+  manager.cancelSession(1n);
 });
