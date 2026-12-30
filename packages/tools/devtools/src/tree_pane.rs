@@ -90,7 +90,6 @@ pub(crate) fn tree_pane_view(
     let list = use_node_ref();
     let viewport = use_node_rect(list);
     let rows = state.rows;
-    let visible = rows.rendered;
     let was_filtered = std::cell::Cell::new(false);
     let reveal = navigation::reveal_selection(&state, viewport);
 
@@ -114,14 +113,11 @@ pub(crate) fn tree_pane_view(
             if horizontal {
                 base.flex_grow(46.0).height_pct(100.0)
             } else {
-                // Base the stacked tree on the dock itself. A toolbar reflow
-                // must never take space back from the rows as the dock grows.
-                let height = s_dock.source.structure.root_size.get().1;
-                if height > 0. {
-                    base.flex_basis_px(height * 0.55).width_pct(100.)
-                } else {
-                    base.flex_grow(62.).flex_basis_px(100.).width_pct(100.)
-                }
+                // Reserve half a minimum panel for search, actions, breadcrumbs
+                // and the inspector's inset before dividing the surplus evenly.
+                base.flex_grow(62.)
+                    .flex_basis_px(crate::MIN_PANEL_EXTENT / 2.)
+                    .width_pct(100.)
             }
         })
         .on_layout(move |cx| {
@@ -172,11 +168,10 @@ pub(crate) fn tree_pane_view(
                         .label("View tree")
                         .active_descendant(move || {
                             let id = selected.get()?;
-                            visible.with(|ids| {
-                                ids.iter()
-                                    .any(|r| r.id == id)
-                                    .then(|| format!("nv-dt-row-{id}"))
-                            })
+                            rows.visible()
+                                .iter()
+                                .any(|r| r.id == id)
+                                .then(|| format!("nv-dt-row-{id}"))
                         }),
                 )
                 .node_ref(list)
@@ -201,13 +196,15 @@ pub(crate) fn tree_pane_view(
                         .min_width_px(0.0)
                         .overflow(Overflow::Auto)
                         .padding(TREE_GUTTER)
-                        .padding_bottom(TREE_BOTTOM),
+                        .padding_bottom(0.),
                 )
                 .on_pointer(InteractionEvent::PointerLeave, move |_| {
                     s_leave.hover_node(None);
                 })
                 .on_scroll(move |cx| {
-                    s_scroll.record_tree_scroll_top(cx.event().y());
+                    let ev = cx.event();
+                    let view_height = viewport.peek().map_or(0., |r| r.height);
+                    s_scroll.record_tree_scroll_top(ev.y(), ev.height(), view_height);
                 })
                 .on_pointer(InteractionEvent::PointerMove, move |cx| {
                     let ev = cx.event();
@@ -246,10 +243,6 @@ pub(crate) fn tree_pane_view(
                 // real content extent. Short rows still fill the pane and share its scroll offset.
                 .child(
                     Node::new()
-                        .on_layout(move |cx| {
-                            let ev = cx.event();
-                            rows.column.set_if_changed((ev.y(), ev.height()));
-                        })
                         .style(
                             TypedStyle::new()
                                 .flex_col()
@@ -260,7 +253,6 @@ pub(crate) fn tree_pane_view(
                         .child(For::new(
                             move || {
                                 let rows = display_rows(&s_rows, deepest);
-                                visible.set_if_changed(s_rows.rows.order.get());
                                 let filtered = s_rows.search_query.with(|q| !q.trim().is_empty());
                                 if was_filtered.replace(filtered)
                                     && !filtered
@@ -275,7 +267,8 @@ pub(crate) fn tree_pane_view(
                             move |row: ReadSignal<TreeNodeInfo>| {
                                 tree_row_view(s_row_render.clone(), pal, row, indent)
                             },
-                        )),
+                        ))
+                        .child(rows.gutter()),
                 ),
         )
         .child(

@@ -276,15 +276,17 @@ impl DevToolsState {
         }
     }
 
-    /// Records the vertical scroll offset of `nv-devtools-tree-list`.
-    pub(crate) fn record_tree_scroll_top(&self, scroll_y: f32) {
-        let clean = if scroll_y.is_finite() {
-            scroll_y.max(0.0)
-        } else {
-            0.0
-        };
-        if (untrack(|| self.source.structure.tree_scroll_top.get()) - clean).abs() > 0.25 {
-            self.source.structure.tree_scroll_top.set(clean);
+    /// A user scroll supersedes any queued reveal. A shrinking column can
+    /// also clamp the existing offset to the new end before its layout arrives.
+    pub(crate) fn record_tree_scroll_top(&self, y: f32, extent: f32, height: f32) {
+        let scroll = self.source.structure.tree_scroll_top;
+        let previous = scroll.peek();
+        let next = if y.is_finite() { y.max(0.) } else { 0. };
+        if scroll.set_if_changed(next) {
+            let clamped = next < previous && (next + height).round() >= extent.round();
+            if !clamped && let (generation, Some(_)) = self.tree_reveal.peek() {
+                self.tree_reveal.set((generation, None));
+            }
         }
     }
 

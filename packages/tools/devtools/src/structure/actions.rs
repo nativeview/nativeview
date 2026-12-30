@@ -16,7 +16,7 @@ use crate::state::DevToolsState;
 /// Elements structural action strip.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn guarded_chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
-    test_id: &'static str,
+    node: Node,
     label: &'static str,
     a11y_label: &'static str,
     destructive: bool,
@@ -32,7 +32,7 @@ pub(crate) fn guarded_chip<P: Fn() -> DevToolsPalette + Copy + 'static>(
             on_press();
         }
     };
-    let node = Node::new().test_id(test_id).style(move || {
+    let node = node.style(move || {
         let p = pal();
         let ok = enabled();
         let fg = if !ok {
@@ -81,7 +81,7 @@ fn action_button<P: Fn() -> DevToolsPalette + Copy + 'static>(
     on_press: impl Fn() + Clone + 'static,
 ) -> impl View {
     guarded_chip(
-        test_id,
+        Node::new().test_id(test_id),
         label,
         a11y_label,
         destructive,

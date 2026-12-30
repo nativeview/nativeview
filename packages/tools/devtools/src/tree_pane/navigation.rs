@@ -13,7 +13,7 @@ impl DevToolsState {
         if self
             .search_query
             .with_untracked(|query| !query.trim().is_empty())
-            && !self.rows.order.peek().iter().any(|r| r.id == id)
+            && !untrack(|| self.rows.visible()).iter().any(|r| r.id == id)
         {
             self.search_query.set(String::new());
         }
@@ -28,15 +28,16 @@ impl DevToolsState {
         });
     }
 
-    fn select_visible_node_by(&self, step: isize) -> Option<u32> {
-        let rows = self.rows.order.peek();
+    fn navigation_index(&self, rows: &[super::layout::Row]) -> Option<usize> {
+        let id = self.selected_id.peek()?;
         let position = |id| rows.iter().position(|r| r.id == id);
+        position(id).or_else(|| self.ancestors(id).into_iter().find_map(position))
+    }
+
+    fn select_visible_node_by(&self, step: isize) -> Option<u32> {
+        let rows = untrack(|| self.rows.visible());
         let index = self
-            .selected_id
-            .peek()
-            .and_then(|id| {
-                position(id).or_else(|| self.ancestors(id).into_iter().find_map(position))
-            })
+            .navigation_index(&rows)
             .map_or(0, |idx| idx.saturating_add_signed(step));
         let target = rows.get(index).or_else(|| rows.last())?.id;
         self.select_node(target);
@@ -59,7 +60,7 @@ impl DevToolsState {
             ARROW_RIGHT => self.expand_or_descend_selected(),
             ARROW_LEFT => self.collapse_or_ascend_selected(),
             HOME | END => {
-                let rows = self.rows.order.peek();
+                let rows = untrack(|| self.rows.visible());
                 if let Some(row) = if key == HOME {
                     rows.first()
                 } else {
@@ -69,12 +70,12 @@ impl DevToolsState {
                 }
             }
             PAGE_UP | PAGE_DOWN => {
-                let height = viewport.peek().map_or(0., |r| r.height)
-                    - super::TREE_GUTTER
-                    - super::TREE_BOTTOM;
+                let bottom = viewport
+                    .peek()
+                    .map_or(0., |r| r.y + r.height - super::TREE_BOTTOM);
                 // Count complete measured rows, including the actual gaps between
                 // them, without depending on a particular platform font metric.
-                let page = untrack(|| self.rows.page_size(height));
+                let page = untrack(|| self.rows.page_size(bottom));
                 self.select_visible_node_by(if key == PAGE_UP { -page } else { page });
             }
             _ => return false,
@@ -95,41 +96,48 @@ impl DevToolsState {
     /// Keyboard navigation (`ArrowRight`): expands a collapsed node (when not filtering) or
     /// descends to its first visible child.
     pub fn expand_or_descend_selected(&self) {
-        let rows = untrack(|| self.visible_tree_rows());
-        let Some(cur) = untrack(|| self.selected_id.get()) else {
-            return;
-        };
-        let Some(idx) = rows.iter().position(|r| r.node_id.raw() == cur) else {
-            return;
-        };
-        if rows[idx].child_count == 0 {
-            return;
-        }
-        let searching = !untrack(|| self.search_query.get().trim().is_empty());
-        if !searching && untrack(|| self.collapsed.get().contains(&cur)) {
-            self.toggle_collapse(cur);
-        } else if let Some(child) = rows.get(idx + 1)
-            && child.parent_id.raw() == cur
-        {
-            self.select_node(child.node_id.raw());
-        }
+        self.horizontal_step(true);
     }
 
     /// Keyboard navigation (`ArrowLeft`): collapses an expanded node (when not filtering) or
     /// ascends to its visible parent.
     pub fn collapse_or_ascend_selected(&self) {
-        let rows = untrack(|| self.visible_tree_rows());
-        let Some(cur) = untrack(|| self.selected_id.get()) else {
+        self.horizontal_step(false);
+    }
+
+    fn horizontal_step(&self, right: bool) {
+        let rows = untrack(|| self.rows.visible());
+        let Some(index) = self.navigation_index(&rows) else {
             return;
         };
-        let Some(row) = rows.iter().find(|r| r.node_id.raw() == cur) else {
+        let id = rows[index].id;
+        let Some((parent, expandable, child)) = self.tree.with_untracked(|tree| {
+            let nodes = &tree.as_ref()?.nodes;
+            let row = &nodes[rows[index].index];
+            let child = rows
+                .get(index + 1)
+                .filter(|r| nodes[r.index].parent_id == row.node_id);
+            Some((
+                row.parent_id.raw(),
+                row.child_count > 0,
+                child.map(|r| r.id),
+            ))
+        }) else {
             return;
         };
-        let searching = !untrack(|| self.search_query.get().trim().is_empty());
-        if !searching && row.child_count > 0 && !untrack(|| self.collapsed.get().contains(&cur)) {
-            self.toggle_collapse(cur);
-        } else if !row.parent_id.is_null() && rows.iter().any(|r| r.node_id == row.parent_id) {
-            self.select_node(row.parent_id.raw());
+        let filtering = self.search_query.with_untracked(|q| !q.trim().is_empty());
+        let collapsed = self.collapsed.with_untracked(|set| set.contains(&id));
+        if expandable && !filtering && collapsed == right {
+            self.toggle_collapse(id);
+        } else if right && let Some(child) = child {
+            self.select_node(child);
+            return;
+        } else if !right && rows.iter().any(|r| r.id == parent) {
+            self.select_node(parent);
+            return;
+        }
+        if self.selected_id.peek() != Some(id) {
+            self.select_node(id);
         }
     }
 }
@@ -149,7 +157,8 @@ pub(super) fn reveal_selection(
         move || {
             let (generation, pending) = request.get();
             let id = pending?;
-            if selected.get() != Some(id) || !rows.current()?.iter().any(|r| r.id == id) {
+            let bottom = rows.measured_bottom()?;
+            if selected.get() != Some(id) || !rows.visible().iter().any(|r| r.id == id) {
                 request.set((generation, None));
                 return None;
             }
@@ -158,8 +167,7 @@ pub(super) fn reveal_selection(
                 return None;
             }
             let row = rows.bounds(id)?;
-            let (y, extent) = rows.column.get();
-            let max_offset = (y + extent + super::TREE_BOTTOM - view.y - view.height).max(0.);
+            let max_offset = (bottom - view.y - view.height).max(0.);
             let offset = scroll.peek().min(max_offset);
             let delta = reveal_delta(
                 row.top,

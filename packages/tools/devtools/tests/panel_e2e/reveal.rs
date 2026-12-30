@@ -427,3 +427,49 @@ fn latest_selection_wins_before_layout_arrives() {
     t.assert_visible("leaf-2-2");
     t.stays_put(|s| s.toggle_collapse(id(s, "group-7")));
 }
+
+#[test]
+fn right_expands_the_nearest_collapsed_ancestor_and_restores_tree_focus_there() {
+    let mut t = Tree::new();
+    t.update(|s| s.jump_to_node(id(s, "leaf-3-9")));
+    t.update(|s| s.toggle_collapse(id(s, "group-3")));
+    key(&mut t.app, &mut t.backend, t.list, "ArrowRight", t.frame);
+    t.assert_visible("group-3");
+    t.app.surface().run_in_runtime(|| {
+        assert!(!t.state.collapsed.get().contains(&id(&t.state, "group-3")));
+    });
+    key(
+        &mut t.app,
+        &mut t.backend,
+        t.list,
+        "ArrowRight",
+        t.frame + 2,
+    );
+    t.assert_visible("leaf-3-0");
+}
+
+#[test]
+fn left_ascends_from_the_collapsed_parent_of_a_hidden_selection() {
+    let mut t = Tree::new();
+    t.update(|s| s.jump_to_node(id(s, "leaf-3-9")));
+    t.update(|s| s.toggle_collapse(id(s, "group-3")));
+    key(&mut t.app, &mut t.backend, t.list, "ArrowLeft", t.frame);
+    navigation::assert_selected(&t.app, &t.state, &t.backend, t.list, 0., 1);
+}
+
+#[test]
+fn scrolling_while_a_pick_awaits_layout_cancels_the_reveal() {
+    let mut t = Tree::new();
+    t.update(|s| s.toggle_collapse(id(s, "group-6")));
+    t.app
+        .surface()
+        .run_in_runtime(|| t.state.on_external_pick(id(&t.state, "leaf-6-3")));
+    t.app
+        .surface_mut()
+        .commit_to(FrameId(t.frame), &mut t.backend)
+        .unwrap();
+    t.frame += 1;
+    navigation::scroll(&mut t.app, &mut t.backend, t.list, 0., 300.);
+    t.stays_put(|_| {});
+    t.stays_put(|s| s.toggle_collapse(id(s, "group-1")));
+}

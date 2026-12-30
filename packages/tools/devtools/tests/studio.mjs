@@ -9,10 +9,10 @@ import {
 import {
   WEB_SHELL_DIR, clickElement, pressKey, typeIntoInput, waitForCondition,
 } from "../../../../hosts/web-shell/e2e/helpers.mjs";
-import { navigateAndWait, setViewport } from "../../../../scripts/e2e/chrome_cdp.mjs";
+import { navigateAndWait } from "../../../../scripts/e2e/chrome_cdp.mjs";
 
 const { server, port } = await startStaticServer(path.resolve(process.argv[2] ?? WEB_SHELL_DIR));
-let chrome, cdp;
+let chrome, cdp, scale;
 const js = expression => evalJs(cdp, expression);
 // ResizeObserver delivers layout after paint, then the panel commits the scroll request.
 const settle = () => js(`new Promise(resolve => {
@@ -31,7 +31,7 @@ async function capture(name) {
   const dir = process.env.NV_DEVTOOLS_TREE_SHOTS;
   if (!dir) return;
   const { data } = await cdp.send("Page.captureScreenshot", { format: "png" });
-  fs.writeFileSync(path.join(dir, `studio-${name}.png`), Buffer.from(data, "base64"));
+  fs.writeFileSync(path.join(dir, `studio-${scale}x-${name}.png`), Buffer.from(data, "base64"));
 }
 
 async function pick(name, fromBottom = false) {
@@ -66,6 +66,26 @@ async function toggle(name, stable = false) {
   await js(`q("${toggleId}").scrollIntoView({block:"center",inline:"nearest"})`);
   await settle();
   await staysPut(`Collapse ${name}`, () => click(toggleId));
+}
+
+async function exercisePaging() {
+  await js("tree().focus()");
+  const key = async (name, code) => {
+    await pressKey(cdp, { key:name, code:name, windowsVirtualKeyCode:code });
+    await settle();
+    const result = await js("selection()");
+    console.log(name, result);
+    assert.ok(result.above >= 0 && result.below >= 0, name);
+    return result;
+  };
+  await key("Home", 36);
+  const page = await js("rows().filter(r => rect(r).bottom <= rect(tree()).bottom - 8).length");
+  assert.ok(page > 1);
+  assert.equal((await key("PageDown", 34)).index, page);
+  const end = await key("End", 35);
+  assert.equal(end.index, end.count - 1);
+  assert.ok(end.below >= 8 - 1 / scale, "last row clears the scrollbar");
+  await key("Home", 36);
 }
 
 async function exerciseTree() {
@@ -139,6 +159,39 @@ async function exerciseTree() {
   await capture("reordered");
 }
 
+async function exerciseFocus() {
+  for (const [width, height] of [[240,480], [280,480], [320,480], [419,600]]) {
+    await resizeDock("right", width, height);
+    const controls = await js(`Array.from(q("nv-devtools-toolbar").querySelectorAll('[role=button],[role=tab]'),
+      el => el.dataset.testid).filter(name => name && name !== "nv-dt-close")`);
+    assert.ok(controls.includes("nv-dt-dock-detached") && controls.includes("nv-dt-refresh"));
+    for (const name of [...controls, ...controls.reverse()]) {
+      await js(`q("${name}").focus({preventScroll:true})`);
+      await settle();
+      const bounds = await js(`(() => {
+        const button = q("${name}");
+        let strip = button.parentElement;
+        while (strip && getComputedStyle(strip).overflowX !== "auto") strip = strip.parentElement;
+        if (!strip) strip = q("nv-devtools-toolbar");
+        const c = rect(strip), b = rect(button);
+        const left = strip.scrollLeft > 1 ? 20 : 0;
+        const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 ? 20 : 0;
+        return { focused:document.activeElement === button, left:b.left - c.left - left, right:c.right - b.right - right };
+      })()`);
+      assert.ok(bounds.focused && bounds.left >= -1 / scale && bounds.right >= -1 / scale,
+        `${width}×${height} focus ${name} ${JSON.stringify(bounds)}`);
+    }
+    console.log("Toolbar focus", width, height, controls.length);
+  }
+  await resizeDock("right", 420, 760);
+}
+
+async function resizeDock(mode, width, height) {
+  await js(`dt.set_dock_mode("${mode}");
+    dock.style.cssText = "position:fixed;right:0;bottom:0;z-index:10;border:none;width:${width}px;height:${height}px"`);
+  await settle();
+}
+
 async function exerciseDock() {
   for (const [width, heights] of [
     [320, [260, 367, 368]], [240, [260, 431, 432]],
@@ -146,9 +199,7 @@ async function exerciseDock() {
   ]) {
     let previous = 0;
     for (const height of heights) {
-      await js(`dt.set_dock_mode("${width === 420 ? "right" : "bottom"}");
-        dock.style.cssText = "position:fixed;right:0;bottom:0;z-index:10;border:none;width:${width}px;height:${height}px"`);
-      await settle();
+      await resizeDock(width === 420 ? "right" : "bottom", width, height);
       const size = await js(`(() => {
         const c = rect(q("nv-dt-close")), d = rect(dock);
         const hit = document.elementFromPoint(c.x + c.width / 2, c.y + c.height / 2);
@@ -157,8 +208,8 @@ async function exerciseDock() {
             && q("nv-dt-close").contains(hit) };
       })()`);
       console.log("Dock", size);
-      assert.equal(size.width, width);
-      assert.equal(size.height, height);
+      assert.ok(Math.abs(size.width - width) < 1 / scale);
+      assert.ok(Math.abs(size.height - height) < 1 / scale);
       assert.ok(size.close && size.rows >= 120 && size.rows >= previous);
       previous = size.rows;
       if ([260, 300, 575, 760].includes(height)) await capture(`${width}x${height}`);
@@ -179,11 +230,16 @@ async function exerciseDock() {
   assert.ok(await js("dock.hidden && !window.__nvDevTools"));
 }
 
-try {
-  chrome = await launchHeadlessChrome(findChromeBinary());
+async function run() {
+  // CDP device metrics alone can leave layout snapping at whole CSS pixels.
+  chrome = await launchHeadlessChrome(findChromeBinary(), [
+    "--window-size=1720,940", `--force-device-scale-factor=${scale}`,
+  ]);
   cdp = await connectFirstPage(chrome);
   await cdp.send("Page.enable");
-  await setViewport(cdp, 1720, 900);
+  const actual = await js("window.devicePixelRatio");
+  console.log("Chrome device scale", actual);
+  assert.ok(Math.abs(actual - scale) < 0.001);
   await navigateAndWait(cdp, `http://127.0.0.1:${port}/?app=studio&ws=off&bundle=dev&devtools=right`);
   await waitForCondition(cdp, "Studio and Elements", () =>
     window.__nvDevTools && document.querySelector('[data-testid="nv-devtools-tree-list"]'));
@@ -203,11 +259,28 @@ try {
     };
     true`);
   await settle();
+  await exercisePaging();
   await exerciseTree();
+  await exerciseFocus();
   await exerciseDock();
-  console.log("Studio DevTools passed");
+  console.log("Studio DevTools passed", scale);
+}
+
+try {
+  const failures = [];
+  for (scale of [1, 0.9, 1.5, 1.8]) {
+    try {
+      await run();
+    } catch (error) {
+      console.error(scale, error);
+      failures.push(scale);
+    } finally {
+      cdp?.close();
+      if (chrome) await stopChrome(chrome);
+      cdp = chrome = undefined;
+    }
+  }
+  assert.deepEqual(failures, [], "failed device scales");
 } finally {
-  cdp?.close();
-  if (chrome) await stopChrome(chrome);
   server.close();
 }

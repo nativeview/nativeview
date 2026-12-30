@@ -138,13 +138,16 @@ fn tab_order_and_both_activation_keys_reach_builtin_and_plugin_tabs() {
     }
 }
 
-fn strip(store: &NodeStore, name: &str) -> NodeId {
+pub(super) fn strip(store: &NodeStore, name: &str) -> NodeId {
     let button = store.get_by_test_id(name).unwrap();
     let mut node = store.parent(button).unwrap();
     while store
         .try_row::<Visual>(node)
         .is_none_or(|v| v.overflow_x() != Overflow::Auto)
     {
+        if Some(node) == store.find_by_test_id("nv-devtools-toolbar") {
+            break;
+        }
         node = store.parent(node).expect("horizontal viewport");
     }
     node

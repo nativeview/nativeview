@@ -1,35 +1,46 @@
-//! A keyed row can move without resizing. Only its height belongs to the key.
-//! Derive positions from the rendered preorder for reveal, paging and drag.
+//! Use the host's snapped row edges for paging, reveal and drag. A fresh
+//! measurement of the trailing gutter ties the batch to its rendered order.
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use nativeview_engine::devtools::{TreeNodeInfo, TreeSnapshot};
 use nativeview_reactive::{LocalSignal, Memo, on_cleanup};
 
-use super::{DevToolsState, matches_query};
+use nativeview_style::TypedStyle;
+use nativeview_view::{Match, Node, View};
+
+use super::{DevToolsState, TREE_BOTTOM, matches_query};
 
 pub(super) const ROW_GAP: f32 = 1.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Row {
-    index: usize,
+    pub(super) index: usize,
     pub(super) id: u32,
+}
+
+/// Even equal keys can have different heights after a snapshot update.
+/// Give each projection its own identity without duplicating its row data.
+#[derive(Clone, Default)]
+pub(super) struct Projection(pub(super) Rc<[Row]>);
+
+impl PartialEq for Projection {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct RowBounds {
-    pub(crate) id: u32,
     pub(crate) top: f32,
     pub(crate) height: f32,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct TreeRows {
-    pub(super) order: Memo<Rc<[Row]>>,
-    pub(super) rendered: LocalSignal<Rc<[Row]>>,
-    pub(super) column: LocalSignal<(f32, f32)>,
-    heights: LocalSignal<BTreeMap<u32, f32>>,
-    bounds: Memo<Vec<RowBounds>>,
+    order: Memo<Projection>,
+    measured: LocalSignal<Option<(Projection, f32)>>,
+    positions: LocalSignal<BTreeMap<u32, RowBounds>>,
 }
 
 impl TreeRows {
@@ -41,7 +52,7 @@ impl TreeRows {
         let order = Memo::new(move || {
             let tree = tree.read();
             let Some(tree) = tree.as_ref() else {
-                return Rc::default();
+                return Projection::default();
             };
             let query = query.read();
             let needle = query.trim();
@@ -58,7 +69,8 @@ impl TreeRows {
                 }
             }
             let mut skip = None;
-            tree.nodes
+            let rows = tree
+                .nodes
                 .iter()
                 .enumerate()
                 .filter_map(|(index, node)| {
@@ -74,90 +86,98 @@ impl TreeRows {
                     }
                     Some(Row { index, id })
                 })
-                .collect()
-        });
-        let rendered = LocalSignal::<Rc<[Row]>>::new(Rc::default());
-        let column = LocalSignal::new((0., 0.));
-        let heights = LocalSignal::new(BTreeMap::<u32, f32>::new());
-        // Compute lazily on the first geometry query after an order/size change.
-        // Partial layout batches cannot publish a mixture of old and new rows.
-        let bounds = Memo::new(move || {
-            let rows = rendered.read();
-            let sizes = heights.read();
-            let (origin, extent) = column.get();
-            if extent <= 0. || sizes.len() != rows.len() {
-                return Vec::new();
-            }
-            let mut top = origin;
-            let mut bounds = Vec::with_capacity(rows.len());
-            for row in rows.iter() {
-                let Some(&height) = sizes.get(&row.id) else {
-                    return Vec::new();
-                };
-                bounds.push(RowBounds {
-                    id: row.id,
-                    top,
-                    height,
-                });
-                top += height + ROW_GAP;
-            }
-            // The host can round the edges of the column to whole pixels.
-            if (top - ROW_GAP - origin - extent).abs() > 1. {
-                return Vec::new();
-            }
-            bounds
+                .collect();
+            Projection(rows)
         });
         Self {
             order,
-            rendered,
-            column,
-            heights,
-            bounds,
+            measured: LocalSignal::new(None),
+            positions: LocalSignal::new(BTreeMap::new()),
         }
+    }
+
+    pub(super) fn visible(self) -> Rc<[Row]> {
+        self.order.get().0
+    }
+
+    /// The gutter is real content so the last row can scroll clear of overlay
+    /// scrollbars. Remount just this box with each projection. Its first layout
+    /// also causes the Web observer to sample positioned rows on size-neutral
+    /// reorders. Keyboard steps in an unchanged projection reuse the same box.
+    pub(super) fn gutter(self) -> impl View {
+        Match::new(
+            move || self.order.get(),
+            move |projection: &Projection| {
+                let projection = projection.clone();
+                Node::new()
+                    .style(
+                        TypedStyle::new()
+                            .flex_shrink(0.)
+                            .height_px(TREE_BOTTOM - ROW_GAP),
+                    )
+                    .on_layout(move |cx| {
+                        let event = cx.event();
+                        self.measured
+                            .set_if_changed(Some((projection.clone(), event.y() + event.height())));
+                    })
+            },
+        )
     }
 
     pub(super) fn track(self, id: u32) {
         on_cleanup(move || {
-            let _ = self.heights.try_write(|rows| rows.remove(&id));
+            let _ = self.positions.try_write(|rows| rows.remove(&id));
         });
     }
 
-    pub(super) fn measure(self, id: u32, height: f32) {
-        if height.is_finite()
+    pub(super) fn measure(self, id: u32, top: f32, height: f32) {
+        let rect = RowBounds { top, height };
+        if top.is_finite()
+            && height.is_finite()
             && height > 0.
-            && self.heights.with_untracked(|rows| rows.get(&id).copied()) != Some(height)
+            && self.positions.with_untracked(|rows| rows.get(&id).copied()) != Some(rect)
         {
-            self.heights.with_mut(|rows| {
-                rows.insert(id, height);
+            self.positions.with_mut(|rows| {
+                rows.insert(id, rect);
             });
         }
     }
 
-    /// The memo pulls the latest snapshot/filter/disclosure state even when the
-    /// parent's effect runs before the keyed list. Wait for that list to catch up.
-    pub(super) fn current(self) -> Option<Rc<[Row]>> {
-        let rendered = self.rendered.get();
-        (rendered == self.order.get()).then_some(rendered)
-    }
-
-    pub(crate) fn bounds(self, id: u32) -> Option<RowBounds> {
-        self.current()?;
-        self.bounds
-            .with(|rows| rows.iter().find(|r| r.id == id).copied())
-    }
-
-    pub(crate) fn hit(self, y: f32) -> Option<(u32, Option<f32>)> {
-        self.current()?;
-        self.bounds.with(|rows| {
-            let row = rows.get(rows.partition_point(|r| r.top + r.height < y))?;
-            (y >= row.top).then_some((row.id, Some((y - row.top) / row.height)))
+    /// A parent effect can run before the list has reconciled. Only the host
+    /// layout batch for this projection may finish its pending reveal.
+    pub(super) fn measured_bottom(self) -> Option<f32> {
+        let order = self.order.get();
+        self.measured.with(|measured| {
+            let (projection, bottom) = measured.as_ref()?;
+            (*projection == order).then_some(*bottom)
         })
     }
 
-    pub(super) fn page_size(self, height: f32) -> isize {
-        let bottom = self.column.get().0 + height;
-        self.bounds
-            .with(|rows| rows.partition_point(|r| r.top + r.height <= bottom).max(1) as isize)
+    pub(crate) fn bounds(self, id: u32) -> Option<RowBounds> {
+        self.measured_bottom()?;
+        self.positions.with(|rows| rows.get(&id).copied())
+    }
+
+    pub(crate) fn hit(self, y: f32) -> Option<(u32, Option<f32>)> {
+        self.measured_bottom()?;
+        let rows = self.visible();
+        let positions = self.positions.read();
+        let row = rows.get(
+            rows.partition_point(|r| positions.get(&r.id).is_some_and(|b| b.top + b.height < y)),
+        )?;
+        let rect = positions.get(&row.id)?;
+        (y >= rect.top).then_some((row.id, Some((y - rect.top) / rect.height)))
+    }
+
+    pub(super) fn page_size(self, bottom: f32) -> isize {
+        let positions = self.positions.read();
+        self.visible()
+            .partition_point(|row| {
+                positions
+                    .get(&row.id)
+                    .is_some_and(|b| b.top + b.height <= bottom)
+            })
+            .max(1) as isize
     }
 }
 
@@ -169,8 +189,10 @@ impl DevToolsState {
             return Vec::new();
         };
         self.rows
-            .order
-            .with(|rows| rows.iter().map(|r| tree.nodes[r.index].clone()).collect())
+            .visible()
+            .iter()
+            .map(|r| tree.nodes[r.index].clone())
+            .collect()
     }
 
     /// Follow parent IDs backwards through the preorder. Each step consumes at
