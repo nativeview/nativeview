@@ -4,7 +4,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -291,7 +291,7 @@ const FAMILIES: [(WidgetFamily, &str, &str); 3] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("widgets.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

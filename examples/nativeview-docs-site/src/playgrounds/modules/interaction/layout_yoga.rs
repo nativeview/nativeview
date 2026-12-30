@@ -5,7 +5,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -204,7 +204,7 @@ const JUSTIFY_MODES: [(JustifyContent, &str, &str); 3] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("layout_yoga.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

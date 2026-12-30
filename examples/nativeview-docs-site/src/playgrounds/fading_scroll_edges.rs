@@ -14,13 +14,11 @@ use nativeview_ui::{
 };
 use nativeview_view::{AnyView, Node, Text, View, component, view};
 
-use super::source::region;
-
-const UI_COMPONENTS_SNIPPETS_RS: &str = include_str!("../../snippets/ui_components.rs");
+use super::source::file_region;
 
 /// Single-sources the `"fading-scroll-edges"` `Code` tab from `snippets/ui_components.rs`.
 pub fn fading_scroll_edges_source() -> String {
-    let body = region(UI_COMPONENTS_SNIPPETS_RS, "fading_scroll_edges");
+    let body = file_region("snippets/ui_components.rs", "fading_scroll_edges");
     format!(
         "use nativeview_style::tw;\nuse nativeview_ui::prelude::*;\nuse nativeview_view::{{AnyView, Node, Text, View, component}};\n\n{body}"
     )

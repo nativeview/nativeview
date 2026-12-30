@@ -13,15 +13,14 @@ use nativeview_ui::{
 };
 use nativeview_view::{Node, Show, Text, View, component, view};
 
-use super::source::region;
+use super::source::file_region;
 
 const DEFAULT_RECIPIENT: &str = "maya@acme.com";
-const UI_COMPONENTS_SNIPPETS_RS: &str = include_str!("../../snippets/ui_components.rs");
 
 /// Single-sources the `"docked-sheet"` `Code` tab directly from the compiled `docked_sheet`
 /// region in `snippets/ui_components.rs`.
 pub fn docked_sheet_source() -> String {
-    let body = region(UI_COMPONENTS_SNIPPETS_RS, "docked_sheet");
+    let body = file_region("snippets/ui_components.rs", "docked_sheet");
     format!(
         "use nativeview_reactive::Signal;\nuse nativeview_ui::prelude::*;\nuse nativeview_view::{{View, component, view}};\n\n{body}"
     )

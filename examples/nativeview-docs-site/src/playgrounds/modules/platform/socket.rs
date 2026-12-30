@@ -1,6 +1,6 @@
 //! An interactive preview of the waiting window between reconnects.
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 use nativeview_docs::DemoPanel;
 
 // region: demo
@@ -61,7 +61,7 @@ pub fn ReconnectWindow() -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("socket.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

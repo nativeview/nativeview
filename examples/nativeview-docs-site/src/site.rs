@@ -1,7 +1,10 @@
 //! Embedded build-time `docs/content/` loader, shared `CUSTOM_ROUTES` registry, and official
 //! `DocsSiteConfig` for `native-view-engine`.
 
-#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(not(feature = "web"), feature = "embedded-deflate")
+))]
 use std::io::Read as _;
 use std::sync::{Arc, OnceLock};
 
@@ -12,9 +15,11 @@ use nativeview_mdx::{
     route_from_source_path,
 };
 #[cfg(target_arch = "wasm32")]
-use nativeview_mdx::{CompiledPage, CompiledSite, NavManifest, SearchIndex};
+use nativeview_mdx::{CompiledSite, NavManifest, SearchIndex};
+#[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "embedded-deflate")))]
+use nativeview_mdx::CompiledPage;
 
-#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+#[cfg(all(target_arch = "wasm32", not(feature = "web"), feature = "embedded-deflate"))]
 include!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.rs"));
 
 include!(concat!(
@@ -25,7 +30,10 @@ include!(concat!(
 /// Deflated binary `search.nv-idx` generated at compile time by `build.rs`. A browser fetches
 /// `/search.nv-idx` at hydration time instead, so its `.wasm` does not carry the index; native
 /// hosts and Companion WASM guests inflate it on first site access (~75% smaller in binary).
-#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(not(feature = "web"), feature = "embedded-deflate")
+))]
 pub const EMBEDDED_SEARCH_INDEX_DEFLATE: &[u8] = include_bytes!(concat!(
     env!("OUT_DIR"),
     "/embedded_search_index.generated.deflate"
@@ -173,10 +181,14 @@ pub fn custom_route_meta(route: &str) -> Option<&'static CustomRouteMeta> {
 }
 
 /// Decompresses the `(offset, compressed length, raw length)` entry of an embedded `blob`.
-#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(not(feature = "web"), feature = "embedded-deflate")
+))]
 fn inflate_entry(blob: &[u8], (offset, comp_len, raw_len): (u32, u32, u32)) -> Option<Vec<u8>> {
     let start = offset as usize;
-    let comp = blob.get(start..start + comp_len as usize)?;
+    let end = start.checked_add(comp_len as usize)?;
+    let comp = blob.get(start..end)?;
     let mut out = Vec::with_capacity(raw_len as usize);
     flate2::read::DeflateDecoder::new(comp).read_to_end(&mut out).ok()?;
     Some(out)
@@ -190,7 +202,10 @@ fn inflate_doc_entry(offset: u32, comp_len: u32, raw_len: u32) -> String {
 }
 
 /// Inflates and decodes the build-time embedded search index.
-#[cfg(not(all(target_arch = "wasm32", feature = "web")))]
+#[cfg(any(
+    not(target_arch = "wasm32"),
+    all(not(feature = "web"), feature = "embedded-deflate")
+))]
 fn decode_embedded_search_index() -> SearchIndex {
     let Some(raw) = inflate_entry(
         EMBEDDED_SEARCH_INDEX_DEFLATE,
@@ -205,12 +220,28 @@ fn decode_embedded_search_index() -> SearchIndex {
     SearchIndex::decode(&raw).unwrap_or_default()
 }
 
-/// The pre-compiled page `build.rs` embedded at index `asset_path`.
-#[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+/// The pre-compiled page `build.rs` embedded at index `asset_path` inside its 32-page deflate block.
+#[cfg(all(target_arch = "wasm32", not(feature = "web"), feature = "embedded-deflate"))]
 fn embedded_page(asset_path: &str) -> Option<CompiledPage> {
     const BLOB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/embedded_pages.generated.deflate"));
-    let &entry = EMBEDDED_PAGES_INDEX.get(asset_path.parse::<usize>().ok()?)?;
-    CompiledPage::decode(&inflate_entry(BLOB, entry)?).ok()
+    static BLOCK_CACHE: OnceLock<Box<[OnceLock<Option<Vec<u8>>>]>> = OnceLock::new();
+    let &(block_idx, in_block_off, raw_len) =
+        EMBEDDED_PAGES_INDEX.get(asset_path.parse::<usize>().ok()?)?;
+    let cache = BLOCK_CACHE.get_or_init(|| {
+        (0..EMBEDDED_PAGE_BLOCKS.len())
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    });
+    let &block_spec = EMBEDDED_PAGE_BLOCKS.get(block_idx as usize)?;
+    let block = cache
+        .get(block_idx as usize)?
+        .get_or_init(|| inflate_entry(BLOB, block_spec))
+        .as_deref()?;
+    let start = in_block_off as usize;
+    let end = start.checked_add(raw_len as usize)?;
+    let slice = block.get(start..end)?;
+    CompiledPage::decode(slice).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -286,7 +317,7 @@ pub fn remote_compiled_site(
 pub fn embedded_compiled_site() -> Arc<CompiledSite> {
     static SITE: OnceLock<Arc<CompiledSite>> = OnceLock::new();
     Arc::clone(SITE.get_or_init(|| {
-        #[cfg(all(target_arch = "wasm32", not(feature = "web")))]
+        #[cfg(all(target_arch = "wasm32", not(feature = "web"), feature = "embedded-deflate"))]
         {
             const NAV_DEFLATE: &[u8] = include_bytes!(concat!(
                 env!("OUT_DIR"),
@@ -304,7 +335,10 @@ pub fn embedded_compiled_site() -> Arc<CompiledSite> {
                 decode_embedded_search_index(),
             ))
         }
-        #[cfg(all(target_arch = "wasm32", feature = "web"))]
+        #[cfg(all(
+            target_arch = "wasm32",
+            any(feature = "web", not(feature = "embedded-deflate"))
+        ))]
         {
             Arc::new(CompiledSite::with_remote_pages(
                 NavManifest::default(),

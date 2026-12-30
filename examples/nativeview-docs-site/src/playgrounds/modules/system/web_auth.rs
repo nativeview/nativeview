@@ -4,7 +4,7 @@
 
 use nativeview_docs::{DemoPanel, try_use_docs_state};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 const SIGNIN_ASSET: &str = "assets/docs/media/oauth-signin.html";
 
@@ -263,7 +263,7 @@ pub fn OAuthSignInCard(signin_href: String) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("web_auth.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

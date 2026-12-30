@@ -2,7 +2,7 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -81,7 +81,7 @@ fn Question(title: &'static str, test_id: &'static str, children: AnyView) -> im
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("web_html.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

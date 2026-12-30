@@ -1,5 +1,32 @@
 //! Static metadata catalog and query helpers for interactive NativeView demos.
 
+include!(concat!(env!("OUT_DIR"), "/demo_sources.generated.rs"));
+
+#[cfg(feature = "compressed-sources")]
+fn demo_sources_blob() -> &'static str {
+    use std::io::Read as _;
+    use std::sync::OnceLock;
+
+    const DEFLATED: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/demo_sources.generated.deflate"));
+    static INFLATED: OnceLock<String> = OnceLock::new();
+    INFLATED
+        .get_or_init(|| {
+            let mut buf = Vec::with_capacity(DEMO_SOURCES_RAW_LEN);
+            flate2::read::DeflateDecoder::new(DEFLATED)
+                .read_to_end(&mut buf)
+                .ok()
+                .and_then(|_| String::from_utf8(buf).ok())
+                .unwrap_or_default()
+        })
+        .as_str()
+}
+
+#[cfg(not(feature = "compressed-sources"))]
+fn demo_sources_blob() -> &'static str {
+    static RAW: &str = include_str!(concat!(env!("OUT_DIR"), "/demo_sources.generated.txt"));
+    RAW
+}
+
 /// Top-level functional grouping for filtering demos in the gallery and navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DemoCategory {
@@ -156,10 +183,26 @@ pub struct DemoSpec {
     pub accent_hex: &'static str,
     /// NativeView primitives and capability modules linked to documentation.
     pub primitives: &'static [DemoPrimitiveRef],
-    /// Complete Rust source of the demo file for inline inspection and `llms.txt` export.
-    pub source: &'static str,
     /// Web host system identifiers required when registering lazy browser modules.
     pub web_systems: &'static [&'static str],
+}
+
+impl DemoSpec {
+    /// Complete Rust source of the demo file for inline inspection and `llms.txt` export.
+    ///
+    /// Lazily inflated once from the build-time deflated demo source bundle on first access.
+    #[must_use]
+    pub fn source(&self) -> &'static str {
+        let Ok(idx) = DEMO_SOURCES_INDEX.binary_search_by_key(&self.slug, |&(s, _, _)| s) else {
+            return "";
+        };
+        let (_, offset, len) = DEMO_SOURCES_INDEX[idx];
+        let start = offset as usize;
+        let Some(end) = start.checked_add(len as usize) else {
+            return "";
+        };
+        demo_sources_blob().get(start..end).unwrap_or("")
+    }
 }
 
 /// Ordered registry of all shipped interactive demos.
@@ -190,7 +233,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/guides/view-signals",
             },
         ],
-        source: include_str!("demos/flight_search/mod.rs"),
         web_systems: &["motion", "text-input"],
     },
     DemoSpec {
@@ -219,7 +261,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/guides/primitives",
             },
         ],
-        source: include_str!("demos/fluid_sheet.rs"),
         web_systems: &["motion", "gestures", "glass", "haptics"],
     },
     DemoSpec {
@@ -248,7 +289,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/guides/styling",
             },
         ],
-        source: include_str!("demos/shared_deck.rs"),
         web_systems: &["motion", "gestures", "haptics"],
     },
     DemoSpec {
@@ -277,7 +317,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/modules/motion",
             },
         ],
-        source: include_str!("demos/tactile_dial.rs"),
         web_systems: &["motion", "gestures", "haptics"],
     },
     DemoSpec {
@@ -306,7 +345,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/guides/ui-components",
             },
         ],
-        source: include_str!("demos/shader_field.rs"),
         web_systems: &["shader", "glass", "gestures", "haptics", "motion"],
     },
     DemoSpec {
@@ -339,7 +377,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/modules/haptics",
             },
         ],
-        source: include_str!("demos/rolling_otp.rs"),
         web_systems: &["motion", "text-input", "haptics"],
     },
     DemoSpec {
@@ -372,7 +409,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/modules/haptics",
             },
         ],
-        source: include_str!("demos/tactile_controls/mod.rs"),
         web_systems: &["shader", "motion", "gestures", "haptics"],
     },
     DemoSpec {
@@ -405,7 +441,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/modules/haptics",
             },
         ],
-        source: include_str!("demos/motion_catalog/mod.rs"),
         web_systems: &["motion", "gestures", "image", "svg", "haptics"],
     },
     DemoSpec {
@@ -434,7 +469,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/modules/haptics",
             },
         ],
-        source: include_str!("demos/like_burst/mod.rs"),
         web_systems: &["motion", "gestures", "svg", "haptics"],
     },
     DemoSpec {
@@ -467,7 +501,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/modules/svg",
             },
         ],
-        source: include_str!("demos/mobile_craft/mod.rs"),
         web_systems: &["shader", "glass", "svg", "haptics", "motion", "text-input"],
     },
     DemoSpec {
@@ -488,7 +521,6 @@ pub const DEMOS: &[DemoSpec] = &[
                 docs_route: "/docs/guides/routing",
             },
         ],
-        source: include_str!("demos/crm/mod.rs"),
         web_systems: &["svg", "text-input"],
     },
 ];

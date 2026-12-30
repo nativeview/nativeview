@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::FlexAlign;
@@ -76,7 +76,7 @@ const SAVE: &str = signature_icon!("bookmark");
 const FOLLOW: &str = signature_icon!("bell");
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("animated_icons.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 fn post_actions(color: LocalSignal<IconRenderingMode>) -> Option<PostActions> {

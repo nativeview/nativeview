@@ -3,7 +3,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice, try_use_docs_state};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 #[cfg(feature = "web")]
 use nativeview_http_browser::BrowserHttpClient;
@@ -407,7 +407,7 @@ const PRESETS: [(RequestPreset, &str, &str); 4] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("http.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

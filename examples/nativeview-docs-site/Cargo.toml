@@ -14,6 +14,11 @@ required-features = ["web"]
 
 [features]
 default = ["web", "devtools", "highlight-full"]
+# Deflate embedded docs pages, search index, playground regions, and demo sources for
+# size-constrained Companion WASM guests (enabled by `cdylib`'s `wasm-guest` feature).
+# Left off for browser WASM builds (`--no-default-features --features web`) where HTTP Brotli
+# already compresses the split `.wasm` bundle without linking `flate2`/`miniz_oxide`.
+embedded-deflate = ["dep:flate2", "nativeview-demos/compressed-sources"]
 # Opt-in DevTools instrumentation and embedded `"devtools-sandbox"` playground.
 # Disabled (`default-features = false`) for slim Companion WASM guest builds so
 # `DEVTOOLS_ENABLED = false` dead-strips trace instrumentation and component names.
@@ -107,7 +112,7 @@ web = [
 ]
 
 [dependencies]
-flate2 = { workspace = true }
+flate2 = { workspace = true, optional = true }
 nativeview-abi = { workspace = true }
 nativeview-accessibility = { workspace = true }
 nativeview-accessibility-web = { workspace = true, optional = true }
@@ -254,6 +259,7 @@ nativeview-canvas-skia = { workspace = true }
 nativeview-svg-skia = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+flate2 = { workspace = true }
 nativeview-docs = { version = "=0.2.0", path = "../../packages/framework/docs", default-features = false, features = ["compile", "highlight-core"] }
 nativeview-mdx = { version = "=0.2.0", path = "../../packages/framework/mdx", default-features = false, features = ["compile", "highlight-core"] }
 nativeview-backend-headless = { workspace = true }

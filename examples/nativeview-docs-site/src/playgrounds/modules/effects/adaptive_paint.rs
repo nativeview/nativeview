@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_adaptive_paint::{AdaptiveColor, SystemColor, TypedStyleAdaptiveExt};
@@ -64,7 +64,7 @@ pub fn ParcelNotice(appearance: LocalSignal<ColorSchemeHint>) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("adaptive_paint.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

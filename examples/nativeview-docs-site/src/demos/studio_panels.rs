@@ -323,7 +323,7 @@ pub(super) fn demo_source_panel(state: DocsState, spec: &'static DemoSpec) -> No
     let copied_icon = copied.clone();
     let copied_label = copied.clone();
     let filename = format!("{}.rs", spec.slug);
-    let source = spec.source;
+    let source = spec.source();
     let slug = spec.slug;
     let highlighted = highlight_with_ambient_highlighter(Some("rust"), source, &[]);
 

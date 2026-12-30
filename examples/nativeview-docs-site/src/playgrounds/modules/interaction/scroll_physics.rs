@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -356,7 +356,7 @@ const PROFILES: [(ScrollPhysicsProfile, &str, &str); 4] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("scroll_physics.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

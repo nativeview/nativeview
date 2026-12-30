@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 const OUT_DIR: &str = env!("OUT_DIR");
-const GENERATED_SOURCES: [&str; 3] = [
+const GENERATED_SOURCES: [&str; 4] = [
     "embedded_docs_content.generated.rs",
     "embedded_benchmarks.generated.rs",
     "embedded_progress.generated.rs",
+    "embedded_playground_regions.generated.rs",
 ];
 
 /// Spellings of this checkout and of the build directory that must never appear in outputs.

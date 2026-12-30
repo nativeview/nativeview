@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_reactive::LocalSignal;
@@ -98,7 +98,7 @@ pub fn PackingList(storage: Arc<dyn StorageBackend>) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("storage.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

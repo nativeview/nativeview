@@ -1,5 +1,5 @@
 //! Reader-initiated checks. None of these actions requests a credential or captures media.
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 use nativeview_docs::DemoPanel;
 use nativeview_reactive::{SharedSignal, use_shared_signal};
 use nativeview_style::TypedStyle;
@@ -122,5 +122,5 @@ pub(super) fn biometrics() -> AnyView {
 // endregion: biometrics
 
 pub(super) fn source(key: &str) -> &'static str {
-    region(include_str!("access.rs"), key)
+    file_region(file!(), key)
 }

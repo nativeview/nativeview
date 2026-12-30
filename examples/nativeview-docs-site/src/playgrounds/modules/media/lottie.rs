@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, demo_range};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::FlexAlign;
@@ -50,7 +50,7 @@ pub fn PaymentDone(check: LottieAsset, progress: LocalSignal<Option<f32>>) -> im
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("lottie.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

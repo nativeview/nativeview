@@ -4,7 +4,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -239,7 +239,7 @@ const PRESETS: [(TiltPreset, &str, &str); 4] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("sensors.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

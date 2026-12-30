@@ -12,14 +12,12 @@ use nativeview_ui::{
 };
 use nativeview_view::{AnyView, ChildrenFn, Node, Text, View, component, view};
 
-use super::source::region;
-
-const ROUNDED_DRAWER_SNIPPETS_RS: &str = include_str!("../../snippets/rounded_drawer.rs");
+use super::source::file_region;
 
 /// Single-sources the `"rounded-drawer"` `Code` tab directly from the compiled `rounded_drawer`
 /// region in `snippets/rounded_drawer.rs`.
 pub fn rounded_drawer_source() -> String {
-    let body = region(ROUNDED_DRAWER_SNIPPETS_RS, "rounded_drawer");
+    let body = file_region("snippets/rounded_drawer.rs", "rounded_drawer");
     format!(
         "use nativeview_reactive::Signal;\nuse nativeview_ui::prelude::*;\nuse nativeview_view::{{AnyView, ChildrenFn, Text, View, component, view}};\n\n{body}"
     )

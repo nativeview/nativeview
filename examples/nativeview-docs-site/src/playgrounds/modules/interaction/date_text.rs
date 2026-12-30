@@ -2,7 +2,7 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -76,7 +76,7 @@ pub fn Auction(now: fn() -> i64) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("date_text.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 fn now() -> i64 {

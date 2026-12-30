@@ -17,8 +17,9 @@ doctest = false
 
 [features]
 # Companion WASM guest (`nv build -t wasm-guest`): raw `wasm32-unknown-unknown` with zero
-# `wasm-bindgen` / `web-sys` / `js-sys` or `*-web` backend dependencies.
-wasm-guest = []
+# `wasm-bindgen` / `web-sys` / `js-sys` or `*-web` backend dependencies, plus deflated embedded
+# docs pages, playground regions, and demo sources to stay under the 16 MiB guest WASM cap.
+wasm-guest = ["nativeview-docs-site/embedded-deflate"]
 
 [dependencies]
 nativeview-docs-site = { path = "..", default-features = false }

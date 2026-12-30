@@ -5,7 +5,7 @@ use std::sync::Arc;
 use nativeview_clipboard::MemoryClipboard;
 use nativeview_docs::{DemoPanel, try_use_docs_state};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify, NvModStatus};
@@ -122,7 +122,7 @@ pub fn Checkout(clipboard: ClipboardService) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("clipboard.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

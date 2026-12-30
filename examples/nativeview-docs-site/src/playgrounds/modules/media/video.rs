@@ -3,7 +3,7 @@
 use nativeview_docs::{DemoPanel, demo_choice};
 
 use super::media_url;
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_reactive::LocalSignal;
@@ -40,7 +40,7 @@ pub fn Clip(video: String, poster: String, fit: LocalSignal<VideoResizeMode>) ->
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("video.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

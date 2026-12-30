@@ -2,7 +2,7 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_canvas::{CanvasPaintSize, DirectCanvasRegistry, write_canvas};
@@ -121,7 +121,7 @@ pub fn ServiceMap() -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("graph_layout.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

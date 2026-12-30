@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice, demo_toggle};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -70,7 +70,7 @@ pub fn EmptyProjects(pattern: LocalSignal<PatternKind>, fade: LocalSignal<bool>)
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("paint.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

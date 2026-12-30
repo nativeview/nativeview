@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, try_use_docs_state};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -223,7 +223,7 @@ pub fn AssetBrowser(asset_base: String) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("assets.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

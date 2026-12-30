@@ -117,14 +117,15 @@ mod tests {
                     pref.docs_route
                 );
             }
-            assert!(!spec.source.trim().is_empty(), "empty source for {}", spec.slug);
+            let source = spec.source();
+            assert!(!source.trim().is_empty(), "empty source for {}", spec.slug);
             assert!(
-                spec.source.contains("pub fn view()"),
+                source.contains("pub fn view()"),
                 "source for {} must expose pub fn view()",
                 spec.slug
             );
             assert!(
-                spec.source.contains("pub fn preview()"),
+                source.contains("pub fn preview()"),
                 "source for {} must expose pub fn preview()",
                 spec.slug
             );

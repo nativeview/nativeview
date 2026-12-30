@@ -6,14 +6,14 @@ use nativeview_style::TypedStyle;
 use nativeview_ui::use_theme;
 use nativeview_view::{View, component, view};
 
-use super::source::region;
+use super::source::file_region;
 
 #[path = "../../../snippets/collection.rs"]
 mod snippet;
 
 /// The `Code` tab shows what runs.
 pub fn collection_source() -> String {
-    region(include_str!("../../../snippets/collection.rs"), "collection_view").to_owned()
+    file_region("snippets/collection.rs", "collection_view").to_owned()
 }
 
 const CUSTOMERS: [&str; 9] = [

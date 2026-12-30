@@ -110,3 +110,38 @@ fn mdx_compile_only_modules_and_code_refs_resolver_stay_gated() {
         "expected `ts_engine` in packages/framework/mdx/src/api/code_refs/mod.rs to be gated behind `compile` + non-wasm32"
     );
 }
+
+#[test]
+fn companion_wasm_guest_has_zero_wasm_bindgen_or_js_sys() {
+    let output = Command::new("cargo")
+        .current_dir(repo_root())
+        .args([
+            "tree",
+            "--locked",
+            "-p",
+            "nativeview-docs-site-cdylib",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--no-default-features",
+            "--features",
+            "wasm-guest",
+            "--edges",
+            "normal",
+        ])
+        .output()
+        .expect("invoke cargo tree for companion wasm-guest leak guard");
+    assert!(
+        output.status.success(),
+        "cargo tree failed (status {}):\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let tree = String::from_utf8(output.stdout).expect("cargo tree stdout is UTF-8");
+    for forbidden in ["wasm-bindgen v", "js-sys v", "web-sys v", "nativeview-backend-web v"] {
+        assert!(
+            !tree.contains(forbidden),
+            "browser crate `{forbidden}` leaked into Companion wasm-guest dependencies of nativeview-docs-site-cdylib!\n\
+             Run `cargo tree -p nativeview-docs-site-cdylib --target wasm32-unknown-unknown --no-default-features --features wasm-guest -i <crate>` to trace."
+        );
+    }
+}

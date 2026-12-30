@@ -5895,6 +5895,7 @@ dependencies = [
 name = "nativeview-demos"
 version = "0.2.0"
 dependencies = [
+ "flate2",
  "nativeview-abi",
  "nativeview-backend-skia",
  "nativeview-engine",

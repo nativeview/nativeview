@@ -4,7 +4,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 #[cfg(feature = "web")]
 pub(crate) const RATING_CARD_NAME: &str = RATING_CARD;
@@ -286,7 +286,7 @@ const KINDS: [(ComponentKind, &str, &str); 2] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("native_component.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

@@ -2,7 +2,7 @@
 
 use nativeview_docs::{DemoPanel, demo_choice};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_abi::{ColorRgba, FlexJustify};
@@ -52,7 +52,7 @@ pub fn WeatherHeader(background: LocalSignal<ShaderPreset>) -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("shader.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

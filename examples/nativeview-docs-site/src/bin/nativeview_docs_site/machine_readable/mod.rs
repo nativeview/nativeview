@@ -368,7 +368,7 @@ pub(crate) fn emit_machine_readable(out: &Path, corpus: &DocsCorpus<'_>) -> Resu
     write_file(&out.join(LLMS_FULL_TXT), &full)?;
     write_file(&out.join(DEMOS_JSON), &catalog_json::demos_json(corpus)?)?;
     for spec in nativeview_demos::DEMOS {
-        write_file(&out.join("demos").join(format!("{}.rs", spec.slug)), spec.source)?;
+        write_file(&out.join("demos").join(format!("{}.rs", spec.slug)), spec.source())?;
     }
     let (route, suffix) = MODULES_JSON;
     write_file(&out_path(out, &corpus.links.public(route), suffix)?, &catalog_json::modules_json(corpus)?)?;

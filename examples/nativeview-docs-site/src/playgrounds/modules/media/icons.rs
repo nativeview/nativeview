@@ -5,7 +5,7 @@ use nativeview_svg::SvgPicture;
 use nativeview_svg_macros::svg_picture;
 use nativeview_ui::{IconFlags, OwnedIconPack};
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use std::sync::Arc;
@@ -102,7 +102,7 @@ const ICONS: [(&str, SvgPicture, IconFlags); 12] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("icons.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 fn registry() -> Option<Arc<IconRegistry>> {

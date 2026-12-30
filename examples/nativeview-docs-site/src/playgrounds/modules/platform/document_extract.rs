@@ -2,7 +2,7 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use nativeview_document_extract::{ExtractOptions, ExtractedDocument, extract_bytes};
@@ -93,7 +93,7 @@ const FILES: [(&str, &[u8]); 3] = [
 ];
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("document_extract.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]

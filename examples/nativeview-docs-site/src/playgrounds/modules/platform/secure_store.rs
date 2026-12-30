@@ -3,7 +3,7 @@
 
 use nativeview_docs::DemoPanel;
 
-use crate::playgrounds::source::region;
+use crate::playgrounds::source::file_region;
 
 // region: demo
 use std::sync::Arc;
@@ -162,7 +162,7 @@ pub fn CredentialVaultDemo() -> impl View {
 // endregion: demo
 
 pub(super) fn source() -> &'static str {
-    region(include_str!("secure_store.rs"), "demo")
+    file_region(file!(), "demo")
 }
 
 #[component]
