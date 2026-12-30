@@ -8,7 +8,7 @@ use core::array::from_fn;
 use nativeview_abi::ColorRgba;
 use nativeview_engine::{LayoutRect, PathVerb, emit_box_shape};
 use nativeview_tables::shape::{BoxShape, CornerKind, ShapeFillRule};
-use nativeview_tables::tables::{BorderStyle, CornerCurve, DashPattern, ResolvedBoxBorders};
+use nativeview_tables::tables::{BorderStyle, CornerCurve, ResolvedBoxBorders};
 
 use super::borders::{paint_border_rrect_styled, paint_border_shape_styled, write_styled_stroke};
 use super::defs::{DefId, DefKind, DefRegistry};
@@ -87,12 +87,10 @@ impl InnerEdge {
         });
         let mut reach = radii;
         emit_corners(rect, sh, |i, verb| {
-            if let PathVerb::LineTo(x, y) = verb {
-                let (((cx, cy), _), (rx, ry)) = (corners[i], radii[i]);
-                if rx > 0.0 && ry > 0.0 {
-                    let factor = ((x - cx).abs() / rx).max((y - cy).abs() / ry);
-                    reach[i] = (rx * factor, ry * factor);
-                }
+            let (((cx, cy), _), (rx, ry)) = (corners[i], radii[i]);
+            if let PathVerb::LineTo(x, y) = verb && rx > 0.0 && ry > 0.0 {
+                let factor = ((x - cx).abs() / rx).max((y - cy).abs() / ry);
+                reach[i] = (rx * factor, ry * factor);
             }
         });
         let fit = corner_fit(from_fn(|i| (reach[i].0 * scale[i].0, reach[i].1 * scale[i].1)), iw, ih);
@@ -214,20 +212,20 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
     let mut nodes = Vec::with_capacity(src.len() * 2);
     let mut spans: Vec<_> = src.iter().enumerate().map(|(i, e)| (bounds(coords(e)), i)).collect();
     index_spans(&mut nodes, &mut spans);
-    drop(spans);
+    spans.clear();
     let overlaps = |[l, t, r, b]: Bounds, [x, y, u, v]: Bounds| l <= u && t <= v && r >= x && b >= y;
-    let visit = |query, f: &mut dyn FnMut(usize, Bounds)| {
+    let visit = |nodes: &[SpanNode], query, f: &mut dyn FnMut(usize)| {
         let mut i = 0;
         while let Some(node) = nodes.get(i) {
             i += 1;
             if !overlaps(query, node.bounds) { i = node.end; }
-            else if node.end == i { f(node.edge, coords(&src[node.edge])); }
+            else if node.end == i { f(node.edge); }
         }
     };
     edges.reserve(src.len());
     // Emit in contour order. Reuse the adjacent face through ordinary vertices,
     // but re-probe after a cut and wherever another chord could touch the vertex.
-    let (mut cuts, mut face, mut rays) = (Vec::new(), None, Vec::new());
+    let (mut cuts, mut face) = (Vec::new(), None);
     for (i, edge) in src.iter().enumerate().filter(|(_, e)| e.paint) {
         let [x, y, u, v] = coords(edge);
         let (dx, dy) = (u - x, v - y);
@@ -237,8 +235,9 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
         // Cut at its projection as well as at any true intersection.
         let (len, pad) = (dx.hypot(dy), f64::from(roundoff(edge.a).max(roundoff(edge.b))).max(1e-3));
         let [l, top, r, bottom] = bounds([x, y, u, v]);
-        visit([l - pad, top - pad, r + pad, bottom + pad], &mut |j, [a, b, c, d]| {
+        visit(&nodes, [l - pad, top - pad, r + pad, bottom + pad], &mut |j| {
             if i == j { return; }
+            let [a, b, c, d] = coords(&src[j]);
             if j + 1 != i && overlaps([x - pad, y - pad, x + pad, y + pad], bounds([a, b, c, d])) { face = None; }
             let det = dx * (d - b) - dy * (c - a);
             let cross = |p: f64, q: f64| (p - x) * dy - (q - y) * dx;
@@ -255,12 +254,13 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
         // Preserve the shared intersection when a projection would round to a different vertex.
         cuts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         cuts.dedup_by(|later, first| {
-            if later.0 - first.0 > EPS { return false; }
-            if later.1 && !first.1 { *first = *later; }
+            if later.0 - first.0 > EPS || (later.1 && first.1) { return false; }
+            if later.1 { *first = *later; }
             true
         });
         let (mut prev, mut a) = (0., edge.a);
         for t in cuts.iter().map(|cut| cut.0).chain([1.]) {
+            if t == prev { continue; }
             // Coincident chords can change winding by any amount, including zero.
             // Compare the two faces of this span independently of its neighbors.
             let [right, left] = *face.get_or_insert_with(|| {
@@ -269,7 +269,8 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
                 let (px, py, sx, sy) = (x + mid * dx, y + mid * dy, shift * dy, shift * dx);
                 let mut winding = [0; 2];
                 // Traverse the union of the two rays once, counting each hit independently.
-                visit([px - sx.abs(), py - sy.abs(), px + sx.abs(), f64::INFINITY], &mut |_, [l, top, r, bottom]| {
+                visit(&nodes, [px - sx.abs(), py - sy.abs(), px + sx.abs(), f64::INFINITY], &mut |j| {
+                    let [l, top, r, bottom] = coords(&src[j]);
                     let hit = |x, y| i32::from((l > x) != (r > x) && y < top + (bottom - top) * ((x - l) / (r - l)));
                     let sign = if r > l { 1 } else { -1 };
                     winding[0] += sign * hit(px - sx, py + sy);
@@ -283,14 +284,32 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
                 let mut part = Edge { a, b, split: !cuts.is_empty(), ..*edge };
                 if left > right { part.reverse(); }
                 if right == 0 || left == 0 {
-                    let (nx, ny) = part.normal;
-                    rays.push((part.a, (-nx).atan2(ny), true, edges.len()));
-                    rays.push((part.b, nx.atan2(-ny), false, edges.len()));
+                    for (end, (x, y)) in [part.a, part.b].into_iter().enumerate() {
+                        spans.push(([x, y, x, y].map(f64::from), 2 * edges.len() + end));
+                    }
                 }
                 edges.push(part);
             }
             (prev, a) = (t, b);
         }
+    }
+    // Cluster exposed endpoints in the same index. Only rays share a vertex, leaving strips intact.
+    nodes.clear();
+    index_spans(&mut nodes, &mut spans);
+    let mut ends = vec![[None; 2]; edges.len()];
+    for ([x, y, ..], i) in spans {
+        if ends[i / 2][i % 2].is_some() { continue; }
+        let p = (x as f32, y as f32);
+        let e = f64::from(roundoff(p));
+        visit(&nodes, [x - e, y - e, x + e, y + e], &mut |j| { ends[j / 2][j % 2].get_or_insert(p); });
+    }
+    let mut rays = Vec::new();
+    for (i, pair) in ends.into_iter().enumerate() {
+        let [Some(a), Some(b)] = pair else { continue };
+        if a == b { continue; }
+        // Coincident rays must sort at the same angle even when the source normals differ by an ulp.
+        let angle = |p: Point, q: Point| (q.1 - p.1).atan2(q.0 - p.0);
+        rays.extend([(a, angle(a, b), true, i), (b, angle(b, a), false, i)]);
     }
     // With fill on the right, a filled sector runs clockwise from an outgoing
     // ray to the next incoming one. Only a sector wider than π needs a join.
@@ -323,13 +342,11 @@ fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>) {
         if matches!(verb, PathVerb::MoveTo(..)) {
             close(edges, cur, start);
             (first, start, cur) = (true, b, b);
-        } else {
-            if (cur.0 - b.0).hypot(cur.1 - b.1) >= 1e-4 {
-                edges.push(Edge::new(cur, b, first, true));
-                (first, cur) = (false, b);
-            }
-            if matches!(verb, PathVerb::Close) { first = true; }
+        } else if (cur.0 - b.0).hypot(cur.1 - b.1) >= 1e-4 {
+            edges.push(Edge::new(cur, b, first, true));
+            (first, cur) = (false, b);
         }
+        if matches!(verb, PathVerb::Close) { first = true; }
     });
     close(edges, cur, start);
     // Overlapping simple rings of one orientation agree on the inward
@@ -416,11 +433,7 @@ fn sweep(out: &mut String, e: &Edge, widths: [f32; 4], coverage: f32) {
 }
 
 fn intern_pen_mask(
-    defs: &mut DefRegistry,
-    scratch: &mut Vec<Edge>,
-    path: Contour<'_>,
-    b: LayoutRect,
-    widths: [f32; 4],
+    defs: &mut DefRegistry, scratch: &mut Vec<Edge>, path: Contour<'_>, b: LayoutRect, widths: [f32; 4],
 ) -> DefId {
     let widths = widths.map(|w| (grid(w) as f64 / 1000.) as f32);
     let edges = if let Some(slot) = path.facing() {
@@ -495,11 +508,8 @@ impl Wedges {
 
 pub(crate) fn paint_box_borders(
     buffers: &mut super::SvgDocumentBuffers,
-    rect: LayoutRect,
-    radius: f32,
-    borders: &ResolvedBoxBorders,
-    shape: Option<&BoxShape>,
-    curve: CornerCurve,
+    rect: LayoutRect, radius: f32, borders: &ResolvedBoxBorders,
+    shape: Option<&BoxShape>, curve: CornerCurve,
 ) {
     if !rect.is_finite_non_empty() || !borders.has_visible_border() { return; }
     let shape = shape.filter(|s| !s.is_none());
@@ -607,41 +617,32 @@ pub(crate) fn paint_box_borders(
         open_ref_group(out, defs.id_prefix(), "clip-path", clip);
         if !sharp {
             paint_border_shape_styled(buffers, rect, sh, width, 0.0, color, side.style, borders.dash);
-        } else if side.style == BorderStyle::Double {
-            let band = width / 3.0;
-            write_side_line(out, rect, i, band * 0.5, band, color, side.style, None);
-            write_side_line(out, rect, i, width - band * 0.5, band, color, side.style, None);
         } else {
-            write_side_line(out, rect, i, width * 0.5, width, color, side.style, borders.dash);
+            let mut line = |offset, width, dash| {
+                let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
+                let (from, to, len) = match i {
+                    0 => ((x0, y0 + offset), (x1, y0 + offset), rect.width),
+                    1 => ((x1 - offset, y0), (x1 - offset, y1), rect.height),
+                    2 => ((x1, y1 - offset), (x0, y1 - offset), rect.width),
+                    _ => ((x0 + offset, y1), (x0 + offset, y0), rect.height),
+                };
+                out.push_str("<line");
+                let coords = [(" x1", from.0), (" y1", from.1), (" x2", to.0), (" y2", to.1)];
+                write_values(out, coords.map(|(key, v)| (key, sanitize_coord(v))));
+                write_styled_stroke(out, color, width, side.style, len, dash);
+                out.push_str("/>");
+            };
+            if side.style == BorderStyle::Double {
+                let band = width / 3.0;
+                line(band * 0.5, band, None);
+                line(width - band * 0.5, band, None);
+            } else {
+                line(width * 0.5, width, borders.dash);
+            }
         }
         buffers.body.push_str("</g>");
     }
     for _ in 0..groups { buffers.body.push_str("</g>"); }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn write_side_line(
-    out: &mut String,
-    rect: LayoutRect,
-    side: usize,
-    offset: f32,
-    width: f32,
-    color: ColorRgba,
-    style: BorderStyle,
-    dash: Option<DashPattern>,
-) {
-    let (x0, y0, x1, y1) = (rect.x, rect.y, rect.x + rect.width, rect.y + rect.height);
-    let (from, to, len) = match side {
-        0 => ((x0, y0 + offset), (x1, y0 + offset), rect.width),
-        1 => ((x1 - offset, y0), (x1 - offset, y1), rect.height),
-        2 => ((x1, y1 - offset), (x0, y1 - offset), rect.width),
-        _ => ((x0 + offset, y1), (x0 + offset, y0), rect.height),
-    };
-    out.push_str("<line");
-    let coords = [(" x1", from.0), (" y1", from.1), (" x2", to.0), (" y2", to.1)];
-    write_values(out, coords.map(|(key, v)| (key, sanitize_coord(v))));
-    write_styled_stroke(out, color, width, style, len, dash);
-    out.push_str("/>");
 }
 
 #[cfg(test)]

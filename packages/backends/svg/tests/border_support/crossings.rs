@@ -317,6 +317,55 @@ fn projected_crossings() -> [(Case, usize); 4] {
     })
 }
 
+fn adjacent_crossings() -> [(Case, usize); 3] {
+    let wide = [6., 8., 10., 5.];
+    [
+        ((227., 59.), wide, "M42.57 60.38L38.70 117.77L75.40 158.01L79.27 100.62Z \
+                             M2.00 77.53L42.57 60.38L38.70 117.77Z \
+                             M79.27 100.62L77.98 119.75L41.28 79.51Z"),
+        ((3., 3.), [4., 4., 4., 6.], "M96.58 42.65L49.29 76.70L25.35 158.00L72.64 123.95Z \
+                                      M96.58 42.65L2.00 110.75L13.97 70.10L108.55 2.00Z \
+                                      M49.29 76.70L72.64 123.95L96.58 42.65Z"),
+        ((3., 3.), wide, "M79.16 2L116.88 32.9L39.72 127.1L2 96.2Z \
+                          M77.44 158L154.6 63.8L116.88 32.9L39.72 127.1Z \
+                          M91.16 64.3L128.88 95.2L77.44 158Z \
+                          M65.44 95.7L27.72 64.8L53.44 33.4L91.16 64.3Z"),
+    ].map(|((x, y), widths, path)| {
+        let (mut case, scale) = fixture(path, ShapeFillRule::NonZero, widths, 160., 1);
+        case.scroll = (x - PAD as f32, y - PAD as f32);
+        (case, scale)
+    })
+}
+
+#[test]
+fn adjacent_crossings_retain_each_join() {
+    verify(&adjacent_crossings(), false);
+}
+
+#[test]
+fn adjacent_crossings_at_integer_origins() {
+    let failures = adjacent_crossings().map(|item| sweep_origins(item, 30));
+    assert_eq!(failures, [0; 3], "failures per 900 origins");
+}
+
+fn arc_count(shot: &Shot) -> usize {
+    let mask = shot.svg.split_once("<mask").expect("pen").1.split_once("</mask>").expect("end of pen").0;
+    mask.matches('A').count()
+}
+
+#[test]
+fn adjacent_tiles_do_not_join_across_a_thin_gap() {
+    for rule in [ShapeFillRule::NonZero, ShapeFillRule::EvenOdd] {
+        let gap = "M0 0H80V80H0Z M0 80.0008V160H160V80.0008H0Z";
+        for (path, joins) in [(ELBOW, 1), (gap, 0)] {
+            let item = fixture(path, rule, WIDE, 160., 1);
+            let shot = render(&item);
+            assert_eq!(arc_count(&shot), joins, "{path} {rule:?}");
+            assert_eq!(errors(&item.0, &shot), (0, 0));
+        }
+    }
+}
+
 #[test]
 fn projected_seam_distinguishes_coordinate_rounding_from_a_real_gap() {
     // The short tile's C–D edge is exactly the middle third of the longer
@@ -441,8 +490,7 @@ fn reversing_all_tiles_preserves_the_mask_and_emits_each_reflex_arc_once() {
     for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
         let [a, b] = [TILED_PLUS, reversed].map(|d| {
             let shot = render(&fixture(d, rule, WIDE, 160., 1));
-            let mask = shot.svg.split_once("<mask").expect("pen").1.split_once("</mask>").expect("end of pen").0;
-            assert_eq!(mask.matches('A').count(), 4, "{d} {rule:?}");
+            assert_eq!(arc_count(&shot), 4, "{d} {rule:?}");
             shot
         });
         assert_eq!(crate::border_support::difference(&a, &b), 0, "{rule:?}");
@@ -451,7 +499,7 @@ fn reversing_all_tiles_preserves_the_mask_and_emits_each_reflex_arc_once() {
 
 #[test]
 fn warm_exports_reuse_contact_geometry() {
-    for (case, scale) in contacts().into_iter().chain(slanted()).chain(projected_crossings()) {
+    for (case, scale) in contacts().into_iter().chain(slanted()).chain(projected_crossings()).chain(adjacent_crossings()) {
         let (mut backend, store) = case.prepare(scale as f32);
         let mut svg = backend.export_svg(&store);
         let first = svg.clone();
@@ -527,7 +575,8 @@ fn partly_coincident_even_odd_tiles_keep_their_corners() {
 #[test]
 #[ignore = "requires Node 22+ and Chrome or Chromium"]
 fn chrome_crossing_pixels() {
-    let mut cases = Vec::from(projected_crossings());
+    let mut cases = Vec::from(adjacent_crossings());
+    cases.extend(projected_crossings());
     cases.extend(slanted());
     cases.extend(contacts());
     cases.extend(overlaps());
