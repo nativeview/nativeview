@@ -164,10 +164,15 @@ pub(crate) fn contour(points: &[(DimCoord, DimCoord)]) -> Vec<ShapeCmd> {
     cmds
 }
 
+pub(crate) fn alpha_deltas<'a>(a: &'a Shot, b: &'a Shot) -> impl Iterator<Item = u8> + 'a {
+    assert_eq!((a.w, a.rgba.len()), (b.w, b.rgba.len()));
+    let pairs = a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0);
+    pairs.map(|(a, b)| a[3].abs_diff(b[3]))
+}
+
 /// How far two exports of the same box differ in any pixel.
 pub(crate) fn difference(a: &Shot, b: &Shot) -> u8 {
-    let pairs = a.rgba.as_chunks::<4>().0.iter().zip(b.rgba.as_chunks::<4>().0);
-    pairs.map(|(a, b)| a[3].abs_diff(b[3])).fold(0, u8::max)
+    alpha_deltas(a, b).fold(0, u8::max)
 }
 
 pub(crate) fn circle_path(d: i32) -> BoxShape {
@@ -196,4 +201,17 @@ pub(crate) fn cubic_ring(count: usize, radius: f32) -> BoxShape {
     }
     cmds.push(ShapeCmd::Close);
     BoxShape::path(cmds)
+}
+
+/// Four cubics per contour, 512 contours still below the engine's command cap.
+pub(crate) fn nested_rings(count: usize) -> BoxShape {
+    use std::fmt::Write;
+    let mut path = String::new();
+    for i in 1..=count {
+        let r = 500. * i as f32 / count as f32;
+        let k = r * 0.5523;
+        let (l, h, a, b) = (500. - r, 500. + r, 500. - k, 500. + k);
+        write!(path, "M500 {l}C{b} {l} {h} {a} {h} 500C{h} {b} {b} {h} 500 {h}C{a} {h} {l} {b} {l} 500C{l} {a} {a} {l} 500 {l}Z").expect("write path");
+    }
+    BoxShape::from_svg_path(&path)
 }

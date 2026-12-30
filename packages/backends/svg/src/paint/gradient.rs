@@ -95,21 +95,11 @@ pub(crate) fn resolve_background_fill(
     // A clipped element has a different object bounding box. Keep paint coordinates
     // in the original user space, including centers and endpoints outside the viewport.
     let use_bbox_units = use_bbox_units && rect == sanitize_rect(rect);
+    let solid = |c: ColorRgba| if c.a == 0 { ResolvedFill::None } else { ResolvedFill::Solid(c) };
     match fill {
-        BackgroundFill::Solid(c) => {
-            if c.a == 0 {
-                ResolvedFill::None
-            } else {
-                ResolvedFill::Solid(*c)
-            }
-        }
-        BackgroundFill::WideSolid(c) => {
-            if !c.a.is_finite() || c.a <= 0.0 {
-                return ResolvedFill::None;
-            }
-            let srgb = c.to_srgb_gamut_mapped();
-            if srgb.a == 0 { ResolvedFill::None } else { ResolvedFill::Solid(srgb) }
-        }
+        BackgroundFill::Solid(c) => solid(*c),
+        BackgroundFill::WideSolid(c) if c.a.is_finite() && c.a > 0.0 => solid(c.to_srgb_gamut_mapped()),
+        BackgroundFill::WideSolid(_) => ResolvedFill::None,
         BackgroundFill::Linear(lg) => {
             let stops = prepare_stops(&lg.stops, stop_scratch);
             if use_bbox_units && let Some((x1, y1, x2, y2)) = axis_aligned_bbox_endpoints(lg.angle_deg) {
@@ -126,16 +116,11 @@ pub(crate) fn resolve_background_fill(
             };
             radial_fill(defs, prepare_stops(&rg.stops, stop_scratch), geometry, use_bbox_units)
         }
-        BackgroundFill::Conic(cg) => {
-            if cg.stops.is_empty() {
-                return ResolvedFill::None;
-            }
-            if cg.stops.len() == 1 {
-                let c = cg.stops[0].color;
-                return if c.a == 0 { ResolvedFill::None } else { ResolvedFill::Solid(c) };
-            }
-            ResolvedFill::Conic
-        }
+        BackgroundFill::Conic(cg) => match &cg.stops[..] {
+            [] => ResolvedFill::None,
+            [stop] => solid(stop.color),
+            _ => ResolvedFill::Conic,
+        },
     }
 }
 
@@ -169,7 +154,6 @@ pub(crate) fn write_conic_wedges_from(
     let step = core::f32::consts::TAU / SEGMENTS as f32;
     // The nearest point on a wedge's outer chord must clear the farthest corner.
     let cosine = ((step + OVERLAP) * 0.5).cos();
-    if cosine <= 0.0 { return; }
     let radius = (max_dx.hypot(max_dy) + 2.0) / cosine;
     if !radius.is_finite() { return; }
     for i in 0..SEGMENTS {

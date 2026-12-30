@@ -11,17 +11,20 @@ use nativeview_tables::tables::{
 use super::SvgDocumentBuffers;
 use super::primitives::{paint_border_rrect, paint_border_shape};
 use super::writer::{
-    Contour, safe_radius, write_num, write_rrect_element_open, write_stroke_attrs,
+    Contour, safe_radius, sanitize_coord, write_num, write_rrect_element_open, write_stroke_attrs, write_values,
 };
 
 #[inline]
-pub(super) fn write_dash_attrs(
+pub(super) fn write_styled_stroke(
     out: &mut String,
+    color: ColorRgba,
     width: f32,
     style: BorderStyle,
     perimeter_px: f32,
     dash: Option<DashPattern>,
 ) {
+    write_stroke_attrs(out, color);
+    write_values(out, [(" stroke-width", sanitize_coord(width))]);
     let Some(resolved) = resolve_dash_pattern(style, width, perimeter_px, dash) else {
         return;
     };
@@ -107,11 +110,7 @@ pub(crate) fn paint_border_rrect_styled(
             let perimeter = rrect_perimeter(mw, mh, r, curve);
             write_rrect_element_open(out, mid_rect, r, curve);
             out.push_str(r#" fill="none""#);
-            write_stroke_attrs(out, color);
-            out.push_str(r#" stroke-width=""#);
-            write_num(out, width);
-            out.push('"');
-            write_dash_attrs(out, width, style, perimeter, dash);
+            write_styled_stroke(out, color, width, style, perimeter, dash);
             out.push_str("/>");
         }
     }
@@ -147,11 +146,7 @@ pub(crate) fn paint_border_shape_styled(
             }
             let perimeter = if dash.is_some() { perimeter(path) } else { 0.0 };
             out.push_str(r#"" fill="none""#);
-            write_stroke_attrs(out, color);
-            out.push_str(r#" stroke-width=""#);
-            write_num(out, width);
-            out.push('"');
-            write_dash_attrs(out, width, style, perimeter, dash);
+            write_styled_stroke(out, color, width, style, perimeter, dash);
             out.push_str("/>");
         }
     }

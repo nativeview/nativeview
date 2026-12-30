@@ -112,13 +112,10 @@ fn verify(name: &str, size: f32, shape: &BoxShape, widths: [f32; 4]) {
             winding += delta;
             let right_below = (delta > 0) != horizontal;
             let right_filled = if right_below { filled(winding) } else { before };
-            let width = if right_filled == right_below {
-                near
-            } else {
-                far
-            };
-            if width > 0. {
-                bands.push((y - width, y + width));
+            if right_filled == right_below {
+                if near > 0. { bands.push((y, y + near)); }
+            } else if far > 0. {
+                bands.push((y - far, y));
             }
         }
         let mut k = 0;
@@ -267,5 +264,80 @@ fn each_side_of_a_circle_reaches_the_translated_arc() {
         let mut w = [0.; 4];
         w[i] = 24.;
         verify("circle", 160., &circle_path(160), w);
+    }
+}
+
+#[test]
+fn implicit_closures_classify_authored_edges_without_stroking_the_gap() {
+    let mut failures = Vec::new();
+    for (d, bottom, right) in [
+        ("M0 120A80 80 0 0 1 160 120", 120, 160),
+        ("M20 140V20H140V140", 140, 160),
+        ("M140 20H20V140H140", 160, 140),
+        ("M20 140V20H60V140 M100 140V20H140V140", 140, 160),
+    ] {
+        for widths in [[24., 2., 2., 2.], [24., 0., 0., 0.], [2., 24., 2., 2.]] {
+            let shoot = |path| Case::shape(160., 160., BoxShape::from_svg_path(path), widths).shoot();
+            let open = shoot(d);
+            let closed = shoot(&format!("{}Z", d.replace(" M", "Z M")));
+            // Only the explicit closing stroke may differ.
+            let xmax = if right == 140 { right - widths[1] as i32 } else { right };
+            let ymax = if bottom < 160 {
+                bottom - widths[2] as i32
+            } else {
+                bottom
+            };
+            let wrong = (0..xmax)
+                .flat_map(|x| (0..ymax).map(move |y| (x, y)))
+                .filter(|&(x, y)| open.alpha(x, y).abs_diff(closed.alpha(x, y)) > 8)
+                .count();
+            let gap = if right == 140 {
+                (139, 80)
+            } else if d.contains(" M") {
+                (29, 139)
+            } else {
+                (80, bottom - 1)
+            };
+            assert_eq!(open.alpha(gap.0, gap.1), 0, "implicit edge painted on {d} {widths:?}");
+            if wrong != 0 {
+                failures.push((d, widths, wrong));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "wrong authored pixels {failures:?}");
+}
+
+#[test]
+fn bottom_strips_cannot_reach_another_bar_or_lobe() {
+    let mut failures = Vec::new();
+    for (path, start) in [("M0 0H160V70H0Z M0 76H160V160H0Z", 76), ("M0 0H160L0 160H160Z", 80)] {
+        let shot = Case::shape(160., 160., BoxShape::from_svg_path(path), BOTTOM).shoot();
+        let wrong = (start..136)
+            .flat_map(|y| (0..160).map(move |x| (x, y)))
+            .filter(|&(x, y)| shot.alpha(x, y) != 0)
+            .count();
+        if wrong > 0 {
+            failures.push((path, wrong));
+        }
+        assert_eq!(shot.column(80, 136..160), 24.);
+        assert_eq!(shot.alpha(80, 65), 255);
+    }
+    assert!(
+        failures.is_empty(),
+        "pixels painted outside the inward strip {failures:?}"
+    );
+}
+
+#[test]
+fn an_implicit_diagonal_can_split_an_authored_edge_but_cannot_leave_ink() {
+    for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
+        let path = BoxShape::from_svg_path_with_rule("M0 0H160L0 160H160", rule);
+        let shot = Case::shape(160., 160., path, BOTTOM).shoot();
+        // The visible diagonal faces down only above the crossing.
+        assert_eq!(shot.alpha(120, 32), 255);
+        assert_eq!(shot.alpha(40, 128), 0);
+        // The other diagonal only participates in the fill.
+        assert_eq!(shot.alpha(40, 32), 0);
+        assert_eq!(shot.alpha(120, 128), 0);
     }
 }

@@ -109,20 +109,22 @@ mod native {
     }
 
     fn bench_cubic_pens(c: &mut Criterion) {
-        use super::border_support::{Case, cubic_ring};
+        use super::border_support::{Case, cubic_ring, nested_rings};
         let mut group = c.benchmark_group("svg_cubic_pens");
-        for count in [256, 1024, 4094] {
-            let case = Case::shape(160., 160., cubic_ring(count, 0.5), [1., 1., 12., 1.]);
+        let single = [256, 1024, 4094].map(|n| (n, n.to_string(), 160., cubic_ring(n, 0.5)));
+        let nested = [128, 256, 512].map(|n| (4 * n, format!("nested/{n}"), 1000., nested_rings(n)));
+        for (count, name, size, shape) in single.into_iter().chain(nested) {
+            let case = Case::shape(size, size, shape, [1., 1., 12., 1.]);
             let (mut backend, store) = case.prepare(1.);
             let mut out = backend.export_svg(&store);
             group.throughput(criterion::Throughput::Elements(count as u64));
-            group.bench_function(format!("warm/{count}"), |b| {
+            group.bench_function(format!("warm/{name}"), |b| {
                 b.iter(|| {
                     backend.export_svg_into(black_box(&store), &mut out);
                     black_box(out.len())
                 });
             });
-            group.bench_function(format!("cold/{count}"), |b| {
+            group.bench_function(format!("cold/{name}"), |b| {
                 b.iter_batched(|| case.prepare(1.), |(mut backend, store)| backend.export_svg(&store), criterion::BatchSize::SmallInput);
             });
         }

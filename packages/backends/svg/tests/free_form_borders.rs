@@ -421,3 +421,82 @@ fn warm_cubic_path_export_tracks_bounds_commands_and_widths_without_allocating()
         assert!((shot.column(width as i32 / 2, 80..160) - bottom).abs() < 0.2);
     }
 }
+
+#[test]
+fn scaled_hairlines_stay_on_the_last_device_pixel() {
+    use nativeview_tables::shape::CornerSpec;
+    let c = CornerSpec::superellipse(20., 2.);
+    let mut failures = Vec::new();
+    for (dpr, width) in [(1.5, 1280), (2.75, 768), (2.75, 1280), (3., 390), (3., 1280)] {
+        let w = 1. / dpr;
+        let mut case = Case::shape(width as f32, 100., BoxShape::corners(c, c, c, c), [w, w, 4., w]);
+        case.origin = (0., 0.);
+        let (mut backend, store) = case.prepare(dpr);
+        let svg = backend.export_svg(&store);
+        let (cols, rows) = ((width as f32 * dpr) as usize, (100. * dpr) as usize);
+        let rgba = parity_support::rasterize_svg_transformed(
+            &svg,
+            cols as u32,
+            rows as u32,
+            tiny_skia::Transform::from_scale(dpr, dpr),
+        );
+        let alpha = |x, y| rgba[(y * cols + x) * 4 + 3];
+        let right = (1..=4).map(|i| alpha(cols - i, rows / 2)).collect::<Vec<_>>();
+        let base = (1..=16).map(|i| alpha(cols / 2, rows - i)).collect::<Vec<_>>();
+        eprintln!("DPR {dpr}, width {width}: right {right:?}, base {base:?}");
+        if right != [255, 0, 0, 0]
+            || base
+                .iter()
+                .enumerate()
+                .any(|(i, &a)| a != if i < (4. * dpr) as usize { 255 } else { 0 })
+        {
+            failures.push((dpr, width));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn subpixel_pens_keep_the_entire_base() {
+    use nativeview_tables::shape::CornerSpec;
+    let c = CornerSpec::superellipse(20., 2.);
+    let mut errors = Vec::new();
+    for w in [0.0004, 0.0014] {
+        let shot = Case::shape(390., 100., BoxShape::corners(c, c, c, c), [w, w, 12., w]).shoot();
+        let wrong = (24..366)
+            .filter(|&x| (85..100).any(|y| shot.alpha(x, y) != if y < 88 { 0 } else { 255 }))
+            .count();
+        if wrong != 0 {
+            errors.push((w, wrong));
+        }
+    }
+    assert!(errors.is_empty(), "wrong columns {errors:?}");
+}
+
+#[test]
+fn nested_cubic_rings_keep_their_winding_and_reuse_the_first_export() {
+    for count in [128, 256, 512] {
+        let case = Case::shape(1000., 1000., border_support::nested_rings(count), [1., 1., 12., 1.]);
+        let (mut backend, store) = case.prepare(1.);
+        let start = std::time::Instant::now();
+        let mut svg = backend.export_svg(&store);
+        let cold = start.elapsed();
+        let first = svg.clone();
+        let start = std::time::Instant::now();
+        let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+        eprintln!(
+            "{count} rings: cold {cold:.2?}, warm {:.2?}, {} warm allocations",
+            start.elapsed(),
+            stats.allocs
+        );
+        assert_eq!(stats.allocs, 0);
+        assert_eq!(first, svg);
+        let (w, h) = case.pixels();
+        let rgba = parity_support::rasterize_svg_rgba(&svg, w as u32, h as u32);
+        let shot = border_support::Shot { svg, w, rgba };
+        assert_eq!(shot.alpha(500, 999), 255);
+        assert_eq!(shot.alpha(500, 0), 255);
+        assert_eq!(shot.alpha(500, 1000), 0);
+        assert_eq!(shot.alpha(0, 0), 0);
+    }
+}
