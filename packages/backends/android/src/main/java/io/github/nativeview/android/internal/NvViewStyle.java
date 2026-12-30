@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -49,7 +48,7 @@ public final class NvViewStyle {
         NvBoxOutline boxOutline;
         NvOutlinePainter outlinePainter;
         public NvOutlineDrawable outline;
-        public RippleDrawable ripple;
+        public NvPressRipple ripple;
         public GradientDrawable rippleMask;
         public byte[] clipPathBytes;
         public BackgroundFill bgFill;

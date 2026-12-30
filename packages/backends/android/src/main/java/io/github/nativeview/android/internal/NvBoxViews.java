@@ -7,7 +7,6 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.util.TypedValue;
 import android.view.MotionEvent;
@@ -258,7 +257,7 @@ public final class NvBoxViews {
             st.rippleMask = new GradientDrawable();
             st.rippleMask.setShape(GradientDrawable.RECTANGLE);
             st.rippleMask.setColor(Color.WHITE);
-            st.ripple = new RippleDrawable(resolvePressRippleColor(view.getContext()), null, st.rippleMask);
+            st.ripple = new NvPressRipple(resolvePressRippleColor(view.getContext()), st.rippleMask);
             st.lastRippleRadiusBits = Integer.MIN_VALUE;
         }
         if (!st.hasRipple || view.getForeground() != st.ripple) {
@@ -268,7 +267,7 @@ public final class NvBoxViews {
         }
     }
 
-    /** Attaches or updates a reused foreground {@link RippleDrawable} clipped to uniform {@code radiusPx} (RN #58945). */
+    /** Attaches or updates a reused foreground {@link NvPressRipple} clipped to uniform {@code radiusPx} (RN #58945). */
     public static void syncPressRipple(View view, NvViewStyle.ViewState st, float radiusPx) {
         final float r = Float.isFinite(radiusPx) && radiusPx > 0f ? radiusPx : 0f;
         final int rBits = Float.floatToRawIntBits(r);

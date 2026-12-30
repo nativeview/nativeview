@@ -128,6 +128,46 @@ class NvPressRippleTest : RendererTestBase() {
         assertFalse("clearing outline must keep willNotDraw == false for foreground ripple", btn.willNotDraw())
     }
 
+    /** A tapped box keeps the focus. Its styles show that if they want to, so the ripple is over with the press. */
+    @Test
+    fun rippleShowsThePressAndNeitherFocusNorHover() {
+        val s = TestScene(capacity = 4, frameId = 1L)
+            .node(1, 0, 0f, 0f, 200f, 100f)
+            .node(2, 1, 0f, 0f, 120f, 44f)
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        apply(s)
+
+        // A bitmap shows neither the wave of a press nor the tint, which fades in: the graphics processor draws them.
+        val ripple = view(s, 2).foreground as RippleDrawable
+        fun <T> of(name: String): T {
+            val field = RippleDrawable::class.java.getDeclaredField(name).apply { isAccessible = true }
+            @Suppress("UNCHECKED_CAST")
+            return field.get(ripple) as T
+        }
+        fun shown(vararg states: Int): Pair<Boolean, Float> {
+            ripple.state = intArrayOf(android.R.attr.state_window_focused, *states)
+            return Pair(of("mRippleActive"), of("mTargetBackgroundOpacity"))
+        }
+
+        val enabled = android.R.attr.state_enabled
+        val pressed = android.R.attr.state_pressed
+        val focused = android.R.attr.state_focused
+        val hovered = android.R.attr.state_hovered
+        val nothing = Pair(false, 0f)
+        val wave = Pair(true, 0f)
+        assertEquals(nothing, shown(enabled))
+        assertEquals("the focus stays after a tap", nothing, shown(enabled, focused))
+        assertEquals(nothing, shown(enabled, hovered))
+        assertEquals(nothing, shown(enabled, focused, hovered))
+        assertEquals("a press shows", wave, shown(enabled, pressed))
+        assertEquals("also on a box with the focus and a pointer", wave, shown(enabled, focused, hovered, pressed))
+        assertEquals("and is over with the press", nothing, shown(enabled, focused, hovered))
+        assertEquals("nobody presses what is disabled", nothing, shown(pressed))
+        // With a keyboard, Android marks the focus itself unless a drawable says that it does.
+        assertFalse(ripple.hasFocusStateSpecified())
+    }
+
     @Test
     fun disabledAncestorSuppressesPressRipple() {
         val s = TestScene(capacity = 5, frameId = 1L)
