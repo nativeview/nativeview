@@ -8,7 +8,7 @@ use core::array::from_fn;
 use nativeview_abi::ColorRgba;
 use nativeview_engine::shape::box_shape_contains_point;
 use nativeview_engine::{LayoutRect, PathVerb, emit_box_shape};
-use nativeview_tables::shape::{BoxShape, CornerKind};
+use nativeview_tables::shape::{BoxShape, CornerKind, PolyVertex};
 use nativeview_tables::tables::{BorderStyle, CornerCurve, DashPattern, ResolvedBoxBorders};
 
 use super::borders::{paint_border_rrect_styled, paint_border_shape_styled, write_dash_attrs};
@@ -16,7 +16,7 @@ use super::defs::{DefId, DefKind, DefRegistry};
 use super::filter::expanded;
 use super::primitives::intern_shape_clip;
 use super::writer::{
-    box_shape_bounds, open_ref_group, rrect_shape, safe_radius,
+    Contour, open_ref_group, rrect_shape, safe_radius, write_pair,
     write_box_shape_subpath, write_fill_attrs, write_num, write_path_verb, write_rect_attrs,
     write_rect_subpath, write_rrect_element_open, write_stroke_attrs,
 };
@@ -84,6 +84,7 @@ impl InnerEdge {
         let fit = corner_fit(radii, b.width, b.height);
         let mut scale = from_fn(|i| {
             let ((rx, ry), (_, (wx, wy))) = (radii[i], corners[i]);
+            if rx <= 0.0 || ry <= 0.0 { return (0.0, 0.0); }
             let (sx, sy) = (1.0 - wx.abs() / (rx * fit), 1.0 - wy.abs() / (ry * fit));
             if sx > 0.0 && sy > 0.0 { (sx, sy) } else { (0.0, 0.0) }
         });
@@ -91,8 +92,10 @@ impl InnerEdge {
         emit_corners(rect, sh, |i, verb| {
             if let PathVerb::LineTo(x, y) = verb {
                 let (((cx, cy), _), (rx, ry)) = (corners[i], radii[i]);
-                let factor = ((x - cx).abs() / rx).max((y - cy).abs() / ry).max(0.0);
-                reach[i] = (rx * factor, ry * factor);
+                if rx > 0.0 && ry > 0.0 {
+                    let factor = ((x - cx).abs() / rx).max((y - cy).abs() / ry);
+                    reach[i] = (rx * factor, ry * factor);
+                }
             }
         });
         let fit = corner_fit(from_fn(|i| (reach[i].0 * scale[i].0, reach[i].1 * scale[i].1)), iw, ih);
@@ -134,57 +137,99 @@ impl InnerEdge {
     }
 }
 
-/// Emits the edges of `sh` as cubics `[start, control, control, end]`, and whether one starts a
-/// contour. Curves come in halves, so a quarter turn from one side to the next can be split. The
-/// first edge of a closed contour comes again at its end, for the joint between the two.
-fn emit_edges(rect: LayoutRect, sh: &BoxShape, mut emit: impl FnMut([Point; 4], bool)) {
-    let (mut start, mut cur, mut head) = ((0.0, 0.0), (0.0, 0.0), None);
-    emit_box_shape(sh, rect.x, rect.y, rect.width, rect.height, 0.0, |verb| {
+/// One stroke and the optional round joint that closes the gap at a concave turn.
+pub(super) struct Edge {
+    points: [Point; 4],
+    pen: Option<Point>,
+    joint: Option<Point>,
+    first: bool,
+}
+
+impl Edge {
+    fn is_line(&self) -> bool { self.points[0] == self.points[1] && self.points[2] == self.points[3] }
+}
+
+fn halves([start, c1, c2, end]: [Point; 4]) -> [[Point; 4]; 2] {
+    let mid = |a: Point, b: Point| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+    let (a, m, d) = (mid(start, c1), mid(c1, c2), mid(c2, end));
+    let (a2, d2) = (mid(a, m), mid(m, d));
+    let center = mid(a2, d2);
+    [[start, a, a2, center], [center, d2, d, end]]
+}
+
+/// Classify each distinct edge once, including the closing join of each contour.
+fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>, [wt, wr, wb, wl]: [f32; 4]) {
+    let rect = path.rect;
+    // Signed area in screen coordinates. A polygon has one contour, including at reflex
+    // vertices. Authored subpaths can bound holes, so probe their filled side separately.
+    let clockwise = match path.shape {
+        BoxShape::RoundedPolygon(v) => {
+            let at = |p: &PolyVertex| (f64::from(p.x.resolve(rect.width)), f64::from(p.y.resolve(rect.height)));
+            let area = v.iter().zip(v.iter().cycle().skip(1)).map(|(a, b)| {
+                let ((x, y), (u, v)) = (at(a), at(b));
+                x * v - y * u
+            }).sum::<f64>();
+            Some(area >= 0.0)
+        }
+        BoxShape::Path(_) => None,
+        _ => Some(true),
+    };
+    // Along an axis both sides fit; the thinner one keeps the round cap inside the next edge.
+    let side = |n: f32, near: f32, far: f32| if n.abs() < 1e-3 { near.min(far) } else if n > 0.0 { near } else { far };
+    let pen_of = |(nx, ny): Point| (side(nx, wl, wr), side(ny, wt, wb));
+    let join = |l: Point, t: Point, n: Point| (l.0 * t.0 + l.1 * t.1 < -0.02).then(|| pen_of((l.0 + n.0, l.1 + n.1)));
+    let (mut start, mut cur, mut inside) = ((0.0, 0.0), (0.0, 0.0), clockwise);
+    let (mut head, mut last) = (None, None);
+    edges.clear();
+    path.emit(|verb| {
         let from = cur;
-        let mut edge = |e: [Point; 4]| { emit(e, head.is_none()); head.get_or_insert(e); cur = e[3]; };
+        let mut edge = |points: [Point; 4]| {
+            let [p0, c1, c2, p3] = points;
+            cur = p3;
+            let (tx, ty) = (p3.0 - p0.0 + (c2.0 - c1.0), p3.1 - p0.1 + (c2.1 - c1.1));
+            let len = tx.hypot(ty);
+            if len < 1e-4 { return; }
+            let (tx, ty) = (tx / len, ty / len);
+            let right = *inside.get_or_insert_with(|| {
+                let mx = (p0.0 + 3.0 * (c1.0 + c2.0) + p3.0) * 0.125 - rect.x;
+                let my = (p0.1 + 3.0 * (c1.1 + c2.1) + p3.1) * 0.125 - rect.y;
+                box_shape_contains_point(path.shape, mx - ty * 0.05, my + tx * 0.05, rect.width, rect.height)
+            });
+            let n = if right { (-ty, tx) } else { (ty, -tx) };
+            let pen = pen_of(n);
+            let pen = ((pen.0 * n.0).hypot(pen.1 * n.1) >= 0.01).then_some(pen);
+            let joint = last.and_then(|l| join(l, (tx, ty), n));
+            head.get_or_insert((edges.len(), (tx, ty), n));
+            edges.push(Edge { points, pen, joint, first: last.is_none() });
+            last = Some(n);
+        };
         match verb {
-            PathVerb::MoveTo(x, y) => (start, cur, head) = ((x, y), (x, y), None),
+            PathVerb::MoveTo(x, y) => (start, cur, head, last, inside) = ((x, y), (x, y), None, None, clockwise),
             PathVerb::LineTo(x, y) => edge([from, from, (x, y), (x, y)]),
             PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-                let mid = |a: Point, b: Point| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-                let (c1, c2, end) = ((c1x, c1y), (c2x, c2y), (x, y));
-                let (a, m, d) = (mid(from, c1), mid(c1, c2), mid(c2, end));
-                let (a2, d2) = (mid(a, m), mid(m, d));
-                edge([from, a, a2, mid(a2, d2)]);
-                edge([mid(a2, d2), d2, d, end]);
+                // Split a quarter turn so that each half can face its own side.
+                halves([from, (c1x, c1y), (c2x, c2y), (x, y)]).into_iter().for_each(edge);
             }
             PathVerb::Close => {
                 edge([from, from, start, start]);
-                if let Some(first) = head.take() { emit(first, false); }
-                cur = start;
+                if let (Some((i, t, n)), Some(l)) = (head.take(), last.take()) {
+                    edges[i].joint = join(l, t, n);
+                }
+                inside = clockwise;
             }
         }
     });
 }
 
-/// Interns the mask that shows the border of a free-form contour: every edge is stroked with the
-/// elliptical pen of the two sides it faces, so an edge is as thick as its side, a slanted one
-/// blends both, and a side without width leaves no ink. The outer half has to be clipped off.
 fn intern_pen_mask(
     defs: &mut DefRegistry,
-    rect: LayoutRect,
-    sh: &BoxShape,
+    edges: &mut Vec<Edge>,
+    path: Contour<'_>,
     b: LayoutRect,
-    [wt, wr, wb, wl]: [f32; 4],
+    widths: [f32; 4],
 ) -> DefId {
-    // The unit direction of an edge and its normal into the shape.
-    let facing = |[p0, c1, c2, p3]: [Point; 4]| -> Option<(Point, Point)> {
-        let (tx, ty) = (p3.0 + c2.0 - c1.0 - p0.0, p3.1 + c2.1 - c1.1 - p0.1);
-        let len = tx.hypot(ty);
-        if len < 1e-4 { return None; }
-        let (tx, ty) = (tx / len, ty / len);
-        let (mx, my) = ((p0.0 + 3.0 * (c1.0 + c2.0) + p3.0) * 0.125, (p0.1 + 3.0 * (c1.1 + c2.1) + p3.1) * 0.125);
-        let inside = box_shape_contains_point(sh, mx - ty * 0.05 - rect.x, my + tx * 0.05 - rect.y, rect.width, rect.height);
-        Some(((tx, ty), if inside { (-ty, tx) } else { (ty, -tx) }))
-    };
-    // Along an axis both sides fit; the thinner one keeps the round cap inside the next edge.
-    let side = |n: f32, near: f32, far: f32| if n.abs() < 1e-3 { near.min(far) } else if n > 0.0 { near } else { far };
-    let pen_of = |(nx, ny): Point| (side(nx, wl, wr), side(ny, wt, wb));
+    classify_edges(edges, path, widths);
+    let [wt, wr, wb, wl] = widths;
     let pens = [(wl, wt), (wr, wt), (wr, wb), (wl, wb)];
     defs.intern(DefKind::Mask, "<mask", |out| {
         out.push_str(" maskUnits=\"userSpaceOnUse\"");
@@ -193,35 +238,46 @@ fn intern_pen_mask(
         for (i, pen) in pens.into_iter().enumerate() {
             if pens[..i].contains(&pen) { continue; }
             let mark = out.len();
-            // Relative to the box, and a pen without width not so thin that coordinates overflow.
+            // Limit curved pens to 20:1. Straight pens need no such correction and
+            // widening their round caps would leak ink around a concave corner.
+            let curved = edges.iter().any(|e| e.pen == Some(pen) && !e.is_line());
             let least = (b.width.max(b.height) * 2e-6).max(0.01);
+            let least = if curved { least.max(0.05 * pen.0.max(pen.1)) } else { least };
             let (px, py) = (pen.0.max(least), pen.1.max(least));
             let local = |(x, y): Point| ((x - b.x) / px, (y - b.y) / py);
             out.push_str("<path transform=\"translate(");
-            write_num(out, b.x);
-            out.push(' ');
-            write_num(out, b.y);
+            write_pair(out, b.x, b.y);
             out.push_str(") scale(");
-            write_num(out, px);
-            out.push(' ');
-            write_num(out, py);
+            write_pair(out, px, py);
             out.push_str(")\" d=\"");
-            let (mut first, mut down, mut last) = (true, false, None::<Point>);
-            emit_edges(rect, sh, |edge, fresh| {
-                if fresh { (down, last) = (false, None); }
-                let Some((t, n)) = facing(edge) else { return };
-                let ([p0, (c1x, c1y), (c2x, c2y), (x, y)], line) = (edge.map(local), edge[0] == edge[1] && edge[2] == edge[3]);
-                // The bands of two edges leave a gap at a concave corner. A dot of both sides fills it.
-                if let Some(l) = last.replace(n) && l.0 * t.0 + l.1 * t.1 < -0.02 && pen_of((l.0 + n.0, l.1 + n.1)) == pen {
-                    write_path_verb(out, PathVerb::MoveTo(p0.0, p0.1), &mut first);
-                    write_path_verb(out, PathVerb::LineTo(p0.0 + 0.002, p0.1), &mut first);
+            let (mut first, mut down) = (true, false);
+            for edge in edges.iter() {
+                if edge.joint == Some(pen) {
+                    let (x, y) = local(edge.points[0]);
+                    write_path_verb(out, PathVerb::MoveTo(x, y), &mut first);
+                    write_path_verb(out, PathVerb::LineTo(x + 0.002, y), &mut first);
                     down = false;
                 }
-                if pen_of(n) != pen || (pen.0 * n.0).hypot(pen.1 * n.1) < 0.01 { down = false; return; }
-                if !down { write_path_verb(out, PathVerb::MoveTo(p0.0, p0.1), &mut first); }
+                if edge.pen != Some(pen) { down = false; continue; }
+                let points = edge.points.map(local);
+                let [p0, _, _, (x, y)] = points;
+                if !down || edge.first { write_path_verb(out, PathVerb::MoveTo(p0.0, p0.1), &mut first); }
                 down = true;
-                write_path_verb(out, if line { PathVerb::LineTo(x, y) } else { PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } }, &mut first);
-            });
+                if edge.is_line() {
+                    write_path_verb(out, PathVerb::LineTo(x, y), &mut first);
+                    continue;
+                }
+                let mut cubic = |[_, (c1x, c1y), (c2x, c2y), (x, y)]: [Point; 4]| {
+                    write_path_verb(out, PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }, &mut first);
+                };
+                // Even at the aspect limit a shallow arc can look collinear in pen space.
+                // Preserve intermediate points on that arc without changing its tangents.
+                if pen.0.min(pen.1) < least {
+                    halves(points).into_iter().flat_map(halves).for_each(cubic);
+                } else {
+                    cubic(points);
+                }
+            }
             if first { out.truncate(mark); continue; }
             out.push_str("\" fill=\"none\" stroke=\"#fff\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>");
         }
@@ -260,8 +316,12 @@ impl Wedges {
         };
         let corner = |i: usize| {
             let ((w, h), (ex, ey)) = ([(wl, wt), (wr, wt), (wr, wb), (wl, wb)][i], self.extents[i]);
-            let miter = (ex / w).min(ey / h);
-            [at(i, (-w * bleed, -h * bleed)), at(i, (w * miter, h * miter)), at(i, (ex, ey))]
+            // With no neighbor the entire cut, including its inner end, lies outside the
+            // clip. Unclipped sharp wedges (bleed == 0) must end exactly on the box.
+            let extend = |width: f32, pos: f32| if width == 0.0 && bleed > 0.0 { -1.0 } else { pos };
+            let miter = if w == 0.0 { ey / h } else if h == 0.0 { ex / w } else { (ex / w).min(ey / h) };
+            let edge = |t| at(i, (extend(w, w * t), extend(h, h * t)));
+            [edge(-bleed), edge(miter), at(i, (ex, ey))]
         };
         let ([a0, a1, a2], [b0, b1, b2]) = (corner(side), corner((side + 1) % 4));
         let mut last = a1;
@@ -269,17 +329,14 @@ impl Wedges {
             if i > 0 && (p == last || (i == 4 && p == a1)) { continue; }
             last = p;
             out.push(if i == 0 { 'M' } else { 'L' });
-            write_num(out, p.0);
-            out.push(' ');
-            write_num(out, p.1);
+            write_pair(out, p.0, p.1);
         }
         out.push('Z');
     }
 }
 
 pub(crate) fn paint_box_borders(
-    defs: &mut DefRegistry,
-    out: &mut String,
+    buffers: &mut super::SvgDocumentBuffers,
     rect: LayoutRect,
     radius: f32,
     borders: &ResolvedBoxBorders,
@@ -288,8 +345,17 @@ pub(crate) fn paint_box_borders(
 ) {
     if !rect.is_finite_non_empty() || !borders.has_visible_border() { return; }
     let shape = shape.filter(|s| !s.is_none());
+    let (defs, out) = (&mut buffers.defs, &mut buffers.body);
     let sides = &borders.sides;
     let widths = sides.map(|s| if s.style == BorderStyle::None { 0.0 } else { safe_radius(s.width) });
+    let r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
+    let sharp = shape.is_none() && r <= 0.01;
+    let rounded = rrect_shape(r, curve);
+    let sh = shape.unwrap_or(&rounded);
+    let path = buffers.polygons.contour(rect, sh);
+    let Some(b) = path.bounds().filter(|b| b.is_finite_non_empty()) else { return };
+    let pad = if matches!(sh, BoxShape::Path(_)) { widths.into_iter().fold(0.0, f32::max) * 0.5 } else { 0.0 };
+    buffers.scopes.filters.include(expanded(b, pad));
     if borders.is_uniform_border() {
         let (width, color, style) = (widths[0], ColorRgba::from(sides[0].color), sides[0].style);
         if let Some(sh) = shape {
@@ -299,11 +365,6 @@ pub(crate) fn paint_box_borders(
         }
         return;
     }
-    let r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
-    let sharp = shape.is_none() && r <= 0.01;
-    let rounded = rrect_shape(r, curve);
-    let sh = shape.unwrap_or(&rounded);
-    let Some(b) = box_shape_bounds(rect, sh, 0.0).filter(|b| b.is_finite_non_empty()) else { return };
     let solid = |i: usize| widths[i] > 0.0 && (sides[i].style == BorderStyle::Solid || (sides[i].style == BorderStyle::Double && widths[i] < 1.5));
     let Some(lead) = (0..4).find(|&i| widths[i] > 0.0) else { return };
     let one_color = (0..4).all(|i| widths[i] == 0.0 || (solid(i) && sides[i].color == sides[lead].color));
@@ -313,7 +374,7 @@ pub(crate) fn paint_box_borders(
         let inner = InnerEdge::new(rect, sh, b, widths);
         reach = inner.as_ref().map(|edge| edge.reach);
         if inner.as_ref().is_none_or(|edge| edge.protrudes) {
-            let outer = intern_shape_clip(defs, rect, sh, 0.0).0;
+            let outer = intern_shape_clip(defs, path).0;
             open_ref_group(out, defs.id_prefix(), "clip-path", outer);
             groups += 1;
         }
@@ -332,7 +393,7 @@ pub(crate) fn paint_box_borders(
                 groups += 1;
             }
             None => {
-                let ring = intern_pen_mask(defs, rect, sh, b, widths);
+                let ring = intern_pen_mask(defs, &mut buffers.edges, path, b, widths);
                 open_ref_group(out, defs.id_prefix(), "mask", ring);
                 groups += 1;
                 if one_color { write_rrect_element_open(out, expanded(b, 1.0), 0.0, curve); }

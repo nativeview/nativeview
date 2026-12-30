@@ -5,7 +5,7 @@ use nativeview_abi::SurfaceId;
 use nativeview_backend_svg::SvgBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
-use nativeview_tables::shape::{BoxShape, BoxShapeRes, DimCoord, ShapeCmd, ShapeFillRule};
+use nativeview_tables::shape::{BoxShape, BoxShapeRes, DimCoord, PolyVertex, ShapeCmd, ShapeFillRule};
 use nativeview_tables::tables::{BorderStyle, BoxBorders, CornerCurve, Layout, Position, Transform, Visual};
 
 use crate::parity_support::rasterize_svg_rgba;
@@ -25,6 +25,7 @@ pub(crate) struct Case {
     pub(crate) colors: [Rgba; 4],
     pub(crate) style: BorderStyle,
     pub(crate) shift: f32,
+    pub(crate) origin: (f32, f32),
     /// How far down a long page the box is.
     pub(crate) down: f32,
 }
@@ -40,6 +41,17 @@ impl Case {
         Self { shape: Some(shape), ..Self::rounded(w, h, 0., widths) }
     }
 
+    /// Build explicitly since the regular-polygon convenience constructor caps at 64.
+    pub(crate) fn polygon(count: usize, radius: f32, clockwise: bool) -> Self {
+        let shape = BoxShape::polygon((0..count).map(|i| {
+            let angle = std::f32::consts::TAU * i as f32 / count as f32;
+            let at = |v| DimCoord::frac(0.5 + 0.5 * v);
+            let sin = if clockwise { angle.sin() } else { -angle.sin() };
+            PolyVertex::new(at(angle.cos()), at(sin)).with_radius(radius)
+        }));
+        Self::shape(160., 160., shape, [2., 4., 6., 8.]).colors(DISTINCT)
+    }
+
     pub(crate) fn rounded(w: f32, h: f32, radius: f32, widths: [f32; 4]) -> Self {
         Self {
             size: (w, h),
@@ -50,6 +62,7 @@ impl Case {
             colors: WHITE,
             style: BorderStyle::Solid,
             shift: 0.,
+            origin: (PAD as f32, PAD as f32),
             down: 0.,
         }
     }
@@ -71,8 +84,8 @@ impl Case {
         let node = tx.create();
         tx.edit::<Layout>(node)
             .position(Position::Absolute)
-            .inset_left(Length::points(PAD as f32))
-            .inset_top(Length::points(PAD as f32 + self.down))
+            .inset_left(Length::points(self.origin.0))
+            .inset_top(Length::points(self.origin.1 + self.down))
             .width(Length::points(self.size.0))
             .height(Length::points(self.size.1));
         let mut sides = BoxBorders::EMPTY;
@@ -95,15 +108,21 @@ impl Case {
         (store, changes)
     }
 
-    pub(crate) fn shoot(&self) -> Shot {
+    pub(crate) fn prepare(&self, scale_factor: f32) -> (SvgBackend, NodeStore) {
         let (w, h) = self.pixels();
         let (store, changes) = self.build();
         let mut backend = SvgBackend::new();
         backend.set_viewport(
             SurfaceId::ROOT,
-            Viewport { width: w as f32, height: h as f32, scale_factor: 1. },
+            Viewport { width: w as f32, height: h as f32, scale_factor },
         );
         backend.commit(&store, &changes).expect("commit");
+        (backend, store)
+    }
+
+    pub(crate) fn shoot(&self) -> Shot {
+        let (w, h) = self.pixels();
+        let (mut backend, store) = self.prepare(1.);
         let svg = backend.export_svg(&store);
         assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
         let rgba = rasterize_svg_rgba(&svg, w as u32, h as u32);

@@ -4,6 +4,13 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "../tests/border_support/mod.rs"]
+mod border_support;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "../tests/parity_support.rs"]
+mod parity_support;
+
+#[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::hint::black_box;
     use std::sync::Arc;
@@ -85,7 +92,23 @@ mod native {
         });
     }
 
-    criterion_group!(benches, bench_svg_export);
+    fn bench_polygon_pens(c: &mut Criterion) {
+        let mut group = c.benchmark_group("svg_warm_polygon_pens");
+        for count in [65, 256, 1024, 4096] {
+            let (mut backend, store) = super::border_support::Case::polygon(count, 0., true).prepare(1.);
+            let mut out = backend.export_svg(&store);
+            group.throughput(criterion::Throughput::Elements(count as u64));
+            group.bench_function(count.to_string(), |b| {
+                b.iter(|| {
+                    backend.export_svg_into(black_box(&store), &mut out);
+                    black_box(out.len())
+                });
+            });
+        }
+        group.finish();
+    }
+
+    criterion_group!(benches, bench_svg_export, bench_polygon_pens);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

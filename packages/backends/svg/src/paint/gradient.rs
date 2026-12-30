@@ -9,7 +9,7 @@ use nativeview_tables::paint::{
 };
 
 use super::defs::{DefId, DefKind, DefRegistry};
-use super::writer::{write_alpha, write_hex_rgb, write_num, write_scale};
+use super::writer::{write_alpha, write_hex_rgb, write_num, write_pair, write_scale};
 
 /// Resolved fill style ready to be written onto an element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,17 +73,13 @@ pub(super) fn radial_fill(
         out.push('"');
         if rx != ry {
             out.push_str(" gradientTransform=\"translate(");
-            write_num(out, cx);
-            out.push(' ');
-            write_num(out, cy);
+            write_pair(out, cx, cy);
             out.push_str(") scale(");
             write_scale(out, rx / r);
             out.push(' ');
             write_scale(out, ry / r);
             out.push_str(") translate(");
-            write_num(out, -cx);
-            out.push(' ');
-            write_num(out, -cy);
+            write_pair(out, -cx, -cy);
             out.push_str(")\"");
         }
         out.push('>');

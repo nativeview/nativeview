@@ -404,3 +404,47 @@ fn borders_that_cover_the_whole_box_fill_it() {
         }
     }
 }
+
+#[test]
+fn square_corners_preserve_the_fitted_ring_at_fractional_origins() {
+    let [a, b, c, d] = [0., 21., 0., 21.].map(CornerSpec::round);
+    for colors in [WHITE, DISTINCT] {
+        let ring = |x: f32, y: f32| {
+            let shape = BoxShape::corners(a, b, c, d);
+            let case = Case {
+                origin: (x, y),
+                ..Case::shape(53., 21., shape, [9., 3., 2., 4.]).colors(colors)
+            };
+            let (mut backend, store) = case.prepare(3.);
+            let svg = backend.export_svg(&store);
+            // Compare at device resolution, aligning the two origins to the same pixel.
+            let transform = tiny_skia::Transform::from_row(3., 0., 0., 3., -3. * x, -3. * y);
+            let rgba = parity_support::rasterize_svg_transformed(&svg, 159, 63, transform);
+            Shot { svg, w: 159, rgba }
+        };
+        // The two positions have identical phases on the device grid. At the second
+        // origin (y + 21) - 21 rounds below y, changing the control-point hull by one ULP.
+        let (a, b) = (ring(31. / 3., 26. / 3.), ring(7. / 3., 8. / 3.));
+        let off = difference(&a, &b);
+        assert!(off <= 1, "coverage changed by {off}\n{}\n{}", a.svg, b.svg);
+    }
+}
+
+#[test]
+fn a_zero_width_neighbor_leaves_one_antialiased_edge() {
+    for widths in [[4., 0., 4., 0.], [0., 4., 0., 4.]] {
+        let case = Case { shift: 0.5, ..Case::shape(40., 40., BoxShape::rect(0.), widths).colors(DISTINCT) };
+        let shot = case.shoot();
+        for end in [0, 40] {
+            for along in [1, 2, 3, 37, 38, 39] {
+                let (x, y) = if widths[0] > 0. { (end, along) } else { (along, end) };
+                // The scan converter rounds a horizontal half-pixel down by one alpha unit.
+                if widths[0] > 0. {
+                    assert_eq!(shot.alpha(x, y), 128, "({x},{y})\n{}", shot.svg);
+                } else {
+                    assert!(shot.alpha(x, y).abs_diff(128) <= 1, "({x},{y})\n{}", shot.svg);
+                }
+            }
+        }
+    }
+}

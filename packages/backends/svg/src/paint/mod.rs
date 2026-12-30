@@ -17,7 +17,7 @@ pub(crate) mod writer;
 use nativeview_abi::ColorRgba;
 use nativeview_engine::LayoutRect;
 use nativeview_store::NodeStore;
-use nativeview_tables::paint::GradientStop;
+use nativeview_tables::paint::{BackgroundFill, GradientStop};
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::CornerCurve;
 use nativeview_text::CosmicTextEngine;
@@ -35,6 +35,8 @@ use self::writer::write_vector_document_envelope;
 pub struct SvgDocumentBuffers {
     pub(crate) defs: DefRegistry,
     pub(crate) body: String,
+    polygons: writer::PolygonCache,
+    edges: Vec<sides::Edge>,
     pub(crate) scopes: ScopeStack,
     pub(crate) stop_scratch: Vec<GradientStop>,
     pub(crate) path_scratch_a: String,
@@ -53,6 +55,7 @@ impl SvgDocumentBuffers {
     pub fn clear(&mut self) {
         self.defs.clear();
         self.body.clear();
+        self.polygons.rewind();
         self.scopes.clear();
         self.stop_scratch.clear();
         self.path_scratch_a.clear();
@@ -122,12 +125,7 @@ impl<'a> SvgReplaySink<'a> {
         store: &'a NodeStore,
         registry: &'a SvgTableRegistry,
     ) -> Self {
-        Self {
-            bufs,
-            scale: nativeview_layout::sanitize_scale_factor(scale),
-            plugins: Some((store, registry)),
-            text_engine: None,
-        }
+        Self { plugins: Some((store, registry)), ..Self::new(bufs, scale) }
     }
 
     /// Attaches a [`CosmicTextEngine`] used to shape and outline `DrawText` and `DrawParagraph`.
@@ -142,9 +140,13 @@ impl<'a> SvgReplaySink<'a> {
         self.bufs.scopes.pop(&mut self.bufs.defs, &mut self.bufs.body);
     }
 
+    fn flush_pending(&mut self) {
+        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
+    }
+
     #[inline]
     fn flush_scopes(&mut self, bounds: LayoutRect) {
-        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
+        self.flush_pending();
         self.bufs.scopes.filters.include(writer::sanitize_rect(bounds));
     }
 
@@ -156,9 +158,9 @@ impl<'a> SvgReplaySink<'a> {
         inset_px: f32,
         extra_pad: f32,
     ) {
-        self.bufs.scopes.flush(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body);
+        self.flush_pending();
         if self.bufs.scopes.filters.is_active()
-            && let Some(bounds) = writer::box_shape_bounds(rect, shape, inset_px)
+            && let Some(bounds) = writer::Contour::new(rect, shape, inset_px).bounds()
         {
             let bounds = if extra_pad > 0.0 { filter::expanded(bounds, extra_pad) } else { bounds };
             self.bufs.scopes.filters.include(bounds);
@@ -179,11 +181,13 @@ impl<'a> SvgReplaySink<'a> {
         primitives::paint_fill_rrect(&mut self.bufs.body, rect, radius, color, curve);
     }
 
-    fn paint_fill_shape(&mut self, rect: LayoutRect, shape: &BoxShape, color: ColorRgba) {
-        if !rect.is_finite_non_empty() || color.a == 0 || shape.is_none() {
-            return;
+    fn paint_fill_shape(&mut self, rect: LayoutRect, shape: &BoxShape, fill: &BackgroundFill) {
+        if !rect.is_finite_non_empty() || shape.is_none() { return; }
+        self.flush_pending();
+        let path = self.bufs.polygons.contour(rect, shape);
+        if self.bufs.scopes.filters.is_active() && let Some(bounds) = path.bounds() {
+            self.bufs.scopes.filters.include(bounds);
         }
-        self.flush_scopes_for_shape(rect, shape, 0.0, 0.0);
-        primitives::paint_fill_shape(&mut self.bufs.body, rect, shape, color);
+        primitives::paint_fill_shape(&mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body, path, fill);
     }
 }

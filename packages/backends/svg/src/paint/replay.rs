@@ -4,6 +4,7 @@ use nativeview_abi::ColorRgba;
 use nativeview_compositor::{snap_world_rect, translate_rect, CompositorScene, LocalPaintOp, ReplaySink};
 use nativeview_engine::LayoutRect;
 use nativeview_tables::filter::FilterStages;
+use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::shape::BoxShape;
 use nativeview_tables::tables::{BlendMode, BorderStyle, CornerCurve, FadingEdgeExtents, MaskImage};
 
@@ -175,24 +176,13 @@ impl ReplaySink for SvgReplaySink<'_> {
                 }
             }
             LocalPaintOp::FillShape { local_rect, shape_idx, color } => {
-                if let Some(shape) = scene.arenas().shape(shape_idx) {
-                    self.paint_fill_shape(translate_rect(local_rect, wx, wy), shape, color);
+                if color.a > 0 && let Some(shape) = scene.arenas().shape(shape_idx) {
+                    self.paint_fill_shape(translate_rect(local_rect, wx, wy), shape, &BackgroundFill::Solid(color));
                 }
             }
             LocalPaintOp::FillShapeGradient { local_rect, shape_idx, gradient_idx } => {
-                if let (Some(shape), Some(fill)) = (
-                    scene.arenas().shape(shape_idx),
-                    scene.arenas().gradient(gradient_idx),
-                ) && !shape.is_none()
-                {
-                    let rect = translate_rect(local_rect, wx, wy);
-                    if rect.is_finite_non_empty() {
-                        self.flush_scopes_for_shape(rect, shape, 0.0, 0.0);
-                        primitives::paint_fill_shape_gradient(
-                            &mut self.bufs.defs, &mut self.bufs.stop_scratch, &mut self.bufs.body,
-                            rect, shape, fill,
-                        );
-                    }
+                if let (Some(shape), Some(fill)) = (scene.arenas().shape(shape_idx), scene.arenas().gradient(gradient_idx)) {
+                    self.paint_fill_shape(translate_rect(local_rect, wx, wy), shape, fill);
                 }
             }
             LocalPaintOp::StrokeShape {
@@ -224,17 +214,8 @@ impl ReplaySink for SvgReplaySink<'_> {
                         .then(|| scene.arenas().shape(shape_idx))
                         .flatten()
                         .filter(|s| !s.is_none());
-                    if let Some(sh) = shape {
-                        let max_w = b.sides.iter().fold(0.0f32, |acc, s| acc.max(super::writer::safe_radius(s.width)));
-                        let path_pad = if matches!(sh, BoxShape::Path(_)) { max_w * 0.5 } else { 0.0 };
-                        self.flush_scopes_for_shape(rect, sh, 0.0, path_pad);
-                    } else {
-                        self.flush_scopes(rect);
-                    }
-                    sides::paint_box_borders(
-                        &mut self.bufs.defs, &mut self.bufs.body,
-                        rect, radius, b, shape, corner_curve,
-                    );
+                    self.flush_pending();
+                    sides::paint_box_borders(self.bufs, rect, radius, b, shape, corner_curve);
                 }
             }
             LocalPaintOp::DrawFocusRing { local_rect, radius, borders_idx, shape_idx, corner_curve } => {

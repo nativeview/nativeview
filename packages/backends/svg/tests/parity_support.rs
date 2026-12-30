@@ -11,6 +11,10 @@ use nativeview_golden::{diff_rgba, GoldenDiffConfig, RgbaView};
 use nativeview_store::{ChangeSet, NodeStore};
 
 pub(crate) fn rasterize_svg_rgba(svg: &str, w: u32, h: u32) -> Vec<u8> {
+    rasterize_svg_transformed(svg, w, h, tiny_skia::Transform::identity())
+}
+
+pub(crate) fn rasterize_svg_transformed(svg: &str, w: u32, h: u32, transform: tiny_skia::Transform) -> Vec<u8> {
     let tree = resvg::usvg::Tree::from_str(
         svg,
         &resvg::usvg::Options::default(),
@@ -18,7 +22,7 @@ pub(crate) fn rasterize_svg_rgba(svg: &str, w: u32, h: u32) -> Vec<u8> {
     )
     .expect("parse SVG");
     let mut pixmap = tiny_skia::Pixmap::new(w, h).expect("pixmap");
-    resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
     // Unpremultiply tiny-skia RGBA8 to straight RGBA8 for `nativeview_golden::diff_rgba`.
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for px in pixmap.pixels() {

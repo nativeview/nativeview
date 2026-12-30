@@ -282,8 +282,8 @@ fn directional_filter_keeps_shape_geometry_outside_the_layout_box() {
 
 #[test]
 fn clamped_source_coords_and_huge_unions_keep_valid_filter_regions() {
-    // 1. Rect outside MAX_COORD_ABS: filter region must cover the serialized clamped <rect>.
-    let far = LayoutRect { x: 2e6, y: 10., width: 50., height: 50. };
+    // 1. The filter must cover the surviving portion of a partially clipped rect.
+    let far = LayoutRect { x: 999_975., y: 10., width: 50., height: 50. };
     let svg_far = document(|s| {
         s.push_filter(&FilterList::from([Filter::Blur(2.)]).lower());
         s.paint_backdrop(far, ColorRgba::WHITE);
@@ -295,6 +295,7 @@ fn clamped_source_coords_and_huge_unions_keep_valid_filter_regions() {
     let attr = |n: usvg::roxmltree::Node<'_, '_>, k| n.attribute(k).unwrap().parse::<f32>().unwrap();
     let (fx, fy, fw, fh) = (attr(f, "x"), attr(f, "y"), attr(f, "width"), attr(f, "height"));
     let (rx, ry, rw, rh) = (attr(r, "x"), attr(r, "y"), attr(r, "width"), attr(r, "height"));
+    assert_eq!(rw, 25., "{svg_far}");
     assert!(
         fx <= rx && fx + fw >= rx + rw && fy <= ry && fy + fh >= ry + rh,
         "filter region [{fx}..{}, {fy}..{}] disjoint from rect [{rx}..{}, {ry}..{}]: {svg_far}",
@@ -304,8 +305,18 @@ fn clamped_source_coords_and_huge_unions_keep_valid_filter_regions() {
         ry + rh
     );
 
-    // 2. Rotated directional blur on huge unclamped x=1e20 must not collapse height="0".
-    let huge = LayoutRect { x: 1e20, y: 0., width: 50., height: 50. };
+    // 2. A fully excluded source contributes no area. A huge source spanning the safe
+    // range must still have a valid rotated filter.
+    for x in [2e6, -2e6, 1e20, -1e20] {
+        let outside = document(|s| {
+            s.push_filter(&FilterList::from([Filter::DirectionalBlur { angle: 45., blur: 2. }]).lower());
+            s.paint_backdrop(LayoutRect { x, ..far }, ColorRgba::WHITE);
+            s.pop_filter();
+        });
+        assert!(!outside.contains("<filter"), "{outside}");
+        assert!(rasterize_svg_rgba(&outside, 128, 128).iter().all(|&b| b == 0));
+    }
+    let huge = LayoutRect { x: -1e20, y: 0., width: 2e20, height: 50. };
     let svg_rot = document(|s| {
         s.push_filter(&FilterList::from([Filter::DirectionalBlur { angle: 45., blur: 2. }]).lower());
         s.paint_backdrop(huge, ColorRgba::WHITE);
@@ -349,5 +360,30 @@ fn near_cardinal_directional_blur_avoids_noop_rotate_groups() {
             svg.contains("stdDeviation=\"0 10\"") && !svg.contains("rotate("),
             "angle={angle} emitted noop rotate: {svg}"
         );
+    }
+}
+
+#[test]
+fn scrolled_backgrounds_retain_both_edges_across_the_coordinate_limit() {
+    let tall = LayoutRect { x: 0., y: -1_200_000., width: 128., height: 2_000_000. };
+    let wide = LayoutRect { x: tall.y, y: 0., width: tall.height, height: 128. };
+    for rect in [tall, wide, LayoutRect { y: -1_200_000., height: 2_400_000., ..tall }] {
+        for filtered in [false, true] {
+            let svg = document(|s| {
+                if filtered {
+                    s.push_filter(&FilterList::from([Filter::Opacity(0.5)]).lower());
+                    s.push_clip(rect, 0.);
+                }
+                s.paint_backdrop(rect, ColorRgba::WHITE);
+                if filtered {
+                    s.pop_clip();
+                    s.pop_filter();
+                }
+            });
+            let rgba = rasterize_svg_rgba(&svg, 128, 128);
+            let alpha = if filtered { 128 } else { 255 };
+            let covered = rgba.as_chunks::<4>().0.iter().filter(|p| p[3].abs_diff(alpha) <= 1).count();
+            assert_eq!(covered, 128 * 128, "{svg}");
+        }
     }
 }

@@ -300,8 +300,7 @@ mod tests {
 
     #[test]
     fn uniform_rounded_even_dash_emits_exact_dasharray_and_round_cap() {
-        let mut defs = DefRegistry::default();
-        let mut out = String::new();
+        let mut buffers = super::super::SvgDocumentBuffers::new();
         let side = ResolvedSideBorder {
             width: 2.0,
             color: Rgba::rgb(255, 255, 255),
@@ -314,7 +313,8 @@ mod tests {
             dash: Some(pattern),
         };
         let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
-        paint_box_borders(&mut defs, &mut out, rect, 50.0, &borders, None, CornerCurve::Circular);
+        paint_box_borders(&mut buffers, rect, 50.0, &borders, None, CornerCurve::Circular);
+        let out = buffers.body;
 
         let perim = rrect_perimeter(98.0, 98.0, 49.0, CornerCurve::Circular);
         let resolved = resolve_dash_pattern(BorderStyle::Dashed, 2.0, perim, Some(pattern))

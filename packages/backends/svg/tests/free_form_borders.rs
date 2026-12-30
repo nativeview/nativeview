@@ -114,3 +114,105 @@ fn the_rim_of_a_hole_carries_the_side_it_faces() {
         assert_eq!(shot.alpha(x, 50), 0, "x={x}\n{}", shot.svg);
     }
 }
+
+#[test]
+fn a_single_bottom_pen_follows_curves_instead_of_their_chords() {
+    use nativeview_engine::shape::box_shape_contains_point;
+    use nativeview_tables::shape::CornerSpec;
+
+    let corners = |c| BoxShape::corners(c, c, c, c);
+    let shapes = [
+        ("circle", BoxShape::from_svg_path("M80 0C124 0 160 36 160 80S124 160 80 160S0 124 0 80S36 0 80 0Z")),
+        ("blob", BoxShape::from_svg_path("M0 70C10 -10 150 0 160 60C160 160 10 200 0 70Z")),
+        ("scoop", corners(CornerSpec::scoop(62.))),
+        ("hexagon", BoxShape::regular_polygon(6, 32.)),
+        ("superellipse", corners(CornerSpec::superellipse(75., 2.))),
+    ];
+    let mut failures = Vec::new();
+    for (name, shape) in shapes {
+        let shot = Case::shape(160., 160., shape.clone(), [0., 0., 5., 0.]).shoot();
+        // On each vertical scanline the pen must reach five pixels up from the actual contour.
+        let mut tested = 0;
+        for x in 3..157 {
+            let inside = |x: i32, y: i32| box_shape_contains_point(&shape, x as f32 + 0.5, y as f32 + 0.5, 160., 160.);
+            let Some(y) = (8..160).rev().find(|&y| inside(x, y)) else { continue };
+            if ![x - 1, x + 1].iter().all(|&u| inside(u, y - 2) && !inside(u, y + 3)) {
+                continue;
+            }
+            tested += 1;
+            let ink = shot.column(x, y - 7..y + 3);
+            if !(4.35..=5.65).contains(&ink) || shot.alpha(x, y - 2) < 225 || shot.alpha(x, y - 6) > 30 {
+                failures.push((name, x, y, ink));
+            }
+        }
+        assert!(tested > 100, "{name} had only {tested} testable columns");
+    }
+    assert!(failures.is_empty(), "{} wrong columns: {failures:?}", failures.len());
+}
+
+nativeview_test_support::install_counting_allocator!();
+
+#[test]
+fn large_polygon_pens_reuse_storage_and_keep_their_facing() {
+    let mut measurements = Vec::new();
+    for (count, radius, clockwise) in [(65, 0., true), (129, 2., false), (1024, 0., false)] {
+        let case = Case::polygon(count, radius, clockwise);
+        let (mut backend, store) = case.prepare(1.);
+        let mut svg = backend.export_svg(&store);
+        let first = svg.clone();
+        let start = std::time::Instant::now();
+        let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+        measurements.push((count, stats.allocs, start.elapsed()));
+        assert_eq!(first, svg);
+        let (w, h) = case.pixels();
+        let rgba = parity_support::rasterize_svg_rgba(&svg, w as u32, h as u32);
+        let shot = border_support::Shot { svg, w, rgba };
+        for (i, (x, y, dx, dy)) in [(80, 0, 0, 1), (159, 80, -1, 0), (80, 159, 0, -1), (0, 80, 1, 0)].into_iter().enumerate() {
+            let ink = (0..12).map(|d| f32::from(shot.alpha(x + dx * d, y + dy * d)) / 255.).sum::<f32>();
+            assert!((ink - case.widths[i]).abs() < 0.4, "{count} vertices, side {i}: {ink}");
+        }
+    }
+    eprintln!("Warm polygon exports (vertices, allocations, duration): {measurements:?}");
+    assert!(measurements.iter().all(|&(_, allocs, _)| allocs == 0), "{measurements:?}");
+}
+
+#[test]
+fn a_large_polygon_fill_and_stroke_track_changes_to_shape_and_bounds() {
+    use nativeview_engine::StoreBackend;
+    use nativeview_store::{ChangeSet, Length, NodeId, Rgba};
+    use nativeview_tables::shape::BoxShapeRes;
+    use nativeview_tables::tables::{Layout, Visual};
+
+    let case = Case::polygon(65, 0., true);
+    let (mut backend, mut store) = case.prepare(1.);
+    let node = store.children(NodeId::ROOT)[0];
+    let mut svg = backend.export_svg(&store);
+    let (w, h) = case.pixels();
+    // Change size alone, change the vertices at fixed bounds, then return to the first shape.
+    for (width, fraction) in [(160., 1.), (120., 1.), (120., 0.7), (160., 1.)] {
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Layout>(node).width(Length::points(width));
+        let mut shape = case.shape.clone().expect("polygon");
+        if let BoxShape::RoundedPolygon(vertices) = &mut shape {
+            for vertex in std::sync::Arc::make_mut(vertices) {
+                vertex.x.pct *= fraction;
+            }
+        }
+        let shape = BoxShapeRes(shape);
+        tx.edit::<Visual>(node).background(Rgba::WHITE).border_shape(Some(&shape));
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("commit");
+        backend.export_svg_into(&store, &mut svg);
+        let first = svg.clone();
+        let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+        assert_eq!(stats.allocs, 0, "{stats:?}");
+        assert_eq!(svg, first);
+        let rgba = parity_support::rasterize_svg_rgba(&svg, w as u32, h as u32);
+        let shot = border_support::Shot { svg: first, w, rgba };
+        let right = (width * fraction) as i32;
+        assert_eq!(shot.at(right - 10, 80), [255; 4]);
+        assert_eq!(shot.at(right - 2, 80), [0, 255, 0, 255]);
+        assert_eq!(shot.alpha(right + 1, 80), 0);
+    }
+}

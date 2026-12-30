@@ -1,7 +1,5 @@
 //! Compact numeric, color, XML attribute, and geometric path formatting helpers.
 
-use core::fmt::Write as _;
-
 use nativeview_abi::ColorRgba;
 use nativeview_engine::shape::{PathVerb, emit_box_shape};
 use nativeview_engine::LayoutRect;
@@ -109,7 +107,18 @@ pub(crate) fn write_fragment(out: &mut String, write: impl FnOnce(&mut String)) 
 
 #[inline]
 pub(crate) fn sanitize_rect(r: LayoutRect) -> LayoutRect {
-    LayoutRect { x: sanitize_coord(r.x), y: sanitize_coord(r.y), width: sanitize_coord(r.width), height: sanitize_coord(r.height) }
+    // A visible span can be twice the coordinate limit. Preserve in-range lengths to
+    // avoid rounding away a subpixel width at a distant origin.
+    let axis = |start: f32, length: f32| {
+        let lo = sanitize_coord(start);
+        let end = start + length;
+        let hi = end.clamp(-MAX_COORD_ABS, MAX_COORD_ABS);
+        let span = if lo == start && hi == end { length } else { hi - lo };
+        (lo, span.max(0.0))
+    };
+    let (x, width) = axis(r.x, r.width);
+    let (y, height) = axis(r.y, r.height);
+    LayoutRect { x, y, width, height }
 }
 
 pub(crate) fn write_rect_attrs(out: &mut String, r: LayoutRect) {
@@ -135,63 +144,45 @@ pub(crate) fn viewport_edge(v: f32) -> f32 {
 /// trimming trailing zeros so `units_per_em = 2048` scales stay exact across wide viewports.
 #[inline]
 pub(crate) fn write_scale(out: &mut String, v: f32) {
-    let clean = sanitize_coord(v);
-    let scaled = (f64::from(clean) * 10_000_000.0).round() as i64;
-    if scaled == 0 {
-        out.push('0');
-        return;
-    }
-    let neg = scaled < 0;
-    let abs = scaled.unsigned_abs();
-    let int_part = abs / 10_000_000;
-    let mut frac = (abs % 10_000_000) as u32;
-    if neg {
-        out.push('-');
-    }
-    let _ = write!(out, "{int_part}");
+    let scaled = (f64::from(sanitize_coord(v)) * 10_000_000.0).round() as i64;
+    let magnitude = scaled.unsigned_abs();
+    if scaled < 0 { out.push('-'); }
+    nativeview_abi::num::write_u64(out, magnitude / 10_000_000);
+    let frac = magnitude % 10_000_000;
     if frac != 0 {
+        // A leading 1 pads the seven decimal places, then drops out of the slice.
+        let mut buf = [0; 10];
+        let padded = nativeview_abi::num::format_u32_ascii(10_000_000 + frac as u32, &mut buf);
         out.push('.');
-        let mut digits = [0u8; 7];
-        for d in digits.iter_mut().rev() {
-            *d = b'0' + (frac % 10) as u8;
-            frac /= 10;
-        }
-        let mut len = 7usize;
-        while len > 1 && digits[len - 1] == b'0' {
-            len -= 1;
-        }
-        for &b in &digits[..len] {
-            out.push(b as char);
-        }
+        out.push_str(padded[1..].trim_end_matches('0'));
     }
 }
 
 pub(crate) use nativeview_abi::write_hex_rgb;
 
-/// Writes ` fill="#rrggbb"` and optional ` fill-opacity="..."` when `color.a < 255`.
-#[inline]
-pub(crate) fn write_fill_attrs(out: &mut String, color: ColorRgba) {
-    out.push_str(" fill=\"");
+fn write_paint(out: &mut String, color: ColorRgba, paint: &str, opacity: &str) {
+    out.push_str(paint);
     write_hex_rgb(out, color);
     out.push('"');
     if color.a < 255 {
-        out.push_str(" fill-opacity=\"");
+        out.push_str(opacity);
         write_alpha(out, f32::from(color.a) / 255.0);
         out.push('"');
     }
 }
 
-/// Writes ` stroke="#rrggbb"` and optional ` stroke-opacity="..."` when `color.a < 255`.
-#[inline]
+pub(crate) fn write_fill_attrs(out: &mut String, color: ColorRgba) {
+    write_paint(out, color, " fill=\"", " fill-opacity=\"");
+}
+
 pub(crate) fn write_stroke_attrs(out: &mut String, color: ColorRgba) {
-    out.push_str(" stroke=\"");
-    write_hex_rgb(out, color);
-    out.push('"');
-    if color.a < 255 {
-        out.push_str(" stroke-opacity=\"");
-        write_alpha(out, f32::from(color.a) / 255.0);
-        out.push('"');
-    }
+    write_paint(out, color, " stroke=\"", " stroke-opacity=\"");
+}
+
+pub(super) fn write_pair(out: &mut String, x: f32, y: f32) {
+    write_num(out, x);
+    out.push(' ');
+    write_num(out, y);
 }
 
 /// Formats one [`PathVerb`] into an SVG `d="..."` buffer.
@@ -202,26 +193,17 @@ pub(crate) fn write_path_verb(out: &mut String, verb: PathVerb, first: &mut bool
     }
     *first = false;
     match verb {
-        PathVerb::MoveTo(x, y) => {
-            out.push('M');
-            write_num(out, x);
-            out.push(' ');
-            write_num(out, y);
-        }
-        PathVerb::LineTo(x, y) => {
-            out.push('L');
-            write_num(out, x);
-            out.push(' ');
-            write_num(out, y);
+        PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => {
+            out.push(if matches!(verb, PathVerb::MoveTo(..)) { 'M' } else { 'L' });
+            write_pair(out, x, y);
         }
         PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
             out.push('C');
-            for (i, v) in [c1x, c1y, c2x, c2y, x, y].into_iter().enumerate() {
-                if i > 0 {
-                    out.push(' ');
-                }
-                write_num(out, v);
-            }
+            write_pair(out, c1x, c1y);
+            out.push(' ');
+            write_pair(out, c2x, c2y);
+            out.push(' ');
+            write_pair(out, x, y);
         }
         PathVerb::Close => out.push('Z'),
     }
@@ -235,9 +217,7 @@ pub(crate) fn write_rect_subpath(out: &mut String, l: f32, t: f32, r: f32, b: f3
     }
     *first = false;
     out.push('M');
-    write_num(out, l);
-    out.push(' ');
-    write_num(out, t);
+    write_pair(out, l, t);
     out.push('H');
     write_num(out, r);
     out.push('V');
@@ -264,59 +244,101 @@ pub(crate) fn write_rrect_subpath(
     write_box_shape_subpath(out, rect, &rrect_shape(r, curve), 0.0, first);
 }
 
-/// Appends a [`BoxShape`] contour via the single-source `nativeview_engine::shape::emit_box_shape`
-/// geometry kernel, returning `true` when at least one path verb was emitted.
-pub(crate) fn write_box_shape_subpath(
-    out: &mut String,
-    rect: LayoutRect,
-    shape: &BoxShape,
-    inset_px: f32,
-    first: &mut bool,
-) -> bool {
-    if !rect.is_finite_non_empty() || !inset_px.is_finite() || shape.is_none() {
-        return false;
-    }
-    let start_len = out.len();
-    emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, inset_px, |verb| {
-        write_path_verb(out, verb, first);
-    });
-    out.len() > start_len
+/// Keep large polygons in replay order across exports because the engine fillet solver
+/// needs heap scratch above 64 vertices. A changed shape or box invalidates its own slot.
+#[derive(Default)]
+pub(super) struct PolygonCache {
+    slots: Vec<(LayoutRect, BoxShape, Vec<PathVerb>)>,
+    used: usize,
 }
 
-/// Computes the sanitized axis-aligned bounding box of a [`BoxShape`] contour (using cubic
-/// Bézier control-point hulls), returning `None` when no verbs are emitted.
-pub(crate) fn box_shape_bounds(
-    rect: LayoutRect,
-    shape: &BoxShape,
-    inset_px: f32,
-) -> Option<LayoutRect> {
-    if !rect.is_finite_non_empty() || !inset_px.is_finite() || shape.is_none() {
-        return None;
+impl PolygonCache {
+    pub fn rewind(&mut self) {
+        self.slots.truncate(self.used);
+        self.used = 0;
     }
-    let (mut min_x, mut min_y, mut max_x, mut max_y) =
-        (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
-    let mut push = |x: f32, y: f32| {
-        let (x, y) = (sanitize_coord(x), sanitize_coord(y));
-        min_x = min_x.min(x);
-        min_y = min_y.min(y);
-        max_x = max_x.max(x);
-        max_y = max_y.max(y);
-    };
-    emit_box_shape(shape, rect.x, rect.y, rect.width, rect.height, inset_px, |verb| match verb {
-        PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => push(x, y),
-        PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-            push(c1x, c1y);
-            push(c2x, c2y);
-            push(x, y);
+
+    pub fn contour<'a>(&'a mut self, rect: LayoutRect, shape: &'a BoxShape) -> Contour<'a> {
+        let mut path = Contour::new(rect, shape, 0.0);
+        if matches!(shape, BoxShape::RoundedPolygon(v) if v.len() > 64) {
+            // The fill and the border of one shape share the same resolved polygon.
+            if self.slots[..self.used].last().is_none_or(|(r, s, _)| *r != rect || s != shape) {
+                if self.used == self.slots.len() { self.slots.push(Default::default()); }
+                self.used += 1;
+            }
+            let (bounds, source, verbs) = &mut self.slots[self.used - 1];
+            if *bounds != rect || source != shape {
+                *bounds = rect;
+                *source = shape.clone();
+                verbs.clear();
+                path.emit(|v| verbs.push(v));
+            }
+            path.verbs = Some(verbs);
         }
-        PathVerb::Close => {}
-    });
-    min_x.is_finite().then_some(LayoutRect {
-        x: min_x,
-        y: min_y,
-        width: (max_x - min_x).max(0.0),
-        height: (max_y - min_y).max(0.0),
-    })
+        path
+    }
+}
+
+/// One source of engine geometry for bounds, clips and strokes.
+#[derive(Clone, Copy)]
+pub(super) struct Contour<'a> {
+    pub rect: LayoutRect,
+    pub shape: &'a BoxShape,
+    inset: f32,
+    verbs: Option<&'a [PathVerb]>,
+}
+
+impl<'a> Contour<'a> {
+    pub fn new(rect: LayoutRect, shape: &'a BoxShape, inset: f32) -> Self {
+        Self { rect, shape, inset, verbs: None }
+    }
+
+    pub fn emit(self, emit: impl FnMut(PathVerb)) {
+        let r = self.rect;
+        if let Some(verbs) = self.verbs {
+            verbs.iter().copied().for_each(emit);
+        } else {
+            emit_box_shape(self.shape, r.x, r.y, r.width, r.height, self.inset, emit);
+        }
+    }
+
+    pub fn write(self, out: &mut String, first: &mut bool) -> bool {
+        let mark = out.len();
+        self.emit(|verb| write_path_verb(out, verb, first));
+        out.len() > mark
+    }
+
+    /// The sanitized control-point hull, or None for an empty path.
+    pub fn bounds(self) -> Option<LayoutRect> {
+        let (mut min_x, mut min_y, mut max_x, mut max_y) =
+            (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+        let mut push = |x: f32, y: f32| {
+            let (x, y) = (sanitize_coord(x), sanitize_coord(y));
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        };
+        self.emit(|verb| match verb {
+            PathVerb::MoveTo(x, y) | PathVerb::LineTo(x, y) => push(x, y),
+            PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
+                push(c1x, c1y);
+                push(c2x, c2y);
+                push(x, y);
+            }
+            PathVerb::Close => {}
+        });
+        min_x.is_finite().then_some(LayoutRect {
+            x: min_x,
+            y: min_y,
+            width: (max_x - min_x).max(0.0),
+            height: (max_y - min_y).max(0.0),
+        })
+    }
+}
+
+pub(crate) fn write_box_shape_subpath(out: &mut String, rect: LayoutRect, shape: &BoxShape, inset: f32, first: &mut bool) -> bool {
+    Contour::new(rect, shape, inset).write(out, first)
 }
 
 /// Writes `<rect ...` or `<path d="..."` opening for a rounded rect (caller finishes with attrs
@@ -358,25 +380,15 @@ pub(crate) fn write_transform_attr(out: &mut String, m: [f32; 6]) {
     }
     if is_translate {
         out.push_str(" transform=\"translate(");
-        write_num(out, tx);
-        out.push(' ');
-        write_num(out, ty);
-        out.push_str(")\"");
     } else {
         out.push_str(" transform=\"matrix(");
-        write_scale(out, a);
-        out.push(' ');
-        write_scale(out, b);
-        out.push(' ');
-        write_scale(out, c);
-        out.push(' ');
-        write_scale(out, d);
-        out.push(' ');
-        write_num(out, tx);
-        out.push(' ');
-        write_num(out, ty);
-        out.push_str(")\"");
+        for v in [a, b, c, d] {
+            write_scale(out, v);
+            out.push(' ');
+        }
     }
+    write_pair(out, tx, ty);
+    out.push_str(")\"");
 }
 
 /// Assembles the standalone `<svg ...><style>...</style><defs>...</defs><rect .../>...</svg>`
