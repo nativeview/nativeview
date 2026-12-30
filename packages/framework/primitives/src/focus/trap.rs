@@ -15,6 +15,7 @@ use nativeview_engine::{
 };
 use nativeview_reactive::{CopyProp, create_effect_with_payload_in_scope, current_scope_id};
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::Interaction;
 use nativeview_view::{ChildTarget, MountCx, NodeRef, View, with_mount_cx};
 
 /// Outcome produced by [`FocusTrap::handle_key_in_store`].
@@ -157,7 +158,7 @@ impl FocusTrap {
     }
 
     /// Activates the trap against the live [`NodeStore`] rooted at `root`: selects the first
-    /// `autofocus` descendant, else lowest positive `tab_index`, else first tabbable descendant
+    /// `autofocus` descendant, else `root` if it has `autofocus`, else lowest positive `tab_index`, else first tabbable descendant
     /// under [`ModalAwareSemanticOracle`], remembering `previous_focus` (and its live `NodeId`).
     pub fn activate_in_store(
         &mut self,
@@ -182,7 +183,7 @@ impl FocusTrap {
         );
         let mut dfs_scratch = Vec::new();
         let initial = pick_modal_initial_focus(store, &oracle, root, &mut dfs_scratch)
-            .filter(|&id| id != root)
+            .filter(|&id| id != root || store.try_row::<Interaction>(id).is_some_and(|i| i.autofocus()))
             .or_else(|| self.pos_buf.first().map(|&(_, id)| id))
             .or_else(|| self.nat_buf.first().copied());
         self.active_node = initial;

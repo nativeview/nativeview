@@ -356,6 +356,58 @@ fn a_dialog_that_closes_gives_nothing_the_focus_that_did_not_have_it() {
     }
 }
 
+/// Where people tap, a dialog asks for the focus itself, so that its first field opens no keyboard. A field that asks for it as
+/// well gets it, whichever of the two is written last, and also when the dialog was in the page before it opened.
+#[test]
+fn a_dialog_can_keep_the_focus_until_a_field_in_it_asks() {
+    for (field_asks, was_closed) in [(false, false), (false, true), (true, false), (true, true)] {
+        let (mut page, [a, b, c]) = Page::new();
+        page.press(a);
+        let (modal, field) = page.commit(|tx| {
+            let modal = tx.create();
+            tx.edit::<Overlay>(modal).layer(OverlayLayer::Modal).options(if was_closed { OverlayFlags::empty() } else { OverlayFlags::OPEN });
+            let field = button(tx);
+            tx.edit::<Interaction>(field).captures_text_keys(true).autofocus(field_asks);
+            tx.edit::<Interaction>(modal).focusable(true).tab_index(Some(-1)).autofocus(true);
+            tx.set_children(modal, &[field]);
+            tx.set_children(NodeId::ROOT, &[a, b, c, modal]);
+            (modal, field)
+        });
+        if was_closed {
+            assert_eq!(page.focused(), Some(a), "it is closed");
+            page.commit(|tx| {
+                tx.edit::<Overlay>(modal).options(OverlayFlags::OPEN);
+            });
+        }
+        assert_eq!(page.focused(), Some(if field_asks { field } else { modal }), "{field_asks} {was_closed}");
+    }
+}
+
+/// The tapped button goes away with its page, and the next page has a field: a phone must not open the keyboard for it. Whoever
+/// uses the keyboard, or was writing, keeps their place.
+#[test]
+fn a_tap_never_ends_in_a_field_that_nobody_chose() {
+    for (modality, was_writing, takes_field) in
+        [(FocusModality::Pointer, false, false), (FocusModality::Pointer, true, true), (FocusModality::Keyboard, false, true), (FocusModality::Keyboard, true, true)]
+    {
+        let (mut page, [a, b, c]) = Page::new();
+        page.commit(|tx| {
+            tx.edit::<Interaction>(a).captures_text_keys(was_writing);
+        });
+        let _ = page.scene.set_focus_in_store(&page.store, Some(a), modality);
+        let field = page.commit(|tx| {
+            let field = button(tx);
+            tx.edit::<Interaction>(field).captures_text_keys(true);
+            for id in [a, b, c] {
+                tx.remove(id);
+            }
+            tx.set_children(NodeId::ROOT, &[field]);
+            field
+        });
+        assert_eq!(page.focused(), takes_field.then_some(field), "{modality:?} {was_writing}");
+    }
+}
+
 #[test]
 fn a_new_page_in_the_same_scene_never_repeats_a_number() {
     let (mut page, [a, ..]) = Page::new();

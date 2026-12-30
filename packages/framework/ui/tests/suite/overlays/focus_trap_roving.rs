@@ -102,6 +102,26 @@ fn focus_trap_wrap_around_disabled_skipping_and_restore_edge_cases() {
     assert_eq!(empty_trap.activate_in_store(&store, empty_root, None), None);
     assert_eq!(empty_trap.handle_key_in_store(&store, empty_root, None, "Tab", false), FocusTrapAction::Ignored);
     assert_eq!(empty_trap.handle_key_in_store(&store, empty_root, None, "Tab", true), FocusTrapAction::Ignored);
+
+    // A container that asks for the focus keeps it, and Tab goes to its first element.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(root).focusable(true).tab_index(Some(-1)).autofocus(true);
+        tx.commit_into(&mut changes);
+    }
+    let mut trap = FocusTrap::default();
+    assert!(trap.activate_in_store(&store, root, None).is_some());
+    assert_eq!(trap.active_node(), Some(root));
+    assert_eq!(trap.handle_key_in_store(&store, root, Some(root), "Tab", false), FocusTrapAction::FocusChanged("b".into()));
+    // Unless an element in it asks for it that can take it.
+    for (disabled, gets_it) in [(true, root), (false, d)] {
+        let mut tx = store.tx();
+        tx.edit::<Interaction>(d).autofocus(true).disabled(disabled);
+        tx.commit_into(&mut changes);
+        let mut trap = FocusTrap::default();
+        assert!(trap.activate_in_store(&store, root, None).is_some());
+        assert_eq!(trap.active_node(), Some(gets_it), "disabled: {disabled}");
+    }
 }
 
 #[test]
