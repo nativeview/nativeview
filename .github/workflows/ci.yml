@@ -204,6 +204,7 @@ jobs:
 
           ./hosts/web-shell/build.sh --dev
           NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/e2e/run.mjs --no-screenshot
+          NV_CHROME_BIN="$CHROME_PATH" node hosts/web-shell/tests/appearance.mjs
 
       - name: Verify docs content, static SSR build & headless Chrome E2E
         env:
