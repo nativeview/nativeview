@@ -32,8 +32,10 @@ fn board(detach: bool, test: &str) -> AnyView {
         _ => {}
     });
     let mut config = DragDropConfig::default();
-    if test == "menu" {
+    if test.starts_with("menu") {
         config.activation.touch_long_press_ms = 600;
+    } else if test.starts_with("zero-") {
+        config.activation.touch_long_press_ms = 0;
     }
     let coord = DragDropCoordinator::new(config, Some(events));
     let lane = TypedStyle::new().width_px(260.).height_px(300.).flex_col();
@@ -46,10 +48,20 @@ fn board(detach: bool, test: &str) -> AnyView {
         AnyView::new(Sortable::builder().item_id(["a", "b"][index]).index(index).handle_only(true)
             .label("Card").nv_style(size()).children(AnyView::new(handle)).build())
     };
-    let first = if test == "action" {
+    let draggable = || Node::new().style(size())
+        .with(Draggable::new(|| ItemDescriptor::new(DndItemId::of("a"), DndContainerId::of("lane"), 0, "A")));
+    let first = if test.starts_with("zero-") {
+        let button = Node::new().style(size()).test_id("first").on_press(|_| record("click"));
+        AnyView::new(draggable().child(button))
+    } else if test == "menu" {
+        AnyView::new(draggable().test_id("first")
+            .on_pointer(InteractionEvent::PointerDown, |_| record("down"))
+            .on_pointer(InteractionEvent::PointerCancel, |_| record("cancel"))
+            .on_pointer(InteractionEvent::PointerMove, |_| record("move"))
+            .on_pointer(InteractionEvent::PointerUp, |_| record("up")))
+    } else if test == "action" {
         let action = LocalSignal::new(TouchAction::PAN_X);
-        AnyView::new(Node::new().style(size()).test_id("first")
-            .with(Draggable::new(|| ItemDescriptor::new(DndItemId::of("a"), DndContainerId::of("lane"), 0, "A")))
+        AnyView::new(draggable().test_id("first")
             .with(table_effect(move || action.get(), |tx, node, value: &TouchAction| {
                 tx.edit::<Interaction>(node).touch_action(*value);
                 if *value == TouchAction::NONE {
@@ -67,7 +79,7 @@ fn board(detach: bool, test: &str) -> AnyView {
     let cards = Container::builder().container_id("lane").nv_style(lane.clone())
         .children(AnyView::new((first, card(1)))).build();
     let mut page = Node::new().style(lane.clone());
-    if test == "menu" {
+    if test.starts_with("menu") {
         page = page.on_context_menu(|_| record("menu"));
     }
     AnyView::new(Root::builder().coordinator(coord).nv_style(lane)

@@ -161,3 +161,51 @@ fn test_contact_lifetime(kind: nativeview_engine::tracker::PointerType, down: &s
         root.remove();
     }
 }
+
+#[wasm_bindgen_test]
+fn menu_takeover_ends_only_its_press_until_the_next_down() {
+    use InteractionEvent::{ContextMenu, PointerCancel, PointerDown, PointerMove, PointerUp};
+    for kind in ["touch", "pen"] {
+        let root = make_mount_container("nv-menu-takeover");
+        let mut backend = WebBackend::mount_into(root.clone());
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let card = tx.create();
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.edit::<Interaction>(card).listen(PointerDown).listen(PointerMove)
+            .listen(PointerUp).listen(PointerCancel).listen(ContextMenu);
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("mount");
+        let target = query_node(&root, card).expect("card");
+        let send = |name: &str, id: u32| {
+            let init = format!("{{pointerId:{id},pointerType:'{kind}',isPrimary:{},button:0,buttons:{}}}",
+                id == 7, u8::from(!matches!(name, "pointerup" | "pointercancel")));
+            fire(&target, "PointerEvent", name, &init);
+        };
+        let take = |backend: &mut WebBackend| {
+            let mut events = EventBatchBuf::new();
+            backend.drain_events(&mut events);
+            events.as_validated().iter().filter_map(|e| e.interaction()).collect::<Vec<_>>()
+        };
+        for terminal in [Some("pointerup"), Some("pointercancel"), None] {
+            send("pointerdown", 7);
+            send("contextmenu", 7);
+            send("pointermove", 7);
+            assert_eq!(take(&mut backend), [PointerDown, PointerCancel, ContextMenu]);
+            send("pointerdown", 8);
+            send("pointermove", 8);
+            send("pointermove", 7);
+            send("pointerup", 8);
+            if let Some(terminal) = terminal {
+                send(terminal, 7);
+            }
+            assert_eq!(take(&mut backend), [PointerDown, PointerMove, PointerUp]);
+            send("pointerdown", 7);
+            send("pointerup", 7);
+            assert_eq!(take(&mut backend), [PointerDown, PointerUp]);
+        }
+        drop(backend);
+        root.remove();
+    }
+}

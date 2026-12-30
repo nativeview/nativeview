@@ -282,6 +282,9 @@ pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, c
             return;
         }
         let s = Sample::new(pe, pe.button(), &r);
+        if hold::cancelled(&s, false) {
+            return;
+        }
         let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
             s.emit(&sinks, cap, InteractionEvent::PointerMove, CAPTURED, norm);
@@ -421,6 +424,9 @@ fn attach_routed(
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let button = if kind == InteractionEvent::PointerCancel { -1 } else { pe.button() };
         let s = Sample::new(pe, button, &r);
+        if hold::cancelled(&s, true) {
+            return;
+        }
         let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
             if sinks.state.borrow().tracker.has_active_of::<Interaction>(kind) {

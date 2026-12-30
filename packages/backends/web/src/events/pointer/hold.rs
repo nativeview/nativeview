@@ -58,6 +58,9 @@ struct Hold {
     contact: Option<Contact>,
     /// The original press may still be waiting for a longer gesture deadline.
     press: Option<(PointerKey, NodeId, Weak<PressSink>)>,
+    /// Only a primary contact can open a menu. A pen and a finger can each
+    /// be primary, and a second finger must not revive the first one's press.
+    cancelled: [Option<u32>; PointerType::COUNT],
     /// Where it went down.
     down: [f32; 2],
     timer: Option<(i32, Closure<dyn FnMut()>)>,
@@ -117,7 +120,11 @@ impl PressSink {
     pub(super) fn track(self: &Rc<Self>, sample: &super::Sample, node: NodeId) {
         let Some(kind) = PointerType::try_from_u8(sample.pointer_type) else { return };
         let key = PointerKey::new(kind, sample.pointer_id);
-        with_hold(|h| h.press = Some((key, node, Rc::downgrade(self))));
+        with_hold(|h| {
+            // Recover from a lost release when the browser reuses a pointer id.
+            h.cancelled[kind.as_u8() as usize] = None;
+            h.press = Some((key, node, Rc::downgrade(self)));
+        });
     }
 }
 
@@ -129,11 +136,25 @@ fn take_for_menu() -> Option<Contact> {
         && let Some(sink) = sink.upgrade()
         && sink.sinks.state.borrow().tracker.has_active_of::<Interaction>(InteractionEvent::PointerCancel)
     {
+        with_hold(|h| h.cancelled[key.kind.as_u8() as usize] = Some(key.id));
         let mut sample = super::Sample::of_contact(held, &sink.root);
         sample.buttons = 0;
         sample.emit(&sink.sinks, node, InteractionEvent::PointerCancel, EventFlags::EMPTY, None);
     }
     Some(held)
+}
+
+/// Direct DOM routing ends with cancellation. The menu's window listeners
+/// continue scrubbing independently, including while they handle the release.
+pub(super) fn cancelled(sample: &super::Sample, terminal: bool) -> bool {
+    with_hold(|h| {
+        let slot = &mut h.cancelled[sample.pointer_type as usize];
+        let cancelled = *slot == Some(sample.pointer_id);
+        if cancelled && terminal {
+            *slot = None;
+        }
+        cancelled
+    })
 }
 
 /// A gesture acquired the held contact after the press. Suppress both menu sources.

@@ -155,10 +155,12 @@ impl AttachedGestures {
                 TouchAction::AUTO
             }
         };
+        // Temporary suppression belongs to the active gesture. Compare and
+        // update the same underlying policy, even when both resolve to NONE.
         let current = tx
             .store()
             .try_row::<Interaction>(node)
-            .map_or(TouchAction::AUTO, |r| r.touch_action());
+            .map_or(TouchAction::AUTO, |r| r.authored_touch_action());
         let ours = Some(current) == self.auto_touch;
         if ours || (current == TouchAction::AUTO && self.manual_touch == 0) {
             let target = if self.manual_touch > 0 { TouchAction::AUTO } else { derived };

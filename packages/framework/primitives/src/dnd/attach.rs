@@ -86,7 +86,11 @@ struct DragTarget {
 impl Modifier for DragTarget {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         let Self { coord, id, has_handle } = self;
-        WhenModifier::new(move || coord.is_item_dragging(id), || DragTouchAction).apply(cx, node);
+        // A distance-only grip reserves panning for as long as it is enabled.
+        // On a handle-only card the rest of the row still scrolls until pickup.
+        if has_handle || coord.config().activation.touch_long_press_ms != 0 {
+            WhenModifier::new(move || coord.is_item_dragging(id), || DragTouchAction).apply(cx, node);
+        }
         on_cleanup(move || {
             if coord.pointer_owner() == Some(node) {
                 coord.cancel(0);
@@ -101,8 +105,7 @@ impl Modifier for DragTarget {
     }
 }
 
-/// The drag owns touch-action only between pickup and release. A new app
-/// setting during the drag belongs to the app even if the grip is disabled.
+/// Suppress host gestures for this scope without changing the app's policy.
 struct DragTouchAction;
 
 impl Modifier for DragTouchAction {
@@ -170,9 +173,10 @@ impl Modifier for EnabledGrip {
         .apply(cx, node);
         subscribe_drag_events(cx, node);
         let activation = coord.config().activation;
-        // A zero delay selects distance-based pickup. A hold recognizer would
-        // still win the arena on a stationary tap, suppressing the child's press.
+        // The first movement may already cross scroll slop. Exclude host panning
+        // before down, leaving implicit capture (and taps) on the original child.
         if activation.touch_long_press_ms == 0 {
+            DragTouchAction.apply(cx, node);
             return;
         }
         ManualTouchAction.apply(cx, node);

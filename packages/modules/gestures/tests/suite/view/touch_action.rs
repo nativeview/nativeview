@@ -7,7 +7,7 @@ use std::rc::Rc;
 use nativeview_abi::NodeId;
 use nativeview_gestures::GestureTable;
 use nativeview_gestures::view::{Gesture, GestureModifier, NodeGestureExt};
-use nativeview_gestures::TreePriority;
+use nativeview_gestures::{SwipeDirection, TreePriority};
 use nativeview_reactive::Signal;
 use nativeview_tables::tables::{Interaction, TouchAction};
 use nativeview_view::{Node, table_fn};
@@ -17,17 +17,21 @@ use super::fixture::{Stage, ViewFx, id_slot, place};
 struct Toggle {
     f: ViewFx,
     node: NodeId,
-    pan: Signal<bool>,
+    enabled: Signal<bool>,
 }
 
-/// A node with a tap, a horizontal pan while `pan` is set, and `own` written by the app first.
+/// A node with a tap, a switchable horizontal pan, and `own` written by the app first.
 fn toggle(own: Option<TouchAction>) -> Toggle {
+    toggle_with(own, || GestureModifier::new(TreePriority::Default, Gesture::pan_horizontal()))
+}
+
+fn toggle_with(own: Option<TouchAction>, gesture: fn() -> GestureModifier) -> Toggle {
     let id = id_slot();
     let sig = Rc::new(Cell::new(None));
     let (slot, s) = (Rc::clone(&id), Rc::clone(&sig));
     let f = ViewFx::new(Stage::Two, move || {
-        let pan = Signal::new(true);
-        s.set(Some(pan));
+        let enabled = Signal::new(true);
+        s.set(Some(enabled));
         let node = Node::new().with(place(&slot, 0.0, 0.0, 200.0, 200.0));
         let node = match own {
             Some(ta) => node.with(table_fn(move |tx, n| {
@@ -35,22 +39,26 @@ fn toggle(own: Option<TouchAction>) -> Toggle {
             })),
             None => node,
         };
-        Node::new().child(node.gesture(Gesture::tap()).when(pan, || {
-            GestureModifier::new(TreePriority::Default, Gesture::pan_horizontal())
-        }))
+        Node::new().child(node.gesture(Gesture::tap()).when(enabled, gesture))
     });
     Toggle {
         f,
         node: id.get(),
-        pan: sig.get().expect("mounted"),
+        enabled: sig.get().expect("mounted"),
     }
 }
 
 impl Toggle {
-    fn set_pan(&mut self, on: bool) {
-        let pan = self.pan;
-        self.f.surface.in_root_scope(|| pan.set(on));
+    fn set_enabled(&mut self, on: bool) {
+        let enabled = self.enabled;
+        self.f.surface.in_root_scope(|| enabled.set(on));
         self.f.reconcile();
+    }
+
+    fn set_dragging(&mut self, active: bool) {
+        let mut tx = self.f.surface.store_mut().tx();
+        tx.edit::<Interaction>(self.node).suppress_touch_action(active);
+        tx.commit_into(&mut Default::default());
     }
 
     fn touch_action(&self) -> TouchAction {
@@ -62,9 +70,9 @@ impl Toggle {
 fn derived_from_the_gestures_and_kept_in_step() {
     let mut t = toggle(None);
     assert_eq!(t.touch_action(), TouchAction::PAN_Y, "a horizontal pan leaves vertical scrolling");
-    t.set_pan(false);
+    t.set_enabled(false);
     assert_eq!(t.touch_action(), TouchAction::MANIPULATION, "taps only");
-    t.set_pan(true);
+    t.set_enabled(true);
     assert_eq!(t.touch_action(), TouchAction::PAN_Y);
 }
 
@@ -72,9 +80,9 @@ fn derived_from_the_gestures_and_kept_in_step() {
 fn the_apps_own_touch_action_wins() {
     let mut t = toggle(Some(TouchAction::PAN_X));
     assert_eq!(t.touch_action(), TouchAction::PAN_X);
-    t.set_pan(false);
+    t.set_enabled(false);
     assert_eq!(t.touch_action(), TouchAction::PAN_X);
-    t.set_pan(true);
+    t.set_enabled(true);
     assert_eq!(t.touch_action(), TouchAction::PAN_X);
 }
 
@@ -148,4 +156,48 @@ fn a_gesture_that_does_not_compile_keeps_the_nodes_other_gestures() {
         let f = result.expect("release builds keep going");
         assert_eq!(f.touch_action(id.get()), TouchAction::MANIPULATION, "the tap stays");
     }
+}
+
+#[test]
+fn app_policy_survives_removing_a_free_pan_while_dragging() {
+    let mut t = toggle_with(None, || GestureModifier::new(TreePriority::Default, Gesture::pan()));
+    assert_eq!(t.touch_action(), TouchAction::NONE);
+    t.set_dragging(true);
+    let mut tx = t.f.surface.store_mut().tx();
+    tx.edit::<Interaction>(t.node).touch_action(TouchAction::PAN_X);
+    tx.commit_into(&mut Default::default());
+    t.set_enabled(false);
+    assert_eq!(t.touch_action(), TouchAction::NONE);
+    t.set_dragging(false);
+    assert_eq!(t.touch_action(), TouchAction::PAN_X);
+    t.set_enabled(true);
+    assert_eq!(t.touch_action(), TouchAction::PAN_X);
+}
+
+fn toggle_swipe_during_drag(add: bool) {
+    let mut t = toggle_with(None, || {
+        GestureModifier::new(TreePriority::Default, Gesture::swipe(SwipeDirection::HORIZONTAL))
+    });
+    let expected = |enabled| if enabled { TouchAction::PAN_Y } else { TouchAction::MANIPULATION };
+    t.set_enabled(!add);
+    assert_eq!(t.touch_action(), expected(!add));
+    t.set_dragging(true);
+    t.set_enabled(add);
+    assert_eq!(t.touch_action(), TouchAction::NONE);
+    t.set_dragging(false);
+    assert_eq!(t.touch_action(), expected(add));
+    for enabled in [!add, add] {
+        t.set_enabled(enabled);
+        assert_eq!(t.touch_action(), expected(enabled));
+    }
+}
+
+#[test]
+fn removing_a_horizontal_swipe_while_dragging_keeps_automatic_policy() {
+    toggle_swipe_during_drag(false);
+}
+
+#[test]
+fn adding_a_horizontal_swipe_while_dragging_keeps_automatic_policy() {
+    toggle_swipe_during_drag(true);
 }

@@ -103,14 +103,17 @@ async function run(test, detach, gestures) {
       await pen("Released", a.x, a.y - 7);
     } else {
       await touch("Start", first());
-      if (test === "stylus") {
+      if (test.startsWith("zero-")) {
+        await pause(100);
+        assert.deepEqual(await js("log"), []);
+      } else if (test === "stylus") {
         await touch("Move", first(7));
         await pause(90);
       } else {
-        await pause(test === "idle" ? 35 : test === "menu" ? 800 : 400);
+        await pause(test === "idle" ? 35 : test.startsWith("menu") ? 800 : 400);
       }
       if (test === "action") assert.equal(await js("action()"), "none");
-      if (test !== "idle" && test !== "menu") assert.equal(await js("!node('first')"), detach);
+      if (test !== "idle" && !test.startsWith("menu")) assert.equal(await js("!node('first')"), detach);
       if (test === "blur") {
         await js("document.querySelector('iframe').contentWindow.focus()");
         assert.ok(await js("counts.blur && document.activeElement.tagName === 'IFRAME'"));
@@ -123,9 +126,18 @@ async function run(test, detach, gestures) {
         } else {
           await swipe(d => touch("Move", first(), other(d)));
         }
+      } else if (test === "menu") {
+        await touch("Move", first(12));
+        await pause(40);
+      } else if (test.startsWith("zero-drag-")) {
+        const step = Number(test.split("-").at(-1));
+        for (let i = 1; i <= 8; i++) {
+          await touch("Move", first(i * step));
+          await pause(16);
+        }
       } else if (test === "teardown") {
         await js("unmount()");
-      } else if (!["cancel", "menu"].includes(test)) {
+      } else if (!["cancel", "menu-handle", "zero-tap"].includes(test)) {
         await swipe(d => touch("Move", first(d)));
       }
       await touch(["cancel", "teardown"].includes(test) ? "Cancel" : "End");
@@ -144,7 +156,8 @@ async function run(test, detach, gestures) {
       continue;
     }
     const expected = {
-      action: ["start", "write", "end"], menu: ["menu"], cancel: ["start", "cancel"], teardown: ["start"],
+      action: ["start", "write", "end"], menu: ["down", "cancel", "menu"], "menu-handle": ["menu"],
+      "zero-tap": ["click"], cancel: ["start", "cancel"], teardown: ["start"],
     };
     assert.deepEqual(log, expected[test] ?? ["start", "end"]);
     assert.equal(scrollY, 0);
@@ -170,7 +183,9 @@ try {
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
   for (const gestures of [false, true]) {
     for (const detach of [false, true]) {
-      const extra = detach ? ["gc", "cancel", "teardown"] : ["action", "menu"];
+      const extra = detach
+        ? ["gc", "cancel", "teardown"]
+        : ["action", "menu", "menu-handle", "zero-tap", ...[3, 8, 9, 24].map(step => "zero-drag-" + step)];
       for (const test of ["stylus", "pen", "wobble", "swipe", "background", "blur", "idle", ...extra]) {
         try {
           await run(test, detach, gestures);

@@ -414,3 +414,51 @@ fn a_zero_hold_delay_does_not_consume_a_short_tap() {
         assert_eq!(board.take(), [Click], "runtime {runtime}");
     }
 }
+
+fn zero_delay_drag(runtime: bool) {
+    let mut config = DragDropConfig::default();
+    config.activation.touch_long_press_ms = 0;
+    for step in 3..=24 {
+        let mut board = Board::configured(runtime, Cards::List { locked: false, ancestor_menu: true }, config);
+        let list = board.view.store().find_by_test_id("list").expect("scrollable list");
+        let held = DndItemId::of("card3");
+        board.touch(PointerDown, 350.);
+        board.wait(100);
+        assert_eq!(board.take(), [], "a rest is not a drag");
+        let mut y = 350.;
+        for _ in 0..4 {
+            y -= step as f32;
+            board.touch(PointerMove, y);
+        }
+        board.touch(PointerUp, y);
+        assert_eq!(board.take(), [Start(held), End(held)], "step {step} px, offset {:?}", board.host.scroll_offset(list));
+        assert_eq!(board.host.scroll_offset(list).1, 0., "step {step} px");
+    }
+}
+
+#[test]
+fn zero_hold_delay_drags_before_the_default_engine_can_scroll() {
+    zero_delay_drag(false);
+}
+
+#[test]
+fn zero_hold_delay_drags_before_the_runtime_engine_can_scroll() {
+    zero_delay_drag(true);
+}
+
+#[test]
+fn zero_hold_delay_releases_panning_when_the_grip_is_disabled() {
+    for runtime in [false, true] {
+        let mut config = DragDropConfig::default();
+        config.activation.touch_long_press_ms = 0;
+        let mut board = Board::configured(runtime, Cards::List { locked: false, ancestor_menu: true }, config);
+        let list = board.view.store().find_by_test_id("list").expect("scrollable list");
+        board.set_locked(true);
+        board.touch(PointerDown, 350.);
+        board.touch(PointerMove, 326.);
+        board.touch(PointerMove, 302.);
+        board.touch(PointerUp, 302.);
+        assert!(board.host.scroll_offset(list).1 > 0.);
+        assert_eq!(board.take(), []);
+    }
+}
