@@ -23,6 +23,7 @@ use taffy::style::{
 };
 
 mod grid;
+mod ratio;
 
 use super::calc::CalcContext;
 use super::responsive::ResolvedResponsiveStyle;
@@ -389,10 +390,8 @@ impl CoreStyle for StyleView<'_> {
     #[inline]
     fn max_size(&self) -> Size<LengthPercentageAuto> {
         let l = self.layout();
-        Size {
-            width: self.lpa(l.max_width()),
-            height: self.lpa(l.max_height()),
-        }
+        let max = Size { width: self.lpa(l.max_width()), height: self.lpa(l.max_height()) };
+        if self.aspect_ratio().is_some() { ratio::max_size(self.size(), max) } else { max }
     }
 
     #[inline]
