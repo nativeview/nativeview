@@ -183,7 +183,7 @@ fn frame0_dirty_parents_post_mount_panic_boundary_and_cascading_hooks() {
                 },
                 |_report, _reset| Text("post-mount-recovered"),
             ))
-            // 3. Cascading post-mount hooks settle within `MAX_FLUSH_PASSES` in Frame 1!
+            // 3. Cascading post-mount hooks settle within `MAX_FLUSH_ROUNDS` in Frame 1!
             .child(Node::new().with(RegisterHook(Box::new(move |_tx| {
                 s.set(1);
             }))))

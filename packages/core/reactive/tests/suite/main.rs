@@ -4,6 +4,7 @@ nativeview_test_support::install_counting_allocator!();
 
 mod boundaries;
 mod executor;
+mod loops;
 mod reactivity;
 mod runtime_isolation;
 mod soundness;

@@ -2,13 +2,17 @@
 //!
 //! Wave placement rules:
 //! 1. **Newly created effects** enqueue into `current_wave` (ordered by immutable
-//!    `(scope_depth, creation_order)` — strictly after parent effects, never burning
-//!    `MAX_FLUSH_PASSES` on deep trees).
+//!    `(scope_depth, creation_order)` — strictly after parent effects, in the same wave on deep trees).
 //! 2. **Re-dirtied existing effects** (from `Signal::set` during a flush) enqueue into
-//!    `next_wave`, guaranteeing termination in `<= MAX_FLUSH_PASSES = 16` purely synchronous waves.
+//!    `next_wave`.
+//!
+//! A flush ends because each effect runs at most [`MAX_FLUSH_ROUNDS`] times in it. One that would run
+//! more often changes what it reads itself. It is stopped and reported, and all others go on: a long
+//! way from one effect to the next is no loop.
 
 use std::any::Any;
 use std::cell::RefCell;
+use std::panic::Location;
 use std::rc::Rc;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
@@ -19,8 +23,9 @@ use crate::runtime::{
     UntrackGuard,
 };
 
-/// Maximum synchronous ping-pong waves per `flush()` before reporting a reactive cycle.
-pub const MAX_FLUSH_PASSES: usize = 16;
+/// How often something can start over in one `flush()` before it counts as a loop: the runs of one
+/// effect, and the rounds of hooks that wait for further hooks.
+pub const MAX_FLUSH_ROUNDS: usize = 16;
 
 /// Deterministic priority key for `current_wave` min-heap: parent scopes (`scope_depth`) always
 /// execute before deeper child scopes, breaking ties by monotonic `creation_order`.
@@ -49,19 +54,27 @@ pub(crate) struct EffectSlot {
     pub(crate) dirty: bool,
     pub(crate) queued: bool,
     pub(crate) has_run: bool,
+    /// The flush it ran in last, and how often it did there.
+    pub(crate) flush: u32,
+    pub(crate) runs: u8,
     pub(crate) deps: Vec<(DepId, u64)>,
     pub(crate) run_fn: Option<EffectFn>,
+    /// Where it was made.
+    #[cfg(debug_assertions)]
+    pub(crate) place: &'static Location<'static>,
 }
 
 /// Summary returned by [`flush`] / [`crate::ReactiveRuntime::flush`].
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct FlushResult {
-    /// Number of synchronous waves executed (`<= MAX_FLUSH_PASSES`).
+    /// Number of synchronous waves executed. As many as the longest way from one effect to the next.
     pub passes: usize,
     /// Total number of effect executions that actually ran (excluding early-cutoff skips).
     pub effects_run: usize,
-    /// `true` if effects kept re-dirtying past `MAX_FLUSH_PASSES` (reactive cycle detected).
+    /// Something started over more than [`MAX_FLUSH_ROUNDS`] times and was stopped. Everything else ran.
     pub cycle_detected: bool,
+    /// Where the first effect was made that was stopped. Only in builds with debug assertions.
+    pub cycle_at: Option<&'static Location<'static>>,
 }
 
 impl RuntimeCore {
@@ -171,32 +184,39 @@ impl Drop for EffectObserverGuard<'_> {
 
 /// Creates a reactive effect owned by the current scope.
 #[inline(always)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn create_effect(f: impl Fn() + 'static) -> EffectId {
     create_effect_raw(crate::scope::current_scope_id(), EffectFn::Plain(Rc::new(f)))
 }
 
 /// Creates a reactive effect owned by an explicit `scope`.
 #[inline(always)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn create_effect_in_scope(scope: ScopeId, f: impl Fn() + 'static) -> EffectId {
     create_effect_raw(scope, EffectFn::Plain(Rc::new(f)))
 }
 
 /// Creates a payload-receiving reactive effect owned by the current scope.
 #[inline(always)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn create_effect_with_payload(f: impl FnMut(&mut dyn Any) + 'static) -> EffectId {
     create_effect_raw(crate::scope::current_scope_id(), EffectFn::WithPayload(Rc::new(RefCell::new(f))))
 }
 
 /// Creates a payload-receiving reactive effect owned by an explicit `scope`.
 #[inline(always)]
+#[cfg_attr(debug_assertions, track_caller)]
 pub fn create_effect_with_payload_in_scope(scope: ScopeId, f: impl FnMut(&mut dyn Any) + 'static) -> EffectId {
     create_effect_raw(scope, EffectFn::WithPayload(Rc::new(RefCell::new(f))))
 }
 
 #[inline(never)]
+#[cfg_attr(debug_assertions, track_caller)]
 fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
     #[cfg(feature = "origins")]
     let run_fn = crate::origins::keep_writer(run_fn);
+    #[cfg(debug_assertions)]
+    let place = Location::caller();
     with_pinned_runtime(|rt| {
         let id = {
             let mut core = rt.core.borrow_mut();
@@ -217,8 +237,13 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                 e.dirty = false;
                 e.queued = false;
                 e.has_run = false;
+                e.runs = 0;
                 e.deps.clear();
                 e.run_fn = Some(run_fn);
+                #[cfg(debug_assertions)]
+                {
+                    e.place = place;
+                }
                 EffectSlotId::new(idx, generation)
             } else {
                 let idx = u32::try_from(core.effects.len()).expect("Effect limit exceeded");
@@ -231,8 +256,12 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                     dirty: false,
                     queued: false,
                     has_run: false,
+                    flush: 0,
+                    runs: 0,
                     deps: Vec::new(),
                     run_fn: Some(run_fn),
+                    #[cfg(debug_assertions)]
+                    place,
                 });
                 EffectSlotId::new(idx, 1)
             };
@@ -291,7 +320,7 @@ fn effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectSlotId) -> bool {
     false
 }
 
-/// Runs reactive waves under `is_flushing = true` up to `MAX_FLUSH_PASSES`.
+/// Runs reactive waves under `is_flushing = true` until none is left.
 fn flush_waves(
     rt: &Rc<RuntimeInner>,
     payload: &mut Option<&mut dyn Any>,
@@ -308,7 +337,7 @@ fn flush_waves(
     #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
     let flush_started_at = std::time::Instant::now();
 
-    while result.passes < MAX_FLUSH_PASSES {
+    loop {
         let wave_empty = rt.core.borrow().current_wave.is_empty();
         if wave_empty {
             // Promote any pending `next_wave` entries before exiting.
@@ -416,6 +445,16 @@ fn flush_waves(
                     continue;
                 }
                 e.dirty = false;
+                if e.flush != core.flush {
+                    (e.flush, e.runs) = (core.flush, 0);
+                }
+                if usize::from(e.runs) == MAX_FLUSH_ROUNDS {
+                    result.cycle_detected = true;
+                    #[cfg(debug_assertions)]
+                    result.cycle_at.get_or_insert(e.place);
+                    continue;
+                }
+                e.runs += 1;
                 e.run_fn.clone()
             };
             let Some(run_fn) = run_fn else {
@@ -480,44 +519,21 @@ fn flush_waves(
         }
     }
 
-    // Detect cycle if work still remains after `MAX_FLUSH_PASSES`.
-    {
-        let mut core = rt.core.borrow_mut();
-        if !core.current_wave.is_empty() || !core.next_wave.is_empty() {
-            result.cycle_detected = true;
-            while let Some(k) = core.current_wave.pop() {
-                if let Some(e) = core.effects.get_mut(k.effect_id.index as usize)
-                    && e.generation == k.effect_id.generation
-                {
-                    e.queued = false;
-                    e.dirty = false;
-                }
-            }
-            while let Some(k) = core.next_wave.pop() {
-                if let Some(e) = core.effects.get_mut(k.effect_id.index as usize)
-                    && e.generation == k.effect_id.generation
-                {
-                    e.queued = false;
-                    e.dirty = false;
-                }
-            }
-        }
-        #[cfg(feature = "devtools")]
-        if result.effects_run > 0 || result.cycle_detected {
-            #[cfg(not(target_arch = "wasm32"))]
-            let duration_us = flush_started_at
-                .elapsed()
-                .as_micros()
-                .min(u128::from(u32::MAX)) as u32;
-            #[cfg(target_arch = "wasm32")]
-            let duration_us = 0u32;
-            core.devtools.finish_flush(
-                result.passes.min(usize::from(u16::MAX)) as u16,
-                result.effects_run.min(u32::MAX as usize) as u32,
-                result.cycle_detected,
-                duration_us,
-            );
-        }
+    #[cfg(feature = "devtools")]
+    if result.effects_run > 0 || result.cycle_detected {
+        #[cfg(not(target_arch = "wasm32"))]
+        let duration_us = flush_started_at
+            .elapsed()
+            .as_micros()
+            .min(u128::from(u32::MAX)) as u32;
+        #[cfg(target_arch = "wasm32")]
+        let duration_us = 0u32;
+        rt.core.borrow_mut().devtools.finish_flush(
+            result.passes.min(usize::from(u16::MAX)) as u16,
+            result.effects_run.min(u32::MAX as usize) as u32,
+            result.cycle_detected,
+            duration_us,
+        );
     }
 }
 
@@ -539,8 +555,12 @@ pub(crate) fn flush_inner(
     rt: &Rc<RuntimeInner>,
     mut payload: Option<&mut dyn Any>,
 ) -> FlushResult {
-    if rt.core.borrow().is_flushing {
-        return FlushResult::default();
+    {
+        let mut core = rt.core.borrow_mut();
+        if core.is_flushing {
+            return FlushResult::default();
+        }
+        core.flush = core.flush.wrapping_add(1);
     }
     let _deferred_snap_guard = DeferredScopedSnapshotDrainGuard { rt };
 
@@ -582,7 +602,7 @@ pub(crate) fn flush_inner(
         }
 
         hook_rounds += 1;
-        if hook_rounds >= MAX_FLUSH_PASSES {
+        if hook_rounds >= MAX_FLUSH_ROUNDS {
             let mut core = rt.core.borrow_mut();
             if !core.post_mount_hooks.is_empty() {
                 result.cycle_detected = true;

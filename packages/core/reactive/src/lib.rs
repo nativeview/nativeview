@@ -101,7 +101,7 @@ pub use boundary::{
 pub use effect::{
     batch, create_effect, create_effect_in_scope, create_effect_with_payload,
     create_effect_with_payload_in_scope, flush, flush_with_payload, untrack, FlushResult,
-    MAX_FLUSH_PASSES,
+    MAX_FLUSH_ROUNDS,
 };
 pub use executor::{
     register_drain_hook, spawn, spawn_in_scope, SurfaceWaker, Task, WaitForWork,

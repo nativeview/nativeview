@@ -10,7 +10,7 @@ use nativeview_reactive::{
     in_scope, is_scope_faulted, on_cleanup_in_scope, on_node_cleanup_in_scope, on_post_mount,
     throw_ui_error, untrack, with_component_mount, CopyProp, ErrorContext, FieldSignal, FlushMode,
     LocalSignal, Memo, MemoState, ReactiveError, ReactiveRuntime, ReactiveStore, ScopeId, Signal,
-    Trigger, WriteSignal, MAX_FLUSH_PASSES,
+    Trigger, WriteSignal, MAX_FLUSH_ROUNDS,
 };
 
 #[test]
@@ -231,7 +231,7 @@ fn two_wave_flush_detects_cycles_and_prevents_zombie_child_effects() {
         assert!(!res2.cycle_detected);
         assert_eq!(child_runs.get(), 1, "zombie child effect must never run");
 
-        // 2. Two-wave cycle detection (`MAX_FLUSH_PASSES = 16`).
+        // 2. Two-wave cycle detection (`MAX_FLUSH_ROUNDS = 16`).
         let ping = Signal::new(0u32);
         let cycle_scope = create_child_scope(ScopeId::ROOT).expect("cycle");
         create_effect_in_scope(cycle_scope, move || {
@@ -240,7 +240,7 @@ fn two_wave_flush_detects_cycles_and_prevents_zombie_child_effects() {
         });
         let cyc = flush();
         assert!(cyc.cycle_detected);
-        assert_eq!(cyc.passes, MAX_FLUSH_PASSES);
+        assert_eq!(cyc.effects_run, MAX_FLUSH_ROUNDS);
         dispose_scope(cycle_scope);
     });
 }
@@ -268,7 +268,7 @@ fn deep_newly_created_effects_drain_in_single_current_wave() {
         assert_eq!(mounted.get(), 25);
         assert_eq!(
             res.passes, 1,
-            "newly created child effects must execute in current_wave, not burn MAX_FLUSH_PASSES"
+            "newly created child effects must execute in current_wave, not in waves of their own"
         );
     });
 }
@@ -444,7 +444,7 @@ fn memo_chain_requeues_downstream_effect_after_panic_and_cycle_abort() {
         });
     }
 
-    // (b) Recovery after a MAX_FLUSH_PASSES cycle abort leaves memos Check/Dirty.
+    // (b) Recovery after an effect was stopped in a loop.
     let rt2 = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
     rt2.run(|| {
         let s = Signal::new(1i32);
@@ -463,15 +463,15 @@ fn memo_chain_requeues_downstream_effect_after_panic_and_cycle_abort() {
         create_effect_in_scope(cycle_scope, move || {
             let p = ping.get();
             ping.set(p + 1);
-            if p == (MAX_FLUSH_PASSES as u32) - 1 {
+            if p == (MAX_FLUSH_ROUNDS as u32) - 1 {
                 s.set(3);
             }
         });
         let cyc = flush();
         assert!(cyc.cycle_detected);
+        assert_eq!(observed.get(), 16, "what the loop did not touch went on");
         dispose_scope(cycle_scope);
 
-        // Now update `s` -> even if M1/M2 were left Dirty/Check by the cycle abort, E must re-run!
         s.set(7);
         let res = flush();
         assert!(!res.cycle_detected);

@@ -148,6 +148,8 @@ pub(crate) struct RuntimeCore {
     pub(crate) current_wave: WaveQueue,
     pub(crate) next_wave: Vec<WaveKey>,
     pub(crate) is_flushing: bool,
+    /// Counts the flushes.
+    pub(crate) flush: u32,
     pub(crate) next_creation_order: u64,
     pub(crate) push_epoch: u64,
     pub(crate) propagate_stack: Vec<MemoId>,
@@ -193,6 +195,7 @@ impl RuntimeCore {
             current_wave: WaveQueue::with_capacity(32),
             next_wave: Vec::with_capacity(32),
             is_flushing: false,
+            flush: 0,
             next_creation_order: 1,
             push_epoch: 0,
             propagate_stack: Vec::with_capacity(16),

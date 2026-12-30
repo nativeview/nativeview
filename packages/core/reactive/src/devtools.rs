@@ -184,11 +184,11 @@ impl core::fmt::Display for FlushDurationUs {
 pub struct FlushTraceEntry {
     /// Monotonic flush sequence number (1-based).
     pub seq: u64,
-    /// Synchronous wave passes executed (`<= MAX_FLUSH_PASSES`).
+    /// Synchronous wave passes executed.
     pub passes: u16,
     /// Number of effect executions that ran (excluding early-cutoff skips).
     pub effects_run: u32,
-    /// `true` if a reactive cycle exceeded `MAX_FLUSH_PASSES`.
+    /// `true` if something started over more than `MAX_FLUSH_ROUNDS` times and was stopped.
     pub cycle_detected: bool,
     /// Wall-clock flush duration in microseconds (`0` on `wasm32`).
     pub duration_us: FlushDurationUs,

@@ -79,7 +79,7 @@ impl Headless {
     fn render(&mut self) {
         let waker = std::task::Waker::noop();
         self.surface.poll_work(waker);
-        for pass in 0..nativeview_reactive::MAX_FLUSH_PASSES {
+        for pass in 0..nativeview_reactive::MAX_FLUSH_ROUNDS {
             self.frame = self.frame.next();
             self.surface
                 .commit_to(self.frame, &mut self.backend)
@@ -93,7 +93,7 @@ impl Headless {
                 return;
             }
             assert!(
-                pass + 1 < nativeview_reactive::MAX_FLUSH_PASSES,
+                pass + 1 < nativeview_reactive::MAX_FLUSH_ROUNDS,
                 "layout events did not settle"
             );
         }

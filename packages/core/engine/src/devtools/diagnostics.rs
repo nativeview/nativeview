@@ -189,7 +189,7 @@ pub struct FlushTraceWire {
     pub passes: u16,
     /// Total effect runs in this flush.
     pub effects_run: u32,
-    /// True if a reactive cycle exceeded `MAX_FLUSH_PASSES`.
+    /// True if something started over more than `MAX_FLUSH_ROUNDS` times and was stopped.
     pub cycle_detected: bool,
     /// Wall-clock duration in microseconds (`0` on `wasm32`).
     pub duration_us: FlushDurationUs,

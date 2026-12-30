@@ -308,7 +308,7 @@ impl ReactiveRuntime {
         self.inner.core.borrow_mut().external_dirty = dirty;
     }
 
-    /// Runs synchronous two-wave ping-pong effect flushing (`<= MAX_FLUSH_PASSES = 16`), post-mount
+    /// Runs synchronous two-wave ping-pong effect flushing until everything has settled, post-mount
     /// hooks, and clears any staged Frame-0 hot-reload state.
     pub fn flush(&self) -> FlushResult {
         let _guard = self.enter();

@@ -26,7 +26,7 @@ mod ops;
 #[cfg(test)]
 mod tests;
 use nativeview_reactive::{
-    FlushMode, FlushResult, MAX_FLUSH_PASSES, ReactiveRuntime, ScopeId, SharedAtomBridge,
+    FlushMode, FlushResult, MAX_FLUSH_ROUNDS, ReactiveRuntime, ScopeId, SharedAtomBridge,
     SnapshotError, WaitForWork, dispose_scope, flush_with_payload, in_scope,
 };
 use nativeview_store::wire::WireEncoder;
@@ -86,7 +86,9 @@ fn flush_mount_cx(active_cx_ptr: &ActiveCxCell, mount_cx: &mut MountCx<'_>) -> F
     // SAFETY: `_eow_guard` unbinds `active_cx_ptr` on drop before `mount_cx` is accessed again,
     // and `end_of_wave_hook` only dereferences `cx_ptr` between waves when `carrier` is unborrowed.
     let _eow_guard = unsafe { ActiveCxGuard::bind(active_cx_ptr, cx_ptr) };
-    flush_with_payload(&mut carrier)
+    let result = flush_with_payload(&mut carrier);
+    diagnostics::report_loop(&result);
+    result
 }
 
 /// Top-level `NodeStore`-native reactive UI surface replacing VDOM-based surfaces.
@@ -530,9 +532,9 @@ impl ReactiveSurface {
         });
         mount_cx.commit_dirty_parents();
 
-        // Drain post-mount hooks and flush any cascading signal/parent updates up to `MAX_FLUSH_PASSES`.
+        // Drain post-mount hooks and flush any cascading signal/parent updates up to `MAX_FLUSH_ROUNDS`.
         let mut pass = 0usize;
-        while pass < MAX_FLUSH_PASSES {
+        while pass < MAX_FLUSH_ROUNDS {
             let had_hooks = !mount_cx.post_mount.is_empty();
             if had_hooks {
                 mount_cx.drain_post_mount_hooks();
@@ -576,6 +578,9 @@ impl ReactiveSurface {
             || self.has_new_edits()
             || self.has_pending_component_page();
         self.runtime.set_external_dirty(remaining_external);
+        if let Some(error) = self.runtime.take_unhandled_error() {
+            diagnostics::report_error(&error);
+        }
         &self.last_changes
     }
 }
