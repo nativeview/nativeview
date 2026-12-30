@@ -49,6 +49,7 @@ public final class NvViewStyle {
         NvOutlinePainter outlinePainter;
         public NvOutlineDrawable outline;
         public NvPressRipple ripple;
+        public android.content.res.ColorStateList rippleColor;
         public GradientDrawable rippleMask;
         public byte[] clipPathBytes;
         public BackgroundFill bgFill;

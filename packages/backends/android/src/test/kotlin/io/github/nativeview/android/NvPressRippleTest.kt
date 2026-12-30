@@ -1,10 +1,12 @@
 package io.github.nativeview.android
 
+import android.app.Activity
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import androidx.test.platform.app.InstrumentationRegistry
 import io.github.nativeview.host.generated.NvTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -13,6 +15,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.robolectric.Robolectric
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 /**
  * Verifies Android press {@link RippleDrawable} mask clipping to {@code border_radius} (RN #58945)
@@ -130,16 +135,40 @@ class NvPressRippleTest : RendererTestBase() {
 
     /** A tapped box keeps the focus. Its styles show that if they want to, so the ripple is over with the press. */
     @Test
-    fun rippleShowsThePressAndNeitherFocusNorHover() {
+    fun afterATouchTheRippleShowsNeitherFocusNorHover() = checkRipple(isTouched = true)
+
+    /** People who use a keyboard see where they are, also on a box without a style for it. */
+    @Test
+    fun withAKeyboardTheRippleShowsTheFocus() = checkRipple(isTouched = false)
+
+    /** Android 7 has no mark of its own for the focus. */
+    @Test
+    @Config(sdk = [24])
+    fun theRippleShowsTheFocusOnTheOldestAndroid() {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        val ripple = pressable().foreground as RippleDrawable
+        ripple.state = intArrayOf(android.R.attr.state_window_focused, android.R.attr.state_enabled, android.R.attr.state_focused)
+        val isShown = RippleDrawable::class.java.getDeclaredField("mBackgroundActive").apply { isAccessible = true }
+        assertTrue(isShown.getBoolean(ripple))
+    }
+
+    /** A box to press in a window. Only there, Android knows whether people touch the screen. */
+    private fun pressable(): View {
         val s = TestScene(capacity = 4, frameId = 1L)
             .node(1, 0, 0f, 0f, 200f, 100f)
             .node(2, 1, 0f, 0f, 120f, 44f)
         val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
         s.setEvents(inter, 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
-        apply(s)
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val r = NvSceneRenderer(activity, FrameLayout(activity).also(activity::setContentView), 1f)
+        r.apply(s.reader(), host)
+        return r.viewOf(s.id(2))!!
+    }
 
+    private fun checkRipple(isTouched: Boolean) {
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(isTouched)
         // A bitmap shows neither the wave of a press nor the tint, which fades in: the graphics processor draws them.
-        val ripple = view(s, 2).foreground as RippleDrawable
+        val ripple = pressable().foreground as RippleDrawable
         fun <T> of(name: String): T {
             val field = RippleDrawable::class.java.getDeclaredField(name).apply { isAccessible = true }
             @Suppress("UNCHECKED_CAST")
@@ -157,15 +186,46 @@ class NvPressRippleTest : RendererTestBase() {
         val nothing = Pair(false, 0f)
         val wave = Pair(true, 0f)
         assertEquals(nothing, shown(enabled))
-        assertEquals("the focus stays after a tap", nothing, shown(enabled, focused))
-        assertEquals(nothing, shown(enabled, hovered))
-        assertEquals(nothing, shown(enabled, focused, hovered))
-        assertEquals("a press shows", wave, shown(enabled, pressed))
-        assertEquals("also on a box with the focus and a pointer", wave, shown(enabled, focused, hovered, pressed))
-        assertEquals("and is over with the press", nothing, shown(enabled, focused, hovered))
+        val focus = shown(enabled, focused)
+        if (isTouched) assertEquals("the focus stays after a tap", nothing, focus) else assertTrue("$focus", !focus.first && focus.second > 0f)
+        assertEquals("a pointer is for the styles of the box", nothing, shown(enabled, hovered))
+        assertEquals(focus, shown(enabled, focused, hovered))
+        assertTrue("a press shows", shown(enabled, pressed).first)
+        assertTrue("also on a box with the focus and a pointer", shown(enabled, focused, hovered, pressed).first)
+        assertEquals("and is over with the press", focus, shown(enabled, focused, hovered))
+        assertEquals(wave.first, shown(enabled, pressed).first)
         assertEquals("nobody presses what is disabled", nothing, shown(pressed))
-        // With a keyboard, Android marks the focus itself unless a drawable says that it does.
-        assertFalse(ripple.hasFocusStateSpecified())
+        assertEquals("or goes there", nothing, shown(focused))
+        // Otherwise, Android would draw a second mark next to the outline that the box has for the focus.
+        assertTrue(ripple.hasFocusStateSpecified())
+    }
+
+    /** The system changes between light and dark while the app runs. */
+    @Test
+    fun theRippleFollowsTheColorsOfTheSystem() {
+        fun color(ripple: RippleDrawable): Int {
+            val state = RippleDrawable::class.java.getDeclaredField("mState").apply { isAccessible = true }.get(ripple)
+            val colors = state.javaClass.getDeclaredField("mColor").apply { isAccessible = true }.get(state)
+            return (colors as android.content.res.ColorStateList).defaultColor
+        }
+        val themed = android.view.ContextThemeWrapper(context, android.R.style.Theme_Material_Light)
+        val s = TestScene(capacity = 4, frameId = 1L).node(1, 0, 0f, 0f, 200f, 100f).node(2, 1, 0f, 0f, 120f, 44f)
+        s.setEvents(s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS), 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        val r = NvSceneRenderer(themed, FrameLayout(themed), 1f)
+        r.apply(s.reader(), host)
+        val ripple = r.viewOf(s.id(2))!!.foreground as RippleDrawable
+        val light = color(ripple)
+        RuntimeEnvironment.setQualifiers("+night")
+        // Android does this to the theme of an activity that is not built again.
+        themed.theme.applyStyle(android.R.style.Theme_Material, true)
+        r.apply(TestScene(capacity = 4, frameId = 2L).node(1, 0, 0f, 0f, 200f, 100f).node(2, 1, 0f, 0f, 120f, 44f).also {
+            it.setEvents(it.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS), 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            it.dirty = intArrayOf(2)
+        }.reader(), host)
+        assertSame(ripple, r.viewOf(s.id(2))!!.foreground)
+        val dark = color(ripple)
+        fun brightness(color: Int) = android.graphics.Color.luminance(color or 0xFF000000.toInt())
+        assertTrue("%08x on light, %08x on dark".format(light, dark), brightness(light) < 0.5f && brightness(dark) > 0.5f)
     }
 
     @Test

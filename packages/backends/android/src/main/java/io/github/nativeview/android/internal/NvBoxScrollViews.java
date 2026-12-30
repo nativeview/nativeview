@@ -167,6 +167,29 @@ final class NvBoxScrollViews {
         return pointerEventsNone ? NvBoxViews.dispatchPointerNoneGroup(v, ev) : superTouch.test(ev);
     }
 
+    /**
+     * While a scroll view animates, Android tells every step twice: {@code computeScroll} calls {@code onOverScrolled},
+     * which moves the view and tells, and then tells itself. Counted twice, the runtime runs ahead and takes the view
+     * along. This finds the second time, also if the app has moved the view in between.
+     */
+    private static final class AnimatedSteps {
+        private boolean isComputing, isTold;
+
+        void compute(Runnable superCompute) {
+            isComputing = true;
+            try { superCompute.run(); } finally { isComputing = isTold = false; }
+        }
+
+        /** The view is at its next step, and has told so. */
+        void moved() { isTold = isComputing; }
+
+        boolean isRepeated() {
+            final boolean is = isTold;
+            isTold = false;
+            return is;
+        }
+    }
+
     static final class NvScrollView extends ScrollView
             implements NvBoxViews.PointerEventsTarget, NvBoxViews.ClipShapeTarget,
             NvBoxViews.BoxClipTarget, NvBoxViews.MaskImageTarget, NvBoxViews.ScrollSettleTarget {
@@ -176,6 +199,8 @@ final class NvBoxScrollViews {
         private final Consumer<Canvas> superDispatch = super::dispatchDraw;
         private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
         private final Predicate<MotionEvent> superIntercept = super::onInterceptTouchEvent;
+        private final Runnable superCompute = super::computeScroll;
+        private final AnimatedSteps steps = new AnimatedSteps();
         private final ScrollMaskState maskState = new ScrollMaskState();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
@@ -231,7 +256,13 @@ final class NvBoxScrollViews {
             }
             return dispatchScrollerTouch(this, clipHelper, box, maskState.image, maskState.density, pointerEventsNone, ev, superTouch);
         }
+        @Override public void computeScroll() { steps.compute(superCompute); }
+        @Override protected void onOverScrolled(int x, int y, boolean clampedX, boolean clampedY) {
+            super.onOverScrolled(x, y, clampedX, clampedY);
+            steps.moved();
+        }
         @Override protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+            if (steps.isRepeated()) return;
             super.onScrollChanged(l, t, oldl, oldt);
             if (t != oldt && getChildCount() > 0 && getChildAt(0) instanceof NvHorizontalScrollView) {
                 ((NvHorizontalScrollView) getChildAt(0)).invalidateForOuterScroll();
@@ -257,6 +288,8 @@ final class NvBoxScrollViews {
         private final BothAxisFadeHelper bothAxisFade = new BothAxisFadeHelper();
         private final Predicate<MotionEvent> superTouch = super::dispatchTouchEvent;
         private final Predicate<MotionEvent> superIntercept = super::onInterceptTouchEvent;
+        private final Runnable superCompute = super::computeScroll;
+        private final AnimatedSteps steps = new AnimatedSteps();
         private final ScrollMaskState maskState = new ScrollMaskState();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
         private boolean pointerEventsNone;
@@ -318,6 +351,14 @@ final class NvBoxScrollViews {
                 }
             }
             return dispatchScrollerTouch(this, clipHelper, box, maskState.image, maskState.density, pointerEventsNone, ev, superTouch);
+        }
+        @Override public void computeScroll() { steps.compute(superCompute); }
+        @Override protected void onOverScrolled(int x, int y, boolean clampedX, boolean clampedY) {
+            super.onOverScrolled(x, y, clampedX, clampedY);
+            steps.moved();
+        }
+        @Override protected void onScrollChanged(int l, int t, int oldl, int oldt) {
+            if (!steps.isRepeated()) super.onScrollChanged(l, t, oldl, oldt);
         }
         void setBothAxisFadeLengthPx(int px) { bothAxisFade.setFadeLengthPx(this, px); }
         void invalidateForOuterScroll() { if (bothAxisFade.isActive()) invalidate(); }

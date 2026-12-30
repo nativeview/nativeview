@@ -32,8 +32,9 @@ import java.util.function.Predicate;
  * focus rings) unclipped and avoids per-frame {@code getClipBounds} allocations.
  */
 public final class NvBoxViews {
-    private static final int FALLBACK_RIPPLE_COLOR = 0x20000000;
+    private static final int RIPPLE_ON_LIGHT = 0x20000000, RIPPLE_ON_DARK = 0x33FFFFFF;
     private static WeakReference<Resources.Theme> cachedRippleTheme;
+    private static boolean cachedRippleIsDark;
     private static ColorStateList cachedRippleColor;
     private static final Set<View> POINTER_NONE_FALLBACK = Collections.newSetFromMap(new WeakHashMap<>());
 
@@ -232,8 +233,9 @@ public final class NvBoxViews {
     }
 
     private static ColorStateList resolvePressRippleColor(Context context) {
-        final Resources.Theme theme = context != null ? context.getTheme() : null;
-        if (theme != null && cachedRippleTheme != null && cachedRippleTheme.get() == theme && cachedRippleColor != null) {
+        final Resources.Theme theme = context.getTheme();
+        final boolean isDark = NvWindowAppearance.isDark(context.getResources().getConfiguration());
+        if (theme != null && cachedRippleTheme != null && cachedRippleTheme.get() == theme && cachedRippleIsDark == isDark) {
             return cachedRippleColor;
         }
         ColorStateList list = null;
@@ -247,19 +249,23 @@ public final class NvBoxViews {
                 }
             }
         }
-        if (list == null) list = ColorStateList.valueOf(FALLBACK_RIPPLE_COLOR);
-        if (theme != null) { cachedRippleTheme = new WeakReference<>(theme); cachedRippleColor = list; }
+        if (list == null) list = ColorStateList.valueOf(isDark ? RIPPLE_ON_DARK : RIPPLE_ON_LIGHT);
+        if (theme != null) { cachedRippleTheme = new WeakReference<>(theme); cachedRippleIsDark = isDark; cachedRippleColor = list; }
         return list;
     }
 
     private static void ensurePressRipple(View view, NvViewStyle.ViewState st) {
+        final ColorStateList color = resolvePressRippleColor(view.getContext());
         if (st.ripple == null) {
             st.rippleMask = new GradientDrawable();
             st.rippleMask.setShape(GradientDrawable.RECTANGLE);
             st.rippleMask.setColor(Color.WHITE);
-            st.ripple = new NvPressRipple(resolvePressRippleColor(view.getContext()), st.rippleMask);
+            st.ripple = new NvPressRipple(view, color, st.rippleMask);
             st.lastRippleRadiusBits = Integer.MIN_VALUE;
+        } else if (st.rippleColor != color) {
+            st.ripple.setColor(color);
         }
+        st.rippleColor = color;
         if (!st.hasRipple || view.getForeground() != st.ripple) {
             view.setForeground(st.ripple);
             if (view instanceof BoxFrameLayout) view.setWillNotDraw(false);

@@ -192,16 +192,8 @@ final class NvScrollSync {
     private void listen(
             NvSceneRenderer r, View scroller, NvViewNode node, FrameLayout content,
             View across, View down, FrameHost surface, boolean vertical) {
-        // While a scroll view animates, Android tells every step twice: `computeScroll` does it after
-        // `onOverScrolled`. Counted twice, the runtime runs ahead and takes the view along.
-        final int[] told = new int[4];
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
-            final boolean isNew = x != told[0] || y != told[1] || oldX != told[2] || oldY != told[3];
-            told[0] = x;
-            told[1] = y;
-            told[2] = oldX;
-            told[3] = oldY;
-            if (!isNew || r.reconciling() || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
+            if (r.reconciling() || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
             r.markNativeScrollClaimed();
             if (scroller instanceof NvBoxViews.ScrollSettleTarget) ((NvBoxViews.ScrollSettleTarget) scroller).notifyUserScrollChanged();
             final float density = r.density();

@@ -9,6 +9,7 @@ import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvTables
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.robolectric.shadows.ShadowLooper
@@ -164,6 +165,34 @@ class NvScrollSyncTest : RendererTestBase() {
             assertTrue("$at", at.first + at.second > 200f)
             assertEquals(at, host.offsets[s.id(if (view === down) 2 else 4)])
             assertEquals(host.scrolls().distinct(), host.scrolls())
+        }
+    }
+
+    /** The app goes somewhere else, or its content gets shorter, while Android is in the middle of telling a step. */
+    @Test
+    fun theRuntimeIsWhereAFlingIsAfterTheAppMovedTheList() {
+        for ((height, target) in listOf(3000f to 500f, 160f to 60f)) {
+            fun scene(frame: Long, height: Float) = TestScene(capacity = 6, frameId = frame)
+                .node(2, 1, 0f, 0f, 200f, 100f).node(3, 2, 0f, 0f, 200f, height)
+                .also { it.set(it.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL) }
+            val s = scene(1L, 3000f)
+            val id = s.id(2)
+            apply(s)
+            val view = view(s, 2) as ScrollView
+            layout(view, 200, 100)
+            host.offsets.clear()
+            host.answer = {
+                if (view.scrollY > 100) {
+                    host.answer = null
+                    host.offsets[id] = 0f to target
+                    apply(scene(2L, height).scroll(2, 0f, target).also { it.dirty = intArrayOf(2, 3) })
+                }
+            }
+            view.fling(4000)
+            repeat(200) { view.computeScroll(); ShadowLooper.idleMainLooper(16L, TimeUnit.MILLISECONDS) }
+            assertNull("the app moved the list", host.answer)
+            assertEquals(0f to view.scrollY.toFloat(), host.offsets[id])
+            renderer.apply(scene(3L, 3000f).scroll(2, 0f, 0f).also { it.dirty = intArrayOf(2, 3) }.reader(), host)
         }
     }
 
