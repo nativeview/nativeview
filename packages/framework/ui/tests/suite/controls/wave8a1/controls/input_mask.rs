@@ -11,6 +11,8 @@ use nativeview_text_input::{
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, TextProp};
 
+mod composition;
+
 use super::super::send;
 use crate::common::UiHarness;
 
@@ -63,8 +65,20 @@ fn input_mask_ui_numeric_mode_formatting_raw_complete_and_ime_guard() {
 
     // Realistic IME flow: CompositionStart -> CompositionEnd("") cancel preserves "(415) 555"!
     send(&mut h, |b, [start, end]| {
-        b.push_composition(SurfaceId::ROOT, input_id, start, TextInputEvent::CompositionStart, "あ");
-        b.push_composition(SurfaceId::ROOT, input_id, end, TextInputEvent::CompositionEnd, "");
+        b.push_composition(
+            SurfaceId::ROOT,
+            input_id,
+            start,
+            TextInputEvent::CompositionStart,
+            "あ",
+        );
+        b.push_composition(
+            SurfaceId::ROOT,
+            input_id,
+            end,
+            TextInputEvent::CompositionEnd,
+            "",
+        );
     });
     assert_eq!(
         formatted_log.borrow().last().map(String::as_str),
@@ -74,8 +88,20 @@ fn input_mask_ui_numeric_mode_formatting_raw_complete_and_ime_guard() {
 
     // A commit reports its slice and the full edited buffer together.
     send(&mut h, |b, [start, end, edit]| {
-        b.push_composition(SurfaceId::ROOT, input_id, start, TextInputEvent::CompositionStart, "0199");
-        b.push_composition(SurfaceId::ROOT, input_id, end, TextInputEvent::CompositionEnd, "0199");
+        b.push_composition(
+            SurfaceId::ROOT,
+            input_id,
+            start,
+            TextInputEvent::CompositionStart,
+            "0199",
+        );
+        b.push_composition(
+            SurfaceId::ROOT,
+            input_id,
+            end,
+            TextInputEvent::CompositionEnd,
+            "0199",
+        );
         b.push_text_change_with_selection(
             SurfaceId::ROOT,
             input_id,
@@ -318,7 +344,11 @@ fn a_caret_move_then_an_edit_keeps_the_pre_edit_side_of_the_separator() {
         send(&mut h, |b, [moved, edited]| {
             b.push_selection_change(SurfaceId::ROOT, id, moved, TextSelection::collapsed(before));
             b.push_text_change_with_selection(
-                SurfaceId::ROOT, id, edited, "1234/5678", TextSelection::collapsed(2),
+                SurfaceId::ROOT,
+                id,
+                edited,
+                "1234/5678",
+                TextSelection::collapsed(2),
             );
         });
         check_edit(&h, shown, caret);
@@ -425,10 +455,25 @@ fn rejected_text_preserves_the_selection_and_the_digits_it_would_replace() {
             (anchor, focus)
         );
     }
-    let mut h = mask(MaskPattern::us_phone(), "4155550199");
-    select(&mut h, 4, 6);
-    splice(&mut h, 4, 6, "");
-    check_edit(&h, "(415) 550-199", 3);
+}
+
+#[test]
+fn deleting_selected_separators_collapses_the_range_before_the_next_backspace() {
+    for (anchor, focus) in [(4, 6), (6, 4)] {
+        let mut h = mask(MaskPattern::us_phone(), "4155550199");
+        select(&mut h, anchor, focus);
+        splice(&mut h, 4, 6, "");
+        check_edit(&h, "(415) 555-0199", 4);
+        let row = h
+            .surface
+            .store()
+            .try_row::<TextInputTable>(h.find("m"))
+            .expect("field");
+        assert_eq!(row.selection_start(), 4);
+        // Only this second, collapsed Backspace may remove the preceding digit.
+        splice(&mut h, 3, 4, "");
+        check_edit(&h, "(415) 550-199", 3);
+    }
 }
 
 #[test]
@@ -510,134 +555,4 @@ fn unicode_guides_empty_masks_and_custom_normalizers_use_valid_host_offsets() {
     splice(&mut h, 0, 0, "a");
     splice(&mut h, 1, 1, "b");
     check_edit(&h, "AB", 2);
-}
-
-#[test]
-fn unrelated_form_writes_during_composition_preserve_the_commit() {
-    #[derive(Clone, Debug, Default, PartialEq)]
-    struct Form {
-        name: String,
-        checked: bool,
-        changes: usize,
-    }
-
-    for (raw, parent) in [(false, "abc"), (false, "a!bc"), (true, "a!bc")] {
-        let signal = Rc::new(Cell::new(None));
-        let out = Rc::clone(&signal);
-        let mut h = UiHarness::new(move || {
-            let form = LocalSignal::new(Form { name: "abc".into(), ..Form::default() });
-            out.set(Some(form));
-            let value = TextProp::Derived(Box::new(move || std::borrow::Cow::Owned(form.get().name)));
-            let mask = InputMask::builder()
-                .test_id("m")
-                .pattern(MaskPattern::parse("aaaa"))
-                .on_change(move |text: String| {
-                    form.try_write(|f| {
-                        f.name = text;
-                        f.changes += 1;
-                    }).expect("live form");
-                });
-            let input = if raw {
-                mask.raw_value(value).build()
-            } else {
-                mask.value(value).build()
-            };
-            ThemeProvider::builder()
-                .theme(Theme::LIGHT)
-                .children(AnyView::new(input))
-                .build()
-        });
-        let form = signal.get().expect("form");
-        let id = h.find("m");
-        assert_eq!(field(&h).0, "abc");
-        send(&mut h, |b, [at]| {
-            b.push_composition(SurfaceId::ROOT, id, at, TextInputEvent::CompositionStart, "e");
-        });
-        h.surface.in_root_scope(|| {
-            form.try_write(|f| {
-                f.checked = true;
-                parent.clone_into(&mut f.name);
-            }).expect("live form");
-        });
-        h.render();
-        send(&mut h, |b, [end, edit]| {
-            b.push_composition(SurfaceId::ROOT, id, end, TextInputEvent::CompositionEnd, "é");
-            b.push_text_change_with_selection(
-                SurfaceId::ROOT, id, edit, "abcé", TextSelection::collapsed(5),
-            );
-        });
-        let expected = Form { name: "abcé".into(), checked: true, changes: 1 };
-        assert_eq!(h.surface.in_root_scope(|| form.get()), expected);
-        check_edit(&h, "abcé", 5);
-    }
-}
-
-#[test]
-fn explicit_raw_value_wins_over_the_last_preedit_on_commit_or_blur() {
-    for blur in [true, false] {
-        let signal = Rc::new(Cell::new(None));
-        let out = Rc::clone(&signal);
-        let mut h = UiHarness::new(move || {
-            let raw = LocalSignal::new("201229".to_owned());
-            out.set(Some(raw));
-            ThemeProvider::builder()
-                .theme(Theme::LIGHT)
-                .children(AnyView::new(
-                    InputMask::builder()
-                        .test_id("m")
-                        .pattern(MaskPattern::parse("2099-99-99"))
-                        .raw_value(TextProp::Derived(Box::new(move || {
-                            std::borrow::Cow::Owned(raw.get())
-                        })))
-                        .on_raw_change(move |value: String| raw.set(value))
-                        .build(),
-                ))
-                .build()
-        });
-        let raw = signal.get().expect("controlled raw value");
-        let id = h.find("m");
-        assert_eq!(field(&h).0, "2020-12-29");
-        select(&mut h, 8, 10);
-        send(&mut h, |events, [start, edit]| {
-            events.push_composition(
-                SurfaceId::ROOT,
-                id,
-                start,
-                TextInputEvent::CompositionStart,
-                "",
-            );
-            events.push_text_change_with_selection(
-                SurfaceId::ROOT,
-                id,
-                edit,
-                "2020-12-あ",
-                TextSelection::collapsed(11),
-            );
-        });
-        h.surface.in_root_scope(|| raw.set("200101".to_owned()));
-        h.render();
-        assert_eq!(field(&h).0, "2020-12-あ");
-        if blur {
-            h.blur("m");
-        } else {
-            send(&mut h, |events, [end, edit]| {
-                events.push_composition(
-                    SurfaceId::ROOT,
-                    id,
-                    end,
-                    TextInputEvent::CompositionEnd,
-                    "31",
-                );
-                events.push_text_change_with_selection(
-                    SurfaceId::ROOT,
-                    id,
-                    edit,
-                    "2020-12-31",
-                    TextSelection::collapsed(10),
-                );
-            });
-        }
-        assert_eq!(field(&h).0, "2020-01-01");
-        assert_eq!(h.surface.in_root_scope(|| raw.get()), "200101");
-    }
 }

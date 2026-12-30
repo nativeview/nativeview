@@ -58,6 +58,49 @@ fn input_mask_grammar_presets_escaped_literals_and_custom_transform() {
 }
 
 #[test]
+fn deleting_only_selected_literals_or_guides_never_reaches_a_filled_slot() {
+    for (pattern, shown, start, end) in [
+        (MaskPattern::parse("99/99"), "23/4", 2, 3),
+        (MaskPattern::parse("99 — 99"), "23 — 4", 2, 5),
+        (
+            MaskPattern::parse("99/999").with_guide(Some('🟢')),
+            "23/4🟢🟢",
+            4,
+            6,
+        ),
+        (
+            MaskPattern::parse("99/99/99").with_guide(Some('·')),
+            "23/4·/··",
+            4,
+            7,
+        ),
+    ] {
+        let from = char_to_byte(shown, start);
+        let to = char_to_byte(shown, end);
+        let mut next = shown.to_owned();
+        next.replace_range(from..to, "");
+        for (anchor, focus) in [(from, to), (to, from)] {
+            let mut state = InputMaskState::with_initial(pattern.clone(), "234");
+            assert_eq!(state.formatted(), shown);
+            for edit in 0..4 {
+                state.set_selection_bytes(anchor, focus);
+                let result = match edit {
+                    0 => state.apply_backspace(),
+                    1 => state.apply_delete(),
+                    2 => state.apply_change(&next),
+                    _ => state.apply_change_at(&next, Some(from)),
+                };
+                assert_eq!(result.raw, "234", "{shown} {anchor}..{focus} edit {edit}");
+                assert_eq!(result.formatted, shown);
+                assert!(!result.changed);
+                assert_eq!(state.selection(), MaskSelection::caret(start));
+                assert_eq!(result.caret_byte, from);
+            }
+        }
+    }
+}
+
+#[test]
 fn forward_delete_in_unfilled_slots_preserves_the_value_and_caret() {
     for guide in ['_', '·'] {
         let pattern = MaskPattern::parse("99/99/9999").with_guide(Some(guide));

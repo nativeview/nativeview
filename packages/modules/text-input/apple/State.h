@@ -16,6 +16,9 @@
 
 namespace nv::text_input::apple {
 
+/// Text being edited, including changes not yet copied back to an AppKit cell.
+NSString *_Nonnull read_text_input_value(NvPlatformView *_Nullable view);
+
 struct AppleRectInputCache {
   bool valid = false;
   float fx = 0.0f, fy = 0.0f, fw = 0.0f, fh = 0.0f;
@@ -35,7 +38,6 @@ struct AppleTextInputNodeState {
   __weak NvPlatformView *_Nullable view = nil;
   __weak NvAppleComponentHost *_Nullable host = nil;
   nv::text_input::ControlledText controlled;
-  bool synced = false;
   bool composing = false;
   bool focused = false;
   bool read_only = false;
@@ -57,8 +59,6 @@ struct AppleTextInputNodeState {
   std::string last_committed;
   std::string pre_comp;
   std::string comp_text;
-  std::optional<std::string> pending_app;
-  std::optional<uint32_t> pending_value_gen;
   std::optional<nv::text_input::TextSelection> last_selection;
   std::optional<nv::text_input::TextSelection> pending_selection;
   std::optional<uint32_t> pending_selection_gen;
@@ -66,6 +66,10 @@ struct AppleTextInputNodeState {
   std::optional<nv::text_input::DecodedTextInputSpans> last_spans;
   AppleSpansCacheKey spans_cache;
   AppleConversationContextCache conversation_cache;
+
+  /// Use the text and caret the control actually accepted as the echo baseline.
+  void record_host_write();
+  void write_app_value();
 };
 
 struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState> {
@@ -78,9 +82,6 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
   void sync_selection(uint32_t node_id, NvPlatformView *_Nullable view, uint32_t sel_start,
                       uint32_t sel_end, uint32_t sel_gen, BOOL has_marked);
   void apply_pending_selection_if_needed(uint32_t node_id, NvPlatformView *_Nullable view, BOOL has_marked);
-  /// Re-reads the native caret after a host text write as the echo baseline (`last_selection`),
-  /// so a later user move back to the pre-write offset is not swallowed as an echo.
-  void record_selection_baseline(uint32_t node_id, NvPlatformView *_Nullable view);
   /// The field editor attached (focus by click, Tab, `makeFirstResponder:`, read-only selection):
   /// emits focus, applies a deferred controlled selection, else reports the live selection.
   void handle_editor_attached(uint32_t node_id, NvPlatformView *_Nullable view);
@@ -88,8 +89,7 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
                                std::optional<nv::text_input::TextSelection> selection, BOOL has_marked);
   void emit_selection_rect(uint32_t node_id, uint32_t query_start, uint32_t query_end, uint32_t query_gen);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
-                   NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection,
-                   void (^_Nullable write_back)(NSString *_Nonnull next_text));
+                   NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection);
   void handle_focus(uint32_t node_id, BOOL focused);
   BOOL handle_submit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
                      std::optional<nv::text_input::TextSelection> selection = std::nullopt);

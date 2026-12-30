@@ -3,43 +3,26 @@
 // echo suppression, listener bitmask gating, IME deferral) driven through a live `NSWindow`:
 // focus via `makeFirstResponder:` attaches the field editor exactly as a click or Tab does.
 
-#import <nv/text_input/apple/plugin.h>
-#import <nv/text_input/apple/mac_input_field.h>
+#import "LiveInput.h"
 #import "../State.h"
-#import <nv/macos_shell/testing/harness.hpp>
 
-#include <nv/text_input/nv_text_input_tables.generated.h>
-
-#include <algorithm>
-#include <array>
-#include <cstdio>
 #include <limits>
-#include <optional>
-#include <string>
-#include <string_view>
-#include <vector>
 
-/// Focuses `field` as a click or Tab does: `makeFirstResponder:` in its window (one is created
-/// around the field's root view on first use) attaches the field editor. A no-op when focused.
-void focus_text_field(NSTextField *field) {
-  NSWindow *win = field.window;
-  if (win == nil) {
-    static NSMutableArray<NSWindow *> *windows = [NSMutableArray array];
-    NSView *root = field;
-    while (root.superview != nil) root = root.superview;
-    win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
-                                      styleMask:NSWindowStyleMaskTitled
-                                        backing:NSBackingStoreBuffered
-                                          defer:NO];
-    win.releasedWhenClosed = NO;
-    win.contentView = root;
-    [windows addObject:win];
-  }
-  if (field.currentEditor != nil && win.firstResponder == field.currentEditor) return;
-  [win makeFirstResponder:field];
+// Emulate a single-line control that replaces line breaks even on macOS versions
+// where the default field accepts them verbatim.
+@interface SingleLineFormatter : NSFormatter
+@end
+
+@implementation SingleLineFormatter
+- (NSString *)stringForObjectValue:(id)value {
+  return [value description];
 }
-
-void blur_text_field(NSTextField *field) { [field.window makeFirstResponder:nil]; }
+- (BOOL)getObjectValue:(id *)object forString:(NSString *)string errorDescription:(NSString **)error {
+  (void)error;
+  if (object != nullptr) *object = [string stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+  return YES;
+}
+@end
 
 namespace {
 
@@ -51,31 +34,6 @@ void check_true(bool cond, const char *expr, int line) {
 }
 
 #define EXPECT(cond) check_true((cond), #cond, __LINE__)
-
-constexpr uint8_t kTextInputSlot = 20u;
-
-void declare_tables_with_text_input(Nv02FrameBuilder &b) {
-  b.declare_core_tables().declare({
-      Key64{NV_TABLE_TEXT_INPUT_KEY},
-      Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH},
-      kTextInputSlot,
-      NV_TABLE_TEXT_INPUT_DENSE == 0,
-      static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
-      NV_TABLE_TEXT_INPUT_DEFAULTS,
-      NV_TABLE_TEXT_INPUT_WORD_EFFECTS,
-      NV_TABLE_TEXT_INPUT_STR_WORDS,
-      NV_TABLE_TEXT_INPUT_RESOURCE_WORDS,
-      "nv.text_input",
-      static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY),
-  });
-}
-
-void fire_did_change(NSTextField *field, NSTextView *editor = nil) {
-  NSDictionary *info = editor != nil ? @{@"NSFieldEditor" : editor} : nil;
-  [field.delegate controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
-                                                                     object:field
-                                                                   userInfo:info]];
-}
 
 void test_utf8_utf16_nsrange_clamping_and_surrogates() {
   using namespace nv::text_input;
@@ -103,164 +61,221 @@ void test_utf8_utf16_nsrange_clamping_and_surrogates() {
   EXPECT(overflow.has_value() && *overflow == (TextSelection{5u, 9u}));
 }
 
-struct RecordedSelectionEvent {
-  uint64_t table;
-  uint32_t kind;
-  std::string text;
-  std::array<uint32_t, 6> payload;
-};
-
-struct SelectionTestApp {
-  static constexpr uint32_t kInput = 2u;
-  static inline std::vector<std::vector<RecordedSelectionEvent>> batches;
-  static inline std::vector<uint32_t> focus_events;  // NV_INTERACTION_EVENT_FOCUS / _BLUR
-  static inline bool listen_selection = true;
-  static inline bool read_only = false;
-  static inline bool reject_change = false;  // answer `Change` by keeping `value` (controlled rejection)
-  static inline std::string value = "a\xF0\x9F\x9A\x80\xE4\xBD\xA0" "b";
-  static inline uint32_t value_gen = 0u;
-  static inline uint32_t sel_start = 0u;
-  static inline uint32_t sel_end = 0u;
-  static inline uint32_t sel_gen = 0u;
-  static inline bool sync_reply_sel = false;
-  static inline uint32_t sync_reply_start = 0u;
-  static inline uint32_t sync_reply_end = 0u;
-  static inline uint32_t sync_reply_gen = 0u;
-
-  bool built = false;
-  bool dirty = true;
-  std::vector<uint8_t> frame;
-
-  static const void *get_interface(uint32_t id) {
-    static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch, nullptr, nullptr};
-    return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
-  }
-  static NvAppHandle create(uint32_t) { return new SelectionTestApp(); }
-  static void destroy(NvAppHandle h) { delete static_cast<SelectionTestApp *>(h); }
-
-  static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
-    auto *app = static_cast<SelectionTestApp *>(h);
-    if (!app->dirty) return NvBufferSlice{nullptr, 0u};
-    app->dirty = false;
-    Nv02FrameBuilder b(frame_id);
-    if (!app->built) {
-      app->built = true;
-      declare_tables_with_text_input(b);
-      b.create_nodes({1u, kInput});
-      b.set_children(1u, {kInput});
-    }
-    std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> row{};
-    std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
-    row[NV_TABLE_TEXT_INPUT_EVENTS_WORD] =
-        NV_TEXT_INPUT_EVENT_SET_CHANGE | (listen_selection ? NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE : 0u);
-    const uint32_t mask = (1u << NV_TABLE_TEXT_INPUT_EVENTS_WORD) |
-                          set_field(row, NV_TABLE_TEXT_INPUT_VALUE_GEN, value_gen) |
-                          set_field(row, NV_TABLE_TEXT_INPUT_SELECTION_START, sel_start) |
-                          set_field(row, NV_TABLE_TEXT_INPUT_SELECTION_END, sel_end) |
-                          set_field(row, NV_TABLE_TEXT_INPUT_SELECTION_GEN, sel_gen) |
-                          set_field(row, NV_TABLE_TEXT_INPUT_READ_ONLY, read_only ? 1u : 0u);
-    b.patch(kTextInputSlot, kInput, mask, row);
-    b.set_string(kTextInputSlot, kInput, NV_TABLE_TEXT_INPUT_VALUE.word, value);
-    app->frame = b.finish();
-    return NvBufferSlice{app->frame.data(), app->frame.size()};
-  }
-
-  static uint32_t dispatch(NvAppHandle h, NvEventBatch batch) {
-    auto *app = static_cast<SelectionTestApp *>(h);
-    std::vector<RecordedSelectionEvent> rec;
-    for (const NvEvent &ev : nv::host::batch_events(batch)) {
-      if (ev.table == NV_TABLE_CUSTOM) {
-        app->dirty = true;
-        continue;
-      }
-      if (ev.table == NV_TABLE_INTERACTION &&
-          (ev.event == NV_INTERACTION_EVENT_FOCUS || ev.event == NV_INTERACTION_EVENT_BLUR)) {
-        focus_events.push_back(ev.event);
-        continue;
-      }
-      if (ev.table != NV_TABLE_TEXT_INPUT_KEY) continue;
-      std::array<uint32_t, 6> p{};
-      std::copy(std::begin(ev.payload), std::end(ev.payload), p.begin());
-      const std::string text(nv::host::event_text(ev, batch));
-      rec.push_back({ev.table, ev.event, text, p});
-      if (ev.event == NV_TEXT_INPUT_EVENT_CHANGE) {
-        if (!reject_change) value = text;
-        if (sync_reply_sel) {
-          sel_start = sync_reply_start;
-          sel_end = sync_reply_end;
-          sel_gen = sync_reply_gen;
-          sync_reply_sel = false;
-        }
-        app->dirty = true;
-      }
-    }
-    if (!rec.empty()) batches.push_back(std::move(rec));
-    return app->dirty ? 1u : 0u;
-  }
-};
-
-/// Resets the app to `value` with no controlled selection and every flag off.
-void reset_app(std::string value) {
+// The field editor can announce its new range before controlTextDidChange. The edit must
+// carry that range itself so a mask still knows the selection the user edited.
+void test_field_editor_reports_edits_atomically_and_moves_separately() {
+  reset_app("1234");
+  LiveInput live(107u);
+  NSTextView *editor = live.focus();
   SelectionTestApp::batches.clear();
-  SelectionTestApp::focus_events.clear();
-  SelectionTestApp::listen_selection = true;
-  SelectionTestApp::read_only = false;
-  SelectionTestApp::reject_change = false;
-  SelectionTestApp::value = std::move(value);
-  SelectionTestApp::value_gen = 0u;
-  SelectionTestApp::sel_start = 0u;
-  SelectionTestApp::sel_end = 0u;
-  SelectionTestApp::sel_gen = 0u;
-  SelectionTestApp::sync_reply_sel = false;
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  expect_move(2u, 2u);
+  [editor insertText:@"5" replacementRange:NSMakeRange(NSNotFound, 0u)];
+  expect_edit("12534", 3u);
+  [editor deleteBackward:nil];
+  expect_edit("1234", 2u);
+  [editor deleteForward:nil];
+  expect_edit("124", 2u);
+  [editor moveLeft:nil];
+  expect_move(1u, 1u);
+  editor.selectedRange = NSMakeRange(1u, 2u);
+  expect_move(1u, 3u);
+  [editor deleteForward:nil];
+  expect_edit("1", 1u);
+  [editor moveLeft:nil];
+  expect_move(0u, 0u);
 }
 
-/// A live surface hosting the app's single text input inside an `NSWindow`.
-struct LiveInput {
-  RCTNvMacComponentView *view = nil;
-  NSWindow *window = nil;
-  NSTextField *field = nil;
+void test_field_editor_undo_redo_and_reuse() {
+  reset_app("12");
+  LiveInput live(108u);
+  NSTextView *editor = live.focus();
+  NSUndoManager *history = editor.undoManager;
+  EXPECT(history != nil);
+  history.groupsByEvent = NO;
+  SelectionTestApp::batches.clear();
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  expect_move(2u, 2u);
+  auto type = [&](NSString *text) {
+    [history beginUndoGrouping];
+    [editor insertText:text replacementRange:NSMakeRange(NSNotFound, 0u)];
+    [editor breakUndoCoalescing];
+    [history endUndoGrouping];
+  };
+  type(@"3");
+  expect_edit("123", 3u);
+  editor.selectedRange = NSMakeRange(0u, 0u);
+  expect_move(0u, 0u);
+  type(@"7");
+  expect_edit("7123", 1u);
 
-  LiveInput(uint32_t surface_id) {
-    view = make_view();
-    [view registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
-    EXPECT([view attachNvInterface:&SelectionTestApp::get_interface surfaceId:surface_id]);
-    field = (NSTextField *)[view nativeViewForNodeId:SelectionTestApp::kInput];
-    EXPECT([field isKindOfClass:[NvInputTextField class]]);
-    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 320, 120)
-                                         styleMask:NSWindowStyleMaskTitled
-                                           backing:NSBackingStoreBuffered
-                                             defer:NO];
-    window.releasedWhenClosed = NO;
-    window.contentView = view;
-  }
-  ~LiveInput() {
-    [window makeFirstResponder:nil];
-    window.contentView = nil;
-  }
+  EXPECT(history.canUndo);
+  [history undo];
+  EXPECT([editor.string isEqualToString:@"123"]);
+  expect_edit("123", 0u);
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  expect_move(2u, 2u);
+  // Undo the "3" with the caret already at the final position.
+  [history undo];
+  EXPECT([editor.string isEqualToString:@"12"]);
+  expect_edit("12", 2u);
+  EXPECT(history.canRedo);
+  [history redo];
+  expect_edit("123", 3u);
+  [history redo];
+  // TextKit may restore the insertion point or move it to the end of the field.
+  EXPECT([editor.string isEqualToString:@"7123"]);
+  expect_edit("7123", static_cast<uint32_t>(editor.selectedRange.location));
+  editor.selectedRange = NSMakeRange(0u, 0u);
+  expect_move(0u, 0u);
+  history.groupsByEvent = YES;
 
-  /// Focuses the field the way a click or Tab does and returns its attached field editor.
-  NSTextView *focus() {
-    EXPECT([window makeFirstResponder:field]);
-    NSTextView *editor = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
-    EXPECT(editor != nil && window.firstResponder == editor);
-    return editor;
-  }
-  void rerender() { [view.nvHost dispatchCustomEvent:@"sync" onNodeId:1u]; }
-};
+  // The window lends its editor to another field. Its edits must stay private.
+  NSTextField *other = [[NSTextField alloc] initWithFrame:live.view.bounds];
+  [live.view addSubview:other];
+  EXPECT([live.window makeFirstResponder:other]);
+  EXPECT(live.field.currentEditor == nil && other.currentEditor == editor);
+  SelectionTestApp::batches.clear();
+  [editor insertText:@"9" replacementRange:NSMakeRange(NSNotFound, 0u)];
+  [editor.undoManager undo];
+  EXPECT(SelectionTestApp::batches.empty());
+  editor = live.focus();
+  expect_move(0u, 4u);
+  [editor moveRight:nil];
+  expect_move(4u, 4u);
+  [editor insertText:@"4" replacementRange:NSMakeRange(NSNotFound, 0u)];
+  expect_edit("71234", 5u);
+  [editor.undoManager undo];
+  expect_edit("7123", 4u);
+}
 
-/// The `SelectionChange` events recorded since the last `batches.clear()`.
-std::vector<RecordedSelectionEvent> selection_changes() {
-  std::vector<RecordedSelectionEvent> out;
-  for (const auto &batch : SelectionTestApp::batches) {
-    for (const auto &ev : batch) {
-      if (ev.kind == NV_TEXT_INPUT_EVENT_SELECTION_CHANGE) out.push_back(ev);
+void test_marked_text_commit_and_deferred_reset_on_blur() {
+  // A deferred reset may already equal the visible preedit, requiring no native write.
+  for (NSString *reset : {@"RESET", @"abéx", @"", (NSString *)nil}) {
+    reset_app("abx");
+    LiveInput live(109u);
+    NSTextView *editor = live.focus();
+    editor.selectedRange = NSMakeRange(2u, 0u);
+    auto &batches = SelectionTestApp::batches;
+    batches.clear();
+    [editor setMarkedText:@"e" selectedRange:NSMakeRange(1u, 0u) replacementRange:editor.selectedRange];
+    EXPECT(editor.hasMarkedText);
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "e");
+    // Same UTF-16 length, unchanged selection.
+    [editor setMarkedText:@"é" selectedRange:NSMakeRange(1u, 0u) replacementRange:editor.markedRange];
+    expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "é");
+    if (reset != nil) {
+      SelectionTestApp::value = reset.UTF8String;
+      ++SelectionTestApp::value_gen;
+      live.rerender();
+      EXPECT(editor.hasMarkedText && [editor.string isEqualToString:@"abéx"]);
+      EXPECT(batches.empty());
+      [live.window makeFirstResponder:nil];
+      expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+      EXPECT([live.field.stringValue isEqualToString:reset]);
+      EXPECT(SelectionTestApp::value == reset.UTF8String);
+      editor = live.focus();
+      EXPECT([editor.string isEqualToString:reset]);
+      expect_move(0u, static_cast<uint32_t>(SelectionTestApp::value.size()));
+      if (reset.length > 0) {
+        [editor moveLeft:nil];
+        expect_move(0u, 0u);
+      }
+    } else {
+      [editor insertText:@"é" replacementRange:editor.markedRange];
+      EXPECT(!editor.hasMarkedText);
+      EXPECT(batches.size() == 1u && batches.front().size() == 2u);
+      if (batches.size() == 1u && batches.front().size() == 2u) {
+        const auto &events = batches.front();
+        EXPECT(events[0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END && events[0].text == "é");
+        EXPECT(events[1].kind == NV_TEXT_INPUT_EVENT_CHANGE && events[1].text == "abéx");
+        EXPECT(is_selection(events[1], 4u, 4u));
+      }
+      batches.clear();
+      [editor moveRight:nil];
+      expect_move(5u, 5u);
     }
   }
-  return out;
 }
 
-bool is_selection(const RecordedSelectionEvent &ev, uint32_t anchor, uint32_t focus) {
-  return ev.payload[0] == anchor && ev.payload[1] == focus && ev.payload[2] == 1u;
+void test_blur_preserves_native_commit_without_a_reset() {
+  reset_app("abx");
+  LiveInput live(113u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  SelectionTestApp::batches.clear();
+  [editor setMarkedText:@"é" selectedRange:NSMakeRange(1u, 0u) replacementRange:editor.selectedRange];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "é");
+  live.rerender();  // A frame repeating "abx" is not a reset.
+  [live.window makeFirstResponder:nil];
+  EXPECT([live.field.stringValue isEqualToString:@"abéx"]);
+  EXPECT(SelectionTestApp::value == "abéx");
+  auto &batches = SelectionTestApp::batches;
+  EXPECT(batches.size() == 1u && batches.front().size() == 2u);
+  if (batches.size() == 1u && batches.front().size() == 2u) {
+    EXPECT(batches.front()[0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END && batches.front()[0].text == "é");
+    EXPECT(batches.front()[1].kind == NV_TEXT_INPUT_EVENT_CHANGE && batches.front()[1].text == "abéx");
+  }
+  batches.clear();
+  editor = live.focus();
+  expect_move(0u, 5u);
+  [editor moveLeft:nil];
+  expect_move(0u, 0u);
+}
+
+void test_length_changing_preedit_and_cancel() {
+  reset_app("abxyz");
+  LiveInput live(112u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  SelectionTestApp::batches.clear();
+  [editor setMarkedText:@"a" selectedRange:NSMakeRange(1u, 0u) replacementRange:editor.selectedRange];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "a");
+  [editor setMarkedText:@"abc" selectedRange:NSMakeRange(3u, 0u) replacementRange:editor.markedRange];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "abc");
+  [editor setMarkedText:@"你" selectedRange:NSMakeRange(1u, 0u) replacementRange:editor.markedRange];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "你");
+  SelectionTestApp::value = "first";
+  live.rerender();
+  SelectionTestApp::value = "last";
+  live.rerender();
+  [editor setMarkedText:@"" selectedRange:NSMakeRange(0u, 0u) replacementRange:editor.markedRange];
+  [editor unmarkText];
+  // Cancellation can clear hasMarkedText only after the final selection notification.
+  drain_editor_callbacks();
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+  EXPECT([editor.string isEqualToString:@"last"]);
+}
+
+void test_clamped_edit_reports_only_the_new_caret() {
+  reset_app("1111");
+  SelectionTestApp::max_length = 4u;
+  LiveInput live(110u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(2u, 0u);
+  SelectionTestApp::batches.clear();
+  [editor insertText:@"1" replacementRange:NSMakeRange(NSNotFound, 0u)];
+  EXPECT([editor.string isEqualToString:@"1111"]);
+  EXPECT(NSEqualRanges(editor.selectedRange, NSMakeRange(3u, 0u)));
+  expect_move(3u, 3u);
+  [editor moveRight:nil];
+  expect_move(4u, 4u);
+  [editor insertText:@"1" replacementRange:NSMakeRange(NSNotFound, 0u)];
+  EXPECT(SelectionTestApp::batches.empty());
+}
+
+void test_normalized_value_accepts_selection_changes() {
+  reset_app("abc");
+  LiveInput live(111u);
+  live.field.formatter = [SingleLineFormatter new];
+  SelectionTestApp::value = "a\nb";
+  ++SelectionTestApp::value_gen;
+  live.rerender();
+  NSTextView *editor = live.focus();
+  EXPECT([editor.string isEqualToString:@"a b"]);
+  expect_move(0u, 3u);
+  editor.selectedRange = NSMakeRange(1u, 0u);
+  expect_move(1u, 1u);
 }
 
 void test_appkit_selection_tracking_controlled_gen_and_echo_suppression() {
@@ -343,17 +358,17 @@ void test_appkit_selection_tracking_controlled_gen_and_echo_suppression() {
   SelectionTestApp::batches.clear();
   [editor setMarkedText:@"ni" selectedRange:NSMakeRange(2u, 0u) replacementRange:NSMakeRange(7u, 0u)];
   EXPECT(editor.hasMarkedText);
-  fire_did_change(field, editor);
-  SelectionTestApp::batches.clear();
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "ni");
   SelectionTestApp::sel_start = 0u;
   SelectionTestApp::sel_end = 1u;
   SelectionTestApp::sel_gen = 4u;
   [v.nvHost dispatchCustomEvent:@"sync" onNodeId:1u];
   EXPECT(SelectionTestApp::batches.empty());
   // Cancel IME back to pre-composition text -> deferred selection_gen=4 applies [0, 1].
-  [editor setMarkedText:@"" selectedRange:NSMakeRange(7u, 0u) replacementRange:editor.markedRange];
+  [editor setMarkedText:@"" selectedRange:NSMakeRange(0u, 0u) replacementRange:editor.markedRange];
   [editor unmarkText];
-  fire_did_change(field, editor);
+  drain_editor_callbacks();
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
   EXPECT(NSEqualRanges(editor.selectedRange, NSMakeRange(0u, 1u)));
 
   // 8. When NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE listener bit is OFF, SelectionChange is NOT emitted.
@@ -366,46 +381,6 @@ void test_appkit_selection_tracking_controlled_gen_and_echo_suppression() {
 
   [live.window makeFirstResponder:nil];
   EXPECT(SelectionTestApp::focus_events.back() == NV_INTERACTION_EVENT_BLUR);
-}
-
-// The field editor can announce its new range before controlTextDidChange. The edit must
-// carry that range itself so a mask still knows the selection the user edited.
-void test_field_editor_reports_edits_atomically_and_moves_separately() {
-  reset_app("1234");
-  LiveInput live(107u);
-  NSTextView *editor = live.focus();
-  auto &batches = SelectionTestApp::batches;
-  const auto expect_change = [&](std::string_view text, uint32_t caret) {
-    EXPECT(batches.size() == 1u && batches.front().size() == 1u);
-    if (!batches.empty() && !batches.front().empty()) {
-      const auto &ev = batches.front().front();
-      EXPECT(ev.kind == NV_TEXT_INPUT_EVENT_CHANGE && ev.text == text && is_selection(ev, caret, caret));
-    }
-    batches.clear();
-  };
-  const auto expect_move = [&](uint32_t anchor, uint32_t focus) {
-    const auto changes = selection_changes();
-    EXPECT(batches.size() == 1u && changes.size() == 1u && is_selection(changes.front(), anchor, focus));
-    batches.clear();
-  };
-
-  batches.clear();
-  editor.selectedRange = NSMakeRange(2u, 0u);
-  expect_move(2u, 2u);
-  [editor insertText:@"5" replacementRange:NSMakeRange(NSNotFound, 0u)];
-  expect_change("12534", 3u);
-  [editor deleteBackward:nil];
-  expect_change("1234", 2u);
-  [editor deleteForward:nil];
-  expect_change("124", 2u);
-  [editor moveLeft:nil];
-  expect_move(1u, 1u);
-  editor.selectedRange = NSMakeRange(1u, 2u);
-  expect_move(1u, 3u);
-  [editor deleteForward:nil];
-  expect_change("1", 1u);
-  [editor moveLeft:nil];
-  expect_move(0u, 0u);
 }
 
 // Focus by click / Tab / `makeFirstResponder:` reports the caret before any keystroke: AppKit's
@@ -597,6 +572,12 @@ void run_apple_text_input_selection_tests() {
   test_utf8_utf16_nsrange_clamping_and_surrogates();
   test_appkit_selection_tracking_controlled_gen_and_echo_suppression();
   test_field_editor_reports_edits_atomically_and_moves_separately();
+  test_field_editor_undo_redo_and_reuse();
+  test_marked_text_commit_and_deferred_reset_on_blur();
+  test_blur_preserves_native_commit_without_a_reset();
+  test_length_changing_preedit_and_cancel();
+  test_clamped_edit_reports_only_the_new_caret();
+  test_normalized_value_accepts_selection_changes();
   test_focus_before_typing_emits_selection_change();
   test_read_only_field_focus_emits_selection_change();
   test_unfocused_selection_gen_flushes_on_focus();

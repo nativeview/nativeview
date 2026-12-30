@@ -35,6 +35,20 @@ NSRange clamp_range_to_composed_boundaries(NSString *text, NSRange range) {
 
 }  // namespace
 
+NSString *read_text_input_value(NvPlatformView *view) {
+#if TARGET_OS_OSX
+  if ([view isKindOfClass:[NSTextField class]]) {
+    NSTextField *field = (NSTextField *)view;
+    return field.currentEditor.string ?: field.stringValue ?: @"";
+  }
+  if ([view isKindOfClass:[NSTextView class]]) return ((NSTextView *)view).string ?: @"";
+#else
+  if ([view isKindOfClass:[UITextField class]]) return ((UITextField *)view).text ?: @"";
+  if ([view isKindOfClass:[UITextView class]]) return ((UITextView *)view).text ?: @"";
+#endif
+  return @"";
+}
+
 BOOL is_text_input_composing_ime(NvPlatformView *view) {
   if (view == nil) return NO;
 #if TARGET_OS_OSX
@@ -154,7 +168,7 @@ void write_text_input_preserving_selection(NvPlatformView *view, NSString *text)
     NSTextView *ed = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
     const NSRange prev = ed != nil ? ed.selectedRange : NSMakeRange(0u, 0u);
     field.stringValue = safe;
-    if (ed != nil) ed.selectedRange = clamp_range_to_composed_boundaries(safe, prev);
+    if (ed != nil) ed.selectedRange = clamp_range_to_composed_boundaries(ed.string, prev);
   }
 #else
   if ([view isKindOfClass:[UITextField class]]) {
@@ -172,7 +186,7 @@ void write_text_input_preserving_selection(NvPlatformView *view, NSString *text)
       const NSInteger s_off = std::max(prev_s_off, NSInteger{0});
       const NSInteger e_off = std::max(prev_e_off, s_off);
       const NSRange sel = clamp_range_to_composed_boundaries(
-          safe, NSMakeRange(static_cast<NSUInteger>(s_off), static_cast<NSUInteger>(e_off - s_off)));
+          field.text ?: @"", NSMakeRange(static_cast<NSUInteger>(s_off), static_cast<NSUInteger>(e_off - s_off)));
       UITextPosition *s_pos = [field positionFromPosition:field.beginningOfDocument offset:static_cast<NSInteger>(sel.location)];
       UITextPosition *e_pos =
           [field positionFromPosition:field.beginningOfDocument offset:static_cast<NSInteger>(NSMaxRange(sel))];
@@ -182,7 +196,8 @@ void write_text_input_preserving_selection(NvPlatformView *view, NSString *text)
     UITextView *tv = (UITextView *)view;
     const NSRange prev = tv.selectedRange;
     tv.text = safe;
-    tv.selectedRange = clamp_range_to_composed_boundaries(safe, prev);
+    tv.selectedRange = clamp_range_to_composed_boundaries(tv.text ?: @"", prev);
+    if ([tv isKindOfClass:[NvIosTextView class]]) [(NvIosTextView *)tv updateNvPlaceholderVisibility];
   }
 #endif
 }
@@ -244,9 +259,6 @@ void apply_text_input_props(NvPlatformView *view, const TextInputProps &props, b
     apply_text_input_hints(tv, hints);
     if (apply_text && tv.markedTextRange == nil && ![(tv.text ?: @"") isEqualToString:next_text]) {
       write_text_input_preserving_selection(tv, next_text);
-      if ([tv isKindOfClass:[NvIosTextView class]]) {
-        [(NvIosTextView *)tv updateNvPlaceholderVisibility];
-      }
     }
   }
 #endif

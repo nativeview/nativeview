@@ -403,22 +403,91 @@ fn no_search_results_can_be_cleared_without_moving_focus() {
     assert!(focused_cells(&h).is_empty());
 }
 
-#[test]
-fn modified_category_navigation_preserves_browser_shortcuts() {
+fn check_shortcuts(target: &str, keys: &[&str]) {
     let mut h = picker(None);
-    let tab = "ep-tab-smileys";
-    for modifier in [EventFlags::MOD_META, EventFlags::MOD_ALT, EventFlags::MOD_CTRL] {
-        for key in ["ArrowLeft", "ArrowRight", "Home", "End"] {
-            h.keydown_with(tab, key, modifier);
+    let tab_stop = |h: &UiHarness, id: &str| {
+        h.surface
+            .store()
+            .try_row::<Interaction>(h.find(id))
+            .and_then(|row| row.tab_index())
+    };
+    for modifier in [
+        EventFlags::MOD_META,
+        EventFlags::MOD_ALT,
+        EventFlags::MOD_CTRL,
+    ] {
+        for key in keys {
+            h.keydown_with(target, key, modifier);
             let prevented = h.surface.take_default_prevented();
-            let stop = h
-                .surface
-                .store()
-                .try_row::<Interaction>(h.find(tab))
-                .and_then(|row| row.tab_index());
-            assert_eq!((stop, prevented), (Some(0), false), "{modifier:?} {key}");
+            assert_eq!(
+                (
+                    prevented,
+                    focused_cells(&h),
+                    tab_stop(&h, "ep-tab-smileys"),
+                    tab_stop(&h, "ep-tone-0")
+                ),
+                (false, vec![], Some(0), Some(0)),
+                "{target} {modifier:?} {key}"
+            );
         }
     }
+    let key = if target == "ep-search" {
+        "ArrowDown"
+    } else {
+        "ArrowRight"
+    };
+    h.keydown_with(target, key, EventFlags::MOD_SHIFT);
+    assert!(h.surface.take_default_prevented(), "{target} Shift+{key}");
+    match target {
+        "ep-tab-smileys" => assert_eq!(tab_stop(&h, "ep-tab-people"), Some(0)),
+        "ep-tone-0" => assert_eq!(tab_stop(&h, "ep-tone-1"), Some(0)),
+        _ => assert_eq!(focused_cells(&h).len(), 1),
+    }
+}
+
+#[test]
+fn modified_category_navigation_preserves_browser_shortcuts() {
+    check_shortcuts(
+        "ep-tab-smileys",
+        &["ArrowLeft", "ArrowRight", "Home", "End"],
+    );
+}
+
+#[test]
+fn modified_grid_navigation_preserves_browser_shortcuts() {
+    check_shortcuts(
+        "ep-grid",
+        &[
+            "ArrowRight",
+            "ArrowLeft",
+            "ArrowDown",
+            "ArrowUp",
+            "Home",
+            "End",
+            "PageDown",
+            "PageUp",
+        ],
+    );
+}
+
+#[test]
+fn modified_tone_navigation_preserves_browser_shortcuts() {
+    check_shortcuts(
+        "ep-tone-0",
+        &[
+            "ArrowLeft",
+            "ArrowRight",
+            "ArrowDown",
+            "ArrowUp",
+            "Home",
+            "End",
+        ],
+    );
+}
+
+#[test]
+fn modified_search_navigation_preserves_browser_shortcuts() {
+    check_shortcuts("ep-search", &["ArrowDown"]);
 }
 
 #[test]

@@ -12,9 +12,7 @@ pub use nativeview_primitives::input_mask::{
 use std::borrow::Cow;
 
 #[cfg(feature = "text-input")]
-use nativeview_reactive::{
-    Callback, LocalSignal, StoredValue, create_effect, on_post_mount, untrack,
-};
+use nativeview_reactive::{Callback, LocalSignal, StoredValue, create_effect, untrack};
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
 #[cfg(feature = "text-input")]
@@ -131,21 +129,23 @@ pub fn InputMask(
     let pending = StoredValue::new(false);
     let sync_external = move |text: &str, raw: bool| {
         let Some((composing, changed)) = mask_handle.with_untracked(|s| {
-            let composing = s.is_composing();
-            // The displayed preedit may differ from the committed slots, or happen to
-            // match a new parent value. Compare parent writes against the slots.
+            // A custom slot may reject its own transformed output. Check the
+            // committed display before trying to parse a formatted parent echo.
             let changed = s.raw() != text
                 && if raw {
                     s.raw() != s.pattern().sanitize_raw(text)
                 } else {
-                    (composing || s.formatted() != text) && s.raw() != s.pattern().extract_raw(text)
+                    s.committed_formatted() != text && s.raw() != s.pattern().extract_raw(text)
                 };
-            (composing, changed)
+            (s.is_composing(), changed)
         }) else {
             return;
         };
-        if composing {
-            pending.set(changed);
+        pending.set(composing && changed);
+        if composing && changed {
+            // Subscribe only for the lifetime of a deferred write. Both native
+            // and imperative finishes wake this effect after the event batch.
+            let _ = mask_handle.with(InputMaskState::is_composing);
         } else if changed {
             let _ = mask_handle.write(|s| {
                 if raw {
@@ -213,14 +213,7 @@ pub fn InputMask(
         let Some(result) = mask_handle.finish_composition() else {
             return;
         };
-        if pending.get() {
-            on_post_mount(move || {
-                pending.set(false);
-                if let Some((text, raw)) = untrack(external) {
-                    sync_external(&text, raw);
-                }
-            });
-        } else if result.changed || before != result.formatted {
+        if !pending.get() && (result.changed || before != result.formatted) {
             emit_result(prev, result, &before);
         }
     };

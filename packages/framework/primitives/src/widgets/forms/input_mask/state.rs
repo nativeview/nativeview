@@ -2,7 +2,9 @@
 //! handle ([`InputMaskHandle`]) with exact caret/selection mapping across mid-string insert,
 //! backspace/delete over literal delimiters, selection replacement, paste, and IME composition.
 
-use nativeview_reactive::{LocalSignal, StoredValue};
+mod handle;
+
+pub use handle::{InputMaskHandle, use_input_mask};
 
 use super::edit_span::EditSpan;
 use super::pattern::{MaskPattern, MaskToken, MaskValidationState, byte_to_char, char_to_byte};
@@ -144,6 +146,14 @@ impl InputMaskState {
     #[must_use]
     pub fn formatted(&self) -> &str {
         &self.formatted
+    }
+
+    /// Formatted value before the active IME preedit, or the current display at rest.
+    #[must_use]
+    pub fn committed_formatted(&self) -> &str {
+        self.composition
+            .as_ref()
+            .map_or(&self.formatted, |(before, _)| before)
     }
 
     /// Current character selection range.
@@ -296,11 +306,7 @@ impl InputMaskState {
         // When the host removed only literals or guide slots, use the same direction
         // rules as an explicit key press. Forward Delete never reaches behind the caret.
         if inserted.is_empty() && span.start < span.old_end && raw_start == raw_end {
-            return if self.selection.is_collapsed() && self.selection.start <= span.start {
-                self.apply_delete()
-            } else {
-                self.apply_backspace()
-            };
+            return self.delete_selection(self.selection.start > span.start);
         }
 
         // The inserted segment is read from `raw_start` on, leaving out mask literals so pasting
@@ -318,43 +324,37 @@ impl InputMaskState {
     /// Performs an explicit Backspace at the current selection (deleting the selected raw range or
     /// the raw slot immediately before the caret, automatically stepping backward over literals).
     pub fn apply_backspace(&mut self) -> MaskEditResult {
-        if self.is_composing() {
-            return self.snapshot(false);
-        }
-        let raw_len = self.raw.chars().count();
-        let mut start = self
-            .pattern
-            .raw_index_from_display_char(raw_len, self.selection.start);
-        let end = self
-            .pattern
-            .raw_index_from_display_char(raw_len, self.selection.end);
-        if start == end {
-            if start == 0 {
-                return self.snapshot(false);
-            }
-            start -= 1;
-        }
-        self.replace_raw_range(start, end, "", false)
+        self.delete_selection(true)
     }
 
-    /// Performs an explicit forward Delete at the current selection (deleting the selected raw
-    /// range or the raw slot immediately after the caret, stepping forward over literals).
+    /// Deletes the selected slots, or the next filled slot for a collapsed caret.
     pub fn apply_delete(&mut self) -> MaskEditResult {
+        self.delete_selection(false)
+    }
+
+    fn selected_slots(&self, raw_len: usize) -> (usize, usize) {
+        let slot = |pos| self.pattern.raw_index_from_display_char(raw_len, pos);
+        (slot(self.selection.start), slot(self.selection.end))
+    }
+
+    fn delete_selection(&mut self, backward: bool) -> MaskEditResult {
         if self.is_composing() {
             return self.snapshot(false);
         }
         let raw_len = self.raw.chars().count();
-        let start = self
-            .pattern
-            .raw_index_from_display_char(raw_len, self.selection.start);
-        let mut end = self
-            .pattern
-            .raw_index_from_display_char(raw_len, self.selection.end);
-        if start == end {
-            if end >= raw_len {
-                return self.snapshot(false);
+        let (mut start, mut end) = self.selected_slots(raw_len);
+        if self.selection.is_collapsed() {
+            if backward && start > 0 {
+                start -= 1;
+            } else if !backward && end < raw_len {
+                end += 1;
             }
-            end += 1;
+        }
+        // A selected separator or guide can cover no slots. Only a collapsed
+        // caret may extend a deletion to an adjacent digit.
+        if start == end {
+            self.selection = MaskSelection::caret(self.selection.start);
+            return self.snapshot(false);
         }
         self.replace_raw_range(start, end, "", false)
     }
@@ -365,13 +365,7 @@ impl InputMaskState {
         if self.is_composing() {
             return self.snapshot(false);
         }
-        let raw_len = self.raw.chars().count();
-        let start = self
-            .pattern
-            .raw_index_from_display_char(raw_len, self.selection.start);
-        let end = self
-            .pattern
-            .raw_index_from_display_char(raw_len, self.selection.end);
+        let (start, end) = self.selected_slots(self.raw.chars().count());
         let extracted = self.pattern.extract_raw_from_slot(pasted, start);
         if !pasted.is_empty() && extracted.is_empty() {
             return self.snapshot(false);
@@ -442,137 +436,4 @@ impl InputMaskState {
             changed,
         }
     }
-}
-
-/// Disposed-scope-safe reactive `Copy` handle wrapping [`InputMaskState`].
-///
-/// Tracks cursor/selection inside a non-reactive [`StoredValue`] so caret movements never trigger
-/// reactive re-renders or controlled-value sync effects while still informing the next edit diff.
-#[derive(Clone, Copy)]
-pub struct InputMaskHandle {
-    state: LocalSignal<InputMaskState>,
-    selection: StoredValue<MaskSelection>,
-}
-
-impl InputMaskHandle {
-    /// Creates a new reactive handle for `pattern`.
-    #[must_use]
-    pub fn new(pattern: MaskPattern) -> Self {
-        let initial = InputMaskState::new(pattern);
-        let sel = initial.selection();
-        Self {
-            state: LocalSignal::new(initial),
-            selection: StoredValue::new(sel),
-        }
-    }
-
-    /// Creates a reactive handle initialized with `initial` value.
-    #[must_use]
-    pub fn with_initial(pattern: MaskPattern, initial: &str) -> Self {
-        let st = InputMaskState::with_initial(pattern, initial);
-        let sel = st.selection();
-        Self {
-            state: LocalSignal::new(st),
-            selection: StoredValue::new(sel),
-        }
-    }
-
-    /// Returns `true` while the owning reactive scope is alive.
-    #[inline]
-    #[must_use]
-    pub fn is_alive(&self) -> bool {
-        self.state.try_with_untracked(|_| ()).is_ok()
-    }
-
-    /// Reads the underlying state reactively (returning `None` if disposed).
-    #[inline]
-    pub fn with<R>(&self, f: impl FnOnce(&InputMaskState) -> R) -> Option<R> {
-        self.state.try_with(f).ok()
-    }
-
-    /// Reads the underlying state without subscribing (returning `None` if disposed).
-    #[inline]
-    pub fn with_untracked<R>(&self, f: impl FnOnce(&InputMaskState) -> R) -> Option<R> {
-        self.state.try_with_untracked(f).ok()
-    }
-
-    /// Mutates the underlying state safely (returning `None` if disposed), syncing the tracked
-    /// non-reactive selection into and back out of [`InputMaskState`].
-    #[inline]
-    pub fn write<R>(&self, f: impl FnOnce(&mut InputMaskState) -> R) -> Option<R> {
-        let tracked_sel = self.selection.try_with(|v| *v).ok();
-        let out = self
-            .state
-            .try_write(|s| {
-                if let Some(sel) = tracked_sel {
-                    s.selection = sel;
-                }
-                let r = f(s);
-                let _ = self.selection.try_set(s.selection);
-                r
-            })
-            .ok()?;
-        Some(out)
-    }
-
-    /// Records the latest host selection in UTF-8 byte offsets without triggering reactive
-    /// subscribers on `formatted()` / `raw()`.
-    pub fn set_selection_bytes(&self, anchor_byte: usize, focus_byte: usize) {
-        let sel = self.with_untracked(|s| {
-            let a = byte_to_char(s.formatted(), anchor_byte);
-            let b = byte_to_char(s.formatted(), focus_byte);
-            MaskSelection::range(a, b)
-        });
-        if let Some(next) = sel {
-            let _ = self.selection.try_set(next);
-        }
-    }
-
-    /// Returns the latest tracked [`MaskSelection`] without subscribing reactively.
-    #[inline]
-    #[must_use]
-    pub fn selection(&self) -> MaskSelection {
-        self.selection.try_with(|v| *v).unwrap_or_default()
-    }
-
-    /// Current formatted display string.
-    #[must_use]
-    pub fn formatted(&self) -> String {
-        self.with(|s| s.formatted().to_owned()).unwrap_or_default()
-    }
-
-    /// Current raw unmasked string.
-    #[must_use]
-    pub fn raw(&self) -> String {
-        self.with(|s| s.raw().to_owned()).unwrap_or_default()
-    }
-
-    /// Current validation status.
-    #[must_use]
-    pub fn validation(&self) -> MaskValidationState {
-        self.with(InputMaskState::validation)
-            .unwrap_or(MaskValidationState::Empty)
-    }
-
-    /// Applies a text-change event safely.
-    pub fn apply_change(&self, next_display: &str) -> Option<MaskEditResult> {
-        self.write(|s| s.apply_change(next_display))
-    }
-
-    /// Ends IME composition while re-normalizing the existing buffer safely.
-    pub fn finish_composition(&self) -> Option<MaskEditResult> {
-        self.write(InputMaskState::finish_composition)
-    }
-
-    /// Sets the value directly from raw or formatted text.
-    pub fn set_value(&self, value: &str) -> Option<MaskEditResult> {
-        self.write(|s| s.set_value(value))
-    }
-}
-
-/// Creates a scoped [`InputMaskHandle`] for `pattern`.
-#[inline]
-#[must_use]
-pub fn use_input_mask(pattern: MaskPattern) -> InputMaskHandle {
-    InputMaskHandle::new(pattern)
 }

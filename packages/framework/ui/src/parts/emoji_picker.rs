@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
+use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent, ValidatedEvent};
 use nativeview_primitives::emoji_picker::{
     EMOJI_CATALOG, EmojiPickerAction, EmojiPickerHandle, EmojiPickerState, SkinTone,
     apply_skin_tone,
@@ -18,6 +18,11 @@ use nativeview_view::{AriaProps, For, Node, OptTextProp, Prop, Show, Text, View}
 use crate::parts::{InteractionProps, RovingFocusRequest, use_is_rtl};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
+
+/// Leave platform shortcuts to the host. Shift alone still navigates the picker.
+pub(crate) fn has_shortcut_modifier(event: &ValidatedEvent<'_>) -> bool {
+    event.has_primary_modifier() || event.alt()
+}
 
 /// Builds the 2D ARIA `grid` with dynamic column counts, focus that follows the keyboard,
 /// `aria-activedescendant`, RTL arrow flipping, `Escape` handling, and disposed-scope-safe
@@ -95,6 +100,9 @@ pub fn build_emoji_grid(
             .class(tw!("flex flex-col gap-1 max-h-[240px] overflow-y-auto"))
             .on_key(InteractionEvent::KeyDown, move |cx| {
                 let ev = cx.event();
+                if has_shortcut_modifier(ev) {
+                    return;
+                }
                 let composing = is_ime_composition_event(ev);
                 let rtl = untrack(|| use_is_rtl(dir_copy.get()));
                 let action =
@@ -305,7 +313,7 @@ pub fn build_skin_tone_radiogroup(
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     let ev = cx.event();
-                    if is_ime_composition_event(ev) {
+                    if is_ime_composition_event(ev) || has_shortcut_modifier(ev) {
                         return;
                     }
                     let rtl = untrack(|| use_is_rtl(dir_copy.get()));

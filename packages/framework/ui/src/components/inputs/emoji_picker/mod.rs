@@ -39,7 +39,9 @@ use crate::components::inputs::text::NativeTextInput;
 #[cfg(feature = "text-input")]
 use crate::components::layout::Separator;
 #[cfg(feature = "text-input")]
-use crate::parts::emoji_picker::{build_emoji_grid, build_skin_tone_radiogroup};
+use crate::parts::emoji_picker::{
+    build_emoji_grid, build_skin_tone_radiogroup, has_shortcut_modifier,
+};
 #[cfg(feature = "text-input")]
 use crate::parts::{InteractionProps, RovingFocusRequest, use_instance_id, use_is_rtl};
 #[cfg(feature = "text-input")]
@@ -189,7 +191,7 @@ pub fn EmojiPicker(
                 })
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     let ev = cx.event();
-                    if is_ime_composition_event(ev) || ev.has_primary_modifier() || ev.alt() {
+                    if is_ime_composition_event(ev) || has_shortcut_modifier(ev) {
                         return;
                     }
                     let rtl = untrack(|| use_is_rtl(dir_copy.get()));
@@ -268,7 +270,7 @@ pub fn EmojiPicker(
             })
             .on_key_down(Rc::new(move |cx| {
                 let ev = cx.event();
-                if is_ime_composition_event(ev) {
+                if is_ime_composition_event(ev) || has_shortcut_modifier(ev) {
                     return;
                 }
                 match ev.key() {

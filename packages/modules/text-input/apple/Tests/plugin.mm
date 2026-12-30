@@ -10,21 +10,13 @@
 //   (suppressed during IME and when `read_only`/`disabled`), focus/blur lifecycle, and detach cleanup.
 
 #import <nv/text_input/apple/hints.h>
-#import <nv/text_input/apple/plugin.h>
-#import <nv/text_input/apple/mac_input_field.h>
+#import "Support.h"
 #import "../Spans.h"
-#import <nv/macos_shell/testing/harness.hpp>
-
-#include <nv/text_input/nv_text_input_tables.generated.h>
 
 #include <algorithm>
 #include <array>
 #include <string>
 #include <vector>
-
-/// Focus helpers driving a live `NSWindow` (defined in `selection.mm`).
-void focus_text_field(NSTextField *field);
-void blur_text_field(NSTextField *field);
 
 namespace {
 
@@ -37,35 +29,10 @@ void check_true(bool cond, const char *expr, int line) {
 
 #define EXPECT(cond) check_true((cond), #cond, __LINE__)
 
-constexpr uint8_t kTextInputSlot = 20u;
-
-void declare_tables_with_text_input(Nv02FrameBuilder &b) {
-  b.declare_core_tables().declare({
-      Key64{NV_TABLE_TEXT_INPUT_KEY},
-      Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH},
-      kTextInputSlot,
-      NV_TABLE_TEXT_INPUT_DENSE == 0,
-      static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
-      NV_TABLE_TEXT_INPUT_DEFAULTS,
-      NV_TABLE_TEXT_INPUT_WORD_EFFECTS,
-      NV_TABLE_TEXT_INPUT_STR_WORDS,
-      NV_TABLE_TEXT_INPUT_RESOURCE_WORDS,
-      "nv.text_input",
-      static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY),
-  });
-}
-
 RCTNvMacComponentView *make_text_input_view() {
   RCTNvMacComponentView *v = make_view();
   [v registerTablePlugin:nv::text_input::apple::make_text_input_view_component()];
   return v;
-}
-
-void fire_did_change(NSTextField *field, NSTextView *editor = nil) {
-  NSDictionary *info = editor != nil ? @{@"NSFieldEditor" : editor} : nil;
-  [field.delegate controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
-                                                                     object:field
-                                                                   userInfo:info]];
 }
 
 BOOL fire_submit(NSTextField *field, NSTextView *editor = nil) {
@@ -282,13 +249,12 @@ void test_mounted_props_subtag_recreation_and_async_echo_suppression() {
   realEditor.string = @"a";
   [realEditor setMarkedText:@"ni" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(1, 0)];
   EXPECT(realEditor.hasMarkedText);
-  fire_did_change(rwField, realEditor);
   publish_rw(5u, "reset");
   EXPECT([rwField.stringValue isEqualToString:@"ani"]);  // active IME preedit NOT clobbered
   // Cancel IME preedit back to "a" (matching Escape: replace marked range with empty, then unmark).
   [realEditor setMarkedText:@"" selectedRange:NSMakeRange(1, 0) replacementRange:realEditor.markedRange];
   [realEditor unmarkText];
-  fire_did_change(rwField, realEditor);
+  drain_editor_callbacks();
   EXPECT([rwField.stringValue isEqualToString:@"reset"]);  // deferred reset flushed on IME cancel
 
   // 3. Subtag toggles recreate `NvSecureInputTextField` and multiline `usesSingleLineMode == NO`.
@@ -481,7 +447,7 @@ void test_live_app_ime_uaf_transform_submit_focus_and_detach() {
   [v2.nvHost clearNativeNodeViews];
   EXPECT(f2.delegate == nil);
   EXPECT(LiveTextInputApp::batches.empty());
-  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+  drain_editor_callbacks();
   EXPECT(LiveTextInputApp::batches.size() == 1u && LiveTextInputApp::batches[0].size() == 2u);
   EXPECT(LiveTextInputApp::batches[0][0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END);
   EXPECT(LiveTextInputApp::batches[0][1].kind == NV_INTERACTION_EVENT_BLUR);

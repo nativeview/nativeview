@@ -1,11 +1,7 @@
 // Extended Apple (`nv::text_input_apple`) lifecycle, chrome-only incremental update, silent-IME,
 // VoiceOver/NSAccessibility, `nv.text_input.value_gen`, and teardown safety tests.
 
-#import <nv/text_input/apple/plugin.h>
-#import <nv/text_input/apple/mac_input_field.h>
-#import <nv/macos_shell/testing/harness.hpp>
-
-#include <nv/text_input/nv_text_input_tables.generated.h>
+#import "Support.h"
 
 #include <array>
 #include <bit>
@@ -14,9 +10,6 @@
 #include <memory>
 #include <string>
 #include <vector>
-
-/// Focuses `field` through a live `NSWindow` as a click or Tab does (defined in `selection.mm`).
-void focus_text_field(NSTextField *field);
 
 namespace {
 
@@ -32,24 +25,6 @@ void check_true(bool cond, const char *expr, int line) {
 #define EXPECT(cond) check_true((cond), #cond, __LINE__)
 
 uint8_t core_slot(uint64_t key) { return Nv02FrameBuilder::core_slot(Key64{key}); }
-
-constexpr uint8_t kTextInputSlot = 20u;
-
-void declare_tables_with_text_input(Nv02FrameBuilder &b) {
-  b.declare_core_tables().declare({
-      Key64{NV_TABLE_TEXT_INPUT_KEY},
-      Key64{NV_TABLE_TEXT_INPUT_SCHEMA_HASH},
-      kTextInputSlot,
-      NV_TABLE_TEXT_INPUT_DENSE == 0,
-      static_cast<uint16_t>(NV_TABLE_TEXT_INPUT_FLAGS),
-      NV_TABLE_TEXT_INPUT_DEFAULTS,
-      NV_TABLE_TEXT_INPUT_WORD_EFFECTS,
-      NV_TABLE_TEXT_INPUT_STR_WORDS,
-      NV_TABLE_TEXT_INPUT_RESOURCE_WORDS,
-      "nv.text_input",
-      static_cast<uint8_t>(NV_TABLE_TEXT_INPUT_REALIZATION_PRIORITY),
-  });
-}
 
 /// Counting decorator over `make_text_input_view_component()` proving each mount / chrome-only /
 /// table-only / combined update invokes `update_view` at most once per sync pass.
@@ -83,13 +58,6 @@ class CountingTextInputPlugin final : public nv::apple::NativeViewComponent {
  private:
   std::shared_ptr<nv::apple::NativeViewComponent> inner_;
 };
-
-void fire_did_change(NSTextField *field, NSTextView *editor = nil) {
-  NSDictionary *info = editor != nil ? @{@"NSFieldEditor" : editor} : nil;
-  [field.delegate controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification
-                                                                     object:field
-                                                                   userInfo:info]];
-}
 
 bool color_close(NSColor *color, CGFloat r, CGFloat g, CGFloat b) {
   NSColor *srgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -205,10 +173,9 @@ void test_chrome_only_incremental_updates_and_single_update_view() {
   EXPECT([field.placeholderString isEqualToString:@"Updated"]);
 }
 
-struct SilentImeApp {
+struct ImeApp {
   static constexpr uint32_t kInput = 2u;
   static inline std::vector<std::pair<uint32_t, std::string>> events;
-  static inline bool dirty_next = false;
 
   bool built = false;
   bool dirty = true;
@@ -220,11 +187,11 @@ struct SilentImeApp {
     static const NvSurfaceApi kSurface{&create, &destroy, &render, &dispatch, nullptr, nullptr};
     return id == NV_IFACE_SURFACE ? &kSurface : nullptr;
   }
-  static NvAppHandle create(uint32_t) { return new SilentImeApp(); }
-  static void destroy(NvAppHandle h) { delete static_cast<SilentImeApp *>(h); }
+  static NvAppHandle create(uint32_t) { return new ImeApp(); }
+  static void destroy(NvAppHandle h) { delete static_cast<ImeApp *>(h); }
 
   static NvBufferSlice render(NvAppHandle h, uint64_t frame_id) {
-    auto *app = static_cast<SilentImeApp *>(h);
+    auto *app = static_cast<ImeApp *>(h);
     if (!app->dirty) return NvBufferSlice{nullptr, 0u};
     app->dirty = false;
     Nv02FrameBuilder b(frame_id);
@@ -247,7 +214,7 @@ struct SilentImeApp {
   }
 
   static uint32_t dispatch(NvAppHandle h, NvEventBatch batch) {
-    auto *app = static_cast<SilentImeApp *>(h);
+    auto *app = static_cast<ImeApp *>(h);
     for (const NvEvent &ev : nv::host::batch_events(batch)) {
       if (ev.table == NV_TABLE_TEXT_INPUT_KEY) {
         const std::string text(nv::host::event_text(ev, batch));
@@ -261,22 +228,18 @@ struct SilentImeApp {
         app->dirty = true;
       }
     }
-    if (dirty_next) {
-      dirty_next = false;
-      app->dirty = true;
-    }
     return app->dirty ? 1u : 0u;
   }
 };
 
-void test_silent_ime_end_during_frame_update_preserves_commit() {
-  SilentImeApp::events.clear();
+void test_ime_commit_survives_frame_update() {
+  ImeApp::events.clear();
   RCTNvMacComponentView *v = make_view();
   auto counter = std::make_shared<CountingTextInputPlugin>(nv::text_input::apple::make_text_input_view_component());
   [v registerTablePlugin:counter];
-  EXPECT([v attachNvInterface:&SilentImeApp::get_interface surfaceId:91u]);
+  EXPECT([v attachNvInterface:&ImeApp::get_interface surfaceId:91u]);
 
-  NSTextField *field = (NSTextField *)[v nativeViewForNodeId:SilentImeApp::kInput];
+  NSTextField *field = (NSTextField *)[v nativeViewForNodeId:ImeApp::kInput];
   EXPECT([field isKindOfClass:[NvInputTextField class]]);
   NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 120)
                                               styleMask:NSWindowStyleMaskTitled
@@ -288,35 +251,29 @@ void test_silent_ime_end_during_frame_update_preserves_commit() {
   NSTextView *ed = (NSTextView *)field.currentEditor;
   EXPECT([ed isKindOfClass:[NSTextView class]]);
 
-  // Start IME composition ("hello" + marked "ni").
-  ed.string = @"hello";
-  [ed setMarkedText:@"ni" selectedRange:NSMakeRange(7, 0) replacementRange:NSMakeRange(5, 0)];
-  fire_did_change(field, ed);
-  SilentImeApp::events.clear();
-
-  // End IME silently WITHOUT firing controlTextDidChange: committed text is "hello你".
-  [ed setMarkedText:@"你" selectedRange:NSMakeRange(6, 0) replacementRange:ed.markedRange];
+  // TextKit can update the preedit without controlTextDidChange, even for
+  // an IME commit that arrives just before an unrelated frame.
+  [ed setMarkedText:@"ni" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(5, 0)];
+  [ed setMarkedText:@"你" selectedRange:NSMakeRange(1, 0) replacementRange:ed.markedRange];
   [ed unmarkText];
   EXPECT(!ed.hasMarkedText);
   EXPECT([field.stringValue isEqualToString:@"hello你"]);
 
-  // Trigger a combined frame update carrying the pre-commit app value ("hello") + new placeholder.
   counter->update_count = 0u;
   [v.nvHost dispatchCustomEvent:@"ping" onNodeId:1u];
   EXPECT(counter->update_count == 1u);
-  // Committed text MUST be preserved (not clobbered back to "hello" by a double update_view!).
   EXPECT([field.stringValue isEqualToString:@"hello你"]);
 
-  // Pumping the main run loop delivers the deferred [CompositionEnd("你"), Change("hello你")].
-  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+  // No duplicate events after the host processes deferred work.
+  drain_editor_callbacks();
   EXPECT([field.stringValue isEqualToString:@"hello你"]);
-  EXPECT(SilentImeApp::events.size() == 2u);
-  if (SilentImeApp::events.size() == 2u) {
-    EXPECT(SilentImeApp::events[0].first == NV_TEXT_INPUT_EVENT_COMPOSITION_END &&
-           SilentImeApp::events[0].second == "你");
-    EXPECT(SilentImeApp::events[1].first == NV_TEXT_INPUT_EVENT_CHANGE &&
-           SilentImeApp::events[1].second == "hello你");
-  }
+  const std::vector<std::pair<uint32_t, std::string>> expected{
+      {NV_TEXT_INPUT_EVENT_COMPOSITION_START, "ni"},
+      {NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, "你"},
+      {NV_TEXT_INPUT_EVENT_COMPOSITION_END, "你"},
+      {NV_TEXT_INPUT_EVENT_CHANGE, "hello你"},
+  };
+  EXPECT(ImeApp::events == expected);
 }
 
 void test_accessibility_voiceover_password_and_multiline() {
@@ -534,7 +491,7 @@ void test_clear_native_views_dirty_on_blur_teardown_and_mac_blur_guard() {
   EXPECT([v nativeViewForNodeId:DirtyOnBlurApp::kInputA] == nil);
 
   // Next main-queue turn delivers the atomic [CompositionEnd, Blur] batch cleanly.
-  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+  drain_editor_callbacks();
   EXPECT(DirtyOnBlurApp::batch_count == 1);
   EXPECT(DirtyOnBlurApp::comp_end_events == 1);
   EXPECT(DirtyOnBlurApp::blur_events == 1);
@@ -547,7 +504,7 @@ void test_clear_native_views_dirty_on_blur_teardown_and_mac_blur_guard() {
   DirtyOnBlurApp::blur_events = 0;
   DirtyOnBlurApp::batch_count = 0;
   [v.nvHost teardownSession];
-  [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.03]];
+  drain_editor_callbacks();
   EXPECT(DirtyOnBlurApp::batch_count == 0);
   EXPECT(DirtyOnBlurApp::blur_events == 0);
 }
@@ -556,7 +513,7 @@ void test_clear_native_views_dirty_on_blur_teardown_and_mac_blur_guard() {
 
 void run_apple_text_input_lifecycle_tests() {
   test_chrome_only_incremental_updates_and_single_update_view();
-  test_silent_ime_end_during_frame_update_preserves_commit();
+  test_ime_commit_survives_frame_update();
   test_accessibility_voiceover_password_and_multiline();
   test_value_generation_app_reset_roundtrip();
   test_clear_native_views_dirty_on_blur_teardown_and_mac_blur_guard();

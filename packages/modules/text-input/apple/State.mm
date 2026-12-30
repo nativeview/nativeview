@@ -24,27 +24,7 @@ struct TextEventSpec {
 };
 
 std::string view_shown_utf8(NvPlatformView *view) {
-  if (view == nil) return {};
-#if TARGET_OS_OSX
-  if ([view isKindOfClass:[NSTextField class]]) {
-    NSString *s = ((NSTextField *)view).stringValue ?: @"";
-    return s.UTF8String ?: "";
-  }
-  if ([view isKindOfClass:[NSTextView class]]) {
-    NSString *s = ((NSTextView *)view).string ?: @"";
-    return s.UTF8String ?: "";
-  }
-#else
-  if ([view isKindOfClass:[UITextField class]]) {
-    NSString *s = ((UITextField *)view).text ?: @"";
-    return s.UTF8String ?: "";
-  }
-  if ([view isKindOfClass:[UITextView class]]) {
-    NSString *s = ((UITextView *)view).text ?: @"";
-    return s.UTF8String ?: "";
-  }
-#endif
-  return {};
+  return read_text_input_value(view).UTF8String ?: "";
 }
 
 std::string committed_segment(std::string_view before, std::string_view after) {
@@ -166,8 +146,6 @@ std::optional<LiveAppValue> read_live_app_value(NvAppleComponentHost *host, uint
 std::array<uint32_t, 6> commit_user_change(AppleTextInputNodeState &st, const std::string &text,
                                            std::optional<TextSelection> selection) {
   st.last_committed = text;
-  st.pending_app.reset();
-  st.pending_value_gen.reset();
   if (st.pending_selection_gen.has_value()) st.last_selection_gen = *st.pending_selection_gen;
   st.pending_selection_gen.reset();
   st.pending_selection.reset();
@@ -185,8 +163,8 @@ bool TextInputPluginState::should_apply_app_text(NvAppleComponentHost *host, uin
   auto &st = nodes[node_id];
   const std::string val_str = value.UTF8String ?: "";
   if (has_marked) {
-    st.pending_app = val_str;
-    st.pending_value_gen = value_gen;
+    if (st.controlled.needs_publish_sync(val_str, value_gen)) st.controlled.defer_app_value(val_str, value_gen);
+    else st.controlled.clear_pending_publish();
     return false;
   }
   if (st.composing) {
@@ -197,32 +175,21 @@ bool TextInputPluginState::should_apply_app_text(NvAppleComponentHost *host, uin
     st.pre_comp.clear();
     std::vector<TextEventSpec> batch;
     batch.push_back({NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed, true, {}});
-    const bool emitted = st.controlled.user_edited(shown_str);
+    const bool emitted = shown_str != st.last_committed && st.controlled.user_edited(shown_str);
     if (emitted) {
-      if (host != nil && host.isReconciling) st.synced = false;
       batch.push_back({NV_TEXT_INPUT_EVENT_CHANGE, shown_str, true, commit_user_change(st, shown_str, live_selection)});
     }
     dispatch_text_events(host, node_id, batch);
     auto it = nodes.find(node_id);
     if (it == nodes.end()) return false;
     if (emitted) {
-      it->second.pending_app = val_str;
-      it->second.pending_value_gen = value_gen;
+      it->second.controlled.defer_app_value(val_str, value_gen);
       return false;
     }
   }
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return false;
-  auto &live = it->second;
-  live.pending_app.reset();
-  live.pending_value_gen.reset();
-  if (live.synced && value_gen == live.controlled.last_value_gen() && val_str == live.controlled.app_value()) {
-    return false;
-  }
-  const bool write = live.controlled.app_published_with_gen(val_str, value_gen, shown.UTF8String ?: "");
-  live.synced = true;
-  if (write) live.last_committed = val_str;
-  return write;
+  return it->second.controlled.app_published_with_gen(val_str, value_gen, shown.UTF8String ?: "");
 }
 
 void TextInputPluginState::sync_selection(uint32_t node_id, NvPlatformView *view, uint32_t sel_start,
@@ -287,10 +254,18 @@ void TextInputPluginState::apply_pending_selection_if_needed(uint32_t node_id, N
   }
 }
 
-void TextInputPluginState::record_selection_baseline(uint32_t node_id, NvPlatformView *view) {
-  auto it = nodes.find(node_id);
-  if (it == nodes.end() || is_text_input_composing_ime(view)) return;
-  it->second.last_selection = read_text_input_selection(view, view_shown_utf8(view));
+void AppleTextInputNodeState::record_host_write() {
+  NvPlatformView *control = view;
+  if (control == nil || is_text_input_composing_ime(control)) return;
+  spans_cache.invalidate();
+  last_committed = view_shown_utf8(control);
+  last_selection = read_text_input_selection(control, last_committed);
+}
+
+void AppleTextInputNodeState::write_app_value() {
+  const auto scope = controlled.host_write();
+  write_text_input_preserving_selection(view, nv::apple::nsstring_from_utf8_or_empty(controlled.app_value()));
+  record_host_write();
 }
 
 void TextInputPluginState::handle_editor_attached(uint32_t node_id, NvPlatformView *view) {
@@ -367,8 +342,7 @@ void TextInputPluginState::handle_selection_change(uint32_t node_id, std::string
 }
 
 void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL has_marked, NSString *marked_text,
-                                       std::optional<nv::text_input::TextSelection> selection,
-                                       void (^write_back)(NSString *next_text)) {
+                                       std::optional<nv::text_input::TextSelection> selection) {
   auto it0 = nodes.find(node_id);
   if (it0 == nodes.end()) return;
   NvAppleComponentHost *host = it0->second.host;
@@ -394,12 +368,15 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
 
   bool clamped = false;
   NSString *safe_text = clamp_max_length(text, st.max_length, clamped);
-  const std::string cur = safe_text.UTF8String ?: "";
-  if (clamped && write_back != nil) {
+  std::string cur;
+  if (NvPlatformView *view = st.view; clamped && view != nil) {
     const auto scope = st.controlled.host_write();
-    write_back(safe_text);
+    write_text_input_preserving_selection(view, safe_text);
     st.spans_cache.invalidate();
-    if (NvPlatformView *view = st.view) selection = read_text_input_selection(view, cur);
+    cur = view_shown_utf8(view);
+    selection = read_text_input_selection(view, cur);
+  } else {
+    cur = safe_text.UTF8String ?: "";
   }
 
   std::vector<TextEventSpec> batch;
@@ -411,7 +388,7 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
     st.pre_comp.clear();
     batch.push_back({NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed, true, {}});
   }
-  const bool emitted = st.controlled.user_edited(cur);
+  const bool emitted = cur != st.last_committed && st.controlled.user_edited(cur);
   if (emitted) batch.push_back({NV_TEXT_INPUT_EVENT_CHANGE, cur, true, commit_user_change(st, cur, selection)});
   const bool await_verdict = emitted && host != nil && host.dispatchesSynchronously;
   st.awaiting_verdict = await_verdict;
@@ -426,19 +403,9 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
     if (await_verdict) {
       if (const auto answer = read_live_app_value(host, node_id)) {
         auto &live = it->second;
-        const bool snap = live.controlled.app_answered(answer->value, answer->value_gen);
-        live.synced = true;
-        if (snap) {
-          live.last_committed = live.controlled.app_value();
-          if (write_back != nil) {
-            {
-              const auto scope = live.controlled.host_write();
-              write_back(nv::apple::nsstring_from_utf8_or_empty(live.controlled.app_value()));
-            }
-            live.spans_cache.invalidate();
-            wrote_back = true;
-            record_selection_baseline(node_id, live.view);
-          }
+        if (live.controlled.app_answered(answer->value, answer->value_gen)) {
+          live.write_app_value();
+          wrote_back = true;
         }
         sync_selection(node_id, live.view, answer->selection_start, answer->selection_end, answer->selection_gen, NO);
       }
@@ -448,31 +415,15 @@ void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL ha
     return;
   }
 
-  if (it->second.pending_app.has_value()) {
-    const std::string deferred = std::move(*it->second.pending_app);
-    const uint32_t deferred_gen = it->second.pending_value_gen.value_or(it->second.controlled.last_value_gen());
-    it->second.pending_app.reset();
-    it->second.pending_value_gen.reset();
-    if ((!it->second.synced || deferred_gen != it->second.controlled.last_value_gen() ||
-         deferred != it->second.controlled.app_value()) &&
-        it->second.controlled.app_published_with_gen(deferred, deferred_gen, cur)) {
-      it->second.synced = true;
-      it->second.last_committed = deferred;
-      if (write_back != nil) {
-        {
-          const auto scope = it->second.controlled.host_write();
-          write_back(nv::apple::nsstring_from_utf8_or_empty(deferred));
-        }
-        it->second.spans_cache.invalidate();
-        wrote_back = true;
-        record_selection_baseline(node_id, it->second.view);
-      }
-    }
-  }
-  if (it->second.pending_selection_gen.has_value() && it->second.pending_selection.has_value()) {
-    apply_pending_selection_if_needed(node_id, it->second.view, NO);
-  }
-  if (was_composing || wrote_back) reapply_spans(node_id, /*force=*/was_composing);
+  auto &live = it->second;
+  const bool replay = live.controlled.replay_pending_publish(cur);
+  if (replay) live.write_app_value();
+  const bool controlled_selection = live.pending_selection_gen && live.pending_selection;
+  if (controlled_selection) apply_pending_selection_if_needed(node_id, live.view, NO);
+  if (was_composing || clamped || replay) reapply_spans(node_id, /*force=*/was_composing);
+  // A clamp can reject the edit but advance the caret. No Change carried
+  // that range, so compare it with the last one the application saw.
+  if (!replay && !controlled_selection) handle_selection_change(node_id, cur, selection, NO);
 }
 
 void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
@@ -483,9 +434,19 @@ void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
   it->second.focused = (focused == YES);
   const bool close_comp = !focused && it->second.composing;
   if (close_comp) {
-    it->second.composing = false;
-    it->second.comp_text.clear();
-    it->second.pre_comp.clear();
+    auto &live = it->second;
+    live.composing = false;
+    live.comp_text.clear();
+    live.pre_comp.clear();
+    if (live.controlled.has_pending_publish()) {
+      if (live.controlled.replay_pending_publish(view_shown_utf8(live.view))) {
+        live.write_app_value();
+      } else {
+        // AppKit may have confirmed exactly the deferred value during blur.
+        // The displayed baseline still changed even though no setter ran.
+        live.record_host_write();
+      }
+    }
   }
   dispatch_focus_events(host, node_id, close_comp, focused == YES);
   if (!focused) {
