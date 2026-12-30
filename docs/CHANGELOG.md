@@ -4,6 +4,42 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collections — Three Reviews of the Table and the List
+
+- **`nativeview-collection`**: several records can go a level down or up, or to another place, as one step: they are planned together, so indenting three siblings no longer puts one below the other, and records of several groups each stay in theirs. A change of columns or layout does not read the records again.
+- **`nativeview-collection-view`**: an edit goes on when its record gets another id from the server, and ends when its cell is locked. Pasted lines that are new follow each other, and lines can be pasted where all groups are closed or nothing is shown. ⌘⏎ adds a record without a cursor and with all groups closed. "Do not sort" ends the order by that column only.
+- **`CollectionView`**:
+  - **Keyboard and screen readers**: the menu of a column takes the focus and gives it back. A custom editor ends with Escape and Tab as the others do. In the list, Space checks the box of a record, and Delete is announced after the record. In browsers, the cells of a line belong to a row, and a table with groups or levels is a `treegrid`.
+  - **Focus**: typing goes on while people use the calendar, also on a phone. If somebody else deletes the record that is being edited, the table has the focus again. A new record in the list keeps its field when the server gives it an id. In a menu, an item at its limit does nothing on Enter; the next one was used before.
+  - **Touch**: small knobs, arrows and edges are 44 points large for a finger. A record that disappears while it is pulled aside leaves nothing behind that covers the others.
+  - **Edges**: the table keeps clear of rounded corners, the home indicator and the keyboard. An edit ends when its cell goes behind the header. The list of options scrolls in a low window.
+  - **List on a phone**: a keyboard takes only the room that it covers, so tapping a field further down no longer moves the list and ends the edit. Lines with several tags have the height of the others, and the last tag or the number behind it stands at the edge. Dates stay whole, and names end in dots.
+  - **Screen readers on phones**: everything that can be pressed or edited in a line or a cell can be reached. The space around a small button and the frame of an editor counted as buttons before and hid what was in them.
+  - **Options and dates on a phone**: a tap opens them without the keyboard, which covered them before. A tap on the field brings it. An edit that starts with a key goes on in the field (`Editing::is_by_key`).
+  - **Groups and totals**: the same field can divide twice, by month and by day. A first column can have a total. The footer always says how many records there are, and in the list how many are selected.
+- **`VirtualList`**: headings of the same level take turns at the top. Two of them were pinned below each other before (`StickyMode::Stack`). `StickyHeaderEngine::compute` takes headings with levels, and `compute_leveled` is gone.
+- **`VirtualGrid2D`**: with `AriaConfig::grid`, or `row_semantics` for an app that names its cells itself, a browser gets rows, and each cell says which one it is.
+- **Focus on all native platforms**: a field that the app gives the focus to (`autofocus`, `focus_request`) gets it on iPhone, iPad, Mac, Android, Compose, Flutter, GTK, Qt, Windows and Apple Watch, and a text field opens the keyboard. Native hosts only moved the focus for overlays before. `autofocus` works outside of dialogs, also with Skia. When the focused element goes away, the next one gets the focus there too. Two scene facts carry this: `focus_target` and `focus_moves`.
+- **VoiceOver on iPhone and iPad**: a line of a tree (`AriaRole::TreeItem`) is one stop, and the controls in it follow in the order in which people read them. UIKit hid all of them before. A finger that explores the screen finds what it would press.
+- **Hosts in C++ (iPhone, Mac, GTK, Qt)**: `nv.set_semantics` is read, so a list that has only the items on the screen says "2 of 53" there too.
+- **Android and Compose**: a text field in a sheet or a dialog gives the focus and the keyboard away when the app says so, and the engine knows which element has the focus after a scene that came in the middle of a frame.
+- **Audit in the developer tools**: `HIDES_CONTROL` reports a control inside of another one, where screen readers do not find it (`nativeview_engine::semantics::hidden_by`). A node that only passes presses on or stops them says so with `AriaRole::Presentation`.
+- **Core**: `AriaRole::TreeGrid`, and `aria-owns` (`AriaRelations::owns`, `AriaProps::owns`) for elements that belong into another one although they lie somewhere else.
+- **Web**: a limit in percent is one of the window for popovers too, as on the other platforms. A calendar near the bottom of the window opens upwards instead of being squashed. A key press that causes another event keeps its own answer.
+- **`EventCx::prevent_default()`** on a paste or a wheel is heard from an app in a worker, a reloaded app and an app behind the C interface.
+- **iPhone, iPad and Mac**: a list inside a card goes away with the card when people scroll the page. It stayed on the window before, empty and over everything else. While people type in such a list it stays, so that the keyboard does not close.
+- **`nv build` for Android**: the check for 16 KB pages reads libraries of any size in small pieces. It refused debug libraries of more than 256 MB before.
+- **Sizes and texts on every screen**: a box of whole pixels keeps them wherever it stands. At 1.25x, 2.625x or 3x it could lose one, because one edge was rounded up and the other down. A text is cut only when it does not fit the width that layout gave it, so "Large" no longer reads "Lar…" where there is room (`StoreLayoutEngine::laid_out_width_of`).
+- **Texts that change while the focus moves**: they are shown in the same frame. A count next to a list stayed at the old number on phones, because the change was forgotten when the new field got the focus (`LaidOutScene::{changed_paragraphs, unpublished_paragraphs, mark_published}`).
+- **Android**: a tap focuses before the app hears of it, as in browsers. A field that the app focuses in answer to a tap keeps the focus and the keyboard.
+- **Android and Compose, text fields**: a field is only its text, as on the other platforms. The line of the system below it is gone, and the caret has the colour of the text.
+- **Names and tags in a list**: where several tags do not fit, they give way to a number before a name beside them is cut. The number itself no longer ends in dots on an iPhone.
+- **iPhone and iPad, keyboard**: a list in a page stays where it is when the keyboard comes, with the field above it, also in the last row and in a list that begins below the keyboard.
+- **iPhone and iPad, VoiceOver**: reading a long list no longer hangs the app. Lines that were used again could end up as each other's parents.
+- **Endless updates**: an effect that keeps changing what it reads is stopped after 16 runs and reported once with its place in the source, and all other effects go on. A chain of more than 16 effects counted as a loop before and stopped halfway. An error that no `ErrorBoundary` shows is reported too.
+
+---
+
 ## Wave 11K — `nativeview-editor` CRDT Version-History Scrubber, Branching & Hardened Markdown Round-Trip
 
 - **CRDT version history, scrubber, diffing, branching & forward-only restore (`packages/framework/editor/src/history/{mod,timeline,diff,restore}.rs`)**: added `Editor::version_history()` returning `VersionHistory`, `HistorySnapshot`, `Scrubber` (incremental forward seeks + isolated backward prefix reconstruction), `Revision`, `HistoryDiff`/`BlockDiff`/`SpanDiff`, `fork()` (independent peer identity preserving char IDs/authors/marks/proposals), and forward-only undoable `restore()`; preserved causal ordering across compacted span tails and `Behind::segment` dependencies (`depend_segment`/`depend_behind`), attached compacted RGA tombstones without emitting phantom `PeerId(0)` revisions, handled `Stand::Contested`/proposed-`Unsaid`/partial `DeleteSteps::Once` spans cleanly (`uniform_subspans`, `scoped_off`/`scoped_on`), validated `diff(i, i)` against withheld text and suggestion mark spans, and structurally verified open-passage parity (`same_open`) while preserving forward-only `chosen_by` audit trails.
