@@ -45,7 +45,7 @@ impl Sheet {
     }
 
     /// The first node below another one with this role.
-    fn with_role(&self, id: &str, role: AriaRole) -> NodeId {
+    pub(super) fn with_role(&self, id: &str, role: AriaRole) -> NodeId {
         let store = self.surface.store();
         let mut left = vec![self.node(id)];
         loop {
@@ -312,6 +312,18 @@ fn a_box_is_checked_with_a_press() {
     assert_eq!(sheet.value("b", "done"), EntityValue::Bool(false));
     sheet.act(|table| table.run(Command::Undo));
     assert_eq!(sheet.value("b", "done"), EntityValue::Bool(true));
+
+    // With Shift, people select up to it.
+    sheet.click("deals-cell-0-0", 1, EventFlags::EMPTY);
+    sheet.send(|batch, at| {
+        batch.push_pointer(PointerEventInput {
+            pointer_id: 1, buttons: 1, pointer_type: 0, flags: EventFlags::MOD_SHIFT,
+            ..PointerEventInput::at(SurfaceId::ROOT, mark, at, InteractionEvent::PointerDown, 1.0, 1.0)
+        });
+        batch.push_press(SurfaceId::ROOT, mark, at, 1.0, 1.0);
+    });
+    let selected = sheet.act(|table| table.selection(Selection::range)).expect("some cells");
+    assert_eq!(((selected.0.record, selected.1.record), sheet.value("b", "done")), ((0, 1), EntityValue::Bool(true)));
 
     // Where people cannot change anything, it only shows what is there.
     let rules = sheet.rules;

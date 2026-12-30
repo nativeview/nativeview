@@ -2,10 +2,10 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_collection_view::prelude::{Field, FieldType, GroupBy};
 use nativeview_query::{EntityId, EntityValue};
-use nativeview_reactive::{Memo, untrack};
+use nativeview_reactive::{Memo, StoredValue, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, OverflowWrap, WhiteSpace};
 use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
@@ -97,31 +97,46 @@ fn title(frame: CollectionFrame, cell: CellContext) -> impl View {
                 && frame.table.read(|shown| shown.fields.first() == Some(&cell.field.id)) == Some(true)
         }
     });
-    let typed = typed(frame, &cell);
-    let says = move || match typed.get() {
-        Some(typed) => typed,
-        None if is_missing.get() => frame.say(Phrase::Untitled),
-        None => read(&cell, |value| text(frame, &cell.field, value)),
+    let says = move || match is_missing.get() {
+        true => frame.say(Phrase::Untitled),
+        false => read(&cell, |value| text(frame, &cell.field, value)),
     };
     title_or_quiet(frame, says, is_missing)
 }
 
-/// What stands for the name of a record that has none.
-pub(crate) fn untitled(frame: CollectionFrame, cell: &CellContext) -> impl View + use<> {
-    let typed = typed(frame, cell);
-    title_or_quiet(frame, move || typed.get().unwrap_or_else(|| frame.say(Phrase::Untitled)), Memo::new(|| true))
+/// What a cell with an editor over it shows.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Below {
+    /// What people type, in the same lines as the editor. So its place grows with it.
+    Typed,
+    Missing,
+    Value,
 }
 
-/// What people type into a text that can be long. Its place grows with that.
-fn typed(frame: CollectionFrame, cell: &CellContext) -> Memo<Option<String>> {
-    let cell = cell.clone();
-    Memo::new(move || {
-        if !frame.has_long_texts() || cell.field.kind != FieldType::Text {
-            return None;
+/// What is in a cell that has an editor over it while it `is_edited`, or `missing` where there is nothing.
+pub(crate) fn below_editor(
+    frame: CollectionFrame,
+    cell: CellContext,
+    is_edited: Memo<bool>,
+    is_missing: Memo<bool>,
+    missing: Phrase<'static>,
+) -> impl View + use<> {
+    let can_grow = frame.has_long_texts() && cell.field.kind == FieldType::Text;
+    let below = move || match (can_grow && is_edited.get(), is_missing.get()) {
+        (true, _) => Below::Typed,
+        (false, true) => Below::Missing,
+        (false, false) => Below::Value,
+    };
+    KeyedRemount::new(below, move |below: &Below| match below {
+        Below::Typed => {
+            // Without something behind it, a new line at the end would not count.
+            let typed = move || frame.table.editing().map(|edit| edit.text).unwrap_or_default() + "\u{200b}";
+            Text(typed).style(move || long(frame)).into_any_view()
         }
-        let edit = frame.table.editing()?;
-        // Without something behind it, a new line at the end would not count.
-        (edit.record == cell.record && edit.field == cell.field.id).then(|| edit.text + "\u{200b}")
+        Below::Missing => {
+            Text(move || frame.say(missing)).style(|| one_line().color(use_theme().text.tertiary)).into_any_view()
+        }
+        Below::Value => content(frame, cell.clone()),
     })
 }
 
@@ -134,7 +149,7 @@ fn title_or_quiet(frame: CollectionFrame, text: impl Fn() -> String + 'static, i
 }
 
 /// A text with the lines that people gave it, and more where it is too long for one.
-pub(super) fn long(frame: CollectionFrame) -> TypedStyle {
+fn long(frame: CollectionFrame) -> TypedStyle {
     let style = TypedStyle::new().min_width_px(0.0).white_space(WhiteSpace::PreWrap);
     style.overflow_wrap(OverflowWrap::Anywhere).line_height_ratio(frame.line_ratio())
 }
@@ -225,6 +240,11 @@ fn checkbox(frame: CollectionFrame, cell: CellContext) -> impl View {
         move || cell.table.rules(|rules| rules.of(&cell.field.id).is_possible())
     };
     let is_disabled = Memo::new(move || !can_change());
+    let answers = Memo::new({
+        let cell = cell.clone();
+        move || cell.table.rules(|rules| rules.of(&cell.field.id).is_by_pointer())
+    });
+    let has_shift = StoredValue::new(false);
     Node::new()
         .aria(
             AriaProps::new()
@@ -236,7 +256,7 @@ fn checkbox(frame: CollectionFrame, cell: CellContext) -> impl View {
         .style(move || {
             let theme = use_theme();
             let (size, colors) = (theme.scaled_control_px(16.0), checkbox_colors(&theme, is_checked.get(), false));
-            TypedStyle::new()
+            let style = TypedStyle::new()
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
@@ -247,12 +267,17 @@ fn checkbox(frame: CollectionFrame, cell: CellContext) -> impl View {
                 .radius(theme.radius.sm.min(4.0))
                 .bg(colors.bg)
                 .border(colors.border_width, colors.border)
-                .color(colors.fg)
-                .cursor(if is_disabled.get() { CursorKind::Default } else { CursorKind::Pointer })
+                .color(colors.fg);
+            if answers.get() { style.cursor(CursorKind::Pointer) } else { style }
         })
+        // A press does not say which keys are down.
+        .on_pointer(InteractionEvent::PointerDown, move |cx| has_shift.set(cx.event().shift()))
         .on_press(move |cx| {
-            // Where a click does not change it, the box is a part of its cell or its line as any other value.
-            if untrack(|| cell.table.rules(|rules| rules.of(&cell.field.id).is_by_pointer())) {
+            let extends = has_shift.with_mut(std::mem::take) || cx.event().shift();
+            // Where a click does not change it, the box is a part of its cell or its line as any other value. So it is with
+            // Shift, which selects, and on the page of a record, where a press on a field does the same as one on its box.
+            let is_part = extends || frame.is_on_page() || !untrack(|| answers.get());
+            if !is_part {
                 cx.stop_propagation();
                 cell.set(&EntityValue::Bool(!untrack(|| is_checked.get())));
             }

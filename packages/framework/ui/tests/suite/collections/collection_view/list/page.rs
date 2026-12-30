@@ -67,6 +67,10 @@ fn a_long_name_takes_as_many_lines_as_it_needs() {
     phone.type_in(id, "");
     assert_eq!(phone.rect("deals-title").height, short, "it gets small again");
     phone.type_in(id, long);
+    // The server has it now, under another id, and people go on.
+    phone.confirm("n");
+    phone.settle();
+    assert_eq!(phone.rect("deals-title").height, typed);
     phone.key(id, "Enter");
     assert!(!phone.is_editing(), "a name has no lines of its own");
 
@@ -96,5 +100,37 @@ fn a_page_scrolls_to_the_line_of_the_keys() {
         phone.wait(2);
         let (top, bottom) = seen(&phone, &format!("deals-line-{line}"));
         assert!(top >= 0.0 && bottom <= 400.0, "{keys}: line {line} from {top} to {bottom}");
+    }
+}
+
+/// A record with two tags stands in two groups. People type in one of them, and the other one waits for what they say.
+#[test]
+fn only_the_name_that_people_edit_grows() {
+    let mut spec = seeing(&["title", "amount"]);
+    spec.groups = vec![Group::new("tags")];
+    let mut phone = in_page(spec);
+    phone.set("c", "tags", EntityValue::List(vec![text("hot"), text("big")]));
+    phone.settle();
+    let name = |id: &str, phone: &Phone| phone.says(id).starts_with('C');
+    let both = (0..12).map(|at| format!("deals-line-{at}")).filter(|id| phone.has(id) && name(id, &phone)).collect::<Vec<_>>();
+    let [first, second] = both.as_slice() else { panic!("it stands in {both:?}") };
+    let one = phone.rect(second).height;
+    assert_eq!(phone.rect(first).height, one);
+    for ((edited, other), nth) in [((first, second), 0), ((second, first), 1)] {
+        phone.act(|table| {
+            let is_it = |record: &usize| {
+                table.select(CellAt { record: *record, field: 0 });
+                assert!(table.edit(None), "a name can be edited");
+                table.editing().is_some_and(|edit| edit.record.as_str() == "c")
+            };
+            assert!((0..8).filter(is_it).nth(nth).is_some(), "it stands there {nth}");
+        });
+        phone.settle();
+        phone.type_in("deals-title-editor-input", &"Cranes and piers and more of them ".repeat(5));
+        phone.settle();
+        assert!(phone.rect(edited).height > one + 30.0, "{:?} {one}", phone.rect(edited));
+        assert_eq!(phone.rect(other).height, one);
+        phone.key("deals-title-editor-input", "Escape");
+        phone.settle();
     }
 }

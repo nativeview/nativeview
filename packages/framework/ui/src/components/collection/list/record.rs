@@ -388,13 +388,7 @@ fn edited_title(list: List, frame: CollectionFrame, cell: CellContext, line: Mem
     let edited = cell.clone();
     Node::new()
         .style(|| TypedStyle::new().position_relative().flex_row().align_items(FlexAlign::Center).min_width_px(0.0))
-        .child(KeyedRemount::new(move || is_missing.get(), move |is_missing: &bool| {
-            if *is_missing {
-                cell::untitled(frame, &cell).into_any_view()
-            } else {
-                cell::content(frame, cell.clone())
-            }
-        }))
+        .child(cell::below_editor(frame, cell, is_edited, is_missing, Phrase::Untitled))
         .child(Show::new(move || is_edited.get(), move || {
             let anchor = frame.id(format_args!("title"));
             Node::new()

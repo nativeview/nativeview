@@ -45,7 +45,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
     // somewhere else for that.
     let is_long = frame.has_long_texts() && cell.field.kind == FieldType::Text;
     let is_touch = Memo::new(|| use_style_env().coarse_pointer);
-    let begins_line = move |shift: bool| is_long && frame.has_lines() && (shift || untrack(|| is_touch.get()));
+    let begins_line = move |shift: bool| is_long && frame.is_on_page() && (shift || untrack(|| is_touch.get()));
     let selected = untrack(|| table.editing()).map_or_else(TextSelection::default, |edit| {
         let end = edit.text.len() as u32;
         TextSelection::new(if edit.is_changed { end } else { 0 }, end)

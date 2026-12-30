@@ -4,6 +4,7 @@ use std::cell::RefCell;
 
 use nativeview_abi::PasteEventInput;
 use nativeview_style::StyleEnv;
+use nativeview_tables::tables::{AriaRole, CursorKind};
 use nativeview_view::ScopedTheme;
 
 use super::cells::many;
@@ -150,6 +151,25 @@ fn a_box_is_checked_and_not_edited() {
     assert!(is_done(&page));
     page.keys_on_page("Enter");
     assert!(!is_done(&page));
+    // On the box itself, a press does the same: it selects the field and checks it, and with Shift it only selects.
+    let press = |page: &mut Sheet, flags: EventFlags| {
+        let node = page.with_role("deals-field-6", AriaRole::Checkbox);
+        page.send(|batch, at| {
+            batch.push_pointer(PointerEventInput {
+                pointer_id: 1, buttons: 1, pointer_type: 0, flags,
+                ..PointerEventInput::at(SurfaceId::ROOT, node, at, InteractionEvent::PointerDown, 1.0, 1.0)
+            });
+            batch.push_press(SurfaceId::ROOT, node, at, 1.0, 1.0);
+        });
+    };
+    page.keys_on_page("Home");
+    press(&mut page, EventFlags::MOD_SHIFT);
+    assert_eq!((page.selected_fields().len(), is_done(&page)), (7, false));
+    page.keys_on_page("Home");
+    press(&mut page, EventFlags::EMPTY);
+    assert_eq!((page.active(), is_done(&page)), ("deals-field-6".to_owned(), true));
+    page.click("deals-field-4", 1, EventFlags::MOD_SHIFT);
+    assert_eq!((page.selected_fields(), page.is_editing()), (vec![4, 5, 6], false));
 }
 
 #[test]
@@ -168,8 +188,14 @@ fn what_people_cannot_change_can_still_be_read_and_copied() {
     page.act(|_| rules.with_mut(|rules| rules.edit = EditOn { double_click: false, ..EditOn::default() }));
     page.click("deals-field-3", 1, EventFlags::EMPTY);
     assert!(!page.is_editing());
+    let looks_like_a_button = |page: &Sheet, id: &str| {
+        page.surface.store().try_row::<Interaction>(page.node(id)).is_some_and(|row| row.cursor() == CursorKind::Pointer)
+    };
+    assert!(!looks_like_a_button(&page, "deals-field-3"), "a click only selects it");
     page.keys_on_page("Enter");
     assert!(page.is_editing());
+    page.act(|_| rules.with_mut(|rules| rules.edit = EditOn::default()));
+    assert!(looks_like_a_button(&page, "deals-field-3"));
 }
 
 #[test]
@@ -382,6 +408,13 @@ fn the_first_field_that_is_no_cover_is_the_name() {
         assert_eq!((page.says("deals-field-0").as_str(), page.says("deals-field-1").as_str()), ("C", "30"), "{role}");
         assert!(!page.has("deals-line-0") && !page.has("deals-field-2"), "{role}");
     }
+    // Only a text can be a name, so another field that is a picture is no line, also if it is the first.
+    let mut spec = only("c", &["amount", "title", "stage"]);
+    spec.layout.roles = [("avatar".to_owned(), "amount".to_owned())].into();
+    let mut page = on(480.0, false, deals(), spec).0;
+    assert_eq!((page.says("deals-field-0").as_str(), page.says("deals-field-1").as_str()), ("C", "Won"));
+    assert!(!page.has("deals-line-0") && !page.has("deals-field-2"));
+    assert_eq!(page.act(|table| table.fields()), ["title", "stage"]);
 }
 
 /// Several lines are the lines of one text, if people are in a text.
@@ -449,6 +482,8 @@ fn a_screen_reader_hears_what_a_field_is() {
     };
     assert_eq!(of(&page, 0, "aria-label"), "Deal, C");
     assert_eq!([0, 1, 2].map(|at| of(&page, at, "aria-keyshortcuts")), ["", "Space", ""]);
+    page.set("c", "title", EntityValue::Null);
+    assert_eq!(of(&page, 0, "aria-label"), "Deal, Untitled");
     page.set("c", "title", text("Pier"));
     page.set("c", "owner", EntityValue::Null);
     assert_eq!((of(&page, 0, "aria-label").as_str(), of(&page, 1, "aria-keyshortcuts").as_str()), ("Deal, Pier", ""));
@@ -466,6 +501,11 @@ fn a_new_record_keeps_its_page_when_the_server_knows_it() {
     page.confirm("n");
     // It is the same field, so nobody loses their place in it, or the keyboard on the screen.
     assert_eq!((page.input(TITLE).0.as_str(), page.node(TITLE), page.asks()), ("Oslo", editor, asked));
+    // Its place still grows with what they type.
+    let one = page.rect("deals-field-0").height;
+    page.type_in(TITLE, &"Oslo and the fjord ".repeat(8));
+    assert!(page.rect("deals-field-0").height > one + 30.0, "{one} {:?}", page.rect("deals-field-0"));
+    page.type_in(TITLE, "Oslo");
     page.key(TITLE, "Enter");
     assert_eq!(page.value("n", "title"), text("Oslo"));
 }

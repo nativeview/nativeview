@@ -201,8 +201,8 @@ impl CollectionFrame {
         self.texts == Texts::Headline
     }
 
-    /// Whether people can begin a new line in a text.
-    pub(crate) fn has_lines(self) -> bool {
+    /// Whether this is a field on the page of a record. There, people can begin a new line in a text.
+    pub(crate) fn is_on_page(self) -> bool {
         self.texts == Texts::Page
     }
 

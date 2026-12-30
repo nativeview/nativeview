@@ -8,7 +8,7 @@
 
 use std::rc::Rc;
 
-use nativeview_abi::FlexAlign;
+use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_collection_view::prelude::{
     CellAt, Command, CursorStep, EditOn, Field, FieldType, Outcome, Schema, Selection,
 };
@@ -43,6 +43,8 @@ struct Page {
     /// The first and the last field that are selected, and the one with the cursor.
     selected: Memo<Option<(usize, usize, usize)>>,
     has_focus: LocalSignal<bool>,
+    /// The pointer went down with Shift. A press does not say which keys are down.
+    has_shift: StoredValue<bool>,
     /// The names stand above the values.
     is_narrow: Memo<bool>,
 }
@@ -83,7 +85,11 @@ fn pictures(frame: CollectionFrame) -> Vec<String> {
     let table = frame.table;
     let is_cover = |field: &String| cover.as_ref().is_some_and(|cover| cover.id == *field);
     let title = table.spec().with(|spec| {
-        let title = |schema: &Schema| spec.shown_fields(schema).find(|field| !is_cover(field)).cloned();
+        // As in `Places::of`.
+        let is_name = |schema: &Schema, id: &String| schema.field(id).is_some_and(|field| field.kind == FieldType::Text);
+        let title = |schema: &Schema| {
+            spec.shown_fields(schema).find(|field| !is_cover(field)).filter(|field| is_name(schema, field)).cloned()
+        };
         untrack(|| table.collection().with(|collection| title(collection.schema())))
     });
     // The initials of the name need no field of their own.
@@ -122,6 +128,7 @@ pub(super) fn layout(frame: CollectionFrame) -> impl View {
             Some((first.field, last.field, table.selection(Selection::cursor)?.field))
         }),
         has_focus: LocalSignal::new(false),
+        has_shift: StoredValue::new(false),
         is_narrow: Memo::new(move || {
             let width = width.get();
             width > 0.0 && width < use_theme().scaled_control_px(NAMES + VALUES)
@@ -163,6 +170,7 @@ pub(super) fn layout(frame: CollectionFrame) -> impl View {
                 .with(act::commands(frame, || false, move |command| page.run(command)))
                 .with(act::paste(frame, || false, move |text| page.paste(text)))
                 .on_resize(move |cx| width.set(cx.event().width()))
+                .on_pointer(InteractionEvent::PointerDown, move |cx| page.has_shift.set(cx.event().shift()))
                 .on_focus(move |cx| {
                     page.has_focus.set(true);
                     // Without a cursor, the arrow keys have nowhere to start.
@@ -227,8 +235,9 @@ impl Page {
     /// What people do with a value: they edit it, or check it. With Shift, everything up to it is selected.
     fn press(self, at: usize, field: &str, extend: bool) {
         let table = self.frame.table;
+        let has_shift = self.has_shift.with_mut(std::mem::take);
         let Some(cell) = self.cell(at) else { return };
-        if extend {
+        if extend || has_shift {
             table.extend(cell);
             return;
         }
@@ -402,6 +411,10 @@ fn value(page: Page, frame: CollectionFrame, record: &EntityId, at: usize, field
         let field = Rc::clone(field);
         move || table.rules(|rules| rules.of(&field.id).is_possible())
     });
+    let answers = Memo::new({
+        let field = Rc::clone(field);
+        move || table.rules(|rules| rules.of(&field.id).is_by_pointer())
+    });
     let is_selected = Memo::new(move || {
         page.selected.get().is_some_and(|(first, last, _)| first < last && (first..=last).contains(&at))
     });
@@ -419,7 +432,12 @@ fn value(page: Page, frame: CollectionFrame, record: &EntityId, at: usize, field
     // Without a name beside it, a screen reader would only hear the value.
     let label = {
         let (cell, name) = (cell.clone(), frame.title(field));
-        move || is_title.then(|| format!("{name}, {}", cell::text(frame, &cell.field, &cell.value())))
+        move || {
+            is_title.then(|| {
+                let value = cell::text(frame, &cell.field, &cell.value());
+                format!("{name}, {}", if value.is_empty() { frame.say(Phrase::Untitled) } else { value })
+            })
+        }
     };
     let reference = Memo::new({
         let cell = cell.clone();
@@ -466,27 +484,21 @@ fn value(page: Page, frame: CollectionFrame, record: &EntityId, at: usize, field
             } else {
                 style.flex_grow(1.0).flex_basis_px(0.0)
             };
-            let style = if can_change.get() {
+            let style = if answers.get() {
                 style.cursor(CursorKind::Pointer).on_hover_with(|style| style.bg(hover))
             } else {
                 style.cursor(CursorKind::Default)
             };
             if has_ring.get() { style.outline(2.0, theme.border.focus).outline_offset(-1.0) } else { style }
         })
-        .child(KeyedRemount::new(move || is_blank.get(), move |is_blank: &bool| {
-            if *is_blank {
-                let says = Text(move || frame.say(Phrase::Blank));
-                says.style(|| parts::one_line().color(use_theme().text.tertiary)).into_any_view()
-            } else {
-                Node::new()
-                    .style(|| {
-                        let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center);
-                        style.flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0)
-                    })
-                    .child(cell::content(frame, cell.clone()))
-                    .into_any_view()
-            }
-        }))
+        .child(
+            Node::new()
+                .style(|| {
+                    let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center);
+                    style.flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0)
+                })
+                .child(cell::below_editor(frame, cell, is_edited, is_blank, Phrase::Blank)),
+        )
         .child(follow(page, &edited, at, reference))
         .child(Show::new(move || is_edited.get(), move || cell::editor(frame, edited.clone(), &id)))
 }
@@ -512,12 +524,13 @@ fn follow(page: Page, cell: &CellContext, at: usize, reference: Memo<Option<Refe
     })
 }
 
-/// What stands there without the record.
+/// What stands there without the record. An app can only know what to say if the view itself is right.
 fn missing(frame: CollectionFrame) -> impl View {
-    match frame.empty {
+    let is_right = Memo::new(move || frame.table.view().error().is_none());
+    KeyedRemount::new(move || is_right.get(), move |is_right: &bool| match frame.empty.filter(|_| *is_right) {
         Some(empty) => empty.render(()),
         None => Text(move || why_missing(frame)).style(|| parts::quiet().max_lines(3)).into_any_view(),
-    }
+    })
 }
 
 /// It is not there yet, somebody has deleted it, or nobody can say which one is meant.
