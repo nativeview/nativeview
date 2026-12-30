@@ -76,8 +76,31 @@ pub(crate) fn strip_items(gap: f32) -> Node {
 }
 
 fn group(compact: Memo<bool>, gap: f32) -> Node {
-    strip(move || compact.get())
-        .style(move || items(group_style(compact.get()), gap).padding(RING_SPACE))
+    Node::new().style(move || {
+        let base = TypedStyle::new().flex_row().flex_shrink(0.);
+        let style = if compact.get() {
+            base
+        } else {
+            base.max_width_pct(100.).flex_wrap(FlexWrap::Wrap)
+        };
+        items(style, gap).padding(RING_SPACE)
+    })
+}
+
+/// Budget one band per group at the normal right-dock width. A stacked
+/// inspector needs two panes of vertical budget, a side-by-side split one.
+fn compact_toolbar(width: f32, height: f32, dock: DevToolsDockMode) -> bool {
+    if width <= 0. || height <= 0. {
+        return true;
+    }
+    let panes = if dock == DevToolsDockMode::Right {
+        2.
+    } else {
+        1.
+    };
+    let bands = (3. * crate::DEFAULT_DOCK_RIGHT_WIDTH / width).ceil();
+    let band_height = 24. + 2. * RING_SPACE;
+    height < panes * crate::MIN_PANEL_EXTENT + bands * band_height
 }
 
 fn chip_style(p: DevToolsPalette, active: bool, errors: bool, warnings: bool) -> TypedStyle {
@@ -218,12 +241,8 @@ pub(crate) fn toolbar_view(
     let size = state.source.structure.root_size;
     let dock = state.dock_mode;
     let compact = Memo::new(move || {
-        let height = size.get().1;
-        if height > 0. {
-            height <= crate::DEFAULT_DOCK_BOTTOM_HEIGHT
-        } else {
-            dock.get() == DevToolsDockMode::Bottom
-        }
+        let (width, height) = size.get();
+        compact_toolbar(width, height, dock.get())
     });
     let reveal = use_scroll_into_view_controller(
         ScrollIntoViewOptions::nearest()
@@ -256,14 +275,13 @@ pub(crate) fn toolbar_view(
     let s_theme_lbl = state.clone();
     let s_close = state.clone();
 
-    Node::new()
+    strip(move || compact.get())
         .test_id("nv-devtools-toolbar")
+        .with(reveal.container())
+        .on_layout(move |_| untrack(reveal_active))
         .style(move || {
             let p = pal();
-            TypedStyle::new()
-                .flex_row()
-                .flex_wrap(FlexWrap::Wrap)
-                .flex_shrink(0.0)
+            group_style(compact.get())
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
                 .column_gap(4.)
@@ -272,13 +290,18 @@ pub(crate) fn toolbar_view(
                 .border_width(1.0)
                 .border_color(p.border)
         })
-        // Left group: Pick + Tabs
         .child(
-            group(compact, 4.)
-                .with(reveal.container())
-                // Wrapping and changes in dock width move buttons after the
-                // active-tab effect has run. Reveal against the new geometry.
-                .on_layout(move |_| untrack(reveal_active))
+            Node::new()
+                .style(move || {
+                    let style = items(TypedStyle::new().flex_row().flex_shrink(0.), 4.)
+                        .align_items(FlexAlign::FlexStart)
+                        .padding(RING_SPACE);
+                    if compact.get() {
+                        style
+                    } else {
+                        style.max_width_pct(100.)
+                    }
+                })
                 .child(chip_button(
                     "nv-dt-pick",
                     "Pick",
@@ -286,30 +309,56 @@ pub(crate) fn toolbar_view(
                     pal,
                     move || s_pick.toggle_overlay_flag(OVERLAY_PICKER),
                 ))
-                .child(tab(DevToolsTab::Elements, "Elements"))
-                .child(tab(DevToolsTab::Reactivity, "Reactivity"))
-                .child(tab(DevToolsTab::A11y, "A11y"))
-                .child(tab(DevToolsTab::Timeline, "Perf"))
-                .child(tab(DevToolsTab::Warnings, "Warnings"))
-                .child(ForKeyed::new(
-                    move || {
-                        s_plugins
-                            .plugins
-                            .get()
-                            .into_iter()
-                            .filter(|p| {
-                                p.has_ui
-                                    && p.id != crate::perf::PERF_PLUGIN_ID
-                                    && p.id != crate::a11y::OS_A11Y_PLUGIN_ID
-                                    && p.id != crate::reactivity::REACTIVE_VALUES_PLUGIN_ID
-                            })
-                            .map(|p| (p.id, p.title))
-                            .collect::<Vec<_>>()
-                    },
-                    move |(id, title)| {
-                        tab_button(&s_plugin_tab, pal, reveal, DevToolsTab::Plugin(id), title)
-                    },
-                )),
+                .child(
+                    Node::new()
+                        .test_id("nv-dt-tabs")
+                        .aria(
+                            AriaProps::new()
+                                .role(AriaRole::TabList)
+                                .label("DevTools panels"),
+                        )
+                        .style(move || {
+                            let style = items(TypedStyle::new().flex_row(), 4.);
+                            if compact.get() {
+                                style.flex_shrink(0.)
+                            } else {
+                                style
+                                    .min_width_px(0.)
+                                    .flex_shrink(1.)
+                                    .flex_wrap(FlexWrap::Wrap)
+                            }
+                        })
+                        .child(tab(DevToolsTab::Elements, "Elements"))
+                        .child(tab(DevToolsTab::Reactivity, "Reactivity"))
+                        .child(tab(DevToolsTab::A11y, "A11y"))
+                        .child(tab(DevToolsTab::Timeline, "Perf"))
+                        .child(tab(DevToolsTab::Warnings, "Warnings"))
+                        .child(ForKeyed::new(
+                            move || {
+                                s_plugins
+                                    .plugins
+                                    .get()
+                                    .into_iter()
+                                    .filter(|p| {
+                                        p.has_ui
+                                            && p.id != crate::perf::PERF_PLUGIN_ID
+                                            && p.id != crate::a11y::OS_A11Y_PLUGIN_ID
+                                            && p.id != crate::reactivity::REACTIVE_VALUES_PLUGIN_ID
+                                    })
+                                    .map(|p| (p.id, p.title))
+                                    .collect::<Vec<_>>()
+                            },
+                            move |(id, title)| {
+                                tab_button(
+                                    &s_plugin_tab,
+                                    pal,
+                                    reveal,
+                                    DevToolsTab::Plugin(id),
+                                    title,
+                                )
+                            },
+                        )),
+                ),
         )
         // Middle group: Overlay flags + Refresh
         .child(
@@ -444,7 +493,15 @@ pub(crate) fn toolbar_view(
                 )
                 .child(Show::new(s_close.has_close_callback(), move || {
                     let s_c = s_close.clone();
-                    chip_button("nv-dt-close", "×", || false, pal, move || s_c.close())
+                    pressable(
+                        Node::new()
+                            .test_id("nv-dt-close")
+                            .style(move || chip_style(pal(), false, false, false)),
+                        AriaRole::Button,
+                        "Close DevTools",
+                        move || s_c.close(),
+                    )
+                    .child(Text("×"))
                 })),
         )
 }

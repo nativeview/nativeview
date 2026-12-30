@@ -116,7 +116,7 @@ impl DevToolsState {
             DevToolsResponse::Error { message, .. } => {
                 // A passive status probe also discovers apps built without
                 // component support. Surface errors for an active session.
-                if untrack(||self.component_page_open()){
+                if untrack(|| self.component_page_open()) {
                     self.status_error.set(Some(message));
                 }
                 self.source.component_page.open.set(false);

@@ -291,15 +291,12 @@ impl DevToolsState {
         }
     }
 
-    /// Prunes stale row rects for nodes no longer present in `snap`.
-    pub(crate) fn prune_stale_tree_row_rects(&self, snap: &TreeSnapshot) {
-        let live: BTreeSet<u32> = snap.nodes.iter().map(|n| n.node_id.raw()).collect();
-        let mut rects = untrack(|| self.source.structure.row_rects.get());
-        let before = rects.len();
-        rects.retain(|id, _| live.contains(id));
-        if rects.len() != before {
-            self.source.structure.row_rects.set(rects);
-        }
+    /// Tie geometry to keyed row lifetimes, including filtering, collapse and tab disposal.
+    pub(crate) fn track_tree_row(&self, node_id: u32) {
+        let rects = self.source.structure.row_rects;
+        nativeview_reactive::on_cleanup(move || {
+            let _ = rects.try_write(|rows| rows.remove(&node_id));
+        });
     }
 
     /// Records the vertical scroll offset of `nv-devtools-tree-list`.
@@ -501,8 +498,11 @@ impl DevToolsState {
 
     fn visual_row_bounds(&self, node_id: u32) -> Option<(f32, f32)> {
         let cur_scroll = untrack(|| self.source.structure.tree_scroll_top.get());
-        let (top, height) =
-            untrack(|| self.source.structure.row_rects.get().get(&node_id).copied())?;
+        let (top, height) = self
+            .source
+            .structure
+            .row_rects
+            .with_untracked(|rows| rows.get(&node_id).copied())?;
         Some((top - cur_scroll, height))
     }
 

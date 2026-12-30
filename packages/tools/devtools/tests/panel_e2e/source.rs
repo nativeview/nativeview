@@ -134,12 +134,7 @@ fn missing_runtime_returns_503_without_dispatching_a_source_edit() {
 #[test]
 fn narrow_crumb_keeps_a_generational_id_and_the_moved_line() {
     let (mut app, state) = panel(Rc::default());
-    app.surface().run_in_runtime(|| {
-        let mut detail = state.detail.get().unwrap();
-        detail.node_id = NodeId::from_raw_or_null(16801234);
-        detail.place.as_mut().unwrap().now = Some((734, 8));
-        state.detail.set(Some(detail));
-    });
+    long_id(&app, &state);
     let mut backend = HeadlessBackend::new();
     backend.set_viewport(PANEL, viewport(320., 260.));
     draw(&mut app, &mut backend, 1);
@@ -148,4 +143,27 @@ fn narrow_crumb_keeps_a_generational_id_and_the_moved_line() {
     assert_separated(store, &backend, crumbs, 2);
     assert_visible_tail(store, &backend, crumbs, "#16801234");
     assert_visible_tail(store, &backend, crumbs, ":734");
+}
+
+#[test]
+fn the_line_number_survives_a_long_id_in_the_narrowest_docks() {
+    for width in [280., 240.] {
+        let (mut app, state) = panel(Rc::default());
+        long_id(&app, &state);
+        let mut backend = HeadlessBackend::new();
+        backend.set_viewport(PANEL, viewport(width, 260.));
+        draw(&mut app, &mut backend, 1);
+        let store = app.surface().store();
+        let crumbs = store.get_by_test_id("nv-dt-breadcrumbs").unwrap();
+        assert_visible_tail(store, &backend, crumbs, ":734");
+    }
+}
+
+pub(super) fn long_id(app: &ReactiveRuntimeApp, state: &DevToolsState) {
+    app.surface().run_in_runtime(|| {
+        let mut detail = state.detail.get().unwrap();
+        detail.node_id = NodeId::from_raw_or_null(16801234);
+        detail.place.as_mut().unwrap().now = Some((734, 8));
+        state.detail.set(Some(detail));
+    });
 }

@@ -49,7 +49,7 @@ pub(super) fn scroll(
     x
 }
 
-fn assert_selected(
+pub(super) fn assert_selected(
     app: &ReactiveRuntimeApp,
     state: &DevToolsState,
     backend: &HeadlessBackend,

@@ -255,3 +255,81 @@ fn active_plugin_stays_visible_when_the_panel_changes_height() {
         }
     }
 }
+
+#[test]
+fn tree_selection_has_a_layout_neutral_outline_in_both_themes() {
+    let (mut app, state, mut backend) = toolbar(DevToolsDockMode::Right);
+    for (frame, dark, selected) in [(5, true, 1), (7, false, 2)] {
+        app.surface().run_in_runtime(|| {
+            state.dark_mode.set(dark);
+            state.select_node(selected);
+        });
+        draw(&mut app, &mut backend, frame);
+        let store = app.surface().store();
+        for index in 1..=2 {
+            let row = store.get_by_test_id(&format!("nv-dt-row-{index}")).unwrap();
+            assert_eq!(
+                store.row::<Visual>(row).outline_width() > 0.,
+                selected == index
+            );
+        }
+    }
+}
+
+#[test]
+fn tree_and_toolbar_expose_named_composites_and_one_selected_item() {
+    let (mut app, _, mut backend) = toolbar(DevToolsDockMode::Right);
+    let list = app
+        .surface()
+        .store()
+        .get_by_test_id("nv-devtools-tree-list")
+        .unwrap();
+    let mut web = nativeview_backend_web::WebBackend::new();
+    web.set_viewport(PANEL, backend.viewport());
+    for selected in 1..=2 {
+        if selected == 2 {
+            key(&mut app, &mut backend, list, "ArrowDown", 5);
+        }
+        let store = app.surface().store();
+        let html = web.render_ssr(store).html;
+        let tag = |name: &str| {
+            html.split('<')
+                .filter_map(|s| s.split_once('>'))
+                .map(|(tag, _)| tag)
+                .find(|tag| tag.contains(&format!(r#"data-testid="{name}""#)))
+                .unwrap()
+        };
+        let tabs_id = "nv-dt-tabs";
+        let tabs_tag = tag(tabs_id);
+        assert!(tabs_tag.contains(r#"role="tablist""#));
+        assert!(tabs_tag.contains(r#"aria-label="DevTools panels""#));
+        let group = store.get_by_test_id(tabs_id).unwrap();
+        for (name, _) in tabs() {
+            assert!(nativeview_engine::is_within_subtree(
+                store,
+                store.get_by_test_id(&name).unwrap(),
+                group
+            ));
+        }
+        assert!(!nativeview_engine::is_within_subtree(
+            store,
+            store.get_by_test_id("nv-dt-pick").unwrap(),
+            group
+        ));
+        assert!(tag("nv-dt-close").contains(r#"aria-label="Close DevTools""#));
+        let tree = tag("nv-devtools-tree-list");
+        assert!(tree.contains(r#"role="tree""#) && tree.contains(r#"aria-label="View tree""#));
+        assert!(
+            tree.contains(&format!(r#"aria-activedescendant="nv-dt-row-{selected}""#)),
+            "{tree}"
+        );
+        for index in 1..=DEPTH + 1 {
+            let row = tag(&format!("nv-dt-row-{index}"));
+            assert!(row.contains(r#"role="treeitem""#), "{row}");
+            assert!(
+                row.contains(&format!(r#"aria-selected="{}""#, index == selected)),
+                "{row}"
+            );
+        }
+    }
+}

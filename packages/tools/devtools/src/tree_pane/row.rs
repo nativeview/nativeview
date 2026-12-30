@@ -4,8 +4,8 @@ use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_engine::devtools::TreeNodeInfo;
 use nativeview_reactive::{Memo, ReadSignal, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, WhiteSpace};
-use nativeview_view::{Match, Node, Show, Text, View};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, WhiteSpace};
+use nativeview_view::{AriaProps, Match, Node, Show, Text, View};
 
 use super::{DevToolsPalette, DevToolsState, MONO_FONT, ellipsized_label};
 
@@ -51,13 +51,26 @@ pub(super) fn tree_row_view(
     let s_click = state.clone();
     let s_hover = state.clone();
     let s_toggle = state.clone();
-    let s_collapsed = state.clone();
+    let collapsed = state.collapsed;
+    let query = state.search_query;
+    let selected = state.selected_id;
+    let is_selected = Memo::new(move || selected.get() == Some(nid));
+    let expanded =
+        move || !query.with(|q| q.trim().is_empty()) || !collapsed.with(|set| set.contains(&nid));
 
     let row_node = Node::new()
+        .debug_id(format!("nv-dt-row-{nid}"))
         .test_id(format!("nv-dt-row-{nid}"))
+        .aria(
+            AriaProps::new()
+                .role(AriaRole::TreeItem)
+                .level(move || row.with(|r| Some(r.depth.min(254) as u8 + 1)))
+                .expanded(move || has_children().then(|| AriaTriState::from(expanded())))
+                .selected(move || Some(AriaTriState::from(is_selected.get()))),
+        )
         .style(move || {
             let p = pal();
-            let is_selected = s_sel.selected_id.get() == Some(nid);
+            let is_selected = is_selected.get();
             let is_hovered = s_sel.hovered_id.get() == Some(nid);
             let indent = row.with(|r| f32::from(r.depth)) * indent_step.get();
             let base = TypedStyle::new()
@@ -78,6 +91,13 @@ pub(super) fn tree_row_view(
                 } else {
                     ColorRgba::TRANSPARENT
                 });
+            // An inset outline survives forced colors and horizontal scrolling
+            // without moving the label or competing with adjacent rows.
+            let base = if is_selected {
+                base.outline(1.5, p.accent).outline_offset(-1.5)
+            } else {
+                base
+            };
             crate::structure::drag_view::apply_row_drag_style(
                 base,
                 s_sel.drag_indicator_for_row(nid),
@@ -86,7 +106,7 @@ pub(super) fn tree_row_view(
         })
         .on_press(move |_| {
             if !s_click.consume_suppressed_tree_press() {
-                s_click.select_node(nid);
+                s_click.pin_tree_row(nid);
             }
         })
         .on_pointer(InteractionEvent::PointerEnter, move |_| {
@@ -130,7 +150,7 @@ pub(super) fn tree_row_view(
                 .child(Text(move || {
                     if !has_children() {
                         "·"
-                    } else if s_collapsed.collapsed.get().contains(&nid) {
+                    } else if !expanded() {
                         "▸"
                     } else {
                         "▾"

@@ -116,6 +116,8 @@ pub struct DevToolsState {
     pub collapsed: LocalSignal<BTreeSet<u32>>,
     /// Currently selected `NodeId` raw value.
     pub selected_id: LocalSignal<Option<u32>>,
+    /// The latest explicit reveal and its generation, independent of host selection.
+    pub(crate) tree_reveal: LocalSignal<(u64, Option<u32>)>,
     /// Currently hovered `NodeId` raw value.
     pub hovered_id: LocalSignal<Option<u32>>,
     /// Full [`NodeDetailInfo`] for `selected_id`.
@@ -191,6 +193,7 @@ impl DevToolsState {
             tree: LocalSignal::new(None),
             collapsed: LocalSignal::new(BTreeSet::new()),
             selected_id: LocalSignal::new(None),
+            tree_reveal: LocalSignal::new((0, None)),
             hovered_id: LocalSignal::new(None),
             detail: LocalSignal::new(None),
             show_defaults: LocalSignal::new(false),
@@ -371,8 +374,13 @@ impl DevToolsState {
 
     /// Selects `node_id`, pins it in the host overlay, expands its ancestors, and loads its detail.
     pub fn select_node(&self, node_id: u32) {
+        self.prepare_tree_reveal(node_id);
+        self.pin_tree_row(node_id);
+    }
+
+    /// A pointer press already targets a visible row. Leave manual scroll alone.
+    pub(crate) fn pin_tree_row(&self, node_id: u32) {
         self.clear_pending_focus();
-        self.expand_ancestors(node_id);
         self.selected_id.set(Some(node_id));
         self.editing.set(None);
         // A tree selection updates the pin without opening the inspector
@@ -403,7 +411,8 @@ impl DevToolsState {
     pub fn on_external_pick(&self, node_id: u32) {
         self.active_tab.set(DevToolsTab::Elements);
         self.refresh();
-        self.expand_ancestors(node_id);
+        self.clear_pending_focus();
+        self.prepare_tree_reveal(node_id);
         self.selected_id.set(Some(node_id));
         self.editing.set(None);
         self.fetch_detail(node_id);
@@ -483,7 +492,7 @@ impl DevToolsState {
             for a in ancestors {
                 set.remove(&a);
             }
-            self.collapsed.set(set);
+            self.collapsed.set_if_changed(set);
         }
     }
 

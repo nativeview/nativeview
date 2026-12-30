@@ -136,7 +136,7 @@ impl DevToolsState {
         }));
     }
 
-    /// Resolves `pending_focus`, prunes stale row rects, updates `self.tree`, expands ancestors,
+    /// Resolves `pending_focus`, updates `self.tree`, expands ancestors,
     /// and syncs host box-model overlay selection when a post-edit focus match is found.
     pub(crate) fn apply_tree_refresh_selection(
         &self,
@@ -144,7 +144,6 @@ impl DevToolsState {
         cur_sel: Option<u32>,
     ) -> Option<u32> {
         self.poll_dev_statuses_once();
-        self.prune_stale_tree_row_rects(&snap);
         let focused = self.resolve_pending_focus(&snap);
         let host_sel = snap
             .selected_node

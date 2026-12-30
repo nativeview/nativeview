@@ -59,7 +59,8 @@ pub(crate) fn breadcrumb_source<P: Fn() -> DevToolsPalette + Copy + 'static>(
     let cursor = cursor(state);
     let node = Node::new().test_id("nv-dt-source-jump").style(move || {
         location_style()
-            .max_width_pct(60.)
+            .flex_shrink(0.)
+            .max_width_pct(50.)
             .cursor(cursor)
             .font_family(MONO_FONT)
             .font_size(10.5)

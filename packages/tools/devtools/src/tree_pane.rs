@@ -1,22 +1,19 @@
 //! Searchable Elements & `#[component]` tree pane with collapsible subtrees, live hover sync,
 //! and bottom component/source breadcrumb bar.
 
+mod navigation;
 mod row;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
-use nativeview_engine::LayoutRect;
 use nativeview_engine::devtools::{SourcePlace, TreeNodeInfo};
-use nativeview_primitives::{
-    ScrollIntoViewBehavior, ScrollIntoViewOptions, use_scroll_into_view_controller,
-};
-use nativeview_reactive::{LocalSignal, Memo, ReadSignal, create_effect, untrack};
+use nativeview_reactive::{LocalSignal, Memo, ReadSignal, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Overflow, OverflowAnchor, ScrollAxes, WhiteSpace};
+use nativeview_tables::tables::{AriaRole, Overflow, OverflowAnchor, ScrollAxes};
 use nativeview_ui::Input;
 use nativeview_view::{
-    For, Match, Node, ScrollProps, Text, View, use_node_rect, use_node_ref, view,
+    AriaProps, For, Match, Node, ScrollProps, Text, View, use_node_rect, use_node_ref, view,
 };
 
 use crate::palette::DevToolsPalette;
@@ -85,74 +82,6 @@ impl DevToolsState {
             .filter(|n| keep.contains(&n.node_id.raw()))
             .collect()
     }
-
-    fn select_visible_node_by(&self, step: isize) -> Option<u32> {
-        let rows = untrack(|| self.visible_tree_rows());
-        if rows.is_empty() {
-            return None;
-        }
-        let cur = untrack(|| self.selected_id.get());
-        let target = match cur.and_then(|id| rows.iter().position(|r| r.node_id.raw() == id)) {
-            Some(idx) => {
-                let next_idx = idx.saturating_add_signed(step).min(rows.len() - 1);
-                rows[next_idx].node_id.raw()
-            }
-            None => rows[0].node_id.raw(),
-        };
-        self.select_node(target);
-        Some(target)
-    }
-
-    /// Keyboard navigation: selects the next visible row in the Elements tree (`ArrowDown`).
-    pub fn select_next_visible_node(&self) -> Option<u32> {
-        self.select_visible_node_by(1)
-    }
-
-    /// Keyboard navigation: selects the previous visible row in the Elements tree (`ArrowUp`).
-    pub fn select_prev_visible_node(&self) -> Option<u32> {
-        self.select_visible_node_by(-1)
-    }
-
-    /// Keyboard navigation (`ArrowRight`): expands a collapsed node (when not filtering) or
-    /// descends to its first visible child.
-    pub fn expand_or_descend_selected(&self) {
-        let rows = untrack(|| self.visible_tree_rows());
-        let Some(cur) = untrack(|| self.selected_id.get()) else {
-            return;
-        };
-        let Some(idx) = rows.iter().position(|r| r.node_id.raw() == cur) else {
-            return;
-        };
-        if rows[idx].child_count == 0 {
-            return;
-        }
-        let searching = !untrack(|| self.search_query.get().trim().is_empty());
-        if !searching && untrack(|| self.collapsed.get().contains(&cur)) {
-            self.toggle_collapse(cur);
-        } else if let Some(child) = rows.get(idx + 1)
-            && child.parent_id.raw() == cur
-        {
-            self.select_node(child.node_id.raw());
-        }
-    }
-
-    /// Keyboard navigation (`ArrowLeft`): collapses an expanded node (when not filtering) or
-    /// ascends to its visible parent.
-    pub fn collapse_or_ascend_selected(&self) {
-        let rows = untrack(|| self.visible_tree_rows());
-        let Some(cur) = untrack(|| self.selected_id.get()) else {
-            return;
-        };
-        let Some(row) = rows.iter().find(|r| r.node_id.raw() == cur) else {
-            return;
-        };
-        let searching = !untrack(|| self.search_query.get().trim().is_empty());
-        if !searching && row.child_count > 0 && !untrack(|| self.collapsed.get().contains(&cur)) {
-            self.toggle_collapse(cur);
-        } else if !row.parent_id.is_null() && rows.iter().any(|r| r.node_id == row.parent_id) {
-            self.select_node(row.parent_id.raw());
-        }
-    }
 }
 
 /// Whether `n` matches the tree search `needle` (`#<node id>`, or any of its table, component,
@@ -215,42 +144,15 @@ pub(crate) fn tree_pane_view(
     let width = state.source.structure.pane_width;
     let indent = Memo::new(move || row::indent_step(width.get(), deepest.get()));
 
-    // The full column is wider than its viewport. Reveal only the selected
-    // row's vertical span at the current horizontal viewport center, including
-    // negative RTL offsets. User scrolling alone must never re-pin selection.
-    let reveal = use_scroll_into_view_controller(
-        ScrollIntoViewOptions::nearest()
-            .nested(false)
-            .behavior(ScrollIntoViewBehavior::Instant),
-    );
     let list = use_node_ref();
     let viewport = use_node_rect(list);
     let column = use_node_ref();
     let content = use_node_rect(column);
-    let scroll_x = LocalSignal::new(0.);
-    let selected = state.selected_id;
-    let bounds = state.source.structure.row_rects;
-    let target = Memo::new(move || {
-        let id = selected.get()?;
-        bounds.with(|rows| rows.get(&id).copied()).map(|r| (id, r))
-    });
-    create_effect(move || {
-        let (Some((_, (top, height))), Some(node), Some(view), Some(col)) =
-            (target.get(), column.get(), viewport.get(), content.get())
-        else {
-            return;
-        };
-        reveal.scroll_to_node_rect(
-            node,
-            LayoutRect {
-                x: view.x + view.width / 2. + untrack(|| scroll_x.get()) - col.x,
-                y: top - col.y,
-                width: 0.,
-                height,
-            },
-        );
-    });
+    let visible = LocalSignal::new(Vec::new());
+    let was_filtered = std::cell::Cell::new(false);
+    let reveal = navigation::reveal_selection(&state, viewport, content, visible);
 
+    let selected = state.selected_id;
     let s_dock = state.clone();
     Node::new()
         .test_id("nv-devtools-tree-pane")
@@ -270,7 +172,9 @@ pub(crate) fn tree_pane_view(
             if horizontal {
                 base.flex_grow(46.0).height_pct(100.0)
             } else {
-                base.flex_grow(38.0).width_pct(100.0)
+                // Reserve the fixed search, actions and breadcrumb area before
+                // dividing the remaining space between rows and inspector.
+                base.flex_grow(62.).flex_basis_px(100.).width_pct(100.)
             }
         })
         .on_layout(move |cx| {
@@ -315,6 +219,15 @@ pub(crate) fn tree_pane_view(
             Node::new()
                 .test_id("nv-devtools-tree-list")
                 .with(crate::pressable::Reachable)
+                .aria(
+                    AriaProps::new()
+                        .role(AriaRole::Tree)
+                        .label("View tree")
+                        .active_descendant(move || {
+                            let id = selected.get()?;
+                            visible.with(|ids| ids.contains(&id).then(|| format!("nv-dt-row-{id}")))
+                        }),
+                )
                 .node_ref(list)
                 // Collapsing a branch can change the indent of every row.
                 // Content anchoring would also shift the horizontal offset.
@@ -325,7 +238,7 @@ pub(crate) fn tree_pane_view(
                         .scroll_padding_bottom(TREE_BOTTOM)
                         .overflow_anchor(OverflowAnchor::None),
                 )
-                .with(reveal.container())
+                .with(reveal)
                 .style(
                     TypedStyle::new()
                         .flex_row()
@@ -343,7 +256,6 @@ pub(crate) fn tree_pane_view(
                     s_leave.hover_node(None);
                 })
                 .on_scroll(move |cx| {
-                    scroll_x.set_if_changed(cx.event().x());
                     s_scroll.record_tree_scroll_top(cx.event().y());
                 })
                 .on_pointer(InteractionEvent::PointerMove, move |cx| {
@@ -374,24 +286,8 @@ pub(crate) fn tree_pane_view(
                         if ev.is_composing() || ev.alt() || ev.has_primary_modifier() {
                             return;
                         }
-                        match ev.key() {
-                            nativeview_abi::key_names::ARROW_DOWN => {
-                                cx.prevent_default();
-                                s_nav.select_next_visible_node();
-                            }
-                            nativeview_abi::key_names::ARROW_UP => {
-                                cx.prevent_default();
-                                s_nav.select_prev_visible_node();
-                            }
-                            nativeview_abi::key_names::ARROW_RIGHT => {
-                                cx.prevent_default();
-                                s_nav.expand_or_descend_selected();
-                            }
-                            nativeview_abi::key_names::ARROW_LEFT => {
-                                cx.prevent_default();
-                                s_nav.collapse_or_ascend_selected();
-                            }
-                            _ => {}
+                        if s_nav.navigate_tree(ev.key(), viewport, visible) {
+                            cx.prevent_default();
                         }
                     }
                 })
@@ -400,7 +296,6 @@ pub(crate) fn tree_pane_view(
                 .child(
                     Node::new()
                         .node_ref(column)
-                        .with(reveal.container())
                         .style(
                             TypedStyle::new()
                                 .flex_col()
@@ -409,7 +304,20 @@ pub(crate) fn tree_pane_view(
                                 .gap(1.0),
                         )
                         .child(For::new(
-                            move || display_rows(&s_rows, deepest),
+                            move || {
+                                let rows = display_rows(&s_rows, deepest);
+                                visible
+                                    .set_if_changed(rows.iter().map(|r| r.node_id.raw()).collect());
+                                let filtered = s_rows.search_query.with(|q| !q.trim().is_empty());
+                                if was_filtered.replace(filtered)
+                                    && !filtered
+                                    && let Some(id) = s_rows.selected_id.peek()
+                                    && s_rows.tree_reveal.peek().1 != Some(id)
+                                {
+                                    s_rows.request_tree_reveal(id);
+                                }
+                                rows
+                            },
                             |n: &TreeNodeInfo| n.node_id,
                             move |row: ReadSignal<TreeNodeInfo>| {
                                 tree_row_view(s_row_render.clone(), pal, row, indent)
@@ -430,7 +338,7 @@ pub(crate) fn tree_pane_view(
                         .min_width_px(0.0)
                         .overflow(Overflow::Hidden)
                         .justify_content(FlexJustify::SpaceBetween)
-                        .gap(6.0)
+                        .gap(4.)
                         .padding_xy(6.0, 4.0)
                         .bg(p.bg_subtle)
                         .border_width(1.0)
@@ -442,11 +350,11 @@ pub(crate) fn tree_pane_view(
                             TypedStyle::new()
                                 .flex_row()
                                 .align_items(FlexAlign::Center)
-                                // The ID supplies the minimum intrinsic width. The
-                                // path grows only into space left by the source.
+                                // Let the path yield to the ID, then truncate the ID
+                                // before taking space from the source line.
+                                .min_width_px(0.)
                                 .flex_grow(1.)
-                                .flex_shrink(0.)
-                                .gap(3.)
+                                .flex_shrink(1.)
                                 .overflow(Overflow::Hidden)
                                 .font_family(MONO_FONT)
                                 .font_size(10.5)
@@ -474,11 +382,7 @@ pub(crate) fn tree_pane_view(
                         )
                         .child(
                             Node::new()
-                                .style(
-                                    TypedStyle::new()
-                                        .flex_shrink(0.)
-                                        .white_space(WhiteSpace::NoWrap),
-                                )
+                                .style(ellipsized_label().flex_shrink(1.))
                                 .child(Text({
                                     let detail = state.detail;
                                     move || {

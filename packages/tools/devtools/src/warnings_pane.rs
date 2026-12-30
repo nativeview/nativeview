@@ -9,7 +9,7 @@ use nativeview_view::{For, Node, Show, Text, View};
 
 use crate::MONO_FONT;
 use crate::palette::DevToolsPalette;
-use crate::state::{DevToolsState, DevToolsTab};
+use crate::state::DevToolsState;
 
 fn format_warning_flags(bits: u8) -> String {
     let mut parts = Vec::new();
@@ -116,8 +116,7 @@ pub(crate) fn warnings_pane_view(
                             .bg(p.warn_bg)
                     })
                     .on_press(move |_| {
-                        s_click.active_tab.set(DevToolsTab::Elements);
-                        s_click.select_node(nid);
+                        s_click.jump_to_node(nid);
                     })
                     .child(
                         Node::new()

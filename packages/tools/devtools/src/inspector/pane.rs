@@ -7,7 +7,7 @@ use nativeview_engine::devtools::{
 };
 use nativeview_reactive::{LocalSignal, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{CursorKind, FlexWrap, Overflow};
+use nativeview_tables::tables::{AriaRole, CursorKind, FlexWrap, Overflow, WhiteSpace};
 use nativeview_ui::Input;
 use nativeview_view::devtools::PluginSurfaceView;
 use nativeview_view::{IntoAnyView, Match, Node, Show, Text, View, view};
@@ -16,6 +16,7 @@ use crate::MONO_FONT;
 use crate::box_model::box_model_view;
 use crate::inspector::{computed_layout_card, token_presets_strip};
 use crate::palette::DevToolsPalette;
+use crate::pressable::pressable;
 use crate::source::link::{component_path, place_row};
 use crate::source::pane::source_pane_view;
 use crate::state::DevToolsState;
@@ -331,6 +332,37 @@ fn places_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     places
 }
 
+fn reset_button(
+    state: DevToolsState,
+    pal: impl Fn() -> DevToolsPalette + Copy + 'static,
+    all: bool,
+) -> Node {
+    let (id, label) = if all {
+        ("nv-dt-reset-all", "Reset all")
+    } else {
+        ("nv-dt-reset-node", "Reset node")
+    };
+    let node = Node::new().test_id(id).style(move || {
+        let p = pal();
+        TypedStyle::new()
+            .flex_shrink(0.)
+            .white_space(WhiteSpace::NoWrap)
+            .cursor(CursorKind::Pointer)
+            .padding_xy(6., 2.)
+            .border_radius(4.)
+            .border_width(1.)
+            .border_color(if all { p.border } else { p.edited })
+            .bg(if all { p.bg_elevated } else { p.edited_bg })
+            .font_size(10.)
+            .font_weight(if all { 400 } else { 600 })
+            .text_color(if all { p.text_muted } else { p.edited })
+    });
+    pressable(node, AriaRole::Button, label, move || {
+        state.reset_overrides(all)
+    })
+    .child(Text(label))
+}
+
 /// The selected node: its name, where it comes from, and what was changed for a while.
 fn detail_header_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     state: DevToolsState,
@@ -369,6 +401,7 @@ fn detail_header_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                 .style(
                     TypedStyle::new()
                         .flex_row()
+                        .flex_wrap(FlexWrap::Wrap)
                         .align_items(FlexAlign::Center)
                         .justify_content(FlexJustify::SpaceBetween)
                         .gap(6.0),
@@ -378,6 +411,7 @@ fn detail_header_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                         .style(move || {
                             let p = pal();
                             TypedStyle::new()
+                                .max_width_pct(100.)
                                 .font_family(MONO_FONT)
                                 .font_size(12.0)
                                 .font_weight(700)
@@ -387,45 +421,17 @@ fn detail_header_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
                 )
                 .child(
                     Node::new()
-                        .style(TypedStyle::new().flex_row().gap(4.0))
+                        .style(
+                            TypedStyle::new()
+                                .flex_row()
+                                .flex_wrap(FlexWrap::Wrap)
+                                .max_width_pct(100.)
+                                .gap(4.),
+                        )
                         .child(Show::new(has_overrides, move || {
-                            let s_r = s_reset_one.clone();
-                            Node::new()
-                                .test_id("nv-dt-reset-node")
-                                .style(move || {
-                                    let p = pal();
-                                    TypedStyle::new()
-                                        .cursor(CursorKind::Pointer)
-                                        .padding_xy(6.0, 2.0)
-                                        .border_radius(4.0)
-                                        .border_width(1.0)
-                                        .border_color(p.edited)
-                                        .bg(p.edited_bg)
-                                        .font_size(10.0)
-                                        .font_weight(600)
-                                        .text_color(p.edited)
-                                })
-                                .on_press(move |_| s_r.reset_overrides(false))
-                                .child(Text("Reset node"))
+                            reset_button(s_reset_one.clone(), pal, false)
                         }))
-                        .child(
-                            Node::new()
-                                .test_id("nv-dt-reset-all")
-                                .style(move || {
-                                    let p = pal();
-                                    TypedStyle::new()
-                                        .cursor(CursorKind::Pointer)
-                                        .padding_xy(6.0, 2.0)
-                                        .border_radius(4.0)
-                                        .border_width(1.0)
-                                        .border_color(p.border)
-                                        .bg(p.bg_elevated)
-                                        .font_size(10.0)
-                                        .text_color(p.text_muted)
-                                })
-                                .on_press(move |_| s_reset_all.reset_overrides(true))
-                                .child(Text("Reset all")),
-                        ),
+                        .child(reset_button(s_reset_all, pal, true)),
                 ),
         )
         .child(places)

@@ -95,7 +95,10 @@ fn configured_panel(
         PANEL,
         transport,
         DevToolsDockMode::Bottom,
-        DevToolsCallbacks::default(),
+        DevToolsCallbacks {
+            on_close: Some(Rc::new(|| {})),
+            ..DevToolsCallbacks::default()
+        },
     )
 }
 
@@ -407,7 +410,10 @@ fn desktop_docks_reveal_keyboard_selection_and_route_disclosure_clicks() {
     }
 }
 
+#[cfg(feature = "skia")]
+mod desktop;
 mod navigation;
+mod reveal;
 mod rows;
 mod source;
 mod toolbar;
