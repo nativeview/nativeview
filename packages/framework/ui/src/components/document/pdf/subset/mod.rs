@@ -8,11 +8,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
-use ttf_parser::{Face, GlyphId, name_id};
+use ttf_parser::{GlyphId, name_id};
 
+use super::super::chars::join_accents;
 use super::encode::{sanitize_ps_name, subset_tag};
 
+mod font;
 mod glyf;
+
+pub(crate) use font::TrueType;
 
 /// Subsetted TrueType font ready to embed as PDF `Type0` + `CIDFontType2` + `/ToUnicode` CMap.
 #[derive(Debug, Clone)]
@@ -38,26 +42,35 @@ pub(crate) struct EmbeddedFontSubset {
 }
 
 impl EmbeddedFontSubset {
-    /// Maps UTF-8 `text` into character codes for `<XXXX...>` `Identity-H` strings.
+    /// Maps UTF-8 `text` into character codes for `<XXXX...>` `Identity-H` strings. A character
+    /// without a code is one that [`TrueType::glyph`] leaves out.
     pub(crate) fn encode_text_cids(&self, text: &str) -> Vec<u16> {
-        let mut gids = Vec::with_capacity(text.chars().count());
-        for ch in text.chars() {
-            let gid = self.char_to_cid.get(&ch).copied().unwrap_or(0);
-            gids.push(gid);
-        }
-        gids
+        join_accents(text, |ch| self.draws(ch))
+            .filter_map(|ch| self.char_to_cid.get(&ch).copied())
+            .collect()
+    }
+
+    /// Whether `ch` has a glyph of its own and does not print as the `.notdef` box.
+    fn draws(&self, ch: char) -> bool {
+        self.char_to_cid
+            .get(&ch)
+            .is_some_and(|&cid| match &self.cid_to_gid {
+                Some(map) => map
+                    .get(usize::from(cid) * 2..)
+                    .is_some_and(|gid| !gid.starts_with(&[0, 0])),
+                None => true,
+            })
     }
 
     /// Computes exact horizontal advance width in points using real TrueType glyph metrics.
     pub(crate) fn measure_text_width(&self, text: &str, font_size: f32) -> f32 {
-        let scale = font_size / 1000.0;
-        let mut total_units = 0u64;
-        for ch in text.chars() {
-            let gid = self.char_to_cid.get(&ch).copied().unwrap_or(0) as usize;
-            let w = self.widths_1000.get(gid).copied().unwrap_or(0);
-            total_units = total_units.saturating_add(u64::from(w));
-        }
-        total_units as f32 * scale
+        let units: u64 = self
+            .encode_text_cids(text)
+            .into_iter()
+            .filter_map(|cid| self.widths_1000.get(usize::from(cid)))
+            .map(|&width| u64::from(width))
+            .sum();
+        units as f32 * (font_size / 1000.0)
     }
 
     /// Formats the PDF CIDFont `/W` width array (`[ 0 [ w0 w1 ... ] ]`).
@@ -73,38 +86,13 @@ impl EmbeddedFontSubset {
 }
 
 /// Measures `text` advance width in points directly from raw TrueType bytes.
-/// Returns `None` if `font_data` is not a valid TrueType/OpenType face.
+/// Returns `None` if `font_data` is not a TrueType font the exporter can embed.
 pub fn measure_ttf_text_width(font_data: &[u8], text: &str, font_size: f32) -> Option<f32> {
     if !font_size.is_finite() || font_size <= 0.0 {
         return None;
     }
-    let face = metrics_face(font_data)?;
-    let upem = f32::from(face.units_per_em());
-    if upem <= 0.0 {
-        return None;
-    }
-    let mut total = 0u64;
-    for ch in text.chars() {
-        let gid = face.glyph_index(ch).unwrap_or(GlyphId(0));
-        let adv = face.glyph_hor_advance(gid)?;
-        total = total.saturating_add(u64::from(adv));
-    }
-    let width = (total as f32 / upem) * font_size;
+    let width = TrueType::parse(font_data)?.text_width(text, font_size);
     width.is_finite().then_some(width)
-}
-
-/// The parser tolerates absent bearings and missing hmtx. Those faces cannot provide
-/// reliable advances for layout or a complete horizontal metrics table for embedding.
-pub(in crate::components::document) fn metrics_face(data: &[u8]) -> Option<Face<'_>> {
-    let face = Face::parse(data, 0).ok()?;
-    let tables = face.tables();
-    let metrics = tables.hmtx?;
-    let count = face.number_of_glyphs();
-    if metrics.metrics.len() > count || metrics.bearings.len() != count - metrics.metrics.len() {
-        return None;
-    }
-    tables.cmap?;
-    Some(face)
 }
 
 #[inline]
@@ -122,35 +110,6 @@ fn read_be_i16(b: &[u8], off: usize) -> Option<i16> {
 fn read_be_u32(b: &[u8], off: usize) -> Option<u32> {
     let s = b.get(off..off + 4)?;
     Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
-}
-
-fn parse_sfnt_tables(data: &[u8]) -> Option<BTreeMap<[u8; 4], &[u8]>> {
-    if data.len() < 12 {
-        return None;
-    }
-    let sfnt_ver = read_be_u32(data, 0)?;
-    // Accept TrueType sfnt (0x00010000 or 'true'). CFF ('OTTO') uses CFF outlines, not glyf/loca.
-    if sfnt_ver != 0x0001_0000 && sfnt_ver != u32::from_be_bytes(*b"true") {
-        return None;
-    }
-    let num_tables = usize::from(read_be_u16(data, 4)?);
-    let dir_end = 12usize.checked_add(num_tables.checked_mul(16)?)?;
-    if dir_end > data.len() {
-        return None;
-    }
-    let mut tables = BTreeMap::new();
-    for i in 0..num_tables {
-        let rec = 12 + i * 16;
-        let tag = [data[rec], data[rec + 1], data[rec + 2], data[rec + 3]];
-        let offset = read_be_u32(data, rec + 8)? as usize;
-        let length = read_be_u32(data, rec + 12)? as usize;
-        let end = offset.checked_add(length)?;
-        let slice = data.get(offset..end)?;
-        if offset < dir_end || tables.insert(tag, slice).is_some() {
-            return None;
-        }
-    }
-    Some(tables)
 }
 
 fn glyph_range(loca: &[u8], index_to_loc_format: i16, orig_gid: u16) -> Option<(usize, usize)> {
@@ -314,50 +273,24 @@ fn assemble_sfnt(tables: BTreeMap<[u8; 4], Vec<u8>>) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Subsets TrueType `font_data` to only the glyphs required by `used_chars` (plus `.notdef` and
-/// composite component dependencies). Returns `None` cleanly on corrupt, empty, or CFF-only fonts.
-pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<EmbeddedFontSubset> {
-    if used_chars.is_empty() || font_data.is_empty() {
+/// Subsets `font` to only the glyphs required by `used_chars` (plus `.notdef` and composite
+/// component dependencies). Returns `None` for no characters. A [`TrueType::is_sound`] font has no
+/// other reason to fail.
+pub(crate) fn subset_truetype(
+    font: &TrueType<'_>,
+    used_chars: &[char],
+) -> Option<EmbeddedFontSubset> {
+    if used_chars.is_empty() {
         return None;
     }
-    let face = metrics_face(font_data)?;
-    let tables = parse_sfnt_tables(font_data)?;
-    let orig_head = *tables.get(b"head")?;
-    let orig_hhea = *tables.get(b"hhea")?;
-    let orig_maxp = *tables.get(b"maxp")?;
-    let orig_loca = *tables.get(b"loca")?;
-    let orig_glyf = *tables.get(b"glyf")?;
-    if orig_head.len() < 54
-        || orig_hhea.len() < 36
-        || orig_maxp.len() < 32
-        || read_be_u32(orig_maxp, 0)? != 0x10000
-    {
-        return None;
-    }
-
-    let upem = face.units_per_em();
-    if upem == 0 {
-        return None;
-    }
-    let index_to_loc_format = read_be_i16(orig_head, 50)?;
-    if index_to_loc_format != 0 && index_to_loc_format != 1 {
-        return None;
-    }
-    let orig_num_glyphs = face.number_of_glyphs();
-
+    let (face, tables) = (&font.face, &font.tables);
     let mut char_to_gid = BTreeMap::new();
     for &ch in used_chars {
-        char_to_gid
-            .entry(ch)
-            .or_insert_with(|| face.glyph_index(ch).unwrap_or(GlyphId(0)).0);
+        if let Some(gid) = font.glyph(ch) {
+            char_to_gid.insert(ch, gid.0);
+        }
     }
-    let selected = glyf::Outlines {
-        glyf: orig_glyf,
-        loca: orig_loca,
-        format: index_to_loc_format,
-        count: orig_num_glyphs,
-    }
-    .collect(char_to_gid.values().copied())?;
+    let selected = font.outlines.collect(char_to_gid.values().copied())?;
     let mut orig_to_new = HashMap::with_capacity(selected.len());
     for (idx, &orig) in selected.keys().enumerate() {
         orig_to_new.insert(orig, u16::try_from(idx).ok()?);
@@ -380,8 +313,7 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
         let lsb = face.glyph_hor_side_bearing(GlyphId(orig_gid))?;
         new_hmtx.extend_from_slice(&adv.to_be_bytes());
         new_hmtx.extend_from_slice(&lsb.to_be_bytes());
-        let scaled = ((u64::from(adv) * 1000 + u64::from(upem) / 2) / u64::from(upem)).min(65535);
-        widths_1000.push(scaled as u16);
+        widths_1000.push(font.advance_1000(GlyphId(orig_gid)));
     }
     new_loca.extend_from_slice(&u32::try_from(new_glyf.len()).ok()?.to_be_bytes());
     // Ensure non-empty `glyf` stream even if all referenced glyphs are whitespace/empty outlines,
@@ -391,14 +323,14 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
     }
 
     // 4. Patch `head`, `hhea`, `maxp`, emit minimal `post` v3.0 & `cmap` Format 12.
-    let mut new_head = orig_head[..54].to_vec();
+    let mut new_head = font.head.to_vec();
     new_head[8..12].copy_from_slice(&0u32.to_be_bytes());
     new_head[50..52].copy_from_slice(&1i16.to_be_bytes()); // long 32-bit `loca`
 
-    let mut new_hhea = orig_hhea[..36].to_vec();
+    let mut new_hhea = font.hhea.to_vec();
     new_hhea[34..36].copy_from_slice(&num_glyphs.to_be_bytes());
 
-    let mut new_maxp = orig_maxp.to_vec();
+    let mut new_maxp = font.maxp.to_vec();
     new_maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
 
     let mut new_post = vec![0u8; 32];
@@ -457,6 +389,7 @@ pub(crate) fn subset_truetype(font_data: &[u8], used_chars: &[char]) -> Option<E
     let tounicode_cmap = build_tounicode_cmap(&cid_to_char);
 
     // 5. Extract PDF FontDescriptor metrics in 1000-unit space.
+    let upem = face.units_per_em();
     let scale_i16 = |v: i16| -> i16 {
         let scaled = (i64::from(v) * 1000) / i64::from(upem);
         scaled.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16

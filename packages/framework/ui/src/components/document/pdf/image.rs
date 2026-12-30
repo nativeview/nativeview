@@ -1,36 +1,26 @@
-//! Embedded PDF Image XObject encoding: JPEG `DCTDecode` zero-recompression passthrough and
-//! pure-Rust PNG / raw RGBA / RGB `FlateDecode` encoding with optional `/SMask` alpha channel
-//! and `xxh64` content-addressed deduplication.
+//! Embedded PDF Image XObjects: JPEG `DCTDecode` passthrough, and PNG / raw RGBA / RGB as
+//! `FlateDecode` with an optional `/SMask` alpha channel. A [`PdfImage`] is read once, when it is
+//! made. Pagination, preview and every export share the result.
 
-use nativeview_abi::xxh64;
+use std::sync::Arc;
 
 use super::encode::flate_compress;
 use super::{jpeg, png};
-use nativeview_codec::raster::{ImageDecodeLimits, checked_png_rgba_len};
+use nativeview_codec::raster::ImageDecodeLimits;
 
-/// Maximum supported image dimension in pixels (prevents corrupt-header OOM).
-pub(crate) const MAX_IMAGE_DIM: u32 = 16_384;
-/// Maximum decoded pixel count (16 megapixels = 64 MiB RGBA upper bound).
-pub(crate) const MAX_DECODED_PIXELS: u64 = 16_777_216;
-
+/// Limits of an image. `max_pixels` (64 MiB of RGBA) is for the formats that are held as pixels: a
+/// JPEG is copied as it is, whatever it would decode to.
 pub(super) const LIMITS: ImageDecodeLimits = ImageDecodeLimits {
-    max_dimension: MAX_IMAGE_DIM,
-    max_pixels: MAX_DECODED_PIXELS,
+    max_dimension: 16_384,
+    max_pixels: 16_777_216,
     // 16-bit RGBA plus scanline filters and chunk overhead.
-    max_source_bytes: MAX_DECODED_PIXELS as usize * 9,
+    max_source_bytes: 16_777_216 * 9,
 };
-
-pub(super) fn valid_size(w: u32, h: u32) -> bool {
-    w <= LIMITS.max_dimension
-        && h <= LIMITS.max_dimension
-        && u64::from(w) * u64::from(h) <= LIMITS.max_pixels
-        && checked_png_rgba_len(w, h).is_some()
-}
 
 /// Pixel encoding carried by [`PdfImage`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PdfImageFormat {
-    /// JPEG bitstream (baseline EXIF frames use upright pixels), normally passed via `/Filter /DCTDecode`.
+    /// JPEG bitstream, passed on via `/Filter /DCTDecode` and turned upright where it is drawn.
     Jpeg,
     /// Raw PNG bitstream decoded and re-encoded as `/Filter /FlateDecode` (+ `/SMask` if translucent).
     Png,
@@ -42,205 +32,228 @@ pub enum PdfImageFormat {
 
 /// Raster image embeddable into a [`super::super::types::DocumentSpec`] or
 /// [`super::super::types::PaginatedDocument`] as a PDF Image XObject.
+///
+/// Clones share the image. One that is corrupt, empty or over the limits has no
+/// [`PdfImage::dimensions`] and is left out of the document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PdfImage {
-    /// Image payload format.
-    pub format: PdfImageFormat,
-    /// Pixel width (`0` allowed for JPEG/PNG, inferred from bitstream header).
-    pub width: u32,
-    /// Pixel height (`0` allowed for JPEG/PNG, inferred from bitstream header).
-    pub height: u32,
-    /// Raw encoded JPEG/PNG bytes or tightly packed RGB/RGBA pixel bytes.
-    pub data: Vec<u8>,
+    format: PdfImageFormat,
+    object: Option<Arc<ImageObject>>,
 }
 
 impl PdfImage {
-    /// Creates a JPEG image normally embedded with `/Filter /DCTDecode` (zero recompression).
+    /// Creates a JPEG image embedded with `/Filter /DCTDecode` (zero recompression), upright as its
+    /// EXIF orientation says.
     pub fn jpeg(bytes: impl Into<Vec<u8>>) -> Self {
-        let data = bytes.into();
-        let (width, height) = jpeg::parse(&data)
-            .map(|h| (h.width, h.height))
-            .unwrap_or((0, 0));
-        Self {
-            format: PdfImageFormat::Jpeg,
-            width,
-            height,
-            data,
-        }
+        let mut stream = bytes.into();
+        let object = jpeg::parse(&stream).map(|head| {
+            stream.truncate(head.len);
+            ImageObject {
+                width: head.width,
+                height: head.height,
+                orientation: head.orientation,
+                color_space: head.space,
+                inverted: head.inverted,
+                filter: "/DCTDecode",
+                stream,
+                smask_stream: None,
+            }
+        });
+        Self::new(PdfImageFormat::Jpeg, object)
     }
 
     /// Creates a PNG image decoded into `/Filter /FlateDecode` RGB/Gray + optional `/SMask` alpha.
     pub fn png(bytes: impl Into<Vec<u8>>) -> Self {
-        let data = bytes.into();
-        let (width, height) = png::decode(&data)
-            .map(|(h, _)| (h.width, h.height))
-            .unwrap_or((0, 0));
-        Self {
-            format: PdfImageFormat::Png,
-            width,
-            height,
-            data,
-        }
+        let object = png::decode(&bytes.into())
+            .and_then(|(frame, gray)| encode_rgba(frame.width, frame.height, &frame.rgba, gray));
+        Self::new(PdfImageFormat::Png, object)
     }
 
     /// Creates a raw 8-bit RGB image (`width * height * 3` bytes).
     pub fn rgb(width: u32, height: u32, pixels: impl Into<Vec<u8>>) -> Self {
-        Self {
-            format: PdfImageFormat::Rgb,
-            width,
-            height,
-            data: pixels.into(),
-        }
+        let pixels = pixels.into();
+        let object = (pixel_count(width, height).and_then(|n| n.checked_mul(3))
+            == Some(pixels.len()))
+        .then(|| ImageObject::flate(width, height, "/DeviceRGB", &pixels, None))
+        .flatten();
+        Self::new(PdfImageFormat::Rgb, object)
     }
 
     /// Creates a raw 8-bit RGBA image (`width * height * 4` bytes).
     pub fn rgba(width: u32, height: u32, pixels: impl Into<Vec<u8>>) -> Self {
+        let object = encode_rgba(width, height, &pixels.into(), false);
+        Self::new(PdfImageFormat::Rgba, object)
+    }
+
+    fn new(format: PdfImageFormat, object: Option<ImageObject>) -> Self {
         Self {
-            format: PdfImageFormat::Rgba,
-            width,
-            height,
-            data: pixels.into(),
+            format,
+            object: object.map(Arc::new),
         }
     }
 
-    /// Returns validated `(width, height)` pixel dimensions using the exact same format,
-    /// bit-depth, component, and payload-length checks as PDF XObject encoding so pagination
-    /// and export never disagree.
+    /// Returns the format the image was made from.
+    pub fn format(&self) -> PdfImageFormat {
+        self.format
+    }
+
+    /// Returns the `(width, height)` in pixels of the upright picture, or `None` for an image that
+    /// cannot be embedded.
     pub fn dimensions(&self) -> Option<(u32, u32)> {
-        match self.format {
-            PdfImageFormat::Jpeg => jpeg::parse(&self.data).map(|j| (j.width, j.height)),
-            PdfImageFormat::Png => png::decode(&self.data).map(|(p, _)| (p.width, p.height)),
-            PdfImageFormat::Rgb => validate_raw_dims(self.width, self.height, 3, self.data.len()),
-            PdfImageFormat::Rgba => validate_raw_dims(self.width, self.height, 4, self.data.len()),
-        }
+        let object = self.object.as_ref()?;
+        Some(if object.orientation.swaps_axes() {
+            (object.height, object.width)
+        } else {
+            (object.width, object.height)
+        })
     }
 }
 
-fn validate_raw_dims(width: u32, height: u32, bpp: u64, byte_len: usize) -> Option<(u32, u32)> {
-    if !valid_size(width, height) {
-        return None;
+/// The eight EXIF orientations: how the stored samples have to be turned to stand upright.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Orientation(u8);
+
+impl Orientation {
+    pub(super) const UPRIGHT: Self = Self(1);
+
+    pub(super) fn new(tag: u16) -> Option<Self> {
+        u8::try_from(tag)
+            .ok()
+            .filter(|tag| (1..=8).contains(tag))
+            .map(Self)
     }
-    let count = u64::from(width) * u64::from(height);
-    let expected = usize::try_from(count.checked_mul(bpp)?).ok()?;
-    (byte_len == expected).then_some((width, height))
+
+    fn swaps_axes(self) -> bool {
+        self.0 >= 5
+    }
+
+    /// `cm` operands that draw the stored image upright into the rectangle at `x`, `y`. An image
+    /// fills the unit square of its own coordinates, bottom-up.
+    pub(super) fn matrix(self, x: f32, y: f32, width: f32, height: f32) -> [f32; 6] {
+        let [a, b, c, d, e, f] = match self.0 {
+            2 => [-1., 0., 0., 1., 1., 0.],
+            3 => [-1., 0., 0., -1., 1., 1.],
+            4 => [1., 0., 0., -1., 0., 1.],
+            5 => [0., -1., -1., 0., 1., 1.],
+            6 => [0., -1., 1., 0., 0., 1.],
+            7 => [0., 1., 1., 0., 0., 0.],
+            8 => [0., 1., -1., 0., 1., 0.],
+            _ => [1., 0., 0., 1., 0., 0.],
+        };
+        [
+            a * width,
+            b * height,
+            c * width,
+            d * height,
+            x + e * width,
+            y + f * height,
+        ]
+    }
 }
 
-/// Ready-to-serialize PDF Image XObject (plus optional compressed 8-bit alpha `/SMask`).
-#[derive(Debug, Clone)]
-pub(crate) struct EncodedPdfImage {
+/// Ready-to-serialize PDF Image XObject (plus optional compressed 8-bit alpha `/SMask`) of 8 bits
+/// per component.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ImageObject {
+    /// Size of the stored samples, before `orientation` turns them.
     pub(crate) width: u32,
     pub(crate) height: u32,
-    pub(crate) bits_per_component: u8,
+    pub(crate) orientation: Orientation,
     pub(crate) color_space: &'static str,
+    /// Whether full samples mean no ink.
+    pub(crate) inverted: bool,
     pub(crate) filter: &'static str,
     pub(crate) stream: Vec<u8>,
     pub(crate) smask_stream: Option<Vec<u8>>,
 }
 
-/// Deduplicates identical embedded images across pages by `xxh64` + exact structural equality.
-#[derive(Default)]
-pub(crate) struct PdfImageRegistry {
-    entries: Vec<(u64, PdfImage, EncodedPdfImage)>,
+impl ImageObject {
+    fn flate(
+        width: u32,
+        height: u32,
+        color_space: &'static str,
+        colors: &[u8],
+        alpha: Option<&[u8]>,
+    ) -> Option<Self> {
+        let smask_stream = match alpha {
+            Some(alpha) => Some(flate_compress(alpha)?),
+            None => None,
+        };
+        Some(Self {
+            width,
+            height,
+            orientation: Orientation::UPRIGHT,
+            color_space,
+            inverted: false,
+            filter: "/FlateDecode",
+            stream: flate_compress(colors)?,
+            smask_stream,
+        })
+    }
 }
+
+/// Embeds an image that several primitives or pages show only once.
+#[derive(Default)]
+pub(crate) struct PdfImageRegistry(Vec<Arc<ImageObject>>);
 
 impl PdfImageRegistry {
-    /// Registers `image` and returns its 1-based PDF resource index (`/Im{idx}`), or `None` if
-    /// the image is corrupt, empty, or exceeds safety limits.
-    pub(crate) fn insert(&mut self, image: &PdfImage) -> Option<usize> {
-        let hash = xxh64(
-            &image.data,
-            (image.format as u64) ^ (u64::from(image.width) << 32) ^ u64::from(image.height),
-        );
-        for (idx, (h, existing, _)) in self.entries.iter().enumerate() {
-            if *h == hash && existing == image {
-                return Some(idx + 1);
-            }
-        }
-        let encoded = encode_pdf_image(image)?;
-        self.entries.push((hash, image.clone(), encoded));
-        Some(self.entries.len())
+    /// Registers `image` and returns its 1-based PDF resource index (`/Im{idx}`) with the
+    /// orientation to draw it in, or `None` if it cannot be embedded.
+    pub(crate) fn insert(&mut self, image: &PdfImage) -> Option<(usize, Orientation)> {
+        let object = image.object.as_ref()?;
+        // Clones compare by pointer, and different images mostly by length.
+        let index = self
+            .0
+            .iter()
+            .position(|known| known == object)
+            .unwrap_or_else(|| {
+                self.0.push(Arc::clone(object));
+                self.0.len() - 1
+            });
+        Some((index + 1, object.orientation))
     }
 
-    pub(crate) fn images(&self) -> impl Iterator<Item = (usize, &EncodedPdfImage)> {
-        self.entries
+    pub(crate) fn images(&self) -> impl Iterator<Item = (usize, &ImageObject)> {
+        self.0
             .iter()
             .enumerate()
-            .map(|(i, (_, _, enc))| (i + 1, enc))
+            .map(|(i, object)| (i + 1, object.as_ref()))
     }
 }
 
-fn encode_pdf_image(image: &PdfImage) -> Option<EncodedPdfImage> {
-    match image.format {
-        PdfImageFormat::Jpeg => encode_jpeg(&image.data),
-        PdfImageFormat::Png => {
-            let (p, gray) = png::decode(&image.data)?;
-            encode_rgba(p.width, p.height, &p.rgba, gray)
-        }
-        PdfImageFormat::Rgb => encode_rgb(image.width, image.height, &image.data),
-        PdfImageFormat::Rgba => encode_rgba(image.width, image.height, &image.data, false),
-    }
+/// The number of pixels of an image held as pixels, within [`LIMITS`].
+fn pixel_count(width: u32, height: u32) -> Option<usize> {
+    let count = u64::from(width) * u64::from(height);
+    let fits =
+        width.max(height) <= LIMITS.max_dimension && (1..=LIMITS.max_pixels).contains(&count);
+    usize::try_from(count).ok().filter(|_| fits)
 }
 
-fn encode_jpeg(data: &[u8]) -> Option<EncodedPdfImage> {
-    let hdr = jpeg::parse(data)?;
-    if let Some(frame) = hdr.upright {
-        return encode_rgba(
-            frame.width,
-            frame.height,
-            &frame.rgba,
-            hdr.space == "/DeviceGray",
-        );
-    }
-    Some(EncodedPdfImage {
-        width: hdr.width,
-        height: hdr.height,
-        bits_per_component: 8,
-        color_space: hdr.space,
-        filter: "/DCTDecode",
-        stream: data.to_vec(),
-        smask_stream: None,
-    })
-}
-
-fn encode_rgb(width: u32, height: u32, pixels: &[u8]) -> Option<EncodedPdfImage> {
-    validate_raw_dims(width, height, 3, pixels.len())?;
-    Some(EncodedPdfImage {
-        width,
-        height,
-        bits_per_component: 8,
-        color_space: "/DeviceRGB",
-        filter: "/FlateDecode",
-        stream: flate_compress(pixels)?,
-        smask_stream: None,
-    })
-}
-
-fn encode_rgba(width: u32, height: u32, pixels: &[u8], gray: bool) -> Option<EncodedPdfImage> {
-    validate_raw_dims(width, height, 4, pixels.len())?;
-    let px = (width as usize) * (height as usize);
-    let channels = if gray { 1 } else { 3 };
-    let mut colors = Vec::with_capacity(px * channels);
-    let mut alpha = Vec::with_capacity(px);
-    let mut has_alpha = false;
-    for chunk in pixels.as_chunks::<4>().0 {
-        colors.extend_from_slice(&chunk[..channels]);
-        alpha.push(chunk[3]);
-        if chunk[3] < 255 {
-            has_alpha = true;
-        }
-    }
-    let smask_stream = if has_alpha {
-        Some(flate_compress(&alpha)?)
-    } else {
-        None
+fn encode_rgba(width: u32, height: u32, pixels: &[u8], gray: bool) -> Option<ImageObject> {
+    let count = pixel_count(width, height)?;
+    let (chunks, []) = pixels.as_chunks::<4>() else {
+        return None;
     };
-    Some(EncodedPdfImage {
+    if chunks.len() != count {
+        return None;
+    }
+    let (channels, color_space) = if gray {
+        (1, "/DeviceGray")
+    } else {
+        (3, "/DeviceRGB")
+    };
+    let mut colors = Vec::with_capacity(count * channels);
+    let mut alpha = Vec::with_capacity(count);
+    for pixel in chunks {
+        colors.extend_from_slice(&pixel[..channels]);
+        alpha.push(pixel[3]);
+    }
+    let translucent = alpha.iter().any(|&a| a < 255);
+    ImageObject::flate(
         width,
         height,
-        bits_per_component: 8,
-        color_space: if gray { "/DeviceGray" } else { "/DeviceRGB" },
-        filter: "/FlateDecode",
-        stream: flate_compress(&colors)?,
-        smask_stream,
-    })
+        color_space,
+        &colors,
+        translucent.then_some(&alpha),
+    )
 }

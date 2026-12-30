@@ -8,13 +8,19 @@ const PAPER_SIZES = /** @type {const} */ ([
 const STYLE_ATTR = 'data-nv-print-page';
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
 const MAX_HTML_BYTES = 16 * 1024 * 1024;
+/** How often a print tab is checked: closing one fires no event its opener can listen to. */
+const TAB_POLL_MS = 250;
 const PRINT_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; style-src 'unsafe-inline' 'self' https:; script-src 'none'; object-src 'none'">`;
+
+/** Whether `text` has anything but the whitespace of HTML, which is what every host trims.
+ * @param {string} text */
+const hasContent = text => /[^ \t\n\f\r]/.test(text);
 
 /** @param {string} ranges */
 function validateRanges(ranges) {
-  if (!ranges.trim()) return;
+  if (!hasContent(ranges)) return;
   for (const token of ranges.split(',')) {
-    const match = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(token);
+    const match = /^[ \t\n\f\r]*(\d+)(?:[ \t\n\f\r]*-[ \t\n\f\r]*(\d+))?[ \t\n\f\r]*$/.exec(token);
     const start = Number(match?.[1]);
     const end = Number(match?.[2] ?? start);
     if (!(start >= 1 && end >= start && end <= 0xFFFFFFFF)) throw new TypeError('Invalid page range');
@@ -42,12 +48,11 @@ function buildPageCss(opts) {
     `@media print { html, body { -webkit-print-color-adjust: ${adjust}; print-color-adjust: ${adjust}; } }`;
 }
 
-/** @param {Uint8Array} bytes */
+/** The version ends with a line end, a space or a comment.
+ * @param {Uint8Array} bytes */
 function isValidPdf(bytes) {
-  return bytes && bytes.byteLength >= 9 && bytes.byteLength <= MAX_PDF_BYTES &&
-    bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46 && bytes[4] === 0x2D &&
-    bytes[5] >= 48 && bytes[5] <= 57 && bytes[6] === 46 && bytes[7] >= 48 && bytes[7] <= 57 &&
-    (bytes[8] === 10 || bytes[8] === 13);
+  return bytes?.byteLength <= MAX_PDF_BYTES &&
+    /^%PDF-\d\.\d[\t\n\r %]/.test(String.fromCharCode(...bytes.subarray(0, 9)));
 }
 
 /** @param {string} html */
@@ -60,15 +65,31 @@ function isMobileBrowser() {
   return /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
 }
 
-/** @param {string} html @param {string} css */
-function prepareSafePrintHtml(html, css) {
-  const headInsert = `${PRINT_CSP}<style ${STYLE_ATTR}="1">${css}</style>`;
-  const match = /^(?:\s|<!--[\s\S]*?-->|<!doctype[^>]*>|<html[^>]*>)*(<head\b[^>]*>)/i.exec(html);
-  if (match && match[1]) {
-    const at = match[0].length;
-    return html.slice(0, at) + headInsert + html.slice(at);
+/** The URL the document's relative links resolve against. A `blob:` tab has none of its own, and
+ * a document that brings its own `<base>` keeps it: only the first one of a document counts.
+ * @param {any} win @param {string} html @returns {string} */
+function documentBaseUrl(win, html) {
+  const page = String(win.document?.baseURI ?? win.location?.href ?? '');
+  if (!/<base\b/i.test(html) || typeof win.DOMParser !== 'function') return page;
+  const own = new win.DOMParser().parseFromString(html, 'text/html').querySelector('base[href]')?.getAttribute('href');
+  if (own == null) return page;
+  try {
+    const url = new URL(own, page || undefined);
+    return url.protocol === 'data:' || url.protocol === 'javascript:' ? page : url.href;
+  } catch {
+    return page;
   }
-  return `<!doctype html><html><head>${headInsert}</head><body>${html}</body></html>`;
+}
+
+/** Puts the policy, the base URL and the page style in front of everything the caller wrote. The
+ * HTML parser opens the `<head>` for them, applies the policy before it reads the caller's first
+ * byte, and merges a doctype, `<html>` or `<head>` that follows. Nothing here reads the markup to
+ * find a place for the policy, so no markup can hide it.
+ * @param {string} html @param {string} css @param {string} baseUrl */
+function prepareSafePrintHtml(html, css, baseUrl) {
+  const href = baseUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+  const base = href && `<base href="${href}">`;
+  return `<!doctype html>${PRINT_CSP}${base}<style ${STYLE_ATTR}="1">${css}</style>${html}`;
 }
 
 /** @type {import('../ts/print_hybrid.generated.js').CreatePrintHost} */
@@ -83,6 +104,8 @@ export const createPrintHost = (_, rt) => {
     active = undefined;
     cur?.cancel();
   };
+  /** @param {number} id */
+  const cancel = id => { if (active?.id === id) cancelActive(); };
 
   /** @param {any} targetWin @param {number} id @param {() => void} cleanup @param {string} jobName @returns {Promise<PrintResult>} */
   function waitForPrintWindow(targetWin, id, cleanup, jobName) {
@@ -92,16 +115,13 @@ export const createPrintHost = (_, rt) => {
       const done = (err) => {
         if (settled) return;
         settled = true;
-        targetWin.removeEventListener?.('beforeprint', onBefore);
         targetWin.removeEventListener?.('afterprint', onAfter);
         if (active?.id === id) active = undefined;
         cleanup();
         if (err) reject(err);
         else resolve({ outcome: 0, jobId: jobName || null });
       };
-      const onBefore = () => { /* reactive Printing trait synced by window_env beforeprint */ };
       const onAfter = () => done(null);
-      targetWin.addEventListener?.('beforeprint', onBefore);
       targetWin.addEventListener?.('afterprint', onAfter);
       active = { id, cancel: () => done(rt.fail(rt.Cancelled, 'Print cancelled')) };
       try {
@@ -115,7 +135,8 @@ export const createPrintHost = (_, rt) => {
   }
 
   /** Opens a Blob URL in a new tab without `noopener` (which forces `window.open` to return `null`),
-   * immediately severs `tab.opener`, then invokes `tab.print()` once navigation finishes.
+   * immediately severs `tab.opener`, then invokes `tab.print()` once navigation finishes. A tab the
+   * user closes, before or after that, cancels the job.
    * @param {string} url @param {number} id @param {() => void} revoke @param {string} jobName @param {boolean} closeOnDone @returns {Promise<PrintResult>} */
   function printInMobileTab(url, id, revoke, jobName, closeOnDone) {
     const tab = win.open?.(url, '_blank');
@@ -129,9 +150,16 @@ export const createPrintHost = (_, rt) => {
       revoke();
       return Promise.reject(rt.fail(rt.Unsupported, 'Print tab unavailable'));
     }
+    /** @type {ReturnType<typeof setInterval> | undefined} */
+    let poll;
     const cleanup = () => {
+      clearInterval(poll);
       if (closeOnDone) { try { tab.close?.(); } catch {} }
       revoke();
+    };
+    const isLoaded = () => {
+      const href = tab.location?.href;
+      return tab.document?.readyState === 'complete' && Boolean(href) && href !== 'about:blank';
     };
     return new Promise((resolve, reject) => {
       let started = false;
@@ -146,17 +174,15 @@ export const createPrintHost = (_, rt) => {
         cancel: () => {
           if (started) return;
           started = true;
-          if (active?.id === id) active = undefined;
           tab.removeEventListener?.('load', startPrint);
           cleanup();
           reject(rt.fail(rt.Cancelled, 'Print cancelled'));
         },
       };
+      // Once the print has started, `active` is the job `waitForPrintWindow` waits for.
+      poll = setInterval(() => { if (tab.closed) cancel(id); }, TAB_POLL_MS);
       tab.addEventListener?.('load', startPrint);
-      const href = tab.location?.href;
-      const alreadyLoaded = typeof tab.addEventListener !== 'function' ||
-        (tab.document?.readyState === 'complete' && Boolean(href) && href !== 'about:blank');
-      if (alreadyLoaded) startPrint();
+      if (typeof tab.addEventListener !== 'function' || isLoaded()) startPrint();
     });
   }
 
@@ -185,16 +211,11 @@ export const createPrintHost = (_, rt) => {
       };
       const startPrint = () => {
         if (started) return;
+        const targetWin = iframe.contentWindow;
+        if (!targetWin) return abortLoad(rt.fail(rt.IoError, 'Unable to initialize print frame'));
         started = true;
         iframe.onload = null;
         iframe.onerror = null;
-        const targetWin = iframe.contentWindow;
-        if (!targetWin) {
-          if (active?.id === id) active = undefined;
-          cleanup();
-          reject(rt.fail(rt.IoError, 'Unable to initialize print frame'));
-          return;
-        }
         waitForPrintWindow(targetWin, id, cleanup, jobName).then(resolve, reject);
       };
       try {
@@ -211,16 +232,21 @@ export const createPrintHost = (_, rt) => {
     });
   }
 
-  /** @param {string} html @param {PrintOptions} options @param {number} id @returns {Promise<PrintResult>} */
-  async function printHtml(html, options, id) {
+  /** Refuses a job that cannot start, and returns the page style of one that can.
+   * @param {PrintOptions} options @returns {string} */
+  function admit(options) {
     if (!canPrint) throw rt.fail(rt.Unsupported, 'window.print unavailable');
     if (active) throw rt.fail(rt.InvalidArg, 'A print job is already active');
-    if (typeof html !== 'string' || !html.trim() || htmlByteLength(html) > MAX_HTML_BYTES) {
+    try { return buildPageCss(options); } catch (e) { throw rt.fail(rt.InvalidArg, String(e)); }
+  }
+
+  /** @param {string} html @param {PrintOptions} options @param {number} id @returns {Promise<PrintResult>} */
+  async function printHtml(html, options, id) {
+    const css = admit(options);
+    if (typeof html !== 'string' || !hasContent(html) || htmlByteLength(html) > MAX_HTML_BYTES) {
       throw rt.fail(rt.InvalidArg, 'Invalid HTML payload');
     }
-    let css;
-    try { css = buildPageCss(options); } catch (e) { throw rt.fail(rt.InvalidArg, String(e)); }
-    const docHtml = prepareSafePrintHtml(html, css);
+    const docHtml = prepareSafePrintHtml(html, css, documentBaseUrl(win, html));
 
     if (isMobileBrowser() || !win.document?.createElement) {
       const url = globalThis.URL?.createObjectURL?.(new Blob([docHtml], { type: 'text/html;charset=utf-8' }));
@@ -236,10 +262,8 @@ export const createPrintHost = (_, rt) => {
 
   /** @param {Uint8Array} pdfBytes @param {PrintOptions} options @param {number} id @returns {Promise<PrintResult>} */
   async function printPdf(pdfBytes, options, id) {
-    if (!canPrint) throw rt.fail(rt.Unsupported, 'window.print unavailable');
-    if (active) throw rt.fail(rt.InvalidArg, 'A print job is already active');
+    admit(options);
     if (!isValidPdf(pdfBytes)) throw rt.fail(rt.InvalidArg, 'Invalid PDF payload');
-    try { buildPageCss(options); } catch (e) { throw rt.fail(rt.InvalidArg, String(e)); }
     const url = globalThis.URL?.createObjectURL?.(new Blob([new Uint8Array(pdfBytes)], { type: 'application/pdf' }));
     if (!url) throw rt.fail(rt.Unsupported, 'URL.createObjectURL unavailable');
     const revoke = () => { try { globalThis.URL?.revokeObjectURL?.(url); } catch {} };
@@ -257,10 +281,7 @@ export const createPrintHost = (_, rt) => {
       supportsHtml: canPrint, supportsCurrentPage: canPrint, supportsDuplex: false, supportsColorMode: false,
     }),
     printCurrent: async (options, id) => {
-      if (!canPrint) throw rt.fail(rt.Unsupported, 'window.print unavailable');
-      if (active) throw rt.fail(rt.InvalidArg, 'A print job is already active');
-      let css;
-      try { css = buildPageCss(options); } catch (e) { throw rt.fail(rt.InvalidArg, String(e)); }
+      const css = admit(options);
       let styleEl = null;
       if (win.document?.head && win.document?.createElement) {
         styleEl = win.document.createElement('style');
@@ -278,7 +299,7 @@ export const createPrintHost = (_, rt) => {
     printPdf,
     printHtml,
     cancelActive,
-    cancel(id) { if (active?.id === id) cancelActive(); },
+    cancel,
     dispose: cancelActive,
   };
 };

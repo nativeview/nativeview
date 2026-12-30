@@ -16,8 +16,6 @@ import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
-private const val MAX_PDF_BYTES = 64 * 1024 * 1024
-private const val MAX_HTML_BYTES = 16 * 1024 * 1024
 private const val HTML_LOAD_TIMEOUT_MS = 30_000L
 
 class AndroidPrintHost(private val activity: Activity) : PrintProvider {
@@ -31,14 +29,6 @@ class AndroidPrintHost(private val activity: Activity) : PrintProvider {
     override fun capabilities(surfaceToken: Long): PrintCapabilities {
         val ok = activity.getSystemService(Context.PRINT_SERVICE) is PrintManager
         return PrintCapabilities(ok, ok, ok, ok, ok, ok)
-    }
-
-    private fun validate(opts: PrintOptions): Boolean {
-        if (opts.copies !in 1..999) return false
-        val ms = listOf(opts.margins.topPt, opts.margins.rightPt, opts.margins.bottomPt, opts.margins.leftPt)
-        if (ms.any { !it.isFinite() || it < 0.0 || it > 6480.0 }) return false
-        return opts.paperSize != PaperSize.Custom || (opts.customWidthPt.isFinite() && opts.customHeightPt.isFinite() &&
-            opts.customWidthPt in 72.0..14400.0 && opts.customHeightPt in 72.0..14400.0)
     }
 
     private fun buildAttributes(opts: PrintOptions): PrintAttributes {
@@ -94,7 +84,7 @@ class AndroidPrintHost(private val activity: Activity) : PrintProvider {
 
     private fun startJob(id: Long, opts: PrintOptions, onDone: (Int, PrintResult?) -> Unit, makeAdapter: () -> PrintDocumentAdapter) {
         activity.runOnUiThread {
-            if (!validate(opts) || activeId != null || activity.isDestroyed) { onDone(ModStatus.INVALID_ARG.code, null); return@runOnUiThread }
+            if (!PrintRules.acceptsOptions(opts) || activeId != null || activity.isDestroyed) { onDone(ModStatus.INVALID_ARG.code, null); return@runOnUiThread }
             val pm = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: run { onDone(ModStatus.UNSUPPORTED.code, null); return@runOnUiThread }
             val name = opts.jobName.ifBlank { "Document" }
             activeId = id; activeDone = onDone
@@ -127,9 +117,7 @@ class AndroidPrintHost(private val activity: Activity) : PrintProvider {
     }
 
     override fun printPdf(surfaceToken: Long, requestId: Long, pdfBytes: ByteArray, options: PrintOptions, onDone: (Int, PrintResult?) -> Unit) {
-        if (pdfBytes.size < 8 || pdfBytes.size > MAX_PDF_BYTES || !pdfBytes.copyOfRange(0, 5).contentEquals("%PDF-".toByteArray())) {
-            onDone(ModStatus.INVALID_ARG.code, null); return
-        }
+        if (!PrintRules.acceptsPdf(pdfBytes)) { onDone(ModStatus.INVALID_ARG.code, null); return }
         val name = options.jobName.ifBlank { "Document" }
         startJob(requestId, options, onDone) {
             object : PrintDocumentAdapter() {
@@ -156,9 +144,9 @@ class AndroidPrintHost(private val activity: Activity) : PrintProvider {
     }
 
     override fun printHtml(surfaceToken: Long, requestId: Long, html: String, options: PrintOptions, onDone: (Int, PrintResult?) -> Unit) {
-        if (html.isBlank() || html.toByteArray().size > MAX_HTML_BYTES) { onDone(ModStatus.INVALID_ARG.code, null); return }
+        if (!PrintRules.acceptsHtml(html)) { onDone(ModStatus.INVALID_ARG.code, null); return }
         activity.runOnUiThread {
-            if (!validate(options) || activeId != null || activity.isDestroyed) { onDone(ModStatus.INVALID_ARG.code, null); return@runOnUiThread }
+            if (!PrintRules.acceptsOptions(options) || activeId != null || activity.isDestroyed) { onDone(ModStatus.INVALID_ARG.code, null); return@runOnUiThread }
             val pm = activity.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: run { onDone(ModStatus.UNSUPPORTED.code, null); return@runOnUiThread }
             val webView = WebView(activity).apply {
                 visibility = View.INVISIBLE; alpha = 0f; isClickable = false; isFocusable = false

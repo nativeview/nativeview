@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <commdlg.h>
 #include <objbase.h>
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <thread>
@@ -51,6 +52,9 @@ std::string wide_to_utf8(const wchar_t* s) {
   return out;
 }
 
+/// `DEVMODEW` counts in tenths of a millimetre and holds up to 3.28 m; a sheet may have 5.08 m.
+short tenths_of_mm(double pt) { return static_cast<short>((std::min)(pt * 254.0 / 72.0, 32767.0)); }
+
 HGLOBAL build_devmode(const hybrid::PrintOptions& opts) {
   HGLOBAL mem = GlobalAlloc(GHND, sizeof(DEVMODEW));
   if (!mem) return nullptr;
@@ -59,7 +63,7 @@ HGLOBAL build_devmode(const hybrid::PrintOptions& opts) {
   dm->dmSize = sizeof(DEVMODEW);
   dm->dmFields = DM_ORIENTATION | DM_PAPERSIZE | DM_COPIES | DM_COLOR | DM_DUPLEX;
   dm->dmOrientation = opts.orientation == hybrid::Orientation::Landscape ? DMORIENT_LANDSCAPE : DMORIENT_PORTRAIT;
-  dm->dmCopies = static_cast<short>(opts.copies > 999 ? 999 : opts.copies);
+  dm->dmCopies = static_cast<short>(opts.copies);
   dm->dmColor = opts.colorMode == hybrid::ColorMode::Monochrome ? DMCOLOR_MONOCHROME : DMCOLOR_COLOR;
   dm->dmDuplex = opts.duplex == hybrid::DuplexMode::LongEdge ? DMDUP_VERTICAL
                : opts.duplex == hybrid::DuplexMode::ShortEdge ? DMDUP_HORIZONTAL : DMDUP_SIMPLEX;
@@ -71,8 +75,8 @@ HGLOBAL build_devmode(const hybrid::PrintOptions& opts) {
     case hybrid::PaperSize::Custom:
       dm->dmPaperSize = 0;
       dm->dmFields = (dm->dmFields & ~DM_PAPERSIZE) | DM_PAPERWIDTH | DM_PAPERLENGTH;
-      dm->dmPaperWidth = static_cast<short>(opts.customWidthPt * 254.0 / 72.0);
-      dm->dmPaperLength = static_cast<short>(opts.customHeightPt * 254.0 / 72.0);
+      dm->dmPaperWidth = tenths_of_mm(opts.customWidthPt);
+      dm->dmPaperLength = tenths_of_mm(opts.customHeightPt);
       break;
   }
   GlobalUnlock(mem);

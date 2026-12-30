@@ -1,7 +1,19 @@
 use super::*;
 use std::collections::BTreeSet;
 
+use super::super::super::{
+    DocumentBlock, DocumentSpec, PageSpec, PdfFont, wrap_text_lines, wrap_text_lines_with_ttf,
+};
+use super::super::{PdfExportOptions, PdfFontSet, export_document_pdf_with_options};
+use super::font::parse_sfnt_tables;
+
 type Tables = BTreeMap<[u8; 4], Vec<u8>>;
+
+/// Subsets `data` the way an export does: through the check every bound font passes.
+fn subset_truetype(data: &[u8], used: &[char]) -> Option<EmbeddedFontSubset> {
+    let fonts = PdfFontSet::new().with_sans(data);
+    super::subset_truetype(&TrueType::parse(fonts.bytes_for(PdfFont::Sans)?)?, used)
+}
 
 fn fixture(short: bool) -> Tables {
     let mut head = vec![0; 54];
@@ -166,14 +178,7 @@ fn missing_metrics_and_unrepresentable_measurements_do_not_escape() {
     let missing = font(tables);
     assert_eq!(measure_ttf_text_width(&missing, "AAAA", 12.), None);
     assert_eq!(
-        super::super::super::wrap_text_lines_with_ttf(
-            "AAAA",
-            super::super::super::PdfFont::Sans,
-            10.,
-            8.,
-            Some(&missing)
-        )
-        .len(),
+        wrap_text_lines_with_ttf("AAAA", PdfFont::Sans, 10., 8., Some(&missing)).len(),
         4
     );
     assert_eq!(
@@ -235,7 +240,7 @@ fn short_loca_promotes_when_alignment_pushes_offsets_past_u16() {
 }
 
 #[test]
-fn remaps_components_after_the_256th_and_checks_out_of_range_cmap() {
+fn remaps_components_after_the_256th_and_replaces_out_of_range_glyphs() {
     let mut tables = fixture(false);
     let glyf = tables.get_mut(b"glyf").expect("glyf");
     glyf.truncate(44);
@@ -255,8 +260,12 @@ fn remaps_components_after_the_256th_and_checks_out_of_range_cmap() {
     let result = parse_sfnt_tables(&sub.ttf_bytes).expect("tables");
     let (start, _) = glyph_range(result[b"loca"], 1, 3).expect("composite");
     assert_eq!(read_be_u16(result[b"glyf"], start + 12 + 256 * 6), Some(1));
+    // A glyph the font does not have is a missing one, for layout and export alike.
     tables.insert(*b"cmap", build_minimal_cmap(&BTreeMap::from([('A', 6)])));
-    assert!(subset_truetype(&font(tables), &['A']).is_none());
+    let data = font(tables);
+    let sub = subset_truetype(&data, &['A']).expect("missing glyph");
+    assert_eq!(sub.measure_text_width("A", 10.), 4.);
+    assert_eq!(measure_ttf_text_width(&data, "A", 10.), Some(4.));
 }
 
 #[test]
@@ -283,4 +292,168 @@ fn truncated_tail_metrics_cannot_be_substituted_with_zero() {
     assert_eq!(sub.measure_text_width("🚀", 10.), 1.);
     tables.get_mut(b"hmtx").expect("metrics").pop();
     assert!(subset_truetype(&font(tables), &['🚀']).is_none());
+}
+
+/// The fixture as a font of `kind` that the parser reads but the exporter cannot embed.
+fn unembeddable(kind: &str) -> Vec<u8> {
+    let mut tables = fixture(false);
+    match kind {
+        "damaged glyph" => {
+            tables.get_mut(b"glyf").expect("glyf")[12..14].copy_from_slice(&[0xff, 0xff]);
+            font(tables)
+        }
+        "OpenType/CFF" => {
+            let mut data = font(tables);
+            data[..4].copy_from_slice(b"OTTO");
+            data
+        }
+        "missing glyf" => {
+            tables.remove(b"glyf");
+            font(tables)
+        }
+        "maxp 0.5" => {
+            tables.insert(*b"maxp", vec![0, 0, 0x50, 0, 0, 6]);
+            font(tables)
+        }
+        _ => {
+            // A collection of one font: its header, then the font with file-wide offsets.
+            let mut data = font(tables);
+            for record in 0..usize::from(read_be_u16(&data, 4).expect("tables")) {
+                let at = 12 + 16 * record + 8;
+                let moved = read_be_u32(&data, at).expect("offset") + 16;
+                data[at..at + 4].copy_from_slice(&moved.to_be_bytes());
+            }
+            [b"ttcf\0\x01\0\0\0\0\0\x01\0\0\0\x10", data.as_slice()].concat()
+        }
+    }
+}
+
+#[test]
+fn a_font_that_cannot_be_embedded_is_not_measured_either() {
+    use super::super::super::{
+        DocumentBlock, DocumentSpec, PageSpec, paginate_document_with_fonts,
+    };
+    use super::super::{PdfExportOptions, export_document_pdf_with_options};
+    let text = "A日A日 ".repeat(60);
+    let built_in = wrap_text_lines(&text, PdfFont::Sans, 10.5, 487.28);
+    for kind in [
+        "OpenType/CFF",
+        "collection",
+        "missing glyf",
+        "maxp 0.5",
+        "damaged glyph",
+    ] {
+        let data = unembeddable(kind);
+        assert!(
+            ttf_parser::Face::parse(&data, 0).is_ok(),
+            "{kind}: the parser reads it"
+        );
+        let fonts = PdfFontSet::with_all(&data);
+        assert_eq!(fonts.bytes_for(PdfFont::Sans), None, "{kind}");
+
+        let spec = DocumentSpec::new("", PageSpec::A4).push(DocumentBlock::paragraph(&text));
+        let doc = paginate_document_with_fonts(&spec, &fonts);
+        assert_eq!(doc.pages[0].primitives.len(), built_in.len(), "{kind}");
+        let pdf =
+            export_document_pdf_with_options(&spec, &PdfExportOptions::new().with_fonts(fonts));
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf.contains("/BaseFont /Helvetica ") && !pdf.contains("/Type0"),
+            "{kind}"
+        );
+        if kind != "damaged glyph" {
+            // The helpers for raw bytes do not walk every outline.
+            assert_eq!(measure_ttf_text_width(&data, "A", 10.), None, "{kind}");
+            let lines = wrap_text_lines_with_ttf(&text, PdfFont::Sans, 10.5, 487.28, Some(&data));
+            assert_eq!(lines, built_in, "{kind}");
+        }
+    }
+}
+
+#[test]
+fn invisible_characters_without_a_glyph_print_and_measure_nothing() {
+    let data = font(fixture(false));
+    let plain = subset_truetype(&data, &['A', '日']).expect("subset");
+    for invisible in [
+        '\u{AD}',
+        '\u{200B}',
+        '\u{200C}',
+        '\u{200D}',
+        '\u{200E}',
+        '\u{202A}',
+        '\u{2060}',
+        '\u{2066}',
+        '\u{FE00}',
+        '\u{FE0F}',
+        '\u{FEFF}',
+        '\u{E0101}',
+    ] {
+        let text = format!("A{invisible}日{invisible}");
+        let sub = subset_truetype(&data, &['A', invisible, '日']).expect("subset");
+        assert_eq!(
+            sub.encode_text_cids(&text),
+            plain.encode_text_cids("A日"),
+            "{invisible:?}"
+        );
+        assert_eq!(sub.widths_1000, plain.widths_1000);
+        assert_eq!(sub.measure_text_width(&text, 10.), 18.);
+        assert_eq!(measure_ttf_text_width(&data, &text, 10.), Some(18.));
+    }
+    // Text of nothing else is still a valid export.
+    let sub = subset_truetype(&data, &['\u{FE0F}']).expect("subset");
+    assert!(sub.encode_text_cids("\u{FE0F}").is_empty());
+}
+
+#[test]
+fn an_invisible_character_the_font_draws_keeps_its_glyph() {
+    let mut tables = fixture(false);
+    tables.insert(
+        *b"cmap",
+        build_minimal_cmap(&BTreeMap::from([('A', 2), ('\u{200D}', 5)])),
+    );
+    let sub = subset_truetype(&font(tables), &['A', '\u{200D}']).expect("subset");
+    assert_eq!(sub.encode_text_cids("A\u{200D}").len(), 2);
+}
+
+#[test]
+fn a_line_is_as_wide_in_the_pdf_as_it_was_wrapped() {
+    // Two thirds of a unit are lost where the export rounds a width that the layout does not.
+    let mut tables = fixture(false);
+    tables.get_mut(b"head").expect("head")[18..20].copy_from_slice(&1500u16.to_be_bytes());
+    let data = font(tables);
+    let text = "A".repeat(1000);
+    let sub = subset_truetype(&data, &['A']).expect("subset");
+    let measured = measure_ttf_text_width(&data, &text, 1000.).expect("width");
+    assert_eq!(measured, sub.measure_text_width(&text, 1000.));
+}
+
+#[test]
+fn an_accent_joins_its_letter_if_the_font_has_the_joined_one() {
+    let bind = |cmap: &[(char, u16)]| {
+        let mut tables = fixture(true);
+        let cmap = build_minimal_cmap(&cmap.iter().copied().collect());
+        tables.insert(*b"cmap", cmap);
+        font(tables)
+    };
+    let data = bind(&[('e', 2), ('\u{301}', 3), ('é', 4), ('s', 1)]);
+    let options = PdfExportOptions::new().with_fonts(PdfFontSet::with_all(&data));
+    let export = |text: &str| {
+        let spec = DocumentSpec::new("", PageSpec::A4).push(DocumentBlock::paragraph(text));
+        export_document_pdf_with_options(&spec, &options)
+    };
+    // With and without a character the font lacks, which gives every character its own code.
+    for (separate, joined) in [("se\u{301}se", "sése"), ("re\u{301}sume\u{301}", "résumé")] {
+        assert_eq!(export(separate), export(joined), "{joined}");
+    }
+    assert_eq!(measure_ttf_text_width(&data, "e\u{301}", 10.), Some(10.));
+    // A second accent stays an accent.
+    let twice = measure_ttf_text_width(&data, "e\u{301}\u{301}", 10.);
+    assert_eq!(twice, Some(16.));
+
+    // The letter and its accent say more than a box.
+    let data = bind(&[('e', 2), ('\u{301}', 3)]);
+    assert_eq!(measure_ttf_text_width(&data, "e\u{301}", 10.), Some(14.));
+    let sub = subset_truetype(&data, &['e', '\u{301}', 'é']).expect("subset");
+    assert_eq!(sub.encode_text_cids("e\u{301}").len(), 2);
+    assert_eq!(sub.measure_text_width("e\u{301}", 10.), 14.);
 }

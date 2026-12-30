@@ -4,11 +4,7 @@
 //! PNG decompression bomb rejection, CJK/fullwidth/emoji wrapping, and TTF-aware pagination.
 
 use std::collections::BTreeMap;
-use std::io::{Read as _, Write as _};
 
-use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
 use nativeview_ui::{
     estimate_text_width, export_document_pdf, export_document_pdf_with_options,
     export_pdf_with_options, paginate_document, paginate_document_with_fonts, wrap_text_lines,
@@ -16,69 +12,7 @@ use nativeview_ui::{
     PdfFontSet, PdfImage,
 };
 
-fn make_png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
-    let mut crc = 0xFFFF_FFFFu32;
-    for &b in kind.iter().chain(payload.iter()) {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
-        }
-    }
-    out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-    out.extend_from_slice(kind);
-    out.extend_from_slice(payload);
-    out.extend_from_slice(&(!crc).to_be_bytes());
-}
-
-fn build_png(
-    w: u32,
-    h: u32,
-    depth: u8,
-    color_type: u8,
-    interlace: u8,
-    plte: Option<&[u8]>,
-    trns: Option<&[u8]>,
-    raw_scanlines: &[u8],
-) -> Vec<u8> {
-    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&w.to_be_bytes());
-    ihdr.extend_from_slice(&h.to_be_bytes());
-    ihdr.extend_from_slice(&[depth, color_type, 0, 0, interlace]);
-    make_png_chunk(&mut png, b"IHDR", &ihdr);
-    if let Some(p) = plte {
-        make_png_chunk(&mut png, b"PLTE", p);
-    }
-    if let Some(t) = trns {
-        make_png_chunk(&mut png, b"tRNS", t);
-    }
-    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
-    enc.write_all(raw_scanlines).unwrap();
-    make_png_chunk(&mut png, b"IDAT", &enc.finish().unwrap());
-    make_png_chunk(&mut png, b"IEND", &[]);
-    png
-}
-
-fn extract_streams(pdf: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let (mut out, mut pos) = (Vec::new(), 0usize);
-    while let Some(rel) = pdf[pos..].windows(8).position(|w| w == b"\nstream\n") {
-        let dict_start = pdf[..pos + rel].windows(2).rposition(|w| w == b"<<").unwrap_or(pos);
-        let dict = String::from_utf8_lossy(&pdf[dict_start..pos + rel]).into_owned();
-        let data_start = pos + rel + 8;
-        let end_rel = pdf[data_start..].windows(10).position(|w| w == b"\nendstream").unwrap();
-        let raw = &pdf[data_start..data_start + end_rel];
-        let payload = if dict.contains("/FlateDecode") {
-            let mut buf = Vec::new();
-            ZlibDecoder::new(raw).read_to_end(&mut buf).unwrap();
-            buf
-        } else {
-            raw.to_vec()
-        };
-        out.push((dict, payload));
-        pos = data_start + end_rel + 10;
-    }
-    out
-}
+use super::support::{assemble_sfnt, extract_streams, push_png_chunk, Png};
 
 /// Builds a configurable TrueType font for edge-case testing (short `loca`, invalid `loca`
 /// format, cyclic composite glyphs, or `n_chars` distinct mapped codepoints).
@@ -160,20 +94,7 @@ fn build_edge_ttf(index_to_loc_format: i16, cyclic_composite: bool, n_chars: u16
         (*b"cmap", cmap), (*b"glyf", glyf), (*b"head", head), (*b"hhea", hhea),
         (*b"hmtx", hmtx), (*b"loca", loca), (*b"maxp", maxp), (*b"post", post),
     ]);
-    let mut out = Vec::new();
-    out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
-    for v in [tables.len() as u16, 128, 3, 0] { out.extend_from_slice(&v.to_be_bytes()); }
-    let mut off = 12 + tables.len() * 16;
-    for (tag, data) in &tables {
-        out.extend_from_slice(tag);
-        for v in [0u32, off as u32, data.len() as u32] { out.extend_from_slice(&v.to_be_bytes()); }
-        off += (data.len() + 3) & !3;
-    }
-    for data in tables.values() {
-        out.extend_from_slice(data);
-        while out.len() % 4 != 0 { out.push(0); }
-    }
-    out
+    assemble_sfnt(&tables)
 }
 
 #[test]
@@ -218,19 +139,34 @@ fn pdf_subset_handles_short_loca_cyclic_composites_multichunk_cmap_and_bad_loca_
 #[test]
 fn pdf_png_supports_1bit_4bit_plte_trns_adam7_rejects_12bit_jpeg_and_zlib_bombs() {
     // 1-bit Grayscale 2x1 (black, white) + Gray tRNS color-key 0 -> transparent first pixel
-    let png_1bit = build_png(2, 1, 1, 0, 0, None, Some(&[0, 0]), &[0, 0b0100_0000]);
-    let img_1bit = PdfImage::png(png_1bit);
+    let png_1bit = Png { size: (2, 1), depth: 1, transparency: Some(&[0, 0]), scanlines: &[0, 0b0100_0000], ..Png::default() };
+    let img_1bit = PdfImage::png(png_1bit.build());
     assert_eq!(img_1bit.dimensions(), Some((2, 1)));
 
     // 4-bit Indexed 2x1 with 2-entry PLTE + tRNS alpha
     let plte = [255, 0, 0, 0, 0, 255];
-    let png_4bit = build_png(2, 1, 4, 3, 0, Some(&plte), Some(&[255, 64]), &[0, 0x01]);
-    let img_4bit = PdfImage::png(png_4bit);
+    let png_4bit = Png {
+        size: (2, 1),
+        depth: 4,
+        color_type: 3,
+        palette: Some(&plte),
+        transparency: Some(&[255, 64]),
+        scanlines: &[0, 0x01],
+        ..Png::default()
+    };
+    let img_4bit = PdfImage::png(png_4bit.build());
     assert_eq!(img_4bit.dimensions(), Some((2, 1)));
 
     // 8-bit RGB 2x1 with 6-byte RGB tRNS color-key (first pixel 10,20,30 -> alpha 0)
-    let png_rgb_trns = build_png(2, 1, 8, 2, 0, None, Some(&[0, 10, 0, 20, 0, 30]), &[0, 10, 20, 30, 1, 2, 3]);
-    let img_rgb_trns = PdfImage::png(png_rgb_trns);
+    let png_rgb_trns = Png {
+        size: (2, 1),
+        depth: 8,
+        color_type: 2,
+        transparency: Some(&[0, 10, 0, 20, 0, 30]),
+        scanlines: &[0, 10, 20, 30, 1, 2, 3],
+        ..Png::default()
+    };
+    let img_rgb_trns = PdfImage::png(png_rgb_trns.build());
     assert_eq!(img_rgb_trns.dimensions(), Some((2, 1)));
 
     // Adam7 interlaced 2x2 RGB PNG:
@@ -240,7 +176,9 @@ fn pdf_png_supports_1bit_4bit_plte_trns_adam7_rejects_12bit_jpeg_and_zlib_bombs(
         0, 0, 255, 0, // pass 6: (1,0) green
         0, 0, 0, 255, 255, 255, 0, // pass 7: (0,1) blue, (1,1) yellow
     ];
-    let img_adam7 = PdfImage::png(build_png(2, 2, 8, 2, 1, None, None, &adam7_raw));
+    let img_adam7 = PdfImage::png(
+        Png { size: (2, 2), depth: 8, color_type: 2, interlaced: true, scanlines: &adam7_raw, ..Png::default() }.build(),
+    );
     assert_eq!(img_adam7.dimensions(), Some((2, 2)));
 
     // Non-8-bit (12-bit) JPEG rejected identically by dimensions() and export_pdf()!
@@ -251,7 +189,9 @@ fn pdf_png_supports_1bit_4bit_plte_trns_adam7_rejects_12bit_jpeg_and_zlib_bombs(
     assert_eq!(jpeg_12bit.dimensions(), None);
 
     // Zlib decompression bomb (claims 1x1 RGB = 4 bytes inflated, actually inflates to 4096 bytes)
-    let bomb_png = PdfImage::png(build_png(1, 1, 8, 2, 0, None, None, &vec![0u8; 4096]));
+    let bomb_png = PdfImage::png(
+        Png { size: (1, 1), depth: 8, color_type: 2, scanlines: &[0; 4096], ..Png::default() }.build(),
+    );
     assert_eq!(bomb_png.dimensions(), None, "zlib bomb PNG must fail dimensions() identically to encode_png");
 
     // Valid IHDR + corrupt IDAT payload must ALSO return None from dimensions()!
@@ -260,9 +200,9 @@ fn pdf_png_supports_1bit_4bit_plte_trns_adam7_rejects_12bit_jpeg_and_zlib_bombs(
     ihdr.extend_from_slice(&2u32.to_be_bytes());
     ihdr.extend_from_slice(&2u32.to_be_bytes());
     ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
-    make_png_chunk(&mut corrupt_idat, b"IHDR", &ihdr);
-    make_png_chunk(&mut corrupt_idat, b"IDAT", b"not-valid-zlib");
-    make_png_chunk(&mut corrupt_idat, b"IEND", &[]);
+    push_png_chunk(&mut corrupt_idat, b"IHDR", &ihdr);
+    push_png_chunk(&mut corrupt_idat, b"IDAT", b"not-valid-zlib");
+    push_png_chunk(&mut corrupt_idat, b"IEND", &[]);
     assert_eq!(PdfImage::png(corrupt_idat).dimensions(), None, "corrupt IDAT must fail dimensions() parity");
 
     let spec = DocumentSpec::new("PNG Formats", PageSpec::A4)
@@ -311,4 +251,21 @@ fn cjk_and_ttf_wrapping_respect_wide_widths_and_embedded_font_metrics() {
         .filter(|p| matches!(p, nativeview_ui::PagePrimitive::Text { .. }))
         .count();
     assert!(text_lines >= 2, "paginate_document_with_fonts must wrap using embedded TTF glyph widths");
+}
+
+#[test]
+fn opentype_cff_and_collections_wrap_and_print_in_the_same_font() {
+    let ttf = build_edge_ttf(1, false, 10);
+    let mut cff = ttf.clone();
+    cff[..4].copy_from_slice(b"OTTO");
+    let collection = [b"ttcf\0\x01\0\0\0\0\0\x01\0\0\0\x10", ttf.as_slice()].concat();
+    let spec = DocumentSpec::new("Fallback", PageSpec::A4)
+        .push(DocumentBlock::heading(1, "THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG AND RUNS AWAY"))
+        .push(DocumentBlock::paragraph("THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG. ".repeat(12)))
+        .push(DocumentBlock::code_block("let answer = 42; ".repeat(12)));
+    let built_in = export_document_pdf(&spec);
+    for (kind, font) in [("OpenType/CFF", cff), ("collection", collection)] {
+        let options = PdfExportOptions::new().with_fonts(PdfFontSet::with_all(&font));
+        assert_eq!(export_document_pdf_with_options(&spec, &options), built_in, "{kind}");
+    }
 }

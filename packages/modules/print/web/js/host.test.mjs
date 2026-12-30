@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createPrintHost } from './host.js';
 
 const rt = {
@@ -69,7 +70,7 @@ test('printCurrent injects @page CSS, handles beforeprint/afterprint, and restor
   assert.equal(win.document.title, 'Original');
 });
 
-test('desktop printHtml and printPdf wait for iframe onload (never printing about:blank), skip comment <head>, and support pre-load cancel', async () => {
+test('desktop printHtml and printPdf wait for iframe onload (never printing about:blank) and support pre-load cancel', async () => {
   const frames = [];
   let revoked = 0;
   const origCreate = URL.createObjectURL;
@@ -94,12 +95,11 @@ test('desktop printHtml and printPdf wait for iframe onload (never printing abou
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'Mozilla/5.0 (Macintosh)' } });
     const host = createPrintHost(undefined, rt);
 
-    // HTML comment containing <head> must not trap CSP inside the comment.
     const pHtml = host.printHtml('<!-- <head> --><html><head><title>T</title></head><body><script>alert(1)</script>Hi</body></html>', defaultOpts, 1);
     assert.equal(frames.length, 1);
     assert.equal(frames[0].attrs.sandbox, 'allow-modals allow-same-origin');
     assert.doesNotMatch(frames[0].attrs.sandbox, /allow-scripts/);
-    assert.match(frames[0].srcdoc, /<!-- <head> --><html><head><meta http-equiv="Content-Security-Policy"/);
+    assert.match(frames[0].srcdoc, /^<!doctype html><meta http-equiv="Content-Security-Policy"/);
     assert.equal(frames[0].contentWindow.printed, 0);
     // Active lock must hold while awaiting iframe.onload.
     await assert.rejects(host.printHtml('<p>dup</p>', defaultOpts, 99), /-4:/);
@@ -180,7 +180,7 @@ test('mobile printHtml and printPdf sever tab.opener, wait for load off about:bl
     lastTab.emit('afterprint');
     assert.equal((await p).outcome, 0);
     assert.equal(lastTab.closed, true);
-    assert.match(blobText, /^<!doctype html><html><head><meta http-equiv="Content-Security-Policy"/);
+    assert.match(blobText, /^<!doctype html><meta http-equiv="Content-Security-Policy"/);
     assert.match(blobText, /@page \{ size: A4 landscape;/);
 
     await assert.rejects(host.printPdf(new Uint8Array([1, 2, 3]), defaultOpts, 11), /-4:/);
@@ -263,4 +263,157 @@ test('print CSS preserves positive fractional content area', async t => {
   win.emit('afterprint');
   await job;
   assert.match(css, /35\.999pt/);
+});
+
+/** A phone whose print tab the test drives. `document` is the page's own document. */
+function phone(t, document) {
+  const blobs = [];
+  const tabs = [];
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  t.mock.method(URL, 'createObjectURL', blob => `blob:nv-${blobs.push(blob)}`);
+  const revoked = t.mock.method(URL, 'revokeObjectURL', () => {});
+  const { win, host } = desktop(t, document);
+  win.open = () => {
+    const tab = Object.assign(makeTargetWindow(), {
+      closed: false, location: { href: 'about:blank' }, document: { readyState: 'complete' }, close() { this.closed = true; },
+    });
+    tabs.push(tab);
+    return tab;
+  };
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { userAgent: 'iPhone' } });
+  return { win, host, blobs, tabs, revoked };
+}
+
+/** The markup a print tab gets for `html`. */
+async function tabMarkup(t, html, document) {
+  const { host, blobs } = phone(t, document);
+  const job = host.printHtml(html, defaultOpts, 1);
+  const markup = await blobs[0].text();
+  host.cancelActive();
+  await assert.rejects(job, { code: rt.Cancelled });
+  return markup;
+}
+
+const POLICY_FIRST = /^<!doctype html><meta http-equiv="Content-Security-Policy" content="[^"]*script-src 'none'[^"]*">/;
+
+for (const [name, html] of [
+  ['an abruptly closed comment', '<!--><script>steal()</script><!-- --><head></head>'],
+  ['a comment closed after a dash', '<!---><script>steal()</script><!-- --><head></head>'],
+  ['a comment closed with a bang', '<!-- --!><script>steal()</script><!-- --><head></head>'],
+  ['a complete document', '<!DOCTYPE html><html lang="de"><head><title>T</title></head><body><script>steal()</script></body></html>'],
+  ['a > in an attribute', '<html data-x="><head>"><script>steal()</script>'],
+  ['a head inside a script', '<script>"<head>"; steal()</script>'],
+]) {
+  test(`the policy comes before everything the caller wrote: ${name}`, async t => {
+    const markup = await tabMarkup(t, html);
+    assert.match(markup, POLICY_FIRST);
+    assert.ok(markup.endsWith(html), 'the caller\'s markup is untouched');
+    assert.equal(markup.slice(0, -html.length).includes('<script'), false);
+  });
+}
+
+test('a document of comments is prepared in linear time', t => {
+  const { host } = phone(t);
+  const print = count => {
+    const html = '<!-- x -->'.repeat(count) + '<p>Hi</p>';
+    const start = performance.now();
+    host.printHtml(html, defaultOpts, 1).catch(() => {});
+    host.cancelActive();
+    return performance.now() - start;
+  };
+  print(24);
+  assert.ok(print(200) < 50);
+  assert.ok(print(100_000) < 1_000);
+});
+
+test('relative URLs resolve against the page, not against the blob', async t => {
+  const markup = await tabMarkup(t, '<img src="logo.png">', { baseURI: 'https://app.example/a/?q="><script>x</script>&b=1' });
+  assert.match(markup, POLICY_FIRST);
+  assert.ok(markup.includes('<base href="https://app.example/a/?q=&quot;>&lt;script>x&lt;/script>&amp;b=1"><style'), markup);
+});
+
+test('a document that brings its own base URL keeps it', async t => {
+  const own = globalThis.DOMParser;
+  t.after(() => { globalThis.DOMParser = own; });
+  const page = { baseURI: 'https://app.example/a/' };
+  for (const [href, expected] of [
+    ['https://cdn.example/x/', 'https://cdn.example/x/'],
+    ['/files/', 'https://app.example/files/'],
+    [undefined, page.baseURI],
+    ['javascript:alert(1)', page.baseURI],
+    ['data:text/html,x', page.baseURI],
+    ['https://[', page.baseURI],
+  ]) {
+    await t.test(String(href), async t => {
+      const { win, host, blobs } = phone(t, page);
+      const base = href === undefined ? null : { getAttribute: () => href };
+      win.DOMParser = class { parseFromString() { return { querySelector: () => base }; } };
+      const job = host.printHtml('<base href="…"><img src="logo.png">', defaultOpts, 1);
+      assert.ok((await blobs[0].text()).includes(`<base href="${expected}"><style`));
+      host.cancelActive();
+      await assert.rejects(job, { code: rt.Cancelled });
+    });
+  }
+});
+
+for (const [name, start] of [
+  ['before it loads', () => {}],
+  ['while its print dialog is open', tab => { tab.location.href = 'blob:nv-1'; tab.emit('load'); }],
+]) {
+  for (const print of ['printHtml', 'printPdf']) {
+    test(`${print}: closing the print tab ${name} cancels the job and frees the next one`, async t => {
+      const { host, tabs, revoked } = phone(t);
+      const payload = print === 'printHtml' ? '<p>Hi</p>' : new TextEncoder().encode('%PDF-1.4\n%%EOF');
+      const job = host[print](payload, defaultOpts, 1);
+      start(tabs[0]);
+      const printed = tabs[0].printed;
+      t.mock.timers.tick(1000);
+      await assert.rejects(host[print](payload, defaultOpts, 2), { code: rt.InvalidArg }, 'an open tab keeps the job');
+
+      tabs[0].closed = true;
+      t.mock.timers.tick(1000);
+      await assert.rejects(job, { code: rt.Cancelled });
+      assert.equal(revoked.mock.callCount(), 1);
+      tabs[0].emit('load');
+      t.mock.timers.tick(1000);
+      assert.equal(tabs[0].printed, printed);
+
+      // The stopped job's timer must not touch the next one, even under the same id.
+      const next = host[print](payload, defaultOpts, 1);
+      t.mock.timers.tick(1000);
+      tabs[1].emit('load');
+      tabs[1].emit('afterprint');
+      assert.equal((await next).outcome, 0);
+      assert.equal(revoked.mock.callCount(), 2);
+    });
+  }
+}
+
+const vectors = readFileSync(new URL('../../tests/fixtures/validation.tsv', import.meta.url), 'utf8')
+  .split('\n').filter(line => line && !line.startsWith('#')).map(line => line.split('\t'));
+
+/** @param {string} kind @param {string} input */
+function submit(host, kind, input) {
+  const text = input.replace(/\\u\{([0-9A-F]+)\}/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)));
+  if (kind === 'pdf') return host.printPdf(new TextEncoder().encode(text), defaultOpts, 1);
+  if (kind === 'html') return host.printHtml(text, defaultOpts, 1);
+  if (kind === 'ranges') return host.printCurrent({ ...defaultOpts, pageRanges: text }, 1);
+  const [copies, paperSize, customWidthPt, customHeightPt, orientation, topPt, rightPt, bottomPt, leftPt] =
+    text.split(' ').map(n => Number(n.replace('inf', 'Infinity')));
+  return host.printCurrent({
+    ...defaultOpts, copies, paperSize, customWidthPt, customHeightPt, orientation,
+    margins: { topPt, rightPt, bottomPt, leftPt },
+  }, 1);
+}
+
+test('the shared validation vectors hold', async t => {
+  assert.ok(vectors.length > 90);
+  const { win, host } = phone(t);
+  for (const [kind, input, expected] of vectors) {
+    const job = submit(host, kind, input);
+    host.cancelActive();
+    const code = await job.then(() => 0, error => error.code);
+    assert.equal(code, expected === 'ok' ? rt.Cancelled : rt.InvalidArg, `${kind} ${input}`);
+  }
+  assert.equal(win.printed, vectors.filter(([kind, , expected]) => expected === 'ok' && !['pdf', 'html'].includes(kind)).length);
 });

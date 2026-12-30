@@ -4,9 +4,9 @@
 use nativeview_abi::ColorRgba;
 
 use super::layout::{HEADING_COLOR, Paginator, TABLE_BORDER_COLOR, TABLE_HEADER_BG};
-use super::pdf::PdfFontSet;
+use super::pdf::Faces;
 use super::types::{PagePrimitive, PageTextAlign, PdfFont, finite_pos};
-use super::wrap::wrap_text_lines_with_ttf;
+use super::wrap::wrap_lines;
 
 pub(crate) const TABLE_FONT_SIZE: f32 = 9.5;
 const TABLE_PAD_X: f32 = 5.0;
@@ -62,19 +62,18 @@ pub(crate) fn wrap_table_row(
     cells: &[String],
     col_widths: &[f32],
     font: PdfFont,
-    font_size: f32,
-    ttf_bytes: Option<&[u8]>,
+    faces: &Faces<'_>,
 ) -> WrappedRow {
-    let lh = font_size * 1.35;
     let mut wrapped = Vec::with_capacity(col_widths.len());
     let mut max_lines = 1usize;
     for (i, &w) in col_widths.iter().enumerate() {
         let text = cells.get(i).map_or("", String::as_str);
-        let lines = wrap_text_lines_with_ttf(text, font, font_size, cell_inner_width(w), ttf_bytes);
+        let face = faces.get(font).as_ref();
+        let lines = wrap_lines(text, font, TABLE_FONT_SIZE, cell_inner_width(w), face);
         max_lines = max_lines.max(lines.len());
         wrapped.push(lines);
     }
-    let height = max_lines as f32 * lh + TABLE_PAD_Y * 2.0;
+    let height = max_lines as f32 * TABLE_LINE_HEIGHT + TABLE_PAD_Y * 2.0;
     WrappedRow {
         cells: wrapped,
         max_lines,
@@ -88,7 +87,7 @@ pub(crate) fn min_table_start_height(
     headers: &[String],
     rows: &[Vec<String>],
     col_weights: &[f32],
-    fonts: &PdfFontSet,
+    faces: &Faces<'_>,
 ) -> f32 {
     let col_count = headers
         .len()
@@ -100,24 +99,10 @@ pub(crate) fn min_table_start_height(
     let header_h = if headers.is_empty() {
         0.0
     } else {
-        wrap_table_row(
-            headers,
-            &widths,
-            PdfFont::SansBold,
-            TABLE_FONT_SIZE,
-            fonts.bytes_for(PdfFont::SansBold),
-        )
-        .height
+        wrap_table_row(headers, &widths, PdfFont::SansBold, faces).height
     };
     let first_row_h = rows.first().map_or(0.0, |r| {
-        wrap_table_row(
-            r,
-            &widths,
-            PdfFont::Sans,
-            TABLE_FONT_SIZE,
-            fonts.bytes_for(PdfFont::Sans),
-        )
-        .height
+        wrap_table_row(r, &widths, PdfFont::Sans, faces).height
     });
     start_height(header_h, first_row_h, content_h)
 }
@@ -191,27 +176,16 @@ impl Paginator<'_> {
             return;
         }
         let widths = compute_col_widths(self.cw, col_count, col_weights);
-        let bold_ttf = self.fonts.bytes_for(PdfFont::SansBold);
-        let sans_ttf = self.fonts.bytes_for(PdfFont::Sans);
-        let header_wrapped = (!headers.is_empty()).then(|| {
-            wrap_table_row(
-                headers,
-                &widths,
-                PdfFont::SansBold,
-                TABLE_FONT_SIZE,
-                bold_ttf,
-            )
-        });
+        let header_wrapped = (!headers.is_empty())
+            .then(|| wrap_table_row(headers, &widths, PdfFont::SansBold, &self.faces));
         let wrapped_rows: Vec<WrappedRow> = rows
             .iter()
-            .map(|r| wrap_table_row(r, &widths, PdfFont::Sans, TABLE_FONT_SIZE, sans_ttf))
+            .map(|r| wrap_table_row(r, &widths, PdfFont::Sans, &self.faces))
             .collect();
 
         let header_h = header_wrapped.as_ref().map_or(0.0, |h| h.height);
         let first = wrapped_rows.first().map_or(0.0, |row| row.height);
-        if self.page_has_content()
-            && self.remaining() + 1e-3 < start_height(header_h, first, self.ch)
-        {
+        if self.may_move() && !self.fits(start_height(header_h, first, self.ch)) {
             self.new_page();
         }
 
@@ -225,10 +199,10 @@ impl Paginator<'_> {
         }
         let fresh_capacity = self.ch - repeat.map_or(0., |h| h.height);
         for (index, row) in wrapped_rows.iter().enumerate() {
-            if row.height > self.remaining() + 1e-3
+            if !self.fits(row.height)
                 && row.height <= fresh_capacity + 1e-3
                 && (index > 0 || header_wrapped.is_none())
-                && self.page_has_content()
+                && self.may_move()
             {
                 self.start_table_page(&widths, repeat);
             }
@@ -266,7 +240,7 @@ impl Paginator<'_> {
         let fill = header.then_some(TABLE_HEADER_BG);
         let mut start = 0;
         while start < row.max_lines {
-            if self.remaining() + 1e-3 < ONE_LINE {
+            if !self.fits(ONE_LINE) {
                 self.start_table_page(widths, repeat);
             }
             let capacity = ((self.remaining() - 2. * TABLE_PAD_Y + 1e-3) / TABLE_LINE_HEIGHT)

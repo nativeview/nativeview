@@ -32,3 +32,13 @@ if(TARGET nv_print_gtk)
     endif()
   endif()
 endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+  enable_testing()
+  nv_add_module_test(nv_print_rules_test
+    SOURCES cxx/tests/rules.cpp
+    LIBS nv::print_cxx
+  )
+  target_compile_definitions(nv_print_rules_test PRIVATE
+    NV_PRINT_VECTORS="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/validation.tsv")
+endif()

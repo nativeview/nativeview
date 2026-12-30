@@ -11,8 +11,8 @@ pub use memory::{MemoryPrint, PrintJobKind, RecordedPrintJob};
 pub use spec::*;
 pub use validate::{
     format_css_page_rule, parse_page_ranges, resolve_paper_dimensions_pt, validate_html,
-    validate_margins, validate_options, validate_pdf_bytes, PageRange, MAX_HTML_BYTES,
-    MAX_PAGE_PT, MAX_PDF_BYTES, MIN_PAGE_PT,
+    validate_margins, validate_options, validate_pdf_bytes, PageRange, MAX_COPIES, MAX_HTML_BYTES,
+    MAX_MARGIN_PT, MAX_PAGE_PT, MAX_PDF_BYTES, MIN_PAGE_PT,
 };
 
 impl PageMargins {

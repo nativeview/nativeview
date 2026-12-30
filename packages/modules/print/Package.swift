@@ -28,6 +28,11 @@ let package = Package(
             ],
             path: "apple/Sources/NativeViewPrintApple"
         ),
+        .testTarget(
+            name: "NativeViewPrintAppleTests",
+            dependencies: ["NativeViewPrintApple"],
+            path: "apple/Tests/NativeViewPrintAppleTests"
+        ),
     ],
     swiftLanguageModes: [.v6]
 )

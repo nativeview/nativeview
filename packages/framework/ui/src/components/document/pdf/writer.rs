@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 
 use super::super::types::{PageSpec, PaginatedDocument, PaginatedPage, PdfFont, page_size};
 use super::encode::{encode_pdf_text_string, flate_compress};
-use super::image::{EncodedPdfImage, PdfImageRegistry};
-use super::stream::{PageStream, ResolvedSubsets, build_page_stream};
+use super::image::{ImageObject, PdfImageRegistry};
+use super::stream::{PageStream, Subsets, build_page_stream};
 use super::subset::EmbeddedFontSubset;
 
 struct PdfObjBuf {
@@ -31,30 +31,28 @@ impl PdfObjBuf {
         id
     }
 
-    fn write_obj(&mut self, id: usize, body: &[u8]) {
+    fn begin_obj(&mut self, id: usize) {
         if let Some(slot) = self.offsets.get_mut(id) {
             *slot = self.out.len();
         }
-        let header = format!("{id} 0 obj\n");
-        self.out.extend_from_slice(header.as_bytes());
+        self.out
+            .extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+    }
+
+    fn write_obj(&mut self, id: usize, body: &[u8]) {
+        self.begin_obj(id);
         self.out.extend_from_slice(body);
-        if !body.ends_with(b"\n") {
-            self.out.push(b'\n');
-        }
-        self.out.extend_from_slice(b"endobj\n");
+        self.out.extend_from_slice(b"\nendobj\n");
     }
 
     fn write_stream(&mut self, id: usize, dict_inner: &str, data: &[u8]) {
-        let mut body = Vec::with_capacity(dict_inner.len() + data.len() + 48);
-        let head = if dict_inner.is_empty() {
-            format!("<< /Length {} >>\nstream\n", data.len())
-        } else {
-            format!("<< {dict_inner} /Length {} >>\nstream\n", data.len())
-        };
-        body.extend_from_slice(head.as_bytes());
-        body.extend_from_slice(data);
-        body.extend_from_slice(b"\nendstream");
-        self.write_obj(id, &body);
+        self.begin_obj(id);
+        let gap = if dict_inner.is_empty() { "" } else { " " };
+        let head = format!("<< {dict_inner}{gap}/Length {} >>\nstream\n", data.len());
+        self.out.reserve(head.len() + data.len() + 32);
+        self.out.extend_from_slice(head.as_bytes());
+        self.out.extend_from_slice(data);
+        self.out.extend_from_slice(b"\nendstream\nendobj\n");
     }
 
     fn finish(mut self, root_id: usize, info_id: usize) -> Vec<u8> {
@@ -134,7 +132,7 @@ fn write_embedded_type0_font(w: &mut PdfObjBuf, type0_id: usize, sub: &EmbeddedF
     }
 }
 
-fn write_image_xobject(w: &mut PdfObjBuf, img: &EncodedPdfImage) -> usize {
+fn write_image_xobject(w: &mut PdfObjBuf, img: &ImageObject) -> usize {
     let smask_id = img.smask_stream.as_ref().map(|smask| {
         let sid = w.alloc_id();
         let dict = format!(
@@ -149,9 +147,14 @@ fn write_image_xobject(w: &mut PdfObjBuf, img: &EncodedPdfImage) -> usize {
         Some(sid) => format!(" /SMask {sid} 0 R"),
         None => String::new(),
     };
+    let decode = if img.inverted {
+        " /Decode [1 0 1 0 1 0 1 0]"
+    } else {
+        ""
+    };
     let dict = format!(
-        "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} /BitsPerComponent {} /Filter {}{smask_ref}",
-        img.width, img.height, img.color_space, img.bits_per_component, img.filter
+        "/Type /XObject /Subtype /Image /Width {} /Height {} /ColorSpace {} /BitsPerComponent 8 /Filter {}{decode}{smask_ref}",
+        img.width, img.height, img.color_space, img.filter
     );
     w.write_stream(img_id, &dict, &img.stream);
     img_id
@@ -159,7 +162,7 @@ fn write_image_xobject(w: &mut PdfObjBuf, img: &EncodedPdfImage) -> usize {
 
 pub(crate) fn write_pdf_document(
     doc: &PaginatedDocument,
-    subsets: &ResolvedSubsets,
+    subsets: &Subsets,
     compress_content_streams: bool,
 ) -> Vec<u8> {
     let fallback_page;
@@ -221,7 +224,7 @@ pub(crate) fn write_pdf_document(
         (f3_id, PdfFont::Mono, "Courier"),
     ];
     for (slot_id, role, fallback_name) in font_slots {
-        if let Some(sub) = subsets.for_font(role) {
+        if let Some(sub) = subsets.get(role) {
             write_embedded_type0_font(&mut w, slot_id, sub);
         } else {
             write_standard_font(&mut w, slot_id, fallback_name);

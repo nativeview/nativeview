@@ -16,7 +16,7 @@ pub(super) fn decode(data: &[u8]) -> Option<(RgbaFrame, bool)> {
     let mut alpha = false;
     let mut pixels = false;
     let mut pixels_done = false;
-    loop {
+    let end = loop {
         let (size, tail) = rest.split_first_chunk::<4>()?;
         let (tag, tail) = tail.split_first_chunk::<4>()?;
         let len = u32::from_be_bytes(*size) as usize;
@@ -46,12 +46,13 @@ pub(super) fn decode(data: &[u8]) -> Option<(RgbaFrame, bool)> {
                 }
             }
             b"IDAT" if !pixels_done => pixels = true,
-            b"IEND" if len == 0 && pixels && rest.is_empty() => break,
+            // Whatever follows the end chunk is not part of the image.
+            b"IEND" if len == 0 && pixels => break data.len() - rest.len(),
             b"tRNS" => return None,
             _ if tag[0].is_ascii_lowercase() => {}
             _ => return None,
         }
-    }
-    let frame = decode_png(data, LIMITS).ok()?;
+    };
+    let frame = decode_png(&data[..end], LIMITS).ok()?;
     Some((frame, matches!(color, 0 | 4)))
 }

@@ -4,31 +4,18 @@
 use std::fmt::Write as _;
 
 use super::super::types::{
-    MAX_FONT_PT, MAX_PAGE_PT, PagePrimitive, PageTextAlign, PaginatedPage, PdfFont, finite_non_neg,
+    ByFont, MAX_FONT_PT, MAX_PAGE_PT, PagePrimitive, PageTextAlign, PaginatedPage, finite_non_neg,
     page_size,
 };
-use super::super::wrap::estimate_text_width;
+use super::super::winansi::{printed_width, win_ansi};
 use super::encode::{
     MIN_OPERAND, clamp_pdf, clamp_pdf_pos, encode_hex_u16, encode_pdf_string, rgb_triplet,
 };
 use super::image::PdfImageRegistry;
 use super::subset::EmbeddedFontSubset;
 
-pub(crate) struct ResolvedSubsets {
-    pub(crate) sans: Option<EmbeddedFontSubset>,
-    pub(crate) sans_bold: Option<EmbeddedFontSubset>,
-    pub(crate) mono: Option<EmbeddedFontSubset>,
-}
-
-impl ResolvedSubsets {
-    pub(crate) fn for_font(&self, font: PdfFont) -> Option<&EmbeddedFontSubset> {
-        match font {
-            PdfFont::Sans => self.sans.as_ref(),
-            PdfFont::SansBold => self.sans_bold.as_ref(),
-            PdfFont::Mono => self.mono.as_ref(),
-        }
-    }
-}
+/// The embedded font of every role that has one. The others print in their built-in font.
+pub(crate) type Subsets = ByFont<Option<EmbeddedFontSubset>>;
 
 pub(crate) struct PageStream {
     pub(crate) bytes: Vec<u8>,
@@ -65,7 +52,7 @@ fn extent(width: f32, height: f32) -> Option<(f32, f32)> {
 
 pub(crate) fn build_page_stream(
     page: &PaginatedPage,
-    subsets: &ResolvedSubsets,
+    subsets: &Subsets,
     images: &mut PdfImageRegistry,
 ) -> PageStream {
     let mut s: Vec<u8> = Vec::with_capacity(page.primitives.len() * 48);
@@ -159,10 +146,10 @@ pub(crate) fn build_page_stream(
                 ensure_alpha(color.a, &mut current_alpha, &mut alphas, &mut s, &mut tmp);
                 let fs = clamp_pdf_pos(*font_size, 10.5, MAX_FONT_PT);
                 let box_w = clamp_pdf(finite_non_neg(*width, 0.0));
-                let subset = subsets.for_font(*font);
+                let subset = subsets.get(*font).as_ref();
                 let text_w = clamp_pdf(match subset {
                     Some(sub) => sub.measure_text_width(text, fs),
-                    None => estimate_text_width(text, *font, fs),
+                    None => printed_width(text, *font, fs),
                 });
                 let base_x = clamp_pdf(*x);
                 let px = clamp_pdf(match align {
@@ -183,7 +170,7 @@ pub(crate) fn build_page_stream(
                     let cids = sub.encode_text_cids(text);
                     encode_hex_u16(&cids, &mut s);
                 } else {
-                    encode_pdf_string(text, &mut s);
+                    encode_pdf_string(win_ansi(text), &mut s);
                 }
                 s.extend_from_slice(b" Tj ET\n");
             }
@@ -197,7 +184,7 @@ pub(crate) fn build_page_stream(
                 let Some((rw, rh)) = extent(*width, *height) else {
                     continue;
                 };
-                let Some(im_idx) = images.insert(image) else {
+                let Some((im_idx, orientation)) = images.insert(image) else {
                     continue;
                 };
                 if !image_ids.contains(&im_idx) {
@@ -206,11 +193,13 @@ pub(crate) fn build_page_stream(
                 ensure_alpha(255, &mut current_alpha, &mut alphas, &mut s, &mut tmp);
                 let rx = clamp_pdf(*x);
                 let ry = clamp_pdf(ph - clamp_pdf(*y) - rh);
+                let [a, b, c, d, e, f] = orientation.matrix(rx, ry, rw, rh);
                 tmp.clear();
-                let _ = writeln!(
-                    tmp,
-                    "q {rw:.2} 0 0 {rh:.2} {rx:.2} {ry:.2} cm /Im{im_idx} Do Q"
-                );
+                let _ = if a == 0. {
+                    writeln!(tmp, "q 0 {b:.2} {c:.2} 0 {e:.2} {f:.2} cm /Im{im_idx} Do Q")
+                } else {
+                    writeln!(tmp, "q {a:.2} 0 0 {d:.2} {e:.2} {f:.2} cm /Im{im_idx} Do Q")
+                };
                 s.extend_from_slice(tmp.as_bytes());
             }
         }

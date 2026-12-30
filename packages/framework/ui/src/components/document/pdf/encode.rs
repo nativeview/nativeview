@@ -1,6 +1,6 @@
-//! Low-level ISO 32000-1 encoding helpers: coordinate clamping, RGB conversion, PDF literal
-//! (`WinAnsiEncoding`) and UTF-16BE `/Info` strings, hex glyph strings, deterministic `xxh64`
-//! subset tags, and `FlateDecode` zlib compression.
+//! Low-level ISO 32000-1 encoding helpers: coordinate clamping, RGB conversion, PDF literal and
+//! UTF-16BE `/Info` strings, hex glyph strings, deterministic `xxh64` subset tags, and
+//! `FlateDecode` zlib compression.
 
 use std::io::Write as _;
 
@@ -40,7 +40,7 @@ pub(crate) fn rgb_triplet(c: ColorRgba) -> (f32, f32, f32) {
 pub(crate) fn encode_pdf_text_string(s: &str, out: &mut Vec<u8>) {
     let is_plain_ascii = s.bytes().all(|b| (0x20..=0x7E).contains(&b));
     if is_plain_ascii {
-        encode_pdf_string(s, out);
+        encode_pdf_string(s.bytes(), out);
         return;
     }
     out.extend_from_slice(b"<FEFF");
@@ -56,76 +56,24 @@ pub(crate) fn encode_pdf_text_string(s: &str, out: &mut Vec<u8>) {
     out.push(b'>');
 }
 
-/// Encodes `s` as a PDF literal string using full Windows-1252 `WinAnsiEncoding` and
-/// `\` / `(` / `)` escaping.
-pub(crate) fn encode_pdf_string(s: &str, out: &mut Vec<u8>) {
+/// Writes one-byte character codes as a PDF literal string `(...)`.
+pub(crate) fn encode_pdf_string(codes: impl IntoIterator<Item = u8>, out: &mut Vec<u8>) {
     out.push(b'(');
-    for ch in s.chars() {
-        let byte: u8 = match ch {
-            '\\' => {
-                out.extend_from_slice(b"\\\\");
-                continue;
-            }
-            '(' => {
-                out.extend_from_slice(b"\\(");
-                continue;
-            }
-            ')' => {
-                out.extend_from_slice(b"\\)");
-                continue;
-            }
-            '\n' | '\r' | '\t' | '\x08' | '\x0c' => {
-                out.push(b'\\');
-                out.push(match ch {
-                    '\n' => b'n',
-                    '\r' => b'r',
-                    '\t' => b't',
-                    '\x08' => b'b',
-                    _ => b'f',
-                });
-                continue;
-            }
-            '\u{20AC}' => 0x80,
-            '\u{201A}' => 0x82,
-            '\u{0192}' => 0x83,
-            '\u{201E}' => 0x84,
-            '\u{2026}' => 0x85,
-            '\u{2020}' => 0x86,
-            '\u{2021}' => 0x87,
-            '\u{02C6}' => 0x88,
-            '\u{2030}' => 0x89,
-            '\u{0160}' => 0x8A,
-            '\u{2039}' => 0x8B,
-            '\u{0152}' => 0x8C,
-            '\u{017D}' => 0x8E,
-            '\u{2018}' => 0x91,
-            '\u{2019}' => 0x92,
-            '\u{201C}' => 0x93,
-            '\u{201D}' => 0x94,
-            '\u{2022}' => 0x95,
-            '\u{2013}' => 0x96,
-            '\u{2014}' => 0x97,
-            '\u{02DC}' => 0x98,
-            '\u{2122}' => 0x99,
-            '\u{0161}' => 0x9A,
-            '\u{203A}' => 0x9B,
-            '\u{0153}' => 0x9C,
-            '\u{017E}' => 0x9E,
-            '\u{0178}' => 0x9F,
-            c if (0x20..=0x7E).contains(&(c as u32)) => c as u8,
-            c if (0xA0..=0xFF).contains(&(c as u32)) => c as u8,
-            _ => b'?',
-        };
-        if byte >= 0x80 {
-            let oct = [
+    for code in codes {
+        match code {
+            b'\\' | b'(' | b')' => out.extend([b'\\', code]),
+            b'\n' => out.extend(b"\\n"),
+            b'\r' => out.extend(b"\\r"),
+            b'\t' => out.extend(b"\\t"),
+            0x08 => out.extend(b"\\b"),
+            0x0c => out.extend(b"\\f"),
+            0x80.. => out.extend([
                 b'\\',
-                b'0' + ((byte >> 6) & 0x7),
-                b'0' + ((byte >> 3) & 0x7),
-                b'0' + (byte & 0x7),
-            ];
-            out.extend_from_slice(&oct);
-        } else {
-            out.push(byte);
+                b'0' + (code >> 6),
+                b'0' + ((code >> 3) & 7),
+                b'0' + (code & 7),
+            ]),
+            _ => out.push(code),
         }
     }
     out.push(b')');

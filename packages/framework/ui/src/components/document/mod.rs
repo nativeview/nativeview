@@ -4,11 +4,14 @@
 //! [`export_pdf_with_options`], [`export_document_pdf`], [`export_document_pdf_with_options`],
 //! [`PdfExportOptions`], [`PdfFontSet`], [`PdfImage`], [`PdfImageFormat`], [`PrintPreview`]).
 
+mod callout;
+mod chars;
 pub mod layout;
 pub mod pdf;
 pub mod preview;
 mod table;
 pub mod types;
+mod winansi;
 pub mod wrap;
 
 pub use layout::{paginate_document, paginate_document_with_fonts};

@@ -4,12 +4,8 @@
 //! pages fallback), and interactive `PrintPreview` + Web SSR.
 
 mod advanced;
+mod support;
 
-use std::io::Read as _;
-
-use flate2::read::ZlibDecoder;
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
 use nativeview_abi::{
     ColorRgba, EventBatchBuf, EventFlags, FrameId, InteractionEvent, SurfaceId, TimestampUs,
 };
@@ -22,6 +18,8 @@ use nativeview_ui::{
     PdfExportOptions, PdfFont, PdfFontSet, PdfImage, PrintPreview, ThemeProvider,
 };
 use nativeview_view::ReactiveSurface;
+
+use support::{assemble_sfnt, assert_valid_pdf_xref, extract_streams, Png};
 
 #[test]
 fn pagination_enforces_widows_orphans_keep_with_next_splitting_and_code_indentation() {
@@ -367,46 +365,6 @@ fn print_preview_navigates_pages_keyboard_zoom_alignment_and_empty_doc_ssr() {
     assert!(!empty_html.contains(" — No pages"));
 }
 
-fn assert_valid_pdf_xref(bytes: &[u8]) -> usize {
-    assert!(bytes.starts_with(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n") && bytes.ends_with(b"%%EOF\n"));
-    let marker = b"startxref\n";
-    let startxref_pos = bytes.windows(marker.len()).rposition(|w| w == marker).expect("startxref");
-    let after = std::str::from_utf8(&bytes[startxref_pos + marker.len()..]).expect("ascii trailer");
-    let xref_off: usize = after.lines().next().unwrap().trim().parse().expect("xref offset");
-    assert_eq!(&bytes[xref_off..xref_off + 5], b"xref\n");
-    let mut lines = std::str::from_utf8(&bytes[xref_off..startxref_pos]).expect("ascii xref").lines();
-    assert_eq!(lines.next(), Some("xref"));
-    let total_objs: usize = lines.next().expect("hdr").split_whitespace().nth(1).unwrap().parse().unwrap();
-    assert_eq!(lines.next(), Some("0000000000 65535 f "));
-    for obj_id in 1..total_objs {
-        let off: usize = lines.next().expect("entry")[..10].parse().expect("offset");
-        let expected = format!("{obj_id} 0 obj\n");
-        assert_eq!(&bytes[off..off + expected.len()], expected.as_bytes(), "xref mismatch obj {obj_id}");
-    }
-    total_objs
-}
-
-fn extract_obj_streams(bytes: &[u8]) -> Vec<(String, Vec<u8>)> {
-    let (mut out, mut pos) = (Vec::new(), 0usize);
-    while let Some(rel) = bytes[pos..].windows(8).position(|w| w == b"\nstream\n") {
-        let dict_start = bytes[..pos + rel].windows(2).rposition(|w| w == b"<<").unwrap_or(pos);
-        let dict = String::from_utf8_lossy(&bytes[dict_start..pos + rel]).into_owned();
-        let data_start = pos + rel + 8;
-        let end_rel = bytes[data_start..].windows(10).position(|w| w == b"\nendstream").expect("endstream");
-        let raw = &bytes[data_start..data_start + end_rel];
-        let payload = if dict.contains("/FlateDecode") {
-            let mut buf = Vec::new();
-            ZlibDecoder::new(raw).read_to_end(&mut buf).expect("valid zlib stream");
-            buf
-        } else {
-            raw.to_vec()
-        };
-        out.push((dict, payload));
-        pos = data_start + end_rel + 10;
-    }
-    out
-}
-
 fn build_synthetic_unicode_ttf() -> Vec<u8> {
     use std::collections::BTreeMap;
     // Glyphs: 0=.notdef, 1='A', 2='e', 3=acute, 4='é' (composite 2+3), 5='日', 6='本', 7='🚀', 8=unused
@@ -471,47 +429,7 @@ fn build_synthetic_unicode_ttf() -> Vec<u8> {
         (*b"cmap", cmap), (*b"glyf", glyf), (*b"head", head), (*b"hhea", hhea),
         (*b"hmtx", hmtx), (*b"loca", loca), (*b"maxp", maxp), (*b"post", post),
     ]);
-    let mut out = Vec::new();
-    out.extend_from_slice(&0x0001_0000u32.to_be_bytes());
-    for v in [tables.len() as u16, 128, 3, 0] { out.extend_from_slice(&v.to_be_bytes()); }
-    let mut off = 12 + tables.len() * 16;
-    for (tag, data) in &tables {
-        out.extend_from_slice(tag);
-        for v in [0u32, off as u32, data.len() as u32] { out.extend_from_slice(&v.to_be_bytes()); }
-        off += (data.len() + 3) & !3;
-    }
-    for data in tables.values() {
-        out.extend_from_slice(data);
-        while out.len() % 4 != 0 { out.push(0); }
-    }
-    out
-}
-
-fn make_minimal_png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
-    fn push(out: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
-        let mut crc = 0xFFFF_FFFFu32;
-        for &b in kind.iter().chain(payload.iter()) {
-            crc ^= u32::from(b);
-            for _ in 0..8 { crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 }; }
-        }
-        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        out.extend_from_slice(kind);
-        out.extend_from_slice(payload);
-        out.extend_from_slice(&(!crc).to_be_bytes());
-    }
-    let mut png = vec![137, 80, 78, 71, 13, 10, 26, 10];
-    let mut ihdr = Vec::with_capacity(13);
-    ihdr.extend_from_slice(&width.to_be_bytes());
-    ihdr.extend_from_slice(&height.to_be_bytes());
-    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
-    push(&mut png, b"IHDR", &ihdr);
-    let mut raw = Vec::new();
-    for row in rgba.chunks_exact((width as usize) * 4) { raw.push(0); raw.extend_from_slice(row); }
-    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
-    std::io::Write::write_all(&mut enc, &raw).unwrap();
-    push(&mut png, b"IDAT", &enc.finish().unwrap());
-    push(&mut png, b"IEND", &[]);
-    png
+    assemble_sfnt(&tables)
 }
 
 #[test]
@@ -537,7 +455,7 @@ fn pdf_unicode_truetype_subsetting_emits_type0_cidfonttype2_tounicode_widths_and
 
     // Inspect decoded streams: verify /ToUnicode maps CJK + diacritic + emoji surrogate pair
     // and /FontFile2 parses as a valid subsetted TrueType font with composite components intact!
-    let streams = extract_obj_streams(&pdf);
+    let streams = extract_streams(&pdf);
     let tounicode = streams
         .iter()
         .find_map(|(_, data)| {
@@ -592,8 +510,9 @@ fn pdf_embedded_image_xobjects_jpeg_png_rgba_smask_dedup_and_corrupt_resilience(
     assert_eq!(jpeg_img.dimensions(), Some((4, 2)));
 
     // 2x1 RGBA PNG with 50% translucent pixel -> emits /FlateDecode + /SMask
-    let png_rgba = vec![255, 0, 0, 255, 0, 128, 255, 128];
-    let png_img = PdfImage::png(make_minimal_png_rgba(2, 1, &png_rgba));
+    let scanlines = [0, 255, 0, 0, 255, 0, 128, 255, 128];
+    let png = Png { size: (2, 1), depth: 8, color_type: 6, scanlines: &scanlines, ..Png::default() };
+    let png_img = PdfImage::png(png.build());
     assert_eq!(png_img.dimensions(), Some((2, 1)));
 
     // Opaque raw RGBA -> should NOT emit an extra /SMask!

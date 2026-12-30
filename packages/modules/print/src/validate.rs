@@ -1,5 +1,9 @@
 //! Shared validation, paper-size geometry, page-range parsing, and CSS `@page` formatting for
 //! [`crate::PrintOptions`] across all native and web hosts.
+//!
+//! A host is also called straight from its own language, so each one carries these rules
+//! (`web/js/host.js`, `Rules.swift`, `Rules.kt`, `rules.hpp`). All of them replay
+//! `tests/fixtures/validation.tsv`: a rule that changes here changes there too.
 
 use std::fmt::Write as _;
 
@@ -15,6 +19,10 @@ pub const MAX_HTML_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_PAGE_PT: f64 = 14_400.0;
 /// Minimum supported page dimension in typographic points (1 in).
 pub const MIN_PAGE_PT: f64 = 72.0;
+/// Maximum supported page margin in typographic points (45 % of [`MAX_PAGE_PT`]).
+pub const MAX_MARGIN_PT: f64 = 6_480.0;
+/// Maximum supported copy count.
+pub const MAX_COPIES: u32 = 999;
 
 /// Inclusive 1-based page range (`start <= end`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,7 +61,7 @@ pub fn resolve_paper_dimensions_pt(
 }
 
 fn page_number(value: &str) -> Result<u32, NvModStatus> {
-    let digits = value.trim();
+    let digits = value.trim_ascii();
     if !digits.bytes().all(|b| b.is_ascii_digit()) {
         return Err(NvModStatus::InvalidArg);
     }
@@ -65,7 +73,7 @@ fn page_number(value: &str) -> Result<u32, NvModStatus> {
 }
 
 fn page_ranges(raw: &str) -> impl Iterator<Item = Result<PageRange, NvModStatus>> + '_ {
-    let raw = raw.trim();
+    let raw = raw.trim_ascii();
     raw.split(',')
         .filter(move |_| !raw.is_empty())
         .map(|token| {
@@ -89,7 +97,7 @@ pub fn parse_page_ranges(raw: &str) -> Result<Vec<PageRange>, NvModStatus> {
     page_ranges(raw).collect()
 }
 
-/// Validates [`PageMargins`] ensuring all four insets are finite and non-negative.
+/// Validates [`PageMargins`] ensuring all four insets are finite and within `0..=`[`MAX_MARGIN_PT`].
 pub fn validate_margins(margins: &PageMargins) -> Result<(), NvModStatus> {
     let vals = [
         margins.top_pt,
@@ -97,10 +105,7 @@ pub fn validate_margins(margins: &PageMargins) -> Result<(), NvModStatus> {
         margins.bottom_pt,
         margins.left_pt,
     ];
-    if vals
-        .iter()
-        .all(|v| v.is_finite() && *v >= 0.0 && *v <= MAX_PAGE_PT * 0.45)
-    {
+    if vals.iter().all(|v| (0.0..=MAX_MARGIN_PT).contains(v)) {
         Ok(())
     } else {
         Err(NvModStatus::InvalidArg)
@@ -109,7 +114,7 @@ pub fn validate_margins(margins: &PageMargins) -> Result<(), NvModStatus> {
 
 /// Validates [`PrintOptions`] before dispatching to a print provider.
 pub fn validate_options(options: &PrintOptions) -> Result<(f64, f64), NvModStatus> {
-    if options.copies == 0 || options.copies > 999 {
+    if !(1..=MAX_COPIES).contains(&options.copies) {
         return Err(NvModStatus::InvalidArg);
     }
     validate_margins(&options.margins)?;
@@ -130,12 +135,19 @@ pub fn validate_options(options: &PrintOptions) -> Result<(f64, f64), NvModStatu
     Ok(dims)
 }
 
-/// Checks the payload bound and PDF version line. The print provider parses the document body.
+/// Checks the payload bound and the PDF version, which a line end, a space or a comment ends. The
+/// print provider parses the document body.
 pub fn validate_pdf_bytes(pdf_bytes: &[u8]) -> Result<(), NvModStatus> {
     if pdf_bytes.len() <= MAX_PDF_BYTES
         && matches!(
             pdf_bytes.strip_prefix(b"%PDF-"),
-            Some([b'0'..=b'9', b'.', b'0'..=b'9', b'\n' | b'\r', ..])
+            Some([
+                b'0'..=b'9',
+                b'.',
+                b'0'..=b'9',
+                b'\t' | b'\n' | b'\r' | b' ' | b'%',
+                ..
+            ])
         )
     {
         Ok(())
@@ -144,9 +156,9 @@ pub fn validate_pdf_bytes(pdf_bytes: &[u8]) -> Result<(), NvModStatus> {
     }
 }
 
-/// Validates HTML markup payload: non-empty (not whitespace-only) and within [`MAX_HTML_BYTES`].
+/// Validates HTML markup payload: more than the whitespace of HTML, and within [`MAX_HTML_BYTES`].
 pub fn validate_html(html: &str) -> Result<(), NvModStatus> {
-    if html.trim().is_empty() || html.len() > MAX_HTML_BYTES {
+    if html.trim_ascii().is_empty() || html.len() > MAX_HTML_BYTES {
         return Err(NvModStatus::InvalidArg);
     }
     Ok(())

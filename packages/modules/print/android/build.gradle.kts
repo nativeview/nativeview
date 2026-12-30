@@ -27,10 +27,17 @@ android {
     buildFeatures {
         buildConfig = false
     }
+
+    testOptions {
+        unitTests.all { it.useJUnitPlatform() }
+    }
 }
 
 dependencies {
     implementation("androidx.startup:startup-runtime:1.2.0")
     api("io.github.nativeview:nativeview-host-java")
     api("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
+
+    testImplementation("org.junit.jupiter:junit-jupiter:5.14.5")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.14.5")
 }

@@ -1,13 +1,18 @@
-//! JPEG marker validation for DCT passthrough, including multi-scan and progressive frames.
-use nativeview_codec::raster::{RgbaFrame, decode_jpeg};
+//! JPEG markers of a `DCTDecode` passthrough: size, color space, EXIF orientation and the Adobe
+//! marker. The samples are never decoded, so a photo costs neither time nor memory here.
 
-use super::image::{LIMITS, valid_size};
+use super::image::{LIMITS, Orientation};
 
 pub(super) struct Jpeg {
     pub width: u32,
     pub height: u32,
     pub space: &'static str,
-    pub upright: Option<RgbaFrame>,
+    pub orientation: Orientation,
+    /// Adobe's encoders store CMYK as inks missing instead of inks printed.
+    pub inverted: bool,
+    /// Bytes up to and including the end marker. What a camera appends (gain map, video) is not
+    /// part of the picture.
+    pub len: usize,
 }
 
 // Find the next marker without confusing byte stuffing or restart markers with EOI.
@@ -26,6 +31,40 @@ fn scan_end(data: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// The orientation tag in the first directory of a TIFF header.
+fn exif_orientation(tiff: &[u8]) -> Option<Orientation> {
+    let little = match tiff.get(..4)? {
+        b"II\x2a\0" => true,
+        b"MM\0\x2a" => false,
+        _ => return None,
+    };
+    let short = |at: usize| {
+        let bytes = *tiff.get(at..)?.first_chunk::<2>()?;
+        Some(if little {
+            u16::from_le_bytes(bytes)
+        } else {
+            u16::from_be_bytes(bytes)
+        })
+    };
+    let long = |at: usize| {
+        let bytes = *tiff.get(at..)?.first_chunk::<4>()?;
+        Some(if little {
+            u32::from_le_bytes(bytes)
+        } else {
+            u32::from_be_bytes(bytes)
+        })
+    };
+    let directory = usize::try_from(long(4)?).ok()?;
+    let entries = directory.checked_add(2)?;
+    (0..usize::from(short(directory)?))
+        .map(|index| entries.saturating_add(index * 12))
+        // Tag 0x112 holds one value of type SHORT.
+        .find(|&entry| {
+            short(entry) == Some(0x112) && short(entry + 2) == Some(3) && long(entry + 4) == Some(1)
+        })
+        .and_then(|entry| Orientation::new(short(entry + 8)?))
+}
+
 pub(super) fn parse(data: &[u8]) -> Option<Jpeg> {
     if data.len() > LIMITS.max_source_bytes {
         return None;
@@ -33,20 +72,20 @@ pub(super) fn parse(data: &[u8]) -> Option<Jpeg> {
     let mut rest = data.strip_prefix(&[0xff, 0xd8])?;
     let mut frame = None;
     let mut seen = 0u8;
-    let mut exif = false;
+    let mut orientation = Orientation::UPRIGHT;
+    let mut adobe = false;
     let mut quant = false;
     let mut huffman = false;
-    let mut baseline = false;
     let mut ids = [0; 4];
     let mut count = 0usize;
-    loop {
+    let len = loop {
         rest = rest.strip_prefix(&[0xff])?;
         while rest.first() == Some(&0xff) {
             rest = &rest[1..];
         }
         let (&kind, next) = rest.split_first()?;
         if kind == 0xd9 {
-            break;
+            break data.len() - next.len();
         }
         let (size, _) = next.split_first_chunk::<2>()?;
         let len = usize::from(u16::from_be_bytes(*size));
@@ -66,21 +105,19 @@ pub(super) fn parse(data: &[u8]) -> Option<Jpeg> {
                     4 => "/DeviceCMYK",
                     _ => return None,
                 };
-                if !valid_size(w, h) || seg.len() != 6 + 3 * count {
+                let side = 1..=LIMITS.max_dimension;
+                if !side.contains(&w) || !side.contains(&h) || seg.len() != 6 + 3 * count {
                     return None;
                 }
-                baseline = kind == 0xc0 && count != 4;
                 for (i, &[id, sample, table]) in seg[6..].as_chunks::<3>().0.iter().enumerate() {
-                    let (x, y) = (sample >> 4, sample & 15);
                     if ids[..i].contains(&id)
-                        || !(1..=4).contains(&x)
-                        || !(1..=4).contains(&y)
+                        || !(1..=4).contains(&(sample >> 4))
+                        || !(1..=4).contains(&(sample & 15))
                         || table > 3
                     {
                         return None;
                     }
                     ids[i] = id;
-                    baseline &= x <= 2 && y <= 2;
                 }
                 frame = Some((w, h, space));
             }
@@ -98,36 +135,28 @@ pub(super) fn parse(data: &[u8]) -> Option<Jpeg> {
                     scan |= 1 << index;
                 }
                 seen |= scan;
-                baseline &= n == count;
                 rest = scan_end(rest)?;
             }
-            0xe1 => exif |= seg.starts_with(b"Exif\0\0"),
+            0xe1 if orientation == Orientation::UPRIGHT => {
+                if let Some(tiff) = seg.strip_prefix(b"Exif\0\0") {
+                    orientation = exif_orientation(tiff).unwrap_or(Orientation::UPRIGHT);
+                }
+            }
+            0xee => adobe |= seg.len() >= 12 && seg.starts_with(b"Adobe"),
             0xdb if seg.len() >= 65 => quant = true,
             0xc4 if seg.len() >= 18 => huffman = true,
             0xdd if seg.len() == 2 => {}
             0xe0..=0xef | 0xfe => {}
             _ => return None,
         }
-    }
-    let (mut width, mut height, space) = frame?;
-    if seen != (1 << count) - 1 {
-        return None;
-    }
-    // SOF0 is the shared decoder's supported subset. Validate entropy as well as markers.
-    // PDF DCTDecode ignores EXIF transforms, so embed the decoder's upright pixels there.
-    let mut upright = None;
-    if baseline {
-        let pixels = decode_jpeg(data, LIMITS).ok()?;
-        if exif {
-            width = pixels.width;
-            height = pixels.height;
-            upright = Some(pixels);
-        }
-    }
-    Some(Jpeg {
+    };
+    let (width, height, space) = frame?;
+    (seen == (1 << count) - 1).then_some(Jpeg {
         width,
         height,
         space,
-        upright,
+        orientation,
+        inverted: adobe && count == 4,
+        len,
     })
 }

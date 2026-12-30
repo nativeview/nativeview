@@ -29,24 +29,33 @@ impl Outline<'_> {
 }
 
 pub(super) struct Outlines<'a> {
-    pub(super) glyf: &'a [u8],
-    pub(super) loca: &'a [u8],
-    pub(super) format: i16,
+    glyf: &'a [u8],
+    loca: &'a [u8],
+    format: i16,
     pub(super) count: u16,
 }
 
 impl<'a> Outlines<'a> {
+    /// Validates the entire offset sequence before references are followed or bytes are copied.
+    pub(super) fn new(glyf: &'a [u8], loca: &'a [u8], format: i16, count: u16) -> Option<Self> {
+        for gid in 0..count {
+            let (start, end) = glyph_range(loca, format, gid)?;
+            if (gid == 0 && start != 0) || end > glyf.len() {
+                return None;
+            }
+        }
+        Some(Self {
+            glyf,
+            loca,
+            format,
+            count,
+        })
+    }
+
     pub(super) fn collect(
         &self,
         ids: impl Iterator<Item = u16>,
     ) -> Option<BTreeMap<u16, Outline<'a>>> {
-        // Validate the entire offset sequence before following references or copying bytes.
-        for gid in 0..self.count {
-            let (start, end) = glyph_range(self.loca, self.format, gid)?;
-            if (gid == 0 && start != 0) || end > self.glyf.len() {
-                return None;
-            }
-        }
         let mut selected = BTreeMap::new();
         for gid in std::iter::once(0).chain(ids) {
             self.visit(gid, &mut selected, 0)?;

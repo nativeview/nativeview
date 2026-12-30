@@ -1,6 +1,9 @@
 use super::*;
 use nativeview_abi::ColorRgba;
 
+mod flow;
+mod text;
+
 fn single(width: f32, height: f32, primitives: Vec<PagePrimitive>) -> PaginatedDocument {
     PaginatedDocument {
         title: "🚀\n".into(),

@@ -209,6 +209,8 @@ pub enum PdfFont {
 }
 
 impl PdfFont {
+    const ALL: [Self; 3] = [Self::Sans, Self::SansBold, Self::Mono];
+
     #[inline]
     pub(crate) const fn pdf_resource_name(self) -> &'static str {
         match self {
@@ -216,6 +218,24 @@ impl PdfFont {
             Self::SansBold => "/F2",
             Self::Mono => "/F3",
         }
+    }
+}
+
+/// One `T` for every [`PdfFont`].
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ByFont<T>([T; 3]);
+
+impl<T> ByFont<T> {
+    pub(crate) fn new(make: impl FnMut(PdfFont) -> T) -> Self {
+        Self(PdfFont::ALL.map(make))
+    }
+
+    pub(crate) fn get(&self, font: PdfFont) -> &T {
+        &self.0[font as usize]
+    }
+
+    pub(crate) fn get_mut(&mut self, font: PdfFont) -> &mut T {
+        &mut self.0[font as usize]
     }
 }
 
@@ -278,7 +298,7 @@ pub enum DocumentBlock {
         /// Automatically re-emit the header row at the top of continuation pages.
         repeat_header: bool,
     },
-    /// Atomic keep-together callout card with left accent bar and soft fill.
+    /// Callout card with left accent bar and soft fill, kept together where a page can hold it.
     Callout {
         /// Callout heading.
         title: String,
@@ -293,7 +313,8 @@ pub enum DocumentBlock {
     Image {
         /// Raster image payload embedded as a PDF Image XObject.
         image: PdfImage,
-        /// Optional display width in points (clamped to content width; `None` fits content width).
+        /// Optional display width in points, fitted into the content box and, below a heading that
+        /// opens the page, into the room the heading leaves.
         width_pt: Option<f32>,
         /// Optional display height in points (`None` preserves the image aspect ratio).
         height_pt: Option<f32>,
