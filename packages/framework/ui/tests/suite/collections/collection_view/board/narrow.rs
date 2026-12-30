@@ -158,6 +158,16 @@ fn another_width_does_not_change_the_stage() {
     board.settle();
     board.go();
     assert_eq!(board.current(), ["p3"]);
+
+    // At the first stage, nobody has scrolled after that either.
+    let mut board = drawn(700.0, deals(), stages(), "en-US", CollectionLook::default());
+    for width in [390.0, 700.0] {
+        board.resize_screen(width, 700.0);
+        board.settle();
+        board.go();
+    }
+    let asked = board.surface.store().try_row::<Scroll>(board.node("deals-lanes")).and_then(|row| row.requested_scroll_x());
+    assert_eq!(asked.unwrap_or_default(), 0.0);
 }
 
 /// They are what tabs are: one stop of the Tab key, and the arrows go from one to the next.

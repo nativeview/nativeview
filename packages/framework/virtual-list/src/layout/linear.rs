@@ -2,7 +2,7 @@
 
 use crate::layout::{
     Axis, InlineDirection, ItemCatalog, NavDirection, PlacedItem, PositioningMode, ScrollAlign,
-    ViewportGeometry, VirtualLayout, VisibleWindow,
+    ViewportGeometry, VirtualLayout, VisibleWindow, align_range_target,
 };
 use crate::px::{Px16, Px16Sum};
 use crate::size_model::SizeModel;
@@ -255,37 +255,18 @@ impl VirtualLayout for LinearLayout {
         viewport_main_px16: Px16,
         current_scroll_px16: Px16Sum,
     ) -> Option<Px16Sum> {
-        let len = sizes.len();
-        if index >= len {
+        if index >= sizes.len() {
             return None;
         }
-        let total = self.total_extent(sizes);
-        let max_scroll = total.saturating_sub_px16(viewport_main_px16);
-        let item_start = self.item_offset(index, sizes);
-        let item_size = sizes.size_of(index);
-        let item_end = item_start.saturating_add_px16(item_size);
-        let vp_end = current_scroll_px16.saturating_add_px16(viewport_main_px16);
-
-        let raw_target = match align {
-            ScrollAlign::Start => item_start,
-            ScrollAlign::End => item_end.saturating_sub_px16(viewport_main_px16),
-            ScrollAlign::Center => {
-                let half_item = Px16Sum(u64::from(item_size.raw()) / 2);
-                let half_vp = Px16Sum(u64::from(viewport_main_px16.raw()) / 2);
-                item_start.saturating_add(half_item).saturating_sub(half_vp)
-            }
-            ScrollAlign::Nearest => {
-                if item_start >= current_scroll_px16 && item_end <= vp_end {
-                    current_scroll_px16
-                } else if item_start < current_scroll_px16 || item_size >= viewport_main_px16 {
-                    item_start
-                } else {
-                    item_end.saturating_sub_px16(viewport_main_px16)
-                }
-            }
-        };
-
-        Some(raw_target.min(max_scroll))
+        Some(align_range_target(
+            self.item_offset(index, sizes),
+            sizes.size_of(index),
+            align,
+            viewport_main_px16,
+            current_scroll_px16,
+            self.total_extent(sizes),
+            (self.config.padding_start_px16, self.config.padding_end_px16),
+        ))
     }
 
     fn navigate(

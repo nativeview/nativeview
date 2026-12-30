@@ -441,7 +441,11 @@ pub trait VirtualLayout {
 
 /// Computes a clamped target scroll offset aligning `[range_start, range_start + range_size)`
 /// within `viewport_main_px16` and `[0, total_extent - viewport_main]`.
+///
+/// `room` is the padding before the first and after the last item. Whoever scrolls to one of these sees it as well, as far
+/// as the item leaves space for it. Without that, a list would stop just before its end.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn align_range_target(
     range_start: Px16Sum,
     range_size: Px16,
@@ -449,14 +453,21 @@ pub(crate) fn align_range_target(
     viewport_main_px16: Px16,
     current_scroll_px16: Px16Sum,
     total_extent_px16: Px16Sum,
+    room: (Px16, Px16),
 ) -> Px16Sum {
     let max_scroll = total_extent_px16.saturating_sub_px16(viewport_main_px16);
     let range_end = range_start.saturating_add_px16(range_size);
     let vp_end = current_scroll_px16.saturating_add_px16(viewport_main_px16);
+    let spare = Px16Sum::from_px16(viewport_main_px16).saturating_sub_px16(range_size);
+    let is_first = range_start <= Px16Sum::from_px16(room.0);
+    let before = if is_first { range_start.min(spare) } else { Px16Sum::ZERO };
+    let is_last = range_end.saturating_add_px16(room.1) >= total_extent_px16;
+    let after = if is_last { spare.saturating_sub(before).min(Px16Sum::from_px16(room.1)) } else { Px16Sum::ZERO };
+    let (start, end) = (range_start.saturating_sub(before), range_end.saturating_add(after));
 
     let raw_target = match align {
-        ScrollAlign::Start => range_start,
-        ScrollAlign::End => range_end.saturating_sub_px16(viewport_main_px16),
+        ScrollAlign::Start => start,
+        ScrollAlign::End => end.saturating_sub_px16(viewport_main_px16),
         ScrollAlign::Center => {
             let half_item = Px16Sum(u64::from(range_size.raw()) / 2);
             let half_vp = Px16Sum(u64::from(viewport_main_px16.raw()) / 2);
@@ -465,12 +476,12 @@ pub(crate) fn align_range_target(
                 .saturating_sub(half_vp)
         }
         ScrollAlign::Nearest => {
-            if range_start >= current_scroll_px16 && range_end <= vp_end {
+            if start >= current_scroll_px16 && end <= vp_end {
                 current_scroll_px16
-            } else if range_start < current_scroll_px16 || range_size >= viewport_main_px16 {
-                range_start
+            } else if start < current_scroll_px16 || range_size >= viewport_main_px16 {
+                start
             } else {
-                range_end.saturating_sub_px16(viewport_main_px16)
+                end.saturating_sub_px16(viewport_main_px16)
             }
         }
     };

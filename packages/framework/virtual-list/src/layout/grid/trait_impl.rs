@@ -266,6 +266,7 @@ impl VirtualLayout for GridLayout {
             viewport_main_px16,
             current_scroll_px16,
             total,
+            (self.config.padding_start_px16, self.config.padding_end_px16),
         ))
     }
 

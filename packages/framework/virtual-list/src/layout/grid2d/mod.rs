@@ -340,6 +340,7 @@ impl Grid2DLayout {
                 eff_vp_w,
                 current_scroll_x_px16,
                 total_adj,
+                (Px16::ZERO, Px16::ZERO),
             )
             .min(self.total_width().saturating_sub_px16(viewport_width_px16))
         };
@@ -360,6 +361,7 @@ impl Grid2DLayout {
                 eff_vp_h,
                 current_scroll_y_px16,
                 total_adj,
+                (Px16::ZERO, Px16::ZERO),
             )
             .min(self.total_height().saturating_sub_px16(viewport_height_px16))
         };

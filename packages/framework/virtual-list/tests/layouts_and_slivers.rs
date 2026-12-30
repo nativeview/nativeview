@@ -2,8 +2,8 @@
 
 use nativeview_virtual_list::{
     Axis, InlineDirection, GridColumns, GridLayout, GridLayoutConfig, IndexCatalog, ItemKey,
-    ItemLoadState, ItemSpanProvider, ItemType, MasonryLayout, MasonryLayoutConfig,
-    MasonryPlacement, NavDirection, PositioningMode, Px16, Px16Sum, SizeModel, ViewportGeometry,
+    ItemLoadState, ItemSpanProvider, ItemType, LinearLayout, LinearLayoutConfig, MasonryLayout, MasonryLayoutConfig,
+    MasonryPlacement, NavDirection, PositioningMode, Px16, Px16Sum, ScrollAlign, SizeModel, ViewportGeometry,
     VirtualLayout,
 };
 
@@ -394,4 +394,67 @@ fn masonry_100k_slicing_matches_brute_force_oracle() {
         let actual: Vec<usize> = out.iter().map(|p| p.index).collect();
         assert_eq!(actual, expected, "oracle mismatch at scroll_px={scroll_px}");
     }
+}
+
+/// Whoever goes to the end of a list sees that it ends there, with the room that it has when nobody has scrolled.
+#[test]
+fn the_first_and_the_last_item_come_with_the_room_beside_them() {
+    use ScrollAlign::{Center, End, Nearest, Start};
+    let px = Px16::from_px_u32;
+    let list = |count: usize| {
+        let config = LinearLayoutConfig {
+            gap_px16: px(10),
+            padding_start_px16: px(16),
+            padding_end_px16: px(24),
+            ..LinearLayoutConfig::default()
+        };
+        (LinearLayout::new(config), SizeModel::new(count, px(50)))
+    };
+    // They are from 16 to 66, 76 to 126, 136 to 186, 196 to 246 and 256 to 306, and it ends at 330.
+    let go = |count: usize, viewport: u32, current: u64, index: usize, align: ScrollAlign| {
+        let (layout, sizes) = list(count);
+        let target = layout.scroll_target_for_index(index, align, &sizes, px(viewport), Px16Sum::from_px_u64(current));
+        target.expect("an item").to_f32()
+    };
+    for (index, current, align, target) in [
+        (0, 100, Start, 0.0),
+        (1, 0, Start, 76.0),
+        (4, 0, End, 210.0),
+        (3, 0, End, 126.0),
+        (4, 0, Start, 210.0),
+        (0, 100, End, 0.0),
+        (0, 210, Center, 0.0),
+        (2, 0, Center, 101.0),
+        (4, 0, Center, 210.0),
+        // It is on the screen, and what is beside it is not.
+        (0, 16, Nearest, 0.0),
+        (4, 186, Nearest, 210.0),
+        (2, 100, Nearest, 100.0),
+        (1, 100, Nearest, 76.0),
+    ] {
+        assert_eq!(go(5, 120, current, index, align), target, "{index} {current} {align:?}");
+    }
+    // The item comes first where there is no space for both, and one that is larger than the window begins at its edge.
+    assert_eq!((go(5, 60, 0, 4, End), go(5, 60, 100, 0, Start)), (256.0, 6.0));
+    assert_eq!((go(5, 40, 0, 4, End), go(5, 40, 100, 0, Start)), (266.0, 16.0));
+    assert_eq!((go(1, 80, 10, 0, Nearest), go(1, 60, 30, 0, Nearest), go(1, 200, 0, 0, End)), (0.0, 6.0, 0.0));
+    // Who asks twice stays there.
+    for (count, viewport, current, index) in
+        (1..4).flat_map(|n| (1..260).step_by(7).flat_map(move |v| (0..200).step_by(13).flat_map(move |c| (0..n).map(move |i| (n, v, c, i)))))
+    {
+        let (layout, sizes) = list(count);
+        let go = |from| layout.scroll_target_for_index(index, Nearest, &sizes, px(viewport), from).expect("an item");
+        let there = go(Px16Sum::from_px_u64(current));
+        assert_eq!(go(there), there, "{count} {viewport} {current} {index}");
+    }
+
+    let grid = GridLayout::new(GridLayoutConfig {
+        columns: GridColumns::Fixed(2),
+        padding_start_px16: px(16),
+        padding_end_px16: px(24),
+        ..GridLayoutConfig::default()
+    });
+    let sizes = SizeModel::new(6, px(50));
+    let go = |index, align| grid.scroll_target_for_index(index, align, &sizes, px(120), Px16Sum::from_px_u64(30)).map(Px16Sum::to_f32);
+    assert_eq!([(1, Start), (1, Nearest), (4, End), (2, Start)].map(|(at, align)| go(at, align)), [0.0, 0.0, 70.0, 66.0].map(Some));
 }

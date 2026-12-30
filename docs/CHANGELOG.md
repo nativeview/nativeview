@@ -73,6 +73,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 - **Right to left**: tabs, `NavigationSplitView`, `TimeGridScheduleView`, `CellPaintGrid` and `WindowTitlebar` were mirrored twice in an app that sets a `direction` itself. They set the direction of the language on their outermost node now (`use_reading_direction`), and what is in them follows. That also holds for a part in English inside of an app in Arabic.
 - **Layout**: a box with a width, an `aspect_ratio` and a `max_height` keeps its width when it reaches the height, as in browsers.
+- **`VirtualList`** goes all the way to its start and its end: the first and the last item come with the padding beside them.
 - **Dragging** no longer makes the whole page scrollable. What only screen readers say stands in the first corner of the page (`nativeview_primitives::live_region`), and what interrupts them is an alert.
 - **Headings on the web** that have no size look like the text around them, as on other platforms. In the documentation, links in texts have their color and their underline again.
 
