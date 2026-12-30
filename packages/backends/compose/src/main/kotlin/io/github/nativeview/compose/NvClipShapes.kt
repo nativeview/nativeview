@@ -217,7 +217,8 @@ internal fun Modifier.nvClickable(
     }
 }
 
-internal fun KeyEvent.isActivationKey(): Boolean = key == Key.Enter || key == Key.NumPadEnter || key == Key.Spacebar
+internal fun KeyEvent.isActivationKey(): Boolean =
+    key == Key.Enter || key == Key.NumPadEnter || key == Key.Spacebar || key == Key.DirectionCenter
 
 /** Keyboard default for controls without a Compose clickable, including role-only controls. */
 @Composable

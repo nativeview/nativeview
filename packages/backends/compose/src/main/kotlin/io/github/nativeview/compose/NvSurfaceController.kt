@@ -106,6 +106,7 @@ class NvSurfaceController(
         host.setFrameListener { reader, resources ->
             if (scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch) resetOverlayFocus()
             val focusedBefore = focusedNodeId
+            val previous = if (focusedBefore != 0 && focusedBefore != activeTextInputNodeId) scene[focusedBefore] else null
             NvSceneCapture.capture(reader, resources, scene, components); sticky.syncScene(reader)
             val frame = ++framesSettled
             overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
@@ -115,6 +116,7 @@ class NvSurfaceController(
                 // surviving control in a hardware-keyboard window.
                 val native = focusHolder.nativeNode
                 if (native != 0 && !OverlayFocusRestore.takesFocus(reader, native)) focusHolder.take()
+                else if (previous != null) focusHolder.prepareChange(previous, scene[native])
             }
         }
         host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost); onAfterFrame?.invoke() }
@@ -274,13 +276,8 @@ class NvSurfaceController(
 
     /** The native focus of a component changed. The app hears of a move once, also of one that began here. */
     fun focusChanged(nodeId: Int, focused: Boolean) {
-        if (focused) {
-            focusHolder.nativeNode = nodeId
-            setFocusedNode(nodeId)
-        } else {
-            if (focusHolder.nativeNode == nodeId) focusHolder.nativeNode = 0
-            if (focusedNodeId == nodeId) setFocusedNode(0)
-        }
+        if (!focusHolder.report(nodeId, focused, focusedNodeId)) return
+        if (focused) setFocusedNode(nodeId) else if (focusedNodeId == nodeId) setFocusedNode(0)
     }
 
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0, flags: Int = 0): Int =

@@ -35,6 +35,7 @@ android {
     sourceSets.getByName("androidTest").kotlin.srcDir("src/test/shared")
 
     testOptions {
+        targetSdk = 36
         unitTests {
             isReturnDefaultValues = true
             isIncludeAndroidResources = true

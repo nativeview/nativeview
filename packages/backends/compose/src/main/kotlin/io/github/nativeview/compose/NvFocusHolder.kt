@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -27,18 +28,36 @@ import androidx.compose.ui.platform.LocalInputModeManager
 class NvFocusHolder internal constructor() {
     internal val requester = FocusRequester()
     internal val targets = IntObjectSparseMap<FocusRequester>()
-    internal var nativeNode = 0
+    internal var nativeNode by mutableIntStateOf(0)
     private var moving = false
 
     internal fun moveTo(id: Int) {
         if (id == nativeNode || isTaking || moving) return
         moving = true
         try {
-            val target = targets.get(id)
-            if (target == null) take() else target.requestFocus()
+            targets.get(id)?.requestFocus()
+            // Clickables can refuse the focus in touch mode. A previous editor must lose
+            // its input connection even if the new engine target has no native receiver.
+            if (nativeNode != id) take()
         } finally {
             moving = false
         }
+    }
+
+    /** During a native target replacement Compose may briefly give focus to its first
+     * control. Preserve the engine owner until that frame is applied, then reconcile the
+     * actual receiver. A label-only update leaves both focus and any held key untouched. */
+    internal var updating by mutableIntStateOf(0)
+
+    internal fun prepareChange(previous: NvNode, current: NvNode?) {
+        if (previous.id == nativeNode && (previous.pressable != current?.pressable || previous.component != current.component)) {
+            updating = nativeNode
+        }
+    }
+
+    internal fun report(id: Int, focused: Boolean, owner: Int): Boolean {
+        if (focused) nativeNode = id else if (nativeNode == id) nativeNode = 0
+        return !isTaking && (updating == 0 || updating != owner)
     }
 
     /** People never move here: only [take] does. */
@@ -77,10 +96,16 @@ class NvFocusHolder internal constructor() {
 internal fun NvSurfaceFocus(controller: NvSurfaceController) {
     val id = controller.focusedNodeId
     val modal = controller.scene.topmostModal
-    LaunchedEffect(controller, id, modal, controller.scene.sceneEpoch, LocalInputModeManager.current.inputMode) {
+    // A synchronous focus handler can send the engine back to its original id. Observe
+    // the native owner too, and retry a parked target when its component changes.
+    val holder = controller.focusHolder
+    val native = holder.nativeNode
+    val pending = if (id != 0 && id != native) controller.scene[id] else null
+    LaunchedEffect(holder, id, native, holder.updating, pending, modal, controller.scene.sceneEpoch, LocalInputModeManager.current.inputMode) {
+        holder.updating = 0
         if (controller.focusedNodeId != id) return@LaunchedEffect
-        if (id != 0) controller.focusHolder.moveTo(id)
-        else if (modal != 0) controller.focusHolder.take()
+        if (id != 0) holder.moveTo(id)
+        else if (modal != 0) holder.take()
     }
 }
 
