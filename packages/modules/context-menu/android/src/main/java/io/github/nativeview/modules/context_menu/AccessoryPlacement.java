@@ -197,35 +197,23 @@ public final class AccessoryPlacement {
             float y;
             float w = baseW;
             float h = baseH;
-            if (edge == ContextMenuModel.ACCESSORY_EDGE_TOP) {
+            if (edge == ContextMenuModel.ACCESSORY_EDGE_TOP || edge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM) {
                 final float[] cx = alignCrossAxis(
                         target.x, target.width, baseW, ox, acc.alignment, rtl, hasVp,
                         hasVp ? viewport.x : 0f, hasVp ? viewport.width : 0f, margin);
                 x = cx[0];
                 w = cx[1];
-                y = target.y - h + oy - stack;
+                y = edge == ContextMenuModel.ACCESSORY_EDGE_TOP
+                        ? target.y - h + oy - stack : target.bottom() + oy + stack;
                 edgeStacks[slot] = stack + h + gap;
-            } else if (edge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM) {
-                final float[] cx = alignCrossAxis(
-                        target.x, target.width, baseW, ox, acc.alignment, rtl, hasVp,
-                        hasVp ? viewport.x : 0f, hasVp ? viewport.width : 0f, margin);
-                x = cx[0];
-                w = cx[1];
-                y = target.bottom() + oy + stack;
-                edgeStacks[slot] = stack + h + gap;
-            } else if (edge == ContextMenuModel.ACCESSORY_EDGE_LEADING) {
-                final float[] cy = alignCrossAxis(
-                        target.y, target.height, baseH, oy, acc.alignment, false, hasVp,
-                        hasVp ? viewport.y : 0f, hasVp ? viewport.height : 0f, margin);
-                x = rtl ? (target.right() - ox + stack) : (target.x - w + ox - stack);
-                y = cy[0];
-                h = cy[1];
-                edgeStacks[slot] = stack + w + gap;
             } else {
                 final float[] cy = alignCrossAxis(
                         target.y, target.height, baseH, oy, acc.alignment, false, hasVp,
                         hasVp ? viewport.y : 0f, hasVp ? viewport.height : 0f, margin);
-                x = rtl ? (target.x - w - ox - stack) : (target.right() + ox + stack);
+                final boolean lead = edge == ContextMenuModel.ACCESSORY_EDGE_LEADING;
+                x = (lead ^ rtl)
+                        ? target.x - w + (lead ? ox : -ox) - stack
+                        : target.right() + (lead ? -ox : ox) + stack;
                 y = cy[0];
                 h = cy[1];
                 edgeStacks[slot] = stack + w + gap;

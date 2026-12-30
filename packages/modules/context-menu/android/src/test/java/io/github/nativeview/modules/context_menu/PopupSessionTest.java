@@ -3,18 +3,15 @@ package io.github.nativeview.modules.context_menu;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotSame;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
-import static org.robolectric.Shadows.shadowOf;
 
-import android.content.Context;
 import android.graphics.Rect;
-import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.os.Build;
-import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.Menu;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inspector.WindowInspector;
@@ -23,127 +20,22 @@ import android.widget.ListView;
 import android.widget.PopupMenu;
 
 import io.github.nativeview.android.ControlAppearance;
-import io.github.nativeview.android.FakeFrameHost;
-import io.github.nativeview.android.NvSceneRenderer;
-import io.github.nativeview.android.TestScene;
-import io.github.nativeview.host.PackedTable;
-import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu.Event;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
-import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
-import org.robolectric.shadow.api.Shadow;
-import org.robolectric.shadows.ShadowPopupMenu;
-import org.robolectric.shadows.ShadowWindowManagerImpl;
 import org.robolectric.util.ReflectionHelpers;
 
-import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.stream.Collectors;
 
 /** Count real windows, including child popups that take over the root menu on phones. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, qualifiers = "w360dp-h800dp-notnight")
-public final class PopupSessionTest {
-    private final FakeFrameHost host = new FakeFrameHost();
-    private View reaction;
-    private final NvContextMenuAndroidComponent component = new NvContextMenuAndroidComponent(id -> id == 77 ? reaction : null);
-    private final TestScene scene = new TestScene(8, 1, 1).node(2, 1, 0, 0, 160, 48);
-    private final PackedTable menu = scene.table(ContextMenu.KEY, ContextMenu.WORDS, false);
-    private final PackedTable visual = scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false);
-    private FrameLayout root;
-    private FrameLayout container;
-    private NvSceneRenderer renderer;
-    private int baseWindows;
-    private Runnable onAttach;
-
-    private void mount(int depth, boolean applicationContext) {
-        mount(depth, applicationContext, 0);
-    }
-
-    private void mount(int depth, boolean applicationContext, int flags) {
-        root = ControlAppearance.attachedRoot();
-        Context context = applicationContext ? RuntimeEnvironment.getApplication() : root.getContext();
-        container = new FrameLayout(context) {
-            @Override protected void onAttachedToWindow() {
-                super.onAttachedToWindow();
-                if (onAttach != null) onAttach.run();
-            }
-        };
-        root.addView(container);
-        renderer = new NvSceneRenderer(context, container, 1f);
-        renderer.registerComponent(component);
-        host.getResources().put(1, ContextMenuModelTest.nestedSpec(depth, flags, 7));
-        host.getResourceKinds().put(1, ContextMenu.SPEC_RESOURCE_KIND);
-        menu.set(2, ContextMenu.SPEC, 1);
-        scene.primary(2, 0);
-        apply(false);
-        baseWindows = windows();
-    }
-
-    private void apply(boolean dark) {
-        scene.setFrameId(scene.getFrameId() + 1);
-        visual.set(2, NvTables.Visual.COLOR_SCHEME,
-                dark ? NvTables.Values.ColorSchemeHint.DARK : NvTables.Values.ColorSchemeHint.LIGHT);
-        renderer.apply(scene.reader(), host);
-    }
-
-    private View anchor() { return renderer.viewOf(scene.id(2)); }
-    private PopupMenu popup() { return ShadowPopupMenu.getLatestPopupMenu(); }
-
-    private List<View> windowViews() {
-        shadowOf(Looper.getMainLooper()).runToEndOfTasks();
-        if (Build.VERSION.SDK_INT >= 29) return WindowInspector.getGlobalWindowViews();
-        ShadowWindowManagerImpl manager = Shadow.extract(root.getContext().getSystemService(WindowManager.class));
-        return manager.getViews();
-    }
-
-    private int windows() { return windowViews().size(); }
-
-    // Exercise MenuPopup's actual item click and subsequent platform dismissal.
-    private View row(String title) {
-        ArrayList<View> matches = new ArrayList<>();
-        for (View window : windowViews()) window.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
-        assertEquals(title, 1, matches.size());
-        View row = matches.get(0);
-        while (!(row.getParent() instanceof ListView)) row = (View) row.getParent();
-        return row;
-    }
-
-    private void tap(String title) {
-        View row = row(title);
-        ListView list = (ListView) row.getParent();
-        int position = list.getPositionForView(row);
-        assertTrue(list.performItemClick(row, position, list.getItemIdAtPosition(position)));
-    }
-
-    private void assertEvents(Integer... expected) {
-        assertEquals(Arrays.asList(expected), host.getRings().stream()
-                .map(r -> r.event(0)).collect(Collectors.toList()));
-    }
-
-    private void openSubmenus(int depth) {
-        Menu current = popup().getMenu();
-        for (int i = 0; i < depth; i++) {
-            Menu child = current.getItem(0).getSubMenu();
-            assertTrue(current.performIdentifierAction(current.getItem(0).getItemId(), 0));
-            assertEquals(baseWindows + 1, windows());
-            current = child;
-        }
-        assertEquals("Archive", current.getItem(0).getTitle());
-    }
-
-    private void dismiss() {
-        menu.set(2, ContextMenu.DISMISS_REVISION, 1);
-        apply(true);
-    }
-
+public final class PopupSessionTest extends PopupSessionFixture {
     @Test public void flipReplacesTheVisibleSubmenuWithoutLeavingItsWindowBehind() {
         mount(1, false);
         anchor().performLongClick();
@@ -164,15 +56,6 @@ public final class PopupSessionTest {
         dismiss();
         assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.WILL_CLOSE, Event.DID_CLOSE);
         assertEquals("no menu windows after DID_CLOSE", baseWindows, windows());
-    }
-
-    private void resolve(boolean dark) { resolve(7, dark); }
-
-    private void resolve(int id, boolean dark) {
-        host.getResources().put(id, ContextMenuModelTest.resolvedAction(id));
-        host.getResourceKinds().put(id, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND);
-        menu.set(2, ContextMenu.DEFERRED_RESOLUTION, id);
-        apply(dark);
     }
 
     @Test @Config(sdk = {28, 29, 34, 35}, qualifiers = "w512dp-h900dp-mdpi")
@@ -431,18 +314,6 @@ public final class PopupSessionTest {
             assertEquals(baseWindows, windows());
             assertSame(root, reaction.getParent());
         }
-    }
-
-    private void replaceSpec(int depth, int... deferredIds) {
-        host.getResources().put(2, ContextMenuModelTest.nestedSpec(depth, 0, deferredIds));
-        host.getResourceKinds().put(2, ContextMenu.SPEC_RESOURCE_KIND);
-        menu.set(2, ContextMenu.SPEC, 2);
-    }
-
-    private void assertRequests(Integer... ids) {
-        assertEquals(Arrays.asList(ids), host.getRings().stream()
-                .filter(r -> r.event(0) == Event.DEFERRED_REQUEST)
-                .map(r -> r.payloadU32(0, 0)).collect(Collectors.toList()));
     }
 
     @Test public void liveAnswerAndSpecChangeRequestOnlyNewPlaceholdersAndReplaceLoading() {

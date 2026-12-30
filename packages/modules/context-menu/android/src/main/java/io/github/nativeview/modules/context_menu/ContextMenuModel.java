@@ -202,11 +202,7 @@ public final class ContextMenuModel {
     private final int dismissRevision;
 
     private ContextMenuModel(
-            int specResourceId,
-            int deferredResourceId,
-            boolean disabled,
-            String label,
-            int dismissRevision) {
+            int specResourceId, int deferredResourceId, boolean disabled, String label, int dismissRevision) {
         this.specResourceId = specResourceId;
         this.deferredResourceId = deferredResourceId;
         this.disabled = disabled;
@@ -214,22 +210,10 @@ public final class ContextMenuModel {
         this.dismissRevision = dismissRevision;
     }
 
-    public int specResourceId() {
-        return specResourceId;
-    }
-
-    public int deferredResourceId() {
-        return deferredResourceId;
-    }
-
-    public boolean disabled() {
-        return disabled;
-    }
-
-    public String label() {
-        return label;
-    }
-
+    public int specResourceId() { return specResourceId; }
+    public int deferredResourceId() { return deferredResourceId; }
+    public boolean disabled() { return disabled; }
+    public String label() { return label; }
     public int dismissRevision() { return dismissRevision; }
 
     public static int destructiveRgba(boolean dark) {
@@ -358,104 +342,53 @@ public final class ContextMenuModel {
     }
 
     private static List<MenuItem> decodeItems(
-            ByteBuffer buf,
-            int totalWords,
-            int[] pos,
-            int count,
-            int depth,
-            int[] total,
-            boolean allowDeferred) {
+            ByteBuffer buf, int totalWords, int[] pos, int count, int depth, int[] total, boolean allowDeferred) {
         if (depth > MAX_DEPTH || count < 0) return null;
         final List<MenuItem> out = new ArrayList<>(Math.min(count, MAX_ITEMS));
         for (int i = 0; i < count; i++) {
             if (++total[0] > MAX_ITEMS || pos[0] >= totalWords) return null;
             final int kind = buf.getInt(pos[0] * 4);
             pos[0]++;
-            if (kind == KIND_ACTION) {
-                if (pos[0] + 4 > totalWords) return null;
+            if (kind == KIND_ACTION || kind == KIND_SUBMENU) {
+                final boolean sub = kind == KIND_SUBMENU;
+                final int words = sub ? 5 : 4;
+                if (pos[0] + words > totalWords || (sub && depth + 1 > MAX_DEPTH)) return null;
                 final int id = buf.getInt(pos[0] * 4);
-                final int attrs = buf.getInt((pos[0] + 1) * 4);
-                final int packed = buf.getInt((pos[0] + 2) * 4);
-                final int rawColor = buf.getInt((pos[0] + 3) * 4);
-                final int state = packed & 0xFF;
+                final int flags = buf.getInt((pos[0] + 1) * 4);
+                final int childCount = sub ? buf.getInt((pos[0] + 2) * 4) : 0;
+                final int packed = buf.getInt((pos[0] + (sub ? 3 : 2)) * 4);
+                final int rawColor = buf.getInt((pos[0] + (sub ? 4 : 3)) * 4);
+                final int lowByte = packed & 0xFF;
                 final int rendering = (packed >>> 8) & 0xFF;
                 final int hasColor = (packed >>> 16) & 0xFF;
                 final int reserved = (packed >>> 24) & 0xFF;
-                if ((attrs & ~ATTR_ALL) != 0
-                        || state > STATE_MIXED
-                        || rendering > ICON_RENDERING_MULTICOLOR
-                        || hasColor > 1
-                        || reserved != 0
+                if ((flags & ~(sub ? SUB_OPT_ALL : ATTR_ALL)) != 0
+                        || lowByte > (sub ? ELEMENT_SIZE_LARGE : STATE_MIXED)
+                        || rendering > ICON_RENDERING_MULTICOLOR || hasColor > 1 || reserved != 0
                         || (hasColor == 0 && rawColor != 0)) {
                     return null;
                 }
-                pos[0] += 4;
+                pos[0] += words;
                 final String title = readStr(buf, totalWords, pos);
-                final String sub = readStr(buf, totalWords, pos);
+                final String subtitle = readStr(buf, totalWords, pos);
                 final String icon = readStr(buf, totalWords, pos);
-                if (title == null || sub == null || icon == null) return null;
-                out.add(new MenuItem(
-                        kind,
-                        id,
-                        attrs,
-                        state,
-                        ELEMENT_SIZE_DEFAULT,
-                        hasColor != 0 ? rawColor : null,
-                        rendering,
-                        title,
-                        sub,
-                        icon,
-                        Collections.emptyList()));
-            } else if (kind == KIND_SUBMENU) {
-                if (pos[0] + 5 > totalWords || depth + 1 > MAX_DEPTH) return null;
-                final int id = buf.getInt(pos[0] * 4);
-                final int opts = buf.getInt((pos[0] + 1) * 4);
-                final int childCount = buf.getInt((pos[0] + 2) * 4);
-                final int packed = buf.getInt((pos[0] + 3) * 4);
-                final int rawColor = buf.getInt((pos[0] + 4) * 4);
-                final int elemSize = packed & 0xFF;
-                final int rendering = (packed >>> 8) & 0xFF;
-                final int hasColor = (packed >>> 16) & 0xFF;
-                final int reserved = (packed >>> 24) & 0xFF;
-                if ((opts & ~SUB_OPT_ALL) != 0
-                        || elemSize > ELEMENT_SIZE_LARGE
-                        || rendering > ICON_RENDERING_MULTICOLOR
-                        || hasColor > 1
-                        || reserved != 0
-                        || (hasColor == 0 && rawColor != 0)) {
-                    return null;
-                }
-                pos[0] += 5;
-                final String title = readStr(buf, totalWords, pos);
-                final String sub = readStr(buf, totalWords, pos);
-                final String icon = readStr(buf, totalWords, pos);
-                if (title == null || sub == null || icon == null) return null;
-                final List<MenuItem> kids =
-                        decodeItems(buf, totalWords, pos, childCount, depth + 1, total, allowDeferred);
+                if (title == null || subtitle == null || icon == null) return null;
+                final List<MenuItem> kids = sub
+                        ? decodeItems(buf, totalWords, pos, childCount, depth + 1, total, allowDeferred)
+                        : Collections.emptyList();
                 if (kids == null) return null;
-                out.add(new MenuItem(
-                        kind,
-                        id,
-                        opts,
-                        STATE_OFF,
-                        elemSize,
-                        hasColor != 0 ? rawColor : null,
-                        rendering,
-                        title,
-                        sub,
-                        icon,
-                        Collections.unmodifiableList(kids)));
+                out.add(new MenuItem(kind, id, flags, sub ? STATE_OFF : lowByte,
+                        sub ? lowByte : ELEMENT_SIZE_DEFAULT, hasColor != 0 ? rawColor : null,
+                        rendering, title, subtitle, icon, sub ? Collections.unmodifiableList(kids) : kids));
             } else if (kind == KIND_SEPARATOR) {
-                out.add(new MenuItem(
-                        kind, 0, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null, ICON_RENDERING_AUTOMATIC,
-                        "", "", "", Collections.emptyList()));
+                out.add(new MenuItem(kind, 0, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
+                        ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
             } else if (kind == KIND_DEFERRED) {
                 if (!allowDeferred || pos[0] >= totalWords) return null;
                 final int defId = buf.getInt(pos[0] * 4);
                 pos[0]++;
-                out.add(new MenuItem(
-                        kind, defId, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null, ICON_RENDERING_AUTOMATIC,
-                        "", "", "", Collections.emptyList()));
+                out.add(new MenuItem(kind, defId, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
+                        ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
             } else {
                 return null;
             }
@@ -488,34 +421,13 @@ public final class ContextMenuModel {
         }
     }
 
-    public static float minWidthDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_MIN_WIDTH_PX;
-    }
-
-    public static float itemHeightDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_ITEM_HEIGHT_PX;
-    }
-
-    public static float separatorHeightDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_HEIGHT_PX;
-    }
-
-    public static float paddingYDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_PADDING_Y_PX;
-    }
-
-    public static float paddingXDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_PADDING_X_PX;
-    }
-
-    public static float viewportMarginDp() {
-        return (float) NvContextMenuPolicy.CONTEXT_MENU_VIEWPORT_MARGIN_PX;
-    }
-
-    public static float disabledAlpha() {
-        return NvContextMenuPolicy.CONTEXT_MENU_DISABLED_ALPHA_PCT / 100.0f;
-    }
-
+    public static float minWidthDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_MIN_WIDTH_PX; }
+    public static float itemHeightDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_ITEM_HEIGHT_PX; }
+    public static float separatorHeightDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_SEPARATOR_HEIGHT_PX; }
+    public static float paddingYDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_PADDING_Y_PX; }
+    public static float paddingXDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_PADDING_X_PX; }
+    public static float viewportMarginDp() { return (float) NvContextMenuPolicy.CONTEXT_MENU_VIEWPORT_MARGIN_PX; }
+    public static float disabledAlpha() { return NvContextMenuPolicy.CONTEXT_MENU_DISABLED_ALPHA_PCT / 100.0f; }
     public static int subtitleRgba(boolean dark) {
         return (int) (dark ? NvContextMenuPolicy.CONTEXT_MENU_DARK_SUBTITLE_RGBA : NvContextMenuPolicy.CONTEXT_MENU_SUBTITLE_RGBA);
     }
