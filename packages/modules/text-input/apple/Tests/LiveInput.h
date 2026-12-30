@@ -23,6 +23,7 @@ struct SelectionTestApp {
   static inline std::vector<std::vector<RecordedSelectionEvent>> batches;
   static inline std::vector<uint32_t> focus_events;  // NV_INTERACTION_EVENT_FOCUS / _BLUR
   static inline bool listen_selection = true;
+  static inline bool multiline = false;
   static inline bool read_only = false;
   static inline bool reject_change = false;  // answer `Change` by keeping `value` (controlled rejection)
   static inline std::string value = "a\xF0\x9F\x9A\x80\xE4\xBD\xA0" "b";
@@ -61,10 +62,11 @@ struct SelectionTestApp {
     std::array<uint32_t, NV_TABLE_TEXT_INPUT_WORDS> row{};
     std::copy(std::begin(NV_TABLE_TEXT_INPUT_DEFAULTS), std::end(NV_TABLE_TEXT_INPUT_DEFAULTS), row.begin());
     row[NV_TABLE_TEXT_INPUT_EVENTS_WORD] =
-        NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START |
+        NV_TEXT_INPUT_EVENT_SET_CHANGE | NV_TEXT_INPUT_EVENT_SET_SUBMIT | NV_TEXT_INPUT_EVENT_SET_COMPOSITION_START |
         NV_TEXT_INPUT_EVENT_SET_COMPOSITION_UPDATE | NV_TEXT_INPUT_EVENT_SET_COMPOSITION_END |
         (listen_selection ? NV_TEXT_INPUT_EVENT_SET_SELECTION_CHANGE : 0u);
     const uint32_t mask = (1u << NV_TABLE_TEXT_INPUT_EVENTS_WORD) |
+                          set_field(row, NV_TABLE_TEXT_INPUT_MULTILINE, multiline ? 1u : 0u) |
                           set_field(row, NV_TABLE_TEXT_INPUT_MAX_LENGTH, max_length) |
                           set_field(row, NV_TABLE_TEXT_INPUT_VALUE_GEN, value_gen) |
                           set_field(row, NV_TABLE_TEXT_INPUT_SELECTION_START, sel_start) |
@@ -116,6 +118,7 @@ void reset_app(std::string value) {
   SelectionTestApp::batches.clear();
   SelectionTestApp::focus_events.clear();
   SelectionTestApp::listen_selection = true;
+  SelectionTestApp::multiline = false;
   SelectionTestApp::read_only = false;
   SelectionTestApp::reject_change = false;
   SelectionTestApp::value = std::move(value);
@@ -158,6 +161,13 @@ struct LiveInput {
     CHECK(editor != nil && window.firstResponder == editor);
     return editor;
   }
+  void key(NSString *characters, unsigned short code) {
+    [window sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                       timestamp:0 windowNumber:window.windowNumber context:nil
+                                      characters:characters charactersIgnoringModifiers:characters
+                                       isARepeat:NO keyCode:code]];
+    drain_editor_callbacks();
+  }
   void rerender() { [view.nvHost dispatchCustomEvent:@"sync" onNodeId:1u]; }
 };
 
@@ -176,13 +186,25 @@ bool is_selection(const RecordedSelectionEvent &ev, uint32_t anchor, uint32_t fo
   return ev.payload[0] == anchor && ev.payload[1] == focus && ev.payload[2] == 1u;
 }
 
+void expect_commit(std::string_view committed, std::string_view text, std::optional<uint32_t> caret) {
+  auto &batches = SelectionTestApp::batches;
+  CHECK(batches.size() == 1u && batches.front().size() == 2u);
+  if (batches.size() == 1u && batches.front().size() == 2u) {
+    const auto &events = batches.front();
+    CHECK(events[0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END && events[0].text == committed);
+    CHECK(events[1].kind == NV_TEXT_INPUT_EVENT_CHANGE && events[1].text == text);
+    if (caret) CHECK(is_selection(events[1], *caret, *caret));
+  }
+  batches.clear();
+}
+
 void expect_event(uint32_t kind, std::string_view text, uint32_t anchor, uint32_t focus, int line) {
   auto &batches = SelectionTestApp::batches;
   const bool carries_range = kind == NV_TEXT_INPUT_EVENT_CHANGE || kind == NV_TEXT_INPUT_EVENT_SELECTION_CHANGE;
   const bool one = batches.size() == 1u && batches.front().size() == 1u;
   const auto *event = one ? &batches.front().front() : nullptr;
   if (!event || event->kind != kind || event->text != text || (carries_range && !is_selection(*event, anchor, focus))) {
-    std::fprintf(stderr, "FAIL (selection.mm:%d) expected event %u '%.*s' [%u,%u], got %zu batches\n",
+    std::fprintf(stderr, "FAIL (field editor line %d) expected event %u '%.*s' [%u,%u], got %zu batches\n",
                  line, kind, static_cast<int>(text.size()), text.data(), anchor, focus, batches.size());
     for (const auto &batch : batches) {
       for (const auto &ev : batch) {

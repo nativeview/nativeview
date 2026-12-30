@@ -51,8 +51,9 @@ bool write_text_input_selection(NvPlatformView *_Nullable view, std::string_view
 /// `YES` while a native text input (`NSTextField`/`UITextField`/`UITextView`) has active IME composition.
 BOOL is_text_input_composing_ime(NvPlatformView *_Nullable view);
 
-/// Writes `text` into a native text input while preserving and clamping its caret/selection.
-void write_text_input_preserving_selection(NvPlatformView *_Nullable view, NSString *_Nonnull text);
+/// Restores the live selection or its projection past a rejected edit, clamped to grapheme boundaries.
+void write_text_input_preserving_selection(NvPlatformView *_Nullable view, NSString *_Nonnull text,
+                                           std::optional<NSRange> projected = std::nullopt);
 
 /// Applies placeholder, secure entry, multiline, read-only, enabled, autofill/keyboard hints, and
 /// optional IME-safe text write onto a native Apple text input view.

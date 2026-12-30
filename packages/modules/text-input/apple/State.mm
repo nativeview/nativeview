@@ -10,105 +10,150 @@
 #include <array>
 #include <string_view>
 #include <utility>
-#include <vector>
 
 namespace nv::text_input::apple {
 
 namespace {
 
-struct TextEventSpec {
-  NvTextInputEvent kind;
-  std::string text;
-  bool has_text = true;
-  std::array<uint32_t, 6> words{};
-};
-
 std::string view_shown_utf8(NvPlatformView *view) {
   return read_text_input_value(view).UTF8String ?: "";
 }
 
-std::string committed_segment(std::string_view before, std::string_view after) {
+TextSelection changed_range(std::string_view before, std::string_view after) {
   if (before == after) return {};
   size_t prefix = 0u;
   const size_t min_len = std::min(before.size(), after.size());
   while (prefix < min_len && before[prefix] == after[prefix]) ++prefix;
-  while (prefix > 0u && prefix < after.size() && (static_cast<uint8_t>(after[prefix]) & 0xC0u) == 0x80u) --prefix;
+  prefix = floor_utf8_char_boundary(after, prefix);
   size_t suffix = 0u;
   while (suffix < (before.size() - prefix) && suffix < (after.size() - prefix) &&
          before[before.size() - 1u - suffix] == after[after.size() - 1u - suffix]) {
     ++suffix;
   }
   while (suffix > 0u && (static_cast<uint8_t>(after[after.size() - suffix]) & 0xC0u) == 0x80u) --suffix;
-  const size_t end = after.size() - suffix;
-  return end > prefix ? std::string(after.substr(prefix, end - prefix)) : std::string{};
+  return {static_cast<uint32_t>(prefix), static_cast<uint32_t>(after.size() - suffix)};
 }
 
-NSString *clamp_max_length(NSString *text, uint32_t max_len, bool &clamped) {
-  clamped = false;
-  NSString *safe = text ?: @"";
-  if (max_len == 0u || safe.length <= max_len) return safe;
-  __block uint32_t count = 0u;
-  __block NSUInteger end = safe.length;
-  __block bool did_clamp = false;
-  [safe enumerateSubstringsInRange:NSMakeRange(0u, safe.length)
-                           options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
-                        usingBlock:^(__unused NSString *sub, NSRange r, __unused NSRange enc, BOOL *stop) {
-                          if (count == max_len) {
-                            end = r.location;
-                            did_clamp = true;
-                            *stop = YES;
-                            return;
-                          }
-                          ++count;
-                        }];
-  clamped = did_clamp;
-  return did_clamp ? [safe substringToIndex:end] : safe;
+uint32_t count_graphemes(NSString *s) {
+  if (s.length == 0u) return 0u;
+  __block uint32_t n = 0u;
+  [s enumerateSubstringsInRange:NSMakeRange(0u, s.length)
+                        options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+                     usingBlock:^(__unused NSString *a, __unused NSRange b, __unused NSRange c, __unused BOOL *d) {
+                       ++n;
+                     }];
+  return n;
 }
 
-void dispatch_text_events(NvAppleComponentHost *host, uint32_t node_id, const std::vector<TextEventSpec> &specs) {
-  if (host == nil || node_id == 0u || specs.empty()) return;
-  nv::host::OwnedEvents evs;
-  const uint32_t surface_id = host.surfaceId;
-  const uint64_t ts = nv::host::steady_now_us();
-  for (const auto &spec : specs) {
-    if (spec.has_text) {
-      (void)evs.push_table_event_text(
-          NV_TABLE_TEXT_INPUT_KEY, surface_id, node_id, ts, static_cast<uint32_t>(spec.kind),
-          spec.text, 0u, spec.words);
-    } else {
-      (void)evs.push_table_event(
-          NV_TABLE_TEXT_INPUT_KEY, surface_id, node_id, ts, static_cast<uint32_t>(spec.kind),
-          0u, spec.words);
+// Prefer the actual replacement over a shortest diff: an inserted character
+// can equal the first character of the suffix. IME and whole-value updates
+// can replace a different range, so verify both ends against the committed text.
+TextSelection inserted_range(const AppleTextInputNodeState &st, std::string_view after,
+                             std::optional<NSRange> edited) {
+  const std::string_view before = st.last_committed;
+  if (edited) {
+    if (auto range = utf8_selection_from_nsrange(after, *edited)) {
+      const auto [start, end] = *range;
+      if (start + (after.size() - end) <= before.size() && before.starts_with(after.substr(0, start)) &&
+          before.ends_with(after.substr(end))) return *range;
+    }
+  } else if (st.last_selection) {
+    const auto [start, end] = st.last_selection->ordered();
+    if (end <= before.size() && start + (before.size() - end) <= after.size() &&
+        after.starts_with(before.substr(0, start)) && after.ends_with(before.substr(end))) {
+      return {start, static_cast<uint32_t>(after.size() - (before.size() - end))};
     }
   }
-  if (!evs.empty()) [host dispatchOwnedEvents:std::move(evs)];
+  return changed_range(before, after);
 }
 
-void dispatch_single_text_event(NvAppleComponentHost *host, uint32_t node_id, NvTextInputEvent kind,
-                                std::string_view text) {
-  if (host == nil || node_id == 0u) return;
-  nv::host::OwnedEvents evs;
-  if (evs.push_table_event_text(
-          NV_TABLE_TEXT_INPUT_KEY, host.surfaceId, node_id, nv::host::steady_now_us(),
-          static_cast<uint32_t>(kind), text)) {
-    [host dispatchOwnedEvents:std::move(evs)];
+NSRange excess_text(const AppleTextInputNodeState &st, NSString *text, std::optional<NSRange> edited) {
+  if (st.max_length == 0u || text.length <= st.max_length) return {};
+  auto count = count_graphemes(text);
+  if (count <= st.max_length) return {};
+  const std::string_view utf8 = text.UTF8String ?: "";
+  const NSRange inserted = nsrange_from_utf8_selection(utf8, inserted_range(st, utf8, edited));
+  NSUInteger cut = NSMaxRange(inserted);
+  while (count > st.max_length && cut > inserted.location) {
+    cut = std::max(inserted.location, [text rangeOfComposedCharacterSequenceAtIndex:cut - 1].location);
+    --count;
   }
+  return NSMakeRange(cut, NSMaxRange(inserted) - cut);
 }
 
-void dispatch_focus_events(NvAppleComponentHost *host, uint32_t node_id, bool close_composition, bool focused) {
-  if (host == nil || node_id == 0u) return;
-  nv::host::OwnedEvents evs;
-  const uint32_t surface_id = host.surfaceId;
-  const uint64_t ts = nv::host::steady_now_us();
-  if (close_composition) {
-    (void)evs.push_table_event_text(
-        NV_TABLE_TEXT_INPUT_KEY, surface_id, node_id, ts,
-        static_cast<uint32_t>(NV_TEXT_INPUT_EVENT_COMPOSITION_END), "");
+// Every path that finishes an edit (including a silent IME end followed
+// by submit or a frame) uses the same text, caret and ordered event batch.
+struct TextBatch {
+  NvAppleComponentHost *host;
+  uint32_t node;
+  uint64_t time = nv::host::steady_now_us();
+  nv::host::OwnedEvents events{};
+  std::string text{};
+  bool clamped = false;
+
+  void push(NvTextInputEvent event, std::string_view value, std::array<uint32_t, 6> words = {}) {
+    if (host && node) {
+      events.push_table_event_text(NV_TABLE_TEXT_INPUT_KEY, host.surfaceId, node, time, event, value, 0u, words);
+    }
   }
-  if (focused) (void)evs.push_focus(surface_id, node_id, ts);
-  else (void)evs.push_blur(surface_id, node_id, ts);
-  if (!evs.empty()) [host dispatchOwnedEvents:std::move(evs)];
-}
+
+  void dispatch(std::optional<bool> focus = std::nullopt) {
+    if (!host || !node) return;
+    if (focus == true) events.push_focus(host.surfaceId, node, time);
+    if (focus == false) events.push_blur(host.surfaceId, node, time);
+    if (!events.empty()) [host dispatchOwnedEvents:std::move(events)];
+  }
+
+  bool commit(AppleTextInputNodeState &st, NSString *value, std::optional<TextSelection> &selection,
+              std::optional<NSRange> edited = std::nullopt) {
+    const NSRange excess = excess_text(st, value, edited);
+    clamped = excess.length != 0u;
+    if (clamped) {
+      NSString *kept = [value stringByReplacingCharactersInRange:excess withString:@""];
+      const std::string_view shown = value.UTF8String ?: "";
+      const std::string_view accepted = kept.UTF8String ?: "";
+      // Repeated text can leave the entire prefix through the caret
+      // unchanged. Keep the native advance in that case.
+      if (selection && !(accepted == st.last_committed && accepted.starts_with(shown.substr(0, selection->max_offset())))) {
+        const auto removed = utf16_range_to_text_selection(shown, excess.location, NSMaxRange(excess));
+        const auto shift = [&](uint32_t p) {
+          return p - (std::clamp(p, removed.anchor, removed.focus) - removed.anchor);
+        };
+        selection = TextSelection{shift(selection->anchor), shift(selection->focus)};
+      }
+      value = kept;
+      if (NvPlatformView *view = st.view) {
+        const auto scope = st.controlled.host_write();
+        std::optional<NSRange> projected;
+        if (selection) projected = nsrange_from_utf8_selection(accepted, *selection);
+        write_text_input_preserving_selection(view, kept, projected);
+        st.spans_cache.invalidate();
+        value = read_text_input_value(view);
+        selection = read_text_input_selection(view, value.UTF8String ?: "");
+      }
+    }
+    text = value.UTF8String ?: "";
+    if (st.composing) {
+      const auto [start, end] = changed_range(st.last_committed, text);
+      push(NV_TEXT_INPUT_EVENT_COMPOSITION_END, std::string_view(text).substr(start, end - start));
+      st.composing = false;
+      st.comp_text.clear();
+    }
+    if (text == st.last_committed || !st.controlled.user_edited(text)) return false;
+    st.last_committed = text;
+    if (st.pending_selection_gen) st.last_selection_gen = *st.pending_selection_gen;
+    st.pending_selection_gen.reset();
+    st.pending_selection.reset();
+    std::array<uint32_t, 6> words{};
+    if (selection) {
+      const auto range = clamp_text_selection(text, *selection);
+      st.last_selection = range.ordered();
+      words = encode_selection_payload(range);
+    }
+    push(NV_TEXT_INPUT_EVENT_CHANGE, text, words);
+    return true;
+  }
+};
 
 struct LiveAppValue {
   std::string value;
@@ -140,22 +185,21 @@ std::optional<LiveAppValue> read_live_app_value(NvAppleComponentHost *host, uint
   return out;
 }
 
-/// Records a user edit about to be emitted as `Change`: it supersedes any deferred app value and
-/// controlled selection (the pending `selection_gen` counts as consumed) and returns the
-/// selection payload words clamped to `text`.
-std::array<uint32_t, 6> commit_user_change(AppleTextInputNodeState &st, const std::string &text,
-                                           std::optional<TextSelection> selection) {
-  st.last_committed = text;
-  if (st.pending_selection_gen.has_value()) st.last_selection_gen = *st.pending_selection_gen;
-  st.pending_selection_gen.reset();
-  st.pending_selection.reset();
-  if (!selection.has_value()) return {};
-  const TextSelection clamped = clamp_text_selection(text, *selection);
-  st.last_selection = clamped.ordered();
-  return encode_selection_payload(clamped);
-}
-
 }  // namespace
+
+BOOL should_allow_text_input_replacement(
+    NSString *cur, NSRange r, NSString *rep, uint32_t max_len, BOOL marked) {
+  if (max_len == 0u || marked || rep.length == 0u) return YES;
+  NSString *base = cur ?: @"";
+  if (r.location == NSNotFound || r.location > base.length || r.length > base.length - r.location ||
+      count_graphemes(rep) > 1u) {
+    return YES;
+  }
+  NSString *next = [base stringByReplacingCharactersInRange:r withString:rep];
+  if (next.length <= max_len) return YES;
+  const uint32_t nc = count_graphemes(next);
+  return nc <= max_len || nc < count_graphemes(base);
+}
 
 bool TextInputPluginState::should_apply_app_text(NvAppleComponentHost *host, uint32_t node_id, NSString *value,
                                                  uint32_t value_gen, NSString *shown, BOOL has_marked,
@@ -168,18 +212,10 @@ bool TextInputPluginState::should_apply_app_text(NvAppleComponentHost *host, uin
     return false;
   }
   if (st.composing) {
-    const std::string shown_str = shown.UTF8String ?: "";
-    const std::string committed = committed_segment(st.pre_comp, shown_str);
-    st.composing = false;
-    st.comp_text.clear();
-    st.pre_comp.clear();
-    std::vector<TextEventSpec> batch;
-    batch.push_back({NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed, true, {}});
-    const bool emitted = shown_str != st.last_committed && st.controlled.user_edited(shown_str);
-    if (emitted) {
-      batch.push_back({NV_TEXT_INPUT_EVENT_CHANGE, shown_str, true, commit_user_change(st, shown_str, live_selection)});
-    }
-    dispatch_text_events(host, node_id, batch);
+    TextBatch batch{host, node_id};
+    const bool emitted = batch.commit(st, shown, live_selection);
+    if (batch.clamped && st.view) shown = read_text_input_value(st.view);
+    batch.dispatch();
     auto it = nodes.find(node_id);
     if (it == nodes.end()) return false;
     if (emitted) {
@@ -197,61 +233,30 @@ void TextInputPluginState::sync_selection(uint32_t node_id, NvPlatformView *view
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return;
   auto &st = it->second;
-  if (sel_gen == 0u) {
-    st.last_selection_gen = 0u;
-    st.pending_selection.reset();
+  if (sel_gen == 0u || sel_gen == st.last_selection_gen) {
+    if (!sel_gen || st.pending_selection_gen) st.pending_selection.reset();
+    st.last_selection_gen = sel_gen;
     st.pending_selection_gen.reset();
     return;
   }
-  if (sel_gen == st.last_selection_gen) {
-    if (st.pending_selection_gen.has_value()) {
-      st.pending_selection.reset();
-      st.pending_selection_gen.reset();
-    }
-    return;
-  }
-  const TextSelection requested{sel_start, sel_end};
-  // While IME composes or a synchronous edit verdict is pending, the shown text is not final:
-  // keep the unclamped request so it clamps against the text the field ends up showing.
-  if (has_marked || st.composing || st.awaiting_verdict) {
-    st.pending_selection = requested;
-    st.pending_selection_gen = sel_gen;
-    return;
-  }
-  st.last_selection_gen = sel_gen;
-  st.pending_selection_gen.reset();
-  const std::string shown_utf8 = view_shown_utf8(view);
-  const TextSelection clamped = clamp_text_selection(shown_utf8, requested);
-  st.last_selection = clamped.ordered();
-  const auto scope = st.controlled.host_write();
-  if (write_text_input_selection(view, shown_utf8, clamped)) {
-    st.pending_selection.reset();
-  } else {
-    st.pending_selection = clamped;
-  }
+  st.pending_selection = TextSelection{sel_start, sel_end};
+  st.pending_selection_gen = sel_gen;
+  apply_pending_selection_if_needed(node_id, view, has_marked);
 }
 
 void TextInputPluginState::apply_pending_selection_if_needed(uint32_t node_id, NvPlatformView *view, BOOL has_marked) {
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return;
   auto &st = it->second;
-  if (has_marked || st.composing || !st.pending_selection.has_value()) return;
-  if (st.pending_selection_gen.has_value()) {
-    const TextSelection req = *st.pending_selection;
-    const uint32_t gen = *st.pending_selection_gen;
-    st.pending_selection.reset();
-    st.pending_selection_gen.reset();
-    sync_selection(node_id, view, req.anchor, req.focus, gen, NO);
-    return;
-  }
-  const TextSelection target = *st.pending_selection;
-  const std::string shown_utf8 = view_shown_utf8(view);
-  const TextSelection clamped = clamp_text_selection(shown_utf8, target);
-  st.last_selection = clamped.ordered();
+  // Defer clamping until the composition or synchronous verdict decides the text.
+  if (has_marked || st.composing || st.awaiting_verdict || !st.pending_selection) return;
+  if (st.pending_selection_gen) st.last_selection_gen = *st.pending_selection_gen;
+  st.pending_selection_gen.reset();
+  const std::string shown = view_shown_utf8(view);
+  st.pending_selection = clamp_text_selection(shown, *st.pending_selection);
+  st.last_selection = st.pending_selection->ordered();
   const auto scope = st.controlled.host_write();
-  if (write_text_input_selection(view, shown_utf8, clamped)) {
-    st.pending_selection.reset();
-  }
+  if (write_text_input_selection(view, shown, *st.pending_selection)) st.pending_selection.reset();
 }
 
 void AppleTextInputNodeState::record_host_write() {
@@ -315,9 +320,7 @@ void TextInputPluginState::handle_selection_change(uint32_t node_id, std::string
   auto &st = it->second;
   if (st.controlled.writing() || !selection.has_value()) return;
   if (has_marked || st.composing) {
-    if (st.listens_selection_rect) {
-      emit_selection_rect(node_id, kRectQueryLive, kRectQueryLive, 0u);
-    }
+    emit_selection_rect(node_id, kRectQueryLive, kRectQueryLive, 0u);
     return;
   }
   // AppKit and UIKit can report the post-edit range before the text edit. Change carries
@@ -336,63 +339,37 @@ void TextInputPluginState::handle_selection_change(uint32_t node_id, std::string
       [host dispatchOwnedEvents:std::move(evs)];
     }
   }
-  if (auto cur = nodes.find(node_id); cur != nodes.end() && cur->second.listens_selection_rect) {
-    emit_selection_rect(node_id, kRectQueryLive, kRectQueryLive, 0u);
-  }
+  emit_selection_rect(node_id, kRectQueryLive, kRectQueryLive, 0u);
 }
 
 void TextInputPluginState::handle_edit(uint32_t node_id, NSString *text, BOOL has_marked, NSString *marked_text,
-                                       std::optional<nv::text_input::TextSelection> selection) {
+                                       std::optional<TextSelection> selection, std::optional<NSRange> edited) {
   auto it0 = nodes.find(node_id);
   if (it0 == nodes.end()) return;
   NvAppleComponentHost *host = it0->second.host;
   auto &st = it0->second;
   if (st.controlled.writing()) return;
 
+  TextBatch batch{host, node_id};
+  const bool was_composing = st.composing;
   if (has_marked) {
-    const std::string preedit = marked_text.UTF8String ?: "";
-    if (!st.composing) {
+    const std::string_view preedit = marked_text.UTF8String ?: "";
+    if (!was_composing || preedit != st.comp_text) {
       st.composing = true;
-      st.pre_comp = st.last_committed;
       st.comp_text = preedit;
-      dispatch_single_text_event(host, node_id, NV_TEXT_INPUT_EVENT_COMPOSITION_START, preedit);
-    } else if (preedit != st.comp_text) {
-      st.comp_text = preedit;
-      dispatch_single_text_event(host, node_id, NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, preedit);
+      batch.push(was_composing ? NV_TEXT_INPUT_EVENT_COMPOSITION_UPDATE : NV_TEXT_INPUT_EVENT_COMPOSITION_START, preedit);
+      batch.dispatch();
     }
-    if (auto cur = nodes.find(node_id); cur != nodes.end() && cur->second.listens_selection_rect) {
-      emit_selection_rect(node_id, kRectQueryLive, kRectQueryLive, 0u);
-    }
+    emit_selection_rect(node_id, kRectQueryLive, kRectQueryLive, 0u);
     return;
   }
 
-  bool clamped = false;
-  NSString *safe_text = clamp_max_length(text, st.max_length, clamped);
-  std::string cur;
-  if (NvPlatformView *view = st.view; clamped && view != nil) {
-    const auto scope = st.controlled.host_write();
-    write_text_input_preserving_selection(view, safe_text);
-    st.spans_cache.invalidate();
-    cur = view_shown_utf8(view);
-    selection = read_text_input_selection(view, cur);
-  } else {
-    cur = safe_text.UTF8String ?: "";
-  }
-
-  std::vector<TextEventSpec> batch;
-  const bool was_composing = st.composing;
-  if (st.composing) {
-    const std::string committed = committed_segment(st.pre_comp, cur);
-    st.composing = false;
-    st.comp_text.clear();
-    st.pre_comp.clear();
-    batch.push_back({NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed, true, {}});
-  }
-  const bool emitted = cur != st.last_committed && st.controlled.user_edited(cur);
-  if (emitted) batch.push_back({NV_TEXT_INPUT_EVENT_CHANGE, cur, true, commit_user_change(st, cur, selection)});
+  const bool emitted = batch.commit(st, text, selection, edited);
+  const auto &cur = batch.text;
+  const bool clamped = batch.clamped;
   const bool await_verdict = emitted && host != nil && host.dispatchesSynchronously;
   st.awaiting_verdict = await_verdict;
-  if (!batch.empty()) dispatch_text_events(host, node_id, batch);
+  batch.dispatch();
 
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return;
@@ -430,14 +407,18 @@ void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return;
   NvAppleComponentHost *host = it->second.host;
-  if (it->second.focused == (focused == YES)) return;
+  const bool changed = it->second.focused != (focused == YES);
+  // AppKit may finish editing and immediately reselect the field. The
+  // composition ends even if focus never left the control.
+  const bool close_comp = it->second.composing && (!focused || !is_text_input_composing_ime(it->second.view));
+  if (!changed && !close_comp) return;
   it->second.focused = (focused == YES);
-  const bool close_comp = !focused && it->second.composing;
+  TextBatch batch{host, node_id};
   if (close_comp) {
     auto &live = it->second;
     live.composing = false;
     live.comp_text.clear();
-    live.pre_comp.clear();
+    batch.push(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
     if (live.controlled.has_pending_publish()) {
       if (live.controlled.replay_pending_publish(view_shown_utf8(live.view))) {
         live.write_app_value();
@@ -448,16 +429,9 @@ void TextInputPluginState::handle_focus(uint32_t node_id, BOOL focused) {
       }
     }
   }
-  dispatch_focus_events(host, node_id, close_comp, focused == YES);
-  if (!focused) {
-#if TARGET_OS_OSX
-    // On macOS, blurring an `NSTextField` detaches the shared field editor; re-apply spans onto
-    // `attributedStringValue` so styled spans survive blur and IME-abort-on-blur.
-    reapply_spans(node_id, /*force=*/true);
-#else
-    if (close_comp) reapply_spans(node_id, /*force=*/true);
-#endif
-  }
+  batch.dispatch(changed ? std::optional<bool>{focused == YES} : std::nullopt);
+  // AppKit takes the editor's attributed text back into the cell on blur.
+  if (close_comp || (TARGET_OS_OSX && !focused)) reapply_spans(node_id, true);
 }
 
 void TextInputPluginState::reapply_spans(uint32_t node_id, bool force) {
@@ -479,38 +453,20 @@ BOOL TextInputPluginState::handle_submit(uint32_t node_id, NSString *text, BOOL 
   auto it = nodes.find(node_id);
   if (it == nodes.end()) return NO;
   if (it->second.read_only || it->second.disabled) return NO;
-  NvAppleComponentHost *host = it->second.host;
-  const std::string cur = text.UTF8String ?: "";
-  std::vector<TextEventSpec> batch;
-  if (it->second.composing) {
-    const std::string committed = committed_segment(it->second.pre_comp, cur);
-    it->second.composing = false;
-    it->second.comp_text.clear();
-    it->second.pre_comp.clear();
-    batch.push_back({NV_TEXT_INPUT_EVENT_COMPOSITION_END, committed, true, {}});
-  }
-  if (cur != it->second.last_committed && it->second.controlled.user_edited(cur)) {
-    batch.push_back({NV_TEXT_INPUT_EVENT_CHANGE, cur, true, commit_user_change(it->second, cur, selection)});
-  }
-  batch.push_back({NV_TEXT_INPUT_EVENT_SUBMIT, cur, true, {}});
-  dispatch_text_events(host, node_id, batch);
+  TextBatch batch{it->second.host, node_id};
+  batch.commit(it->second, text, selection);
+  batch.push(NV_TEXT_INPUT_EVENT_SUBMIT, batch.text);
+  batch.dispatch();
   return YES;
 }
 
 void TextInputPluginState::clear_node(uint32_t node_id) {
-  auto it = nodes.find(node_id);
-  if (it == nodes.end()) return;
-  NvAppleComponentHost *host = it->second.host;
-  const bool was_composing = it->second.composing;
-  const bool was_focused = it->second.focused;
-  nodes.erase(it);
-  if (was_composing && was_focused) {
-    dispatch_focus_events(host, node_id, /*close_composition=*/true, /*focused=*/false);
-  } else if (was_composing) {
-    dispatch_single_text_event(host, node_id, NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
-  } else if (was_focused) {
-    dispatch_focus_events(host, node_id, /*close_composition=*/false, /*focused=*/false);
-  }
+  auto node = nodes.extract(node_id);
+  if (node.empty()) return;
+  auto &st = node.mapped();
+  TextBatch batch{st.host, node_id};
+  if (st.composing) batch.push(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+  batch.dispatch(st.focused ? std::optional<bool>{false} : std::nullopt);
 }
 
 bool TextInputPluginState::is_composing(uint32_t node_id) const noexcept {

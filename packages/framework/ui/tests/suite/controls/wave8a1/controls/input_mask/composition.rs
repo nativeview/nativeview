@@ -187,14 +187,40 @@ fn controlled_mask(
     (h, handle, value)
 }
 
-#[test]
-fn transformed_formatted_echo_during_preedit_preserves_the_commit() {
+fn uppercase_pattern() -> MaskPattern {
     fn upper(c: char) -> Option<char> {
         c.is_ascii_lowercase().then(|| c.to_ascii_uppercase())
     }
     let slot = MaskToken::Slot(MaskSlotKind::Custom(upper));
-    let pattern = MaskPattern::custom(vec![slot, slot, MaskToken::Literal('-'), slot, slot]);
-    let (mut h, _, value) = controlled_mask(pattern, "abc");
+    MaskPattern::custom(vec![slot, slot, MaskToken::Literal('-'), slot, slot])
+}
+
+#[test]
+fn transformed_parent_writes_update_the_controlled_display_and_slot_data() {
+    let (mut h, handle, value) = controlled_mask(uppercase_pattern(), "abcd");
+    assert_eq!(field(&h).0, "AB-CD");
+    for (input, display, raw) in [
+        ("AB-C", "AB-C", "ABC"),
+        ("ab", "AB", "AB"),
+        ("", "", ""),
+        ("AB-CD", "AB-CD", "ABCD"),
+        ("12-3", "", ""),
+        ("AB-c", "AB-C", "ABC"),
+        ("A", "A", "A"),
+        ("AB", "AB", "AB"),
+        ("abcd", "AB-CD", "ABCD"),
+    ] {
+        h.surface.in_root_scope(|| value.set(input.to_owned()));
+        h.render();
+        assert_eq!(field(&h).0, display, "{input}");
+        assert_eq!(h.surface.in_root_scope(|| handle.raw()), raw);
+        assert_eq!(h.surface.in_root_scope(|| value.get()), input);
+    }
+}
+
+#[test]
+fn transformed_formatted_echo_during_preedit_preserves_the_commit() {
+    let (mut h, _, value) = controlled_mask(uppercase_pattern(), "abc");
     assert_eq!(field(&h).0, "AB-C");
     let id = h.find("m");
     send(&mut h, |events, [start, edit]| {

@@ -4,21 +4,6 @@
 
 namespace nv::text_input::apple {
 
-namespace {
-
-uint32_t count_graphemes(NSString *s) {
-  if (s.length == 0u) return 0u;
-  __block uint32_t n = 0u;
-  [s enumerateSubstringsInRange:NSMakeRange(0u, s.length)
-                        options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
-                     usingBlock:^(__unused NSString *a, __unused NSRange b, __unused NSRange c, __unused BOOL *d) {
-                       ++n;
-                     }];
-  return n;
-}
-
-}  // namespace
-
 ResolvedTextInputHints resolve_text_input_hints(const TextInputHintsInput &in) noexcept {
   ResolvedTextInputHints o{};
   const uint8_t mode = static_cast<uint8_t>(nv::text_input::effective_input_mode(in.input_mode, in.input_kind));
@@ -87,20 +72,6 @@ ResolvedTextInputHints resolve_text_input_hints(const TextInputHintsInput &in) n
                       ? ResolvedAutocorrect::Default
                       : ((exp_off || sec || non_prose) ? ResolvedAutocorrect::No : ResolvedAutocorrect::Default);
   return o;
-}
-
-BOOL should_allow_text_input_replacement(
-    NSString *cur, NSRange r, NSString *rep, uint32_t max_len, BOOL marked) {
-  if (max_len == 0u || marked || rep.length == 0u) return YES;
-  NSString *base = cur ?: @"";
-  if (r.location == NSNotFound || r.location > base.length || r.length > base.length - r.location ||
-      count_graphemes(rep) > 1u) {
-    return YES;
-  }
-  NSString *next = [base stringByReplacingCharactersInRange:r withString:rep];
-  if (next.length <= max_len) return YES;
-  const uint32_t nc = count_graphemes(next);
-  return nc <= max_len || nc < count_graphemes(base);
 }
 
 #if TARGET_OS_OSX

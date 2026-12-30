@@ -52,6 +52,17 @@ impl MaskSlotKind {
             Self::Custom(f) => f(ch),
         }
     }
+
+    // Case transforms can reject their own output. Require an actual
+    // input that maps to this character before treating it as slot data.
+    fn is_case_output(self, ch: char) -> bool {
+        let Self::Custom(normalize) = self else {
+            return false;
+        };
+        ch.to_lowercase()
+            .chain(ch.to_uppercase())
+            .any(|candidate| candidate != ch && normalize(candidate) == Some(ch))
+    }
 }
 
 /// One token in a compiled [`MaskPattern`]: either an editable slot or a fixed literal delimiter.
@@ -253,7 +264,49 @@ impl MaskPattern {
     /// literals at their expected positions and rejecting invalid characters.
     #[must_use]
     pub fn extract_raw(&self, input: &str) -> String {
+        self.extract_value(input, "")
+    }
+
+    pub(super) fn extract_value(&self, input: &str, previous: &str) -> String {
+        if self
+            .tokens
+            .iter()
+            .any(|token| matches!(token, MaskToken::Slot(MaskSlotKind::Custom(_))))
+            && let Some(raw) = self.read_display(input, previous)
+        {
+            return raw;
+        }
         self.extract_raw_from_slot(input, 0)
+    }
+
+    // Check the whole displayed prefix, including any separators and guides
+    // it reaches. Only override ordinary extraction if a slot actually needs
+    // its normalized output preserved. Otherwise a literal that is valid raw
+    // data (e.g. the first 1 of a numeric prefix) would be lost.
+    fn read_display(&self, input: &str, previous: &str) -> Option<String> {
+        let mut previous = previous.chars();
+        let mut raw = String::new();
+        let mut transformed = false;
+        let mut guided = false;
+        for (index, ch) in input.chars().enumerate() {
+            match *self.tokens.get(index)? {
+                MaskToken::Literal(c) if c == ch => {}
+                MaskToken::Literal(_) => return None,
+                MaskToken::Slot(_) if self.guide_char == Some(ch) => guided = true,
+                MaskToken::Slot(_) if guided => return None,
+                MaskToken::Slot(kind) => {
+                    let known = previous.next() == Some(ch);
+                    let accepted = kind.accept(ch);
+                    if accepted != Some(ch) && (known || kind.is_case_output(ch)) {
+                        transformed = true;
+                        raw.push(ch);
+                    } else {
+                        raw.push(accepted?);
+                    }
+                }
+            }
+        }
+        transformed.then_some(raw)
     }
 
     /// Extracts valid raw characters starting from slot `start_slot`.

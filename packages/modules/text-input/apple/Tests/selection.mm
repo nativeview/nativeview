@@ -3,8 +3,7 @@
 // echo suppression, listener bitmask gating, IME deferral) driven through a live `NSWindow`:
 // focus via `makeFirstResponder:` attaches the field editor exactly as a click or Tab does.
 
-#import "LiveInput.h"
-#import "../State.h"
+#import "FieldEditor.h"
 
 #include <limits>
 
@@ -184,14 +183,7 @@ void test_marked_text_commit_and_deferred_reset_on_blur() {
     } else {
       [editor insertText:@"é" replacementRange:editor.markedRange];
       EXPECT(!editor.hasMarkedText);
-      EXPECT(batches.size() == 1u && batches.front().size() == 2u);
-      if (batches.size() == 1u && batches.front().size() == 2u) {
-        const auto &events = batches.front();
-        EXPECT(events[0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END && events[0].text == "é");
-        EXPECT(events[1].kind == NV_TEXT_INPUT_EVENT_CHANGE && events[1].text == "abéx");
-        EXPECT(is_selection(events[1], 4u, 4u));
-      }
-      batches.clear();
+      expect_commit("é", "abéx", 4u);
       [editor moveRight:nil];
       expect_move(5u, 5u);
     }
@@ -210,13 +202,7 @@ void test_blur_preserves_native_commit_without_a_reset() {
   [live.window makeFirstResponder:nil];
   EXPECT([live.field.stringValue isEqualToString:@"abéx"]);
   EXPECT(SelectionTestApp::value == "abéx");
-  auto &batches = SelectionTestApp::batches;
-  EXPECT(batches.size() == 1u && batches.front().size() == 2u);
-  if (batches.size() == 1u && batches.front().size() == 2u) {
-    EXPECT(batches.front()[0].kind == NV_TEXT_INPUT_EVENT_COMPOSITION_END && batches.front()[0].text == "é");
-    EXPECT(batches.front()[1].kind == NV_TEXT_INPUT_EVENT_CHANGE && batches.front()[1].text == "abéx");
-  }
-  batches.clear();
+  expect_commit("é", "abéx", std::nullopt);
   editor = live.focus();
   expect_move(0u, 5u);
   [editor moveLeft:nil];
@@ -519,7 +505,6 @@ void test_submit_after_silent_ime_end_consumes_pending_selection_gen() {
     nv::text_input::apple::TextInputPluginState state;
     auto &st = state.nodes[7u];
     st.composing = true;
-    st.pre_comp = "ab";
     st.last_committed = "ab";
     st.last_selection_gen = 4u;
     st.pending_selection = TextSelection{0u, 0u};
@@ -571,6 +556,13 @@ void test_preserving_selection_clamps_to_composed_characters() {
 void run_apple_text_input_selection_tests() {
   test_utf8_utf16_nsrange_clamping_and_surrogates();
   test_appkit_selection_tracking_controlled_gen_and_echo_suppression();
+  test_return_in_field_editor();
+  test_tab_closes_preedit_without_losing_focus();
+  test_ime_at_length_limit();
+  test_tab_reselects_only_field();
+  test_ime_replaces_text_across_marked_range();
+  test_max_length_preserves_unedited_text();
+  test_limit_on_silent_ime_commit();
   test_field_editor_reports_edits_atomically_and_moves_separately();
   test_field_editor_undo_redo_and_reuse();
   test_marked_text_commit_and_deferred_reset_on_blur();

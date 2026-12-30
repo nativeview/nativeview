@@ -230,7 +230,11 @@ impl InputMaskState {
 
     /// Sets the value from either a formatted or unmasked string, placing the caret at the end.
     pub fn set_value(&mut self, value: &str) -> MaskEditResult {
-        self.commit_raw(self.pattern.extract_raw(value), usize::MAX, false)
+        self.commit_raw(
+            self.pattern.extract_value(value, &self.raw),
+            usize::MAX,
+            false,
+        )
     }
 
     /// Sets the unmasked raw characters directly, placing the caret at the end of filled slots.

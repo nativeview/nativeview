@@ -57,7 +57,6 @@ struct AppleTextInputNodeState {
   nv::text_input::ControlledSelectionRect selection_rect;
   AppleRectInputCache rect_input_cache;
   std::string last_committed;
-  std::string pre_comp;
   std::string comp_text;
   std::optional<nv::text_input::TextSelection> last_selection;
   std::optional<nv::text_input::TextSelection> pending_selection;
@@ -89,7 +88,8 @@ struct TextInputPluginState : std::enable_shared_from_this<TextInputPluginState>
                                std::optional<nv::text_input::TextSelection> selection, BOOL has_marked);
   void emit_selection_rect(uint32_t node_id, uint32_t query_start, uint32_t query_end, uint32_t query_gen);
   void handle_edit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
-                   NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection);
+                   NSString *_Nullable marked_text, std::optional<nv::text_input::TextSelection> selection,
+                   std::optional<NSRange> edited = std::nullopt);
   void handle_focus(uint32_t node_id, BOOL focused);
   BOOL handle_submit(uint32_t node_id, NSString *_Nonnull text, BOOL has_marked,
                      std::optional<nv::text_input::TextSelection> selection = std::nullopt);

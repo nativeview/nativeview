@@ -1,5 +1,7 @@
 #import "Delegate.h"
 
+#include <utility>
+
 @implementation NvAppleTextInputDelegate {
   std::weak_ptr<nv::text_input::apple::TextInputPluginState> _state;
   uint32_t _nodeId;
@@ -8,7 +10,7 @@
   __weak NSTextView *_observedEditor;
   __weak NSUndoManager *_observedHistory;
   bool _endingEditing;
-  std::optional<NSUInteger> _unmarkedLength;
+  std::optional<NSRange> _editedRange;
 #endif
 }
 
@@ -42,11 +44,13 @@
 #if TARGET_OS_OSX
 
 - (void)_stopObservingFieldEditor {
+  // AppKit registers the control delegate with the same center. Only remove our own observers.
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
   [center removeObserver:self name:NSTextViewDidChangeSelectionNotification object:_observedEditor];
   [center removeObserver:self name:NSUndoManagerDidUndoChangeNotification object:_observedHistory];
   [center removeObserver:self name:NSUndoManagerDidRedoChangeNotification object:_observedHistory];
-  _unmarkedLength.reset();
+  [center removeObserver:self name:NSTextStorageDidProcessEditingNotification object:_observedEditor.textStorage];
+  _editedRange.reset();
   _observedHistory = nil;
   _observedEditor = nil;
   _observedField = nil;
@@ -65,6 +69,8 @@
   NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
   [center addObserver:self selector:@selector(_selectionChanged:)
                  name:NSTextViewDidChangeSelectionNotification object:editor];
+  [center addObserver:self selector:@selector(_storageEdited:)
+                 name:NSTextStorageDidProcessEditingNotification object:editor.textStorage];
   if (history != nil) {
     [center addObserver:self selector:@selector(_historyChanged:)
                    name:NSUndoManagerDidUndoChangeNotification object:history];
@@ -93,7 +99,14 @@
   if (_observedField != nil && field != _observedField) return;
   [self _stopObservingFieldEditor];
   _endingEditing = false;
-  [self notifyFocus:NO];
+  // Tab can select this same field again inside -[NSTextField textDidEndEditing:].
+  if (field.currentEditor != nil) [self nvInputFieldDidAttachEditor:field];
+  else [self notifyFocus:NO];
+}
+
+- (void)_storageEdited:(NSNotification *)note {
+  NSTextStorage *storage = note.object;
+  if (storage.editedMask & NSTextStorageEditedCharacters) _editedRange = storage.editedRange;
 }
 
 - (void)_editField:(NSTextField *)field editor:(NSTextView *)editor {
@@ -111,8 +124,6 @@
   NSString *preedit = nil;
   std::optional<nv::text_input::TextSelection> selection;
   if (marked) {
-    // TextKit first signals the new string with the *previous* marked range,
-    // then signals the corrected range. Text outside the preedit stays put.
     if (range.length == 0) {
       if (st->is_composing(_nodeId)) {
         // On cancellation hasMarkedText clears after the last notification.
@@ -126,19 +137,14 @@
     }
     const NSUInteger length = editor.string.length;
     if (range.location > length || range.length > length - range.location) return;
-    if (editor == _observedEditor) {
-      const NSUInteger outside = length - range.length;
-      if (st->is_composing(_nodeId) && _unmarkedLength && *_unmarkedLength != outside) return;
-      _unmarkedLength = outside;
-    }
+    // TextKit signals selection first with the old mark over the new string,
+    // then with the actual replacement, which can include surrounding text.
+    if (editor == _observedEditor && _editedRange && !NSEqualRanges(range, *_editedRange)) return;
     preedit = [editor.string substringWithRange:range];
-  } else {
-    _unmarkedLength.reset();
-    if (editor != nil) {
-      selection = nv::text_input::apple::utf8_selection_from_nsrange(text.UTF8String ?: "", editor.selectedRange);
-    }
+  } else if (editor) {
+    selection = nv::text_input::apple::utf8_selection_from_nsrange(text.UTF8String ?: "", editor.selectedRange);
   }
-  st->handle_edit(_nodeId, text, marked, preedit, selection);
+  st->handle_edit(_nodeId, text, marked, preedit, selection, std::exchange(_editedRange, std::nullopt));
 }
 
 - (void)_finishCancelledPreedit:(NSTextView *)editor {
@@ -181,17 +187,19 @@
     return NO;
   }
   NSTextField *field = (NSTextField *)control;
-  if (!field.usesSingleLineMode || !field.editable || !field.enabled) return NO;
+  if (!field.editable || !field.enabled) return NO;
   const auto st = _state.lock();
   if (!st) return NO;
-  const BOOL hasMarked = textView != nil && (textView.hasMarkedText || textView.markedRange.length > 0);
-  NSString *fieldText = nv::text_input::apple::read_text_input_value(field);
-  std::optional<nv::text_input::TextSelection> sel;
-  if (textView != nil && !hasMarked) {
-    const std::string utf8 = fieldText.UTF8String ?: "";
-    sel = nv::text_input::apple::utf8_selection_from_nsrange(utf8, textView.selectedRange);
+  if (textView.hasMarkedText || textView.markedRange.length > 0) return NO;
+  if (!field.usesSingleLineMode) {
+    if (!textView.editable) return NO;
+    [textView insertNewlineIgnoringFieldEditor:nil];
+    return YES;
   }
-  return st->handle_submit(_nodeId, fieldText, hasMarked, sel);
+  NSString *text = nv::text_input::apple::read_text_input_value(field);
+  const NSRange range = textView ? textView.selectedRange : NSMakeRange(NSNotFound, 0);
+  const auto selection = nv::text_input::apple::utf8_selection_from_nsrange(text.UTF8String ?: "", range);
+  return st->handle_submit(_nodeId, text, NO, selection);
 }
 
 #else
@@ -218,18 +226,19 @@
   return [self _shouldAllowEditForInput:textField currentText:textField.text range:range replacement:string];
 }
 
-- (void)handleTextFieldChanged:(UITextField *)field {
+- (void)_inputChanged:(UIView<UITextInput> *)input {
+  if ([input isKindOfClass:NvIosTextView.class]) [(NvIosTextView *)input updateNvPlaceholderVisibility];
   const auto st = _state.lock();
-  if (!st || _nodeId == 0u) return;
-  UITextRange *marked = field.markedTextRange;
-  NSString *markedText = marked != nil ? [field textInRange:marked] : nil;
-  NSString *curText = field.text ?: @"";
-  std::optional<nv::text_input::TextSelection> sel;
-  if (marked == nil) {
-    const std::string utf8 = curText.UTF8String ?: "";
-    sel = nv::text_input::apple::read_text_input_selection(field, utf8);
-  }
-  st->handle_edit(_nodeId, curText, marked != nil, markedText, sel);
+  if (!st || !_nodeId) return;
+  UITextRange *marked = input.markedTextRange;
+  NSString *text = nv::text_input::apple::read_text_input_value(input);
+  const auto selection = marked ? std::nullopt
+                                : nv::text_input::apple::read_text_input_selection(input, text.UTF8String ?: "");
+  st->handle_edit(_nodeId, text, marked != nil, marked ? [input textInRange:marked] : nil, selection);
+}
+
+- (void)handleTextFieldChanged:(UITextField *)field {
+  [self _inputChanged:field];
 }
 
 /// Shared `UITextField` / `UITextView` begin-editing: focus, then any selection queued while unfocused.
@@ -249,43 +258,30 @@
   [self notifyFocus:NO];
 }
 
-- (void)_handleSelectionChangeForInput:(UIView<UITextInput> *)input
-                           currentText:(nullable NSString *)text
-                           onComposing:(void (^)(void))onComposing {
-  if (_nodeId == 0u) return;
+- (void)_selectionChanged:(UIView<UITextInput> *)input {
   const auto st = _state.lock();
-  if (!st) return;
-  if (input.markedTextRange != nil) {
+  if (!st || !_nodeId) return;
+  if (input.markedTextRange) {
     st->emit_selection_rect(_nodeId, nv::text_input::kRectQueryLive, nv::text_input::kRectQueryLive, 0u);
-    return;
+  } else if (st->is_composing(_nodeId)) {
+    [self _inputChanged:input];
+  } else {
+    NSString *text = nv::text_input::apple::read_text_input_value(input);
+    const std::string_view utf8 = text.UTF8String ?: "";
+    st->handle_selection_change(_nodeId, utf8, nv::text_input::apple::read_text_input_selection(input, utf8), NO);
   }
-  if (st->is_composing(_nodeId)) {
-    onComposing();
-    return;
-  }
-  NSString *curText = text ?: @"";
-  const std::string_view utf8 = curText.UTF8String ?: "";
-  const auto sel = nv::text_input::apple::read_text_input_selection(input, utf8);
-  st->handle_selection_change(_nodeId, utf8, sel, NO);
 }
 
 - (void)textFieldDidChangeSelection:(UITextField *)textField {
-  [self _handleSelectionChangeForInput:textField
-                           currentText:textField.text
-                           onComposing:^{ [self handleTextFieldChanged:textField]; }];
+  [self _selectionChanged:textField];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
   const auto st = _state.lock();
-  if (!st || _nodeId == 0u) return NO;
-  const BOOL hasMarked = textField.markedTextRange != nil;
-  NSString *curText = textField.text ?: @"";
-  std::optional<nv::text_input::TextSelection> sel;
-  if (!hasMarked) {
-    const std::string utf8 = curText.UTF8String ?: "";
-    sel = nv::text_input::apple::read_text_input_selection(textField, utf8);
-  }
-  return st->handle_submit(_nodeId, curText, hasMarked, sel);
+  if (!st || !_nodeId || textField.markedTextRange) return NO;
+  NSString *text = textField.text ?: @"";
+  const auto sel = nv::text_input::apple::read_text_input_selection(textField, text.UTF8String ?: "");
+  return st->handle_submit(_nodeId, text, NO, sel);
 }
 
 - (BOOL)textView:(UITextView *)textView shouldChangeTextInRange:(NSRange)range replacementText:(NSString *)text {
@@ -302,9 +298,7 @@
 }
 
 - (void)textViewDidChangeSelection:(UITextView *)textView {
-  [self _handleSelectionChangeForInput:textView
-                           currentText:textView.text
-                           onComposing:^{ [self textViewDidChange:textView]; }];
+  [self _selectionChanged:textView];
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
@@ -315,20 +309,7 @@
 }
 
 - (void)textViewDidChange:(UITextView *)textView {
-  if ([textView isKindOfClass:[NvIosTextView class]]) {
-    [(NvIosTextView *)textView updateNvPlaceholderVisibility];
-  }
-  const auto st = _state.lock();
-  if (!st || _nodeId == 0u) return;
-  UITextRange *marked = textView.markedTextRange;
-  NSString *markedText = marked != nil ? [textView textInRange:marked] : nil;
-  NSString *curText = textView.text ?: @"";
-  std::optional<nv::text_input::TextSelection> sel;
-  if (marked == nil) {
-    const std::string utf8 = curText.UTF8String ?: "";
-    sel = nv::text_input::apple::read_text_input_selection(textView, utf8);
-  }
-  st->handle_edit(_nodeId, curText, marked != nil, markedText, sel);
+  [self _inputChanged:textView];
 }
 
 #endif
