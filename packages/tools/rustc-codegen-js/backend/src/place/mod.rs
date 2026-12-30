@@ -250,19 +250,30 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     variant = None;
                 }
                 PlaceElem::Index(index) => {
-                    let base = self.container(&current, ty, may_be_unwritten);
-                    let index = self.local_expr(index);
-                    current = JsPlace::Var(self.element_expr(ty, base, index));
-                    ty = self.element_ty(ty);
+                    let elem = self.element_ty(ty);
+                    if crate::value::is_zst(self.tcx, elem) {
+                        // A ZST array is never written, so indexing it would read `undefined`.
+                        current = JsPlace::Var(jsast::undefined());
+                    } else {
+                        let base = self.container(&current, ty, may_be_unwritten);
+                        let index = self.local_expr(index);
+                        current = JsPlace::Var(self.element_expr(ty, base, index));
+                    }
+                    ty = elem;
                     variant = None;
                 }
                 PlaceElem::ConstantIndex { offset, min_length: _, from_end } => {
-                    let base = self.container(&current, ty, may_be_unwritten);
-                    let index = self.constant_index(ty, base.clone(), offset, from_end);
-                    // Constant either way, so nothing to hoist: `len` cannot change under a
-                    // reference that borrows the slice it was read from.
-                    current = JsPlace::Var(self.element_expr(ty, base, index));
-                    ty = self.element_ty(ty);
+                    let elem = self.element_ty(ty);
+                    if crate::value::is_zst(self.tcx, elem) {
+                        current = JsPlace::Var(jsast::undefined());
+                    } else {
+                        let base = self.container(&current, ty, may_be_unwritten);
+                        let index = self.constant_index(ty, base.clone(), offset, from_end);
+                        // Constant either way, so nothing to hoist: `len` cannot change under a
+                        // reference that borrows the slice it was read from.
+                        current = JsPlace::Var(self.element_expr(ty, base, index));
+                    }
+                    ty = elem;
                     variant = None;
                 }
                 PlaceElem::Subslice { from, to, from_end } => {

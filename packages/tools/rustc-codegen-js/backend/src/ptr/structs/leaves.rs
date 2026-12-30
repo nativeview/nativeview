@@ -195,3 +195,19 @@ pub(super) fn to_sole(leaf: Leaf) -> Option<How> {
     let leaves = specs(vec![leaf]);
     Some(How::Run { size, to, step: size, leaves, field: Some(path), reach: None })
 }
+
+/// What an address of a `ty` has to remember to find a byte of it again: its kind, or what it consists of.
+pub(super) fn of_type(
+    types: &TypeTable,
+    ty: TypeId,
+    kinds: &mut Kinds<'_>,
+) -> (Option<Expr>, Option<Expr>) {
+    let ty = peel_transparent_id(types, ty);
+    if let Some(kind) = kinds(ty) {
+        return (Some(kind), None);
+    }
+    let Some(leaves) = leaves_of(types, ty, None, kinds).filter(|leaves| !leaves.is_empty()) else {
+        return (None, None);
+    };
+    (None, Some(specs(leaves)))
+}

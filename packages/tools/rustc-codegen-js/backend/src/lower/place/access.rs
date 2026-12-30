@@ -232,7 +232,9 @@ pub(in crate::lower) fn addr_of_place(
             }
         }
         ResolvedPlace::JsVar { expr, ty } => {
-            if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
+            if cx.is_zst(ty) {
+                jsast::rt_call("_dangling", vec![jsast::num(cx.type_align(ty).max(1) as f64)])
+            } else if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
                 jsast::rt_call("as_str", vec![expr])
             } else if (!is_raw && cx.types.get(ty).is_some_and(|i| i.is_indirect_js))
                 || cx.types.get(ty).is_some_and(|i| !i.is_sized)

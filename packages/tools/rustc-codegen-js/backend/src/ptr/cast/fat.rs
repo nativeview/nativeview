@@ -20,6 +20,9 @@ use super::{sequenced, thin};
 /// offsetting away from it names nothing. Two raw pointers taken this way from one element are
 /// still equal, because `__rt.ptr_eq` compares the buffer and the key rather than the record.
 pub(crate) fn ref_to_raw<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, reference: Expr) -> Expr {
+    if crate::value::is_zst(fx.tcx, pointee) {
+        return dangling(fx.tcx, pointee);
+    }
     if !is_slot_pointee(fx.tcx, pointee) {
         return reference;
     }

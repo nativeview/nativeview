@@ -243,6 +243,13 @@ impl<'a> LowerCx<'a> {
         mem::elem_kind_pooled(self.types, self.byte_set, ty, Some(*pool))
     }
 
+    /// What an address of a `ty` has to remember to find a byte of it again.
+    pub(super) fn address_layout(&self, ty: TypeId) -> (Option<Expr>, Option<Expr>) {
+        let (kind, leaves) = crate::ptr::address_layout(self.types, ty, &mut |ty| self.elem_kind(ty));
+        let leaves = leaves.map(|leaves| self.lin_statics.borrow_mut().intern_const("leaves", leaves));
+        (kind, leaves)
+    }
+
     /// The element spec of a run operation over `ty` (see [`crate::ptr::elem_spec`]).
     pub(super) fn elem_spec(&self, ty: TypeId) -> Option<Expr> {
         crate::ptr::elem_spec(self.elem_kind(ty), u64::from(self.type_size(ty)))

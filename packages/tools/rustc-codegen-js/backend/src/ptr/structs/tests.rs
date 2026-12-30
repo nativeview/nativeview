@@ -308,6 +308,21 @@ fn what_pointers_lead_to_is_one_object_or_bytes() {
 }
 
 #[test]
+fn an_address_remembers_what_it_named() {
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let pair = t.record(8, &[("x", word, 0), ("y", word, 4)]);
+    let mut kinds = |ty| crate::ptr::elem_kind(&t.table, None, ty, &mut |_, value| value);
+    let (kind, leaves) = address_layout(&t.table, pair, &mut kinds);
+    assert_eq!(kind, None);
+    let js = jsast::expr_to_string_styled(&leaves.expect("leaves"), Style::Compact);
+    assert!(js.contains("\"x\"") && js.contains("\"y\""), "{js}");
+    let (kind, leaves) = address_layout(&t.table, word, &mut kinds);
+    assert_eq!(kind, Some(jsast::string("u32")));
+    assert_eq!(leaves, None);
+}
+
+#[test]
 fn structs_with_other_names_are_told_apart() {
     let mut t = Types::default();
     let word = t.int(32, false);

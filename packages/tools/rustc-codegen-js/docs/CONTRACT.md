@@ -864,9 +864,21 @@ that was given out never changes.
 An address from `ptr.addr()` does not keep what it names. One from `p as usize` (`__rt.expose`)
 does, until that is freed or the garbage collector takes an object nobody else has. The bytes of a
 string are never freed, so an address does not keep those: they stay while the call from JavaScript
-is running, and longer if something else has them. The range leads back to every byte of what was
-exposed, and to nothing else. A buffer that grows past its range is given a new one.
-`examples/core-tests/ownership/100_address_ranges.rs` is the fixture.
+is running, and longer if something else has them. `__rt.expose` also records the layout of what
+was named: the element size, the [kind](#element-kinds) of a scalar, or [what an aggregate consists
+of](#a-struct-as-what-it-consists-of). `__rt.from_addr(addr, size, kind)` then finds the slot at
+that byte: a field of a `#[repr(C)]` struct, the next element of a `Vec` or a `Box`, a nested
+field, an array inside a struct, including a write through the recovered pointer, and the
+aggregate itself when the address is the start of one. That holds in linear memory for every byte,
+and in the object model for every byte that is the start of a value the layout names. Padding has
+no value. A type with more than 64 leaves is not described, and a read that is not the start of a
+named value goes through a recast view of the scalars that are there. A buffer that grows past its
+range is given a new one. `examples/core-tests/ownership/100_address_ranges.rs` and
+`examples/core-tests/ownership/101_struct_addresses.rs` are the fixtures.
+
+A pointer to a zero sized place is a dangling pointer of that type's alignment
+(`__rt._dangling`): not null, aligned, and `start == end` for a slice of them, because the
+element size is zero. `examples/core-tests/ownership/102_zst_pointers.rs` is the fixture.
 
 The scheme is chosen for four guarantees, not for convenience:
 
@@ -970,8 +982,8 @@ output (`u8` to `AsciiChar`) and how `core::mem::Alignment` is read as a `usize`
 ```js
 __rt.box(value)              // the slot a raw pointer to a bare aggregate names
 __rt.addr(p, size)           // the synthetic address of a pointer
-__rt.expose(p, size)         // the same number, and the pointer can be found by it
-__rt.from_addr(addr, size, kind) // the pointer at an exposed address
+__rt.expose(p, size, kind?, leaves?) // the same number, and the pointer can be found by it
+__rt.from_addr(addr, size, kind) // the pointer at an exposed address, at that byte of what was named
 __rt.ptr_eq(a, b)            // whether two pointers name the same place
 __rt.ptr_cmp(a, b, size)     // -1, 0 or 1
 __rt.offset(p, count, size)  // the wrapping offset, for a pointer that may be an address

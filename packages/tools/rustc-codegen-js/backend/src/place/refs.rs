@@ -145,6 +145,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 return ptr::slot(self.read(&parent_walk.place), jsast::string(name));
             }
         }
+        if crate::value::is_zst(self.tcx, walk.ty) {
+            return ptr::dangling(self.tcx, walk.ty);
+        }
         if !ptr::is_slot_pointee(self.tcx, walk.ty) {
             return self.read(&walk.place);
         }

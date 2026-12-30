@@ -192,7 +192,15 @@ pub(crate) fn expose<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, pointer: Expr
 
 fn address<'tcx>(fx: &FnCx<'_, 'tcx>, helper: &str, pointee: Ty<'tcx>, pointer: Expr) -> Expr {
     let size = size_of(fx.tcx, pointee).unwrap_or(1).max(1);
-    jsast::rt_call(helper, vec![pointer, jsast::num(size as f64)])
+    let mut args = vec![pointer, jsast::num(size as f64)];
+    if helper == "expose" {
+        let (kind, leaves) = fx.cgu.address_layout(pointee);
+        if kind.is_some() || leaves.is_some() {
+            args.push(kind.unwrap_or_else(jsast::undefined));
+            args.extend(leaves);
+        }
+    }
+    jsast::rt_call(helper, args)
 }
 
 // ---------------------------------------------------------------------------------------------

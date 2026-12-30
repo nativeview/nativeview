@@ -74,7 +74,7 @@ pub(crate) use kind::{
 pub(crate) use layout::{DstLayout, vtable_layout};
 pub(crate) use runs::*;
 pub(crate) use storage::is_mere_address;
-pub(crate) use structs::{Reprojected, are_named_apart, behind_pointers, reproject};
+pub(crate) use structs::{Reprojected, address_layout, are_named_apart, behind_pointers, reproject};
 pub(crate) use text::*;
 
 /// The buffer half of a slot.
@@ -212,4 +212,14 @@ pub(crate) fn is_slot<'tcx>(tcx: TyCtxt<'tcx>, pointer_ty: Ty<'tcx>) -> bool {
 pub(crate) fn size_of<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<u64> {
     let layout = tcx.layout_of(typing_env().as_query_input(ty)).ok()?;
     layout.is_sized().then(|| layout.size.bytes())
+}
+
+/// The alignment of `ty` in bytes, or 1 when it has no layout.
+pub(crate) fn align_of<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> u64 {
+    tcx.layout_of(typing_env().as_query_input(ty)).map(|layout| layout.align.bytes()).unwrap_or(1).max(1)
+}
+
+/// The dangling pointer a place of a zero sized `ty` is: an alignment, as `__rt._dangling` holds it.
+pub(crate) fn dangling<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Expr {
+    jsast::rt_call("_dangling", vec![jsast::num(align_of(tcx, ty) as f64)])
 }

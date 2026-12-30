@@ -82,7 +82,7 @@ fn a_pointer_is_its_address_to_whoever_holds_no_pointer() {
     };
     let transmuted = |from, to| made_by(IrCastKind::Transmute, from, to);
     let has = |js: String, part: &str| assert!(js.contains(part), "no `{part}` in: {js}");
-    let address = "__rt.expose(x,4)";
+    let address = "__rt.expose(x,4,\"u32\")";
     has(transmuted(ptr, word), &format!("return {address}"));
     has(transmuted(ptr, signed), &format!("return {address}|0"));
     has(transmuted(ptr, float), &format!("return __rt.u32_f32({address})"));

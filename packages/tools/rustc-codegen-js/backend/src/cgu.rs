@@ -78,6 +78,22 @@ impl<'tcx> CguCx<'tcx> {
         })
     }
 
+    /// What an address of a `ty` has to remember to find a byte of it again.
+    pub(crate) fn address_layout(&self, ty: Ty<'tcx>) -> (Option<Expr>, Option<Expr>) {
+        let id = self.intern_type(ty);
+        let (kind, leaves) = {
+            let types = self.types.borrow();
+            crate::ptr::address_layout(&types, id, &mut |ty| {
+                crate::ptr::elem_kind(&types, None, ty, &mut |_, value| value)
+            })
+        };
+        let leaves = leaves.map(|leaves| {
+            let key = jsast::expr_to_string(&leaves);
+            self.hoist("leaves", &key, "leaves of an address".to_owned(), || leaves)
+        });
+        (kind, leaves)
+    }
+
     /// Where a pointer to a `from` leads if it is taken for one to a `to` ([`crate::ptr::reproject`]).
     pub(crate) fn reproject(
         &self,

@@ -45,6 +45,15 @@ enum How {
     View(Expr),
 }
 
+/// What an address of a `ty` has to remember to find a byte of it again.
+pub(crate) fn address_layout(
+    types: &TypeTable,
+    ty: TypeId,
+    kinds: &mut Kinds<'_>,
+) -> (Option<Expr>, Option<Expr>) {
+    leaves::of_type(types, ty, kinds)
+}
+
 /// How a pointer to one type becomes one to another.
 pub(crate) struct Reprojected {
     how: How,

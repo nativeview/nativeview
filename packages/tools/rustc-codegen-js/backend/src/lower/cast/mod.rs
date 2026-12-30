@@ -453,7 +453,15 @@ fn scalar_cast(cx: &LowerCx<'_>, value: Expr, from: TypeId, to: TypeId) -> Optio
 
 /// The address of what the pointer `value` to a `pointee` outside `ByteSet` names, by `ptr::addr` or `ptr::expose`.
 pub(super) fn address(cx: &LowerCx<'_>, helper: &str, value: Expr, pointee: TypeId) -> Expr {
-    jsast::rt_call(helper, vec![value, jsast::num(f64::from(cx.type_size(pointee).max(1)))])
+    let mut args = vec![value, jsast::num(f64::from(cx.type_size(pointee).max(1)))];
+    if helper == "expose" {
+        let (kind, leaves) = cx.address_layout(pointee);
+        if kind.is_some() || leaves.is_some() {
+            args.push(kind.unwrap_or_else(jsast::undefined));
+            args.extend(leaves);
+        }
+    }
+    jsast::rt_call(helper, args)
 }
 
 /// The pointer to a `pointee` outside `ByteSet` that the integer `addr` is the address of.

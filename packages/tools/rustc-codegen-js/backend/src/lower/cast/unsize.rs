@@ -120,17 +120,18 @@ pub(super) fn lower_unsize(
         jsast::object_of(vec![("ptr", data_ptr), ("meta", jsast::id(vt.as_str()))])
     } else if let Some(TypeKind::Array { elem, len }) = cx.types.get(from_p).map(|i| &i.kind) {
         if *len == 0 || cx.is_zst(*elem) {
+            let align = cx.type_align(from_p).max(1);
             if cx.byte_set.contains(from_p) {
-                let align = cx.type_align(from_p).max(1);
                 jsast::object_of(vec![
                     ("buf", jsast::member(jsast::id("__rt"), "U8")),
                     ("off", jsast::num(align as f64)),
                     ("len", jsast::num(*len as f64)),
                 ])
             } else {
+                let slot = jsast::rt_call("_dangling", vec![jsast::num(align as f64)]);
                 jsast::object_of(vec![
-                    ("buf", jsast::array(Vec::new())),
-                    ("off", jsast::num(0)),
+                    ("buf", jsast::member(slot.clone(), "buf")),
+                    ("off", jsast::member(slot, "off")),
                     ("len", jsast::num(*len as f64)),
                 ])
             }

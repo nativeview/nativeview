@@ -222,6 +222,65 @@ test("what was exposed before an import borrows it stays that way", () => {
   assert.equal(rt.from_addr(owned, 1), owned);
 });
 
+const S = [[0, ["x"], "u32"], [4, ["y"], "u32"]];
+const PAD = [[0, ["a"], "u8"], [4, ["b"], "u32"]];
+const NEST = [[0, ["inner", "x"], "u32"], [4, ["inner", "y"], "u32"], [8, ["z"], "u32"]];
+const ROWS = [[0, ["a"], "u32", 2], [8, ["b"], "u32"]];
+
+test("an exposed aggregate is found at every byte of a named value", () => {
+  const rt = loadRuntime();
+  const s = { x: 1, y: 2 };
+  const start = rt.expose(rt.box(s), 8, undefined, S);
+  assert.equal(rt.from_addr(start, 4, "u32").buf[rt.from_addr(start, 4, "u32").off], 1);
+  const y = rt.from_addr(start + 4, 4, "u32");
+  assert.equal(y.buf[y.off], 2);
+  y.buf[y.off] = 99;
+  assert.equal(s.y, 99);
+  const back = rt.from_addr(start, 8);
+  assert.equal(back.buf[back.off], s);
+
+  const boxed = rt.box({ x: 3, y: 4 });
+  const bx = rt.expose(boxed, 8, undefined, S);
+  assert.equal(rt.from_addr(bx + 4, 4, "u32").buf[rt.from_addr(bx + 4, 4, "u32").off], 4);
+
+  const vec = [{ x: 5, y: 6 }, { x: 7, y: 8 }];
+  const vx = rt.expose({ buf: vec, off: 0 }, 8, undefined, S);
+  assert.equal(rt.from_addr(vx + 4, 4, "u32").buf[rt.from_addr(vx + 4, 4, "u32").off], 6);
+  assert.equal(rt.from_addr(vx + 8, 4, "u32").buf[rt.from_addr(vx + 8, 4, "u32").off], 7);
+  assert.equal(rt.from_addr(vx + 8, 8).buf[rt.from_addr(vx + 8, 8).off].x, 7);
+
+  const pad = { a: 1, b: 2 };
+  const px = rt.expose(rt.box(pad), 8, undefined, PAD);
+  assert.equal(rt.from_addr(px, 1, "u8").buf[rt.from_addr(px, 1, "u8").off], 1);
+  assert.equal(rt.from_addr(px + 4, 4, "u32").buf[rt.from_addr(px + 4, 4, "u32").off], 2);
+
+  const nest = { inner: { x: 9, y: 10 }, z: 11 };
+  const nx = rt.expose(rt.box(nest), 12, undefined, NEST);
+  assert.equal(rt.from_addr(nx + 4, 4, "u32").buf[rt.from_addr(nx + 4, 4, "u32").off], 10);
+  const inner = rt.from_addr(nx, 8);
+  assert.equal(inner.buf[inner.off].y, 10);
+  inner.buf[inner.off].y = 42;
+  assert.equal(nest.inner.y, 42);
+
+  const rows = { a: [1, 2], b: 3 };
+  const rx = rt.expose(rt.box(rows), 12, undefined, ROWS);
+  assert.equal(rt.from_addr(rx + 4, 4, "u32").buf[rt.from_addr(rx + 4, 4, "u32").off], 2);
+  assert.equal(rt.from_addr(rx + 8, 4, "u32").buf[rt.from_addr(rx + 8, 4, "u32").off], 3);
+});
+
+test("a dangling pointer is a non-null aligned address", () => {
+  const rt = loadRuntime();
+  for (const align of [1, 2, 16]) {
+    const p = rt._dangling(align);
+    const start = rt.expose(p, 1), end = rt.expose(p, 1);
+    assert.equal(start, align);
+    assert.equal(end, start);
+    assert.equal(rt.addr(p, 1), align);
+    assert.equal(rt.from_addr(start, 1), align);
+    assert.ok(start !== 0 && start % align === 0);
+  }
+});
+
 test("the elements of a slice are what an import gets, whatever they are kept in", () => {
   const rt = loadBindgen().__rt, w = rt._wbg, { T } = w;
   const slice = (tag, elem) => ({ tag, inner: { tag: T.SLICE, inner: { tag: elem } } });

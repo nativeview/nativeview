@@ -325,9 +325,13 @@ fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, Reso
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
-                        let expr = container(cx, expr, ty, may_be_unwritten);
-                        let indexed = index_js_seq(cx, &mut pre, expr, ty, idx_expr, false);
-                        ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
+                        if cx.is_zst(elem_ty) {
+                            ResolvedPlace::JsVar { expr: jsast::undefined(), ty: elem_ty }
+                        } else {
+                            let expr = container(cx, expr, ty, may_be_unwritten);
+                            let indexed = index_js_seq(cx, &mut pre, expr, ty, idx_expr, false);
+                            ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
+                        }
                     }
                 };
                 variant = None;

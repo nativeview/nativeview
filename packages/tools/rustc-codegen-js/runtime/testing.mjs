@@ -6,7 +6,7 @@ import vm from "node:vm";
 
 const dir = path.dirname(new URL(import.meta.url).pathname);
 
-const CORE = ["core", "pointer", "runs", "casts", "text", "heap", "host", "hmap", "linear", "linear_views"];
+const CORE = ["core", "pointer", "runs", "casts", "addrs", "text", "heap", "host", "hmap", "linear", "linear_views"];
 
 // The constructors are this realm's, so that `instanceof` answers for values from either side.
 export function loadContext(parts = CORE) {
