@@ -1,6 +1,8 @@
 package io.github.nativeview.modules.context_menu.compose
 
+import android.view.inspector.WindowInspector
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -9,10 +11,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -30,6 +36,8 @@ import io.github.nativeview.host.generated.NvTables
 import io.github.nativeview.modules.context_menu.ContextMenuModel
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -72,7 +80,27 @@ class MenuAppearanceTest {
         checkOverrides(windowDark = false, brandDark = true)
     }
 
-    private fun checkOverrides(windowDark: Boolean, brandDark: Boolean? = null) {
+    @Test
+    fun pastelSurfaceWithDarkInkIsLight() {
+        checkOverrides(false, false, lightColorScheme(surface = Color(0xFFF48FB1), onSurface = Color(0xFF200010)))
+    }
+
+    @Test
+    fun midToneSurfaceWithWhiteInkIsDark() {
+        checkOverrides(false, true, darkColorScheme(surface = Color(0xFF808080), onSurface = Color.White))
+    }
+
+    @Test
+    fun scrolledMenuKeepsItsWindowAndOffsetAcrossPolarityChanges() {
+        checkOverrides(false, false, longMenu = true)
+    }
+
+    private fun checkOverrides(
+        windowDark: Boolean,
+        brandDark: Boolean? = null,
+        colors: ColorScheme? = null,
+        longMenu: Boolean = false,
+    ) {
         val component = NvContextMenuComposeComponent()
         val scene = TestScene(8, 1L, 1)
             .node(2, 1, 0f, 0f, 200f, 48f)
@@ -83,7 +111,11 @@ class MenuAppearanceTest {
         fun action(id: Int, label: String, flags: Int) = ContextMenuModel.MenuItem(
             ContextMenuModel.KIND_ACTION, id, flags, 0, 0, null, 0, label, "", "", emptyList(),
         )
-        val items = listOf(action(1, "Save", 0), action(2, "Delete", ContextMenuModel.ATTR_DESTRUCTIVE))
+        val items = buildList {
+            if (longMenu) for (id in 3..40) add(action(id, "Item $id", 0))
+            add(action(1, "Save", 0))
+            add(action(2, "Delete", ContextMenuModel.ATTR_DESTRUCTIVE))
+        }
         val spec = ContextMenuModel.Spec("", items, null, emptyList(), ContextMenuModel.ELEMENT_SIZE_DEFAULT)
         val registry = NvComposeComponentRegistry().register(component)
         val captured = NvSceneState()
@@ -112,7 +144,7 @@ class MenuAppearanceTest {
         } as NvRuntimeHost
         val controller = NvSurfaceController(host)
         val node = captured[scene.id(3)]!!
-        val ambient = when (brandDark) {
+        val ambient = colors ?: when (brandDark) {
             true -> darkColorScheme(surface = Color(0xFF101A30), onSurface = Color(0xFFB2CBFF))
             false -> lightColorScheme(surface = Color(0xFFF2F6FF), onSurface = Color(0xFF495D92))
             null -> lightColorScheme()
@@ -122,8 +154,22 @@ class MenuAppearanceTest {
                 component.Content(node, state.value, Modifier.testTag("trigger").size(160.dp, 48.dp), controller, true) {}
             }
         }
+        val activityWindows = compose.runOnIdle { WindowInspector.getGlobalWindowViews() }
         compose.onNodeWithTag("trigger").performTouchInput { longClick() }
+        fun popup() = compose.runOnIdle { (WindowInspector.getGlobalWindowViews() - activityWindows.toSet()).single() }
+        fun offset() = compose.onNode(hasScrollAction()).fetchSemanticsNode()
+            .config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val window = popup()
+        val scroll = if (longMenu) {
+            compose.onNodeWithText("Delete").performScrollTo().assertIsDisplayed()
+            offset().also { assertTrue(it > 0f) }
+        } else 0f
         fun checkMenu(dark: Boolean) {
+            if (longMenu) {
+                assertSame("same popup window", window, popup())
+                assertEquals("same scroll offset", scroll, offset(), 0f)
+                compose.onNodeWithText("Delete").assertIsDisplayed()
+            }
             assertEquals(Color(Rgba.toArgb(ContextMenuModel.destructiveRgba(dark))), textColor("Delete"))
             val expected = when {
                 dark == brandDark -> ambient

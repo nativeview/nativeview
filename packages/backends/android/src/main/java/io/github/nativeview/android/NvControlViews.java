@@ -9,6 +9,7 @@ import android.content.res.Configuration;
 import android.content.res.TypedArray;
 import android.graphics.Color;
 import android.os.Build;
+import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
 import android.view.KeyEvent;
 import android.view.View;
@@ -54,19 +55,23 @@ public final class NvControlViews {
         return SceneSemantics.isDark(scene, tables, nodeIndex, NvWindowAppearance.isDark(config));
     }
 
-    private static final int[] THEME_COLORS = {android.R.attr.colorBackground, android.R.attr.isLightTheme};
+    private static final int[] THEME_COLORS = {
+        android.R.attr.colorBackground, android.R.attr.textColorPrimary, android.R.attr.isLightTheme
+    };
 
     /** Keep the host's colors and widget styles unless the control requests the opposite polarity. */
     public static Context materialContext(Context context, boolean dark) {
         final TypedArray theme = context.obtainStyledAttributes(THEME_COLORS);
         try {
-            // A theme overlay may disagree with the window configuration. Older Android themes
-            // expose their background color but have no public isLightTheme attribute.
+            // Before API 29, compare the background with the default ink. A pastel surface
+            // can be below 0.5 luminance and still belong to a light theme.
             final boolean hostDark;
-            if (Build.VERSION.SDK_INT >= 29 && theme.hasValue(1)) {
-                hostDark = !theme.getBoolean(1, true);
+            if (Build.VERSION.SDK_INT >= 29 && theme.hasValue(2)) {
+                hostDark = !theme.getBoolean(2, true);
             } else if (theme.hasValue(0)) {
-                hostDark = Color.luminance(theme.getColor(0, Color.WHITE)) < 0.5f;
+                final float ink = theme.hasValue(1) && theme.getType(1) != TypedValue.TYPE_ATTRIBUTE
+                        ? Color.luminance(theme.getColor(1, Color.BLACK)) : 0.5f;
+                hostDark = Color.luminance(theme.getColor(0, Color.WHITE)) < ink;
             } else {
                 hostDark = NvWindowAppearance.isDark(context.getResources().getConfiguration());
             }

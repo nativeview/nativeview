@@ -1,0 +1,14 @@
+<resources>
+    <style name="PastelLight" parent="android:style/Theme.Material.Light">
+        <item name="android:colorBackground">#F48FB1</item>
+        <item name="android:textColorPrimary">#200010</item>
+    </style>
+    <style name="MidToneDark" parent="android:style/Theme.Material">
+        <item name="android:colorBackground">#808080</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+    </style>
+    <style name="MissingInk" parent="android:style/Theme.Material.Light">
+        <item name="android:colorBackground">#101010</item>
+        <item name="android:textColorPrimary">@null</item>
+    </style>
+</resources>

@@ -3,6 +3,7 @@ package io.github.nativeview.host;
 import io.github.nativeview.host.generated.NvRuntimeAbi;
 import java.nio.ByteBuffer;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 
 /**
  * One runtime surface for a Java / Kotlin host: owns the {@link NativeRuntime} handle, the packed
@@ -76,13 +77,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private EmittedEventReaderConsumer emittedEventReaderConsumer;
     /** Cached per app attach: skips per-frame JNI drain when no attached app exports `NV_IFACE_COMPONENT`. */
     private boolean emittedUnsupported = true;
-    private boolean needsFrame = true;
+    private final RenderLoop loop = new RenderLoop(this::deliverFrame, this::replayDeferred);
     private boolean inFrame;
-    private boolean closeAfterFrame;
     /** A {@link #render} loop is on the stack (a synchronous executor must not nest another). */
     private boolean rendering;
-    /** An inline owner can run its wake inside an idle tick, leaving no posted callback. */
-    private boolean retryAfterIdle;
     /** Why the last acquired frame was rejected ({@link SceneException}), until one is delivered. */
     private String frameError;
     /** Events go to an {@code nv pair} server (answered asynchronously), not a local app. */
@@ -127,7 +125,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     public void setFrameConsumer(FrameConsumer consumer) {
         this.consumer = consumer;
-        needsFrame = true;
+        loop.needsFrame = true;
     }
 
     /** Installs ({@code null} removes) the listener receiving outbound app events drained after ticks/dispatches. */
@@ -150,7 +148,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     private int afterStructuralChange(int status) {
-        if (status == NvRuntimeAbi.STATUS_OK) needsFrame = true;
+        if (status == NvRuntimeAbi.STATUS_OK) loop.needsFrame = true;
         return status;
     }
 
@@ -272,7 +270,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         final boolean changed = st == NvRuntimeAbi.STATUS_OK && out[0] != 0;
         if (outChanged != null && outChanged.length >= 1) outChanged[0] = changed;
         if (st == NvRuntimeAbi.STATUS_OK) {
-            if (changed) needsFrame = true;
+            if (changed) loop.needsFrame = true;
             drainEmittedIfListening();
         }
         return st;
@@ -351,7 +349,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private void drainEmittedIfListening() {
         final EmittedEventReaderConsumer readerListener = emittedEventReaderConsumer;
         final EmittedEventConsumer listener = emittedEventConsumer;
-        if ((readerListener == null && listener == null) || emittedUnsupported || handle == 0L || inFrame || closeAfterFrame) return;
+        if ((readerListener == null && listener == null) || emittedUnsupported || handle == 0L || inFrame || loop.closeAfterFrame) return;
         if (readerListener != null && listener == null) {
             if (buffers.drainEmittedToListener(handle, readerListener) == NvRuntimeAbi.STATUS_UNSUPPORTED) emittedUnsupported = true;
             return;
@@ -397,7 +395,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         if (writeSt != NvRuntimeAbi.STATUS_OK) return writeSt;
         if (defer) return NvRuntimeAbi.STATUS_OK;
         final int st = dispatchPending(useEx, outDisposition);
-        if (needsFrame) render();
+        if (loop.needsFrame) render();
         return st;
     }
 
@@ -420,7 +418,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             rendering = wasRendering;
         }
         if (st == NvRuntimeAbi.STATUS_OK) {
-            if (out[0] != 0) needsFrame = true;
+            if (out[0] != 0) loop.needsFrame = true;
             drainEmittedIfListening();
         }
         return st;
@@ -446,7 +444,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         final int st = NativeRuntime.focusTraverse(handle, currentFocused, direction, flags, outTarget, flagsBuf);
         if (st == NvRuntimeAbi.STATUS_OK
                 && (flagsBuf[0] & NvRuntimeAbi.FOCUS_TRAVERSE_OUT_SCROLLED) != 0) {
-            needsFrame = true;
+            loop.needsFrame = true;
         }
         return st;
     }
@@ -469,32 +467,49 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     public boolean render() {
         if (handle == 0L) return false;
         if (inFrame || rendering) {
-            needsFrame = true;
-            retryAfterIdle = renders.deferNestedRender();
+            loop.needsFrame = true;
+            loop.retryAfterIdle = renders.deferNestedRender();
             return false;
         }
-        boolean delivered = false;
         rendering = true;
         try {
-            for (int frames = 0; handle != 0L; frames++) {
-                if (frames == MAX_FRAMES_PER_RENDER) {
-                    renders.wake();  // more work is pending: continue on a later owner-thread turn
-                    break;
-                }
-                if (!renders.beginRender()) break;
-                retryAfterIdle = false;
-                if (!deliverFrame()) {
-                    if (retryAfterIdle && !closeAfterFrame) continue;
-                    break;
-                }
-                delivered = true;
-                if (handle == 0L || closeAfterFrame || (!replayDeferred() && !needsFrame)) break;
-            }
+            return loop.run(renders);
         } finally {
             rendering = false;
-            if (closeAfterFrame) close();
+            if (loop.closeAfterFrame) close();
         }
-        return delivered;
+    }
+
+    /** Bounded owner-thread turns. A delivered frame and a tick with only emitted events share the queue. */
+    static final class RenderLoop {
+        private final BooleanSupplier deliverFrame, replayDeferred;
+        boolean needsFrame = true;
+        boolean closeAfterFrame;
+        // An inline owner can run its wake inside an idle tick, leaving no posted callback.
+        boolean retryAfterIdle;
+
+        RenderLoop(BooleanSupplier deliverFrame, BooleanSupplier replayDeferred) {
+            this.deliverFrame = deliverFrame;
+            this.replayDeferred = replayDeferred;
+        }
+
+        boolean run(SurfaceRenderQueue renders) {
+            boolean delivered = false;
+            for (int frames = 0; frames < MAX_FRAMES_PER_RENDER; frames++) {
+                if (!renders.beginRender()) return delivered;
+                retryAfterIdle = false;
+                final boolean frame = deliverFrame.getAsBoolean();
+                delivered |= frame;
+                if (closeAfterFrame) return delivered;
+                // Both paths drain emitted events. Replay after listeners release their borrowed
+                // batch, even without a frame. A missing consumer can leave needsFrame set forever.
+                final boolean more = replayDeferred.getAsBoolean();
+                final boolean requested = frame ? needsFrame : retryAfterIdle;
+                if (closeAfterFrame || !(more || requested)) return delivered;
+            }
+            renders.wake();
+            return delivered;
+        }
     }
 
     /**
@@ -505,7 +520,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private boolean deliverFrame() {
         final int changed = buffers.tickAndSchedule(handle, renders);
         if (changed < 0) return false;
-        if (consumer == null || (changed == 0 && !needsFrame && !consumer.needsFrame())) {
+        if (consumer == null || (changed == 0 && !loop.needsFrame && !consumer.needsFrame())) {
             drainEmittedIfListening();
             return false;
         }
@@ -515,7 +530,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         inFrame = true;
         boolean ok = false;
         try {
-            needsFrame = false;  // retrying a rejected frame would fail the same way
+            loop.needsFrame = false;  // retrying a rejected frame would fail the same way
             try {
                 buffers.reader().attach(buffers.header(), buffers.slabs());
             } catch (SceneException e) {
@@ -529,7 +544,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             buffers.detachAndReleaseScene(handle);
             inFrame = false;
         }
-        if (ok && handle != 0L && !closeAfterFrame) consumer.afterFrame(this);
+        if (ok && handle != 0L && !loop.closeAfterFrame) consumer.afterFrame(this);
         drainEmittedIfListening();
         return ok;
     }
@@ -557,11 +572,12 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         else scheduler.cancel();
     }
 
-    /** Replays deferred scrolls and dispatches deferred events; {@code true} when a scroll ran. */
+    /** A reply can change the scene or emit another batch whose listener sends again. */
     private boolean replayDeferred() {
         final boolean scrolled = buffers.replayDeferredScrolls(handle);
+        if (buffers.ring().count() == 0) return scrolled;
         dispatchPending();
-        return scrolled;
+        return scrolled || buffers.ring().count() != 0 || (consumer != null && loop.needsFrame);
     }
 
     /**
@@ -589,10 +605,10 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             throw new IllegalStateException("close must run on the surface's owner thread (" + owner.getName() + ")");
         }
         if (inFrame || rendering) {
-            closeAfterFrame = true;
+            loop.closeAfterFrame = true;
             return;
         }
-        closeAfterFrame = false;
+        loop.closeAfterFrame = false;
         final long h = handle;
         if (h == 0L) return;
         // Clear and drain cross-thread callbacks BEFORE acquiring `handleLock`: in-flight

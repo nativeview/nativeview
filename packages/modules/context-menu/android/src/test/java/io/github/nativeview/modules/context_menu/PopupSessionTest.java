@@ -8,11 +8,14 @@ import static org.junit.Assert.assertTrue;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.content.Context;
+import android.os.Build;
 import android.os.Looper;
 import android.view.Menu;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.inspector.WindowInspector;
 import android.widget.FrameLayout;
+import android.widget.ListView;
 import android.widget.PopupMenu;
 
 import io.github.nativeview.android.ControlAppearance;
@@ -29,9 +32,12 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowPopupMenu;
+import org.robolectric.shadows.ShadowWindowManagerImpl;
 import org.robolectric.util.ReflectionHelpers;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -52,6 +58,10 @@ public final class PopupSessionTest {
     private Runnable onAttach;
 
     private void mount(int depth, boolean applicationContext) {
+        mount(depth, applicationContext, 0);
+    }
+
+    private void mount(int depth, boolean applicationContext, int flags) {
         root = ControlAppearance.attachedRoot();
         Context context = applicationContext ? RuntimeEnvironment.getApplication() : root.getContext();
         container = new FrameLayout(context) {
@@ -63,7 +73,7 @@ public final class PopupSessionTest {
         root.addView(container);
         renderer = new NvSceneRenderer(context, container, 1f);
         renderer.registerComponent(component);
-        host.getResources().put(1, ContextMenuModelTest.nestedSpec(depth));
+        host.getResources().put(1, ContextMenuModelTest.nestedSpec(depth, flags, 7));
         host.getResourceKinds().put(1, ContextMenu.SPEC_RESOURCE_KIND);
         menu.set(2, ContextMenu.SPEC, 1);
         scene.primary(2, 0);
@@ -81,9 +91,25 @@ public final class PopupSessionTest {
     private View anchor() { return renderer.viewOf(scene.id(2)); }
     private PopupMenu popup() { return ShadowPopupMenu.getLatestPopupMenu(); }
 
-    private static int windows() {
+    private List<View> windowViews() {
         shadowOf(Looper.getMainLooper()).runToEndOfTasks();
-        return WindowInspector.getGlobalWindowViews().size();
+        if (Build.VERSION.SDK_INT >= 29) return WindowInspector.getGlobalWindowViews();
+        ShadowWindowManagerImpl manager = Shadow.extract(root.getContext().getSystemService(WindowManager.class));
+        return manager.getViews();
+    }
+
+    private int windows() { return windowViews().size(); }
+
+    // Exercise MenuPopup's actual item click and subsequent platform dismissal.
+    private void tap(String title) {
+        ArrayList<View> matches = new ArrayList<>();
+        for (View window : windowViews()) window.findViewsWithText(matches, title, View.FIND_VIEWS_WITH_TEXT);
+        assertEquals(title, 1, matches.size());
+        View row = matches.get(0);
+        while (!(row.getParent() instanceof ListView)) row = (View) row.getParent();
+        ListView list = (ListView) row.getParent();
+        int position = list.getPositionForView(row);
+        assertTrue(list.performItemClick(row, position, list.getItemIdAtPosition(position)));
     }
 
     private void assertEvents(Integer... expected) {
@@ -129,11 +155,136 @@ public final class PopupSessionTest {
         assertEquals("no menu windows after DID_CLOSE", baseWindows, windows());
     }
 
-    private void resolve(boolean dark) {
-        host.getResources().put(2, ContextMenuModelTest.resolvedAction());
-        host.getResourceKinds().put(2, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND);
-        menu.set(2, ContextMenu.DEFERRED_RESOLUTION, 2);
+    private void resolve(boolean dark) { resolve(7, dark); }
+
+    private void resolve(int id, boolean dark) {
+        host.getResources().put(id, ContextMenuModelTest.resolvedAction(id));
+        host.getResourceKinds().put(id, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND);
+        menu.set(2, ContextMenu.DEFERRED_RESOLUTION, id);
         apply(dark);
+    }
+
+    private void onAction(Runnable update) {
+        host.setAnswer(r -> {
+            if (r.event(0) == Event.ACTION) {
+                assertEquals(44, r.payloadU32(0, 0));
+                update.run();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+    }
+
+    private void assertClosedAfterTap() {
+        anchor().performLongClick();
+        tap("Dark mode");
+        assertEquals("no menu window after activation", baseWindows, windows());
+        assertFalse(component.isMenuOpen(scene.id(2)));
+        assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION,
+                Event.WILL_CLOSE, Event.DID_CLOSE);
+    }
+
+    @Test @Config(sdk = {24, 29, 35})
+    public void actionThatFlipsAppearanceClosesOnce() {
+        mount(0, false);
+        onAction(() -> apply(true));
+        assertClosedAfterTap();
+    }
+
+    @Test @Config(sdk = {24, 29, 35})
+    public void actionThatResolvesAnAnswerAlongsideASubmenuClosesOnce() {
+        mount(1, false);
+        onAction(() -> resolve(false));
+        assertClosedAfterTap();
+    }
+
+    @Test @Config(sdk = {24, 29, 35})
+    public void keepingAnActionPresentedSurvivesNativeDismissalAndLiveUpdates() {
+        mount(1, false, ContextMenuModel.ATTR_KEEPS_PRESENTED);
+        anchor().performLongClick();
+        tap("Dark mode");
+        assertEquals(baseWindows + 1, windows());
+        onAction(() -> resolve(true));
+        tap("Dark mode");
+        assertEquals(baseWindows + 1, windows());
+        assertEquals("Save", popup().getMenu().getItem(1).getTitle());
+        if (Build.VERSION.SDK_INT >= 29) {
+            ControlAppearance.assertTheme(ReflectionHelpers.getField(popup(), "mContext"), true);
+        }
+        assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION, Event.ACTION);
+        onAction(this::dismiss);
+        tap("Dark mode");
+        assertEquals(baseWindows, windows());
+        assertEvents(Event.WILL_OPEN, Event.DID_OPEN, Event.DEFERRED_REQUEST, Event.ACTION, Event.ACTION,
+                Event.ACTION, Event.WILL_CLOSE, Event.DID_CLOSE);
+    }
+
+    private void replaceSpec(int depth, int... deferredIds) {
+        host.getResources().put(2, ContextMenuModelTest.nestedSpec(depth, 0, deferredIds));
+        host.getResourceKinds().put(2, ContextMenu.SPEC_RESOURCE_KIND);
+        menu.set(2, ContextMenu.SPEC, 2);
+    }
+
+    private void assertRequests(Integer... ids) {
+        assertEquals(Arrays.asList(ids), host.getRings().stream()
+                .filter(r -> r.event(0) == Event.DEFERRED_REQUEST)
+                .map(r -> r.payloadU32(0, 0)).collect(Collectors.toList()));
+    }
+
+    @Test public void liveAnswerAndSpecChangeRequestOnlyNewPlaceholdersAndReplaceLoading() {
+        mount(0, false);
+        anchor().performLongClick();
+        replaceSpec(0, 7, 8, 8);
+        resolve(false);
+        assertRequests(7, 8);
+        assertEquals("Loading…", popup().getMenu().getItem(2).getTitle());
+        apply(true);
+        assertRequests(7, 8);
+        resolve(8, true);
+        assertEquals("Save", popup().getMenu().getItem(2).getTitle());
+        assertEquals("Save", popup().getMenu().getItem(3).getTitle());
+        assertRequests(7, 8);
+        popup().dismiss();
+    }
+
+    @Test public void newPlaceholderInsideASubmenuAcceptsASynchronousAnswer() {
+        mount(1, false);
+        anchor().performLongClick();
+        replaceSpec(1, 8, 7);
+        host.setAnswer(r -> {
+            if (r.event(0) == Event.DEFERRED_REQUEST) {
+                assertEquals(8, r.payloadU32(0, 0));
+                Menu child = popup().getMenu().getItem(0).getSubMenu();
+                assertEquals("Loading…", child.getItem(1).getTitle());
+                resolve(8, false);
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+        apply(false);
+        assertRequests(7, 8);
+        assertEquals("Save", popup().getMenu().getItem(0).getSubMenu().getItem(1).getTitle());
+        assertEquals(baseWindows + 1, windows());
+        popup().dismiss();
+    }
+
+    @Test public void newRequestsFromAReplacedSubmenuStopWhenTheSessionReopens() {
+        mount(1, false);
+        anchor().performLongClick();
+        openSubmenus(1);
+        host.setAnswer(r -> {
+            if (r.event(0) == Event.DEFERRED_REQUEST && r.payloadU32(0, 0) == 8) {
+                host.setAnswer(null);
+                dismiss();
+                menu.set(2, ContextMenu.SPEC, 1);
+                apply(false);
+                anchor().performLongClick();
+            }
+            return kotlin.Unit.INSTANCE;
+        });
+        replaceSpec(1, 7, 8, 9);
+        apply(false);
+        assertRequests(7, 8, 7);
+        assertEquals(baseWindows + 1, windows());
+        popup().dismiss();
     }
 
     @Test public void deferredRebuildDoesNotLoseOwnershipOfTheVisibleSubmenu() {

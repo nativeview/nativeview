@@ -284,13 +284,13 @@ class NvContextMenuComposeComponent : NvComposeNativeViewComponent {
     @Composable
     private fun MenuTheme(scrub: MenuScrub, dark: Boolean, content: @Composable () -> Unit) {
         CompositionLocalProvider(LocalMenuScrub provides scrub) {
-            val hostDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-            if (hostDark == dark) {
-                content()
-            } else {
-                val colors = remember(dark) { if (dark) darkColorScheme() else lightColorScheme() }
-                MaterialTheme(colorScheme = colors, content = content)
+            val host = MaterialTheme.colorScheme
+            val hostDark = host.surface.luminance() < host.onSurface.luminance()
+            val colors = if (hostDark == dark) host else remember(dark) {
+                if (dark) darkColorScheme() else lightColorScheme()
             }
+            // Keep the popup and its remembered scroll state at one composition site.
+            MaterialTheme(colorScheme = colors, content = content)
         }
     }
 

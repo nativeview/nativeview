@@ -3,8 +3,6 @@ package io.github.nativeview.modules.context_menu;
 import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
-import android.text.SpannableString;
-import android.text.style.ForegroundColorSpan;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.Menu;
@@ -21,7 +19,6 @@ import io.github.nativeview.android.NvAndroidViewSurface;
 import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
-import io.github.nativeview.host.Rgba;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
@@ -149,7 +146,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         st.dismissRevInitialized = true;
 
         final int specRes = model.specResourceId();
-        if (!st.specLoaded || specRes != st.lastSpecRes || (specRes != 0 && scene.isResourceDirty(specRes))) {
+        final boolean specChanged = !st.specLoaded || specRes != st.lastSpecRes
+                || (specRes != 0 && scene.isResourceDirty(specRes));
+        if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
             ContextMenuModel.Spec decoded = ContextMenuModel.Spec.EMPTY;
@@ -182,19 +181,22 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             deferredChanged = true;
         }
 
-        if (st.open) {
-            if (st.effectiveDisabled || dismissBumped) {
+        if (st.contents != null) {
+            final boolean itemsChanged = specChanged || deferredChanged;
+            if (st.effectiveDisabled || dismissBumped || st.spec.items.isEmpty()) {
                 dismissActivePopup(st, true);
-            } else if (st.activePopup == null) {
-                // A pending presentation will read the latest scheme and deferred answers.
+            } else if (st.closing || st.activePopup == null) {
+                // Android dismisses an activated row only after its synchronous ACTION returns.
+                // A pending presentation will also read the latest state when its anchor attaches.
                 return;
-            } else if (schemeChanged || (deferredChanged && st.hasSubmenus())) {
+            } else if (schemeChanged || (itemsChanged && st.hasSubmenus())) {
                 // PopupMenu inflates its surface once. Clearing a tree in place would also lose
                 // the visible submenu's presenter. Replace only the window, keeping the session.
                 st.removePopup();
                 presentPopup(st, false);
-            } else if (deferredChanged) {
-                rebuildMenu(st, st.activePopup.getMenu());
+            } else if (itemsChanged) {
+                st.contents.rebuild(st.activePopup.getMenu(), st.spec, st.deferred, st.dark);
+                flushMenuEvents(st, st.sessionId, false);
             }
         }
     }
@@ -243,7 +245,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     /** Whether a popup menu is currently active for {@code nodeId} (package-private for tests). */
     boolean isMenuOpen(int nodeId) {
         final NodeState st = states.get(nodeId);
-        return st != null && st.open;
+        return st != null && st.contents != null;
     }
 
     private View resolveAccessoryView(View anchor, int nodeId) {
@@ -400,7 +402,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     }
 
     private void dismissActivePopup(NodeState st, boolean emitEvents) {
-        if (!st.open) return;
+        if (st.contents == null) return;
         st.endSession();
         if (emitEvents) {
             dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_CLOSE, 0);
@@ -414,7 +416,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final long session = ++st.sessionId;
         dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.WILL_OPEN, 0);
         if (st.sessionId != session || st.effectiveDisabled || !st.view.isAttachedToWindow()) return;
-        st.open = true;
+        st.contents = new PopupContents(st.view.getContext());
         presentPopup(st, true);
     }
 
@@ -424,7 +426,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         // work on a detached anchor until attachment, when its window token is available.
         if (!st.view.isAttachedToWindow() || st.view.getWindowToken() == null) {
             st.view.post(() -> {
-                if (st.open && st.sessionId == session) presentPopup(st, opening);
+                if (st.contents != null && st.sessionId == session) presentPopup(st, opening);
             });
             return;
         }
@@ -434,14 +436,23 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             popup.setForceShowIcon(true);
         }
         st.activePopup = popup;
-        final List<Integer> requests = rebuildMenu(st, popup.getMenu());
+        st.contents.rebuild(popup.getMenu(), st.spec, st.deferred, st.dark);
         popup.setOnMenuItemClickListener(item -> {
-            final Integer actionId = st.cmdToItem.get(item.getItemId());
-            if (actionId != null) {
-                dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.ACTION, actionId);
-                return true;
+            if (st.activePopup != popup || st.closing) return false;
+            final ContextMenuModel.MenuItem action = st.contents.action(item.getItemId());
+            if (action == null) return false;
+            st.closing = !action.keepsMenuPresented();
+            if (!st.closing) {
+                // PopupMenu always closes on a row tap. Continue the same session only if ACTION
+                // did not already replace this window or dismiss the menu programmatically.
+                popup.setOnDismissListener(p -> {
+                    if (st.activePopup != p) return;
+                    st.activePopup = null;
+                    presentPopup(st, false);
+                });
             }
-            return false;
+            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.ACTION, action.id);
+            return true;
         });
         popup.setOnDismissListener(p -> {
             if (st.activePopup != p) return;
@@ -449,89 +460,27 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             dismissActivePopup(st, true);
         });
         popup.show();
-        if (!opening) return;
-        showAccessories(st);
-        st.scrub.begin(st.host, st.density);
-        dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_OPEN, 0);
-        // The app may answer at once, which rebuilds the menu: only a finished one may be asked for.
-        for (int id : requests) {
-            if (!st.open || st.sessionId != session) return;
-            dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, id);
+        if (opening) {
+            showAccessories(st);
+            st.scrub.begin(st.host, st.density);
         }
+        flushMenuEvents(st, session, opening);
     }
 
-    /** Fills {@code menu}; returns the deferred items it shows a placeholder for. */
-    private List<Integer> rebuildMenu(NodeState st, Menu menu) {
-        menu.clear();
-        st.cmdToItem.clear();
-        final int destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(st.dark));
-        final int[] nextCmd = new int[] {1000};
-        final int[] groupId = new int[] {1};
-        final List<Integer> unresolved = new ArrayList<>();
-        populateMenu(st, menu, st.spec.items, destructiveArgb, nextCmd, groupId, unresolved, 0, new HashSet<>());
-        if (Build.VERSION.SDK_INT >= 28) {
-            menu.setGroupDividerEnabled(true);
-        }
-        return unresolved;
-    }
-
-    private void populateMenu(
-            NodeState st,
-            Menu menu,
-            List<ContextMenuModel.MenuItem> items,
-            int destructiveArgb,
-            int[] nextCmd,
-            int[] groupId,
-            List<Integer> unresolved,
-            int depth,
-            Set<Integer> visited) {
-        if (depth > ContextMenuModel.MAX_DEPTH) return;
-        for (ContextMenuModel.MenuItem it : items) {
-            if (it.kind == ContextMenuModel.KIND_SEPARATOR) {
-                groupId[0]++;
-            } else if (it.kind == ContextMenuModel.KIND_DEFERRED) {
-                if (visited.contains(it.id)) continue;
-                final List<ContextMenuModel.MenuItem> resolved = st.deferred.entries.get(it.id);
-                if (resolved != null) {
-                    visited.add(it.id);
-                    populateMenu(st, menu, resolved, destructiveArgb, nextCmd, groupId, unresolved, depth + 1, visited);
-                    visited.remove(it.id);
-                } else {
-                    final android.view.MenuItem loading = menu.add(groupId[0], Menu.NONE, Menu.NONE, "Loading\u2026");
-                    loading.setEnabled(false);
-                    unresolved.add(it.id);
-                }
-            } else if (it.kind == ContextMenuModel.KIND_ACTION) {
-                if (it.isHidden()) continue;
-                final int cmd = nextCmd[0]++;
-                st.cmdToItem.put(cmd, it.id);
-                final String raw = it.state == ContextMenuModel.STATE_MIXED ? "\u2212 " + it.title : it.title;
-                final CharSequence styled;
-                if (it.isDestructive()) {
-                    final SpannableString span = new SpannableString(raw);
-                    span.setSpan(new ForegroundColorSpan(destructiveArgb), 0, span.length(), 0);
-                    styled = span;
-                } else {
-                    styled = raw;
-                }
-                final android.view.MenuItem mi = menu.add(groupId[0], cmd, Menu.NONE, styled);
-                mi.setEnabled(!it.isDisabled());
-                if (it.state == ContextMenuModel.STATE_ON) {
-                    mi.setCheckable(true);
-                    mi.setChecked(true);
-                }
-                MenuCustomizationHelper.applyMenuItemIcon(st.view.getContext(), mi, it, destructiveArgb);
-            } else if (it.kind == ContextMenuModel.KIND_SUBMENU) {
-                if (it.isDisplayInline()) {
-                    groupId[0]++;
-                    populateMenu(st, menu, it.children, destructiveArgb, nextCmd, groupId, unresolved, depth + 1, visited);
-                    groupId[0]++;
-                } else {
-                    final SubMenu sub = menu.addSubMenu(groupId[0], Menu.NONE, Menu.NONE, it.title);
-                    MenuCustomizationHelper.applyMenuItemIcon(st.view.getContext(), sub.getItem(), it, destructiveArgb);
-                    populateMenu(st, sub, it.children, destructiveArgb, nextCmd, groupId, unresolved, depth + 1, visited);
-                }
+    /** A synchronous answer can replace the rest of the queue, or close and reopen the menu. */
+    private static void flushMenuEvents(NodeState st, long session, boolean opening) {
+        final PopupContents contents = st.contents;
+        if (st.sessionId != session || contents == null || contents.flushing) return;
+        contents.flushing = true;
+        try {
+            if (opening) dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DID_OPEN, 0);
+            while (st.contents == contents && !st.closing && st.activePopup != null) {
+                final Integer id = contents.nextRequest();
+                if (id == null) break;
+                dispatchEvent(st, NvContextMenuTables.ContextMenu.Event.DEFERRED_REQUEST, id);
             }
+        } finally {
+            contents.flushing = false;
         }
     }
 
@@ -568,11 +517,11 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         boolean effectiveDisabled;
         boolean dark;
         long sessionId;
-        boolean open;
+        PopupContents contents;
+        boolean closing;
         PopupMenu activePopup;
         MenuScrub scrub;
         final List<MountedAccessory> activeAccessories = new ArrayList<>();
-        final Map<Integer, Integer> cmdToItem = new HashMap<>();
 
         NodeState(FrameLayout view, int nodeId, FrameHost host, float density) {
             this.view = view;
@@ -617,7 +566,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
 
         void endSession() {
-            open = false;
+            contents = null;
+            closing = false;
             if (activePopup != null) removePopup();
             dismissAccessories();
         }

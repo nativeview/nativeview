@@ -105,12 +105,43 @@ public final class WindowAppearanceJniTest {
         }
     }
 
+    private static void sendFromIdleListener(Check c, String echo, boolean borrowed, boolean inline) {
+        final String scenario = "idle send, borrowed=" + borrowed + ", inline=" + inline;
+        final ConcurrentLinkedQueue<Runnable> owner = new ConcurrentLinkedQueue<>();
+        try (RuntimeSurface surface = new RuntimeSurface(3, 390f, 844f, 1f, inline ? Runnable::run : owner::add)) {
+            c.eq(surface.attachApp(echo, false), NvRuntimeAbi.STATUS_OK, "attach echo");
+            c.eq(surface.setProps(sectionProps("initial")), NvRuntimeAbi.STATUS_OK, "queue echo");
+            surface.render();
+            while (!owner.isEmpty()) owner.remove().run();
+
+            int[] calls = {0};
+            RuntimeSurface.EmittedEventReaderConsumer listener = events -> {
+                calls[0]++;
+                c.eq(events.customName(0), "props", scenario);
+                c.eq(surface.send(r -> r.custom(1, 1L, "reply", null)), NvRuntimeAbi.STATUS_OK, scenario);
+                c.eq(events.customName(0), "props", "reply cannot invalidate the borrowed batch");
+            };
+            if (borrowed) surface.setEmittedEventReaderConsumer(listener);
+            else surface.setEmittedEventConsumer(bytes -> listener.onEmittedEvents(new EventRingReader().attach(bytes)));
+            c.that(!surface.render(), "echo has no frame to deliver");
+            c.eq(calls[0], 1, scenario);
+            c.that(owner.isEmpty(), "an idle reply needs no follow-up wake");
+            // An empty writer observes the next batch before it can flush any stranded reply.
+            c.eq(surface.send(r -> c.eq(r.count(), 0, scenario + " pending replies")),
+                    NvRuntimeAbi.STATUS_OK, "read next batch");
+        }
+    }
+
     public static void main(String[] args) {
         System.load(args[0]);
         final Check c = new Check();
         final String echo = args.length > 2 ? args[2] : Path.of(args[1])
                 .resolveSibling(System.mapLibraryName("nativeview_host_fixture_app")).toString();
         for (Listener mode : Listener.values()) nestedListener(c, echo, args[1], mode);
+        for (boolean inline : new boolean[] {false, true}) {
+            sendFromIdleListener(c, echo, false, inline);
+            sendFromIdleListener(c, echo, true, inline);
+        }
         final ConcurrentLinkedQueue<Runnable> owner = new ConcurrentLinkedQueue<>();
         try (RuntimeSurface surface = new RuntimeSurface(1, 390f, 844f, 1f, owner::add)) {
             final WindowEvents.AppearancePublisher appearance =

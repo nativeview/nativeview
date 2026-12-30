@@ -121,5 +121,49 @@ final class FrameSchedulerTest {
         queue.resume();
         c.eq(renders[0], 1, "nested request retained for reattachment");
         c.that(queue.deferNestedRender(), "without an outstanding post the owner loop must continue");
+        idleReply(c, queue, owner);
+        boundedReplay(c, queue, owner);
+    }
+
+    private static void idleReply(Check c, SurfaceRenderQueue queue, ArrayDeque<Runnable> owner) {
+        SurfaceBuffers buffers = new SurfaceBuffers(1);
+        EventSink sink = writer -> buffers.writeEventBatch(writer, true, () -> {
+            throw new AssertionError("deferred sends cannot dispatch inside the listener");
+        });
+        int[] ticks = {0}, replies = {0};
+        RuntimeSurface.EmittedEventConsumer listener = batch -> {
+            c.eq(sink.send(r -> r.custom(1, 1L, "reply", null)), NvRuntimeAbi.STATUS_OK, "idle send");
+            c.eq(replies[0], 0, "listener is not reentered");
+        };
+        RuntimeSurface.RenderLoop loop = new RuntimeSurface.RenderLoop(() -> {
+            if (++ticks[0] == 1) listener.onEmittedEvents(new byte[0]);
+            return false; // No scene consumer. A pending initial frame alone must not spin.
+        }, () -> {
+            replies[0] += buffers.ring().count();
+            buffers.ring().reset();
+            return false;
+        });
+        c.that(!loop.run(queue), "idle delivery does not claim a visual frame");
+        c.eq(replies[0], 1, "idle listener reply dispatched before render returns");
+        c.eq(ticks[0], 1, "ignored reply needs no extra tick");
+        c.that(owner.isEmpty(), "idle delivery needs no follow-up owner turn");
+    }
+
+    private static void boundedReplay(Check c, SurfaceRenderQueue queue, ArrayDeque<Runnable> owner) {
+        int[] replies = {0};
+        RuntimeSurface.RenderLoop loop = new RuntimeSurface.RenderLoop(() -> false, () -> {
+            replies[0]++;
+            return true; // An idle listener continuously sends another reply.
+        });
+        c.that(!loop.run(queue), "idle reply chain has no visual frames");
+        c.eq(replies[0], RuntimeSurface.MAX_FRAMES_PER_RENDER, "yield after a bounded reply chain");
+        c.eq(owner.size(), 1, "post remaining replies exactly once");
+        while (!owner.isEmpty()) owner.remove().run();
+
+        final int beforeClose = replies[0];
+        loop.closeAfterFrame = true;
+        loop.run(queue);
+        c.eq(replies[0], beforeClose, "closing skips replay");
+        c.that(owner.isEmpty(), "closing cannot post another turn");
     }
 }

@@ -25,35 +25,39 @@ final class ContextMenuModelTest {
         }
     }
 
-    private static void putAction(ByteBuffer buf, int id, String label) {
-        buf.putInt(ContextMenuModel.KIND_ACTION).putInt(id).putInt(0).putInt(0).putInt(0);
+    private static void putAction(ByteBuffer buf, int id, String label, int flags) {
+        buf.putInt(ContextMenuModel.KIND_ACTION).putInt(id).putInt(flags).putInt(0).putInt(0);
         putStr(buf, label);
         putStr(buf, "");
         putStr(buf, "");
     }
 
-    static ByteBuffer nestedSpec(int depth) {
+    static ByteBuffer nestedSpec(int depth, int flags, int... deferredIds) {
         final ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION);
         buf.position(ContextMenuModel.SPEC_HEADER_WORDS * Integer.BYTES);
         putStr(buf, "");
-        buf.putInt(2);
+        // The extra placeholders deliberately live inside the deepest submenu of a live spec.
+        final int nested = depth == 0 ? 0 : Math.max(0, deferredIds.length - 1);
+        buf.putInt(2 + deferredIds.length - nested);
         for (int i = 0; i < depth; i++) {
-            buf.putInt(ContextMenuModel.KIND_SUBMENU).putInt(i + 1).putInt(0).putInt(1).putInt(0).putInt(0);
+            int children = i + 1 == depth ? 1 + nested : 1;
+            buf.putInt(ContextMenuModel.KIND_SUBMENU).putInt(i + 1).putInt(0).putInt(children).putInt(0).putInt(0);
             putStr(buf, "More");
             putStr(buf, "");
             putStr(buf, "");
         }
-        putAction(buf, 42, "Archive");
-        buf.putInt(ContextMenuModel.KIND_DEFERRED).putInt(7);
+        putAction(buf, 42, "Archive", 0);
+        for (int id : deferredIds) buf.putInt(ContextMenuModel.KIND_DEFERRED).putInt(id);
+        putAction(buf, 44, "Dark mode", flags);
         buf.flip();
         return buf;
     }
 
-    static ByteBuffer resolvedAction() {
+    static ByteBuffer resolvedAction(int id) {
         final ByteBuffer buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putInt(ContextMenuModel.WIRE_VERSION).putInt(1).putInt(1).putInt(7).putInt(1);
-        putAction(buf, 43, "Save");
+        buf.putInt(ContextMenuModel.WIRE_VERSION).putInt(1).putInt(1).putInt(id).putInt(1);
+        putAction(buf, 43, "Save", 0);
         buf.flip();
         return buf;
     }
