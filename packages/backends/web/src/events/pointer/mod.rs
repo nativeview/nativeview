@@ -20,7 +20,7 @@ use nativeview_abi::{
     NV_POINTER_TYPE_MOUSE, NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH,
 };
 use nativeview_engine::ext::input::{local_norm, PointerGeometry};
-use nativeview_engine::tracker::PointerCaptureRequest;
+use nativeview_engine::tracker::{PointerCaptureRequest, PointerType};
 use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::Interaction;
 use wasm_bindgen::closure::Closure;
@@ -176,6 +176,14 @@ fn is_dom_disabled(el: &web_sys::Element) -> bool {
     el.has_attribute("disabled") || el.get_attribute("aria-disabled").as_deref() == Some("true")
 }
 
+/// `CAPTURE` for a finger that the browser keeps at the element where it came down (W3C implicit capture), as on every
+/// other host. A gesture that takes the pointer needs to know who has it.
+fn implicit_capture(pe: &web_sys::PointerEvent) -> EventFlags {
+    let is_kept = pointer_type_code(pe) != NV_POINTER_TYPE_MOUSE
+        && target_to_element(pe.target()).is_some_and(|el| el.has_pointer_capture(pe.pointer_id()));
+    if is_kept { EventFlags::CAPTURE } else { EventFlags::EMPTY }
+}
+
 /// The event's owned target and its `data-nv-id` chain in `scratch` (`None`: foreign target).
 fn owned_chain(ev: &web_sys::Event, root: &web_sys::Element, scratch: &ChainScratch) -> Option<web_sys::Element> {
     let el = target_to_element(ev.target()).filter(|el| owned_target(el, root))?;
@@ -264,7 +272,7 @@ pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, c
             return;
         }
         if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), InteractionEvent::PointerMove) {
-            s.emit(&sinks, leaf, InteractionEvent::PointerMove, EventFlags::EMPTY, None);
+            s.emit(&sinks, leaf, InteractionEvent::PointerMove, implicit_capture(pe), None);
         }
     })
 }
@@ -312,7 +320,7 @@ fn attach_pointerdown(
                 find_capture_target_in_chain(&st, meta)
             };
             if let Some((id, el)) = owner.map(|i| &chain[i]) {
-                captured = start_capture(&captures, pid, *id, el);
+                captured = start_capture(&captures, pid, *id, el, false);
             }
         }
         let st = sinks.state.borrow();
@@ -327,8 +335,9 @@ fn attach_pointerdown(
         drop(st);
         let s = Sample::new(pe, pe.button(), &r);
         let (cx, cy) = (pe.client_x() as f32, pe.client_y() as f32);
-        let norm = if extra.contains(EventFlags::CAPTURE) {
-            captured_target(&captures.borrow(), pid, cx, cy).and_then(|(_, n)| n)
+        let owner = captured_target(&captures.borrow(), pid, cx, cy).filter(|_| extra.contains(EventFlags::CAPTURE));
+        let norm = if let Some((_, norm)) = owner {
+            norm
         } else {
             chain.iter().find(|(id, _)| *id == target).and_then(|(_, el)| {
                 let r = el.get_bounding_client_rect();
@@ -342,17 +351,23 @@ fn attach_pointerdown(
                 )
             })
         };
-        s.emit(&sinks, target, InteractionEvent::PointerDown, extra, norm);
+        s.emit(&sinks, target, InteractionEvent::PointerDown, extra.union(implicit_capture(pe)), norm);
     })
 }
 
 /// `setPointerCapture(pointer_id)` on `el` plus its slot; `false` when the browser refuses (the
 /// pointer is not active) or every slot is taken.
-fn start_capture(captures: &SharedCaptures, pointer_id: i32, node: NodeId, el: &web_sys::Element) -> bool {
+fn start_capture(
+    captures: &SharedCaptures,
+    pointer_id: i32,
+    node: NodeId,
+    el: &web_sys::Element,
+    is_claimed: bool,
+) -> bool {
     if el.set_pointer_capture(pointer_id).is_err() {
         return false;
     }
-    match captures.borrow_mut().begin(pointer_id, node, el.clone()) {
+    match captures.borrow_mut().begin(pointer_id, node, el.clone(), is_claimed) {
         Ok(_) => true,
         Err(el) => {
             let _ = el.release_pointer_capture(pointer_id);
@@ -403,7 +418,7 @@ fn attach_routed(
             return;
         }
         if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), kind) {
-            s.emit(&sinks, leaf, kind, EventFlags::EMPTY, None);
+            s.emit(&sinks, leaf, kind, implicit_capture(pe), None);
         } else if tracker_changed {
             sinks.notify_interaction_refresh();
         }
@@ -413,7 +428,8 @@ fn attach_routed(
 /// `gotpointercapture` / `lostpointercapture` at a slot's element: `GotPointerCapture` /
 /// `LostPointerCapture` (bubbling, like W3C) to its owner; a loss ends the slot. When a capture
 /// moved to another node (a later `setPointerCapture`), the previous owner's loss arrives while the
-/// slot already names the new one: it still gets its `LostPointerCapture`.
+/// slot already names the new one: it still gets its `LostPointerCapture`. A node that takes the pointer from an element
+/// inside itself, where the browser kept it, has lost nothing.
 fn attach_capture_change(
     root: &web_sys::Element,
     sinks: &EventSinks,
@@ -430,10 +446,10 @@ fn attach_capture_change(
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
         let Some(target) = target_to_element(ev.target()) else { return };
         let pid = pe.pointer_id();
-        let owns = {
+        let (slot_owner, owns) = {
             let caps = captures.borrow();
             let Some(slot) = caps.get(pid) else { return };
-            target.is_same_node(Some(&slot.element)).then_some(slot.node_id)
+            (slot.node_id, target.is_same_node(Some(&slot.element)).then_some(slot.node_id))
         };
         if lost && owns.is_some() {
             let _ = captures.borrow_mut().end(pid);
@@ -443,8 +459,8 @@ fn attach_capture_change(
         let owner = match owns {
             Some(owner) => owner,
             None if lost => match chain.first() {
-                Some(&(id, _)) => id,
-                None => return,
+                Some(&(id, _)) if id != slot_owner => id,
+                _ => return,
             },
             None => return,
         };
@@ -486,7 +502,7 @@ pub(crate) fn apply_capture_request(
         enabled &= !is_dom_disabled(e) && !st.is_disabled(id);
     });
     if owned && any && enabled {
-        let _ = start_capture(captures, pid, req.node, el);
+        let _ = start_capture(captures, pid, req.node, el, req.key.kind != PointerType::Mouse);
     }
 }
 
@@ -520,6 +536,19 @@ pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, ho
             }
         });
     })
+}
+
+/// Per-element non-passive `touchmove` listener on a node that can claim a pointer in the middle of a gesture, as a card
+/// that people hold for a moment to drag it. Until then, the finger scrolls. From then on, the browser must not take it
+/// back for that (`pointercancel`), and it only asks a listener that was there before the finger came down.
+pub(crate) fn attach_touch_claim(el: &web_sys::Element, captures: &SharedCaptures) -> DomListenerGuard {
+    let captures = Rc::clone(captures);
+    let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
+        if ev.cancelable() && captures.borrow().has_claimed() {
+            ev.prevent_default();
+        }
+    });
+    DomListenerGuard::attach_active(el.clone().into(), "touchmove", cb)
 }
 
 /// Per-element non-passive `wheel` listener attached strictly to an individual node that

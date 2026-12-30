@@ -305,6 +305,34 @@ pub(crate) trait PointerEventsHook {
     );
 }
 
+/// Listeners on single elements, for events that a browser only waits for where somebody listens.
+#[derive(Default)]
+struct ElementGuards(nativeview_abi::hash::HashMap<nativeview_abi::NodeId, (web_sys::Element, DomListenerGuard)>);
+
+impl ElementGuards {
+    /// Keeps one for every node of `nodes`, on the element that it has now.
+    fn sync(
+        &mut self,
+        nodes: &[nativeview_abi::NodeId],
+        live_elements: &nativeview_abi::hash::HashMap<nativeview_abi::NodeId, web_sys::Element>,
+        attach: impl Fn(&web_sys::Element) -> DomListenerGuard,
+    ) {
+        if nodes.is_empty() {
+            return self.0.clear();
+        }
+        self.0.retain(|id, (el, _)| {
+            nodes.contains(id) && live_elements.get(id).is_some_and(|live| live.is_same_node(Some(el)))
+        });
+        for id in nodes {
+            if !self.0.contains_key(id)
+                && let Some(el) = live_elements.get(id)
+            {
+                self.0.insert(*id, (el.clone(), attach(el)));
+            }
+        }
+    }
+}
+
 struct PointerEventsState {
     captures: SharedCaptures,
     entered_chain: SharedHover,
@@ -312,10 +340,8 @@ struct PointerEventsState {
     pointer_core: Option<[DomListenerGuard; 10]>,
     pointer_move: Option<DomListenerGuard>,
     pointer_hover: Option<[DomListenerGuard; 2]>,
-    wheel_guards: nativeview_abi::hash::HashMap<
-        nativeview_abi::NodeId,
-        (web_sys::Element, DomListenerGuard),
-    >,
+    wheel: ElementGuards,
+    touch_claims: ElementGuards,
 }
 
 impl Default for PointerEventsState {
@@ -327,7 +353,8 @@ impl Default for PointerEventsState {
             pointer_core: None,
             pointer_move: None,
             pointer_hover: None,
-            wheel_guards: nativeview_abi::hash::HashMap::default(),
+            wheel: ElementGuards::default(),
+            touch_claims: ElementGuards::default(),
         }
     }
 }
@@ -351,7 +378,6 @@ impl PointerEventsHook for PointerEventsState {
         let want_pointer_hover = want_vis
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
             || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
-        let want_wheel = st.want_wheel_listener();
 
         sync_slot!(
             self.contextmenu,
@@ -384,29 +410,17 @@ impl PointerEventsHook for PointerEventsState {
             want_pointer_hover,
             crate::pointer_dom::attach_pointer_hover(root, sinks, &self.entered_chain)
         );
-        if !want_wheel || st.wheel_nodes.is_empty() {
-            self.wheel_guards.clear();
-        } else {
-            self.wheel_guards.retain(|&id, (el, _)| {
-                st.listens::<Interaction>(id, InteractionEvent::Wheel)
-                    && live_elements
-                        .get(&id)
-                        .is_some_and(|live| live.is_same_node(Some(el)))
-            });
-            for &id in &st.wheel_nodes {
-                if self.wheel_guards.contains_key(&id) {
-                    continue;
-                }
-                if let Some(el) = live_elements.get(&id) {
-                    let guard = crate::pointer_dom::attach_wheel_on_element(el, root, sinks);
-                    self.wheel_guards.insert(id, (el.clone(), guard));
-                }
-            }
-        }
+        self.wheel.sync(&st.wheel_nodes, live_elements, |el| {
+            crate::pointer_dom::attach_wheel_on_element(el, root, sinks)
+        });
+        self.touch_claims.sync(&st.claiming_nodes, live_elements, |el| {
+            crate::pointer_dom::attach_touch_claim(el, &self.captures)
+        });
     }
 
     fn clear(&mut self) {
-        self.wheel_guards.clear();
+        self.wheel.0.clear();
+        self.touch_claims.0.clear();
         self.captures.borrow_mut().retain(|_| false, |_| {});
         self.entered_chain.borrow_mut().clear();
     }

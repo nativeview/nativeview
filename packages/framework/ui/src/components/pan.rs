@@ -302,7 +302,7 @@ fn pan_with(start: PanStart, handler: impl Fn(PanEvent) + 'static) -> impl Modif
             }
             let ev = cx.event();
             // Until the node has the pointer, the event tells the place within what is under it.
-            let is_on_node = cur.has_begun || ev.is_capture();
+            let is_on_node = cur.has_begun || (ev.is_capture() && ev.node() == cx.current_target());
             let now_ms = sample_ms(ev.timestamp().0);
             let mut vx = cur.vx;
             let mut vy = cur.vy;

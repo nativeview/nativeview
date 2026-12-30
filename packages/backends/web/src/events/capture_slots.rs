@@ -18,6 +18,8 @@ pub struct CaptureSlot<E> {
     pub pointer_id: i32,
     pub node_id: NodeId,
     pub element: E,
+    /// A gesture took this finger or pen: the browser must not scroll with it any more.
+    pub is_claimed: bool,
     rect: Cell<Option<(u32, LayoutRect)>>,
 }
 
@@ -50,8 +52,14 @@ impl<E> CaptureSlots<E> {
 
     /// Records `pointer_id`'s capture by `node_id`, returning the slot it replaced. A new pointer
     /// beyond [`MAX_ACTIVE_POINTERS`] is refused (`Err` hands the element back).
-    pub fn begin(&mut self, pointer_id: i32, node_id: NodeId, element: E) -> Result<Option<CaptureSlot<E>>, E> {
-        let slot = CaptureSlot { pointer_id, node_id, element, rect: Cell::new(None) };
+    pub fn begin(
+        &mut self,
+        pointer_id: i32,
+        node_id: NodeId,
+        element: E,
+        is_claimed: bool,
+    ) -> Result<Option<CaptureSlot<E>>, E> {
+        let slot = CaptureSlot { pointer_id, node_id, element, is_claimed, rect: Cell::new(None) };
         if let Some(i) = self.slots.iter().position(|s| s.pointer_id == pointer_id) {
             return Ok(Some(std::mem::replace(&mut self.slots[i], slot)));
         }
@@ -60,6 +68,11 @@ impl<E> CaptureSlots<E> {
         }
         self.slots.push(slot);
         Ok(None)
+    }
+
+    /// Whether a gesture took a finger or a pen. A `TouchEvent` does not say which pointers it is about.
+    pub fn has_claimed(&self) -> bool {
+        self.slots.iter().any(|slot| slot.is_claimed)
     }
 
     /// Ends `pointer_id`'s capture.
@@ -106,15 +119,20 @@ mod tests {
     fn slots_are_per_pointer_bounded_and_replace_in_place() {
         let mut slots = CaptureSlots::<u8>::default();
         for id in 0..MAX_ACTIVE_POINTERS as i32 {
-            assert!(matches!(slots.begin(id, NodeId::new(id as u32 + 2, 0), id as u8), Ok(None)));
+            assert!(matches!(slots.begin(id, NodeId::new(id as u32 + 2, 0), id as u8, false), Ok(None)));
         }
-        assert!(matches!(slots.begin(99, NodeId::new(50, 0), 99), Err(99)), "an 11th pointer is refused");
-        let replaced = slots.begin(3, NodeId::new(40, 0), 40).ok().flatten().expect("replaced");
+        assert!(matches!(slots.begin(99, NodeId::new(50, 0), 99, false), Err(99)), "an 11th pointer is refused");
+        let replaced = slots.begin(3, NodeId::new(40, 0), 40, false).ok().flatten().expect("replaced");
         assert_eq!((replaced.pointer_id, replaced.element), (3, 3));
         assert_eq!(slots.node_of(3), Some(NodeId::new(40, 0)));
         assert_eq!(slots.end(3).map(|s| s.element), Some(40));
         assert_eq!(slots.node_of(3), None);
         assert!(slots.end(3).is_none());
+        assert!(!slots.has_claimed());
+        assert!(slots.begin(3, NodeId::new(40, 0), 40, true).is_ok());
+        assert!(slots.has_claimed(), "one finger is enough");
+        slots.end(3);
+        assert!(!slots.has_claimed());
         let mut ended = Vec::new();
         slots.retain(|s| s.pointer_id % 2 == 0, |s| ended.push(s.pointer_id));
         ended.sort_unstable();
@@ -128,7 +146,7 @@ mod tests {
     #[test]
     fn owner_rect_is_measured_once_per_epoch() {
         let mut slots = CaptureSlots::<u8>::default();
-        let _ = slots.begin(1, NodeId::new(2, 0), 0);
+        let _ = slots.begin(1, NodeId::new(2, 0), 0, false);
         let measures = Cell::new(0);
         let measure = |_: &u8| {
             measures.set(measures.get() + 1);

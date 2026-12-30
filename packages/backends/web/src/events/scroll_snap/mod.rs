@@ -166,19 +166,6 @@ pub fn compute_scroll_prepare_rect(
     extends.then_some((rx0 as f32, ry0 as f32, rw as f32, rh as f32))
 }
 
-impl crate::events::WebEventState {
-    /// Whether any live node subscribes to `InteractionEvent::Wheel` (gates attachment of the
-    /// non-passive root `"wheel"` listener so surfaces without wheel listeners keep the passive
-    /// browser compositor fast path).
-    #[inline]
-    pub fn want_wheel_listener(&self) -> bool {
-        self.tracker
-            .has_active_of::<nativeview_tables::tables::Interaction>(
-                nativeview_abi::InteractionEvent::Wheel,
-            )
-    }
-}
-
 /// Resolves the target leaf [`NodeId`] for a bubbling `InteractionEvent::Wheel` event from an
 /// innermost-first ancestor chain: returns `Some(leaf)` iff no node in `chain_ids` is disabled
 /// and at least one node in `chain_ids` listens to `InteractionEvent::Wheel`.
@@ -240,11 +227,11 @@ mod wheel_tests {
     use nativeview_tables::tables::Interaction;
 
     #[test]
-    fn want_wheel_listener_tracks_zero_to_one_to_zero_and_preserves_passive_fast_path() {
+    fn only_nodes_that_listen_to_the_wheel_or_can_claim_a_pointer_are_listed() {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let mut st = WebEventState::new();
-        assert!(!st.want_wheel_listener(), "idle surface must not attach non-passive wheel listener");
+        assert!(st.wheel_nodes.is_empty() && st.claiming_nodes.is_empty(), "the browser scrolls an idle surface alone");
 
         let mut tx = store.tx();
         let strip = tx.create();
@@ -254,13 +241,13 @@ mod wheel_tests {
         tx.edit::<Interaction>(pill).listeners(EventSet::one(InteractionEvent::Press));
         tx.commit_into(&mut changes);
         st.sync(&store, &changes, |_, _, _| {});
-        assert!(!st.want_wheel_listener(), "Press-only nodes must keep wheel passive fast path");
+        assert!(st.wheel_nodes.is_empty() && st.claiming_nodes.is_empty(), "a press does not need to stop scrolling");
 
         let mut tx = store.tx();
         tx.edit::<Interaction>(strip).listeners(EventSet::one(InteractionEvent::Wheel));
         tx.commit_into(&mut changes);
         st.sync(&store, &changes, |_, _, _| {});
-        assert!(st.want_wheel_listener(), "attaching Wheel listener activates non-passive delegation");
+        assert_eq!((&st.wheel_nodes[..], &st.claiming_nodes[..]), (&[strip][..], &[][..]));
         assert_eq!(
             resolve_wheel_dispatch(&st, [pill, strip, NodeId::ROOT].into_iter()),
             Some(pill),
@@ -290,7 +277,23 @@ mod wheel_tests {
             .listeners(EventSet::EMPTY);
         tx.commit_into(&mut changes);
         st.sync(&store, &changes, |_, _, _| {});
-        assert!(!st.want_wheel_listener(), "detaching last Wheel listener restores passive fast path");
+        assert!(st.wheel_nodes.is_empty(), "the browser scrolls alone again");
+
+        // A card that people drag after a hold, twice in the same list only once, until it is gone.
+        for is_disabled in [false, true] {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(pill)
+                .disabled(is_disabled)
+                .listeners(EventSet::one(InteractionEvent::LostPointerCapture));
+            tx.commit_into(&mut changes);
+            st.sync(&store, &changes, |_, _, _| {});
+            assert_eq!((&st.wheel_nodes[..], &st.claiming_nodes[..]), (&[][..], &[pill][..]));
+        }
+        let mut tx = store.tx();
+        tx.remove(pill);
+        tx.commit_into(&mut changes);
+        st.sync(&store, &changes, |_, _, _| {});
+        assert!(st.claiming_nodes.is_empty());
     }
 
     #[test]

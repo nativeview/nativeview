@@ -66,6 +66,21 @@ pub struct WebEventState {
     pub app_answer: Option<Option<super::AppAnswer>>,
     /// Live nodes subscribing to `InteractionEvent::Wheel` (for per-element non-passive wheel).
     pub wheel_nodes: Vec<NodeId>,
+    /// Live nodes that can claim a pointer in the middle of a gesture: they listen to
+    /// `InteractionEvent::LostPointerCapture` (for per-element non-passive `touchmove`).
+    pub claiming_nodes: Vec<NodeId>,
+}
+
+/// Puts `id` into a list of nodes, or takes it out.
+fn list_node(nodes: &mut Vec<NodeId>, id: NodeId, is_in: bool) {
+    let at = nodes.iter().position(|&known| known == id);
+    match at {
+        None if is_in => nodes.push(id),
+        Some(at) if !is_in => {
+            nodes.swap_remove(at);
+        }
+        _ => {}
+    }
 }
 
 impl Default for WebEventState {
@@ -88,7 +103,7 @@ impl WebEventState {
             value_control_count: 0, capture_count: 0, global_key_target_count: 0,
             keep_focus_count: 0, keyboard_dismiss_scroll_count: 0, until_found_count: 0,
             draggable_count: 0, drop_target_count: 0, app_answer: None,
-            wheel_nodes: Vec::new(),
+            wheel_nodes: Vec::new(), claiming_nodes: Vec::new(),
         }
     }
 
@@ -208,7 +223,8 @@ impl WebEventState {
                 self.drag_payloads.remove(&removed);
                 self.contributed_drag_payloads.remove(&removed);
             }
-            if !self.wheel_nodes.is_empty() { self.wheel_nodes.retain(|&n| n != removed); }
+            list_node(&mut self.wheel_nodes, removed, false);
+            list_node(&mut self.claiming_nodes, removed, false);
         }
         let active_contribs = if nativeview_tables::usage::drag_drop_used() {
             drag_contributors.filter(|r| !r.is_empty())
@@ -220,6 +236,7 @@ impl WebEventState {
                 continue;
             }
             let mut next = 0u8;
+            let (mut hears_wheel, mut can_claim) = (false, false);
             if value_control_mask != 0 && (store.node_tables(id).raw() & value_control_mask) != 0 {
                 next |= NODE_KIND_VALUE_CONTROL;
             }
@@ -228,14 +245,11 @@ impl WebEventState {
                 else if inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { next |= NODE_KIND_CAPTURE_PRIMARY; }
                 if inter.global_key_target() { next |= NODE_KIND_GLOBAL_KEY_TARGET; }
                 if inter.keep_focus_on_press() { next |= NODE_KIND_KEEP_FOCUS; }
-                if inter.listeners().contains(nativeview_abi::InteractionEvent::Wheel) {
-                    if !self.wheel_nodes.contains(&id) { self.wheel_nodes.push(id); }
-                } else if !self.wheel_nodes.is_empty() {
-                    self.wheel_nodes.retain(|&n| n != id);
-                }
-            } else if !self.wheel_nodes.is_empty() {
-                self.wheel_nodes.retain(|&n| n != id);
+                hears_wheel = inter.listeners().contains(InteractionEvent::Wheel);
+                can_claim = inter.listeners().contains(InteractionEvent::LostPointerCapture);
             }
+            list_node(&mut self.wheel_nodes, id, hears_wheel);
+            list_node(&mut self.claiming_nodes, id, can_claim);
             if let Some(scroll) = store.try_row::<Scroll>(id)
                 && scroll.keyboard_dismiss_mode() != KeyboardDismissMode::None
             {
@@ -336,6 +350,7 @@ impl WebEventState {
         self.keep_focus_count = 0; self.keyboard_dismiss_scroll_count = 0; self.until_found_count = 0;
         self.draggable_count = 0; self.drop_target_count = 0; self.app_answer = None;
         self.wheel_nodes.clear();
+        self.claiming_nodes.clear();
     }
 }
 

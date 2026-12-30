@@ -115,19 +115,22 @@ fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
     send(item, PointerUp, (12.0, 11.0), 0, free, None);
     assert_eq!(phases(), []);
 
-    // A pan starts where the pointer went down. The place within the item is none within the node.
-    send(item, PointerDown, (10.0, 10.0), 0, free, None);
-    send(item, PointerMove, (16.0, 10.0), 0, free, Some((0.9, 0.9)));
-    {
-        let events = log.borrow();
-        assert_eq!((events[0].phase, events[0].x), (PanPhase::Start, 10.0));
-        assert_eq!((events[1].phase, events[1].x, events[1].total_dx), (PanPhase::Move, 16.0, 6.0));
-        assert_eq!(events[1].norm_x, None);
+    // A pan starts where the pointer went down. The place within the item is none within the node, also where the host
+    // keeps a pen at the item.
+    for (pointer, kept) in [(0, free), (nativeview_abi::NV_POINTER_TYPE_PEN, held)] {
+        send(item, PointerDown, (10.0, 10.0), pointer, kept, None);
+        send(item, PointerMove, (16.0, 10.0), pointer, kept, Some((0.9, 0.9)));
+        {
+            let events = log.borrow();
+            assert_eq!((events[0].phase, events[0].x), (PanPhase::Start, 10.0));
+            assert_eq!((events[1].phase, events[1].x, events[1].total_dx), (PanPhase::Move, 16.0, 6.0));
+            assert_eq!(events[1].norm_x, None, "{pointer}");
+        }
+        send(pad, PointerMove, (40.0, 10.0), pointer, held, Some((0.4, 0.1)));
+        assert_eq!(log.borrow().last().and_then(|pan| pan.norm_x), Some(0.4));
+        send(pad, PointerUp, (40.0, 10.0), pointer, held, None);
+        assert_eq!(phases(), [PanPhase::Start, PanPhase::Move, PanPhase::Move, PanPhase::End]);
     }
-    send(pad, PointerMove, (40.0, 10.0), 0, held, Some((0.4, 0.1)));
-    assert_eq!(log.borrow().last().and_then(|pan| pan.norm_x), Some(0.4));
-    send(pad, PointerUp, (40.0, 10.0), 0, held, None);
-    assert_eq!(phases(), [PanPhase::Start, PanPhase::Move, PanPhase::Move, PanPhase::End]);
 
     // Lost before it began, nobody hears of it, and the next one begins from its own place.
     send(item, PointerDown, (10.0, 10.0), 0, free, None);
@@ -139,7 +142,7 @@ fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
     send(item, PointerDown, (10.0, 10.0), nativeview_abi::NV_POINTER_TYPE_TOUCH, free, None);
     send(item, PointerMove, (10.0, 90.0), nativeview_abi::NV_POINTER_TYPE_TOUCH, free, None);
     assert_eq!(phases(), []);
-    assert_eq!(*asked.borrow(), [false, false, false, true]);
+    assert_eq!(*asked.borrow(), [false, false, false, false, true]);
 }
 
 #[test]
