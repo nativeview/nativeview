@@ -224,7 +224,9 @@ internal final class SessionDelegateBridge: TransferDelegate, @unchecked Sendabl
             }
             return Result { () throws -> URLRequest? in
                 do {
-                    return try RequestRules.redirected(current, to: request, policy: rules.schemePolicy)
+                    return try RequestRules.redirected(
+                        current, to: request, status: response.statusCode, policy: rules.schemePolicy
+                    )
                 } catch {
                     entry.refusal = (error as? DirectError).map { ModStatus.fromCode($0.statusCode) } ?? .ioError
                     throw error

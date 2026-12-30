@@ -212,7 +212,7 @@ impl HttpClient {
         &self.config
     }
 
-    /// Drops all idle pooled keep-alive and multiplexed HTTP/2 connections.
+    /// Drops all pooled connections. Requests that are running finish on the connection they have.
     pub fn clear_pool(&self) {
         self.pool.clear();
         self.h2_pool.clear();

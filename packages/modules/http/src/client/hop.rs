@@ -20,6 +20,9 @@ use super::h2::{self, H2Conn, H2ExchangeError, H2StreamBody};
 
 pub(crate) type UploadProgress<'a> = dyn FnMut(u64, Option<u64>) + 'a;
 
+/// How many new HTTP/2 connections may refuse a request before the refusal is reported.
+const MAX_REFUSING_CONNECTIONS: usize = 3;
+
 /// What a response body is read from.
 pub(crate) enum Carrier {
     Socket {
@@ -185,10 +188,11 @@ impl HttpClient {
                 on_upload_progress.as_mut().map(|f| &mut **f as _),
             ) {
                 Ok((head, body)) => return Ok((head, Carrier::H2(body))),
-                Err(H2ExchangeError::Retryable(_)) if can_repeat(params) => {}
-                Err(H2ExchangeError::Retryable(err) | H2ExchangeError::Fatal(err)) => {
-                    return Err(err);
-                }
+                Err(H2ExchangeError::Refused(_)) => {}
+                // The connection broke, as it does after the device slept.
+                Err(H2ExchangeError::Failed(HttpError::Io(_)))
+                    if can_repeat(params) && !h2_conn.is_alive() => {}
+                Err(err) => return Err(err.into()),
             }
         }
 
@@ -213,42 +217,47 @@ impl HttpClient {
         }
 
         // 3. Dial a fresh connection; upgrade to multiplexed HTTP/2 when TLS ALPN negotiated "h2".
-        let (mut fresh, resolved_proxy) =
-            self.dial_connection(target, params.proxy, connect_timeout, params.guard, metrics)?;
-        let pool_key = PoolKey::new(
-            target.is_https,
-            &target.host,
-            target.port,
-            self.tls_config_key(),
-            resolved_proxy,
-        );
-        metrics.set_reused_connection(false);
-        metrics.set_remote_addr(fresh.remote_addr);
-        if fresh.reader.get_ref().negotiated_h2() {
+        let mut refusals = 0;
+        loop {
+            let (mut fresh, resolved_proxy) =
+                self.dial_connection(target, params.proxy, connect_timeout, params.guard, metrics)?;
+            let pool_key = PoolKey::new(
+                target.is_https,
+                &target.host,
+                target.port,
+                self.tls_config_key(),
+                resolved_proxy,
+            );
+            metrics.set_reused_connection(false);
+            metrics.set_remote_addr(fresh.remote_addr);
+            if !fresh.reader.get_ref().negotiated_h2() {
+                let head = send_and_read_head(
+                    &mut fresh.reader,
+                    params,
+                    metrics,
+                    on_upload_progress.as_mut().map(|f| &mut **f as _),
+                )?;
+                return Ok((head, h1_carrier(fresh, pool_key)));
+            }
             let remote_addr = fresh.remote_addr;
             let transport = fresh.reader.into_inner();
             let h2_conn = H2Conn::connect(transport, remote_addr, self.config.pool_idle_ttl)?;
             if params.keep_alive {
                 self.h2_pool.insert(pool_key, Arc::clone(&h2_conn));
             }
-            let (head, body) = h2::exchange_head(
+            match h2::exchange_head(
                 &h2_conn,
                 params,
                 metrics,
                 on_upload_progress.as_mut().map(|f| &mut **f as _),
-            )
-            .map_err(|e| match e {
-                H2ExchangeError::Retryable(err) | H2ExchangeError::Fatal(err) => err,
-            })?;
-            return Ok((head, Carrier::H2(body)));
+            ) {
+                Ok((head, body)) => return Ok((head, Carrier::H2(body))),
+                Err(H2ExchangeError::Refused(_)) if refusals + 1 < MAX_REFUSING_CONNECTIONS => {
+                    refusals += 1;
+                }
+                Err(err) => return Err(err.into()),
+            }
         }
-        let result = send_and_read_head(
-            &mut fresh.reader,
-            params,
-            metrics,
-            on_upload_progress.as_mut().map(|f| &mut **f as _),
-        )?;
-        Ok((result, h1_carrier(fresh, pool_key)))
     }
 }
 

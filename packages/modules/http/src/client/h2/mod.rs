@@ -60,7 +60,6 @@ pub(in crate::client::h2) enum Cmd {
     CancelStream {
         stream_id: u32,
     },
-    Shutdown,
 }
 
 pub(in crate::client::h2) struct ConnQueue {
@@ -144,8 +143,13 @@ impl H2Conn {
         self.shared.peer_max_frame_size.load(Ordering::Acquire)
     }
 
-    pub(crate) fn can_accept_stream(&self) -> bool {
+    /// Whether the connection still runs. It has ended before any of its streams learns why.
+    pub(crate) fn is_alive(&self) -> bool {
         self.shared.alive.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn can_accept_stream(&self) -> bool {
+        self.is_alive()
             && !self.shared.draining.load(Ordering::Acquire)
             && !self.shared.exhausted.load(Ordering::Acquire)
             && self.shared.active_streams.load(Ordering::Acquire)
@@ -203,32 +207,27 @@ impl H2Conn {
         Ok((stream_id, shared))
     }
 
-    pub(crate) fn send_data(
-        &self,
-        stream_id: u32,
-        data: Vec<u8>,
-        end_stream: bool,
-    ) -> Result<(), HttpError> {
-        if !self.shared.alive.load(Ordering::Acquire) {
-            return Err(HttpError::Io("HTTP/2 connection closed".into()));
+    /// Queues bytes of a request body. A connection that has ended leaves its reason in the inbox
+    /// of every stream, so there is nothing to report here.
+    pub(crate) fn send_data(&self, stream_id: u32, data: Vec<u8>, end_stream: bool) {
+        if self.is_alive() {
+            self.shared.push(Cmd::SendData {
+                stream_id,
+                data,
+                end_stream,
+            });
         }
-        self.shared.push(Cmd::SendData {
-            stream_id,
-            data,
-            end_stream,
-        });
-        Ok(())
     }
 
     pub(crate) fn update_stream_window(&self, stream_id: u32, increment: u32) {
-        if self.shared.alive.load(Ordering::Acquire) && increment > 0 {
+        if self.is_alive() && increment > 0 {
             self.shared
                 .push(Cmd::UpdateStreamWindow { stream_id, increment });
         }
     }
 
     pub(crate) fn cancel_stream(&self, stream_id: u32) {
-        if self.shared.alive.load(Ordering::Acquire) {
+        if self.is_alive() {
             self.shared.push(Cmd::CancelStream { stream_id });
         }
     }
@@ -237,31 +236,33 @@ impl H2Conn {
         self.shared.active_streams.load(Ordering::Acquire)
     }
 
-    /// Marks the connection draining so no new streams are opened while active streams finish.
+    /// Takes no more streams, and closes the connection once the open ones have finished.
     pub(crate) fn start_draining(&self) {
         self.shared.draining.store(true, Ordering::Release);
         self.shared.waker.wake();
-    }
-
-    pub(crate) fn shutdown(&self) {
-        self.shared.draining.store(true, Ordering::Release);
-        if self.shared.alive.load(Ordering::Acquire) {
-            self.shared.push(Cmd::Shutdown);
-        }
     }
 }
 
 impl Drop for H2Conn {
     fn drop(&mut self) {
-        self.shutdown();
+        self.start_draining();
     }
 }
 
-/// Error returned by [`exchange_head`] distinguishing unprocessed GOAWAY/REFUSED_STREAM rejections
-/// (safe to retry on a fresh connection) from terminal exchange errors.
+/// Why [`exchange_head`] has no response.
 pub(crate) enum H2ExchangeError {
-    Retryable(HttpError),
-    Fatal(HttpError),
+    /// The server never processed the request and its body can be read again, so another connection
+    /// may carry it whatever its method (RFC 9113, section 8.7).
+    Refused(HttpError),
+    Failed(HttpError),
+}
+
+impl From<H2ExchangeError> for HttpError {
+    fn from(error: H2ExchangeError) -> Self {
+        match error {
+            H2ExchangeError::Refused(error) | H2ExchangeError::Failed(error) => error,
+        }
+    }
 }
 
 type H2PoolBuckets = HashMap<PoolKey, Vec<(Arc<H2Conn>, Instant)>>;
@@ -354,7 +355,7 @@ impl H2Pool {
         }
     }
 
-    /// Gracefully shuts down and drops all active H2 connections in the pool.
+    /// Drops every connection of the pool. Requests that are running on one finish first.
     pub(crate) fn clear(&self) {
         let drained: Vec<Arc<H2Conn>> = {
             let mut buckets = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
@@ -364,7 +365,7 @@ impl H2Pool {
                 .collect()
         };
         for conn in drained {
-            conn.shutdown();
+            conn.start_draining();
         }
     }
 }
@@ -376,10 +377,10 @@ pub(crate) fn exchange_head(
     metrics: &mut MetricsTracker,
     mut on_upload_progress: Option<&mut UploadProgress<'_>>,
 ) -> Result<(ParsedResponseHead, H2StreamBody), H2ExchangeError> {
-    params.guard.check().map_err(H2ExchangeError::Fatal)?;
+    params.guard.check().map_err(H2ExchangeError::Failed)?;
 
     let (header_block, auto_decompress) =
-        build_request_header_block(params).map_err(H2ExchangeError::Fatal)?;
+        build_request_header_block(params).map_err(H2ExchangeError::Failed)?;
     let has_body = !matches!(params.body, crate::streaming::body::PreparedBody::Empty);
 
     let send_start = Instant::now();
@@ -390,7 +391,16 @@ pub(crate) fn exchange_head(
             params.is_head,
             auto_decompress,
         )
-        .map_err(H2ExchangeError::Retryable)?;
+        .map_err(H2ExchangeError::Refused)?;
+    let failed = |error: HttpError| {
+        conn.cancel_stream(stream_id);
+        // The bytes of a pushed body are gone once they have been read.
+        if shared.was_refused() && !params.body.is_chunked() {
+            H2ExchangeError::Refused(error)
+        } else {
+            H2ExchangeError::Failed(error)
+        }
+    };
     let mut wire_sent = header_block.len() as u64;
 
     if has_body {
@@ -419,40 +429,20 @@ pub(crate) fn exchange_head(
         match body_res {
             Ok(body_written) => {
                 wire_sent = wire_sent.saturating_add(body_written);
-                if let Err(err) = conn.send_data(stream_id, Vec::new(), true)
-                    && !shared.has_early_response()
-                {
-                    conn.cancel_stream(stream_id);
-                    return Err(H2ExchangeError::Fatal(err));
-                }
+                conn.send_data(stream_id, Vec::new(), true);
             }
-            Err(err) => {
-                if !shared.has_early_response() {
-                    conn.cancel_stream(stream_id);
-                    return Err(H2ExchangeError::Fatal(err));
-                }
-            }
+            Err(_) if shared.has_early_response() => {}
+            Err(err) => return Err(failed(err)),
         }
     }
 
     metrics.add_request_send_ms(elapsed_u32(send_start));
     metrics.add_request_wire_bytes(wire_sent);
 
-    match shared.wait_head(params.guard) {
-        Ok((head, _)) => {
-            metrics.mark_ttfb();
-            metrics.set_protocol(HttpProtocol::Http2);
-            Ok((head, H2StreamBody::new(stream_id, Arc::clone(conn), shared)))
-        }
-        Err((err, retryable)) => {
-            conn.cancel_stream(stream_id);
-            if retryable {
-                Err(H2ExchangeError::Retryable(err))
-            } else {
-                Err(H2ExchangeError::Fatal(err))
-            }
-        }
-    }
+    let head = shared.wait_head(params.guard).map_err(failed)?;
+    metrics.mark_ttfb();
+    metrics.set_protocol(HttpProtocol::Http2);
+    Ok((head, H2StreamBody::new(stream_id, Arc::clone(conn), shared)))
 }
 
 fn build_request_header_block(params: &ExchangeParams<'_>) -> Result<(Vec<u8>, bool), HttpError> {

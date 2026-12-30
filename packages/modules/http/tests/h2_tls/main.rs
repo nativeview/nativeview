@@ -1,11 +1,11 @@
-//! Integration TDD suite for the Rust HTTP engine: HTTP/2 multiplexing, trailers, cancellation,
-//! GOAWAY retry, flow control, SPKI SHA-256 certificate pinning (leaf/intermediate/root/decoy),
-//! mTLS client certificates (valid/expired/untrusted/malformed), TLS version bounds, and H2 401/407.
+//! HTTP/2 and TLS of the Rust engine: multiplexing, connection lifetimes, flow control,
+//! certificate pins, client certificates, TLS versions, and logins over HTTP/2.
 #![cfg(all(feature = "https", not(target_arch = "wasm32")))]
 #![allow(clippy::unwrap_used, clippy::disallowed_methods)]
 
 #[path = "../support/mod.rs"]
 mod support;
+mod connections;
 mod edge_cases;
 
 use std::collections::HashMap;

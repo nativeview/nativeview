@@ -2,48 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { stripTypeScriptTypes } from 'node:module';
-import {
-  findChromeBinary,
-  launchHeadlessChrome,
-  connectFirstPage,
-  evalJs,
-  stopChrome,
-} from '../../../../../hosts/web-shell/e2e/cdp.mjs';
-
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(HERE, '../../../../..');
-const HOST_TS_DIR = path.join(REPO_ROOT, 'packages/core/host-ts/src');
-const HTTP_DIR = path.join(REPO_ROOT, 'packages/modules/http');
-const HTTP_WASM =
-  process.env.NV_HTTP_WASM ||
-  path.join(REPO_ROOT, 'target/wasm32-unknown-unknown/debug/nativeview_http.wasm');
-
-function resolveTsFile(baseDir, reqRel) {
-  const clean = reqRel.replace(/\.js$/, '');
-  const candidates = [
-    path.join(baseDir, `${clean}.ts`),
-    path.join(baseDir, clean, 'index.ts'),
-    path.join(baseDir, reqRel),
-  ];
-  return candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile()) || null;
-}
-
-function transpileTsForBrowser(filePath, rewriteSpecifiers = false) {
-  let js = stripTypeScriptTypes(fs.readFileSync(filePath, 'utf8'), { mode: 'strip' });
-  if (rewriteSpecifiers) {
-    js = js
-      .replaceAll("'@nativeview/host'", "'/host/index.js'")
-      .replaceAll('"@nativeview/host"', '"/host/index.js"')
-      .replaceAll("'../web/ts/http_hybrid.generated.ts'", "'/http/web/ts/http_hybrid.generated.js'")
-      .replaceAll("'./router.ts'", "'/http/js/router.js'")
-      .replaceAll("'./convert.ts'", "'/http/js/convert.js'");
-  }
-  return js;
-}
+import { chromeFor, serveModule, withPage } from './support/chrome.mjs';
 
 const HARNESS_HTML = `<!doctype html>
 <html>
@@ -104,17 +63,6 @@ const HARNESS_HTML = `<!doctype html>
         let hardenedCode = null;
         try { client.createSession(baseSession({ engine: HttpEngine.HardenedRust, ssrfPolicy: HttpSsrfPolicy.BlockNonGlobal })); }
         catch (e) { hardenedCode = e.code ?? -1; }
-
-        // Fetch filters manual redirects even on the page's own origin. Never retry with follow.
-        const redir = baseReq({
-          method: HttpMethod.Get, url: origin + '/api/redirect', headers: [], body: new Uint8Array(0),
-          timeoutMs: 5000, maxResponseBytes: 512, followRedirects: true,
-        });
-        const redirectCode = await client.send(redir).then(() => null, (e) => e.code);
-        const manualStatus = (await client.send({ ...redir, followRedirects: false })).status;
-        const secure = client.createSession(baseSession({ schemePolicy: HttpSchemePolicy.HttpsOnly }));
-        const schemeCode = await client.sendWithSession(secure, redir).then(() => null, (e) => e.code);
-        client.closeSession(secure);
 
         // 2. Buffered POST echo
         const postResp = await client.send(baseReq({
@@ -248,9 +196,6 @@ const HARNESS_HTML = `<!doctype html>
           getMetricsPresent: getResp.metrics !== null,
           getDecodedBytes: Number(getResp.metrics?.responseDecodedBytes ?? 0n),
           hardenedCode,
-          redirectCode, manualStatus, schemeCode,
-          expectedDenied: nv.ModStatus.PermissionDenied,
-          expectedIoError: nv.ModStatus.IoError,
           postStatus: postResp.status,
           postBody,
           mpJson,
@@ -290,21 +235,11 @@ function startBrowserHarnessServer() {
     for (let i = 0; i < rangePayload.length; i += 1) rangePayload[i] = (i * 31 + 7) & 0xff;
     const rangeSha256Hex = crypto.createHash('sha256').update(rangePayload).digest('hex');
     const rangeEtag = '"chrome-range-v1"';
-    const rangeStats = { fullHits: 0, partialHits: 0, redirects: 0, targets: 0 };
+    const rangeStats = { fullHits: 0, partialHits: 0 };
 
     const server = http.createServer((req, res) => {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
 
-      if (url.pathname === '/api/redirect') {
-        rangeStats.redirects++;
-        res.writeHead(302, { Location: '/api/target', 'Cache-Control': 'no-store' }).end();
-        return;
-      }
-      if (url.pathname === '/api/target') {
-        rangeStats.targets++;
-        res.end();
-        return;
-      }
       if (url.pathname === '/api/hello') {
         res.writeHead(200, {
           'Content-Type': 'text/plain',
@@ -421,48 +356,7 @@ function startBrowserHarnessServer() {
         return;
       }
 
-      if (url.pathname === '/' || url.pathname === '/index.html') {
-        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-        res.end(HARNESS_HTML);
-        return;
-      }
-
-      if (url.pathname === '/http.wasm') {
-        res.writeHead(200, { 'Content-Type': 'application/wasm', 'Cache-Control': 'no-store' });
-        fs.createReadStream(HTTP_WASM).pipe(res);
-        return;
-      }
-
-      if (url.pathname.startsWith('/http/web/js/')) {
-        const file = path.join(HTTP_DIR, 'web/js', url.pathname.slice('/http/web/js/'.length));
-        if (!fs.existsSync(file)) { res.writeHead(404); res.end('Not found'); return; }
-        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-        res.end(fs.readFileSync(file, 'utf8'));
-        return;
-      }
-
-      if (url.pathname === '/http/web/ts/http_hybrid.generated.js') {
-        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-        res.end(transpileTsForBrowser(path.join(HTTP_DIR, 'web/ts/http_hybrid.generated.ts'), true));
-        return;
-      }
-
-      if (url.pathname.startsWith('/http/js/')) {
-        const file = resolveTsFile(path.join(HTTP_DIR, 'js'), url.pathname.slice('/http/js/'.length));
-        if (!file) { res.writeHead(404); res.end('Not found'); return; }
-        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-        res.end(transpileTsForBrowser(file, true));
-        return;
-      }
-
-      if (url.pathname.startsWith('/host/')) {
-        const file = resolveTsFile(HOST_TS_DIR, url.pathname.slice('/host/'.length));
-        if (!file) { res.writeHead(404); res.end('Not found'); return; }
-        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-        res.end(transpileTsForBrowser(file, false));
-        return;
-      }
-
+      if (serveModule(url.pathname, res, HARNESS_HTML)) return;
       res.writeHead(404);
       res.end('Not found');
     });
@@ -474,35 +368,13 @@ function startBrowserHarnessServer() {
 }
 
 test('HttpClient v2 executes live Rust wasm32 streaming, backpressure, multipart, keepalive beacon, WebFetchOptions, and Range resume in real Chrome (CDP)', async (t) => {
-  if (!fs.existsSync(HTTP_WASM)) {
-    t.skip(`WASM module missing: ${HTTP_WASM}`);
-    return;
-  }
-  let chromeBin;
-  try { chromeBin = findChromeBinary(); } catch { t.skip('Chrome binary not available'); return; }
+  const chromeBin = chromeFor(t);
+  if (!chromeBin) return;
 
   const { server, port, beaconPayloads, rangeSha256Hex, rangeStats } = await startBrowserHarnessServer();
-  let chrome;
-  let cdp;
-  const pageErrors = [];
-  try {
-    chrome = await launchHeadlessChrome(chromeBin);
-    cdp = await connectFirstPage(chrome);
-    cdp.on('Runtime.exceptionThrown', (p) =>
-      pageErrors.push(p.exceptionDetails?.exception?.description || p.exceptionDetails?.text || 'exception'),
-    );
-    await cdp.send('Page.enable');
-    await cdp.send('Runtime.enable');
-    await cdp.send('Page.navigate', { url: `http://127.0.0.1:${port}/` });
-
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      if (await evalJs(cdp, 'Boolean(window.__harnessReady)')) break;
-      await new Promise((r) => setTimeout(r, 50));
-    }
-
-    const result = await evalJs(cdp, `window.__runHttpWasmV2Test(${JSON.stringify(rangeSha256Hex)})`);
-    assert.deepEqual(pageErrors, [], `unexpected browser exceptions: ${JSON.stringify(pageErrors)}`);
+  t.after(() => server.close());
+  await withPage(chromeBin, `http://127.0.0.1:${port}/`, async ({ run }) => {
+    const result = await run(`window.__runHttpWasmV2Test(${JSON.stringify(rangeSha256Hex)})`);
 
     assert.equal(result.caps.streamingResponse, true);
     assert.equal(result.caps.streamingRequest, true);
@@ -520,11 +392,6 @@ test('HttpClient v2 executes live Rust wasm32 streaming, backpressure, multipart
     assert.equal(result.getDecodedBytes, 'hello-from-chrome-http-server'.length);
     assert.equal(result.hardenedCode, result.expectedUnsupported);
 
-    assert.equal(result.redirectCode, result.expectedIoError);
-    assert.equal(result.manualStatus, 302);
-    assert.equal(result.schemeCode, result.expectedDenied);
-    assert.equal(rangeStats.redirects, 2);
-    assert.equal(rangeStats.targets, 0);
     assert.equal(result.postStatus, 200);
     assert.equal(result.postBody, 'echo:chrome-payload');
 
@@ -556,9 +423,5 @@ test('HttpClient v2 executes live Rust wasm32 streaming, backpressure, multipart
     assert.equal(result.dl2Bytes, 64 * 1024);
     assert.equal(rangeStats.fullHits, 1);
     assert.equal(rangeStats.partialHits, 1);
-  } finally {
-    if (cdp) cdp.close();
-    await stopChrome(chrome);
-    server.close();
-  }
+  });
 });

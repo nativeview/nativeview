@@ -73,7 +73,6 @@ pub(super) struct Driver {
     pub(super) max_opened_stream_id: u32,
     pub(super) saw_server_settings: bool,
     pub(super) idle_since: Option<Instant>,
-    pub(super) shutting_down: bool,
 }
 
 impl Driver {
@@ -118,7 +117,6 @@ impl Driver {
             max_opened_stream_id: 0,
             saw_server_settings: false,
             idle_since: Some(Instant::now()),
-            shutting_down: false,
         }
     }
 
@@ -148,12 +146,6 @@ impl Driver {
             self.flush_pending_data();
             self.check_out_buf_limit()?;
             self.flush_writes()?;
-            if self.shutting_down
-                && self.out_pos >= self.out_buf.len()
-                && !self.transport.wants_write()
-            {
-                return Ok(());
-            }
             let (eof, more_readable, read_err) = self.read_socket();
             self.process_frames()?;
             self.flush_pending_data();
@@ -170,7 +162,7 @@ impl Driver {
             if self.streams.is_empty() {
                 let expired =
                     self.idle_since.get_or_insert_with(Instant::now).elapsed() >= self.idle_ttl;
-                if self.shutting_down || self.shared.draining.load(Ordering::Acquire) || expired {
+                if self.shared.draining.load(Ordering::Acquire) || expired {
                     let can_exit = {
                         let q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
                         if q.cmds.is_empty() {
@@ -183,11 +175,8 @@ impl Driver {
                     if !can_exit {
                         continue;
                     }
-                    if !self.shutting_down {
-                        write_goaway(&mut self.out_buf, 0, ERR_NO_ERROR);
-                        self.shutting_down = true;
-                        let _ = self.flush_writes();
-                    }
+                    write_goaway(&mut self.out_buf, 0, ERR_NO_ERROR);
+                    let _ = self.flush_writes();
                     return Ok(());
                 }
             } else {
@@ -236,7 +225,7 @@ impl Driver {
                     init_win,
                     shared,
                 } => {
-                    if self.shutting_down || self.shared.draining.load(Ordering::Acquire) {
+                    if self.shared.draining.load(Ordering::Acquire) {
                         self.shared.active_streams.fetch_sub(1, Ordering::AcqRel);
                         let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
                         inbox.retryable_unprocessed = true;
@@ -325,13 +314,6 @@ impl Driver {
                         inbox.pending_upload_bytes = 0;
                         inbox.error.get_or_insert(HttpError::Cancelled);
                         st.shared.cv.notify_all();
-                    }
-                }
-                Cmd::Shutdown => {
-                    if !self.shutting_down {
-                        self.shared.draining.store(true, Ordering::Release);
-                        write_goaway(&mut self.out_buf, 0, ERR_NO_ERROR);
-                        self.shutting_down = true;
                     }
                 }
             }

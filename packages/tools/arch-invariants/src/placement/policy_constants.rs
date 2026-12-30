@@ -20,8 +20,9 @@
 //! at zero tolerance (there is no inline silencing).
 //!
 //! **Honest limit:** the stem match is name-based, so a copy under an unrelated name with a
-//! common value passes. [`super::policy_reads`] closes that for the listed consumers: each must
-//! read every generated symbol of its policy.
+//! common value passes, and strings are blanked before the scan, so a copied list of names is not
+//! seen here. [`super::policy_reads`] closes both for the listed consumers: each must read every
+//! generated symbol of its policy.
 
 use std::collections::BTreeSet;
 
@@ -356,6 +357,7 @@ fn constant_hits_impl(policies: &[&Policy], rel: Option<&str>, stripped: &str) -
                         .unwrap_or(0);
                     value_score.max(definition_score)
                 }
+                PolicyValue::Strings(_) => 0,
             };
             if score > 0 && best.is_none_or(|(_, s)| score > s) {
                 best = Some((c.name, score));

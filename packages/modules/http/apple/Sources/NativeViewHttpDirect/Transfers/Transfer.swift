@@ -207,7 +207,7 @@ internal final class Transfer: @unchecked Sendable {
     }
 
     /// The request to follow a redirect with, or `nil` to end with the redirect itself.
-    func redirect(from current: URLRequest?, to next: URLRequest, rules: TransferRules) -> URLRequest? {
+    func redirect(from current: URLRequest?, to next: URLRequest, status: Int, rules: TransferRules) -> URLRequest? {
         state.withLockUnchecked { s in
             guard !isUpload, let limit = rules.redirectLimit else { return nil }
             s.redirects &+= 1
@@ -216,7 +216,7 @@ internal final class Transfer: @unchecked Sendable {
                 return nil
             }
             do {
-                return try RequestRules.redirected(current, to: next, policy: rules.schemePolicy)
+                return try RequestRules.redirected(current, to: next, status: status, policy: rules.schemePolicy)
             } catch {
                 s.refusal = Self.forbidden
                 return nil

@@ -11,7 +11,7 @@ Part of **[Native View Engine](https://nativeview.org)** — most applications c
 [Docs](https://nativeview.org/docs) · [API Reference](https://docs.rs/nativeview-http-browser) · [Repository](https://github.com/nativeview/nativeview/tree/main/packages/modules/http/web)
 
 Browser `wasm32` leaf for `nativeview-http` implementing [`nativeview_http::HttpAsyncBackend`](https://docs.rs/nativeview-http/latest/nativeview_http/?search=HttpAsyncBackend)
-over `globalThis.fetch` via a zero-`web-sys` `wasm_bindgen(inline_js)` bridge.
+over `globalThis.fetch` via a zero-`web-sys` `wasm_bindgen` bridge.
 
 ## License
 

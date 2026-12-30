@@ -16,7 +16,7 @@ import {
   httpStatusError,
   isHttpStatusError,
 } from './fetch.js';
-import { extractResourceTimingMetrics } from './metrics.js';
+import { clockOf, extractResourceTimingMetrics } from './metrics.js';
 import { cancelQuiet, fetchWithRedirects, idleTimer, startTimer } from './transport.js';
 
 /**
@@ -147,7 +147,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
   }
 
   const perf = options.perfImpl === undefined ? globalThis.performance : options.perfImpl;
-  const now = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
+  const now = clockOf(perf);
   const startMs = now();
 
   const initialCredits =
@@ -248,6 +248,12 @@ export function openBrowserStream(req, callbacks, options = {}) {
     }
   };
 
+  /** @param {unknown} err */
+  const fail = (err) => {
+    if (isHttpStatusError(err)) finish(/** @type {{ code: number }} */ (err).code);
+    else finish(!timedOut && (cancelled || ac.signal.aborted) ? HttpStatus.Cancelled : HttpStatus.IoError);
+  };
+
   /**
    * Delivers buffered bytes and pulls from `reader` strictly while `credits > 0`.
    */
@@ -308,16 +314,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
         return;
       }
     } catch (err) {
-      if (closed) return;
-      if (isHttpStatusError(err)) {
-        finish(/** @type {{ code: number }} */ (err).code);
-      } else if (timedOut) {
-        finish(HttpStatus.IoError);
-      } else if (cancelled || ac.signal.aborted) {
-        finish(HttpStatus.Cancelled);
-      } else {
-        finish(HttpStatus.IoError);
-      }
+      fail(err);
     } finally {
       pumping = false;
       if (pumpRequested && !closed && !cancelled && headReady && credits > 0) {
@@ -396,16 +393,7 @@ export function openBrowserStream(req, callbacks, options = {}) {
 
       void pump();
     } catch (err) {
-      if (closed) return;
-      if (isHttpStatusError(err)) {
-        finish(/** @type {{ code: number }} */ (err).code);
-      } else if (timedOut) {
-        finish(HttpStatus.IoError);
-      } else if (cancelled || ac.signal.aborted) {
-        finish(HttpStatus.Cancelled);
-      } else {
-        finish(HttpStatus.IoError);
-      }
+      fail(err);
     }
   };
   if (collected === null) void run();

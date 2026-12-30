@@ -12,7 +12,8 @@ import {
   parseContentRange,
   shouldEmitTransferProgress,
 } from './resume.js';
-import { ID_SEPARATOR, attachBackgroundFetch, isFinished } from './background.js';
+import { NvHttpPolicy } from './nv_http_policy.generated.js';
+import { attachBackgroundFetch, decodeFetchId, encodeFetchId, isFinished, newEntry } from './background.js';
 import { runForegroundDownload, runForegroundUpload } from './foreground.js';
 
 export {
@@ -28,7 +29,7 @@ export {
  * @typedef {import('./request.js').BrowserBodySource} BrowserBodySource
  * @typedef {import('./transport.js').SchemePolicy} SchemePolicy
  * @typedef {import('./request.js').BrowserRedirectPolicy} BrowserRedirectPolicy
- * @typedef {{ omitCredentials: boolean, backgroundId: string | null, schemePolicy?: SchemePolicy, redirectPolicy?: BrowserRedirectPolicy }} Session
+ * @typedef {{ omitCredentials: boolean, backgroundId: string | null, schemePolicy?: SchemePolicy, redirectPolicy?: BrowserRedirectPolicy | null }} Session
  * @typedef {import('./metrics.js').BrowserHttpMetrics} BrowserHttpMetrics
  * @typedef {import('./metrics.js').PerformanceLike} PerformanceLike
  * @typedef {{
@@ -58,6 +59,12 @@ export {
  *   bytesTransferred: bigint, totalBytes: bigint | null, destPath: string | null,
  *   statusCode: number | null, errorMessage: string | null,
  * }} BrowserTransferInfo
+ * @typedef {{
+ *   info: BrowserTransferInfo, partialKey: string | null, abortController: AbortController | null,
+ *   bgReg: BackgroundFetchRegistrationLike | null, pausing: boolean, cancelled: boolean,
+ *   donePromise: Promise<void>, resumeToken: Uint8Array | null, lastEmitMs: number, lastEmitBytes: number,
+ *   completedBytes: Uint8Array | null,
+ * }} TransferEntry
  * @typedef {{ transferId: string, bytesTransferred: bigint, totalBytes: bigint | null }} BrowserTransferProgress
  * @typedef {{
  *   transferId: string, state: number, statusCode: number | null,
@@ -68,7 +75,7 @@ export {
  *   result: '' | 'success' | 'failure', failureReason?: string,
  *   abort: () => Promise<boolean>,
  *   addEventListener?: (type: string, listener: () => void) => void,
- *   matchAll?: () => Promise<Array<{ request?: { url?: string }, responseReady: Promise<Response> }>>,
+ *   matchAll?: () => Promise<Array<{ responseReady: Promise<Response> }>>,
  * }} BackgroundFetchRegistrationLike
  * @typedef {{
  *   fetch: (id: string, requests: Array<string | Request>, options?: { title?: string, downloadTotal?: number }) => Promise<BackgroundFetchRegistrationLike>,
@@ -111,21 +118,7 @@ export class BrowserTransferManager {
     this.cryptoImpl = options.cryptoImpl === undefined ? globalThis.crypto : options.cryptoImpl;
 
     this.nextSeq = 1;
-    /**
-     * @type {Map<string, {
-     *   info: BrowserTransferInfo,
-     *   partialKey: string | null,
-     *   abortController: AbortController | null,
-     *   bgReg: BackgroundFetchRegistrationLike | null,
-     *   pausing: boolean,
-     *   cancelled: boolean,
-     *   donePromise: Promise<void>,
-     *   resumeToken: Uint8Array | null,
-     *   lastEmitMs: number,
-     *   lastEmitBytes: number,
-     *   completedBytes: Uint8Array | null,
-     * }>}
-     */
+    /** @type {Map<string, TransferEntry>} */
     this.transfers = new Map();
     /** @type {Map<string, { chunks: Uint8Array[], bytesWritten: number }>} */
     this.partials = new Map();
@@ -216,11 +209,30 @@ export class BrowserTransferManager {
   }
 
   /**
+   * Hands a transfer over to the browser. Returns whether the browser took it.
+   *
+   * Chrome follows redirects of a background fetch in spite of `redirect: 'error'`, and sends the
+   * target every header. So it gets no request with credentials or anything else that belongs to
+   * one origin.
+   * @param {BackgroundFetchManagerLike} bg
    * @param {bigint} sessionId
-   * @param {string} transferId
+   * @param {import('./background.js').BackgroundPlan} plan
+   * @param {RequestInit} init
+   * @param {BrowserBackgroundOptions} [options]
    */
-  _fetchId(sessionId, transferId) {
-    return (this.sessions.get(sessionId)?.backgroundId ?? '') + ID_SEPARATOR + transferId;
+  async _fetchInBackground(bg, sessionId, plan, init, options) {
+    /** @type {BackgroundFetchRegistrationLike} */
+    let bgReg;
+    try {
+      const request = new Request(plan.url, { ...init, redirect: 'error' });
+      if (NvHttpPolicy.originBoundHeaders.some((name) => request.headers.has(name))) return false;
+      const id = encodeFetchId(this.sessions.get(sessionId)?.backgroundId ?? null, plan);
+      bgReg = await bg.fetch(id, [request], { title: options?.notificationTitle || plan.transferId });
+    } catch {
+      return false;
+    }
+    attachBackgroundFetch(this, sessionId, plan, bgReg);
+    return true;
   }
 
   hasBackgroundFetch() {
@@ -237,17 +249,14 @@ export class BrowserTransferManager {
     const backgroundId = session?.backgroundId;
     const bg = await this.resolveBackgroundFetch();
     if (!bg || backgroundId == null || this.sessions.get(sessionId) !== session) return this.listTransfers(sessionId);
-    const prefix = backgroundId + ID_SEPARATOR;
     try {
       for (const fetchId of await bg.getIds()) {
         if (this.sessions.get(sessionId) !== session) break;
-        if (!fetchId.startsWith(prefix)) continue;
-        const transferId = fetchId.slice(prefix.length);
-        if (this.transfers.has(transferId)) continue;
+        const plan = decodeFetchId(backgroundId, fetchId);
+        if (!plan || this.transfers.has(plan.transferId)) continue;
         const reg = await bg.get(fetchId);
         if (this.sessions.get(sessionId) !== session) break;
-        if (this.transfers.has(transferId)) continue;
-        if (reg) attachBackgroundFetch(this, sessionId, transferId, '', false, null, reg, true);
+        if (reg && !this.transfers.has(plan.transferId)) attachBackgroundFetch(this, sessionId, plan, reg);
       }
     } catch {
       // ignore SW query failure
@@ -340,22 +349,13 @@ export class BrowserTransferManager {
     if (!req.destPath || req.destPath.trim().length === 0) {
       throw httpStatusError(HttpStatus.InvalidArg, 'download destPath must not be empty');
     }
-    if (req.expectedSha256 && req.expectedSha256.byteLength !== 32) {
-      throw httpStatusError(HttpStatus.InvalidArg, 'expectedSha256 must be 32 bytes');
-    }
     const targetUrl = validateBrowserUrl(req.url, this.schemePolicy(sessionId));
     const transferId = this._allocId(req.transferId, 'dl');
-    return this._launchDownload(sessionId, req.mode ?? { tag: 'Foreground' }, {
+    return this._launchDownload(sessionId, req, {
       transferId,
       url: targetUrl,
       method: req.method ?? 'GET',
-      headers: req.headers ?? [],
       destPath: req.destPath,
-      expectedSha256: req.expectedSha256 ?? null,
-      schemePolicy: this.schemePolicy(sessionId),
-      redirectPolicyOverride: this.sessions.get(sessionId)?.redirectPolicy ?? null,
-      webOptions: this._webOptions(sessionId),
-      timeoutMs: req.timeoutMs ?? 0,
       resumeFrom: 0,
       ifRange: null,
       priorEtag: null,
@@ -372,9 +372,6 @@ export class BrowserTransferManager {
    */
   resumeTransfer(sessionId, req) {
     const token = decodeResumeToken(req.resumeToken);
-    if (req.expectedSha256 && req.expectedSha256.byteLength !== 32) {
-      throw httpStatusError(HttpStatus.InvalidArg, 'expectedSha256 must be 32 bytes');
-    }
     const targetUrl = validateBrowserUrl(token.url, this.schemePolicy(sessionId));
     const destPath = req.destPath && req.destPath.trim().length > 0 ? req.destPath : token.destPath;
     const transferId = this._allocId(req.transferId, 'dl', true);
@@ -384,17 +381,11 @@ export class BrowserTransferManager {
     // The bytes received so far live in memory, so they are gone after a reload.
     const partial = this.partials.get(token.partialKey);
     const saved = ifRange && partial?.bytesWritten === token.bytesWritten ? partial : undefined;
-    return this._launchDownload(sessionId, req.mode ?? { tag: 'Foreground' }, {
+    return this._launchDownload(sessionId, req, {
       transferId,
       url: targetUrl,
       method: 'GET',
-      headers: req.headers ?? [],
       destPath,
-      expectedSha256: req.expectedSha256 ?? null,
-      schemePolicy: this.schemePolicy(sessionId),
-      redirectPolicyOverride: this.sessions.get(sessionId)?.redirectPolicy ?? null,
-      webOptions: this._webOptions(sessionId),
-      timeoutMs: req.timeoutMs ?? 0,
       resumeFrom: saved ? saved.bytesWritten : 0,
       ifRange,
       priorEtag: token.etag,
@@ -406,74 +397,46 @@ export class BrowserTransferManager {
 
   /**
    * @param {bigint} sessionId
-   * @param {BrowserTransferMode} mode
-   * @param {import('./foreground.js').ForegroundDownloadPlan} plan
+   * @param {BrowserDownloadRequest | BrowserResumeRequest} req
+   * @param {Pick<import('./foreground.js').ForegroundDownloadPlan, 'transferId' | 'url' | 'method' | 'destPath'
+   *   | 'resumeFrom' | 'ifRange' | 'priorEtag' | 'priorLastModified' | 'partialKey' | 'initialChunks'>} start
    * @returns {string}
    */
-  _launchDownload(sessionId, mode, plan) {
-    const ac = new AbortController();
-    const entry = {
-      info: {
-        transferId: plan.transferId,
-        sessionId,
-        url: plan.url,
-        isUpload: false,
-        state: TransferStateCode.Queued,
-        bytesTransferred: BigInt(plan.resumeFrom),
-        totalBytes: null,
-        destPath: plan.destPath,
-        statusCode: null,
-        errorMessage: null,
-      },
-      partialKey: plan.partialKey,
-      abortController: ac,
-      bgReg: null,
-      pausing: false,
-      cancelled: false,
-      donePromise: Promise.resolve(),
-      resumeToken: null,
-      lastEmitMs: -1,
-      lastEmitBytes: plan.resumeFrom,
-      completedBytes: null,
+  _launchDownload(sessionId, req, start) {
+    const { mode, headers = [], timeoutMs = 0, expectedSha256 = null } = req;
+    if (expectedSha256 && expectedSha256.byteLength !== 32) {
+      throw httpStatusError(HttpStatus.InvalidArg, 'expectedSha256 must be 32 bytes');
+    }
+    const plan = {
+      ...start,
+      headers,
+      timeoutMs,
+      expectedSha256,
+      schemePolicy: this.schemePolicy(sessionId),
+      redirectPolicyOverride: this.sessions.get(sessionId)?.redirectPolicy ?? null,
+      webOptions: this._webOptions(sessionId),
     };
-    this.transfers.set(plan.transferId, entry);
-    this._setState(plan.transferId, TransferStateCode.Queued);
+    const { transferId, url, destPath, partialKey, resumeFrom } = plan;
+    const ac = new AbortController();
+    const entry = newEntry(
+      { transferId, sessionId, url, isUpload: false, destPath, bytesTransferred: BigInt(resumeFrom) },
+      { partialKey, abortController: ac, lastEmitBytes: resumeFrom },
+    );
+    this.transfers.set(transferId, entry);
+    this._setState(transferId, TransferStateCode.Queued);
 
     entry.donePromise = (async () => {
-      if (mode.tag === 'Background' && plan.resumeFrom === 0) {
+      if (mode?.tag === 'Background' && resumeFrom === 0) {
         const bg = await this.resolveBackgroundFetch();
         if (bg && !entry.cancelled && !entry.pausing) {
-          try {
-            // Background Fetch has no per-hop callback. Forbid automatic redirects entirely.
-            const bgReq = new Request(plan.url, {
-              method: plan.method,
-              headers: plan.headers.map((h) => [h.name, h.value]),
-              redirect: 'error',
-              ...plan.webOptions,
-            });
-            const bgReg = await bg.fetch(this._fetchId(sessionId, plan.transferId), [bgReq], {
-              title: mode.value?.notificationTitle || plan.transferId,
-            });
-            attachBackgroundFetch(
-              this,
-              sessionId,
-              plan.transferId,
-              plan.url,
-              false,
-              plan.destPath,
-              bgReg,
-              true,
-              plan.expectedSha256,
-            );
-            return;
-          } catch {
-            // Fall back cleanly to foreground resumable download.
-          }
+          const fields = headers.map((h) => /** @type {[string, string]} */ ([h.name, h.value]));
+          const init = { method: plan.method, headers: fields, ...plan.webOptions };
+          if (await this._fetchInBackground(bg, sessionId, { ...plan, isUpload: false }, init, mode.value)) return;
         }
       }
       await runForegroundDownload(this._runnerHost(), entry, plan, ac);
     })();
-    return plan.transferId;
+    return transferId;
   }
 
   /**
@@ -494,48 +457,18 @@ export class BrowserTransferManager {
       ac.signal,
     );
 
-    const entry = {
-      info: {
-        transferId,
-        sessionId,
-        url: targetUrl,
-        isUpload: true,
-        state: TransferStateCode.Queued,
-        bytesTransferred: 0n,
-        totalBytes: BigInt(built.requestWireBytes),
-        destPath: null,
-        statusCode: null,
-        errorMessage: null,
-      },
-      partialKey: null,
-      abortController: ac,
-      bgReg: null,
-      pausing: false,
-      cancelled: false,
-      donePromise: Promise.resolve(),
-      resumeToken: null,
-      lastEmitMs: -1,
-      lastEmitBytes: 0,
-      completedBytes: null,
-    };
+    const entry = newEntry(
+      { transferId, sessionId, url: targetUrl, isUpload: true, destPath: null, totalBytes: BigInt(built.requestWireBytes) },
+      { abortController: ac },
+    );
     this.transfers.set(transferId, entry);
     this._setState(transferId, TransferStateCode.Queued);
 
     entry.donePromise = (async () => {
       if (req.mode?.tag === 'Background') {
         const bg = await this.resolveBackgroundFetch();
-        if (bg && !entry.cancelled) {
-          try {
-            const bgReq = new Request(built.targetUrl, { ...built.init, redirect: 'error' });
-            const bgReg = await bg.fetch(this._fetchId(sessionId, transferId), [bgReq], {
-              title: req.mode.value?.notificationTitle || transferId,
-            });
-            attachBackgroundFetch(this, sessionId, transferId, targetUrl, true, null, bgReg, true);
-            return;
-          } catch {
-            // Fall back to foreground upload.
-          }
-        }
+        const plan = { transferId, url: targetUrl, isUpload: true, destPath: null, expectedSha256: null };
+        if (bg && !entry.cancelled && await this._fetchInBackground(bg, sessionId, plan, built.init, req.mode.value)) return;
       }
       await runForegroundUpload(
         this._runnerHost(),
@@ -560,13 +493,15 @@ export class BrowserTransferManager {
     if (!entry) throw httpStatusError(HttpStatus.NotFound, `unknown transfer '${transferId}'`);
     if (entry.info.isUpload) throw httpStatusError(HttpStatus.Unsupported, 'uploads cannot be paused');
     if (isFinished(entry.info.state)) return null;
-    if (entry.bgReg) {
-      throw httpStatusError(HttpStatus.Unsupported, 'the browser cannot pause a background fetch');
+    if (!entry.bgReg && entry.info.state !== TransferStateCode.Paused) {
+      entry.pausing = true;
+      try { entry.abortController?.abort('pause'); } catch { /* ignore */ }
+      await entry.donePromise;
+      entry.pausing = false;
+      if (isFinished(entry.info.state)) return null;
     }
-    if (entry.info.state === TransferStateCode.Paused) return entry.resumeToken;
-    entry.pausing = true;
-    try { entry.abortController?.abort('pause'); } catch { /* ignore */ }
-    await entry.donePromise;
+    // The browser may only just have taken the download over.
+    if (entry.bgReg) throw httpStatusError(HttpStatus.Unsupported, 'the browser cannot pause a background fetch');
     return entry.resumeToken;
   }
 
@@ -574,6 +509,7 @@ export class BrowserTransferManager {
   cancelTransfer(transferId) {
     const entry = this.transfers.get(transferId);
     if (!entry) throw httpStatusError(HttpStatus.NotFound, `unknown transfer '${transferId}'`);
+    if (isFinished(entry.info.state)) return;
     entry.cancelled = true;
     entry.pausing = false;
     if (entry.partialKey) this.partials.delete(entry.partialKey);

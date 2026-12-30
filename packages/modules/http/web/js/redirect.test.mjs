@@ -4,8 +4,9 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { HttpStatus, sendBrowserBeacon, sendBrowserHttp } from './fetch.js';
 import { openBrowserStream } from './stream.js';
-import { fetchWithRedirects, nvHttpBrowserFetch } from './transport.js';
+import { checkedUrl, fetchWithRedirects, nvHttpBrowserFetch } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
+import { encodeFetchId } from './background.js';
 import { BrowserTransferManager, TransferStateCode } from './transfer.js';
 
 const url = 'https://a.test/dir/sub/start?old';
@@ -14,14 +15,16 @@ const follow = (maxHops) => ({ tag: 'Follow', maxHops });
 const manual = { tag: 'Manual' };
 const redirect = (location, status = 302, body = null) =>
   new Response(body, { status, headers: location === null ? {} : { Location: location } });
-const opaque = () => ({ status: 0, headers: new Headers(), type: 'opaqueredirect', url: '', body: null });
+const opaque = () => ({
+  status: 0, headers: new Headers(), type: 'opaqueredirect', url: '', body: null, arrayBuffer: async () => new ArrayBuffer(0),
+});
 const ok = () => new Response('ok');
 // A discarded redirect must never wait for the body, even if the server would leave it open.
 const discardOnly = (cancel) => new ReadableStream({
   pull(controller) { controller.error(new Error('read the body of a discarded redirect')); },
   cancel,
 }, { highWaterMark: 0 });
-const { InvalidArg, PermissionDenied, IoError, Codec } = HttpStatus;
+const { InvalidArg, PermissionDenied, IoError, Codec, Unsupported } = HttpStatus;
 
 async function exchange(stream, request, fetchImpl) {
   if (!stream) return sendBrowserHttp(request, fetchImpl, null).promise;
@@ -70,8 +73,88 @@ for (const stream of [false, true]) {
     }
     await assert.rejects(send(strict, async () => ({ ...opaque(), type: 'basic', status: 204, redirected: true, url })),
       { code: PermissionDenied });
-    await assert.rejects(send({ url }, async () => ({ ...opaque(), type: 'basic', status: 204, url: 'https://b.test/' })),
-      { code: IoError });
+    // A limit of its own cannot be kept when the runtime follows redirects anyway.
+    for (const moved of [{ url: 'https://b.test/' }, { url, redirected: true }]) {
+      const request = { url, redirectPolicyOverride: follow(3) };
+      await assert.rejects(send(request, async () => ({ ...opaque(), type: 'basic', status: 204, ...moved })), { code: IoError });
+    }
+  });
+
+  test(name + ' lets the browser follow redirects when the request may go anywhere without a limit', async () => {
+    for (const options of [{}, { followRedirects: true }, { schemePolicy: 'HttpAndHttps', redirectPolicyOverride: null }]) {
+      for (const [seen, finalUrl] of [
+        [{ url: 'https://b.test/end', redirected: true }, 'https://b.test/end'],
+        [{ url: 'http://b.test/plain', redirected: true }, 'http://b.test/plain'],
+        [{ url, redirected: true }, url],
+        [{ url: 'https://b.test/from-a-service-worker' }, 'https://b.test/from-a-service-worker'],
+      ]) {
+        const inits = [];
+        const res = await send({ url, ...options }, async (_target, init) => {
+          inits.push(init);
+          return { ...opaque(), type: 'cors', status: 204, ...seen };
+        });
+        assert.deepEqual([res.status, res.finalUrl], [204, finalUrl]);
+        assert.deepEqual(inits.map((init) => init.redirect), ['follow']);
+      }
+      // What it arrived at still has to be a URL that the client would have accepted.
+      for (const [target, code] of [['ftp://b.test/', PermissionDenied], ['https://u:p@b.test/', InvalidArg]]) {
+        const landed = { ...opaque(), type: 'cors', status: 204, url: target, redirected: true };
+        await assert.rejects(send({ url, ...options }, async () => landed), { code });
+      }
+    }
+  });
+
+  test(name + ' keeps manual mode for every rule that Fetch cannot enforce', async () => {
+    for (const [options, code] of [
+      [{ schemePolicy: 'HttpsOnly' }, PermissionDenied],
+      [{ schemePolicy: 'HttpsOrLoopbackHttp' }, PermissionDenied],
+      [{ schemePolicy: 'HttpsOnly', followRedirects: false }, PermissionDenied],
+      [{ schemePolicy: 'HttpsOnly', redirectPolicyOverride: follow(0) }, PermissionDenied],
+      [{ schemePolicy: 'HttpsOnly', redirectPolicyOverride: follow(3) }, PermissionDenied],
+      [{ redirectPolicyOverride: follow(1) }, Unsupported],
+      [{ redirectPolicyOverride: follow(NvHttpPolicy.maxRedirects) }, Unsupported],
+      [{ redirectPolicyOverride: follow(0) }, IoError],
+    ]) {
+      const modes = [];
+      const call = send({ url, ...options }, async (_target, init) => { modes.push(init.redirect); return opaque(); });
+      await assert.rejects(call, { code }, JSON.stringify(options));
+      assert.deepEqual(modes, ['manual'], JSON.stringify(options));
+    }
+  });
+
+  test(name + ' sends no-cors requests in follow mode only and refuses them when a rule would be lost', async () => {
+    const webOptions = { mode: 'no-cors' };
+    const modes = [];
+    const hidden = async (_target, init) => { modes.push([init.mode, init.redirect]); return { ...opaque(), type: 'opaque' }; };
+    const res = await send({ url, webOptions }, hidden);
+    assert.deepEqual([res.status, res.headers, res.body.length, res.finalUrl], [0, [], 0, url]);
+    assert.deepEqual(modes, [['no-cors', 'follow']]);
+    for (const [options, code] of [
+      [{ schemePolicy: 'HttpsOnly' }, PermissionDenied],
+      [{ schemePolicy: 'HttpsOrLoopbackHttp' }, PermissionDenied],
+      [{ followRedirects: false }, Unsupported],
+      [{ redirectPolicyOverride: manual }, Unsupported],
+      [{ redirectPolicyOverride: follow(0) }, Unsupported],
+      [{ redirectPolicyOverride: follow(2) }, Unsupported],
+      [{ method: 'DELETE' }, InvalidArg],
+    ]) {
+      await assert.rejects(async () => send({ url, webOptions, ...options }, hidden), { code }, JSON.stringify(options));
+    }
+    assert.equal(modes.length, 1, 'a refused request is never sent');
+    // An opaque answer that nobody asked for stays an error.
+    await assert.rejects(send({ url }, hidden), { code: IoError });
+    await assert.rejects(send(strict, hidden), { code: PermissionDenied });
+  });
+
+  test(name + ' answers a request for the cache alone without the network', async () => {
+    const inits = [];
+    const request = { url, cachePolicyOverride: 3, webOptions: { mode: 'cors' } };
+    const hit = await send(request, async (_target, init) => { inits.push(init); return ok(); });
+    assert.equal(hit.status, 200);
+    // Fetch refuses `only-if-cached` in any other mode.
+    assert.deepEqual([inits[0].cache, inits[0].mode], ['only-if-cached', 'same-origin']);
+    const miss = send(request, async () => { throw new TypeError('Failed to fetch'); });
+    await assert.rejects(miss, { code: Unsupported });
   });
 
   test(name + ' distinguishes manual responses, opaque redirects and a zero-hop budget', async () => {
@@ -258,6 +341,12 @@ test('real Fetch follows a visible loopback Location only within the configured 
   assert.equal(new TextDecoder().decode((await sendBrowserHttp(request).promise).body), 'GET');
   await assert.rejects(sendBrowserHttp({ ...request, redirectPolicyOverride: follow(0) }).promise, { code: IoError });
   assert.deepEqual(hits, [['/dir/start', 'POST', 2], ['/to', 'GET'], ['/dir/start', 'POST', 2]]);
+
+  hits.length = 0;
+  const followed = await sendBrowserHttp({ ...request, redirectPolicyOverride: null }).promise;
+  assert.equal(new TextDecoder().decode(followed.body), 'GET');
+  assert.equal(followed.finalUrl, new URL('/to', target).href);
+  assert.deepEqual(hits, [['/dir/start', 'POST', 2], ['/to', 'GET']]);
 });
 
 test('invalid budgets and ambiguous request bodies fail before dispatch', async () => {
@@ -327,15 +416,15 @@ test('checkedUrl never falls back to globalThis.location.href and Location trims
       { code: InvalidArg },
     );
     // Relative response.url in background fetch must also reject rather than resolve against location.href.
+    const id = encodeFetchId('app', { transferId: 'rel', url, isUpload: false, destPath: 'f', expectedSha256: null });
     const bgReg = {
-      id: 'app\u001frel',
+      id,
       downloaded: 0,
       downloadTotal: 1,
       result: 'success',
       failureReason: '',
       abort: async () => true,
       matchAll: async () => [{
-        request: { url },
         responseReady: Promise.resolve({
           ok: true, status: 200, type: 'basic', redirected: false, url: '/dir/sub/start?old',
           body: null, arrayBuffer: async () => new Uint8Array([1]).buffer,
@@ -348,7 +437,7 @@ test('checkedUrl never falls back to globalThis.location.href and Location trims
           backgroundFetch: {
             fetch: async () => bgReg,
             get: async () => bgReg,
-            getIds: async () => ['app\u001frel'],
+            getIds: async () => [id],
           },
         }),
       },
@@ -397,16 +486,18 @@ test('checkedUrl never falls back to globalThis.location.href and Location trims
 });
 
 test('fetchWithRedirects normalizes lowercase methods and nvHttpBrowserFetch copies SharedArrayBuffer body views', async () => {
+  const { maxUrlBytes, originBoundHeaders, bodyBoundHeaders } = NvHttpPolicy;
+  const hops = {
+    schemePolicy: 'HttpsOnly', followRedirects: true, maxRedirects: 2, countsHops: true,
+    maxUrlBytes, originBoundHeaders, bodyBoundHeaders,
+  };
   // Lowercase post on 301/302 must rewrite to GET and strip body + entity headers.
   for (const status of [301, 302]) {
     const calls = [];
     const { res } = await fetchWithRedirects({
       targetUrl: url,
       init: { method: 'post', body: new Uint8Array([1, 2]), headers: { 'content-type': 'text/plain' } },
-      schemePolicy: 'HttpsOnly',
-      followRedirects: true,
-      maxRedirects: 2,
-      maxUrlBytes: NvHttpPolicy.maxUrlBytes,
+      ...hops,
     }, async (target, init) => {
       calls.push({ target, method: init.method, body: init.body, ct: new Headers(init.headers).get('content-type') });
       return calls.length === 1 ? redirect('/done', status) : ok();
@@ -421,10 +512,7 @@ test('fetchWithRedirects normalizes lowercase methods and nvHttpBrowserFetch cop
   await fetchWithRedirects({
     targetUrl: url,
     init: { method: 'head', headers: {} },
-    schemePolicy: 'HttpsOnly',
-    followRedirects: true,
-    maxRedirects: 2,
-    maxUrlBytes: NvHttpPolicy.maxUrlBytes,
+    ...hops,
   }, async (_target, init) => {
     headCalls.push(init.method);
     return headCalls.length === 1 ? redirect('/done', 303) : ok();
@@ -445,7 +533,7 @@ test('fetchWithRedirects normalizes lowercase methods and nvHttpBrowserFetch cop
       const done = Promise.withResolvers();
       nvHttpBrowserFetch(
         'POST', url, [], [], { buffer: buf }, 4, 4,
-        5000, 0, 1024, NvHttpPolicy.maxUrlBytes, 'HttpsOnly', 2, true,
+        5000, 0, 1024, maxUrlBytes, originBoundHeaders, bodyBoundHeaders, 'HttpsOnly', 2, true, true,
         '', '', '', '', '', '', false,
         (success, value) => done.resolve({ success, value }),
       );
@@ -459,4 +547,50 @@ test('fetchWithRedirects normalizes lowercase methods and nvHttpBrowserFetch cop
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('the Rust client gets the same redirect rules as the TypeScript client', async () => {
+  const { maxUrlBytes, originBoundHeaders, bodyBoundHeaders, maxRedirects } = NvHttpPolicy;
+  const origFetch = globalThis.fetch;
+  const send = (scheme, limit, follows, counts, mode) => new Promise((resolve) => {
+    nvHttpBrowserFetch('GET', url, [], [], { buffer: new ArrayBuffer(0) }, 0, 0, 5000, 0, 1024, maxUrlBytes,
+      originBoundHeaders, bodyBoundHeaders, scheme, limit, follows, counts, '', mode, '', '', '', '', false,
+      (success, value) => resolve(success ? [value[0], value[5]] : value.code));
+  });
+  try {
+    const modes = [];
+    const answer = (res) => { globalThis.fetch = async (_url, init) => { modes.push(init.redirect); return res; }; };
+    answer({ ...opaque(), type: 'cors', status: 204, redirected: true, url: 'https://b.test/end' });
+    assert.deepEqual(await send('HttpAndHttps', maxRedirects, true, false, ''), [204, 'https://b.test/end']);
+    answer({ ...opaque(), type: 'opaque' });
+    assert.deepEqual(await send('HttpAndHttps', maxRedirects, true, false, 'no-cors'), [0, url]);
+    answer(opaque());
+    assert.equal(await send('HttpsOnly', maxRedirects, true, false, ''), PermissionDenied);
+    assert.equal(await send('HttpAndHttps', 3, true, true, ''), Unsupported);
+    assert.deepEqual(await send('HttpAndHttps', 0, false, false, ''), [302, url]);
+    assert.deepEqual(modes, ['follow', 'follow', 'manual', 'manual', 'manual']);
+    assert.equal(await send('HttpsOnly', maxRedirects, true, false, 'no-cors'), PermissionDenied);
+    assert.equal(await send('HttpAndHttps', 0, false, false, 'no-cors'), Unsupported);
+    assert.equal(modes.length, 5);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+test('blanks inside a hostile URL or Location cost linear time', async () => {
+  const blanks = ' '.repeat(64 * 1024);
+  const started = performance.now();
+  assert.throws(() => checkedUrl('https://a.test/' + blanks + 'x', NvHttpPolicy.maxUrlBytes), { code: InvalidArg });
+  // Even a limit that admits the text leaves nothing quadratic behind.
+  assert.throws(() => checkedUrl('https://a.test/' + blanks + 'x', 1 << 20), { code: InvalidArg });
+  assert.equal(checkedUrl(blanks + url + blanks, 1 << 20).href, url);
+  // The length comes first, whatever else is wrong.
+  assert.throws(() => checkedUrl(blanks + url, NvHttpPolicy.maxUrlBytes), { code: InvalidArg });
+  for (const location of ['/a' + blanks + 'b', '/a' + '\t'.repeat(64 * 1024) + 'b', blanks]) {
+    const res = { status: 302, type: 'basic', headers: { get: () => location }, body: null };
+    await assert.rejects(sendBrowserHttp({ url }, async () => res).promise, { code: InvalidArg });
+  }
+  assert.ok(performance.now() - started < 1000, 'took ' + (performance.now() - started) + ' ms');
+  assert.equal(checkedUrl('  ' + url + ' ', NvHttpPolicy.maxUrlBytes).href, url);
+  assert.throws(() => checkedUrl('\t' + url, NvHttpPolicy.maxUrlBytes), { code: InvalidArg }, 'like the Rust engine');
 });

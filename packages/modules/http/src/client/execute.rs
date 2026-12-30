@@ -7,12 +7,13 @@ use crate::cache::CacheLookup;
 use crate::cache::store::{is_cacheable_method, now_unix_ms};
 use crate::error::HttpError;
 use crate::framing::{ContentEncoding, ExchangeParams, IoGuard, classify_response_body};
+use crate::policy::{BODY_BOUND_HEADERS, ORIGIN_BOUND_HEADERS, lists_header};
 use crate::session::metrics::MetricsTracker;
 use crate::spec::{HttpCachePolicy, HttpHeader, HttpRequest, HttpResponse, HttpResponseHead};
 use crate::ssrf::validate_scheme_for_host;
 use crate::streaming::body::{PreparedBody, UploadChunkChannel};
 use crate::streaming::reader::{BodyLimits, HttpResponseStream};
-use crate::url::{ParsedUrl, is_sensitive_redirect_header, parse_url, resolve_redirect};
+use crate::url::{ParsedUrl, parse_url, resolve_redirect};
 
 use super::{ExchangeKind, HttpClient};
 
@@ -458,15 +459,7 @@ fn apply_redirect_mutation(
     headers: &mut Vec<HttpHeader>,
 ) -> Result<(), HttpError> {
     if !current.same_origin(next) {
-        headers.retain(|h| {
-            !is_sensitive_redirect_header(&h.name)
-                && !h.name.eq_ignore_ascii_case("if-range")
-                && !h.name.eq_ignore_ascii_case("range")
-                && !h.name.eq_ignore_ascii_case("if-none-match")
-                && !h.name.eq_ignore_ascii_case("if-modified-since")
-                && !h.name.eq_ignore_ascii_case("if-match")
-                && !h.name.eq_ignore_ascii_case("if-unmodified-since")
-        });
+        headers.retain(|h| !lists_header(&ORIGIN_BOUND_HEADERS, &h.name));
     }
     let downgrades_to_get =
         status == 303 || (matches!(status, 301 | 302) && method_str.eq_ignore_ascii_case("POST"));
@@ -475,13 +468,7 @@ fn apply_redirect_mutation(
             *method_str = "GET".to_owned();
         }
         *prepared_body = PreparedBody::Empty;
-        headers.retain(|h| {
-            !h.name.eq_ignore_ascii_case("content-type")
-                && !h.name.eq_ignore_ascii_case("content-length")
-                && !h.name.eq_ignore_ascii_case("content-encoding")
-                && !h.name.eq_ignore_ascii_case("content-language")
-                && !h.name.eq_ignore_ascii_case("content-location")
-        });
+        headers.retain(|h| !lists_header(&BODY_BOUND_HEADERS, &h.name));
     } else if prepared_body.is_chunked() {
         return Err(HttpError::InvalidRequest(format!(
             "cannot follow HTTP {status} redirect preserving non-replayable streaming request body"

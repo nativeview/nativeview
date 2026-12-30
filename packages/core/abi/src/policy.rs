@@ -1,7 +1,7 @@
 //! Cross-host policy constants declared once in Rust ([`nv_policy!`](crate::nv_policy)).
 //!
-//! A policy is a family of integer constants (scalars and ascending tables) that several hosts
-//! must apply identically: image decode buckets, deep-link queue caps, … `nv_policy!` declares
+//! A policy is a family of constants (integers, ascending tables and lists of names) that several
+//! hosts must apply identically: image decode buckets, deep-link queue caps, … `nv_policy!` declares
 //! the Rust `const`s themselves plus one [`Policy`] descriptor `const` listing them. `nv codegen
 //! abi` renders every registered descriptor for each host language its [`PolicyConsumer`]s use,
 //! and `nativeview-arch-invariants` derives its hand-copy detector manifest from the same descriptors
@@ -73,7 +73,7 @@ pub struct PolicyConsumer {
     pub path: &'static str,
 }
 
-/// A constant's value, widened to `u64` (policies are unsigned).
+/// A constant's value. Integers are widened to `u64` (policies are unsigned).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PolicyValue {
     /// A scalar of Rust type `ty`.
@@ -90,6 +90,8 @@ pub enum PolicyValue {
         /// Ordered array elements widened to `u64`.
         values: &'static [u64],
     },
+    /// A list of printable ASCII names (`[&str; N]`), such as HTTP header names.
+    Strings(&'static [&'static str]),
 }
 
 /// One constant of a policy.
@@ -128,9 +130,12 @@ pub struct Policy {
 ///     pub const MAX_ITEMS: usize = 16;
 ///     /// Ascending sizes.
 ///     pub const SIZES: [u16; 3] = [8, 16, 32];
+///     /// Names.
+///     pub const NAMES: [&str; 2] = ["range", "if-range"];
 /// }
 /// assert_eq!(MAX_ITEMS, 16);
 /// assert_eq!(EXAMPLE_POLICY.constants[1].value, nativeview_abi::policy::PolicyValue::Table { elem: "u16", values: &[8, 16, 32] });
+/// assert_eq!(EXAMPLE_POLICY.constants[2].value, nativeview_abi::policy::PolicyValue::Strings(&["range", "if-range"]));
 /// ```
 #[macro_export]
 macro_rules! nv_policy {
@@ -161,6 +166,9 @@ macro_rules! nv_policy {
                 }
             ),+],
         };
+    };
+    (@value $name:ident [&str ; $len:expr]) => {
+        $crate::policy::PolicyValue::Strings(&$name)
     };
     (@value $name:ident [$elem:ident ; $len:expr]) => {
         $crate::policy::PolicyValue::Table {

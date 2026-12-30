@@ -20,6 +20,8 @@ nativeview_abi::nv_policy! {
     pub const ITEM_SIZES: [u16; 3] = [8, 24, 4096];
     /// Large.
     pub const BIG_BYTES: u64 = 1 << 40;
+    /// Header names.
+    pub const ITEM_NAMES: [&str; 2] = ["if-match", "range"];
 }
 
 fn spec() -> ModuleLayout {
@@ -45,6 +47,8 @@ fn macro_declares_consts_and_descriptor() {
     assert_eq!(SAMPLE.constants[0].doc, " Queue cap.\n Second line.\n");
     assert_eq!(SAMPLE.constants[0].value, PolicyValue::Int { ty: "usize", value: 16 });
     assert_eq!(SAMPLE.constants[1].value, PolicyValue::Table { elem: "u16", values: &[8, 24, 4096] });
+    assert_eq!(ITEM_NAMES, ["if-match", "range"]);
+    assert_eq!(SAMPLE.constants[3].value, PolicyValue::Strings(&["if-match", "range"]));
     assert_eq!(policy_langs(&SAMPLE), [PolicyLang::C, PolicyLang::Swift, PolicyLang::Kotlin, PolicyLang::TypeScript, PolicyLang::JavaScript, PolicyLang::Dart]);
 }
 
@@ -70,28 +74,34 @@ fn renders_every_consumer_language_at_its_module_leaf() {
     assert!(c.contains(" * Sizes * / ascending.\n"), "a doc never closes the C comment");
     assert!(c.contains("#define NV_ITEM_SIZES_COUNT 3u\nstatic const uint16_t NV_ITEM_SIZES[NV_ITEM_SIZES_COUNT] = {8, 24, 4096};\n"));
     assert!(c.contains("#define NV_BIG_BYTES 1099511627776ull\n"));
+    assert!(c.contains("#define NV_ITEM_NAMES_COUNT 2u\nstatic const char* const NV_ITEM_NAMES[NV_ITEM_NAMES_COUNT] = {\"if-match\", \"range\"};\n"));
     assert!(c.ends_with("#endif /* NV_SAMPLE_CACHE_POLICY_GENERATED_H */\n"));
 
     let swift = file(&files, ".swift");
     assert!(swift.contains("/// Sample policy.\npublic enum NvSampleCachePolicy {\n    /// Queue cap.\n    /// Second line.\n    public static let maxItems: Int = 16\n"));
     assert!(swift.contains("    public static let itemSizes: [Int] = [8, 24, 4096]\n"));
     assert!(swift.contains("    public static let bigBytes: Int64 = 1099511627776\n"), "`Int` has 32 bits on arm64_32 watchOS");
+    assert!(swift.contains("    public static let itemNames: [String] = [\"if-match\", \"range\"]\n"));
     let kotlin = file(&files, ".kt");
     assert!(kotlin.contains("package io.github.nativeview.hybrid\n"));
     assert!(kotlin.contains("    const val MAX_ITEMS: Int = 16\n"));
     assert!(kotlin.contains("    val ITEM_SIZES: List<Int> = listOf(8, 24, 4096)\n"));
     assert!(kotlin.contains("    const val BIG_BYTES: Long = 1099511627776L\n"));
+    assert!(kotlin.contains("    val ITEM_NAMES: List<String> = listOf(\"if-match\", \"range\")\n"));
     let ts = file(&files, ".ts");
     assert!(ts.contains("export const NvSampleCachePolicy = {\n"));
     assert!(ts.contains("  maxItems: 16,\n") && ts.contains("  itemSizes: [8, 24, 4096],\n") && ts.ends_with("} as const;\n"));
+    assert!(ts.contains("  itemNames: [\"if-match\", \"range\"],\n"));
     let js = file(&files, ".js");
     assert!(js.starts_with("// @ts-check\n"));
     assert!(js.contains("export const NvSampleCachePolicy = Object.freeze({\n"));
     assert!(js.contains("  maxItems: 16,\n") && js.contains("  itemSizes: /** @type {number[]} */ (Object.freeze([8, 24, 4096])),\n"));
+    assert!(js.contains("  itemNames: /** @type {readonly string[]} */ (Object.freeze([\"if-match\", \"range\"])),\n"));
     assert!(js.contains("export function nvHostModule() {}"));
     let dart = file(&files, ".dart");
     assert!(dart.contains("abstract final class NvSampleCachePolicy {\n  /// Queue cap.\n"));
     assert!(dart.contains("  static const int maxItems = 16;\n") && dart.contains("  static const List<int> itemSizes = [8, 24, 4096];\n"));
+    assert!(dart.contains("  static const List<String> itemNames = [\"if-match\", \"range\"];\n"));
 }
 
 #[test]
@@ -107,6 +117,8 @@ fn renders_core_java_with_table_accessor() {
         pub const WIDE_STEPS: [u64; 2] = [3, 0xFFEB_6325];
         /// A size.
         pub const BYTES_CAP: usize = 7;
+        /// Names.
+        pub const NAMES: [&str; 2] = ["a", "b c"];
     }
     let files = generate_policy_files(&[&CORE], &[]).expect("render");
     assert_eq!(files.len(), 1);
@@ -120,9 +132,12 @@ fn renders_core_java_with_table_accessor() {
     assert!(java.contains("    private static final long[] WIDE_STEPS = {3L, 4293616421L};\n"), "the Rust type, not the value, picks `long` with `L` literals");
     assert!(java.contains("    public static long wideSteps(int index) {\n        return WIDE_STEPS[index];\n    }\n"));
     assert!(java.contains("    public static final int BYTES_CAP = 7;\n"));
+    assert!(java.contains("    private static final String[] NAMES = {\"a\", \"b c\"};\n    /** Number of entries of {@link #names(int)}. */\n    public static final int NAMES_COUNT = 2;\n"));
+    assert!(java.contains("    public static String names(int index) {\n        return NAMES[index];\n    }\n"));
     let symbols = policy_read_symbols(&CORE, PolicyLang::Java);
     assert_eq!(symbols[0].member, "LIMIT");
     assert_eq!(symbols[1].member, "steps", "Java reads tables through the accessor");
+    assert_eq!(symbols[4].member, "names", "string tables read like integer tables");
     assert_eq!(symbols[1].container.as_deref(), Some("NvCoreThingPolicy"));
     assert_eq!(policy_read_symbols(&CORE, PolicyLang::C)[1], PolicySymbol { constant: "STEPS", container: None, member: "NV_STEPS".into() });
 }
@@ -154,6 +169,11 @@ fn rejects_what_a_target_cannot_hold() {
     assert!(err.contains("registered twice"), "{err}");
 
     reject(&one(PolicyValue::Int { ty: "i32", value: 1 }), &[spec()], "unsigned");
+    // Text that would need another escape in each language, or interpolates in Kotlin and Dart.
+    for text in ["", "a\"b", "a\\b", "$host", "a\nb", "\u{fc}"] {
+        reject(&one(PolicyValue::Strings(Box::leak(Box::new([text])))), &[spec()], "printable ASCII");
+    }
+    reject(&one(PolicyValue::Strings(&[])), &[spec()], "at least one entry");
     let usize_table = one(PolicyValue::Table { elem: "usize", values: &[1] });
     reject(&Policy { consumers: consumer(PolicyLang::C), ..usize_table }, &[spec()], "fixed-width");
     let huge = one(PolicyValue::Int { ty: "u64", value: (1 << 53) + 1 });

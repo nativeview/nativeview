@@ -192,11 +192,43 @@ final class StreamRulesTests: XCTestCase {
         let other = try XCTUnwrap(server.requests(to: "/redirect-target").first)
         XCTAssertNil(other.headers["authorization"])
         XCTAssertNil(other.headers["if-none-match"])
-        let validators = RequestRules.originBound.subtracting(["authorization", "proxy-authorization", "cookie"])
-        var next = URLRequest(url: URL(string: "http://b.test/")!)
-        for name in validators { next.setValue("1", forHTTPHeaderField: name) }
+
         let current = URLRequest(url: URL(string: "http://a.test/")!)
-        XCTAssertEqual(try RequestRules.redirected(current, to: next, policy: .httpAndHttps).allHTTPHeaderFields, [:])
+        for name in ["Authorization", "Cookie", "Proxy-Authorization", "Range", "If-Range", "If-None-Match",
+                     "If-Modified-Since", "If-Match", "If-Unmodified-Since"] {
+            for (target, value) in [("http://b.test/", nil), ("https://a.test/", nil), ("http://a.test/b", "1")] {
+                var next = URLRequest(url: URL(string: target)!)
+                next.setValue("1", forHTTPHeaderField: name)
+                next.setValue("1", forHTTPHeaderField: "X-Plain")
+                let followed = try RequestRules.redirected(current, to: next, status: 302, policy: .httpAndHttps)
+                XCTAssertEqual(followed.value(forHTTPHeaderField: name), value, "\(name) to \(target)")
+                XCTAssertEqual(followed.value(forHTTPHeaderField: "X-Plain"), "1")
+            }
+        }
+    }
+
+    func testARedirectThatDropsTheBodyDropsItsHeaders() async throws {
+        let entity = ["content-type", "content-encoding", "content-language", "content-location"]
+        let headers = (entity + ["x-plain"]).map { HttpHeader(name: $0, value: "v") }
+        let cases: [(HttpMethod, Int, String)] = [
+            (.post, 301, "GET"), (.post, 302, "GET"), (.post, 303, "GET"), (.put, 303, "GET"), (.head, 303, "HEAD"),
+            (.post, 307, "POST"), (.put, 308, "PUT"),
+        ]
+        for (method, status, followedBy) in cases {
+            let body: [UInt8] = method == .head ? [] : Array("data".utf8)
+            _ = try await client.send(HttpRequest(
+                method: method, url: server.baseURL + "/redirect/\(status)", headers: headers, body: body,
+                timeoutMs: 5_000, followRedirects: true
+            ))
+            let last = try XCTUnwrap(server.requests(to: "/download").last)
+            let keepsBody = status >= 307
+            XCTAssertEqual(last.method, followedBy, "\(status)")
+            XCTAssertEqual(last.bodyLength, keepsBody ? 4 : 0, "\(status)")
+            for name in entity {
+                XCTAssertEqual(last.headers[name], keepsBody ? "v" : nil, "\(name) after \(method) \(status)")
+            }
+            XCTAssertEqual(last.headers["x-plain"], "v")
+        }
     }
 
     func testStatusesMeanTheSameAsInTheRustEngine() async throws {

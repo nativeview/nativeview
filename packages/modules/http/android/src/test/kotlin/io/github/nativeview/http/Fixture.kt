@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.test.core.app.ApplicationProvider
-import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.WireCodec.ModStatus
@@ -210,5 +209,3 @@ internal class RawServer(private val handle: (Socket, String) -> Unit) : AutoClo
         }
     }
 }
-
-internal fun DirectException.status() = ModStatus.fromCode(statusCode())

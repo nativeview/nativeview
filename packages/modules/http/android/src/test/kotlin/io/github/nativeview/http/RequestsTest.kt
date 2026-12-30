@@ -166,6 +166,7 @@ class RequestsTest {
         other.enqueue(MockResponse().setBody("there"))
         val bound = listOf(
             "Authorization", "Proxy-Authorization", "Cookie", "Range", "If-Range", "If-None-Match", "If-Modified-Since",
+            "If-Match", "If-Unmodified-Since",
         )
         fixture.route = { request ->
             when (request.path) {
@@ -198,13 +199,20 @@ class RequestsTest {
         fun post(code: Int, edit: HttpRequest.() -> HttpRequest = { this }) = fixture.get("/?code=$code") {
             copy(method = HttpMethod.Post, body = "data".toByteArray(), followRedirects = true).edit()
         }
+        // They describe the body, so they go and stay with it.
+        val entity = listOf("Content-Type", "Content-Encoding", "Content-Language", "Content-Location")
+        val headers = (entity + "X-Kept").map { HttpHeader(it, "v") }
+        fun sent() = (entity + "X-Kept").filter { fixture.requests.last().getHeader(it) == "v" }
         for (code in listOf(301, 302, 303)) {
-            assertEquals("GET", post(code).body.decodeToString())
+            assertEquals("GET", post(code) { copy(headers = headers) }.body.decodeToString())
             assertEquals(0L, fixture.requests.last().bodySize)
+            assertEquals(listOf("X-Kept"), sent())
+            assertNull(fixture.requests.last().getHeader("Content-Length"))
         }
         for (code in listOf(307, 308)) {
-            assertEquals("POST", post(code).body.decodeToString())
+            assertEquals("POST", post(code) { copy(headers = headers) }.body.decodeToString())
             assertEquals("data", fixture.requests.last().body.readUtf8())
+            assertEquals(entity + "X-Kept", sent())
         }
         assertEquals(302, post(302) { copy(redirectPolicyOverride = HttpRedirectPolicy.Manual) }.status)
         assertEquals(302, post(302) { copy(followRedirects = false) }.status)

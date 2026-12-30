@@ -6,8 +6,48 @@ import { cancelQuiet, checkedUrl } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { TransferStateCode } from './resume.js';
 
-/** Separates the background session from the transfer in the ID of a background fetch. */
-export const ID_SEPARATOR = '\u001f';
+/**
+ * What was asked of a background transfer.
+ * @typedef {{
+ *   transferId: string, url: string, isUpload: boolean, destPath: string | null,
+ *   expectedSha256: Uint8Array | null,
+ * }} BackgroundPlan
+ */
+
+/**
+ * The ID of a background fetch is all that the browser keeps for the next page, and exactly as long
+ * as the fetch itself. So it holds the whole plan, without which nothing could be verified later.
+ * @param {string | null} backgroundId
+ * @param {BackgroundPlan} plan
+ */
+export function encodeFetchId(backgroundId, { transferId, url, isUpload, destPath, expectedSha256 }) {
+  return JSON.stringify([backgroundId, transferId, url, isUpload, destPath, expectedSha256 && [...expectedSha256]]);
+}
+
+/**
+ * The plan in the ID of a background fetch, or `null` when the fetch does not belong to
+ * `backgroundId`. An ID with a part missing or damaged belongs to nobody.
+ * @param {string} backgroundId
+ * @param {string} id
+ * @returns {BackgroundPlan | null}
+ */
+export function decodeFetchId(backgroundId, id) {
+  let parts;
+  try {
+    parts = JSON.parse(id);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parts) || parts[0] !== backgroundId) return null;
+  const [, transferId, url, isUpload, destPath, digest] = parts;
+  const isDigest = Array.isArray(digest) && digest.length === 32 &&
+    digest.every((byte) => Number.isInteger(byte) && byte >= 0 && byte <= 0xff);
+  if (typeof transferId !== 'string' || typeof url !== 'string' || typeof isUpload !== 'boolean' ||
+      !(destPath === null || typeof destPath === 'string') || !(digest === null || isDigest)) {
+    return null;
+  }
+  return { transferId, url, isUpload, destPath, expectedSha256: digest && Uint8Array.from(digest) };
+}
 
 /** @param {number} state */
 export const isFinished = (state) =>
@@ -18,18 +58,40 @@ export const isFinished = (state) =>
 /** @typedef {import('./transfer.js').BackgroundFetchRegistrationLike} BackgroundFetchRegistrationLike */
 
 /**
+ * The record of a new transfer.
+ * @param {Pick<import('./transfer.js').BrowserTransferInfo, 'transferId' | 'sessionId' | 'url' | 'isUpload' | 'destPath'>
+ *   & Partial<import('./transfer.js').BrowserTransferInfo>} info
+ * @param {Partial<import('./transfer.js').TransferEntry>} [own]
+ * @returns {import('./transfer.js').TransferEntry}
+ */
+export function newEntry(info, own) {
+  return {
+    info: {
+      state: TransferStateCode.Queued, bytesTransferred: 0n, totalBytes: null, statusCode: null, errorMessage: null, ...info,
+    },
+    partialKey: null,
+    abortController: null,
+    bgReg: null,
+    pausing: false,
+    cancelled: false,
+    donePromise: Promise.resolve(),
+    resumeToken: null,
+    lastEmitMs: -1,
+    lastEmitBytes: 0,
+    completedBytes: null,
+    ...own,
+  };
+}
+
+/**
  * Follows a background fetch, and takes over its content when it has succeeded.
  * @param {import('./transfer.js').BrowserTransferManager} manager
  * @param {bigint} sessionId
- * @param {string} transferId
- * @param {string} url
- * @param {boolean} isUpload
- * @param {string | null} destPath
+ * @param {BackgroundPlan} plan
  * @param {BackgroundFetchRegistrationLike} bgReg
- * @param {boolean} emitInitialState
- * @param {Uint8Array | null} [expectedSha256]
  */
-export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpload, destPath, bgReg, emitInitialState, expectedSha256 = null) {
+export function attachBackgroundFetch(manager, sessionId, plan, bgReg) {
+  const { transferId, url, isUpload, destPath, expectedSha256 } = plan;
   const policy = manager.schemePolicy(sessionId);
   const total = bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
   // Success counts once the content has been taken over; `settle` reports it.
@@ -43,30 +105,17 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
 
   let entry = manager.transfers.get(transferId);
   if (!entry) {
-    entry = {
-      info: {
-        transferId,
-        sessionId,
-        url,
-        isUpload,
-        state,
-        bytesTransferred: BigInt(Math.max(0, Math.trunc(bgReg.downloaded || 0))),
-        totalBytes: total !== null ? BigInt(total) : null,
-        destPath,
-        statusCode: null,
-        errorMessage: bgReg.result === 'failure' ? bgReg.failureReason || 'background fetch failed' : null,
-      },
-      partialKey: null,
-      abortController: null,
-      bgReg,
-      pausing: false,
-      cancelled: false,
-      donePromise: Promise.resolve(),
-      resumeToken: null,
-      lastEmitMs: -1,
-      lastEmitBytes: 0,
-      completedBytes: null,
-    };
+    entry = newEntry({
+      transferId,
+      sessionId,
+      url,
+      isUpload,
+      state,
+      bytesTransferred: BigInt(Math.max(0, Math.trunc(bgReg.downloaded || 0))),
+      totalBytes: total !== null ? BigInt(total) : null,
+      destPath,
+      errorMessage: failed ? bgReg.failureReason || 'background fetch failed' : null,
+    }, { bgReg });
     manager.transfers.set(transferId, entry);
   } else {
     entry.bgReg = bgReg;
@@ -78,9 +127,11 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
   }
 
   const attached = entry;
+  // The browser goes on reporting after a transfer was cancelled, when another may have its ID.
+  const isCurrent = () => manager.transfers.get(transferId) === attached && !isFinished(attached.info.state);
   let settling = false;
   const settle = async () => {
-    if (settling || isFinished(attached.info.state)) return;
+    if (settling) return;
     settling = true;
     if (bgReg.result === 'failure') {
       const reason = bgReg.failureReason || 'background fetch failed';
@@ -91,40 +142,23 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
     try {
       const [record] = (await bgReg.matchAll?.()) ?? [];
       const response = await record?.responseReady;
-      if (attached.cancelled) {
+      if (!isCurrent()) {
         cancelQuiet(response?.body);
         return;
       }
       if (!response) throw new Error('the browser no longer has the response');
       try {
-        const rawExpected = url || record?.request?.url || '';
-        const expectedUrl = rawExpected
-          ? checkedUrl(rawExpected, NvHttpPolicy.maxUrlBytes, policy, null).href
-          : '';
-        if (!attached.info.url && expectedUrl) attached.info.url = expectedUrl;
-        if (response.redirected || response.type === 'opaqueredirect' || response.type === 'opaque') {
-          throw new Error('unobservable background redirect');
-        }
-        const actual = response.url
-          ? checkedUrl(response.url, NvHttpPolicy.maxUrlBytes, policy, null).href
-          : '';
-        if (expectedUrl && actual && actual !== expectedUrl) {
-          throw new Error('unobservable background redirect');
-        }
-        if (policy !== 'HttpAndHttps' && !actual && !expectedUrl) {
-          throw new Error('unverified background response URL');
-        }
-        if (!attached.info.url && actual) attached.info.url = actual;
+        checkResponse(response, url, policy);
       } catch (error) {
         cancelQuiet(response.body);
         throw error;
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
-      if (attached.cancelled) return;
+      if (!isCurrent()) return;
       const problem = response.ok
         ? await checksumProblem(manager.cryptoImpl, bytes, expectedSha256)
         : `HTTP ${response.status}`;
-      if (attached.cancelled) return;
+      if (!isCurrent()) return;
       if (problem) {
         manager._setState(transferId, TransferStateCode.Failed, response.status, problem);
         return;
@@ -132,26 +166,46 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
       if (!isUpload) attached.completedBytes = bytes;
       manager._setState(transferId, TransferStateCode.Completed, response.status);
     } catch (err) {
-      if (attached.cancelled) return;
+      if (!isCurrent()) return;
       manager._setState(transferId, TransferStateCode.Failed, null, err instanceof Error ? err.message : String(err));
     }
   };
 
   const onBgProgress = () => {
+    if (!isCurrent()) return;
     const currentBytes = isUpload ? Number(bgReg.uploaded ?? 0) : Number(bgReg.downloaded ?? 0);
     const currentTotal = isUpload
       ? bgReg.uploadTotal && bgReg.uploadTotal > 0 ? bgReg.uploadTotal : null
       : bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
     const done = bgReg.result !== '';
     manager._recordProgress(transferId, currentBytes, currentTotal, done);
-    if (done) attached.donePromise = settle();
+    if (done && !settling) attached.donePromise = settle();
   };
 
   if (typeof bgReg.addEventListener === 'function') {
     bgReg.addEventListener('progress', onBgProgress);
   }
-  if (emitInitialState) {
-    manager._setState(transferId, state, null, entry.info.errorMessage);
+  manager._setState(transferId, state, null, attached.info.errorMessage);
+  if (bgReg.result === 'success') attached.donePromise = settle();
+}
+
+/**
+ * Throws unless `response` is known to come from the URL that was asked for. The browser tells
+ * nobody about the hops of a background fetch, so it must not have followed any.
+ * @param {Response} response
+ * @param {string} url
+ * @param {import('./transport.js').SchemePolicy} policy
+ */
+function checkResponse(response, url, policy) {
+  const expected = checkedUrl(url, NvHttpPolicy.maxUrlBytes, policy).href;
+  if (response.redirected || response.type === 'opaqueredirect' || response.type === 'opaque') {
+    throw new Error('unobservable background redirect');
   }
-  if (bgReg.result === 'success') entry.donePromise = settle();
+  if (!response.url) {
+    if (policy === 'HttpAndHttps') return;
+    throw new Error('unverified background response URL');
+  }
+  if (checkedUrl(response.url, NvHttpPolicy.maxUrlBytes, policy).href !== expected) {
+    throw new Error('unobservable background redirect');
+  }
 }

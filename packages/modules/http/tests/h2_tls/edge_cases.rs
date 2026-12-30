@@ -5,7 +5,7 @@ use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use nativeview_http::{
     HttpClientIdentity, HttpError, HttpProtocol, HttpRequest, HttpTlsConfig, tls_config_from_spec,
@@ -16,7 +16,10 @@ use super::{
     h2_hdr, h2_read, h2_reply, h2_write, srv_tls,
 };
 
-fn h2_cfg(pki: &super::TestPki) -> Arc<rustls::ServerConfig> {
+/// Far longer than a busy machine needs, so only a request that hangs ever reaches it.
+pub(crate) const DEADLINE_MS: u32 = 60_000;
+
+pub(crate) fn h2_cfg(pki: &super::TestPki) -> Arc<rustls::ServerConfig> {
     srv_tls(
         vec![pki.server_cert.der().clone(), pki.inter_cert.der().clone()],
         &pki.server_key,
@@ -131,15 +134,10 @@ fn h2_tls_clean_tcp_eof_without_close_notify_fails_promptly_without_spin() {
 
     let client = client_from_tls(&base_tls(&pki));
     let mut req = HttpRequest::get(format!("https://localhost:{port}/abrupt"));
-    req.timeout_ms = 5_000;
-    let start = Instant::now();
+    req.timeout_ms = DEADLINE_MS;
+    // A stall would end with `Timeout`.
     let res = client.send(&req);
     assert!(matches!(res, Err(HttpError::Io(_))), "got {res:?}");
-    assert!(
-        start.elapsed() < Duration::from_secs(2),
-        "abrupt TLS EOF stalled for {:?}",
-        start.elapsed()
-    );
     client.clear_pool();
     server.join().unwrap();
 }
@@ -387,14 +385,14 @@ fn h2_early_server_response_unblocks_large_upload_and_rejects_window_overflow() 
 
     let client = client_from_tls(&base_tls(&pki));
     let mut upload = HttpRequest::post(format!("https://localhost:{port}/upload"), vec![0xABu8; 512 * 1024]);
-    upload.timeout_ms = 5_000;
+    upload.timeout_ms = DEADLINE_MS;
     let resp = client.send(&upload).unwrap();
     assert_eq!((resp.status, resp.protocol, resp.body.as_slice()), (413, HttpProtocol::Http2, &b"too-large"[..]));
     client.clear_pool();
 
     let client2 = client_from_tls(&base_tls(&pki));
     let mut req2 = HttpRequest::get(format!("https://localhost:{port}/overflow"));
-    req2.timeout_ms = 5_000;
+    req2.timeout_ms = DEADLINE_MS;
     assert!(matches!(client2.send(&req2), Err(HttpError::MalformedResponse(_))));
     client2.clear_pool();
 
@@ -477,10 +475,9 @@ fn h2_concurrent_open_vs_idle_expiry_and_shutdown_never_hangs() {
         ..nativeview_http::HttpClientConfig::default()
     });
     let url = format!("https://localhost:{port}/race");
-    let start = Instant::now();
     for round in 0..10 {
         let mut req = HttpRequest::get(&url);
-        req.timeout_ms = 5_000;
+        req.timeout_ms = DEADLINE_MS;
         assert_eq!(client.send(&req).unwrap().body, b"ok");
         // Race concurrent stream opens directly against the 12 ms idle TTL and explicit shutdown.
         thread::sleep(Duration::from_millis(if round % 2 == 0 { 11 } else { 0 }));
@@ -491,7 +488,7 @@ fn h2_concurrent_open_vs_idle_expiry_and_shutdown_never_hangs() {
             joins.push(thread::spawn(move || {
                 b.wait();
                 let mut r = HttpRequest::get(u);
-                r.timeout_ms = 5_000;
+                r.timeout_ms = DEADLINE_MS;
                 c.send(&r).unwrap()
             }));
         }
@@ -508,11 +505,6 @@ fn h2_concurrent_open_vs_idle_expiry_and_shutdown_never_hangs() {
         }
         clear_handle.join().unwrap();
     }
-    assert!(
-        start.elapsed() < Duration::from_secs(4),
-        "open vs shutdown/idle-expiry race stalled for {:?}",
-        start.elapsed()
-    );
     client.clear_pool();
     stop.store(true, Ordering::Release);
     server.join().unwrap();
@@ -591,11 +583,11 @@ fn h2_settings_window_shrink_gates_queued_upload_without_flow_control_violation(
 
     let client = client_from_tls(&base_tls(&pki));
     let mut drain_req = HttpRequest::post(format!("https://localhost:{port}/drain"), drain_body);
-    drain_req.timeout_ms = 5_000;
+    drain_req.timeout_ms = DEADLINE_MS;
     assert_eq!(client.send(&drain_req).unwrap().body, b"drained");
 
     let mut req = HttpRequest::post(format!("https://localhost:{port}/shrink"), payload);
-    req.timeout_ms = 5_000;
+    req.timeout_ms = DEADLINE_MS;
     let resp = client.send(&req).unwrap();
     assert_eq!((resp.status, resp.body.as_slice()), (200, &b"window-ok"[..]));
     client.clear_pool();

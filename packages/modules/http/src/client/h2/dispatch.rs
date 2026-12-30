@@ -407,7 +407,7 @@ impl Driver {
                 let shared = Arc::clone(&st.shared);
                 {
                     let mut inbox = shared.inbox.lock().unwrap_or_else(|e| e.into_inner());
-                    inbox.head = Some(Ok(parsed));
+                    inbox.head = Some(parsed);
                     if end_stream {
                         inbox.eof = true;
                     }

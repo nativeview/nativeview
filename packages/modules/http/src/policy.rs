@@ -38,6 +38,34 @@ nativeview_abi::nv_policy! {
     pub const DEFAULT_STREAM_READ_CREDITS: u32 = 256 * 1024;
     /// Maximum payload size in bytes accepted by `send_beacon` (`64 KiB`, matching browser `keepalive`).
     pub const MAX_BEACON_BYTES: u32 = 64 * 1024;
+    /// Lowercase names of the request headers that belong to the origin they were set for:
+    /// credentials, ranges and validators. A redirect to another origin drops them.
+    pub const ORIGIN_BOUND_HEADERS: [&str; 9] = [
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "range",
+        "if-range",
+        "if-none-match",
+        "if-modified-since",
+        "if-match",
+        "if-unmodified-since",
+    ];
+    /// Lowercase names of the request headers that describe the body. A redirect that turns the
+    /// request into one without a body drops them.
+    pub const BODY_BOUND_HEADERS: [&str; 5] = [
+        "content-type",
+        "content-length",
+        "content-encoding",
+        "content-language",
+        "content-location",
+    ];
+}
+
+/// Whether `names` lists the header `name`, whose case does not matter.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn lists_header(names: &[&str], name: &str) -> bool {
+    names.iter().any(|listed| name.eq_ignore_ascii_case(listed))
 }
 
 /// Default TCP connect timeout in milliseconds (`10_000`).
@@ -68,5 +96,35 @@ mod tests {
         assert_eq!(MAX_RESPONSE_BYTES, 16 * 1024 * 1024);
         assert_eq!(DEFAULT_TIMEOUT_MS, 15_000);
         assert_eq!(MAX_URL_BYTES, 4_096);
+    }
+
+    #[test]
+    fn redirect_header_lists_name_every_header_in_lowercase() {
+        for name in [
+            "authorization",
+            "cookie",
+            "proxy-authorization",
+            "range",
+            "if-range",
+            "if-none-match",
+            "if-modified-since",
+            "if-match",
+            "if-unmodified-since",
+        ] {
+            assert!(ORIGIN_BOUND_HEADERS.contains(&name), "{name}");
+            assert!(!BODY_BOUND_HEADERS.contains(&name), "{name}");
+        }
+        for name in [
+            "content-type",
+            "content-length",
+            "content-encoding",
+            "content-language",
+            "content-location",
+        ] {
+            assert!(BODY_BOUND_HEADERS.contains(&name), "{name}");
+        }
+        for name in ORIGIN_BOUND_HEADERS.iter().chain(&BODY_BOUND_HEADERS) {
+            assert!(!name.bytes().any(|b| b.is_ascii_uppercase()), "{name}");
+        }
     }
 }

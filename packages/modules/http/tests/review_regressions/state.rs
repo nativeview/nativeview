@@ -224,7 +224,9 @@ fn p1_7_transfer_atomicity_206_range_416_dup_id_quiet_pause_cancel_and_upload_by
     );
     assert_eq!(dup, Err(NvModStatus::InvalidArg));
 
-    thread::sleep(Duration::from_millis(60));
+    // The first bytes have arrived once the download keeps a file.
+    let keeps_file = |_: &_| std::fs::read_dir(tmp.path()).unwrap().next().is_some();
+    assert!(cap.wait_for(Duration::from_secs(5), keeps_file));
     let pause_start = Instant::now();
     let (ptx, prx) = std::sync::mpsc::channel();
     engine.pause_transfer(1, &tid_q, move |res| {

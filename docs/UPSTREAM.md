@@ -294,6 +294,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Capturing a still photo via `AVCapturePhotoOutput` (`[photo fileDataRepresentation]`) from Continuity Camera (which reports `deviceType == AVCaptureDeviceTypeExternal`, not `.continuityCamera`) produces an upright, cropped primary JPEG (`1920×1440`, `Orientation: 1`), while the appended MPF `kCGImageAuxiliaryDataTypeHDRGainMap` (`960×720`, `HDRGainMapHeadroom ≈ 4.7×`) retains the raw 90°-rotated, uncropped sensor frame. On HDR/XDR displays, Preview/Finder/Chromium composite the rotated gain map over the upright image, producing a sideways "burn-in" ghost.
   - **Mitigation**: `packages/modules/camera/apple/Sources/NativeViewCameraAppleCore/photo_exif.m` (`nv_cam_apple_sanitize_photo_data_ns`) strips `kCGImageAuxiliaryDataTypeHDRGainMap` (preserving EXIF when `preserve_exif` is enabled and taking a zero-copy fast path when no gain map is present) unconditionally on macOS (`TARGET_OS_OSX`) and whenever `!opts->enable_hdr` on iOS; covered by `testExifExtractionAndOrientationPreservingStripping` in `Core.swift`.
 
+### Chromium Background Fetch (Chrome 159.0.8154.113)
+
+- **`redirect: 'error'` of the request is ignored**
+  - **Observed**: `registration.backgroundFetch.fetch(id, [new Request(url, { redirect: 'error', headers: { Authorization } })])` follows a `302`, also to another origin (after a CORS preflight), and sends the target every header including `Authorization`. The Fetch Standard has such a request fail at the first redirect. `responseReady` of the record then has no usable response.
+  - **Mitigation**: `packages/modules/http/web/js/transfer.js` (`_fetchInBackground`) keeps requests with a header of `HTTP_POLICY`'s `ORIGIN_BOUND_HEADERS` in the page, and `background.js` (`checkResponse`) accepts only a response of the URL that was asked for. A redirect target still receives a request without credentials.
+
 ### Chromium / Blink (`@container` size queries)
 
 - **Lower range bounds match up to 1/64px early**

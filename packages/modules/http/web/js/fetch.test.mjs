@@ -6,8 +6,6 @@ import {
   buildMultipartBody,
   buildRequestInit,
   resolveRequestBounds,
-  resolveStreamAndTransferBounds,
-  sendBrowserBeacon,
   sendBrowserHttp,
   validateBrowserUrl,
 } from './fetch.js';
@@ -67,10 +65,9 @@ test('resolveRequestBounds clamps to single-sourced NvHttpPolicy ceilings and su
     redirectPolicyOverride: { tag: 'Follow', maxHops: 99 },
   });
   assert.equal(followOverride.maxRedirects, 99);
-  assert.deepEqual([def.redirect, clamped.redirect, manualOverride.redirect], ['manual', 'manual', 'manual']);
-  // Following none makes a redirect an error instead of a response.
-  const none = resolveRequestBounds({ redirectPolicyOverride: { tag: 'Follow', maxHops: 0 } });
-  assert.equal(none.redirect, 'error');
+  // Only an own limit has to be counted; the default leaves redirects to the browser.
+  const own = resolveRequestBounds({ redirectPolicyOverride: { tag: 'Follow', maxHops: NvHttpPolicy.maxRedirects } });
+  assert.deepEqual([def.countsHops, followOverride.countsHops, own.countsHops], [false, true, true]);
 });
 
 test('buildRequestInit maps every WebFetchOptions enum variant, cache modes, and custom methods', () => {
@@ -78,7 +75,7 @@ test('buildRequestInit maps every WebFetchOptions enum variant, cache modes, and
     { credentials: 0, expectedCred: 'same-origin', mode: 0, expectedMode: 'cors', priority: 0, expectedPrio: 'auto', cache: 0, expectedCache: 'default' },
     { credentials: 1, expectedCred: 'include', mode: 1, expectedMode: 'no-cors', priority: 1, expectedPrio: 'high', cache: 1, expectedCache: 'reload' },
     { credentials: 2, expectedCred: 'omit', mode: 2, expectedMode: 'same-origin', priority: 2, expectedPrio: 'low', cache: 2, expectedCache: 'force-cache' },
-    { credentials: 'omit', expectedCred: 'omit', mode: 'cors', expectedMode: 'cors', priority: 'low', expectedPrio: 'low', cache: 3, expectedCache: 'only-if-cached' },
+    { credentials: 'omit', expectedCred: 'omit', mode: 'cors', expectedMode: 'same-origin', priority: 'low', expectedPrio: 'low', cache: 3, expectedCache: 'only-if-cached' },
     { credentials: 'include', expectedCred: 'include', mode: 'same-origin', expectedMode: 'same-origin', priority: 'high', expectedPrio: 'high', cache: 4, expectedCache: 'no-store' },
   ];
 
@@ -328,90 +325,6 @@ test('sendBrowserHttp handles opaqueredirect cleanly when followRedirects is fal
   assert.equal(resp.finalUrl, 'https://example.com/redir');
 });
 
-test('sendBrowserBeacon enforces MAX_BEACON_BYTES, uses keepalive fetch, and falls back to navigator.sendBeacon', () => {
-  const bounds = resolveStreamAndTransferBounds();
-  assert.equal(bounds.progressMinIntervalMs, NvHttpPolicy.progressMinIntervalMs);
-  assert.equal(bounds.progressMinBytesDelta, NvHttpPolicy.progressMinBytesDelta);
-  assert.equal(bounds.defaultStreamReadCredits, NvHttpPolicy.defaultStreamReadCredits);
-  assert.equal(bounds.maxBeaconBytes, NvHttpPolicy.maxBeaconBytes);
-
-  // 1. Primary path: fetch(..., { keepalive: true }) with custom headers
-  let fetchCalled = null;
-  const accepted = sendBrowserBeacon(
-    {
-      method: 'POST',
-      url: 'https://example.com/telemetry',
-      headers: [{ name: 'X-Auth', value: 'tok' }],
-      body: new Uint8Array(NvHttpPolicy.maxBeaconBytes),
-    },
-    {
-      fetchImpl: (url, init) => {
-        fetchCalled = { url, init };
-        return Promise.reject(new Error('page unloading'));
-      },
-      beaconImpl: () => {
-        throw new Error('should not call sendBeacon when fetch succeeds');
-      },
-    },
-  );
-  assert.equal(accepted, true);
-  assert.equal(fetchCalled.url, 'https://example.com/telemetry');
-  assert.equal(fetchCalled.init.keepalive, true);
-  assert.equal(fetchCalled.init.headers.get('x-auth'), 'tok');
-
-  // 2. Fallback to navigator.sendBeacon for header-free POST when fetch is absent or throws synchronously
-  let beaconSent = null;
-  const fallbackOk = sendBrowserBeacon(
-    {
-      method: 'POST',
-      url: 'https://example.com/beacon',
-      headers: [{ name: 'Content-Type', value: 'text/plain' }],
-      body: new TextEncoder().encode('bye'),
-    },
-    {
-      fetchImpl: () => {
-        throw new Error('sync fetch failure');
-      },
-      beaconImpl: (url, data) => {
-        beaconSent = { url, data };
-        return true;
-      },
-    },
-  );
-  assert.equal(fallbackOk, true);
-  assert.equal(beaconSent.url, 'https://example.com/beacon');
-  assert.ok(beaconSent.data instanceof Blob);
-  assert.equal(beaconSent.data.type, 'text/plain');
-
-  // 3. Legacy 4-arg form
-  let legacySent = null;
-  const legacyOk = sendBrowserBeacon(
-    'https://example.com/beacon',
-    new Uint8Array([1, 2, 3]),
-    'application/octet-stream',
-    (url, data) => {
-      legacySent = { url, data };
-      return true;
-    },
-  );
-  assert.equal(legacyOk, true);
-  assert.equal(legacySent.url, 'https://example.com/beacon');
-
-  // 4. Reject payload exceeding MAX_BEACON_BYTES
-  assert.throws(
-    () =>
-      sendBrowserBeacon(
-        {
-          method: 'POST',
-          url: 'https://example.com/beacon',
-          body: new Uint8Array(NvHttpPolicy.maxBeaconBytes + 1),
-        },
-        { fetchImpl: async () => new Response(null, { status: 204 }) },
-      ),
-    (err) => err && err.code === HttpStatus.InvalidArg,
-  );
-});
-
 test('sendBrowserHttp gives up when no data arrives within readTimeoutMs', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const hangs = (signal) =>
@@ -520,81 +433,4 @@ test('sendBrowserHttp cancels and releases reader lock on mid-stream read error'
   );
   assert.equal(cancelled, 1, 'reader.cancel() must be invoked on mid-stream error');
   assert.equal(released, 1, 'reader.releaseLock() must always be invoked in finally');
-});
-
-test('sendBrowserBeacon cancels keepalive response bodies, rejects dual bodies, and guards sendBeacon fallback', async () => {
-  // 1. Both structured and legacy 4-arg keepalive fetch cancel response.body
-  let structuredCancels = 0;
-  assert.equal(
-    sendBrowserBeacon(
-      { method: 'POST', url: 'https://example.com/beacon', body: new Uint8Array([1]) },
-      {
-        fetchImpl: async () => ({
-          body: { cancel: async () => { structuredCancels += 1; } },
-        }),
-      },
-    ),
-    true,
-  );
-  await new Promise(setImmediate);
-  assert.equal(structuredCancels, 1, 'structured keepalive fetch must cancel response.body');
-
-  let legacyCancels = 0;
-  const origFetch = globalThis.fetch;
-  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
-  globalThis.fetch = async () => ({ body: { cancel: async () => { legacyCancels += 1; } } });
-  Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
-  try {
-    assert.equal(sendBrowserBeacon('https://example.com/legacy', new Uint8Array([2]), 'text/plain'), true);
-    await new Promise(setImmediate);
-    assert.equal(legacyCancels, 1, 'legacy keepalive fetch must cancel response.body');
-  } finally {
-    globalThis.fetch = origFetch;
-    if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
-    else delete globalThis.navigator;
-  }
-
-  // 2. Dual-body rejection (non-empty body alongside bodySource)
-  for (const bodySource of [{ tag: 'Empty' }, { tag: 'Bytes', value: new Uint8Array([2]) }]) {
-    assert.throws(
-      () => sendBrowserBeacon(
-        { method: 'POST', url: 'https://example.com/dual', body: new Uint8Array([1]), bodySource },
-        { fetchImpl: async () => new Response(null, { status: 204 }) },
-      ),
-      (err) => err && err.code === HttpStatus.InvalidArg,
-    );
-  }
-  // Empty Uint8Array(0) alongside bodySource remains valid (standard wire form)
-  assert.equal(
-    sendBrowserBeacon(
-      { method: 'POST', url: 'https://example.com/ok', body: new Uint8Array(0), bodySource: { tag: 'Bytes', value: new Uint8Array([9]) } },
-      { fetchImpl: async () => new Response(null, { status: 204 }) },
-    ),
-    true,
-  );
-
-  // 3. headerFreePost must refuse navigator.sendBeacon for duplicate Content-Type, cachePolicyOverride, webOptions.cache, webOptions.priority
-  const bypassCases = [
-    { headers: [{ name: 'Content-Type', value: 'text/plain' }, { name: 'content-type', value: 'application/json' }] },
-    { cachePolicyOverride: 0 },
-    { cachePolicyOverride: 'no-store' },
-    { webOptions: { cache: 'no-store' } },
-    { webOptions: { priority: 'high' } },
-    { webOptions: { priority: 0 } },
-  ];
-  for (const extra of bypassCases) {
-    let fetchCalls = 0;
-    let beaconCalls = 0;
-    const sent = sendBrowserBeacon(
-      { method: 'POST', url: 'https://example.com/strict-beacon', ...extra },
-      {
-        preferNavigatorBeacon: true,
-        beaconImpl: () => { beaconCalls += 1; return true; },
-        fetchImpl: async () => { fetchCalls += 1; return new Response(null, { status: 204 }); },
-      },
-    );
-    assert.equal(sent, true);
-    assert.equal(beaconCalls, 0, `navigator.sendBeacon must not bypass ${JSON.stringify(extra)}`);
-    assert.equal(fetchCalls, 1, `fetch(keepalive) must handle ${JSON.stringify(extra)}`);
-  }
 });

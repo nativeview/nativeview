@@ -143,7 +143,7 @@ On Apple platforms, the system does not limit connecting on its own. A `connectT
 | `Codec` | The response is not valid HTTP or cannot be decompressed. |
 | `Cancelled` | You cancelled the request or closed its session. |
 | `NotFound` | The session, stream, or transfer does not exist. |
-| `Unsupported` | The engine cannot do what the request or session asks for. Nothing was sent. |
+| `Unsupported` | The engine cannot do what the request or session asks for. Nothing was sent, except when a browser met a [redirect that it could not count](/modules/http/sessions#redirects-in-the-browser). |
 
 <LangOnly lang="rust">
 

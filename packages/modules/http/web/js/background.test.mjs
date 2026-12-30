@@ -1,0 +1,454 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { encodeFetchId } from './background.js';
+import { HttpStatus } from './fetch.js';
+import { NvHttpPolicy } from './nv_http_policy.generated.js';
+import { BrowserTransferManager, TransferStateCode } from './transfer.js';
+
+const ENC = new TextEncoder();
+const DEC = new TextDecoder();
+const url = 'https://a.test/file';
+const { Cancelled, Completed, Failed, Queued, Running } = TransferStateCode;
+const background = (value = {}) => ({ tag: 'Background', value });
+const settled = () => new Promise(setImmediate);
+const sha256 = async (text) => new Uint8Array(await crypto.subtle.digest('SHA-256', ENC.encode(text)));
+
+/** What the browser hands out for a background fetch. It ends when a test says so. */
+function registration(id, { total = 7, answer = () => new Response('content'), downloaded = 0, result = '' } = {}) {
+  const listeners = [];
+  return {
+    id,
+    downloaded,
+    downloadTotal: total,
+    result,
+    failureReason: '',
+    aborted: false,
+    matchAll: async () => [{ responseReady: Promise.resolve(answer()) }],
+    addEventListener(type, fn) {
+      if (type === 'progress') listeners.push(fn);
+    },
+    emit(bytes, outcome = '', failureReason = '') {
+      Object.assign(this, { downloaded: bytes, result: outcome, failureReason });
+      for (const fn of listeners) fn();
+    },
+    forget() {
+      listeners.length = 0;
+    },
+    async abort() {
+      Object.assign(this, { aborted: true, result: 'failure', failureReason: 'aborted' });
+      return true;
+    },
+  };
+}
+
+/** The part of the browser that outlives its pages: registrations and their IDs. */
+function browser(options = () => ({})) {
+  const regs = new Map();
+  const calls = [];
+  const opened = [];
+  const backgroundFetch = {
+    async fetch(id, requests, init) {
+      calls.push({ id, requests, init });
+      const reg = registration(id, options(calls.length - 1));
+      regs.set(id, reg);
+      opened.push(reg);
+      return reg;
+    },
+    get: async (id) => regs.get(id),
+    getIds: async () => [...regs.keys()],
+  };
+  return {
+    regs,
+    calls,
+    /** Registrations in the order in which they were opened. */
+    opened,
+    backgroundFetch,
+    /** Ends every page: nobody listens to the registrations any more. */
+    closePages() {
+      for (const reg of regs.values()) reg.forget();
+    },
+    /** Opens a page. Transfers of the background session `app` come back in it. */
+    page(session = {}, more = {}) {
+      const states = [];
+      const progress = [];
+      const manager = new BrowserTransferManager({
+        serviceWorker: { getRegistration: async () => ({ backgroundFetch }) },
+        onState: (event) => states.push(event),
+        onProgress: (event) => progress.push(event),
+        ...more,
+      });
+      manager.openSession(1n, { omitCredentials: false, backgroundId: 'app', ...session });
+      const info = (id) => manager.listTransfers(1n).find((t) => t.transferId === id);
+      const download = (transferId, extra = {}) =>
+        manager.startDownload(1n, { transferId, url, destPath: transferId + '.bin', mode: background(), ...extra });
+      return { manager, states, progress, info, download };
+    },
+  };
+}
+
+/** A response that records whether its body was read or discarded. */
+function response(overrides = {}) {
+  const seen = { discarded: 0, read: 0 };
+  return {
+    seen,
+    ok: true,
+    status: 200,
+    type: 'basic',
+    redirected: false,
+    url,
+    body: { cancel: async () => { seen.discarded += 1; } },
+    arrayBuffer: async () => { seen.read += 1; return ENC.encode('content').buffer; },
+    ...overrides,
+  };
+}
+
+test('a background download reports throttled progress and hands over its content', async () => {
+  let now = 1_000;
+  const chrome = browser(() => ({ total: 300_000 }));
+  const { manager, states, progress, info, download } = chrome.page({}, { nowFn: () => now });
+  assert.equal(download('dl', { mode: background({ notificationTitle: 'Archive' }) }), 'dl');
+  await manager.waitForTransfer('dl');
+  assert.equal(manager.hasBackgroundFetch(), true);
+  assert.equal(chrome.calls[0].init.title, 'Archive');
+  // Nobody is told about the hops of a background fetch, so it follows none.
+  assert.equal(chrome.calls[0].requests[0].redirect, 'error');
+
+  const [reg] = chrome.opened;
+  reg.emit(1_000);
+  assert.equal(progress.length, 1);
+  now += 10;
+  reg.emit(2_000);
+  assert.equal(progress.length, 1, 'a small step soon after the last one is held back');
+  now += 10;
+  reg.emit(2_000 + NvHttpPolicy.progressMinBytesDelta);
+  assert.equal(progress.length, 2);
+  now += NvHttpPolicy.progressMinIntervalMs;
+  reg.emit(2_100 + NvHttpPolicy.progressMinBytesDelta);
+  assert.equal(progress.length, 3);
+  reg.emit(300_000, 'success');
+  assert.equal(progress.at(-1).bytesTransferred, 300_000n);
+  await manager.waitForTransfer('dl');
+  assert.equal(info('dl').state, Completed);
+  assert.equal(DEC.decode(manager.getDownloadedBytes('dl')), 'content');
+  assert.deepEqual(states.map((s) => s.state), [Queued, Running, Completed]);
+});
+
+test('background downloads are checked like others and forgotten when acknowledged', async () => {
+  const chrome = browser((n) => (n === 2 ? { answer: () => new Response('no', { status: 404 }) } : {}));
+  const { manager, info, download } = chrome.page();
+  assert.throws(() => manager.openSession(2n, { omitCredentials: false, backgroundId: 'app' }), { code: HttpStatus.InvalidArg });
+  for (const [id, expectedSha256] of [['good', null], ['changed', new Uint8Array(32)], ['missing', null], ['proven', await sha256('content')]]) {
+    download(id, { expectedSha256 });
+    await manager.waitForTransfer(id);
+    chrome.opened.at(-1).emit(7, 'success');
+    await manager.waitForTransfer(id);
+  }
+  assert.deepEqual(['good', 'changed', 'missing', 'proven'].map((id) => info(id).state), [Completed, Failed, Failed, Completed]);
+  assert.equal(info('missing').statusCode, 404);
+  manager.ackBackgroundSession('app');
+  assert.deepEqual(manager.listTransfers(1n), []);
+  assert.throws(() => manager.ackBackgroundSession('unknown'), { code: HttpStatus.NotFound });
+});
+
+test('a reloaded page finds its transfers with everything that was asked of them', async () => {
+  const chrome = browser((n) => ({ downloaded: n === 0 ? 3 : 0 }));
+  const first = chrome.page();
+  first.download('running', { destPath: 'maps/a.bin' });
+  first.download('verified', { expectedSha256: await sha256('content') });
+  first.download('tampered', { expectedSha256: await sha256('something else') });
+  first.manager.startUpload(1n, { transferId: 'sent', url, body: { tag: 'Bytes', value: ENC.encode('x') }, mode: background() });
+  for (const id of ['running', 'verified', 'tampered', 'sent']) await first.manager.waitForTransfer(id);
+  // Not ours: another background session, one with a similar name, and fetches of the app itself.
+  const record = { transferId: 'foreign', url, isUpload: false, destPath: 'x', expectedSha256: null };
+  const damaged = [
+    [], ['x'], ['x', url, false, 'f'], ['x', url, false, 'f', [1, 2]], ['x', url, false, 'f', Array(32).fill('1')],
+    ['x', url, false, 'f', Array(32).fill(256)], ['x', url, false, 7, null], ['x', url, 0, 'f', null], ['x', null, false, 'f', null],
+    [1, url, false, 'f', null],
+  ].map((parts) => JSON.stringify(['app', ...parts]));
+  for (const id of [encodeFetchId('other', record), encodeFetchId('app2', record), 'app', 'app\u001fold', '{}', 'null', ...damaged]) {
+    chrome.regs.set(id, registration(id, { result: 'success' }));
+  }
+
+  chrome.closePages();
+  const { manager, info } = chrome.page();
+  await manager.syncBackgroundTransfers(1n);
+  assert.deepEqual(manager.listTransfers(1n).map((t) => t.transferId), ['running', 'verified', 'tampered', 'sent']);
+  assert.deepEqual(info('running'), {
+    transferId: 'running', sessionId: 1n, url, isUpload: false, state: Running, bytesTransferred: 3n, totalBytes: 7n,
+    destPath: 'maps/a.bin', statusCode: null, errorMessage: null,
+  });
+  assert.deepEqual([info('sent').isUpload, info('sent').destPath], [true, null]);
+
+  for (const reg of chrome.opened.slice(1)) reg.emit(7, 'success');
+  for (const id of ['verified', 'tampered', 'sent']) await manager.waitForTransfer(id);
+  assert.equal(info('verified').state, Completed);
+  assert.equal(info('tampered').state, Failed, 'the checksum survives the reload');
+  assert.match(info('tampered').errorMessage, /SHA-256/);
+  assert.equal(manager.getDownloadedBytes('tampered'), null);
+  assert.equal(info('sent').state, Completed);
+  assert.equal(manager.getDownloadedBytes('sent'), null, 'the answer to an upload is not a download');
+
+  await assert.rejects(manager.pauseTransfer('running'), { code: HttpStatus.Unsupported });
+  manager.cancelTransfer('running');
+  assert.equal(chrome.opened[0].aborted, true);
+  assert.equal(info('running').state, Cancelled);
+});
+
+test('IDs keep sessions and transfers apart whatever characters they contain', async () => {
+  const chrome = browser();
+  const names = ['a', 'a\u001fb', 'a","b', '\u{1f5fa}', '["x"]'];
+  for (const [n, backgroundId] of names.entries()) {
+    const page = chrome.page({ backgroundId });
+    page.download(names[names.length - 1 - n]);
+    await page.manager.waitForTransfer(names[names.length - 1 - n]);
+  }
+  for (const [n, backgroundId] of names.entries()) {
+    const { manager } = chrome.page({ backgroundId });
+    const found = await manager.syncBackgroundTransfers(1n);
+    assert.deepEqual(found.map((t) => t.transferId), [names[names.length - 1 - n]]);
+  }
+});
+
+test('the browser never gets a request whose headers must not reach the target of a redirect', async () => {
+  // Chrome follows redirects of a background fetch despite `redirect: 'error'`, with all headers.
+  for (const name of ['Authorization', 'If-Match', 'range', 'X-Own']) {
+    const chrome = browser();
+    const seen = [];
+    const fetchImpl = async (_url, init) => { seen.push(init.headers.get(name)); return new Response('content'); };
+    const { manager, info, download } = chrome.page({}, { fetchImpl });
+    download('dl', { headers: [{ name, value: '1' }] });
+    await manager.waitForTransfer('dl');
+    const handedOver = name === 'X-Own';
+    assert.equal(chrome.calls.length, handedOver ? 1 : 0, name);
+    assert.equal(info('dl').state, handedOver ? Running : Completed, name);
+    // A foreground download asks for the ranges that it needs itself.
+    assert.deepEqual(seen, handedOver ? [] : [name === 'range' ? null : '1'], name);
+
+    manager.startUpload(1n, { transferId: 'ul', url, headers: [{ name, value: '1' }], body: { tag: 'Empty' }, mode: background() });
+    await manager.waitForTransfer('ul');
+    assert.equal(chrome.calls.length, handedOver ? 2 : 0, name);
+  }
+});
+
+test('a restricted session accepts only the response of the URL it asked for', async () => {
+  for (const [name, seen, state] of [
+    ['the same URL', response(), Completed],
+    ['the same URL in another spelling', response({ url: 'https://A.TEST:443/file' }), Completed],
+    ['another URL', response({ url: 'https://evil.test/file' }), Failed],
+    ['a downgrade', response({ url: 'http://a.test/file' }), Failed],
+    ['a relative URL', response({ url: '/file' }), Failed],
+    ['a redirect back to the same URL', response({ redirected: true }), Failed],
+    ['a hidden redirect', response({ type: 'opaqueredirect', url: '' }), Failed],
+    ['a hidden response', response({ type: 'opaque', url: '' }), Failed],
+    ['a response without a URL', response({ url: '' }), Failed],
+  ]) {
+    for (const reload of [false, true]) {
+      const chrome = browser(() => ({ answer: () => seen }));
+      let page = chrome.page({ schemePolicy: 'HttpsOnly' });
+      page.download('dl');
+      await page.manager.waitForTransfer('dl');
+      if (reload) {
+        chrome.closePages();
+        page = chrome.page({ schemePolicy: 'HttpsOnly' });
+        await page.manager.syncBackgroundTransfers(1n);
+      }
+      seen.seen.read = seen.seen.discarded = 0;
+      chrome.opened[0].emit(7, 'success');
+      await page.manager.waitForTransfer('dl');
+      assert.equal(page.info('dl').state, state, name);
+      assert.deepEqual(seen.seen, state === Completed ? { read: 1, discarded: 0 } : { read: 0, discarded: 1 }, name);
+    }
+  }
+});
+
+test('an unrestricted session still refuses redirects, but not a response without a URL', async () => {
+  for (const [seen, state] of [
+    [response({ url: '' }), Completed],
+    [response({ redirected: true }), Failed],
+    [response({ url: 'https://b.test/file' }), Failed],
+    [response({ type: 'opaque', url: '' }), Failed],
+    [response({ type: 'opaqueredirect', url: '' }), Failed],
+  ]) {
+    const chrome = browser(() => ({ answer: () => seen }));
+    const { manager, info, download } = chrome.page();
+    download('dl');
+    await manager.waitForTransfer('dl');
+    chrome.opened[0].emit(7, 'success');
+    await manager.waitForTransfer('dl');
+    assert.equal(info('dl').state, state);
+  }
+});
+
+test('a transfer keeps the scheme policy it was attached with after its session is gone', async () => {
+  // Request and response agree on http://, so nothing but the captured policy can object.
+  const insecure = response({ url: 'http://a.test/file' });
+  const chrome = browser();
+  const id = encodeFetchId('app', { transferId: 'dl', url: 'http://a.test/file', isUpload: false, destPath: 'f', expectedSha256: null });
+  chrome.regs.set(id, registration(id, { answer: () => insecure }));
+  const { manager } = chrome.page({ schemePolicy: 'HttpsOnly' });
+  await manager.syncBackgroundTransfers(1n);
+  manager.sessions.delete(1n);
+  assert.equal(manager.schemePolicy(1n), 'HttpAndHttps');
+  chrome.regs.get(id).emit(7, 'success');
+  await manager.waitForTransfer('dl');
+  assert.equal(manager.transfers.get('dl').info.state, Failed);
+  assert.deepEqual(insecure.seen, { read: 0, discarded: 1 });
+});
+
+/** A browser that registers a background fetch only once the test lets it. */
+function slowBrowser() {
+  const chrome = browser();
+  const { promise: registered, resolve: register, reject: refuse } = Promise.withResolvers();
+  const { fetch } = chrome.backgroundFetch;
+  chrome.backgroundFetch.fetch = async (...args) => {
+    await registered;
+    return fetch(...args);
+  };
+  return { ...chrome, register, refuse };
+}
+
+test('a transfer cancelled while the browser registers it is aborted and stays cancelled', async () => {
+  const chrome = slowBrowser();
+  const { manager, states, info, download } = chrome.page();
+  download('dl');
+  await settled();
+  manager.cancelTransfer('dl');
+  chrome.register();
+  await manager.waitForTransfer('dl');
+  assert.equal(chrome.opened[0].aborted, true);
+  assert.equal(info('dl').state, Cancelled);
+  chrome.opened[0].emit(7, 'success');
+  await manager.waitForTransfer('dl');
+  assert.deepEqual(states.map((s) => s.state), [Queued, Cancelled]);
+});
+
+test('a transfer cancelled while its response arrives never reads it', async () => {
+  const late = Promise.withResolvers();
+  const seen = response();
+  const chrome = browser(() => ({ answer: () => late.promise }));
+  const { manager, states, download } = chrome.page();
+  download('dl');
+  await manager.waitForTransfer('dl');
+  chrome.opened[0].emit(7, 'success');
+  const settling = manager.waitForTransfer('dl');
+  await settled();
+  manager.cancelTransfer('dl');
+  late.resolve(seen);
+  await settling;
+  assert.deepEqual(seen.seen, { read: 0, discarded: 1 });
+  assert.equal(states.at(-1).state, Cancelled);
+});
+
+test('pausing while the browser registers the download says that it cannot be paused', async () => {
+  const chrome = slowBrowser();
+  const { manager, info, download } = chrome.page();
+  download('dl');
+  await settled();
+  const pauses = [manager.pauseTransfer('dl'), manager.pauseTransfer('dl')];
+  chrome.register();
+  for (const pause of pauses) await assert.rejects(pause, { code: HttpStatus.Unsupported });
+  assert.equal(manager.transfers.get('dl').pausing, false);
+  assert.equal(info('dl').state, Running);
+  chrome.opened[0].emit(7, 'success');
+  await manager.waitForTransfer('dl');
+  assert.equal(info('dl').state, Completed, 'the download goes on');
+  assert.equal(await manager.pauseTransfer('dl'), null);
+});
+
+test('a download that the browser refuses to register can be paused in the foreground', async () => {
+  const chrome = slowBrowser();
+  const fetchImpl = (_url, init) => new Promise((_, reject) => {
+    if (init.signal.aborted) reject(init.signal.reason);
+    init.signal.addEventListener('abort', () => reject(init.signal.reason));
+  });
+  const { manager, info, download } = chrome.page({}, { fetchImpl });
+  download('dl');
+  await settled();
+  const pause = manager.pauseTransfer('dl');
+  chrome.refuse(new TypeError('no permission'));
+  assert.ok((await pause) instanceof Uint8Array);
+  assert.equal(info('dl').state, TransferStateCode.Paused);
+  assert.equal(manager.transfers.get('dl').pausing, false);
+});
+
+test('late events of an ended background fetch never touch the transfer that took over its ID', async () => {
+  for (const [name, late] of [
+    ['progress', (reg) => reg.emit(5)],
+    ['success', (reg) => reg.emit(7, 'success')],
+    ['an abort', (reg) => reg.emit(1, 'failure', 'aborted')],
+    ['a failure', (reg) => reg.emit(1, 'failure', 'fetch-error')],
+  ]) {
+    const chrome = browser((n) => ({ answer: () => new Response(n === 0 ? 'old' : 'new') }));
+    const { manager, states, progress, info, download } = chrome.page();
+    download('same');
+    await manager.waitForTransfer('same');
+    manager.cancelTransfer('same');
+    download('same', { destPath: 'replacement' });
+    await manager.waitForTransfer('same');
+    const before = [states.length, progress.length];
+
+    late(chrome.opened[0]);
+    await settled();
+    assert.deepEqual([states.length, progress.length], before, name);
+    assert.deepEqual([info('same').state, info('same').bytesTransferred], [Running, 0n], name);
+
+    chrome.opened[1].emit(7, 'success');
+    await manager.waitForTransfer('same');
+    assert.equal(info('same').state, Completed, name);
+    assert.equal(DEC.decode(manager.getDownloadedBytes('same')), 'new', name);
+  }
+});
+
+test('a failed background fetch reports nothing more once its ID is used again', async () => {
+  const chrome = browser();
+  const { manager, info, progress, download } = chrome.page();
+  for (const acknowledges of [false, true]) {
+    const [n, before] = [chrome.opened.length, progress.length];
+    download('again');
+    await manager.waitForTransfer('again');
+    chrome.opened[n].emit(0, 'failure', 'fetch-error');
+    await settled();
+    assert.equal(info('again').state, Failed);
+    if (acknowledges) manager.ackBackgroundSession('app');
+    download('again');
+    await manager.waitForTransfer('again');
+    chrome.opened[n].emit(5);
+    chrome.opened[n].emit(7, 'success');
+    await settled();
+    assert.deepEqual([info('again').state, info('again').bytesTransferred, progress.length], [Running, 0n, before]);
+    chrome.opened[n + 1].emit(0, 'failure', 'fetch-error');
+    await settled();
+  }
+});
+
+test('a response that was on its way when its transfer was replaced is dropped', async () => {
+  const late = Promise.withResolvers();
+  const old = response();
+  const chrome = browser((n) => ({ answer: () => (n === 0 ? late.promise : new Response('new')) }));
+  const { manager, info, download } = chrome.page();
+  download('same');
+  await manager.waitForTransfer('same');
+  chrome.opened[0].emit(7, 'success');
+  await settled();
+  manager.cancelTransfer('same');
+  download('same');
+  await manager.waitForTransfer('same');
+  late.resolve(old);
+  await settled();
+  assert.deepEqual(old.seen, { read: 0, discarded: 1 });
+  assert.equal(info('same').state, Running);
+});
+
+test('cancelling a finished background transfer changes nothing', async () => {
+  const chrome = browser();
+  const { manager, states, info, download } = chrome.page();
+  download('dl');
+  await manager.waitForTransfer('dl');
+  chrome.opened[0].emit(7, 'success');
+  await manager.waitForTransfer('dl');
+  manager.cancelTransfer('dl');
+  assert.equal(info('dl').state, Completed);
+  assert.equal(states.at(-1).state, Completed);
+  assert.equal(DEC.decode(manager.getDownloadedBytes('dl')), 'content');
+});

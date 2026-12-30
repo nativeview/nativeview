@@ -4,7 +4,7 @@
  * mapping, and zero-buffering `FormData`/`Blob`/`File` multipart body assembly.
  */
 
-import { HttpStatus, checkedUrl, httpStatusError, redirectMode } from './transport.js';
+import { HttpStatus, checkedUrl, httpStatusError, setFetchModes } from './transport.js';
 export { HttpStatus, httpStatusError, isHttpStatusError, idleTimer, startTimer } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 
@@ -151,22 +151,16 @@ export function resolveRequestBounds(req) {
   if (!Number.isInteger(maxRedirects) || maxRedirects < 0 || maxRedirects > 0xffff_ffff) {
     throw httpStatusError(HttpStatus.InvalidArg, 'invalid redirect limit');
   }
-  // Manual has a response. Follow(0) rejects even the first redirect.
-  const redirect = redirectMode(followRedirects, maxRedirects);
-  return { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, redirect, followRedirects };
+  return { timeoutMs, readTimeoutMs, maxResponseBytes, maxRedirects, followRedirects, countsHops: policy?.tag === 'Follow' };
 }
 
 /**
- * Resolves single-sourced streaming credit, transfer progress throttle, and beacon limits
- * from `NvHttpPolicy` (`[INV:host-policy-single-source]`).
+ * `bytes` in memory that Fetch accepts, which shared memory is not.
+ * @param {Uint8Array} bytes
+ * @returns {Uint8Array<ArrayBuffer>}
  */
-export function resolveStreamAndTransferBounds() {
-  return {
-    progressMinIntervalMs: NvHttpPolicy.progressMinIntervalMs,
-    progressMinBytesDelta: NvHttpPolicy.progressMinBytesDelta,
-    defaultStreamReadCredits: NvHttpPolicy.defaultStreamReadCredits,
-    maxBeaconBytes: NvHttpPolicy.maxBeaconBytes,
-  };
+export function unshared(bytes) {
+  return /** @type {Uint8Array<ArrayBuffer>} */ (bytes.buffer instanceof ArrayBuffer ? bytes : new Uint8Array(bytes));
 }
 
 /** @param {string} value */
@@ -181,18 +175,9 @@ function escapeDispositionParam(value) {
 function normalizePartPayload(source) {
   if (typeof source === 'string') return source;
   if (source instanceof Blob) return source;
-  if (source instanceof Uint8Array) {
-    return /** @type {Uint8Array<ArrayBuffer>} */ (
-      source.buffer instanceof ArrayBuffer ? source : new Uint8Array(source)
-    );
-  }
+  if (source instanceof Uint8Array) return unshared(source);
   if (source && typeof source === 'object' && 'tag' in source) {
-    if (source.tag === 'Bytes') {
-      const v = source.value;
-      return /** @type {Uint8Array<ArrayBuffer>} */ (
-        v.buffer instanceof ArrayBuffer ? v : new Uint8Array(v)
-      );
-    }
+    if (source.tag === 'Bytes') return unshared(source.value);
     if (source.tag === 'File') {
       throw httpStatusError(
         HttpStatus.Unsupported,
@@ -297,11 +282,7 @@ export function buildRequestInit(req, signal) {
           break;
         case 'Bytes':
           if (req.bodySource.value.byteLength > 0) {
-            body = /** @type {Uint8Array<ArrayBuffer>} */ (
-              req.bodySource.value.buffer instanceof ArrayBuffer
-                ? req.bodySource.value
-                : new Uint8Array(req.bodySource.value)
-            );
+            body = unshared(req.bodySource.value);
             requestWireBytes = req.bodySource.value.byteLength;
           }
           break;
@@ -328,16 +309,14 @@ export function buildRequestInit(req, signal) {
         body = req.body;
         requestWireBytes = req.body.size;
       } else if (req.body instanceof Uint8Array && req.body.byteLength > 0) {
-        body = /** @type {Uint8Array<ArrayBuffer>} */ (
-          req.body.buffer instanceof ArrayBuffer ? req.body : new Uint8Array(req.body)
-        );
+        body = unshared(req.body);
         requestWireBytes = req.body.byteLength;
       }
     }
   }
 
   /** @type {RequestInit & { priority?: 'auto' | 'high' | 'low' }} */
-  const init = { method, headers, redirect: bounds.redirect };
+  const init = { method, headers };
   if (signal) init.signal = signal;
   if (body !== undefined) init.body = body;
 
@@ -378,10 +357,13 @@ export function buildRequestInit(req, signal) {
     init.cache = cache;
   }
 
+  const schemePolicy = req.schemePolicy ?? /** @type {const} */ ('HttpAndHttps');
+  setFetchModes(init, { schemePolicy, ...bounds });
   return {
-    targetUrl, method, init, ...bounds, requestWireBytes,
-    schemePolicy: req.schemePolicy ?? /** @type {const} */ ('HttpAndHttps'),
+    targetUrl, method, init, ...bounds, requestWireBytes, schemePolicy,
     maxUrlBytes: NvHttpPolicy.maxUrlBytes,
+    originBoundHeaders: NvHttpPolicy.originBoundHeaders,
+    bodyBoundHeaders: NvHttpPolicy.bodyBoundHeaders,
     streamingUpload: req.bodySource?.tag === 'Stream',
   };
 }

@@ -54,6 +54,11 @@ export interface LoadHttpWasmOptions {
   readonly serviceWorker?: ServiceWorkerContainerLike | null;
   readonly perfImpl?: PerformanceLike | null;
   readonly beaconImpl?: ((url: string, data?: BodyInit | null) => boolean) | null;
+  /**
+   * Sends beacons with `navigator.sendBeacon` where it can express the request: a POST that may
+   * follow every redirect, without headers other than one `Content-Type`, and without `webOptions`.
+   * Unlike `fetch`, it sends the page's cookies to other origins too.
+   */
   readonly preferNavigatorBeacon?: boolean;
 }
 
@@ -461,9 +466,13 @@ export async function loadHttpWasm(
         idPtr: number, idLen: number,
       ): number {
         try {
-          const reader = host.readAt(policyPtr >>> 0, policyLen >>> 0);
-          const redirectPolicy = decodeHttpRedirectPolicyWire(reader);
-          reader.requireEnd();
+          // Nothing is passed for the default policy, which leaves redirects to the browser.
+          let redirectPolicy = null;
+          if (policyLen > 0) {
+            const reader = host.readAt(policyPtr >>> 0, policyLen >>> 0);
+            redirectPolicy = decodeHttpRedirectPolicyWire(reader);
+            reader.requireEnd();
+          }
           transfers.openSession(sessionId, {
             schemePolicy: SCHEME_NAMES[decodeHttpSchemePolicyRaw(scheme)],
             redirectPolicy,

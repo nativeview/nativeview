@@ -6,8 +6,11 @@
  *
  * @typedef {'HttpAndHttps' | 'HttpsOnly' | 'HttpsOrLoopbackHttp'} SchemePolicy
  * @typedef {{
- *   targetUrl: string, init: RequestInit & { duplex?: 'half' }, schemePolicy: SchemePolicy,
- *   followRedirects: boolean, maxRedirects: number, maxUrlBytes: number,
+ *   schemePolicy: SchemePolicy, followRedirects: boolean, maxRedirects: number, countsHops: boolean,
+ * }} RedirectRules `countsHops`: the caller chose `maxRedirects` itself, so it has to be kept exactly.
+ * @typedef {RedirectRules & {
+ *   targetUrl: string, init: RequestInit & { duplex?: 'half' }, maxUrlBytes: number,
+ *   originBoundHeaders: readonly string[], bodyBoundHeaders: readonly string[],
  *   streamingUpload?: boolean, bodyView?: () => Uint8Array<ArrayBuffer>,
  * }} FetchPlan
  */
@@ -90,6 +93,25 @@ function loopback(host, authority) {
 }
 
 /**
+ * Removes blanks from both ends, after a look at the length. A regular expression with `+$` would
+ * take quadratic time for a server's text that has many blanks in the middle.
+ * @param {string | null | undefined} raw
+ * @param {number} maxBytes
+ * @param {boolean} [tabs] Whether tabs are blanks too, as around an HTTP header value.
+ */
+function trimmed(raw, maxBytes, tabs = false) {
+  const value = String(raw ?? '');
+  if (value.length > maxBytes) throw httpStatusError(HttpStatus.InvalidArg, 'the URL is too long');
+  /** @param {number} at */
+  const isBlank = (at) => value.charCodeAt(at) === 0x20 || (tabs && value.charCodeAt(at) === 0x09);
+  let start = 0;
+  let end = value.length;
+  while (start < end && isBlank(start)) start++;
+  while (end > start && isBlank(end - 1)) end--;
+  return value.slice(start, end);
+}
+
+/**
  * Fetch's URL parser repairs malformed HTTP authorities and stray backslashes. Reject these
  * before resolving a Location so the browser and the Rust engine agree on the origin.
  * @param {string} raw
@@ -98,7 +120,7 @@ function loopback(host, authority) {
  * @param {string | null} [base]
  */
 export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base = null) {
-  const value = String(raw ?? '').replace(/^ +| +$/g, '');
+  const value = trimmed(raw, maxBytes);
   if (!value || /[\x00-\x20\x7f\\]/.test(value) || new TextEncoder().encode(value).length > maxBytes) {
     throw httpStatusError(HttpStatus.InvalidArg, 'invalid HTTP URL or length');
   }
@@ -127,56 +149,100 @@ export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base = null) 
   return parsed;
 }
 
-/** @param {boolean} follow @param {number} limit @returns {RequestRedirect} */
-export function redirectMode(follow, limit) {
-  return follow && limit === 0 ? 'error' : 'manual';
+/**
+ * Sets the modes in which Fetch sends `init`, and refuses what it would not send: it reports that
+ * like a network error, and a beacon not at all.
+ *
+ * Browsers hide every hop in manual mode, even one within the origin (Fetch Standard §4.4), so
+ * they can only follow redirects on their own. They may as long as no rule depends on the hops.
+ * @param {RequestInit} init
+ * @param {RedirectRules} rules
+ */
+export function setFetchModes(init, { schemePolicy, followRedirects, countsHops }) {
+  const isUnrestricted = schemePolicy === 'HttpAndHttps';
+  const browserFollows = isUnrestricted && followRedirects && !countsHops;
+  if (init.mode === 'no-cors') {
+    if (!isUnrestricted) {
+      throw httpStatusError(HttpStatus.PermissionDenied, 'no-cors hides redirects from the scheme policy');
+    }
+    if (!browserFollows) {
+      throw httpStatusError(HttpStatus.Unsupported, 'no-cors requests cannot limit or refuse redirects');
+    }
+    if (!NO_CORS_METHODS.has(init.method ?? 'GET')) {
+      throw httpStatusError(HttpStatus.InvalidArg, 'no-cors requests are limited to GET, HEAD and POST');
+    }
+  }
+  // Fetch looks into the cache alone in no other mode.
+  if (init.cache === 'only-if-cached') init.mode = 'same-origin';
+  init.redirect = browserFollows ? 'follow' : 'manual';
 }
 
+const NO_CORS_METHODS = new Set(['GET', 'HEAD', 'POST']);
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
-const ORIGIN_HEADERS = ['authorization', 'cookie', 'proxy-authorization', 'range', 'if-range',
-  'if-none-match', 'if-modified-since', 'if-match', 'if-unmodified-since'];
-const BODY_HEADERS = ['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location'];
 
 /**
- * One manual fetch per visible hop. Even same-origin manual redirects in browsers are filtered
- * (Fetch Standard §4.4). Only runtimes exposing a real status and Location, such as Node, can
- * follow a bounded chain. Retrying in follow mode would send a request before policy validation.
+ * What a redirect means whose target the browser hides.
+ * @param {FetchPlan} plan
+ * @param {number} hop
+ */
+function hiddenRedirect({ schemePolicy, countsHops, maxRedirects }, hop) {
+  if (schemePolicy !== 'HttpAndHttps') {
+    return httpStatusError(HttpStatus.PermissionDenied, 'the browser hides the redirect from the scheme policy');
+  }
+  if (!countsHops) return httpStatusError(HttpStatus.IoError, 'Fetch hid the redirect target');
+  return hop >= maxRedirects
+    ? httpStatusError(HttpStatus.IoError, 'HTTP redirect limit exceeded')
+    : httpStatusError(HttpStatus.Unsupported, 'browsers hide redirects, so they cannot keep to a limit of your own');
+}
+
+/**
+ * Sends the request in the modes that `setFetchModes` chose. Hops that the runtime shows, as Node
+ * does in manual mode, are checked and followed here one at a time.
  * @param {FetchPlan} plan
  * @param {typeof globalThis.fetch} fetchImpl
  * @param {() => void} [onRedirect]
  */
 export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
   const { schemePolicy, maxUrlBytes, maxRedirects, followRedirects } = plan;
-  const restricted = schemePolicy !== 'HttpAndHttps';
-  const hidden = restricted ? HttpStatus.PermissionDenied : HttpStatus.IoError;
+  const hidden = schemePolicy === 'HttpAndHttps' ? HttpStatus.IoError : HttpStatus.PermissionDenied;
   let { targetUrl, init, bodyView } = plan;
+  const browserFollows = init.redirect === 'follow';
   for (let hop = 0; ; hop++) {
     init.signal?.throwIfAborted();
     if (bodyView) init.body = bodyView();
-    const res = await fetchImpl(targetUrl, init);
+    let res;
+    try {
+      res = await fetchImpl(targetUrl, init);
+    } catch (error) {
+      const isMiss = init.cache === 'only-if-cached' && !init.signal?.aborted;
+      throw isMiss ? httpStatusError(HttpStatus.Unsupported, 'the response is not in the cache') : error;
+    }
     let deliver = false;
     try {
       init.signal?.throwIfAborted();
-      // A custom Fetch implementation or a service worker may ignore manual mode. A safe
-      // final URL alone cannot establish what schemes, origins or hop count led to it.
       if (res.url && res.url !== targetUrl) {
-        const actual = checkedUrl(res.url, maxUrlBytes, schemePolicy, null);
-        if (actual.href !== targetUrl) throw httpStatusError(hidden, 'unexpected final URL');
+        const { href } = checkedUrl(res.url, maxUrlBytes, schemePolicy, null);
+        // A custom Fetch implementation or a service worker may ignore manual mode. A safe
+        // final URL alone cannot establish what schemes, origins or hop count led to it.
+        if (href !== targetUrl && !browserFollows) throw httpStatusError(hidden, 'unexpected final URL');
+        targetUrl = href;
       }
-      if (res.redirected) throw httpStatusError(hidden, 'unobservable redirect chain');
+      if (res.redirected && !browserFollows) throw httpStatusError(hidden, 'unobservable redirect chain');
       if (res.type === 'opaqueredirect') {
-        if (restricted || followRedirects) throw httpStatusError(hidden, 'Fetch hid the redirect target');
+        if (followRedirects || schemePolicy !== 'HttpAndHttps') throw hiddenRedirect(plan, hop);
         // Manual, unrestricted only: the browser's status-zero redirect has no exposed headers
         // or body. Preserve the HTTP API's 302 marker. The actual 3xx status is unknowable.
         return { res: new Response(null, { status: 302 }), finalUrl: targetUrl };
       }
+      // The caller of a `no-cors` request asked for a response without status, headers and body.
+      if (res.type === 'opaque' && init.mode === 'no-cors') return { res, finalUrl: targetUrl };
       if (res.type === 'opaque' || !res.status) throw httpStatusError(hidden, 'Fetch hid the response');
       if (!followRedirects || !REDIRECT.has(res.status)) {
         deliver = true;
         return { res, finalUrl: targetUrl };
       }
       if (hop >= maxRedirects) throw httpStatusError(HttpStatus.IoError, 'HTTP redirect limit exceeded');
-      const location = res.headers.get('location')?.replace(/^[ \t]+|[ \t]+$/g, '');
+      const location = trimmed(res.headers.get('location'), maxUrlBytes, true);
       if (!location || /,[\t ]/.test(location)) {
         throw httpStatusError(HttpStatus.Codec, 'missing, empty or multiple redirect Locations');
       }
@@ -192,7 +258,7 @@ export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
         const headers = new Headers(init.headers);
         init = { ...init, headers };
         if (crossOrigin) {
-          for (const name of ORIGIN_HEADERS) headers.delete(name);
+          for (const name of plan.originBoundHeaders) headers.delete(name);
           init.credentials = 'omit';
         }
         if (rewrite) {
@@ -200,7 +266,7 @@ export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
           delete init.body;
           delete init.duplex;
           bodyView = undefined;
-          for (const name of BODY_HEADERS) headers.delete(name);
+          for (const name of plan.bodyBoundHeaders) headers.delete(name);
         }
       }
       targetUrl = next.href;
@@ -299,9 +365,12 @@ export async function fetchBuffered(plan, fetchImpl, ac) {
  * @param {number} readTimeoutMs
  * @param {number} maxResponseBytes
  * @param {number} maxUrlBytes
+ * @param {readonly string[]} originBoundHeaders
+ * @param {readonly string[]} bodyBoundHeaders
  * @param {SchemePolicy} schemePolicy
  * @param {number} maxRedirects
  * @param {boolean} followRedirects
+ * @param {boolean} countsHops
  * @param {RequestCredentials | ''} credentials
  * @param {RequestMode | ''} mode
  * @param {RequestCache | ''} cache
@@ -312,23 +381,13 @@ export async function fetchBuffered(plan, fetchImpl, ac) {
  * @param {(ok: boolean, value: unknown) => void} onDone
  */
 export function nvHttpBrowserFetch(method, url, headerNames, headerValues, memory, ptr, len,
-  timeoutMs, readTimeoutMs, maxResponseBytes, maxUrlBytes, schemePolicy, maxRedirects, followRedirects,
+  timeoutMs, readTimeoutMs, maxResponseBytes, maxUrlBytes, originBoundHeaders, bodyBoundHeaders,
+  schemePolicy, maxRedirects, followRedirects, countsHops,
   credentials, mode, cache, referrerPolicy, integrity, priority, keepalive, onDone) {
   const ac = new AbortController();
   const headers = new Headers();
-  let targetUrl;
-  try {
-    targetUrl = checkedUrl(url, maxUrlBytes, schemePolicy, null).href;
-    headerNames.forEach((name, i) => headers.append(name, headerValues[i] ?? ''));
-  } catch (error) {
-    onDone(false, isHttpStatusError(error) ? error : { code: HttpStatus.InvalidArg });
-    return () => {};
-  }
   /** @type {RequestInit} */
-  const init = {
-    method: method.toUpperCase(), headers, signal: ac.signal, keepalive,
-    redirect: redirectMode(followRedirects, maxRedirects),
-  };
+  const init = { method: method.toUpperCase(), headers, signal: ac.signal, keepalive };
   if (credentials) init.credentials = credentials;
   if (mode) init.mode = mode;
   if (cache) init.cache = cache;
@@ -336,8 +395,16 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, memor
   if (integrity) init.integrity = integrity;
   if (priority) init.priority = priority;
   /** @type {FetchPlan & { timeoutMs: number, readTimeoutMs: number, maxResponseBytes: number }} */
-  const plan = { targetUrl, init, timeoutMs, readTimeoutMs, maxResponseBytes, maxUrlBytes,
-    schemePolicy, followRedirects, maxRedirects };
+  const plan = { targetUrl: '', init, timeoutMs, readTimeoutMs, maxResponseBytes, maxUrlBytes,
+    originBoundHeaders, bodyBoundHeaders, schemePolicy, followRedirects, maxRedirects, countsHops };
+  try {
+    plan.targetUrl = checkedUrl(url, maxUrlBytes, schemePolicy, null).href;
+    headerNames.forEach((name, i) => headers.append(name, headerValues[i] ?? ''));
+    setFetchModes(init, plan);
+  } catch (error) {
+    onDone(false, isHttpStatusError(error) ? error : { code: HttpStatus.InvalidArg });
+    return () => {};
+  }
   if (len && init.method !== 'GET' && init.method !== 'HEAD') {
     plan.bodyView = () => {
       const view = new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0);

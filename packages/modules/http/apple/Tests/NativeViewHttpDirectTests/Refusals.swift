@@ -77,7 +77,7 @@ final class RefusalTests: XCTestCase {
         }
         assertStatus(.permissionDenied) {
             let next = URLRequest(url: URL(string: "http://127.attacker.test/")!)
-            return try RequestRules.redirected(nil, to: next, policy: .httpsOrLoopbackHttp)
+            return try RequestRules.redirected(nil, to: next, status: 302, policy: .httpsOrLoopbackHttp)
         }
     }
 

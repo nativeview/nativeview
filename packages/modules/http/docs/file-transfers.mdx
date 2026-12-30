@@ -107,6 +107,19 @@ Call `ackBackgroundSession` once you have taken note of the results. It also tel
 
 </LangOnly>
 
+<LangOnly lang="typescript">
+
+## Use background transfers in the browser
+
+The browser carries a background transfer if the page has a service worker and the user allows it. Otherwise the transfer runs in the page and ends with it.
+
+- Open the session with the same `backgroundSessionId` after a reload. Its transfers come back with their URL, destination, and checksum.
+- The browser follows redirects without asking. A transfer that was redirected fails afterwards, and the target has then already received a request.
+- The browser would also send every header to that target. A transfer with credentials in `Authorization`, or with a condition such as `If-Match`, therefore stays in the page.
+- A transfer that the browser carries cannot be paused. `pauseTransfer` fails with `Unsupported`, and the transfer goes on.
+
+</LangOnly>
+
 <LangOnly lang="kotlin">
 
 ## Use background downloads on Android

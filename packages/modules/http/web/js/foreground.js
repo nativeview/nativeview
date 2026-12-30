@@ -5,9 +5,9 @@
  * Worker Background Fetch is unavailable.
  */
 
-import { buildRequestInit, startTimer } from './request.js';
-import { fetchWithRedirects } from './transport.js';
-import { extractResourceTimingMetrics } from './metrics.js';
+import { buildRequestInit, idleTimer, startTimer } from './request.js';
+import { cancelQuiet, fetchWithRedirects } from './transport.js';
+import { clockOf, extractResourceTimingMetrics } from './metrics.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import {
   TransferStateCode,
@@ -70,6 +70,20 @@ export async function checksumProblem(cryptoImpl, bytes, expected) {
 }
 
 /**
+ * Ends a transfer that cannot even start. Returns whether it did.
+ * @param {ForegroundRunnerHost} host
+ * @param {TransferEntryState} entry
+ * @param {string} transferId
+ */
+function endsAtOnce(host, entry, transferId) {
+  if (entry.cancelled) host.setState(transferId, TransferStateCode.Cancelled);
+  else if (typeof host.fetchImpl !== 'function') {
+    host.setState(transferId, TransferStateCode.Failed, null, 'fetch is unavailable');
+  } else return false;
+  return true;
+}
+
+/**
  * Executes a foreground resumable download with `Range` / `If-Range`, `206` vs `200` restart,
  * optional SHA-256 verification, and pause/cancel handling.
  * @param {ForegroundRunnerHost} host
@@ -78,17 +92,9 @@ export async function checksumProblem(cryptoImpl, bytes, expected) {
  * @param {AbortController} ac
  */
 export async function runForegroundDownload(host, entry, plan, ac) {
-  if (entry.cancelled) {
-    host.setState(plan.transferId, TransferStateCode.Cancelled);
-    return;
-  }
-  if (typeof host.fetchImpl !== 'function') {
-    host.setState(plan.transferId, TransferStateCode.Failed, null, 'fetch is unavailable');
-    return;
-  }
-
+  if (endsAtOnce(host, entry, plan.transferId)) return;
   const perf = host.perfImpl;
-  const nowPerf = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
+  const nowPerf = clockOf(perf);
   const startMs = nowPerf();
   let etag = plan.priorEtag;
   let lastModified = plan.priorLastModified;
@@ -100,19 +106,10 @@ export async function runForegroundDownload(host, entry, plan, ac) {
   /** @type {number | null} */
   let statusCode = null;
   let finalUrl = plan.url;
-  let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
-
-  timer = startTimer(() => {
-    try { ac.abort('timeout'); } catch { /* ignore */ }
-  }, plan.timeoutMs);
+  const expire = () => ac.abort('timeout');
+  const timer = startTimer(expire, plan.timeoutMs);
   // A server that stops sending must not keep the transfer running forever.
-  let idleTimer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
-  const progressed = () => {
-    if (idleTimer !== null) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => {
-      try { ac.abort('timeout'); } catch { /* ignore */ }
-    }, NvHttpPolicy.transferIdleTimeoutMs);
-  };
+  const idle = idleTimer(expire, NvHttpPolicy.transferIdleTimeoutMs);
 
   const savePaused = () => {
     host.partials.set(plan.partialKey, { chunks, bytesWritten });
@@ -144,20 +141,20 @@ export async function runForegroundDownload(host, entry, plan, ac) {
       ac.signal,
     );
 
-    progressed();
-    const { res, finalUrl: resolved } = await fetchWithRedirects(built, host.fetchImpl, progressed);
+    idle.reset();
+    const { res, finalUrl: resolved } = await fetchWithRedirects(built, host.fetchImpl, idle.reset);
     statusCode = res.status;
     finalUrl = resolved;
 
     if (res.status === 206) {
       const range = parseContentRange(res.headers?.get('content-range'));
       if (range === null || range.start !== bytesWritten) {
-        try { await res.body?.cancel(); } catch { /* ignore */ }
+        cancelQuiet(res.body);
         throw new Error(`HTTP 206 Content-Range does not continue at byte ${bytesWritten}`);
       }
       const answered = res.headers?.get('etag');
       if (plan.priorEtag && answered && answered !== plan.priorEtag) {
-        try { await res.body?.cancel(); } catch { /* ignore */ }
+        cancelQuiet(res.body);
         throw new Error('HTTP 206 belongs to another version of the file');
       }
       totalBytes = range.total;
@@ -173,7 +170,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
         if (Number.isFinite(n) && n >= 0) totalBytes = Math.trunc(n);
       }
     } else if (res.status < 200 || res.status >= 300) {
-      try { await res.body?.cancel(); } catch { /* ignore */ }
+      cancelQuiet(res.body);
       host.setState(plan.transferId, TransferStateCode.Failed, res.status, `HTTP ${res.status}`);
       return;
     }
@@ -189,7 +186,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
           break;
         }
         const { done, value } = await reader.read();
-        progressed();
+        idle.reset();
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         chunks.push(value);
@@ -258,7 +255,7 @@ export async function runForegroundDownload(host, entry, plan, ac) {
     }
   } finally {
     if (timer !== null) clearTimeout(timer);
-    if (idleTimer !== null) clearTimeout(idleTimer);
+    idle.stop();
   }
 }
 
@@ -270,25 +267,14 @@ export async function runForegroundDownload(host, entry, plan, ac) {
  * @param {AbortController} ac
  */
 export async function runForegroundUpload(host, entry, plan, ac) {
-  if (entry.cancelled) {
-    host.setState(plan.transferId, TransferStateCode.Cancelled);
-    return;
-  }
-  if (typeof host.fetchImpl !== 'function') {
-    host.setState(plan.transferId, TransferStateCode.Failed, null, 'fetch is unavailable');
-    return;
-  }
-
+  if (endsAtOnce(host, entry, plan.transferId)) return;
   const perf = host.perfImpl;
-  const nowPerf = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
+  const nowPerf = clockOf(perf);
   const startMs = nowPerf();
 
   host.setState(plan.transferId, TransferStateCode.Running);
   // `fetch` reports no upload progress, so a stalled upload is only bounded by `timeoutMs`.
-  let timer = /** @type {ReturnType<typeof setTimeout> | null} */ (null);
-  timer = startTimer(() => {
-    try { ac.abort('timeout'); } catch { /* ignore */ }
-  }, plan.timeoutMs);
+  const timer = startTimer(() => ac.abort('timeout'), plan.timeoutMs);
 
   try {
     const { res, finalUrl } = await fetchWithRedirects(plan, host.fetchImpl);

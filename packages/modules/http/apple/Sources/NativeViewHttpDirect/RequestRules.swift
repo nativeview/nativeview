@@ -8,11 +8,6 @@ internal func failure(_ status: ModStatus) -> DirectError {
 
 /// URL, header, and redirect rules shared by requests, streams, and transfers.
 internal enum RequestRules {
-    /// Credentials and validators that belong to the origin they were set for.
-    static let originBound: Set<String> = [
-        "authorization", "proxy-authorization", "cookie",
-        "range", "if-range", "if-none-match", "if-modified-since",
-    ]
     /// Set by the engine itself, so that callers cannot smuggle a conflicting value.
     private static let framing: Set<String> = ["host", "connection", "transfer-encoding", "content-length"]
     private static let tokenBytes = Set("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz".utf8)
@@ -176,9 +171,12 @@ internal enum RequestRules {
         if case .follow(let maxHops) = policy { maxHops } else { nil }
     }
 
-    /// The request that follows a redirect. `URLSession` drops credentials even when the origin stays
-    /// the same and keeps validators when it changes; this does neither.
-    static func redirected(_ current: URLRequest?, to next: URLRequest, policy: HttpSchemePolicy) throws -> URLRequest {
+    /// The request that follows a redirect with `status`. `URLSession` drops credentials even when the
+    /// origin stays the same, keeps validators when it changes, and keeps the headers of a body that it
+    /// dropped; this does neither.
+    static func redirected(
+        _ current: URLRequest?, to next: URLRequest, status: Int, policy: HttpSchemePolicy
+    ) throws -> URLRequest {
         guard let url = next.url else { throw failure(.invalidArg) }
         try check(url, policy: policy)
         var request = next
@@ -188,8 +186,13 @@ internal enum RequestRules {
                 request.setValue(current?.value(forHTTPHeaderField: name), forHTTPHeaderField: name)
             }
         } else {
-            for name in originBound { request.setValue(nil, forHTTPHeaderField: name) }
+            for name in NvHttpPolicy.originBoundHeaders { request.setValue(nil, forHTTPHeaderField: name) }
         }
+        if status == 303 || next.httpMethod != current?.httpMethod {
+            for name in NvHttpPolicy.bodyBoundHeaders { request.setValue(nil, forHTTPHeaderField: name) }
+        }
+        // The system makes a GET of it, which would load what nobody asked for.
+        if current?.httpMethod == "HEAD" { request.httpMethod = "HEAD" }
         return request
     }
 

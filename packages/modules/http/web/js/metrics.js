@@ -109,6 +109,14 @@ export function parseNextHopProtocol(proto) {
 }
 
 /**
+ * The clock of the resource timings, or the wall clock where there is none.
+ * @param {PerformanceLike | null | undefined} perf
+ */
+export function clockOf(perf) {
+  return () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
+}
+
+/**
  * Finds the most recent matching `PerformanceResourceTiming` entry for `urls`
  * whose `startTime` falls inside `[startMs - 50, endMs + 100]`.
  * @param {string[]} urls

@@ -26,7 +26,7 @@ pub(crate) struct StreamShared {
 }
 
 pub(crate) struct StreamInbox {
-    pub head: Option<Result<ParsedResponseHead, HttpError>>,
+    pub head: Option<ParsedResponseHead>,
     pub data: VecDeque<u8>,
     pub trailers: Vec<HttpHeader>,
     pub eof: bool,
@@ -70,29 +70,26 @@ impl StreamShared {
         inbox.early_response_closed && inbox.error.is_none()
     }
 
-    pub(crate) fn wait_head(
-        &self,
-        guard: IoGuard<'_>,
-    ) -> Result<(ParsedResponseHead, bool), (HttpError, bool)> {
+    /// Whether the server or the closing connection gave the stream up before processing it.
+    pub(crate) fn was_refused(&self) -> bool {
+        self.inbox
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retryable_unprocessed
+    }
+
+    pub(crate) fn wait_head(&self, guard: IoGuard<'_>) -> Result<ParsedResponseHead, HttpError> {
         let mut idle = guard.idle_clock();
         let mut inbox = self.inbox.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if let Some(res) = inbox.head.take() {
-                let retryable = inbox.retryable_unprocessed;
-                return match res {
-                    Ok(head) => Ok((head, retryable)),
-                    Err(err) => Err((err, retryable)),
-                };
+            if let Some(head) = inbox.head.take() {
+                return Ok(head);
             }
             if let Some(err) = inbox.error.clone() {
-                return Err((err, inbox.retryable_unprocessed));
+                return Err(err);
             }
-            if let Err(err) = guard.check() {
-                return Err((err, false));
-            }
-            if let Err(err) = idle.check() {
-                return Err((err, false));
-            }
+            guard.check()?;
+            idle.check()?;
             let wait = guard
                 .deadline
                 .saturating_duration_since(Instant::now())
@@ -308,8 +305,7 @@ impl Write for H2BodyWriter<'_> {
                 }
             };
             self.conn
-                .send_data(self.stream_id, buf[sent..sent + allowed].to_vec(), false)
-                .map_err(wrap_http_io_err)?;
+                .send_data(self.stream_id, buf[sent..sent + allowed].to_vec(), false);
             sent += allowed;
         }
         Ok(sent)

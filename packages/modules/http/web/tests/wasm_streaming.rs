@@ -13,6 +13,7 @@ use js_sys::Promise;
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
     HttpAsyncBackend, HttpRedirectPolicy, HttpRequest, HttpResponse, SchemePolicy,
+    WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority,
 };
 use nativeview_http_browser::BrowserHttpClient;
 use wasm_bindgen::prelude::*;
@@ -86,6 +87,19 @@ export function install_redirect(location) {
   };
   return { origFetch, origSet: Uint8Array.prototype.set, get setCalls() { return calls; } };
 }
+// Answers like a browser that follows redirects itself. Counts the requests that allow it to.
+export function install_browser(type, status, finalUrl) {
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (_url, init) => {
+    if (init.redirect === 'follow') calls += 1;
+    return {
+      type, status, url: finalUrl, redirected: finalUrl !== '', headers: new Headers(),
+      body: null, arrayBuffer: async () => new ArrayBuffer(0),
+    };
+  };
+  return { origFetch, origSet: Uint8Array.prototype.set, get setCalls() { return calls; } };
+}
 export function next_macrotask() {
   return new Promise((resolve) => setTimeout(resolve, 10));
 }
@@ -98,6 +112,7 @@ extern "C" {
     ) -> JsValue;
     fn restore_mock_fetch_and_read_spy(state: &JsValue) -> u32;
     fn install_redirect(location: &str) -> JsValue;
+    fn install_browser(kind: &str, status: u16, final_url: &str) -> JsValue;
     fn next_macrotask() -> Promise;
 }
 
@@ -184,9 +199,65 @@ async fn wasm_bindgen_counts_hops_checks_scheme_and_replays_bytes() {
             assert_eq!(result, Err(error));
         } else {
             assert_eq!(calls, 2);
-            let response = result.unwrap();
+            let response = result.expect("fetch must succeed");
             assert_eq!(response.final_url, "https://example.com/ok");
             assert_eq!(response.body, [7, 8, 9]);
         }
     }
+}
+
+#[wasm_bindgen_test]
+async fn a_request_without_rules_leaves_redirects_to_the_browser() {
+    const URL: &str = "https://example.com/start";
+    let send = async |policy, req, (kind, status, final_url)| {
+        let client = BrowserHttpClient::with_scheme_policy(policy);
+        let spy = install_browser(kind, status, final_url);
+        let result = run(&client, req).await;
+        let followed = restore_mock_fetch_and_read_spy(&spy);
+        (result.map(|r| (r.status, r.final_url)), followed)
+    };
+    let with_hops = |max_hops| {
+        let mut req = HttpRequest::get(URL);
+        req.redirect_policy_override = Some(HttpRedirectPolicy::Follow { max_hops });
+        req
+    };
+    let without_cors = || {
+        let mut req = HttpRequest::get(URL);
+        req.web_options = Some(WebFetchOptions {
+            credentials: WebCredentialsMode::SameOrigin,
+            mode: WebFetchMode::NoCors,
+            referrer_policy: None,
+            integrity: None,
+            priority: WebFetchPriority::Auto,
+            keepalive: false,
+        });
+        req
+    };
+    let (any, strict) = (SchemePolicy::HttpAndHttps, SchemePolicy::HttpsOnly);
+    let landed = ("cors", 204, "https://other.test/end");
+    let hidden = ("opaqueredirect", 0, "");
+    let opaque = ("opaque", 0, "");
+
+    let followed = Ok((204, "https://other.test/end".to_owned()));
+    assert_eq!(
+        send(any, HttpRequest::get(URL), landed).await,
+        (followed, 1)
+    );
+    let refused = |status| (Err(status), 0);
+    assert_eq!(
+        send(any, with_hops(3), hidden).await,
+        refused(NvModStatus::Unsupported)
+    );
+    assert_eq!(
+        send(strict, HttpRequest::get(URL), hidden).await,
+        refused(NvModStatus::PermissionDenied)
+    );
+    assert_eq!(
+        send(any, without_cors(), opaque).await,
+        (Ok((0, URL.to_owned())), 1)
+    );
+    assert_eq!(
+        send(strict, without_cors(), opaque).await,
+        refused(NvModStatus::PermissionDenied)
+    );
 }

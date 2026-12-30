@@ -244,6 +244,12 @@ final class TestLoopbackServer: @unchecked Sendable {
             return sendResponse(fd: fd, status: status, headers: ["Location": target, "Connection": connHeader], body: [])
         }
 
+        // `/redirect/303` answers with that status and leads to `/download`.
+        if req.path.hasPrefix("/redirect/"), let status = Int(req.path.dropFirst(10)) {
+            let headers = ["Location": "/download", "Connection": connHeader]
+            return sendResponse(fd: fd, status: "\(status) Redirect", headers: headers, body: [])
+        }
+
         switch req.path {
         case "/keepalive":
             let body = Array("ok-\(req.method)-\(req.headers["traceparent"] ?? "none")".utf8)

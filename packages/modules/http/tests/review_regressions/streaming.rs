@@ -258,7 +258,8 @@ fn p0_5_write_stream_chunk_strict_fifo_active_stream_cap_and_credit_timeout() {
     // 2. Bounded active-stream cap (max_inflight=2) and credit-starved stream deadline timeout.
     let stall_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let stall_addr = stall_listener.local_addr().unwrap();
-    let stall_server = thread::spawn(move || {
+    // Nothing waits for this thread: a stream may time out before it has connected.
+    thread::spawn(move || {
         for _ in 0..2 {
             if let Ok((mut s, _)) = stall_listener.accept() {
                 let _ = read_http_req_head(&mut s);
@@ -287,7 +288,6 @@ fn p0_5_write_stream_chunk_strict_fifo_active_stream_cap_and_credit_timeout() {
         cap.wait_closed(s2, Duration::from_secs(3)),
         Some(NvModStatus::IoError)
     );
-    let _ = stall_server.join();
 }
 
 #[test]

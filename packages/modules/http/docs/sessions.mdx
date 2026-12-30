@@ -56,7 +56,7 @@ Pass this configuration to `createSession`. The ID you get back goes into `sendW
 | No cookies | Yes | Yes | Yes | Yes |
 | Cookies shared with web views | Refused | Yes | Names and values only | Yes, those of the page |
 | `userAgent` | Yes | Yes | Yes | Refused |
-| Redirect limit | Yes | Yes | Yes | The browser decides |
+| Redirect limit | Yes | Yes | Yes | [Only the default](#redirects-in-the-browser) |
 
 `HardenedRust` stands for the Rust engine with its address checks, so other engines refuse it. `Platform` means the best engine of the platform, which is the Rust engine unless you passed another one.
 
@@ -65,6 +65,21 @@ Pass this configuration to `createSession`. The ID you get back goes into `sendW
 In the browser, cookies and the cache belong to the page, and all sessions share them. Methods that read or clear them fail with `Unsupported`.
 
 `capabilities` tells you at run time what the current engine can do.
+
+## Redirects in the browser
+
+A browser follows redirects on its own. It does not tell the page where they lead or how many there were, so rules that depend on this end the request at the first redirect.
+
+| Settings | What a redirect does |
+| :--- | :--- |
+| `schemePolicy` is `HttpAndHttps`, and the redirect policy is the default of 5 hops | The browser follows it, up to a limit of its own. The URL it arrived at is in `finalUrl`. |
+| `schemePolicy` is `HttpsOnly` or `HttpsOrLoopbackHttp` | The request fails with `PermissionDenied`, also if the target would be allowed. The target gets no request. |
+| Another number of hops in the session, or any `Follow` in `redirectPolicyOverride` | The request fails with `Unsupported`. With 0 hops it fails with `IoError`, as on other platforms. |
+| `Manual`, or `followRedirects` is off | You get a response with the status `302` and without headers or a body, whatever the actual status was. With a restricted `schemePolicy` the request fails with `PermissionDenied`. |
+
+When a redirect leads to another origin, the browser removes `Authorization` and passes on your other headers.
+
+A request with the mode `NoCors` in `webOptions` works only with the settings of the first row. Otherwise it fails before it is sent, because the browser would not report a redirect. Its response always has the status `0`, no headers, and no body.
 
 ## Proxies
 

@@ -10,13 +10,13 @@ use nativeview_abi::NvModStatus;
 use nativeview_abi::codec::{ByteWriter, NvEncode};
 
 use crate::error::http_error_to_status;
-use crate::policy::MAX_URL_BYTES;
+use crate::policy::{MAX_REDIRECTS, MAX_URL_BYTES};
 use crate::spec::{
     AuthChallengeDecision, DownloadRequest, HttpBodySource, HttpCapabilities, HttpCookie,
     HttpCookieMode, HttpEngine, HttpHeader, HttpHybrid, HttpNetworkConstraints, HttpProxyConfig,
-    HttpRequest, HttpResponse, HttpSessionConfig, HttpSsrfPolicy, HttpTlsVersion,
-    HttpTracePropagation, HttpTransferMode, ResumeTransferRequest, TransferInfo, UploadRequest,
-    WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority,
+    HttpRedirectPolicy, HttpRequest, HttpResponse, HttpSessionConfig, HttpSsrfPolicy,
+    HttpTlsVersion, HttpTracePropagation, HttpTransferMode, ResumeTransferRequest, TransferInfo,
+    UploadRequest, WebCredentialsMode, WebFetchMode, WebFetchOptions, WebFetchPriority,
 };
 use crate::ssrf::validate_scheme_for_host;
 use crate::url::{parse_url, validate_header_name, validate_header_value};
@@ -195,6 +195,15 @@ fn check_transfer(
     Ok(())
 }
 
+/// The redirect policy that a session chose itself. A browser hides the hops of a redirect, so it
+/// can only follow one where nobody counts them, and the default must not look like a choice.
+fn chosen_redirects(config: &HttpSessionConfig) -> Option<&HttpRedirectPolicy> {
+    let default = HttpRedirectPolicy::Follow {
+        max_hops: MAX_REDIRECTS,
+    };
+    Some(&config.redirect_policy).filter(|policy| **policy != default)
+}
+
 fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest, NvModStatus> {
     if req.connect_timeout_ms != 0 {
         // `fetch` does not tell connecting from waiting.
@@ -209,7 +218,7 @@ fn prepare_request(session_id: u64, mut req: HttpRequest) -> Result<HttpRequest,
     }
     if let Some(cfg) = config {
         if req.follow_redirects && req.redirect_policy_override.is_none() {
-            req.redirect_policy_override = Some(cfg.redirect_policy.clone());
+            req.redirect_policy_override = chosen_redirects(&cfg).cloned();
         }
         if req.cache_policy_override.is_none() {
             req.cache_policy_override = Some(cfg.cache.policy);
@@ -314,8 +323,8 @@ impl HttpHybrid for WasmFetchHttpService {
         validate_headers(&config.default_headers)?;
         let id = next_id();
         let omits_credentials = config.cookies.mode == HttpCookieMode::Disabled;
-        let policy = encode_wire(&config.redirect_policy)?;
-        let policy = policy.as_slice();
+        let policy = chosen_redirects(&config).map(encode_wire).transpose()?;
+        let policy = policy.as_ref().map_or(&[][..], ByteWriter::as_slice);
         let background_id = config.background_session_id.as_deref().unwrap_or_default();
         let bytes = background_id.as_bytes();
         // SAFETY: Host synchronously reads `ptr..len`.
@@ -436,7 +445,11 @@ impl HttpHybrid for WasmFetchHttpService {
 
     fn send_beacon(&mut self, session_id: u64, req: HttpRequest) -> Result<bool, NvModStatus> {
         req.validate_beacon()?;
-        let wire = encode_wire(&prepare_request(session_id, req)?)?;
+        let own_cache_policy = req.cache_policy_override;
+        let mut req = prepare_request(session_id, req)?;
+        // Nobody reads the answer, so the session's cache has no part in it.
+        req.cache_policy_override = own_cache_policy;
+        let wire = encode_wire(&req)?;
         let bytes = wire.as_slice();
         // SAFETY: Host reads `ptr..len` synchronously (`1` = true, `0` = false, `< 0` = error).
         let rc = unsafe { send_beacon(slice_ptr(bytes), bytes.len()) };

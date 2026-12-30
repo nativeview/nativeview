@@ -8,9 +8,10 @@ use std::rc::Rc;
 use js_sys::{Array, Function, Reflect, Uint8Array};
 use nativeview_abi::NvModStatus;
 use nativeview_http::{
-    DEFAULT_TIMEOUT_MS, HttpBodySource, HttpCachePolicy, HttpDoneFn, HttpHeader,
-    HttpRedirectPolicy, HttpRequest, HttpResponse, MAX_REDIRECTS, MAX_RESPONSE_BYTES,
-    MAX_URL_BYTES, SchemePolicy, WebCredentialsMode, WebFetchMode, WebFetchPriority,
+    BODY_BOUND_HEADERS, DEFAULT_TIMEOUT_MS, HttpBodySource, HttpCachePolicy, HttpDoneFn,
+    HttpHeader, HttpRedirectPolicy, HttpRequest, HttpResponse, MAX_REDIRECTS, MAX_RESPONSE_BYTES,
+    MAX_URL_BYTES, ORIGIN_BOUND_HEADERS, SchemePolicy, WebCredentialsMode, WebFetchMode,
+    WebFetchPriority,
 };
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
@@ -33,9 +34,12 @@ extern "C" {
         read_timeout_ms: u32,
         max_bytes: u32,
         max_url_bytes: u32,
+        origin_bound_headers: &Array,
+        body_bound_headers: &Array,
         scheme_policy: &str,
         max_redirects: u32,
         follow_redirects: bool,
+        counts_hops: bool,
         credentials: &str,
         mode: &str,
         cache: &str,
@@ -50,6 +54,12 @@ extern "C" {
 thread_local! {
     static NEXT_REQ_ID: RefCell<u64> = const { RefCell::new(1) };
     static ABORTS: RefCell<HashMap<u64, Function>> = RefCell::new(HashMap::new());
+    static ORIGIN_BOUND: Array = strings(&ORIGIN_BOUND_HEADERS);
+    static BODY_BOUND: Array = strings(&BODY_BOUND_HEADERS);
+}
+
+fn strings(values: &[&str]) -> Array {
+    values.iter().copied().map(JsValue::from_str).collect()
 }
 
 /// Browser `globalThis.fetch` [`FetchDriver`] for `wasm32`.
@@ -171,9 +181,12 @@ impl FetchDriver for BrowserFetchDriver {
             req.read_timeout_ms,
             max_bytes,
             MAX_URL_BYTES,
+            &ORIGIN_BOUND.with(Clone::clone),
+            &BODY_BOUND.with(Clone::clone),
             scheme,
             limit.unwrap_or_default(),
             limit.is_some(),
+            req.redirect_policy_override.is_some(),
             credentials,
             mode,
             cache,
@@ -210,10 +223,8 @@ fn decode_ok_response(val: JsValue) -> Result<HttpResponse, NvModStatus> {
         return Err(NvModStatus::Codec);
     }
     let status_f64 = arr.get(0).as_f64().ok_or(NvModStatus::Codec)?;
-    if !status_f64.is_finite()
-        || !(100.0..=599.0).contains(&status_f64)
-        || status_f64.fract() != 0.0
-    {
+    // A `no-cors` response has the status 0.
+    if status_f64 != 0.0 && (!(100.0..=599.0).contains(&status_f64) || status_f64.fract() != 0.0) {
         return Err(NvModStatus::Codec);
     }
     let status = status_f64 as u16;

@@ -377,6 +377,7 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
     let addr = listener.local_addr().expect("addr");
     let release_stall = Arc::new(AtomicBool::new(false));
     let release_srv = Arc::clone(&release_stall);
+    let (stalled_tx, stalled_rx) = mpsc::channel();
     let server = thread::spawn(move || {
         for _ in 0..2 {
             let Ok((mut stream, _)) = listener.accept() else {
@@ -389,6 +390,7 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
                 .and_then(|l| l.split_whitespace().nth(1))
                 .unwrap_or("/");
             if path == "/stall" {
+                let _ = stalled_tx.send(());
                 while !release_srv.load(Ordering::Relaxed) {
                     thread::sleep(Duration::from_millis(15));
                 }
@@ -464,7 +466,6 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
     let (cancel_tx, cancel_rx) = mpsc::channel();
     let mut slow_req = HttpRequest::get(format!("http://{addr}/stall"));
     slow_req.timeout_ms = 30_000;
-    let t0 = Instant::now();
     let req_id = wire_client
         .send(
             slow_req,
@@ -473,7 +474,10 @@ fn direct_http_engine_roundtrip_wire_bridge_and_cooperative_cancellation() {
             }),
         )
         .expect("cancellable request id");
-    thread::sleep(Duration::from_millis(40));
+    stalled_rx
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the request reaches the server");
+    let t0 = Instant::now();
     HttpAsyncBackend::cancel(&wire_client, req_id);
     let cancel_res = cancel_rx
         .recv_timeout(Duration::from_secs(3))

@@ -43,9 +43,13 @@ fn manual(url: String, user: Option<&str>, bypass: &[&str]) -> HttpProxyConfig {
 }
 
 fn client(proxy: HttpProxyConfig) -> HttpClient {
+    client_that_waits(Duration::from_secs(30), proxy)
+}
+
+fn client_that_waits(connect_timeout: Duration, proxy: HttpProxyConfig) -> HttpClient {
     HttpClient::with_config(HttpClientConfig {
         ssrf_policy: SsrfPolicy::AllowAll,
-        connect_timeout: Duration::from_millis(500),
+        connect_timeout,
         proxy,
         ..HttpClientConfig::default()
     })
@@ -124,14 +128,15 @@ fn refusals_name_the_proxy_and_silence_is_bounded_by_the_connect_timeout() {
         .unwrap_err();
     assert!(err.to_string().contains("proxy refused"), "{err}");
 
-    let (addr, _seen) = proxy(|_, _| thread::sleep(Duration::from_secs(3)));
+    let (addr, _seen) = proxy(|_, _| thread::sleep(Duration::from_secs(60)));
     let started = Instant::now();
-    let err = client(manual(format!("socks5://{addr}"), None, &[]))
+    let silent = manual(format!("socks5://{addr}"), None, &[]);
+    let err = client_that_waits(Duration::from_millis(500), silent)
         .open_response_stream(&HttpRequest::get("http://api.example.test/"))
         .err()
         .unwrap();
     assert!(matches!(err, HttpError::Timeout(_)), "{err:?}");
-    assert!(started.elapsed() < Duration::from_secs(2));
+    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]

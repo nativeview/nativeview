@@ -102,7 +102,9 @@ internal class TransferDelegate: NSObject, URLSessionDownloadDelegate, URLSessio
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        completionHandler(transfers.find(task)?.redirect(from: task.currentRequest, to: request, rules: rules))
+        completionHandler(transfers.find(task)?.redirect(
+            from: task.currentRequest, to: request, status: response.statusCode, rules: rules
+        ))
     }
 
     // MARK: - End

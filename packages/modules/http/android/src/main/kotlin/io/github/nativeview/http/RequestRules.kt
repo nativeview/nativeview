@@ -15,12 +15,6 @@ import java.security.SecureRandom
 
 /** Validation and header rules shared by requests, streams, and transfers. */
 internal object RequestRules {
-    /** Credentials and validators that belong to the origin they were set for. */
-    private val originBound = setOf(
-        "authorization", "proxy-authorization", "cookie",
-        "range", "if-range", "if-none-match", "if-modified-since",
-    )
-    private val bodyBound = setOf("content-type", "content-length", "content-encoding", "content-language")
     private val idempotent = setOf("GET", "HEAD", "PUT", "DELETE", "OPTIONS", "TRACE", "PROPFIND", "REPORT")
     private val random = SecureRandom()
 
@@ -93,9 +87,12 @@ internal object RequestRules {
 
     fun List<HttpHeader>.has(name: String) = any { it.name.equals(name, ignoreCase = true) }
 
-    fun withoutOriginBound(headers: List<HttpHeader>) = headers.filterNot { it.name.lowercase() in originBound }
+    fun withoutOriginBound(headers: List<HttpHeader>) = without(headers, NvHttpPolicy.ORIGIN_BOUND_HEADERS)
 
-    fun withoutBodyHeaders(headers: List<HttpHeader>) = headers.filterNot { it.name.lowercase() in bodyBound }
+    fun withoutBodyHeaders(headers: List<HttpHeader>) = without(headers, NvHttpPolicy.BODY_BOUND_HEADERS)
+
+    private fun without(headers: List<HttpHeader>, names: List<String>) =
+        headers.filterNot { it.name.lowercase() in names }
 
     fun isIdempotent(method: String) = method.uppercase() in idempotent
 

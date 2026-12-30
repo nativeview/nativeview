@@ -415,3 +415,49 @@ test('WASM fetch uses session scheme and redirect settings with request override
     loaded.dispose();
   }
 });
+
+test('a WASM session with the default redirect policy leaves redirects and beacons to the browser', { skip: !existsSync(wasmPath) }, async () => {
+  const modes: Array<RequestRedirect | undefined> = [];
+  const beacons: string[] = [];
+  const loaded = await loadHttpWasm(readFileSync(wasmPath), null, async (_url, init) => {
+    modes.push(init?.redirect);
+    return new Response('ok');
+  }, { preferNavigatorBeacon: true, beaconImpl: (url) => { beacons.push(url); return true; } });
+  const http = loaded.client;
+  const url = 'https://a.test/start';
+  const sent = async (session: bigint, options: Partial<HttpRequest> = {}) => {
+    modes.length = 0;
+    await http.sendWithSession(session, request(url, options));
+    return modes[0];
+  };
+  try {
+    const session = { ...accountSession, defaultHeaders: [] };
+    const open = http.createSession(session);
+    assert.equal(await sent(0n), 'follow');
+    assert.equal(await sent(open), 'follow');
+    // A limit given with the request is the caller's own, even when it equals the default.
+    assert.equal(await sent(open, { redirectPolicyOverride: { tag: 'Follow', maxHops: 5 } }), 'manual');
+    const limited = http.createSession({ ...session, redirectPolicy: { tag: 'Follow', maxHops: 4 } });
+    assert.equal(await sent(limited), 'manual');
+    const strict = http.createSession({ ...session, schemePolicy: HttpSchemePolicy.HttpsOnly });
+    assert.equal(await sent(strict), 'manual');
+
+    const ping = (options: Partial<HttpRequest> = {}) =>
+      request(url, { method: HttpMethod.Post, body: new Uint8Array([1]), ...options });
+    modes.length = 0;
+    // The session has a cache policy, which means nothing for an answer that nobody reads.
+    for (const id of [0n, open]) assert.equal(http.sendBeacon(id, ping()), true);
+    assert.deepEqual([beacons, modes], [[url, url], []]);
+    // `navigator.sendBeacon` cannot keep to any of these.
+    const tagged = http.createSession(accountSession);
+    for (const [id, options] of [
+      [limited, {}], [strict, {}], [tagged, {}],
+      [open, { followRedirects: false }], [open, { cachePolicyOverride: HttpCachePolicy.NoStore }],
+    ] as const) {
+      assert.equal(http.sendBeacon(id, ping(options)), true);
+    }
+    assert.deepEqual([beacons.length, modes], [2, ['manual', 'manual', 'follow', 'manual', 'follow']]);
+  } finally {
+    loaded.dispose();
+  }
+});

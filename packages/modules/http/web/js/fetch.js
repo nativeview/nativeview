@@ -5,30 +5,10 @@
 
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { cancelQuiet, fetchBuffered } from './transport.js';
-import { extractResourceTimingMetrics } from './metrics.js';
-import {
-  HttpStatus,
-  buildMultipartBody,
-  buildRequestInit,
-  httpStatusError,
-  isHttpStatusError,
-  resolveMethod,
-  resolveRequestBounds,
-  resolveStreamAndTransferBounds,
-  validateBrowserUrl,
-} from './request.js';
+import { clockOf, extractResourceTimingMetrics } from './metrics.js';
+import { HttpStatus, buildRequestInit, httpStatusError, unshared } from './request.js';
 
-export {
-  HttpStatus,
-  buildMultipartBody,
-  buildRequestInit,
-  httpStatusError,
-  isHttpStatusError,
-  resolveMethod,
-  resolveRequestBounds,
-  resolveStreamAndTransferBounds,
-  validateBrowserUrl,
-};
+export * from './request.js';
 
 /**
  * @typedef {import('./request.js').HttpHeader} HttpHeader
@@ -87,127 +67,79 @@ function extractBeaconBytes(req) {
       `HTTP beacon payload (${raw.byteLength}) exceeds limit (${NvHttpPolicy.maxBeaconBytes})`,
     );
   }
-  return /** @type {Uint8Array<ArrayBuffer>} */ (
-    raw.buffer instanceof ArrayBuffer ? raw : new Uint8Array(raw)
+  return unshared(raw);
+}
+
+/**
+ * Whether `navigator.sendBeacon` sends the same as `fetch` with this `init`. It only knows a URL, a
+ * body and its type, and it follows every redirect.
+ * @param {BrowserHttpRequest} req
+ * @param {RequestInit} init
+ */
+function fitsNavigatorBeacon(req, init) {
+  const headers = req.headers ?? [];
+  const web = req.webOptions;
+  return (
+    init.method === 'POST' &&
+    init.redirect === 'follow' &&
+    headers.length <= 1 &&
+    headers.every((h) => h.name.toLowerCase() === 'content-type') &&
+    req.cachePolicyOverride == null &&
+    web?.credentials === undefined &&
+    web?.mode === undefined &&
+    web?.cache === undefined &&
+    web?.priority === undefined &&
+    !web?.integrity &&
+    !web?.referrerPolicy
   );
 }
 
 /**
- * Dispatches a lifecycle-safe browser beacon bounded by `NvHttpPolicy.maxBeaconBytes`.
+ * Sends a request of at most `NvHttpPolicy.maxBeaconBytes` that outlives the page, and does not
+ * wait for the answer. Returns whether the browser accepted it.
  *
- * Uses `fetch(..., { keepalive: true })` with `navigator.sendBeacon` fallback for header-free POST.
- * Also supports the legacy 4-arg positional `(rawUrl, body, contentType, beaconImpl)` form.
- *
- * @param {string | BrowserHttpRequest} reqOrUrl
- * @param {Uint8Array | null | {
+ * It uses `fetch` with `keepalive`. `navigator.sendBeacon` takes over when `fetch` is missing or
+ * fails at once, or first with `preferNavigatorBeacon`, for requests that it can express.
+ * @param {BrowserHttpRequest} req
+ * @param {{
  *   fetchImpl?: typeof globalThis.fetch | null,
  *   beaconImpl?: ((url: string, data?: BodyInit | null) => boolean) | null,
  *   preferNavigatorBeacon?: boolean,
- * }} [bodyOrOpts]
- * @param {string} [contentType]
- * @param {((url: string, data?: BodyInit | null) => boolean) | null} [legacyBeaconImpl]
+ * }} [opts]
  * @returns {boolean}
  */
-export function sendBrowserBeacon(reqOrUrl, bodyOrOpts, contentType, legacyBeaconImpl) {
-  if (typeof reqOrUrl === 'string') {
-    const targetUrl = validateBrowserUrl(reqOrUrl);
-    const bytes = bodyOrOpts instanceof Uint8Array ? new Uint8Array(bodyOrOpts) : new Uint8Array(0);
-    if (bytes.byteLength > NvHttpPolicy.maxBeaconBytes) {
-      throw httpStatusError(
-        HttpStatus.InvalidArg,
-        `HTTP beacon payload (${bytes.byteLength}) exceeds limit (${NvHttpPolicy.maxBeaconBytes})`,
-      );
-    }
-    const fn =
-      typeof legacyBeaconImpl === 'function'
-        ? legacyBeaconImpl
-        : typeof globalThis.navigator?.sendBeacon === 'function'
-          ? globalThis.navigator.sendBeacon.bind(globalThis.navigator)
-          : null;
-    if (fn) {
-      const payload =
-        typeof Blob === 'function' && contentType ? new Blob([bytes], { type: contentType }) : bytes;
-      return Boolean(fn(targetUrl, payload));
-    }
-    if (typeof globalThis.fetch === 'function') {
-      /** @type {RequestInit} */
-      const init = { method: 'POST', keepalive: true, redirect: 'manual' };
-      if (bytes.byteLength > 0) init.body = bytes;
-      if (contentType) init.headers = { 'content-type': contentType };
-      void Promise.resolve(globalThis.fetch(targetUrl, init)).then((res) => cancelQuiet(res?.body), () => {});
-      return true;
-    }
-    throw httpStatusError(HttpStatus.Unsupported, 'neither navigator.sendBeacon nor fetch is available');
-  }
-
-  const opts = bodyOrOpts && !(bodyOrOpts instanceof Uint8Array) ? bodyOrOpts : {};
-  const bytes = extractBeaconBytes(reqOrUrl);
+export function sendBrowserBeacon(req, opts = {}) {
+  const bytes = extractBeaconBytes(req);
   const built = buildRequestInit({
-    ...reqOrUrl,
-    method: reqOrUrl.method ?? 'POST',
+    ...req,
+    method: req.method ?? 'POST',
     body: null,
     bodySource: bytes.byteLength > 0 ? { tag: 'Bytes', value: bytes } : { tag: 'Empty' },
-    webOptions: { ...(reqOrUrl.webOptions ?? {}), keepalive: true },
+    webOptions: { ...(req.webOptions ?? {}), keepalive: true },
   });
 
-  const hdrs = Array.isArray(reqOrUrl.headers) ? reqOrUrl.headers : [];
-  const headerFreePost =
-    built.method === 'POST' &&
-    hdrs.length <= 1 &&
-    hdrs.every((h) => h.name.toLowerCase() === 'content-type') &&
-    built.schemePolicy === 'HttpAndHttps' &&
-    reqOrUrl.redirectPolicyOverride == null &&
-    reqOrUrl.followRedirects === undefined &&
-    reqOrUrl.cachePolicyOverride == null &&
-    reqOrUrl.webOptions?.credentials === undefined &&
-    reqOrUrl.webOptions?.cache === undefined &&
-    reqOrUrl.webOptions?.priority === undefined &&
-    !reqOrUrl.webOptions?.integrity &&
-    !reqOrUrl.webOptions?.referrerPolicy &&
-    reqOrUrl.webOptions?.mode === undefined;
-
-  const beaconFn =
-    typeof opts.beaconImpl === 'function'
-      ? opts.beaconImpl
-      : opts.beaconImpl === null
-        ? null
-        : typeof globalThis.navigator?.sendBeacon === 'function'
-          ? globalThis.navigator.sendBeacon.bind(globalThis.navigator)
-          : null;
-  const fetchFn =
-    typeof opts.fetchImpl === 'function'
-      ? opts.fetchImpl
-      : opts.fetchImpl === null
-        ? null
-        : typeof globalThis.fetch === 'function'
-          ? globalThis.fetch
-          : null;
-
+  const { navigator } = globalThis;
+  const beaconFn = opts.beaconImpl === undefined ? navigator?.sendBeacon?.bind(navigator) : opts.beaconImpl;
+  const fetchFn = opts.fetchImpl === undefined ? globalThis.fetch : opts.fetchImpl;
   const tryNavigatorBeacon = () => {
-    if (!beaconFn || !headerFreePost) return null;
-    const ct = hdrs.find((h) => h.name.toLowerCase() === 'content-type')?.value;
+    if (!beaconFn || !fitsNavigatorBeacon(req, built.init)) return null;
+    const ct = req.headers?.[0]?.value;
     const payload = typeof Blob === 'function' && ct ? new Blob([bytes], { type: ct }) : bytes;
     return Boolean(beaconFn(built.targetUrl, payload));
   };
 
-  if (opts.preferNavigatorBeacon) {
+  if (opts.preferNavigatorBeacon || !fetchFn) {
     const sent = tryNavigatorBeacon();
     if (sent !== null) return sent;
   }
-
   if (fetchFn) {
     try {
       void Promise.resolve(fetchFn(built.targetUrl, built.init)).then((res) => cancelQuiet(res?.body), () => {});
       return true;
     } catch {
-      const fallback = tryNavigatorBeacon();
-      if (fallback !== null) return fallback;
-      return false;
+      return tryNavigatorBeacon() ?? false;
     }
   }
-
-  const fallback = tryNavigatorBeacon();
-  if (fallback !== null) return fallback;
   throw httpStatusError(HttpStatus.Unsupported, 'neither fetch(keepalive) nor navigator.sendBeacon is available');
 }
 
@@ -229,7 +161,7 @@ export function sendBrowserHttp(req, fetchImpl = globalThis.fetch, perfImpl = un
   const promise = (async () => {
     const plan = buildRequestInit(req, ac.signal);
     const perf = perfImpl === undefined ? globalThis.performance : perfImpl;
-    const now = () => (typeof perf?.now === 'function' ? perf.now() : Date.now());
+    const now = clockOf(perf);
     const startMs = now();
     const { res, finalUrl, chunks, total } = await fetchBuffered(plan, fetchImpl, ac);
     let body = chunks.length === 1 && chunks[0] ? chunks[0] : new Uint8Array(0);
