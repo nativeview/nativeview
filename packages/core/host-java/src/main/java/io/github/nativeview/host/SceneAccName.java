@@ -87,13 +87,14 @@ public final class SceneAccName {
     }
 
     private static String decodeLabelledByBuf(ByteBuffer buf) {
-        if (buf == null || buf.remaining() < 16) return "";
+        if (buf == null || buf.remaining() < 20) return "";
         final ByteBuffer le = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN);
         final int nControls = le.getInt();
         final int nLabelled = le.getInt();
         final int nDescribed = le.getInt();
         final int nActive = le.getInt();
-        if (nControls < 0 || nLabelled <= 0 || nDescribed < 0 || nActive < 0) return "";
+        final int nOwns = le.getInt();
+        if (nControls < 0 || nLabelled <= 0 || nDescribed < 0 || nActive < 0 || nOwns < 0) return "";
         final long start = (long) le.position() + nControls;
         if (start + nLabelled > le.limit()) return "";
         final byte[] bytes = new byte[nLabelled];

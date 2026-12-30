@@ -1,7 +1,7 @@
 /**
  * The kitchen-sink deals in a `CollectionView`, in real Chrome: selecting, editing, undoing, copying and pasting with
  * the pointer and the keyboard, sorting from a header, a menu that has the keys, a calendar near the edge of the window,
- * a list on a phone with a swipe, and 10,000 x 50 cells that show the right record while the wheel turns.
+ * the rows that screen readers get, a list on a phone with a swipe, and 10,000 x 50 cells that show the right record while the wheel turns.
  */
 
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
@@ -43,6 +43,7 @@ export async function runCollectionSuite(ctx) {
   await sortFromHeader(ctx);
   await menuWithKeys(ctx);
   await calendarAtTheEdge(ctx);
+  await rowsForScreenReaders(ctx);
   await listOnPhone(ctx);
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
@@ -182,6 +183,35 @@ async function calendarAtTheEdge({ cdp, evalJs, waitForCondition, clickElement, 
   }
   await setViewport(cdp, size.width, size.height, false);
   console.log("    PASS Collection table: a calendar opens where there is room for it");
+}
+
+/** What Chrome tells screen readers: a table has rows, and these have cells. */
+async function rowsForScreenReaders({ cdp, waitForCondition }) {
+  await waitForCondition(cdp, "A table with groups", () => document.querySelector('[data-testid="ks-deals-grid"]')?.getAttribute("role") === "treegrid");
+  await cdp.send("Accessibility.enable");
+  try {
+    const { nodes } = await cdp.send("Accessibility.getFullAXTree");
+    const byId = new Map(nodes.map((node) => [node.nodeId, node]));
+    const role = (node) => node.role?.value;
+    const property = (node, name) => node.properties?.find((p) => p.name === name)?.value?.value;
+    // Nodes without a meaning of their own can lie between a row and its cells.
+    const below = (node) => (node.childIds ?? []).map((id) => byId.get(id)).filter(Boolean)
+      .flatMap((child) => (child.ignored || ["generic", "none"].includes(role(child)) ? below(child) : [child]));
+    const grid = nodes.find((node) => role(node) === "treegrid");
+    expect(grid?.name?.value === "Deals", "there is a table with a name", grid);
+    const rows = below(grid).filter((node) => role(node) === "row");
+    const cells = rows.map((row) => below(row).map(role));
+    expect(rows.length >= 8, "it has rows", rows.length);
+    expect(cells[0].length >= 5 && cells[0].every((cell) => cell === "columnheader"), "the first has the headers", cells[0]);
+    expect(cells.slice(1).every((row) => row[0] === "rowheader" && row.length >= 5), "every other begins with a name", cells);
+    const levels = rows.map((row) => property(row, "level"));
+    expect(levels[1] === 1 && levels[2] === 2, "a row says on which level it is", levels);
+    const loose = nodes.filter((node) => ["gridcell", "rowheader", "columnheader"].includes(role(node)) && !node.ignored).length;
+    expect(loose === cells.flat().length, "no cell is outside of a row", { loose, inRows: cells.flat().length });
+  } finally {
+    await cdp.send("Accessibility.disable");
+  }
+  console.log("    PASS Collection table: screen readers get rows with cells");
 }
 
 async function listOnPhone({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {

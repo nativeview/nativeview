@@ -68,6 +68,7 @@ fn every_accessibility_attr_emits_identically_in_visitor_and_ssr() {
                 labelled_by: "heading-1".into(),
                 described_by: "hint-1".into(),
                 active_descendant: "opt-3".into(),
+                owns: "opt-3 opt-4".into(),
             }),
         );
         // `start` / `reversed` exist only on an ordered list, never next to the widget attributes.
@@ -128,6 +129,7 @@ fn every_accessibility_attr_emits_identically_in_visitor_and_ssr() {
         ("aria-labelledby", "heading-1"),
         ("aria-describedby", "hint-1"),
         ("aria-activedescendant", "opt-3"),
+        ("aria-owns", "opt-3 opt-4"),
         ("start", "5"),
         ("reversed", ""),
     ];
@@ -317,9 +319,7 @@ fn disabled_capture_is_excluded_and_accessibility_escaping_clearing_and_root_mat
             Accessibility::RELATIONS,
             Some(&AriaRelations {
                 controls: "p&1\"<x>".into(),
-                labelled_by: String::new(),
-                described_by: String::new(),
-                active_descendant: String::new(),
+                ..AriaRelations::default()
             }),
         );
 

@@ -179,10 +179,9 @@ fn focusable_presentation_hidden_idref_targets_and_visibility_override() {
         tx.edit::<TextContent>(hidden_desc).text("This cannot be undone.");
 
         let rels = AriaRelations {
-            controls: String::new(),
             labelled_by: "dlg-title".to_owned(),
             described_by: "dlg-desc".to_owned(),
-            active_descendant: String::new(),
+            ..AriaRelations::default()
         };
         let ref_btn = tx.create();
         tx.edit::<Accessibility>(ref_btn)

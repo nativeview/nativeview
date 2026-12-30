@@ -23,7 +23,7 @@ const ABSENT: u64 = 0;
 const UNKNOWN: u64 = 1;
 
 const ARIA_N: usize = ALL_ACCESSIBILITY_ATTRS.len();
-const _: () = assert!(ARIA_N <= 32, "ARIA presence masks are u32");
+const _: () = assert!(ARIA_N < 64, "ARIA presence masks are u64");
 const NO_ARIA: u32 = u32::MAX;
 
 /// Whether a plugin owns attribute `name` on the element (`setAttribute` lowercases HTML names).
@@ -153,13 +153,13 @@ impl Row {
 /// One row's per-attribute ARIA keys and the mask of those that may be on the element.
 #[derive(Clone, Copy)]
 struct AriaKeys {
-    present: u32,
+    present: u64,
     keys: [u64; ARIA_N],
 }
 
 impl AriaKeys {
     const fn filled(key: u64) -> Self {
-        Self { present: if key == ABSENT { 0 } else { ((1u64 << ARIA_N) - 1) as u32 }, keys: [key; ARIA_N] }
+        Self { present: if key == ABSENT { 0 } else { (1u64 << ARIA_N) - 1 }, keys: [key; ARIA_N] }
     }
 
     /// Stores `key` for attribute `idx`; the previous key.
@@ -506,7 +506,7 @@ impl DomShadow {
     }
 
     /// The ARIA attributes of `id` that may be on the element (known present or unknown).
-    pub(crate) fn aria_present(&self, id: NodeId) -> u32 {
+    pub(crate) fn aria_present(&self, id: NodeId) -> u64 {
         let Some(row) = self.get(id).filter(|r| r.aria != NO_ARIA) else {
             return 0;
         };

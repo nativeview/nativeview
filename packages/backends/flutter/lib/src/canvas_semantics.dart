@@ -368,11 +368,11 @@ final class _Collector {
     final relId = a11y!.resource(ar, AccessibilityTable.relations);
     if (relId == 0) return '';
     final bytes = res.payload(relId, expectedKind: AccessibilityTable.relationsResourceKind);
-    if (bytes == null || bytes.length < 16) return '';
+    if (bytes == null || bytes.length < 20) return '';
     final bd = ByteData.sublistView(bytes);
     final nControls = bd.getUint32(0, Endian.little);
     final nLabelled = bd.getUint32(4, Endian.little);
-    final start = 16 + nControls;
+    final start = 20 + nControls;
     if (nLabelled == 0 || start + nLabelled > bytes.length) return '';
     final idrefs = utf8.decode(bytes.sublist(start, start + nLabelled), allowMalformed: true).trim();
     if (idrefs.isEmpty) return '';

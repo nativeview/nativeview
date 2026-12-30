@@ -449,7 +449,7 @@ void test_host_session_counter() {
 }
 
 void test_resource_codecs() {
-  const AriaRelations rel{"ctrl", "lbl", "desc", "act"};
+  const AriaRelations rel{"ctrl", "lbl", "desc", "act", "cell-1 cell-2"};
   const std::vector<uint8_t> enc_rel = encode_aria_relations(rel);
   const auto dec_rel = decode_aria_relations(enc_rel);
   CHECK(dec_rel && *dec_rel == rel);

@@ -55,8 +55,9 @@ fn all_aria_roles_map_exhaustively_and_deterministically() {
         (AriaRole::Meter, Role::Meter),
         (AriaRole::Tree, Role::Tree),
         (AriaRole::TreeItem, Role::TreeItem),
+        (AriaRole::TreeGrid, Role::TreeGrid),
     ];
-    assert_eq!(all_roles.len(), 52);
+    assert_eq!(all_roles.len(), 53);
     for (aria, expected) in all_roles {
         assert_eq!(aria_role_to_accesskit(aria), expected);
     }
@@ -67,7 +68,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
     use nativeview_engine::semantics::resolve_semantic_role;
 
     // Explicit expectations: (`accesskit::Role` emitted, ARIA role seen by semantic queries).
-    let explicit: [(AriaRole, Role, Option<AriaRole>); 52] = [
+    let explicit: [(AriaRole, Role, Option<AriaRole>); 53] = [
         (AriaRole::Button, Role::Button, Some(AriaRole::Button)),
         (AriaRole::Link, Role::Link, Some(AriaRole::Link)),
         (AriaRole::Heading, Role::Heading, Some(AriaRole::Heading)),
@@ -120,6 +121,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         (AriaRole::Meter, Role::Meter, Some(AriaRole::Meter)),
         (AriaRole::Tree, Role::Tree, Some(AriaRole::Tree)),
         (AriaRole::TreeItem, Role::TreeItem, Some(AriaRole::TreeItem)),
+        (AriaRole::TreeGrid, Role::TreeGrid, Some(AriaRole::TreeGrid)),
     ];
     let text_box = Some(AriaRole::TextBox);
     let input_kinds = [
@@ -220,7 +222,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         tx.set_children(NodeId::ROOT, &children);
         tx.commit_into(&mut changes);
     }
-    assert_eq!(cases.len(), 52 + 9 + 11);
+    assert_eq!(cases.len(), 53 + 9 + 11);
 
     assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT), Role::Window);
     assert_eq!(resolve_semantic_role(&store, NodeId::ROOT), None);
@@ -288,6 +290,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
                 labelled_by: "vol-label".into(),
                 described_by: "vol-desc".into(),
                 active_descendant: "vol-label".into(),
+                owns: "vol-desc vol-label".into(),
             }));
         tx.edit::<Interaction>(slider).focusable(true);
 
@@ -405,6 +408,7 @@ fn full_tree_emits_aria_attrs_relations_password_masking_and_omits_hidden_subtre
     assert_eq!(sl.described_by(), &[bridge.encode_store_node_id(desc_node)]);
     assert_eq!(sl.controls(), &[bridge.encode_store_node_id(desc_node)]);
     assert_eq!(sl.active_descendant(), Some(bridge.encode_store_node_id(label_node)));
+    assert_eq!(sl.owns(), &[desc_node, label_node].map(|node| bridge.encode_store_node_id(node)));
     assert!(sl.supports_action(Action::Increment));
     assert!(sl.supports_action(Action::Decrement));
 

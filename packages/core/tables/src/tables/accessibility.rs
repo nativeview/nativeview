@@ -113,17 +113,19 @@ pub enum AriaRole {
     Tree = 50,
     /// Item inside a [`AriaRole::Tree`] (`role="treeitem"`).
     TreeItem = 51,
+    /// [`AriaRole::Grid`] whose rows open and close (`role="treegrid"`).
+    TreeGrid = 52,
 }
 
 impl AriaRole {
-    const ARIA_STRS: [&'static str; 52] = [
+    const ARIA_STRS: [&'static str; 53] = [
         "button", "link", "heading", "text", "img", "textbox", "searchbox", "region", "checkbox",
         "switch", "radio", "slider", "tab", "tablist", "tabpanel", "dialog", "alertdialog",
         "alert", "status", "tooltip", "navigation", "main", "article", "complementary", "banner",
         "contentinfo", "form", "region", "group", "list", "listitem", "listbox", "option", "menu",
         "menuitem", "separator", "presentation", "table", "row", "cell", "columnheader",
         "rowheader", "code", "codeblock", "progressbar", "combobox", "grid", "gridcell",
-        "radiogroup", "meter", "tree", "treeitem",
+        "radiogroup", "meter", "tree", "treeitem", "treegrid",
     ];
 
     /// Canonical WAI-ARIA role token.
@@ -196,6 +198,7 @@ impl AriaRole {
             ("meter", AriaRole::Meter),
             ("tree", AriaRole::Tree),
             ("treeitem", AriaRole::TreeItem),
+            ("treegrid", AriaRole::TreeGrid),
         ];
         TABLE
             .iter()
@@ -477,7 +480,8 @@ pub struct Accessibility {
     /// Optional `aria-valuemax`.
     #[effect(semantics)]
     pub value_max: Option<f32>,
-    /// ID-reference relations (`aria-controls`, `aria-labelledby`, `aria-describedby`, `aria-activedescendant`).
+    /// ID-reference relations (`aria-controls`, `aria-labelledby`, `aria-describedby`, `aria-activedescendant`,
+    /// `aria-owns`).
     #[effect(semantics)]
     pub relations: Res<AriaRelations>,
 }

@@ -428,6 +428,7 @@ fn aria_relations_exclude_detached_and_ancestor_hidden_debug_ids() {
                 described_by: "hidden-a11y-id".into(),
                 controls: "hidden-disp-id".into(),
                 active_descendant: "detached-id".into(),
+                owns: "hidden-disp-id detached-id".into(),
             }));
 
         tx.set_children(NodeId::ROOT, &[hidden_a11y, hidden_disp, vis, tgt]);
@@ -443,6 +444,7 @@ fn aria_relations_exclude_detached_and_ancestor_hidden_debug_ids() {
     assert_eq!(t.labelled_by(), &[bridge.encode_store_node_id(visible_dup)]);
     assert!(t.described_by().is_empty());
     assert!(t.controls().is_empty());
+    assert!(t.owns().is_empty());
     assert_eq!(t.active_descendant(), None);
 }
 

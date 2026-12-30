@@ -17,6 +17,7 @@ use crate::view::engine::types::{
     step_clock,
 };
 use crate::view::grid2d::controller::Grid2DControllerConfig;
+use crate::view::grid2d::rows::Rows;
 use crate::view::rendering::RowContent;
 use crate::view::slot::{Slot, SlotBinding, SlotSet, set_if_changed};
 use crate::view::hold::PlacedSpan;
@@ -67,6 +68,11 @@ pub(crate) struct Band {
 impl Band {
     fn new(capacity: usize) -> Self {
         Self { cells: Vec::with_capacity(capacity), slots: SlotSet::new(capacity) }
+    }
+
+    /// The cells and their slots.
+    pub(crate) fn placed(&self) -> impl Iterator<Item = (CellCoord, SlotId)> + '_ {
+        self.slots.active().iter().zip(&self.cells).map(|(slot, cell)| (cell.coord, slot.slot_id))
     }
 }
 
@@ -123,6 +129,8 @@ pub(crate) struct Grid2DEngine {
     pub body_buf: Vec<PlacedCell>,
     pub frozen_buf: Vec<PlacedCell>,
     pub bands: [Band; 4],
+    /// The rows, where somebody asks for them.
+    pub rows: Option<Rows>,
     /// A host scroll is running (cleared when it settles).
     pub scrolling: bool,
     row_content: RowContent,
@@ -163,6 +171,7 @@ impl Grid2DEngine {
                 Band::new(32),
                 Band::new(8),
             ],
+            rows: None,
             scrolling: false,
             row_content: config.row_content,
             last_window: VisibleWindow2D::default(),
@@ -427,6 +436,10 @@ impl Grid2DEngine {
             );
         }
 
+        if let Some(rows) = &mut self.rows {
+            rows.assign(&self.bands, self.scrolling);
+        }
+
         let next_cmd = if emit_scroll_cmd || clamped {
             self.req_seq = advance_scroll_seq(self.req_seq);
             self.emitted_scroll.record(
@@ -523,6 +536,9 @@ impl Grid2DEngine {
                 self.sync_band(&self.bands[i]);
                 set_if_changed(signals.occupied[i], !self.bands[i].cells.is_empty());
                 sync_signal_vec(signals.slot_orders[i], self.bands[i].slots.order());
+            }
+            if let Some(rows) = &mut self.rows {
+                rows.show();
             }
         });
     }

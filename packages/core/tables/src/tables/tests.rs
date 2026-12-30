@@ -222,6 +222,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
         .value_now(Some(42.0))
         .relations(Some(&AriaRelations {
             controls: "panel-1".into(),
+            owns: "cell-1 cell-2".into(),
             ..Default::default()
         }));
     tx.edit::<DebugId>(n).test_id("submit-btn").id("btn-1");
@@ -365,6 +366,7 @@ fn core_tables_roundtrip_through_nv02_wire() {
         rel.to_owned(),
         AriaRelations {
             controls: "panel-1".into(),
+            owns: "cell-1 cell-2".into(),
             ..Default::default()
         }
     );

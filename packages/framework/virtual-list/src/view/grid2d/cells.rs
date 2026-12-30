@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
+use nativeview_accessibility::{AriaTableIndex, TableSemantics};
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
@@ -17,6 +18,7 @@ use crate::recycle::SlotId;
 use crate::view::aria::AriaConfig;
 use crate::view::grid2d::controller::VirtualGrid2DController;
 use crate::view::grid2d::engine::{CellBand, CellSignals};
+use crate::view::grid2d::rows::CellSlot;
 use crate::view::measure::{LayoutMark, measured};
 use crate::view::recycled::RecycledCell;
 use crate::view::slot::{SlotBinding, SlotContent};
@@ -36,6 +38,8 @@ pub(crate) struct CellRenderContext {
     pub local_selected: LocalSignal<Option<CellCoord>>,
     pub on_select_cell: Option<Callback<CellCoord>>,
     pub on_row_measured: Option<Callback<(usize, f32)>>,
+    /// Rows name their cells, so these need ids.
+    pub has_rows: bool,
 }
 
 pub(crate) fn build_cell_band(
@@ -50,7 +54,12 @@ pub(crate) fn build_cell_band(
         let slot = ctx.ctrl.initial_cell(band, id);
         ctx.ctrl.register_cell(band, id, slot);
         on_cleanup(move || ctx.ctrl.unregister_cell(band, id));
-        build_cell(band, slot, ctx, &aria, base_id.as_ref())
+        let name = base_id.as_ref().filter(|_| ctx.has_rows).map(|base| {
+            let mut name = String::new();
+            CellSlot { band, id }.write_name(base, &mut name);
+            name
+        });
+        build_cell(band, slot, ctx, &aria, base_id.as_ref(), name)
     })
     .into_any_view()
 }
@@ -61,6 +70,7 @@ fn build_cell(
     ctx: CellRenderContext,
     aria: &AriaConfig,
     base_id: Option<&Arc<str>>,
+    name: Option<String>,
 ) -> AnyView {
     let measures = move |cell: CellCoord| {
         (ctx.auto_measure_rows && cell.row >= ctx.auto_measure_from_row, ctx.auto_measure_cols)
@@ -95,6 +105,9 @@ fn build_cell(
     };
 
     let mut node = Node::new();
+    if let Some(name) = name {
+        node = node.debug_id(name);
+    }
     // Recycled content names itself: its slot says nothing about which cell it shows.
     if let Some(base) = base_id.cloned().filter(|_| ctx.render_recycled_cell.is_none()) {
         node = node.test_id(move || {
@@ -419,6 +432,17 @@ fn build_cell_aria(
             });
         }
         mods.push(aria);
+        // Only some of all cells are there, so each one says which it is.
+        if matches!(item_role, AriaRole::GridCell | AriaRole::ColumnHeader | AriaRole::RowHeader) {
+            mods.push(table_effect(
+                move || binding.presented().map_or((0, 0), |cell| (cell.row + 1, cell.col + 1)),
+                |tx, node, (row, col): &(usize, usize)| {
+                    tx.edit::<TableSemantics>(node)
+                        .row_index(AriaTableIndex(*row as u32))
+                        .col_index(AriaTableIndex(*col as u32));
+                },
+            ));
+        }
     }
     if let Some(sel) = selected_sig {
         mods.push(table_effect(

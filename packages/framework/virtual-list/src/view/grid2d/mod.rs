@@ -4,20 +4,22 @@
 mod cells;
 pub mod controller;
 mod engine;
+mod rows;
 
 pub use controller::{Grid2DControllerConfig, VirtualGrid2DController};
 
 use std::sync::Arc;
 
 use nativeview_abi::InteractionEvent;
+use nativeview_accessibility::TableSemantics;
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, create_effect, untrack};
-use nativeview_style::TypedStyle;
+use nativeview_style::{PlatformKind, TypedStyle};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
-    Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
+    AriaRole, Interaction, Overflow, OverflowAnchor, Position, Scroll, ScrollAxes,
 };
 use nativeview_view::{
-    AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
+    AnyView, AriaProps, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
     on_dispatch_batch_end, table_effect,
 };
 
@@ -147,9 +149,15 @@ pub fn VirtualGrid2D(
     /// Fired with `(row, measured_height_px)` when auto-measurement records a new row height.
     #[prop(optional, strip_option, into)]
     on_row_measured: Option<Callback<(usize, f32)>>,
-    /// Optional WAI-ARIA configuration (`AriaConfig::grid(...)` for `grid`/`gridcell`).
+    /// Optional WAI-ARIA configuration (`AriaConfig::grid(...)` for `grid`/`gridcell`). With grid cells, the grid
+    /// also says how many rows and columns there are and which one a cell is in. In browsers, the cells of a row
+    /// belong to a `row`, as long as the grid has a `test_id`: the row finds its cells by their ids.
     #[prop(default)]
     aria: AriaConfig,
+    /// For a grid whose `render_recycled_cell` gives the cells their roles itself: gives it rows in browsers too, and
+    /// says what a row is beyond its number, such as its level.
+    #[prop(optional, strip_option, into)]
+    row_semantics: Option<Callback<ReadSignal<Option<usize>>, AriaProps>>,
     /// Optional `test_id` applied to the scroll container and sub-elements.
     #[prop(default)]
     test_id: OptTextProp,
@@ -251,6 +259,10 @@ pub fn VirtualGrid2D(
     let selected_read: Option<ReadSignal<Option<CellCoord>>> =
         selection_enabled.then(|| local_selected.read_only());
 
+    let has_cells = aria.item_role == Some(AriaRole::GridCell);
+    let has_rows =
+        base_id.is_some() && PlatformKind::runtime().is_web() && (has_cells || row_semantics.is_some());
+
     let ctx = CellRenderContext {
         ctrl,
         render_cell,
@@ -264,6 +276,7 @@ pub fn VirtualGrid2D(
         local_selected,
         on_select_cell,
         on_row_measured,
+        has_rows,
     };
 
     let body_cells = build_cell_band(
@@ -314,6 +327,14 @@ pub fn VirtualGrid2D(
     }
     if let Some(container_aria) = build_container_aria(&aria, Axis::Vertical) {
         scroll_node = scroll_node.aria(container_aria);
+    }
+    if has_cells {
+        scroll_node = scroll_node.with(table_effect(
+            move || (signals.row_count.get(), signals.col_count.get()),
+            |tx, node, (rows, columns): &(usize, usize)| {
+                tx.edit::<TableSemantics>(node).row_count(*rows as u32).col_count(*columns as u32);
+            },
+        ));
     }
     if selection_enabled && keyboard_navigation {
         scroll_node = scroll_node.with(table_effect(
@@ -437,7 +458,8 @@ pub fn VirtualGrid2D(
             }
         });
     }
-    scroll_node = scroll_node.child((canvas, ctx.measure.map(LayoutMark::node)));
+    let rows = base_id.clone().filter(|_| has_rows).map(|base| rows::rows(ctrl, base, row_semantics));
+    scroll_node = scroll_node.child((canvas, rows, ctx.measure.map(LayoutMark::node)));
 
     let frozen_overlays = build_frozen_overlays(ctx, &aria, base_id.clone());
 

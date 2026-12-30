@@ -121,9 +121,11 @@ struct AriaRelations {
   std::string_view labelled_by;
   std::string_view described_by;
   std::string_view active_descendant;
+  std::string_view owns = {};
 
   [[nodiscard]] constexpr bool empty() const noexcept {
-    return controls.empty() && labelled_by.empty() && described_by.empty() && active_descendant.empty();
+    return controls.empty() && labelled_by.empty() && described_by.empty() && active_descendant.empty() &&
+           owns.empty();
   }
   friend bool operator==(const AriaRelations&, const AriaRelations&) noexcept = default;
 };
@@ -136,9 +138,11 @@ struct AriaRelations {
   const auto n_labelled = r.count(kMaxString);
   const auto n_described = r.count(kMaxString);
   const auto n_active = r.count(kMaxString);
-  if (!n_controls || !n_labelled || !n_described || !n_active) return std::nullopt;
+  const auto n_owns = r.count(kMaxString);
+  if (!n_controls || !n_labelled || !n_described || !n_active || !n_owns) return std::nullopt;
   const size_t total = static_cast<size_t>(*n_controls) + static_cast<size_t>(*n_labelled) +
-                       static_cast<size_t>(*n_described) + static_cast<size_t>(*n_active);
+                       static_cast<size_t>(*n_described) + static_cast<size_t>(*n_active) +
+                       static_cast<size_t>(*n_owns);
   const size_t padded = (total + 3u) & ~size_t{3u};
   const auto raw = r.take(padded);
   if (!raw || !r.done()) return std::nullopt;
@@ -155,7 +159,8 @@ struct AriaRelations {
   };
   AriaRelations rel;
   if (!slice(*n_controls, rel.controls) || !slice(*n_labelled, rel.labelled_by) ||
-      !slice(*n_described, rel.described_by) || !slice(*n_active, rel.active_descendant)) {
+      !slice(*n_described, rel.described_by) || !slice(*n_active, rel.active_descendant) ||
+      !slice(*n_owns, rel.owns)) {
     return std::nullopt;
   }
   return rel;
@@ -167,7 +172,9 @@ struct AriaRelations {
   append_u32_le(out, static_cast<uint32_t>(rel.labelled_by.size()));
   append_u32_le(out, static_cast<uint32_t>(rel.described_by.size()));
   append_u32_le(out, static_cast<uint32_t>(rel.active_descendant.size()));
-  for (const std::string_view s : {rel.controls, rel.labelled_by, rel.described_by, rel.active_descendant}) {
+  append_u32_le(out, static_cast<uint32_t>(rel.owns.size()));
+  for (const std::string_view s :
+       {rel.controls, rel.labelled_by, rel.described_by, rel.active_descendant, rel.owns}) {
     out.insert(out.end(), s.begin(), s.end());
   }
   detail::pad4(out);

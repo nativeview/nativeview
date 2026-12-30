@@ -458,8 +458,8 @@ class NvGenericA11ySemanticsComposeTest {
     fun keyShortcutsAndComputedAccessibleNamesProjectInCompose() {
         fun encodeAriaRelations(labelledBy: String): ByteArray {
             val lby = labelledBy.toByteArray(Charsets.UTF_8)
-            val buf = java.nio.ByteBuffer.allocate(16 + lby.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            buf.putInt(0).putInt(lby.size).putInt(0).putInt(0)
+            val buf = java.nio.ByteBuffer.allocate(20 + lby.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0).putInt(lby.size).putInt(0).putInt(0).putInt(0)
             buf.put(lby)
             return buf.array()
         }
@@ -520,8 +520,8 @@ class NvGenericA11ySemanticsComposeTest {
         fun encodeRelations(labelledBy: String, describedBy: String): ByteArray {
             val l = labelledBy.toByteArray(Charsets.UTF_8)
             val d = describedBy.toByteArray(Charsets.UTF_8)
-            val buf = java.nio.ByteBuffer.allocate(16 + l.size + d.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            buf.putInt(0).putInt(l.size).putInt(d.size).putInt(0).put(l).put(d)
+            val buf = java.nio.ByteBuffer.allocate(20 + l.size + d.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0).putInt(l.size).putInt(d.size).putInt(0).putInt(0).put(l).put(d)
             return buf.array()
         }
 

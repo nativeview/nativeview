@@ -73,7 +73,8 @@ QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept {
     case NV_ARIA_ROLE_SEPARATOR: return QAccessible::Separator;
     case NV_ARIA_ROLE_PRESENTATION: return QAccessible::NoRole;
     case NV_ARIA_ROLE_TABLE:
-    case NV_ARIA_ROLE_GRID: return QAccessible::Table;
+    case NV_ARIA_ROLE_GRID:
+    case NV_ARIA_ROLE_TREE_GRID: return QAccessible::Table;
     case NV_ARIA_ROLE_ROW: return QAccessible::Row;
     case NV_ARIA_ROLE_CELL:
     case NV_ARIA_ROLE_GRID_CELL: return QAccessible::Cell;

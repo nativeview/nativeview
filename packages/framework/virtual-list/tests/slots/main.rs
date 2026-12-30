@@ -8,5 +8,6 @@ mod grid;
 mod hold;
 mod placeholder;
 mod replaced;
+mod rows;
 mod stale;
 mod support;

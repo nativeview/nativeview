@@ -422,6 +422,15 @@ pub(crate) fn build_a11y_node(
                     && let Some(txt) = collect_hidden_idrefs_text_into(store, described_by, hidden_id_map, inline_stack, inline_text_buf)
                 { node.set_description(txt); hash_str(&mut h, 10, txt); }
             }
+            let owns = rel.owns();
+            if !owns.is_empty() {
+                resolve_id_refs(owns, id_map, epoch, rel_scratch);
+                if !rel_scratch.is_empty() {
+                    node.set_owns(rel_scratch.as_slice());
+                    h.write(&[29]);
+                    for r in rel_scratch.iter() { hash_u64(&mut h, r.0); }
+                }
+            }
             let active_desc = rel.active_descendant();
             if !active_desc.is_empty() && let Some(&target) = id_map.get(active_desc.trim()) {
                 let ak_id = encode_store_node_id(epoch, target);

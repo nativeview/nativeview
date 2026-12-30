@@ -360,7 +360,7 @@ void test_pair_transport_and_aria_relations() {
 
   // `AriaRelations` resource kind matches generated `nv.res.aria_relations` hash.
   CHECK(kAriaRelationsKind.value == 0xDD7E5F9FA1B2B481ULL);
-  const AriaRelations src{"panel-1", "lbl-a lbl-b", "desc-1", "opt-2"};
+  const AriaRelations src{"panel-1", "lbl-a lbl-b", "desc-1", "opt-2", "opt-1 opt-2"};
   const std::vector<uint8_t> encoded = encode_aria_relations(src);
   CHECK((encoded.size() & 3u) == 0u);
   const std::optional<AriaRelations> decoded = decode_aria_relations(encoded);
@@ -372,7 +372,7 @@ void test_pair_transport_and_aria_relations() {
   // Reject unaligned bytes, non-zero padding, truncated payload, trailing bytes, and bad UTF-8.
   CHECK(!decode_aria_relations(std::span<const uint8_t>(encoded.data(), encoded.size() - 1u)).has_value());
   std::vector<uint8_t> bad_pad = encode_aria_relations(AriaRelations{"a", "", "", ""});
-  CHECK(bad_pad.size() == 20u);
+  CHECK(bad_pad.size() == 24u);
   bad_pad.back() = 1u;
   CHECK(!decode_aria_relations(bad_pad).has_value());
   std::vector<uint8_t> trailing = encoded;

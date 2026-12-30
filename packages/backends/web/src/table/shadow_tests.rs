@@ -162,7 +162,7 @@ fn plugin_writes_invalidate_and_releases_queue_a_core_resync() {
     assert_eq!(s.class(A, "c"), AttrWrite::Set);
     assert!(!s.aria_attr(A, label_idx, Some("x")));
     s.invalidate_attr(A, "ARIA-BUSY");
-    assert_eq!(s.aria_present(A), (1u32 << label_idx) | (1u32 << busy_idx));
+    assert_eq!(s.aria_present(A), (1u64 << label_idx) | (1u64 << busy_idx));
     assert!(s.take_resync().is_empty());
     s.release_attr(A, "data-slot");
     s.release_attr(A, "Data-Slot");
@@ -235,7 +235,7 @@ fn adopted_seeded_skips_matching_and_absent_attrs_while_removing_stale_ones() {
     let label_idx = aria_idx("aria-label");
     let role_idx = aria_idx("role");
     let busy_idx = aria_idx("aria-busy");
-    assert_eq!(s.aria_present(A), (1u32 << label_idx) | (1u32 << role_idx));
+    assert_eq!(s.aria_present(A), (1u64 << label_idx) | (1u64 << role_idx));
     assert!(!s.aria_attr(A, label_idx, Some("Hero")));
     assert!(!s.aria_attr(A, busy_idx, None));
     assert!(s.aria_attr(A, role_idx, None));
@@ -327,28 +327,26 @@ fn sync_data_attrs_sets_updates_and_removes_stale_custom_data_attributes() {
 }
 
 #[test]
-fn thirty_second_aria_attribute_mask_does_not_overflow_or_panic() {
-    assert_eq!(ALL_ACCESSIBILITY_ATTRS.len(), 32);
-    // `AriaKeys::filled(UNKNOWN)` must produce a full 32-bit mask without shifting u32 overflow.
+fn the_mask_has_a_bit_for_every_aria_attribute() {
+    let count = ALL_ACCESSIBILITY_ATTRS.len();
     let filled = super::AriaKeys::filled(UNKNOWN);
-    assert_eq!(filled.present, u32::MAX);
+    assert_eq!(filled.present.count_ones() as usize, count);
     let empty = super::AriaKeys::filled(ABSENT);
     assert_eq!(empty.present, 0);
 
     let mut s = shadow();
     s.created(A, s.tag_key(None, "button"));
     let rev_idx = aria_idx("reversed");
-    assert_eq!(rev_idx, 31, "reversed occupies the 32nd bit (index 31)");
+    assert_eq!(rev_idx, count - 1, "the last one");
     assert!(s.aria_attr(A, rev_idx, Some("")));
-    assert_eq!(s.aria_present(A), 1u32 << 31);
+    assert_eq!(s.aria_present(A), 1u64 << rev_idx);
     assert!(!s.aria_attr(A, rev_idx, Some("")));
     assert!(s.aria_attr(A, rev_idx, None));
     assert_eq!(s.aria_present(A), 0);
 
     let ks_idx = aria_idx("aria-keyshortcuts");
-    assert_eq!(ks_idx, 22, "aria-keyshortcuts occupies index 22");
     assert!(s.aria_attr(A, ks_idx, Some("Control+K")));
-    assert_eq!(s.aria_present(A), 1u32 << 22);
+    assert_eq!(s.aria_present(A), 1u64 << ks_idx);
     assert!(!s.aria_attr(A, ks_idx, Some("Control+K")));
     assert!(s.aria_attr(A, ks_idx, None));
     assert_eq!(s.aria_present(A), 0);

@@ -15,7 +15,7 @@ use nativeview_virtual_list::RecycledCell;
 use super::boxes::{cell_box, has_line_behind};
 use super::marks::Marks;
 use super::pointer::{Grip, hovers};
-use super::{HEADER_ROWS, Sheet, counted};
+use super::{HEADER_ROWS, Sheet, counted, has_rows};
 use crate::components::collection::act::act;
 use crate::components::collection::parts as shared;
 use crate::components::collection::{Phrase, cell};
@@ -101,7 +101,7 @@ pub(super) fn cell(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
                 })
                 .level(move || {
                     let depth = place.with(|place| place.as_ref().map_or(0, |place| place.depth));
-                    (is_first && depth > 0).then(|| u8::try_from(depth + 1).unwrap_or(u8::MAX))
+                    (is_first && depth > 0 && !has_rows()).then(|| u8::try_from(depth + 1).unwrap_or(u8::MAX))
                 }),
         )
         .with(counted(slot))

@@ -126,7 +126,7 @@ impl<V: IndexedView> DoubleEndedIterator for IndexedViewIter<V> {
 // ---------------------------------------------------------------------------------------------
 
 /// ARIA ID-reference relations (`aria-controls`, `aria-labelledby`, `aria-describedby`,
-/// `aria-activedescendant`). Empty strings are omitted on emission.
+/// `aria-activedescendant`, `aria-owns`). Empty strings are omitted on emission.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AriaRelations {
     /// Space-separated IDs of elements controlled by this node (`aria-controls`).
@@ -137,9 +137,11 @@ pub struct AriaRelations {
     pub described_by: String,
     /// ID of the currently active descendant within a composite widget (`aria-activedescendant`).
     pub active_descendant: String,
+    /// Space-separated IDs of elements that belong into this node, wherever they are (`aria-owns`).
+    pub owns: String,
 }
 
-/// Zero-copy borrowed view over flat [`AriaRelations`] words (`[len0..len3, utf8_bytes...]`).
+/// Zero-copy borrowed view over flat [`AriaRelations`] words (`[len0..len4, utf8_bytes...]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AriaRelationsView<'a>(&'a [u32]);
 
@@ -148,41 +150,50 @@ impl<'a> AriaRelationsView<'a> {
     #[inline]
     pub fn controls(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
-        // whose `validate` ran `validate_fixed_str_pack::<4>`.
-        unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 0) }
+        // whose `validate` ran `validate_fixed_str_pack::<5>`.
+        unsafe { read_fixed_str_pack_unchecked::<5>(self.0, 0) }
     }
 
     /// Returns the borrowed `aria-labelledby` ID list string.
     #[inline]
     pub fn labelled_by(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
-        // whose `validate` ran `validate_fixed_str_pack::<4>`.
-        unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 1) }
+        // whose `validate` ran `validate_fixed_str_pack::<5>`.
+        unsafe { read_fixed_str_pack_unchecked::<5>(self.0, 1) }
     }
 
     /// Returns the borrowed `aria-describedby` ID list string.
     #[inline]
     pub fn described_by(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
-        // whose `validate` ran `validate_fixed_str_pack::<4>`.
-        unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 2) }
+        // whose `validate` ran `validate_fixed_str_pack::<5>`.
+        unsafe { read_fixed_str_pack_unchecked::<5>(self.0, 2) }
     }
 
     /// Returns the borrowed `aria-activedescendant` ID string.
     #[inline]
     pub fn active_descendant(self) -> &'a str {
         // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
-        // whose `validate` ran `validate_fixed_str_pack::<4>`.
-        unsafe { read_fixed_str_pack_unchecked::<4>(self.0, 3) }
+        // whose `validate` ran `validate_fixed_str_pack::<5>`.
+        unsafe { read_fixed_str_pack_unchecked::<5>(self.0, 3) }
     }
 
-    /// Returns `true` when all four ARIA relation strings are empty.
+    /// Returns the borrowed `aria-owns` ID list string.
+    #[inline]
+    pub fn owns(self) -> &'a str {
+        // SAFETY: `AriaRelationsView` is only constructed from `ValidatedWords<AriaRelations>`,
+        // whose `validate` ran `validate_fixed_str_pack::<5>`.
+        unsafe { read_fixed_str_pack_unchecked::<5>(self.0, 4) }
+    }
+
+    /// Returns `true` when all ARIA relation strings are empty.
     #[inline]
     pub fn is_empty(self) -> bool {
         self.controls().is_empty()
             && self.labelled_by().is_empty()
             && self.described_by().is_empty()
             && self.active_descendant().is_empty()
+            && self.owns().is_empty()
     }
 
     /// Allocates an owned [`AriaRelations`] copy of this borrowed view.
@@ -192,6 +203,7 @@ impl<'a> AriaRelationsView<'a> {
             labelled_by: self.labelled_by().to_owned(),
             described_by: self.described_by().to_owned(),
             active_descendant: self.active_descendant().to_owned(),
+            owns: self.owns().to_owned(),
         }
     }
 }
@@ -208,13 +220,14 @@ impl FlatResource for AriaRelations {
                 self.labelled_by.as_str(),
                 self.described_by.as_str(),
                 self.active_descendant.as_str(),
+                self.owns.as_str(),
             ],
             MAX_STRING_BYTES,
         )
     }
 
     fn validate(words: &[u32]) -> bool {
-        validate_fixed_str_pack::<4>(words, MAX_STRING_BYTES)
+        validate_fixed_str_pack::<5>(words, MAX_STRING_BYTES)
     }
 
     #[inline(always)]

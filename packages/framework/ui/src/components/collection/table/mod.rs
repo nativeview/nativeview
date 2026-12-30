@@ -20,10 +20,10 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 use nativeview_accessibility::{AriaTableIndex, TableSemantics};
 use nativeview_collection_view::prelude::{CellAt, EditOn, Field, Line};
-use nativeview_reactive::{LocalSignal, Memo, StoredValue, create_effect, untrack};
-use nativeview_style::TypedStyle;
+use nativeview_reactive::{LocalSignal, Memo, ReadSignal, StoredValue, create_effect, untrack};
+use nativeview_style::{PlatformKind, TypedStyle};
 use nativeview_tables::StylePatchExt;
-use nativeview_tables::tables::{AriaRole, UserSelect};
+use nativeview_tables::tables::{AriaRole, AriaTriState, UserSelect};
 use nativeview_view::{
     AriaProps, IntoAnyView, KeyedRemount, Modifier, Node, NodeRef, Show, View, table_effect, use_node_ref,
 };
@@ -192,7 +192,7 @@ impl Sheet {
             .test_id(frame.id(format_args!("grid")))
             .aria(
                 AriaProps::new()
-                    .role(AriaRole::Grid)
+                    .role(move || Some(if has_rows() && self.has_levels() { AriaRole::TreeGrid } else { AriaRole::Grid }))
                     .label(move || frame.label())
                     .multiselectable(true)
                     .read_only(move || !frame.can_edit(EditOn::is_possible))
@@ -246,6 +246,7 @@ impl Sheet {
                     .on_scroll(move |_: (f64, f64)| self.scrolled())
                     .nv_style(TypedStyle::new().flex_grow(1.0))
                     .render_recycled_cell(move |slot: RecycledCell| self.cell(slot).into_any_view())
+                    .row_semantics(move |row: ReadSignal<Option<usize>>| self.row(row))
                     .build(),
             )
             .child(pointer::place_of_column(self))
@@ -254,6 +255,30 @@ impl Sheet {
                 move || is_empty.get(),
                 move || nothing(frame, move || self.grid.row_height(0), move || drop(table.add_near(None))),
             ))
+    }
+
+    /// Whether lines are below others.
+    fn has_levels(self) -> bool {
+        self.frame.table.spec().with(|spec| !spec.groups.is_empty() || spec.nest.is_some())
+    }
+
+    /// What screen readers hear of a whole line in a browser.
+    fn row(self, row: ReadSignal<Option<usize>>) -> AriaProps {
+        let table = self.frame.table;
+        let place = move || {
+            let line = row.get().filter(|_| self.has_levels())?.checked_sub(HEADER_ROWS)?;
+            let groups = table.spec().with(|spec| spec.groups.len());
+            table.line(line, |_, line| match line {
+                Line::Heading { depth, is_open, .. } => (depth, Some(is_open)),
+                Line::Record { depth, children, is_open, .. } => (groups + depth, (children > 0).then_some(is_open)),
+            })
+        };
+        AriaProps::new()
+            .level(move || place().map(|(depth, _)| u8::try_from(depth + 1).unwrap_or(u8::MAX)))
+            .expanded(move || {
+                let is_open = place()?.1?;
+                Some(if is_open { AriaTriState::True } else { AriaTriState::False })
+            })
     }
 
     /// A slot of the grid. It is only built again if a line of another kind comes to it, or the first column: that one
@@ -384,6 +409,12 @@ impl Sheet {
         }
         self.follow();
     }
+}
+
+/// Whether the cells of a line belong to a row, which then has the level. That is so in browsers. Elsewhere the first
+/// cell of a line has it.
+fn has_rows() -> bool {
+    PlatformKind::runtime().is_web()
 }
 
 /// Says where a cell is among all, for screen readers.

@@ -103,6 +103,8 @@ pub struct AriaProps {
     pub described_by: Option<OptTextProp>,
     /// IDREF of the currently active descendant inside a composite widget (`aria-activedescendant`).
     pub active_descendant: Option<OptTextProp>,
+    /// Space-separated IDREF list of elements that belong into this one, wherever they are (`aria-owns`).
+    pub owns: Option<OptTextProp>,
 }
 
 impl AriaProps {
@@ -350,6 +352,13 @@ impl AriaProps {
         self.active_descendant = Some(v.into_opt_text_prop());
         self
     }
+
+    /// Sets `aria-owns` IDREF list: elements that belong into this one, although they are somewhere else in the tree.
+    #[inline]
+    pub fn owns<M>(mut self, v: impl IntoOptTextProp<M>) -> Self {
+        self.owns = Some(v.into_opt_text_prop());
+        self
+    }
 }
 
 pub(super) fn bind_opt_prop<T: Copy + 'static>(
@@ -434,6 +443,7 @@ enum RelationField {
     LabelledBy,
     DescribedBy,
     ActiveDescendant,
+    Owns,
 }
 
 fn set_aria_relation(
@@ -465,11 +475,13 @@ fn set_aria_relation(
         RelationField::LabelledBy => rel.labelled_by = v.to_owned(),
         RelationField::DescribedBy => rel.described_by = v.to_owned(),
         RelationField::ActiveDescendant => rel.active_descendant = v.to_owned(),
+        RelationField::Owns => rel.owns = v.to_owned(),
     }
     let next = (!rel.controls.is_empty()
         || !rel.labelled_by.is_empty()
         || !rel.described_by.is_empty()
-        || !rel.active_descendant.is_empty())
+        || !rel.active_descendant.is_empty()
+        || !rel.owns.is_empty())
     .then_some(rel);
     tx.edit::<Accessibility>(node).relations(next.as_ref());
 }
@@ -488,6 +500,10 @@ fn set_aria_described_by(tx: &mut Transaction<'_>, node: NodeId, value: Option<&
 
 fn set_aria_active_descendant(tx: &mut Transaction<'_>, node: NodeId, value: Option<&str>) {
     set_aria_relation(tx, node, RelationField::ActiveDescendant, value);
+}
+
+fn set_aria_owns(tx: &mut Transaction<'_>, node: NodeId, value: Option<&str>) {
+    set_aria_relation(tx, node, RelationField::Owns, value);
 }
 
 impl Modifier for AriaProps {
@@ -595,5 +611,6 @@ impl Modifier for AriaProps {
         bind_opt_text(cx, node, self.labelled_by, set_aria_labelled_by);
         bind_opt_text(cx, node, self.described_by, set_aria_described_by);
         bind_opt_text(cx, node, self.active_descendant, set_aria_active_descendant);
+        bind_opt_text(cx, node, self.owns, set_aria_owns);
     }
 }

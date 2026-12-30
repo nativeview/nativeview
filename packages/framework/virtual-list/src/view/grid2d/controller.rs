@@ -101,7 +101,7 @@ impl Grid2DControllerConfig {
 /// `Copy` reactive controller handle driving a [`super::VirtualGrid2D`].
 #[derive(Clone, Copy)]
 pub struct VirtualGrid2DController {
-    engine: StoredValue<Grid2DEngine>,
+    pub(super) engine: StoredValue<Grid2DEngine>,
     signals: Grid2DSignals,
     row_content: RowContent,
 }

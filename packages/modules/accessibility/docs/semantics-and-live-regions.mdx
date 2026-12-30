@@ -47,11 +47,12 @@ Attach an `AriaRelations` resource to `Accessibility::relations` and assign matc
 - `described_by` → `node.set_described_by(...)`
 - `controls` → `node.set_controls(...)`
 - `active_descendant` → `node.set_active_descendant(...)`
+- `owns` → `node.set_owns(...)`
 
 Following WAI-ARIA AccName 1.2, if a target referenced by `labelled_by` or `described_by` is hidden (`aria-hidden` or `display: none`), the bridge excludes it from the live tree but still extracts its text from `hidden_id_map` to populate the referencing node's `label` (when no explicit label is set) or `description` (when no explicit `hint` is set). Dangling or detached IDs are silently dropped.
 
 <Callout kind="note" title="Relation Coverage">
-`controls`, `labelled_by`, `described_by`, and `active_descendant` are projected to AccessKit. WAI-ARIA `aria-flowto`, `aria-errormessage`, `aria-details`, and `aria-owns` are not currently projected.
+`controls`, `labelled_by`, `described_by`, `active_descendant`, and `owns` are projected to AccessKit. WAI-ARIA `aria-flowto`, `aria-errormessage`, and `aria-details` are not currently projected.
 </Callout>
 
 <LangOnly lang="rust">

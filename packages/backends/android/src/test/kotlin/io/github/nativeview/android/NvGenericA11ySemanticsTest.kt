@@ -180,8 +180,8 @@ class NvGenericA11ySemanticsTest : RendererTestBase() {
     fun dialogWithDescribedByOnlyDoesNotConcatenateChildTextAndPresentationConflictPreservesShortcut() {
         fun encodeDescribedBy(describedBy: String): ByteArray {
             val d = describedBy.toByteArray(Charsets.UTF_8)
-            val buf = java.nio.ByteBuffer.allocate(16 + d.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-            buf.putInt(0).putInt(0).putInt(d.size).putInt(0).put(d)
+            val buf = java.nio.ByteBuffer.allocate(20 + d.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            buf.putInt(0).putInt(0).putInt(d.size).putInt(0).putInt(0).put(d)
             return buf.array()
         }
 

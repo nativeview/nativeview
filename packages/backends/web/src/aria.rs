@@ -13,18 +13,18 @@ pub const fn aria_haspopup_str(v: AriaHasPopup) -> &'static str {
 }
 
 /// Exhaustive ordered list of every HTML attribute governed by the fields of [`Accessibility`].
-pub const ALL_ACCESSIBILITY_ATTRS: [&str; 32] = [
+pub const ALL_ACCESSIBILITY_ATTRS: [&str; 33] = [
     "role", "aria-level", "aria-modal", "aria-live", "aria-orientation",
     "aria-autocomplete", "aria-haspopup", "aria-current", "aria-checked", "aria-selected",
     "aria-expanded", "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable",
     "aria-busy", "aria-multiline", "aria-readonly", "aria-required", "aria-label",
     "aria-description", "aria-valuetext", "aria-keyshortcuts", "aria-valuenow", "aria-valuemin",
     "aria-valuemax", "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
-    "start", "reversed",
+    "aria-owns", "start", "reversed",
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (any of
-/// [`ALL_ACCESSIBILITY_ATTRS`], including the 4 [`AriaRelations`] ID-ref attributes).
+/// [`ALL_ACCESSIBILITY_ATTRS`], including the 5 [`AriaRelations`] ID-ref attributes).
 pub fn visit_accessibility_attrs(
     store: &NodeStore,
     id: NodeId,
@@ -33,7 +33,7 @@ pub fn visit_accessibility_attrs(
     visit_aria_attrs_scoped(store, id, None, emit);
 }
 
-/// Visits every present WAI-ARIA attribute for `id`, prefixing the 4 [`AriaRelations`] IDREF
+/// Visits every present WAI-ARIA attribute for `id`, prefixing the 5 [`AriaRelations`] IDREF
 /// attributes with `id_scope` when `Some` ([INV:web-multi-surface-isolation]).
 pub fn visit_aria_attrs_scoped(
     store: &NodeStore,
@@ -126,6 +126,7 @@ pub fn visit_aria_attrs_scoped(
                 ("aria-labelledby", rel.labelled_by()),
                 ("aria-describedby", rel.described_by()),
                 ("aria-activedescendant", rel.active_descendant()),
+                ("aria-owns", rel.owns()),
             ] {
                 if !val.is_empty() {
                     let scoped = crate::document_host::scope::scope_idref_list(id_scope, val);
@@ -151,7 +152,7 @@ pub(crate) fn sync_accessibility_dom_attrs(
     plugin_attrs: &[(String, String)],
 ) {
     use crate::table_system::shadow::plugin_owns;
-    let mut seen = 0u32;
+    let mut seen = 0u64;
     visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
         let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) else {
             debug_assert!(false, "{name} missing from ALL_ACCESSIBILITY_ATTRS");

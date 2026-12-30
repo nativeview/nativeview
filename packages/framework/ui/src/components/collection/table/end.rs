@@ -1,5 +1,6 @@
 //! What stands below the records: a line that adds one, and the totals.
 
+use nativeview_abi::FlexAlign;
 use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, CursorKind};
@@ -19,7 +20,7 @@ pub(super) fn adds(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
     Node::new()
         .debug_id(id)
         .test_id(id)
-        .aria(AriaProps::new().role(if is_first { AriaRole::Button } else { AriaRole::GridCell }))
+        .aria(AriaProps::new().role(AriaRole::GridCell))
         .with(counted(slot))
         .with(super::pointer::hovers(sheet, slot))
         .style(move || {
@@ -35,10 +36,15 @@ pub(super) fn adds(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
             sheet.frame.table.add_record(&[]);
         })
         .child(is_first.then(|| {
-            (
-                shared::line_icon(shared::PLUS, 14.0),
-                Text(move || sheet.frame.say(Phrase::New)).style(|| TypedStyle::new().min_width_px(0.0).max_lines(1)),
-            )
+            let says = Text(move || sheet.frame.say(Phrase::New));
+            // The whole line can be pressed. This says so.
+            Node::new()
+                .aria(AriaProps::new().role(AriaRole::Button))
+                .style(|| {
+                    TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0).min_width_px(0.0)
+                })
+                .child(shared::line_icon(shared::PLUS, 14.0))
+                .child(says.style(shared::one_line))
         }))
 }
 

@@ -11,7 +11,7 @@ use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, Vi
 use nativeview_virtual_list::RecycledCell;
 
 use super::boxes::cell_box;
-use super::{HEADER_ROWS, Sheet, counted};
+use super::{HEADER_ROWS, Sheet, counted, has_rows};
 use crate::components::collection::{Phrase, cell};
 use crate::components::collection::footer::count_in;
 use crate::components::collection::parts as shared;
@@ -72,7 +72,7 @@ pub(super) fn cell(sheet: Sheet, slot: RecycledCell, is_first: bool) -> impl Vie
             AriaProps::new()
                 .role(if is_first { AriaRole::RowHeader } else { AriaRole::GridCell })
                 .expanded(state)
-                .level(move || is_first.then(|| u8::try_from(depth.get() + 1).unwrap_or(u8::MAX))),
+                .level(move || (is_first && !has_rows()).then(|| u8::try_from(depth.get() + 1).unwrap_or(u8::MAX))),
         )
         .with(counted(slot))
         .style(move || {
@@ -158,7 +158,7 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
 
 /// A total in its column, in one line.
 pub(super) fn total(text: impl Fn() -> String + 'static) -> impl View {
-    Text(text).style(|| TypedStyle::new().tabular_nums().min_width_px(0.0).max_lines(1))
+    Text(text).style(|| shared::one_line().tabular_nums())
 }
 
 /// What the view wants to know of a column, for the records of a group.

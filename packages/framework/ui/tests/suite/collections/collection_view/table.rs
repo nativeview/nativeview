@@ -5,6 +5,7 @@ mod cost;
 mod drag;
 mod drawn;
 mod groups;
+mod rows;
 
 use nativeview_abi::ScrollEventInput;
 use nativeview_accessibility_web::TableSemanticsWebSystem;

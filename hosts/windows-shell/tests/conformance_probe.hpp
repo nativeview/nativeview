@@ -97,6 +97,7 @@ inline uint8_t uia_role_to_aria_role(std::string_view aria_role, CONTROLTYPEID c
   if (aria_role == "meter") return NV_ARIA_ROLE_METER;
   if (aria_role == "tree") return NV_ARIA_ROLE_TREE;
   if (aria_role == "treeitem") return NV_ARIA_ROLE_TREE_ITEM;
+  if (aria_role == "treegrid") return NV_ARIA_ROLE_TREE_GRID;
   if (control_type == UIA_TextControlTypeId) return NV_ARIA_ROLE_TEXT;
   return 0xFFu;
 }

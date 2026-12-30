@@ -65,6 +65,7 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
         AriaRole::Meter => Role::Meter,
         AriaRole::Tree => Role::Tree,
         AriaRole::TreeItem => Role::TreeItem,
+        AriaRole::TreeGrid => Role::TreeGrid,
         AriaRole::Presentation => Role::GenericContainer,
     }
 }
