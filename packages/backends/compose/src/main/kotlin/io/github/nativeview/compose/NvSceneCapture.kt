@@ -513,6 +513,8 @@ object NvSceneCapture {
             box = effectiveBox,
             semantics = semantics(s, t, setSem, i, SceneSemantics.disabled(s, t, i), resources, accScratch, kind == NvNodeKind.TEXT, compSlot >= 0),
             pressable = SceneSemantics.pressable(s, t, i), hasPressEvent = SceneSemantics.hasPressEvent(s, t, i),
+            focusable = s.facts().focusableAt(i) != 0,
+            interactiveActivation = io.github.nativeview.host.SceneActivation.isInteractiveActivationIndex(s, t, i),
             ownDisabled = SceneSemantics.ownDisabled(s, t, i),
             pointerEventsNone = SceneSemantics.pointerEventsNone(s, t, i),
             children = children(s, t, i),

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import io.github.nativeview.android.NvControlViews
 import io.github.nativeview.android.internal.NvWindowAppearance
 import io.github.nativeview.host.AndroidKeys
 import io.github.nativeview.host.BinCodecException
@@ -24,6 +25,7 @@ import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
+import io.github.nativeview.host.generated.NvSceneFacts
 
 /**
  * Compose-facing state of one runtime surface: the [NvSceneState] (one per-node observable slot
@@ -272,19 +274,50 @@ class NvSurfaceController(
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0, flags: Int = 0): Int =
         host.send { it.custom(nodeId, now(), name, payload, flags) }
 
+    /** The editor previews its own keys except for traversal, paste DOWN and close requests. */
+    internal fun previewKey(context: Context, event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (closed || activeTextInputComposing || (!down && event.action != KeyEvent.ACTION_UP)) return false
+        val code = event.keyCode
+        val modifiers = NvControlViews.keyModifiers(event)
+        if (NvSceneFacts.isCloseRequestKey(AndroidKeys.key(code, 0))) {
+            return forwardCloseKey(code, down, down && event.repeatCount > 0, modifiers)
+        }
+        val tab = NvControlViews.isTraversalKey(event)
+        val paste = down && NvControlViews.isPasteKey(code, event.isCtrlPressed, event.isAltPressed, event.isMetaPressed)
+        if (activeTextInputNodeId != 0 && !tab && !paste) return false
+        val key = AndroidKeys.key(code, NvControlViews.keyCharacter(event))
+        if (dispatchKeyPreventDefault(0, down, key, AndroidKeys.code(code), modifiers, code)) return true
+        if (closed || !down) return false
+        if (tab) return traverseFocus(event.isShiftPressed)
+        if (!paste) return false
+        val clip = arrayOfNulls<String>(2)
+        NvControlViews.readClipboardPaste(context, clip)
+        return dispatchPastePreventDefault(0, clip[0], clip[1], modifiers)
+    }
+
     /** Dispatches a hardware key for [nodeId]; returns `true` iff the app called `prevent_default()`. */
     fun dispatchKeyPreventDefault(
         nodeId: Int, down: Boolean, key: String, code: String = "", modifiers: Int = 0, keyCode: Int = 0, composing: Boolean = false,
     ): Boolean {
-        val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
         val target = if (nodeId != 0) nodeId else focusedNodeId
-        val inText = activeTextInputNodeId != 0 && target == activeTextInputNodeId
-        val inInteractive = down && !composing && !inText && target != 0 && scene[target]?.let { !it.semantics.disabled && (it.pressable || io.github.nativeview.host.SceneActivation.isInteractiveRole(it.semantics.role ?: -1)) } == true
-        val flags = modifiers or (if (composing) NvAbi.EVENT_FLAG_COMPOSING else 0) or (if (inText) NvAbi.EVENT_FLAG_IN_TEXT_INPUT else 0) or (if (inInteractive) NvAbi.EVENT_FLAG_IN_INTERACTIVE_CONTROL else 0)
+        val disposition = sendKey(target, down, key, code, modifiers, keyCode, composing)
+        return down && !composing && disposition == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
+    }
+
+    private fun sendKey(
+        target: Int, down: Boolean, key: String, code: String, modifiers: Int, keyCode: Int, composing: Boolean = false,
+    ): Int {
+        val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
+        val flags = modifiers or when {
+            composing -> NvAbi.EVENT_FLAG_COMPOSING or NvAbi.EVENT_FLAG_IN_TEXT_INPUT
+            target != 0 && target == activeTextInputNodeId -> NvAbi.EVENT_FLAG_IN_TEXT_INPUT
+            down && target != 0 && scene[target]?.interactiveActivation == true -> NvAbi.EVENT_FLAG_IN_INTERACTIVE_CONTROL
+            else -> 0
+        }
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
         keySend.sendEx(host, kind, target, now(), key, code, flags, keyCode, keyDispositionOut)
-        return down && !composing &&
-            (keyDispositionOut[0] and NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT
+        return keyDispositionOut[0] and NvRuntimeAbi.INPUT_DISPOSITION_MASK
     }
 
     /** Dispatches `InteractionEvent::Paste` for [nodeId]; returns `true` iff the app called `prevent_default()`. */
@@ -296,15 +329,13 @@ class NvSurfaceController(
     }
 
     /** Forwards close-request key [code] (`KEYCODE_BACK`/`KEYCODE_ESCAPE`) via the single runtime path. */
-    fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false): Boolean {
-        val kind = if (down) NvAbi.INTERACTION_EVENT_KEY_DOWN else NvAbi.INTERACTION_EVENT_KEY_UP
+    fun forwardCloseKey(code: Int, down: Boolean, repeat: Boolean = false, modifiers: Int = 0): Boolean {
         val key = AndroidKeys.key(code, 0)
-        val flags = if (repeat) NvAbi.EVENT_FLAG_MOD_REPEAT else 0
+        val flags = modifiers or (if (repeat) NvAbi.EVENT_FLAG_MOD_REPEAT else 0)
         if (down) {
             val closeTarget = scene.closeTarget
-            keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
-            keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
-            val appConsumed = (keyDispositionOut[0] and NvRuntimeAbi.INPUT_DISPOSITION_MASK) != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
+            val disposition = sendKey(focusedNodeId, true, key, AndroidKeys.code(code), flags, code)
+            val appConsumed = disposition != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
             val consumed = closeKeyPress.down(key, repeat, closeTarget, appConsumed)
             if (code == KeyEvent.KEYCODE_BACK && !repeat) forwardingUnhandledBackKey = !consumed
             return consumed
@@ -312,7 +343,7 @@ class NvSurfaceController(
         val up = closeKeyPress.up(key)
         if (code == KeyEvent.KEYCODE_BACK) forwardingUnhandledBackKey = false
         if (up and CloseKeyPress.UP_FORWARD == 0) return false
-        keySend.sendEx(host, kind, focusedNodeId, now(), key, AndroidKeys.code(code), flags, code, keyDispositionOut)
+        sendKey(focusedNodeId, false, key, AndroidKeys.code(code), flags, code)
         return up and CloseKeyPress.UP_CONSUMED != 0
     }
 
@@ -431,23 +462,21 @@ class NvSurfaceController(
             render()
         }
         if (target == 0) {
-            if (!trapped && focusedNodeId != 0) {
-                val prev = focusedNodeId
-                focusedNodeId = 0
-                host.send { it.blur(prev, now()) }
-            }
+            if (!trapped) setFocusedNode(0)
             return trapped
         }
-        if (target != focusedNodeId) {
-            val prev = focusedNodeId
-            focusedNodeId = target
-            host.send {
-                val ts = now()
-                if (prev != 0) it.blur(prev, ts)
-                it.focus(target, ts)
-            }
-        }
+        setFocusedNode(target)
+        // Do this before another hardware event can hit the previous clickable, even in the same frame.
+        if (!closed && focusedNodeId == target) syncNativeFocus(target)
         return true
+    }
+
+    internal fun syncNativeFocus(target: Int) {
+        if (target == activeTextInputNodeId) return
+        val requester = focusHolder.targets.get(target)
+        // Inline targets share the surface's keyboard receiver. Never leave the previous
+        // clickable armed while its keys are being delivered to a different engine node.
+        if (requester == null) focusHolder.take() else requester.requestFocus()
     }
 
     /** The overlays one press light-dismisses, front to back (reused). */

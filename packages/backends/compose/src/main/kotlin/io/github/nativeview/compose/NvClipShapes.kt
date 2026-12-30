@@ -157,35 +157,11 @@ internal fun Modifier.nvClickable(
         }
     }
     val indication = clippedIndication ?: LocalIndication.current
-    val armedKey = remember(node.id) { arrayOfNulls<Key>(1) }
     val base = this
         .semantics { onClick { onClick(); true } }
         .indication(interactionSource, indication)
-        .onFocusChanged { if (!it.isFocused) armedKey[0] = null }
+        .nvKeyActivation(node.id, onClick)
         .focusable(interactionSource = interactionSource)
-        .onKeyEvent { event ->
-            val isActivateKey = event.key == Key.Enter || event.key == Key.NumPadEnter || event.key == Key.Spacebar
-            when {
-                isActivateKey && event.type == KeyEventType.KeyDown -> {
-                    armedKey[0] = event.key
-                    true
-                }
-                isActivateKey && event.type == KeyEventType.KeyUp -> {
-                    if (armedKey[0] == event.key) {
-                        armedKey[0] = null
-                        onClick()
-                        true
-                    } else {
-                        armedKey[0] = null
-                        false
-                    }
-                }
-                else -> {
-                    armedKey[0] = null
-                    false
-                }
-            }
-        }
     // Canvas-matrix subtrees route pointer taps exclusively through surface-level `nvMatrixHitRouter`
     // so painted regions outside layout bounds hit and untransformed layout ghosts never fire.
     if (inCanvasMatrixSubtree) return base
@@ -236,6 +212,29 @@ internal fun Modifier.nvClickable(
                     activePress = null
                 }
             }
+        }
+    }
+}
+
+/** Keyboard default for controls without a Compose clickable, including role-only controls. */
+@Composable
+internal fun Modifier.nvKeyActivation(id: Int, onClick: () -> Unit): Modifier {
+    val armed = remember(id) { arrayOfNulls<Key>(1) }
+    return onFocusChanged { if (!it.isFocused) armed[0] = null }.onKeyEvent { event ->
+        val key = event.key
+        if (key != Key.Enter && key != Key.NumPadEnter && key != Key.Spacebar) return@onKeyEvent false
+        when (event.type) {
+            KeyEventType.KeyDown -> {
+                if (event.nativeKeyEvent.repeatCount == 0) armed[0] = key
+                true
+            }
+            KeyEventType.KeyUp -> {
+                val matched = armed[0] == key
+                armed[0] = null
+                if (matched && !event.nativeKeyEvent.isCanceled) onClick()
+                matched
+            }
+            else -> false
         }
     }
 }

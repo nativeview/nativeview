@@ -188,6 +188,8 @@ data class NvNode(
     val pressable: Boolean,
     /** Raw `InteractionEventSet.PRESS` bit independent of disabled state (for foreground occlusion). */
     val hasPressEvent: Boolean = pressable,
+    val focusable: Boolean = false,
+    val interactiveActivation: Boolean = pressable,
     val ownDisabled: Boolean = false,
     val pointerEventsNone: Boolean = false,
     val children: List<Int>,

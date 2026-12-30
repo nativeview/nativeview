@@ -1,6 +1,5 @@
 package io.github.nativeview.compose
 
-import io.github.nativeview.android.NvControlViews
 import io.github.nativeview.host.SceneListSemantics
 import io.github.nativeview.android.NvReducedMotionObserver
 import io.github.nativeview.android.NvScrubHaptics
@@ -27,15 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import io.github.nativeview.android.NvFilterEffects
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.isAltPressed
-import androidx.compose.ui.input.key.isCtrlPressed
-import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -50,6 +41,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -82,12 +74,10 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.zIndex
-import io.github.nativeview.host.AndroidKeys
 import io.github.nativeview.host.Rgba
 import io.github.nativeview.host.SceneSemantics
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
-import io.github.nativeview.host.generated.NvSceneFacts
 import io.github.nativeview.host.generated.NvTables
 
 /**
@@ -165,10 +155,12 @@ fun NvSurface(
     val zoomScrubState = remember { NvZoomScrubState() }
     val rawPointerTrace = remember { NvRawPointerTrace() }
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
-    LaunchedEffect(scene.topmostModal) {
-        // A field that the engine gave the focus to can have it by now.
-        val isInField = controller.focusedNodeId != 0 && controller.activeTextInputNodeId == controller.focusedNodeId
-        if (scene.topmostModal != 0 && !isInField) controller.focusHolder.take()
+    LaunchedEffect(controller, scene.topmostModal, LocalInputModeManager.current.inputMode) {
+        // App focus requests and modal restoration can arrive before the new targets are mounted.
+        snapshotFlow { controller.focusedNodeId }.collect { id ->
+            if (id != 0) controller.syncNativeFocus(id)
+            else if (scene.topmostModal != 0) controller.focusHolder.take()
+        }
     }
     CompositionLocalProvider(LocalNvShadowMaskCache provides shadowMaskCache) {
     Box(
@@ -290,46 +282,7 @@ fun NvSurface(
                 }
             }
             .nvMatrixHitRouter(scene, controller, densityValue, rawPointerTrace)
-            // Close keys (`Escape` / `Back` / Gamepad `ButtonB`) reach the runtime as plain keys via
-            // the single-source `NvSceneFacts.isCloseRequestKey` table.
-            .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown && ev.type != KeyEventType.KeyUp) {
-                    return@onPreviewKeyEvent false
-                }
-                if (controller.activeTextInputComposing) return@onPreviewKeyEvent false
-                val nativeEv = ev.nativeKeyEvent
-                val code = nativeEv.keyCode
-                val down = ev.type == KeyEventType.KeyDown
-                if (ev.key == Key.Tab && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed) {
-                    val mods = (if (ev.isShiftPressed) NvAbi.EVENT_FLAG_MOD_SHIFT else 0) or
-                        (if (nativeEv.repeatCount > 0) NvAbi.EVENT_FLAG_MOD_REPEAT else 0)
-                    if (controller.dispatchKeyPreventDefault(0, down, "Tab", "Tab", mods, code, false)) {
-                        return@onPreviewKeyEvent true
-                    }
-                    return@onPreviewKeyEvent down && controller.traverseFocus(reverse = ev.isShiftPressed)
-                }
-                if (down && NvControlViews.isPasteKey(code, ev.isCtrlPressed, ev.isAltPressed, ev.isMetaPressed)) {
-                    val mods = (if (ev.isMetaPressed) NvAbi.EVENT_FLAG_MOD_META else 0) or
-                        (if (ev.isCtrlPressed) NvAbi.EVENT_FLAG_MOD_CTRL else 0) or
-                        (if (ev.isAltPressed) NvAbi.EVENT_FLAG_MOD_ALT else 0) or
-                        (if (ev.isShiftPressed) NvAbi.EVENT_FLAG_MOD_SHIFT else 0)
-                    if (controller.dispatchKeyPreventDefault(
-                            0, true, AndroidKeys.key(code, nativeEv.unicodeChar), AndroidKeys.code(code), mods, code, false,
-                        )
-                    ) {
-                        return@onPreviewKeyEvent true
-                    }
-                    val clip = arrayOfNulls<String>(2)
-                    NvControlViews.readClipboardPaste(context, clip)
-                    if (controller.dispatchPastePreventDefault(0, clip[0], clip[1], mods)) {
-                        return@onPreviewKeyEvent true
-                    }
-                }
-                if (!NvSceneFacts.isCloseRequestKey(AndroidKeys.key(code, 0))) {
-                    return@onPreviewKeyEvent false
-                }
-                controller.forwardCloseKey(code, down, repeat = down && nativeEv.repeatCount > 0)
-            }
+            .onPreviewKeyEvent { controller.previewKey(context, it.nativeKeyEvent) }
             .nvFocusHolder(controller.focusHolder)
             .nvLayer(root)
             .nvBox(root, densityValue),
@@ -449,6 +402,9 @@ internal fun NvNodeContent(
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
         val comp = if (node.componentSlot >= 0) controller.components.componentAtSlot(node.componentSlot) else null
         val snapshot = node.component
+        if (visible && !disabled) {
+            base = base.nvNodeFocus(node, controller, if (snapshot != null) comp as? NvComposeNativeViewComponent else null)
+        }
         val onPress: () -> Unit = { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
         if (comp is NvComposePaintComponent && snapshot != null) {
             val painter = remember(comp) { comp.createPainter() }

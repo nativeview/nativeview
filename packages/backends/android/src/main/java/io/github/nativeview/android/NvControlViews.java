@@ -16,6 +16,7 @@ import android.view.View;
 
 import io.github.nativeview.android.internal.NvViewStyle;
 import io.github.nativeview.android.internal.NvWindowAppearance;
+import io.github.nativeview.host.generated.NvAbi;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 
@@ -90,6 +91,27 @@ public final class NvControlViews {
             c = ((ContextWrapper) c).getBaseContext();
         }
         return null;
+    }
+
+    public static int keyModifiers(KeyEvent e) {
+        return (e.isMetaPressed() ? NvAbi.EVENT_FLAG_MOD_META : 0)
+                | (e.isCtrlPressed() ? NvAbi.EVENT_FLAG_MOD_CTRL : 0)
+                | (e.isAltPressed() ? NvAbi.EVENT_FLAG_MOD_ALT : 0)
+                | (e.isShiftPressed() ? NvAbi.EVENT_FLAG_MOD_SHIFT : 0)
+                | (e.getRepeatCount() > 0 ? NvAbi.EVENT_FLAG_MOD_REPEAT : 0);
+    }
+
+    /** Ctrl and Meta can suppress the printable character. Preserve the active layout and Shift. */
+    public static int keyCharacter(KeyEvent e) {
+        int ch = e.getUnicodeChar();
+        if (ch >= 0 && ch < 32 && (e.isCtrlPressed() || e.isMetaPressed())) {
+            return e.getUnicodeChar(e.getMetaState() & ~(KeyEvent.META_CTRL_MASK | KeyEvent.META_META_MASK));
+        }
+        return ch;
+    }
+
+    public static boolean isTraversalKey(KeyEvent e) {
+        return e.getKeyCode() == KeyEvent.KEYCODE_TAB && !e.isCtrlPressed() && !e.isAltPressed() && !e.isMetaPressed();
     }
 
     /** True when hardware key press is a standard paste shortcut ({@code KEYCODE_PASTE} or {@code Ctrl+V}). */

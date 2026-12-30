@@ -331,18 +331,18 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         if (matchesLastKey(event)) return lastKeyConsumed;
         final int code = event.getKeyCode(), action = event.getAction();
         if (NvBackCloseRequest.isCloseKey(code)) {
-            final boolean handled = back.onCloseKey(event, renderer.closeTarget(), modifiers(event));
+            final boolean handled = back.onCloseKey(event, renderer.closeTarget(), NvControlViews.keyModifiers(event));
             recordLastKey(event, handled); return handled;
         }
         boolean consumed = false;
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
-            final int flags = modifiers(event) | (inText ? NvAbi.EVENT_FLAG_IN_TEXT_INPUT : 0) | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0);
-            final int disp = sendKeyDisposition(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), flags);
+            final int flags = NvControlViews.keyModifiers(event) | (inText ? NvAbi.EVENT_FLAG_IN_TEXT_INPUT : 0) | (composing ? NvAbi.EVENT_FLAG_COMPOSING : 0);
+            final int disp = sendKeyDisposition(action == KeyEvent.ACTION_DOWN, code, NvControlViews.keyCharacter(event), flags);
             if (destroyed) return false;
             if (action == KeyEvent.ACTION_DOWN && !composing && (disp & NvRuntimeAbi.INPUT_DISPOSITION_MASK) == NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT) consumed = true;
             else if (!composing && action == KeyEvent.ACTION_DOWN && NvControlViews.isPasteKey(code, event.isCtrlPressed(), event.isAltPressed(), event.isMetaPressed()) && dispatchClipboardPaste(flags)) consumed = true;
         }
-        if (!consumed && !composing && action == KeyEvent.ACTION_DOWN && code == KeyEvent.KEYCODE_TAB && !event.isCtrlPressed() && !event.isAltPressed() && !event.isMetaPressed()) consumed = handleTabFocus(event.isShiftPressed());
+        if (!consumed && !composing && action == KeyEvent.ACTION_DOWN && NvControlViews.isTraversalKey(event)) consumed = handleTabFocus(event.isShiftPressed());
         recordLastKey(event, consumed);
         return consumed;
     }
@@ -640,8 +640,5 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     }
     private boolean sendKeyEx(boolean down, int code, int unicodeChar, int flags) {
         return (sendKeyDisposition(down, code, unicodeChar, flags) & NvRuntimeAbi.INPUT_DISPOSITION_MASK) != NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH;
-    }
-    private static int modifiers(KeyEvent e) {
-        return (e.isMetaPressed() ? NvAbi.EVENT_FLAG_MOD_META : 0) | (e.isCtrlPressed() ? NvAbi.EVENT_FLAG_MOD_CTRL : 0) | (e.isAltPressed() ? NvAbi.EVENT_FLAG_MOD_ALT : 0) | (e.isShiftPressed() ? NvAbi.EVENT_FLAG_MOD_SHIFT : 0) | (e.getRepeatCount() > 0 ? NvAbi.EVENT_FLAG_MOD_REPEAT : 0);
     }
 }

@@ -1,7 +1,11 @@
 package io.github.nativeview.compose
 
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -19,6 +23,8 @@ import androidx.compose.ui.focus.onFocusChanged
  */
 class NvFocusHolder internal constructor() {
     internal val requester = FocusRequester()
+    internal val targets = IntObjectSparseMap<FocusRequester>()
+
     /** People never move here: only [take] does. */
     internal var holds by mutableStateOf(false)
         private set
@@ -55,3 +61,36 @@ internal fun Modifier.nvFocusHolder(holder: NvFocusHolder): Modifier = this
     .onFocusChanged { holder.changed(it) }
     .focusProperties { canFocus = holder.holds }
     .focusTarget()
+
+/** Use the control's own target wherever possible so its focus indication and key defaults stay native. */
+@Composable
+internal fun Modifier.nvNodeFocus(
+    node: NvNode, controller: NvSurfaceController, component: NvComposeNativeViewComponent?,
+): Modifier {
+    val clickable = node.pressable && !node.pointerEventsNone
+    if (!node.focusable && !clickable) return this
+    // Non-clickable native leaves such as editors own both halves of their focus protocol.
+    if (component != null && !component.ownsBoxAndClick && !clickable) return this
+    val target = remember(controller, node.id) { FocusRequester() }
+    val targets = controller.focusHolder.targets
+    DisposableEffect(targets, node.id) {
+        targets.put(node.id, target)
+        onDispose { if (targets.get(node.id) === target) targets.remove(node.id) }
+    }
+    val track = remember(controller, node.id) {
+        var focused = false
+        Modifier.focusRequester(target).onFocusChanged {
+            // The initial inactive notification must not cancel an engine focus request.
+            if (focused != it.isFocused) {
+                focused = it.isFocused
+                controller.focusChanged(node.id, focused)
+            }
+        }
+    }
+    val base = then(track)
+    if (component != null || clickable) return base
+    if (!node.interactiveActivation) return base.focusable()
+    return base.nvKeyActivation(node.id) {
+        controller.press(node.id, node.width / 2f, node.height / 2f)
+    }.focusable()
+}

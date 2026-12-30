@@ -1,13 +1,19 @@
 package io.github.nativeview.compose
 
 import android.os.Build
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -95,6 +101,14 @@ class NvSurfaceInstrumentedTest {
             return 0
         }
 
+        var tabTarget = 0
+        override fun focusTraverse(
+            currentFocused: Int, direction: Int, flags: Int, outTarget: IntArray, outFlags: IntArray,
+        ): Int {
+            outTarget[0] = tabTarget
+            return if (tabTarget == 0) NvRuntimeAbi.STATUS_UNSUPPORTED else NvRuntimeAbi.STATUS_OK
+        }
+
         override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int {
             scrollDeltas.add(Triple(nodeId, dxDp, dyDp))
             return 0
@@ -125,6 +139,39 @@ class NvSurfaceInstrumentedTest {
         override val dispatchIsSynchronous: Boolean get() = true
         override val lastError: String = ""
         override fun close() {}
+    }
+
+    @Test
+    fun hardwareTabThenEnterAndSpaceUseTheSecondNativeTargetOnArt() {
+        val b = PackedSceneBuilder(8, 1L, 1)
+        val inter = b.table(NvTables.Interaction.KEY, 0, NvTables.Interaction.WORDS, false)
+        val debug = b.table(NvTables.DebugId.KEY, 1, NvTables.DebugId.WORDS, false)
+        for (i in 2..3) {
+            b.node(i, 1, 0f, (i - 2) * 56f, 180f, 48f).focusable(i)
+            inter.setEvents(i, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+            debug.set(i, NvTables.DebugId.TEST_ID, "button-$i")
+        }
+        val host = RecordingRuntimeHost(b).apply { tabTarget = b.nodeId(3) }
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_compose_e2e.so"))
+        lateinit var input: InputModeManager
+        compose.setContent {
+            input = LocalInputModeManager.current
+            NvSurface(controller, Modifier.size(240.dp, 160.dp))
+        }
+        compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) }
+        compose.onNodeWithTag("button-2").requestFocus()
+        compose.runOnIdle {
+            for (key in listOf(KeyEvent.KEYCODE_TAB, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE)) {
+                compose.activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+                compose.activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            }
+        }
+        compose.onNodeWithTag("button-3").assertIsFocused()
+        fun events(kind: Int) = host.rings.filter { it.table(0) == NvAbi.TABLE_INTERACTION && it.event(0) == kind }
+        assertEquals(listOf("Tab", "Enter", "Space"), events(NvAbi.INTERACTION_EVENT_KEY_DOWN).map { it.code(0) })
+        assertEquals(List(3) { b.nodeId(3) }, events(NvAbi.INTERACTION_EVENT_KEY_UP).map { it.node(0) })
+        assertEquals(List(2) { b.nodeId(3) }, events(NvAbi.INTERACTION_EVENT_PRESS).map { it.node(0) })
     }
 
     @Test
