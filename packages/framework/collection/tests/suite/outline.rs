@@ -61,6 +61,9 @@ fn check(collection: &Collection, view: ViewId, outline: &Outline, closed: &[Vec
         Written::Record(..) => None,
     });
     assert!(outline.headings().eq(headings), "{context}");
+    let outermost = |line: &Written| matches!(line, Written::Heading(0, ..));
+    let starts = (0..expected.len()).filter(|at| outermost(&expected[*at])).chain([expected.len()]).collect::<Vec<_>>();
+    assert!(outline.lanes().eq(starts.windows(2).map(|lane| lane[0]..lane[1])), "{context}");
     let keys: std::collections::BTreeSet<_> = (0..outline.len()).map(|at| outline.key(view, at)).collect();
     assert_eq!(keys.len(), outline.len(), "{context}");
     assert!(outline.key(view, outline.len()).is_empty());

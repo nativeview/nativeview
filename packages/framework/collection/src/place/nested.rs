@@ -1,4 +1,4 @@
-//! Moving records below others and out again, for views that show them that way, see
+//! Moving records among those next to them, and below others and out again, for views that show them that way, see
 //! [`ViewSpec::nest`](crate::ViewSpec::nest).
 
 use std::collections::{HashMap, HashSet};
@@ -6,14 +6,10 @@ use std::collections::{HashMap, HashSet};
 use nativeview_query::{EntityId, EntityValue, FieldOp, FieldPatch};
 
 use crate::collection::{Collection, ViewId};
-use crate::live::nest::Nest;
 use crate::read::{ViewRef, id_of};
 
 use super::draft::{Draft, Lists, Siblings};
-use super::{Changes, Moved, Place, PlaceError};
-
-/// Rows that are moved, and where from.
-type Rows<'a> = Vec<(u32, &'a Moved)>;
+use super::{Changes, Moved, Place, PlaceError, Rows};
 
 impl Collection {
     /// What to write so that `moved` stand below the record in front of them.
@@ -26,8 +22,9 @@ impl Collection {
     /// If a record is not there, if the view shows no records below others, or if two records that are in several
     /// groups would go below each other.
     pub fn indent(&self, view: ViewId, moved: &[Moved]) -> Result<Changes, PlaceError> {
+        self.nest_of(view)?;
         let moving = self.rows_of(moved);
-        self.shift(view, moved, |shown, _, (above, group), rows| {
+        self.shift(view, moved, |shown, (above, group), rows| {
             let own: HashMap<u32, &Moved> = rows.into_iter().collect();
             let beside = self.beside(shown, group, above);
             // Those that stay and those that move take turns. In a view with groups, some of these move elsewhere.
@@ -61,15 +58,14 @@ impl Collection {
     ///
     /// If a record is not there, or the view shows no records below others.
     pub fn outdent(&self, view: ViewId, moved: &[Moved]) -> Result<Changes, PlaceError> {
+        self.nest_of(view)?;
         let moving = self.rows_of(moved);
-        self.shift(view, moved, |shown, nest, (above, group), mut rows| {
+        self.shift(view, moved, |shown, (above, group), mut rows| {
             let Some(above) = above else {
                 return Vec::new();
             };
-            // They stay in the order in which people see them, whatever the caller's is.
-            let places: HashMap<u32, usize> = self.beside(shown, group, Some(above)).into_iter().zip(0..).collect();
-            rows.sort_by_key(|(row, _)| places.get(row).copied());
-            let next = nest.above(above);
+            sort(&mut rows, &self.beside(shown, group, Some(above)));
+            let next = shown.above_row(above);
             // Only at the top there are groups, and what they are below can be in several.
             let mut lists: Vec<(Rows<'_>, &[EntityValue])> = Vec::new();
             for (row, moved) in rows {
@@ -91,21 +87,56 @@ impl Collection {
         })
     }
 
+    /// What to write so that `moved` trade places with the record in front of them, or if not `up`, with the one behind.
+    ///
+    /// Those beside each other come next to each other, in the order in which people see them. Where nothing is in
+    /// front of them, or behind, they stay. So they do if the order is not the one that people set by hand, see
+    /// [`ViewRef::is_ordered_by_hand`].
+    ///
+    /// # Errors
+    ///
+    /// If the view or a record is not there.
+    pub fn step(&self, view: ViewId, moved: &[Moved], up: bool) -> Result<Changes, PlaceError> {
+        self.shift(view, moved, |shown, (above, group), mut rows| {
+            let beside = self.beside(shown, group, above);
+            sort(&mut rows, &beside);
+            let own: HashSet<u32> = rows.iter().map(|(row, _)| *row).collect();
+            let first = beside.iter().position(|row| own.contains(row));
+            let last = beside.iter().rposition(|row| own.contains(row));
+            let before = if up {
+                first.and_then(|first| Some(Some(beside[first.checked_sub(1)?])))
+            } else {
+                // In front of the one after the next, or at the end.
+                last.filter(|last| last + 1 < beside.len()).map(|last| beside.get(last + 2).copied())
+            };
+            let Some(before) = before.filter(|_| shown.is_ordered_by_hand()) else {
+                return Vec::new();
+            };
+            let id = |row| id_of(&self.ids, row);
+            vec![(rows, Place { group, below: above.map(id), before: before.map(id) })]
+        })
+    }
+
+    /// Only a view that shows records below others can move them there.
+    fn nest_of(&self, view: ViewId) -> Result<(), PlaceError> {
+        let shown = self.view(view).ok_or(PlaceError::NoView)?;
+        shown.nest().map(|_| ()).ok_or(PlaceError::Flat)
+    }
+
     /// Moves records to the places `steps` says, for each list of those that stand beside each other.
     fn shift<'a>(
         &'a self,
         view: ViewId,
         moved: &'a [Moved],
-        steps: impl Fn(ViewRef<'a>, &'a Nest, Siblings<'a>, Rows<'a>) -> Vec<(Rows<'a>, Place<'a>)>,
+        steps: impl Fn(ViewRef<'a>, Siblings<'a>, Rows<'a>) -> Vec<(Rows<'a>, Place<'a>)>,
     ) -> Result<Changes, PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
-        let nest = shown.nest().ok_or(PlaceError::Flat)?;
         let mut lists: Lists<'a, Rows<'a>> = Lists::default();
         for (row, moved) in self.moved_rows(shown, moved)? {
-            lists.of((nest.above(row), &moved.from), Vec::new).push((row, moved));
+            lists.of((shown.above_row(row), &moved.from), Vec::new).push((row, moved));
         }
         let lists = lists.into_all().into_iter();
-        let steps: Vec<_> = lists.flat_map(|(siblings, rows)| steps(shown, nest, siblings, rows)).collect();
+        let steps: Vec<_> = lists.flat_map(|(siblings, rows)| steps(shown, siblings, rows)).collect();
         let mut draft = Draft::with_leaving(steps.iter().flat_map(|(rows, _)| rows).map(|(row, _)| *row));
         for (rows, to) in &steps {
             self.put(shown, rows, *to, &mut draft)?;
@@ -211,4 +242,10 @@ impl Collection {
             _ => Ok(()),
         }
     }
+}
+
+/// Puts rows in the order in which people see them, whatever the caller's is.
+fn sort(rows: &mut Rows<'_>, seen: &[u32]) {
+    let places: HashMap<u32, usize> = seen.iter().copied().zip(0..).collect();
+    rows.sort_by_key(|(row, _)| places.get(row).copied());
 }

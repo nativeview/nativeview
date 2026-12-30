@@ -519,6 +519,13 @@ impl VirtualListController {
             .with(|eng| eng.coord_mapper.visual_extent().to_f64())
     }
 
+    /// Keeps the slot of an item while it is scrolled away: it is hidden, but no other item gets it, so what
+    /// `render_recycled_item` leaves in it stays mounted and has the pointer or the focus that it had. That is for something
+    /// people hold on to, as a card that they drag. `None` lets go of it.
+    pub fn keep(self, key: Option<ItemKey>) {
+        let _is_there = self.engine.try_write(|eng| eng.slots.keep(key));
+    }
+
     /// Current monotonic `Scroll::requested_scroll_seq` value.
     pub fn requested_scroll_seq(self) -> u32 {
         untrack(|| self.signals.scroll_cmd.get().seq)

@@ -367,6 +367,10 @@ fn keys_mean_the_same_everywhere() {
         (Key { other: true, ..key("ArrowRight") }, Some(Command::SetOpen(true))),
         (Key { other: true, ..key("ArrowLeft") }, Some(Command::SetOpen(false))),
         (Key { other: true, shift: true, ..key("ArrowRight") }, Some(Command::Indent)),
+        (Key { other: true, shift: true, ..key("ArrowUp") }, Some(Command::Raise)),
+        (Key { other: true, shift: true, ..key("ArrowDown") }, Some(Command::Lower)),
+        (Key { other: true, ..key("ArrowUp") }, None),
+        (Key { other: true, shift: true, primary: true, ..key("ArrowUp") }, None),
         (Key { other: true, shift: true, ..key("ArrowLeft") }, Some(Command::Outdent)),
         // Everything else is for others.
         (Key { other: true, primary: true, ..key("ArrowLeft") }, None),

@@ -73,7 +73,11 @@ impl<'a> ViewRef<'a> {
     #[must_use]
     pub fn above(&self, record: &EntityId) -> Option<&'a EntityId> {
         let row = *self.collection.rows.get(record)?;
-        Some(id_of(&self.collection.ids, self.nest()?.above(row)?))
+        Some(id_of(&self.collection.ids, self.above_row(row)?))
+    }
+
+    pub(crate) fn above_row(&self, row: u32) -> Option<u32> {
+        self.nest()?.above(row)
     }
 
     /// Whether the filter lets a record in. One that it leaves out can be shown because of what is below it. It counts

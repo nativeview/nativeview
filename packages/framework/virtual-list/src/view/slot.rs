@@ -126,6 +126,11 @@ impl<K: Copy + Ord + 'static, S: Slot<K>> SlotSet<K, S> {
         self.order.extend(live.iter().zip(placed.iter()).filter(|&(_, &placed)| !placed).map(|(&id, _)| id));
     }
 
+    /// Keeps the slot of an item for it, see [`RenderStack::keep`].
+    pub(crate) const fn keep(&mut self, key: Option<K>) {
+        self.stack.keep(key);
+    }
+
     /// Slots holding an item, in request order.
     pub(crate) fn active(&self) -> &[AssignedSlot<K>] {
         self.stack.active_slots()

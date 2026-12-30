@@ -101,6 +101,8 @@ pub struct RenderStack<K = ItemKey> {
     by_key: Vec<(K, usize)>,
     free_pools: Vec<(ItemType, Vec<FreeSlot<K>>)>,
     total_pooled: usize,
+    /// The item whose slot waits for it, see [`Self::keep`].
+    kept: Option<K>,
 }
 
 impl RenderStack {
@@ -135,7 +137,14 @@ impl<K: Copy + Ord> RenderStack<K> {
             by_key: Vec::with_capacity(active_capacity),
             free_pools: Vec::new(),
             total_pooled: 0,
+            kept: None,
         }
+    }
+
+    /// Keeps the slot of an item for it while nobody requests the item, whatever the bounds of the pool are. No other item
+    /// gets the slot until another one is kept, or none.
+    pub const fn keep(&mut self, key: Option<K>) {
+        self.kept = key;
     }
 
     /// Pre-registers an [`ItemType`] free-pool bucket so steady-state recycling never allocates.
@@ -286,8 +295,10 @@ impl<K: Copy + Ord> RenderStack<K> {
             if let Some(recycled) = self.take_pooled(item_type, key, &affinity) {
                 let slot = &mut self.next_active[pos];
                 slot.slot_id = recycled.slot_id;
-                slot.recycle_epoch = recycled.recycle_epoch.saturating_add(1);
-                slot.reused = true;
+                // One that waited for its item is as the item left it.
+                let is_other = self.kept != Some(key) || recycled.key != key;
+                slot.recycle_epoch = recycled.recycle_epoch.saturating_add(u32::from(is_other));
+                slot.reused = is_other;
             } else {
                 self.next_active[pos].slot_id = SlotId(self.next_slot_id);
                 self.next_slot_id = self.next_slot_id.wrapping_add(1);
@@ -301,7 +312,7 @@ impl<K: Copy + Ord> RenderStack<K> {
 
     fn retire_slot(&mut self, slot: AssignedSlot<K>) {
         let cfg = self.pool;
-        if cfg.max_pool_size == 0 || cfg.max_per_type == 0 {
+        if (cfg.max_pool_size == 0 || cfg.max_per_type == 0) && self.kept != Some(slot.key) {
             return;
         }
         let pos = match self
@@ -343,6 +354,9 @@ impl<K: Copy + Ord> RenderStack<K> {
                 best = Some((i, u8::MAX));
                 break;
             }
+            if self.kept == Some(free.key) {
+                continue;
+            }
             let score = affinity(free.key, key);
             if best.is_none_or(|(_, top)| score >= top) {
                 best = Some((i, score));
@@ -356,19 +370,25 @@ impl<K: Copy + Ord> RenderStack<K> {
     /// Drops the slots beyond the pool bounds, longest retired first. Runs after assignment: the
     /// bounds limit the slots kept unused, not how many a jump can reuse.
     fn trim_pools(&mut self) {
-        let cfg = self.pool;
+        let (cfg, kept) = (self.pool, self.kept);
         for (_, pool) in &mut self.free_pools {
-            let excess = pool.len().saturating_sub(cfg.max_per_type);
-            pool.drain(..excess);
+            let unused = pool.iter().filter(|free| kept != Some(free.key)).count();
+            let mut excess = unused.saturating_sub(cfg.max_per_type);
             self.total_pooled -= excess;
+            pool.retain(|free| {
+                let goes = excess > 0 && kept != Some(free.key);
+                excess -= usize::from(goes);
+                !goes
+            });
         }
         while self.total_pooled > cfg.max_pool_size && self.evict_one_pooled() {}
     }
 
     fn evict_one_pooled(&mut self) -> bool {
+        let kept = self.kept;
         for (_, pool) in &mut self.free_pools {
-            if !pool.is_empty() {
-                pool.remove(0);
+            if let Some(oldest) = pool.iter().position(|free| kept != Some(free.key)) {
+                pool.remove(oldest);
                 self.total_pooled = self.total_pooled.saturating_sub(1);
                 return true;
             }

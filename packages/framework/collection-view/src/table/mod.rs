@@ -1,6 +1,7 @@
 //! A view that people work in cell by cell: [`UseTable`].
 
 mod edit;
+mod moving;
 mod nested;
 mod rules;
 

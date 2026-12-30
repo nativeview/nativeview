@@ -148,6 +148,23 @@ pub struct ScrollContainerState {
 }
 
 impl ScrollContainerState {
+    /// A scrollport that nothing is known about yet, and that scrolls in no direction.
+    pub const fn new(container_id: DndContainerId) -> Self {
+        Self {
+            container_id,
+            node_id: NodeId::NULL,
+            viewport_rect: DndRect::ZERO,
+            scroll_x: 0.0,
+            scroll_y: 0.0,
+            content_width: 0.0,
+            content_height: 0.0,
+            allow_x: false,
+            allow_y: false,
+            rtl: false,
+            nesting_depth: 0,
+        }
+    }
+
     /// Maximum horizontal scroll distance (`>= 0.0`).
     #[inline]
     pub fn max_scroll_x(&self) -> f32 {

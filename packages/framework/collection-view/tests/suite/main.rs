@@ -5,6 +5,7 @@
 
 mod editing;
 mod hooks;
+mod moving;
 mod nested;
 mod selecting;
 mod titles;
@@ -109,8 +110,17 @@ impl Sheet {
         Self::nested(spec, &[])
     }
 
+    /// People can set the order of the deals.
+    fn by_hand(spec: ViewSpec) -> Self {
+        Self::of(spec, &[], vec![Field::new("place", FieldType::Rank)])
+    }
+
     /// Some of the deals are `above` others: `(b, a)` puts `b` below `a`.
     fn nested(spec: ViewSpec, above: &[(&str, &str)]) -> Self {
+        Self::of(spec, above, Vec::new())
+    }
+
+    fn of(spec: ViewSpec, above: &[(&str, &str)], more: Vec<Field>) -> Self {
         let surface = Surface::new(MutationQueue::with_client_id(1));
         let rows = [("a", "lead", 10), ("b", "lead", 20), ("c", "won", 30), ("d", "won", 40), ("e", "lead", 50)];
         let rows = rows.map(|(id, stage, amount)| {
@@ -122,7 +132,7 @@ impl Sheet {
             EntityRow::new(id, fields, 1)
         });
         surface.store.apply_table_snapshot("deals", rows, SnapshotStamp::new(1, 1), true);
-        let schema = Schema::new("deals", vec![
+        let mut fields = vec![
             Field::new("title", FieldType::Text),
             Field::new("stage", FieldType::choice(["lead", "won"])),
             Field::new("amount", FieldType::Number),
@@ -130,7 +140,9 @@ impl Sheet {
             Field::new("tags", FieldType::choices(["hot", "big"])),
             Field::new("owner", FieldType::reference("people")),
             Field::new("above", FieldType::reference("deals")),
-        ]);
+        ];
+        fields.extend(more);
+        let schema = Schema::new("deals", fields);
         let (spec, rules, table) = surface.run(|| {
             let spec = LocalSignal::new(spec);
             let rules = LocalSignal::new(Rules { names: Rc::new(People), ..Rules::default() });

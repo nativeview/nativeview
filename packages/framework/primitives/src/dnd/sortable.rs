@@ -2,26 +2,21 @@
 //! (`dnd::{Container, Sortable, Handle, use_sortable_item, use_dnd_container_context}`).
 
 use std::borrow::Cow;
-use std::rc::Rc;
 
-use nativeview_abi::{InteractionEvent, NV_POINTER_TYPE_TOUCH};
-use nativeview_gestures::NodeGestureExt;
-use nativeview_reactive::{
-    CopyProp, create_effect, on_cleanup, provide_context, try_use_context, untrack,
-};
-use nativeview_store::NodeId;
+use nativeview_abi::InteractionEvent;
+use nativeview_reactive::{CopyProp, provide_context, try_use_context, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::LayoutDirection;
-use nativeview_tables::tables::{AriaOrientation, AriaRole, Interaction, ScrollAxes, TouchAction};
+use nativeview_tables::tables::{AriaOrientation, AriaRole, Interaction, ScrollAxes};
 use nativeview_view::{
-    AnyModifier, AnyView, AriaProps, Modifier, ModifierList, MountCx, Node, OptProp, OptTextProp,
-    Prop, TextProp, TypedEventModifier, View, component, table_effect, use_node_ref,
+    AnyModifier, AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, TextProp, View, component,
+    table_effect,
 };
 
-use super::activation::dnd_touch_gesture;
+use super::attach::{Draggable, Droppable, Grip};
 use super::auto_scroll::ScrollContainerState;
 use super::coordinator::try_use_dnd_coordinator;
-use super::geometry::{DndAxis, DndContainerId, DndItemId, DndPoint, DndRect, DropZoneConfig};
+use super::geometry::{DndAxis, DndContainerId, DndItemId, DropZoneConfig};
 use super::types::{ContainerDescriptor, ItemDescriptor};
 
 /// Reactive context provided by [`Container`] to descendant items and drop indicators.
@@ -61,33 +56,10 @@ pub fn use_sortable_item() -> Option<SortableItemContext> {
 }
 
 #[inline]
-fn event_now_ms(ts_us: u64) -> u64 {
-    ts_us / 1_000
-}
-
-#[inline]
 fn slot_or_default(slot: OptTextProp, fallback: &'static str) -> OptTextProp {
     match slot {
         OptTextProp::Static(None) => OptTextProp::Static(Some(Cow::Borrowed(fallback))),
         other => other,
-    }
-}
-
-/// Passively subscribes a pointer-capture owner (`Sortable` or `Handle`) to move, up, cancel,
-/// and capture-loss events independently of `nativeview-gestures` so Web and native backends
-/// always route captured events into `DndSurfaceDriver` without installing dummy callbacks.
-struct PointerCaptureSubscriptions;
-
-impl Modifier for PointerCaptureSubscriptions {
-    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
-        for event in [
-            InteractionEvent::PointerMove,
-            InteractionEvent::PointerUp,
-            InteractionEvent::PointerCancel,
-            InteractionEvent::LostPointerCapture,
-        ] {
-            cx.subscribe_event_passive::<Interaction>(node, event, false);
-        }
     }
 }
 
@@ -142,8 +114,6 @@ pub fn Container(
     let coll_copy = collapsible.into_copy();
     let zone_copy = zone.into_copy();
     let nv_copy = nv_style.into_copy();
-    let node_ref = use_node_ref();
-
     let parent_ctx = use_dnd_container_context();
     let parent_cid = parent_ctx.map(|parent| parent.id);
     let effective_depth = if scroll_depth > 0 {
@@ -159,57 +129,31 @@ pub fn Container(
         depth: effective_depth,
     });
 
-    if let Some(coord) = try_use_dnd_coordinator() {
-        create_effect(move || {
-            let ax = axis_copy.get();
-            let rtl = dir_copy.get() == Some(LayoutDirection::Rtl);
-            let lbl = label_copy.get().map(Cow::into_owned).unwrap_or_default();
-            let nid = node_ref.get().unwrap_or(nativeview_store::NodeId::NULL);
-            let scroll = scrollable.then(|| {
-                let (allow_x, allow_y) = match ax {
-                    DndAxis::Vertical => ScrollAxes::Vertical.allow(),
-                    DndAxis::Horizontal => ScrollAxes::Horizontal.allow(),
-                    DndAxis::Grid => ScrollAxes::Both.allow(),
-                };
-                ScrollContainerState {
-                    container_id: cid,
-                    node_id: nid,
-                    viewport_rect: DndRect::ZERO,
-                    scroll_x: 0.0,
-                    scroll_y: 0.0,
-                    content_width: 0.0,
-                    content_height: 0.0,
-                    allow_x,
-                    allow_y,
-                    rtl,
-                    nesting_depth: effective_depth,
-                }
-            });
-            coord.register_container(ContainerDescriptor {
-                id: cid,
-                node_id: nid,
-                parent_container: parent_cid,
-                label: lbl,
-                axis: ax,
-                rtl,
-                rect: DndRect::ZERO,
-                accept_groups: accept_copy.get(),
-                disabled: dis_copy.get(),
-                collapsible: coll_copy.get(),
-                zone: zone_copy.get(),
-                scroll,
-            });
+    let place = Droppable::new(move || {
+        let axis = axis_copy.get();
+        let rtl = dir_copy.get() == Some(LayoutDirection::Rtl);
+        let scroll = scrollable.then(|| {
+            let (allow_x, allow_y) = match axis {
+                DndAxis::Vertical => ScrollAxes::Vertical.allow(),
+                DndAxis::Horizontal => ScrollAxes::Horizontal.allow(),
+                DndAxis::Grid => ScrollAxes::Both.allow(),
+            };
+            ScrollContainerState { allow_x, allow_y, rtl, nesting_depth: effective_depth, ..ScrollContainerState::new(cid) }
         });
-        on_cleanup(move || {
-            coord.unregister_container(cid, 0);
-        });
-    }
-
-    let coord_layout = try_use_dnd_coordinator();
-    let coord_scroll = coord_layout;
+        ContainerDescriptor {
+            parent_container: parent_cid,
+            axis,
+            rtl,
+            accept_groups: accept_copy.get(),
+            disabled: dis_copy.get(),
+            collapsible: coll_copy.get(),
+            zone: zone_copy.get(),
+            scroll,
+            ..ContainerDescriptor::new(cid, label_copy.get().map(Cow::into_owned).unwrap_or_default())
+        }
+    });
 
     let mut node = Node::new()
-        .node_ref(node_ref)
         .debug_id(id)
         .test_id(test_id)
         .data_slot(slot_or_default(data_slot, "dnd-container"))
@@ -223,33 +167,8 @@ pub fn Container(
                 .label(label_copy),
         )
         .class(class)
-        .with(with)
-        .on_layout(move |cx| {
-            let ev = cx.event();
-            if let Some(c) = coord_layout {
-                c.update_container_rect_at(
-                    cid,
-                    DndRect::new(ev.x(), ev.y(), ev.width(), ev.height()),
-                    event_now_ms(ev.timestamp().0),
-                );
-            }
-        });
-
-    if scrollable {
-        node = node.on_scroll(move |cx| {
-            let ev = cx.event();
-            if let Some(c) = coord_scroll {
-                c.update_container_scroll_at(
-                    cid,
-                    ev.x(),
-                    ev.y(),
-                    ev.width(),
-                    ev.height(),
-                    event_now_ms(ev.timestamp().0),
-                );
-            }
-        });
-    }
+        .with(place)
+        .with(with);
 
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
         node = node.style(move || nv_copy.get().unwrap_or_default());
@@ -308,7 +227,6 @@ pub fn Sortable(
     let group_copy = group.into_copy();
     let coll_copy = collapsible.into_copy();
     let nv_copy = nv_style.into_copy();
-    let node_ref = use_node_ref();
 
     provide_context(SortableItemContext {
         item_id: iid,
@@ -317,80 +235,28 @@ pub fn Sortable(
     });
 
     let coord = try_use_dnd_coordinator();
-    if let Some(c) = coord {
-        let reg_token = c.alloc_item_registration_token();
-        create_effect(move || {
-            let nid = node_ref.get().unwrap_or(nativeview_store::NodeId::NULL);
-            c.register_item_owned(
-                ItemDescriptor {
-                    id: iid,
-                    node_id: nid,
-                    container: cid,
-                    index: index_copy.get(),
-                    label: label_copy.get().into_owned(),
-                    rect: DndRect::ZERO,
-                    disabled: dis_copy.get(),
-                    zone: zone_copy.get(),
-                    group: group_copy.get(),
-                    collapsible: coll_copy.get(),
-                },
-                reg_token,
-            );
-        });
-        on_cleanup(move || {
-            c.unregister_item_if(iid, reg_token, 0);
-        });
-    }
+    let grabbed = Draggable::new(move || ItemDescriptor {
+        disabled: dis_copy.get(),
+        zone: zone_copy.get(),
+        group: group_copy.get(),
+        collapsible: coll_copy.get(),
+        ..ItemDescriptor::new(iid, cid, index_copy.get(), label_copy.get())
+    });
 
     let mut mods = ModifierList::new();
     mods.push(AnyModifier::new(table_effect(
-        Prop::Derived(Box::new(move || {
-            (
-                dis_copy.get(),
-                coord.is_some_and(|c| c.is_item_dragging(iid)),
-            )
-        })),
-        |tx, node, &(dis, dragging)| {
+        Prop::Derived(Box::new(move || dis_copy.get())),
+        |tx, node, &dis| {
             tx.edit::<Interaction>(node)
                 .disabled(dis)
                 .focusable(!dis)
-                .tab_index(if dis { None } else { Some(0) })
-                .touch_action(if dragging {
-                    TouchAction::NONE
-                } else {
-                    TouchAction::MANIPULATION
-                });
+                .tab_index(if dis { None } else { Some(0) });
         },
     )));
-    if !handle_only && let Some(c) = coord {
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerDown,
-            listener: Rc::new(move |cx| {
-                if untrack(|| dis_copy.get()) {
-                    return;
-                }
-                let ev = *cx.event();
-                if ev.pointer_button() != 0 {
-                    return;
-                }
-                if ev.pointer_type() != NV_POINTER_TYPE_TOUCH {
-                    cx.set_pointer_capture(cx.current_target());
-                }
-                c.pointer_down(
-                    iid,
-                    ev.pointer_id(),
-                    ev.pointer_type(),
-                    DndPoint::new(ev.x(), ev.y()),
-                    event_now_ms(ev.timestamp().0),
-                );
-            }),
-        }));
-        mods.push(AnyModifier::new(PointerCaptureSubscriptions));
-    }
+    mods.push(AnyModifier::new(grabbed.by_handle(handle_only)));
     mods.extend_list(with);
 
     let mut node = Node::new()
-        .node_ref(node_ref)
         .debug_id(id)
         .test_id(test_id)
         .data_slot(slot_or_default(data_slot, "dnd-sortable"))
@@ -403,18 +269,6 @@ pub fn Sortable(
         )
         .class(class)
         .with(mods)
-        .on_layout(move |cx| {
-            let ev = cx.event();
-            if let Some(c) = coord {
-                c.update_item_rect_from(
-                    iid,
-                    Some(cid),
-                    cx.current_target(),
-                    DndRect::new(ev.x(), ev.y(), ev.width(), ev.height()),
-                    event_now_ms(ev.timestamp().0),
-                );
-            }
-        })
         .on_key(InteractionEvent::KeyDown, move |cx| {
             if untrack(|| dis_copy.get()) {
                 return;
@@ -424,28 +278,12 @@ pub fn Sortable(
                 return;
             }
             if let Some(c) = coord
-                && c.handle_key(iid, ev.key(), event_now_ms(ev.timestamp().0))
+                && c.handle_key(iid, ev.key(), ev.timestamp().0 / 1_000)
             {
                 cx.prevent_default();
                 cx.stop_propagation();
             }
         });
-
-    if !handle_only && let Some(c) = coord {
-        node = node.manual_touch_action().gesture(dnd_touch_gesture(
-            c.config().activation,
-            move |e| {
-                c.force_activate_touch_gesture(
-                    iid,
-                    DndPoint::new(e.common.x, e.common.y),
-                    e.common.timestamp.0 / 1_000,
-                );
-            },
-            move |_| {
-                c.cancel_pending_touch_gesture(iid);
-            },
-        ));
-    }
 
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
         node = node.style(move || nv_copy.get().unwrap_or_default());
@@ -470,31 +308,8 @@ pub fn Handle(
     let nv_copy = nv_style.into_copy();
 
     let mut mods = ModifierList::new();
-    if let (Some(item_ctx), Some(c)) = (ctx, coord) {
-        mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
-            event: InteractionEvent::PointerDown,
-            listener: Rc::new(move |cx| {
-                if untrack(|| item_ctx.disabled.get()) {
-                    return;
-                }
-                let ev = *cx.event();
-                if ev.pointer_button() != 0 {
-                    return;
-                }
-                if ev.pointer_type() != NV_POINTER_TYPE_TOUCH {
-                    cx.set_pointer_capture(cx.current_target());
-                }
-                c.pointer_down(
-                    item_ctx.item_id,
-                    ev.pointer_id(),
-                    ev.pointer_type(),
-                    DndPoint::new(ev.x(), ev.y()),
-                    event_now_ms(ev.timestamp().0),
-                );
-                cx.stop_propagation();
-            }),
-        }));
-        mods.push(AnyModifier::new(PointerCaptureSubscriptions));
+    if let (Some(item), Some(coord)) = (ctx, coord) {
+        mods.push(AnyModifier::new(Grip { coord, item: item.item_id, is_part: true }));
     }
     mods.extend_list(with);
 
@@ -508,23 +323,6 @@ pub fn Handle(
         )
         .class(class)
         .with(mods);
-
-    if let (Some(item_ctx), Some(c)) = (ctx, coord) {
-        let iid = item_ctx.item_id;
-        node = node.manual_touch_action().gesture(dnd_touch_gesture(
-            c.config().activation,
-            move |e| {
-                c.force_activate_touch_gesture(
-                    iid,
-                    DndPoint::new(e.common.x, e.common.y),
-                    e.common.timestamp.0 / 1_000,
-                );
-            },
-            move |_| {
-                c.cancel_pending_touch_gesture(iid);
-            },
-        ));
-    }
 
     if nv_copy.is_reactive() || untrack(|| nv_copy.get().is_some()) {
         node = node.style(move || nv_copy.get().unwrap_or_default());

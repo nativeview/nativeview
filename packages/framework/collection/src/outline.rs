@@ -1,6 +1,7 @@
 //! A view as lines from top to bottom, for everything that scrolls: [`Outline`].
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use nativeview_query::{EntityId, EntityValue};
 
@@ -342,6 +343,13 @@ impl Outline {
     /// The lines that are headings of groups, from top to bottom, and how many groups each of these is in.
     pub fn headings(&self) -> impl ExactSizeIterator<Item = (usize, usize)> + '_ {
         self.sections.iter().map(|section| (section.line, section.depth))
+    }
+
+    /// The lines of each outermost group with its heading first, from top to bottom: what a board has next to each
+    /// other. None without groups.
+    pub fn lanes(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        let starts = || self.sections.iter().filter(|section| section.depth == 0).map(|section| section.line);
+        starts().zip(starts().skip(1).chain([self.lines])).map(|(from, to)| from..to)
     }
 
     /// Whether a group is open.

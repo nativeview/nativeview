@@ -14,6 +14,7 @@ mod places;
 mod random;
 mod selection;
 mod store;
+mod stepping;
 mod stored;
 
 use std::collections::BTreeMap;

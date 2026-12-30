@@ -35,7 +35,8 @@ pub struct Moved {
 /// A place in a view.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Place<'a> {
-    /// Values of the groups, one for each division.
+    /// Values of the groups, one for each division. With fewer, it is an outer group, and each record stays in the
+    /// inner groups that it is in.
     pub group: &'a [EntityValue],
     /// The record above, if the view shows records below others, see [`ViewSpec::nest`](crate::ViewSpec::nest). Then
     /// the groups do not matter: what is below a record is where that is.
@@ -99,6 +100,9 @@ impl<'a> Unseen<'a> {
     }
 }
 
+/// Rows that are moved, and where from.
+type Rows<'a> = Vec<(u32, &'a Moved)>;
+
 impl Collection {
     /// What to write so that `moved` are next to each other in a place.
     ///
@@ -114,8 +118,21 @@ impl Collection {
     /// record would stand below itself.
     pub fn place(&self, view: ViewId, moved: &[Moved], to: Place<'_>) -> Result<Changes, PlaceError> {
         let shown = self.view(view).ok_or(PlaceError::NoView)?;
+        let mut lists: Vec<(Vec<EntityValue>, Rows<'_>)> = Vec::new();
+        for (row, moved) in self.moved_rows(shown, moved)? {
+            // Below a record there are no groups.
+            let depth = if to.below.is_some() { 0 } else { shown.view.shape.levels.len() };
+            let inner = moved.from.iter().take(depth).skip(to.group.len());
+            let path: Vec<EntityValue> = to.group.iter().chain(inner).cloned().collect();
+            match lists.iter_mut().find(|(known, _)| *known == path) {
+                Some((_, rows)) => rows.push((row, moved)),
+                None => lists.push((path, vec![(row, moved)])),
+            }
+        }
         let mut draft = Draft::default();
-        self.put(shown, &self.moved_rows(shown, moved)?, to, &mut draft)?;
+        for (group, rows) in &lists {
+            self.put(shown, rows, Place { group, ..to }, &mut draft)?;
+        }
         Ok(draft.into_changes(self))
     }
 

@@ -6,6 +6,7 @@
 //! zero steady-state allocations during drag.
 
 pub mod activation;
+mod attach;
 pub mod auto_scroll;
 pub mod collision;
 pub mod coordinator;
@@ -26,6 +27,7 @@ pub use activation::{
     DEFAULT_TOUCH_LONG_PRESS_MS, DEFAULT_TOUCH_MOVE_TOLERANCE_PX, PointerActivationConfig,
     PointerActivator, dnd_gesture_spec, dnd_touch_gesture,
 };
+pub use attach::{Draggable, Droppable};
 pub use auto_scroll::{
     AutoScrollConfig, DEFAULT_AUTO_SCROLL_EDGE_PX, DEFAULT_AUTO_SCROLL_EXPONENT,
     DEFAULT_AUTO_SCROLL_MAX_SPEED, ScrollContainerState, ScrollStep, compute_auto_scroll_velocity,

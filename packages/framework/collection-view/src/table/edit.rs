@@ -317,6 +317,8 @@ impl UseTable {
             Command::SetOpen(open) => self.fold(open),
             Command::Indent => self.indent(),
             Command::Outdent => self.outdent(),
+            Command::Raise => self.raise(),
+            Command::Lower => self.lower(),
             Command::Undo => self.history(true),
             Command::Redo => self.history(false),
         }

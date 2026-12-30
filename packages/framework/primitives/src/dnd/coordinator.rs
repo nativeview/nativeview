@@ -30,11 +30,13 @@ struct PendingScrollQueue {
 }
 
 impl PendingScrollQueue {
-    fn push_slice(&mut self, steps: &[ScrollStep]) {
-        self.len = 0;
-        for step in steps.iter().take(MAX_SCROLL_STEPS_PER_FRAME) {
-            self.steps[self.len] = Some(*step);
-            self.len += 1;
+    fn push(&mut self, step: ScrollStep) {
+        // A newer step says more than one of the same container that nobody took.
+        let known = self.steps[..self.len].iter().position(|known| known.is_some_and(|known| known.container_id == step.container_id));
+        let at = known.unwrap_or(self.len);
+        if let Some(slot) = self.steps.get_mut(at) {
+            *slot = Some(step);
+            self.len = self.len.max(at + 1);
         }
     }
 
@@ -58,9 +60,14 @@ impl PendingScrollQueue {
     }
 }
 
+/// Scrolls a container to a place.
+pub(super) type Scroller = Rc<dyn Fn(f32, f32)>;
+
 struct CoordinatorInner {
     engine: RefCell<DragDropEngine>,
     scroll_queue: RefCell<PendingScrollQueue>,
+    /// Those of the containers that nobody else may scroll.
+    scrollers: RefCell<Vec<(DndContainerId, Scroller)>>,
     on_event: RefCell<Option<Callback<DndEvent>>>,
     provider_on_event: RefCell<Option<Callback<DndEvent>>>,
     last_ann_seq: Cell<u64>,
@@ -87,6 +94,7 @@ impl DragDropCoordinator {
         let inner = Rc::new(CoordinatorInner {
             engine: RefCell::new(DragDropEngine::new(config)),
             scroll_queue: RefCell::new(PendingScrollQueue::default()),
+            scrollers: RefCell::new(Vec::new()),
             on_event: RefCell::new(on_event),
             provider_on_event: RefCell::new(None),
             last_ann_seq: Cell::new(0),
@@ -287,6 +295,20 @@ impl DragDropCoordinator {
         }
     }
 
+    /// What scrolls a container, or `None` if its node is asked to.
+    pub(super) fn set_scroller(&self, id: DndContainerId, scroller: Option<Scroller>) {
+        let _is_there = self.inner.try_with(|rc| {
+            let mut scrollers = rc.scrollers.borrow_mut();
+            scrollers.retain(|(known, _)| *known != id);
+            scrollers.extend(scroller.map(|scroller| (id, scroller)));
+        });
+    }
+
+    /// Whether people can pick an item up.
+    pub(super) fn can_drag(&self, id: DndItemId) -> bool {
+        self.with_engine(|e| e.items.iter().any(|item| item.desc.id == id && !item.desc.disabled))
+    }
+
     /// Allocates a unique registration token for one mounted `Sortable` instance.
     pub fn alloc_item_registration_token(&self) -> u64 {
         self.with_engine_mut(DragDropEngine::alloc_registration_token)
@@ -424,12 +446,7 @@ impl DragDropCoordinator {
 
         let outcome = self.with_engine_mut(|e| e.tick(now_ms, &mut steps));
         if outcome.scroll_count > 0 {
-            let _ = self.inner.try_with(|rc| {
-                rc.scroll_queue
-                    .borrow_mut()
-                    .push_slice(&steps[..outcome.scroll_count]);
-            });
-            self.scroll_trigger.notify();
+            self.scroll(&steps[..outcome.scroll_count]);
         }
         if let Some(start_ev) = outcome.drag_start {
             self.sync_after_mutation(Some(start_ev));
@@ -446,6 +463,27 @@ impl DragDropCoordinator {
             || outcome.drag_over.is_some()
             || outcome.scroll_count > 0
             || outcome.overlay_changed
+    }
+
+    fn scroll(&self, steps: &[ScrollStep]) {
+        let scroller = |id: DndContainerId| {
+            let found = self.inner.try_with(|rc| {
+                rc.scrollers.borrow().iter().find(|(known, _)| *known == id).map(|(_, scroller)| Rc::clone(scroller))
+            });
+            found.ok().flatten()
+        };
+        let mut has_asked = false;
+        for step in steps {
+            // Not while something is borrowed: it can scroll what this is in.
+            if let Some(scroll_to) = scroller(step.container_id) {
+                scroll_to(step.next_scroll_x, step.next_scroll_y);
+            } else {
+                has_asked |= self.inner.try_with(|rc| rc.scroll_queue.borrow_mut().push(*step)).is_ok();
+            }
+        }
+        if has_asked {
+            self.scroll_trigger.notify();
+        }
     }
 
     pub(crate) fn mount_driver_modifier(self) -> CoordinatorDriverModifier {

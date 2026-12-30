@@ -56,6 +56,10 @@ pub enum Command<'a> {
     Indent,
     /// Put them beside the one they are below.
     Outdent,
+    /// Put them in front of the record before them, where people set the order.
+    Raise,
+    /// Put them behind the record after them.
+    Lower,
     /// Take back the last step.
     Undo,
     /// Do it again.
@@ -79,6 +83,11 @@ impl<'a> Key<'a> {
                     (true, true) => Command::Indent,
                     (true, false) => Command::Outdent,
                 });
+            }
+            match (self.name, self.primary, self.shift) {
+                ("ArrowUp", false, true) => return Some(Command::Raise),
+                ("ArrowDown", false, true) => return Some(Command::Lower),
+                _ => {}
             }
             // Many keyboards need Option or AltGr for `@`. With a letter or a digit it is a shortcut.
             return text.filter(|text| !text.is_ascii() || !text.contains(char::is_alphanumeric)).map(Command::Type);

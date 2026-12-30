@@ -1,11 +1,9 @@
-//! Records below others in a [`UseTable`]: opening and closing, moving them in and out, and adding new ones there.
+//! Records below others in a [`UseTable`]: opening and closing, and adding new ones there.
 
-use nativeview_collection::{
-    CellAt, Changes, Collection, Edit, Line, Moved, Outline, Place, PlaceError, Selection, Shown, ViewId,
-};
-use nativeview_query::{EntityId, EntityValue, FieldOp};
+use nativeview_collection::{CellAt, Line, Outline, Place, Selection, Shown};
+use nativeview_query::{EntityId, EntityValue};
 
-use super::{Outcome, Problem, Reveal, UseTable};
+use super::{Outcome, Reveal, UseTable};
 
 /// What opening or closing means where people are.
 enum Fold {
@@ -79,7 +77,7 @@ impl UseTable {
         self.set_records_open(&[self.collection().known_as(record)], open);
     }
 
-    fn set_records_open(self, records: &[EntityId], open: bool) {
+    pub(super) fn set_records_open(self, records: &[EntityId], open: bool) {
         let set = |outline: &mut Outline| {
             records.iter().filter(|record| outline.set_record_open(record, open)).count() > 0
         };
@@ -104,56 +102,6 @@ impl UseTable {
             }
             Some(Fold::Nothing) => {}
         }
-        Outcome::Done
-    }
-
-    /// Puts the selected records below the one in front of them, see [`Collection::indent`]. One undo takes it back.
-    pub fn indent(self) -> Outcome {
-        self.shift(Collection::indent)
-    }
-
-    /// Puts the selected records beside the one they are below, see [`Collection::outdent`]. One undo takes it back.
-    pub fn outdent(self) -> Outcome {
-        self.shift(Collection::outdent)
-    }
-
-    fn shift(
-        self,
-        shift: impl FnOnce(&Collection, ViewId, &[Moved]) -> Result<Changes, PlaceError>,
-    ) -> Outcome {
-        let Some(nest) = self.look(|view| view.spec().nest.clone()).flatten() else {
-            return Outcome::Ignored;
-        };
-        self.leave();
-        let moved = self.now(|state, shown| {
-            let selected = state.selection.range().into_iter().flat_map(|(first, last)| first.record..=last.record);
-            let moved = selected.filter_map(|at| {
-                let from = shown.outline.path(shown.view, shown.outline.line_of(at)?);
-                Some(Moved { record: shown.outline.record(shown.view, at)?.clone(), from })
-            });
-            moved.collect::<Vec<_>>()
-        });
-        let moved = moved.unwrap_or_default();
-        let changes = match self.view.work_out(|collection, view| shift(collection, view, &moved)) {
-            Ok(changes) => changes,
-            Err(error) => {
-                self.report(Some(error.into()));
-                return Outcome::Done;
-            }
-        };
-        // Half of a move would put the records where nobody wants them.
-        if !changes.iter().flat_map(|(_, patch)| patch.keys()).all(|field| self.can_change(field)) {
-            self.report(Some(Problem::Refused(changes.len())));
-            return Outcome::Done;
-        }
-        let above = changes.iter().filter_map(|(_, patch)| match patch.get(&nest) {
-            Some(FieldOp::Set(EntityValue::Ref(above))) => Some(above.clone()),
-            _ => None,
-        });
-        // First, so that the records can be seen all the time and stay selected.
-        self.set_records_open(&above.collect::<Vec<_>>(), true);
-        self.write(|_, _| Edit { changes, refused: 0 });
-        self.go(Reveal::Cursor, |_, _| ());
         Outcome::Done
     }
 
