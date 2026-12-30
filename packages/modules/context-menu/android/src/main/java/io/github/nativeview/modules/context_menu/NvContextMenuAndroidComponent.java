@@ -148,34 +148,20 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
-            ContextMenuModel.Spec decoded = ContextMenuModel.Spec.EMPTY;
-            if (specRes != 0 && host != null) {
-                final ByteBuffer bytes = host.resource(specRes);
-                if (bytes != null && NvContextMenuTables.ContextMenu.SPEC_RESOURCE_KIND.equals(host.resourceKind())) {
-                    final ContextMenuModel.Spec parsed = ContextMenuModel.decodeSpec(bytes);
-                    if (parsed != null) decoded = parsed;
-                }
-            }
-            st.spec = decoded;
+            ContextMenuModel.Spec spec = ContextMenuModel.decodeSpec(
+                    resource(host, specRes, NvContextMenuTables.ContextMenu.SPEC_RESOURCE_KIND));
+            st.spec = spec != null ? spec : ContextMenuModel.Spec.EMPTY;
         }
 
         final int defRes = model.deferredResourceId();
-        boolean deferredChanged = false;
-        if (!st.defLoaded || defRes != st.lastDefRes || (defRes != 0 && scene.isResourceDirty(defRes))) {
+        final boolean deferredChanged = !st.defLoaded || defRes != st.lastDefRes
+                || (defRes != 0 && scene.isResourceDirty(defRes));
+        if (deferredChanged) {
             st.lastDefRes = defRes;
             st.defLoaded = true;
-            ContextMenuModel.Deferred decoded = ContextMenuModel.Deferred.EMPTY;
-            if (defRes != 0 && host != null) {
-                final ByteBuffer bytes = host.resource(defRes);
-                if (bytes != null
-                        && NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND.equals(
-                                host.resourceKind())) {
-                    final ContextMenuModel.Deferred parsed = ContextMenuModel.decodeDeferred(bytes);
-                    if (parsed != null) decoded = parsed;
-                }
-            }
-            st.deferred = decoded;
-            deferredChanged = true;
+            ContextMenuModel.Deferred answers = ContextMenuModel.decodeDeferred(
+                    resource(host, defRes, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND));
+            st.deferred = answers != null ? answers : ContextMenuModel.Deferred.EMPTY;
         }
 
         if (st.contents != null) {
@@ -190,9 +176,16 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                 st.removePopup();
                 presentPopup(st, false);
             } else if (itemsChanged) {
+                st.scrub.popup.remeasure();
                 flushMenuEvents(st, st.sessionId, false);
             }
         }
+    }
+
+    private static ByteBuffer resource(FrameHost host, int id, Key64 kind) {
+        if (id == 0 || host == null) return null;
+        ByteBuffer bytes = host.resource(id);
+        return bytes != null && kind.equals(host.resourceKind()) ? bytes : null;
     }
 
     @Override
@@ -358,7 +351,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
         final Context context = NvControlViews.materialContext(st.view.getContext(), st.dark);
         if (opening) prepareAccessories(st);
-        final PopupMenu popup = new PopupMenu(context, st.anchor);
+        st.scrub.popup = new PopupLists(context);
+        final PopupMenu popup = new PopupMenu(st.scrub.popup, st.anchor);
         st.activePopup = popup;
         st.syncRows();
         popup.setOnMenuItemClickListener(item -> {
@@ -440,6 +434,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         /** Ends a running scrub and puts the accessories back. */
         void dismissAccessories() {
             scrub.cancel();
+            scrub.popup = null;
             for (int i = activeAccessories.size() - 1; i >= 0; i--) {
                 activeAccessories.get(i).restore();
             }

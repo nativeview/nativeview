@@ -36,6 +36,7 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowPopupMenu;
 import org.robolectric.shadows.ShadowWindowManagerImpl;
@@ -172,6 +173,58 @@ public final class PopupSessionTest {
         host.getResourceKinds().put(id, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND);
         menu.set(2, ContextMenu.DEFERRED_RESOLUTION, id);
         apply(dark);
+    }
+
+    @Test @Config(sdk = {28, 29, 34, 35}, qualifiers = "w512dp-h900dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void liveAnswerGetsTheSameWidthAsAFreshPresentation() {
+        checkAnswerWidth(false);
+    }
+
+    @Test @Config(sdk = {28, 29, 34, 35}, qualifiers = "w512dp-h900dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void liveAnswerGetsTheSameWidthInsideAnOpenSubmenu() {
+        checkAnswerWidth(true);
+    }
+
+    @Test @Config(sdk = 24, qualifiers = "w512dp-h900dp-mdpi")
+    public void liveAnswerWidthOnNougat() {
+        checkAnswerWidth(true);
+    }
+
+    private void checkAnswerWidth(boolean inside) {
+        mount(1, false);
+        if (inside) {
+            replaceSpec(1, 8, 7);
+            apply(false);
+        }
+        anchor().performLongClick();
+        if (inside) openSubmenus(1);
+        View placeholder = row("Loading…");
+        View list = (View) placeholder.getParent();
+        int narrow = placeholder.getWidth();
+        // Native font measurement starts at API 26. The legacy Robolectric paint assigns
+        // a single pixel to each character, so Nougat needs a longer fixture.
+        String title = Build.VERSION.SDK_INT < 26 ? "W".repeat(212) : "Move to shared workspace";
+        host.getResources().put(7, ContextMenuModelTest.resolvedAction(inside ? 8 : 7, title));
+        host.getResourceKinds().put(7, ContextMenu.DEFERRED_RESOLUTION_RESOURCE_KIND);
+        menu.set(2, ContextMenu.DEFERRED_RESOLUTION, 7);
+        apply(false);
+        View resolved = row(title);
+        assertSame("resize the same list", list, resolved.getParent());
+        int live = resolved.getWidth();
+        assertEquals(baseWindows + 1, windows());
+        if (inside) assertRequests(8, 7);
+        else assertRequests(7);
+        tap(title);
+        assertEquals(baseWindows, windows());
+        anchor().performLongClick();
+        if (inside) openSubmenus(1);
+        int fresh = row(title).getWidth();
+        assertTrue("narrow=" + narrow + ", fresh=" + fresh, fresh > narrow);
+        assertEquals("a deferred title must not be clipped to the placeholder width", fresh, live);
+        dismiss();
+        assertEquals(baseWindows, windows());
     }
 
     private void onAction(Runnable update) {

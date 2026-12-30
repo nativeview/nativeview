@@ -1,11 +1,9 @@
 package io.github.nativeview.modules.context_menu;
 
-import android.os.Build;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inspector.WindowInspector;
 import android.widget.AdapterView;
 import android.widget.ListView;
 
@@ -14,16 +12,13 @@ import io.github.nativeview.host.EventSink;
 import io.github.nativeview.host.PointerScrub;
 import io.github.nativeview.host.generated.NvAbi;
 
-import java.util.List;
 
 /**
  * Keeps the finger (or mouse button) that opened a {@link android.widget.PopupMenu} scrubbing over
  * it. The touch stream stays with the view it started on, so the popup's rows and the accessory
  * windows are hit-tested here, in screen pixels, on every sample.
  *
- * <p>{@code PopupMenu} keeps its lists private; they are found among the process's windows (API 29+,
- * earlier only accessories are targets) and driven through the hover highlight and item click they
- * already implement for a mouse.
+ * <p>The same list views that measure live answers handle hover and click.
  */
 final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     /** Finds accessory controls. */
@@ -48,6 +43,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     private float lastX;
     private float lastY;
     private int highlightedRow;
+    PopupLists popup;
 
     MenuScrub(View trigger, Accessories accessories) {
         this.trigger = trigger;
@@ -142,11 +138,10 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
 
     /** {@code window index << ROW_BITS | position + 1} of the enabled row under the point. */
     private int rowAt(float px, float py) {
-        if (Build.VERSION.SDK_INT < 29) return 0;
-        final List<View> windows = WindowInspector.getGlobalWindowViews();
-        for (int w = windows.size() - 1; w >= 0; w--) {
-            final ListView list = menuList(windows.get(w));
-            if (list == null || !contains(list, px, py)) continue;
+        if (popup == null) return 0;
+        for (int w = popup.lists.size() - 1; w >= 0; w--) {
+            final ListView list = popup.lists.get(w);
+            if (!list.isAttachedToWindow() || !contains(list, px, py)) continue;
             final int position = list.pointToPosition((int) (px - loc[0]), (int) (py - loc[1]));
             // The row's view carries the item's state; the menu adapter reports every row enabled.
             final View row = position == AdapterView.INVALID_POSITION ? null : rowView(list, position);
@@ -155,23 +150,9 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         return 0;
     }
 
-    /** The framework menu list of a popup window ({@code MenuPopupWindow.MenuDropDownListView}). */
-    private static ListView menuList(View v) {
-        if (v instanceof ListView && v.getClass().getName().endsWith("MenuDropDownListView")) return (ListView) v;
-        if (!(v instanceof ViewGroup)) return null;
-        final ViewGroup group = (ViewGroup) v;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            final ListView list = menuList(group.getChildAt(i));
-            if (list != null) return list;
-        }
-        return null;
-    }
-
-    private static ListView listOf(int row) {
-        if (row == 0 || Build.VERSION.SDK_INT < 29) return null;
-        final List<View> windows = WindowInspector.getGlobalWindowViews();
+    private ListView listOf(int row) {
         final int w = row >>> ROW_BITS;
-        return w < windows.size() ? menuList(windows.get(w)) : null;
+        return row != 0 && popup != null && w < popup.lists.size() ? popup.lists.get(w) : null;
     }
 
     private static View rowView(ListView list, int position) {

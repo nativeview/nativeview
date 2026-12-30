@@ -64,9 +64,13 @@ final class ContextMenuModelTest {
     }
 
     static ByteBuffer resolvedAction(int id) {
-        final ByteBuffer buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN);
+        return resolvedAction(id, "Save");
+    }
+
+    static ByteBuffer resolvedAction(int id, String label) {
+        final ByteBuffer buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION).putInt(1).putInt(1).putInt(id).putInt(1);
-        putAction(buf, 43, "Save", 0);
+        putAction(buf, 43, label, 0);
         buf.flip();
         return buf;
     }

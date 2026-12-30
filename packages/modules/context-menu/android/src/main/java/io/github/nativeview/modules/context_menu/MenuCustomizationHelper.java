@@ -105,70 +105,25 @@ final class MenuCustomizationHelper {
             float density) {
         if (target == null || acc == null) return;
         target.animate().cancel();
-        if (acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_NONE) {
-            target.setAlpha(1f);
-            target.setScaleX(1f);
-            target.setScaleY(1f);
-            target.setTranslationX(0f);
-            target.setTranslationY(0f);
-            return;
-        }
-        final long delayMs =
-                Math.max(0L, Math.min(acc.transitionDelayMs, ContextMenuModel.MAX_TRANSITION_DELAY_MS));
-        final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
-        if (acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_FADE) {
-            target.setAlpha(0f);
-            target.setScaleX(1f);
-            target.setScaleY(1f);
-            target.setTranslationX(0f);
-            target.setTranslationY(0f);
-            target.animate()
-                    .alpha(1f)
-                    .setStartDelay(delayMs)
-                    .setDuration(FADE_DURATION_MS)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
-            return;
-        }
+        boolean skip = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_NONE;
+        boolean fade = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_FADE;
+        float scale = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_FADE_SCALE ? FADE_SCALE_INITIAL : 1f;
+        float x = 0f, y = 0f;
         if (acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_SLIDE) {
-            final float slidePx = SLIDE_DISTANCE_DP * d;
-            float startTx = 0f;
-            float startTy = 0f;
-            if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM) {
-                startTy = -slidePx;
-            } else if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_LEADING) {
-                startTx = rtl ? -slidePx : slidePx;
-            } else if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_TRAILING) {
-                startTx = rtl ? slidePx : -slidePx;
-            } else {
-                startTy = slidePx;
-            }
-            target.setAlpha(0f);
-            target.setScaleX(1f);
-            target.setScaleY(1f);
-            target.setTranslationX(startTx);
-            target.setTranslationY(startTy);
-            target.animate()
-                    .alpha(1f)
-                    .translationX(0f)
-                    .translationY(0f)
-                    .setStartDelay(delayMs)
-                    .setDuration(MOTION_DURATION_MS)
-                    .setInterpolator(new DecelerateInterpolator())
-                    .start();
-            return;
+            float distance = SLIDE_DISTANCE_DP * (Float.isFinite(density) && density > 0f ? density : 1f);
+            if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_LEADING) x = rtl ? -distance : distance;
+            else if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_TRAILING) x = rtl ? distance : -distance;
+            else y = resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM ? -distance : distance;
         }
-        target.setAlpha(0f);
-        target.setScaleX(FADE_SCALE_INITIAL);
-        target.setScaleY(FADE_SCALE_INITIAL);
-        target.setTranslationX(0f);
-        target.setTranslationY(0f);
-        target.animate()
-                .alpha(1f)
-                .scaleX(1f)
-                .scaleY(1f)
-                .setStartDelay(delayMs)
-                .setDuration(MOTION_DURATION_MS)
+        target.setAlpha(skip ? 1f : 0f);
+        target.setScaleX(scale);
+        target.setScaleY(scale);
+        target.setTranslationX(x);
+        target.setTranslationY(y);
+        if (skip) return;
+        target.animate().alpha(1f).scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
+                .setStartDelay(Math.max(0L, Math.min(acc.transitionDelayMs, ContextMenuModel.MAX_TRANSITION_DELAY_MS)))
+                .setDuration(fade ? FADE_DURATION_MS : MOTION_DURATION_MS)
                 .setInterpolator(new DecelerateInterpolator())
                 .start();
     }

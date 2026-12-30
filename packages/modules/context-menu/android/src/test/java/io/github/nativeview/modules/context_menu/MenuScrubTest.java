@@ -106,7 +106,8 @@ public final class MenuScrubTest {
         });
         trigger.setOnTouchListener(scrub);
         touch(MotionEvent.ACTION_DOWN, 10f, 10f);
-        popup = new PopupMenu(activity, trigger);
+        scrub.popup = new PopupLists(activity);
+        popup = new PopupMenu(scrub.popup, trigger);
         popup.getMenu().add(0, 1, 0, "Reply");
         popup.getMenu().add(0, 2, 0, "Delete").setEnabled(false);
         popup.setOnMenuItemClickListener(item -> clicked.add(item.getItemId()));
