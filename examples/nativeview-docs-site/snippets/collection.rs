@@ -1,4 +1,5 @@
 //! Compiled source for the table and list section of `docs/content/guides/ui-components.mdx`, and its live demo.
+#![allow(dead_code, clippy::expect_used)]
 
 // region: collection_view
 use nativeview_reactive::LocalSignal;

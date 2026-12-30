@@ -375,7 +375,7 @@ fn a_new_page_in_the_same_scene_never_repeats_a_number() {
 #[test]
 fn focus_moves_allocate_nothing() {
     let (mut page, [a, b, _]) = Page::new();
-    let mut step = |page: &mut Page, on: bool| {
+    let step = |page: &mut Page, on: bool| {
         page.commit(|tx| {
             tx.edit::<Interaction>(a).autofocus(on);
             tx.edit::<Interaction>(b).autofocus(!on);

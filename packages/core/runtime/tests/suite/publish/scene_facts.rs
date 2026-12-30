@@ -287,11 +287,11 @@ impl RuntimeApp for Buttons {
     }
 
     fn dispatch_events(&mut self, _events: ValidatedEvents<'_>) -> bool {
-        self.ids.lock().unwrap().len() < 3
+        self.ids.lock().expect("nobody panicked with it").len() < 3
     }
 
     fn render_frame(&mut self, _frame: FrameId) -> AppFrame<'_> {
-        let mut ids = self.ids.lock().unwrap();
+        let mut ids = self.ids.lock().expect("nobody panicked with it");
         let (missing, autofocus) = match ids.len() {
             0 => (2, false),
             2 => (1, true),
