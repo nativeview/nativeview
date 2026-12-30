@@ -84,7 +84,9 @@ async function exercisePaging() {
   assert.equal((await key("PageDown", 34)).index, page);
   const end = await key("End", 35);
   assert.equal(end.index, end.count - 1);
-  assert.ok(end.below >= 8 - 1 / scale, "last row clears the scrollbar");
+  // Chrome rounds the CSS scroll extent and the final device-pixel offset independently.
+  const rounding = 1 + 0.5 / scale;
+  assert.ok(Math.abs(end.below - 8) <= rounding, `last row clearance ${end.below} at ${scale}×`);
   await key("Home", 36);
 }
 
@@ -159,31 +161,157 @@ async function exerciseTree() {
   await capture("reordered");
 }
 
+async function exerciseBottomClamp() {
+  // Shrink the available scroll range while the new projection is awaiting layout.
+  // Exercise an actual viewport resize as well as removal of preceding rows.
+  for (const height of [575, 600, 760]) {
+    await resizeDock("right", 419, 480);
+    await js("tree().scrollTop = tree().scrollHeight");
+    await settle();
+    const result = await js(`(() => {
+      const b = rect(q("nav-docs"));
+      const prior = tree().scrollTop;
+      dock.style.height = "${height}px";
+      const id = dt.pick_at(b.x + b.width/2, b.y + b.height/2);
+      return {prior, id};
+    })()`);
+    await settle();
+    const selected = await js("selection()");
+    assert.ok(result.prior > 0 && selected.key === "nv-dt-row-" + result.id);
+    assert.ok(selected.above >= 0 && selected.below >= 0, "resize clamp " + JSON.stringify(selected));
+  }
+  await js("tree().scrollTop = tree().scrollHeight");
+  await settle();
+  const manual = await js(`(() => {
+    const b = rect(q("nav-docs"));
+    dt.pick_at(b.x + b.width/2, b.y + b.height/2);
+    tree().scrollTop -= 60;
+    return tree().scrollTop;
+  })()`);
+  await settle();
+  assert.equal(await js("tree().scrollTop"), manual, "manual scroll wins over pending pick");
+  await js('dock.style.cssText = ""');
+  await settle();
+}
+
+async function focusEdges(name) {
+  return js(`(() => {
+    const button = q("${name}"), strip = stripOf(button);
+    const c = rect(strip), b = rect(button);
+    const left = strip.scrollLeft > 1 ? 20 : 0;
+    const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 ? 20 : 0;
+    const bounds = rect(q("nv-devtools-toolbar"));
+    return {
+      focused:document.activeElement === button,
+      left:b.left - Math.max(c.left + left, bounds.left),
+      right:Math.min(c.right - right, rect(q("nv-dt-close")).left) - b.right,
+    };
+  })()`);
+}
+
+async function checkFocus(name, context) {
+  const edges = await focusEdges(name);
+  assert.ok(edges.focused && edges.left >= -1 / scale && edges.right >= -1 / scale,
+    `${context} focus ${name} ${JSON.stringify(edges)}`);
+}
+
 async function exerciseFocus() {
   for (const [width, height] of [[240,480], [280,480], [320,480], [419,600]]) {
     await resizeDock("right", width, height);
     const controls = await js(`Array.from(q("nv-devtools-toolbar").querySelectorAll('[role=button],[role=tab]'),
       el => el.dataset.testid).filter(name => name && name !== "nv-dt-close")`);
     assert.ok(controls.includes("nv-dt-dock-detached") && controls.includes("nv-dt-refresh"));
-    for (const name of [...controls, ...controls.reverse()]) {
-      await js(`q("${name}").focus({preventScroll:true})`);
-      await settle();
-      const bounds = await js(`(() => {
-        const button = q("${name}");
-        let strip = button.parentElement;
-        while (strip && getComputedStyle(strip).overflowX !== "auto") strip = strip.parentElement;
-        if (!strip) strip = q("nv-devtools-toolbar");
-        const c = rect(strip), b = rect(button);
-        const left = strip.scrollLeft > 1 ? 20 : 0;
-        const right = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1 ? 20 : 0;
-        return { focused:document.activeElement === button, left:b.left - c.left - left, right:c.right - b.right - right };
-      })()`);
-      assert.ok(bounds.focused && bounds.left >= -1 / scale && bounds.right >= -1 / scale,
-        `${width}×${height} focus ${name} ${JSON.stringify(bounds)}`);
+    await js('q("nv-dt-pick").focus({preventScroll:true})');
+    for (const reverse of [false, true]) {
+      const sequence = reverse ? [...controls].reverse() : controls;
+      for (const [index, name] of sequence.entries()) {
+        if (index !== 0) {
+          await pressKey(cdp, {key:"Tab", code:"Tab", windowsVirtualKeyCode:9, modifiers:reverse ? 8 : 0});
+        }
+        await settle();
+        await checkFocus(name, `${width}×${height}`);
+      }
     }
     console.log("Toolbar focus", width, height, controls.length);
   }
   await resizeDock("right", 420, 760);
+}
+
+async function exerciseTabFit() {
+  // At this width changing the selected font weight can tip Warnings
+  // onto a third line and make the whole toolbar switch layouts.
+  await resizeDock("right", 279, 600);
+  const height = () => js('rect(q("nv-devtools-toolbar")).height');
+  const before = await height();
+  for (const tab of ["warnings", "elements"]) {
+    await js(`q("nv-dt-tab-${tab}").click()`);
+    await settle();
+    assert.ok(await js(`q("nv-dt-tab-${tab}").getAttribute("aria-selected")==="true"`));
+    assert.equal(await height(), before, "selection should not change toolbar height");
+  }
+  await js('dock.style.cssText = ""');
+  await settle();
+}
+
+async function exerciseFocusedResizes() {
+  const failed = [];
+  await resizeDock("right", 419, 600);
+  for (const mode of ["bottom","right"]) {
+    const name = "nv-dt-dock-" + mode;
+    await js(`q("${name}").focus({preventScroll:true})`);
+    await settle();
+    await pressKey(cdp, {key:"Enter", code:"Enter", windowsVirtualKeyCode:13});
+    await settle();
+    assert.equal(await js('document.getElementById("nv-workspace-split").dataset.devtoolsDock'), mode);
+    try { await checkFocus(name, "Enter"); } catch (e) { failed.push(e.message); }
+  }
+  for (const name of ["nv-dt-dock-detached","nv-dt-theme","nv-dt-flag-warn","nv-dt-tab-warnings"]) {
+    await resizeDock("right", 320, 480);
+    await js(`q("${name}").focus({preventScroll:true})`);
+    await settle();
+    for (const width of [240,419,280]) {
+      await resizeDock("right", width, 480);
+      try { await checkFocus(name, width); } catch (e) { failed.push(e.message); }
+    }
+  }
+  assert.deepEqual(failed, [], "focused controls after resizing");
+}
+
+async function exercisePartialClicks() {
+  await resizeDock("bottom", 240, 480);
+  const failed = [];
+  for (const name of ["flag-box", "flag-flash", "flag-stack", "flag-warn",
+                      "tab-reactivity", "tab-a11y", "tab-timeline", "tab-warnings"]) {
+    const id = "nv-dt-" + name;
+    // Leave 16px exposed on either the leading or the trailing edge.
+    await js(`(() => {
+      const button = q("${id}"), strip = stripOf(button);
+      const b = rect(button), s = rect(strip);
+      const right = strip.scrollLeft + b.left - s.right + 16;
+      strip.scrollLeft = right > 0 ? right : strip.scrollLeft + b.right - s.left - 16;
+    })()`);
+    await settle();
+    const point = await js(`(() => {
+      const button = q("${id}"), b = rect(button), s = rect(stripOf(button));
+      const l = Math.max(b.left, s.left), r = Math.min(b.right, s.right);
+      return { x:(l+r)/2, y:b.top+b.height/2, visible:r-l, left:b.left, flags:__nvController.inspector_flags() };
+    })()`);
+    assert.ok(point.visible >= 10 && point.visible <= 20, `${id} ${JSON.stringify(point)}`);
+    const {x,y} = point;
+    await cdp.send("Input.dispatchMouseEvent", {type:"mouseMoved", x, y, button:"none"});
+    await cdp.send("Input.dispatchMouseEvent", {type:"mousePressed", x, y, button:"left", clickCount:1});
+    await settle();
+    const held = await js(`rect(q("${id}")).left`);
+    await cdp.send("Input.dispatchMouseEvent", {type:"mouseReleased", x, y, button:"left", clickCount:1});
+    await settle();
+    const activated = name.startsWith("tab-")
+      ? await js(`q("${id}").getAttribute("aria-selected")==="true"`)
+      : (await js("__nvController.inspector_flags()")) !== point.flags;
+    if (!activated || held !== point.left) failed.push({name,activated,delta:held-point.left});
+  }
+  await js('q("nv-dt-tab-elements").click()');
+  await settle();
+  assert.deepEqual(failed, [], "partial toolbar clicks");
 }
 
 async function resizeDock(mode, width, height) {
@@ -219,9 +347,7 @@ async function exerciseDock() {
   const pinned = await js(`(() => {
     const button = q("nv-dt-close");
     const start = rect(button).x;
-    let strip = q("nv-dt-pick");
-    while (strip && getComputedStyle(strip).overflowX !== "auto") strip = strip.parentElement;
-    if (!strip) return false;
+    const strip = stripOf(q("nv-dt-pick"));
     strip.scrollLeft = strip.scrollWidth;
     return strip.scrollLeft > 0 && rect(button).x === start;
   })()`);
@@ -248,6 +374,14 @@ async function run() {
     window.dock = document.getElementById("nv-devtools-dock");
     window.q = name => document.querySelector('[data-testid="' + name + '"]');
     window.rect = el => el.getBoundingClientRect();
+    window.stripOf = button => {
+      let strip = button.parentElement;
+      while (strip && strip !== q("nv-devtools-toolbar")) {
+        if (getComputedStyle(strip).overflowX === "auto" && strip.scrollWidth > strip.clientWidth) return strip;
+        strip = strip.parentElement;
+      }
+      return q("nv-devtools-toolbar");
+    };
     window.tree = () => q("nv-devtools-tree-list");
     window.rows = () => Array.from(tree().querySelectorAll('[role=treeitem]'));
     window.rowFor = name => rows().find(r => r.textContent.includes("#" + name));
@@ -259,16 +393,19 @@ async function run() {
     };
     true`);
   await settle();
-  await exercisePaging();
-  await exerciseTree();
-  await exerciseFocus();
-  await exerciseDock();
+  const failures = [];
+  for (const exercise of [exercisePaging, exerciseTree, exerciseBottomClamp, exerciseTabFit, exerciseFocus,
+                          exerciseFocusedResizes, exercisePartialClicks, exerciseDock]) {
+    try { await exercise(); console.log("PASS", scale, exercise.name); }
+    catch (error) { console.error(scale, exercise.name, error); failures.push(exercise.name); }
+  }
+  assert.deepEqual(failures, []);
   console.log("Studio DevTools passed", scale);
 }
 
 try {
   const failures = [];
-  for (scale of [1, 0.9, 1.5, 1.8]) {
+  for (scale of [2, 1.75, 2.25, 0.9, 1, 1.1, 1.25, 1.5, 1.8]) {
     try {
       await run();
     } catch (error) {

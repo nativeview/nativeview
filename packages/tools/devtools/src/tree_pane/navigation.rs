@@ -2,9 +2,9 @@
 //! request, but cannot create one.
 use nativeview_abi::reveal::reveal_delta;
 use nativeview_engine::LayoutRect;
-use nativeview_reactive::{ReadSignal, untrack};
+use nativeview_reactive::{ReadSignal, StoredValue, untrack};
 use nativeview_tables::tables::Scroll;
-use nativeview_view::{Modifier, table_effect};
+use nativeview_view::{Node, table_effect};
 
 use super::DevToolsState;
 
@@ -142,32 +142,62 @@ impl DevToolsState {
     }
 }
 
-/// Content-only changes need not emit a host scroll or resize event. Use
-/// the actual row and column layout, never a cached scroll-content extent.
-/// Request just the vertical axis so even negative RTL offsets are preserved.
-pub(super) fn reveal_selection(
+/// A browser can clamp scrollTop before reporting the new viewport height.
+/// Decide whether the scroll superseded a pick only with the matching layout.
+/// The host rounds scroll extents and device-pixel offsets independently.
+const BOTTOM_CLAMP_SLACK: f32 = 2.5;
+
+pub(super) fn tree_scroller(
     state: &DevToolsState,
     viewport: ReadSignal<Option<LayoutRect>>,
-) -> impl Modifier + use<> {
+) -> Node {
     let request = state.tree_reveal;
     let selected = state.selected_id;
     let rows = state.rows;
     let scroll = state.source.structure.tree_scroll_top;
-    table_effect(
-        move || {
-            let (generation, pending) = request.get();
-            let id = pending?;
-            let bottom = rows.measured_bottom()?;
-            if selected.get() != Some(id) || !rows.visible().iter().any(|r| r.id == id) {
+    let decreased = StoredValue::new(None);
+    let last_end = StoredValue::new(None);
+    let scroller = Node::new().on_scroll(move |cx| {
+        let y = cx.event().y();
+        let next = if y.is_finite() { y.max(0.) } else { 0. };
+        let previous = scroll.peek();
+        // A newly mounted tree reports its own starting offset. The previous
+        // tab's last offset is not evidence that the user moved this tree.
+        if scroll.set_if_changed(next)
+            && last_end.get().is_some()
+            && let (generation, Some(_)) = request.peek()
+        {
+            if next < previous {
+                decreased.set(Some(generation));
+            } else {
+                // A shrinking range can only move the offset toward zero.
                 request.set((generation, None));
-                return None;
             }
+        }
+    });
+    let reveal = table_effect(
+        move || {
+            let bottom = rows.measured_bottom()?;
             let view = viewport.get()?;
             if !view.is_finite_non_empty() {
                 return None;
             }
-            let row = rows.bounds(id)?;
             let max_offset = (bottom - view.y - view.height).max(0.);
+            let prior_end = last_end.with_mut(|end| end.replace(max_offset));
+            let (generation, pending) = request.get();
+            let id = pending?;
+            // Slack only applies to an actual range contraction. Even a
+            // subpixel scroll away from an unchanged end cancels the pick.
+            let clamped = prior_end.is_some_and(|end| end > max_offset)
+                && scroll.peek() + BOTTOM_CLAMP_SLACK >= max_offset;
+            if (decreased.get() == Some(generation) && !clamped)
+                || selected.get() != Some(id)
+                || !rows.visible().iter().any(|r| r.id == id)
+            {
+                request.set((generation, None));
+                return None;
+            }
+            let row = rows.bounds(id)?;
             let offset = scroll.peek().min(max_offset);
             let delta = reveal_delta(
                 row.top,
@@ -194,5 +224,6 @@ pub(super) fn reveal_selection(
                     .requested_scroll_seq(next);
             }
         },
-    )
+    );
+    scroller.with(reveal)
 }

@@ -75,7 +75,6 @@ pub(crate) fn tree_pane_view(
     let s_rows = state.clone();
     let s_row_render = state.clone();
     let s_leave = state.clone();
-    let s_scroll = state.clone();
     let s_drag_move = state.clone();
     let s_drag_up = state.clone();
     let s_drag_cancel = state.clone();
@@ -91,7 +90,7 @@ pub(crate) fn tree_pane_view(
     let viewport = use_node_rect(list);
     let rows = state.rows;
     let was_filtered = std::cell::Cell::new(false);
-    let reveal = navigation::reveal_selection(&state, viewport);
+    let scroller = navigation::tree_scroller(&state, viewport);
 
     let selected = state.selected_id;
     let s_dock = state.clone();
@@ -159,7 +158,7 @@ pub(crate) fn tree_pane_view(
         ))
         .child(
             // Scrollable focusable tree rows with keyboard navigation & pointer drag-to-reorder
-            Node::new()
+            scroller
                 .test_id("nv-devtools-tree-list")
                 .with(crate::pressable::Reachable)
                 .aria(
@@ -184,7 +183,6 @@ pub(crate) fn tree_pane_view(
                         .scroll_padding_bottom(TREE_BOTTOM)
                         .overflow_anchor(OverflowAnchor::None),
                 )
-                .with(reveal)
                 .style(
                     TypedStyle::new()
                         .flex_row()
@@ -200,11 +198,6 @@ pub(crate) fn tree_pane_view(
                 )
                 .on_pointer(InteractionEvent::PointerLeave, move |_| {
                     s_leave.hover_node(None);
-                })
-                .on_scroll(move |cx| {
-                    let ev = cx.event();
-                    let view_height = viewport.peek().map_or(0., |r| r.height);
-                    s_scroll.record_tree_scroll_top(ev.y(), ev.height(), view_height);
                 })
                 .on_pointer(InteractionEvent::PointerMove, move |cx| {
                     let ev = cx.event();

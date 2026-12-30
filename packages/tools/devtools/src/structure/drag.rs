@@ -276,20 +276,6 @@ impl DevToolsState {
         }
     }
 
-    /// A user scroll supersedes any queued reveal. A shrinking column can
-    /// also clamp the existing offset to the new end before its layout arrives.
-    pub(crate) fn record_tree_scroll_top(&self, y: f32, extent: f32, height: f32) {
-        let scroll = self.source.structure.tree_scroll_top;
-        let previous = scroll.peek();
-        let next = if y.is_finite() { y.max(0.) } else { 0. };
-        if scroll.set_if_changed(next) {
-            let clamped = next < previous && (next + height).round() >= extent.round();
-            if !clamped && let (generation, Some(_)) = self.tree_reveal.peek() {
-                self.tree_reveal.set((generation, None));
-            }
-        }
-    }
-
     /// Keep popover height independent of the width used by every visible row.
     pub(crate) fn record_tree_pane_size(&self, width: f32, height: f32) {
         let ui = self.source.structure;

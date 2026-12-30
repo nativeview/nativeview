@@ -1,13 +1,14 @@
 //! Top DevTools chrome toolbar (Picker toggle, Elements/Warnings tabs, overlay flags, dock mode
 //! switcher for Mode B right/bottom ↔ Mode A detached pop-out, theme toggle, and close button).
 
+mod focus;
+
 use std::collections::BTreeMap;
 
+use focus::StripFocus;
+
 use nativeview_abi::{FlexAlign, FlexJustify};
-use nativeview_primitives::{
-    ScrollAffordance, ScrollIntoViewBehavior, ScrollIntoViewController, ScrollIntoViewOptions,
-    use_scroll_into_view_controller,
-};
+use nativeview_primitives::ScrollAffordance;
 use nativeview_reactive::{LocalSignal, Memo, create_effect, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
@@ -90,13 +91,9 @@ pub(crate) fn strip(compact: impl Fn() -> bool + Copy + 'static) -> Node {
     Node::new()
         .with(
             ScrollProps::new()
-                .axes(move || {
-                    if compact() {
-                        ScrollAxes::Horizontal
-                    } else {
-                        ScrollAxes::None
-                    }
-                })
+                // Keep both strip subscriptions alive when they trade places.
+                // The inactive strip fits its contents and has zero scroll range.
+                .axes(ScrollAxes::Horizontal)
                 .scrollbars(Scrollbars::Never)
                 .fading_edge_length(move || if compact() { EDGE_FADE } else { 0. })
                 .scroll_padding_left(EDGE_FADE)
@@ -130,14 +127,6 @@ fn group() -> Node {
     Node::new().style(items(TypedStyle::new().flex_row().flex_shrink(0.), 3.).padding(RING_SPACE))
 }
 
-/// Register every control before it can receive focus so its first Tab
-/// already has geometry. The scroll padding reserves the faded edges.
-fn control(reveal: ScrollIntoViewController, key: impl Into<String>) -> Node {
-    Node::new()
-        .with(reveal.item(key))
-        .on_focus(move |cx| reveal.scroll_to_node(cx.current_target()))
-}
-
 fn chip_style(p: DevToolsPalette, active: bool, errors: bool, warnings: bool) -> TypedStyle {
     let (bg, fg, border) = if active {
         (p.accent, p.accent_fg, p.accent)
@@ -159,22 +148,21 @@ fn chip_style(p: DevToolsPalette, active: bool, errors: bool, warnings: bool) ->
         .bg(bg)
         .text_color(fg)
         .font_size(11.)
-        .font_weight(if active || errors || warnings {
-            600
-        } else {
-            500
-        })
+        // A selected chip must keep its measured width. The fill and border
+        // carry selection without changing how many lines the tabs occupy.
+        .font_weight(500)
 }
 
 fn chip_button(
-    reveal: ScrollIntoViewController,
+    reveal: StripFocus,
     test_id: &'static str,
     label: &'static str,
     active: impl Fn() -> bool + 'static,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
     on_press: impl Fn() + Clone + 'static,
 ) -> Node {
-    let node = control(reveal, test_id)
+    let node = reveal
+        .control(test_id)
         .test_id(test_id)
         .style(move || chip_style(pal(), active(), false, false));
     pressable(node, AriaRole::Button, label, on_press).child(Text(label))
@@ -194,7 +182,7 @@ fn tab_key(tab: &DevToolsTab) -> String {
 fn tab_button(
     state: &DevToolsState,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
-    reveal: ScrollIntoViewController,
+    reveal: StripFocus,
     tab: DevToolsTab,
     title: String,
 ) -> Node {
@@ -205,7 +193,8 @@ fn tab_button(
     let (a11y, warnings, tree) = (state.a11y, state.warnings, state.tree);
     let accessibility = tab == DevToolsTab::A11y;
     let diagnostics = tab == DevToolsTab::Warnings;
-    let node = control(reveal, key.clone())
+    let node = reveal
+        .control(key.clone())
         .test_id(format!("nv-dt-tab-{key}"))
         .aria(AriaProps::new().selected(move || Some(AriaTriState::from(is_active.get()))))
         .style(move || {
@@ -246,7 +235,7 @@ fn tab_button(
 }
 
 fn flag_chip(
-    reveal: ScrollIntoViewController,
+    reveal: StripFocus,
     state: DevToolsState,
     pal: impl Fn() -> DevToolsPalette + Copy + 'static,
     test_id: &'static str,
@@ -278,19 +267,21 @@ pub(crate) fn toolbar_view(
     // Extra plugins then scroll instead of displacing either pane.
     let compact =
         Memo::new(move || dock.get() != DevToolsDockMode::Right || !tabs.fits_two_lines());
-    let reveal = use_scroll_into_view_controller(
-        ScrollIntoViewOptions::nearest()
-            .padding(RING_SPACE)
-            .nested(false)
-            .behavior(ScrollIntoViewBehavior::Instant),
-    );
+    let reveal = StripFocus::new();
     let active = state.active_tab;
     let reveal_active = move || {
-        if compact.get() {
-            active.with(|tab| reveal.scroll_to_id(&tab_key(tab)));
-        }
+        active.with(|tab| {
+            if compact.peek() {
+                reveal.scroll.scroll_to_id(&tab_key(tab));
+            }
+        });
     };
     create_effect(reveal_active);
+    let restore = move || {
+        if !reveal.restore() {
+            untrack(reveal_active);
+        }
+    };
     let s_plugins = state.clone();
     let s_plugin_tab = state.clone();
     let s_src_hist = state.clone();
@@ -357,7 +348,8 @@ pub(crate) fn toolbar_view(
         },
     ));
     let tools = strip(move || !compact.get())
-        .with(reveal.container())
+        .with(reveal.scroll.container())
+        .on_layout(move |_| restore())
         .style(move || {
             let style = if compact.get() {
                 TypedStyle::new().flex_row().flex_shrink(0.).flex_grow(1.)
@@ -370,10 +362,10 @@ pub(crate) fn toolbar_view(
                 .column_gap(4.)
         });
     let controls = strip(move || compact.get())
-        .with(reveal.container())
+        .with(reveal.scroll.container())
         .on_layout(move |cx| {
             tabs.available.set_if_changed(cx.event().width());
-            untrack(reveal_active);
+            restore();
         })
         .style(move || {
             let style = if compact.get() {
@@ -460,7 +452,7 @@ pub(crate) fn toolbar_view(
                                             .gap(3.0),
                                     )
                                     .child(guarded_chip(
-                                        control(reveal, "nv-dt-undo").test_id("nv-dt-undo"),
+                                        reveal.control("nv-dt-undo").test_id("nv-dt-undo"),
                                         "Undo",
                                         "Undo source edit",
                                         false,
@@ -470,7 +462,7 @@ pub(crate) fn toolbar_view(
                                         move || u_go.undo_source(),
                                     ))
                                     .child(guarded_chip(
-                                        control(reveal, "nv-dt-redo").test_id("nv-dt-redo"),
+                                        reveal.control("nv-dt-redo").test_id("nv-dt-redo"),
                                         "Redo",
                                         "Redo source edit",
                                         false,
@@ -519,7 +511,7 @@ pub(crate) fn toolbar_view(
                         ))
                         .child(
                             pressable(
-                                control(reveal, "nv-dt-theme").test_id("nv-dt-theme").style(
+                                reveal.control("nv-dt-theme").test_id("nv-dt-theme").style(
                                     move || {
                                         let p = pal();
                                         TypedStyle::new()

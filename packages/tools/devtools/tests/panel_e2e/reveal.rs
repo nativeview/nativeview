@@ -473,3 +473,129 @@ fn scrolling_while_a_pick_awaits_layout_cancels_the_reveal() {
     t.stays_put(|_| {});
     t.stays_put(|s| s.toggle_collapse(id(s, "group-1")));
 }
+
+#[test]
+fn horizontal_navigation_walks_a_two_hundred_level_hidden_branch() {
+    // Supply a deep protocol snapshot without recursively mounting hundreds
+    // of host views on the test thread's stack.
+    let mut fixture = InspectedFixture::with_view(|| {
+        (0..199).fold(Node::new(), |parent, _| parent.child(Node::new()))
+    });
+    let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
+        let mut response = fixture.handle(req);
+        if let DevToolsResponse::Tree(tree) = &mut response {
+            let last = tree.nodes.len() - 1;
+            let mut parent = NodeId::NULL;
+            for (depth, row) in tree.nodes.iter_mut().enumerate() {
+                row.depth = depth as u16;
+                row.parent_id = parent;
+                row.child_count = u32::from(depth < last);
+                parent = row.node_id;
+            }
+        }
+        response
+    })));
+    let (mut app, state) = build_devtools_app(
+        PANEL,
+        transport,
+        DevToolsDockMode::Right,
+        DevToolsCallbacks::default(),
+    );
+    let mut backend = HeadlessBackend::new();
+    backend.set_viewport(PANEL, viewport(420., 760.));
+    draw(&mut app, &mut backend, 1);
+    let list = app
+        .surface()
+        .store()
+        .get_by_test_id("nv-devtools-tree-list")
+        .unwrap();
+    let ids = app.surface().run_in_runtime(|| {
+        state
+            .visible_tree_rows()
+            .iter()
+            .map(|n| n.node_id.raw())
+            .collect::<Vec<_>>()
+    });
+    assert!(ids.len() > 200);
+    for (frame, arrow, expected) in [(3, "ArrowRight", 50), (11, "ArrowLeft", 49)] {
+        app.surface().run_in_runtime(|| state.select_node(ids[200]));
+        draw(&mut app, &mut backend, frame);
+        app.surface()
+            .run_in_runtime(|| state.toggle_collapse(ids[50]));
+        draw(&mut app, &mut backend, frame + 2);
+        key(&mut app, &mut backend, list, arrow, frame + 4);
+        navigation::assert_selected(&app, &state, &backend, list, 0., expected);
+        app.surface().run_in_runtime(|| {
+            assert_eq!(
+                state.collapsed.get().contains(&ids[50]),
+                arrow == "ArrowLeft"
+            )
+        });
+    }
+}
+
+fn pick_while_scrolled_to_end(shrink: bool, distance: f32) {
+    let mut t = Tree::new();
+    navigation::scroll(&mut t.app, &mut t.backend, t.list, 0., f32::MAX);
+    t.update(|_| {});
+    if shrink {
+        t.snapshot.set(Snapshot::RemoveAbove(12));
+    }
+    t.app
+        .surface()
+        .run_in_runtime(|| t.state.on_external_pick(id(&t.state, "leaf-3-9")));
+    t.app
+        .surface_mut()
+        .commit_to(FrameId(t.frame), &mut t.backend)
+        .unwrap();
+    t.frame += 1;
+    let height = rect(&t.backend, t.list).height;
+    let (_, extent) = t
+        .backend
+        .scene()
+        .scroll_content_size(t.app.surface().store(), t.list)
+        .unwrap();
+    navigation::scroll(
+        &mut t.app,
+        &mut t.backend,
+        t.list,
+        0.,
+        extent - height - distance,
+    );
+    if shrink {
+        t.update(|_| {});
+        t.assert_visible("leaf-3-9");
+    } else {
+        t.stays_put(|_| {});
+    }
+}
+
+#[test]
+fn fractional_bottom_clamps_preserve_pending_picks() {
+    // The host can report an integer scrollHeight and a fractional scrollTop.
+    for shortfall in [0.75, 1.125, 2.5] {
+        pick_while_scrolled_to_end(true, shortfall);
+    }
+}
+
+#[test]
+fn even_a_small_user_scroll_from_an_unchanged_end_cancels_the_pick() {
+    for delta in [0.25, 1., 2.5, 40.] {
+        pick_while_scrolled_to_end(false, delta);
+    }
+}
+
+#[test]
+fn remounting_a_previously_scrolled_tree_does_not_cancel_a_pick() {
+    let mut t = Tree::new();
+    t.select_then_scroll_away("leaf-3-9");
+    t.update(|s| s.active_tab.set(DevToolsTab::Warnings));
+    t.update(|s| s.on_external_pick(id(s, "leaf-6-3")));
+    t.list = t
+        .app
+        .surface()
+        .store()
+        .get_by_test_id("nv-devtools-tree-list")
+        .unwrap();
+    t.assert_visible("leaf-6-3");
+}

@@ -1,4 +1,5 @@
 //! Skia desktop routing and viewport budgets with native text metrics.
+mod controls;
 mod scales;
 
 use super::*;
@@ -305,7 +306,6 @@ fn divided_plugin_toolbar_never_takes_back_inspector_space() {
 
 #[test]
 fn toolbar_focus_clears_the_fade_in_both_directions() {
-    use nativeview_tables::tables::Scroll;
     let controls = [
         "nv-dt-pick",
         "nv-dt-tab-elements",
@@ -331,35 +331,7 @@ fn toolbar_focus_clears_the_fade_in_both_directions() {
     for (w, h) in [(240., 480.), (280., 480.), (320., 480.), (419., 600.)] {
         let (mut host, _) = desktop(w, h, DevToolsDockMode::Right);
         for name in controls.into_iter().chain(controls.into_iter().rev()) {
-            let id = host.store().get_by_test_id(name).unwrap();
-            host.focus_node(Some(id)).unwrap();
-            host.ingest_frame().unwrap();
-            let button = bounds(&host, name);
-            let store = host.store();
-            let strip = toolbar::strip(store, name);
-            let clip = host.backend().visual_rect_of(store, strip).unwrap();
-            let fade = store
-                .try_row::<Scroll>(strip)
-                .map_or(0., |s| s.fading_edge_length());
-            let scroll = host.backend().scroll_offset(strip).0;
-            let content = host
-                .backend()
-                .layout_tree()
-                .scene()
-                .scroll_content_size(store, strip)
-                .unwrap()
-                .0;
-            let left = clip.x + if scroll > 0. { fade } else { 0. };
-            let right = clip.x + clip.width
-                - if scroll + clip.width < content {
-                    fade
-                } else {
-                    0.
-                };
-            assert!(
-                button.x >= left && button.x + button.width <= right,
-                "{w}×{h} {name} {button:?} clipped by {left}..{right}, scroll {scroll} / {content}"
-            );
+            controls::focus(&mut host, name);
         }
     }
 }
