@@ -15,7 +15,11 @@ import androidx.camera.view.PreviewView
 import androidx.exifinterface.media.ExifInterface
 import androidx.lifecycle.LifecycleOwner
 import io.github.nativeview.camera.CameraFixtures.FakePipeline
+import io.github.nativeview.camera.CameraFixtures.assertNoPendingRamp
 import io.github.nativeview.camera.CameraFixtures.createHost
+import io.github.nativeview.camera.CameraFixtures.withRampInFlight
+import io.github.nativeview.camera.CameraFixtures.withRampScheduler
+import io.github.nativeview.camera.CameraFixtures.withZoomSession
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.CameraDimensions
@@ -40,7 +44,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -55,16 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
-/**
- * Robolectric 4.14.1 integration tests for [AndroidCameraHost] covering:
- * - Swappable `CameraActivityDelegate` permissions & superseding cancellation
- * - Full L4 controls (`setZoom`, exponential `rampZoom`/`cancelZoomRamp`, `setTorch`, `focusPoint`,
- *   `setExposureBias`, `setManualExposure`, `setWhiteBalance`, `set3aLock`)
- * - `StatFs` / [CameraDiskSpaceProvider] preflight & active-recording low-disk auto-stop (`DiskFull = 1001`)
- * - `ExifInterface` extraction and orientation-preserving EXIF stripping
- * - `surface_scoped = true` cleanup via `onSurfaceTeardown`
- * - `NvCameraPreviewView` binding and unbinding
- */
+/** Integration tests for [AndroidCameraHost] with Robolectric services and a controllable capture pipeline. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.UPSIDE_DOWN_CAKE])
 class AndroidCameraRobolectricTest {
@@ -156,59 +150,67 @@ class AndroidCameraRobolectricTest {
         }
     }
 
-    private fun withRampScheduler(test: (ScheduledThreadPoolExecutor) -> Unit) {
-        val scheduler = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
-        try {
-            test(scheduler)
-        } finally {
-            scheduler.shutdownNow()
-        }
-    }
-
-    private fun ScheduledThreadPoolExecutor.assertNoPendingRamp() {
-        // Wait for the current tick to return before checking for another scheduled tick.
-        submit {}.get(10, TimeUnit.SECONDS)
-        assertTrue(queue.isEmpty())
+    @Test
+    fun setZoomWinsOverAnInFlightRampTick() = withRampInFlight(
+        interrupt = { host, sid -> host.setZoom(1L, sid, 2.5f) },
+    ) { host, sid, pipe ->
+        assertEquals(2.5f, host.currentZoomOf(sid))
+        assertEquals(2.5f, pipe.zoomHistory.last(), 0f)
     }
 
     @Test
-    fun exponentialZoomRampAndCancel() {
-        val pipes = ArrayList<FakePipeline>()
-        withRampScheduler { scheduler ->
-            createHost(pipelinesOut = pipes, rampScheduler = scheduler).use { host ->
-                var sid = -1
-                host.openSession(1L, 1L, CameraSessionConfig(deviceId = "0", zoom = 1f, active = true)) { _, id ->
-                    sid = id!!
-                }
-                val pipe = pipes.single()
-                val reached = CountDownLatch(1)
-                pipe.onZoom = { if (it >= 4f - 1e-4f) reached.countDown() }
+    fun cancelZoomRampFromCallerStopsAtTheDeliveredZoom() = withRampInFlight(
+        interrupt = { host, sid -> host.cancelZoomRamp(1L, sid) },
+    ) { host, sid, pipe ->
+        val paused = pipe.zoomHistory.last()
+        assertTrue(paused > 1f && paused < 8f)
+        assertEquals(paused, host.currentZoomOf(sid))
+    }
 
-                // At two doublings per second even the largest allowed tick (0.5 s)
-                // cannot reach 4x from 1x. Observe delivery to the pipeline itself.
-                host.rampZoom(1L, sid, 4f, 2f)
-                assertTrue("zoom never reached the pipeline", reached.await(10, TimeUnit.SECONDS))
-                val steps = pipe.zoomHistory.toList()
-                assertTrue(steps.first() > 1f && steps.first() < 4f)
-                assertTrue(steps.zipWithNext().all { (a, b) -> a < b })
-                assertEquals(4f, steps.last(), 1e-4f)
-                assertEquals(steps.last(), host.currentZoomOf(sid))
-
-                // Cancel on the first reverse step, before a second tick can run.
-                val cancelled = CountDownLatch(1)
-                pipe.onZoom = {
-                    host.cancelZoomRamp(1L, sid)
-                    cancelled.countDown()
-                }
-                host.rampZoom(1L, sid, 1f, 0.5f)
-                assertTrue("reverse zoom never started", cancelled.await(10, TimeUnit.SECONDS))
-                scheduler.assertNoPendingRamp()
-                assertEquals(steps.size + 1, pipe.zoomHistory.size)
-                val paused = pipe.zoomHistory.last()
-                assertTrue(paused > 1f && paused < steps.last())
-                assertEquals(paused, host.currentZoomOf(sid))
-            }
+    @Test
+    fun stoppingOrClosingWaitsForInFlightRampDelivery() {
+        withRampInFlight({ host, sid -> host.setActive(1L, sid, false) }) { host, sid, pipe ->
+            assertEquals(pipe.zoomHistory.last(), host.currentZoomOf(sid))
         }
+        val closeActions = listOf<(AndroidCameraHost, Int) -> Unit>(
+            { host, sid -> host.closeSession(1L, sid) },
+            { host, _ -> host.onSurfaceTeardown(1L) },
+            { host, _ -> host.close() },
+        )
+        for (close in closeActions) withRampInFlight(close) { host, sid, pipe ->
+            assertTrue(pipe.released)
+            assertNull(host.currentZoomOf(sid))
+        }
+    }
+
+    @Test
+    fun exponentialZoomRampAndCancel() = withZoomSession { host, sid, pipe, scheduler ->
+        val reached = CountDownLatch(1)
+        pipe.onZoom = { if (it >= 4f - 1e-4f) reached.countDown() }
+
+        // At two doublings per second even the largest allowed tick (0.5 s)
+        // cannot reach 4x from 1x. Observe delivery to the pipeline itself.
+        host.rampZoom(1L, sid, 4f, 2f)
+        assertTrue("zoom never reached the pipeline", reached.await(10, TimeUnit.SECONDS))
+        val steps = pipe.zoomHistory.toList()
+        assertTrue(steps.first() > 1f && steps.first() < 4f)
+        assertTrue(steps.zipWithNext().all { (a, b) -> a < b })
+        assertEquals(4f, steps.last(), 1e-4f)
+        assertEquals(steps.last(), host.currentZoomOf(sid))
+
+        // Cancel on the first reverse step, before a second tick can run.
+        val cancelled = CountDownLatch(1)
+        pipe.onZoom = {
+            host.cancelZoomRamp(1L, sid)
+            cancelled.countDown()
+        }
+        host.rampZoom(1L, sid, 1f, 0.5f)
+        assertTrue("reverse zoom never started", cancelled.await(10, TimeUnit.SECONDS))
+        scheduler.assertNoPendingRamp()
+        assertEquals(steps.size + 1, pipe.zoomHistory.size)
+        val paused = pipe.zoomHistory.last()
+        assertTrue(paused > 1f && paused < steps.last())
+        assertEquals(paused, host.currentZoomOf(sid))
     }
 
     @Test
@@ -391,8 +393,7 @@ class AndroidCameraRobolectricTest {
         disp.detachSink()
         assertNull(disp.currentSink())
 
-        // 3. Cross-surface ownership isolation + pending permission cancel on teardown + live setFrameCallback +
-        //    autonomous recording finalize + setZoom vs rampZoom TOCTOU + caller-injected scheduler preservation.
+        // 3. Cross-surface ownership, frame callbacks, recording finalization and scheduler ownership.
         val pipes = ArrayList<FakePipeline>()
         withRampScheduler { customScheduler ->
             createHost(pipelinesOut = pipes, rampScheduler = customScheduler).use { h ->
@@ -424,11 +425,12 @@ class AndroidCameraRobolectricTest {
                 h.startRecording(42L, 4L, sid, RecordingOptions(outputPath = "/tmp/auto_fin2.mp4")) { recSt = it }
                 assertEquals(WireCodec.ModStatus.OK.code, recSt)
 
-                // setZoom cancels active ramp via generation token.
-                h.rampZoom(42L, sid, 8.0f, 1.0f)
+                // Immediate override, including cancellation before the first tick.
+                h.rampZoom(42L, sid, 8f, 1f)
                 h.setZoom(42L, sid, 2.5f)
                 customScheduler.assertNoPendingRamp()
-                assertEquals(2.5f, h.currentZoomOf(sid)!!, 1e-4f)
+                assertEquals(2.5f, h.currentZoomOf(sid))
+                assertEquals(2.5f, pipes.single().zoomHistory.last(), 0f)
             }
             // Caller-injected rampScheduler MUST NOT be shut down by host.close().
             assertFalse(customScheduler.isShutdown)

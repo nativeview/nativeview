@@ -3,6 +3,7 @@ package io.github.nativeview.sync.example
 import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.NvServiceRegistry
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.Utf8
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.hybrid.SyncClient
 import io.github.nativeview.hybrid.SyncDirectConstants
@@ -27,8 +28,8 @@ private class LocalSyncTransport : NvTransport {
         val w = WireCodec.Writer()
         return when (methodId) {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
-                if (WireCodec.decodeRawStr(request).isEmpty()) {
-                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty room name")
+                if (request.isEmpty() || !Utf8.isValid(request, 0, request.size)) {
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "expected a nonempty UTF-8 room name")
                 }
                 w.putU64(++nextRoom)
                 w.toByteArray()
@@ -93,7 +94,8 @@ private class LocalSyncTransport : NvTransport {
 }
 
 fun main() {
-    NvServiceRegistry.setDefaultTransport(LocalSyncTransport())
+    val transport = LocalSyncTransport()
+    NvServiceRegistry.setDefaultTransport(transport)
     try {
         // #region quickstart
         val (title, votes) = SyncClient().use { sync ->
@@ -105,6 +107,12 @@ fun main() {
         }
         // #endregion quickstart
 
+        val invalid = runCatching {
+            transport.invokeSync(SyncDirectConstants.SERVICE_ID, SyncDirectConstants.METHOD_CREATE_ROOM, byteArrayOf(-1))
+        }.exceptionOrNull()
+        check(invalid is DirectException && invalid.status() == WireCodec.ModStatus.INVALID_ARG) {
+            "Expected INVALID_ARG for malformed UTF-8, got ${(invalid as? DirectException)?.status()}"
+        }
         check(title == SyncValue.Text("Launch Plan"))
         check(votes == 3L)
         println("Kotlin SyncClient example passed")

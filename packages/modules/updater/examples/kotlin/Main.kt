@@ -20,8 +20,15 @@ private class DemoUpdaterTransport : NvTransport {
         updateId = "ota-2", version = "1.1.0", sequence = 2, downloadSizeBytes = 4096, providerId = "demo",
     )
     private var state = UpdateStateEvent(
-        activeSlot = ActiveSlotInfo(slotName = "A", version = "1.0.0", sequence = 1, bootAttempts = 1),
+        activeSlot = ActiveSlotInfo(slotName = "a", version = "1.0.0", sequence = 1, bootAttempts = 1),
     )
+        set(value) {
+            if (value == field) return
+            field = value
+            val payload = WireCodec.Writer()
+            UpdaterUpdateStateChangedEvent(value).encodeWire(payload)
+            events.emit(UpdaterDirectConstants.SERVICE_ID, UpdaterDirectConstants.EVENT_UPDATE_STATE_CHANGED, 0, payload.toByteArray())
+        }
 
     override fun invokeSync(serviceId: Int, methodId: Int, request: ByteArray): ByteArray {
         require(serviceId == UpdaterDirectConstants.SERVICE_ID)
@@ -30,25 +37,28 @@ private class DemoUpdaterTransport : NvTransport {
         when (methodId) {
             UpdaterDirectConstants.METHOD_CURRENT_STATE -> state.encodeWire(reply)
             UpdaterDirectConstants.METHOD_MARK_HEALTHY -> {
-                val slot = state.activeSlot.copy(healthy = true, bootAttempts = 0)
-                state = state.copy(activeSlot = slot)
+                val slot = state.activeSlot.copy(healthy = true, bootAttempts = 0, pendingSlot = null)
+                state = state.copy(phase = UpdatePhase.Idle, activeSlot = slot)
                 slot.encodeWire(reply)
             }
             UpdaterDirectConstants.METHOD_CHECK -> {
                 val options = UpdateCheckOptions.decodeWire(reader)
-                val available = options.channel == "stable" && options.includeOta
-                reply.putBool(available)
-                if (available) {
-                    state = state.copy(phase = UpdatePhase.Available, available = release)
-                    release.encodeWire(reply)
-                }
+                state = state.copy(phase = UpdatePhase.Checking, available = null)
+                val update = release.takeIf { options.channel == "stable" && options.includeOta }
+                state = state.copy(
+                    phase = if (update == null) UpdatePhase.UpToDate else UpdatePhase.Available,
+                    available = update,
+                )
+                reply.putBool(update != null)
+                update?.encodeWire(reply)
             }
             UpdaterDirectConstants.METHOD_DOWNLOAD -> {
                 val update = checkNotNull(state.available)
                 require(WireCodec.decodeRawStr(request) == update.updateId)
+                state = state.copy(phase = UpdatePhase.Downloading)
                 val progress = UpdateProgress(
                     updateId = update.updateId,
-                    phase = UpdatePhase.Downloading,
+                    phase = state.phase,
                     bytesDownloaded = update.downloadSizeBytes,
                     totalBytes = update.downloadSizeBytes,
                 )
@@ -60,9 +70,10 @@ private class DemoUpdaterTransport : NvTransport {
             UpdaterDirectConstants.METHOD_APPLY -> {
                 require(state.phase == UpdatePhase.ReadyToApply && reader.readStr() == state.available?.updateId)
                 require(ApplyMode.fromRaw(reader.readU8()) == ApplyMode.OnNextRestart)
+                state = state.copy(phase = UpdatePhase.Applying)
                 state = state.copy(
                     phase = UpdatePhase.RestartRequired,
-                    activeSlot = state.activeSlot.copy(pendingSlot = "B"),
+                    activeSlot = state.activeSlot.copy(pendingSlot = "b"),
                 )
                 state.encodeWire(reply)
             }
@@ -107,18 +118,15 @@ suspend fun runUpdateCycle(updater: UpdaterClient) {
 // #endregion quickstart
 
 // #region events
-suspend fun watchUpdateEvents(updater: UpdaterClient) = coroutineScope {
-    launch {
-        updater.updateProgress.collect { item ->
-            val p = item.progress
-            println("Downloading ${p.updateId}: ${p.bytesDownloaded} bytes")
-        }
-    }
-    launch {
-        updater.slotRolledBack.collect { item ->
-            println("Rolled back to ${item.slot.slotName}: ${item.reason}")
-        }
-    }
+suspend fun watchUpdateEvents(
+    updater: UpdaterClient,
+    onProgress: (UpdateProgress) -> Unit,
+    onStateChange: (UpdateStateEvent) -> Unit,
+    onRollback: (ActiveSlotInfo, String) -> Unit,
+) = coroutineScope {
+    launch { updater.updateProgress.collect { onProgress(it.progress) } }
+    launch { updater.updateStateChanged.collect { onStateChange(it.event) } }
+    launch { updater.slotRolledBack.collect { onRollback(it.slot, it.reason) } }
 }
 // #endregion events
 
@@ -126,12 +134,27 @@ fun main() = runBlocking {
     NvServiceRegistry.setDefaultTransport(DemoUpdaterTransport())
     try {
         UpdaterClient().use { updater ->
-            val events = launch(Dispatchers.Unconfined) { watchUpdateEvents(updater) }
+            val progress = mutableListOf<UpdateProgress>()
+            val states = mutableListOf<UpdateStateEvent>()
+            val events = launch(Dispatchers.Unconfined) {
+                watchUpdateEvents(updater, progress::add, states::add) { slot, reason ->
+                    error("Unexpected rollback to ${slot.slotName} because $reason")
+                }
+            }
             try {
                 runUpdateCycle(updater)
                 val state = updater.currentState()
-                check(state.activeSlot.healthy && state.activeSlot.bootAttempts == 0)
-                check(state.phase == UpdatePhase.RestartRequired && state.activeSlot.pendingSlot == "B")
+                val expectedProgress = UpdateProgress(
+                    updateId = "ota-2", phase = UpdatePhase.Downloading, bytesDownloaded = 4096, totalBytes = 4096,
+                )
+                check(progress == listOf(expectedProgress)) { "Unexpected progress events $progress" }
+                val phases = states.map { it.phase }
+                check(phases == listOf(
+                    UpdatePhase.Idle, UpdatePhase.Checking, UpdatePhase.Available, UpdatePhase.Downloading,
+                    UpdatePhase.ReadyToApply, UpdatePhase.Applying, UpdatePhase.RestartRequired,
+                )) { "Unexpected updater phases $phases" }
+                check(states.all { it.activeSlot.slotName == "a" && it.activeSlot.healthy && it.activeSlot.bootAttempts == 0 })
+                check(states.last() == state && state.activeSlot.pendingSlot == "b")
                 check(state.available?.version == "1.1.0")
                 println("Kotlin UpdaterClient example passed: ${state.phase}")
             } finally {

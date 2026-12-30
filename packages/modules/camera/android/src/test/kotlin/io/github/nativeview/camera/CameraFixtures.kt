@@ -24,9 +24,14 @@ import io.github.nativeview.hybrid.RecordedVideo
 import io.github.nativeview.hybrid.RecordingOptions
 import io.github.nativeview.hybrid.SnapshotOptions
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.robolectric.RuntimeEnvironment
 
 internal object CameraFixtures {
@@ -127,6 +132,7 @@ internal object CameraFixtures {
 
     class FakePipeline : CameraSessionPipeline {
         val zoomHistory = CopyOnWriteArrayList<Float>()
+        var beforeZoom: () -> Unit = {}
         var onZoom: (Float) -> Unit = {}
         var lastTorch: CameraTorchMode = CameraTorchMode.Off
         var lastFocus: Pair<Float, Float>? = null
@@ -172,6 +178,7 @@ internal object CameraFixtures {
 
         override fun setActive(active: Boolean) {}
         override fun setZoom(zoom: Float) {
+            beforeZoom()
             zoomHistory.add(zoom)
             onZoom(zoom)
         }
@@ -280,6 +287,71 @@ internal object CameraFixtures {
         }
 
         override fun release() { released = true }
+    }
+
+    fun withRampScheduler(test: (ScheduledThreadPoolExecutor) -> Unit) {
+        val scheduler = ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+        try {
+            test(scheduler)
+        } finally {
+            scheduler.shutdownNow()
+        }
+    }
+
+    fun ScheduledThreadPoolExecutor.assertNoPendingRamp() {
+        // Wait for the current tick to return before checking for another scheduled tick.
+        submit {}.get(10, TimeUnit.SECONDS)
+        assertTrue(queue.isEmpty())
+    }
+
+    fun withZoomSession(
+        test: (AndroidCameraHost, Int, FakePipeline, ScheduledThreadPoolExecutor) -> Unit,
+    ) = withRampScheduler { scheduler ->
+        val pipes = ArrayList<FakePipeline>()
+        createHost(pipelinesOut = pipes, rampScheduler = scheduler).use { host ->
+            var sid = -1
+            host.openSession(1L, 1L, CameraSessionConfig(deviceId = "0", zoom = 1f, active = true)) { _, id -> sid = id!! }
+            test(host, sid, pipes.single(), scheduler)
+        }
+    }
+
+    fun withRampInFlight(
+        interrupt: (AndroidCameraHost, Int) -> Unit,
+        verify: (AndroidCameraHost, Int, FakePipeline) -> Unit,
+    ) = withZoomSession { host, sid, pipe, scheduler ->
+        val caller = Thread.currentThread()
+        val entered = CountDownLatch(1)
+        val calling = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        pipe.beforeZoom = {
+            // Hold the first write until the caller returns or is waiting for this tick.
+            // This forces an unordered caller to overtake the tick without timing a sleep.
+            pipe.beforeZoom = {}
+            entered.countDown()
+            check(calling.await(10, TimeUnit.SECONDS)) { "Host lock held during zoom delivery" }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+            while (!returned.await(1, TimeUnit.MILLISECONDS) && caller.state != Thread.State.BLOCKED) {
+                check(System.nanoTime() < deadline) { "Caller stalled during zoom" }
+            }
+        }
+        host.rampZoom(1L, sid, 8f, 1f)
+        assertTrue("ramp did not reach pipeline", entered.await(10, TimeUnit.SECONDS))
+        // The caller must be able to read host state while the pipeline is blocked.
+        val firstStep = checkNotNull(host.currentZoomOf(sid))
+        val zoomAtReturn: Float?
+        val writesAtReturn = try {
+            calling.countDown()
+            interrupt(host, sid)
+            zoomAtReturn = host.currentZoomOf(sid)
+            pipe.zoomHistory.toList()
+        } finally {
+            returned.countDown()
+        }
+        scheduler.assertNoPendingRamp()
+        verify(host, sid, pipe)
+        assertEquals("held ramp write did not finish", firstStep, pipe.zoomHistory.first(), 0f)
+        assertEquals(zoomAtReturn, host.currentZoomOf(sid))
+        assertEquals("late zoom after caller returned", writesAtReturn, pipe.zoomHistory)
     }
 
     fun createHost(

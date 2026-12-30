@@ -32,25 +32,20 @@ private class DemoSplashProvider : SplashProvider {
     )
 }
 
-private fun runQuickstart(fadeDurationMs: Int): SplashState {
-    // #region quickstart
-    val splash = SplashClient()
-    splash.preventAutoHide()
-    if (splash.metrics().visible) {
-        splash.hide(SplashExit(kind = SplashExitKind.Fade, durationMs = fadeDurationMs, scaleX1000 = 1000))
-    }
-    val state = splash.state()
-    // #endregion quickstart
-    return state
-}
-
 fun main() {
     val provider = DemoSplashProvider()
     NvServiceRegistry.registerProvider(SplashDirectConstants.SERVICE_ID, provider)
     try {
-        val fadeDurationMs = 200
-        val state = runQuickstart(fadeDurationMs)
-        check(provider.lastExit?.kind == SplashExitKind.Fade && provider.lastExit?.durationMs == fadeDurationMs)
+        // #region quickstart
+        val splash = SplashClient()
+        splash.preventAutoHide()
+        if (splash.metrics().visible) {
+            splash.hide(SplashExit(kind = SplashExitKind.Fade, durationMs = 240, scaleX1000 = 1000))
+        }
+        val state = splash.state()
+        // #endregion quickstart
+
+        check(provider.lastExit == SplashExit(SplashExitKind.Fade, 240, 1000)) { "unexpected exit ${provider.lastExit}" }
         check(provider.prevented) { "expected preventAutoHide" }
         check(state == SplashState.Hidden) { "expected Hidden, got $state" }
         println("Kotlin SplashClient example passed: $state")

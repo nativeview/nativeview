@@ -4,8 +4,8 @@ import io.github.nativeview.host.DirectException
 import io.github.nativeview.host.JniNvTransport
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.NvTransport
+import io.github.nativeview.host.Utf8
 import io.github.nativeview.host.WireCodec
-import io.github.nativeview.hybrid.PeerPresence
 import io.github.nativeview.hybrid.RefusalReason
 import io.github.nativeview.hybrid.RoomAccess
 import io.github.nativeview.hybrid.RoomDirtyEvent
@@ -70,12 +70,11 @@ private class LoopbackSyncTransport : NvTransport {
         }
         return when (methodId) {
             SyncDirectConstants.METHOD_CREATE_ROOM -> {
-                val name = WireCodec.decodeRawStr(request)
-                if (name.isEmpty()) {
-                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "empty room name")
+                if (request.isEmpty() || !Utf8.isValid(request, 0, request.size)) {
+                    throw DirectException(WireCodec.ModStatus.INVALID_ARG.code, "expected a nonempty UTF-8 room name")
                 }
                 val id = nextRoom++
-                rooms[id] = name
+                rooms[id] = String(request, Charsets.UTF_8)
                 WireCodec.Writer().apply { putU64(id) }.toByteArray()
             }
             SyncDirectConstants.METHOD_DESTROY_ROOM -> {
@@ -154,6 +153,23 @@ private class LoopbackSyncTransport : NvTransport {
 private suspend fun letCollectorsRun() = repeat(8) { yield() }
 
 class SyncClientTest {
+    private fun assertRoomNames(client: SyncClient, transport: NvTransport) {
+        val empty = assertThrows(DirectException::class.java) { client.createRoom("") }
+        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, empty.statusCode())
+        val malformed = assertThrows(DirectException::class.java) {
+            transport.invokeSync(SyncDirectConstants.SERVICE_ID, SyncDirectConstants.METHOD_CREATE_ROOM, byteArrayOf(-1))
+        }
+        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, malformed.statusCode())
+        assertEquals(0, client.liveRoomCount())
+        for (name in listOf("東京", "🚀")) {
+            client.createRoom(name).use {
+                assertEquals(1, client.liveRoomCount())
+                if (transport is LoopbackSyncTransport) assertEquals(name, transport.rooms.values.single())
+            }
+            assertEquals(0, client.liveRoomCount())
+        }
+    }
+
     @Test
     fun syncClientWireCodecAndEventFlowRoundTrip(): Unit = runBlocking {
         val transport = LoopbackSyncTransport()
@@ -166,8 +182,7 @@ class SyncClientTest {
             }
             letCollectorsRun()
 
-            assertThrows(DirectException::class.java) { client.createRoom("") }
-            assertEquals(0, client.liveRoomCount())
+            assertRoomNames(client, transport)
             val name = "design-review-東京"
             client.createRoom(name).use { room ->
                 assertEquals(name, transport.rooms.values.single())
@@ -224,6 +239,7 @@ class SyncClientTest {
         try {
             JniNvTransport(handle).use { tx ->
                 SyncClient(tx).use { client ->
+                    assertRoomNames(client, tx)
                     val docEv = async {
                         withTimeout(5_000) { client.docChanged.first() }
                     }
