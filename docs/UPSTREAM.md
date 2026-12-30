@@ -310,3 +310,9 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **Lower range bounds match up to 1/64px early**
   - **Observed**: Blink compares size-feature bounds with `LayoutUnit::Epsilon()` slack ([Chromium 41299917](https://issues.chromium.org/issues/41299917), [stylex#1970](https://github.com/meta/stylex/pull/1970)): `@container (320px <= width)` matches a 319.984375px (`LayoutUnit`) content box, while `(width < 300px)` still stacks at 299.984375px (live CDP E2E, Chrome DPR 2).
   - **Mitigation**: NV emits half-open range syntax (`(Npx <= width < Mpx)`, no `.98px` dead zone) and evaluates natively with exact `min <= w < max + 1`, so Web and native agree everywhere except the sub-1/64px band below a lower bound. `hosts/web-shell/e2e/kitchen_sink/container_query.mjs` probes edges outside that band.
+
+### `cosmic-text` (`0.19.0`)
+
+- **`Wrap::None` drops an initial opposite-direction BiDi span (such as leading digits in RTL text)**
+  - **Observed**: `ShapeLine::layout_to_buffer` routes `Wrap::None` through `layout_line` with `start_opt = None` (`src/shape.rs:2316-2325`), which turns into `SpanWordGlyphPos::ZERO` (`shape.rs:1750-1754`). When the first span's BiDi level runs opposite the paragraph direction (e.g. European digits leading a Hebrew or Arabic line such as `"12 רחוב הרצל"`, `"3 פריטים"`, or `"12 شارع"`), `shape.rs:1595-1610` and `:1945-1946` construct `(ZERO, ZERO)` and `add_to_visual_line` (`:1665`) discards it, drawing the leading digits at `0 px`.
+  - **Mitigation**: `packages/core/text/src/variations/buffer.rs` (`ShapedText`) routes unconstrained (`width.is_none()`) `Wrap::None` lines whose first span runs opposite `line.shape.rtl` through `Wrap::Word`, which keeps the span and still produces a single visual line without a width bound.
