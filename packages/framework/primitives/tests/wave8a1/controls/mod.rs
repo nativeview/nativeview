@@ -2,4 +2,5 @@
 
 mod emoji_picker;
 mod input_mask;
+mod restore;
 mod wizard;

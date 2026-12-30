@@ -120,6 +120,14 @@ impl InputMaskState {
         s
     }
 
+    /// Restores unmasked slot data without interpreting leading literals.
+    #[must_use]
+    pub fn from_raw(pattern: MaskPattern, raw: &str) -> Self {
+        let mut state = Self::new(pattern);
+        let _ = state.set_raw(raw);
+        state
+    }
+
     /// Active compiled [`MaskPattern`].
     #[inline]
     #[must_use]
@@ -234,16 +242,12 @@ impl InputMaskState {
         if value == self.formatted {
             return self.snapshot(false);
         }
-        self.commit_raw(
-            self.pattern.extract_value(value, &self.raw),
-            usize::MAX,
-            false,
-        )
+        self.commit_raw(self.pattern.extract_raw(value), usize::MAX, false)
     }
 
     /// Sets unmasked characters. An echo of the stored slots is already normalized.
     pub fn set_raw(&mut self, raw: &str) -> MaskEditResult {
-        if raw == self.raw {
+        if raw == self.raw && self.formatted == self.pattern.format_normalized(raw) {
             return self.snapshot(false);
         }
         self.commit_raw(self.pattern.sanitize_raw(raw), usize::MAX, false)
@@ -401,21 +405,13 @@ impl InputMaskState {
     // Existing output can move unchanged between identical slots, even for
     // custom transforms that cannot accept their own output a second time.
     fn copy_slots(&self, start: usize, target: &MaskPattern, dest: usize, out: &mut String) {
-        let mut source = self
-            .pattern
-            .slots()
-            .zip(self.raw.chars())
-            .enumerate()
-            .skip(start);
-        for (index, kind) in target.slots().enumerate().skip(dest) {
-            let Some(ch) = source.find_map(|(from, (old, ch))| {
+        let mut source = self.pattern.slots().zip(self.raw.chars()).skip(start);
+        for kind in target.slots().skip(dest) {
+            let Some(ch) = source.find_map(|(old, ch)| {
                 if old == kind {
-                    if self.pattern.is_output(from, ch) {
-                        target.remember(index, ch);
-                    }
                     Some(ch)
                 } else {
-                    target.accept_raw(index, kind, ch)
+                    target.accept_raw(kind, ch)
                 }
             }) else {
                 break;

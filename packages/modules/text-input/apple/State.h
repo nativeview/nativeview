@@ -23,14 +23,10 @@ struct AppleRectInputCache {
   bool valid = false;
   float fx = 0.0f, fy = 0.0f, fw = 0.0f, fh = 0.0f;
   float scroll_x = 0.0f, scroll_y = 0.0f;
-  size_t raw_len = 0u;
-  size_t raw_hash = 0u;
-  size_t sel_loc = 0u;
-  size_t sel_len = 0u;
+  size_t raw_len = 0u, raw_hash = 0u;
+  size_t sel_loc = 0u, sel_len = 0u;
   uint64_t style_rev = 0u;
-  bool rtl = false;
-  bool secure = false;
-  bool composing = false;
+  bool rtl = false, secure = false, composing = false;
   bool operator==(const AppleRectInputCache &) const = default;
 };
 
@@ -40,9 +36,7 @@ struct AppleTextInputNodeState {
   nv::text_input::ControlledText controlled;
   bool composing = false;
   bool focused = false;
-  bool read_only = false;
-  bool disabled = false;
-  bool secure = false;
+  bool read_only = false, disabled = false, secure = false;
   bool base_style_synced = false;
   bool listens_selection_change = false;
   bool listens_selection_rect = false;

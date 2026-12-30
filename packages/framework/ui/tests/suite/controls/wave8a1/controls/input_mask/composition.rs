@@ -292,3 +292,16 @@ fn imperative_finish_flushes_the_latest_parent_write_and_accepts_typing() {
     assert_eq!(h.surface.in_root_scope(|| value.get()), "345");
     check_edit(&h, "345", 3);
 }
+
+#[test]
+fn controlled_mask_restores_saved_outputs_before_the_first_edit() {
+    let slot = MaskToken::Slot(MaskSlotKind::Custom(|c| (c == 'x').then_some('★')));
+    let pattern = MaskPattern::custom(vec![slot, MaskToken::Literal('-'), slot]);
+    let (mut h, handle, value) = controlled_mask(pattern, "★★");
+    assert_eq!(field(&h).0, "★-★");
+    assert_eq!(h.surface.in_root_scope(|| handle.raw()), "★★");
+    h.surface.in_root_scope(|| value.set("★".into()));
+    h.render();
+    assert_eq!(field(&h).0, "★");
+    assert_eq!(h.surface.in_root_scope(|| handle.raw()), "★");
+}

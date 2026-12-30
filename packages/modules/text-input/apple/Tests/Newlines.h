@@ -1,0 +1,124 @@
+#pragma once
+
+#import "FieldEditor.h"
+
+namespace {
+
+void test_backspace_during_rejected_commit() {
+  reset_app("1234");
+  SelectionTestApp::max_length = 4;
+  LiveInput live(134u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(4, 0);
+  SelectionTestApp::batches.clear();
+  [editor setMarkedText:@"ま" selectedRange:NSMakeRange(1, 0) replacementRange:editor.selectedRange];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_START, "ま");
+  [editor insertText:@"間" replacementRange:NSMakeRange(NSNotFound, 0)];
+  expect_composition(NV_TEXT_INPUT_EVENT_COMPOSITION_END, "");
+  CHECK([editor.string isEqualToString:@"1234"] && !editor.hasMarkedText);
+  @try {
+    [editor deleteBackward:nil];
+  } @catch (NSException *exception) {
+    std::fprintf(stderr, "Backspace threw %s: %s\n", exception.name.UTF8String, exception.reason.UTF8String);
+    ++::g_failures;
+    return;
+  }
+  expect_edit("123", 3);
+  check_editor_history(editor, @"1234", @"123");
+}
+
+void test_newline_history() {
+  const auto replay = [](NSString *before, NSUInteger caret, NSString *input, uint32_t limit,
+                         NSString *kept, bool multiline = false) {
+    reset_app(before.UTF8String);
+    SelectionTestApp::max_length = limit;
+    SelectionTestApp::multiline = multiline;
+    LiveInput live(135u);
+    NSTextView *editor = live.focus();
+    editor.selectedRange = NSMakeRange(caret, 0);
+    SelectionTestApp::batches.clear();
+    paste(editor, input);
+    NSString *expected = [before stringByReplacingCharactersInRange:NSMakeRange(caret, 0) withString:kept];
+    CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(caret + kept.length, 0)));
+    expect_edit(expected.UTF8String, caret + kept.length);
+    check_editor_history(editor, before, expected);
+  };
+  replay(@"12", 2, @"3\n45", 4, @"3 ");
+  replay(@"", 0, @"a\r\nb", 2, @"a ");
+  replay(@"", 0, @"a\r\nb", 3, @"a  ");
+  replay(@"abc", 3, @"\r\n", 4, @" ");
+  replay(@"", 0, @"\r\n\r\n\u2028\u2029\u0085\v\f\t", 0, @"         \t");
+  replay(@"", 0, @"A Street\r\nFloor 2\r\nLondon\r\nUK", 40, @"A Street  Floor 2  London  UK");
+  replay(@"", 0, @"one\ntwo\r\nthree", 0, @"one\ntwo\r\nthree", true);
+  replay(@"ab", 1, @"\r\nx\n", 4, @"\r\nx", true);
+
+  NSArray<NSString *> *breaks = @[@"\r", @"\n", @"\r\n", @"\u2028", @"\u2029"];
+  std::mt19937 rng(135);
+  const auto failures = ::g_failures;
+  for (unsigned i = 0; i < 50; ++i) @autoreleasepool {
+    NSMutableString *input = [NSMutableString string];
+    NSMutableString *expected = [NSMutableString string];
+    for (unsigned j = 0; j < 5; ++j) {
+      NSString *lineBreak = breaks[rng() % breaks.count];
+      [input appendString:lineBreak];
+      [expected appendString:lineBreak.length == 2 ? @"  " : @" "];
+      [input appendString:@"x"];
+      [expected appendString:@"x"];
+    }
+    uint32_t limit = i % 2 ? 3 + rng() % 9 : 0;
+    if (limit) [expected deleteCharactersInRange:NSMakeRange(limit - 2, expected.length - (limit - 2))];
+    replay(@"ab", i % 3, input, limit, expected);
+  }
+  std::printf("Single-line paste/undo/redo: 50 cases, %d failures\n", ::g_failures - failures);
+}
+
+// An independent reference for ASCII: a CRLF has one unit of cost and no caret stop inside it.
+void test_multiline_crlf_boundaries() {
+  reset_app("abc\ndef");
+  SelectionTestApp::max_length = 7;
+  SelectionTestApp::multiline = true;
+  LiveInput live(136u);
+  NSTextView *editor = live.focus();
+  editor.selectedRange = NSMakeRange(3, 0);
+  [editor insertText:@"\r\n" replacementRange:NSMakeRange(NSNotFound, 0)];
+  CHECK([editor.string isEqualToString:@"abc\ndef"] && SelectionTestApp::value == "abc\ndef");
+  CHECK(NSEqualRanges(editor.selectedRange, NSMakeRange(3, 0)));
+  CHECK(!editor.undoManager.canUndo);
+
+  std::mt19937 rng(136);
+  unsigned failures = 0;
+  for (int i = 0; i < 1500; ++i) @autoreleasepool {
+    const std::string left(rng() % 6, 'a');
+    const std::string right = i % 2 ? "\nb" : "b";
+    const std::string before = left + right;
+    std::string input;
+    for (int j = 0; j < 8; ++j) input += std::array{"x", "\r", "\n", "\r\n"}[rng() % 4];
+    input += "tail";
+    const uint32_t extra = rng() % 8;
+    size_t kept = 0;
+    for (unsigned count = 0; count < extra; ++count) {
+      kept += input.compare(kept, 2, "\r\n") == 0 ? 2 : 1;
+    }
+    while (kept && input[kept - 1] == '\r' && right.front() == '\n') --kept;
+    const auto expected = left + input.substr(0, kept) + right;
+    nv::text_input::apple::TextInputPluginState state;
+    auto &node = state.nodes[7u];
+    node.last_committed = before;
+    node.max_length = before.size() + extra;
+    const uint32_t start = left.size(), end = start + input.size();
+    node.last_selection = nv::text_input::TextSelection{start, start};
+    NSString *proposed = [NSString stringWithUTF8String:(left + input + right).c_str()];
+    state.handle_edit(7u, proposed, NO, nil, nv::text_input::TextSelection{end, end}, NSMakeRange(start, input.size()));
+    const uint32_t caret = start + kept;
+    if (node.last_committed != expected || node.last_selection != nv::text_input::TextSelection{caret, caret}) {
+      if (!failures) std::fprintf(stderr, "CRLF case %d: %s limit %u, kept %zu instead of %zu\n", i,
+                                 proposed.debugDescription.UTF8String, node.max_length,
+                                 node.last_committed.size() - before.size(), kept);
+      ++failures;
+    }
+  }
+  std::printf("Multiline CRLF: %u/1500 mismatches\n", failures);
+  CHECK(failures == 0);
+}
+
+}  // namespace

@@ -2,8 +2,7 @@
 //! formatting/extraction, validation state, and exact UTF-8 display↔raw caret mapping for
 //! [`super::InputMaskState`].
 
-use std::collections::BTreeSet;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, OnceLock};
 
 /// Character predicate and optional normalization transform for one editable mask slot.
 #[derive(Clone, Copy)]
@@ -14,7 +13,8 @@ pub enum MaskSlotKind {
     Alpha,
     /// Matches Unicode alphanumeric characters (`char::is_alphanumeric`).
     Alphanumeric,
-    /// Custom character predicate & normalizer (`Some(out)` accepts and transforms, `None` rejects).
+    /// A pure function on Unicode scalars. `Some(out)` accepts and transforms, `None` rejects.
+    /// Restoring saved output can query the function on any scalar, including untyped ones.
     Custom(fn(char) -> Option<char>),
 }
 
@@ -54,22 +54,6 @@ impl MaskSlotKind {
             Self::Alphanumeric => ch.is_alphanumeric().then_some(ch),
             Self::Custom(f) => f(ch),
         }
-    }
-
-    pub(super) fn accept_raw(self, ch: char) -> Option<char> {
-        self.accept(ch)
-            .or_else(|| self.is_case_output(ch).then_some(ch))
-    }
-
-    // Case transforms can reject their own output. Require an actual
-    // input that maps to this character before treating it as slot data.
-    fn is_case_output(self, ch: char) -> bool {
-        let Self::Custom(normalize) = self else {
-            return false;
-        };
-        ch.to_lowercase()
-            .chain(ch.to_uppercase())
-            .any(|candidate| candidate != ch && normalize(candidate) == Some(ch))
     }
 }
 
@@ -114,17 +98,60 @@ impl MaskValidationState {
     }
 }
 
-type SlotOutputs = Arc<Mutex<BTreeSet<(usize, char)>>>;
+// A transform need not accept its own output. Its image is a property of the
+// function alone, independent of slots, user input, or which clone was used.
+// Index short UTF-8 inputs first. Only a miss needs to examine the rest
+// of Unicode. Each index is bounded by one bit per code point.
+struct Alphabet {
+    kind: MaskSlotKind,
+    short: OnceLock<Box<[u64]>>,
+    long: OnceLock<Box<[u64]>>,
+}
+
+impl Alphabet {
+    fn contains(&self, ch: char) -> bool {
+        self.lookup(ch, &self.short, char::MIN..='\u{7ff}')
+            || self.lookup(ch, &self.long, '\u{800}'..=char::MAX)
+    }
+
+    fn lookup(
+        &self,
+        ch: char,
+        index: &OnceLock<Box<[u64]>>,
+        inputs: impl Iterator<Item = char>,
+    ) -> bool {
+        let bits = index.get_or_init(|| {
+            let mut bits = Vec::new();
+            for output in inputs.filter_map(|c| self.kind.accept(c)) {
+                let index = output as usize / 64;
+                if index >= bits.len() {
+                    bits.resize(index + 1, 0);
+                }
+                bits[index] |= 1 << (output as u32 % 64);
+            }
+            bits.into_boxed_slice()
+        });
+        bits.get(ch as usize / 64)
+            .is_some_and(|word| word & (1 << (ch as u32 % 64)) != 0)
+    }
+}
 
 /// Declarative input mask compiled from a grammar string (`'9'` digit, `'a'` alpha, `'*'`
 /// alphanumeric, `'\\'` escape for literal characters) or explicit [`MaskToken`] list.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct MaskPattern {
     tokens: Vec<MaskToken>,
     guide_char: Option<char>,
-    // A one-way transform has no inverse to query. Share evidence of its outputs
-    // with clones of this pattern, never with unrelated patterns or other slots.
-    outputs: Option<SlotOutputs>,
+    alphabets: Vec<Arc<Alphabet>>,
+}
+
+impl core::fmt::Debug for MaskPattern {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("MaskPattern")
+            .field("tokens", &self.tokens)
+            .field("guide_char", &self.guide_char)
+            .finish()
+    }
 }
 
 impl PartialEq for MaskPattern {
@@ -165,12 +192,20 @@ impl MaskPattern {
     /// Constructs a mask directly from compiled [`MaskToken`]s (enabling [`MaskSlotKind::Custom`]).
     #[must_use]
     pub fn custom(tokens: Vec<MaskToken>) -> Self {
-        let outputs = tokens
-            .iter()
-            .any(|t| matches!(t, MaskToken::Slot(MaskSlotKind::Custom(_))))
-            .then(Default::default);
+        let mut alphabets: Vec<Arc<Alphabet>> = Vec::new();
+        for &token in &tokens {
+            if let MaskToken::Slot(kind @ MaskSlotKind::Custom(_)) = token
+                && !alphabets.iter().any(|a| a.kind == kind)
+            {
+                alphabets.push(Arc::new(Alphabet {
+                    kind,
+                    short: OnceLock::new(),
+                    long: OnceLock::new(),
+                }));
+            }
+        }
         Self {
-            outputs,
+            alphabets,
             tokens,
             guide_char: None,
         }
@@ -275,17 +310,13 @@ impl MaskPattern {
     /// literals at their expected positions and rejecting invalid characters.
     #[must_use]
     pub fn extract_raw(&self, input: &str) -> String {
-        self.extract_value(input, "")
-    }
-
-    pub(super) fn extract_value(&self, input: &str, previous: &str) -> String {
-        if self.outputs.is_some() {
+        if !self.alphabets.is_empty() {
             // A literal may also be a valid normalized slot. Prefer raw when
             // every character fits, and the display when separators add length.
             let formatted_first = input.chars().nth(self.slot_count()).is_some();
             if let Some(raw) = self
-                .read_normalized(input, previous, formatted_first)
-                .or_else(|| self.read_normalized(input, previous, !formatted_first))
+                .read_normalized(input, formatted_first)
+                .or_else(|| self.read_normalized(input, !formatted_first))
             {
                 return raw;
             }
@@ -296,13 +327,11 @@ impl MaskPattern {
     // A parent can return either the display or the raw slots. Verify that layout
     // up to capacity and preserve only proven outputs. Ordinary input still uses
     // the literal disambiguation below (a leading 1 can itself be slot data).
-    fn read_normalized(&self, input: &str, previous: &str, formatted: bool) -> Option<String> {
+    fn read_normalized(&self, input: &str, formatted: bool) -> Option<String> {
         let tokens = self
             .tokens
             .iter()
             .filter(|token| formatted || matches!(token, MaskToken::Slot(_)));
-        let mut previous = previous.chars();
-        let mut slot = 0;
         let mut raw = String::new();
         let mut transformed = false;
         let mut guided = false;
@@ -313,23 +342,17 @@ impl MaskPattern {
                 MaskToken::Slot(_) if formatted && self.guide_char == Some(ch) => guided = true,
                 MaskToken::Slot(_) if guided => return None,
                 MaskToken::Slot(kind) => {
-                    let known = previous.next() == Some(ch);
-                    let accepted = self.normalize(slot, kind, ch);
-                    if accepted != Some(ch)
-                        && (known
-                            || kind.is_case_output(ch)
-                            || (accepted.is_none() && self.is_output(slot, ch)))
-                    {
+                    let accepted = kind.accept(ch);
+                    if accepted != Some(ch) && self.is_output(kind, ch) {
                         transformed = true;
-                        raw.push(ch);
                     } else {
-                        raw.push(accepted?);
+                        accepted?;
                     }
-                    slot += 1;
+                    raw.push(ch);
                 }
             }
         }
-        transformed.then_some(raw)
+        transformed.then(|| self.sanitize_raw(&raw))
     }
 
     /// Extracts valid raw characters starting from slot `start_slot`.
@@ -352,7 +375,6 @@ impl MaskPattern {
             .filter(|&ch| self.guide_char != Some(ch))
             .collect();
         let mut pos = 0usize;
-        let mut slot = start_slot;
 
         while pos < chars.len() {
             let tokens = &self.tokens[token_idx..];
@@ -372,9 +394,8 @@ impl MaskPattern {
                 token_idx += run_len;
                 continue;
             }
-            if let Some(accepted) = self.normalize(slot, kind, chars[pos]) {
+            if let Some(accepted) = kind.accept(chars[pos]) {
                 raw.push(accepted);
-                slot += 1;
                 token_idx += run_len + 1;
             }
             pos += 1;
@@ -419,61 +440,42 @@ impl MaskPattern {
         out
     }
 
-    // Record a transform at the point it runs. The callback never executes
-    // under the lock and need not accept its own output.
-    fn normalize(&self, slot: usize, kind: MaskSlotKind, ch: char) -> Option<char> {
-        let out = kind.accept(ch)?;
-        if out != ch {
-            self.remember(slot, out);
-        }
-        Some(out)
+    fn is_output(&self, kind: MaskSlotKind, ch: char) -> bool {
+        self.alphabets
+            .iter()
+            .any(|a| a.kind == kind && a.contains(ch))
     }
 
-    pub(super) fn remember(&self, slot: usize, ch: char) {
-        if let Some(outputs) = &self.outputs {
-            outputs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert((slot, ch));
-        }
+    pub(super) fn accept_raw(&self, kind: MaskSlotKind, ch: char) -> Option<char> {
+        kind.accept(ch)
+            .or_else(|| self.is_output(kind, ch).then_some(ch))
     }
 
-    pub(super) fn is_output(&self, slot: usize, ch: char) -> bool {
-        self.outputs.as_ref().is_some_and(|outputs| {
-            outputs
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .contains(&(slot, ch))
-        })
-    }
-
-    pub(super) fn accept_raw(&self, slot: usize, kind: MaskSlotKind, ch: char) -> Option<char> {
-        self.normalize(slot, kind, ch)
-            .or_else(|| (self.is_output(slot, ch) || kind.is_case_output(ch)).then_some(ch))
-    }
-
-    /// Sanitizes raw input, including outputs a slot has produced.
-    #[must_use]
-    pub fn sanitize_raw(&self, raw_input: &str) -> String {
-        let mut input = raw_input.chars();
+    fn accepted<'a>(&'a self, raw: &'a str) -> impl Iterator<Item = char> + 'a {
+        let mut input = raw.chars();
         self.slots()
-            .enumerate()
-            .map_while(|(i, kind)| input.find_map(|ch| self.accept_raw(i, kind, ch)))
-            .collect()
+            .map_while(move |kind| input.find_map(|ch| self.accept_raw(kind, ch)))
+    }
+
+    /// Preserves a value made entirely of slot outputs. Otherwise interpret it as
+    /// input, so an input-only first character disambiguates a shift like abc → bcd.
+    #[must_use]
+    pub fn sanitize_raw(&self, raw: &str) -> String {
+        if !self.alphabets.is_empty()
+            && self
+                .slots()
+                .zip(raw.chars())
+                .all(|(kind, ch)| kind.accept(ch) == Some(ch) || self.is_output(kind, ch))
+        {
+            return raw.chars().take(self.slot_count()).collect();
+        }
+        self.accepted(raw).collect()
     }
 
     /// Evaluates completion for raw input or normalized slot outputs.
     #[must_use]
     pub fn validate(&self, raw: &str) -> MaskValidationState {
-        let mut input = raw.chars();
-        let filled = self
-            .slots()
-            .enumerate()
-            .map_while(|(i, kind)| {
-                input.find(|&ch| self.is_output(i, ch) || kind.accept_raw(ch).is_some())
-            })
-            .count();
-        self.completion(filled)
+        self.completion(self.accepted(raw).count())
     }
 
     pub(super) fn validate_normalized(&self, raw: &str) -> MaskValidationState {

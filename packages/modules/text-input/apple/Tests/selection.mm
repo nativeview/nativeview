@@ -3,7 +3,7 @@
 // echo suppression, listener bitmask gating, IME deferral) driven through a live `NSWindow`:
 // focus via `makeFirstResponder:` attaches the field editor exactly as a click or Tab does.
 
-#import "FieldEditor.h"
+#import "Newlines.h"
 
 #include <limits>
 
@@ -591,4 +591,7 @@ void run_apple_text_input_selection_tests() {
   test_rejected_preedit_never_undoes_an_intervening_action();
   test_over_limit_history();
   test_mixed_grapheme_history();
+  test_multiline_crlf_boundaries();
+  test_backspace_during_rejected_commit();
+  test_newline_history();
 }

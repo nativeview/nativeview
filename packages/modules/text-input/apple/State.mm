@@ -93,6 +93,10 @@ NSRange excess_text(const AppleTextInputNodeState &st, NSString *__strong &text,
     if (count_graphemes(splice(end), st.max_length) <= st.max_length) cut = end;
     else high = std::max(cut, cluster.location);
   }
+  // Foundation may expose a boundary inside CRLF. Removing text can also
+  // put a retained CR directly before the untouched LF of the suffix.
+  const auto lf = [&](NSUInteger i) { return i < text.length && [text characterAtIndex:i] == '\n'; };
+  while (cut > inserted.location && [text characterAtIndex:cut - 1] == '\r' && (lf(cut) || lf(NSMaxRange(inserted)))) --cut;
   text = splice(cut);
   edited = NSMakeRange(inserted.location, cut - inserted.location);
   return NSMakeRange(cut, NSMaxRange(inserted) - cut);
@@ -150,10 +154,16 @@ struct TextBatch {
         // redo. Roll back only that group, retaining earlier history.
         if (st.composing && accepted == st.last_committed && history == st.preedit_history && history.groupsByEvent &&
             editor.isCoalescingUndo && history.isUndoRegistrationEnabled && history.canUndo && history.groupingLevel <= 1) {
-          if (history.groupingLevel) [history endUndoGrouping];
-          [history disableUndoRegistration];
+          // Let undo close its automatic event group so the next edit can open one.
+          // Suppress redo only once the group is closed, before the inverse is recorded.
+          NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+          id token = [center addObserverForName:NSUndoManagerWillUndoChangeNotification object:history queue:nil
+                                    usingBlock:^(__unused NSNotification *note) { [history disableUndoRegistration]; }];
           @try { [history undo]; }
-          @finally { [history enableUndoRegistration]; }
+          @finally {
+            [center removeObserver:token];
+            if (!history.isUndoRegistrationEnabled) [history enableUndoRegistration];
+          }
           if (projected) editor.selectedRange = *projected;
         } else
 #endif
@@ -190,10 +200,7 @@ struct TextBatch {
 
 struct LiveAppValue {
   std::string value;
-  uint32_t value_gen = 0u;
-  uint32_t selection_start = 0u;
-  uint32_t selection_end = 0u;
-  uint32_t selection_gen = 0u;
+  uint32_t value_gen, selection_start, selection_end, selection_gen;
 };
 
 std::optional<LiveAppValue> read_live_app_value(NvAppleComponentHost *host, uint32_t node_id) {
@@ -229,16 +236,23 @@ BOOL AppleTextInputNodeState::should_change(NSTextView *editor, NSRange range, N
     preedit_history = history.groupsByEvent && history.isUndoRegistrationEnabled && !history.groupingLevel &&
                       !editor.isCoalescingUndo ? history : nil;
   }
-  if (!max_length || !replacement.length || composing || editor.hasMarkedText) return YES;
-  NSString *base = editor.string;
-  if (range.location > base.length || range.length > base.length - range.location ||
-      base.length - range.length + replacement.length <= max_length) return YES;
-  NSString *next = [base stringByReplacingCharactersInRange:range withString:replacement];
-  std::optional<NSRange> inserted = NSMakeRange(range.location, replacement.length);
-  if (!excess_text(*this, next, inserted).length || inserted->location != range.location ||
-      inserted->length >= replacement.length) return YES;
-  if (inserted->length || range.length) {
-    [editor insertText:[replacement substringToIndex:inserted->length] replacementRange:range];
+  if (!replacement.length || composing || editor.hasMarkedText) return YES;
+  NSString *base = editor.string, *input = replacement;
+  if (range.location > base.length || range.length > base.length - range.location) return YES;
+  // Single-line NSCell replaces each newline code unit (two for CRLF).
+  // Feed TextKit the final value before it records the undo operation.
+  NSCharacterSet *breaks = NSCharacterSet.newlineCharacterSet;
+  if (((NSTextField *)view).usesSingleLineMode && [input rangeOfCharacterFromSet:breaks].location != NSNotFound)
+    input = [[input componentsSeparatedByCharactersInSet:breaks] componentsJoinedByString:@" "];
+  if (max_length && base.length - range.length + input.length > max_length) {
+    NSString *next = [base stringByReplacingCharactersInRange:range withString:input];
+    std::optional<NSRange> inserted = NSMakeRange(range.location, input.length);
+    if (excess_text(*this, next, inserted).length && inserted->location == range.location && inserted->length < input.length)
+      input = [input substringToIndex:inserted->length];
+  }
+  if (input == replacement) return YES;
+  if (input.length || range.length) {
+    [editor insertText:input replacementRange:range];
   } else if (replacement.length <= base.length - range.location &&
              [base compare:replacement options:NSLiteralSearch range:NSMakeRange(range.location, replacement.length)] == NSOrderedSame) {
     editor.selectedRange = NSMakeRange(range.location + replacement.length, 0);
@@ -261,7 +275,8 @@ BOOL should_allow_text_input_replacement(
 bool TextInputPluginState::should_apply_app_text(NvAppleComponentHost *host, uint32_t node_id, NSString *value,
                                                  uint32_t value_gen, NSString *shown, BOOL has_marked,
                                                  std::optional<nv::text_input::TextSelection> live_selection) {
-  auto &st = nodes[node_id];
+  auto it = nodes.try_emplace(node_id).first;
+  auto &st = it->second;
   const std::string val_str = value.UTF8String ?: "";
   if (has_marked) {
     if (st.controlled.needs_publish_sync(val_str, value_gen)) st.controlled.defer_app_value(val_str, value_gen);
@@ -273,15 +288,13 @@ bool TextInputPluginState::should_apply_app_text(NvAppleComponentHost *host, uin
     const bool emitted = batch.commit(st, shown, live_selection);
     if (batch.clamped && st.view) shown = read_text_input_value(st.view);
     batch.dispatch();
-    auto it = nodes.find(node_id);
+    it = nodes.find(node_id);
     if (it == nodes.end()) return false;
     if (emitted) {
       it->second.controlled.defer_app_value(val_str, value_gen);
       return false;
     }
   }
-  auto it = nodes.find(node_id);
-  if (it == nodes.end()) return false;
   return it->second.controlled.app_published_with_gen(val_str, value_gen, shown.UTF8String ?: "");
 }
 

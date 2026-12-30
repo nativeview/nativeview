@@ -9,7 +9,7 @@
   __weak NSTextField *_observedField;
   __weak NSTextView *_observedEditor;
   __weak NSUndoManager *_observedHistory;
-  bool _endingEditing;
+  bool _endingEditing, _checkingReplacement;
   std::optional<NSRange> _editedRange;
 #endif
 }
@@ -69,14 +69,10 @@ static NSNotificationName const historyNotifications[] = {
                  name:NSTextViewDidChangeSelectionNotification object:editor];
   [center addObserver:self selector:@selector(_storageEdited:)
                  name:NSTextStorageDidProcessEditingNotification object:editor.textStorage];
-  if (history != nil) {
-    for (auto name : historyNotifications) {
-      [center addObserver:self selector:@selector(_editorChanged:) name:name object:history];
-    }
+  if (history) for (auto name : historyNotifications) {
+    [center addObserver:self selector:@selector(_editorChanged:) name:name object:history];
   }
-  if (!attached) {
-    if (const auto st = _state.lock()) st->handle_editor_attached(_nodeId, field);
-  }
+  if (const auto st = _state.lock(); st && !attached) st->handle_editor_attached(_nodeId, field);
 }
 
 - (void)controlTextDidBeginEditing:(NSNotification *)note {
@@ -185,7 +181,11 @@ static NSNotificationName const historyNotifications[] = {
 - (BOOL)textView:(NSTextView *)editor shouldChangeTextInRange:(NSRange)range replacementString:(NSString *)text {
   const auto st = _state.lock();
   auto *node = st ? st->editable_node(_nodeId) : nullptr;
-  return node && node->should_change(editor, range, text);
+  if (!node || _checkingReplacement) return node != nullptr;
+  // insertText: re-enters this delegate and can synchronously tear down the node.
+  _checkingReplacement = true;
+  @try { return node->should_change(editor, range, text); }
+  @finally { _checkingReplacement = false; }
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {

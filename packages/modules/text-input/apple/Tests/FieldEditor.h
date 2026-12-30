@@ -153,32 +153,40 @@ void finish_edit_event() {
   [NSApp run];
 }
 
+void check_editor_history(NSTextView *editor, NSString *before, NSString *after) {
+  NSUndoManager *history = editor.undoManager;
+  CHECK(history.groupsByEvent);
+  [editor breakUndoCoalescing];
+  finish_edit_event();
+  const auto check = [&](const char *action, NSString *expected) {
+    if (![editor.string isEqualToString:expected] || SelectionTestApp::value != expected.UTF8String) {
+      std::fprintf(stderr, "%s expected %s, editor %s, model '%s'\n", action, expected.debugDescription.UTF8String,
+                   editor.string.debugDescription.UTF8String, SelectionTestApp::value.c_str());
+      ++::g_failures;
+    }
+    CHECK(NSMaxRange(editor.selectedRange) <= editor.string.length);
+    CHECK(history == editor.undoManager && history.isUndoRegistrationEnabled && !history.isUndoing && !history.isRedoing);
+  };
+  check("edit", after);
+  CHECK(history.canUndo && !history.canRedo);
+  [history undo];
+  check("undo", before);
+  CHECK(!history.canUndo && history.canRedo);
+  [history redo];
+  check("redo", after);
+  CHECK(history.canUndo && !history.canRedo);
+}
+
 void test_over_limit_history() {
   const auto replay = [](NSString *before, NSRange selection, NSString *replacement, NSString *after) {
     reset_app(before.UTF8String);
     SelectionTestApp::max_length = 4;
     LiveInput live(127u);
     NSTextView *editor = live.focus();
-    NSUndoManager *history = editor.undoManager;
-    CHECK(history.groupsByEvent);
     editor.selectedRange = selection;
     if (replacement) [editor insertText:replacement replacementRange:NSMakeRange(NSNotFound, 0)];
     else [editor deleteBackward:nil];
-    [editor breakUndoCoalescing];
-    finish_edit_event();
-    const auto check = [&](NSString *expected) {
-      CHECK([editor.string isEqualToString:expected] && SelectionTestApp::value == expected.UTF8String);
-      CHECK(NSMaxRange(editor.selectedRange) <= editor.string.length);
-      CHECK(history == editor.undoManager && !history.isUndoing && !history.isRedoing);
-    };
-    check(after);
-    CHECK(history.canUndo && !history.canRedo);
-    [history undo];
-    check(before);
-    CHECK(!history.canUndo && history.canRedo);
-    [history redo];
-    check(after);
-    CHECK(history.canUndo && !history.canRedo);
+    check_editor_history(editor, before, after);
   };
   replay(@"123456", NSMakeRange(6, 0), nil, @"12345");
   replay(@"123456", NSMakeRange(0, 6), @"x", @"x");
