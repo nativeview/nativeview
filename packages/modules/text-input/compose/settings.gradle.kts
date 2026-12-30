@@ -25,5 +25,9 @@ if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
     includeBuild("../../../backends/android")
     includeBuild("../../../backends/compose")
+    includeBuild("../../button/android") { name = "nativeview-button-android" }
+    includeBuild("../../button/compose") { name = "nativeview-button-compose" }
+    includeBuild("../../native-component/android") { name = "nativeview-native-component-android" }
+    includeBuild("../../native-component/compose") { name = "nativeview-native-component-compose" }
     includeBuild("../android") { name = "nativeview-text-input-android" }
 }

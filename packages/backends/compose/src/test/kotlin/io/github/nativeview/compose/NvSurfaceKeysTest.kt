@@ -330,8 +330,12 @@ class NvSurfaceKeysTest {
         start()
         next = scene.id(8)
         stroke(KeyEvent.KEYCODE_TAB)
-        stroke(KeyEvent.KEYCODE_ENTER)
-        assertEquals(next, events(NvAbi.INTERACTION_EVENT_KEY_DOWN).last().node(0))
+        host.rings.clear()
+        repeat(2) { stroke(KeyEvent.KEYCODE_ENTER) }
+        assertEquals(List(2) { next }, events(NvAbi.INTERACTION_EVENT_KEY_DOWN).map { it.node(0) })
+        assertEquals(List(2) { next }, events(NvAbi.INTERACTION_EVENT_KEY_UP).map { it.node(0) })
+        assertTrue(events(NvAbi.INTERACTION_EVENT_BLUR).isEmpty())
+        assertTrue(events(NvAbi.INTERACTION_EVENT_FOCUS).isEmpty())
         assertTrue(events(NvAbi.INTERACTION_EVENT_PRESS).isEmpty())
     }
 }

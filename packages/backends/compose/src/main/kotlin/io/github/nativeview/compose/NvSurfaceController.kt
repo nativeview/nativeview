@@ -2,6 +2,8 @@ package io.github.nativeview.compose
 
 import android.content.Context
 import android.view.KeyEvent
+import android.view.View
+import android.widget.EditText
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -107,8 +109,10 @@ class NvSurfaceController(
             overlayFocus.settleHost(reader, focusedBefore, overlayFocusHost)
             if (frame == framesSettled) {  // else a frame inside of this one had the last word
                 if (!OverlayFocusRestore.takesFocus(reader, focusedNodeId)) setFocusedNode(0)
-                // While the field is there: without it, a window without touch mode gives the focus to its first one.
-                if (activeTextInputNodeId != 0 && !OverlayFocusRestore.takesFocus(reader, activeTextInputNodeId)) focusHolder.take()
+                // Park before Compose removes the native target and gives focus to the first
+                // surviving control in a hardware-keyboard window.
+                val native = focusHolder.nativeNode
+                if (native != 0 && !OverlayFocusRestore.takesFocus(reader, native)) focusHolder.take()
             }
         }
         host.setAfterFrameListener { overlayFocus.completePendingTrap(overlayFocusHost); onAfterFrame?.invoke() }
@@ -268,18 +272,26 @@ class NvSurfaceController(
 
     /** The native focus of a component changed. The app hears of a move once, also of one that began here. */
     fun focusChanged(nodeId: Int, focused: Boolean) {
-        if (focused) setFocusedNode(nodeId) else if (focusedNodeId == nodeId) setFocusedNode(0)
+        if (focused) {
+            focusHolder.nativeNode = nodeId
+            setFocusedNode(nodeId)
+        } else {
+            if (focusHolder.nativeNode == nodeId) focusHolder.nativeNode = 0
+            if (focusedNodeId == nodeId) setFocusedNode(0)
+        }
     }
 
     fun dispatchCustom(name: String, payload: ByteArray? = null, nodeId: Int = 0, flags: Int = 0): Int =
         host.send { it.custom(nodeId, now(), name, payload, flags) }
 
     /** The editor previews its own keys except for traversal, paste DOWN and close requests. */
-    internal fun previewKey(context: Context, event: KeyEvent): Boolean {
+    internal fun previewKey(hostView: View, event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         if (closed || activeTextInputComposing || (!down && event.action != KeyEvent.ACTION_UP)) return false
         val code = event.keyCode
-        val modifiers = NvControlViews.keyModifiers(event)
+        val focused = hostView.findFocus()
+        val nativeEditor = focused != null && focused !== hostView && (focused is EditText || focused.onCheckIsTextEditor())
+        val modifiers = NvControlViews.keyModifiers(event) or (if (nativeEditor) NvAbi.EVENT_FLAG_IN_TEXT_INPUT else 0)
         if (NvSceneFacts.isCloseRequestKey(AndroidKeys.key(code, 0))) {
             return forwardCloseKey(code, down, down && event.repeatCount > 0, modifiers)
         }
@@ -292,7 +304,7 @@ class NvSurfaceController(
         if (tab) return traverseFocus(event.isShiftPressed)
         if (!paste) return false
         val clip = arrayOfNulls<String>(2)
-        NvControlViews.readClipboardPaste(context, clip)
+        NvControlViews.readClipboardPaste(hostView.context, clip)
         return dispatchPastePreventDefault(0, clip[0], clip[1], modifiers)
     }
 
@@ -312,7 +324,7 @@ class NvSurfaceController(
         val flags = modifiers or when {
             composing -> NvAbi.EVENT_FLAG_COMPOSING or NvAbi.EVENT_FLAG_IN_TEXT_INPUT
             target != 0 && target == activeTextInputNodeId -> NvAbi.EVENT_FLAG_IN_TEXT_INPUT
-            down && target != 0 && scene[target]?.interactiveActivation == true -> NvAbi.EVENT_FLAG_IN_INTERACTIVE_CONTROL
+            down && modifiers and NvAbi.EVENT_FLAG_IN_TEXT_INPUT == 0 && target != 0 && scene[target]?.interactiveActivation == true -> NvAbi.EVENT_FLAG_IN_INTERACTIVE_CONTROL
             else -> 0
         }
         keyDispositionOut[0] = NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH
@@ -467,16 +479,8 @@ class NvSurfaceController(
         }
         setFocusedNode(target)
         // Do this before another hardware event can hit the previous clickable, even in the same frame.
-        if (!closed && focusedNodeId == target) syncNativeFocus(target)
+        if (!closed && focusedNodeId == target) focusHolder.moveTo(target)
         return true
-    }
-
-    internal fun syncNativeFocus(target: Int) {
-        if (target == activeTextInputNodeId) return
-        val requester = focusHolder.targets.get(target)
-        // Inline targets share the surface's keyboard receiver. Never leave the previous
-        // clickable armed while its keys are being delivered to a different engine node.
-        if (requester == null) focusHolder.take() else requester.requestFocus()
     }
 
     /** The overlays one press light-dismisses, front to back (reused). */

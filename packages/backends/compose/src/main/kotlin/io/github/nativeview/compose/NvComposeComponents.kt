@@ -143,6 +143,10 @@ interface NvComposeNativeViewComponent : NvComposeComponent {
      */
     val ownsBoxAndClick: Boolean get() = false
 
+    /** The supplied modifier leads to the leaf's own focus and input handlers (e.g. BasicTextField).
+     * Supply a requester for engine traversal, without another clickable or focus listener outside it. */
+    val ownsFocusAndClick: Boolean get() = false
+
     @Composable
     fun Content(
         node: NvNode,

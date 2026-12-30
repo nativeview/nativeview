@@ -11,6 +11,7 @@ import io.github.nativeview.host.FrameHost
 import io.github.nativeview.host.NativeRuntime
 import io.github.nativeview.host.SceneReader
 import io.github.nativeview.host.SurfaceMeasure
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import java.nio.ByteBuffer
 
 /** A runtime that shows [scene] and records what the surface sends. */
@@ -48,6 +49,24 @@ internal class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         rings.add(reader)
         onSend?.invoke(reader)
         return 0
+    }
+
+    var next: Int? = null
+    var prevent: ((EventRingReader) -> Boolean)? = null
+
+    override fun focusTraverse(
+        currentFocused: Int, direction: Int, flags: Int, outTarget: IntArray, outFlags: IntArray,
+    ): Int {
+        outTarget[0] = next ?: return NvRuntimeAbi.STATUS_UNSUPPORTED
+        return NvRuntimeAbi.STATUS_OK
+    }
+
+    override fun sendEx(writer: FrameHost.EventWriter, outDisposition: IntArray?): Int {
+        val index = rings.size
+        val status = send(writer)
+        outDisposition?.set(0, if (prevent?.invoke(rings[index]) == true)
+            NvRuntimeAbi.INPUT_DISPOSITION_CONSUMED_PREVENT_DEFAULT else NvRuntimeAbi.INPUT_DISPOSITION_PASS_THROUGH)
+        return status
     }
 
     override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = 0

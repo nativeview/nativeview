@@ -30,7 +30,6 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
-import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -46,7 +45,6 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import io.github.nativeview.android.NvControlViews
 import io.github.nativeview.host.AndroidKeys
-import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvSceneFacts
 import io.github.nativeview.modules.textinput.NvTextInputSelectionRect
 import io.github.nativeview.compose.NvComponentSnapshot
@@ -155,6 +153,7 @@ fun reconcileTextFieldValue(
 @Stable
 class NvTextInputComposeComponent : NvComposeNativeViewComponent {
     override val tableKey: Key64 = TextInput.KEY
+    override val ownsFocusAndClick: Boolean get() = true
 
     override val watchesTypography: Boolean = true
 
@@ -546,7 +545,6 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                 // leading search icon), as a web `<input>` insets it.
                 .absolutePadding(input.insets.left.dp, input.insets.top.dp, input.insets.right.dp, input.insets.bottom.dp)
                 .onGloballyPositioned { layoutCoords = it }
-                .followsFocusOf(controller, node.id, enabled) { focused }
                 .onPreviewKeyEvent { ev ->
                     val down = ev.type == KeyEventType.KeyDown
                     if (!down && ev.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
@@ -555,19 +553,14 @@ class NvTextInputComposeComponent : NvComposeNativeViewComponent {
                     val keyCode = nativeEv.keyCode
                     // Ancestor `NvSurface` already dispatched non-composing Tab, paste, and close keys once.
                     if (!composing) {
-                        val plainTab = keyCode == android.view.KeyEvent.KEYCODE_TAB
-                            && !ev.isCtrlPressed && !ev.isAltPressed && !ev.isMetaPressed
+                        val plainTab = NvControlViews.isTraversalKey(nativeEv)
                         val paste = down && NvControlViews.isPasteKey(keyCode, ev.isCtrlPressed, ev.isAltPressed, ev.isMetaPressed)
                         if (plainTab || paste || NvSceneFacts.isCloseRequestKey(AndroidKeys.key(keyCode, 0))) {
                             return@onPreviewKeyEvent false
                         }
                     }
-                    val mods = (if (ev.isMetaPressed) NvAbi.EVENT_FLAG_MOD_META else 0) or
-                        (if (ev.isCtrlPressed) NvAbi.EVENT_FLAG_MOD_CTRL else 0) or
-                        (if (ev.isAltPressed) NvAbi.EVENT_FLAG_MOD_ALT else 0) or
-                        (if (ev.isShiftPressed) NvAbi.EVENT_FLAG_MOD_SHIFT else 0) or
-                        (if (nativeEv.repeatCount > 0) NvAbi.EVENT_FLAG_MOD_REPEAT else 0)
-                    val key = AndroidKeys.key(keyCode, nativeEv.unicodeChar)
+                    val mods = NvControlViews.keyModifiers(nativeEv)
+                    val key = AndroidKeys.key(keyCode, NvControlViews.keyCharacter(nativeEv))
                     val code = AndroidKeys.code(keyCode)
                     controller.dispatchKeyPreventDefault(node.id, down, key, code, mods, keyCode, composing)
                 }

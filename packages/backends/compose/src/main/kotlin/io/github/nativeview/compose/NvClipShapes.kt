@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -216,13 +217,15 @@ internal fun Modifier.nvClickable(
     }
 }
 
+internal fun KeyEvent.isActivationKey(): Boolean = key == Key.Enter || key == Key.NumPadEnter || key == Key.Spacebar
+
 /** Keyboard default for controls without a Compose clickable, including role-only controls. */
 @Composable
 internal fun Modifier.nvKeyActivation(id: Int, onClick: () -> Unit): Modifier {
     val armed = remember(id) { arrayOfNulls<Key>(1) }
     return onFocusChanged { if (!it.isFocused) armed[0] = null }.onKeyEvent { event ->
         val key = event.key
-        if (key != Key.Enter && key != Key.NumPadEnter && key != Key.Spacebar) return@onKeyEvent false
+        if (!event.isActivationKey()) return@onKeyEvent false
         when (event.type) {
             KeyEventType.KeyDown -> {
                 if (event.nativeKeyEvent.repeatCount == 0) armed[0] = key

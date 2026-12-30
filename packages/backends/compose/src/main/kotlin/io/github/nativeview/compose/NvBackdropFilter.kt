@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,7 +157,9 @@ internal fun NvBackdropAwareChildren(
         n != null && NvBackdropFilter.isActive(n.box)
     }
     if (firstBackdrop < 0) {
-        for (id in childIds) renderChild(id)
+        // Key the call site in the sibling loop. A key inside renderChild cannot keep the
+        // next control mounted and focused when an earlier sibling is inserted or removed.
+        for (id in childIds) key(id) { renderChild(id) }
         return
     }
     NvBackdropSegment(scene, childIds, splitAt = firstBackdrop, renderChild = renderChild)
@@ -194,7 +197,7 @@ private fun NvBackdropSegment(
                         },
                 )
             }
-            for (k in 0 until splitAt) renderChild(childIds[k])
+            for (k in 0 until splitAt) key(childIds[k]) { renderChild(childIds[k]) }
         }
         val capture = remember(segmentLayer) { NvBackdropCapture(segmentLayer) { originPx.value } }
         CompositionLocalProvider(LocalNvBackdropCapture provides capture) {
@@ -203,7 +206,7 @@ private fun NvBackdropSegment(
     }
     if (nextBackdrop == null) {
         renderPriorAndCurrent()
-        for (k in splitAt + 1 until childIds.size) renderChild(childIds[k])
+        for (k in splitAt + 1 until childIds.size) key(childIds[k]) { renderChild(childIds[k]) }
     } else {
         // Subsequent backdrop sibling sees everything up to `nextBackdrop` including `splitAt`.
         val nextLayer = rememberGraphicsLayer()
@@ -215,7 +218,7 @@ private fun NvBackdropSegment(
                 .nvBackdropSource(nextLayer),
         ) {
             renderPriorAndCurrent()
-            for (k in splitAt + 1 until nextBackdrop) renderChild(childIds[k])
+            for (k in splitAt + 1 until nextBackdrop) key(childIds[k]) { renderChild(childIds[k]) }
         }
         val nextCapture = remember(nextLayer) { NvBackdropCapture(nextLayer) { nextOrigin.value } }
         CompositionLocalProvider(LocalNvBackdropCapture provides nextCapture) {
@@ -236,7 +239,7 @@ internal fun NvBackdropOverlayStack(
 ) {
     if (baseCapture == null) {
         Box(Modifier.fillMaxSize()) {
-            scene.overlays.forEachIndexed { i, ov -> renderOverlay(i, ov) }
+            scene.overlays.forEachIndexed { i, ov -> key(ov.id) { renderOverlay(i, ov) } }
         }
         return
     }
@@ -259,7 +262,7 @@ private fun NvBackdropOverlayNode(
     if (!laterNeedsBackdrop) {
         CompositionLocalProvider(LocalNvBackdropCapture provides currentCapture) {
             Box(Modifier.fillMaxSize()) {
-                for (k in index until scene.overlays.size) renderOverlay(k, scene.overlays[k])
+                for (k in index until scene.overlays.size) key(scene.overlays[k].id) { renderOverlay(k, scene.overlays[k]) }
             }
         }
         return

@@ -18,7 +18,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
@@ -41,7 +40,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -155,13 +153,6 @@ fun NvSurface(
     val zoomScrubState = remember { NvZoomScrubState() }
     val rawPointerTrace = remember { NvRawPointerTrace() }
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
-    LaunchedEffect(controller, scene.topmostModal, LocalInputModeManager.current.inputMode) {
-        // App focus requests and modal restoration can arrive before the new targets are mounted.
-        snapshotFlow { controller.focusedNodeId }.collect { id ->
-            if (id != 0) controller.syncNativeFocus(id)
-            else if (scene.topmostModal != 0) controller.focusHolder.take()
-        }
-    }
     CompositionLocalProvider(LocalNvShadowMaskCache provides shadowMaskCache) {
     Box(
         modifier
@@ -282,7 +273,7 @@ fun NvSurface(
                 }
             }
             .nvMatrixHitRouter(scene, controller, densityValue, rawPointerTrace)
-            .onPreviewKeyEvent { controller.previewKey(context, it.nativeKeyEvent) }
+            .onPreviewKeyEvent { controller.previewKey(hostView, it.nativeKeyEvent) }
             .nvFocusHolder(controller.focusHolder)
             .nvLayer(root)
             .nvBox(root, densityValue),
@@ -341,6 +332,8 @@ fun NvSurface(
         }
     }
     }
+    // Register the children's focus requesters before applying the first scene focus move.
+    NvSurfaceFocus(controller)
 }
 
 /** A modal scrim: swallows every pointer event so nothing beneath it scrolls or presses. */
@@ -430,7 +423,7 @@ internal fun NvNodeContent(
                 .nvBackdropFilter(node.box, density.density)
                 .then(if (ownChrome) Modifier.nvOutline(node.box, density.density) else Modifier.nvBox(node.box, density.density))
                 .nvSemantics(node, visible, disabled, a11yHidden, onPress)
-                .then(if (!ownChrome) Modifier.nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress) else Modifier)
+                .then(if (!ownChrome && !comp.ownsFocusAndClick) Modifier.nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress) else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 NvBackdropAwareChildren(scene, node.children) { child ->
