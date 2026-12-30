@@ -5,9 +5,10 @@
 
 use std::borrow::Cow;
 
+use nativeview_primitives::live_region;
 use nativeview_reactive::{untrack, Callback};
 use nativeview_style::{tw, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaLive, AriaRole, Overflow, PointerEvents};
+use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_ui::parts::use_instance_id;
 use nativeview_ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardContent, CardDescription,
@@ -414,22 +415,12 @@ pub fn PricingCard(
         },
     );
 
-    let live_announcer = Text(move || {
+    let live_announcer = live_region(AriaLive::Polite, move || {
         resolve_active_cycle(&c_live, &active_cycle.get())
             .map(BillingCycle::live_announcement)
             .unwrap_or_default()
     })
-    .data_slot("pricing-live-announcement")
-    .aria(AriaProps::new().live(AriaLive::Polite))
-    .style(
-        TypedStyle::new()
-            .position_absolute()
-            .width_px(1.0)
-            .height_px(1.0)
-            .overflow_mode(Overflow::Hidden)
-            .opacity(0.0)
-            .pointer_events(PointerEvents::None),
-    );
+    .data_slot("pricing-live-announcement");
 
     let price_block = Node::new()
         .data_slot("pricing-price-block")

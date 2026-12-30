@@ -5,9 +5,9 @@
 use nativeview_reactive::untrack;
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::shape::{BoxShape, DimCoord};
-use nativeview_tables::tables::{AriaRole, Overflow, PointerEvents, WhiteSpace};
+use nativeview_tables::tables::{AriaLive, AriaRole, Overflow, PointerEvents, WhiteSpace};
 use nativeview_view::{
-    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
+    AnyView, AriaProps, IntoTextProp, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextView, View, component,
 };
 
 /// Canonical visually-hidden [`TypedStyle`]: `position: absolute`, `1×1` clipped via
@@ -64,6 +64,18 @@ pub fn visually_hidden_style(focusable: bool) -> TypedStyle {
         style = style.pointer_events(PointerEvents::None);
     }
     style
+}
+
+/// What only screen readers say, such as where a dragged card is: they read it aloud whenever `says` changes. What is
+/// [`AriaLive::Assertive`] interrupts them, and is an alert.
+///
+/// It stands in the first corner of what it is placed against, not where it is in the tree. What nobody sees needs no
+/// place of its own, and below the end of the window it would make the page longer.
+pub fn live_region<M>(live: AriaLive, says: impl IntoTextProp<M>) -> TextView {
+    let role = if live == AriaLive::Assertive { AriaRole::Alert } else { AriaRole::Status };
+    Text(says)
+        .aria(AriaProps::new().role(role).live(live))
+        .style(visually_hidden_style(false).inset_top_px(0.0).inset_left_px(0.0))
 }
 
 /// Renders `children` invisibly (`1×1` clipped, zero layout footprint) while keeping them fully

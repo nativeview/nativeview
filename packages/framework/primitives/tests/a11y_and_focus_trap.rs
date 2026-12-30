@@ -9,11 +9,11 @@ use nativeview_engine::semantics::{
     compute_accessible_name_into, SemanticScratch, StaticSemanticOracle,
 };
 use nativeview_engine::{is_a11y_target_reachable, is_focusable_node, is_subtree_inert};
-use nativeview_primitives::{FocusTrap, FocusTrapAction, VisuallyHidden};
+use nativeview_primitives::{FocusTrap, FocusTrapAction, VisuallyHidden, live_region};
 use nativeview_reactive::Signal;
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, DebugId, Interaction, Layout, Overflow, PointerEvents, Position,
+    Accessibility, AriaLive, AriaRole, DebugId, Interaction, Layout, Overflow, PointerEvents, Position,
     TextContent, Visual,
 };
 use nativeview_view::{AriaProps, IntoAnyView, Node, ReactiveSurface, Show, Text};
@@ -72,6 +72,35 @@ fn visually_hidden_is_clipped_zero_footprint_and_exposed_to_accname() {
     let mut name = String::new();
     compute_accessible_name_into(store, &StaticSemanticOracle, btn, &mut scratch, &mut name);
     assert_eq!(name, "Close dialog");
+}
+
+#[test]
+fn live_region_speaks_and_takes_no_place_on_the_page() {
+    nativeview_tables::tables::register_core_tables();
+    let held = Rc::<Cell<Option<Signal<String>>>>::default();
+    let holder = Rc::clone(&held);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let says = Signal::new(String::new());
+        holder.set(Some(says));
+        Node::new().child(live_region(AriaLive::Assertive, move || says.get()).test_id("live"))
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let at = find_by_id(surface.store(), "live");
+    let layout = surface.store().row::<Layout>(at);
+    assert_eq!(layout.position(), Position::Absolute);
+    // Without these it stands where it is in the tree, and below the end of a window the page can be scrolled to it.
+    assert_eq!((layout.inset_top(), layout.inset_left()), (Length::points(0.0), Length::points(0.0)));
+    assert_eq!(surface.store().row::<Visual>(at).opacity(), 1.0, "what is transparent is not read by every system");
+    let semantics = surface.store().row::<Accessibility>(at);
+    assert_eq!((semantics.role(), semantics.live()), (Some(AriaRole::Alert), Some(AriaLive::Assertive)));
+    assert!(is_a11y_target_reachable(surface.store(), &StaticSemanticOracle, at));
+
+    {
+        let _enter = surface.runtime().enter();
+        held.get().expect("a text to say").set("Moved to Won".to_owned());
+    }
+    let _ = surface.reconcile(FrameId(2));
+    assert_eq!(surface.store().row::<TextContent>(at).text(), "Moved to Won");
 }
 
 #[test]

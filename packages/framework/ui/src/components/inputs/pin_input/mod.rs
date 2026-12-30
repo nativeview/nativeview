@@ -10,11 +10,12 @@ use nativeview_primitives::pin_input::{
     Group as PrimitiveGroup, Root as PrimitiveRoot, Separator as PrimitiveSeparator,
     Slot as PrimitiveSlot, use_pin_input,
 };
+use nativeview_primitives::live_region;
 use nativeview_reactive::{Callback, CopyProp, LocalSignal, Memo, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaLive, AriaRole, Overflow};
+use nativeview_tables::tables::AriaLive;
 use nativeview_view::{
-    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View,
+    AnyView, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View,
     component, use_style_env,
 };
 
@@ -218,27 +219,12 @@ pub fn PinInput(
         move || resolve_slots().helper.merge(slot_helper.clone()),
     );
 
-    let live_status = Node::new()
-        .data_slot("pin-input-status")
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Status)
-                .live(AriaLive::Polite),
-        )
-        .style(
-            TypedStyle::new()
-                .position_absolute()
-                .width_px(1.0)
-                .height_px(1.0)
-                .opacity(0.0)
-                .overflow(Overflow::Hidden)
-                .pointer_events_none(),
-        )
-        .child(Text(move || match status_copy.get() {
-            PinInputStatus::Verifying => "Verifying code",
-            PinInputStatus::Success => "Code verified",
-            PinInputStatus::Idle | PinInputStatus::Error => "",
-        }));
+    let live_status = live_region(AriaLive::Polite, move || match status_copy.get() {
+        PinInputStatus::Verifying => "Verifying code",
+        PinInputStatus::Success => "Code verified",
+        PinInputStatus::Idle | PinInputStatus::Error => "",
+    })
+    .data_slot("pin-input-status");
 
     let root_class = Prop::Derived(Box::new(move || {
         merge_slot_and_class(resolve_slots().root, slot_root.clone(), class_copy.get())

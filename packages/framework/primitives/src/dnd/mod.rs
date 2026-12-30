@@ -60,16 +60,17 @@ pub use types::{
 
 use std::borrow::Cow;
 
+use crate::live_region;
 use nativeview_interop::traits::{ReducedMotion, use_trait};
 use nativeview_reactive::{Callback, Memo, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
-    AriaLive, AriaRole, Interaction, Overlay as OverlayTable, OverlayFlags, OverlayLayer,
+    AriaLive, Interaction, Overlay as OverlayTable, OverlayFlags, OverlayLayer,
     PointerEvents,
 };
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
-    Show, Text, View, component, table_effect, use_style_env,
+    Show, View, component, table_effect, use_style_env,
 };
 
 #[inline]
@@ -141,22 +142,8 @@ pub fn Root(
     mods.push(AnyModifier::new(coord.mount_driver_modifier()));
     mods.extend_list(with);
 
-    let live_region = Node::new()
-        .data_slot("dnd-live-region")
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Status)
-                .live(AriaLive::Assertive),
-        )
-        .style(
-            TypedStyle::new()
-                .position_absolute()
-                .width_px(1.0)
-                .height_px(1.0)
-                .opacity(0.0)
-                .pointer_events_none(),
-        )
-        .child(Text(move || coord.live_announcement()));
+    let live_region =
+        live_region(AriaLive::Assertive, move || coord.live_announcement()).data_slot("dnd-live-region");
 
     let mut root = Node::new()
         .test_id(test_id)

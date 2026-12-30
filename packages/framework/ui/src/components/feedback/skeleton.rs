@@ -3,11 +3,12 @@
 
 use std::borrow::Cow;
 
+use nativeview_primitives::live_region;
 use nativeview_reactive::ReadSignal;
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaLive, AriaRole, Overflow};
+use nativeview_tables::tables::AriaLive;
 use nativeview_view::{
-    AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, View, component,
+    AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View, component,
 };
 
 use crate::parts::{ReducedMotion, SkeletonVariant, use_trait};
@@ -113,23 +114,8 @@ pub fn Skeleton(
     );
 
     let status_announcement = Show::new(has_label, move || {
-        Node::new()
+        live_region(AriaLive::Polite, move || a11y_copy.get().unwrap_or(Cow::Borrowed("")))
             .data_slot("skeleton-status")
-            .aria(
-                AriaProps::new()
-                    .role(AriaRole::Status)
-                    .live(AriaLive::Polite),
-            )
-            .style(
-                TypedStyle::new()
-                    .position_absolute()
-                    .width_px(1.0)
-                    .height_px(1.0)
-                    .opacity(0.0)
-                    .overflow(Overflow::Hidden)
-                    .pointer_events_none(),
-            )
-            .child(Text(move || a11y_copy.get().unwrap_or(Cow::Borrowed(""))))
     });
 
     let placeholder_box = Node::new()

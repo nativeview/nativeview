@@ -7,10 +7,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
+use nativeview_primitives::live_region;
 use nativeview_reactive::{Callback, LocalSignal, Task, create_effect, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::LayoutDirection;
-use nativeview_tables::tables::{AriaLive, AriaRole, Display, Overflow};
+use nativeview_tables::tables::{AriaLive, AriaRole, Display};
 use nativeview_view::{
     AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Text, TextProp, View,
     component,
@@ -375,23 +376,8 @@ pub fn HoldToConfirm(
     .data_slot("hold-to-confirm-label")
     .class(move || resolve_slots().label.merge(slot_label.clone()));
 
-    let live_region = Node::new()
-        .data_slot("hold-to-confirm-status")
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::Status)
-                .live(AriaLive::Polite),
-        )
-        .style(
-            TypedStyle::new()
-                .position_absolute()
-                .width_px(1.0)
-                .height_px(1.0)
-                .opacity(0.0)
-                .overflow(Overflow::Hidden)
-                .pointer_events_none(),
-        )
-        .child(Text(move || Cow::Owned(live_message.get())));
+    let live_region = live_region(AriaLive::Polite, move || Cow::Owned(live_message.get()))
+        .data_slot("hold-to-confirm-status");
 
     let extra = (!children.is_empty()).then_some(children);
 

@@ -147,7 +147,7 @@ pub use pressable::{
 };
 pub use scroll_affordance::{DEFAULT_SCROLL_DRAG_SLOP_PX, ScrollAffordance};
 pub use typeahead::{DEFAULT_TYPEAHEAD_TIMEOUT_MS, TypeaheadBuffer};
-pub use visually_hidden::{VisuallyHidden, visually_hidden_style};
+pub use visually_hidden::{VisuallyHidden, live_region, visually_hidden_style};
 #[cfg(feature = "checkbox")]
 pub use widgets::checkbox;
 pub use widgets::choice_group::{

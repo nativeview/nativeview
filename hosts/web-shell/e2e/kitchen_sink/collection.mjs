@@ -31,6 +31,8 @@ export async function runCollectionSuite(ctx) {
   await runBoardSuite(ctx);
   await setViewport(cdp, 1280, 840, false);
   await runGallerySuite(ctx);
+  const page = await evalJs(cdp, `(({ scrollTop, scrollHeight, clientHeight }) => ({ scrollTop, below: scrollHeight - clientHeight }))(document.scrollingElement)`);
+  expect(page.scrollTop === 0 && page.below === 0, "the page itself has nothing to scroll", page);
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
   await scrollSheet({ cdp, evalJs, waitForCondition, clickElement });
