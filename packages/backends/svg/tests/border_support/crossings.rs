@@ -59,7 +59,9 @@ fn boundary(edges: &[Segment], rule: ShapeFillRule) -> Vec<Segment> {
             // A projection and an intersection can describe the same contact.
             if (span[1] - span[0]) * length < 1e-4 { continue; }
             let (a, b) = at((span[0] + span[1]) * 0.5);
-            let eps = 1e-6 / length;
+            // Clear the rounding of independently authored f32 endpoints before
+            // probing the two faces. A subpixel gap wider than that stays visible.
+            let eps = (a.abs().max(b.abs()) * f64::from(f32::EPSILON)).max(1e-6) / length;
             if inside((a + eps * dy, b - eps * dx)) != inside((a - eps * dy, b + eps * dx)) {
                 result.push((at(span[0]), at(span[1])));
             }
@@ -292,50 +294,104 @@ fn slanted() -> [(Case, usize); 4] {
     cases
 }
 
+// The same contact produces both an endpoint projection and an intersection.
+// A one-ulp discrepancy in the selected vertex can disconnect the two pens.
+fn projected_crossings() -> [(Case, usize); 4] {
+    [
+        ((192., 189.), "M36.06 65.80L118.89 15.28L135.92 21.92L53.09 72.44Z \
+                        M135.92 21.92L118.89 15.28L91.28 32.12L108.31 38.76Z \
+                        M118.89 15.28L84.83 2.00L2.00 52.52L36.06 65.80Z"),
+        ((58., 221.), "M29.46 66.34L56.92 34.17L81.23 38.78L53.77 70.95Z \
+                       M108.69 6.61L26.31 103.12L50.62 107.73L133.00 11.22Z \
+                       M29.46 66.34L56.92 34.17L81.23 38.78L53.77 70.95Z"),
+        ((33., 139.), "M85.67 86.48L143.00 31.22L115.11 21.48L57.78 76.74Z \
+                       M76.89 58.32L57.78 76.74L2.00 57.26L21.11 38.84Z \
+                       M143.00 31.22L87.22 11.74L29.89 67.00L85.67 86.48Z"),
+        ((109., 31.), "M44.4 33.8L23.2 17.9L28.4 54.9L49.6 70.8Z \
+                       M17.6 113.0L2.0 2.0L23.2 17.9L38.8 128.9Z \
+                       M44.4 33.8L23.2 17.9L28.4 54.9L49.6 70.8Z"),
+    ].map(|((x, y), path)| {
+        let (mut case, scale) = fixture(path, ShapeFillRule::NonZero, [6., 8., 10., 5.], 160., 1);
+        case.scroll = (x - PAD as f32, y - PAD as f32);
+        (case, scale)
+    })
+}
+
+#[test]
+fn projected_seam_distinguishes_coordinate_rounding_from_a_real_gap() {
+    // The short tile's C–D edge is exactly the middle third of the longer
+    // tile's first edge in the authored decimal coordinates.
+    let [_, (case, _), ..] = projected_crossings();
+    let shape = case.shape.as_ref().expect("slanted path");
+    let mut edges = outline(shape, case.size.0, false, 1);
+    let touches_seam = |edges: &[Segment]| boundary(edges, shape.fill_rule()).into_iter()
+        .any(|edge| reaches((67.5, 54.865), edge, [0.01; 4]));
+    assert!(!touches_seam(&edges));
+    for (a, b) in &mut edges[4..8] {
+        a.0 += 0.0008;
+        b.0 += 0.0008;
+    }
+    assert!(touches_seam(&edges));
+}
+
+#[test]
+fn projected_endpoints_keep_the_join_at_the_true_crossing() {
+    verify(&projected_crossings(), false);
+}
+
 #[test]
 fn slanted_contacts_preserve_every_exposed_edge() {
     verify(&slanted(), false);
 }
 
-// Scroll back to the same viewport, so a single reference covers a 60×60
+// Scroll back to the same viewport, so a single reference covers a square
 // lattice of integer layout positions across changes of f32 precision.
-fn sweep_origins(mut item: (Case, usize)) {
+fn sweep_origins(mut item: (Case, usize), steps: usize) -> usize {
     item.1 = item.1.min(3);
     let reference = coverage(&item.0, item.0.pixels().0 * item.1);
-    let origin = |i| (7 * i + 3) as f32 - PAD as f32;
+    let origin = |i| ((420 / steps) * i + 3) as f32 - PAD as f32;
     let mut failures = Vec::new();
-    for y in 0..60 {
-        for x in 0..60 {
+    for y in 0..steps {
+        for x in 0..steps {
             item.0.scroll = (origin(x), origin(y));
             let error = compare(&reference, &render(&item));
             if error != (0, 0) { failures.push((item.0.scroll, error)); }
         }
     }
-    assert!(failures.is_empty(), "{}/3600 failed, first (scroll, errors) {:?}", failures.len(), failures.first());
+    if let Some(first) = failures.first() {
+        eprintln!("{}/{} failed, first (scroll, errors) {first:?}", failures.len(), steps * steps);
+    }
+    failures.len()
+}
+
+#[test]
+fn projected_crossings_at_integer_origins() {
+    let failures = projected_crossings().map(|item| sweep_origins(item, 30));
+    assert_eq!(failures, [0; 4], "failures per 900 origins");
 }
 
 #[test]
 fn slanted_quads_at_integer_origins() {
     let [quads, ..] = slanted();
-    sweep_origins(quads);
+    assert_eq!(sweep_origins(quads, 60), 0);
 }
 
 #[test]
 fn slanted_tab_at_integer_origins() {
     let [_, tab, ..] = slanted();
-    sweep_origins(tab);
+    assert_eq!(sweep_origins(tab, 60), 0);
 }
 
 #[test]
 fn slanted_triangles_at_integer_origins() {
     let [_, _, triangles, _] = slanted();
-    sweep_origins(triangles);
+    assert_eq!(sweep_origins(triangles, 60), 0);
 }
 
 #[test]
 fn slanted_tiles_at_integer_origins() {
     let [.., tiles] = slanted();
-    sweep_origins(tiles);
+    assert_eq!(sweep_origins(tiles, 60), 0);
 }
 
 #[test]
@@ -395,7 +451,7 @@ fn reversing_all_tiles_preserves_the_mask_and_emits_each_reflex_arc_once() {
 
 #[test]
 fn warm_exports_reuse_contact_geometry() {
-    for (case, scale) in contacts().into_iter().chain(slanted()) {
+    for (case, scale) in contacts().into_iter().chain(slanted()).chain(projected_crossings()) {
         let (mut backend, store) = case.prepare(scale as f32);
         let mut svg = backend.export_svg(&store);
         let first = svg.clone();
@@ -471,7 +527,8 @@ fn partly_coincident_even_odd_tiles_keep_their_corners() {
 #[test]
 #[ignore = "requires Node 22+ and Chrome or Chromium"]
 fn chrome_crossing_pixels() {
-    let mut cases = Vec::from(slanted());
+    let mut cases = Vec::from(projected_crossings());
+    cases.extend(slanted());
     cases.extend(contacts());
     cases.extend(overlaps());
     cases.extend(overshoots());

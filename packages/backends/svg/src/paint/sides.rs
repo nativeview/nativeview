@@ -215,12 +215,12 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
     let mut spans: Vec<_> = src.iter().enumerate().map(|(i, e)| (bounds(coords(e)), i)).collect();
     index_spans(&mut nodes, &mut spans);
     drop(spans);
-    let visit = |[l, t, r, b]: Bounds, f: &mut dyn FnMut(usize, Bounds)| {
+    let overlaps = |[l, t, r, b]: Bounds, [x, y, u, v]: Bounds| l <= u && t <= v && r >= x && b >= y;
+    let visit = |query, f: &mut dyn FnMut(usize, Bounds)| {
         let mut i = 0;
         while let Some(node) = nodes.get(i) {
-            let [x, y, u, v] = node.bounds;
             i += 1;
-            if l > u || t > v || r < x || b < y { i = node.end; }
+            if !overlaps(query, node.bounds) { i = node.end; }
             else if node.end == i { f(node.edge, coords(&src[node.edge])); }
         }
     };
@@ -231,32 +231,36 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
     for (i, edge) in src.iter().enumerate().filter(|(_, e)| e.paint) {
         let [x, y, u, v] = coords(edge);
         let (dx, dy) = (u - x, v - y);
-        let len = dx.hypot(dy);
         if edge.first { face = None; }
         cuts.clear();
         // A rounded endpoint can miss a shared slanted chord by a few ulps.
         // Cut at its projection as well as at any true intersection.
-        let pad = f64::from(roundoff(edge.a).max(roundoff(edge.b))).max(1e-3);
+        let (len, pad) = (dx.hypot(dy), f64::from(roundoff(edge.a).max(roundoff(edge.b))).max(1e-3));
         let [l, top, r, bottom] = bounds([x, y, u, v]);
         visit([l - pad, top - pad, r + pad, bottom + pad], &mut |j, [a, b, c, d]| {
             if i == j { return; }
-            if j + 1 != i && a.min(c) <= x + pad && a.max(c) >= x - pad && b.min(d) <= y + pad && b.max(d) >= y - pad {
-                face = None;
-            }
+            if j + 1 != i && overlaps([x - pad, y - pad, x + pad, y + pad], bounds([a, b, c, d])) { face = None; }
             let det = dx * (d - b) - dy * (c - a);
             let cross = |p: f64, q: f64| (p - x) * dy - (q - y) * dx;
-            let mut cut = |t| if (EPS..1. - EPS).contains(&t) { cuts.push(t) };
+            let mut project = |t| if t > EPS && t < 1. - EPS { cuts.push((t, false)) };
             for (p, q) in [(a, b), (c, d)] {
-                if cross(p, q).abs() <= pad * len { cut(((p - x) * dx + (q - y) * dy) / (len * len)); }
+                if cross(p, q).abs() <= pad * len { project(((p - x) * dx + (q - y) * dy) / (len * len)); }
             }
             if det != 0. && (0.0..=1.0).contains(&(cross(a, b) / det)) {
-                cut(((a - x) * (d - b) - (b - y) * (c - a)) / det);
+                // Even a crossing within EPS of an endpoint can round to a distinct vertex.
+                let t = ((a - x) * (d - b) - (b - y) * (c - a)) / det;
+                if t > 0. && t < 1. { cuts.push((t, true)); }
             }
         });
-        cuts.sort_unstable_by(f64::total_cmp);
+        // Preserve the shared intersection when a projection would round to a different vertex.
+        cuts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+        cuts.dedup_by(|later, first| {
+            if later.0 - first.0 > EPS { return false; }
+            if later.1 && !first.1 { *first = *later; }
+            true
+        });
         let (mut prev, mut a) = (0., edge.a);
-        for t in cuts.iter().copied().chain([1.]) {
-            if t - prev <= EPS { continue; }
+        for t in cuts.iter().map(|cut| cut.0).chain([1.]) {
             // Coincident chords can change winding by any amount, including zero.
             // Compare the two faces of this span independently of its neighbors.
             let [right, left] = *face.get_or_insert_with(|| {
