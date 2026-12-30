@@ -6,16 +6,19 @@ use std::cell::Cell;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{Dimension, InteractionEvent};
+use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
 use nativeview_reactive::{
-    Callback, LocalSignal, create_effect, on_cleanup, provide_context, try_use_context, untrack,
+    Callback, CopyProp, LocalSignal, create_effect, on_cleanup, provide_context, try_use_context, untrack,
 };
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
+use nativeview_tables::tables::{
+    AriaHasPopup, AriaRole, AriaTriState, Interaction, Overlay, OverlayFlags, OverlayLayer,
+    OverlayPlacement,
+};
 use nativeview_view::{
     AnyModifier, AnyView, AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop,
     Show, TypedEventModifier, View, component,
@@ -29,6 +32,7 @@ use crate::focus::notify_focus_scope;
 #[cfg(feature = "overlays")]
 use crate::hover_corridor::PointerSample;
 use crate::id::use_instance_id;
+use crate::overlay::with_overlay_close;
 use crate::pressable::{PressActivationKeys, Pressable};
 
 #[derive(Clone)]
@@ -116,10 +120,7 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
         content_rect,
     });
 
-    Node::new()
-        .data_slot("menu-sub")
-        .style(TypedStyle::new().position_relative())
-        .child(children)
+    Node::new().data_slot("menu-sub").child(children)
 }
 
 /// Trigger opening/toggling the enclosing [`Sub`] submenu on hover, press, or `ArrowRight`.
@@ -426,18 +427,43 @@ pub fn SubContent(
                     .roving_focus_group(true);
             }))
             .class(move || class_copy.get())
-            .style(move || {
-                let base = TypedStyle::new().position_absolute().inset_top_px(0.0);
-                let placed = if is_rtl_locale() {
-                    base.inset_right(Dimension::Percent(100.0))
-                } else {
-                    base.inset_left(Dimension::Percent(100.0))
-                };
-                placed.merge_opt(nv_copy.get().as_ref())
-            })
+            .style(move || nv_copy.get().unwrap_or_default())
             .with(mods);
         if let Some(s) = sub.as_ref() {
-            node = node.debug_id(format!("{}-content", s.id));
+            // Keep the content in the menu's event/focus tree, but give each level its own
+            // top-layer root. The live trigger rect already includes ancestor scroll and motion.
+            let anchor = s.trigger_id.borrow().clone().unwrap_or_default();
+            node = node.debug_id(format!("{}-content", s.id))
+                .with(nativeview_view::table_effect(
+                    Prop::Derived(Box::new(is_rtl_locale)),
+                    move |tx, node, &rtl| {
+                        tx.edit::<Overlay>(node)
+                            .layer(OverlayLayer::Menu)
+                            .anchor_id(&anchor)
+                            .return_focus_id(&anchor)
+                            .placement(if rtl { OverlayPlacement::LeftStart } else { OverlayPlacement::RightStart })
+                            .options(OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT
+                                | OverlayFlags::LIGHT_DISMISS | OverlayFlags::CLOSE_ON_ESCAPE);
+                        #[cfg(feature = "web-html")]
+                        {
+                            use nativeview_web_html::{HtmlSemantics, PopoverMode};
+                            tx.edit::<HtmlSemantics>(node).popover(Some(PopoverMode::Auto)).data_nv_open(true);
+                        }
+                    },
+                ));
+            let open = s.open;
+            let parent = s.parent_level.clone();
+            node = with_overlay_close(
+                node,
+                CopyProp::from_derived(move || open.get()),
+                Callback::new(move |()| {
+                    if let Some(level) = &parent {
+                        level.kbd.close_active_child();
+                    } else {
+                        let _ = open.try_set(false);
+                    }
+                }),
+            );
             #[cfg(feature = "overlays")]
             {
                 node = node.node_ref(s.content_ref);

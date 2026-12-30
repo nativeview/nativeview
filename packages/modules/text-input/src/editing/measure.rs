@@ -26,6 +26,7 @@ pub(super) fn text_style(store: &NodeStore, node: NodeId, multiline: bool) -> Te
     );
     TextStyle {
         font_family: resolved_font_family(store, node),
+        text_align: super::geometry::resolved_text_align(store, node),
         font_size,
         font_weight,
         font_style,

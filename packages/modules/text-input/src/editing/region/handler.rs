@@ -198,7 +198,7 @@ impl EditHandler for TextRegionEditor {
         }
         st.goal_x = None;
         let fields = region_fields(ctx.store, node);
-        let Some(place) = place_at(&st, ctx, &fields, x, y) else {
+        let Some(place) = place_at(&mut st, ctx, &fields, x, y) else {
             return false;
         };
         let value = text_of(&st, ctx.store, place.field);
@@ -231,7 +231,7 @@ impl EditHandler for TextRegionEditor {
             return None;
         }
         let fields = region_fields(ctx.store, region);
-        let focus = place_at(&st, ctx, &fields, x, y)?;
+        let focus = place_at(&mut st, ctx, &fields, x, y)?;
         let anchor = selection(&st)?.anchor;
         if !select(
             &mut st,

@@ -127,19 +127,8 @@ impl<'a> FieldText<'a> {
         let mut max_x = f32::NEG_INFINITY;
         let mut max_y = f32::NEG_INFINITY;
         let mut clipped = false;
-        for &b in boxes_scratch.iter() {
-            let x_shift = if self.layout.cells && self.rtl && self.scroll.0 == 0.0 {
-                let line_ix = self
-                    .layout
-                    .lines
-                    .iter()
-                    .position(|l| (l.y - b.y).abs() < 0.5)
-                    .unwrap_or(0);
-                self.cell_line_rtl_pad(line_ix)
-            } else {
-                0.0
-            };
-            let placed = self.placed(b.x + x_shift, b.y, b.width, b.height);
+        self.place_boxes(boxes_scratch);
+        for &placed in boxes_scratch.iter() {
             let r_end = placed.x + placed.width;
             let r_bot = placed.y + placed.height;
             if placed.x < vp.x - 0.5

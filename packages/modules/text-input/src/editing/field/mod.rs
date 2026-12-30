@@ -12,14 +12,14 @@ use nativeview_engine::editing::{
     TextFocusState, clamp_grapheme_boundary, grapheme_boundaries, grapheme_count,
     prev_grapheme_boundary,
 };
-use nativeview_layout::{StyledRange, TextLayout, TextMeasurer, TextStyle};
+use nativeview_layout::{CaretRect, EditCtx, StyledRange, TextLayout, TextLine, TextMeasurer, TextStyle};
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::tables::TextAlign;
 
 use crate::{TextInput, painted_spans};
 
 use super::geometry::{
     CARET_WIDTH, compute_text_input_inner_rect_for_measurer, is_multiline_node, is_secure_node,
-    resolved_typography,
 };
 use super::measure::{styled_ranges, text_style};
 
@@ -29,7 +29,7 @@ const BULLET: &str = "•";
 /// the text shown, which differs under a password mask and while an input method composes.
 #[derive(Debug, Clone)]
 pub struct FieldText<'a> {
-    value: &'a str,
+    pub(super) value: &'a str,
     shown: Cow<'a, str>,
     /// Text of an input method that is not in the value yet, in the text shown.
     preedit: Option<Range<usize>>,
@@ -47,17 +47,40 @@ pub struct FieldText<'a> {
 }
 
 impl<'a> FieldText<'a> {
+    // Record the viewport before moving the caret. As long as its new position stays
+    // visible, a click, drag or arrow key should leave the glyphs under the pointer.
+    pub(super) fn for_navigation(
+        st: &'a mut super::TextInputEditState,
+        ctx: &EditCtx<'a>,
+        node: NodeId,
+        rect: LayoutRect,
+    ) -> Self {
+        let focused = st.focus.focused_node == Some(node);
+        let value = super::effective_value_str_parts(&st.focus, ctx.store, node).unwrap_or_default();
+        let focus = focused.then_some((&st.focus, st.scroll_x));
+        let field = Self::new(ctx.store, ctx.text_measurer, node, rect, value, focus);
+        if focused {
+            st.scroll_x = field.scroll.0;
+        }
+        field
+    }
+
     /// Lays out the field `node` showing `value`. `focus` is the editing state when the field has
-    /// the focus: it adds the text being composed and scrolls the caret into view.
+    /// the focus and its last horizontal scroll offset. Composition and caret visibility
+    /// are resolved against that viewport.
     pub fn new(
         store: &'a NodeStore,
         measurer: &dyn TextMeasurer,
         node: NodeId,
         visual_rect: LayoutRect,
         value: &'a str,
-        focus: Option<&TextFocusState>,
+        focus: Option<(&TextFocusState, f32)>,
     ) -> Self {
-        let (font_size, _) = resolved_typography(store, node);
+        let previous_x = focus.map_or(0.0, |(_, x)| x);
+        let focus = focus.map(|(state, _)| state);
+        let secure = is_secure_node(store, node);
+        let multiline = is_multiline_node(store, node) && !secure;
+        let style = text_style(store, node, multiline);
         let r = visual_rect;
         let known = [r.x, r.y, r.width, r.height].iter().all(|v| v.is_finite());
         let visual_rect = if known { r } else { LayoutRect::default() };
@@ -66,10 +89,8 @@ impl<'a> FieldText<'a> {
             store,
             node,
             visual_rect,
-            font_size,
+            style.font_size,
         );
-        let secure = is_secure_node(store, node);
-        let multiline = is_multiline_node(store, node) && !secure;
         let rtl = nativeview_tables::tables::is_node_rtl(store, node);
         let cell_width = measurer
             .cell_grid_size()
@@ -103,7 +124,6 @@ impl<'a> FieldText<'a> {
         let spans = store
             .try_row::<TextInput>(node)
             .and_then(|row| painted_spans(store, row, secure));
-        let style = text_style(store, node, multiline);
         let ranges = styled_ranges(spans, preedit.as_ref());
         let layout = measurer.text_layout(&shown, &style, &ranges, multiline.then_some(rect.width));
         let mut out = Self {
@@ -122,7 +142,7 @@ impl<'a> FieldText<'a> {
             scroll: (0.0, 0.0),
         };
         if let Some(caret) = caret {
-            out.scroll_to(caret);
+            out.scroll_to(caret, previous_x);
         }
         out
     }
@@ -142,7 +162,7 @@ impl<'a> FieldText<'a> {
     }
 
     /// Scrolls as little as shows the caret (or active preedit cursor).
-    fn scroll_to(&mut self, caret: usize) {
+    fn scroll_to(&mut self, caret: usize, previous_x: f32) {
         let shown = self.resolved_caret_shown(caret);
         let caret = self.layout.caret(&self.shown, shown);
         if self.multiline {
@@ -162,7 +182,19 @@ impl<'a> FieldText<'a> {
                     };
                     self.rect.width - caret_gw
                 }
-                None => (self.rect.width - CARET_WIDTH - 2.0).max(1.0),
+                None => {
+                    // Alignment consumes spare space only. An end-aligned insertion point at
+                    // the right edge is drawn inside the box without scrolling a fitting line.
+                    let Some(line) = self.layout.lines.first() else { return };
+                    let (shift, width) = self.line_placement(line);
+                    if width > self.rect.width {
+                        let room = (self.rect.width - CARET_WIDTH).max(0.0);
+                        let x = (caret.x + shift).clamp(0.0, width);
+                        let previous = if previous_x.is_finite() { previous_x } else { 0.0 };
+                        self.scroll.0 = previous.clamp((x - room).max(0.0), x.min(width - room));
+                    }
+                    return;
+                }
             };
             let mut sx = (caret.x - room.max(0.0)).max(0.0);
             // Snap discrete cell-grid horizontal scroll onto a grapheme boundary so wide CJK/emoji
@@ -184,6 +216,22 @@ impl<'a> FieldText<'a> {
                 }
             }
             self.scroll.0 = sx;
+        }
+    }
+
+    /// Lays out the hint as plain text in the same box. It never inherits value spans,
+    /// password masking, composition or scrolling, and never moves the empty field's caret.
+    pub fn placeholder(&self, measurer: &dyn TextMeasurer, text: &'a str) -> Self {
+        Self {
+            value: text,
+            shown: Cow::Borrowed(text),
+            layout: measurer.text_layout(text, &self.style, &[], self.wrap_width()),
+            preedit: None,
+            preedit_cursor: None,
+            secure: false,
+            ranges: Vec::new(),
+            scroll: (0.0, 0.0),
+            ..*self
         }
     }
 
@@ -257,32 +305,83 @@ impl<'a> FieldText<'a> {
         }
     }
 
-    /// Right-alignment horizontal offset for discrete cell-grid RTL lines, matching `tui/src/paint.rs`.
-    fn cell_line_rtl_pad(&self, line_ix: usize) -> f32 {
-        if !(self.layout.cells && self.rtl && self.scroll.0 == 0.0) {
-            return 0.0;
+    /// Translation from the shaper's coordinates and the visual width of this line.
+    /// The shaper can already have right-aligned an RTL run. Measure both visual edges,
+    /// independently of byte order, before placing it in the field's writing direction.
+    fn line_placement(&self, line: &TextLine) -> (f32, f32) {
+        let clusters = &self.layout.clusters[line.clusters.clone()];
+        let (mut left, mut right) = (f32::INFINITY, f32::NEG_INFINITY);
+        for c in clusters {
+            left = left.min(c.x);
+            right = right.max(c.x + c.width);
         }
-        let line_w = self.layout.lines.get(line_ix).map_or(0.0, |line| {
-            self.layout.clusters[line.clusters.clone()]
-                .last()
-                .map_or(0.0, |cl| cl.x + cl.width)
-        });
-        (self.rect.width - line_w).max(0.0)
+        if clusters.is_empty() {
+            (left, right) = (0.0, 0.0);
+        }
+        let width = right - left;
+        let free = (self.rect.width - width).max(0.0);
+        let x = if self.layout.cells {
+            // Terminal painting pads RTL lines by whole cells.
+            if self.rtl && self.scroll.0 == 0.0 { free } else { 0.0 }
+        } else {
+            match self.style.text_align {
+                TextAlign::Center => free * 0.5,
+                TextAlign::Right => free,
+                TextAlign::Start if self.rtl => free,
+                TextAlign::End if !self.rtl => free,
+                _ => 0.0,
+            }
+        };
+        (x - left, width)
+    }
+
+    /// Visual lines paired with the horizontal shift to apply to their shaped glyphs.
+    pub fn lines(&self) -> impl Iterator<Item = (&TextLine, f32)> {
+        self.layout.lines.iter().map(|line| (line, self.line_placement(line).0))
+    }
+
+    fn line_at_y(&self, y: f32) -> usize {
+        self.layout.lines.partition_point(|line| line.y + line.height <= y)
+            .min(self.layout.lines.len().saturating_sub(1))
+    }
+
+    fn line_shift(&self, index: usize) -> f32 {
+        self.layout.lines.get(index).map_or(0.0, |line| self.line_placement(line).0)
+    }
+
+    // Multiple selection fragments can share a bidi line. Measure its extent only once.
+    fn place_boxes(&self, boxes: &mut [CaretRect]) {
+        let (ox, oy) = self.origin();
+        let mut last = None;
+        let mut shift = 0.0;
+        let mut blank = false;
+        for b in boxes {
+            if last != Some(b.y) {
+                last = Some(b.y);
+                let index = self.line_at_y(b.y);
+                shift = self.line_shift(index);
+                blank = self.layout.lines.get(index).is_some_and(|l| l.start == l.end);
+            }
+            b.x += shift;
+            if blank {
+                // A selected blank line has a synthetic marker with no glyph advance.
+                b.x = b.x.min((self.rect.width - b.width).max(0.0));
+            }
+            b.x += ox;
+            b.y += oy;
+        }
     }
 
     fn caret_in(&self, shown: usize) -> LayoutRect {
         let c = self.layout.caret(&self.shown, shown);
-        let cw = self.cell_width.unwrap_or(CARET_WIDTH);
-        let mut x = c.x;
-        if self.layout.cells && self.rtl {
-            if self.shown.is_empty() {
-                x = (self.rect.width - cw).max(0.0);
-            } else if self.scroll.0 == 0.0 {
-                let rtl_pad = self.cell_line_rtl_pad(self.layout.line_at(shown));
-                x = (rtl_pad + c.x).min((self.rect.width - cw).max(0.0));
-            }
+        let cw = self.cell_width.unwrap_or(CARET_WIDTH).min(self.rect.width);
+        let x = c.x + self.line_shift(self.layout.line_at(shown));
+        let mut rect = self.placed(x, c.y, cw, c.height);
+        let right = self.rect.x + self.rect.width;
+        if rect.x <= right + f32::EPSILON * right.abs() {
+            rect.x = rect.x.min(right - cw);
         }
-        self.placed(x, c.y, cw, c.height)
+        rect
     }
 
     /// The caret at `offset`; while composing, at the active preedit cursor (else preedit end).
@@ -301,11 +400,11 @@ impl<'a> FieldText<'a> {
 
     fn boxes_in(&self, shown: Range<usize>) -> Vec<LayoutRect> {
         let (left, right) = (self.rect.x, self.rect.x + self.rect.width);
-        self.layout
-            .boxes(&self.shown, shown)
-            .into_iter()
+        let mut boxes = self.layout.boxes(&self.shown, shown);
+        self.place_boxes(&mut boxes);
+        boxes.into_iter()
             .filter_map(|b| {
-                let mut b = self.placed(b.x, b.y, b.width, b.height);
+                let mut b = LayoutRect { x: b.x, y: b.y, width: b.width, height: b.height };
                 let end = (b.x + b.width).min(right);
                 b.x = b.x.max(left);
                 b.width = end - b.x;
@@ -331,7 +430,8 @@ impl<'a> FieldText<'a> {
         let (ox, oy) = self.origin();
         // A single line is hit wherever above or below it the pointer is.
         let y = if self.multiline { y - oy } else { 0.0 };
-        self.to_value(self.layout.hit(&self.shown, x - ox, y).byte_offset)
+        let shift = self.line_shift(self.line_at_y(y));
+        self.to_value(self.layout.hit(&self.shown, x - ox - shift, y).byte_offset)
     }
 
     /// The place one line below (or above) `offset` nearest to `x`, a viewport coordinate; none
@@ -342,7 +442,7 @@ impl<'a> FieldText<'a> {
         let target = self.layout.lines.get(next)?;
         let hit = self
             .layout
-            .hit_line(&self.shown, next, x - self.origin().0)
+            .hit_line(&self.shown, next, x - self.origin().0 - self.line_shift(next))
             .byte_offset;
         Some(self.to_value(self.on_line(target.start, target.end, next, hit)))
     }

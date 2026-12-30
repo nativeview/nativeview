@@ -26,7 +26,7 @@ fn places(view: fn() -> AnyView, language: &'static str, own: Option<LayoutDirec
     screen.set_viewport(SurfaceId::ROOT, Viewport { width: 900.0, height: 700.0, scale_factor: 1.0 });
     surface.commit_to(FrameId(1), &mut screen).expect("a frame");
     let place = |id: &&str| {
-        let node = surface.store().find_by_test_id(id).unwrap_or_else(|| panic!("there is no {id}"));
+        let node = surface.store().find_by_test_id(id).expect(id);
         screen.layout_of(node).expect("a place on the screen").x
     };
     ids.iter().map(place).collect()
@@ -43,7 +43,8 @@ fn rows_are_mirrored_once() {
     let month = ["schedule-month-day-2026-06-15", "schedule-month-day-2026-06-16", "schedule-month-day-2026-06-19"];
     let week = ["schedule-day-2026-06-15", "schedule-day-2026-06-16", "schedule-day-2026-06-19"];
     let cells = ["cell-paint-0-0", "cell-paint-0-1", "cell-paint-0-2"];
-    let cases: [(&str, fn() -> AnyView, [&str; 3]); 5] = [
+    type RowCase = (&'static str, fn() -> AnyView, [&'static str; 3]);
+    let cases: [RowCase; 5] = [
         ("month", || schedule(ScheduleViewMode::Month), month),
         ("week", || schedule(ScheduleViewMode::Week), week),
         (

@@ -18,13 +18,13 @@ use super::geometry::{
     snap_caret_rect,
 };
 use super::ops::{
-    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length, cursor_index_at_point_inner,
-    effective_value, effective_value_str, insert_text_at,
+    apply_text_change, cancel_preedit_and_emit, clamp_to_max_length,
+    effective_value, insert_text_at,
     sanitize_pasted_multiline, sanitize_pasted_single_line,
 };
 
 pub(crate) use super::sync::{clicked, ime_in_field, sync_field};
-use super::{TextInputEditController, TextInputEditState};
+use super::{FieldText, TextInputEditController, TextInputEditState};
 
 impl EditHandler for TextInputEditController {
     #[inline]
@@ -69,6 +69,7 @@ impl EditHandler for TextInputEditController {
             ime_preedit_cursor: None,
             uncontrolled_value: None,
         };
+        st.scroll_x = 0.0;
         st.last_value_gen = val_gen;
         st.pending_selection = None;
         st.dragging_node = None;
@@ -186,22 +187,9 @@ impl EditHandler for TextInputEditController {
             return false;
         }
         st.goal_x = None;
-        let hit_idx = cursor_index_at_point_inner(
-            &st,
-            ctx.store,
-            ctx.text_measurer,
-            node,
-            visual_rect,
-            x,
-            y,
-        )
-        .unwrap_or(st.focus.caret_byte_index.raw());
         let prev_sel = (st.focus.selection_anchor, st.focus.caret_byte_index.raw());
-        let (range, drags) = clicked(
-            effective_value_str(&st, ctx.store, node).unwrap_or(""),
-            hit_idx,
-            click_count,
-        );
+        let field = FieldText::for_navigation(&mut st, ctx, node, visual_rect);
+        let (range, drags) = clicked(field.value, field.hit(x, y), click_count);
         st.focus.selection_anchor = range.start;
         st.focus.caret_byte_index = nativeview_engine::editing::CaretByteIndex(range.end);
         st.dragging_node = drags.then_some(node);
@@ -237,19 +225,7 @@ impl EditHandler for TextInputEditController {
             return None;
         }
         let visual_rect = visual_rect?;
-        let next_caret = cursor_index_at_point_inner(
-            &st,
-            ctx.store,
-            ctx.text_measurer,
-            node,
-            visual_rect,
-            x,
-            y,
-        )?;
-        let clamped = {
-            let val = effective_value_str(&st, ctx.store, node)?;
-            clamp_grapheme_boundary(val, next_caret)
-        };
+        let clamped = FieldText::for_navigation(&mut st, ctx, node, visual_rect).hit(x, y);
         if clamped == st.focus.caret_byte_index.raw() {
             return None;
         }

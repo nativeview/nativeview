@@ -5,7 +5,7 @@ use nativeview_engine::LayoutRect;
 use nativeview_layout::{TextMeasurer, TextStyle};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::{
-    resolve_inherited_font, Layout, TextContent, Typography, Visual, WhiteSpace,
+    resolve_inherited_font, Layout, TextAlign, TextContent, Typography, TypographyRef, Visual, WhiteSpace,
 };
 
 use crate::{effective_multiline, is_password_input, InputKind, TextInput};
@@ -104,25 +104,34 @@ pub fn resolved_font_size(store: &NodeStore, id: NodeId, fallback: f32) -> f32 {
     resolve_inherited_font(store, id, fallback, DEFAULT_TEXT_INPUT_FONT_WEIGHT).0
 }
 
+fn inherited<T>(
+    store: &NodeStore,
+    id: NodeId,
+    read: impl Fn(TypographyRef<'_>) -> Option<T>,
+) -> Option<T> {
+    let mut node = id;
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        if let Some(value) = store.try_row::<Typography>(node).and_then(&read) {
+            return Some(value);
+        }
+        node = store.parent(node)?;
+    }
+    None
+}
+
 /// Resolves the inherited CSS `font-family` string from `id` or its nearest styled ancestor.
 #[inline]
 pub fn resolved_font_family(store: &NodeStore, id: NodeId) -> &str {
-    let mut cur = Some(id);
-    for _ in 0..128 {
-        let Some(nid) = cur else {
-            break;
-        };
-        if let Some(typo) = store.try_row::<Typography>(nid)
-            && typo.is_font_family_explicit()
-        {
-            let fam = store.text_res(typo.font_family()).trim();
-            if !fam.is_empty() {
-                return fam;
-            }
-        }
-        cur = store.parent(nid);
-    }
-    ""
+    inherited(store, id, |t| {
+        t.is_font_family_explicit()
+            .then(|| store.text_res(t.font_family()).trim())
+            .filter(|s| !s.is_empty())
+    })
+    .unwrap_or_default()
+}
+
+pub(super) fn resolved_text_align(store: &NodeStore, id: NodeId) -> TextAlign {
+    inherited(store, id, |t| t.is_text_align_explicit().then(|| t.text_align())).unwrap_or_default()
 }
 
 /// Sanitizes a display DPI scale factor, replacing non-finite or non-positive values with `1.0`.

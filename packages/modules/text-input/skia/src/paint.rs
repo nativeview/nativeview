@@ -3,20 +3,20 @@
 //! device-pixel-snapped vertical caret).
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{ColorRgba, Xxh64Hasher};
+use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{
-    to_skia_color, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel, PluginTextStyle,
+    to_skia_color, DirectPaintCtx, DirectPluginCache, MemoryPressureLevel,
     RemovedNodeCursor, RemovedNodeLog, FOCUS_RING_COLOR, FOCUS_SELECTION_COLOR,
     IME_PREEDIT_UNDERLINE_COLOR,
 };
-use nativeview_text_input::editing::FieldFocus;
+use nativeview_text_input::editing::{FieldFocus, field_style_hash};
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_text_input::{InputKind, TextInput, TextInputSpansView, painted_spans};
 use skia_safe::{ClipOp, Paint, PaintStyle, Picture, RRect, Rect};
 
 use crate::geometry::{
-    is_secure_node, raw_text_input_value, resolved_font_family, sanitize_scale, snap_caret_rect,
+    is_secure_node, raw_text_input_value, sanitize_scale, snap_caret_rect,
     FieldText,
 };
 use crate::spans_paint::draw_field_text;
@@ -33,17 +33,6 @@ fn placeholder_color_for(text_color: Rgba) -> Rgba {
     let alpha = ((u32::from(text_color.a()) * 138 + 127) / 255).clamp(96, 175) as u8;
     Rgba::new(text_color.r(), text_color.g(), text_color.b(), alpha)
 }
-
-#[inline]
-fn hash_font_family(family: &str) -> u64 {
-    if family.is_empty() {
-        return 0;
-    }
-    let mut h = Xxh64Hasher::new(0x5449_4646);
-    h.update(family.as_bytes());
-    h.digest()
-}
-
 
 #[inline]
 pub(crate) fn fill_rrect(canvas: &skia_safe::Canvas, rect: LayoutRect, radius: f32, color: ColorRgba) {
@@ -106,9 +95,7 @@ struct InputPicKey {
     radius_bits: u32,
     scale_bits: u32,
     text_color: u32,
-    font_size_bits: u32,
-    font_weight: u16,
-    font_family_hash: u64,
+    style_hash: u64,
     spans_hash: u64,
     plugin_epoch: u64,
     focus_key: u64,
@@ -169,7 +156,6 @@ pub(crate) fn draw_text_input_cached(
         return;
     }
     let rect = ctx.rect();
-    let font_family = resolved_font_family(store, id);
     let spans_hash = painted_spans(store, ti, false).map_or(0, TextInputSpansView::content_hash);
     let key = InputPicKey {
         x_bits: rect.x.to_bits(),
@@ -179,9 +165,7 @@ pub(crate) fn draw_text_input_cached(
         radius_bits: ctx.radius().to_bits(),
         scale_bits: sanitize_scale(ctx.scale_factor()).to_bits(),
         text_color: ctx.inherited_text_color().0,
-        font_size_bits: ctx.font_size().to_bits(),
-        font_weight: ctx.font_weight(),
-        font_family_hash: hash_font_family(font_family),
+        style_hash: field_style_hash(store, id),
         spans_hash,
         plugin_epoch: ctx.plugin_epoch(),
         focus_key,
@@ -237,15 +221,8 @@ fn draw_text_input_direct(
     let radius = ctx.radius();
     let scale = sanitize_scale(ctx.scale_factor());
     let text_color = ctx.inherited_text_color();
-    let font_size = if ctx.font_size() > 0.0 {
-        ctx.font_size()
-    } else {
-        14.0
-    };
-    let font_weight = ctx.font_weight();
-    let font_family = resolved_font_family(store, id);
 
-    let FieldFocus { state: focus, caret, ring } = focus;
+    let FieldFocus { state: focus, caret, ring, scroll_x } = focus;
     let is_focused = focus.focused_node == Some(id);
     let value = focus
         .uncontrolled_value
@@ -258,10 +235,9 @@ fn draw_text_input_direct(
         id,
         rect,
         value,
-        is_focused.then_some(focus),
+        is_focused.then_some((focus, *scroll_x)),
     );
     let text_rect = field.rect();
-    let origin = field.origin();
     let preedit = field.preedit();
 
     if *ring {
@@ -281,40 +257,18 @@ fn draw_text_input_direct(
         }
     }
 
-    let style = |color| PluginTextStyle {
-        font_size,
-        font_weight,
-        color,
-        monospace: false,
-    };
-    let shown = field.shown();
-    if shown.is_empty() {
+    if field.shown().is_empty() {
         let placeholder = ti.placeholder();
         if !placeholder.is_empty() {
             let color = ti
                 .placeholder_color()
                 .unwrap_or_else(|| placeholder_color_for(text_color));
-            ctx.draw_text_styled(
-                placeholder,
-                origin.0,
-                origin.1,
-                style(color),
-                font_family,
-                field.wrap_width(),
-            );
+            let hint = field.placeholder(ctx.text_engine(), placeholder);
+            draw_field_text(ctx, &hint, None, color);
         }
     } else {
         let spans = painted_spans(store, ti, is_secure_node(store, id));
-        if !draw_field_text(ctx, &field, spans, text_color) {
-            ctx.draw_text_styled(
-                shown,
-                origin.0,
-                origin.1,
-                style(text_color),
-                font_family,
-                field.wrap_width(),
-            );
-        }
+        draw_field_text(ctx, &field, spans, text_color);
         for composed in field.preedit_boxes() {
             let underline = LayoutRect {
                 y: composed.y + composed.height - 2.0,

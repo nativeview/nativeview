@@ -7,10 +7,10 @@
 use cosmic_text::LayoutGlyph;
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::{
-    line_height_for, sanitize_font_weight, to_skia_color, DirectPaintCtx, PluginTextStyle,
+    sanitize_font_weight, to_skia_color, DirectPaintCtx, PluginTextStyle,
 };
 use nativeview_engine::LayoutRect;
-use nativeview_layout::paragraph_start_byte;
+use nativeview_layout::{TextMeasurer, paragraph_start_byte};
 use nativeview_store::Rgba;
 use nativeview_text_input::{clamp_span_to_text, TextInputSpan, TextInputSpansView};
 
@@ -99,115 +99,88 @@ struct ShapedSpanGlyph {
 
 /// Paints the text of `field` with its `spans`: backgrounds, colors, weights, slants, monospace
 /// glyphs, underlines, and strikethroughs.
-///
-/// Returns `false`, having painted nothing, when no font is installed and no span styles the text:
-/// the caller then draws it with the built-in bitmap letters.
 pub(crate) fn draw_field_text(
     ctx: &mut DirectPaintCtx<'_>,
     field: &FieldText<'_>,
     spans: Option<TextInputSpansView<'_>>,
     base_color: Rgba,
-) -> bool {
+) {
     let text = field.shown();
     let (origin_x, origin_y) = field.origin();
     let (style, ranges) = field.style();
-    let (font_size, font_family) = (style.font_size, style.font_family);
+    let font_size = style.font_size;
     let base_rgba = ColorRgba::from(base_color);
     let base_w = sanitize_font_weight(style.font_weight);
-    let lh = line_height_for(font_size);
     let preedit = field.preedit().map(|p| (p.start, p.end));
     let runs = match spans {
         Some(spans) => build_text_runs(text, spans, preedit),
         None => vec![(text, None)],
     };
 
+    // End of every run in the text, to find the run of a glyph.
+    let mut ends = Vec::with_capacity(runs.len());
+    for (part, _) in &runs {
+        ends.push(ends.last().copied().unwrap_or(0) + part.len());
+    }
+
     if !ctx.text_engine().has_system_fonts() {
-        if !runs.iter().any(|(_, sp)| sp.is_some_and(TextInputSpan::has_style)) {
-            return false;
-        }
-        // Graceful fallback when no OS fonts are installed (e.g. minimal CI container):
-        // paint background highlights + colored segments linearly with bitmap font metrics.
-        let mut cursor_x = origin_x;
-        let char_w = (font_size * 0.6).max(4.0);
-        for (slice, opt_span) in &runs {
-            let seg_w = (slice.chars().count() as f32) * char_w;
-            let fg = opt_span
-                .and_then(TextInputSpan::color)
-                .unwrap_or(base_rgba);
-            if let Some(bg) = opt_span.and_then(TextInputSpan::background) {
-                fill_rrect(
-                    ctx.target(),
-                    LayoutRect {
-                        x: cursor_x,
-                        y: origin_y,
-                        width: seg_w,
-                        height: lh,
+        // Use the measured line breaks and advances for both plain and styled bitmap text.
+        for (line, shift) in field.lines() {
+            let mut start = line.start;
+            let mut x = origin_x + shift;
+            let y = origin_y + line.y;
+            for i in ends.partition_point(|&end| end <= start)..ends.len() {
+                let end = ends[i].min(line.end);
+                if start >= end {
+                    break;
+                }
+                let span = runs[i].1;
+                let slice = &text[start..end];
+                let width = ctx.text_engine().measure(slice, style, None).0;
+                let fg = span.and_then(TextInputSpan::color).unwrap_or(base_rgba);
+                let rect = LayoutRect { x, y, width, height: line.height };
+                if let Some(bg) = span.and_then(TextInputSpan::background) {
+                    fill_rrect(ctx.target(), rect, 3.0, bg);
+                }
+                ctx.draw_text_styled(
+                    slice, x, y,
+                    PluginTextStyle {
+                        font_size,
+                        font_weight: span.filter(|s| s.font_weight > 0)
+                            .map_or(base_w, |s| sanitize_font_weight(s.font_weight)),
+                        color: Rgba::new(fg.r, fg.g, fg.b, fg.a),
+                        monospace: span.is_some_and(|s| s.flags.monospace()),
                     },
-                    3.0,
-                    bg,
+                    style.font_family,
+                    None,
                 );
-            }
-            ctx.draw_text_styled(
-                slice,
-                cursor_x,
-                origin_y,
-                PluginTextStyle {
-                    font_size,
-                    font_weight: opt_span
-                        .filter(|s| s.font_weight > 0)
-                        .map_or(base_w, |s| sanitize_font_weight(s.font_weight)),
-                    color: Rgba::new(fg.r, fg.g, fg.b, fg.a),
-                    monospace: opt_span.is_some_and(|s| s.flags.monospace()),
-                },
-                font_family,
-                None,
-            );
-            if let Some(sp) = opt_span {
-                let thickness = (font_size * 0.075).max(1.0);
-                if sp.flags.underline() {
-                    fill_rrect(
-                        ctx.target(),
-                        LayoutRect {
-                            x: cursor_x,
-                            y: origin_y + font_size * 1.12,
-                            width: seg_w,
-                            height: thickness,
-                        },
-                        0.0,
-                        fg,
-                    );
+                if let Some(sp) = span {
+                    for (show, dy) in [(sp.flags.underline(), 1.12), (sp.flags.strikethrough(), 0.62)] {
+                        if show {
+                            let mark = LayoutRect {
+                                y: y + font_size * dy,
+                                height: (font_size * 0.075).max(1.0),
+                                ..rect
+                            };
+                            fill_rrect(ctx.target(), mark, 0.0, fg);
+                        }
+                    }
                 }
-                if sp.flags.strikethrough() {
-                    fill_rrect(
-                        ctx.target(),
-                        LayoutRect {
-                            x: cursor_x,
-                            y: origin_y + font_size * 0.62,
-                            width: seg_w,
-                            height: thickness,
-                        },
-                        0.0,
-                        fg,
-                    );
-                }
+                start = end;
+                x += width;
             }
-            cursor_x += seg_w;
         }
-        return true;
+        return;
     }
 
     let mut bg_rects: Vec<(LayoutRect, ColorRgba)> = Vec::new();
     let mut decor_rects: Vec<(LayoutRect, ColorRgba)> = Vec::new();
     let mut glyphs: Vec<ShapedSpanGlyph> = Vec::new();
 
-    // End of every run in the text, to find the run of a glyph.
-    let mut ends = Vec::with_capacity(runs.len());
-    for (part, _) in &runs {
-        ends.push(ends.last().copied().unwrap_or(0) + part.len());
-    }
     let engine = ctx.text_engine();
     engine.with_shaped_text(text, style, ranges, field.wrap_width(), |buffer| {
-        for layout_run in buffer.layout_runs() {
+        for (layout_run, (_, shift)) in buffer.layout_runs().zip(field.lines()) {
+            let origin_x = origin_x + shift;
             let line_top = layout_run.line_top;
             let line_y = layout_run.line_y;
             let line_h = layout_run.line_height;
@@ -285,7 +258,7 @@ pub(crate) fn draw_field_text(
                 let weight = opt_span
                     .filter(|sp| sp.font_weight > 0)
                     .map_or(base_w, |sp| sanitize_font_weight(sp.font_weight));
-                let gx = g.x + g.font_size * g.x_offset;
+                let gx = shift + g.x + g.font_size * g.x_offset;
                 let gy = line_y + g.y - g.font_size * g.y_offset;
                 if gx.is_finite() && gy.is_finite() && g.font_size.is_finite() {
                     glyphs.push(ShapedSpanGlyph {
@@ -351,5 +324,4 @@ pub(crate) fn draw_field_text(
     for (decor_rect, decor_color) in decor_rects {
         fill_rrect(canvas, decor_rect, 0.0, decor_color);
     }
-    true
 }

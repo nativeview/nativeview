@@ -76,9 +76,25 @@ impl ShapedText {
                         layout: Vec::new(),
                     });
                 }
+                // cosmic-text appends independently shaped style runs in logical order,
+                // then reverses entire words for RTL paragraphs. In a split RTL word this
+                // leaves the runs themselves back to front. Preserve mark order within
+                // clusters and restore the order expected by the paragraph's pen.
+                let shape = &mut self.lines[i].shape;
+                if attrs.spans_iter().next().is_some() {
+                    let rtl = shape.rtl;
+                    for span in shape.spans.iter_mut().filter(|s| s.level.is_rtl()) {
+                        for word in &mut span.words {
+                            let key = |g: &cosmic_text::ShapeGlyph| if rtl { g.start } else { !g.start };
+                            if !word.glyphs.is_sorted_by_key(key) {
+                                word.glyphs.sort_by_key(key);
+                            }
+                        }
+                    }
+                }
                 system.variations.apply(
                     &mut system.fs,
-                    &mut self.lines[i].shape,
+                    shape,
                     input,
                     metrics.font_size,
                     view,

@@ -6,13 +6,11 @@ use nativeview_engine::editing::{
     clamp_grapheme_boundary, grapheme_count, grapheme_prefix, next_grapheme_boundary,
     normalize_line_endings, prev_grapheme_boundary,
 };
-use nativeview_engine::LayoutRect;
-use nativeview_layout::{EditCtx, EditKeyInput, TextMeasurer};
+use nativeview_layout::{EditCtx, EditKeyInput};
 use nativeview_store::NodeStore;
 
 use crate::{TextInputEvent, TextInputEventBufExt, TextSelection};
 
-use super::field::FieldText;
 use super::geometry::{is_text_input_node, raw_text_input_value};
 use super::TextInputEditState;
 
@@ -404,21 +402,6 @@ pub(crate) fn cancel_preedit_and_emit(
     state.cancel_preedit();
     events.push_composition(surface_id, node, timestamp, TextInputEvent::CompositionEnd, "");
     true
-}
-
-pub(crate) fn cursor_index_at_point_inner(
-    state: &TextInputEditState,
-    store: &NodeStore,
-    measurer: &dyn TextMeasurer,
-    node: NodeId,
-    visual_rect: LayoutRect,
-    logical_x: f32,
-    logical_y: f32,
-) -> Option<usize> {
-    let value = effective_value_str(state, store, node)?;
-    let focus = (state.focus.focused_node == Some(node)).then_some(&state.focus);
-    let field = FieldText::new(store, measurer, node, visual_rect, value, focus);
-    Some(field.hit(logical_x, logical_y))
 }
 
 #[cfg(test)]

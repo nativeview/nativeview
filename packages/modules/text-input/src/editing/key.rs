@@ -36,20 +36,10 @@ fn emit_selection(st: &TextInputEditState, ctx: &mut EditCtx<'_>, node: NodeId) 
     );
 }
 
-fn field_text<'a>(
-    st: &'a TextInputEditState,
-    ctx: &EditCtx<'a>,
-    node: NodeId,
-    visual_rect: LayoutRect,
-) -> FieldText<'a> {
-    let value = effective_value_str(st, ctx.store, node).unwrap_or("");
-    FieldText::new(ctx.store, ctx.text_measurer, node, visual_rect, value, Some(&st.focus))
-}
-
 /// Where the caret stands after a step in its field, and the x to keep to. `None` when the field has
 /// no line above or below.
 pub(crate) fn caret_after(
-    st: &TextInputEditState,
+    st: &mut TextInputEditState,
     ctx: &EditCtx<'_>,
     node: NodeId,
     visual_rect: LayoutRect,
@@ -61,8 +51,8 @@ pub(crate) fn caret_after(
     let selection = st.focus.selection_range();
     let is_secure = is_secure_node(ctx.store, node);
     let (font_size, font_weight) = resolved_typography(ctx.store, node);
-    let current = effective_value_str(st, ctx.store, node).unwrap_or("");
-    let field = field_text(st, ctx, node, visual_rect);
+    let field = FieldText::for_navigation(st, ctx, node, visual_rect);
+    let current = field.value;
     let mut next_goal = None;
     let next = match (step, selection) {
         // Without Shift, an arrow first leaves the selection at its edge.
@@ -161,7 +151,9 @@ pub(crate) fn handle_key_inner(
                     DeleteStep::WordForward if is_secure => Some((caret, current.len())),
                     DeleteStep::WordForward => Some((caret, next_word_end(current, caret))),
                     DeleteStep::LineBackward => {
-                        let start = field_text(st, ctx, node, visual_rect).line_bounds(caret).0;
+                        let focus = Some((&st.focus, st.scroll_x));
+                        let field = FieldText::new(ctx.store, ctx.text_measurer, node, visual_rect, current, focus);
+                        let start = field.line_bounds(caret).0;
                         // At the start of a line, the break before it goes.
                         (start < caret).then_some((start, caret))
                     }

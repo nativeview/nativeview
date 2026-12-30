@@ -83,6 +83,7 @@ pub(crate) struct LiveRectKey {
 pub(crate) struct TextInputEditState {
     pub(crate) focus: TextFocusState,
     pub(crate) focus_gen: u64,
+    pub(crate) scroll_x: f32,
     pub(crate) last_value_gen: u32,
     pub(crate) last_selection_gens: HashMap<NodeId, u32>,
     pub(crate) last_rect_query_gens: HashMap<NodeId, u32>,
@@ -107,6 +108,8 @@ pub struct FieldFocus {
     pub caret: bool,
     /// Whether it is the focused control itself, not a region around it.
     pub ring: bool,
+    /// Last horizontal scroll offset of the focused field, in logical points.
+    pub scroll_x: f32,
 }
 
 impl TextInputEditState {
@@ -210,8 +213,9 @@ impl TextInputEditController {
         let st = self.lock_state();
         let caret = st.focus.focused_node == Some(node);
         let ring = caret && st.region.node.is_none();
+        let scroll_x = if caret { st.scroll_x } else { 0.0 };
         let Some(range) = st.region.selected_in(node) else {
-            return FieldFocus { state: st.focus.clone(), caret, ring };
+            return FieldFocus { state: st.focus.clone(), caret, ring, scroll_x };
         };
         let mut state = if caret { st.focus.clone() } else { TextFocusState::default() };
         state.focused_node = Some(node);
@@ -222,7 +226,7 @@ impl TextInputEditController {
         };
         state.selection_anchor = anchor;
         state.caret_byte_index = nativeview_engine::editing::CaretByteIndex(caret_idx);
-        FieldFocus { state, caret, ring }
+        FieldFocus { state, caret, ring, scroll_x }
     }
 
     /// Returns a non-zero paint cache invalidation key when `node` is focused, else `0`.
@@ -258,7 +262,7 @@ impl TextInputEditController {
     ) -> Option<R> {
         let st = self.lock_state();
         let value = effective_value_str(&st, store, node)?;
-        let focus = (st.focus.focused_node == Some(node)).then_some(&st.focus);
+        let focus = (st.focus.focused_node == Some(node)).then_some((&st.focus, st.scroll_x));
         Some(read(&FieldText::new(store, measurer, node, visual_rect, value, focus)))
     }
 
@@ -297,7 +301,7 @@ impl TextInputEditController {
         };
         let state = &mut *st;
         let value = effective_value_str_parts(&state.focus, store, node)?;
-        let focus = focused.then_some(&state.focus);
+        let focus = focused.then_some((&state.focus, state.scroll_x));
         let field = FieldText::new(store, measurer, node, visual_rect, value, focus);
         Some(field.selection_rect_with_scratch(
             range,
@@ -401,7 +405,7 @@ impl TextInputEditController {
                 let Some(value) = effective_value_str_parts(focus_ref, store, node) else {
                     return;
                 };
-                let focus = is_focused.then_some(focus_ref);
+                let focus = is_focused.then_some((focus_ref, st.scroll_x));
                 let range = match query {
                     crate::TextRectQuery::LiveSelection => {
                         if is_focused {
@@ -532,10 +536,10 @@ impl TextInputEditController {
 
 /// Zero-allocation hash of every typography, direction, padding, and border word affecting caret
 /// geometry on `node`.
-fn field_style_hash(store: &NodeStore, node: NodeId) -> u64 {
+pub fn field_style_hash(store: &NodeStore, node: NodeId) -> u64 {
     use nativeview_store::WordValue;
     use nativeview_tables::tables::{is_node_rtl, Layout, Typography, Visual};
-    let mut words = [0u32; 15];
+    let mut words = [0u32; 16];
     let (fs, fw) = geometry::resolved_typography(store, node);
     words[0] = fs.to_bits();
     words[1] = u32::from(fw);
@@ -562,5 +566,6 @@ fn field_style_hash(store: &NodeStore, node: NodeId) -> u64 {
     words[12] = fam_hash as u32;
     words[13] = (fam_hash >> 32) as u32;
     words[14] = store.try_row::<TextInput>(node).map_or(0, |r| r.input_kind() as u32);
+    words[15] = geometry::resolved_text_align(store, node) as u32;
     nativeview_hash::xxh64_words(&words, 0)
 }

@@ -85,6 +85,34 @@ fn reordered_fallback_keeps_the_intervening_cluster_exactly_once() {
 }
 
 #[test]
+fn a_weight_change_inside_an_rtl_word_keeps_cluster_order_in_both_paragraph_directions() {
+    use nativeview_layout::{StyledRange, TextStyle};
+    let engine = CosmicTextEngine::shared();
+    if !engine.has_system_fonts() {
+        return;
+    }
+    for prefix in ["", "abc "] {
+        let text = format!("{prefix}שלום");
+        let start = prefix.len();
+        let style = TextStyle::sized(16.0);
+        let bold = StyledRange {
+            start,
+            end: start + 4,
+            font_weight: 800,
+            italic: false,
+            monospace: false,
+        };
+        engine.with_shaped_text(&text, &style, &[bold], Some(200.0), |buffer| {
+            let run = buffer.layout_runs().next().expect("single line");
+            let mut glyphs: Vec<_> = run.glyphs.iter().filter(|g| g.start >= start).collect();
+            glyphs.sort_by_key(|g| g.start);
+            assert_eq!(glyphs.len(), 4);
+            assert!(glyphs.windows(2).all(|pair| pair[0].x > pair[1].x), "{text}: {glyphs:?}");
+        });
+    }
+}
+
+#[test]
 fn a_static_tab_uses_the_updated_variable_run_advance() {
     let engine = inter();
     engine.load_font_bytes(crate::tests::build_minimal_test_ttf(

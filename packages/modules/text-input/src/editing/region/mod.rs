@@ -176,6 +176,7 @@ fn select(
     st.region.repaint.extend(selected.iter().map(|s| s.0));
     st.region.repaint.push(focus.field);
     if old != Some(focus.field) {
+        st.scroll_x = 0.0;
         st.focus = TextFocusState {
             focused_node: Some(focus.field),
             ..TextFocusState::default()
@@ -229,7 +230,7 @@ fn distance(r: LayoutRect, x: f32, y: f32) -> (f32, f32) {
 
 /// The place in the field nearest to a point.
 fn place_at(
-    st: &TextInputEditState,
+    st: &mut TextInputEditState,
     ctx: &EditCtx<'_>,
     fields: &[NodeId],
     x: f32,
@@ -242,9 +243,7 @@ fn place_at(
         let (a, b) = (distance(*a, x, y), distance(*b, x, y));
         a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))
     })?;
-    let value = text_of(st, ctx.store, id);
-    let focus = (st.focus.focused_node == Some(id)).then_some(&st.focus);
-    let field = FieldText::new(ctx.store, ctx.text_measurer, id, rect, value, focus);
+    let field = FieldText::for_navigation(st, ctx, id, rect);
     Some(TextPlace::new(id, field.hit(x, y) as u32))
 }
 

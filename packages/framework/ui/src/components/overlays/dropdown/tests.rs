@@ -1,3 +1,6 @@
+#[cfg(not(target_arch = "wasm32"))]
+mod skia;
+
 use std::cell::Cell;
 use std::rc::Rc;
 

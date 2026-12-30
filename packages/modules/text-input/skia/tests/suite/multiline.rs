@@ -12,6 +12,8 @@ use nativeview_text_input::editing::field::FieldText;
 use nativeview_text_input::{TextInput, TextInputSpan, TextInputSpanFlags, TextInputSpans};
 use nativeview_text_input_skia::TextInputSkiaSystem;
 
+mod alignment;
+
 const SHIFT: EventFlags = EventFlags::MOD_SHIFT;
 const NONE: EventFlags = EventFlags::EMPTY;
 const LONG: &str =
