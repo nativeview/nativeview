@@ -118,6 +118,13 @@ pub trait StoreLayoutEngine: Send {
     /// Returns the absolute rounded layout rect of `id` from the latest pass, if live.
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect>;
 
+    /// Width of `id`'s border box as it was laid out, before [`Self::layout_of`] snapped it to
+    /// physical pixels: the width its text was given. Engines that only keep the snapped width
+    /// return that.
+    fn laid_out_width_of(&self, id: NodeId) -> Option<f32> {
+        self.layout_of(id).map(|rect| rect.width)
+    }
+
     /// Exact set of reachable live nodes whose committed [`Self::layout_of`] changed (bitwise) or
     /// became newly laid out during the latest [`Self::compute_layout`] pass, or `None` when the
     /// full delta is unavailable and callers must fall back to scanning all live nodes.
@@ -389,6 +396,10 @@ impl<L: StoreLayoutEngine + ?Sized> StoreLayoutEngine for Box<L> {
 
     fn layout_of(&self, id: NodeId) -> Option<LayoutRect> {
         (**self).layout_of(id)
+    }
+
+    fn laid_out_width_of(&self, id: NodeId) -> Option<f32> {
+        (**self).laid_out_width_of(id)
     }
 
     fn changed_rects(&self) -> Option<&[NodeId]> {

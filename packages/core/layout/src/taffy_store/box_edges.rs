@@ -483,6 +483,10 @@ impl StoreLayoutEngine for TaffyStoreLayout {
         TaffyStoreLayout::layout_of(self, id)
     }
 
+    fn laid_out_width_of(&self, id: NodeId) -> Option<f32> {
+        self.layout_of(id).map(|rect| if rect == LayoutRect::default() { 0.0 } else { self.boxes[id.index()].w })
+    }
+
     fn changed_rects(&self) -> Option<&[NodeId]> {
         TaffyStoreLayout::changed_rects(self)
     }
@@ -588,10 +592,7 @@ impl StoreLayoutEngine for TaffyStoreLayout {
     fn committed_cq_basis(&self, id: NodeId) -> (f32, f32) {
         let (vw, vh) = self.last_viewport.map_or((0.0, 0.0), |(_, w, h)| (w, h));
         let env = self.resolved_container_env(id);
-        (
-            env.inline_pt.unwrap_or(vw),
-            env.size_pt.map_or(vh, |(_, h)| h),
-        )
+        (env.inline_pt.unwrap_or(vw), env.size_pt.map_or(vh, |(_, h)| h))
     }
 
     fn sync_overlay_anchor_fallbacks(

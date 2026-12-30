@@ -460,14 +460,12 @@ impl TaffyStoreLayout {
             let para_hidden = self.committed_hidden.get(pi).copied().unwrap_or(false);
             if !para_hidden && pi < self.boxes.len() {
                 let cw = self.paragraphs.last_overflow_content_width(pid).unwrap_or_else(|| {
-                    let bw = self.boxes[pi].w;
-                    let vp_w = self.last_viewport.map_or(bw, |(_, vw, _)| vw);
                     let cascade = StyleCascade { responsive: &*self, interaction: None, inert: None };
-                    let cb_w = cascade.containing_block_content_width(store, pid, vp_w, |n| {
-                        self.boxes.get(n.index()).map(|nb| nb.w)
+                    let viewport_width = self.last_viewport.map(|(_, vw, _)| vw);
+                    let (_, _, width) = cascade.paragraph_content_box(store, pid, viewport_width, |n| {
+                        self.boxes.get(n.index()).map(|b| b.w)
                     });
-                    let (l, _, r, _) = cascade.paragraph_content_insets(store, pid, cb_w);
-                    (bw - l - r).max(0.0)
+                    width.max(0.0)
                 });
                 self.sync_ellipsis_placeholder_shift_for(store, pid, cw);
             }

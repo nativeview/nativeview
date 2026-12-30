@@ -7,3 +7,4 @@ mod list_markers;
 mod metrics;
 mod overflow;
 mod paragraph_invariants;
+mod whole_pixels;

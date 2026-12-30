@@ -21,11 +21,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let mut insets = core::mem::take(&mut self.text_overflow_insets);
         roots.clear();
         insets.clear();
+        let viewport_width = Some(self.viewport.width).filter(|w| w.is_finite() && *w > 0.0);
         for (slot, id) in paras.text_overflow_roots() {
-            let (left, top, width) = self.layout.layout_of(id).map_or((0.0, 0.0, f32::NAN), |rect| {
-                let (left, top, right, _) = self.paragraph_content_insets(store, id, rect.width);
-                (left, top, rect.width - left - right)
-            });
+            let (left, top, width) =
+                self.style_cascade().paragraph_content_box(store, id, viewport_width, |n| self.layout.laid_out_width_of(n));
             roots.push((slot, width));
             insets.push((slot, left, top));
         }

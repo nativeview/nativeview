@@ -622,13 +622,8 @@ impl super::super::TaffyStoreLayout {
             let cascade = crate::scene::StyleCascade { responsive: &*self, interaction, inert: None };
             for (slot, pid) in self.paragraphs.text_overflow_roots() {
                 if !self.paragraphs.has_placeholders(pid) { continue; }
-                let w = self.boxes.get(pid.index()).map_or(f32::NAN, |b| {
-                    let vp_w = self.last_viewport.map_or(b.w, |(_, vw, _)| vw);
-                    let cb_w = cascade.containing_block_content_width(store, pid, vp_w, |n| {
-                        self.boxes.get(n.index()).map(|nb| nb.w)
-                    });
-                    let (l, _, r, _) = cascade.paragraph_content_insets(store, pid, cb_w);
-                    b.w - l - r
+                let (_, _, w) = cascade.paragraph_content_box(store, pid, self.last_viewport.map(|(_, vw, _)| vw), |n| {
+                    self.boxes.get(n.index()).map(|b| b.w)
                 });
                 roots.push((slot, w));
             }
