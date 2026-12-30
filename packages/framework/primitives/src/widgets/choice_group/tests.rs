@@ -59,10 +59,9 @@ impl Harness {
     }
 
     fn node(&self, tid: &str) -> NodeId {
-        self.surface
-            .store()
-            .find_by_test_id(tid)
-            .unwrap_or_else(|| panic!("missing test_id `{tid}`"))
+        let found = self.maybe_node(tid);
+        assert!(found.is_some(), "missing test_id `{tid}`");
+        found.expect("checked above")
     }
 
     fn maybe_node(&self, tid: &str) -> Option<NodeId> {

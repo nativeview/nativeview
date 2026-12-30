@@ -142,7 +142,7 @@ impl CloseLatch {
                 open.set(true);
             }
         } else {
-            let sig = open.clone();
+            let sig = *open;
             let _ = self.close(move || sig.set(false));
         }
     }

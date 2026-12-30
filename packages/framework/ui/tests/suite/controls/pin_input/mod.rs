@@ -607,8 +607,12 @@ fn icon_source_from_filled_and_stroked_paths_preserve_multicolor_and_reject_inva
     let mut web = WebBackend::new();
     web.register_table_system(SvgWebSystem);
     let ssr = web.render_ssr(store);
-    let lower = ssr.html.to_ascii_lowercase();
-    assert!(lower.contains("#93d5ff"), "missing #93d5ff in SSR: {}", ssr.html);
-    assert!(lower.contains("#38bdf8"), "missing #38bdf8 in SSR: {}", ssr.html);
-    assert!(lower.contains("#0ea5e9"), "missing #0ea5e9 in SSR: {}", ssr.html);
+    for color in ["#93d5ff", "#38bdf8", "#0ea5e9"] {
+        let is_there = ssr
+            .html
+            .as_bytes()
+            .windows(color.len())
+            .any(|part| part.eq_ignore_ascii_case(color.as_bytes()));
+        assert!(is_there, "missing {color} in SSR: {}", ssr.html);
+    }
 }

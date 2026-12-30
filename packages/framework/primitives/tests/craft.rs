@@ -17,7 +17,7 @@ use nativeview_primitives::craft::{
     BlurEdgeSide, BlurSwapConfig, BlurSwapSample, BlurSwapState, ButtonToInputConfig,
     ButtonToInputState, CivilDate, CivilWeekday, CollapseCardPhase, CollapseCardState,
     ComposerEnterAction, ComposerEnterMode, ControlCursorRole, CursorPolicy, DateLocale,
-    ErrorLivePoliteness, FontCapMetrics, GraphemeIter, HexTextSegment, IconShapeKind,
+    FontCapMetrics, GraphemeIter, HexTextSegment, IconShapeKind,
     LogoDimensions, LogoOpticalConfig, MiddleTruncateConfig, MorphPhase, NaturalDateKind,
     PasteIntentController, PasteIntentKind, PasteInterceptOutcome, PlaceholderFieldKind,
     ProgressiveBlurConfig, PullDecision, PullPhase, PullToRefreshConfig, PullToRefreshState,

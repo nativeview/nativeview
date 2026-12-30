@@ -109,8 +109,9 @@ pub enum DragGranularity {
     Paragraph,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum ActiveDrag {
+    #[default]
     None,
     Pointer {
         granularity: DragGranularity,
@@ -140,12 +141,6 @@ pub struct SelectionController {
     pub(super) next_highlighted_scratch: Vec<NodeId>,
     #[cfg(feature = "overlays")]
     pub(super) spans_scratch: Vec<TextHighlightSpan>,
-}
-
-impl Default for ActiveDrag {
-    fn default() -> Self {
-        Self::None
-    }
 }
 
 impl SelectionController {

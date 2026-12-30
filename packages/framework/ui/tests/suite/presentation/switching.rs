@@ -35,7 +35,7 @@ fn mount_with_reactive_policy(
         controls_view(Some(Prop::Derived(Box::new(move || policy.get()))))
     });
     let mut headless = HeadlessBackend::new();
-    app.commit_to(FrameId(1), &mut headless).unwrap();
+    app.commit_to(FrameId(1), &mut headless).expect("first frame");
     let policy = slot.get().expect("the view ran");
     (app, headless, policy)
 }
@@ -140,8 +140,8 @@ fn reevaluating_an_unchanged_mode_keeps_nodes_and_allocates_nothing() {
 
 #[test]
 fn reactive_presentation_prop_switches_one_control_and_keeps_its_value() {
-    let slot: Rc<Cell<Option<(LocalSignal<PresentationPolicy>, LocalSignal<Option<String>>)>>> =
-        Rc::default();
+    type PolicyAndValue = (LocalSignal<PresentationPolicy>, LocalSignal<Option<String>>);
+    let slot: Rc<Cell<Option<PolicyAndValue>>> = Rc::default();
     let out = Rc::clone(&slot);
     let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
         let policy = LocalSignal::new(PresentationPolicy::CUSTOM);

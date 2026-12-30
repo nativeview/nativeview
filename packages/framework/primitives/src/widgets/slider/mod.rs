@@ -40,6 +40,9 @@ pub use state::{
     slider_axis_norm, slider_detent_index, slider_invert_axis, slider_touch_action,
 };
 
+/// Left, top, width and height of the track.
+type TrackRect = (f32, f32, f32, f32);
+
 #[derive(Clone)]
 struct SliderContext {
     snapshot: LocalSignal<SliderSnapshot>,
@@ -154,7 +157,7 @@ pub fn Root(
 
     let active_pointer: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
     let captured_pointer: Rc<Cell<Option<u32>>> = Rc::new(Cell::new(None));
-    let layout_rect: Rc<Cell<Option<(f32, f32, f32, f32)>>> = Rc::new(Cell::new(None));
+    let layout_rect: Rc<Cell<Option<TrackRect>>> = Rc::new(Cell::new(None));
     let last_detent: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(slider_detent_index(
         init_range,
         init_current,
@@ -181,7 +184,6 @@ pub fn Root(
     });
 
     let apply_value = {
-        let val_sig = val_sig.clone();
         let active_pointer = Rc::clone(&active_pointer);
         let last_detent = Rc::clone(&last_detent);
         move |next_raw: f64, emit_commit: bool| {
@@ -222,7 +224,6 @@ pub fn Root(
     };
 
     let finish_drag = {
-        let val_sig = val_sig.clone();
         let active_pointer = Rc::clone(&active_pointer);
         let last_detent = Rc::clone(&last_detent);
         move |final_value: Option<f64>| {
@@ -257,7 +258,6 @@ pub fn Root(
     };
 
     let reset_snapshot_idle = {
-        let val_sig = val_sig.clone();
         move |dis: bool| {
             let range = untrack(range_now);
             let orient = untrack(|| orientation_copy.get());
@@ -331,7 +331,7 @@ pub fn Root(
     let cp_down = Rc::clone(&captured_pointer);
     let vfe_down = value_from_event.clone();
     let apply_down = apply_value.clone();
-    let val_down = val_sig.clone();
+    let val_down = val_sig;
     mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
         event: InteractionEvent::PointerDown,
         listener: Rc::new(move |cx| {
@@ -353,7 +353,7 @@ pub fn Root(
 
     let ap_move = Rc::clone(&active_pointer);
     let cp_move = Rc::clone(&captured_pointer);
-    let reset_move = reset_snapshot_idle.clone();
+    let reset_move = reset_snapshot_idle;
     let vfe_move = value_from_event.clone();
     let apply_move = apply_value.clone();
     let finish_move = finish_drag.clone();
@@ -385,7 +385,7 @@ pub fn Root(
 
     let ap_up = Rc::clone(&active_pointer);
     let cp_up = Rc::clone(&captured_pointer);
-    let reset_up = reset_snapshot_idle.clone();
+    let reset_up = reset_snapshot_idle;
     let vfe_up = value_from_event.clone();
     let finish_up = finish_drag.clone();
     mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
@@ -414,7 +414,7 @@ pub fn Root(
 
     let ap_cancel = Rc::clone(&active_pointer);
     let cp_cancel = Rc::clone(&captured_pointer);
-    let reset_cancel = reset_snapshot_idle.clone();
+    let reset_cancel = reset_snapshot_idle;
     let finish_cancel = finish_drag.clone();
     mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
         event: InteractionEvent::PointerCancel,

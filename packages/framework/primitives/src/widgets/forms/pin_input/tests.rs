@@ -614,7 +614,7 @@ fn pin_input_hidden_input_hit_testing_key_prevent_default_and_direction_order() 
     let mut cmd_a = KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(8), "a");
     cmd_a.flags = EventFlags::from_modifiers(true, false, false, false, false);
     batch.clear();
-    batch.push_key_down(cmd_a.clone());
+    batch.push_key_down(cmd_a);
     batch.push_key_down(KeyEventInput::new(SurfaceId::ROOT, input_node, TimestampUs(9), "2"));
     batch.push_text_change(SurfaceId::ROOT, input_node, TimestampUs(9), "2");
     surface.dispatch_events(batch.as_validated());

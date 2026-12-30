@@ -70,7 +70,7 @@ fn scroll_area_state_thin_overlay_rtl_corner_gap_hover_drag_idle_and_touch_parit
     assert!(h_start.offset_px > h_end.offset_px + 80.0);
     assert!(h_end.offset_px >= THIN_TRACK_HIT_PX + THIN_TRACK_INSET_PX - 1e-3);
     let rtl_drag = st.drag_offset(false, 0.0, -30.0);
-    assert!(rtl_drag < 0.0 && rtl_drag >= -400.0);
+    assert!((-400.0..0.0).contains(&rtl_drag));
 }
 
 #[test]

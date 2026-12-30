@@ -13,6 +13,7 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_primitives::{ScrollAffordance, DEFAULT_SCROLL_DRAG_SLOP_PX};
 use nativeview_store::Length;
 use nativeview_style::TypedStyle;
+use nativeview_tables::TestIdExt;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::tables::{
@@ -22,6 +23,46 @@ use nativeview_test_support::measure_allocs;
 use nativeview_view::{Node, ReactiveSurface, ScrollProps};
 
 nativeview_test_support::install_counting_allocator!();
+
+/// What a host sends to the node that captured the pointer.
+const CAPTURED: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
+
+/// A pointer and the button it presses.
+#[derive(Clone, Copy)]
+struct Contact {
+    id: u32,
+    button: u8,
+    pointer_type: u8,
+}
+
+impl Contact {
+    const fn mouse(id: u32) -> Self {
+        Self { id, button: 0, pointer_type: NV_POINTER_TYPE_MOUSE }
+    }
+
+    const fn touch(id: u32) -> Self {
+        Self { id, button: 0, pointer_type: NV_POINTER_TYPE_TOUCH }
+    }
+
+    const fn pen(id: u32) -> Self {
+        Self { id, button: 0, pointer_type: NV_POINTER_TYPE_PEN }
+    }
+
+    /// The bit mask of pressed buttons, which is empty once the contact has ended.
+    const fn buttons_during(self, event: InteractionEvent) -> u16 {
+        match event {
+            InteractionEvent::PointerUp
+            | InteractionEvent::PointerCancel
+            | InteractionEvent::LostPointerCapture => 0,
+            // The right button is number 2 but bit 1, the middle one the other way round.
+            _ => match self.button {
+                1 => 1 << 2,
+                2 => 1 << 1,
+                button => 1 << button,
+            },
+        }
+    }
+}
 
 struct StripHarness {
     surface: ReactiveSurface,
@@ -102,8 +143,8 @@ impl StripHarness {
             .commit_to(FrameId(1), &mut backend)
             .expect("initial commit");
 
-        let strip = find_by_test_id(&surface, "strip").expect("strip node");
-        let pill = find_by_test_id(&surface, "pill-0").expect("pill node");
+        let strip = surface.store().find_by_test_id("strip").expect("strip node");
+        let pill = surface.store().find_by_test_id("pill-0").expect("pill node");
 
         Self {
             surface,
@@ -157,30 +198,26 @@ impl StripHarness {
 
     fn pointer(
         &mut self,
-        target: NodeId,
+        contact: Contact,
+        node: NodeId,
         event: InteractionEvent,
-        x: f32,
-        y: f32,
-        pointer_id: u32,
-        button: u8,
-        buttons: u16,
-        pointer_type: u8,
+        [x, y]: [f32; 2],
         flags: EventFlags,
         ts_us: u64,
     ) {
         let mut batch = EventBatchBuf::new();
         batch.push_pointer(PointerEventInput {
             surface: SurfaceId::ROOT,
-            node: target,
+            node,
             timestamp: TimestampUs(ts_us),
             event,
             x,
             y,
-            pointer_id,
-            buttons,
-            pointer_type,
+            pointer_id: contact.id,
+            buttons: contact.buttons_during(event),
+            pointer_type: contact.pointer_type,
             primary: true,
-            flags: flags.with_pointer_button(button),
+            flags: flags.with_pointer_button(contact.button),
             norm: None,
         });
         let _ = self.surface.dispatch_events(batch.as_validated());
@@ -221,15 +258,6 @@ impl StripHarness {
             .drain_pointer_capture_requests(&mut |req| out.push((req.node, req.capture)));
         out
     }
-}
-
-fn find_by_test_id(surface: &ReactiveSurface, target: &str) -> Option<NodeId> {
-    surface.store().live_nodes().find(|&id| {
-        surface
-            .store()
-            .try_row::<nativeview_tables::tables::DebugId>(id)
-            .is_some_and(|d| d.test_id() == target)
-    })
 }
 
 #[test]
@@ -346,10 +374,10 @@ fn rtl_wheel_and_drag_use_negative_scroll_coordinates() {
 
     // Pointer drag RIGHT (+dx = +50) pulls content right -> more negative (already clamped at -200);
     // dragging LEFT (-dx = -80) pulls content left -> moves toward 0.0 (-120.0).
-    h.pointer(h.pill, InteractionEvent::PointerDown, 100.0, 20.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 20_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 20.0, 20.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 25_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerDown, [100.0, 20.0], EventFlags::EMPTY, 20_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerMove, [20.0, 20.0], EventFlags::EMPTY, 25_000);
     assert_eq!(h.requested_x(), Some(-120.0));
-    h.pointer(h.strip, InteractionEvent::PointerUp, 20.0, 20.0, 1, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), 30_000);
+    h.pointer(Contact::mouse(1), h.strip, InteractionEvent::PointerUp, [20.0, 20.0], CAPTURED, 30_000);
 }
 
 #[test]
@@ -358,14 +386,14 @@ fn click_under_slop_preserves_child_press_and_does_not_drag() {
     h.set_metrics(20.0, 300.0, 500.0);
     assert_eq!(h.cursor(), CursorKind::Grab);
 
-    h.pointer(h.pill, InteractionEvent::PointerDown, 100.0, 20.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 10_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerDown, [100.0, 20.0], EventFlags::EMPTY, 10_000);
     // Jitter within 4px slop (dx = -3.0)
-    h.pointer(h.pill, InteractionEvent::PointerMove, 97.0, 21.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 12_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerMove, [97.0, 21.0], EventFlags::EMPTY, 12_000);
     assert_eq!(h.requested_seq(), 0, "move <= slop must not scroll");
     assert_eq!(h.cursor(), CursorKind::Grab, "cursor must not switch to Grabbing under slop");
     assert!(h.drain_captures().is_empty(), "must not capture pointer under slop");
 
-    h.pointer(h.pill, InteractionEvent::PointerUp, 97.0, 21.0, 1, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 14_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerUp, [97.0, 21.0], EventFlags::EMPTY, 14_000);
     h.press_pill(14_000);
     assert_eq!(h.pill_presses.get(), 1, "click under slop must deliver child Press");
 }
@@ -377,33 +405,33 @@ fn drag_past_slop_scrolls_1_to_1_clamps_captures_updates_cursor_and_suppresses_t
     assert_eq!(h.cursor(), CursorKind::Grab);
 
     // Press on pill, drag left by 60px -> scroll_x advances 1:1 to 60.0.
-    h.pointer(h.pill, InteractionEvent::PointerDown, 200.0, 20.0, 7, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 100_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 140.0, 20.0, 7, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 105_000);
+    h.pointer(Contact::mouse(7), h.pill, InteractionEvent::PointerDown, [200.0, 20.0], EventFlags::EMPTY, 100_000);
+    h.pointer(Contact::mouse(7), h.pill, InteractionEvent::PointerMove, [140.0, 20.0], EventFlags::EMPTY, 105_000);
     assert_eq!(h.requested_x(), Some(60.0));
     assert_eq!(h.cursor(), CursorKind::Grabbing);
     assert_eq!(h.drain_captures(), vec![(h.strip, true)]);
 
     // Continue dragging past right bound -> clamps to max_scroll_x = 200.0.
-    h.pointer(h.strip, InteractionEvent::PointerMove, -50.0, 20.0, 7, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), 110_000);
+    h.pointer(Contact::mouse(7), h.strip, InteractionEvent::PointerMove, [-50.0, 20.0], CAPTURED, 110_000);
     assert_eq!(h.requested_x(), Some(200.0));
 
     // Immediate reversal at boundary (drag right by 30px) responds 1:1 with zero dead zone!
-    h.pointer(h.strip, InteractionEvent::PointerMove, -20.0, 20.0, 7, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), 115_000);
+    h.pointer(Contact::mouse(7), h.strip, InteractionEvent::PointerMove, [-20.0, 20.0], CAPTURED, 115_000);
     assert_eq!(h.requested_x(), Some(170.0));
 
     // Release -> restores Grab cursor, releases capture, suppresses trailing Press!
-    h.pointer(h.strip, InteractionEvent::PointerUp, -20.0, 20.0, 7, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), 120_000);
+    h.pointer(Contact::mouse(7), h.strip, InteractionEvent::PointerUp, [-20.0, 20.0], CAPTURED, 120_000);
     assert_eq!(h.cursor(), CursorKind::Grab);
     assert_eq!(h.drain_captures(), vec![(NodeId::NULL, false)]);
 
     // W3C order: LostPointerCapture arrives after PointerUp and before Press.
-    h.pointer(h.strip, InteractionEvent::LostPointerCapture, -20.0, 20.0, 7, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 120_000);
+    h.pointer(Contact::mouse(7), h.strip, InteractionEvent::LostPointerCapture, [-20.0, 20.0], EventFlags::EMPTY, 120_000);
     h.press_pill(120_000);
     assert_eq!(h.pill_presses.get(), 0, "trailing Press after drag must be suppressed");
 
     // Subsequent genuine click works immediately!
-    h.pointer(h.pill, InteractionEvent::PointerDown, 50.0, 20.0, 7, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 130_000);
-    h.pointer(h.pill, InteractionEvent::PointerUp, 50.0, 20.0, 7, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 132_000);
+    h.pointer(Contact::mouse(7), h.pill, InteractionEvent::PointerDown, [50.0, 20.0], EventFlags::EMPTY, 130_000);
+    h.pointer(Contact::mouse(7), h.pill, InteractionEvent::PointerUp, [50.0, 20.0], EventFlags::EMPTY, 132_000);
     h.press_pill(132_000);
     assert_eq!(h.pill_presses.get(), 1, "genuine click after drag must deliver normally");
 }
@@ -414,23 +442,23 @@ fn touch_and_secondary_buttons_are_ignored_while_pen_works() {
     h.set_metrics(0.0, 300.0, 500.0);
 
     // Touch pointer: completely ignored so native OS touch scroll / inertia stays untouched.
-    h.pointer(h.pill, InteractionEvent::PointerDown, 200.0, 20.0, 10, 0, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY, 10_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 100.0, 20.0, 10, 0, 1, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY, 15_000);
-    h.pointer(h.pill, InteractionEvent::PointerUp, 100.0, 20.0, 10, 0, 0, NV_POINTER_TYPE_TOUCH, EventFlags::EMPTY, 20_000);
+    h.pointer(Contact::touch(10), h.pill, InteractionEvent::PointerDown, [200.0, 20.0], EventFlags::EMPTY, 10_000);
+    h.pointer(Contact::touch(10), h.pill, InteractionEvent::PointerMove, [100.0, 20.0], EventFlags::EMPTY, 15_000);
+    h.pointer(Contact::touch(10), h.pill, InteractionEvent::PointerUp, [100.0, 20.0], EventFlags::EMPTY, 20_000);
     assert_eq!(h.requested_seq(), 0);
     assert_eq!(h.cursor(), CursorKind::Grab);
 
     // Right-click (button == 2): ignored so context menu stays untouched.
-    h.pointer(h.pill, InteractionEvent::PointerDown, 200.0, 20.0, 11, 2, 2, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 30_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 100.0, 20.0, 11, 2, 2, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 35_000);
-    h.pointer(h.pill, InteractionEvent::PointerUp, 100.0, 20.0, 11, 2, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 40_000);
+    h.pointer(Contact { button: 2, ..Contact::mouse(11) }, h.pill, InteractionEvent::PointerDown, [200.0, 20.0], EventFlags::EMPTY, 30_000);
+    h.pointer(Contact { button: 2, ..Contact::mouse(11) }, h.pill, InteractionEvent::PointerMove, [100.0, 20.0], EventFlags::EMPTY, 35_000);
+    h.pointer(Contact { button: 2, ..Contact::mouse(11) }, h.pill, InteractionEvent::PointerUp, [100.0, 20.0], EventFlags::EMPTY, 40_000);
     assert_eq!(h.requested_seq(), 0);
 
     // Primary pen (button == 0, NV_POINTER_TYPE_PEN): works 1:1.
-    h.pointer(h.pill, InteractionEvent::PointerDown, 200.0, 20.0, 12, 0, 1, NV_POINTER_TYPE_PEN, EventFlags::EMPTY, 50_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 150.0, 20.0, 12, 0, 1, NV_POINTER_TYPE_PEN, EventFlags::EMPTY, 55_000);
+    h.pointer(Contact::pen(12), h.pill, InteractionEvent::PointerDown, [200.0, 20.0], EventFlags::EMPTY, 50_000);
+    h.pointer(Contact::pen(12), h.pill, InteractionEvent::PointerMove, [150.0, 20.0], EventFlags::EMPTY, 55_000);
     assert_eq!(h.requested_x(), Some(50.0));
-    h.pointer(h.strip, InteractionEvent::PointerUp, 150.0, 20.0, 12, 0, 0, NV_POINTER_TYPE_PEN, EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), 60_000);
+    h.pointer(Contact::pen(12), h.strip, InteractionEvent::PointerUp, [150.0, 20.0], CAPTURED, 60_000);
 }
 
 #[test]
@@ -439,22 +467,22 @@ fn pointer_cancel_and_lost_capture_mid_drag_reset_state_and_cursor() {
     h.set_metrics(0.0, 300.0, 500.0);
 
     // Abort via PointerCancel
-    h.pointer(h.pill, InteractionEvent::PointerDown, 200.0, 20.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 10_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 150.0, 20.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 15_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerDown, [200.0, 20.0], EventFlags::EMPTY, 10_000);
+    h.pointer(Contact::mouse(1), h.pill, InteractionEvent::PointerMove, [150.0, 20.0], EventFlags::EMPTY, 15_000);
     assert_eq!(h.cursor(), CursorKind::Grabbing);
-    h.pointer(h.strip, InteractionEvent::PointerCancel, 150.0, 20.0, 1, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE), 20_000);
+    h.pointer(Contact::mouse(1), h.strip, InteractionEvent::PointerCancel, [150.0, 20.0], CAPTURED, 20_000);
     assert_eq!(h.cursor(), CursorKind::Grab);
 
     // Further stray moves for pointer 1 do nothing.
     let seq = h.requested_seq();
-    h.pointer(h.strip, InteractionEvent::PointerMove, 100.0, 20.0, 1, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 25_000);
+    h.pointer(Contact::mouse(1), h.strip, InteractionEvent::PointerMove, [100.0, 20.0], EventFlags::EMPTY, 25_000);
     assert_eq!(h.requested_seq(), seq);
 
     // Abort via LostPointerCapture mid-drag
-    h.pointer(h.pill, InteractionEvent::PointerDown, 200.0, 20.0, 2, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 30_000);
-    h.pointer(h.pill, InteractionEvent::PointerMove, 160.0, 20.0, 2, 0, 1, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 35_000);
+    h.pointer(Contact::mouse(2), h.pill, InteractionEvent::PointerDown, [200.0, 20.0], EventFlags::EMPTY, 30_000);
+    h.pointer(Contact::mouse(2), h.pill, InteractionEvent::PointerMove, [160.0, 20.0], EventFlags::EMPTY, 35_000);
     assert_eq!(h.cursor(), CursorKind::Grabbing);
-    h.pointer(h.strip, InteractionEvent::LostPointerCapture, 160.0, 20.0, 2, 0, 0, NV_POINTER_TYPE_MOUSE, EventFlags::EMPTY, 40_000);
+    h.pointer(Contact::mouse(2), h.strip, InteractionEvent::LostPointerCapture, [160.0, 20.0], EventFlags::EMPTY, 40_000);
     assert_eq!(h.cursor(), CursorKind::Grab);
 }
 

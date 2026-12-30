@@ -102,7 +102,8 @@ fn a_group_is_one_name_with_everybody_in_it() {
 
 #[test]
 fn a_group_follows_who_comes_and_goes() {
-    let slot: Rc<Cell<Option<LocalSignal<Vec<Cow<'static, str>>>>>> = Rc::default();
+    type Names = LocalSignal<Vec<Cow<'static, str>>>;
+    let slot: Rc<Cell<Option<Names>>> = Rc::default();
     let out = Rc::clone(&slot);
     let mut h = UiHarness::new(move || {
         let here = LocalSignal::new(Vec::new());

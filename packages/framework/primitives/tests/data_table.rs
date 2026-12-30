@@ -233,13 +233,13 @@ fn faceted_filter_engine_matches_bruteforce_oracle_and_updates_incrementally() {
     let mut engine = FacetFilterEngine::new(n, facets.clone(), |r, f| Some(data[r][f]));
     let assert_oracle = |eng: &FacetFilterEngine, search_even_only: bool| {
         let mut expected_rows = Vec::new();
-        for r in 0..n {
+        for (r, row) in data.iter().enumerate() {
             if search_even_only && r % 2 != 0 {
                 continue;
             }
             let ok = (0..3).all(|f| {
                 let any_sel = (0..facets[f].options.len()).any(|v| eng.is_selected(f, v));
-                !any_sel || eng.is_selected(f, data[r][f])
+                !any_sel || eng.is_selected(f, row[f])
             });
             if ok {
                 expected_rows.push(r);

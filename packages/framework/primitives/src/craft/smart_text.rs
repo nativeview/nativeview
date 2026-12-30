@@ -99,7 +99,7 @@ pub fn is_inside_fenced_code_block(text: &str, caret_byte: usize) -> bool {
 pub fn is_inside_inline_code(text: &str, caret_byte: usize) -> bool {
     let limit = text.floor_char_boundary(caret_byte.min(text.len()));
     let line_start = text[..limit].rfind('\n').map_or(0, |i| i + 1);
-    let bytes = text[line_start..limit].as_bytes();
+    let bytes = &text.as_bytes()[line_start..limit];
     let mut open_run: Option<usize> = None;
     let mut i = 0usize;
     while i < bytes.len() {

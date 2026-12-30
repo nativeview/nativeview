@@ -498,7 +498,7 @@ fn find_in_page_scroll_lookup_and_selection_geometry_are_zero_alloc() {
     let pump = |surf: &mut nativeview_view::ReactiveSurface, b: &mut nativeview_backend_headless::HeadlessBackend, ev: &mut nativeview_abi::EventBatchBuf, f: u64| {
         surf.commit_to(nativeview_abi::FrameId(f), b).expect("pump");
         ev.clear();
-        let _ = b.drain_events(ev);
+        b.drain_events(ev);
         if !ev.is_empty() { let _ = surf.dispatch_events(ev.as_validated()); }
     };
     for f in 1..=2 { pump(&mut surface, &mut bk, &mut ev_buf, f); }

@@ -185,9 +185,12 @@ fn the_gutter_draws_one_line_across_and_a_tick_per_visible_passage() {
     assert_eq!(shapes(&h), 9, "the line stays although its passage is out of view");
 }
 
+/// The links, the part of a node they mark, and whether the last node is there.
+type Marked = (PassageLinks, LocalSignal<Option<PassageBox>>, LocalSignal<bool>);
+
 #[test]
 fn a_part_of_a_node_and_a_passage_over_several_nodes() {
-    let slot: Rc<std::cell::OnceCell<(PassageLinks, LocalSignal<Option<PassageBox>>, LocalSignal<bool>)>> = Rc::default();
+    let slot: Rc<std::cell::OnceCell<Marked>> = Rc::default();
     let filled = Rc::clone(&slot);
     let mut h = UiHarness::new(move || {
         let links = use_passage_links();

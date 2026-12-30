@@ -83,8 +83,8 @@ impl SidebarContext {
         let lineage_rev = LocalSignal::new(0u64);
 
         let resolved_active = {
-            let active_m = active.clone();
-            let mode_m = mode.clone();
+            let active_m = active;
+            let mode_m = mode;
             let parent_m = Rc::clone(&parent_of);
             Memo::new(move || {
                 let raw = active_m.get()?;
@@ -136,7 +136,7 @@ impl SidebarContext {
         let roster = LocalSignal::new(Vec::<RegisteredSidebarRow>::new());
 
         let tab_stop_id = {
-            let mode_t = mode.clone();
+            let mode_t = mode;
             let resolved_t = resolved_active;
             Memo::new(move || {
                 let is_rail = !is_mobile.get() && mode_t.get().is_rail();

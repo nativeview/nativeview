@@ -71,11 +71,8 @@ pub fn use_overlay_motion(
 /// harnesses have no browser frame pump, so transitions settle synchronously with zero timers.
 #[inline]
 fn is_live_motion_host(toolkit: HostToolkit) -> bool {
-    match toolkit {
-        HostToolkit::Headless => false,
-        HostToolkit::WebDom => cfg!(target_arch = "wasm32"),
-        _ => true,
-    }
+    toolkit != HostToolkit::Headless
+        && (toolkit != HostToolkit::WebDom || cfg!(target_arch = "wasm32"))
 }
 
 /// Like [`use_overlay_motion`], accepting an optional `morph_delta` supplier for warm-group

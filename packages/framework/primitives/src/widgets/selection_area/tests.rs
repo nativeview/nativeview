@@ -2,6 +2,9 @@ use nativeview_tables::tables::UserSelect;
 
 use super::*;
 
+/// Where a mounted view leaves something for the test.
+type Slot<T> = std::rc::Rc<std::cell::RefCell<Option<T>>>;
+
 #[test]
 fn cross_paragraph_drag_word_triple_click_and_select_all() {
     let mut ctrl = SelectionController::new();
@@ -428,16 +431,11 @@ fn selection_area_reconciles_descendant_text_and_tree_mutations_automatically() 
     use nativeview_abi::{FrameId, SurfaceId};
     use nativeview_reactive::LocalSignal;
     use nativeview_view::{AnyView, LazyChildren, Node, ReactiveSurface, Show, Text};
-    use std::{cell::RefCell, rc::Rc};
+    use std::rc::Rc;
 
-    let (c_sel, c_find): (
-        Rc<RefCell<Option<SelectionHandle>>>,
-        Rc<RefCell<Option<FindInPageHandle>>>,
-    ) = Default::default();
-    let (c_show, c_text): (
-        Rc<RefCell<Option<LocalSignal<bool>>>>,
-        Rc<RefCell<Option<LocalSignal<&'static str>>>>,
-    ) = Default::default();
+    let (c_sel, c_find): (Slot<SelectionHandle>, Slot<FindInPageHandle>) = Default::default();
+    let (c_show, c_text): (Slot<LocalSignal<bool>>, Slot<LocalSignal<&'static str>>) =
+        Default::default();
     let (s0, f0, sh0, t0) = (
         Rc::clone(&c_sel),
         Rc::clone(&c_find),
@@ -510,7 +508,7 @@ fn pump_headless(
     use nativeview_engine::StoreBackend;
     assert!(surf.commit_to(nativeview_abi::FrameId(f), bk).is_ok());
     let mut b = nativeview_abi::EventBatchBuf::new();
-    let _ = bk.drain_events(&mut b);
+    bk.drain_events(&mut b);
     if !b.is_empty() {
         let _ = surf.dispatch_events(b.as_validated());
     }
@@ -542,13 +540,9 @@ fn selection_area_mounted_find_scrolls_overflowing_container_without_callback() 
     use nativeview_style::TypedStyle;
     use nativeview_tables::tables::{Scroll, ScrollAxes};
     use nativeview_view::{AnyView, LazyChildren, Node, ReactiveSurface, ScrollProps, Text};
-    use std::cell::RefCell;
     use std::rc::Rc;
 
-    let (c_sel, c_find): (
-        Rc<RefCell<Option<SelectionHandle>>>,
-        Rc<RefCell<Option<FindInPageHandle>>>,
-    ) = Default::default();
+    let (c_sel, c_find): (Slot<SelectionHandle>, Slot<FindInPageHandle>) = Default::default();
     let (s0, f0) = (Rc::clone(&c_sel), Rc::clone(&c_find));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let (s1, f1) = (Rc::clone(&s0), Rc::clone(&f0));
@@ -754,17 +748,14 @@ fn selection_area_mounted_find_scrolls_distinct_matches_inside_one_tall_paragrap
     use nativeview_style::TypedStyle;
     use nativeview_tables::tables::{Scroll, ScrollAxes};
     use nativeview_view::{AnyView, LazyChildren, Node, ReactiveSurface, ScrollProps, Text};
-    use std::{cell::RefCell, rc::Rc};
+    use std::rc::Rc;
 
     let mut tall = String::from("needle top");
     for i in 0..24 {
         tall.push_str(&format!("\nfiller line {i}"));
     }
     tall.push_str("\nneedle bottom");
-    let (c_sel, c_find): (
-        Rc<RefCell<Option<SelectionHandle>>>,
-        Rc<RefCell<Option<FindInPageHandle>>>,
-    ) = Default::default();
+    let (c_sel, c_find): (Slot<SelectionHandle>, Slot<FindInPageHandle>) = Default::default();
     let (s0, f0) = (Rc::clone(&c_sel), Rc::clone(&c_find));
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let (s1, f1, body) = (Rc::clone(&s0), Rc::clone(&f0), tall.clone());
@@ -906,10 +897,7 @@ fn selection_area_mounted_find_scrolls_distinct_matches_inside_one_tall_paragrap
         wrapped.push_str(" softwrap word");
     }
     wrapped.push_str(" needle omega");
-    let (w_sel, w_find): (
-        Rc<RefCell<Option<SelectionHandle>>>,
-        Rc<RefCell<Option<FindInPageHandle>>>,
-    ) = Default::default();
+    let (w_sel, w_find): (Slot<SelectionHandle>, Slot<FindInPageHandle>) = Default::default();
     let (ws0, wf0, wbody) = (Rc::clone(&w_sel), Rc::clone(&w_find), wrapped.clone());
     let mut wsurf = ReactiveSurface::new(SurfaceId::ROOT, move || {
         // Note: NO manual `provide_context` — `HeadlessBackend::set_text_measurer` is wired

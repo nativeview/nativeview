@@ -114,7 +114,7 @@ fn mount_controls(
         )
     });
     let mut headless = HeadlessBackend::new();
-    surface.commit_to(FrameId(1), &mut headless).unwrap();
+    surface.commit_to(FrameId(1), &mut headless).expect("first frame");
     surface
 }
 
@@ -277,7 +277,7 @@ fn mount_with_report(policy: Option<PresentationPolicy>, report: Option<&[u8]>) 
         assert!(app.dispatch_host_events(batch), "the environment changes traits");
     }
     let mut headless = HeadlessBackend::new();
-    app.commit_to(FrameId(1), &mut headless).unwrap();
+    app.commit_to(FrameId(1), &mut headless).expect("first frame");
     app
 }
 
@@ -426,7 +426,7 @@ fn overlay_states(env: Option<(u32, Vec<u64>)>) -> (OverlayPresentation, bool) {
     if let Some((toolkit, keys)) = env {
         app.dispatch_host_events(&host_environment_batch(toolkit, &keys));
     }
-    app.commit_to(FrameId(1), &mut HeadlessBackend::new()).unwrap();
+    app.commit_to(FrameId(1), &mut HeadlessBackend::new()).expect("first frame");
     read_overlay_states(&app)
 }
 

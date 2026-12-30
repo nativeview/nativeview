@@ -24,6 +24,9 @@ use nativeview_view::{
 use super::controller::{SelectableParagraph, SelectionController};
 use super::find_in_page::{FindInPageController, FindMatch, FindScrollTarget};
 
+/// Brings the area at the node up to date, given whether it is disabled.
+type SyncArea = dyn Fn(&mut nativeview_store::Transaction<'_>, nativeview_store::NodeId, bool);
+
 /// Shared reactive handle to a clipboard [`TextExchange`] injected into the view tree.
 #[derive(Clone)]
 pub struct ClipboardExchangeHandle {
@@ -278,9 +281,7 @@ pub fn SelectionArea(
             store.table_epoch(Layout::slot()),
         ]
     };
-    let sync_area: Rc<
-        dyn Fn(&mut nativeview_store::Transaction<'_>, nativeview_store::NodeId, bool),
-    > = Rc::new(move |tx, node, d| {
+    let sync_area: Rc<SyncArea> = Rc::new(move |tx, node, d| {
         tx.edit::<Interaction>(node).focusable(!d);
         let mut pending_scroll_target: Option<FindScrollTarget> = None;
         {
@@ -389,28 +390,26 @@ pub fn SelectionArea(
                     sel_ref.auto_registered = true;
                     // Reconcile existing endpoints by generation-aware NodeId identity, clearing
                     // selection if either endpoint disappeared or became `user_select: none`.
-                    if !same {
-                        if let (Some(aid), Some(fid)) = (prev_anchor_id, prev_focus_id) {
-                            let new_a = sel_ref
-                                .paragraphs
-                                .iter()
-                                .position(|p| p.node_id == Some(aid) && p.is_selectable());
-                            let new_f = sel_ref
-                                .paragraphs
-                                .iter()
-                                .position(|p| p.node_id == Some(fid) && p.is_selectable());
-                            if let (Some(na), Some(nf), Some(oa), Some(of)) =
-                                (new_a, new_f, sel_ref.anchor, sel_ref.focus)
-                            {
-                                sel_ref.anchor = Some(sel_ref.clamp_point(
-                                    super::controller::SelectionPoint::new(na, oa.byte_offset),
-                                ));
-                                sel_ref.focus = Some(sel_ref.clamp_point(
-                                    super::controller::SelectionPoint::new(nf, of.byte_offset),
-                                ));
-                            } else {
-                                sel_ref.clear();
-                            }
+                    if !same && let (Some(aid), Some(fid)) = (prev_anchor_id, prev_focus_id) {
+                        let new_a = sel_ref
+                            .paragraphs
+                            .iter()
+                            .position(|p| p.node_id == Some(aid) && p.is_selectable());
+                        let new_f = sel_ref
+                            .paragraphs
+                            .iter()
+                            .position(|p| p.node_id == Some(fid) && p.is_selectable());
+                        if let (Some(na), Some(nf), Some(oa), Some(of)) =
+                            (new_a, new_f, sel_ref.anchor, sel_ref.focus)
+                        {
+                            sel_ref.anchor = Some(sel_ref.clamp_point(
+                                super::controller::SelectionPoint::new(na, oa.byte_offset),
+                            ));
+                            sel_ref.focus = Some(sel_ref.clamp_point(
+                                super::controller::SelectionPoint::new(nf, of.byte_offset),
+                            ));
+                        } else {
+                            sel_ref.clear();
                         }
                     }
                 } else if sel_ref.auto_registered {

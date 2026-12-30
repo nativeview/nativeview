@@ -30,6 +30,9 @@ use nativeview_ui::{
 };
 use nativeview_view::{AnyView, ReactiveSurface, Show, Text};
 
+/// The lower and upper end of a range slider.
+type RangeSignal = Signal<(f64, f64)>;
+
 #[derive(Default)]
 struct FakeTimerState { now_ms: u64, next_id: u64, pending: BTreeMap<u64, (u64, Option<Waker>)> }
 #[derive(Clone, Default)]
@@ -38,7 +41,7 @@ struct FakeSleep { sched: Arc<Mutex<FakeTimerState>>, id: u64, deadline: u64 }
 impl Future for FakeSleep {
     type Output = ();
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let mut st = self.sched.lock().unwrap();
+        let mut st = self.sched.lock().expect("sleep schedule");
         if st.now_ms >= self.deadline { st.pending.remove(&self.id); return Poll::Ready(()); }
         st.pending.insert(self.id, (self.deadline, Some(cx.waker().clone())));
         Poll::Pending
@@ -49,7 +52,7 @@ impl FakeScheduler {
     fn sleep_callback(&self) -> DefaultSleepCallback {
         let inner = Arc::clone(&self.inner);
         let factory = move |ms: u32| -> nativeview_timer::BoxedSleepFuture {
-            let mut st = inner.lock().unwrap();
+            let mut st = inner.lock().expect("sleep schedule");
             st.next_id += 1;
             let (id, deadline) = (st.next_id, st.now_ms.saturating_add(u64::from(ms)));
             Box::pin(FakeSleep { sched: Arc::clone(&inner), id, deadline })
@@ -59,7 +62,7 @@ impl FakeScheduler {
     }
     fn advance_ms(&self, delta: u64) {
         let wakers: Vec<Waker> = {
-            let mut st = self.inner.lock().unwrap();
+            let mut st = self.inner.lock().expect("sleep schedule");
             st.now_ms = st.now_ms.saturating_add(delta);
             let now = st.now_ms;
             let ready: Vec<u64> = st.pending.iter().filter_map(|(&id, &(dl, _))| (dl <= now).then_some(id)).collect();
@@ -74,7 +77,7 @@ impl ManualGate {
     fn new() -> Self { Self { ready: Arc::new(Mutex::new((false, None))) } }
     fn wait(&self) -> ManualGateFut { ManualGateFut { ready: Arc::clone(&self.ready) } }
     fn release(&self) {
-        let w = { let mut g = self.ready.lock().unwrap(); g.0 = true; g.1.take() };
+        let w = { let mut g = self.ready.lock().expect("gate"); g.0 = true; g.1.take() };
         if let Some(waker) = w { waker.wake(); }
     }
 }
@@ -82,7 +85,7 @@ struct ManualGateFut { ready: Arc<Mutex<(bool, Option<Waker>)>> }
 impl Future for ManualGateFut {
     type Output = ();
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let mut g = self.ready.lock().unwrap();
+        let mut g = self.ready.lock().expect("gate");
         if g.0 { Poll::Ready(()) } else { g.1 = Some(cx.waker().clone()); Poll::Pending }
     }
 }
@@ -95,9 +98,9 @@ fn conditional_unmount_aba_swap_slider_array_reorder_and_restored_array_claim() 
     let ctrl_a_slot: Rc<Cell<Option<LocalSignal<FormController>>>> = Rc::new(Cell::new(None));
     let ctrl_b_slot: Rc<Cell<Option<LocalSignal<FormController>>>> = Rc::new(Cell::new(None));
     let vol_slot: Rc<Cell<Option<Signal<f64>>>> = Rc::new(Cell::new(None));
-    let range_slot: Rc<Cell<Option<Signal<(f64, f64)>>>> = Rc::new(Cell::new(None));
+    let range_slot: Rc<Cell<Option<RangeSignal>>> = Rc::new(Cell::new(None));
     let row_vol_slot: Rc<Cell<Option<Signal<f64>>>> = Rc::new(Cell::new(None));
-    let row_rng_slot: Rc<Cell<Option<Signal<(f64, f64)>>>> = Rc::new(Cell::new(None));
+    let row_rng_slot: Rc<Cell<Option<RangeSignal>>> = Rc::new(Cell::new(None));
 
     let (show_cap, use_b_cap, a_cap, b_cap) = (Rc::clone(&show_slot), Rc::clone(&use_b_slot), Rc::clone(&ctrl_a_slot), Rc::clone(&ctrl_b_slot));
     let (vol_cap, range_cap, rv_cap, rr_cap) = (Rc::clone(&vol_slot), Rc::clone(&range_slot), Rc::clone(&row_vol_slot), Rc::clone(&row_rng_slot));
@@ -204,7 +207,7 @@ fn conditional_unmount_aba_swap_slider_array_reorder_and_restored_array_claim() 
     // Reopen into a NEW surface with DIFFERENT default props on controlled Slider & RangeSlider ->
     // restored array cell values (33, 12, 66) MUST be claimed instead of overwritten by defaults!
     let r_w_slot: Rc<Cell<Option<Signal<f64>>>> = Rc::new(Cell::new(None));
-    let r_rng_slot: Rc<Cell<Option<Signal<(f64, f64)>>>> = Rc::new(Cell::new(None));
+    let r_rng_slot: Rc<Cell<Option<RangeSignal>>> = Rc::new(Cell::new(None));
     let (rw_cap, rr_cap2, st_reopen) = (Rc::clone(&r_w_slot), Rc::clone(&r_rng_slot), Rc::clone(&storage));
     let mut reopen_surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let w = Signal::new(1.0f64);

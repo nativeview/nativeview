@@ -65,7 +65,7 @@ pub fn Trigger(
 ) -> impl View {
     let ctx = try_use_context::<CollapsibleContext>();
     let parent_disabled = ctx.as_ref().map(|c| c.disabled);
-    let open = ctx.as_ref().map(|c| c.open.clone());
+    let open = ctx.as_ref().map(|c| c.open);
     let content_id = ctx.as_ref().map(|c| c.content_id.clone());
     let on_press = ctx.map(|c| {
         Callback::new(move |()| {

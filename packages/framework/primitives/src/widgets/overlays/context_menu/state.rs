@@ -69,6 +69,9 @@ pub(super) struct RegisteredAccessory {
     pub children: ChildrenFn,
 }
 
+/// Handlers of entries that resolved later, by the generation of their menu.
+type DeferredHandlers = Rc<RefCell<Vec<(u32, Callback<()>)>>>;
+
 #[derive(Clone)]
 pub(super) struct ContextMenuContext {
     pub open: ControlledSignal<bool>,
@@ -81,7 +84,7 @@ pub(super) struct ContextMenuContext {
     pub spec: CopyProp<Option<ContextMenuSpec>>,
     pub deferred_prop: CopyProp<Option<ContextMenuDeferred>>,
     pub deferred_entries: LocalSignal<(u32, Vec<DeferredResolution>)>,
-    pub deferred_handlers: Rc<RefCell<Vec<(u32, Callback<()>)>>>,
+    pub deferred_handlers: DeferredHandlers,
     pub preview_config: CopyProp<Option<PreviewConfig>>,
     pub preferred_element_size: CopyProp<Option<MenuElementSize>>,
     pub trigger_ref: NodeRef,
@@ -328,7 +331,7 @@ impl ContextMenuContext {
                 }
             }
         } else {
-            let s = self.open.clone();
+            let s = self.open;
             let will_close = self.on_will_close;
             let did_close = self.on_did_close;
             let ctx_close = self.clone();
@@ -441,7 +444,7 @@ impl ContextMenuContext {
 
     pub fn dispatch_did_close(&self) {
         let _ = self.native_presenting.try_set(false);
-        let s = self.open.clone();
+        let s = self.open;
         let _ = self.latch.close(move || s.set(false));
         self.clear_anchor();
         self.clear_local_deferred();

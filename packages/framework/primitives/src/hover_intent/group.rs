@@ -405,7 +405,7 @@ pub fn consume_focus_return_suppression_any(now_ms: f64, candidates: &[&str]) ->
             return false;
         }
         if let Some(ref expected) = active.target_id
-            && !candidates.iter().any(|c| *c == expected.as_str())
+            && !candidates.contains(&expected.as_str())
         {
             return false;
         }

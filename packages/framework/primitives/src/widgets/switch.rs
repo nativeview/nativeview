@@ -42,11 +42,11 @@ pub fn Root(
 ) -> impl View {
     let checked_sig = use_controlled_signal(checked, default_checked, on_checked_change);
     provide_context(SwitchContext {
-        checked: checked_sig.clone(),
+        checked: checked_sig,
     });
 
     let aria_checked = OptProp::Derived(Box::new({
-        let s = checked_sig.clone();
+        let s = checked_sig;
         move || {
             Some(if s.get() {
                 AriaTriState::True

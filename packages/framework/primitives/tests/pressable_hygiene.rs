@@ -18,24 +18,13 @@ use nativeview_primitives::{
 };
 use nativeview_reactive::{Callback, Signal};
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::TestIdExt;
 use nativeview_tables::interaction::{CursorKind, InteractionState};
-use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction};
 use nativeview_view::{AnyView, IntoAnyView, ReactiveSurface, Text};
 
 fn find_test_id(store: &NodeStore, tid: &str) -> NodeId {
-    let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if store
-            .try_row::<DebugId>(id)
-            .is_some_and(|d| d.test_id() == tid)
-        {
-            return id;
-        }
-        for &c in store.children(id) {
-            stack.push(c);
-        }
-    }
-    panic!("missing test_id `{tid}`");
+    store.get_by_test_id(tid).expect("node with this test id")
 }
 
 #[test]

@@ -100,15 +100,18 @@ fn ptr(
 }
 
 fn open_menu_and_export(surface: &mut ReactiveSurface, headless: &mut HeadlessBackend) {
-    surface.commit_to(FrameId(1), headless).unwrap();
-    let trigger = surface.store().find_by_test_id("cm-trigger").unwrap();
+    surface.commit_to(FrameId(1), headless).expect("first frame");
+    let trigger = surface.store().find_by_test_id("cm-trigger").expect("trigger");
     let mut b = EventBatchBuf::new();
     b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(10), 40.0, 100.0);
     surface.dispatch_events(b.as_validated());
-    surface.commit_to(FrameId(2), headless).unwrap();
+    surface.commit_to(FrameId(2), headless).expect("open menu");
 
     // Hover Export to open Export submenu.
-    let export_trig = surface.store().find_by_test_id("export-trigger").unwrap();
+    let export_trig = surface
+        .store()
+        .find_by_test_id("export-trigger")
+        .expect("Export trigger");
     let mut b = EventBatchBuf::new();
     b.push_pointer(ptr(
         export_trig,
@@ -119,7 +122,7 @@ fn open_menu_and_export(surface: &mut ReactiveSurface, headless: &mut HeadlessBa
         NV_POINTER_TYPE_MOUSE,
     ));
     surface.dispatch_events(b.as_validated());
-    surface.commit_to(FrameId(3), headless).unwrap();
+    surface.commit_to(FrameId(3), headless).expect("open submenu");
 
     // Deliver layout rects for Export trigger and Export submenu content.
     let export_sub = surface
@@ -146,7 +149,7 @@ fn open_menu_and_export(surface: &mut ReactiveSurface, headless: &mut HeadlessBa
         height: 200.0,
     });
     surface.dispatch_events(b.as_validated());
-    surface.commit_to(FrameId(4), headless).unwrap();
+    surface.commit_to(FrameId(4), headless).expect("measured menus");
 }
 
 #[test]

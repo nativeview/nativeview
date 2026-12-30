@@ -275,9 +275,7 @@ impl FacetFilterEngine {
             }
         }
         let slot = &mut self.facets[facet_idx];
-        for s in &mut slot.selected {
-            *s = false;
-        }
+        slot.selected.fill(false);
         slot.selected_count = 0;
         self.rebuild_matching_rows();
         true

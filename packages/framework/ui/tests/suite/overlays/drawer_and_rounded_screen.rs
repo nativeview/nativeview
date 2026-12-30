@@ -32,10 +32,13 @@ fn read_corners(surface: &ReactiveSurface, node: NodeId) -> [CornerSpec; 4] {
         .expect("visual row on node");
     let shape_id = vis.border_shape();
     assert!(!shape_id.is_none(), "expected explicit border_shape on node");
-    match surface.store().resource::<BoxShapeRes>(shape_id) {
-        Some(BoxShapeView::Rect { corners }) => corners,
-        other => panic!("expected BoxShapeView::Rect, got {other:?}"),
-    }
+    let shape = surface.store().resource::<BoxShapeRes>(shape_id);
+    let corners = match shape {
+        Some(BoxShapeView::Rect { corners }) => Some(corners),
+        _ => None,
+    };
+    assert!(corners.is_some(), "expected BoxShapeView::Rect, got {shape:?}");
+    corners.expect("checked above")
 }
 
 fn find_by_slot(surface: &ReactiveSurface, slot: &str) -> Option<NodeId> {

@@ -283,13 +283,16 @@ impl FocusTrap {
     }
 }
 
+/// Called with the store, the root of the container, and whether it is open.
+type OnFocusTrapSync = dyn Fn(&NodeStore, NodeId, bool);
+
 /// Zero-node trailing [`View`] placed as the final child of a modal container (`Dialog`, `Sheet`)
 /// so focus activation/deactivation inspects the live [`NodeStore`] via `MountCx::on_post_mount`
 /// immediately after all children (including reactive `Show` branches) have committed.
 pub struct LiveFocusTrapSync {
     open: CopyProp<bool>,
     root_ref: NodeRef,
-    on_sync: Box<dyn Fn(&NodeStore, NodeId, bool)>,
+    on_sync: Box<OnFocusTrapSync>,
 }
 
 impl LiveFocusTrapSync {
@@ -312,7 +315,7 @@ impl View for LiveFocusTrapSync {
         let scope = current_scope_id();
         let open = self.open;
         let root_ref = self.root_ref;
-        let on_sync: Rc<dyn Fn(&NodeStore, NodeId, bool)> = Rc::from(self.on_sync);
+        let on_sync: Rc<OnFocusTrapSync> = Rc::from(self.on_sync);
 
         let init_open = nativeview_reactive::untrack(|| open.get());
         let on_sync_init = Rc::clone(&on_sync);

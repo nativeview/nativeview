@@ -35,8 +35,8 @@ fn kanban_grid_table_to_sidebar_and_rtl_column_reorder_mount_cleanly() {
 
         view! {
             ThemeProvider(theme: move || {
-                let mut cfg = ThemeConfig::default();
-                cfg.mode = if dark.get() { ThemeMode::Dark } else { ThemeMode::Light };
+                let mode = if dark.get() { ThemeMode::Dark } else { ThemeMode::Light };
+                let cfg = ThemeConfig { mode, ..ThemeConfig::default() };
                 let mut t = cfg.resolve(Appearance::LIGHT);
                 t.text_scale = 2.0; // Dynamic Type 200%
                 t

@@ -216,6 +216,7 @@ impl<M> ToastQueue<M> {
 
     /// Updates an active toast by numeric `id` (optionally requiring `expected_rev` to match)
     /// in-place, returning `Some((new_revision, previous_record))` if matched.
+    #[allow(clippy::too_many_arguments)]
     pub fn update_record_checked(
         &mut self,
         id: u64,

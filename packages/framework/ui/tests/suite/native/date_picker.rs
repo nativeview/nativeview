@@ -193,7 +193,10 @@ fn native_date_picker_handles_events_keys_clamping_disabled_gating_tooltip_web_a
         .expect("skia render");
         let mut buf = PixelBuffer::new(220, 80);
         surf.copy_to_pixel_buffer(&mut buf).expect("readback");
-        assert!(buf.get_rgb(80, 19).unwrap().0 > 200);
+        // Dark digits on the left, and the white box between them and the calendar glyph.
+        let red = |x, y| buf.get_rgb(x, y).expect("pixel of the date picker").0;
+        assert!((10..100).any(|x| (8..30).any(|y| red(x, y) < 100)), "the date is not drawn");
+        assert!((8..30).all(|y| red(112, y) > 200), "the box is not white behind its content");
     }
 
     // Backspace clears to None; DatePickerEvent::Change(0) also clears cleanly.

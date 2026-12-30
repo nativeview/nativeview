@@ -59,7 +59,7 @@ fn dispatch(
         b.push_pointer(*e);
     }
     surface.dispatch_events(b.as_validated());
-    surface.commit_to(FrameId(frame), headless).unwrap();
+    surface.commit_to(FrameId(frame), headless).expect("commit");
 }
 
 fn layout(
@@ -81,7 +81,7 @@ fn layout(
         });
     }
     surface.dispatch_events(b.as_validated());
-    surface.commit_to(FrameId(frame), headless).unwrap();
+    surface.commit_to(FrameId(frame), headless).expect("commit");
 }
 
 #[test]

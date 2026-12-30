@@ -296,10 +296,10 @@ impl AiProvider for DeferredProvider {
         impl Future for Gate {
             type Output = Result<Vec<SmartReplySuggestion>, AiError>;
             fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-                if let Some(items) = self.ready_value.lock().unwrap().take() {
+                if let Some(items) = self.ready_value.lock().expect("ready value").take() {
                     Poll::Ready(Ok(items))
                 } else {
-                    *self.waker.lock().unwrap() = Some(cx.waker().clone());
+                    *self.waker.lock().expect("waker") = Some(cx.waker().clone());
                     Poll::Pending
                 }
             }

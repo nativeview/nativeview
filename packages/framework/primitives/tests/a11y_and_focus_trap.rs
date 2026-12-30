@@ -20,18 +20,18 @@ use nativeview_view::{AriaProps, IntoAnyView, Node, ReactiveSurface, Show, Text}
 
 fn find_by_id(store: &NodeStore, id_str: &str) -> NodeId {
     let mut stack = vec![NodeId::ROOT];
-    while let Some(id) = stack.pop() {
-        if store
+    let found = std::iter::from_fn(|| {
+        let id = stack.pop()?;
+        stack.extend_from_slice(store.children(id));
+        Some(id)
+    })
+    .find(|&id| {
+        store
             .try_row::<DebugId>(id)
             .is_some_and(|d| d.id() == id_str || d.test_id() == id_str)
-        {
-            return id;
-        }
-        for &c in store.children(id) {
-            stack.push(c);
-        }
-    }
-    panic!("missing node `{id_str}`");
+    });
+    assert!(found.is_some(), "missing node `{id_str}`");
+    found.expect("checked above")
 }
 
 #[test]
@@ -79,7 +79,7 @@ fn inert_until_found_and_aria_keyshortcuts_round_trip_and_prune_focus_and_a11y()
     nativeview_tables::tables::register_core_tables();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
-    let (inert_wrap, inert_btn, uf_wrap, uf_btn, ks_btn) = {
+    let (inert_wrap, inert_btn, uf_btn, ks_btn) = {
         let mut tx = store.tx();
         let inert_wrap = tx.create();
         tx.edit::<Interaction>(inert_wrap).inert(true);
@@ -106,7 +106,7 @@ fn inert_until_found_and_aria_keyshortcuts_round_trip_and_prune_focus_and_a11y()
 
         tx.set_children(NodeId::ROOT, &[inert_wrap, uf_wrap, ks_btn]);
         tx.commit_into(&mut changes);
-        (inert_wrap, inert_btn, uf_wrap, uf_btn, ks_btn)
+        (inert_wrap, inert_btn, uf_btn, ks_btn)
     };
 
     assert!(is_subtree_inert(&store, inert_wrap));
@@ -131,15 +131,14 @@ fn inert_until_found_and_aria_keyshortcuts_round_trip_and_prune_focus_and_a11y()
 #[test]
 fn live_nodestore_focus_trap_dynamically_tracks_mount_unmount_disabled_and_inert() {
     nativeview_tables::tables::register_core_tables();
-    let sigs_slot: Rc<Cell<Option<(Signal<bool>, Signal<bool>, Signal<bool>)>>> =
-        Rc::new(Cell::new(None));
+    let sigs_slot: Rc<Cell<Option<[Signal<bool>; 3]>>> = Rc::default();
     let sigs_holder = Rc::clone(&sigs_slot);
 
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let show_extra = Signal::new(false);
         let disable_second = Signal::new(false);
         let inert_third = Signal::new(false);
-        sigs_holder.set(Some((show_extra, disable_second, inert_third)));
+        sigs_holder.set(Some([show_extra, disable_second, inert_third]));
 
         Node::new()
             .debug_id("modal-root")
@@ -174,7 +173,7 @@ fn live_nodestore_focus_trap_dynamically_tracks_mount_unmount_disabled_and_inert
     });
     let _ = surface.reconcile(FrameId(1));
     let root = find_by_id(surface.store(), "modal-root");
-    let (show_extra, disable_second, inert_third) = sigs_slot.get().expect("signals initialized");
+    let [show_extra, disable_second, inert_third] = sigs_slot.get().expect("signals initialized");
 
     let mut trap = FocusTrap::default();
     assert_eq!(

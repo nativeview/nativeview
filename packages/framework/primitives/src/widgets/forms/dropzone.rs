@@ -102,35 +102,30 @@ pub fn validate_dropzone_files(
     (accepted, rejected)
 }
 
+/// The type or rule without parameters such as `; charset=utf-8`.
+fn without_parameters(value: &str) -> &str {
+    value.split_once(';').map_or(value, |(kind, _)| kind).trim()
+}
+
 fn matches_accept(file: &DropzoneFile, accept: &[String]) -> bool {
     if accept.is_empty() {
         return true;
     }
-    let name_lower = file.name.to_ascii_lowercase();
-    let mime_base = file
-        .mime_type
-        .split(';')
-        .next()
-        .unwrap_or("")
-        .trim()
-        .to_ascii_lowercase();
+    let mime = without_parameters(&file.mime_type);
+    let name = file.name.as_bytes();
     accept.iter().any(|rule| {
-        let r = rule
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase();
-        if r.is_empty() {
-            false
-        } else if r == "*/*" {
+        let rule = without_parameters(rule);
+        if rule == "*/*" {
             true
-        } else if r.starts_with('.') {
-            name_lower.ends_with(&r)
-        } else if let Some(prefix) = r.strip_suffix("/*") {
-            mime_base.starts_with(&format!("{prefix}/"))
+        } else if rule.starts_with('.') {
+            name.len()
+                .checked_sub(rule.len())
+                .is_some_and(|start| name[start..].eq_ignore_ascii_case(rule.as_bytes()))
+        } else if let Some(group) = rule.strip_suffix("/*") {
+            mime.split_once('/')
+                .is_some_and(|(kind, _)| kind.eq_ignore_ascii_case(group))
         } else {
-            mime_base == r
+            !rule.is_empty() && mime.eq_ignore_ascii_case(rule)
         }
     })
 }
@@ -356,6 +351,30 @@ mod tests {
     use nativeview_view::{ReactiveSurface, Text};
 
     use super::*;
+
+    #[test]
+    fn accept_rules_ignore_case_and_parameters() {
+        let file = |name: &str, mime_type: &str| DropzoneFile {
+            name: name.into(),
+            mime_type: mime_type.into(),
+            size_bytes: 1,
+        };
+        let matches = |rule: &str, name: &str, mime_type: &str| {
+            matches_accept(&file(name, mime_type), &[rule.to_owned()])
+        };
+        assert!(matches(".PDF", "Größe.pdf", ""));
+        assert!(matches(" .jpeg ", "A.JPEG", ""));
+        assert!(!matches(".pdf", "pdf", ""));
+        assert!(!matches(".pdf", "ß", ""));
+        assert!(matches("Image/*", "a", "IMAGE/png"));
+        assert!(!matches("image/*", "a", "imagery/png"));
+        assert!(!matches("image/*", "a", "image"));
+        assert!(matches("text/plain; q=1", "a", "Text/Plain; charset=utf-8"));
+        assert!(matches("*/*", "a", ""));
+        assert!(!matches("", "a", ""));
+        assert!(!matches(" ; q=1", "a", ""));
+        assert!(matches_accept(&file("a", ""), &[]));
+    }
 
     #[test]
     fn dropzone_validates_mime_ext_size_and_count() {
