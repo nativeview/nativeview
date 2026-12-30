@@ -93,9 +93,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         return false;
     }
 
-    private float dp(float px) {
-        return px / density;
-    }
+    private float dp(float px) { return px / density; }
 
     private static long now() {
         return android.os.SystemClock.uptimeMillis() * 1000L;

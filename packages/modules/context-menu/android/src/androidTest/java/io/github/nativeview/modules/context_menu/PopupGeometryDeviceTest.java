@@ -20,6 +20,8 @@ import android.view.Gravity;
 import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.PopupMenu;
 import android.widget.PopupWindow;
@@ -315,6 +317,47 @@ public final class PopupGeometryDeviceTest {
         assertEquals("misaligned frames during 108 layouts", 0, jumps[0]);
     }
 
+    @Test public void tallFlippedSubmenuStaysInsideTheFrame() throws Exception {
+        mount(true, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.BOTTOM | Gravity.LEFT;
+            lp.bottomMargin = lp.leftMargin;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> anchor.getWindowVisibleDisplayFrame(frame));
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext());
+            popup = new PopupMenu(windows, anchor);
+            row = popup.getMenu().add("Loading…");
+            android.view.SubMenu more = popup.getMenu().addSubMenu(0, 1, 0, "More");
+            for (int i = 0; i < 8; i++) more.add(LONG_LABEL);
+            popup.show();
+        });
+        settle();
+        openChild();
+        answer(LONG_LABEL);
+        Rect parent = bounds(0), child = bounds(1);
+        String message = "parent=" + parent + " child=" + child + " frame=" + frame;
+        assertTrue(message, frame.contains(parent) && frame.contains(child));
+        assertTrue(message, child.height() > parent.height() / 2);
+        CountDownLatch done = new CountDownLatch(1);
+        int[] jumps = {0};
+        instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
+            int remaining = 108;
+            @Override public void run() {
+                if (!parent.equals(onScreen(0)) || !child.equals(onScreen(1))) jumps[0]++;
+                if (--remaining == 0) { done.countDown(); return; }
+                anchor.getRootView().requestLayout();
+                windows.lists.get(0).requestLayout();
+                anchor.postOnAnimation(this);
+            }
+        }));
+        assertTrue("frame samples", done.await(20, TimeUnit.SECONDS));
+        assertEquals("misaligned frames during 108 layouts " + message, 0, jumps[0]);
+    }
+
     @Test public void popupPanelIsNotTheApplicationWindowOrigin() throws Exception {
         mount(false, true);
         instrumentation.runOnMainSync(() -> {
@@ -336,6 +379,124 @@ public final class PopupGeometryDeviceTest {
             dialog.getWindow().setLayout(280, 300);
         });
         checkOffsetAnchor();
+    }
+
+    @Test public void movingDialogKeepsTheOpenMenuOnScreen() throws Exception {
+        mount(false, false);
+        placeDialog(40, 180);
+        settle();
+        show("Loading…");
+        answer("a".repeat(60));
+        Rect opened = bounds(0);
+        moveDialog(360);
+        Rect afterMove = bounds(0);
+        instrumentation.runOnMainSync(() -> windows.remeasure(anchor));
+        settle();
+        Rect live = bounds(0);
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        show("a".repeat(60));
+        Rect fresh = bounds(0);
+        String message = "opened=" + opened + " afterMove=" + afterMove + " live=" + live
+                + " fresh=" + fresh + " frame=" + frame + " dialog=" + dialogBounds();
+        assertTrue(message, frame.contains(afterMove));
+        assertTrue(message, frame.contains(live));
+        assertEquals(message, fresh.left, live.left);
+        assertEquals(message, fresh.width(), live.width());
+        assertEquals(message, fresh, live);
+    }
+
+    @Test public void movingPopupPanelKeepsTheOpenMenuOnScreen() throws Exception {
+        mount(false, true);
+        instrumentation.runOnMainSync(() -> {
+            View content = new View(anchor.getContext());
+            panel = new PopupWindow(content, 120, 100, false);
+            panel.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, 80, frame.centerY());
+            anchor = content;
+        });
+        settle();
+        show("Loading…");
+        answer("a".repeat(60));
+        instrumentation.runOnMainSync(() -> panel.update(360, frame.centerY() - 50, 120, 100));
+        settle();
+        Rect afterMove = bounds(0);
+        instrumentation.runOnMainSync(() -> windows.remeasure(anchor));
+        settle();
+        Rect live = bounds(0);
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        show("a".repeat(60));
+        Rect fresh = bounds(0);
+        String message = "afterMove=" + afterMove + " live=" + live + " fresh=" + fresh + " frame=" + frame;
+        assertTrue(message, frame.contains(afterMove));
+        assertTrue(message, frame.contains(live));
+        assertEquals(message, fresh, live);
+    }
+
+    @Test public void movingDialogHostingPopupPanelKeepsTheOpenMenuOnScreen() throws Exception {
+        mount(false, false);
+        placeDialog(40, 180);
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            View content = new View(anchor.getContext());
+            panel = new PopupWindow(content, 120, 80, false);
+            panel.showAtLocation(anchor, Gravity.TOP | Gravity.LEFT, 8, 8);
+            anchor = content;
+        });
+        settle();
+        show("Loading…");
+        answer("a".repeat(60));
+        moveDialog(360);
+        Rect afterMove = bounds(0);
+        instrumentation.runOnMainSync(() -> windows.remeasure(anchor));
+        settle();
+        Rect live = bounds(0);
+        instrumentation.runOnMainSync(() -> popup.dismiss());
+        settle();
+        show("a".repeat(60));
+        Rect fresh = bounds(0);
+        String message = "afterMove=" + afterMove + " live=" + live + " fresh=" + fresh
+                + " frame=" + frame + " dialog=" + dialogBounds();
+        assertTrue(message, frame.contains(afterMove));
+        assertTrue(message, frame.contains(live));
+        assertEquals(message, fresh, live);
+    }
+
+    private void placeDialog(int x, int y) {
+        scenario.onActivity(activity -> {
+            dialog = new Dialog(activity);
+            anchor = new View(dialog.getContext());
+            dialog.setContentView(anchor);
+            dialog.show();
+            Window window = dialog.getWindow();
+            window.setLayout(280, 300);
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.x = x;
+            lp.y = y;
+            window.setAttributes(lp);
+        });
+    }
+
+    private void moveDialog(int x) throws Exception {
+        instrumentation.runOnMainSync(() -> {
+            Window window = dialog.getWindow();
+            WindowManager.LayoutParams lp = window.getAttributes();
+            lp.x = x;
+            window.setAttributes(lp);
+        });
+        settle();
+    }
+
+    private Rect dialogBounds() {
+        Rect bounds = new Rect();
+        instrumentation.runOnMainSync(() -> {
+            View decor = dialog.getWindow().getDecorView();
+            int[] p = new int[2];
+            decor.getLocationOnScreen(p);
+            bounds.set(p[0], p[1], p[0] + decor.getWidth(), p[1] + decor.getHeight());
+        });
+        return bounds;
     }
 
     private void checkOffsetAnchor() throws Exception {

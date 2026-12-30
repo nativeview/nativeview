@@ -107,9 +107,8 @@ final class PopupContents {
                 int group = groupId;
                 if (!bind(row.getSubMenu(), it.children, depth + 1)) return -1;
                 groupId = group;
-            } else if (loading) {
-                unresolved.add(it.id);
-            } else {
+            } else if (loading) unresolved.add(it.id);
+            else {
                 actions.put(row, it);
                 // MenuBuilder closes a collapsible row only if invoke() or expandActionView()
                 // succeeds. Veto expansion and let the click listener decide on each invocation.

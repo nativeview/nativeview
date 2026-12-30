@@ -97,7 +97,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
         final int specRes = model.specResourceId();
         final boolean specChanged = !st.specLoaded || specRes != st.lastSpecRes
-                || (specRes != 0 && scene.isResourceDirty(specRes));
+                || specRes != 0 && scene.isResourceDirty(specRes);
         if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
@@ -108,7 +108,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
         final int defRes = model.deferredResourceId();
         final boolean deferredChanged = !st.defLoaded || defRes != st.lastDefRes
-                || (defRes != 0 && scene.isResourceDirty(defRes));
+                || defRes != 0 && scene.isResourceDirty(defRes);
         if (deferredChanged) {
             st.lastDefRes = defRes;
             st.defLoaded = true;
@@ -193,12 +193,10 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
             final View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId)
                     : surface == null ? null : surface.findNativeViewForNodeId(acc.nodeId);
             if (v == null || v == st.view || isAncestorOf(v, st.view) || views.contains(v)) continue;
-            float w = v.getWidth();
-            float h = v.getHeight();
+            float w = v.getWidth(), h = v.getHeight();
             if (!(w > 0f && h > 0f)) {
                 v.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-                w = v.getMeasuredWidth();
-                h = v.getMeasuredHeight();
+                w = v.getMeasuredWidth(); h = v.getMeasuredHeight();
             }
             valid.add(acc);
             views.add(v);

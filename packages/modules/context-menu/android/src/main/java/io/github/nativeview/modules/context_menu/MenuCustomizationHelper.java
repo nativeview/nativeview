@@ -41,38 +41,27 @@ final class MenuCustomizationHelper {
         int id = res.getIdentifier(iconName, "drawable", pkg);
         if (id == 0) {
             final String normalized = iconName.replace('.', '_').replace('-', '_');
-            if (!normalized.equals(iconName)) {
-                id = res.getIdentifier(normalized, "drawable", pkg);
-            }
+            if (!normalized.equals(iconName)) id = res.getIdentifier(normalized, "drawable", pkg);
         }
         return id != 0 ? context.getDrawable(id) : null;
     }
 
-    static void applyMenuItemIcon(
-            Context context,
-            MenuItem menuItem,
-            ContextMenuModel.MenuItem item,
+    static void applyMenuItemIcon(Context context, MenuItem menuItem, ContextMenuModel.MenuItem item,
             int destructiveArgb) {
         if (menuItem == null || item == null) return;
         if (menuItem.getIcon() != null) menuItem.setIcon(null);
         if (Build.VERSION.SDK_INT >= 26 && menuItem.getIconTintList() != null) menuItem.setIconTintList(null);
-        final Drawable icon = resolveDrawable(context, item.icon);
-        applyIconTint(menuItem, icon, item.iconColor, item.isDestructive(), destructiveArgb);
+        applyIconTint(menuItem, resolveDrawable(context, item.icon), item.iconColor, item.isDestructive(),
+                destructiveArgb);
     }
 
-    static void applyIconTint(
-            MenuItem menuItem,
-            Drawable icon,
-            Integer iconColorRgba,
-            boolean destructive,
+    static void applyIconTint(MenuItem menuItem, Drawable icon, Integer iconColorRgba, boolean destructive,
             int destructiveArgb) {
         if (menuItem == null) return;
         final Integer tintArgb = resolveIconTintArgb(iconColorRgba, destructive, destructiveArgb);
         if (icon != null) {
             final Drawable mutated = icon.mutate();
-            if (tintArgb != null) {
-                mutated.setTint(tintArgb);
-            }
+            if (tintArgb != null) mutated.setTint(tintArgb);
             menuItem.setIcon(mutated);
         } else if (tintArgb != null && menuItem.getIcon() != null) {
             menuItem.getIcon().mutate().setTint(tintArgb);
@@ -83,12 +72,8 @@ final class MenuCustomizationHelper {
         }
     }
 
-    static void startAccessoryTransition(
-            View target,
-            ContextMenuModel.MenuAccessory acc,
-            int resolvedEdge,
-            boolean rtl,
-            float density) {
+    static void startAccessoryTransition(View target, ContextMenuModel.MenuAccessory acc, int resolvedEdge,
+            boolean rtl, float density) {
         if (target == null || acc == null) return;
         target.animate().cancel();
         boolean skip = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_NONE;
@@ -101,11 +86,8 @@ final class MenuCustomizationHelper {
             else if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_TRAILING) x = rtl ? distance : -distance;
             else y = resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM ? -distance : distance;
         }
-        target.setAlpha(skip ? 1f : 0f);
-        target.setScaleX(scale);
-        target.setScaleY(scale);
-        target.setTranslationX(x);
-        target.setTranslationY(y);
+        target.setAlpha(skip ? 1f : 0f); target.setScaleX(scale); target.setScaleY(scale);
+        target.setTranslationX(x); target.setTranslationY(y);
         if (skip) return;
         target.animate().alpha(1f).scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
                 .setStartDelay(Math.max(0L, Math.min(acc.transitionDelayMs, ContextMenuModel.MAX_TRANSITION_DELAY_MS)))

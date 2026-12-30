@@ -34,8 +34,7 @@ public final class ContextMenuModel {
 
     public static final int SPEC_FLAG_HAS_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW;
     public static final int SPEC_FLAG_HAS_ACCESSORIES = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_ACCESSORIES;
-    public static final int SPEC_FLAG_HAS_PREVIEW_BG_COLOR =
-            NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
+    public static final int SPEC_FLAG_HAS_PREVIEW_BG_COLOR = NvContextMenuWirePolicy.CONTEXT_MENU_SPEC_FLAG_HAS_PREVIEW_BG_COLOR;
 
     public static final int ELEMENT_SIZE_DEFAULT = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SIZE_DEFAULT;
     public static final int ELEMENT_SIZE_SMALL = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SIZE_SMALL;
@@ -44,8 +43,7 @@ public final class ContextMenuModel {
 
     public static final int ICON_RENDERING_AUTOMATIC = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_AUTOMATIC;
     public static final int ICON_RENDERING_MONOCHROME = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_MONOCHROME;
-    public static final int ICON_RENDERING_HIERARCHICAL =
-            NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL;
+    public static final int ICON_RENDERING_HIERARCHICAL = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL;
     public static final int ICON_RENDERING_MULTICOLOR = NvContextMenuWirePolicy.CONTEXT_MENU_ICON_RENDERING_MULTICOLOR;
 
     public static final int ACCESSORY_LOCATION_PREVIEW = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW;
@@ -58,16 +56,12 @@ public final class ContextMenuModel {
     public static final int ACCESSORY_ALIGNMENT_START = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_START;
     public static final int ACCESSORY_ALIGNMENT_CENTER = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_CENTER;
     public static final int ACCESSORY_ALIGNMENT_END = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_END;
-    public static final int ACCESSORY_ALIGNMENT_STRETCH_TARGET =
-            NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET;
-    public static final int ACCESSORY_ALIGNMENT_STRETCH_SCREEN =
-            NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN;
-    public static final int ACCESSORY_TRANSITION_FADE_SCALE =
-            NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_FADE_SCALE;
+    public static final int ACCESSORY_ALIGNMENT_STRETCH_TARGET = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_TARGET;
+    public static final int ACCESSORY_ALIGNMENT_STRETCH_SCREEN = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_ALIGNMENT_STRETCH_SCREEN;
+    public static final int ACCESSORY_TRANSITION_FADE_SCALE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_FADE_SCALE;
     public static final int ACCESSORY_TRANSITION_NONE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_NONE;
     public static final int ACCESSORY_TRANSITION_FADE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_FADE;
-    public static final int ACCESSORY_TRANSITION_SLIDE =
-            NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE;
+    public static final int ACCESSORY_TRANSITION_SLIDE = NvContextMenuWirePolicy.CONTEXT_MENU_ACCESSORY_TRANSITION_SLIDE;
 
     public static final int KIND_ACTION = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_ACTION;
     public static final int KIND_SUBMENU = NvContextMenuWirePolicy.CONTEXT_MENU_ELEMENT_SUBMENU;
@@ -107,29 +101,12 @@ public final class ContextMenuModel {
         public final String icon;
         public final List<MenuItem> children;
 
-        public MenuItem(
-                int kind,
-                int id,
-                int flags,
-                int state,
-                int preferredElementSize,
-                Integer iconColor,
-                int iconRendering,
-                String title,
-                String subtitle,
-                String icon,
-                List<MenuItem> children) {
-            this.kind = kind;
-            this.id = id;
-            this.flags = flags;
-            this.state = state;
-            this.preferredElementSize = preferredElementSize;
-            this.iconColor = iconColor;
-            this.iconRendering = iconRendering;
-            this.title = title;
-            this.subtitle = subtitle;
-            this.icon = icon;
-            this.children = children;
+        public MenuItem(int kind, int id, int flags, int state, int preferredElementSize, Integer iconColor,
+                int iconRendering, String title, String subtitle, String icon, List<MenuItem> children) {
+            this.kind = kind; this.id = id; this.flags = flags; this.state = state;
+            this.preferredElementSize = preferredElementSize; this.iconColor = iconColor;
+            this.iconRendering = iconRendering; this.title = title; this.subtitle = subtitle;
+            this.icon = icon; this.children = children;
         }
 
         public boolean isDestructive() {
@@ -166,25 +143,11 @@ public final class ContextMenuModel {
         public final int transition;
         public final int transitionDelayMs;
 
-        public MenuAccessory(
-                int nodeId,
-                int location,
-                int edge,
-                int alignment,
-                float offsetX,
-                float offsetY,
-                boolean interactive,
-                int transition,
-                int transitionDelayMs) {
-            this.nodeId = nodeId;
-            this.location = location;
-            this.edge = edge;
-            this.alignment = alignment;
-            this.offsetX = offsetX;
-            this.offsetY = offsetY;
-            this.interactive = interactive;
-            this.transition = transition;
-            this.transitionDelayMs = transitionDelayMs;
+        public MenuAccessory(int nodeId, int location, int edge, int alignment, float offsetX, float offsetY,
+                boolean interactive, int transition, int transitionDelayMs) {
+            this.nodeId = nodeId; this.location = location; this.edge = edge; this.alignment = alignment;
+            this.offsetX = offsetX; this.offsetY = offsetY; this.interactive = interactive;
+            this.transition = transition; this.transitionDelayMs = transitionDelayMs;
         }
     }
 
@@ -198,46 +161,26 @@ public final class ContextMenuModel {
         public final int commitStyle;
         public final int sizeMode;
 
-        public PreviewConfig(
-                int customNodeId,
-                int targetNodeId,
-                float width,
-                float height,
-                float borderRadius,
-                Integer backgroundColor,
-                int commitStyle,
-                int sizeMode) {
-            this.customNodeId = customNodeId;
-            this.targetNodeId = targetNodeId;
-            this.width = width;
-            this.height = height;
-            this.borderRadius = borderRadius;
-            this.backgroundColor = backgroundColor;
-            this.commitStyle = commitStyle;
-            this.sizeMode = sizeMode;
+        public PreviewConfig(int customNodeId, int targetNodeId, float width, float height, float borderRadius,
+                Integer backgroundColor, int commitStyle, int sizeMode) {
+            this.customNodeId = customNodeId; this.targetNodeId = targetNodeId;
+            this.width = width; this.height = height; this.borderRadius = borderRadius;
+            this.backgroundColor = backgroundColor; this.commitStyle = commitStyle; this.sizeMode = sizeMode;
         }
     }
 
     public static final class Spec {
-        public static final Spec EMPTY =
-                new Spec("", Collections.emptyList(), null, Collections.emptyList(), ELEMENT_SIZE_DEFAULT);
+        public static final Spec EMPTY = new Spec("", Collections.emptyList(), null, Collections.emptyList(), ELEMENT_SIZE_DEFAULT);
         public final String title;
         public final List<MenuItem> items;
         public final PreviewConfig preview;
         public final List<MenuAccessory> accessories;
         public final int preferredElementSize;
 
-        public Spec(
-                String title,
-                List<MenuItem> items,
-                PreviewConfig preview,
-                List<MenuAccessory> accessories,
-                int preferredElementSize) {
-            this.title = title;
-            this.items = items;
-            this.preview = preview;
-            this.accessories = accessories;
-            this.preferredElementSize = preferredElementSize;
+        public Spec(String title, List<MenuItem> items, PreviewConfig preview,
+                List<MenuAccessory> accessories, int preferredElementSize) {
+            this.title = title; this.items = items; this.preview = preview;
+            this.accessories = accessories; this.preferredElementSize = preferredElementSize;
         }
     }
 
@@ -287,9 +230,7 @@ public final class ContextMenuModel {
         return label;
     }
 
-    public int dismissRevision() {
-        return dismissRevision;
-    }
+    public int dismissRevision() { return dismissRevision; }
 
     public static int destructiveRgba(boolean dark) {
         return (int) (dark
@@ -309,9 +250,7 @@ public final class ContextMenuModel {
     }
 
     public static Spec decodeSpec(ByteBuffer raw) {
-        if (raw == null || raw.remaining() < (SPEC_HEADER_WORDS + 2) * 4 || (raw.remaining() % 4) != 0) {
-            return null;
-        }
+        if (raw == null || raw.remaining() < (SPEC_HEADER_WORDS + 2) * 4 || (raw.remaining() % 4) != 0) return null;
         final ByteBuffer buf = raw.slice().order(ByteOrder.LITTLE_ENDIAN);
         final int totalWords = buf.remaining() / 4;
         if (buf.getInt(0) != WIRE_VERSION) return null;
