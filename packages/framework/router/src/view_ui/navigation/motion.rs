@@ -17,50 +17,37 @@ pub(super) struct Motion {
 
 type Pointer<'a, 'e> = EventCx<'a, ValidatedEvent<'e>>;
 
-/// Core hosts implicitly capture touch/pen to the hit node before dispatching
-/// Down. Only that original implicit capture may be released here. A mouse
-/// capture, a declarative capture owner, or a request by a child takes priority.
+/// Respect control capture, including requests made by a descendant earlier
+/// in this same dispatch. The initial touch/pen hit alone is not a claim.
 fn captured_elsewhere(cx: &Pointer<'_, '_>) -> bool {
-    use nativeview_tables::tables::{Interaction, PointerCaptureMode};
-
     let owner = cx.current_target();
-    let hit = cx.target();
-    if hit == owner || cx.has_pointer_capture(owner) {
+    if cx.has_pointer_capture(owner) {
         return false;
     }
-    let implicit = cx.event().is_capture()
-        && cx.event().interaction() == Some(InteractionEvent::PointerDown)
-        && cx
-            .pointer_key()
-            .is_some_and(|key| key.kind.captures_implicitly());
-    if cx.event().is_capture() && !implicit {
-        return true;
-    }
-
-    let mut node = hit;
-    while node != owner {
-        // Explicit re-capture of the hit by its own Down handler looks
-        // identical to implicit capture in the view's pending-target mirror.
-        // Leave those controls alone rather than stealing their drags.
-        if cx.has_pointer_capture(node)
-            && (!implicit
-                || node != hit
-                || cx.store().try_row::<Interaction>(node).is_some_and(|row| {
-                    row.capture_mode() == PointerCaptureMode::OnPrimaryDown
-                        || row.listeners().contains(InteractionEvent::PointerDown)
-                }))
-        {
+    let mut node = cx.target();
+    for _ in 0..nativeview_store::MAX_TREE_DEPTH {
+        if node == owner {
+            break;
+        }
+        if cx.has_explicit_pointer_capture(node) {
             return true;
         }
         let Some(parent) = cx.store().parent(node) else {
             break;
         };
-        if parent == node {
-            break;
-        }
         node = parent;
     }
     false
+}
+
+fn yield_implicit(cx: &mut Pointer<'_, '_>) {
+    let hit = cx.target();
+    if cx.event().is_capture()
+        && cx.has_pointer_capture(hit)
+        && !cx.has_explicit_pointer_capture(hit)
+    {
+        cx.release_pointer_capture(hit);
+    }
 }
 
 impl Motion {
@@ -180,16 +167,10 @@ impl Motion {
                 return;
             }
             let Some(width) = span(e.x()) else {
-                // A plain page may hit the pager itself. Yield its implicit
-                // capture too when the enclosing drawer reserved this edge.
-                if !bounded
-                    && cx.target() == cx.current_target()
-                    && e.is_capture()
-                    && cx
-                        .pointer_key()
-                        .is_some_and(|key| key.kind.captures_implicitly())
-                {
-                    cx.release_pointer_capture(cx.target());
+                // A pager or nested drawer can itself be the implicit hit
+                // inside an enclosing navigator's activation band.
+                if cx.target() == cx.current_target() {
+                    yield_implicit(cx);
                 }
                 return;
             };
@@ -197,11 +178,8 @@ impl Motion {
                 // Captured Move and Up go only to the owner (NO_BUBBLE). Let
                 // the core resume hit testing until horizontal slop is crossed,
                 // so a tap or a vertical scroll can still win the arena.
-                if e.is_capture()
-                    && cx.target() != cx.current_target()
-                    && cx.has_pointer_capture(cx.target())
-                {
-                    cx.release_pointer_capture(cx.target());
+                if cx.target() != cx.current_target() {
+                    yield_implicit(cx);
                 }
                 pressed.set(e.pointer_buttons() != 0);
                 if !bounded {

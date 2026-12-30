@@ -10,7 +10,7 @@ use nativeview_reactive::create_effect;
 use nativeview_router::prelude::*;
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Interaction, PointerCaptureMode};
-use nativeview_view::{Node, ReactiveSurface, Text, table_fn};
+use nativeview_view::{AnyView, LazyChildren, Node, ReactiveSurface, Text, table_fn};
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -31,12 +31,16 @@ struct Observations {
     child_capture: Cell<bool>,
     moves: Cell<usize>,
     taps: Cell<usize>,
+    downs: Cell<usize>,
 }
 
 #[derive(Clone, Copy, Debug)]
 enum Child {
     Static,
     Card,
+    PressListener,
+    Link,
+    BackRoot,
     Explicit,
     Declarative,
 }
@@ -45,61 +49,76 @@ fn setup(child: Child) -> (SurfaceRuntime, Rc<Observations>) {
     let log = Rc::new(Observations::default());
     let out = log.clone();
     let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let tabs = Tabs::new(
+            vec![
+                TabSpec::new(0, "books", Route::Books),
+                TabSpec::new(1, "notes", Route::Notes),
+            ],
+            0,
+            move |route| {
+                let drawer = try_use_drawer().expect("drawer");
+                let pager = try_use_tab_bar().expect("pager");
+                let selection = use_tab_navigator::<i32, Route>().active_tab_index_signal();
+                let state = out.clone();
+                create_effect(move || {
+                    state.reveal.set(drawer.progress());
+                    state.open.set(drawer.is_open());
+                    state.page.set(pager.progress());
+                    state.selection.set(selection.get());
+                });
+                let cap = out.clone();
+                let taps = out.clone();
+                let card = Node::new()
+                    .style(TypedStyle::new().width_pct(100.).height_pct(100.))
+                    .on_pointer(GotPointerCapture, move |cx| {
+                        cap.child_capture.set(cx.current_target() == cx.target());
+                    })
+                    .on_press(move |_| taps.taps.set(taps.taps.get() + 1))
+                    .child(Text(route.to_path()));
+                let moves = out.clone();
+                let downs = out.clone();
+                if matches!(child, Child::Link) {
+                    return AnyView::new(
+                        Link::new(Route::Notes, Text("Read notes"))
+                            .prefetch_strategy(PrefetchStrategy::PointerDown)
+                            .style(TypedStyle::new().width_pct(100.).height_pct(100.)),
+                    );
+                }
+                AnyView::new(match child {
+                    Child::PressListener => card
+                        .on_pointer(PointerDown, move |_| downs.downs.set(downs.downs.get() + 1)),
+                    Child::Static | Child::BackRoot => Node::new()
+                        .style(TypedStyle::new().width_pct(100.).height_pct(100.))
+                        .child(Text("Plain content")),
+                    Child::Card | Child::Link => card,
+                    Child::Explicit | Child::Declarative => {
+                        let control = if matches!(child, Child::Explicit) {
+                            card.on_pointer(PointerDown, |cx| {
+                                cx.set_pointer_capture(cx.current_target());
+                            })
+                        } else {
+                            card.with(table_fn(|tx, id| {
+                                tx.edit::<Interaction>(id)
+                                    .capture_mode(PointerCaptureMode::OnPrimaryDown);
+                            }))
+                        };
+                        control.on_pointer(PointerMove, move |cx| {
+                            if cx.has_pointer_capture(cx.current_target()) {
+                                moves.moves.set(moves.moves.get() + 1);
+                            }
+                        })
+                    }
+                })
+            },
+        );
+        let tabs = if matches!(child, Child::BackRoot) {
+            tabs.with_edge_swipe_back(EdgeSwipeConfig::default())
+        } else {
+            tabs
+        };
         DrawerNavigator::new(
             Text("Library"),
-            Tabs::new(
-                vec![
-                    TabSpec::new(0, "books", Route::Books),
-                    TabSpec::new(1, "notes", Route::Notes),
-                ],
-                0,
-                move |route| {
-                    let drawer = try_use_drawer().expect("drawer");
-                    let pager = try_use_tab_bar().expect("pager");
-                    let selection = use_tab_navigator::<i32, Route>().active_tab_index_signal();
-                    let state = out.clone();
-                    create_effect(move || {
-                        state.reveal.set(drawer.progress());
-                        state.open.set(drawer.is_open());
-                        state.page.set(pager.progress());
-                        state.selection.set(selection.get());
-                    });
-                    let cap = out.clone();
-                    let taps = out.clone();
-                    let card = Node::new()
-                        .style(TypedStyle::new().width_pct(100.).height_pct(100.))
-                        .on_pointer(GotPointerCapture, move |cx| {
-                            cap.child_capture.set(cx.current_target() == cx.target());
-                        })
-                        .on_press(move |_| taps.taps.set(taps.taps.get() + 1))
-                        .child(Text(route.to_path()));
-                    let moves = out.clone();
-                    match child {
-                        Child::Static => Node::new()
-                            .style(TypedStyle::new().width_pct(100.).height_pct(100.))
-                            .child(Text("Plain content")),
-                        Child::Card => card,
-                        Child::Explicit | Child::Declarative => {
-                            let control = if matches!(child, Child::Explicit) {
-                                card.on_pointer(PointerDown, |cx| {
-                                    cx.set_pointer_capture(cx.current_target());
-                                })
-                            } else {
-                                card.with(table_fn(|tx, id| {
-                                    tx.edit::<Interaction>(id)
-                                        .capture_mode(PointerCaptureMode::OnPrimaryDown);
-                                }))
-                            };
-                            control.on_pointer(PointerMove, move |cx| {
-                                if cx.has_pointer_capture(cx.current_target()) {
-                                    moves.moves.set(moves.moves.get() + 1);
-                                }
-                            })
-                        }
-                    }
-                },
-            )
-            .child(
+            tabs.child(
                 TopTabNavigator::<i32, Route>::new()
                     .swipe(EdgeSwipeConfig::new().reduced_motion(true)),
             ),
@@ -107,6 +126,10 @@ fn setup(child: Child) -> (SurfaceRuntime, Rc<Observations>) {
         .drawer_width_px(250.)
         .reduced_motion(true)
     });
+    (runtime(surface), log)
+}
+
+fn runtime(surface: ReactiveSurface) -> SurfaceRuntime {
     let mut rt = RuntimeBuilder::new()
         .viewport(Viewport {
             width: 400.,
@@ -116,7 +139,7 @@ fn setup(child: Child) -> (SurfaceRuntime, Rc<Observations>) {
         .app(Box::new(ReactiveRuntimeApp::new(surface)))
         .build();
     rt.tick(0.).expect("initial layout");
-    (rt, log)
+    rt
 }
 
 fn send(rt: &mut SurfaceRuntime, device: u8, kind: InteractionEvent, x: f32, time: u64) {
@@ -276,5 +299,85 @@ fn an_empty_pager_hit_yields_to_the_drawer_band() {
         send(&mut rt, device, PointerUp, 150., 310_100);
         assert!(log.open.get());
         assert_eq!(log.selection.get(), 0);
+    }
+}
+
+fn swipe_over(child: Child) {
+    for device in [NV_POINTER_TYPE_TOUCH, NV_POINTER_TYPE_PEN] {
+        for (start, end, drawer) in [(300., 100., false), (10., 135., true)] {
+            let (mut rt, log) = setup(child);
+            send(&mut rt, device, PointerDown, start, 100);
+            if matches!(child, Child::PressListener) {
+                assert_eq!(log.downs.get(), 1, "the child must see the actual down");
+                assert!(log.child_capture.get());
+            }
+            send(&mut rt, device, PointerMove, end, 300_100);
+            let progress = if drawer {
+                log.reveal.get()
+            } else {
+                log.page.get()
+            };
+            assert_eq!(progress, 0.5, "{child:?}, device {device}, drawer={drawer}");
+            send(&mut rt, device, PointerUp, end, 315_100);
+            assert_eq!(log.selection.get(), u32::from(!drawer));
+            assert_eq!(log.open.get(), drawer);
+            assert_eq!(log.taps.get(), 0);
+        }
+    }
+}
+
+#[test]
+fn raw_touch_and_pen_over_links_reach_pager_and_drawer() {
+    swipe_over(Child::Link);
+}
+
+#[test]
+fn raw_touch_and_pen_over_passive_down_listeners_reach_pager_and_drawer() {
+    swipe_over(Child::PressListener);
+}
+
+#[test]
+fn raw_touch_and_pen_at_stack_root_yield_to_pager_and_drawer() {
+    swipe_over(Child::BackRoot);
+}
+
+#[test]
+fn nested_drawers_yield_implicit_capture_to_the_correct_edge() {
+    for device in [NV_POINTER_TYPE_TOUCH, NV_POINTER_TYPE_PEN] {
+        for (start, end, leading) in [(10., 135., true), (390., 265., false)] {
+            let seen = Rc::new(Cell::new((0., 0.)));
+            let state = seen.clone();
+            let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+                DrawerNavigator::new(
+                    Text("Left"),
+                    LazyChildren::new(move || {
+                        let outer = try_use_drawer().expect("leading drawer");
+                        let state = state.clone();
+                        DrawerNavigator::new(
+                            Text("Right"),
+                            LazyChildren::new(move || {
+                                let inner = try_use_drawer().expect("trailing drawer");
+                                let state = state.clone();
+                                create_effect(move || {
+                                    state.set((outer.progress(), inner.progress()))
+                                });
+                                Text("Plain content")
+                            }),
+                        )
+                        .drawer_width_px(250.)
+                        .edge(DrawerEdge::Trailing)
+                        .reduced_motion(true)
+                    }),
+                )
+                .drawer_width_px(250.)
+                .reduced_motion(true)
+            });
+            let mut rt = runtime(surface);
+            send(&mut rt, device, PointerDown, start, 100);
+            send(&mut rt, device, PointerMove, end, 300_100);
+            assert_eq!(seen.get(), if leading { (0.5, 0.) } else { (0., 0.5) });
+            send(&mut rt, device, PointerUp, end, 315_100);
+            assert_eq!(seen.get(), if leading { (1., 0.) } else { (0., 1.) });
+        }
     }
 }

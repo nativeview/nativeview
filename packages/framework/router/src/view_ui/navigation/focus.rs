@@ -5,7 +5,7 @@ use nativeview_reactive::{
     ScopeId, create_child_scope, current_scope_id, in_scope, is_scope_active, provide_context,
     try_use_context,
 };
-use nativeview_store::{NodeId, NodeStore, Transaction};
+use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore, Transaction};
 use nativeview_tables::tables::{Accessibility, AriaRole, FocusRequestToken, Interaction, Scroll};
 use nativeview_view::{
     AnyView, ChildTarget, Modifier, MountCx, Node, TypedEventModifier, View, table_effect,
@@ -51,6 +51,26 @@ fn can_focus(store: &NodeStore, node: NodeId) -> bool {
         .is_some_and(|a| a.role() == Some(AriaRole::Button))
 }
 
+impl DrawerController {
+    /// Observe the focus of a control created later by a `Show` or `Match`.
+    /// Attach with `.with(drawer.focus_source())` when building the lazy child.
+    /// The drawer and routed screens already observe their initial controls.
+    pub fn focus_source(self) -> impl Modifier {
+        let origin = try_use_context::<FocusOrigin>();
+        let scope = current_scope_id();
+        TypedEventModifier::<Interaction> {
+            event: InteractionEvent::Focus,
+            listener: Rc::new(move |cx| {
+                if let Some(origin) = &origin
+                    && !self.can_handle_back()
+                {
+                    origin.0.set(Some((scope, cx.target())));
+                }
+            }),
+        }
+    }
+}
+
 impl FocusOrigin {
     fn observe(&self, cx: &mut MountCx<'_>, mount: impl FnOnce(&mut MountCx<'_>)) {
         let last = self.0.clone();
@@ -70,13 +90,23 @@ impl FocusOrigin {
 
     fn target(&self, store: &NodeStore) -> Option<NodeId> {
         let (scope, node) = self.0.get()?;
-        (is_scope_active(scope)
-            && store.is_live(node)
-            && store.is_connected(node)
-            && store
-                .try_row::<Interaction>(node)
-                .is_some_and(|r| !r.disabled() && !r.inert()))
-        .then_some(node)
+        if !is_scope_active(scope) || !store.is_connected(node) || !can_focus(store, node) {
+            return None;
+        }
+        let mut current = node;
+        for _ in 0..MAX_TREE_DEPTH {
+            if store
+                .try_row::<Interaction>(current)
+                .is_some_and(|row| row.disabled() || row.inert())
+            {
+                return None;
+            }
+            if current == NodeId::ROOT {
+                return Some(node);
+            }
+            current = store.parent(current)?;
+        }
+        None
     }
 }
 
