@@ -29,6 +29,7 @@ struct ResolvedTextInputHints {
   ResolvedReturnKey return_key{ResolvedReturnKey::Done};
   ResolvedAutocap autocap{ResolvedAutocap::Sentences};
   ResolvedAutocorrect autocorrect{ResolvedAutocorrect::Default};
+  bool checks_spelling{true};
   bool suppress_inline_prediction{false};
 };
 
