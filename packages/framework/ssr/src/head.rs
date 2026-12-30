@@ -2,37 +2,14 @@
 //! builders on [`SsrPageOptions`], backed directly by [`DocumentHead`].
 
 use crate::{DocumentHead, SsrError, SsrPageOptions};
-use nativeview_backend_web::is_safe_web_url;
-
-// Resource URLs are a subset of navigable URLs. Only image links accept the
-// raster data URLs checked by the web backend.
-fn resource_url(raw: &str, image: bool) -> bool {
-    let url = raw.trim();
-    if raw.chars().any(char::is_control) || url.contains('\\') || !is_safe_web_url(url) {
-        return false;
-    }
-    let first = url.split(['/', '?', '#']).next().unwrap_or_default();
-    let Some((scheme, _)) = first.split_once(':') else {
-        return true;
-    };
-    if image && scheme.eq_ignore_ascii_case("data") {
-        return true;
-    }
-    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-        return false;
-    }
-    url.split_once("://").is_some_and(|(_, rest)| {
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        !authority.is_empty() && !authority.chars().any(char::is_whitespace)
-    })
-}
+use nativeview_backend_web::sanitize::is_safe_resource_url;
 
 fn optional_resource_url(raw: &str) -> bool {
     if raw.chars().any(char::is_control) {
         return false;
     }
     let trimmed = raw.trim();
-    trimmed.is_empty() || resource_url(trimmed, false)
+    trimmed.is_empty() || is_safe_resource_url(trimmed, false)
 }
 
 // CSP3 base64-value permits the standard and URL-safe alphabets and up to two
@@ -76,22 +53,22 @@ impl SsrPageOptions {
         if self
             .font_preloads
             .iter()
-            .any(|font| !resource_url(&font.href, false) || font.mime.chars().any(char::is_control))
+            .any(|font| !is_safe_resource_url(&font.href, false) || font.mime.chars().any(char::is_control))
         {
             return Err(SsrError::Render("invalid document resource URL".into()));
         }
         if let Some(plan) = &self.boot_plan {
             let invalid_island = plan.islands.iter().any(|island| {
-                !resource_url(&island.js_path, false)
+                !is_safe_resource_url(&island.js_path, false)
                     || island
                         .wasm_path
                         .as_deref()
-                        .is_some_and(|wasm| !resource_url(wasm, false))
+                        .is_some_and(|wasm| !is_safe_resource_url(wasm, false))
             });
             let invalid_resolved = plan
                 .island_head_link_entries()
                 .into_iter()
-                .any(|(href, _, _)| !resource_url(&href, false));
+                .any(|(href, _, _)| !is_safe_resource_url(&href, false));
             if invalid_island || invalid_resolved {
                 return Err(SsrError::Render("invalid document resource URL".into()));
             }
@@ -102,17 +79,14 @@ impl SsrPageOptions {
     pub(crate) fn favicon_href(&self) -> Option<String> {
         self.favicon
             .as_ref()
-            .filter(|url| resource_url(url, true))
+            .filter(|url| is_safe_resource_url(url, true))
             .cloned()
     }
 
     /// Sets `<link rel="canonical" href="...">` (invalidates any cached SSG bytes).
     pub fn with_canonical(mut self, url: impl Into<String>) -> Self {
         self.generated = None;
-        let url = url.into();
-        if resource_url(&url, false) {
-            self.head = self.head.canonical(url);
-        }
+        self.head = self.head.canonical(url);
         self
     }
 
@@ -190,10 +164,7 @@ impl SsrPageOptions {
     /// Appends `<link rel="apple-touch-icon" href="...">`.
     pub fn with_apple_touch_icon(mut self, url: impl Into<String>) -> Self {
         self.generated = None;
-        let url = url.into();
-        if resource_url(&url, false) {
-            self.head = self.head.apple_touch_icon(url);
-        }
+        self.head = self.head.apple_touch_icon(url);
         self
     }
 
@@ -219,10 +190,7 @@ impl SsrPageOptions {
     /// Appends `<link rel="manifest" href="...">`.
     pub fn with_manifest(mut self, url: impl Into<String>) -> Self {
         self.generated = None;
-        let url = url.into();
-        if resource_url(&url, false) {
-            self.head = self.head.manifest(url);
-        }
+        self.head = self.head.manifest(url);
         self
     }
 

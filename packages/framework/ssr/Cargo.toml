@@ -16,8 +16,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = ["hyper"]
-hyper = ["dep:nativeview-http-hyper", "dep:tokio"]
-wasip2 = ["dep:nativeview-http-wasip2"]
+hyper = ["dep:nativeview-http-hyper", "dep:nativeview-query-view", "dep:tokio"]
+wasip2 = ["dep:nativeview-http-wasip2", "dep:nativeview-query-view"]
 
 [dependencies]
 nativeview-server = { workspace = true }
@@ -31,7 +31,7 @@ nativeview-view = { version = "=0.2.0", path = "../../core/view", default-featur
 nativeview-web-html = { workspace = true }
 nativeview-backend-web = { workspace = true, features = ["ssr"] }
 nativeview-query = { workspace = true }
-nativeview-query-view = { workspace = true }
+nativeview-query-view = { workspace = true, optional = true }
 nativeview-web-delivery = { workspace = true }
 nativeview-http-hyper = { workspace = true, optional = true }
 nativeview-http-wasip2 = { workspace = true, optional = true }
@@ -40,6 +40,9 @@ bytes = { workspace = true }
 getrandom = { workspace = true }
 http = { workspace = true }
 tokio = { workspace = true, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { workspace = true, features = ["wasm_js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

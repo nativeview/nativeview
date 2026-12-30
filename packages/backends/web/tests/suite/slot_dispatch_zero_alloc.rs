@@ -439,6 +439,31 @@ fn is_safe_web_url_is_zero_alloc_on_normal_urls() {
 }
 
 #[test]
+fn is_safe_resource_url_is_zero_alloc() {
+    use nativeview_backend_web::sanitize::is_safe_resource_url;
+
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (_, allocs) = count_allocs(|| {
+        assert!(is_safe_resource_url(black_box("https://example.com/docs"), false));
+        assert!(is_safe_resource_url(black_box("http://[::1]:8080/a"), false));
+        assert!(is_safe_resource_url(black_box("  /docs/start?q=a:b  "), false));
+        assert!(is_safe_resource_url(black_box("data:image/png;base64,AAAA"), true));
+        assert!(!is_safe_resource_url(black_box("data:image/png;base64,AAAA"), false));
+        assert!(!is_safe_resource_url(black_box("data:image/svg+xml,<svg>"), true));
+        assert!(!is_safe_resource_url(black_box("//evil.example/a"), false));
+        assert!(!is_safe_resource_url(black_box("\t//evil.example/a"), false));
+        assert!(!is_safe_resource_url(black_box("https://"), false));
+        assert!(!is_safe_resource_url(black_box("https://user@"), false));
+        assert!(!is_safe_resource_url(black_box("https://exa mple.com"), false));
+        assert!(!is_safe_resource_url(black_box("javascript:alert(1)"), false));
+        assert!(!is_safe_resource_url(black_box("java\tscript:alert(1)"), false));
+        assert!(!is_safe_resource_url(black_box("/bad\u{0085}path"), false));
+        assert!(!is_safe_resource_url(black_box("   "), false));
+    });
+    assert_eq!(allocs, 0, "is_safe_resource_url must perform 0 heap allocations on all inputs");
+}
+
+#[test]
 fn web_registry_tracked_events_mask_registers_replaces_and_updates_dynamically() {
     struct EventTrackedSys(TableSlot, u8);
     impl WebTableSystem for EventTrackedSys {

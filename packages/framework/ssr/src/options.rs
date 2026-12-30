@@ -11,9 +11,7 @@ use nativeview_web_delivery::boot_plan::{
     SoftNavigationPolicy, SpeculationPolicy, WebBootPlan, WebHydrationMode,
 };
 use nativeview_web_delivery::font::FontPreload;
-use nativeview_web_delivery::manifest::{
-    AssetManifest, contains_header_control_chars, resolve_asset_url,
-};
+use nativeview_web_delivery::manifest::{AssetManifest, resolve_asset_url};
 
 /// Default hard ceiling for the entire streaming SSR response (5 seconds).
 pub const DEFAULT_TOTAL_DEADLINE: Duration = Duration::from_secs(5);
@@ -289,9 +287,8 @@ impl SsrPageOptions {
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
         self.generated = None;
         let raw = href.into();
-        let trimmed = raw.trim();
-        self.favicon = (!trimmed.is_empty() && !contains_header_control_chars(trimmed))
-            .then(|| trimmed.to_owned());
+        self.favicon = nativeview_backend_web::sanitize::is_safe_resource_url(&raw, true)
+            .then(|| raw.trim().to_owned());
         if let Some(ref mut plan) = self.boot_plan {
             plan.favicon = self.favicon.clone();
             self.favicon = plan.resolved_favicon_href();

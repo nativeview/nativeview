@@ -330,3 +330,150 @@ fn ssr_document_emits_directional_and_reduced_motion_view_transition_rules() {
     assert!(!disabled.contains("@view-transition"));
     assert!(!disabled.contains("<script data-nv-vt>"));
 }
+
+#[test]
+fn document_head_link_directly_rejects_protocol_relative_empty_authority_and_unsafe_urls() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    for bad in [
+        "",
+        "   ",
+        "//evil.example/a",
+        "///evil",
+        "\t//evil.example",
+        "  //evil.example/a",
+        "/\\evil.example/a",
+        "\\evil.example/a",
+        "https://a.example\\@evil.example",
+        "https://",
+        "http://",
+        "https:///path",
+        "https://?q=1",
+        "https://#frag",
+        "https://exa mple.com",
+        "https://user@",
+        "https://user@/path",
+        "https://user@:8080/path",
+        "https://:8080/path",
+        "https://[]/path",
+        "https://[::1]junk/path",
+        "https://example.com:+80/path",
+        "https://example.com:99999/path",
+        "https://example.com:/path",
+        "http:example.com",
+        "https:/example.com",
+        "javascript:alert(1)",
+        " JAVASCRIPT:alert(1)",
+        "vbscript:msgbox(1)",
+        "data:text/html,<script>",
+        "data:image/png;base64,AAAA",
+        "data:image/svg+xml,<svg/>",
+        "file:///etc/passwd",
+        "mailto:hi@example.com",
+        "tel:+15551234567",
+        "blob:https://example.com/id",
+        "ftp://example.com/a",
+        "\r\n/ok",
+        "/ok\r\n",
+        "\t/ok",
+        "/ok\t",
+        "/bad\x00path",
+        "/bad\u{0085}path",
+        "/bad\u{009F}path",
+        "\u{007F}/ok",
+    ] {
+        let head = DocumentHead::default()
+            .canonical(bad)
+            .apple_touch_icon(bad)
+            .manifest(bad);
+        let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default().with_head(head.clone()));
+        let mut streamed = String::new();
+        write_document_head(
+            &StreamingDocumentOptions::default().with_head(head),
+            "",
+            None,
+            &mut streamed,
+        );
+        for html in [&doc, &streamed] {
+            assert!(!html.contains("rel=\"canonical\""), "canonical accepted {bad:?}: {html}");
+            assert!(!html.contains("rel=\"apple-touch-icon\""), "apple-touch-icon accepted {bad:?}: {html}");
+            assert!(!html.contains("rel=\"manifest\""), "manifest accepted {bad:?}: {html}");
+        }
+    }
+
+    let ok_head = DocumentHead::default()
+        .canonical("  https://docs.example.com:8443/guide?a=1&b=2  ")
+        .apple_touch_icon("http://[::1]:8080/icons/touch.png")
+        .manifest("/a/b:c?q=foo:bar#top");
+    let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default().with_head(ok_head));
+    assert!(doc.contains(r#"<link rel="canonical" href="https://docs.example.com:8443/guide?a=1&amp;b=2">"#), "{doc}");
+    assert!(doc.contains(r#"<link rel="apple-touch-icon" href="http://[::1]:8080/icons/touch.png">"#), "{doc}");
+    assert!(doc.contains(r#"<link rel="manifest" href="/a/b:c?q=foo:bar#top">"#), "{doc}");
+}
+
+#[test]
+fn document_and_streaming_favicon_helpers_enforce_resource_url_policy() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    for bad in [
+        "",
+        "   ",
+        "javascript:alert(1)",
+        "//evil.example/icon.ico",
+        "///evil/icon.ico",
+        "\t//evil.example/icon.ico",
+        "/\\evil.example/icon.ico",
+        "https://",
+        "https://user@",
+        "https://exa mple.com/icon.ico",
+        "data:text/html,<script>",
+        "data:image/svg+xml,<svg onload=alert(1)>",
+        "file:///etc/passwd",
+        "mailto:a@b.com",
+        "\r\n/icon.png",
+        "/icon.png\r\n",
+        "/icon\u{0085}.png",
+    ] {
+        let doc_builder = web.render_ssr_document(&store, &SsrDocumentOptions::default().with_favicon(bad));
+        let doc_direct_opts = SsrDocumentOptions {
+            favicon: Some(bad.to_owned()),
+            ..Default::default()
+        };
+        let doc_direct = web.render_ssr_document(&store, &doc_direct_opts);
+
+        let mut stream_builder = String::new();
+        write_document_head(&StreamingDocumentOptions::default().with_favicon(bad), "", None, &mut stream_builder);
+        let stream_direct_opts = StreamingDocumentOptions {
+            favicon: Some(bad.to_owned()),
+            ..Default::default()
+        };
+        let mut stream_direct = String::new();
+        write_document_head(&stream_direct_opts, "", None, &mut stream_direct);
+
+        let ssg_builder = web.render_ssg_app_document(&store, &WebSsgDocumentOptions::default().with_favicon(bad));
+        let ssg_direct = web.render_ssg_app_document(
+            &store,
+            &WebSsgDocumentOptions {
+                favicon: Some(bad.to_owned()),
+                ..Default::default()
+            },
+        );
+
+        for html in [&doc_builder, &doc_direct, &stream_builder, &stream_direct, &ssg_builder, &ssg_direct] {
+            assert!(!html.contains("rel=\"icon\""), "favicon accepted {bad:?}: {html}");
+        }
+    }
+
+    for (raw, expected_href) in [
+        ("  /assets/favicon.svg?v=2  ", "/assets/favicon.svg?v=2"),
+        ("https://cdn.example/icon.png", "https://cdn.example/icon.png"),
+        ("data:image/png;base64,iVBORw0KGgo=", "data:image/png;base64,iVBORw0KGgo="),
+        ("data:image/webp;base64,AAAA", "data:image/webp;base64,AAAA"),
+    ] {
+        let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default().with_favicon(raw));
+        let needle = format!(r#"href="{expected_href}""#);
+        assert!(doc.contains("rel=\"icon\"") && doc.contains(&needle), "valid favicon {raw:?} rejected: {doc}");
+    }
+}

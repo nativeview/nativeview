@@ -439,36 +439,66 @@ fn render_sitemap_xml_and_render_robots_txt_escape_and_validate() {
 fn head_link_builders_reject_protocol_relative_empty_authority_and_control_urls() {
     for bad in [
         "//evil.example/x",
+        "///evil/x",
+        "\t//evil.example/x",
         "/\\evil.example/x",
         "\\evil.example/x",
         "https://",
         "http://",
         "https:///path",
+        "https://?q=1",
+        "https://#frag",
         "https://bad host/path",
+        "https://user@",
+        "https://user@/path",
+        "https://user@:8080/path",
+        "https://:8080/path",
         "\r\n/ok",
         "/ok\r\n",
         "/bad\x00path",
+        "/bad\u{0085}path",
+        "/bad\u{009F}path",
         "javascript:alert(1)",
+        "vbscript:msgbox(1)",
+        "file:///etc/passwd",
+        "mailto:hi@example.com",
+        "blob:https://example.com/id",
+        "ftp://example.com/x",
+        "data:text/html,<script>",
     ] {
         let page = SsrPageOptions::new("Safe", WebBackend::new)
             .with_canonical(bad)
             .with_manifest(bad)
-            .with_apple_touch_icon(bad);
-        let html = ReactiveSsr::render_to_string(&page, || Text("ok")).expect("render");
-        assert!(!html.contains("rel=\"canonical\""), "canonical accepted {bad:?}: {html}");
-        assert!(!html.contains("rel=\"manifest\""), "manifest accepted {bad:?}: {html}");
-        assert!(
-            !html.contains("rel=\"apple-touch-icon\""),
-            "apple-touch-icon accepted {bad:?}: {html}"
-        );
+            .with_apple_touch_icon(bad)
+            .with_favicon(bad);
+        let direct_head = HeadMeta::default()
+            .canonical(bad)
+            .manifest(bad)
+            .apple_touch_icon(bad);
+        let direct_page = SsrPageOptions::new("Direct", WebBackend::new).with_head(direct_head);
+
+        for html in [
+            ReactiveSsr::render_to_string(&page, || Text("ok")).expect("render"),
+            ReactiveSsr::render_to_string(&direct_page, || Text("ok")).expect("render direct"),
+        ] {
+            assert!(!html.contains("rel=\"canonical\""), "canonical accepted {bad:?}: {html}");
+            assert!(!html.contains("rel=\"manifest\""), "manifest accepted {bad:?}: {html}");
+            assert!(
+                !html.contains("rel=\"apple-touch-icon\""),
+                "apple-touch-icon accepted {bad:?}: {html}"
+            );
+            assert!(!html.contains("rel=\"icon\""), "favicon accepted {bad:?}: {html}");
+        }
     }
 
     let ok = SsrPageOptions::new("Valid", WebBackend::new)
         .with_canonical("https://docs.example/page")
         .with_manifest("/site.webmanifest")
-        .with_apple_touch_icon("/apple-touch-icon.png");
+        .with_apple_touch_icon("/apple-touch-icon.png")
+        .with_favicon("data:image/png;base64,AAAA");
     let html = ReactiveSsr::render_to_string(&ok, || Text("ok")).expect("render");
     assert!(html.contains(r#"<link rel="canonical" href="https://docs.example/page">"#));
     assert!(html.contains(r#"<link rel="manifest" href="/site.webmanifest">"#));
     assert!(html.contains(r#"<link rel="apple-touch-icon" href="/apple-touch-icon.png">"#));
+    assert!(html.contains(r#"<link rel="icon" href="data:image/png;base64,AAAA">"#));
 }

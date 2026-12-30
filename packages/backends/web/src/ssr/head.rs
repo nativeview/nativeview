@@ -1,5 +1,6 @@
 //! Shared typed metadata for buffered and streaming documents.
 use crate::html::{push_attr_escaped, write_attr};
+use crate::sanitize::is_safe_resource_url;
 
 /// Add this exact source expression to CSP script-src when using hash-based theme hydration.
 pub const THEME_SCRIPT_CSP: &str = "'sha256-di8qCrBGyFSNqUzV6lokCfqr8RvdBbu9tl83IIcC9dM='";
@@ -22,21 +23,10 @@ pub struct DocumentHead {
 impl DocumentHead {
     fn link(mut self, rel: &'static str, url: impl Into<String>) -> Self {
         let url = url.into();
-        let raw = url.trim();
-        if !raw.is_empty()
-            && !raw.chars().any(char::is_control)
-            && !raw.contains('\\')
-            && (!raw
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or("")
-                .contains(':')
-                || ["https://", "http://"].iter().any(|prefix| {
-                    raw.get(..prefix.len())
-                        .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
-                }))
-        {
-            self.items.push(Item::Link(rel, raw.into()));
+        if is_safe_resource_url(&url, false) {
+            let trimmed = url.trim();
+            let value = if trimmed.len() == url.len() { url } else { trimmed.to_owned() };
+            self.items.push(Item::Link(rel, value));
         }
         self
     }
@@ -166,15 +156,17 @@ impl DocumentHead {
 
 pub(crate) fn sanitize_favicon_href(href: impl Into<String>) -> Option<String> {
     let raw = href.into();
+    if !is_safe_resource_url(&raw, true) {
+        return None;
+    }
     let trimmed = raw.trim();
-    (!trimmed.is_empty() && !trimmed.bytes().any(|b| b.is_ascii_control()))
-        .then(|| trimmed.to_owned())
+    Some(if trimmed.len() == raw.len() { raw } else { trimmed.to_owned() })
 }
 
 pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> bool {
     let Some(href) = favicon
+        .filter(|s| is_safe_resource_url(s, true))
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.bytes().any(|b| b.is_ascii_control()))
     else {
         return false;
     };
