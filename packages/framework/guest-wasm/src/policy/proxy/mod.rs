@@ -3,7 +3,6 @@
 //!
 //! One guest holds at most 64 routes (8 of them video players with a source), 64 MiB of
 //! video snapshots and 64 concurrent connection workers across all of its routes.
-#[cfg(unix)]
 mod accept;
 mod media;
 mod mp4;
@@ -75,6 +74,10 @@ struct State {
     target: Target,
     policy: SsrfPolicy,
     stopped: Arc<AtomicBool>,
+    // Keep a reader alive through the wake write even if the accept thread
+    // already exited. The embedding host may use the default SIGPIPE action.
+    #[cfg(unix)]
+    stop_reader: io::PipeReader,
     clients: Sockets,
     upstreams: Sockets,
     dev: Option<ParsedUrl>,
@@ -103,19 +106,24 @@ impl Drop for Listener {
                 let _ = socket.shutdown(Shutdown::Both);
             }
         }
-        // A loopback connect can time out under load. Wake poll by closing its
-        // private pipe so the port is released even when no new client can dial it.
         #[cfg(unix)]
-        drop(self.stop_accept.take());
-        // Other targets still use blocking accept. Never join a blocked thread if
-        // the connection needed to wake it failed.
-        #[cfg(not(unix))]
-        if !(0..3).any(|_| {
-            TcpStream::connect_timeout(&self.addr, Duration::from_millis(100)).is_ok()
-        }) {
-            return;
+        if let Some(mut writer) = self.stop_accept.take() {
+            // A concurrent fork on Apple can inherit the writer before CLOEXEC
+            // is set, delaying EOF. write_all retries EINTR. A full pipe already
+            // wakes poll and a broken pipe has no waiter left to wake.
+            let _ = writer.write_all(&[1]);
         }
         if let Some(worker) = self.worker.take() {
+            // A retry can park if even the stop-pipe poll ran out of resources.
+            worker.thread().unpark();
+            #[cfg(not(unix))]
+            // A blocking accept still needs a connection. Don't join if every wake failed.
+            if !(0..3).any(|_| {
+                worker.is_finished()
+                    || TcpStream::connect_timeout(&self.addr, Duration::from_millis(100)).is_ok()
+            }) {
+                return;
+            }
             let _ = worker.join();
         }
     }
@@ -178,11 +186,13 @@ impl Listener {
         let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let addr = socket.local_addr()?;
         #[cfg(unix)]
-        let (incoming, stop_accept) = accept::cancellable(socket)?;
+        let (stop_reader, stop_accept) = accept::prepare(&socket)?;
         let state = Arc::new(State {
             target,
             policy,
             stopped: Arc::new(AtomicBool::new(false)),
+            #[cfg(unix)]
+            stop_reader,
             clients: Mutex::default(),
             upstreams: Mutex::default(),
             dev,
@@ -193,17 +203,24 @@ impl Listener {
         let worker = thread::Builder::new()
             .name("guest-proxy".into())
             .spawn(move || {
+                #[cfg(unix)]
+                let events = accept::incoming(socket, &owner.stop_reader);
                 #[cfg(not(unix))]
-                let incoming = socket.incoming();
+                let events = socket.incoming();
+                let incoming = accept::connections(events, |delay| {
+                    #[cfg(unix)]
+                    if !accept::backoff(&owner.stop_reader, delay) {
+                        return false;
+                    }
+                    #[cfg(not(unix))]
+                    thread::park_timeout(delay);
+                    !owner.stopped.load(Ordering::Acquire)
+                });
                 for connection in incoming {
                     if owner.stopped.load(Ordering::Acquire) {
                         break;
                     }
-                    let stream = match connection {
-                        Ok(stream) => Arc::new(stream),
-                        Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                        Err(_) => break,
-                    };
+                    let stream = Arc::new(connection);
                     // One guest cannot exhaust host threads through many routes.
                     let Some(worker) = owner.quota.worker() else {
                         let _ = stream.shutdown(Shutdown::Both);
@@ -217,8 +234,12 @@ impl Listener {
                         .name("guest-request".into())
                         .stack_size(REQUEST_STACK)
                         .spawn(move || {
-                            let _worker = worker;
                             let _ = session.serve(&stream);
+                            // A client observing EOF can immediately close this route and
+                            // retry elsewhere. Release our snapshot owner and slot first.
+                            drop(session);
+                            drop(worker);
+                            drop(stream);
                         });
                 }
             })?;

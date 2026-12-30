@@ -60,13 +60,9 @@ fn response(mut stream: BufReader<TcpStream>) -> String {
     bytes
 }
 
-/// The status line of one ranged probe of a player route.
+/// Read through EOF so a subsequent close can release the snapshot immediately.
 fn probe(addr: SocketAddr, path: &str) -> String {
-    let mut line = String::new();
-    request(addr, &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-0"))
-        .read_line(&mut line)
-        .expect("read probe status");
-    line
+    response(request(addr, &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nRange: bytes=0-0")))
 }
 
 fn connect(addr: SocketAddr, auth: &str, target: &str) -> BufReader<TcpStream> {
@@ -219,15 +215,20 @@ fn snapshots_are_capped_per_guest_and_a_full_quota_is_retried() {
     std::fs::write(&file, [movie_prefix(MEDIA), vec![7; MEDIA]].concat()).unwrap();
     let uri = nativeview_resources::file_uri_for_path(file.to_str().unwrap(), cfg!(windows));
     let routes: Vec<_> = (1..=5).map(|sid| video_as(&policy, sid, uri.clone())).collect();
-    for (addr, path) in &routes[..4] {
-        assert!(probe(*addr, path).starts_with("HTTP/1.1 206"));
+    let assert_served = |(addr, path): &(SocketAddr, String)| {
+        let reply = probe(*addr, path);
+        assert!(reply.starts_with("HTTP/1.1 206"), "{reply:?}");
+        assert!(reply.ends_with("\r\n\r\n\0"), "missing first movie byte: {reply:?}");
+    };
+    for route in &routes[..4] {
+        assert_served(route);
     }
     let (addr, path) = &routes[4];
     assert!(probe(*addr, path).starts_with("HTTP/1.1 507"));
     // The snapshot file is unlinked: nothing in the guest's sandbox names it.
     assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 1);
     close(&policy, SVC_VIDEO, 1);
-    assert!(probe(*addr, path).starts_with("HTTP/1.1 206"));
+    assert_served(&routes[4]);
 }
 
 #[test]

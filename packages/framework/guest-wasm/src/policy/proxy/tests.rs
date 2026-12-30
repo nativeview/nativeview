@@ -28,6 +28,28 @@ fn dev(port: u16) -> Option<ParsedUrl> {
     Some(nativeview_http::parse_url(&format!("http://127.0.0.1:{port}"), 200).unwrap())
 }
 
+#[cfg(unix)]
+#[test]
+fn drop_joins_even_if_a_child_inherited_the_stop_writer() -> io::Result<()> {
+    let (listener, _) = Listener::browser("o", None, loopback, Arc::default(), IDLE)?;
+    let addr = listener.addr;
+    let inherited = listener.stop_accept.as_ref().unwrap().try_clone()?;
+    // Keep a second writer open until drop returns, with a failsafe for a stuck join.
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let child = thread::spawn(move || {
+        let _ = held.recv_timeout(Duration::from_millis(500));
+        drop(inherited);
+    });
+    let start = Instant::now();
+    drop(listener);
+    let elapsed = start.elapsed();
+    drop(release);
+    child.join().unwrap();
+    assert!(elapsed < Duration::from_millis(50), "join waited {elapsed:?}");
+    assert!(TcpStream::connect(addr).is_err());
+    Ok(())
+}
+
 #[test]
 fn mixed_answers_are_rejected_before_first_dial_and_rebinding_is_rechecked() {
     static LOOKUPS: AtomicUsize = AtomicUsize::new(0);
@@ -111,7 +133,7 @@ fn guest_worker_budget_spans_listeners_and_refuses_extra_connections() {
         .map(|_| Listener::browser("o", None, loopback, quota.clone(), IDLE).unwrap().0)
         .collect();
     // Silent clients park a worker each in head parsing.
-    let parked: Vec<_> = routes[..2]
+    let mut parked: Vec<_> = routes[..2]
         .iter()
         .flat_map(|route| (0..MAX_CLIENTS).map(|_| TcpStream::connect(route.addr).unwrap()))
         .collect();
@@ -123,6 +145,14 @@ fn guest_worker_budget_spans_listeners_and_refuses_extra_connections() {
     let mut refused = TcpStream::connect(routes[2].addr).unwrap();
     refused.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     assert_eq!(refused.read(&mut [0; 1]).unwrap_or(0), 0);
+    // Completing a request must make a slot available by the time the peer sees EOF.
+    let mut client = parked.pop().unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    client.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).unwrap();
+    assert!(reply.starts_with("HTTP/1.1 407 "), "{reply}");
+    assert_eq!(quota.usage().1, quota::MAX_WORKERS - 1);
     drop(parked);
     drop(routes);
     while quota.usage().1 != 0 {
