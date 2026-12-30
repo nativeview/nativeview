@@ -1,7 +1,6 @@
 package io.github.nativeview.modules.context_menu;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Rect;
 import android.os.Build;
 import android.text.SpannableString;
@@ -19,6 +18,7 @@ import android.widget.PopupWindow;
 
 import io.github.nativeview.android.NvAndroidNativeViewComponent;
 import io.github.nativeview.android.NvAndroidViewSurface;
+import io.github.nativeview.android.NvControlViews;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.Rgba;
@@ -135,6 +135,9 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (model == null) return;
 
         tables.bind(scene);
+        final boolean dark = NvControlViews.isDark(scene, tables, nodeIndex, view.getContext());
+        final boolean schemeChanged = st.dark != dark;
+        st.dark = dark;
         st.effectiveDisabled = model.disabled() || SceneSemantics.disabled(scene, tables, nodeIndex);
 
         final int dismissRev = model.dismissRevision();
@@ -179,7 +182,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         if (st.activePopup != null) {
             if (st.effectiveDisabled || dismissBumped) {
                 dismissActivePopup(st, true);
-            } else if (deferredChanged) {
+            } else if (deferredChanged || schemeChanged) {
                 rebuildMenu(st, st.activePopup.getMenu());
             }
         }
@@ -442,8 +445,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     private List<Integer> rebuildMenu(NodeState st, Menu menu) {
         menu.clear();
         st.cmdToItem.clear();
-        final boolean dark = isDark(st.view.getContext());
-        final int destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(dark));
+        final int destructiveArgb = Rgba.toArgb(ContextMenuModel.destructiveRgba(st.dark));
         final int[] nextCmd = new int[] {1000};
         final int[] groupId = new int[] {1};
         final List<Integer> unresolved = new ArrayList<>();
@@ -514,14 +516,6 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
     }
 
-    private static boolean isDark(Context ctx) {
-        if (ctx != null && ctx.getResources() != null && ctx.getResources().getConfiguration() != null) {
-            return (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    == Configuration.UI_MODE_NIGHT_YES;
-        }
-        return false;
-    }
-
     private static void dispatchEvent(NodeState st, int eventId, int p0) {
         if (st.host == null) return;
         st.host.send(r -> r.tableEvent(
@@ -553,6 +547,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         boolean defLoaded;
         boolean dismissRevInitialized;
         boolean effectiveDisabled;
+        boolean dark;
         PopupMenu activePopup;
         MenuScrub scrub;
         final List<MountedAccessory> activeAccessories = new ArrayList<>();

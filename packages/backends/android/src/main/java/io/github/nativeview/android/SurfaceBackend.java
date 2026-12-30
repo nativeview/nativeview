@@ -13,7 +13,9 @@ import io.github.nativeview.host.generated.NvRuntimeAbi;
 /** Internal runtime abstraction: {@link RuntimeSurfaceBackend} in production, fakes in Robolectric tests. */
 interface SurfaceBackend extends FrameHost, AutoCloseable {
     @FunctionalInterface
-    interface FrameListener {
+    interface FrameListener extends RuntimeSurface.FrameConsumer {
+        @Override default void onFrame(SceneReader scene, RuntimeSurface host) { onFrame(scene, (FrameHost) host); }
+        @Override default void afterFrame(RuntimeSurface host) { afterFrame((FrameHost) host); }
         void onFrame(SceneReader scene, FrameHost host);
         default void afterFrame(FrameHost host) {}
     }

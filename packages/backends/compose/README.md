@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
         val main = Handler(Looper.getMainLooper())
         controller = NvSurfaceController(
             NativeRuntimeHost(1, 360f, 800f, d, Executor { main.post(it) }),
+            context = this,
         )
         controller.start(NvSource.App(applicationInfo.nativeLibraryDir + "/libnv_app.so"))
         setContent { NvSurface(controller, Modifier.fillMaxSize()) }

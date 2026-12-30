@@ -29,11 +29,15 @@ internal fun NvWindowAppearanceEffect(controller: NvSurfaceController) {
     val configuration = LocalConfiguration.current
     val appearance = controller.appearance
     val dark = NvWindowAppearance.isDark(configuration)
-    DisposableEffect(appearance, LocalView.current, context) {
-        appearance.attach(context, configuration)
-        onDispose { appearance.detach() }
+    val window = remember(appearance, LocalView.current, context) {
+        object { var attachment: NvWindowAppearance.Attachment? = null }
     }
-    SideEffect { appearance.onNightModeChanged(dark) }
+    DisposableEffect(window) {
+        val attachment = appearance.attach(context, configuration)
+        window.attachment = attachment
+        onDispose { attachment.close() }
+    }
+    SideEffect { window.attachment?.onNightModeChanged(dark) }
 }
 
 /**

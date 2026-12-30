@@ -156,7 +156,6 @@ public final class WindowEvents {
         private final Sink sink;
         private final Record scheme = new Record(NvAbi.EVENT_WINDOW_COLOR_SCHEME, NvAbi.WINDOW_COLOR_SCHEME_BYTES);
         private final Record contrast = new Record(NvAbi.EVENT_WINDOW_HIGH_CONTRAST, NvAbi.WINDOW_HIGH_CONTRAST_BYTES);
-        private boolean started;
 
         public AppearancePublisher(Sink sink) {
             this.sink = sink;
@@ -173,23 +172,6 @@ public final class WindowEvents {
 
         public boolean contrast(boolean highContrast) {
             return contrast.pushWord(sink, highContrast ? 1 : 0);
-        }
-
-        /** The first source inherits the pre-render seed. Replacements get the current window again. */
-        public void sourceStarted() {
-            if (started) replay();
-            started = true;
-        }
-
-        /** Re-seed a changed app without waiting for another OS notification. */
-        public void replay() {
-            if (scheme.sent) sink.push(NvAbi.SERVICE_WINDOW, scheme.event, scheme.last);
-            if (contrast.sent) sink.push(NvAbi.SERVICE_WINDOW, contrast.event, contrast.last);
-        }
-
-        /** A detached window has no current traits. Sample both again when it reattaches. */
-        public void reset() {
-            scheme.sent = contrast.sent = false;
         }
     }
 

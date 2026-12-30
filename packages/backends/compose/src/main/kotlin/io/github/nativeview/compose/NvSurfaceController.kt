@@ -60,6 +60,7 @@ class NvSurfaceController(
         private set
 
     private var activeTextMeasurer: NativeRuntime.TextMeasurer? = null
+    private val mountedMeasurers = mutableListOf<NvComposeTextMeasurer>()
     private var lastFontScale: Float = 1f
 
     private val emittedBatchCallback: (ByteArray) -> Unit = { batch -> dispatchEmittedBatch(batch) }
@@ -178,9 +179,7 @@ class NvSurfaceController(
     /** Attaches the app or pairing session (applying optional `initialProps` before first render). */
     fun start(source: NvSource, initialProps: ByteArray? = null): Boolean {
         if (closed) return false
-        val status = host.start(source)
-        if (status == NvRuntimeAbi.STATUS_OK) appearance.sourceStarted()
-        return finishSourceOp("start", status, initialProps)
+        return finishSourceOp("start", host.start(source), initialProps)
     }
     /** Detaches the active local app and renders an empty frame; `false` (with [error]) on failure. */
     fun detachApp(): Boolean = !closed && finishSourceOp("detachApp", host.detachApp())
@@ -188,6 +187,17 @@ class NvSurfaceController(
     fun unpair(): Boolean = !closed && finishSourceOp("unpair", host.unpair())
     /** Raw C-ABI `NvRuntimeHandle` pointer on the owner thread (`0L` when closed or backed by a fake). */
     fun rawRuntimeHandle(): Long = if (closed) 0L else host.rawRuntimeHandle()
+
+    /** Effects may leave in either order during a crossfade. Each owns only its own measurer. */
+    internal fun attachTextMeasurer(measurer: NvComposeTextMeasurer): () -> Unit {
+        mountedMeasurers.add(measurer)
+        setTextMeasurer(measurer)
+        return {
+            if (mountedMeasurers.remove(measurer) && activeTextMeasurer === measurer) {
+                setTextMeasurer(mountedMeasurers.lastOrNull())
+            }
+        }
+    }
 
     fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?) {
         if (measurer == null && closed) return
@@ -532,10 +542,7 @@ class NvSurfaceController(
             return false
         }
         error = null
-        if (changedOut[0]) {
-            appearance.replay()
-            host.render()
-        }
+        if (changedOut[0]) host.render()
         return true
     }
 
@@ -587,6 +594,8 @@ class NvSurfaceController(
         onEvent = null; onAfterFrame = null; closed = true
         shadowMaskCache.clear()
         appearance.detach()
+        mountedMeasurers.clear()
+        activeTextMeasurer = null
         hostBinding.close(); resetOverlayFocus(); host.close()
     }
 

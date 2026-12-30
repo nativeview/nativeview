@@ -36,8 +36,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final FrameLayout root;
     private float density;
     private float fontScale = 1f;
-    private boolean densityDirty;
-    private boolean textScaleDirty;
+    private boolean metricsDirty;
+    private boolean appearanceDirty;
     private NvTextMeasurer textMeasurer;
     private final NvOverlayLayer overlayLayer;
     private final NvViewPreallocPool prealloc;
@@ -99,6 +99,8 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
 
     /** Re-applies cached system bar appearance and gutter background after attach or OS night-mode change. */
     void reapplySystemBars() { systemBars.reapply(root); }
+    void invalidateAppearance() { appearanceDirty = true; }
+    @Override public boolean needsFrame() { return metricsDirty || appearanceDirty; }
 
     /** Requests native focus for realized node {@code nodeId}, delegating to native-view components when present. */
     public boolean focusNode(int nodeId) { return focusNode(nodeId, null); }
@@ -142,13 +144,13 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     void setFontScale(float nextFontScale) {
         if (!Float.isFinite(nextFontScale) || nextFontScale <= 0f || Math.abs(nextFontScale - fontScale) <= 1e-4f) return;
         fontScale = nextFontScale;
-        textScaleDirty = true;
+        metricsDirty = true;
         for (NvViewNode n : nodes.values()) NvViewText.resetTextNode(n, true);
     }
     public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
-        densityDirty = true;
+        metricsDirty = true;
         shadowMaskCache.clear();
         invalidateTextLayouts();
     }
@@ -190,10 +192,10 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     public void apply(SceneReader s, FrameHost surface) {
         if (prealloc.isClosed()) return;
         final int relation = s.relationTo(lastFrameId, lastEpoch);
-        final boolean forceFull = densityDirty || textScaleDirty;
-        if (relation == SceneReader.FRAME_SAME && !forceFull) return;
-        densityDirty = false;
-        textScaleDirty = false;
+        if (relation == SceneReader.FRAME_SAME && !needsFrame()) return;
+        final boolean forceFull = metricsDirty;
+        final boolean schemeChanged = appearanceDirty || s.facts().colorScheme() != lastColorScheme;
+        metricsDirty = appearanceDirty = false;
         if (++pass == 0) {  // wrapped: no stale stamp may equal the new pass
             pass = 1;
             Arrays.fill(relinkPass, 0);
@@ -210,7 +212,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         stackingPromotion.beginFrame(s, fullSync);
         try {
             if (!fullSync) {
-                applyDelta(s, surface);
+                applyDelta(s, surface, schemeChanged);
             } else {
                 if (s.sceneEpoch() != lastEpoch) {
                     clear();
@@ -258,7 +260,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** Only what changed since the previous frame. */
-    private void applyDelta(SceneReader s, FrameHost surface) {
+    private void applyDelta(SceneReader s, FrameHost surface, boolean schemeChanged) {
         for (int k = 0; k < s.removedCount() && !prealloc.isClosed(); k++) drop(s.removedId(k));
         relinkCount = 0;
         for (int d = 0; d < s.dirtyCount() && !prealloc.isClosed(); d++) {
@@ -278,7 +280,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         if (prealloc.isClosed()) return;
         if (components.hasActiveComponents()) {
-            NvComponentSync.syncDirtyTableComponents(this, s, surface, s.facts().colorScheme() != lastColorScheme);
+            NvComponentSync.syncDirtyTableComponents(this, s, surface, schemeChanged);
         }
         if (prealloc.isClosed()) return;
         components.preparePaintBatches(s, surface, density, false, invalidateNode);
@@ -320,9 +322,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
                 scrollSync.disarmPendingScroll(n);
                 NvBoxViews.cancelScrollSettle(n.view);
             }
-            NvComponentSync.unmountIfNative(n);
-            if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
-            NvViewStyle.detach(n.view);
+            NvComponentSync.detach(n);
         }
         nodes.clear();
         byView.clear();
@@ -383,9 +383,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         if (n.kind == Kind.SCROLL) NvBoxViews.cancelScrollSettle(n.view);
         if (n.style.focusBound) { n.view.setOnFocusChangeListener(null); n.style.focusBound = false; }
         NvViewStyle.clearBoxOutline(n.view, n.style);
-        NvComponentSync.unmountIfNative(n);
-        if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
-        NvViewStyle.detach(n.view);
+        NvComponentSync.detach(n);
     }
 
     /** Creates or restyles node {@code i}; {@code true} when its view was (re-)created. */

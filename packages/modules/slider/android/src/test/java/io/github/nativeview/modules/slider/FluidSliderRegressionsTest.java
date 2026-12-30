@@ -11,6 +11,7 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
+import io.github.nativeview.android.ControlAppearance;
 import io.github.nativeview.android.NvAndroidComponentRegistry;
 import io.github.nativeview.android.NvSceneRenderer;
 import io.github.nativeview.android.TestScene;
@@ -19,6 +20,8 @@ import io.github.nativeview.host.EventRingWriter;
 import io.github.nativeview.host.FrameHost;
 import io.github.nativeview.host.Key64;
 import io.github.nativeview.host.PackedTable;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
+import io.github.nativeview.host.generated.NvTables;
 import io.github.nativeview.modules.slider.generated.NvSliderPolicy;
 import io.github.nativeview.modules.slider.generated.NvSliderTables;
 import java.nio.ByteBuffer;
@@ -207,6 +210,44 @@ public final class FluidSliderRegressionsTest {
                 .reduce((a, b) -> b)
                 .orElseThrow();
         assertEquals("onDetachedFromWindow settles STRETCH to 0f", 0f, lastDetachStretch.value, 1e-5f);
+    }
+
+    private static TestScene fluidSlider() {
+        TestScene scene = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 200f, 48f)
+                .node(3, 2, 0f, 0f, 160f, 28f);
+        scene.table(NvSliderTables.Slider.KEY, NvSliderTables.Slider.WORDS, false)
+                .set(3, NvSliderTables.Slider.VALUE, 50f)
+                .set(3, NvSliderTables.Slider.MAX, 100f)
+                .set(3, NvSliderTables.Slider.STYLE, NvSliderTables.Values.SliderStyle.FLUID);
+        return scene.primary(3, 0);
+    }
+
+    @Test
+    public void fluidSliderFollowsNightModeWithoutANewScene() {
+        ControlAppearance.assertFollowsNightMode(new NvSliderAndroidComponent(), fluidSlider(), 3,
+                view -> ((FluidSliderView) view).trackArgb());
+    }
+
+    @Test
+    public void fluidSliderFollowsInheritedSchemeWhenOnlyItsParentChanged() {
+        final NvSceneRenderer renderer = renderer(RuntimeEnvironment.getApplication());
+        final RecordingHost host = new RecordingHost();
+        final TestScene scene = fluidSlider();
+        final PackedTable visual = scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
+        final FluidSliderView slider = (FluidSliderView) renderer.viewOf(scene.id(3));
+        final int light = slider.trackArgb();
+        scene.setDirty(new int[] {2});
+        scene.setFrameId(2L);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_DARK).reader(), host);
+        assertEquals(android.graphics.Color.argb(0x38, 0xFF, 0xFF, 0xFF), slider.trackArgb());
+        scene.setFrameId(3L);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
+        assertEquals(light, slider.trackArgb());
     }
 
     @Test

@@ -37,6 +37,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Receives each new frame while the scene is acquired. */
     public interface FrameConsumer {
+        /** A host-only change requires another read of the current scene even if the tick is idle. */
+        default boolean needsFrame() { return false; }
         void onFrame(SceneReader scene, RuntimeSurface surface);
         default void afterFrame(RuntimeSurface surface) {}
     }
@@ -496,7 +498,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     private boolean deliverFrame() {
         final int changed = buffers.tickAndSchedule(handle, scheduledTickTask, wakeFallbackTask);
         if (changed < 0) return false;
-        if ((changed == 0 && !needsFrame) || consumer == null) {
+        if (consumer == null || (changed == 0 && !needsFrame && !consumer.needsFrame())) {
             drainEmittedIfListening();
             return false;
         }

@@ -199,6 +199,12 @@ pub(super) fn emit_android_manifest_xml(
              \x20           android:value=\"true\" />\n"
         ));
     }
+    // Every shell observes night mode in place. Keep resize handling specific to Views and PiP.
+    let resize_changes = match shell {
+        AndroidShell::View => "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|",
+        AndroidShell::Compose if manifest.app.pip => "screenSize|smallestScreenSize|screenLayout|orientation|",
+        AndroidShell::Compose => "",
+    };
     let soft_input_mode = manifest.app.keyboard_mode.android_soft_input_mode_attr();
     let launch_mode_attr =
         if !manifest.android.url_schemes.is_empty() || !manifest.android.app_links.is_empty() {
@@ -212,23 +218,11 @@ pub(super) fn emit_android_manifest_xml(
          \x20           android:exported=\"true\"{launch_mode_attr}\n\
          \x20           android:windowSoftInputMode=\"{soft_input_mode}\"\n\
          \x20           android:resizeableActivity=\"{}\"\n\
-         \x20           android:supportsPictureInPicture=\"{}\"",
+         \x20           android:supportsPictureInPicture=\"{}\"\n\
+         \x20           android:configChanges=\"{resize_changes}uiMode\"",
         if resizeable { "true" } else { "false" },
         if manifest.app.pip { "true" } else { "false" },
     ));
-    match shell {
-        AndroidShell::View => {
-            out.push_str(
-                "\n            android:configChanges=\"orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density\"",
-            );
-        }
-        AndroidShell::Compose if manifest.app.pip => {
-            out.push_str(
-                "\n            android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"",
-            );
-        }
-        AndroidShell::Compose => {}
-    }
     out.push_str(
         ">\n\
          \x20           <intent-filter>\n\

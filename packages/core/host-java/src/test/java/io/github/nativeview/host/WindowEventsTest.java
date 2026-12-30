@@ -33,20 +33,12 @@ final class WindowEventsTest {
         final int scheme = NvAbi.EVENT_WINDOW_COLOR_SCHEME, contrast = NvAbi.EVENT_WINDOW_HIGH_CONTRAST;
         final long light = NvRuntimeAbi.COLOR_SCHEME_LIGHT, dark = NvRuntimeAbi.COLOR_SCHEME_DARK;
         c.that(out.sync(false, false), "initial light, normal contrast is explicit");
-        out.sourceStarted();
-        c.that(!out.sync(false, false), "first app inherits seed with no extra frame");
+        c.that(!out.sync(false, false), "unchanged window needs no extra frame");
         c.that(out.sync(true, false), "night mode changed");
         c.that(out.sync(true, true), "only contrast changed");
         c.that(out.sync(false, false), "two changes share one flush");
         c.that(events.equals(List.of(scheme, contrast, scheme, contrast, scheme, contrast)), "only changed events");
         c.that(words.equals(List.of(light, 0L, dark, 1L, light, 0L)), "little-endian appearance words");
-        out.sourceStarted();
-        c.eq(events.size(), 8, "replacement app receives both values");
-        out.reset();
-        out.replay();
-        c.eq(events.size(), 8, "detached window cannot replay stale values");
-        c.that(out.sync(false, false), "same appearance is sent again on reattach");
-        c.eq(events.size(), 10, "reattach sends exactly two values");
     }
 
     private static void hostEnvironmentEncoding(Check c) {

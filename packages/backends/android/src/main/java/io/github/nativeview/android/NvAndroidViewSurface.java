@@ -124,7 +124,10 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         this.back.setPredictiveBackListener(renderer.predictiveBackListener());
         final WindowEvents.Sink hostEvents = (sid, eid, payload) -> { if (!destroyed) backend.pushHostEvent(sid, eid, payload); };
         this.insetsBridge = new NvWindowInsetsBridge(this, density, hostEvents);
-        this.appearance = new NvWindowAppearance(hostEvents, backend::render);
+        this.appearance = new NvWindowAppearance((sid, eid, payload) -> {
+            if (eid == NvAbi.EVENT_WINDOW_COLOR_SCHEME) renderer.invalidateAppearance();
+            hostEvents.push(sid, eid, payload);
+        }, backend::render);
         appearance.sync(context, getResources().getConfiguration());
         this.reducedMotionObserver = new NvReducedMotionObserver(context, mainHandler, reduced -> {
             if (!destroyed) {
@@ -133,6 +136,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
             }
         });
         backend.setFrameListener(new SurfaceBackend.FrameListener() {
+            @Override public boolean needsFrame() { return renderer.needsFrame(); }
             @Override public void onFrame(SceneReader scene, FrameHost host) {
                 if (destroyed) return;
                 renderer.apply(scene, host);
@@ -174,10 +178,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     }
 
     private int finishStart(int status) {
-        if (status == NvRuntimeAbi.STATUS_OK) {
-            appearance.sourceStarted();
-            backend.render();
-        }
+        if (status == NvRuntimeAbi.STATUS_OK) backend.render();
         return status;
     }
 
@@ -491,7 +492,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (destroyed) return;
-        if (appearance.attach(getContext(), getResources().getConfiguration())) backend.render();
+        appearance.attach(getContext(), getResources().getConfiguration());
         insetsBridge.attach();
         reducedMotionObserver.register();
         renderer.prealloc().onAttach(this, getContext());

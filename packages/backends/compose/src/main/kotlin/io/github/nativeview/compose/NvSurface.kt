@@ -110,8 +110,8 @@ fun NvSurface(
     val textScale = controller.fontScale
     val measurer = key(controller.fontScaleEpoch, textScale, density.fontScale) { rememberTextMeasurer() }
     DisposableEffect(controller, measurer, density, textScale) {
-        controller.setTextMeasurer(NvComposeTextMeasurer(measurer, density, textScale))
-        onDispose { controller.setTextMeasurer(null) }
+        val detach = controller.attachTextMeasurer(NvComposeTextMeasurer(measurer, density, textScale))
+        onDispose { detach() }
     }
     if (onEvent != null) {
         val currentOnEvent by rememberUpdatedState(onEvent)

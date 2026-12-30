@@ -25,8 +25,7 @@ final class ContextMenuModelTest {
         }
     }
 
-    @Test
-    void decodesSpecV3WithAccessoriesElementSizeIconStylingSubmenuSeparatorAndDeferred() {
+    static ByteBuffer specWithDestructiveAction() {
         final ByteBuffer buf = ByteBuffer.allocate(768).order(ByteOrder.LITTLE_ENDIAN);
         buf.putInt(ContextMenuModel.WIRE_VERSION);
         buf.putInt(
@@ -102,6 +101,12 @@ final class ContextMenuModelTest {
         buf.putInt(7);
 
         buf.flip();
+        return buf;
+    }
+
+    @Test
+    void decodesSpecV3WithAccessoriesElementSizeIconStylingSubmenuSeparatorAndDeferred() {
+        final ByteBuffer buf = specWithDestructiveAction();
         final ContextMenuModel.Spec spec = ContextMenuModel.decodeSpec(buf);
         assertNotNull(spec);
         assertEquals("Actions", spec.title);

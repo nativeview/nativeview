@@ -1,6 +1,5 @@
 package io.github.nativeview.systemenv
 
-import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
@@ -35,16 +34,36 @@ class AndroidSystemEnvHost(
     @Volatile private var eventSinkFnPtr: Long = 0L
     @Volatile private var localEventHub: NvLocalEventHub? = null
 
+    private val contrast = Contrast(context)
+    private var stopContrast: Runnable? = null
+    private var publishedContrast: RawContrastLevel? = null
+
+    private fun updateContrastSubscription() {
+        if (eventSinkFnPtr == 0L && localEventHub == null) {
+            stopContrast?.run()
+            stopContrast = null
+            publishedContrast = null
+        } else if (stopContrast == null) {
+            stopContrast = contrast.observe {
+                val snapshot = getTheme(0L)
+                if (snapshot.contrast != publishedContrast) emitTheme(0L, snapshot)
+            }
+        }
+    }
+
     fun attachEventSink(sinkFnPtr: Long) {
         eventSinkFnPtr = sinkFnPtr
+        updateContrastSubscription()
     }
 
     fun detachEventSink() {
         eventSinkFnPtr = 0L
+        updateContrastSubscription()
     }
 
     fun attachLocalEventHub(hub: NvLocalEventHub?) {
         localEventHub = hub
+        updateContrastSubscription()
     }
 
     override fun getTheme(surfaceToken: Long): RawThemeSnapshot =
@@ -59,12 +78,6 @@ class AndroidSystemEnvHost(
             Configuration.UI_MODE_NIGHT_NO -> RawColorScheme.Light
             else -> RawColorScheme.Unspecified
         }
-        val contrast = if (Build.VERSION.SDK_INT >= 34) {
-            val umm = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-            if (umm != null && umm.contrast >= 0.5f) RawContrastLevel.High else RawContrastLevel.Standard
-        } else {
-            RawContrastLevel.Standard
-        }
         val animScale = try {
             Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f)
         } catch (_: Throwable) {
@@ -76,7 +89,7 @@ class AndroidSystemEnvHost(
         val density = context.resources.displayMetrics.density.let { if (it.isFinite() && it > 0f) it else 1.0f }
         return RawThemeSnapshot(
             colorScheme = scheme,
-            contrast = contrast,
+            contrast = if (contrast.isHigh) RawContrastLevel.High else RawContrastLevel.Standard,
             reducedMotion = reducedMotion,
             reducedTransparency = false,
             accentRgba = accentRgba,
@@ -125,6 +138,7 @@ class AndroidSystemEnvHost(
     }
 
     private fun emitTheme(targetToken: Long, snapshot: RawThemeSnapshot): Int {
+        if (targetToken == 0L) publishedContrast = snapshot.contrast
         themeEmitter?.let { return it(targetToken, snapshot) }
         val fn = eventSinkFnPtr
         if (fn != 0L) {

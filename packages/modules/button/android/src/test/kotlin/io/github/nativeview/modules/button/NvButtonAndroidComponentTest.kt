@@ -5,6 +5,7 @@ import android.os.Build
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
+import io.github.nativeview.android.ControlAppearance
 import io.github.nativeview.android.NvSceneRenderer
 import io.github.nativeview.android.TestScene
 import io.github.nativeview.android.isEvent
@@ -87,6 +88,17 @@ class NvButtonAndroidComponentTest {
         renderer.registerComponent(NvButtonAndroidComponent())
         renderer.registerComponent(NvPressableAndroidComponent())
         host = RecordingHost()
+    }
+
+    @Test
+    fun secondaryButtonFollowsNightModeWithoutANewScene() {
+        val scene = TestScene().node(2, 1, 0f, 0f, 120f, 38f)
+        scene.table(NvButtonTables.Button.KEY, NvButtonTables.Button.WORDS)
+            .set(2, NvButtonTables.Button.LABEL, "Save")
+            .set(2, NvButtonTables.Button.VARIANT, ButtonVariant.SECONDARY)
+        ControlAppearance.assertFollowsNightMode(NvButtonAndroidComponent(), scene, 2) {
+            ((it as Button).background as GradientDrawable).color!!.defaultColor
+        }
     }
 
     @Test

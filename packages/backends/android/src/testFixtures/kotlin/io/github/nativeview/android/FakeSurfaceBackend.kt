@@ -34,6 +34,7 @@ internal class FakeSurfaceBackend : SurfaceBackend {
     var lastMeasureArgs: FloatArray? = null
     var lastMeasureFlags: Int = 0
     var nextScene: TestScene? = null
+    var sceneChanged = true
     var error: String = ""
     var inFrame: Boolean = false
     var closeDeferred: Boolean = false
@@ -174,6 +175,7 @@ internal class FakeSurfaceBackend : SurfaceBackend {
     override fun render(): Boolean {
         renderCalls++
         val s = nextScene ?: return false
+        if (!sceneChanged && activeFrameListener?.needsFrame() != true) return false
         inFrame = true
         try {
             activeFrameListener?.onFrame(s.reader(), this)

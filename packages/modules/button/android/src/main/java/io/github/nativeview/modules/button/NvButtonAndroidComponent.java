@@ -1,7 +1,6 @@
 package io.github.nativeview.modules.button;
 
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -251,7 +250,7 @@ public final class NvButtonAndroidComponent extends NvStatefulViewComponent<NvBu
                 explicitFontSize,
                 hasExplicitFontWeight,
                 explicitFontWeight,
-                SceneSemantics.isDark(scene, tables, nodeIndex, isSystemDark(st.view.getContext())));
+                NvControlViews.isDark(scene, tables, nodeIndex, st.view.getContext()));
 
         final View view = st.view;
         st.effectiveDisabled = resolved.effectiveDisabled;
@@ -411,12 +410,5 @@ public final class NvButtonAndroidComponent extends NvStatefulViewComponent<NvBu
                 layoutListener = null;
             }
         }
-    }
-
-    /** Whether the host view's configuration is in night mode (the `ColorSchemeHint.AUTO` default). */
-    private static boolean isSystemDark(Context ctx) {
-        return ctx != null
-                && (ctx.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                        == Configuration.UI_MODE_NIGHT_YES;
     }
 }

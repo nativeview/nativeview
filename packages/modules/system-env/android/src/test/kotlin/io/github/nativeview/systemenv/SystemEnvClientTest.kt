@@ -1,10 +1,14 @@
 package io.github.nativeview.systemenv
 
+import android.app.UiModeManager
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.os.Looper
+import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
 import io.github.nativeview.host.DirectException
+import io.github.nativeview.host.NvLocalEventHub
 import io.github.nativeview.host.NvTransport
 import io.github.nativeview.host.WireCodec
 import io.github.nativeview.host.generated.NvAbi
@@ -31,7 +35,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowUIModeManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -144,6 +153,62 @@ private class MemorySystemEnvTransport : NvTransport {
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [Build.VERSION_CODES.TIRAMISU])
 class SystemEnvClientTest {
+    @Test
+    @Config(sdk = [24, 34])
+    fun highContrastTextIsPartOfTheSystemTheme() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val client = SystemEnvClient(AndroidSystemEnvHost(context))
+        val key = "high_text_contrast_enabled"
+        Settings.Secure.putInt(context.contentResolver, key, 1)
+        assertEquals(RawContrastLevel.High, client.getTheme().contrast)
+        Settings.Secure.putInt(context.contentResolver, key, 0)
+        assertEquals(RawContrastLevel.Standard, client.getTheme().contrast)
+    }
+
+    @Implements(UiModeManager::class, minSdk = 34)
+    class ColourPreference : ShadowUIModeManager() {
+        var value = 0f
+        @Implementation fun getContrast() = value
+    }
+
+    @Test
+    @Config(sdk = [34], shadows = [ColourPreference::class])
+    fun systemThemeCombinesColourAndTextContrastAtTheThreshold() {
+        val ctx: Context = ApplicationProvider.getApplicationContext()
+        val colour = Shadow.extract<ColourPreference>(ctx.getSystemService(UiModeManager::class.java))
+        val client = SystemEnvClient(AndroidSystemEnvHost(ctx))
+        colour.value = 0.49f
+        assertEquals(RawContrastLevel.Standard, client.getTheme().contrast)
+        colour.value = 0.5f
+        assertEquals(RawContrastLevel.High, client.getTheme().contrast)
+        Settings.Secure.putInt(ctx.contentResolver, "high_text_contrast_enabled", 1)
+        colour.value = -1f
+        assertEquals(RawContrastLevel.High, client.getTheme().contrast)
+    }
+
+    @Test
+    fun contrastSubscriptionEndsWithTheLastEventSinkAndDropsQueuedChanges() {
+        val ctx: Context = ApplicationProvider.getApplicationContext()
+        val resolver = ctx.contentResolver
+        val key = "high_text_contrast_enabled"
+        val uri = Settings.Secure.getUriFor(key)
+        fun observers() = shadowOf(resolver).getContentObservers(uri).size
+        val before = observers()
+        val themes = mutableListOf<RawContrastLevel>()
+        val host = AndroidSystemEnvHost(ctx, themeEmitter = { _, theme -> themes.add(theme.contrast); 0 })
+        host.attachLocalEventHub(NvLocalEventHub())
+        host.attachEventSink(1L)
+        assertEquals(before + 1, observers())
+        host.detachEventSink()
+        assertEquals(before + 1, observers())
+        Settings.Secure.putInt(resolver, key, 1)
+        resolver.notifyChange(uri, null)
+        host.attachLocalEventHub(null)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(before, observers())
+        assertTrue(themes.isEmpty())
+    }
+
     @Test
     fun inProcessClientReadsAndroidConfigurationDirectly() {
         val ctx: Context = ApplicationProvider.getApplicationContext()

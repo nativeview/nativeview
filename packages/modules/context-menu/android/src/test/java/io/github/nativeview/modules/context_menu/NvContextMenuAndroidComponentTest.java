@@ -6,6 +6,8 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 
 import android.content.Context;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.view.MenuItem;
@@ -15,11 +17,20 @@ import android.widget.FrameLayout;
 import android.widget.PopupMenu;
 import android.widget.PopupWindow;
 
+import io.github.nativeview.android.ControlAppearance;
+import io.github.nativeview.android.NvSceneRenderer;
+import io.github.nativeview.android.TestResourceHost;
+import io.github.nativeview.android.TestScene;
+import io.github.nativeview.host.PackedTable;
 import io.github.nativeview.host.Rgba;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
+import io.github.nativeview.host.generated.NvTables;
+import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadows.ShadowPopupMenu;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 
@@ -30,6 +41,38 @@ import java.util.List;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = {34})
 public final class NvContextMenuAndroidComponentTest {
+    @Test
+    @Config(qualifiers = "notnight")
+    public void openMenuFollowsInheritedSchemeInsteadOfTheWindow() {
+        FrameLayout root = ControlAppearance.attachedRoot();
+        NvSceneRenderer renderer = new NvSceneRenderer(root.getContext(), root, 1f);
+        renderer.registerComponent(new NvContextMenuAndroidComponent());
+        TestResourceHost host = new TestResourceHost().put(1, ContextMenu.SPEC_RESOURCE_KIND,
+                ContextMenuModelTest.specWithDestructiveAction());
+        TestScene scene = new TestScene(8, 1L, 1)
+                .node(2, 1, 0f, 0f, 200f, 48f)
+                .node(3, 2, 0f, 0f, 160f, 28f);
+        scene.table(ContextMenu.KEY, ContextMenu.WORDS, false).set(3, ContextMenu.SPEC, 1);
+        scene.primary(3, 0);
+        PackedTable visual = scene.table(NvTables.Visual.KEY, NvTables.Visual.WORDS, false);
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.DARK);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_DARK).reader(), host);
+        renderer.viewOf(scene.id(3)).performLongClick();
+        PopupMenu popup = ShadowPopupMenu.getLatestPopupMenu();
+        assertEquals(Rgba.toArgb(ContextMenuModel.destructiveRgba(true)), destructiveColor(popup));
+        scene.setFrameId(2L);
+        scene.setDirty(new int[] {2});
+        visual.set(2, NvTables.Visual.COLOR_SCHEME, NvTables.Values.ColorSchemeHint.LIGHT);
+        renderer.apply(scene.colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT).reader(), host);
+        assertEquals(Rgba.toArgb(ContextMenuModel.destructiveRgba(false)), destructiveColor(popup));
+        popup.dismiss();
+    }
+
+    private static int destructiveColor(PopupMenu popup) {
+        Spanned title = (Spanned) popup.getMenu().getItem(0).getTitle();
+        return title.getSpans(0, title.length(), ForegroundColorSpan.class)[0].getForegroundColor();
+    }
+
     @Test
     public void mountedAccessoryRestoreReturnsLiveViewAndNeverResurrectsUnmountedView() {
         final Context context = RuntimeEnvironment.getApplication();

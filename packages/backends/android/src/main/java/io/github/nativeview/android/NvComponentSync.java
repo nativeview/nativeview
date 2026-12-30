@@ -92,7 +92,7 @@ final class NvComponentSync {
             }
         }
         final boolean typoOrBgChanged = components.hasNativeTypoWatcher()
-                && (colorSchemeChanged || tableChanged(s, r.tables().typography)
+                && (tableChanged(s, r.tables().typography)
                 || tableChanged(s, r.tables().visual) || s.dirtyResourceCount() > 0);
         for (int k = 0; k < components.activeCount(); k++) {
             final int slot = components.activeSlot(k);
@@ -106,7 +106,8 @@ final class NvComponentSync {
                 final NvViewNode n = idx > SceneSemantics.ROOT_INDEX && !s.isInline(idx) ? r.node(id) : null;
                 if (n != null && n.component == comp) r.resyncNode(s, surface, idx);
             }
-            if (typoOrBgChanged && isNative && ((NvAndroidNativeViewComponent) comp).watchesTypography()) {
+            if (isNative && (colorSchemeChanged
+                    || (typoOrBgChanged && ((NvAndroidNativeViewComponent) comp).watchesTypography()))) {
                 for (int row = 0; row < tr.rowCount(); row++) {
                     final int id = tr.isSparse() ? tr.owner(row) : s.nodeId(row);
                     if (id != 0) resyncIfNeeded(r, s, surface, comp, id, true, pass);
@@ -136,10 +137,12 @@ final class NvComponentSync {
         if (n == null || n.component != comp || (isNative && n.boundPass != pass)) r.resyncNode(s, surface, idx);
     }
 
-    static void unmountIfNative(NvViewNode n) {
+    static void detach(NvViewNode n) {
         if (n.component instanceof NvAndroidNativeViewComponent) {
             ((NvAndroidNativeViewComponent) n.component).unmount(n.view, n.id);
         }
+        if (n.ownText != null) { NvViewStyle.detach(n.ownText); n.ownText = null; }
+        NvViewStyle.detach(n.view);
     }
 
     /** Binds {@code component}'s intrinsic leaf measurer onto {@code backend} if supported. */

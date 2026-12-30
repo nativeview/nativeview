@@ -10,6 +10,8 @@ import io.github.nativeview.android.windowWords
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -93,6 +95,64 @@ class NvWindowAppearanceComposeTest {
     }
 
     @Test
+    fun disposingTheOutgoingSurfaceKeepsTheIncomingSurfaceAttached() {
+        val outgoing = mutableStateOf(true)
+        val incoming = mutableStateOf(false)
+        val key = "high_text_contrast_enabled"
+        val resolver = context.contentResolver
+        Settings.Secure.putInt(resolver, key, 0)
+        compose.setContent {
+            CompositionLocalProvider(LocalConfiguration provides config.value) {
+                if (outgoing.value) NvSurface(controller)
+                if (incoming.value) NvSurface(controller)
+            }
+        }
+        compose.runOnIdle { incoming.value = true }
+        val survivor = compose.runOnIdle { host.measurer }
+        assertNotNull(survivor)
+        compose.runOnIdle { outgoing.value = false }
+        compose.runOnIdle {
+            config.value = Configuration(config.value).apply { uiMode = Configuration.UI_MODE_NIGHT_NO }
+            Settings.Secure.putInt(resolver, key, 1)
+            resolver.notifyChange(Settings.Secure.getUriFor(key), null)
+        }
+        compose.waitForIdle()
+        assertEquals(
+            listOf(NvRuntimeAbi.COLOR_SCHEME_DARK, NvRuntimeAbi.COLOR_SCHEME_LIGHT),
+            host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME),
+        )
+        assertEquals(listOf(0, 1), host.values(NvAbi.EVENT_WINDOW_HIGH_CONTRAST))
+        assertSame(survivor, host.measurer)
+    }
+
+    @Test
+    fun reversingAnOverlapRestoresTheOriginalWindowsLatestAppearance() {
+        val incoming = mutableStateOf(false)
+        val originalConfig = mutableStateOf(Configuration(config.value))
+        compose.setContent {
+            CompositionLocalProvider(LocalConfiguration provides originalConfig.value) { NvSurface(controller) }
+            if (incoming.value) {
+                CompositionLocalProvider(LocalConfiguration provides config.value) { NvSurface(controller) }
+            }
+        }
+        val original = compose.runOnIdle { host.measurer }
+        assertNotNull(original)
+        compose.runOnIdle { incoming.value = true }
+        compose.runOnIdle {
+            originalConfig.value = Configuration(config.value).apply { uiMode = Configuration.UI_MODE_NIGHT_NO }
+        }
+        compose.waitForIdle()
+        assertEquals(listOf(NvRuntimeAbi.COLOR_SCHEME_DARK), host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))
+        compose.runOnIdle { incoming.value = false }
+        compose.waitForIdle()
+        assertSame(original, host.measurer)
+        assertEquals(
+            listOf(NvRuntimeAbi.COLOR_SCHEME_DARK, NvRuntimeAbi.COLOR_SCHEME_LIGHT),
+            host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME),
+        )
+    }
+
+    @Test
     fun contrastTracksTheMountedControllerAndDisposesOnRemoval() {
         val active = mutableStateOf<NvSurfaceController?>(controller)
         val replacement = FakeRuntimeHost(TestScene())
@@ -129,26 +189,6 @@ class NvWindowAppearanceComposeTest {
         compose.runOnIdle { active.value = controller }
         compose.waitForIdle()
         assertEquals(listOf(1, 0), host.values(NvAbi.EVENT_WINDOW_HIGH_CONTRAST))
-        assertEquals(List(2) { NvRuntimeAbi.COLOR_SCHEME_DARK }, host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))
-    }
-
-    @Test
-    fun sourceChangesAndOnlyAppliedHotPatchesReplayBothTraits() {
-        compose.setContent {
-            CompositionLocalProvider(LocalConfiguration provides config.value) { NvSurface(controller) }
-        }
-        compose.runOnIdle {
-            controller.start(NvSource.App("demo.so"))
-            controller.start(NvSource.App("updated.so", carryState = true))
-            host.startStatus = NvRuntimeAbi.STATUS_INVALID_ARG
-            controller.start(NvSource.App("missing.so"))
-            host.hotPatchChanged = false
-            controller.applyHotPatch(byteArrayOf(1))
-            assertEquals(List(2) { 0 }, host.values(NvAbi.EVENT_WINDOW_HIGH_CONTRAST))
-            host.hotPatchChanged = true
-            controller.applyHotPatch(byteArrayOf(2))
-            assertEquals(List(3) { 0 }, host.values(NvAbi.EVENT_WINDOW_HIGH_CONTRAST))
-            assertEquals(List(3) { NvRuntimeAbi.COLOR_SCHEME_DARK }, host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))
-        }
+        assertEquals(listOf(NvRuntimeAbi.COLOR_SCHEME_DARK), host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))
     }
 }
