@@ -37,6 +37,7 @@ impl Class {
         let mut quote = None;
         let mut escape = false;
         let mut end = word.len();
+        let mut slash = None;
         for (i, c) in word.char_indices() {
             if i == cursor && depth > 0 {
                 return None;
@@ -54,10 +55,17 @@ impl Class {
                     '\'' | '"' if depth > 0 => quote = Some(c),
                     '[' | '(' => depth += 1,
                     ']' | ')' => depth = depth.saturating_sub(1),
-                    ':' if depth == 0 && i < cursor => start = i + 1,
+                    ':' if depth == 0 && i < cursor => {
+                        start = i + 1;
+                        slash = None;
+                    }
                     ':' if depth == 0 => {
                         end = i + 1;
+                        slash = None;
                         break;
+                    }
+                    '/' if depth == 0 && i >= cursor && slash.is_none() => {
+                        slash = Some(i);
                     }
                     _ => {}
                 }
@@ -66,13 +74,11 @@ impl Class {
         if depth != 0 {
             return None;
         }
+        if let Some(s) = slash {
+            end = s;
+        }
         if start == end && at == self.range.end {
             return Some(("", at..at, false));
-        }
-        if depth == 0
-            && let Some(slash) = word.get(cursor..end)?.strip_prefix('/')
-        {
-            end -= slash.len() + 1;
         }
         let range = self.spelling(raw, start..end)?;
         let variant = word.get(..end)?.ends_with(':') && cursor < end;
@@ -159,35 +165,30 @@ impl Document {
         )
     }
 
-    pub fn presentation(&self, params: &Value) -> Option<Value> {
-        let span = self.text.offsets(&params["range"])?;
-        let channel = |key: &str| {
-            let value = params["color"][key].as_f64()?;
-            (0.0..=1.0)
-                .contains(&value)
-                .then(|| (value * 255.0).round() as u8)
+    pub fn presentation(&self, range: &Value, color: nativeview_abi::ColorRgba) -> Value {
+        let Some(span) = self.text.offsets(range) else {
+            return json!([]);
         };
-        let color = nativeview_abi::ColorRgba::rgba(
-            channel("red")?,
-            channel("green")?,
-            channel("blue")?,
-            channel("alpha")?,
-        );
         for class in &self.analysis.classes {
             if class.range.start > span.start || class.range.end < span.end {
                 continue;
             }
-            let (p, utility, range) = class.utility(self.text.source.get(class.range.clone())?)?;
+            let Some(raw) = self.text.source.get(class.range.clone()) else {
+                continue;
+            };
+            let Some((p, utility, range)) = class.utility(raw) else {
+                continue;
+            };
             if span != range || preview::color(utility, p).is_none() {
                 continue;
             }
-            let (prefix, _) = utility.split_once('-')?;
+            let Some((prefix, _)) = utility.split_once('-') else {
+                continue;
+            };
             let label = format!("{prefix}-[{}]", color.hex_css());
-            return Some(
-                json!([{"label":label,"textEdit":{"range":self.text.range(&span),"newText":label}}]),
-            );
+            return json!([{"label":label,"textEdit":{"range":self.text.range(&span),"newText":label}}]);
         }
-        Some(json!([]))
+        json!([])
     }
 
     pub fn colors(&self) -> Value {

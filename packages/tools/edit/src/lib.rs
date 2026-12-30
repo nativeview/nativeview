@@ -97,17 +97,29 @@ pub fn literal_word_range(
     raw: &str,
     decoded: std::ops::Range<usize>,
 ) -> Option<std::ops::Range<usize>> {
+    if decoded.start > decoded.end {
+        return None;
+    }
     let literal = format!("\"{raw}\"");
     let mut offset = 0;
     let mut start = None;
+    let mut prev_end = 0;
     for (bytes, c) in literal::chars(&literal)? {
         if offset == decoded.start {
+            if decoded.is_empty() {
+                let pos = bytes.start - 1;
+                return Some(pos..pos);
+            }
             start = Some(bytes.start - 1);
         }
         offset += c.len_utf8();
-        if offset == decoded.end {
-            return Some(start?..bytes.end - 1);
+        prev_end = bytes.end - 1;
+        if !decoded.is_empty() && offset == decoded.end {
+            return Some(start?..prev_end);
         }
+    }
+    if decoded.is_empty() && offset == decoded.start {
+        return Some(prev_end..prev_end);
     }
     None
 }
@@ -121,5 +133,36 @@ mod mapped_words {
         let mut fixed = raw.to_owned();
         fixed.replace_range(range, "hover");
         assert_eq!(fixed, r#"hover:content-[\"a\\b\"]"#);
+    }
+
+    #[test]
+    fn empty_decoded_ranges_map_across_escapes_and_boundaries() {
+        assert_eq!(super::literal_word_range(r"\u{3a}flex", 0..0), Some(0..0));
+        assert_eq!(
+            super::literal_word_range(r"hover:\u{3a}flex", 6..6),
+            Some(6..6)
+        );
+        assert_eq!(
+            super::literal_word_range(r"dark\u{3a}:flex", 5..5),
+            Some(10..10)
+        );
+        assert_eq!(
+            super::literal_word_range(r"dark\u{3a}/50", 5..5),
+            Some(10..10)
+        );
+        assert_eq!(
+            super::literal_word_range(r"dark\u{3a}", 5..5),
+            Some(10..10)
+        );
+        assert_eq!(super::literal_word_range("", 0..0), Some(0..0));
+        assert_eq!(super::literal_word_range(r"\u{1f600}a", 0..0), Some(0..0));
+        assert_eq!(super::literal_word_range(r"\u{1f600}a", 4..4), Some(9..9));
+        assert_eq!(super::literal_word_range(r"\u{1f600}a", 2..2), None);
+        assert_eq!(
+            super::literal_word_range(r"dark\u{3a}:flex", std::ops::Range { start: 6, end: 4 }),
+            None
+        );
+        assert_eq!(super::literal_word_range(r"dark\u{3a}:flex", 99..99), None);
+        assert_eq!(super::literal_word_range(r"bad\q", 0..0), None);
     }
 }

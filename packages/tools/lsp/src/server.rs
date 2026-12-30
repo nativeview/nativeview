@@ -69,7 +69,9 @@ impl Document {
             return json!([]);
         };
         if let Some(kinds) = params["context"]["only"].as_array()
-            && !kinds.iter().any(|k| k == "quickfix")
+            && !kinds
+                .iter()
+                .any(|k| k.as_str().is_some_and(|filter| kind_matches(filter, "quickfix")))
         {
             return json!([]);
         }
@@ -112,6 +114,29 @@ pub(crate) struct Server {
     pub docs: BTreeMap<String, Document>,
     state: State,
     pub exit_code: Option<i32>,
+}
+
+fn kind_matches(filter: &str, kind: &str) -> bool {
+    filter.is_empty()
+        || filter == kind
+        || kind
+            .strip_prefix(filter)
+            .is_some_and(|rest| rest.starts_with('.'))
+}
+
+fn parse_color(color: &Value) -> Option<nativeview_abi::ColorRgba> {
+    let channel = |key: &str| {
+        let value = color[key].as_f64()?;
+        (0.0..=1.0)
+            .contains(&value)
+            .then(|| (value * 255.0).round() as u8)
+    };
+    Some(nativeview_abi::ColorRgba::rgba(
+        channel("red")?,
+        channel("green")?,
+        channel("blue")?,
+        channel("alpha")?,
+    ))
 }
 
 fn error(id: &Value, code: i32, message: &str) -> Vec<Value> {
@@ -223,7 +248,11 @@ impl Server {
             }
             "textDocument/documentColor" => Some(doc.map_or(json!([]), Document::colors)),
             "textDocument/colorPresentation" => {
-                doc.map_or(Some(json!([])), |doc| doc.presentation(p))
+                if !valid(&p["range"]["start"]) || !valid(&p["range"]["end"]) {
+                    return None;
+                }
+                let color = parse_color(&p["color"])?;
+                Some(doc.map_or(json!([]), |d| d.presentation(&p["range"], color)))
             }
             _ if !valid(position) => None,
             _ => {
@@ -309,5 +338,21 @@ impl Server {
             }
         }
         Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kind_matches;
+
+    #[test]
+    fn code_action_kind_matching_follows_lsp_hierarchy() {
+        assert!(kind_matches("", "quickfix"));
+        assert!(kind_matches("", "refactor.extract"));
+        assert!(kind_matches("quickfix", "quickfix"));
+        assert!(kind_matches("quickfix", "quickfix.nativeview"));
+        assert!(!kind_matches("quickfix.nativeview", "quickfix"));
+        assert!(!kind_matches("quick", "quickfix"));
+        assert!(!kind_matches("refactor", "quickfix"));
     }
 }

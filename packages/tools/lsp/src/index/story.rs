@@ -1,7 +1,7 @@
 //! #[story] arguments accepted by nativeview-view-macros.
-use super::{Call, Index, Issue, argument_end, span};
+use super::{Call, Field, Index, Issue, argument_end, clamp, span};
 use nativeview_style_syntax::closest_match;
-use nativeview_view_syntax::{Lex, unescape_rust_string};
+use nativeview_view_syntax::{Lex, Tok, unescape_rust_string};
 use std::collections::HashSet;
 
 pub(super) const OPTIONS: &[(&str, &str)] = &[
@@ -15,9 +15,15 @@ pub(super) const OPTIONS: &[(&str, &str)] = &[
 ];
 
 impl Index {
-    pub(super) fn story_options(&mut self, lex: &Lex<'_>, open: usize, call: &mut Call) {
+    pub(super) fn story_options(
+        &mut self,
+        lex: &Lex<'_>,
+        open: usize,
+        call: &mut Call,
+        limit: usize,
+    ) {
         let close = lex.close(open);
-        call.args = Some(lex.span(open).end..lex.span(close).start);
+        call.args = Some(clamp(lex.span(open).end..lex.span(close).start, limit));
         let keys = OPTIONS.iter().map(|o| o.0).collect::<Vec<_>>();
         let mut seen = HashSet::new();
         let first_issue = self.issues.len();
@@ -25,7 +31,10 @@ impl Index {
         while i < close {
             let key = i;
             let name = lex.text(key);
-            call.fields.push(span(lex, key));
+            call.fields.push(Field {
+                span: span(lex, key, limit),
+                cfg_gated: false,
+            });
             i = argument_end(lex, i, close);
             let end = i;
             i += 1;
@@ -33,7 +42,7 @@ impl Index {
             let problem = if !keys.contains(&name) {
                 let mut issue = Issue::at(
                     "unknown-story-option",
-                    span(lex, key),
+                    span(lex, key, limit),
                     format!("Unknown story option {name}"),
                 );
                 issue.error.replacement = closest_match(name, &keys).map(str::to_owned);
@@ -53,14 +62,14 @@ impl Index {
                 Some((value, "Expected an array"))
             } else {
                 if name == "widths" {
-                    self.widths(lex, value);
+                    self.widths(lex, value, limit);
                 }
                 None
             };
             if let Some((token, message)) = problem {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, token),
+                    span(lex, token, limit),
                     message.to_owned(),
                 ));
             }
@@ -78,16 +87,19 @@ impl Index {
         }
     }
 
-    fn widths(&mut self, lex: &Lex<'_>, open: usize) {
+    fn widths(&mut self, lex: &Lex<'_>, open: usize, limit: usize) {
         let mut i = open + 1;
         let close = lex.close(open);
         while i < close {
             let start = i;
             i = argument_end(lex, i, close);
-            if i != start + 1 || !valid_width(lex.text(start)) {
+            if i != start + 1
+                || lex.kind(start) != Tok::Number
+                || !valid_width(lex.text(start))
+            {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, start),
+                    span(lex, start, limit),
                     "Expected an integer width in 1..=16384".to_owned(),
                 ));
             }
@@ -97,16 +109,42 @@ impl Index {
 }
 
 fn valid_width(raw: &str) -> bool {
-    let raw = raw.replace('_', "");
-    let (radix, digits) = if let Some(n) = raw.strip_prefix("0x") {
-        (16, n)
+    let (radix, rest) = if let Some(n) = raw.strip_prefix("0x") {
+        (16u32, n)
     } else if let Some(n) = raw.strip_prefix("0o") {
-        (8, n)
+        (8u32, n)
     } else if let Some(n) = raw.strip_prefix("0b") {
-        (2, n)
+        (2u32, n)
+    } else if raw.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        (10u32, raw)
     } else {
-        (10, raw.as_str())
+        return false;
     };
-    let digits = digits.split(['u', 'i']).next().unwrap_or("");
-    u32::from_str_radix(digits, radix).is_ok_and(|n| (1..=16384).contains(&n))
+    let mut value = 0u32;
+    let mut has_digit = false;
+    let mut suffix_start = rest.len();
+    for (i, b) in rest.bytes().enumerate() {
+        if b == b'_' {
+            continue;
+        }
+        let digit = match b {
+            b'0'..=b'9' => u32::from(b - b'0'),
+            b'a'..=b'f' if radix == 16 => u32::from(b - b'a' + 10),
+            b'A'..=b'F' if radix == 16 => u32::from(b - b'A' + 10),
+            _ => {
+                suffix_start = i;
+                break;
+            }
+        };
+        if digit >= radix {
+            return false;
+        }
+        has_digit = true;
+        let Some(next) = value.checked_mul(radix).and_then(|v| v.checked_add(digit)) else {
+            return false;
+        };
+        value = next;
+    }
+    let suffix = &rest[suffix_start..];
+    has_digit && matches!(suffix, "" | "u32") && (1..=16384).contains(&value)
 }

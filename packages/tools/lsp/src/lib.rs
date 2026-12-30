@@ -29,6 +29,8 @@ mod index;
 #[cfg(feature = "server")]
 mod preview;
 #[cfg(feature = "server")]
+mod rope;
+#[cfg(feature = "server")]
 mod server;
 #[cfg(feature = "server")]
 mod stdio;

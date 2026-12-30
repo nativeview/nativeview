@@ -22,7 +22,13 @@ fn attr_name(lex: &Lex<'_>, mut i: usize) -> usize {
 }
 
 impl Index {
-    pub(super) fn attribute(&mut self, lex: &Lex<'_>, start: usize, module: &str) -> usize {
+    pub(super) fn attribute(
+        &mut self,
+        lex: &Lex<'_>,
+        start: usize,
+        module: &str,
+        limit: usize,
+    ) -> usize {
         let mut i = start;
         let mut attr = None;
         let mut doc = Vec::new();
@@ -43,11 +49,11 @@ impl Index {
             } else if lex.is_ident(name, "story") {
                 attr = Some((name, true));
                 let mut options = Call {
-                    name: span(lex, name),
+                    name: span(lex, name, limit),
                     ..Call::default()
                 };
                 if lex.is_punct(name + 1, b'(') {
-                    self.story_options(lex, name + 1, &mut options);
+                    self.story_options(lex, name + 1, &mut options, limit);
                 }
                 self.stories.push(options);
             }
@@ -56,6 +62,9 @@ impl Index {
         let Some((attribute, story)) = attr else {
             return i;
         };
+        if i < lex.len() {
+            doc.push(docs(lex, i));
+        }
         let after = i;
         if lex.is_ident(i, "pub") {
             i += 1;
@@ -67,7 +76,7 @@ impl Index {
             if story {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, i),
+                    span(lex, i, limit),
                     format!("A story cannot be {}", lex.text(i)),
                 ));
             }
@@ -103,21 +112,21 @@ impl Index {
             if open != name + 1 {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, name + 1),
+                    span(lex, name + 1, limit),
                     "Stories cannot be generic".to_owned(),
                 ));
             }
             if open + 1 < close {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, open + 1),
+                    span(lex, open + 1, limit),
                     "Stories take no arguments".to_owned(),
                 ));
             }
             if !lex.is_punct(close + 1, b'-') || !lex.is_punct(close + 2, b'>') {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, name),
+                    span(lex, name, limit),
                     "Stories must return a view".to_owned(),
                 ));
             }
@@ -146,7 +155,7 @@ impl Index {
                 }
                 props.push(Symbol {
                     name: param.name,
-                    span: span(lex, cursor),
+                    span: span(lex, cursor, limit),
                     detail,
                     doc: param.doc,
                 });
@@ -161,7 +170,7 @@ impl Index {
             if story && lex.is_ident(end, "where") {
                 self.issues.push(Issue::at(
                     "invalid-story",
-                    span(lex, end),
+                    span(lex, end, limit),
                     "Stories cannot have a where clause".to_owned(),
                 ));
             }
@@ -170,7 +179,7 @@ impl Index {
         let detail = lex.range_span(i, end).slice(lex.src).to_owned();
         let symbol = Symbol {
             name: lex.text(name).to_owned(),
-            span: span(lex, name),
+            span: span(lex, name, limit),
             detail,
             doc: doc
                 .into_iter()
@@ -183,7 +192,7 @@ impl Index {
             name: symbol,
             props,
             story,
-            attr: span(lex, attribute),
+            attr: span(lex, attribute, limit),
         });
         after
     }

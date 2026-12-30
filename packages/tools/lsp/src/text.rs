@@ -104,35 +104,63 @@ impl Text {
 
     /// Keep the previous snapshot until every change has been validated against its predecessor.
     pub fn changed(&self, changes: &[Value]) -> Option<Self> {
-        let mut next: Option<Self> = None;
-        for change in changes {
+        if changes.is_empty() {
+            return None;
+        }
+        if let [change] = changes {
             let replacement = change["text"].as_str()?;
             let Some(range) = change.get("range") else {
-                if change.get("rangeLength").is_some() {
+                if change.get("rangeLength").is_some()
+                    || replacement.len() > crate::stdio::MAX_MESSAGE_BYTES
+                {
                     return None;
                 }
-                next = Some(Self::new(replacement.to_owned()));
-                continue;
+                return Some(Self::new(replacement.to_owned()));
             };
-            let current = next.as_ref().unwrap_or(self);
-            let span = current.offsets(range)?;
+            let span = self.offsets(range)?;
             if let Some(length) = change.get("rangeLength")
                 && usize::try_from(length.as_u64()?).ok()?
-                    != current.units(span.end) - current.units(span.start)
+                    != self.units(span.end) - self.units(span.start)
             {
                 return None;
             }
-            if current.source.len() - span.len() + replacement.len()
+            if (self.source.len() - span.len()).saturating_add(replacement.len())
                 > crate::stdio::MAX_MESSAGE_BYTES
             {
                 return None;
             }
-            let mut source = next
-                .take()
-                .map_or_else(|| self.source.clone(), |text| text.source);
-            source.replace_range(span, replacement);
-            next = Some(Self::new(source));
+            let mut source =
+                String::with_capacity(self.source.len() - span.len() + replacement.len());
+            source.push_str(&self.source[..span.start]);
+            source.push_str(replacement);
+            source.push_str(&self.source[span.end..]);
+            return Some(Self::new(source));
         }
-        next
+        let mut rope = crate::rope::Rope::new(&self.source);
+        for change in changes {
+            let replacement = change["text"].as_str()?;
+            let Some(range) = change.get("range") else {
+                if change.get("rangeLength").is_some()
+                    || replacement.len() > crate::stdio::MAX_MESSAGE_BYTES
+                {
+                    return None;
+                }
+                rope = crate::rope::Rope::new(replacement);
+                continue;
+            };
+            let (span, utf16_len) = rope.offsets(range)?;
+            if let Some(length) = change.get("rangeLength")
+                && usize::try_from(length.as_u64()?).ok()? != utf16_len
+            {
+                return None;
+            }
+            if (rope.byte_len() - span.len()).saturating_add(replacement.len())
+                > crate::stdio::MAX_MESSAGE_BYTES
+            {
+                return None;
+            }
+            rope.replace(span, replacement);
+        }
+        Some(Self::new(rope.into_string()))
     }
 }

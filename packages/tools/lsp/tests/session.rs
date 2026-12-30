@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 mod language;
 #[path = "session/protocol.rs"]
 mod protocol;
+#[path = "session/regressions.rs"]
+mod regressions;
 #[path = "session/stress.rs"]
 mod stress;
 

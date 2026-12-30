@@ -1,10 +1,11 @@
-use super::{Call, Declaration, Issue, Span, Symbol, story::OPTIONS};
+use super::{
+    Call, Declaration, Issue, PRIMITIVES, Span, Symbol, is_repeatable_modifier, story::OPTIONS,
+};
 use crate::server::{Document, Server};
 use nativeview_style_syntax::closest_match;
+use nativeview_view_syntax::LexTables;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-
-const PRIMITIVES: &[&str] = &["Node", "LeafNode", "Text"];
 
 // Shared view setters on the engine's primitives. Components supply their own signatures.
 const MODIFIERS: &[(&str, &str)] = &[
@@ -84,7 +85,7 @@ impl Server {
                 .map(|p| p.name.as_str())
                 .collect::<Vec<_>>();
             for field in &call.fields {
-                let Some(name) = doc.text.source.get(field.clone()) else {
+                let Some(name) = doc.text.source.get(field.span.clone()) else {
                     continue;
                 };
                 if names.contains(&name)
@@ -97,15 +98,14 @@ impl Server {
                 }
                 let mut issue = Issue::at(
                     "unknown-prop",
-                    field.clone(),
+                    field.span.clone(),
                     format!("Unknown property {name} on {}", component.name.name),
                 );
                 issue.error.replacement = closest_match(name, &names)
                     .filter(|&candidate| {
-                        !call
-                            .fields
-                            .iter()
-                            .any(|r| doc.text.source.get(r.clone()) == Some(candidate))
+                        !call.fields.iter().any(|f| {
+                            !f.cfg_gated && doc.text.source.get(f.span.clone()) == Some(candidate)
+                        })
                     })
                     .map(str::to_owned);
                 issues.push(issue);
@@ -152,12 +152,12 @@ impl Server {
                     symbol: &decl.name,
                 });
             }
-            if let Some(range) = call.fields.iter().find(|r| r.contains(&at)) {
+            if let Some(field) = call.fields.iter().find(|f| f.span.contains(&at)) {
                 let (owner, decl) = self.component(doc, call)?;
-                let name = text.get(range.clone())?;
+                let name = text.get(field.span.clone())?;
                 let symbol = decl.props.iter().find(|prop| prop.name == name)?;
                 return Some(Target {
-                    source: range.clone(),
+                    source: field.span.clone(),
                     owner,
                     symbol,
                 });
@@ -178,10 +178,10 @@ impl Server {
         }
         let text = &doc.text.source;
         for options in &doc.index.stories {
-            if let Some(field) = options.fields.iter().find(|r| r.contains(&at)) {
-                let name = text.get(field.clone())?;
+            if let Some(field) = options.fields.iter().find(|f| f.span.contains(&at)) {
+                let name = text.get(field.span.clone())?;
                 let (_, detail) = OPTIONS.iter().find(|(key, _)| *key == name)?;
-                return Some(hover(field, format!("`{name}` — {detail}")));
+                return Some(hover(&field.span, format!("`{name}` — {detail}")));
             }
             if options.name.contains(&at) {
                 return Some(hover(
@@ -195,10 +195,10 @@ impl Server {
                 if call.name.contains(&at) {
                     return Some(hover(&call.name, format!("`{tag}` — NativeView primitive")));
                 }
-                if let Some(field) = call.fields.iter().find(|r| r.contains(&at)) {
-                    let name = text.get(field.clone())?;
+                if let Some(field) = call.fields.iter().find(|f| f.span.contains(&at)) {
+                    let name = text.get(field.span.clone())?;
                     let (_, detail) = MODIFIERS.iter().find(|(key, _)| *key == name)?;
-                    return Some(hover(field, format!("`{name}` — {detail}")));
+                    return Some(hover(&field.span, format!("`{name}` — {detail}")));
                 }
             }
         }
@@ -219,15 +219,41 @@ impl Server {
 
     pub(crate) fn complete(&self, doc: &Document, at: usize) -> Value {
         let text = &doc.text.source;
-        if doc.index.excluded.iter().any(|r| r.contains(&at)) {
+        if doc.index.excluded.iter().any(|e| e.contains(at)) {
             return json!([]);
         }
         let is_word = |c: char| c.is_alphanumeric() || c == '_';
         let start = text[..at].trim_end_matches(is_word).len();
         let end = text.len() - text[at..].trim_start_matches(is_word).len();
         let prefix = &text[start..at];
-        let before = text[..start].trim_end();
-        let after = text[end..].trim_start();
+        let mut before_end = start;
+        loop {
+            before_end = text[..before_end].trim_end().len();
+            if let Some(comment) = doc
+                .index
+                .excluded
+                .iter()
+                .find(|e| e.is_comment && e.range.start < e.range.end && e.range.end == before_end)
+            {
+                before_end = comment.range.start;
+            } else {
+                break;
+            }
+        }
+        let before = &text[..before_end];
+        let mut after_start = end;
+        loop {
+            let trimmed = text[after_start..].trim_start();
+            after_start = text.len() - trimmed.len();
+            if let Some(comment) = doc.index.excluded.iter().find(|e| {
+                e.is_comment && e.range.start < e.range.end && e.range.start == after_start
+            }) {
+                after_start = comment.range.end;
+            } else {
+                break;
+            }
+        }
+        let after = &text[after_start..];
         let range = doc.text.range(&(start..end));
         let item = |label: &str, kind: u8, detail: &str, doc: &str, suffix: &str| {
             json!({"label":label,"kind":kind,"detail":detail,
@@ -239,18 +265,20 @@ impl Server {
                 .as_ref()
                 .is_some_and(|r| r.start <= at && at <= r.end)
         };
-        let available = |call: &Call, label: &str| {
+        let available = |call: &Call, label: &str, repeatable: bool| {
             label.starts_with(prefix)
-                && !call
-                    .fields
-                    .iter()
-                    .any(|r| r.start != start && text.get(r.clone()) == Some(label))
+                && (repeatable
+                    || !call.fields.iter().any(|f| {
+                        !f.cfg_gated
+                            && f.span.start != start
+                            && text.get(f.span.clone()) == Some(label)
+                    }))
         };
         let mut items = Vec::new();
         if let Some(call) = doc.index.stories.iter().find(within) {
             if before.ends_with(['(', ',']) {
                 for &(label, detail) in OPTIONS {
-                    if available(call, label) {
+                    if available(call, label, false) {
                         items.push(item(
                             label,
                             10,
@@ -262,9 +290,9 @@ impl Server {
                 }
             }
         } else if let Some(call) = doc.index.calls.iter().rev().find(within) {
-            if before.ends_with(['(', ',']) {
-                let mut offer = |label: &str, detail: &str, description: &str| {
-                    if available(call, label) {
+            if at_arg_start(text, before, call.args.as_ref()) {
+                let mut offer = |label: &str, detail: &str, description: &str, repeatable: bool| {
+                    if available(call, label, repeatable) {
                         items.push(item(
                             label,
                             10,
@@ -276,11 +304,11 @@ impl Server {
                 };
                 if let Some((_, decl)) = self.component(doc, call) {
                     for prop in &decl.props {
-                        offer(&prop.name, &prop.detail, &prop.doc);
+                        offer(&prop.name, &prop.detail, &prop.doc, false);
                     }
                 } else if primitive(doc, call).is_some() {
                     for &(label, detail) in MODIFIERS {
-                        offer(label, detail, detail);
+                        offer(label, detail, detail, is_repeatable_modifier(label));
                     }
                 }
             }
@@ -310,4 +338,36 @@ impl Server {
         }
         Value::Array(items)
     }
+}
+
+fn at_arg_start(text: &str, before: &str, args: Option<&Span>) -> bool {
+    if before.ends_with(['(', ',']) {
+        return true;
+    }
+    if !before.ends_with(']') {
+        return false;
+    }
+    let Some(args) = args else {
+        return false;
+    };
+    let Some(slice) = text.get(args.start..before.len()) else {
+        return false;
+    };
+    let Ok(tables) = LexTables::tokenize(slice) else {
+        return false;
+    };
+    let lex = tables.lex(slice);
+    let mut end = lex.len();
+    while end >= 3 && lex.is_punct(end - 1, b']') {
+        let Some(open) = (0..end - 1).find(|&idx| lex.is_punct(idx, b'[') && lex.close(idx) == end - 1)
+        else {
+            break;
+        };
+        if open > 0 && lex.is_punct(open - 1, b'#') {
+            end = open - 1;
+        } else {
+            break;
+        }
+    }
+    end == 0 || lex.is_punct(end - 1, b',')
 }

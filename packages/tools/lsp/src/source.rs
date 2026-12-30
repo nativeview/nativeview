@@ -77,10 +77,10 @@ pub fn analyze(source: &str, mut visit: impl FnMut(&Lex<'_>, usize)) -> Analysis
             };
         }
     };
-    scan(&tables.lex(source), &mut visit)
+    scan(&tables.lex(source), source.len(), &mut visit)
 }
 
-pub(crate) fn scan(lex: &Lex<'_>, mut visit: impl FnMut(&Lex<'_>, usize)) -> Analysis {
+pub(crate) fn scan(lex: &Lex<'_>, limit: usize, mut visit: impl FnMut(&Lex<'_>, usize)) -> Analysis {
     let source = lex.src;
     let mut view_end = 0;
     let mut groups = Vec::new();
@@ -140,8 +140,8 @@ pub(crate) fn scan(lex: &Lex<'_>, mut visit: impl FnMut(&Lex<'_>, usize)) -> Ana
             if let (Some(first), Some(last)) = (raw.find('"'), raw.rfind('"'))
                 && first < last
             {
-                let start = lex.span(i).start + first + 1;
-                let end = lex.span(i).start + last;
+                let start = (lex.span(i).start + first + 1).min(limit);
+                let end = (lex.span(i).start + last).min(limit);
                 result.literals.push(start..end);
                 if raw.starts_with('"') && raw.contains('\\') {
                     if let Err(error) = nativeview_view_syntax::unescape_rust_string(raw, false) {
@@ -156,7 +156,12 @@ pub(crate) fn scan(lex: &Lex<'_>, mut visit: impl FnMut(&Lex<'_>, usize)) -> Ana
                     } else if let Some(words) = nativeview_edit::literal_words(raw) {
                         for (range, word) in words {
                             let base = lex.span(i).start;
-                            let range = base + range.start..base + range.end;
+                            let word_start = (base + range.start).min(limit);
+                            let word_end = (base + range.end).min(limit);
+                            if word_start >= word_end {
+                                continue;
+                            }
+                            let range = word_start..word_end;
                             let Some(spelling) = source.get(range.clone()) else {
                                 continue;
                             };
@@ -223,6 +228,23 @@ mod tests {
         }
         assert_eq!(text, r#"tw!("flex\nhover:flex\titems-center")"#);
     }
+    #[test]
+    fn zero_width_escaped_class_errors_preserve_diagnostics() {
+        for (src, needle) in [
+            (r#"tw!("\u{3a}flex")"#, r"\u{3a}"),
+            (r#"tw!("hover:\u{3a}flex")"#, r"\u{3a}"),
+            (r#"tw!("dark\u{3a}:flex")"#, ":flex"),
+        ] {
+            let analysis = analyze(src, |_, _| {});
+            assert_eq!(analysis.classes.len(), 1, "{src}");
+            let diag = analysis.classes[0]
+                .diagnostic(src)
+                .expect("zero-width error in escaped literal must not be dropped");
+            let expected = src.find(needle).expect("needle");
+            assert_eq!(diag.range, expected..expected, "{src}");
+        }
+    }
+
     #[test]
     fn malformed_sources_do_not_panic_or_rewrite_non_classes() {
         for src in [
