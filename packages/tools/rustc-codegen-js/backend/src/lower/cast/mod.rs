@@ -3,6 +3,7 @@
 mod unsize;
 
 pub(super) use unsize::smart_ptr_pointee;
+pub(super) use crate::classify::peel_transparent_id as peel_transparent;
 
 use crate::ir::body::*;
 use crate::ir::types::{EnumJsRepr, ScalarKind};
@@ -26,18 +27,23 @@ pub(super) fn lower_cast(
         IrCastKind::PtrToPtr | IrCastKind::MutToConstPointer | IrCastKind::FnPtrToPtr => {
             let from_p = ptr_pointee(cx.types, from_ty);
             let to_p = ptr_pointee(cx.types, to_ty);
+            let from_peeled = from_p.map(|p| peel_transparent(cx.types, p));
+            let to_peeled = to_p.map(|p| peel_transparent(cx.types, p));
             let to_is_raw_or_mut = matches!(
                 cx.types.get(to_ty).map(|i| &i.kind),
                 Some(TypeKind::Ptr { is_raw: true, .. } | TypeKind::Ptr { is_mut: true, .. })
             );
             if !to_is_raw_or_mut
-                && to_p
+                && to_peeled
                     .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
             {
                 return (Vec::new(), jsast::rt_call("as_str", vec![val]));
             }
-            if from_p.is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
-                && to_p.is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_))))
+            if from_peeled
+                .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
+                && to_peeled.is_some_and(|p| {
+                    matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_)))
+                })
             {
                 return (Vec::new(), jsast::rt_call("str_bytes", vec![val]));
             }
@@ -87,16 +93,21 @@ pub(super) fn lower_cast(
             // element type so subsequent `scale` / `unscale` / `to_linear` checks see `T`, not `[T]`.
             let (val, from_p) = if cx.type_size(from_ty) == 8 && cx.type_size(to_ty) == 4 {
                 let shape = from_p.map(|ty| peel_transparent(cx.types, ty));
-                match shape.and_then(|p| cx.types.get(p)).map(|i| &i.kind) {
-                    Some(TypeKind::DynTrait) if to_p.is_some_and(|tp| cx.is_zst(tp)) => {
-                        return (Vec::new(), jsast::member(val, "ptr"));
-                    }
-                    Some(TypeKind::DynTrait) if matches!(
-                        to_p.and_then(|tp| cx.types.get(tp)).map(|info| &info.kind),
+                if let Some(layout) = shape.and_then(|ty| crate::ptr::DstLayout::get(cx.types, ty))
+                    && layout.is_dyn()
+                    && let Some(target) = to_p.map(|ty| peel_transparent(cx.types, ty))
+                {
+                    let byte = matches!(
+                        cx.types.get(target).map(|i| &i.kind),
                         Some(TypeKind::Scalar(ScalarKind::Int { bits: 8, signed: false }))
-                    ) => {
-                        return (Vec::new(), jsast::rt_call("dyn_bytes", vec![val]));
+                    );
+                    if byte || cx.is_zst(target) {
+                        let (bind, tmp) = cx.temp(val);
+                        let result = if byte { layout.bytes(tmp) } else { layout.erase(tmp) };
+                        return (vec![bind], result);
                     }
+                }
+                match shape.and_then(|p| cx.types.get(p)).map(|i| &i.kind) {
                     Some(TypeKind::Slice(elem)) => {
                         let elem = *elem;
                         let thin = if cx.byte_set.contains(elem)
@@ -252,34 +263,22 @@ pub(super) fn lower_cast(
     }
 }
 
-/// The vtable describes the leaf. The enclosing record contributes a static
-/// prefix and minimum alignment. A transparent wrapper adds neither.
-pub(super) fn dyn_layout(cx: &LowerCx<'_>, ty: TypeId) -> Option<(u64, u64)> {
-    let root = peel_transparent(cx.types, ty);
-    let mut current = root;
-    loop {
-        match &cx.types.get(current)?.kind {
-            TypeKind::DynTrait => {
-                return Some((u64::from(cx.type_size(root)), u64::from(cx.type_align(root))));
-            }
-            TypeKind::Struct { fields, unsized_tail: Some(index), .. } => {
-                current = peel_transparent(cx.types, fields.get(*index)?.ty);
-            }
-            _ => return None,
-        }
-    }
-}
-
 pub(super) fn convert_wide_ptr(
     cx: &LowerCx<'_>,
     from_p: Option<TypeId>,
     to_p: Option<TypeId>,
     val: &Expr,
 ) -> Option<(Vec<Stmt>, Expr)> {
-    if from_p.and_then(|ty| dyn_layout(cx, ty)).is_some()
-        && to_p.and_then(|ty| dyn_layout(cx, ty)).is_some()
+    let from_p = from_p.map(|ty| peel_transparent(cx.types, ty));
+    let to_p = to_p.map(|ty| peel_transparent(cx.types, ty));
+    if let Some(layout) = from_p.and_then(|ty| crate::ptr::DstLayout::get(cx.types, ty))
+        && layout.is_dyn()
+        && let Some(target) = to_p
+            .and_then(|ty| crate::ptr::DstLayout::get(cx.types, ty))
+            .filter(crate::ptr::DstLayout::is_dyn)
     {
-        return Some((Vec::new(), val.clone()));
+        let (bind, tmp) = cx.temp(val.clone());
+        return Some((vec![bind], layout.wide_cast(tmp, &target)));
     }
     let from_is_slice = from_p.is_some_and(|p| {
         matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_) | TypeKind::Str))
@@ -464,7 +463,7 @@ fn reproject_object_field0(
     }
     let mut names = Vec::new();
     for _ in 0..8 {
-        let Some(TypeKind::Struct { fields, transparent_field: None, .. }) =
+        let Some(TypeKind::Struct { fields, transparent_field: None, unsized_tail: None }) =
             cx.types.get(cur).map(|i| &i.kind)
         else {
             return None;
@@ -488,20 +487,4 @@ fn reproject_object_field0(
         }
     }
     None
-}
-
-pub(super) fn peel_transparent(types: &crate::ir::TypeTable, mut ty: TypeId) -> TypeId {
-    for _ in 0..8 {
-        if let Some(
-            TypeKind::Struct { fields, transparent_field: Some(idx), .. }
-            | TypeKind::Union { fields, transparent_field: Some(idx) },
-        ) = types.get(ty).map(|i| &i.kind)
-            && let Some(f) = fields.get(*idx)
-        {
-            ty = f.ty;
-            continue;
-        }
-        break;
-    }
-    ty
 }

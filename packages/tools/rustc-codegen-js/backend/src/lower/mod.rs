@@ -73,8 +73,36 @@ pub(crate) fn lower_item(
         program.push(jsast::comment(item.debug_path.clone()));
     }
     program.push(decl);
-    item.js = jsast::program_to_string_styled(&program, style);
+    let (js, map) = render_item_js(&program, &item.map, style, opts.source_map);
+    item.js = js;
+    item.map = map;
     item.zombies = zombies;
+}
+
+/// Renders a link-time re-lowered item's JS and refreshes its source map against the new text,
+/// preserving the item's declaration location while discarding stale object-mode body segments.
+fn render_item_js(
+    program: &[Stmt],
+    prev_map: &crate::item::ItemMap,
+    style: jsast::Style,
+    source_map: bool,
+) -> (String, crate::item::ItemMap) {
+    if !source_map {
+        return (jsast::program_to_string_styled(program, style), crate::item::ItemMap::default());
+    }
+    let decl_loc = prev_map.segments.first().and_then(|&(_, _, src, line, col, _)| {
+        prev_map
+            .sources
+            .get(src as usize)
+            .map(|file| jsast::Loc { file: file.clone(), line, col })
+    });
+    let (js, mappings) = jsast::program_to_string_mapped_styled(
+        program,
+        std::collections::BTreeMap::new(),
+        decl_loc,
+        style,
+    );
+    (js, crate::item::ItemMap::of(mappings))
 }
 
 fn lower_static(
@@ -419,4 +447,38 @@ fn lower_fn(
     stmts.extend(body_stmts);
     zombies_out.extend(cx.zombies.into_inner());
     jsast::function(name, params, stmts)
+}
+
+#[cfg(test)]
+mod sourcemap_tests {
+    use super::*;
+
+    #[test]
+    fn render_item_js_refreshes_stale_map_segments_for_relowered_body() {
+        let stale = crate::item::ItemMap {
+            sources: vec!["examples/foo.rs".to_owned()],
+            names: vec!["old_local".to_owned()],
+            segments: vec![
+                (0, 0, 0, 12, 0, -1),
+                // Stale segment past the end of a shorter re-lowered body.
+                (1, 2, 0, 14, 4, 0),
+                (9, 10, 0, 20, 0, -1),
+            ],
+        };
+        let decl = jsast::function("f", Vec::new(), Vec::new());
+        let (js, map) = render_item_js(&[decl], &stale, jsast::Style::Readable, true);
+        let lines: Vec<&str> = js.lines().collect();
+        assert_eq!(map.sources, vec!["examples/foo.rs"]);
+        assert!(!map.segments.is_empty(), "declaration mapping must be preserved");
+        for &(line, col, _, src_line, _, _) in &map.segments {
+            let text = lines.get(line as usize).expect("segment line in range");
+            assert!(
+                (col as usize) <= text.len(),
+                "segment ({line}:{col}) overflows line `{text}`"
+            );
+            assert_eq!(src_line, 12);
+        }
+        let (_, cleared) = render_item_js(&[jsast::function("f", Vec::new(), Vec::new())], &stale, jsast::Style::Readable, false);
+        assert!(cleared.segments.is_empty());
+    }
 }

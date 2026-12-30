@@ -97,6 +97,10 @@ pub(super) fn lower_unsize(
         }
         cur
     };
+    // A transparent wrapper unsizes to its field's pointer shape. In particular
+    // an array inside ManuallyDrop becomes a slice, not a header with a tail.
+    let from_p = super::peel_transparent(cx.types, from_p);
+    let to_p = super::peel_transparent(cx.types, to_p);
     let from_unsized = cx.types.get(from_p).is_some_and(|i| !i.is_sized);
     let to_unsized = cx.types.get(to_p).is_some_and(|i| !i.is_sized);
     let fat_ptr = if from_unsized && to_unsized {

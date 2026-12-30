@@ -3,7 +3,7 @@
 mod fat;
 mod reproject;
 
-pub(crate) use fat::{build_fat, dyn_tail, dyn_tail_layout, raw_to_ref, ref_to_raw};
+pub(crate) use fat::{build_fat, raw_to_ref, ref_to_raw};
 
 use super::*;
 use reproject::{reproject_to_field, reshape_to_tail};
@@ -106,22 +106,24 @@ pub(super) fn cast_pointer_at<'tcx>(
     if from == to {
         return value;
     }
-    // A wide cast with the same vtable metadata preserves both halves. In
-    // particular, with_metadata_of may ask only for the target metadata before
-    // the raw aggregate supplies its actual data pointer.
     if !from.is_sized(tcx, typing_env())
-        && matches!(crate::value::leaf_unsized_tail(tcx, from).kind(), ty::Dynamic(..))
+        && let Some(layout) = fx.cgu.dst_layout(from)
+        && layout.is_dyn()
     {
-        if !to.is_sized(tcx, typing_env())
-            && matches!(crate::value::leaf_unsized_tail(tcx, to).kind(), ty::Dynamic(..))
-        {
-            return value;
-        }
-        if is_zst(tcx, to) {
-            return jsast::member(value, PTR);
-        }
-        if matches!(from.kind(), ty::Dynamic(..)) && to == tcx.types.u8 {
-            return jsast::rt_call("dyn_bytes", vec![value]);
+        let target_layout = (!to.is_sized(tcx, typing_env()))
+            .then(|| fx.cgu.dst_layout(to))
+            .flatten()
+            .filter(crate::ptr::DstLayout::is_dyn);
+        if target_layout.is_some() || is_zst(tcx, to) || to == tcx.types.u8 {
+            let (setup, value) = reread(fx, value, &[PTR, META]);
+            let result = if let Some(target) = target_layout {
+                layout.wide_cast(value, &target)
+            } else if to == tcx.types.u8 {
+                layout.bytes(value)
+            } else {
+                layout.erase(value)
+            };
+            return sequenced(setup, result);
         }
     }
     // A pointer to a zero sized pointee names no place of its own, so what it carries is decided

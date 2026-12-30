@@ -10,6 +10,15 @@ import "./linear.js";
 
 const rt = globalThis.__rt;
 
+test("record projections work before linear memory has been initialized", () => {
+  const meta = [null, 8, 4];
+  const record = { head: 5, tail: { value: 17 } };
+  assert.deepEqual(rt.fat_field_ptr(record, 0, "head"), { buf: record, off: "head" });
+  assert.equal(rt.fat_field_ptr(record, 4, "tail", meta), record.tail);
+  const items = [3, 5, 8];
+  assert.deepEqual(rt.tail_slice({ items }, "items", 3, 4), { buf: items, off: 0, len: 3 });
+});
+
 test("dynamic tail layout pads both the header and the full allocation", () => {
   for (const [size, align, expected] of [[0, 1, 8], [1, 1, 12], [8, 8, 16], [16, 16, 32], [32, 32, 64]]) {
     const meta = [null, size, align];
@@ -63,4 +72,69 @@ test("linear receivers keep aligned storage and round-trip their header until de
   rt.dealloc(inner.ptr, 64, 32);
   assert.ok(!rt.lin_is_live(base));
   assert.equal(rt.rc_from_raw(moved, 32).ptr, base);
+});
+
+test("dynamic layout does not truncate offsets or sizes at the signed 32-bit boundary", () => {
+  assert.equal(rt._dyn_offset([null, 8, 8], 0x7fff_ffff), 0x8000_0000);
+  assert.equal(rt.dyn_size([null, 0x8000_0000, 32], 8, 4), 0x8000_0020);
+});
+
+test("both dynamic and header alignment must be positive powers of two", () => {
+  for (const bad of [0, -4, 3, 1.5, NaN, Infinity, 2 ** 50 + 1]) {
+    assert.throws(() => rt._dyn_offset([null, 8, bad], 1), /align/);
+    assert.throws(() => rt.dyn_size([null, 8, bad], 1, 8), /align/);
+    assert.throws(() => rt.dyn_size([null, 8, 8], 1, bad), /align/);
+  }
+});
+
+test("a one-byte dynamic record cannot become a linear byte buffer", () => {
+  const { ptr } = rt.dyn_tail(rt.alloc(1, 1), [null, 1, 1], 0, 1);
+  const rec = rt.tail_rec(ptr);
+  rec.tail = 17;
+  assert.equal(rt.try_linear(ptr, 1), -1);
+  assert.equal(rt.tail_rec(ptr).tail, 17);
+  rt.dealloc(ptr, 1, 1);
+});
+
+test("byte arithmetic on a scaled tail field uses the owner's aligned offset", () => {
+  const meta = [null, 32, 32];
+  const { ptr } = rt.dyn_tail(rt.alloc(64, 32), meta, 8, 4);
+  const rawField = rt.dyn_field(rt.tail_rec(ptr), "tail");
+  const field = rt.dyn_bytes({ ptr: rawField, meta });
+  const shifted = rt.offset(field, 7, 1);
+  assert.equal(rt.addr(shifted, 1) - rt.addr(ptr, 1), 39);
+  assert.equal(rt.addr(rt.offset(shifted, -7, 1), 1), rt.addr(field, 1));
+  const erased = rt.erase(rt.offset(rawField, 4, 1), 32);
+  assert.equal(rt.addr(erased, 1) - rt.addr(ptr, 1), 36);
+  rt.dealloc(ptr, 64, 32);
+});
+
+test("copy accepts numeric and byte-slot sources for an aligned dynamic receiver", () => {
+  const meta = [null, 8, 4];
+  const { ptr } = rt.dyn_tail(rt.alloc(16, 8), meta, 8, 8);
+  const field = () => rt.dyn_field(rt.tail_rec(ptr), "tail");
+  const dst = rt.dyn_bytes({ ptr: field(), meta });
+  const src = rt.lin_alloc(8, 4);
+  rt.DV.setInt32(src, 42, true);
+  rt.copy(dst, src, 8);
+  assert.equal(rt.DV.getInt32(field(), true), 42);
+  rt.DV.setInt32(src, 43, true);
+  rt.copy(dst, { buf: rt.U8, off: src }, 8);
+  assert.equal(rt.DV.getInt32(field(), true), 43);
+  assert.throws(() => rt.copy(dst, src, 7), /partial/);
+  rt.dealloc(src, 8, 4);
+  rt.dealloc(ptr, 16, 8);
+});
+
+test("copy preserves overlap across numeric and slot views of the same bytes", () => {
+  const base = rt.lin_alloc(4, 1);
+  rt.U8.set([1, 2, 3, 4], base);
+  const slot = { buf: rt.U8, off: base + 1 };
+  rt.copy(slot, base, 3);
+  assert.deepEqual([...rt.U8.subarray(base, base + 4)], [1, 1, 2, 3]);
+  rt.copy(base, slot, 3);
+  const dest = [0, 0, 0, 0];
+  rt.copy({ buf: dest, off: 0 }, base, 4);
+  assert.deepEqual(dest, [1, 2, 3, 3]);
+  rt.dealloc(base, 4, 1);
 });

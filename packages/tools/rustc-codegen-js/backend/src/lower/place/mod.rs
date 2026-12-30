@@ -39,6 +39,51 @@ pub(in crate::lower) enum ResolvedPlace {
     JsVar { expr: Expr, ty: TypeId },
 }
 
+/// A dereference and a field projected from a wide pointer can both name
+/// either a linear address or an object slot. Only a reference (never a
+/// projected slot) can also be the bare object itself.
+fn resolve_pointer(
+    cx: &LowerCx<'_>,
+    pre: &mut Vec<Stmt>,
+    ptr: Expr,
+    ty: TypeId,
+    is_reference: bool,
+) -> (ResolvedPlace, bool) {
+    let info = cx.types.get(ty);
+    if cx.byte_set.contains(ty) {
+        return (ResolvedPlace::Linear { addr: ptr, ty }, false);
+    }
+    if info.is_some_and(|i| !i.is_sized) {
+        let place = match info.map(|i| &i.kind) {
+            Some(TypeKind::Str | TypeKind::Slice(_) | TypeKind::DynTrait) => {
+                ResolvedPlace::JsVar { expr: ptr, ty }
+            }
+            _ => ResolvedPlace::Linear { addr: ptr, ty },
+        };
+        return (place, false);
+    }
+    let scalar = peel_scalar_kind(cx.types, ty);
+    let pointer = ptr_pointee(cx.types, ty).is_some_and(|inner| {
+        cx.type_size(ty) == 4
+            || (cx.type_size(ty) == 8 && cx.types.get(inner).is_some_and(|i| !i.is_sized))
+    });
+    if is_reference && scalar.is_none() && !pointer && info.is_some_and(|i| i.is_indirect_js) {
+        return (ResolvedPlace::JsVar { expr: ptr, ty }, true);
+    }
+    let (bind, ptr) = cx.temp(ptr);
+    pre.push(bind);
+    let place = if let Some(scalar) = scalar {
+        ResolvedPlace::DualScalarPtr { ptr, scalar, ty }
+    } else if pointer {
+        ResolvedPlace::DualPtr { ptr, ty }
+    } else if super::mem::is_zst_only_tag_enum(cx.types, ty) {
+        ResolvedPlace::DualEnumPtr { ptr, ty }
+    } else {
+        ResolvedPlace::DualSlotPtr { ptr, ty }
+    };
+    (place, false)
+}
+
 pub(in crate::lower) fn resolve_place(
     cx: &LowerCx<'_>,
     place: &IrPlace,
@@ -73,51 +118,9 @@ pub(in crate::lower) fn resolve_place(
                     ResolvedPlace::JsVar { expr, ty } => (expr, ty),
                 };
                 let pointee = ptr_pointee(cx.types, ptr_ty).unwrap_or(ptr_ty);
-                is_direct_ref = false;
-                if let Some(TypeKind::Scalar(scalar)) = cx.types.get(pointee).map(|i| &i.kind) {
-                    let (bind, tmp) = cx.temp(ptr_expr);
-                    pre.push(bind);
-                    current =
-                        ResolvedPlace::DualScalarPtr { ptr: tmp, scalar: *scalar, ty: pointee };
-                } else if cx.byte_set.contains(pointee)
-                    || (cx.types.get(pointee).is_some_and(|i| !i.is_sized)
-                        && !matches!(
-                            cx.types.get(pointee).map(|i| &i.kind),
-                            Some(TypeKind::Str | TypeKind::Slice(_) | TypeKind::DynTrait)
-                        ))
-                {
-                    current = ResolvedPlace::Linear { addr: ptr_expr, ty: pointee };
-                } else if matches!(
-                    cx.types.get(pointee).map(|i| &i.kind),
-                    Some(TypeKind::Str | TypeKind::Slice(_) | TypeKind::DynTrait)
-                ) {
-                    current = ResolvedPlace::JsVar { expr: ptr_expr, ty: pointee };
-                } else if let Some(scalar) = peel_scalar_kind(cx.types, pointee) {
-                    let (bind, tmp) = cx.temp(ptr_expr);
-                    pre.push(bind);
-                    current = ResolvedPlace::DualScalarPtr { ptr: tmp, scalar, ty: pointee };
-                } else if let Some(inner_p) = ptr_pointee(cx.types, pointee)
-                    && (cx.type_size(pointee) == 4
-                        || (cx.type_size(pointee) == 8
-                            && cx.types.get(inner_p).is_some_and(|i| !i.is_sized)))
-                {
-                    let (bind, tmp) = cx.temp(ptr_expr);
-                    pre.push(bind);
-                    current = ResolvedPlace::DualPtr { ptr: tmp, ty: pointee };
-                } else if cx.types.get(pointee).is_some_and(|i| i.is_indirect_js)
-                    && !is_raw_ptr(cx.types, ptr_ty)
-                {
-                    current = ResolvedPlace::JsVar { expr: ptr_expr, ty: pointee };
-                    is_direct_ref = true;
-                } else if super::mem::is_zst_only_tag_enum(cx.types, pointee) {
-                    let (bind, tmp) = cx.temp(ptr_expr);
-                    pre.push(bind);
-                    current = ResolvedPlace::DualEnumPtr { ptr: tmp, ty: pointee };
-                } else {
-                    let (bind, tmp) = cx.temp(ptr_expr);
-                    pre.push(bind);
-                    current = ResolvedPlace::DualSlotPtr { ptr: tmp, ty: pointee };
-                }
+                (current, is_direct_ref) = resolve_pointer(
+                    cx, &mut pre, ptr_expr, pointee, !is_raw_ptr(cx.types, ptr_ty),
+                );
                 variant = None;
             }
             IrPlaceElem::Downcast { variant: v } => {
@@ -144,53 +147,44 @@ pub(in crate::lower) fn resolve_place(
                 current = match current {
                     ResolvedPlace::Linear { addr, ty } => {
                         let off = field_offset(cx.types, ty, variant, idx);
-                        let is_unsized_parent = cx.types.get(ty).is_some_and(|i| !i.is_sized);
-                        if is_unsized_parent {
-                            let is_unsized_field =
-                                cx.types.get(*field_ty).is_some_and(|i| !i.is_sized);
-                            let fname = field_name_opt(cx.types, ty, variant, idx);
-                            let mk_ptr = |base: Expr| {
-                                if let Some(ref name) = fname {
-                                    jsast::rt_call(
-                                        "fat_field_ptr",
-                                        vec![base, jsast::num(off as f64), jsast::string(name)],
-                                    )
-                                } else {
-                                    addr_offset(base, off)
-                                }
-                            };
-                            if is_unsized_field {
+                        if cx.types.get(ty).is_none_or(|i| i.is_sized) {
+                            ResolvedPlace::Linear { addr: addr_offset(addr, off), ty: *field_ty }
+                        } else if is_transparent(cx.types, ty) {
+                            if cx.is_zst(*field_ty) {
+                                ResolvedPlace::JsVar { expr: jsast::undefined(), ty: *field_ty }
+                            } else {
+                                // The wrapper already carries the inner fat pointer. In
+                                // particular a slice has .len, and a string has neither key.
+                                resolve_pointer(cx, &mut pre, addr, *field_ty, false).0
+                            }
+                        } else {
+                            let name = field_name_opt(cx.types, ty, variant, idx)
+                                .map_or_else(jsast::undefined, jsast::string);
+                            let field = if cx.types.get(*field_ty).is_some_and(|i| !i.is_sized) {
                                 let (bind, tmp) = cx.temp(addr);
                                 pre.push(bind);
                                 let meta = jsast::member(tmp.clone(), "meta");
-                                let new_ptr = if let Some(ref name) = fname {
-                                    jsast::rt_call(
-                                        "fat_field_ptr",
-                                        vec![
-                                            jsast::member(tmp, "ptr"),
-                                            jsast::num(off as f64),
-                                            jsast::string(name),
-                                            meta.clone(),
-                                        ],
-                                    )
-                                } else {
-                                    addr_offset(jsast::member(tmp, "ptr"), off)
-                                };
-                                let fat = if matches!(
-                                    cx.types.get(*field_ty).map(|i| &i.kind),
+                                let base = jsast::member(tmp, "ptr");
+                                let shape = super::cast::peel_transparent(cx.types, *field_ty);
+                                if matches!(
+                                    cx.types.get(shape).map(|i| &i.kind),
                                     Some(TypeKind::Slice(_) | TypeKind::Str)
                                 ) {
-                                    jsast::rt_call("slice", vec![new_ptr, meta])
+                                    jsast::rt_call("tail_slice", vec![base, name, meta, jsast::num(off)])
                                 } else {
-                                    jsast::object_of(vec![("ptr", new_ptr), ("meta", meta)])
-                                };
-                                ResolvedPlace::Linear { addr: fat, ty: *field_ty }
+                                    let ptr = jsast::rt_call(
+                                        "fat_field_ptr",
+                                        vec![base, jsast::num(off), name, meta.clone()],
+                                    );
+                                    crate::ptr::fat_dyn(ptr, meta)
+                                }
                             } else {
-                                let base = jsast::member(addr, "ptr");
-                                ResolvedPlace::Linear { addr: mk_ptr(base), ty: *field_ty }
-                            }
-                        } else {
-                            ResolvedPlace::Linear { addr: addr_offset(addr, off), ty: *field_ty }
+                                jsast::rt_call(
+                                    "fat_field_ptr",
+                                    vec![jsast::member(addr, "ptr"), jsast::num(off), name],
+                                )
+                            };
+                            resolve_pointer(cx, &mut pre, field, *field_ty, false).0
                         }
                     }
                     ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => {

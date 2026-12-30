@@ -203,20 +203,29 @@ globalThis.__rt.retype_rc = (p, header_mk, tail_es, len) => {
   return { ptr: { buf, off: 0 }, meta: len };
 };
 
-// A dyn tail occupies one field of a record. Its vtable measures that field in
-// bytes. Align the tail first, then pad the whole record to its greater alignment.
-globalThis.__rt._dyn_offset = (meta, prefix) => (prefix + meta[2] - 1) & -meta[2];
-globalThis.__rt.dyn_size = (meta, prefix, align) => {
-  const a = Math.max(align, meta[2]);
-  return (globalThis.__rt._dyn_offset(meta, prefix) + meta[1] + a - 1) & -a;
+// Only the alignment is a wasm32 power of two. Keep all byte counts as
+// Numbers so rounding past 2^31 does not produce a negative size.
+globalThis.__rt._alignment = (align) => {
+  if (!Number.isInteger(align) || align <= 0 || align > 0x80000000 || (align & (align - 1))) {
+    throw new RangeError("rustc_codegen_js: invalid dynamic alignment " + align);
+  }
+  return align;
+};
+globalThis.__rt.align_up = (size, align) => Math.ceil(size / globalThis.__rt._alignment(align)) * align;
+
+globalThis.__rt._dyn_offset = (meta, prefix) => globalThis.__rt.align_up(prefix, meta[2]);
+globalThis.__rt.dyn_size = (meta, prefix, align, tailSize = meta[1]) => {
+  const offset = globalThis.__rt._dyn_offset(meta, prefix);
+  const a = Math.max(globalThis.__rt._alignment(align), meta[2]);
+  return Math.ceil((offset + tailSize) / a) * a;
 };
 
-globalThis.__rt.dyn_tail = (ptr, meta, prefix, align) => {
+globalThis.__rt.dyn_tail = (ptr, meta, prefix, align, tailSize = meta[1]) => {
   // Reattaching metadata to an existing pointer must never reset live fields.
   // Only an untouched allocator block needs an initial record for header writes.
   const block = ptr && ptr.off === 0 && globalThis.__rt._heap_block(ptr.buf);
   if (block && block.fresh && block.linear === undefined) {
-    const bytes = globalThis.__rt.dyn_size(meta, prefix, align);
+    const bytes = globalThis.__rt.dyn_size(meta, prefix, align, tailSize);
     if (bytes > block.bytes || block.zeroed || ptr.buf.some(v => v !== undefined)) {
       throw new Error("rustc_codegen_js: invalid or initialized allocation for a dynamic tail");
     }
@@ -224,10 +233,11 @@ globalThis.__rt.dyn_tail = (ptr, meta, prefix, align) => {
     ptr.buf.length = 1;
     ptr.buf[0] = record;
     block.fresh = false;
-    block.es = block.bytes;
+    // A record has no uniform element stride, even when it occupies one byte.
+    block.es = 0;
     block.dynOffset = globalThis.__rt._dyn_offset(meta, prefix);
     block.dynAlign = Math.max(align, meta[2]);
-    block.dynSize = meta[1];
+    block.dynSize = tailSize;
     globalThis.__rt._boxes.set(record, ptr);
   }
   return { ptr, meta };
@@ -238,6 +248,11 @@ globalThis.__rt.dyn_tail = (ptr, meta, prefix, align) => {
 // The reverse index lives exactly as long as the owning allocation.
 globalThis.__rt._dyn_headers = new Map();
 globalThis.__rt._copy_dyn_linear = (dst, src, count) => {
+  if (typeof dst?.off !== "string") return false;
+  if (typeof src !== "number") {
+    if (!src?.buf || src.buf !== globalThis.__rt.U8) return false;
+    src = src.off;
+  }
   const slot = globalThis.__rt._boxes.get(dst.buf);
   const block = slot && globalThis.__rt._heap_block(slot.buf);
   if (!block || block.dynKey !== dst.off) return false;

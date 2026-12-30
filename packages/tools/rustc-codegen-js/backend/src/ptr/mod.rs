@@ -61,6 +61,7 @@ use crate::value::{is_indirect, is_zst, peel_pattern, peel_transparent, typing_e
 mod access;
 mod arith;
 mod cast;
+mod layout;
 mod runs;
 mod storage;
 mod text;
@@ -68,6 +69,7 @@ mod text;
 pub(crate) use access::*;
 pub(crate) use arith::*;
 pub(crate) use cast::*;
+pub(crate) use layout::DstLayout;
 pub(crate) use runs::*;
 pub(crate) use text::*;
 

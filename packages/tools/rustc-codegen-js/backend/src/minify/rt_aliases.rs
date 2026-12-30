@@ -142,6 +142,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "copysign",
     "carrying_mul_add",
     "align_offset",
+    "align_up",
     "dyn_field",
     "dyn_bytes",
     "dyn_size",

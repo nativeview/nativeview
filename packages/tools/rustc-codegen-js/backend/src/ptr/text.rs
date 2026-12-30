@@ -84,8 +84,8 @@ fn cast_str_with_flags<'tcx>(
     to_is_mut: bool,
     value: Expr,
 ) -> Option<Expr> {
-    let from = peel_pattern(from_pointee);
-    let to = peel_pattern(to_pointee);
+    let from = peel_pattern(peel_transparent(fx.tcx, from_pointee));
+    let to = peel_pattern(peel_transparent(fx.tcx, to_pointee));
     let (from_str, to_str) = (matches!(from.kind(), ty::Str), matches!(to.kind(), ty::Str));
     if !from_str && !to_str {
         return None;

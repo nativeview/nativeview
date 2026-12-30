@@ -161,16 +161,13 @@ impl<'tcx> FnCx<'_, 'tcx> {
                             identity = Some(value.clone());
                             let meta = jsast::member(value.clone(), ptr::META);
                             let record = jsast::member(value, ptr::PTR);
-                            match ptr::is_raw(self.tcx, ty) {
-                                true => {
-                                    tail = Some(Tail::Block { block: record.clone(), meta });
-                                    JsPlace::Deref(ptr::slot_element(record))
-                                }
-                                false => {
-                                    tail = Some(Tail::Field { meta });
-                                    JsPlace::Deref(jsast::rt_call("tail_rec", vec![record]))
-                                }
-                            }
+                            tail = Some(if ptr::is_raw(self.tcx, ty) {
+                                Tail::Block { block: record.clone(), meta }
+                            } else {
+                                Tail::Field { meta }
+                            });
+                            // A reference-derived raw pointer still carries a bare record.
+                            JsPlace::Deref(jsast::rt_call("tail_rec", vec![record]))
                         }
                         // A pointer to an array, dereferenced as a whole: the elements it names
                         // are `p.buf[p.off]` for a plain slot and `buf[off .. off + w]` for the
@@ -308,8 +305,9 @@ impl<'tcx> FnCx<'_, 'tcx> {
             );
         };
         let leaf = crate::value::leaf_unsized_tail(self.tcx, tail_ty);
-        let is_slice = matches!(tail_ty.kind(), ty::Slice(_));
-        let is_str = matches!(tail_ty.kind(), ty::Str);
+        let shape = crate::value::peel_transparent(self.tcx, tail_ty);
+        let is_slice = matches!(shape.kind(), ty::Slice(_));
+        let is_str = matches!(shape.kind(), ty::Str);
         let is_dyn_tail = matches!(leaf.kind(), ty::Dynamic(..));
         if !is_slice && !is_str && !is_dyn_tail {
             return (
@@ -330,13 +328,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
             let meta = match tail {
                 Tail::Field { meta } | Tail::Block { meta, .. } => meta,
             };
+            let field = jsast::rt_call("dyn_field", vec![record, key_expr(key)]);
+            let fat = ptr::fat_dyn(field.clone(), meta.clone());
             if crate::value::unsized_tail(self.tcx, tail_ty).is_some() {
-                let field = field_expr(record, key);
-                let fat = ptr::fat_dyn(field.clone(), meta.clone());
-                return (JsPlace::Deref(field), Some(Tail::Field { meta }), Some(fat));
+                let record = jsast::rt_call("tail_rec", vec![field]);
+                return (JsPlace::Deref(record), Some(Tail::Field { meta }), Some(fat));
             }
-            let ptr_val = jsast::rt_call("dyn_field", vec![record, key_expr(key)]);
-            let fat = ptr::fat_dyn(ptr_val, meta);
             return (JsPlace::Deref(fat.clone()), None, Some(fat));
         }
         let place = match tail {

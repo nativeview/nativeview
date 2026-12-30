@@ -150,7 +150,7 @@ globalThis.__rt.addr = (p, size) => {
   const owner = field ? globalThis.__rt._boxes.get(p.buf) : globalThis.__rt._rc_of.get(p);
   const block = owner && globalThis.__rt._blocks.get(owner.buf);
   if (block?.dynOffset !== undefined && (!field || p.off === block.dynKey)) {
-    return globalThis.__rt.addr(owner, 1) + block.dynOffset;
+    return globalThis.__rt.addr(owner, 1) + block.dynOffset + (p.bo || 0);
   }
   const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
   if (cmeta !== undefined) {
@@ -303,16 +303,15 @@ globalThis.__rt.dyn_field = (rec, key) => {
 };
 
 globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
-  const a = Array.isArray(meta) && typeof meta[2] === "number" && meta[2] > 1 ? meta[2] : 1;
-  const alignedOff = (off + a - 1) & ~(a - 1);
-  if (typeof p === "number") return (p + alignedOff) >>> 0;
-  if (p !== null && typeof p === "object") {
-    if (p.buf === globalThis.__rt.U8) return (p.off + alignedOff) >>> 0;
-    const rec = p.buf !== undefined && p.off !== undefined ? p.buf[p.off] : p;
-    if (name !== undefined) {
-      if (Array.isArray(meta)) return globalThis.__rt.dyn_field(rec, name);
-      return { buf: rec, off: name };
-    }
+  if (typeof p === "number" || (p?.buf && p.buf === globalThis.__rt.U8)) {
+    const base = typeof p === "number" ? p : p.off;
+    const alignedOff = Array.isArray(meta) ? globalThis.__rt._dyn_offset(meta, off) : off;
+    return (base + alignedOff) >>> 0;
+  }
+  if (p !== null && typeof p === "object" && name !== undefined) {
+    const rec = globalThis.__rt.tail_rec(p);
+    if (Array.isArray(meta)) return globalThis.__rt.dyn_field(rec, name);
+    return { buf: rec, off: name };
   }
   return p;
 };
@@ -488,15 +487,18 @@ globalThis.__rt.tail_rec = (p) => {
   return p;
 };
 
-// tail_slice(p, key, meta): projects the unsized slice tail of a raw
+// tail_slice(p, key, meta, offset): projects the unsized slice tail of a raw
 // `*mut RcInner<[T]>` / `*mut ArcInner<[T]>`. Coercions from `Rc<[T; N]>` /
 // `Arc<[T; N]>` store the array in `rec[key]`; `retype_rc` allocations place
 // the elements in `p.buf` immediately after the header at `p.off + 1`.
-globalThis.__rt.tail_slice = (p, key, meta) => {
+globalThis.__rt.tail_slice = (p, key, meta, offset = 0) => {
+  if (typeof p === "number") return globalThis.__rt.slice(p + offset, meta);
+  if (p?.buf && p.buf === globalThis.__rt.U8) return globalThis.__rt.slice(p.off + offset, meta);
   const isSlot = p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined;
   const rec = isSlot ? p.buf[p.off] : p;
   const field = rec[key];
-  if (Array.isArray(field) || field instanceof Uint8Array) return { buf: field, off: 0, len: meta };
+  if (typeof field === "string") return field;
+  if (Array.isArray(field) || ArrayBuffer.isView(field)) return { buf: field, off: 0, len: meta };
   if (isSlot) return { buf: p.buf, off: (p.off | 0) + 1, len: meta };
   return { buf: field, off: 0, len: meta };
 };

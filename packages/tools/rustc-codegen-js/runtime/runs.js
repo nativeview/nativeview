@@ -98,7 +98,11 @@ globalThis.__rt.copy = (dst, src, count, clone, stride) => {
   if (typeof dst === "number" && typeof src === "number") {
     return globalThis.__rt.lin_copy(dst, src, count * (stride || 1));
   }
+  if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
+  if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
+  if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
   if (
+    globalThis.__rt.U8 !== undefined &&
     dst && src && typeof dst === "object" && typeof src === "object" &&
     dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8
   ) {
@@ -195,13 +199,16 @@ globalThis.__rt.copy_nonoverlapping = (dst, src, count, clone, kind) => {
   if (typeof dst === "number" && typeof src === "number") {
     return globalThis.__rt.lin_copy(dst, src, count * (kind ? strideOf(kind) : 1));
   }
+  if (globalThis.__rt._copy_dyn_linear(dst, src, count)) return;
   if (typeof dst === "number") dst = { buf: globalThis.__rt.U8, off: dst >>> 0 };
   if (typeof src === "number") src = { buf: globalThis.__rt.U8, off: src >>> 0 };
-  if (dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8) {
+  if (
+    globalThis.__rt.U8 !== undefined &&
+    dst && src && typeof dst === "object" && typeof src === "object" &&
+    dst.buf === globalThis.__rt.U8 && src.buf === globalThis.__rt.U8
+  ) {
     return globalThis.__rt.lin_copy(dst.off, src.off, count * (kind ? strideOf(kind) : 1));
   }
-  if (typeof dst.off === "string" && src.buf === globalThis.__rt.U8 &&
-      globalThis.__rt._copy_dyn_linear(dst, src.off, count)) return;
   if (kind && (dst.buf === globalThis.__rt.U8 || src.buf === globalThis.__rt.U8)) {
     const stride = strideOf(kind);
     const dv = globalThis.__rt.DV;

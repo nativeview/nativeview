@@ -332,7 +332,7 @@ pub(crate) struct ItemMap {
 
 impl ItemMap {
     /// Interns the sources and names of `mappings` into the compact form the object file stores.
-    fn of(mappings: Vec<Mapping>) -> ItemMap {
+    pub(crate) fn of(mappings: Vec<Mapping>) -> ItemMap {
         let mut map = ItemMap::default();
         for mapping in mappings {
             let source = intern(&mut map.sources, &mapping.loc.file);

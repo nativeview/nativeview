@@ -13,11 +13,10 @@ globalThis.__rt.unref = (p) => {
   return globalThis.__rt.box(p);
 };
 
-// The vtable provides the missing stride when a dyn pointer is viewed as
-// bytes. A whole-value copy then moves exactly one slot, even for aggregates.
-globalThis.__rt.dyn_bytes = (fat) => {
+// A whole-value copy moves one slot. The vtable measures a bare receiver,
+// while a pointer to a record needs the size including all enclosing headers.
+globalThis.__rt.dyn_bytes = (fat, size = fat.meta[1]) => {
   const raw = globalThis.__rt.unref(fat.ptr);
-  const size = fat.meta[1];
   return size > 1 ? globalThis.__rt.scale(raw, size) : raw;
 };
 
@@ -144,7 +143,9 @@ globalThis.__rt.chunk_slice = (p, len, width) => {
 // address is a number with no offset to scale; both come back unchanged.
 globalThis.__rt.erase = (p, size) => {
   if (p === null || typeof p !== "object") return p;
-  if (p.sc !== undefined || p.es !== undefined || p.buf === undefined) return p;
+  if (p.sc !== undefined || p.es !== undefined || p.buf === undefined || typeof p.off === "string") {
+    return p;
+  }
   return { buf: p.buf, off: p.off, es: size };
 };
 

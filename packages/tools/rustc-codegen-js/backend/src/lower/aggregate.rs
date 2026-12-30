@@ -160,10 +160,10 @@ pub(super) fn lower_aggregate(
             }
             if let Some(pointee) = to_p {
                 let pointee = super::cast::peel_transparent(cx.types, pointee);
-                if matches!(cx.types.get(pointee).map(|t| &t.kind), Some(TypeKind::Struct { .. }))
-                    && let Some((prefix, align)) = super::cast::dyn_layout(cx, pointee)
+                if let Some(layout) = crate::ptr::DstLayout::get(cx.types, pointee)
+                    && layout.is_dyn()
                 {
-                    return (pre, crate::ptr::dyn_tail(ptr, meta, prefix, align));
+                    return (pre, layout.build_dyn(ptr, meta));
                 }
                 if let Some(TypeKind::Slice(elem)) = cx.types.get(pointee).map(|i| &i.kind)
                     && !cx.byte_set.contains(*elem)

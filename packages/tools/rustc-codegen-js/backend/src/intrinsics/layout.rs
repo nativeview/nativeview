@@ -116,96 +116,9 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
             return Outcome::Value(self.usize_literal(bytes));
         }
 
-        // Box frees a moved-out payload through ManuallyDrop<T>. Its layout
-        // and metadata are those of T, including when T is unsized.
-        let ty = value::peel_pattern(value::peel_transparent(tcx, ty));
-        match ty.kind() {
-            ty::Slice(element) => {
-                let Ok(layout) = tcx.layout_of(typing_env().as_query_input(element)) else {
-                    return self.unsupported(format!("`{element}` has no layout"));
-                };
-                if !size {
-                    return Outcome::Value(self.usize_literal(layout.align.bytes()));
-                }
-                // `{ buf, off, len }`: the element count times the element size.
-                let len = jsast::member(self.arg(0), "len");
-                Outcome::Value(match layout.size.bytes() {
-                    1 => len,
-                    stride => jsast::binary(JsBinOp::Mul, len, jsast::num(stride as f64)),
-                })
-            }
-            // A `&str` is a JavaScript string, whose size is the number of bytes it encodes to
-            // rather than the number of UTF-16 code units it is stored as — the two agree only for
-            // ASCII. `__rt.str_len` is the same answer `PtrMetadata` gives (`place.rs`).
-            ty::Str => Outcome::Value(if size {
-                crate::ptr::str_len(self.arg(0))
-            } else {
-                self.usize_literal(1)
-            }),
-            // `{ ptr, meta }`, where `meta` is the vtable array.
-            ty::Dynamic(..) => {
-                let slot = if size { VTABLE_SIZE_SLOT } else { VTABLE_ALIGN_SLOT };
-                Outcome::Value(jsast::index(jsast::member(self.arg(0), "meta"), jsast::num(slot)))
-            }
-            _ => match crate::value::unsized_tail(tcx, ty) {
-                Some(tail) => self.size_of_tail(ty, tail, size),
-                None => {
-                    self.unsupported(format!("the size of `{ty}` is not known to rustc_codegen_js"))
-                }
-            },
+        match self.fx.cgu.dst_layout(ty) {
+            Some(layout) => Outcome::Value(layout.measure(self.arg(0), size)),
+            None => self.unsupported(format!("the size of `{ty}` is not known to rustc_codegen_js")),
         }
     }
-
-    /// `size_of_val` / `align_of_val` of a **struct with an unsized tail**, whose pointer is
-    /// `{ ptr, meta }` (`value/`).
-    ///
-    /// The size is the offset of the tail field plus the tail the metadata measures, which is the
-    /// layout's own answer with the run of elements filled in. Alignment is a property of the type
-    /// alone, so the layout answers it outright.
-    pub(super) fn size_of_tail(&self, ty: Ty<'tcx>, tail: Ty<'tcx>, size: bool) -> Outcome {
-        let tcx = self.fx.tcx;
-        let Ok(layout) = tcx.layout_of(typing_env().as_query_input(ty)) else {
-            return self.unsupported(format!("`{ty}` has no layout"));
-        };
-        let leaf = value::leaf_unsized_tail(tcx, tail);
-        match leaf.kind() {
-            ty::Slice(element) => {
-                if !size {
-                    return Outcome::Value(self.usize_literal(layout.align.bytes()));
-                }
-                let Ok(element) = tcx.layout_of(typing_env().as_query_input(element)) else {
-                    return self.unsupported(format!("`{tail}` has no layout"));
-                };
-                let prefix = self.usize_literal(layout.size.bytes());
-                let meta = jsast::member(self.arg(0), "meta");
-                let tail_bytes = match element.size.bytes() {
-                    1 => meta,
-                    stride => jsast::binary(JsBinOp::Mul, meta, jsast::num(stride as f64)),
-                };
-                Outcome::Value(jsast::binary(JsBinOp::Add, prefix, tail_bytes))
-            }
-            ty::Str => {
-                if !size {
-                    return Outcome::Value(self.usize_literal(layout.align.bytes()));
-                }
-                let prefix = self.usize_literal(layout.size.bytes());
-                let meta = jsast::member(self.arg(0), "meta");
-                Outcome::Value(jsast::binary(JsBinOp::Add, prefix, meta))
-            }
-            ty::Dynamic(..) => Outcome::Value(crate::ptr::dyn_tail_layout(
-                jsast::member(self.arg(0), "meta"),
-                layout.size.bytes(),
-                layout.align.bytes(),
-                size,
-            )),
-            _ => self.unsupported(format!(
-                "the size of a struct with a `{tail}` tail is not known to rustc_codegen_js: only \
-                 a slice or `dyn` tail has a known layout"
-            )),
-        }
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Control and compiler hints
-    // ---------------------------------------------------------------------------------------
 }

@@ -77,14 +77,11 @@ pub(crate) fn build_fat<'tcx>(
 ) -> Expr {
     let pointee = peel_pattern(peel_transparent(fx.tcx, pointee));
     match pointee.kind() {
-        ty::Dynamic(..) => fat_dyn(data, meta),
         _ if !pointee.is_sized(fx.tcx, typing_env())
-            && matches!(crate::value::leaf_unsized_tail(fx.tcx, pointee).kind(), ty::Dynamic(..)) =>
+            && let Some(layout) = fx.cgu.dst_layout(pointee)
+            && layout.is_dyn() =>
         {
-            let Ok(layout) = fx.tcx.layout_of(typing_env().as_query_input(pointee)) else {
-                return fx.zombie(format!("missing layout for dynamic tail of `{pointee}`"));
-            };
-            dyn_tail(data, meta, layout.size.bytes(), layout.align.bytes())
+            layout.build_dyn(data, meta)
         }
         ty::Slice(element) if matches!(element.kind(), ty::Array(..)) => {
             let width = match element.kind() {
@@ -150,31 +147,5 @@ pub(crate) fn build_fat<'tcx>(
                 )),
             }
         }
-    }
-}
-
-// A raw pointer aggregate supplies the new allocation and the old vtable separately.
-// Both lowering passes use the same runtime representation and target layout.
-pub(crate) fn dyn_tail(data: Expr, meta: Expr, prefix: u64, align: u64) -> Expr {
-    jsast::rt_call(
-        "dyn_tail",
-        vec![data, meta, jsast::num(prefix as f64), jsast::num(align as f64)],
-    )
-}
-
-pub(crate) fn dyn_tail_layout(meta: Expr, prefix: u64, align: u64, size: bool) -> Expr {
-    if prefix == 0 && align == 1 {
-        let slot = if size { crate::intrinsics::VTABLE_SIZE_SLOT } else { crate::intrinsics::VTABLE_ALIGN_SLOT };
-        return jsast::index(meta, jsast::num(slot));
-    }
-    let align = jsast::num(align as f64);
-    if size {
-        jsast::rt_call("dyn_size", vec![meta, jsast::num(prefix as f64), align])
-    } else {
-        jsast::method_call(
-            jsast::id("Math"),
-            "max",
-            vec![align, jsast::index(meta, jsast::num(crate::intrinsics::VTABLE_ALIGN_SLOT))],
-        )
     }
 }

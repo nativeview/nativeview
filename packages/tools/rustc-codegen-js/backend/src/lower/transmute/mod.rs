@@ -32,16 +32,15 @@ pub(super) fn lower_transmute(
         cx.types.get(to_inner).map(|i| &i.kind),
         Some(TypeKind::Ptr { is_raw: true, .. })
     );
+    let from_p = ptr_pointee(cx.types, from_inner).map(|p| peel_transparent(cx.types, p));
+    let to_p = ptr_pointee(cx.types, to_inner).map(|p| peel_transparent(cx.types, p));
     if !to_is_raw
-        && ptr_pointee(cx.types, to_inner)
-            .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
+        && to_p.is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
     {
         return (Vec::new(), jsast::rt_call("as_str", vec![val]));
     }
-    if ptr_pointee(cx.types, from_inner)
-        .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
-        && ptr_pointee(cx.types, to_inner)
-            .is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_))))
+    if from_p.is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Str)))
+        && to_p.is_some_and(|p| matches!(cx.types.get(p).map(|i| &i.kind), Some(TypeKind::Slice(_))))
     {
         return (Vec::new(), jsast::rt_call("str_bytes", vec![val]));
     }
@@ -60,8 +59,7 @@ pub(super) fn lower_transmute(
     }
     // Wide slice pointer to wide slice pointer of identical element size (e.g.
     // `*mut [MaybeUninit<u8>]` <-> `Box<[u8]>`): both are `{ buf, off, len }`.
-    if let (Some(fp), Some(tp)) =
-        (ptr_pointee(cx.types, from_inner), ptr_pointee(cx.types, to_inner))
+    if let (Some(fp), Some(tp)) = (from_p, to_p)
         && let (Some(TypeKind::Slice(fe)), Some(TypeKind::Slice(te))) =
             (cx.types.get(fp).map(|i| &i.kind), cx.types.get(tp).map(|i| &i.kind))
         && cx.type_size(*fe) == cx.type_size(*te)

@@ -50,6 +50,12 @@ impl<'tcx> CguCx<'tcx> {
         crate::ir::extract::intern_type(self.tcx, &mut self.types.borrow_mut(), ty)
     }
 
+    /// Use the same monomorphic field offsets and wrapper rules as the link-time lowerer.
+    pub(crate) fn dst_layout(&self, ty: Ty<'tcx>) -> Option<crate::ptr::DstLayout> {
+        let id = self.intern_type(ty);
+        crate::ptr::DstLayout::get(&self.types.borrow(), id)
+    }
+
     /// Takes the unit's interned [`TypeTable`].
     pub(crate) fn take_types(&self) -> TypeTable {
         std::mem::take(&mut self.types.borrow_mut())
