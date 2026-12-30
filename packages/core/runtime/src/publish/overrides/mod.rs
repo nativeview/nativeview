@@ -332,7 +332,6 @@ impl PublishOverrideBuffers {
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
         changes: &ChangeSet,
-        carried_concentric: &[NodeId],
         overrides: &ScenePublishOverrides,
         override_resources: &mut OverrideResources,
         published_tables: &mut Vec<NvTableView>,
@@ -359,9 +358,7 @@ impl PublishOverrideBuffers {
             && !tokens_changed
             && !visual_may_synthesize
             && !layout_sticky_may_activate
-            && scene.changed_concentric().is_empty()
-            && scene.pending_concentric_dirty().is_empty()
-            && carried_concentric.is_empty()
+            && scene.unpublished_concentric().is_empty()
             && !overrides.has_visual_or_layout_overrides()
             && !self.has_prev_overrides()
         {
@@ -393,7 +390,6 @@ impl PublishOverrideBuffers {
                 store,
                 scene,
                 changes,
-                carried_concentric,
                 overrides,
                 override_resources,
                 has_tokens,

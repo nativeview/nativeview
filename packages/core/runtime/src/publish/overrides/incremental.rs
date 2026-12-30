@@ -34,7 +34,6 @@ impl PublishOverrideBuffers {
         store: &NodeStore,
         scene: &LaidOutScene<DynLayoutEngine>,
         changes: &ChangeSet,
-        carried_concentric: &[NodeId],
         overrides: &ScenePublishOverrides,
         override_resources: &mut OverrideResources,
         has_tokens: bool,
@@ -89,12 +88,7 @@ impl PublishOverrideBuffers {
                 push_divide_children(p, &mut self.override_stamp, &mut self.dirty_nodes);
             }
         }
-        for &id in scene
-            .changed_concentric()
-            .iter()
-            .chain(scene.pending_concentric_dirty())
-            .chain(carried_concentric)
-        {
+        for &id in scene.unpublished_concentric() {
             push_live(id, &mut self.override_stamp, &mut self.dirty_nodes);
         }
         let inter_dirty_seq = scene.interaction_dirty_seq();

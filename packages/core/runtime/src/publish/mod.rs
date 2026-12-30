@@ -415,7 +415,6 @@ impl SurfaceState {
             store,
             scene,
             changes,
-            &self.pass0_delta_carry.changed_concentric,
             &self.publish_overrides,
             &mut self.override_resources,
             &mut self.published_tables,
@@ -470,8 +469,7 @@ impl SurfaceState {
         };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), Some(changes), rows_slice.len());
-        scene.clear_pending_interaction_dirty();
-        scene.clear_pending_concentric_dirty();
+        scene.mark_published();
         let text_slab = store.text_slab();
         let text_slab_epoch = store.text_slab_epoch();
         let children_slab = store.children_slab();

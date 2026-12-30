@@ -50,15 +50,9 @@ impl CompositorScene {
                 mark(self, id);
             }
         }
-        if let Some(paras) = env.layout_scene.paragraphs() {
-            for &pid in paras
-                .dirty_layout_paragraphs()
-                .iter()
-                .chain(paras.dirty_paint_paragraphs())
-            {
-                if env.store.is_connected(pid) {
-                    mark(self, pid);
-                }
+        for &pid in env.layout_scene.changed_paragraphs() {
+            if env.store.is_connected(pid) {
+                mark(self, pid);
             }
         }
         cur_touched

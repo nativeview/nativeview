@@ -416,7 +416,7 @@ fn paint_only_concentric_pass_is_zero_alloc_steady_state() {
     for r in [28.0f32, 24.0, 30.0] {
         { let mut tx = store.tx(); tx.edit::<Visual>(outer).border_radius(r); tx.commit_into(&mut changes); }
         let _ = scene.commit_frame(&store, &changes);
-        scene.clear_pending_concentric_dirty();
+        scene.mark_published();
     }
     { let mut tx = store.tx(); tx.edit::<Visual>(outer).border_radius(26.0); tx.commit_into(&mut changes); }
     let (out, allocs) = count_allocs(|| scene.commit_frame(&store, &changes));

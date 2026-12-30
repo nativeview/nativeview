@@ -255,7 +255,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         if self.last_layout_ran {
             let rects_opt: Option<&[NodeId]> = match self.commit_changed_override {
                 None => self.layout.changed_rects(),
-                Some(true) => Some(&self.commit_changed_rects),
+                Some(true) => Some(self.commit_changed_rects.as_slice()),
                 Some(false) => None,
             };
             match rects_opt {

@@ -5,6 +5,7 @@ mod direct_hot_reload_trampoline;
 mod direct_surface_teardown;
 mod dirty_contract;
 mod dirty_resources;
+mod dirty_texts;
 mod host_hooks;
 #[cfg(not(target_arch = "wasm32"))]
 mod managed_hot_app;

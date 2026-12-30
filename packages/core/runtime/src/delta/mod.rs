@@ -183,17 +183,13 @@ impl SceneDelta {
         self.mark_inherited_typography(store, changes);
         self.removed.extend(changes.removed.iter().map(|id| id.raw()));
 
-        if let Some(paras) = paragraphs {
-            for &pid in paras
-                .dirty_paint_paragraphs()
-                .iter()
-                .chain(paras.dirty_layout_paragraphs())
-                .chain(paras.inline_to_box_transitions())
-            {
-                if pid.index() < cap && store.is_live(pid) && !store.is_inline(pid) {
-                    self.mark(pid.index(), true);
-                }
+        let to_box = paragraphs.map_or(&[][..], |paras| paras.inline_to_box_transitions());
+        for &pid in scene.unpublished_paragraphs().iter().chain(to_box) {
+            if pid.index() < cap && store.is_live(pid) && !store.is_inline(pid) {
+                self.mark(pid.index(), true);
             }
+        }
+        if let Some(paras) = paragraphs {
             for &id in paras.box_to_inline_transitions() {
                 self.removed.push(id.raw());
             }

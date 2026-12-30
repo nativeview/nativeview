@@ -245,14 +245,8 @@ impl CompositorScene {
                 mark_touched(&mut self.touched_epoch_marks, t, cur_touched);
             }
         }
-        if let Some(paras) = env.layout_scene.paragraphs() {
-            for &pid in paras
-                .dirty_layout_paragraphs()
-                .iter()
-                .chain(paras.dirty_paint_paragraphs())
-            {
-                mark_touched(&mut self.touched_epoch_marks, pid, cur_touched);
-            }
+        for &pid in env.layout_scene.changed_paragraphs() {
+            mark_touched(&mut self.touched_epoch_marks, pid, cur_touched);
         }
         if include_dirty_scratch {
             for i in 0..self.dirty_nodes_scratch.len() {

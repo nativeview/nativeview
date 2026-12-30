@@ -7,6 +7,7 @@
 //! zero-copy `NvSceneView` publisher (the only one) and C ABI.
 
 mod cascade_support;
+mod changed;
 mod close_request;
 mod color_scheme;
 mod commit;
@@ -146,11 +147,10 @@ pub struct LaidOutScene<L: StoreLayoutEngine = DynLayoutEngine> {
     pub(crate) hit_outset_rules: Cell<(u64, u64, bool)>,
     pub(crate) layout_epoch: u64,
     pub(crate) last_layout_ran: bool,
-    pub(crate) commit_changed_rects: Vec<NodeId>,
-    pub(crate) commit_changed_marks: Vec<u32>,
-    pub(crate) commit_changed_epoch: u32,
+    pub(crate) commit_changed_rects: changed::NodeSet,
     pub(crate) commit_changed_override: Option<bool>,
-    pub(crate) pending_concentric: commit::ConcentricDirtyState,
+    pub(crate) concentric_changes: changed::Changed,
+    pub(crate) paragraph_changes: changed::Changed,
     pub(crate) layout_emit_marks: Vec<u32>,
     pub(crate) layout_emit_epoch: u32,
     pub(crate) layout_dfs_scratch: Vec<NodeId>,
@@ -262,11 +262,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             hit_outset_rules: Cell::new((0, 0, false)),
             layout_epoch: 0,
             last_layout_ran: false,
-            commit_changed_rects: Vec::new(),
-            commit_changed_marks: Vec::new(),
-            commit_changed_epoch: 0,
+            commit_changed_rects: changed::NodeSet::default(),
             commit_changed_override: None,
-            pending_concentric: commit::ConcentricDirtyState::default(),
+            concentric_changes: changed::Changed::default(),
+            paragraph_changes: changed::Changed::default(),
             layout_emit_marks: Vec::new(),
             layout_emit_epoch: 0,
             layout_dfs_scratch: Vec::new(),
@@ -432,11 +431,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             hit_outset_rules: self.hit_outset_rules,
             layout_epoch: self.layout_epoch.wrapping_add(1),
             last_layout_ran: self.last_layout_ran,
-            commit_changed_rects: Vec::new(),
-            commit_changed_marks: Vec::new(),
-            commit_changed_epoch: 0,
+            commit_changed_rects: changed::NodeSet::default(),
             commit_changed_override: None,
-            pending_concentric: commit::ConcentricDirtyState::default(),
+            concentric_changes: changed::Changed::default(),
+            paragraph_changes: changed::Changed::default(),
             layout_emit_marks: self.layout_emit_marks,
             layout_emit_epoch: self.layout_emit_epoch,
             layout_dfs_scratch: self.layout_dfs_scratch,
@@ -485,7 +483,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.scroll_bounds_cache.get_mut().reset();
         self.layout_epoch = self.layout_epoch.wrapping_add(1);
         self.commit_changed_override = None;
-        self.pending_concentric.reset();
+        self.concentric_changes.reset();
+        self.paragraph_changes.reset();
         self.last_resize_sizes.fill(events::ResizeTrackSlot::UNEMITTED);
         self.visibility_states.fill(visibility::VisibilityTrackSlot::UNEMITTED);
     }
@@ -504,7 +503,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub fn changed_rects(&self) -> Option<&[NodeId]> {
         match self.commit_changed_override {
             None => self.layout.changed_rects(),
-            Some(true) => Some(&self.commit_changed_rects),
+            Some(true) => Some(self.commit_changed_rects.as_slice()),
             Some(false) => None,
         }
     }
@@ -578,10 +577,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout_epoch = 0;
         self.last_layout_ran = false;
         self.commit_changed_rects.clear();
-        self.commit_changed_marks.clear();
-        self.commit_changed_epoch = 0;
         self.commit_changed_override = None;
-        self.pending_concentric.reset();
+        self.concentric_changes.reset();
+        self.paragraph_changes.reset();
         self.layout_emit_marks.clear();
         self.layout_emit_epoch = 0;
         self.layout_dfs_scratch.clear();

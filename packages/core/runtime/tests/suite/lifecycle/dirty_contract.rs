@@ -7,13 +7,16 @@
 //! - the two are disjoint, hold only live slots, and a node untouched by edits and relayout is in
 //!   neither.
 //!
-//! Every frame is checked against an independent oracle (the previous frame's rects and parents);
-//! the scenarios pin the exact sets.
+//! Every frame is checked against an independent oracle (the previous frame's rects, parents and
+//! texts); the scenarios pin the exact sets.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::{FrameId, NvLayoutRect, NvNodeRow, ValidatedEvents, NV_NODE_ROW_FLAG_LIVE};
+use nativeview_abi::{
+    ArenaOffset, FrameId, NvLayoutRect, NvNodeRow, NvParagraphSpan, NvSceneView, NvTextRun, ValidatedEvents,
+    NV_NODE_ROW_FLAG_LIVE, NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB,
+};
 use nativeview_tables::tables::{Layout, Visual};
 use nativeview_engine::Viewport;
 use nv_runtime::{AppFrame, FrameTickHook, RuntimeApp, RuntimeBuilder, SurfaceRuntime, TickDemand};
@@ -63,14 +66,42 @@ impl FrameTickHook for Script {
     }
 }
 
+/// What a paragraph paints.
+#[derive(Clone, Default, PartialEq, Debug)]
+struct Said {
+    text: String,
+    runs: Vec<NvTextRun>,
+}
+
 /// One published frame, copied out of the scene view.
 #[derive(Clone, Default)]
-struct Frame {
-    dirty: Vec<u32>,
+pub(super) struct Frame {
+    pub(super) dirty: Vec<u32>,
     moved: Vec<u32>,
     removed: Vec<u32>,
     rects: Vec<NvLayoutRect>,
     rows: Vec<NvNodeRow>,
+    /// The paragraphs by the slot of their node.
+    said: BTreeMap<usize, Said>,
+}
+
+/// The paragraphs of `v`, without where in the slabs they are.
+fn said(v: &NvSceneView) -> BTreeMap<usize, Said> {
+    if v.paragraph_count == 0 {
+        return BTreeMap::new();
+    }
+    // SAFETY: the caller holds the reader lock for every published slab.
+    let paragraphs = unsafe { std::slice::from_raw_parts(v.paragraphs, v.paragraph_count as usize) };
+    let read = |p: &NvParagraphSpan| {
+        let slab = if p.flags & NV_PARAGRAPH_FLAG_STORE_TEXT_SLAB != 0 { v.text_slab } else { v.paragraph_text };
+        // SAFETY: as above; the span lies in the slab that its flag names.
+        let text = unsafe { std::slice::from_raw_parts(slab.add(p.text_off.as_usize()), p.text_len.as_usize()) };
+        // SAFETY: as above.
+        let runs = unsafe { std::slice::from_raw_parts(v.paragraph_runs.add(p.run_off.as_usize()), p.run_len.as_usize()) };
+        let runs = runs.iter().map(|r| NvTextRun { font_family_off: ArenaOffset::default(), ..*r });
+        Said { text: String::from_utf8_lossy(text).into_owned(), runs: runs.collect() }
+    };
+    paragraphs.iter().map(|p| (p.owner_node_id.index(), read(p))).collect()
 }
 
 impl Frame {
@@ -91,6 +122,16 @@ impl Frame {
         }
     }
 
+    /// What paragraph `id` paints.
+    pub(super) fn text(&self, id: NodeId) -> &str {
+        &self.said[&id.index()].text
+    }
+
+    /// The color of the last run in paragraph `id`.
+    pub(super) fn color(&self, id: NodeId) -> u32 {
+        self.said[&id.index()].runs.last().expect("a run").color
+    }
+
     fn sorted(v: &[u32]) -> Vec<u32> {
         let mut v = v.to_vec();
         v.sort_unstable();
@@ -98,15 +139,15 @@ impl Frame {
     }
 }
 
-struct Harness {
-    rt: SurfaceRuntime,
+pub(super) struct Harness {
+    pub(super) rt: SurfaceRuntime,
     steps: Arc<Mutex<VecDeque<Step>>>,
     last: Frame,
 }
 
 impl Harness {
     /// Mounts `build`'s tree (its returned ids are handed back) and checks the first frame.
-    fn mount(build: impl FnOnce(&mut Transaction<'_>) -> Vec<NodeId>) -> (Self, Vec<NodeId>) {
+    pub(super) fn mount(build: impl FnOnce(&mut Transaction<'_>) -> Vec<NodeId>) -> (Self, Vec<NodeId>) {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let ids = {
@@ -130,14 +171,14 @@ impl Harness {
     }
 
     /// Applies `step` in one tick and returns the checked frame.
-    fn step(&mut self, step: impl FnMut(&mut Transaction<'_>) + Send + 'static) -> Frame {
+    pub(super) fn step(&mut self, step: impl FnMut(&mut Transaction<'_>) + Send + 'static) -> Frame {
         self.steps.lock().expect("hook steps poisoned").push_back(Box::new(step));
         self.rt.frame_waker().wake_all();
         assert!(self.rt.tick(0.016).expect("tick"));
         self.next_frame()
     }
 
-    fn next_frame(&mut self) -> Frame {
+    pub(super) fn next_frame(&mut self) -> Frame {
         let f = self.read();
         self.check(&f);
         self.last = f.clone();
@@ -164,12 +205,13 @@ impl Harness {
             rects: unsafe { std::slice::from_raw_parts(v.rects, cap) }.to_vec(),
             // SAFETY: as above.
             rows: unsafe { std::slice::from_raw_parts(v.rows, cap) }.to_vec(),
+            said: said(v),
         }
     }
 
     /// Oracle: `moved` is exactly the live, non-dirty slots whose parent-relative box differs from
-    /// the previous frame; every slot that (re)appeared is dirty; no duplicates, no overlap, no
-    /// dead slots.
+    /// the previous frame; every slot that (re)appeared and every paragraph that looks different is
+    /// dirty; no duplicates, no overlap, no dead slots.
     fn check(&self, f: &Frame) {
         let (old, mut seen) = (&self.last, vec![0u8; f.rows.len()]);
         for &i in &f.dirty {
@@ -188,6 +230,7 @@ impl Harness {
             }
             let reappeared = !old.live(i) || old.rows[i].generation != f.rows[i].generation;
             assert!(!reappeared, "slot {i} became live without being dirty");
+            assert_eq!(old.said.get(&i), f.said.get(&i), "the paragraph in slot {i} looks different without being dirty");
             if old.local(i) != f.local(i) {
                 expected_moved.push(i as u32);
             }

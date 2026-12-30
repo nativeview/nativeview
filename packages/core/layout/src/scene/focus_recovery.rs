@@ -48,23 +48,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some(pass1) = self.layout.changed_rects() else {
             return true;
         };
-        self.commit_changed_epoch = self.commit_changed_epoch.wrapping_add(1);
-        if self.commit_changed_epoch == 0 {
-            self.commit_changed_marks.fill(0);
-            self.commit_changed_epoch = 1;
-        }
-        let epoch = self.commit_changed_epoch;
-        self.commit_changed_rects.reserve(pass1.len());
-        for &id in pass1 {
-            let idx = id.index();
-            if idx >= self.commit_changed_marks.len() {
-                self.commit_changed_marks.resize(idx + 1, 0);
-            }
-            if self.commit_changed_marks[idx] != epoch {
-                self.commit_changed_marks[idx] = epoch;
-                self.commit_changed_rects.push(id);
-            }
-        }
+        self.commit_changed_rects.extend(pass1);
         false
     }
 
@@ -83,17 +67,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.commit_changed_override = Some(false);
             return;
         };
-        let epoch = self.commit_changed_epoch;
-        for &id in pass2 {
-            let idx = id.index();
-            if idx >= self.commit_changed_marks.len() {
-                self.commit_changed_marks.resize(idx + 1, 0);
-            }
-            if self.commit_changed_marks[idx] != epoch {
-                self.commit_changed_marks[idx] = epoch;
-                self.commit_changed_rects.push(id);
-            }
-        }
+        self.commit_changed_rects.extend(pass2);
         self.commit_changed_override = Some(true);
     }
 

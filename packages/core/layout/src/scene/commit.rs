@@ -14,145 +14,6 @@ use crate::StoreLayoutEngine;
 
 use super::{LaidOutScene, cascade_of};
 
-/// Accumulates concentric corner changes across between-commit interaction passes
-/// (`sync_interaction_dirty`), multi-pass `commit_frame` runs (overlay fallback / focus recovery),
-/// and multi-pass publish loops with zero steady-state allocations.
-#[derive(Default)]
-pub(crate) struct ConcentricDirtyState {
-    between_commits: Vec<NodeId>,
-    between_marks: Vec<u32>,
-    between_epoch: u32,
-    commit_changed: Vec<NodeId>,
-    commit_marks: Vec<u32>,
-    commit_epoch: u32,
-    pending_publish: Vec<NodeId>,
-    pending_marks: Vec<u32>,
-    pending_epoch: u32,
-    in_commit: bool,
-}
-
-#[inline]
-fn push_dedup(list: &mut Vec<NodeId>, marks: &mut Vec<u32>, epoch: &mut u32, ids: &[NodeId]) {
-    if ids.is_empty() {
-        return;
-    }
-    if *epoch == 0 {
-        *epoch = 1;
-    }
-    let ep = *epoch;
-    for &id in ids {
-        let idx = id.index();
-        if idx >= marks.len() {
-            marks.resize(idx + 1, 0);
-        }
-        if marks[idx] != ep {
-            marks[idx] = ep;
-            list.push(id);
-        }
-    }
-}
-
-#[inline]
-fn clear_dedup(list: &mut Vec<NodeId>, marks: &mut [u32], epoch: &mut u32) {
-    list.clear();
-    *epoch = epoch.wrapping_add(1).max(1);
-    if *epoch == 1 {
-        marks.fill(0);
-    }
-}
-
-impl ConcentricDirtyState {
-    #[inline]
-    pub(crate) fn begin_commit(&mut self) {
-        self.in_commit = true;
-        clear_dedup(&mut self.commit_changed, &mut self.commit_marks, &mut self.commit_epoch);
-        if !self.between_commits.is_empty() {
-            core::mem::swap(&mut self.commit_changed, &mut self.between_commits);
-            core::mem::swap(&mut self.commit_marks, &mut self.between_marks);
-            core::mem::swap(&mut self.commit_epoch, &mut self.between_epoch);
-            clear_dedup(
-                &mut self.between_commits,
-                &mut self.between_marks,
-                &mut self.between_epoch,
-            );
-        }
-    }
-
-    #[inline]
-    pub(crate) fn record_after_layout(&mut self, changed: &[NodeId]) {
-        if changed.is_empty() {
-            return;
-        }
-        push_dedup(
-            &mut self.pending_publish,
-            &mut self.pending_marks,
-            &mut self.pending_epoch,
-            changed,
-        );
-        if self.in_commit {
-            push_dedup(
-                &mut self.commit_changed,
-                &mut self.commit_marks,
-                &mut self.commit_epoch,
-                changed,
-            );
-        } else {
-            push_dedup(
-                &mut self.between_commits,
-                &mut self.between_marks,
-                &mut self.between_epoch,
-                changed,
-            );
-        }
-    }
-
-    #[inline]
-    pub(crate) fn end_commit(&mut self) {
-        self.in_commit = false;
-    }
-
-    #[inline]
-    pub(crate) fn changed_concentric(&self) -> &[NodeId] {
-        if !self.between_commits.is_empty() {
-            &self.between_commits
-        } else {
-            &self.commit_changed
-        }
-    }
-
-    #[inline]
-    pub(crate) fn pending_publish(&self) -> &[NodeId] {
-        &self.pending_publish
-    }
-
-    #[inline]
-    pub(crate) fn clear_pending_publish(&mut self) {
-        clear_dedup(
-            &mut self.pending_publish,
-            &mut self.pending_marks,
-            &mut self.pending_epoch,
-        );
-        clear_dedup(
-            &mut self.between_commits,
-            &mut self.between_marks,
-            &mut self.between_epoch,
-        );
-    }
-
-    pub(crate) fn reset(&mut self) {
-        self.between_commits.clear();
-        self.between_marks.clear();
-        self.between_epoch = 0;
-        self.commit_changed.clear();
-        self.commit_marks.clear();
-        self.commit_epoch = 0;
-        self.pending_publish.clear();
-        self.pending_marks.clear();
-        self.pending_epoch = 0;
-        self.in_commit = false;
-    }
-}
-
 /// Backend extensions threaded through [`LaidOutScene::commit_frame_with`].
 pub trait CommitHooks<L: StoreLayoutEngine> {
     /// Runs once layout and scroll offsets are current, before overlays are reconciled. Returns
@@ -217,20 +78,33 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// between-commit interaction pass).
     #[inline]
     pub fn changed_concentric(&self) -> &[NodeId] {
-        self.pending_concentric.changed_concentric()
+        self.concentric_changes.latest()
     }
 
-    /// Accumulated concentric dirty `NodeId`s awaiting publish consumption.
+    /// The nodes whose resolved concentric shape changed since [`Self::mark_published`].
     #[inline]
-    pub fn pending_concentric_dirty(&self) -> &[NodeId] {
-        self.pending_concentric.pending_publish()
+    pub fn unpublished_concentric(&self) -> &[NodeId] {
+        self.concentric_changes.unpublished()
     }
 
-    /// Clears the publish-consumed concentric dirty buffer alongside
-    /// [`Self::clear_pending_interaction_dirty`].
+    /// The paragraphs that a pointer or the focus has changed since the latest commit. If there are none, those that look
+    /// different since that commit.
     #[inline]
-    pub fn clear_pending_concentric_dirty(&mut self) {
-        self.pending_concentric.clear_pending_publish();
+    pub fn changed_paragraphs(&self) -> &[NodeId] {
+        self.paragraph_changes.latest()
+    }
+
+    /// The paragraphs that look different since [`Self::mark_published`].
+    #[inline]
+    pub fn unpublished_paragraphs(&self) -> &[NodeId] {
+        self.paragraph_changes.unpublished()
+    }
+
+    /// Everything that has changed so far is in a published frame.
+    pub fn mark_published(&mut self) {
+        self.interaction_epochs.clear_pending_dirty();
+        self.concentric_changes.publish();
+        self.paragraph_changes.publish();
     }
 
     /// Monotonic epoch bumped whenever any resolved concentric shape changes.
@@ -305,12 +179,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.viewport,
             Some(&self.interaction),
         );
-        self.pending_concentric
-            .record_after_layout(self.layout.changed_concentric());
+        self.concentric_changes.record(self.layout.changed_concentric());
         if ran {
             self.layout_epoch = self.layout_epoch.wrapping_add(1);
         }
         self.apply_text_overflow(store, ran);
+        if let Some(paragraphs) = self.layout.paragraphs() {
+            self.paragraph_changes.record(paragraphs.dirty_layout_paragraphs());
+            self.paragraph_changes.record(paragraphs.dirty_paint_paragraphs());
+        }
         let changed_rects = self.layout.changed_rects();
         let resp_epoch = self.layout.responsive_epoch();
         let cascade = cascade_of(&self.layout, &self.interaction);
@@ -342,7 +219,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         hooks: &mut H,
     ) -> CommitOutcome {
         self.commit_changed_override = None;
-        self.pending_concentric.begin_commit();
+        self.concentric_changes.begin_commit();
+        self.paragraph_changes.begin_commit();
         self.sync_changes(store, changes);
         let ran = self.recompute_layout(store);
         let _ = self.reconcile_scroll_offsets_if_needed(store, changes, ran);
@@ -408,7 +286,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             let _ = self.overlays.take_fallback_needs_relayout();
         }
         self.focus_policy.on_scene_commit(store);
-        self.pending_concentric.end_commit();
+        self.concentric_changes.end_commit();
+        self.paragraph_changes.end_commit();
         let layout_ran = ran || in_tree_anchors_ran || fallback_layout_ran || focus_layout_ran;
         let scroll_only_anchor_update = in_tree_anchors_ran
             && scrolled

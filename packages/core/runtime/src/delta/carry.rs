@@ -16,8 +16,6 @@ pub(crate) struct Pass0DeltaCarry {
     pub(crate) layout_ran: bool,
     pub(crate) full_rect_scan: bool,
     pub(crate) changed_rects: Vec<NodeId>,
-    pub(crate) changed_concentric: Vec<NodeId>,
-    pub(crate) para_dirty: Vec<NodeId>,
     pub(crate) para_inline_to_box: Vec<NodeId>,
     pub(crate) para_box_to_inline: Vec<NodeId>,
 }
@@ -29,8 +27,6 @@ impl Pass0DeltaCarry {
         self.layout_ran = false;
         self.full_rect_scan = false;
         self.changed_rects.clear();
-        self.changed_concentric.clear();
-        self.para_dirty.clear();
         self.para_inline_to_box.clear();
         self.para_box_to_inline.clear();
     }
@@ -55,21 +51,12 @@ impl Pass0DeltaCarry {
             }
         }
         if let Some(paras) = scene.paragraphs() {
-            self.para_dirty
-                .extend_from_slice(paras.dirty_paint_paragraphs());
-            self.para_dirty
-                .extend_from_slice(paras.dirty_layout_paragraphs());
             self.para_inline_to_box
                 .extend_from_slice(paras.inline_to_box_transitions());
             for &id in paras.box_to_inline_transitions() {
                 if !self.para_box_to_inline.contains(&id) {
                     self.para_box_to_inline.push(id);
                 }
-            }
-        }
-        for &id in scene.changed_concentric() {
-            if !self.changed_concentric.contains(&id) {
-                self.changed_concentric.push(id);
             }
         }
     }
@@ -114,7 +101,7 @@ impl SceneDelta {
         if !carry.active {
             return;
         }
-        for &pid in carry.para_dirty.iter().chain(&carry.para_inline_to_box) {
+        for &pid in &carry.para_inline_to_box {
             if pid.index() < cap && store.is_live(pid) && !store.is_inline(pid) {
                 self.mark(pid.index(), true);
             }

@@ -449,12 +449,6 @@ impl<L: crate::StoreLayoutEngine> super::LaidOutScene<L> {
         &self.interaction_epochs.pending_dirty
     }
 
-    /// Clears the accumulated incremental dirty `NodeId`s after publish consumers have processed them.
-    #[inline]
-    pub fn clear_pending_interaction_dirty(&mut self) {
-        self.interaction_epochs.clear_pending_dirty();
-    }
-
     /// Resets the multi-click sequence counter (e.g. on `KeyDown`) without bumping
     /// `interaction_epoch` or invalidating `scroll_bounds_cache`.
     #[inline]

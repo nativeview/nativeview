@@ -116,11 +116,9 @@ impl CompositorScene {
                 self.enqueue_dirty_with_divide_children(env.store, target);
             }
         }
-        if let Some(paras) = env.layout_scene.paragraphs() {
-            for &pid in paras.dirty_paint_paragraphs() {
-                if env.store.is_connected(pid) {
-                    self.enqueue_dirty(pid);
-                }
+        for &pid in env.layout_scene.changed_paragraphs() {
+            if env.store.is_connected(pid) {
+                self.enqueue_dirty(pid);
             }
         }
 
