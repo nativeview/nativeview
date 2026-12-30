@@ -307,7 +307,7 @@ import { loadBindgen } from "./testing.mjs";
   rt.lin_dealloc(linDst, 3, 1);
 
   const objBuf = [0, 0, 0];
-  const objAddr = rt.addr({ buf: objBuf, off: 0 }, 1);
+  const objAddr = rt.expose({ buf: objBuf, off: 0 }, 1);
   rt.__wbg_prototypesetcall_test(objAddr, 3, 0, 0, arrIdx, 0, 0, 0);
   assert.deepEqual(objBuf, [9, 8, 7]);
 }
@@ -366,7 +366,7 @@ import { loadBindgen } from "./testing.mjs";
   allocSlot.buf[1] = 20;
   allocSlot.buf[2] = 30;
   allocSlot.buf[3] = 40;
-  const synthAddr = rt.addr(allocSlot, 1);
+  const synthAddr = rt.expose(allocSlot, 1);
   assert.ok(synthAddr >= rt._ADDR_BASE);
   assert.deepEqual([...w.readBytes(synthAddr, 4)], [10, 20, 30, 40]);
   rt.dealloc(synthAddr, 4, 1);
@@ -401,7 +401,7 @@ import { loadBindgen } from "./testing.mjs";
   assert.equal(cap, 32);
   assert.ok(Array.isArray(slot.buf));
   assert.equal(rt.bytes_str(slot.buf, slot.off, len), "héllo 🦀!");
-  const synthAddr = rt.addr(slot, 1);
+  const synthAddr = rt.expose(slot, 1);
   assert.equal(w.readString(synthAddr, len), "héllo 🦀!");
   rt.vec_dealloc(slot, cap, 1, 1);
 
@@ -490,11 +490,11 @@ import { loadBindgen } from "./testing.mjs";
   ctrl.adopted_nodes = 42;
   assert.equal(ctrl.adopted_nodes, 42);
 
-  // __rt.addr <-> __rt.from_addr round-trips Object-model field slots (e.g. Rc::into_raw / from_raw)
+  // __rt.expose <-> __rt.from_addr round-trips Object-model field slots (e.g. Rc::into_raw / from_raw)
   // and array slots while leaving null / dangling / linear addresses untouched.
   const rcInner = { strong: 1, weak: 1, value: { count: 99 } };
   const fieldSlot = { buf: rcInner, off: "value" };
-  const fieldAddr = rt.addr(fieldSlot, 8);
+  const fieldAddr = rt.expose(fieldSlot, 8);
   assert.ok(fieldAddr >= rt._ADDR_BASE);
   const recoveredField = rt.from_addr(fieldAddr, 8);
   assert.equal(recoveredField.buf, rcInner);
@@ -502,7 +502,7 @@ import { loadBindgen } from "./testing.mjs";
   assert.equal(recoveredField.buf[recoveredField.off].count, 99);
 
   const arrBuf = [10, 20, 30];
-  const arrAddr = rt.addr({ buf: arrBuf, off: 2 }, 4);
+  const arrAddr = rt.expose({ buf: arrBuf, off: 2 }, 4);
   const recoveredArr = rt.from_addr(arrAddr, 4);
   assert.equal(recoveredArr.buf, arrBuf);
   assert.equal(recoveredArr.off, 2);

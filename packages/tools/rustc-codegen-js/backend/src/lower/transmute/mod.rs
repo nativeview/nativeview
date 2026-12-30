@@ -80,7 +80,7 @@ pub(super) fn lower_transmute(
     {
         return lower_thin_ptr_transmute(cx, from_inner, to_inner, fp, tp, val);
     }
-    if let Some(res) = transmute_address(cx, from_ty, to_ty, val.clone()) {
+    if let Some(res) = transmute_address(cx, "expose", from_ty, to_ty, val.clone()) {
         return res;
     }
     if !from_agg
@@ -152,7 +152,18 @@ fn lower_thin_ptr_transmute(
             _ => (Vec::new(), val),
         };
     }
-    convert_ptr_rep(cx, Some(fp), Some(tp), to_inner, val)
+    // Between a struct and another one it is the place that is cast, and a reference is the object.
+    if cx.is_zst(fp) || cx.is_zst(tp) || !is_object(cx, fp) || !is_object(cx, tp) {
+        return convert_ptr_rep(cx, Some(fp), Some(tp), to_inner, val);
+    }
+    let raw = if from_is_raw { val.clone() } else { jsast::rt_call("unref", vec![val.clone()]) };
+    let (pre, cast) = convert_ptr_rep(cx, Some(fp), Some(tp), to_inner, raw.clone());
+    let cast = match to_is_raw {
+        true => cast,
+        false if !from_is_raw && cast == raw => val,
+        false => jsast::rt_call("tail_rec", vec![cast]),
+    };
+    (pre, cast)
 }
 
 /// Elides `transmute::<(usize, usize), &dyn Trait>` and `&dyn Trait -> (usize, usize)` (and
@@ -309,9 +320,10 @@ fn elide_niche_enum_transmute(
 }
 
 /// Between a thin pointer and a type of its size that holds none, like `usize` or
-/// `Option<NonZero<usize>>`: to such a type, the word of a pointer is its address.
-fn transmute_address(
+/// `Option<NonZero<usize>>`: to such a type, the word of a pointer is its address (`cast::address`).
+pub(super) fn transmute_address(
     cx: &LowerCx<'_>,
+    helper: &str,
     from_ty: TypeId,
     to_ty: TypeId,
     val: Expr,
@@ -330,7 +342,7 @@ fn transmute_address(
         let address = if cx.byte_set.contains(pointee) {
             unsigned(val)
         } else {
-            super::cast::addr(cx, val, pointee)
+            super::cast::address(cx, helper, val, pointee)
         };
         if let Some(kind) = peel_scalar_kind(cx.types, to) {
             return Some((Vec::new(), numeric::transmute(WORD, kind, address)?));

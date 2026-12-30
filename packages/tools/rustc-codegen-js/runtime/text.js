@@ -22,13 +22,24 @@
 // whole.as_ptr() as usize` is the offset of the part, which is how a crate finds that out. An equal
 // string may have been cut out somewhere else since, or too many others. Then the bytes are as good,
 // but not at that place, which CONTRACT.md documents as not guaranteed.
+//
+// A string that was read out of memory (`as_str`), like that of an `Rc<str>`, is kept with where it was,
+// too. Its bytes are a copy still, because those may change. But they have the address of the ones that
+// were copied (`_origin`, see `addr`), which is what a pointer to them has.
 globalThis.__rt.utf8 = (s) => globalThis.__rt._getEncoder().encode(s);
 globalThis.__rt._strBytes = [];
-globalThis.__rt._keep_bytes = (s, r) => {
+globalThis.__rt._keep_bytes = (s, r, origin) => {
   const kept = globalThis.__rt._strBytes;
   if (kept.length === 16) kept.pop();
-  kept.unshift({ s, r });
+  kept.unshift({ s, r, origin });
   return r;
+};
+globalThis.__rt._encoded = (s, origin) => {
+  const buf = globalThis.__rt.utf8(s);
+  buf._strShared = true;
+  buf._whole = s;
+  buf._origin = origin;
+  return { buf, off: 0, len: buf.length };
 };
 globalThis.__rt.str_bytes = (s) => {
   if (s !== null && typeof s === "object" && s.buf !== undefined) return s;
@@ -40,16 +51,11 @@ globalThis.__rt.str_bytes = (s) => {
       kept.copyWithin(1, 0, i);
       kept[0] = found;
     }
-    return found.r;
+    return (found.r ??= globalThis.__rt._encoded(s, found.origin));
   }
   // Something may be left of it, although nobody asked for all of it in a while.
-  let bytes = kept.find(({ r }) => r.buf._whole === s)?.r.buf;
-  if (bytes === undefined) {
-    bytes = globalThis.__rt.utf8(s);
-    bytes._strShared = true;
-    bytes._whole = s;
-  }
-  return globalThis.__rt._keep_bytes(s, { buf: bytes, off: 0, len: bytes.length });
+  const buf = kept.find(({ r }) => r?.buf._whole === s)?.r.buf;
+  return globalThis.__rt._keep_bytes(s, buf === undefined ? globalThis.__rt._encoded(s) : { buf, off: 0, len: buf.length });
 };
 
 // str_len(s): the UTF-8 byte length of a JavaScript string, which is the
@@ -84,7 +90,7 @@ globalThis.__rt.bytes_str = (buf, off, len) => {
   const s = globalThis.__rt._decode(buf, off, len);
   if (buf?._strShared === true) {
     const last = globalThis.__rt._strBytes[0];
-    if (last?.s !== s || last.r.buf !== buf || last.r.off !== off) globalThis.__rt._keep_bytes(s, { buf, off, len });
+    if (last?.s !== s || last.r?.buf !== buf || last.r.off !== off) globalThis.__rt._keep_bytes(s, { buf, off, len });
   }
   return s;
 };
@@ -134,11 +140,16 @@ globalThis.__rt.str_own = (v) => {
 };
 
 globalThis.__rt.as_str = (v) => {
+  const rt = globalThis.__rt;
   if (typeof v === "string") return v;
-  if (v !== null && typeof v === "object" && v.buf !== undefined) {
-    return globalThis.__rt.bytes_str(v.buf, v.off, v.len);
-  }
-  return "";
+  if (v === null || typeof v !== "object" || v.buf === undefined) return "";
+  const s = rt.bytes_str(v.buf, v.off, v.len);
+  if (s === "" || v.buf._strShared === true) return s;
+  const at = rt.lin_addr(v);
+  const last = rt._strBytes[0];
+  const isKept = last?.s === s && (at >= 0 ? last.origin === at : last.origin?.buf === v.buf && last.origin.off === v.off);
+  if (!isKept) rt._keep_bytes(s, undefined, at >= 0 ? at : { buf: v.buf, off: v.off });
+  return s;
 };
 
 // ---------------------------------------------------------------------------

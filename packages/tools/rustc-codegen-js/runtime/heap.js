@@ -34,6 +34,12 @@ globalThis.__rt._heap_block = (buf) => {
   return globalThis.__rt._blocks.get(buf);
 };
 
+// _is_behind_header(p, block): whether the byte `p` is to come after the only element of the block that was
+// written, which is a header with something else behind it (`ThinVec`). It is at the same place when the
+// block is laid out by the byte.
+globalThis.__rt._is_behind_header = ({ buf, off }, block) =>
+  block !== undefined && block.es > 1 && off >= block.es && buf.every((v, i) => i === 0 || v === undefined);
+
 // _retype(p, block, size, mk, kind): the heap arm of `unscale`. `kind` is what the block
 // holds from then on, if the element has one.
 //
@@ -71,7 +77,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind) => {
     // hands over a factory. This runs even when the element size did not change,
     // which is what `vec![false; n]` needs -- a `bool` is one byte too.
     if (block.zeroed) {
-      if (mk === null || mk === undefined) {
+      if (typeof mk !== "function") {
         throw new Error(
           "rustc_codegen_js: a zeroed heap block cannot be read as " + size +
             "-byte elements, because this backend cannot spell a zero one",
@@ -88,9 +94,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind) => {
     return rt._typed_slot({ buf: p.buf, key: undefined, kind: held, size: block.es, at }, kind);
   }
   if (same && at % size === 0) return { buf: p.buf, off: at / size };
-  // A header with something else behind it (`ThinVec`): as long as nothing but the first
-  // element was written, that is where it would be byte by byte too.
-  if (block.es > 1 && at >= block.es && p.buf.every((v, i) => i === 0 || v === undefined)) {
+  if (rt._is_behind_header(p, block)) {
     p.buf.length = block.bytes;
     block.es = 1;
   }
@@ -263,27 +267,25 @@ globalThis.__rt._copy_dyn_linear = (dst, src, count) => {
   return true;
 };
 
-// _register(buf, bytes, zeroed): a new block, and the pointer to its start.
-globalThis.__rt._register = (buf, bytes, zeroed) => {
-  globalThis.__rt._blocks.set(buf, { bytes, es: 1, fresh: true, zeroed });
+// _register(buf, bytes, align, zeroed): a new block, and the pointer to its start.
+globalThis.__rt._register = (buf, bytes, align, zeroed) => {
+  globalThis.__rt._blocks.set(buf, { bytes, align, es: 1, fresh: true, zeroed });
   return { buf, off: 0 };
 };
 
-// alloc(size, align): `__rust_alloc`. The alignment is accepted and ignored --
-// there are no addresses to align in a value model, and the guarantees the
-// pointer model makes about `addr` are documented in CONTRACT.md.
+// alloc(size, align): `__rust_alloc`. The alignment is for the address, if somebody asks for one (`addr`).
 //
 // A zero sized allocation never reaches here: `Layout` of a ZST is handled in
 // `alloc` itself, which hands back a dangling pointer.
 globalThis.__rt.alloc = (size, align) =>
-  globalThis.__rt._register(new Array(size), size, false);
+  globalThis.__rt._register(new Array(size), size, align, false);
 
 // alloc_zeroed(size, align): `__rust_alloc_zeroed`. The bytes really are zero,
 // which is what `vec![0; n]` and `vec![false; n]` read back; the block also
 // remembers that it was zeroed, so a later retype refills it at the new element
 // size rather than leaving bytes where elements belong.
 globalThis.__rt.alloc_zeroed = (size, align) =>
-  globalThis.__rt._register(new Array(size).fill(0), size, true);
+  globalThis.__rt._register(new Array(size).fill(0), size, align, true);
 
 // _resolve(p, size): the slot a bare number names when it is a handle or a synthetic
 // address (see `addr`), counted in `size`-byte elements, and the values under a recast.
@@ -300,11 +302,7 @@ globalThis.__rt._retire = (buf) => {
   const block = globalThis.__rt._blocks.get(buf);
   globalThis.__rt._blocks.delete(buf);
   globalThis.__rt._freed.add(buf);
-  const base = globalThis.__rt._addrs.get(buf);
-  if (base !== undefined) {
-    globalThis.__rt._addrToBuf.delete(base);
-    globalThis.__rt._addrToSlot.delete(base);
-  }
+  globalThis.__rt._vacate(buf);
   if (Array.isArray(buf)) {
     // A promoted block was a mirror of its linear memory until now (`to_linear`).
     if (block?.linear !== undefined) Object.setPrototypeOf(buf, Array.prototype);
@@ -361,8 +359,9 @@ globalThis.__rt.dealloc = (p, size, align) => {
 // grows and shrinks without moving, so every pointer already derived from it
 // stays valid and there is nothing to copy. The new length is in elements at
 // whatever size the block currently holds, so a `Vec<i32>` that has already
-// been retyped grows by whole `i32`s.
-globalThis.__rt.realloc = (p, size, align, new_size) => {
+// been retyped grows by whole `i32`s. A pointer to the bytes of those stays one.
+globalThis.__rt.realloc = (given, size, align, new_size) => {
+  let p = given;
   if (p !== null && typeof p === "object" && p.ptr !== undefined && p.meta !== undefined && p.buf === undefined) {
     p = p.ptr;
   }
@@ -375,6 +374,7 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
       buf.length = es > 0 ? new_size / es : new_size;
+      globalThis.__rt._grown(buf, new_size);
       return { buf, off: p.off };
     }
     throw new Error(
@@ -394,7 +394,8 @@ globalThis.__rt.realloc = (p, size, align, new_size) => {
   }
   block.bytes = new_size;
   buf.length = new_size / block.es;
-  return { buf, off: p.off };
+  globalThis.__rt._grown(buf, new_size);
+  return globalThis.__rt._is_byte_slot(given) ? given : { buf, off: p.off };
 };
 
 // ---------------------------------------------------------------------------
@@ -441,6 +442,7 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
     blk.fresh = false;
   }
   p.buf.length = new_cap;
+  globalThis.__rt._grown(p.buf, new_cap * elem_size);
   return { buf: p.buf, off: p.off };
 };
 
@@ -451,7 +453,10 @@ globalThis.__rt.vec_dealloc = (p, cap, elem_size, align) => {
   if (addr >= 4096 && addr < globalThis.__rt._ADDR_BASE) globalThis.__rt.lin_dealloc(addr, cap * elem_size, align);
   if (p === null || typeof p !== "object" || p.buf === undefined) return;
   if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
-  else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) p.buf.length = 0;
+  else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) {
+    p.buf.length = 0;
+    globalThis.__rt._vacate(p.buf);
+  }
 };
 
 // vec_from_raw(p, cap, elem_size, kind): the storage of a `Vec` built out of raw parts.
@@ -462,11 +467,11 @@ globalThis.__rt.vec_dealloc = (p, cap, elem_size, align) => {
 // (`into_flattened`).
 globalThis.__rt.vec_from_raw = (p, cap, elem_size, kind) => {
   const rt = globalThis.__rt;
-  const flat = rt._flat_of.get(p?.buf);
-  if (flat !== undefined || rt._is_view(p)) {
-    const { buf } = p;
-    const a = Array.from({ length: cap }, (_, i) => rt._own(buf[p.off + i]));
-    const from = (flat ?? rt._place(p)).buf;
+  if (p?.w !== undefined || rt._is_view(p)) {
+    const { buf, off, w } = p;
+    const row = (i) => rt.read_array({ buf, off: off + i * w, w }, w);
+    const a = Array.from({ length: cap }, (_, i) => (w === undefined ? rt._own(buf[off + i]) : row(i)));
+    const from = rt._place(p).buf;
     if (rt._blocks.has(from)) rt._retire(from);
     return { buf: a, off: 0 };
   }

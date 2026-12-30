@@ -311,7 +311,7 @@ fn constant_index_on_object_slice_indexes_buf_off_and_unsize_uses_unwindow_slice
     ]);
     let js = lower(&ir, &t, &ByteSet::default());
     assert_has(&js, &[
-        "__rt.slice_slot(__rt.unwindow_slice(a,1,\"u32\"),0,4,\"u32\")",
+        "__rt.slice_slot(__rt.unwindow_slice(a,1,4,\"u32\"),0,4,\"u32\")",
         "$t0.buf[$t0.off]=99",
     ]);
 }
@@ -435,4 +435,74 @@ fn repr_u64_enum_and_transparent_int_casts_use_peeled_scalar_width_and_mask() {
     ]);
     let js = lower(&ir, &t, &ByteSet::default());
     assert_has(&js, &["Number(BigInt.asUintN(32,e))", "&255"]);
+}
+
+#[test]
+fn a_local_that_raw_pointers_go_to_keeps_its_object() {
+    let mut t = Types::default();
+    let word = t.int(32, false);
+    let pair = t.record(8, &[("a", word, 0), ("b", word, 4)]);
+    let body = |keeps_object, bs: &ByteSet| {
+        let moved = IrRvalue::Use(IrOperand::Move(at(2, &[])));
+        let stmts = vec![assign(at(2, &[]), IrRvalue::Use(copy(1, &[]))), assign(at(0, &[]), moved)];
+        let mut ir = func(pair, &[("p", pair)], &[("v", pair)], stmts);
+        ir.locals[2].keeps_object = keeps_object;
+        lower(&ir, &t, bs)
+    };
+    assert_has(&body(true, &ByteSet::default()), &["v={}", "__rt.overwrite(v,", "__rt.shallow_copy(v)"]);
+    // In linear memory it has a place anyway, and whatever has none is assigned.
+    for js in [body(false, &ByteSet::default()), body(true, &bytes_of(&t, pair))] {
+        assert!(!js.contains("overwrite") && !js.contains("shallow_copy(v)"), "{js}");
+    }
+}
+
+#[test]
+fn a_write_through_a_raw_pointer_goes_into_the_object_that_is_there() {
+    let mut t = Types::default();
+    let (unit, word) = (t.unit(), t.int(32, false));
+    let pair = t.record(8, &[("a", word, 0), ("b", word, 4)]);
+    let to_pair = t.ptr(pair, true);
+    let write = assign(at(1, &[IrPlaceElem::Deref]), IrRvalue::Use(copy(2, &[])));
+    let js = lower(&func(unit, &[("p", to_pair), ("v", pair)], &[], vec![write]), &t, &ByteSet::default());
+    assert_has(&js, &["__rt._put($t0.buf,$t0.off,"]);
+}
+
+#[test]
+fn a_struct_moves_to_where_an_array_of_its_numbers_is() {
+    let mut t = Types::default();
+    let float = t.scalar(4, ScalarKind::Float { bits: 32 });
+    let vector = t.record(12, &[("x", float, 0), ("y", float, 4), ("z", float, 8)]);
+    let (three, two) = (t.array(float, 3), t.array(vector, 2));
+    let [to_vector, to_three, to_two] = [vector, three, two].map(|ty| t.ptr(ty, true));
+    let bs = bytes_of(&t, three);
+    assert!(!bs.contains(vector));
+    let cast_to = |from, to| {
+        let stmts = vec![cast(IrCastKind::PtrToPtr, (0, to), (1, from))];
+        lower(&func(to, &[("p", from)], &[], stmts), &t, &bs)
+    };
+    let js = cast_to(to_vector, to_three);
+    assert_has(&js, &["__rt.to_linear(__rt.run(p,12,\"f32\",4,", ",4,\"f32\")"]);
+    assert!(!js.contains("lin_alloc"), "a copy: {js}");
+    assert_has(&cast_to(to_two, to_three), &["__rt.to_linear(__rt.run(__rt.unwindow(p,2,12),12,"]);
+}
+
+#[test]
+fn a_pointer_to_rows_becomes_one_to_the_first() {
+    let mut t = Types::default();
+    let half = t.int(16, false);
+    let row = t.array(half, 2);
+    let maybe = TypeId(100);
+    t.transparent(maybe, half);
+    let wrapped = t.array(maybe, 2);
+    let (rows, flat) = (t.array(row, 3), t.array(half, 3));
+    let [to_row, to_wrapped, to_rows, to_flat] = [row, wrapped, rows, flat].map(|ty| t.ptr(ty, true));
+    let cast_to = |from, to| {
+        let stmts = vec![cast(IrCastKind::PtrToPtr, (0, to), (1, from))];
+        lower(&func(to, &[("p", from)], &[], stmts), &t, &ByteSet::default())
+    };
+    assert_has(&cast_to(to_rows, to_row), &["return __rt.unwindow(p,3,4)"]);
+    assert_has(&cast_to(to_rows, to_flat), &["__rt.window(__rt.unwindow(__rt.unwindow(p,3,4),2,2,\"u16\"),3,\"u16\")"]);
+    // The same values in wrappers are the same array.
+    let js = cast_to(to_row, to_wrapped);
+    assert!(!js.contains("unwindow"), "{js}");
 }

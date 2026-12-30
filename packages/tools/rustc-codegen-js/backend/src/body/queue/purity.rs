@@ -180,8 +180,10 @@ impl Queuer {
                 // * `ptr_eq`, `ptr_cmp` and `compare_bytes` read memory and report on it, and
                 //   `compare_bytes` is a read of two runs of elements even though its siblings in
                 //   the same family write;
-                // * `offset`, `recast`, `unscale`, `unwindow` and `thin` build a new record out of an
-                //   old one;
+                // * `offset`, `recast`, `unscale`, `unwindow`, `thin`, `field` and `run` build a new
+                //   record out of an old one;
+                // * `made`, and some of those, put an empty aggregate where nothing was written yet,
+                //   which is the same wherever the call lands before the first write;
                 // * `shallow_copy` and `clone_val` build a new aggregate out of an old one, which is
                 //   what `Object.assign({}, v)` does above;
                 // * `read_array` copies elements out, and `array_ref` names them without copying,
@@ -192,7 +194,8 @@ impl Queuer {
                 (
                     Expr::Ident(name),
                     "box" | "addr" | "ptr_eq" | "ptr_cmp" | "compare_bytes" | "offset"
-                    | "recast" | "unscale" | "unwindow" | "thin" | "read_array" | "array_ref" | "lin_window"
+                    | "recast" | "unscale" | "unwindow" | "thin" | "field" | "run" | "made"
+                    | "read_array" | "array_ref" | "lin_window"
                     | "pun"
                     | "shallow_copy" | "clone_val",
                 ) if name == "__rt" => Purity::Read,

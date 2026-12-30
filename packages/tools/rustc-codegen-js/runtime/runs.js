@@ -13,9 +13,8 @@
 globalThis.__rt.offset = (p, count, size) => {
   if (typeof p === "number") return (p + count * size) >>> 0;
   if (globalThis.__rt._is_byte_slot(p)) {
-    const of = globalThis.__rt._storage(p);
-    of.at += count * size;
-    return of.at === 0 && p.to === null ? globalThis.__rt._slot_of(of) : globalThis.__rt._byte_slot(of, p.to);
+    const moved = globalThis.__rt._moved(p, count * size);
+    return moved.off === 0 && p.to === null ? globalThis.__rt._slot_of(globalThis.__rt._storage(moved)) : moved;
   }
   if (typeof p.off === "string") {
     return count === 0 ? p : globalThis.__rt._byte_slot({ ...globalThis.__rt._storage(p, size), at: count * size }, null);
@@ -82,50 +81,66 @@ globalThis.__rt._run = (p, count, op) => {
 (() => {
   const rt = globalThis.__rt;
 
-  // Calls `visit(bytes, from, to, at, store)` for every value the run touches: its
-  // encoding, which of its bytes are meant, where they are in the run, and what writes
-  // the encoding back.
-  const eachValue = (p, n, op, visit) => {
-    const { buf, key: field, kind, size, at: start } = rt._storage(p);
-    if (kind === undefined) {
+  // Calls `visit(bytes, from, to, at, store)` for every value that has some of the `n` bytes at `of.at`:
+  // its encoding, which of its bytes are meant, where they are in the run, and what writes
+  // the encoding back. The padding of a struct is skipped.
+  const eachValue = (of, n, op, visit) => {
+    const { buf, key: field, kind, size, leaves, at: start } = of;
+    if (kind === undefined && leaves === undefined) {
       throw new Error("rustc_codegen_js: `" + op + "` over the bytes of " + size + "-byte elements that have no byte form");
     }
     if (field !== undefined && (start < 0 || start + n > size)) {
       throw new Error("rustc_codegen_js: `" + op + "` over " + n + " bytes at byte " + start + " of field `" + field + "`");
     }
     rt.lin_init();
-    const codec = rt.elem_codec(kind);
     const sp = rt.sp;
-    const tmp = rt.sp_alloc(size, 16);
-    const bytes = rt.U8.subarray(tmp, tmp + size);
     for (let at = 0; at < n; ) {
-      const index = Math.floor((start + at) / size);
-      const from = start + at - index * size;
-      const to = Math.min(size, from + n - at);
-      const key = field ?? index;
-      codec.set(tmp, buf[key]);
-      visit(bytes, from, to, at, () => { buf[key] = codec.load(tmp); });
+      const value = rt._value_at(of, start + at);
+      if (value === undefined) {
+        at++;
+        continue;
+      }
+      if (value.kind === "") throw new Error("rustc_codegen_js: `" + op + "` over byte " + (start + at) + " of " + size + "-byte aggregates, which has no value of its own");
+      const codec = rt.elem_codec(value.kind);
+      const tmp = rt.sp_alloc(codec.size, 16);
+      const from = start + at - value.start;
+      const to = Math.min(codec.size, from + n - at);
+      codec.set(tmp, value.buf?.[value.off]);
+      visit(rt.U8.subarray(tmp, tmp + codec.size), from, to, at, () => {
+        const place = value.buf === undefined ? rt._value_at(of, value.start, true) : value;
+        place.buf[place.off] = codec.load(tmp);
+      });
+      rt.sp_restore(sp);
       at += to - from;
     }
-    rt.sp_restore(sp);
   };
 
   // A run that is bytes only because it is read as such: a recast, but not the snapshot
   // of one, which is as good as any byte array.
   const isPunned = (p) => rt._is_recast(p) && (rt._is_byte_slot(p) || !rt._isBuf(p.buf));
 
+  // _bytes_of(of, n, op): the `n` bytes at `of.at` of the values `of` (`_storage`), and
+  // _set_bytes_of(of, src, op): `src` in their place.
+  rt._bytes_of = (of, n, op) => {
+    const out = new Uint8Array(n);
+    eachValue(of, n, op, (bytes, from, to, at) => out.set(bytes.subarray(from, to), at));
+    return out;
+  };
+  rt._set_bytes_of = (of, src, op) =>
+    eachValue(of, src.length, op, (bytes, from, to, at, store) => {
+      bytes.set(src.subarray(at, at + to - from), from);
+      store();
+    });
+
   // _bytes(p, n, op): the `n` bytes at the byte pointer `p`, whichever model they live
   // in. Linear memory is aliased, anything else is a copy.
   rt._bytes = (p, n, op) => {
     const addr = rt.lin_addr(p);
     if (addr >= 0) return rt.U8.subarray(addr, addr + n);
+    if (isPunned(p)) return rt._bytes_of(rt._storage(p), n, op);
     const out = new Uint8Array(n);
-    if (!isPunned(p)) {
-      const run = rt._run(p, n, op);
-      for (let i = 0; i < n; i++) out[i] = run.buf[typeof run.off === "string" ? run.off : run.off + i];
-      return out;
-    }
-    eachValue(p, n, op, (bytes, from, to, at) => out.set(bytes.subarray(from, to), at));
+    const run = rt._run(p, n, op);
+    for (let i = 0; i < n; i++) out[i] = run.buf[typeof run.off === "string" ? run.off : run.off + i];
     return out;
   };
 
@@ -136,15 +151,12 @@ globalThis.__rt._run = (p, count, op) => {
       rt.U8.set(src, addr);
       return;
     }
-    if (!isPunned(p)) {
-      const run = rt._run(p, n, op);
-      for (let i = 0; i < n; i++) run.buf[typeof run.off === "string" ? run.off : run.off + i] = src[i];
+    if (isPunned(p)) {
+      rt._set_bytes_of(rt._storage(p), src, op);
       return;
     }
-    eachValue(p, n, op, (bytes, from, to, at, store) => {
-      bytes.set(src.subarray(at, at + to - from), from);
-      store();
-    });
+    const run = rt._run(p, n, op);
+    for (let i = 0; i < n; i++) run.buf[typeof run.off === "string" ? run.off : run.off + i] = src[i];
   };
 
   // `kind` is the element's kind, its byte size when it is an aggregate (which has no
@@ -175,12 +187,24 @@ globalThis.__rt._run = (p, count, op) => {
       && (x.kind === undefined || y.kind === undefined || rt._same_kind(x.kind, y.kind));
   };
 
+  // Arrays of which one side has the elements in a row (`w`), and the other maybe not. All of them are
+  // taken out before any is put back.
+  const moveRows = (dst, src, count, clone) => {
+    const width = dst.w ?? src.w;
+    const rows = Array.from({ length: count }, (_, i) => clone(rt.read_array(rt.offset(src, i, 1), width)));
+    rows.forEach((row, i) => rt.write_array(rt.offset(dst, i, 1), row));
+  };
+
   const move = (op) => (dst, src, count, clone, kind) => {
     if (count === 0 || rt._copy_dyn_linear(dst, src, count)) return;
     const to = rt.lin_addr(dst);
     const from = rt.lin_addr(src);
     if (to >= 0 && from >= 0) {
       rt.lin_copy(to, from, count * sizeOf(kind));
+      return;
+    }
+    if (dst?.w !== undefined || src?.w !== undefined) {
+      moveRows(dst, src, count, clone);
       return;
     }
     // Runs that do not line up value for value go by their bytes.
@@ -350,18 +374,22 @@ globalThis.__rt._put = (buf, off, value) => {
 // otherwise hold the very object that is about to be overwritten, and the two
 // would be one object from then on. So does what moves out of linear memory, where
 // an enum object is a live view of its bytes, or out of a view of another struct. Any
-// other place gives its object away.
+// other place gives its object away. An array whose elements are in a row with others is
+// taken out and put back element by element.
 globalThis.__rt.swap = (x, y, clone) => {
+  const { read_array, write_array } = globalThis.__rt;
   const out = (p) => {
+    if (p.w !== undefined) return read_array(p, p.w);
     const { _boxed, _struct_views } = globalThis.__rt;
     const v = p.buf[p.off];
     const isShared = _boxed.has(p.buf) || v?._enumLinAddr !== undefined || _struct_views.has(v);
     return clone !== undefined && isShared ? clone(v) : v;
   };
+  const put = (p, v) => (p.w === undefined ? globalThis.__rt._put(p.buf, p.off, v) : write_array(p, v));
   const vx = out(x);
   const vy = out(y);
-  globalThis.__rt._put(x.buf, x.off, vy);
-  globalThis.__rt._put(y.buf, y.off, vx);
+  put(x, vy);
+  put(y, vx);
 };
 
 // read_array(p, n): the `n` elements at `p` as a JavaScript array, which is
@@ -393,10 +421,8 @@ globalThis.__rt.read_array = (p, n) => {
 // asked here, the same way `unwindow` asks it:
 //
 //   * a plain slot holds the whole array as its one element, so that element is
-//     the answer. A place a write is about to put an array in -- a fresh heap
-//     block, which is what `Box::new([1, 2, 3])` allocates -- has nothing there
-//     yet, and handing back what is there is still right: the write reaches the
-//     place through the pointer, not through this.
+//     the answer. Where nothing has been written yet, an array of nothing is made,
+//     whose elements can be written one by one.
 //   * a window slot (`as *const [E; N]` over a longer buffer) and a slice record
 //     that a `try_into` left its `len` on both name `n` consecutive elements of
 //     somebody else's buffer. There is no array object there to hand back, so one
@@ -414,10 +440,9 @@ globalThis.__rt.array_ref = (p, n, kind) => {
   }
   if (p.w === undefined) {
     if (globalThis.__rt._isBuf(p)) return p;
-    const held = p.buf === undefined ? undefined : p.buf[p.off];
-    if (held === undefined || (globalThis.__rt._isBuf(held) && held.length === n)) {
-      return held;
-    }
+    if (p.buf === undefined || globalThis.__rt._dangling_of.has(p.buf)) return undefined;
+    const held = globalThis.__rt.made(p, n);
+    if (globalThis.__rt._isBuf(held) && held.length === n) return held;
   }
   return globalThis.__rt._element_view(p.buf, p.off, n);
 };
@@ -430,10 +455,6 @@ globalThis.__rt.lin_window = (p, n, kind) => {
   return { buf, off, w: n };
 };
 
-// The element views built so far, keyed by buffer and then by offset and length,
-// so that two references to the same `n` elements are the same object and pointer
-// identity holds across them.
-globalThis.__rt._views = new WeakMap();
 globalThis.__rt._view_home = new WeakMap();
 
 // _element_view(buf, off, n): an array of `n` accessors onto `buf[off .. off + n]`.
@@ -445,30 +466,22 @@ globalThis.__rt._element_view = (buf, off, n) => {
   // whole of what it was cast from.
   if ((Array.isArray(buf) || buf instanceof Uint8Array) && off === 0 && buf.length === n) return buf;
 
-  let views = globalThis.__rt._views.get(buf);
-  if (views === undefined) {
-    views = new Map();
-    globalThis.__rt._views.set(buf, views);
-  }
-  const key = off + ":" + n;
-  const found = views.get(key);
-  if (found !== undefined) return found;
-
-  const view = new Array(n);
-  for (let i = 0; i < n; i++) {
-    const slotKey = typeof off === "number" ? off + i : off;
-    Object.defineProperty(view, i, {
-      get: () => buf[slotKey],
-      set: (value) => {
-        buf[slotKey] = value;
-      },
-      enumerable: true,
-      configurable: true,
-    });
-  }
-  globalThis.__rt._view_home.set(view, { buf, off });
-  views.set(key, view);
-  return view;
+  return globalThis.__rt._known(buf, `elements:${typeof off}:${off}:${n}`, () => {
+    const view = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const slotKey = typeof off === "number" ? off + i : off;
+      Object.defineProperty(view, i, {
+        get: () => buf[slotKey],
+        set: (value) => {
+          buf[slotKey] = value;
+        },
+        enumerable: true,
+        configurable: true,
+      });
+    }
+    globalThis.__rt._view_home.set(view, { buf, off });
+    return view;
+  });
 };
 
 // write_array(p, values): stores `values` element by element at `p`, the write
@@ -479,12 +492,6 @@ globalThis.__rt.write_array = (p, values) => {
     throw new Error("rustc_codegen_js: cannot write through this pointer");
   }
   if (p.w === undefined) {
-    const meta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
-    if (meta !== undefined) {
-      const start = meta.off + (p.off | 0) * meta.w;
-      for (let i = 0; i < meta.w; i++) meta.buf[start + i] = values[i];
-      return;
-    }
     // `_put` rather than `overwrite`: the one place a plain slot names may hold
     // no array yet, which is what a fresh heap block is (`Box::new([1, 2, 3])`).
     globalThis.__rt._put(p.buf, p.off, values);

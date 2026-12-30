@@ -4,7 +4,8 @@
 
 use super::*;
 use rustc_hir::def_id::DefId;
-use rustc_middle::mir::{BinOp, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::mir::{self, BinOp, Operand, Place, Rvalue, StatementKind, TerminatorKind};
+use rustc_middle::ty::Instance;
 use rustc_span::{Span, Spanned};
 use std::collections::HashSet;
 
@@ -147,6 +148,25 @@ fn peel_ptr_pointee<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<Ty<'tcx>> {
 
 fn is_stdlib_crate(tcx: TyCtxt<'_>, def_id: DefId) -> bool {
     matches!(tcx.crate_name(def_id.krate).as_str(), "core" | "alloc" | "std")
+}
+
+/// Whether `ty`, out of a `transmute` of a pointer at `source` in the body of `instance`, is nothing but the
+/// address of it: `ptr.addr()` and all that is made of that, like `is_null`.
+///
+/// Only the standard library can say so. Everybody else may turn the integer into the pointer again, and
+/// does, for all that `transmute` is not meant for that. Inlining does not change whose code it is.
+pub(crate) fn is_mere_address<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    instance: Instance<'tcx>,
+    mir: &mir::Body<'tcx>,
+    source: mir::SourceInfo,
+    ty: Ty<'tcx>,
+) -> bool {
+    let scopes = &mir.source_scopes;
+    let callee = |at: mir::SourceScope| scopes[at].inlined.map(|(callee, _)| callee.def_id());
+    let inlined = callee(source.scope).or_else(|| callee(scopes[source.scope].inlined_parent_scope?));
+    peel_transparent(tcx, ty).is_integral()
+        && is_stdlib_crate(tcx, inlined.unwrap_or_else(|| instance.def_id()))
 }
 
 /// A function of `core` that does nothing but cast what it is given.

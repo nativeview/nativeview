@@ -11,7 +11,7 @@ use super::dual::{
     dual_enum_read, dual_ptr_read, dual_scalar_read, dual_slot_read, dual_slot_write,
     dual_typed_ptr, dual_write, js_array_len, typed_ptr,
 };
-use super::{ResolvedPlace, resolve_place, resolve_pointer};
+use super::{ResolvedPlace, resolve_place, resolve_pointer, resolve_target};
 
 /// The index of the `offset`-th element of the slice `slice` counted from its end, whose length
 /// only the slice itself knows. Binds the slice, because it is named twice.
@@ -162,7 +162,7 @@ fn read_resolved(cx: &LowerCx<'_>, resolved: ResolvedPlace) -> Expr {
 }
 
 pub(in crate::lower) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec<Stmt> {
-    let (mut out, resolved, is_direct_ref) = resolve_place(cx, place);
+    let (mut out, resolved, is_direct_ref) = resolve_target(cx, place);
     write_resolved(cx, resolved, is_direct_ref, value, &mut out);
     out
 }
@@ -180,11 +180,12 @@ fn write_resolved(
         }
         ResolvedPlace::DualScalarPtr { ptr, scalar, .. } => {
             let lin = vec![super::super::mem::store_scalar(scalar, ptr.clone(), value.clone())];
-            out.push(dual_write(ptr, value, lin));
+            out.push(dual_write(ptr, value, lin, false));
         }
         ResolvedPlace::DualPtr { ptr, ty } | ResolvedPlace::DualEnumPtr { ptr, ty } => {
             let lin = cx.store_linear(ty, ptr.clone(), value.clone());
-            out.push(dual_write(ptr, value, lin));
+            let is_object = cx.types.get(ty).is_some_and(|i| i.is_indirect_js);
+            out.push(dual_write(ptr, value, lin, is_object));
         }
         ResolvedPlace::DualSlotPtr { ptr, ty } if !cx.is_zst(ty) => {
             let lin = vec![jsast::expr_stmt(jsast::rt_call(
@@ -211,7 +212,7 @@ pub(in crate::lower) fn addr_of_place(
     place: &IrPlace,
     is_raw: bool,
 ) -> (Vec<Stmt>, Expr) {
-    let (pre, resolved, _) = resolve_place(cx, place);
+    let (pre, resolved, _) = resolve_target(cx, place);
     let ptr = match resolved {
         ResolvedPlace::Linear { addr, ty } => {
             if !is_raw && matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Str)) {
@@ -238,13 +239,7 @@ pub(in crate::lower) fn addr_of_place(
             {
                 expr
             } else {
-                match expr {
-                    Expr::Index(buf, off) => jsast::object_of(vec![("buf", *buf), ("off", *off)]),
-                    Expr::Member(buf, prop) => {
-                        jsast::object_of(vec![("buf", *buf), ("off", jsast::string(prop))])
-                    }
-                    other => jsast::rt_call("box", vec![other]),
-                }
+                crate::ptr::to_place(&expr).unwrap_or_else(|| jsast::rt_call("box", vec![expr]))
             }
         }
     };

@@ -56,8 +56,9 @@ pub(crate) enum JsPlace {
     /// A JS assignment target: a local, a property, an element, or the `p.buf[p.off]` a pointer
     /// names.
     Var(Expr),
-    /// The pointee of a reference to an aggregate. Reading is the value itself; writing has to
-    /// overwrite in place, because rebinding the JS variable would break the aliasing.
+    /// The pointee of a reference to an aggregate, or a local that raw pointers go to. Reading is the
+    /// value itself; writing has to overwrite in place, because rebinding the JS variable would break the
+    /// aliasing.
     Deref(Expr),
     /// The `N` elements a pointer to `[E; N]` names, or a pattern like `[_, rest @ ..]` binds,
     /// reached through `__rt.read_array` and `__rt.write_array`. The expression is the *pointer*, not the place, because which elements
@@ -87,16 +88,25 @@ struct Walk<'tcx> {
 impl<'tcx> FnCx<'_, 'tcx> {
     /// Walks a place's projections, tracking the JS expression that reaches it and its type.
     pub(crate) fn codegen_place(&self, place: Place<'tcx>) -> (JsPlace, Ty<'tcx>) {
-        let walk = self.walk_place(place);
+        let walk = self.walk_place(place, false);
         (walk.place, walk.ty)
     }
 
-    /// The place walk.
-    fn walk_place(&self, place: Place<'tcx>) -> Walk<'tcx> {
-        let mut current = JsPlace::Var(self.local_expr(place.local));
+    /// The place walk. `is_written` says that somebody is about to write there, or is given a pointer to
+    /// do so, and so what is around the place has to be there.
+    fn walk_place(&self, place: Place<'tcx>, is_written: bool) -> Walk<'tcx> {
         let mut ty = self.monomorphize(self.mir.local_decls[place.local].ty);
+        let mut current = if self.keeps_object(place.local) {
+            JsPlace::Deref(self.local_expr(place.local))
+        } else {
+            JsPlace::Var(self.local_expr(place.local))
+        };
         let mut variant: Option<VariantIdx> = None;
         let mut identity = None;
+        // Whether nothing may have been written yet where the walk stands. That is so behind a pointer
+        // to write through, and in a union (`MaybeUninit`). One that a `Box` is taken apart for is not
+        // such a pointer: it is `*const`, which nobody can write through.
+        let mut may_be_unwritten = false;
         // Where the tail of the struct a `Deref` of a `{ ptr, meta }` named actually lives. Only
         // the projection that reads that tail needs it, and the steps that may sit in between -- a
         // transparent field, a downcast, a cast that changes nothing -- leave the place alone and
@@ -134,6 +144,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         };
                     };
                     let value = self.read(&current);
+                    let pointer = crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, ty));
+                    may_be_unwritten = is_written && matches!(pointer.kind(), ty::RawPtr(_, mutability) if mutability.is_mut());
                     // A transparent wrapper *is* its field (`value/`), so the shape questions
                     // below are asked of what the pointee's JavaScript value actually is.
                     // `MaybeUninit<[E; N]>` is how `Box::new([1, 2, 3])` spells the place it
@@ -216,6 +228,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     // `MaybeUninit::write` is the case -- `(*p).value = v` on a `Box<[E; N]>` has
                     // to reach the same store `*p = v` does.
                     if matches!(key, FieldKey::Transparent) {
+                        may_be_unwritten |= is_written && ty.is_union();
                         tail = carried_tail;
                     } else if !field_ty.is_sized(self.tcx, crate::value::typing_env()) {
                         // The unsized tail of the record a `Deref` of a `{ ptr, meta }` named.
@@ -230,21 +243,21 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     } else if crate::value::is_zst(self.tcx, field_ty) {
                         current = JsPlace::Var(jsast::undefined());
                     } else {
-                        let base = self.read(&current);
+                        let base = self.container(&current, ty, may_be_unwritten);
                         current = JsPlace::Var(field_expr(base, key));
                     }
                     ty = field_ty;
                     variant = None;
                 }
                 PlaceElem::Index(index) => {
-                    let base = self.read(&current);
+                    let base = self.container(&current, ty, may_be_unwritten);
                     let index = self.local_expr(index);
                     current = JsPlace::Var(self.element_expr(ty, base, index));
                     ty = self.element_ty(ty);
                     variant = None;
                 }
                 PlaceElem::ConstantIndex { offset, min_length: _, from_end } => {
-                    let base = self.read(&current);
+                    let base = self.container(&current, ty, may_be_unwritten);
                     let index = self.constant_index(ty, base.clone(), offset, from_end);
                     // Constant either way, so nothing to hoist: `len` cannot change under a
                     // reference that borrows the slice it was read from.
@@ -282,6 +295,24 @@ impl<'tcx> FnCx<'_, 'tcx> {
         }
 
         Walk { place: current, ty, identity }
+    }
+
+    /// The aggregate at `place`, a `ty` of which a part is about to be named. If it `may_be_unwritten`, it
+    /// is made now, so that there is something to write the part into (`__rt.made`).
+    fn container(&self, place: &JsPlace, ty: Ty<'tcx>, may_be_unwritten: bool) -> Expr {
+        let value = self.read(place);
+        let shape = crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, ty));
+        let count = match shape.kind() {
+            _ if !may_be_unwritten => return value,
+            ty::Adt(def, _) if !def.is_enum() => None,
+            ty::Tuple(parts) => Some(parts.len() as u64),
+            ty::Array(_, count) => count.try_to_target_usize(self.tcx),
+            _ => return value,
+        };
+        let Some(pointer) = ptr::to_place(&value) else { return value };
+        let mut args = vec![pointer];
+        args.extend(count.map(|count| jsast::num(count as f64)));
+        jsast::rt_call("made", args)
     }
 
     /// The place a struct's **unsized tail** is, given the record it was projected out of, the key
@@ -450,7 +481,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
     /// reference to an aggregate has to overwrite the object in place, which is
     /// [`crate::ptr::write_indirect`].
     pub(crate) fn write_place(&self, place: Place<'tcx>, value: Expr) -> Vec<Stmt> {
-        let (target, ty) = self.codegen_place(place);
+        let Walk { place: target, ty, .. } = self.walk_place(place, true);
         if crate::value::is_zst(self.tcx, ty) || matches!(target, JsPlace::Var(Expr::Undefined)) {
             return if jsast::is_effect_free(&value) {
                 Vec::new()

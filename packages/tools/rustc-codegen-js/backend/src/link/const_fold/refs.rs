@@ -84,7 +84,8 @@ pub(super) fn prune_unused_static_aliases(ir_fn: &mut IrFn, bool_statics: &HashM
                         | IrRvalue::Cast {
                             kind: IrCastKind::PtrToPtr
                                 | IrCastKind::MutToConstPointer
-                                | IrCastKind::Transmute,
+                                | IrCastKind::Transmute
+                                | IrCastKind::Address,
                             ..
                         }
                 )

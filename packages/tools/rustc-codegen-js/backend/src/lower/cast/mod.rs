@@ -15,7 +15,7 @@ use super::LowerCx;
 use super::operand::{elem_type, is_raw_ptr, peel_scalar_kind, ptr_pointee};
 use super::consts::{header_value, shape, zero_factory};
 use super::place::typed_ptr;
-use super::transmute::lower_transmute;
+use super::transmute::{lower_transmute, transmute_address};
 use unsize::lower_unsize;
 
 pub(super) fn lower_cast(
@@ -27,6 +27,8 @@ pub(super) fn lower_cast(
 ) -> (Vec<Stmt>, Expr) {
     match kind {
         IrCastKind::Transmute => lower_transmute(cx, from_ty, to_ty, val),
+        IrCastKind::Address => transmute_address(cx, "addr", from_ty, to_ty, val.clone())
+            .unwrap_or_else(|| lower_transmute(cx, from_ty, to_ty, val)),
         IrCastKind::OwnStr => (Vec::new(), jsast::rt_call("str_own", vec![val])),
         IrCastKind::PtrToPtr | IrCastKind::MutToConstPointer | IrCastKind::FnPtrToPtr => {
             let from_p = ptr_pointee(cx.types, from_ty);
@@ -122,10 +124,13 @@ pub(super) fn lower_cast(
         }
         IrCastKind::PointerExposeProvenance => {
             let from_p = ptr_pointee(cx.types, from_ty);
-            let addr = if from_p.is_some_and(|p| cx.byte_set.contains(p)) {
-                jsast::binary(BinOp::UShr, val, jsast::num(0))
-            } else {
-                from_p.map_or(val.clone(), |pointee| addr(cx, val, pointee))
+            // A function has no pointee, and any size will do for it.
+            let addr = match from_p {
+                Some(pointee) if cx.byte_set.contains(pointee) => {
+                    jsast::binary(BinOp::UShr, val, jsast::num(0))
+                }
+                Some(pointee) => address(cx, "expose", val, pointee),
+                None => jsast::rt_call("expose", vec![val, jsast::num(1)]),
             };
             let to = peel_scalar_kind(cx.types, to_ty).and_then(ScalarKind::int);
             (Vec::new(), numeric::resize(Int::U32, to.unwrap_or(Int::U32), addr))
@@ -228,7 +233,8 @@ pub(super) fn convert_wide_ptr(
         let Some(to_kind) = to_elem.and_then(|elem| cx.elem_kind(elem)) else {
             let (from, to) = from_elem.zip(to_elem)?;
             let is_view = !cx.byte_set.contains(to) && crate::ptr::are_named_apart(cx.types, from, to);
-            return is_view.then(|| reproject(cx, from, to, val))?;
+            let found = is_view.then(|| reproject(cx, from, to))?.filter(crate::ptr::Reprojected::is_each)?;
+            return Some((Vec::new(), apply(cx, found, to, val.clone())));
         };
         if from_kind.as_ref() == Some(&to_kind) {
             return None;
@@ -262,7 +268,9 @@ pub(super) fn convert_ptr_rep(
             let align = cx.type_align(tp).max(1);
             let from_sz = cx.type_size(fp);
             let kind = cx.elem_kind(fp);
-            if kind.is_none() && from_sz > 1 {
+            if let Some((first, elem)) = scalars(cx, fp, tp, &val) {
+                (Vec::new(), to_linear(cx, first, Some(elem), tp))
+            } else if kind.is_none() && from_sz > 1 {
                 let (bind_src, src_id) = cx.temp(val);
                 let (bind_addr, addr_id) = cx.temp(jsast::rt_call(
                     "try_linear",
@@ -346,24 +354,24 @@ pub(super) fn convert_ptr_rep(
                     Some(val.clone())
                 } else {
                     scalar_cast(cx, val.clone(), fp, *elem)
+                        .or_else(|| elements(cx, fp, tp, (*elem, *len), &val))
                 }
             {
                 let mut args = vec![elems, jsast::num(*len as f64)];
                 args.extend(cx.elem_kind(*elem));
                 (Vec::new(), jsast::rt_call("window", args))
-            } else if let Some(TypeKind::Array { elem, .. }) = cx.types.get(fp).map(|i| &i.kind)
-                && !matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Array { .. }))
+            } else if let Some(TypeKind::Array { elem, len }) = cx.types.get(fp).map(|i| &i.kind)
+                && (is_raw_ptr(cx.types, to_ty) && !is_same_array(cx.types, fp, tp)
+                    || !matches!(cx.types.get(tp).map(|i| &i.kind), Some(TypeKind::Array { .. })))
             {
-                let mut args = vec![val];
-                args.extend(cx.elem_kind(*elem));
-                let first = jsast::rt_call("unwindow", args);
+                let first = array_call(cx, "unwindow", vec![val], *len, *elem);
                 if peel_transparent(cx.types, *elem) == tp {
                     (Vec::new(), first)
                 } else {
                     convert_ptr_rep(cx, Some(*elem), Some(tp), to_ty, first)
                 }
-            } else if let Some(reproj) = reproject(cx, fp, tp, &val).filter(|_| fp != tp) {
-                reproj
+            } else if let Some(found) = (fp != tp).then(|| reproject(cx, fp, tp)).flatten() {
+                (Vec::new(), apply(cx, found, tp, val))
             } else if let Some(cast) = scalar_cast(cx, val.clone(), fp, tp) {
                 (Vec::new(), cast)
             } else if from_sz == 1 && to_sz > 1 {
@@ -384,6 +392,48 @@ pub(super) fn convert_ptr_rep(
     }
 }
 
+/// Whether two arrays consist of the same values, whatever wrappers those are in.
+fn is_same_array(types: &crate::ir::TypeTable, a: TypeId, b: TypeId) -> bool {
+    let (a, b) = (peel_transparent(types, a), peel_transparent(types, b));
+    let kind = |ty| types.get(ty).map(|i| &i.kind);
+    match (kind(a), kind(b)) {
+        (Some(TypeKind::Array { elem, len }), Some(TypeKind::Array { elem: other, len: count })) => {
+            len == count && is_same_array(types, *elem, *other)
+        }
+        _ => a == b,
+    }
+}
+
+/// A pointer to an aggregate as one to the first of the scalars that the array `to` consists of, with the type
+/// of those, if they are all there.
+fn scalars(cx: &LowerCx<'_>, mut from: TypeId, to: TypeId, value: &Expr) -> Option<(Expr, TypeId)> {
+    let array = |ty| match cx.types.get(ty).map(|i| &i.kind) {
+        Some(TypeKind::Array { elem, len }) => Some((peel_transparent(cx.types, *elem), *len)),
+        _ => None,
+    };
+    let (mut wanted, mut count) = (peel_transparent(cx.types, to), 1);
+    while let Some((elem, len)) = array(wanted) {
+        (wanted, count) = (elem, count * len);
+    }
+    from = peel_transparent(cx.types, from);
+    if wanted == to || cx.elem_kind(wanted).is_none() || cx.elem_kind(from).is_some() {
+        return None;
+    }
+    let mut first = value.clone();
+    while let Some((elem, len)) = array(from) {
+        first = array_call(cx, "unwindow", vec![first], len, elem);
+        from = elem;
+    }
+    let first = match scalar_cast(cx, first.clone(), from, wanted) {
+        Some(first) => first,
+        None => {
+            let found = reproject(cx, from, wanted).filter(|found| found.reaches(count))?;
+            apply(cx, found, wanted, first)
+        }
+    };
+    Some((first, wanted))
+}
+
 /// The address of what the pointer `value` to a `from` names, for a pointer to a `to` that lives in
 /// linear memory. Everything it can reach moves there, if it is not there already.
 fn to_linear(cx: &LowerCx<'_>, value: Expr, from: Option<TypeId>, to: TypeId) -> Expr {
@@ -401,9 +451,9 @@ fn scalar_cast(cx: &LowerCx<'_>, value: Expr, from: TypeId, to: TypeId) -> Optio
     Some(crate::ptr::recast(value, (from_kind, size(from)), (to_kind, size(to)), zero))
 }
 
-/// The address of what the pointer `value` to a `pointee` outside `ByteSet` names.
-pub(super) fn addr(cx: &LowerCx<'_>, value: Expr, pointee: TypeId) -> Expr {
-    jsast::rt_call("addr", vec![value, jsast::num(f64::from(cx.type_size(pointee).max(1)))])
+/// The address of what the pointer `value` to a `pointee` outside `ByteSet` names, by `ptr::addr` or `ptr::expose`.
+pub(super) fn address(cx: &LowerCx<'_>, helper: &str, value: Expr, pointee: TypeId) -> Expr {
+    jsast::rt_call(helper, vec![value, jsast::num(f64::from(cx.type_size(pointee).max(1)))])
 }
 
 /// The pointer to a `pointee` outside `ByteSet` that the integer `addr` is the address of.
@@ -416,37 +466,47 @@ pub(super) fn from_addr(cx: &LowerCx<'_>, addr: Expr, pointee: TypeId) -> Expr {
 /// A pointer to bytes, as a pointer to the wider `to` those bytes hold; see `ptr::cast`.
 fn unscale(cx: &LowerCx<'_>, bytes: Expr, from: TypeId, to: TypeId) -> Expr {
     let is_byte = cx.elem_kind(from) == Some(jsast::string("u8"));
-    let sought = match zero_factory(cx.types, to) {
-        Expr::Null if !is_byte => shape(cx.types, to).unwrap_or_else(jsast::null),
-        zero => zero,
-    };
+    let sought = crate::ptr::sought(zero_factory(cx.types, to), shape(cx.types, to), is_byte);
     let mut args = vec![bytes, jsast::num(f64::from(cx.type_size(to))), sought];
     args.extend(cx.elem_kind(to));
     jsast::rt_call("unscale", args)
 }
 
-/// What a pointer to a `from` is as one to a `to`, both of which are objects ([`crate::ptr::reproject`]).
-fn reproject(
+/// `ptr::array_call`: a runtime call about the elements of an array.
+pub(super) fn array_call(
+    cx: &LowerCx<'_>,
+    helper: &str,
+    mut args: Vec<Expr>,
+    width: u64,
+    elem: TypeId,
+) -> Expr {
+    args.extend([jsast::num(width as f64), jsast::num(f64::from(cx.type_size(elem)))]);
+    args.extend(cx.elem_kind(elem));
+    jsast::rt_call(helper, args)
+}
+
+/// How a pointer to a `from` becomes one to a `to`, neither of which is in linear memory
+/// ([`crate::ptr::reproject`]).
+fn reproject(cx: &LowerCx<'_>, from: TypeId, to: TypeId) -> Option<crate::ptr::Reprojected> {
+    let found = crate::ptr::reproject(cx.types, from, to, &mut |ty| cx.elem_kind(ty))?;
+    Some(found.shared(|stem, value| cx.lin_statics.borrow_mut().intern_const(stem, value)))
+}
+
+fn apply(cx: &LowerCx<'_>, found: crate::ptr::Reprojected, to: TypeId, value: Expr) -> Expr {
+    found.apply(value, || zero_factory(cx.types, to))
+}
+
+/// A pointer to a struct as one to the first of `len` elements in a row; see `ptr::cast`.
+fn elements(
     cx: &LowerCx<'_>,
     from: TypeId,
-    to: TypeId,
+    array: TypeId,
+    (elem, len): (TypeId, u64),
     value: &Expr,
-) -> Option<(Vec<Stmt>, Expr)> {
-    let found = crate::ptr::reproject(cx.types, from, to, &mut |ty| cx.elem_kind(ty))?;
-    if let Some(view) = found.view {
-        let view = cx.lin_statics.borrow_mut().intern_const("struct_view", view);
-        return Some((Vec::new(), jsast::rt_call("restruct", vec![value.clone(), view])));
+) -> Option<Expr> {
+    if reproject(cx, from, array).is_some() {
+        return None;
     }
-    if let Some(size) = found.bytes {
-        return Some((Vec::new(), crate::ptr::first_bytes(value.clone(), size, found.path)));
-    }
-    let mut pre = Vec::new();
-    let mut pointer = value.clone();
-    for key in found.path {
-        let (bind, at) = cx.temp(pointer);
-        pre.push(bind);
-        let object = jsast::index(jsast::member(at.clone(), "buf"), jsast::member(at, "off"));
-        pointer = crate::ptr::slot(object, key);
-    }
-    Some((pre, pointer))
+    let found = reproject(cx, from, elem).filter(|found| found.reaches(len))?;
+    Some(apply(cx, found, elem, value.clone()))
 }

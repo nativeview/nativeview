@@ -73,7 +73,8 @@ pub(crate) use kind::{
 };
 pub(crate) use layout::{DstLayout, vtable_layout};
 pub(crate) use runs::*;
-pub(crate) use structs::{Reprojected, are_named_apart, behind_pointers, first_bytes, reproject};
+pub(crate) use storage::is_mere_address;
+pub(crate) use structs::{Reprojected, are_named_apart, behind_pointers, reproject};
 pub(crate) use text::*;
 
 /// The buffer half of a slot.
@@ -96,6 +97,26 @@ pub(crate) const META: &str = "meta";
 /// `{ buf, off }`: a pointer to `buf[off]`.
 pub(crate) fn slot(buf: Expr, off: Expr) -> Expr {
     jsast::object_of(vec![(BUF, buf), (OFF, off)])
+}
+
+/// The slot that names an assignable place, or `None` for any other value.
+///
+/// A reborrow, `&*p`: the place is `p.buf[p.off]`, and the slot naming it is `p` itself. Rebuilding
+/// `{ buf: p.buf, off: p.off }` would answer the same for a dereference and lose whatever else the record
+/// carried -- a scale, a window.
+pub(crate) fn to_place(place: &Expr) -> Option<Expr> {
+    match place {
+        Expr::Index(base, key) => match (&**base, &**key) {
+            (Expr::Member(buffer, buf), Expr::Member(offset, off))
+                if buf == BUF && off == OFF && buffer == offset =>
+            {
+                Some((**buffer).clone())
+            }
+            (base, key) => Some(slot(base.clone(), key.clone())),
+        },
+        Expr::Member(base, name) => Some(slot((**base).clone(), jsast::string(name.clone()))),
+        _ => None,
+    }
 }
 
 /// The array that a pointer to `[E; width]` names, whichever form it has.

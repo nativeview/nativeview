@@ -67,7 +67,7 @@ pub(crate) use statement::{assert_message, assert_panic, is_unchecked};
 /// Lower a single monomorphized function.
 pub(crate) fn codegen_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> JsItem {
     let tcx = cgu.tcx;
-    let mir = tcx.instance_mir(instance.def);
+    let mir = crate::body::retype::body_of(tcx, instance);
     let fx = FnCx::new(cgu, instance, mir);
     let name = cgu.namer.fn_name(instance);
     let debug_path = with_no_trimmed_paths!(tcx.def_path_str(instance.def_id()));
@@ -273,6 +273,32 @@ impl<'a, 'tcx> FnCx<'a, 'tcx> {
     /// See `body/uses.rs` for the question this answers and `place.rs` for what it does to the walk.
     pub(crate) fn is_boxed(&self, local: Local) -> bool {
         self.boxed.get(local.as_usize()).copied().unwrap_or(false)
+    }
+
+    /// The object that a local is before anything was written into it, if it is one.
+    pub(crate) fn empty_object(&self, local: Local) -> Option<Expr> {
+        let ty = self.monomorphize(self.mir.local_decls[local].ty);
+        let ty = crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, ty));
+        if !crate::value::is_indirect(self.tcx, ty) {
+            return None;
+        }
+        match ty.kind() {
+            ty::Tuple(_) | ty::Array(..) | ty::Closure(..) | ty::CoroutineClosure(..) => {
+                Some(jsast::array(Vec::new()))
+            }
+            ty::Adt(..) => Some(jsast::object(Vec::new())),
+            _ => None,
+        }
+    }
+
+    /// Whether an assignment to the local overwrites the object that it is
+    /// ([`crate::body::uses::Uses::keeps_object`]).
+    pub(crate) fn keeps_object(&self, local: Local) -> bool {
+        let ty = self.monomorphize(self.mir.local_decls[local].ty);
+        self.uses.keeps_object(local)
+            && !self.is_boxed(local)
+            && crate::value::is_indirect(self.tcx, ty)
+            && self.empty_object(local).is_some()
     }
 
     /// Records a byte-observation seed for whole-program hybrid memory classification.

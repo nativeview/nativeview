@@ -76,18 +76,21 @@ fn a_pointer_is_its_address_to_whoever_holds_no_pointer() {
     let object = t.record(8, &[("a", word, 0), ("b", float, 4)]);
     let (object_ptr, object_ref) = (t.ptr(object, true), t.ptr(object, false));
     let bytes = classify_program(&t.table, &[ByteSeed::ByteIntrinsic { ty: halves }]);
-    let transmuted = |from, to| {
-        let stmt = cast(IrCastKind::Transmute, (0, to), (1, from));
+    let made_by = |kind, from, to| {
+        let stmt = cast(kind, (0, to), (1, from));
         lower(&func(to, &[("x", from)], &[], vec![stmt]), &t, &bytes)
     };
+    let transmuted = |from, to| made_by(IrCastKind::Transmute, from, to);
     let has = |js: String, part: &str| assert!(js.contains(part), "no `{part}` in: {js}");
-    let address = "__rt.addr(x,4)";
+    let address = "__rt.expose(x,4)";
     has(transmuted(ptr, word), &format!("return {address}"));
     has(transmuted(ptr, signed), &format!("return {address}|0"));
     has(transmuted(ptr, float), &format!("return __rt.u32_f32({address})"));
     has(transmuted(ptr, option), &format!("$t0={address}"));
     has(transmuted(ptr, halves), &format!("setUint32($t0,{address},!0)"));
     assert!(!transmuted(ptr, holder).contains(address));
+    // `ptr.addr()` does not lead back.
+    has(made_by(IrCastKind::Address, ptr, word), "return __rt.addr(x,4)");
 
     let named = |word: &str| format!("__rt.from_addr(__rt.from_handle({word}),4,\"u32\")");
     has(transmuted(word, ptr), &named("x>>>0"));

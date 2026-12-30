@@ -66,33 +66,15 @@
 
   const wbgRt = () => globalThis.__wbg_rt || {};
 
-  // Reads a byte slice from linear memory, synthetic `_addrToBuf`, or a handle.
-  const readBytes = (ptr, len) => {
-    const n = len >>> 0;
-    if (n === 0) return new Uint8Array(0);
-    const p = ptr >>> 0;
-    if ((p & 0x80000000) !== 0) {
-      const slot = globalThis.__rt.from_handle(p);
-      if (slot && typeof slot === "object" && slot.buf) {
-        const out = new Uint8Array(n);
-        const off = slot.off | 0;
-        for (let i = 0; i < n; i++) out[i] = slot.buf[off + i] & 0xff;
-        return out;
-      }
-    }
-    if (p >= globalThis.__rt._ADDR_BASE) {
-      const base = (p & ~4095) >>> 0;
-      const buf = globalThis.__rt._addrToBuf.get(base);
-      if (buf !== undefined) {
-        const off = p - base;
-        if (buf instanceof Uint8Array) return buf.subarray(off, off + n);
-        const out = new Uint8Array(n);
-        for (let i = 0; i < n; i++) out[i] = buf[off + i] & 0xff;
-        return out;
-      }
-    }
-    return globalThis.__rt.U8.subarray(p, p + n);
+  // The elements at `p`, of `size` bytes each, unless they are in linear memory.
+  const slotAt = (p, size) => {
+    const { from_addr, from_handle } = globalThis.__rt;
+    const slot = (p & 0x80000000) !== 0 ? from_handle(p) : from_addr(p, size);
+    return slot !== null && typeof slot === "object" && slot.buf ? slot : undefined;
   };
+
+  // The `len` bytes at `ptr`.
+  const readBytes = (ptr, len) => viewElements(Uint8Array, ptr, len);
 
   const readString = (ptr, len) => getDecoder().decode(readBytes(ptr, len));
 
@@ -251,75 +233,42 @@
     return real;
   };
 
-  const readTypedSlice = (elemTag, ptr, len, writebacks) => {
-    const n = len >>> 0;
-    const stride = elemByteSize(elemTag);
-    const total = n * stride;
-    if (writebacks && total > 0) {
-      const p = ptr >>> 0;
-      const viewOf = (ab, byteOff) => {
-        if (elemTag === T.U8) return new Uint8Array(ab, byteOff, n);
-        if (elemTag === T.I8) return new Int8Array(ab, byteOff, n);
-        if (elemTag === T.U16) return new Uint16Array(ab, byteOff, n);
-        if (elemTag === T.I16) return new Int16Array(ab, byteOff, n);
-        if (elemTag === T.U32) return new Uint32Array(ab, byteOff, n);
-        if (elemTag === T.I32) return new Int32Array(ab, byteOff, n);
-        if (elemTag === T.F32) return new Float32Array(ab, byteOff, n);
-        if (elemTag === T.F64) return new Float64Array(ab, byteOff, n);
-        return new Uint8Array(ab, byteOff, total);
-      };
-      if ((p & 0x80000000) === 0 && p < globalThis.__rt._ADDR_BASE) {
-        return viewOf(globalThis.__rt.U8.buffer, p);
-      }
-      let targetBuf = null;
-      let targetOff = 0;
-      if ((p & 0x80000000) !== 0) {
-        const slot = globalThis.__rt.from_handle(p);
-        if (slot && typeof slot === "object" && slot.buf) {
-          targetBuf = slot.buf;
-          targetOff = slot.off | 0;
-        }
-      } else {
-        const base = (p & ~4095) >>> 0;
-        const b = globalThis.__rt._addrToBuf.get(base);
-        if (b !== undefined) {
-          targetBuf = b;
-          targetOff = p - base;
-        }
-      }
-      const scratch = new Uint8Array(readBytes(ptr, total));
-      const view = viewOf(scratch.buffer, scratch.byteOffset);
-      if (targetBuf !== null) {
-        writebacks.push(() => {
-          if (targetBuf instanceof Uint8Array) {
-            targetBuf.set(scratch, targetOff);
-          } else {
-            for (let i = 0; i < total; i++) targetBuf[targetOff + i] = scratch[i];
-          }
-        });
-      }
-      return view;
-    }
-    const bytes = readBytes(ptr, total);
-    if (elemTag === T.U8) return new Uint8Array(bytes);
-    if (elemTag === T.I8) return new Int8Array(bytes.buffer, bytes.byteOffset, n);
-    if (elemTag === T.U16) return new Uint16Array(bytes.buffer, bytes.byteOffset, n);
-    if (elemTag === T.I16) return new Int16Array(bytes.buffer, bytes.byteOffset, n);
-    if (elemTag === T.U32) return new Uint32Array(bytes.buffer, bytes.byteOffset, n);
-    if (elemTag === T.I32) return new Int32Array(bytes.buffer, bytes.byteOffset, n);
-    if (elemTag === T.F32) return new Float32Array(bytes.buffer, bytes.byteOffset, n);
-    if (elemTag === T.F64) return new Float64Array(bytes.buffer, bytes.byteOffset, n);
-    return bytes;
+  const ELEMENTS = {
+    [T.I8]: Int8Array, [T.U8]: Uint8Array, [T.I16]: Int16Array, [T.U16]: Uint16Array,
+    [T.I32]: Int32Array, [T.U32]: Uint32Array, [T.F32]: Float32Array,
+    [T.I64]: BigInt64Array, [T.U64]: BigUint64Array, [T.F64]: Float64Array,
+  };
+  const elementsOf = (tag) => ELEMENTS[tag] ?? Uint8Array;
+
+  // The `len` elements at `ptr`, where they are if that is linear memory or an array of their type. Others
+  // are copied, and `writebacks` gets what puts them back, for somebody who writes to them.
+  const viewElements = (Elements, ptr, len, writebacks) => {
+    const n = len >>> 0, p = ptr >>> 0;
+    if (n === 0) return new Elements(0);
+    const slot = slotAt(p, Elements.BYTES_PER_ELEMENT);
+    if (slot === undefined) return new Elements(globalThis.__rt.U8.buffer, p, n);
+    const { buf, off } = slot;
+    if (buf instanceof Elements) return buf.subarray(off, off + n);
+    const elements = new Elements(n);
+    for (let i = 0; i < n; i++) elements[i] = buf[off + i];
+    writebacks?.push(() => {
+      for (let i = 0; i < n; i++) buf[off + i] = elements[i];
+    });
+    return elements;
   };
 
-  const elemByteSize = (tag) => {
-    switch (tag) {
-      case T.I8: case T.U8: return 1;
-      case T.I16: case T.U16: return 2;
-      case T.I32: case T.U32: case T.F32: return 4;
-      case T.I64: case T.U64: case T.F64: return 8;
-      default: return 1;
-    }
+  const isRef = ({ tag }) => tag === T.REF || tag === T.REFMUT || tag === T.LONGREF;
+  const isText = ({ tag }) => tag === T.STRING || tag === T.CACHED_STRING;
+  const isSlice = ({ tag }) => tag === T.SLICE || tag === T.VECTOR;
+  const isRun = (desc) => isText(desc) || isSlice(desc) || desc.tag === T.CLAMPED;
+  const lend = (ptr) => globalThis.__rt._lend(ptr >>> 0);
+
+  // What is lent to an import for a call: the text of a `&str`, or the elements of a slice.
+  const readBorrowed = (desc, ptr, len, writebacks) => {
+    lend(ptr);
+    if (isText(desc)) return readString(ptr, len);
+    if (isSlice(desc)) return viewElements(elementsOf(desc.inner.tag), ptr, len, writebacks);
+    return new Uint8ClampedArray(readBytes(ptr, len));
   };
 
   const decodeFromWasm = (desc, p1, p2, p3, p4, writebacks) => {
@@ -352,13 +301,11 @@
         if (desc.inner.tag === T.EXTERNREF || desc.inner.tag === T.NAMED_EXTERNREF) {
           return getObject(p1 >>> 0);
         }
-        if (desc.tag === T.REFMUT && (desc.inner.tag === T.SLICE || desc.inner.tag === T.VECTOR)) {
-          return readTypedSlice(desc.inner.inner.tag, p1, p2, writebacks);
-        }
+        if (isRun(desc.inner)) return readBorrowed(desc.inner, p1, p2, desc.tag === T.REFMUT ? writebacks : undefined);
         return decodeFromWasm(desc.inner, p1, p2, p3, p4, writebacks);
       case T.SLICE:
       case T.VECTOR:
-        return readTypedSlice(desc.inner.tag, p1, p2);
+        return viewElements(elementsOf(desc.inner.tag), p1, p2).slice();
       case T.CLAMPED:
         return new Uint8ClampedArray(readBytes(p1, p2));
       case T.SEQ_MODE:
@@ -379,18 +326,10 @@
       case T.OPTIONAL:
       case T.NULLABLE: {
         const inner = desc.inner;
-        const deref =
-          inner.tag === T.REF || inner.tag === T.REFMUT || inner.tag === T.LONGREF
-            ? inner.inner
-            : inner;
-        if (deref.tag === T.STRING || deref.tag === T.CACHED_STRING) {
-          return (p1 >>> 0) === 0 ? undefined : readString(p1, p2);
-        }
-        if (deref.tag === T.SLICE || deref.tag === T.VECTOR) {
-          return (p1 >>> 0) === 0 ? undefined : readTypedSlice(deref.inner.tag, p1, p2);
-        }
-        if (deref.tag === T.CLAMPED) {
-          return (p1 >>> 0) === 0 ? undefined : new Uint8ClampedArray(readBytes(p1, p2));
+        const deref = isRef(inner) ? inner.inner : inner;
+        if (isRun(deref)) {
+          if ((p1 >>> 0) === 0) return undefined;
+          return deref === inner ? decodeFromWasm(inner, p1, p2) : readBorrowed(deref, p1, p2);
         }
         if (inner.tag === T.EXTERNREF || inner.tag === T.NAMED_EXTERNREF) {
           return (p1 >>> 0) === 0 ? undefined : takeObject(p1 >>> 0);
@@ -481,7 +420,7 @@
               ? new Uint8Array(val.buffer, val.byteOffset, val.byteLength)
               : new Uint8Array(val || 0);
         const [ptr, len] = writeBytes(bytes);
-        return [ptr, len / elemByteSize(desc.inner.tag), undefined, undefined];
+        return [ptr, len / elementsOf(desc.inner.tag).BYTES_PER_ELEMENT, undefined, undefined];
       }
       case T.SEQ_MODE:
         return encodeToWasm(desc.inner, val);
@@ -495,10 +434,7 @@
       case T.OPTIONAL:
       case T.NULLABLE: {
         const inner = desc.inner;
-        const deref =
-          inner.tag === T.REF || inner.tag === T.REFMUT || inner.tag === T.LONGREF
-            ? inner.inner
-            : inner;
+        const deref = isRef(inner) ? inner.inner : inner;
         if (deref.tag === T.STRING || deref.tag === T.CACHED_STRING) {
           if (isLikeNone(val)) return [0, 0, undefined, undefined];
           const [ptr, len] = writeString(val);
@@ -546,7 +482,7 @@
 
   const needsWritebacks = (d) =>
     !!d && (
-      (d.tag === T.REFMUT && d.inner && (d.inner.tag === T.SLICE || d.inner.tag === T.VECTOR)) ||
+      (d.tag === T.REFMUT && d.inner && isSlice(d.inner)) ||
       (d.tag === T.SEQ_MODE && needsWritebacks(d.inner))
     );
 
@@ -564,15 +500,16 @@
       case T.STRING: case T.CACHED_STRING: return readString;
       case T.EXTERNREF: case T.NAMED_EXTERNREF: return (p1) => takeObject(p1 >>> 0);
       case T.REF: case T.REFMUT: case T.LONGREF:
-        return (desc.inner.tag === T.EXTERNREF || desc.inner.tag === T.NAMED_EXTERNREF)
-          ? (p1) => getObject(p1 >>> 0)
-          : compileDecoder(desc.inner);
+        if (desc.inner.tag === T.EXTERNREF || desc.inner.tag === T.NAMED_EXTERNREF) return (p1) => getObject(p1 >>> 0);
+        if (isRun(desc.inner)) return (p1, p2) => readBorrowed(desc.inner, p1, p2);
+        return compileDecoder(desc.inner);
       case T.SEQ_MODE: return compileDecoder(desc.inner);
       case T.OPTIONAL: case T.NULLABLE: {
         const inn = desc.inner;
-        const d = (inn.tag === T.REF || inn.tag === T.REFMUT || inn.tag === T.LONGREF) ? inn.inner : inn;
-        if (d.tag === T.STRING || d.tag === T.CACHED_STRING) {
-          return (p1, p2) => ((p1 >>> 0) === 0 ? undefined : readString(p1, p2));
+        const d = isRef(inn) ? inn.inner : inn;
+        if (isRun(d)) {
+          const read = d === inn ? compileDecoder(d) : (p1, p2) => readBorrowed(d, p1, p2);
+          return (p1, p2) => ((p1 >>> 0) === 0 ? undefined : read(p1, p2));
         }
         if (inn.tag === T.EXTERNREF || inn.tag === T.NAMED_EXTERNREF) {
           return (p1) => ((p1 >>> 0) === 0 ? undefined : takeObject(p1 >>> 0));
@@ -602,11 +539,11 @@
       case T.STRING: case T.CACHED_STRING: return (v) => { const [p, l] = writeString(v); return ret2(p, l); };
       case T.OPTIONAL: case T.NULLABLE: {
         const inn = desc.inner;
-        const d = (inn.tag === T.REF || inn.tag === T.REFMUT || inn.tag === T.LONGREF) ? inn.inner : inn;
+        const d = isRef(inn) ? inn.inner : inn;
         if (inn.tag === T.EXTERNREF || inn.tag === T.NAMED_EXTERNREF) {
           return (v) => ret1(isLikeNone(v) ? 0 : addHeapObject(v));
         }
-        if (d.tag === T.STRING || d.tag === T.CACHED_STRING) {
+        if (isText(d)) {
           return (v) => { if (isLikeNone(v)) return ret2(0, 0); const [p, l] = writeString(v); return ret2(p, l); };
         }
         return (v) => toWasmRet(encodeToWasm(desc, v));
@@ -624,6 +561,7 @@
     readString,
     writeString,
     readBytes,
+    lend,
     wbgRt,
     exportedClasses,
     captureDesc,

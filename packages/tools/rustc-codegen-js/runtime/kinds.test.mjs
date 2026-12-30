@@ -210,7 +210,7 @@ test("addresses outside memory are not slots", () => {
   assert.equal(rt.lin_slot(0, "u32"), 0);
   assert.equal(rt.lin_slot(0xffff_ffff, "u32"), 0xffff_ffff);
   const buf = [1, 2];
-  const addr = rt.addr({ buf, off: 1 }, 4);
+  const addr = rt.expose({ buf, off: 1 }, 4);
   assert.equal(rt.lin_slot(addr, "u32"), addr);
   same(rt.from_addr(addr, 4, "u32"), { buf, off: 1 });
   const mem = rt.lin_alloc(8, 4);
@@ -352,7 +352,7 @@ test("a Vec takes over a linear buffer of any kind, and frees it once", () => {
 test("the allocator finds the block behind every form of pointer", () => {
   const rt = loadRuntime();
   // A promoted byte block, by its own slot, by handle and by address.
-  for (const form of [(p) => p, (p) => rt.handle_of(p), (p) => rt.addr(p, 1), (p) => rt.lin_slot(p, "u32")]) {
+  for (const form of [(p) => p, (p) => rt.handle_of(p), (p) => rt.expose(p, 1), (p) => rt.lin_slot(p, "u32")]) {
     const p = rt.alloc(8, 4);
     const addr = rt.to_linear(p, 4);
     assert.ok(rt.lin_is_live(addr));
@@ -361,7 +361,7 @@ test("the allocator finds the block behind every form of pointer", () => {
   }
   // One that never left the object model, by synthetic address.
   const q = rt.alloc(8, 4);
-  const at = rt.addr(q, 1);
+  const at = rt.expose(q, 1);
   rt.dealloc(at, 8, 4);
   assert.throws(() => rt.unscale(q, 8, null), /freed/);
   assert.equal(rt.from_addr(at, 1), at);
@@ -381,13 +381,82 @@ test("array windows and chunks over linear memory use the element's kind", () =>
   const mem = rt.lin_alloc(24, 4);
   for (let i = 0; i < 6; i++) rt.DV.setUint32(mem + 4 * i, 100 + i, true);
   assert.deepEqual(rt.read_array(rt.window(mem + 4, 2, "u32"), 2), [101, 102]);
-  const chunks = rt.chunk_slice(mem, 3, 2, "u32");
+  const chunks = rt.chunk_slice(mem, 3, 2, 4, "u32");
   assert.deepEqual([0, 1, 2].map((i) => [...chunks.buf[i]]), [[100, 101], [102, 103], [104, 105]]);
   chunks.buf[1][1] = 7;
   assert.equal(rt.DV.getUint32(mem + 12, true), 7);
-  const flat = rt.unwindow({ buf: chunks.buf, off: 1 }, "u32");
+  const flat = rt.unwindow({ buf: chunks.buf, off: 1 }, 2, 4, "u32");
   assert.equal(rt.lin_addr(flat), mem + 8);
   assert.equal(read(flat), 102);
-  const whole = rt.unwindow_slice(mem, 6, "u32");
+  const whole = rt.unwindow_slice(mem, 6, 4, "u32");
   assert.deepEqual([whole.buf[whole.off], whole.len], [100, 6]);
+});
+
+test("arrays are copied, swapped and filled wherever their elements are", () => {
+  const rt = loadRuntime();
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  const slots = (all) => {
+    const values = plain(all);
+    const flat = [undefined, ...values, undefined];
+    return [
+      { p: { buf: [values.slice()], off: 0 }, get() { return this.p.buf[0]; } },
+      { p: { buf: flat, off: 1, w: values.length }, get: () => flat.slice(1, 1 + values.length) },
+      { p: rt.box(values.slice()), get() { return this.p.buf[0]; } },
+      { p: { buf: { all: values.slice() }, off: "all" }, get() { return this.p.buf.all; } },
+    ];
+  };
+  for (const [a, b] of [[[1, 2, 3], [4, 5, 6]], [[{ n: 1 }, { n: 2 }], [{ n: 3 }, { n: 4 }]]]) {
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 4; j++) {
+        for (const move of [rt.copy, rt.copy_nonoverlapping]) {
+          const [from, to] = [slots(a)[i], slots(b)[j]];
+          const kept = to.p.buf[to.p.off];
+          move(to.p, from.p, 1, rt.clone_val, 12);
+          assert.deepEqual(plain(to.get()), a);
+          // What was copied is nobody's alias, and a local is still the same array.
+          if (typeof a[0] === "object") from.get()[0].n = 9;
+          assert.deepEqual(plain(to.get()), a);
+          if (j === 2) assert.equal(to.p.buf[0], kept);
+        }
+        const [x, y] = [slots(a)[i], slots(b)[j]];
+        rt.swap(x.p, y.p, rt.clone_val);
+        assert.deepEqual([plain(x.get()), plain(y.get())], [b, a]);
+      }
+    }
+  }
+  // Several at once, also onto themselves.
+  const flat = [1, 2, 3, 4, 5, 6];
+  rt.copy({ buf: flat, off: 2, w: 2 }, { buf: flat, off: 0, w: 2 }, 2, rt.clone_val, 8);
+  assert.deepEqual(flat, [1, 2, 1, 2, 3, 4]);
+  const rows = [undefined, undefined, undefined];
+  rt.copy_nonoverlapping({ buf: rows, off: 1 }, { buf: flat, off: 2, w: 2 }, 2, rt.clone_val, 8);
+  assert.deepEqual(plain(rows), [null, [1, 2], [3, 4]]);
+  // From linear memory, and into it.
+  const mem = rt.lin_alloc(8, 4);
+  rt.copy_nonoverlapping(rt.lin_window(mem, 2, "u32"), { buf: rows, off: 2 }, 1, rt.clone_val, 8);
+  assert.deepEqual([rt.DV.getUint32(mem, true), rt.DV.getUint32(mem + 4, true)], [3, 4]);
+  rt.copy_nonoverlapping({ buf: rows, off: 0 }, rt.lin_window(mem, 2, "u32"), 1, rt.clone_val, 8);
+  assert.deepEqual(plain(rows[0]), [3, 4]);
+});
+
+test("arrays of arrays are freed through a pointer to any of them", () => {
+  const rt = loadRuntime();
+  for (const depth of [1, 2, 3, 4]) {
+    const nest = (d) => (d === 0 ? 7 : [nest(d - 1), nest(d - 1)]);
+    const size = 4 * 2 ** depth;
+    const block = rt.unscale(rt.alloc(size, 4), size / 2, null);
+    block.buf[0] = nest(depth - 1);
+    block.buf[1] = nest(depth - 1);
+    let p = block;
+    for (let d = depth - 1, bytes = size / 4; d > 0; d--, bytes /= 2) p = rt.unwindow(p, 2, bytes);
+    if (depth > 1) assert.equal(p.buf[2 ** depth - 1], 7);
+    assert.equal(rt.addr(p, 4), rt.addr(block, size / 2));
+    rt.dealloc(depth % 2 ? p : rt.scale(p, 4, "u32"), size, 4);
+    assert.ok(rt._freed.has(block.buf), `${depth} deep`);
+  }
+  // Chunks of a buffer are that buffer.
+  const flat = rt.unscale(rt.alloc(16, 4), 4, () => 0, "u32");
+  for (let i = 0; i < 4; i++) flat.buf[i] = i;
+  rt.dealloc(rt.chunk_slice(flat, 2, 2, 4), 16, 4);
+  assert.ok(rt._freed.has(flat.buf));
 });

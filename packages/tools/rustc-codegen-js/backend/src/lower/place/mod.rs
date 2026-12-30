@@ -86,10 +86,44 @@ fn resolve_pointer(
     (place, false)
 }
 
+/// Whether a `ty` is a pointer to write through. Behind one, nothing may have been written yet.
+fn is_raw_mut(cx: &LowerCx<'_>, ty: TypeId) -> bool {
+    let ty = super::cast::peel_transparent(cx.types, ty);
+    matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Ptr { is_raw: true, is_mut: true, .. }))
+}
+
+/// The aggregate of type `ty` that `pointer` leads to, made if it is not there yet (`__rt.made`).
+fn made(cx: &LowerCx<'_>, pointer: Expr, ty: TypeId) -> Option<Expr> {
+    let count = match &cx.types.get(super::cast::peel_transparent(cx.types, ty))?.kind {
+        TypeKind::Struct { .. } | TypeKind::Union { .. } => None,
+        TypeKind::Tuple { fields } => Some(fields.len() as f64),
+        TypeKind::Array { len, .. } => Some(*len as f64),
+        _ => return None,
+    };
+    let args = [pointer].into_iter().chain(count.map(jsast::num)).collect();
+    Some(jsast::rt_call("made", args))
+}
+
+/// The value of an assignable `place`, a `ty` of which a part is about to be named.
+fn container(cx: &LowerCx<'_>, place: Expr, ty: TypeId, may_be_unwritten: bool) -> Expr {
+    let pointer = crate::ptr::to_place(&place).filter(|_| may_be_unwritten);
+    pointer.and_then(|pointer| made(cx, pointer, ty)).unwrap_or(place)
+}
+
 pub(in crate::lower) fn resolve_place(
     cx: &LowerCx<'_>,
     place: &IrPlace,
 ) -> (Vec<Stmt>, ResolvedPlace, bool) {
+    walk(cx, place, false)
+}
+
+/// [`resolve_place`] for somebody who is about to write there, or is given a pointer to do so: what is
+/// around the place has to be there.
+fn resolve_target(cx: &LowerCx<'_>, place: &IrPlace) -> (Vec<Stmt>, ResolvedPlace, bool) {
+    walk(cx, place, true)
+}
+
+fn walk(cx: &LowerCx<'_>, place: &IrPlace, is_written: bool) -> (Vec<Stmt>, ResolvedPlace, bool) {
     let mut pre = Vec::new();
     let local_ty = cx.local_info(place.local).ty;
     let mut current = if cx.is_linear_local(place.local) {
@@ -104,7 +138,8 @@ pub(in crate::lower) fn resolve_place(
     };
 
     let mut variant: Option<u32> = None;
-    let mut is_direct_ref = false;
+    let mut is_direct_ref = cx.keeps_object(place.local);
+    let mut may_be_unwritten = false;
 
     for elem in &place.projections {
         match elem {
@@ -120,6 +155,7 @@ pub(in crate::lower) fn resolve_place(
                     ResolvedPlace::JsVar { expr, ty } => (expr, ty),
                 };
                 let pointee = ptr_pointee(cx.types, ptr_ty).unwrap_or(ptr_ty);
+                may_be_unwritten = is_written && is_raw_mut(cx, ptr_ty);
                 (current, is_direct_ref) = resolve_pointer(
                     cx, &mut pre, ptr_expr, pointee, !is_raw_ptr(cx.types, ptr_ty),
                 );
@@ -237,7 +273,10 @@ pub(in crate::lower) fn resolve_place(
                         if is_transparent(cx.types, ty) {
                             ResolvedPlace::DualSlotPtr { ptr, ty: *field_ty }
                         } else {
-                            let base = dual_slot_read(cx, ptr, ty);
+                            let base = may_be_unwritten
+                                .then(|| made(cx, ptr.clone(), ty))
+                                .flatten()
+                                .unwrap_or_else(|| dual_slot_read(cx, ptr, ty));
                             let next = field_js_access(cx.types, ty, variant, idx, base);
                             if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
                                 ResolvedPlace::Linear { addr: next, ty: *field_ty }
@@ -250,6 +289,7 @@ pub(in crate::lower) fn resolve_place(
                         let next = if is_transparent(cx.types, ty) {
                             expr
                         } else {
+                            let expr = container(cx, expr, ty, may_be_unwritten);
                             field_js_access(cx.types, ty, variant, idx, expr)
                         };
                         if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
@@ -285,6 +325,7 @@ pub(in crate::lower) fn resolve_place(
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
+                        let expr = container(cx, expr, ty, may_be_unwritten);
                         let indexed = index_js_seq(cx, &mut pre, expr, ty, idx_expr, false);
                         ResolvedPlace::JsVar { expr: indexed, ty: elem_ty }
                     }
@@ -323,6 +364,7 @@ pub(in crate::lower) fn resolve_place(
                     }
                     ResolvedPlace::JsVar { expr, ty } => {
                         let elem_ty = elem_type(cx.types, ty).unwrap_or(ty);
+                        let expr = container(cx, expr, ty, may_be_unwritten);
                         let indexed = index_js_seq(
                             cx,
                             &mut pre,

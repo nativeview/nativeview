@@ -62,13 +62,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 crate::ptr::cast_pointer(self, from_pointee, to_pointee, value)
             }
             // Exposing an address is the pointer to integer direction: a real pointer's synthetic
-            // address comes from `__rt.addr` (see `ptr::addr`), an integer-born one passes
+            // address comes from `__rt.expose` (see `ptr::expose`), an integer-born one passes
             // through. An address is a `usize`, whichever integer the program asked for.
             CastKind::PointerExposeProvenance => {
-                let address = match from_ty.builtin_deref(true) {
-                    Some(pointee) => crate::ptr::addr(self, pointee, value),
-                    None => value,
-                };
+                // A function has no pointee, and any size will do for it.
+                let pointee = from_ty.builtin_deref(true).unwrap_or(self.tcx.types.unit);
+                let address = crate::ptr::expose(self, pointee, value);
                 match value::int_of(self.tcx, to_ty) {
                     Some(to) => numeric::resize(Int::U32, to, address),
                     None => self.zombie(format!("`{from_ty} as {to_ty}` is not an address")),

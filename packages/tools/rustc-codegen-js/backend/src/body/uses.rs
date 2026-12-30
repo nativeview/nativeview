@@ -67,6 +67,10 @@ struct LocalUse {
     bare_borrowed: bool,
     /// Whether the local is a `Box<str>` or a raw pointer that a `&mut str` is taken out of.
     writes_str: bool,
+    /// Whether a raw pointer to the local, or into it, is ever taken.
+    raw_borrowed: bool,
+    /// See [`Uses::keeps_object`].
+    keeps_object: bool,
 }
 
 /// Per-local use counts for one body.
@@ -90,6 +94,7 @@ impl Uses {
         };
         collector.visit_body(mir);
         collector.count_borrowed_strs(mir);
+        collector.find_kept_objects(mir);
         Uses { locals: collector.locals, arg_count: mir.arg_count }
     }
 
@@ -173,6 +178,16 @@ impl Uses {
         self.get(local).writes_str
     }
 
+    /// Whether an assignment to the local overwrites the object that it is, instead of putting another
+    /// one there.
+    ///
+    /// A raw pointer to it outlives that: `p = &raw mut v; v = V { x: 1 }; (*p).x`. The optimizer also makes
+    /// such an assignment of `*p = V { x: 1 }`. So the object stays where it is, and whoever the local is
+    /// moved to gets another one.
+    pub(crate) fn keeps_object(&self, local: Local) -> bool {
+        self.get(local).keeps_object
+    }
+
     /// Whether the local's value cannot change once it is there.
     ///
     /// A parameter counts as assigned by the call, so one that the body also assigns is mutable.
@@ -223,6 +238,39 @@ impl<'tcx> Collector<'tcx> {
                 slot.defs += u32::from(names_the_local);
                 slot.writes_str |= names_the_local;
                 slot.proj_defs += u32::from(writes_into);
+            }
+        }
+    }
+
+    /// Finds the locals that [`Uses::keeps_object`] is about. An assignment to one is a write into it, so the
+    /// object has to be there before the first.
+    fn find_kept_objects(&mut self, mir: &Body<'tcx>) {
+        // `&mut v as *mut V` is a reference first.
+        let mut references = Vec::new();
+        for statement in mir.basic_blocks.iter().flat_map(|block| &block.statements) {
+            let StatementKind::Assign(assign) = &statement.kind else { continue };
+            let is_inside = |place: &Place<'tcx>| !place.is_indirect_first_projection();
+            match &assign.1 {
+                Rvalue::Ref(_, _, place) if is_inside(place) => {
+                    references.extend(assign.0.as_local().map(|reference| (reference, place.local)));
+                }
+                Rvalue::RawPtr(_, place) if is_inside(place) => {
+                    self.locals[place.local.as_usize()].raw_borrowed = true;
+                }
+                Rvalue::RawPtr(_, place) => {
+                    for (_, local) in references.iter().filter(|(reference, _)| *reference == place.local) {
+                        self.locals[local.as_usize()].raw_borrowed = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for local in mir.local_decls.indices() {
+            let slot = &mut self.locals[local.as_usize()];
+            let is_arg = (1..=mir.arg_count).contains(&local.as_usize());
+            if slot.raw_borrowed && slot.defs + u32::from(is_arg) > 1 {
+                slot.keeps_object = true;
+                slot.proj_defs += slot.defs;
             }
         }
     }

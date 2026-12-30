@@ -1,0 +1,27 @@
+stack
+Conf { name: "c1", level: 1, on: false, at: Pt { x: 1, y: -1 }, more: Some(2), wide: 1099511627776, list: [5, 6, 7] }
+Conf { name: "n", level: 3, on: true, at: Pt { x: 3, y: 4 }, more: None, wide: 3, list: [1, 2, 3] }
+o
+t
+5
+2
+Pt { x: 7, y: 8 }
+c2 Some(2)
+[[0, 1], [2, 3]]
+[Pt { x: 0, y: 9 }, Pt { x: 1, y: 9 }]
+c6
+4
+heap
+Conf { name: "c2", level: 2, on: true, at: Pt { x: 1, y: -1 }, more: Some(3), wide: 1099511627776, list: [5, 6, 7] }
+Pt { x: 5, y: 6 }
+c3
+2
+c0c1c2
+6
+5
+[Pt { x: 1, y: 2 }, Pt { x: 3, y: 4 }]
+c7
+c1
+[Pt { x: 1, y: 1 }, Pt { x: 5, y: 6 }]
+Pt { x: 5, y: 0 }
+Pt { x: 0, y: 5 }

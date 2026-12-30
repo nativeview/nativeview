@@ -164,9 +164,7 @@ pub(super) fn lower_aggregate(
                     && let Some(TypeKind::Array { elem: inner, len }) =
                         cx.types.get(*elem).map(|i| &i.kind)
                 {
-                    let mut args = vec![ptr, meta, jsast::num(*len as f64)];
-                    args.extend(cx.elem_kind(*inner));
-                    return (pre, jsast::rt_call("chunk_slice", args));
+                    return (pre, super::cast::array_call(cx, "chunk_slice", vec![ptr, meta], *len, *inner));
                 }
                 let elem = match cx.types.get(pointee).map(|i| &i.kind) {
                     Some(TypeKind::Slice(elem)) => Some(cx.elem_kind(*elem)),

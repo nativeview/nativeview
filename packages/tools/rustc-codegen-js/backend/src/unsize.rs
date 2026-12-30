@@ -199,7 +199,7 @@ fn fatten<'tcx>(
     let tcx = fx.tcx;
     match (source.kind(), target.kind()) {
         // `&[T; N] -> &[T]`: the array is the buffer, the length is static.
-        (ty::Array(_, len), ty::Slice(_)) => {
+        (ty::Array(element, len), ty::Slice(_)) => {
             let len = match len.try_to_target_usize(tcx) {
                 Some(len) => len,
                 None => {
@@ -216,7 +216,7 @@ fn fatten<'tcx>(
             // `Box<[T; N]>` is the second shape -- a heap block keyed to `T` -- so the two cannot
             // be told apart from the type. `__rt.unwindow_slice` asks, exactly as `__rt.unwindow`
             // does for the thin cast.
-            jsast::rt_call("unwindow_slice", vec![value, jsast::num(len as f64)])
+            crate::ptr::array_call(fx, "unwindow_slice", vec![value], len, element)
         }
         // `&dyn Sub -> &dyn Super`: a trait upcast, which swaps in a supertrait vtable.
         (ty::Dynamic(data_a, _), ty::Dynamic(data_b, _)) => {

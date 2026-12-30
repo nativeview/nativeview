@@ -26,7 +26,6 @@
   const HANDLE_TAG = 0x80000000;
 
   let buf = null;
-  let brk = HEAP_BASE;
   // Live allocations: addr -> allocated byte size.
   const live = new Map();
   const viewListeners = [];
@@ -70,127 +69,144 @@
     createViews();
   };
 
-  const ensureCapacity = (needed) => {
-    if (needed > buf.byteLength) {
-      throw new Error(
-        "rustc_codegen_js: linear memory exhausted: " + needed + " bytes needed, " +
-          buf.byteLength + " reserved",
-      );
-    }
-  };
-
   const alignUp = (addr, align) => {
     const rem = addr % align;
     return rem === 0 ? addr : addr + (align - rem);
   };
-
-  // The free blocks: their sizes by where they start and their starts by where they end, which is
-  // how a block that is freed finds its neighbours, and a stack of starts for each power of two
-  // that is at most the size, which is where a new block looks. A start stays on its stack when the
-  // block is gone or has another size, and is skipped there. No free block ends at `brk`.
-  const freeSizes = new Map();
-  const freeStarts = new Map();
-  const classes = Array.from({ length: 32 }, () => []);
-  const counts = new Int32Array(32);
-  let filled = 0;
-
   const classOf = (size) => 31 - Math.clz32(size);
-  const isOfClass = (base, k) => classOf(freeSizes.get(base) ?? 0) === k;
 
-  const addFree = (base, size) => {
-    if (size === 0) return;
-    const k = classOf(size);
-    if (classes[k].length > 2 * counts[k] + 32) {
-      classes[k] = [...new Set(classes[k])].filter((start) => isOfClass(start, k));
-    }
-    freeSizes.set(base, size);
-    freeStarts.set(base + size, base);
-    classes[k].push(base);
-    counts[k]++;
-    filled |= 1 << k;
-  };
+  // ranges(brk, limit, what): the addresses from `brk` up to `limit()`, for blocks of them. `take(n, a)` hands
+  // out `n` at a multiple of `a`, `give(base, n)` gets them back, and `extend(base, held, n)` says whether
+  // the block could grow where it is. `what` is there too little of, if there is no room.
+  const ranges = (brk, limit, what) => {
+    // The free blocks: their sizes by where they start and their starts by where they end, which is
+    // how a block that is freed finds its neighbours, and a stack of starts for each power of two
+    // that is at most the size, which is where a new block looks. A start stays on its stack when the
+    // block is gone or has another size, and is skipped there. No free block ends at `brk`.
+    const freeSizes = new Map();
+    const freeStarts = new Map();
+    const classes = Array.from({ length: 32 }, () => []);
+    const counts = new Int32Array(32);
+    let filled = 0;
 
-  // Takes the block at `base` off the free ones and returns its size.
-  const takeFree = (base) => {
-    const size = freeSizes.get(base), k = classOf(size);
-    freeSizes.delete(base);
-    freeStarts.delete(base + size);
-    if (--counts[k] === 0) {
-      classes[k].length = 0;
-      filled &= ~(1 << k);
-    }
-    return size;
-  };
+    const isOfClass = (base, k) => classOf(freeSizes.get(base) ?? 0) === k;
 
-  const release = (base, size) => {
-    const before = freeStarts.get(base);
-    if (before !== undefined) {
-      size += takeFree(before);
-      base = before;
-    }
-    if (freeSizes.has(base + size)) size += takeFree(base + size);
-    if (base + size === brk) brk = base;
-    else addFree(base, size);
-  };
-
-  // The start of a free block with room for `n` bytes at a multiple of `a`. Any block of a class
-  // that is large enough has it. Of the ones that may have it, only the last `tries` are asked.
-  const findFree = (n, a, tries) => {
-    const most = n + a - 1;
-    if (most >= 2 ** 30) return undefined;
-    const roomy = classOf(most) + 1;
-    for (let k = classOf(n); k < roomy; k++) {
-      const starts = classes[k];
-      for (let i = starts.length - 1; i >= 0 && tries > 0; i--, tries--) {
-        const base = starts[i];
-        if (isOfClass(base, k) && alignUp(base, a) + n <= base + freeSizes.get(base)) return base;
+    const addFree = (base, size) => {
+      if (size === 0) return;
+      const k = classOf(size);
+      if (classes[k].length > 2 * counts[k] + 32) {
+        classes[k] = [...new Set(classes[k])].filter((start) => isOfClass(start, k));
       }
-    }
-    const above = (filled >>> roomy) << roomy;
-    if (above === 0) return undefined;
-    const k = classOf(above & -above), starts = classes[k];
-    while (!isOfClass(starts[starts.length - 1], k)) starts.pop();
-    return starts[starts.length - 1];
+      freeSizes.set(base, size);
+      freeStarts.set(base + size, base);
+      classes[k].push(base);
+      counts[k]++;
+      filled |= 1 << k;
+    };
+
+    // Takes the block at `base` off the free ones and returns its size.
+    const takeFree = (base) => {
+      const size = freeSizes.get(base), k = classOf(size);
+      freeSizes.delete(base);
+      freeStarts.delete(base + size);
+      if (--counts[k] === 0) {
+        classes[k].length = 0;
+        filled &= ~(1 << k);
+      }
+      return size;
+    };
+
+    const release = (base, size) => {
+      const before = freeStarts.get(base);
+      if (before !== undefined) {
+        size += takeFree(before);
+        base = before;
+      }
+      if (freeSizes.has(base + size)) size += takeFree(base + size);
+      if (base + size === brk) brk = base;
+      else addFree(base, size);
+    };
+
+    // The start of a free block with room for `n` bytes at a multiple of `a`. Any block of a class
+    // that is large enough has it. Of the ones that may have it, only the last `tries` are asked.
+    const findFree = (n, a, tries) => {
+      const most = n + a - 1;
+      if (most >= 2 ** 30) return undefined;
+      const roomy = classOf(most) + 1;
+      for (let k = classOf(n); k < roomy; k++) {
+        const starts = classes[k];
+        for (let i = starts.length - 1; i >= 0 && tries > 0; i--, tries--) {
+          const base = starts[i];
+          if (isOfClass(base, k) && alignUp(base, a) + n <= base + freeSizes.get(base)) return base;
+        }
+      }
+      const above = (filled >>> roomy) << roomy;
+      if (above === 0) return undefined;
+      const k = classOf(above & -above), starts = classes[k];
+      while (!isOfClass(starts[starts.length - 1], k)) starts.pop();
+      return starts[starts.length - 1];
+    };
+
+    // The blocks that were freed last, by their size, for the next ones of that size. What is around
+    // them only matters once nothing else has room, so each is merged with it at most once.
+    const recent = new Map();
+
+    const mergeRecent = () => {
+      for (const [size, starts] of recent) for (const start of starts) release(start, size);
+      recent.clear();
+    };
+
+    const reach = (end) => {
+      if (end > limit()) {
+        throw new Error("rustc_codegen_js: " + what + " exhausted: " + end + " bytes needed, " + limit() + " reserved");
+      }
+      brk = end;
+    };
+
+    const take = (n, a) => {
+      const same = recent.get(n);
+      if (same !== undefined && same.length > 0 && same[same.length - 1] % a === 0) return same.pop();
+      let base = findFree(n, a, 8);
+      if (base === undefined && recent.size > 0) {
+        mergeRecent();
+        base = findFree(n, a, 8);
+      }
+      // Before there is no more, every block is asked.
+      if (base === undefined && alignUp(brk, a) + n > limit()) base = findFree(n, a, Infinity);
+      const start = base ?? brk;
+      const aligned = alignUp(start, a);
+      const end = aligned + n;
+      if (base === undefined) reach(end);
+      else addFree(end, start + takeFree(start) - end);
+      addFree(start, aligned - start);
+      return aligned;
+    };
+
+    const give = (base, n) => {
+      const same = recent.get(n);
+      if (same === undefined) recent.set(n, [base]);
+      else same.push(base);
+    };
+
+    const extend = (base, held, n) => {
+      mergeRecent();
+      const end = base + held;
+      if (end === brk) reach(base + n);
+      else if (freeSizes.get(end) >= n - held) addFree(base + n, takeFree(end) - (n - held));
+      else return false;
+      return true;
+    };
+    return { take, give, release, extend };
   };
 
-  // The blocks that were freed last, by their size, for the next ones of that size. What is around
-  // them only matters once nothing else has room, so each is merged with it at most once.
-  const recent = new Map();
-
-  const mergeRecent = () => {
-    for (const [size, starts] of recent) for (const start of starts) release(start, size);
-    recent.clear();
-  };
+  const memory = ranges(HEAP_BASE, () => buf.byteLength, "linear memory");
 
   const linAlloc = (size, align) => {
     init();
     const n = Math.max(1, size >>> 0);
-    const a = Math.max(1, align >>> 0);
-    const same = recent.get(n);
-    if (same !== undefined && same.length > 0 && same[same.length - 1] % a === 0) {
-      const at = same.pop();
-      live.set(at, n);
-      return at;
-    }
-    let base = findFree(n, a, 8);
-    if (base === undefined && recent.size > 0) {
-      mergeRecent();
-      base = findFree(n, a, 8);
-    }
-    // Before there is no more, every block is asked.
-    if (base === undefined && alignUp(brk, a) + n > buf.byteLength) base = findFree(n, a, Infinity);
-    const start = base ?? brk;
-    const aligned = alignUp(start, a);
-    const end = aligned + n;
-    if (base === undefined) {
-      ensureCapacity(end);
-      brk = end;
-    } else {
-      addFree(end, start + takeFree(start) - end);
-    }
-    addFree(start, aligned - start);
-    live.set(aligned, n);
-    return aligned >>> 0;
+    const at = memory.take(n, Math.max(1, align >>> 0));
+    live.set(at, n);
+    return at;
   };
 
   const linAllocZeroed = (size, align) => {
@@ -209,9 +225,8 @@
       );
     }
     live.delete(p);
-    const same = recent.get(held);
-    if (same === undefined) recent.set(held, [p]);
-    else same.push(p);
+    forget(p, held);
+    memory.give(p, held);
   };
 
   const linRealloc = (addr, _oldSize, align, newSize) => {
@@ -227,28 +242,17 @@
     if (n <= held) {
       if (n < held) {
         live.set(p, n);
-        release(p + n, held - n);
+        forget(p + n, held - n);
+        memory.release(p + n, held - n);
       }
       return p;
     }
-    const extra = n - held;
-    mergeRecent();
-    // Grow in place at the heap frontier.
-    if (p + held === brk) {
-      const end = p + n;
-      ensureCapacity(end);
-      brk = end;
-      live.set(p, n);
-      return p;
-    }
-    // Grow in place into a free block that is next to it.
-    if (freeSizes.get(p + held) >= extra) {
-      addFree(p + n, takeFree(p + held) - extra);
+    if (memory.extend(p, held, n)) {
       live.set(p, n);
       return p;
     }
     const dst = linAlloc(n, align);
-    globalThis.__rt.U8.copyWithin(dst, p, p + held);
+    linCopy(dst, p, held);
     linDealloc(p, held, align);
     return dst;
   };
@@ -266,6 +270,7 @@
   };
 
   const spRestore = (saved) => {
+    forget(globalThis.__rt.sp, saved - globalThis.__rt.sp);
     globalThis.__rt.sp = saved >>> 0;
   };
 
@@ -307,35 +312,23 @@
       s = ptrOff(sVal);
     }
     globalThis.__rt.U8.copyWithin(d, s, s + n);
-    if (linObjs.size > 0 && s + n > linObjMin && s <= linObjMax) {
-      const end = s + n;
-      const moved = [];
-      if (n <= linObjs.size) {
-        for (let k = s; k < end; k++) {
-          if (linObjs.has(k)) moved.push([(d + (k - s)) >>> 0, linObjs.get(k)]);
-        }
-      } else {
-        for (const [k, v] of linObjs) {
-          if (k >= s && k < end) moved.push([(d + (k - s)) >>> 0, v]);
-        }
-      }
-      for (let i = 0; i < moved.length; i++) {
-        linObjSet(moved[i][0], moved[i][1]);
-      }
-    }
+    const kept = objectsIn(s, n);
+    forget(d, n);
+    for (const [at, v] of kept) linObjSet(d + (at - s), v);
   };
 
   // Views over linear memory that are not native typed arrays (`linear_views.js`):
   // the proxy, and the `{ size, phase }` its indices are measured in.
   const viewShapes = new WeakMap();
 
-  // The place that element `i` of a view of somebody else's elements shows: accessors onto a
-  // part of an array, or onto its chunks.
+  // Where element `i` of a view of somebody else's elements is: accessors onto a part of an array,
+  // chunks of one, arrays in a row, or the fields of a struct. `rest` is how far into that it is.
   const homeOf = (view, i) => {
     const rt = globalThis.__rt;
-    const home = rt._view_home.get(view) ?? rt._chunk_meta.get(view);
-    if (home === undefined) return undefined;
-    return { buf: home.buf, off: typeof home.off === "string" ? home.off : home.off + i * (home.w ?? 1) };
+    const home = rt._view_home.get(view);
+    if (home !== undefined) return { buf: home.buf, off: typeof home.off === "string" ? home.off : home.off + i, rest: 0 };
+    const p = { buf: view, off: i };
+    return rt._is_view(p) ? rt._home(p) : undefined;
   };
 
   // lin_addr(p): the byte address `p` names, or -1 when it names an object-model
@@ -359,9 +352,10 @@
     const block = globalThis.__rt._blocks.get(b);
     if (block !== undefined && block.linear !== undefined) return (block.linear + off * block.es) >>> 0;
     const home = homeOf(b, off);
-    if (home !== undefined) return linAddr(home);
-    const flat = globalThis.__rt._flat_of.get(b);
-    if (flat !== undefined) return linAddr({ buf: flat.buf[Math.floor(off / flat.w)], off: off % flat.w });
+    if (home !== undefined) {
+      const at = linAddr(home);
+      return at < 0 ? at : at + home.rest;
+    }
     // `__rt.box` of an enum view: the box names the enum's own bytes.
     const held = Array.isArray(b) ? b[off] : undefined;
     return held !== null && typeof held === "object" && held._enumLinAddr !== undefined ? held._enumLinAddr : -1;
@@ -378,6 +372,7 @@
   const linWriteBytes = (dst, byte, bytes) => {
     if (bytes <= 0) return;
     const at = toLinear(dst, 8);
+    forget(at, bytes >>> 0);
     globalThis.__rt.U8.fill(byte & 0xff, at, at + (bytes >>> 0));
   };
 
@@ -414,7 +409,7 @@
 
   const slotKey = (p) => {
     const off = p.off;
-    const sc = globalThis.__rt._is_byte_slot(p) ? ":" + p.sc + ":" + p.key : "";
+    const sc = globalThis.__rt._is_byte_slot(p) ? ":" + p.of.size + ":" + p.of.key : "";
     const w = p.w === undefined ? "" : "w" + p.w;
     const l = p.len === undefined ? "" : "#" + p.len;
     return String(off) + sc + w + l;
@@ -426,7 +421,7 @@
     if (value === null || value === undefined) return 0;
     if (typeof value === "number") return value >>> 0;
     if (typeof value === "object") {
-      const owner = globalThis.__rt._is_byte_slot(value) ? value.base : value.buf;
+      const owner = globalThis.__rt._is_byte_slot(value) ? value.of.buf : value.buf;
       if (owner !== null && typeof owner === "object") {
         let byKey = slotHandles.get(owner);
         if (byKey === undefined) {
@@ -493,8 +488,9 @@
     const { get, set, size } = globalThis.__rt.elem_codec(kind);
     const at = (i) => addr + i * size;
     const put = (i, v) => {
-      if (typeof v !== "object" || v === null || kind !== "u8") set(at(i), v);
-      else linObjSet(at(i), v);
+      if (typeof v === "object" && v !== null && kind === "u8") return void linObjSet(at(i), v);
+      if (linObjs.size > 0) linObjs.delete(at(i));
+      set(at(i), v);
     };
     const { length } = from;
     for (let i = 0; i < length; i++) if (from[i] !== undefined) put(i, from[i]);
@@ -521,6 +517,34 @@
 
   // The fields that moved to linear memory, by the object they are of.
   const movedFields = new WeakMap();
+  const moveField = (object, name, addr, kind) => {
+    const { get, set } = globalThis.__rt.elem_codec(kind);
+    set(addr, object[name]);
+    Object.defineProperty(object, name, { get: () => get(addr), set: (v) => set(addr, v), enumerable: true, configurable: true });
+    if (!movedFields.has(object)) movedFields.set(object, new Map());
+    movedFields.get(object).set(name, addr);
+    return addr;
+  };
+
+  // Moves the `kind`s that the view under `p` shows in a row, which are fields of structs, or elements of
+  // several arrays, or of a part of one that moves as a whole.
+  const moveLeaves = (p, align, kind) => {
+    const rt = globalThis.__rt;
+    const at = (i) => rt._leaf({ buf: p.buf, off: i });
+    if (rt._strided_of.has(p.buf)) return toLinear(at(p.off), align, kind);
+    const { size } = rt.elem_codec(kind);
+    const { length } = p.buf;
+    const start = linAlloc(length * size, align);
+    for (let i = 0; i < length; ) {
+      const { buf: held, off } = at(i);
+      if (typeof off === "string") moveField(held, off, start + i++ * size, kind);
+      else {
+        settle(held, start + (i - off) * size, kind);
+        i += held.length - off;
+      }
+    }
+    return start + p.off * size;
+  };
 
   // to_linear(p, align, kind): the address of `p`, for a pointer that is cast to something
   // that lives in linear memory. The elements it points into (a `kind` each) move there, all
@@ -537,6 +561,7 @@
     if (p === null || typeof p !== "object" || p.buf === undefined) return handleOf(p);
     init();
     if (rt._is_view(p)) {
+      if (kind !== undefined && rt._leaf(p) !== undefined) return moveLeaves(p, align, kind);
       const of = rt._place(p);
       return of.kind === undefined && of.size !== 1
         ? handleOf(p)
@@ -544,15 +569,8 @@
     }
     if (kind === undefined) return handleOf(p);
     const { buf: from, off } = p;
-    const { get, set, size } = rt.elem_codec(kind);
-    if (typeof off === "string") {
-      const addr = linAlloc(size, align);
-      set(addr, from[off]);
-      Object.defineProperty(from, off, { get: () => get(addr), set: (v) => set(addr, v), enumerable: true, configurable: true });
-      if (!movedFields.has(from)) movedFields.set(from, new Map());
-      movedFields.get(from).set(off, addr);
-      return addr;
-    }
+    const { size } = rt.elem_codec(kind);
+    if (typeof off === "string") return moveField(from, off, linAlloc(size, align), kind);
     const home = homeOf(from, off);
     if (home !== undefined) return toLinear(home, align, kind);
     const block = rt._heap_block(from);
@@ -563,10 +581,6 @@
       moveIn(from, addr, held);
       block.linear = addr;
       block.fresh = false;
-    } else if (rt._flat_of.has(from)) {
-      const { buf: rows, w } = rt._flat_of.get(from);
-      const addr = linAlloc(from.length * size, align);
-      rows.forEach((row, i) => settle(row, addr + i * w * size, kind));
     } else if (rt._isBuf(from) && !rt._dangling_of.has(from)) {
       settle(from, linAlloc(from.length * size, align), kind);
     } else {
@@ -593,6 +607,15 @@
     if (k > linObjMax) linObjMax = k;
     linObjs.set(k, val);
   };
+  // The objects at `n` addresses from `start` on, by address, and how to forget them, because something
+  // else is about to be there.
+  const NONE = Object.freeze([]);
+  const objectsIn = (start, n) => {
+    if (linObjs.size === 0 || start > linObjMax || start + n <= linObjMin) return NONE;
+    if (n > linObjs.size) return [...linObjs].filter(([at]) => at >= start && at < start + n);
+    return Array.from({ length: n }, (_, i) => [start + i, linObjs.get(start + i)]).filter(([, v]) => v !== undefined);
+  };
+  const forget = (start, n) => { for (const [at] of objectsIn(start, n)) linObjs.delete(at); };
 
   const tryLinear = (p, align) => {
     const at = linAddr(p);
@@ -609,7 +632,7 @@
   const rt = globalThis.__rt;
   Object.assign(rt, {
     lin_obj_get: linObjGet, lin_obj_set: linObjSet, try_linear: tryLinear,
-    sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_zeroed: linAllocZeroed,
+    _ranges: ranges, sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_zeroed: linAllocZeroed,
     lin_realloc: linRealloc, lin_dealloc: linDealloc, lin_is_live: (addr) => live.has(addr >>> 0),
     lin_static: linStatic, lin_link: linLink, _ls: [], lin_addr: linAddr, _view_shapes: viewShapes,
     lin_copy: linCopy, lin_write_bytes: linWriteBytes, lin_compare_bytes: linCompareBytes,

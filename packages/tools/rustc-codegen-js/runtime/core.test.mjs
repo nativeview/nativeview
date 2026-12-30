@@ -187,3 +187,42 @@ test("a string that was cut out of another one has its bytes in there", () => {
   assert.equal(rt.str_bytes(rt.bytes_str(own.buf, 0, 4)), kept);
   assert.notEqual(rt.str_bytes(rt.bytes_str(own.buf, 0, 2)).buf, own.buf);
 });
+
+test("the bytes of a string that was read out of memory have the address of those", () => {
+  const rt = loadRuntime();
+  const memory = [..."one two"].map((c) => c.charCodeAt(0));
+  const block = { buf: [{ strong: 1 }, ...memory], off: 1 };
+  const read = (off, len) => rt.as_str({ buf: block.buf, off, len });
+  const whole = read(1, 7);
+  assert.equal(whole, "one two");
+  const start = rt.addr(block, 1);
+  const bytes = rt.str_bytes(whole);
+  assert.equal(rt.addr(bytes, 1), start);
+  assert.ok(rt.ptr_eq({ buf: bytes.buf, off: 4 }, { buf: block.buf, off: 5 }));
+  assert.ok(!rt.ptr_eq({ buf: bytes.buf, off: 4 }, block));
+  assert.equal(rt.offset_from({ buf: bytes.buf, off: 4 }, block), 4);
+  assert.equal(rt.ptr_cmp({ buf: bytes.buf, off: 4 }, block, 1), 1);
+  // A part is where it was cut out, by its bytes and by the memory.
+  const part = rt.bytes_str(bytes.buf, 4, 3);
+  assert.equal(rt.addr(rt.str_bytes(part), 1) - start, 4);
+  assert.equal(rt.addr(rt.str_bytes(read(5, 3)), 1) - start, 4);
+  // They are a copy: neither a write to the memory nor one more string changes them.
+  block.buf[1] = 0x4f;
+  assert.equal(rt.bytes_str(rt.str_bytes("one two").buf, 0, 3), "one");
+  assert.equal(read(1, 7), "One two");
+  assert.equal(rt.addr(rt.str_bytes("One two"), 1), start);
+  // An equal string somewhere else is one of its own.
+  const other = { buf: [..."one two"].map((c) => c.charCodeAt(0)), off: 0, len: 7 };
+  assert.equal(rt.addr(rt.str_bytes(rt.as_str(other)), 1), rt.addr(other, 1));
+  assert.notEqual(rt.addr(other, 1), start);
+  // Asked for again and again, there is one copy.
+  assert.equal(rt.str_bytes(rt.as_str(other)).buf, rt.str_bytes(rt.as_str(other)).buf);
+  // In linear memory the address is a number already.
+  const at = rt.lin_alloc(3, 1);
+  rt.U8.set([97, 98, 99], at);
+  const linear = rt.as_str({ buf: rt.U8, off: at, len: 3 });
+  assert.equal(rt.addr(rt.str_bytes(linear), 1), at);
+  assert.equal(rt.as_str({ buf: [], off: 0, len: 0 }), "");
+  assert.equal(rt.as_str("text"), "text");
+  assert.equal(rt.as_str(null), "");
+});

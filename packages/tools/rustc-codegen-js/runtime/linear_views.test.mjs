@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { loadRuntime } from "./testing.mjs";
 
-test("lin_slice, lin_load_slice (str, slice, pointer and bool elements), slotKey len, unwindow ownership, ptr_eq mixed", () => {
+test("lin_slice, lin_load_slice (str, slice, pointer and bool elements), slotKey len, ptr_eq mixed", () => {
   const rt = loadRuntime();
 
   // lin_slice over linear i16 and bool views.
@@ -51,15 +51,6 @@ test("lin_slice, lin_load_slice (str, slice, pointer and bool elements), slotKey
   assert.notEqual(rt.handle_of(thin), rt.handle_of(fat));
   assert.equal(rt.from_handle(rt.handle_of(thin)).len, undefined);
   assert.equal(rt.from_handle(rt.handle_of(fat)).len, 3);
-
-  // unwindow transfers heap-block ownership from Box<[T; N]> to its inner element array.
-  const boxedArr = rt.alloc(8, 4);
-  const inner = ["line0", "line1"];
-  boxedArr.buf[0] = inner;
-  const unwound = rt.unwindow(boxedArr);
-  assert.equal(unwound.buf, inner);
-  assert.equal(unwound.off, 0);
-  rt.dealloc(unwound, 8, 4);
 
   // ptr_eq compares linear addresses against { buf: U8, off } slots.
   const p = rt.lin_alloc(8, 4);

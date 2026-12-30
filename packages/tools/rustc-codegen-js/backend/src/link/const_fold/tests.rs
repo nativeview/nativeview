@@ -80,7 +80,7 @@ fn make_item(name: &str, kind: ItemKind, ir: IrItem, refs: &[&str], linkage: Lin
 }
 
 fn local(name: &str, ty: TypeId) -> IrLocal {
-    IrLocal { name: name.into(), ty, is_param: false, spread_arity: None, bare_borrowed: false }
+    IrLocal { name: name.into(), ty, is_param: false, spread_arity: None, bare_borrowed: false, keeps_object: false }
 }
 
 #[test]

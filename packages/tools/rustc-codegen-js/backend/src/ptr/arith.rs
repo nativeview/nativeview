@@ -166,11 +166,11 @@ pub(crate) fn cmp<'tcx>(
     )
 }
 
-/// The address of `pointer`, as the integer a `ptr as usize` cast produces.
+/// The address of `pointer`, as the integer that `ptr.addr()` produces.
 ///
-/// `__rt.addr(p, size_of::<pointee>())` gives every buffer a synthetic base address of `4096 * n` on
-/// first sight (a `WeakMap`, so the same buffer keeps its base) and returns `base + off * size`, or
-/// the number itself for an address.
+/// `__rt.addr(p, size_of::<pointee>())` gives every buffer a range of addresses on first sight (a
+/// `WeakMap`, so the same buffer keeps it) and returns `base + off * size`, or the number itself for
+/// an address.
 ///
 /// The scheme is chosen for four guarantees rather than convenience:
 ///
@@ -181,8 +181,18 @@ pub(crate) fn cmp<'tcx>(
 /// * `fmt::Arguments::as_str` tests `bits & 1`, and its element is 8 bytes wide, so the answer is
 ///   deterministic.
 pub(crate) fn addr<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, pointer: Expr) -> Expr {
+    address(fx, "addr", pointee, pointer)
+}
+
+/// The same for `ptr as usize`, which may become a pointer again: that keeps what `pointer` points to
+/// where it is found by the integer.
+pub(crate) fn expose<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, pointer: Expr) -> Expr {
+    address(fx, "expose", pointee, pointer)
+}
+
+fn address<'tcx>(fx: &FnCx<'_, 'tcx>, helper: &str, pointee: Ty<'tcx>, pointer: Expr) -> Expr {
     let size = size_of(fx.tcx, pointee).unwrap_or(1).max(1);
-    jsast::rt_call("addr", vec![pointer, jsast::num(size as f64)])
+    jsast::rt_call(helper, vec![pointer, jsast::num(size as f64)])
 }
 
 // ---------------------------------------------------------------------------------------------

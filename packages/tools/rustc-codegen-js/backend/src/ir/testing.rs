@@ -206,6 +206,7 @@ pub(crate) fn func(
         is_param: (1..=params.len()).contains(&index),
         spread_arity: None,
         bare_borrowed: false,
+        keeps_object: false,
     };
     IrFn {
         locals: all.enumerate().map(local).collect(),

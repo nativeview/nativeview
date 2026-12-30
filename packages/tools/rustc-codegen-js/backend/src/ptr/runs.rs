@@ -76,6 +76,13 @@ pub(crate) fn write_bytes<'tcx>(
     if is_zst(fx.tcx, pointee) {
         return Vec::new();
     }
+    // Arrays are filled by their elements, which know what any byte makes of them.
+    if let ty::Array(element, width) = peel_pattern(peel_transparent(fx.tcx, pointee)).kind() {
+        let width = width.try_to_target_usize(fx.tcx).unwrap_or(0);
+        let first = array_call(fx, "unwindow", vec![dst], width, element);
+        let count = jsast::binary(JsBinOp::Mul, count, jsast::num(width as f64));
+        return write_bytes(fx, element, first, byte, count);
+    }
     let zero = crate::alloc_support::vec_zero_arg(fx.cgu, pointee);
     if zero == jsast::null() {
         return vec![jsast::expr_stmt(fx.zombie(format!(

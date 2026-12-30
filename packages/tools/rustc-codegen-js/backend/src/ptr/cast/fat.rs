@@ -26,11 +26,7 @@ pub(crate) fn ref_to_raw<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, reference
     if !is_indirect(fx.tcx, pointee) {
         return reference;
     }
-    match reference {
-        Expr::Index(base, key) => slot(*base, *key),
-        Expr::Member(base, name) => slot(*base, jsast::string(name)),
-        reference => jsast::rt_call("box", vec![reference]),
-    }
+    to_place(&reference).unwrap_or_else(|| jsast::rt_call("box", vec![reference]))
 }
 
 /// `&*raw`: the reference a raw pointer to `pointee` becomes.
@@ -41,7 +37,11 @@ pub(crate) fn raw_to_ref<'tcx>(fx: &FnCx<'_, 'tcx>, pointee: Ty<'tcx>, raw: Expr
     if !is_slot_pointee(fx.tcx, pointee) {
         return raw;
     }
-    if is_indirect(fx.tcx, pointee) { slot_element(raw) } else { raw }
+    if is_indirect(fx.tcx, pointee) {
+        jsast::bind_once(raw, || fx.temp_name(), slot_element)
+    } else {
+        raw
+    }
 }
 
 /// A fat pointer built from its two halves: `aggregate_raw_ptr(data, meta)`, and the tail of an
@@ -89,7 +89,8 @@ pub(crate) fn build_fat<'tcx>(
                 ty::Array(_, count) => count.try_to_target_usize(fx.tcx).unwrap_or(0),
                 _ => 0,
             };
-            jsast::rt_call("chunk_slice", vec![data, meta, jsast::num(width as f64)])
+            let element = element.builtin_index().unwrap_or(element);
+            super::array_call(fx, "chunk_slice", vec![data, meta], width, element)
         }
         ty::Slice(element) if size_of(fx.tcx, element) == Some(1) => {
             jsast::rt_call(slice_helper(is_mut), vec![data, meta])
@@ -117,8 +118,7 @@ pub(crate) fn build_fat<'tcx>(
         // says which, so `__rt.thin` asks the record, the same way `__rt.unwindow` does.
         _ if pointee.is_sized(fx.tcx, typing_env()) => {
             let size = size_of(fx.tcx, pointee).unwrap_or(0);
-            let is_struct = matches!(pointee.kind(), ty::Adt(def, _) if def.is_struct());
-            thin(data, size, is_struct.then(|| jsast::num(1)), fx.cgu.elem_kind(pointee))
+            thin(data, size, None, fx.cgu.elem_kind(pointee))
         }
         // A struct with an unsized tail, rebuilt from the fresh `*mut u8` its block was allocated
         // as. `with_metadata_of` is the spelling -- `allocate_for_ptr_in` hands the raw block and

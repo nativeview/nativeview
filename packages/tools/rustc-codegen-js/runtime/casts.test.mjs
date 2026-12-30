@@ -220,21 +220,21 @@ test("a struct around one value is the place of that value", () => {
 test("arrays in a row are one run of their elements, and the way back finds the arrays", () => {
   const rt = loadRuntime();
   const rows = [[1, 2], [3, 4], [5, 6]];
-  const flat = rt.unwindow({ buf: rows, off: 1 });
+  const flat = rt.unwindow({ buf: rows, off: 1 }, 2, 4);
   assert.equal(flat.off, 2);
   assert.deepEqual(run({ buf: flat.buf, off: 0 }, 6), [1, 2, 3, 4, 5, 6]);
   assert.equal(flat.buf.length, 6);
   write(flat, 9, 1);
   assert.deepEqual(rows[1], [3, 9]);
-  assert.equal(rt.unwindow({ buf: rows, off: 0 }).buf, flat.buf);
-  const again = rt.chunk_slice(flat, 2, 2);
+  assert.equal(rt.unwindow({ buf: rows, off: 0 }, 2, 4).buf, flat.buf);
+  const again = rt.chunk_slice(flat, 2, 2, 4);
   assert.equal(again.buf, rows);
   assert.equal(again.off, 1);
   // Another width is no array that exists, so it is a view.
-  const thirds = rt.chunk_slice({ buf: flat.buf, off: 0 }, 2, 3);
+  const thirds = rt.chunk_slice({ buf: flat.buf, off: 0 }, 2, 3, 4);
   assert.deepEqual(Array.from(read(thirds, 1)), [9, 5, 6]);
   // An array alone in its buffer has no neighbours to run into.
-  assert.equal(rt.unwindow({ buf: [rows[0]], off: 0 }).buf, rows[0]);
+  assert.equal(rt.unwindow({ buf: [rows[0]], off: 0 }, 2, 4).buf, rows[0]);
 });
 
 test("a pointer to an array finds it wherever it is", () => {
@@ -257,7 +257,12 @@ test("a pointer to an array finds it wherever it is", () => {
   const window = { buf: items, off: 0, w: 4 };
   assert.equal(rt.lin_window(window, 4, "u32"), window);
   assert.equal(rt.lin_window(0, 4, "u32"), 0);
-  assert.equal(rt.array_ref({ buf: [], off: 0 }, 4), undefined);
+  // One that is not written yet is made, for somebody to write into it.
+  const place = { buf: new Array(1), off: 0 };
+  const made = rt.array_ref(place, 4);
+  made[3] = 1;
+  assert.deepEqual([place.buf[0].length, place.buf[0][3], rt.array_ref(place, 4) === made], [4, 1, true]);
+  assert.equal(rt.array_ref(rt._dangling(4), 4), undefined);
   assert.throws(() => rt.array_ref(0, 4, "u32"), /does not name an array/);
 });
 
@@ -335,11 +340,11 @@ test("whatever shows somebody else's elements moves those", () => {
   const part = rt.array_ref({ buf: items, off: 1, w: 2 }, 2);
   const at = rt.to_linear({ buf: part, off: 1 }, 4, "u32");
   assert.equal(rt.lin_addr({ buf: items, off: 2 }), at);
-  const chunks = rt.chunk_slice({ buf: items, off: 1 }, 2, 2);
+  const chunks = rt.chunk_slice({ buf: items, off: 1 }, 2, 2, 4);
   assert.equal(rt.to_linear({ buf: chunks.buf, off: 1 }, 4, "u32"), at + 4);
 
   const rows = [[1, 2], [3, 4], [5, 6]];
-  const flat = rt.unwindow({ buf: rows, off: 0 });
+  const flat = rt.unwindow({ buf: rows, off: 0 }, 2, 4, "u32");
   const first = rt.to_linear(flat, 4, "u32");
   assert.deepEqual(run(rt.lin_slot(first, "u32"), 6), [1, 2, 3, 4, 5, 6]);
   write(rt.lin_slot(first + 12, "u32"), 9);
@@ -384,7 +389,7 @@ test("a vector takes over storage of another type as its own values", () => {
   const signed = rt.vec_from_raw(rt.recast(block, "u8", "i8"), 3, 1, "i8");
   assert.deepEqual(Array.from(signed.buf), [1, -128, -1]);
   const rows = [[1, 2], [3, 4]];
-  assert.deepEqual(Array.from(rt.vec_from_raw(rt.unwindow({ buf: rows, off: 0 }), 4, 4, "u32").buf), [1, 2, 3, 4]);
+  assert.deepEqual(Array.from(rt.vec_from_raw(rt.unwindow({ buf: rows, off: 0 }, 2, 4), 4, 4, "u32").buf), [1, 2, 3, 4]);
 });
 
 test("a header and its tail share a block, down to the innermost header", () => {
@@ -464,7 +469,7 @@ test("a pointer that lost its type is typed again from what it still says", () =
   assert.equal(read(rt.recast([5, 6], undefined, "u16")), 0x0605);
   // An aggregate, from a byte of the one before it.
   const all = [{ a: 1 }, { a: 2 }];
-  assert.equal(read(rt.thin(rt.offset(rt.scale({ buf: all, off: 0 }, 8), 8, 1), 8, 1)), all[1]);
+  assert.equal(read(rt.thin(rt.offset(rt.scale({ buf: all, off: 0 }, 8), 8, 1), 8)), all[1]);
   // The same from the object, which is what an erased pointer to an aggregate is, and which
   // remembers where it is. It stays bytes for as long as nobody says what they are.
   const first = rt.tail_rec({ buf: all, off: 0 }, 8);
@@ -489,7 +494,7 @@ test("a pointer that lost its type is typed again from what it still says", () =
 test("a slice of arrays is made from an erased pointer to one of them", () => {
   const rt = loadRuntime();
   const rows = [[1, 2], [3, 4], [5, 6]];
-  const slice = rt.chunk_slice(rt.erase(rt.tail_rec({ buf: rows, off: 1 }, 1), 0), 2, 2);
+  const slice = rt.chunk_slice(rt.erase(rt.tail_rec({ buf: rows, off: 1 }, 1), 0), 2, 2, 4);
   assert.deepEqual([...where(slice), slice.len], [rows, 1, 2]);
 });
 
@@ -555,7 +560,7 @@ test("a pointer that lost its type finds the first field with the shape it is ca
   assert.throws(() => rt.unscale(rt.scale({ buf: [{ a: 1 }], off: 0 }, 16), 8, { x: 0 }), /does not name a 8-byte one/);
   assert.throws(() => rt.unscale(rt.scale({ buf: [{ TAG: "A" }], off: 0 }, 16), 4, () => 0), /does not name a 4-byte one/);
   // Nothing is asked of a pointer whose type was never in doubt.
-  assert.equal(rt.thin(partly, 8, 1), partly);
+  assert.equal(rt.thin(partly, 8), partly);
 });
 
 test("an erased object has the address of the place it is in", () => {

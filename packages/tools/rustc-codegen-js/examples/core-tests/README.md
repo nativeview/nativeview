@@ -95,6 +95,24 @@ on `wasm32-unknown-unknown` and 64 and 8 on a 64 bit host).
 | `ownership/80_struct_pointers` | structs with other names of fields that a cast reaches through a pointer |
 | `ownership/81_unwritten_constants` | constants without a value in some of their bytes, and the buffer of `slice::sort`, which is one |
 | `ownership/82_first_bytes` | structs that start with a byte, by a pointer to that, and the offset of a part of a string by its address |
+| `ownership/83_opaque_pointers` | boxes of structs with one field, and of counted ones, through `*mut c_void` and back |
+| `ownership/84_array_values` | arrays that are cloned, copied, swapped and replaced where one is a part of a longer one |
+| `ownership/85_nested_arrays` | boxes of arrays of arrays that are dropped, however deep they are |
+| `ownership/86_struct_references` | references to a struct that are transmuted to ones with other names of fields, which stay out of linear memory |
+| `ownership/87_struct_reference_layouts` | slices, options and structs of such references |
+| `ownership/88_struct_walks` | structs of numbers that are indexed, sliced and walked through from the first field |
+| `ownership/89_struct_bytes` | the bytes of structs of numbers, structs of a single number, and casts of null and dangling pointers |
+| `ownership/90_partial_structs` | structs that are written one field at a time in memory that nothing was written to |
+| `ownership/91_typed_memory` | memory from `alloc` that is written as one type and read as bytes |
+| `ownership/92_kept_locals` | locals that are assigned while a raw pointer to them is around |
+| `ownership/93_addresses` | functions as numbers and back, and the addresses of strings and their parts |
+| `ownership/94_linked_functions` | what the fixtures before it are about, in functions compiled when the program is linked |
+| `ownership/95_struct_runs` | structs in a row as what they consist of, and fields of different types |
+| `ownership/96_array_rows` | structs and arrays as arrays of rows |
+| `ownership/97_linear_arrays` | structs of numbers as arrays that are in linear memory |
+| `ownership/98_vec_parts` | vectors and boxes that are put together from the parts of one with other elements |
+| `ownership/99_counted_arrays` | `Rc` and `Arc` slices of arrays, out of a `Vec`, an iterator and a box |
+| `ownership/100_address_ranges` | how long an exposed address lasts, and how far it leads: every byte of what `__rt.expose` named, and more of them than a table of pointers would hold |
 | `guard_as_chunks` | `as_chunks` over a flat buffer, which used to abort: the chunks are views of it |
 | `guard_erased_words`, `guard_erased_words_ext` | a JavaScript value put into raw words or bytes is reported at the application's cast, also when the cast itself is in `core` |
 | `guard_map_key` | a gap that is a **type** error: an aggregate cannot be a host `Map` key, and the sealed `MapKey` trait says so at the call site |

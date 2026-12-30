@@ -89,33 +89,21 @@ pub(super) fn transmute_scalar<'tcx>(
         return value;
     }
     match (from_class, to_class) {
-        // Two pointers: the same question `CastKind::PtrToPtr` asks, and the same answer, so it
-        // is the same function — `ptr::cast_pointer` owns the whole matrix. A fn pointer has no
-        // pointee to ask about and is a JavaScript function whichever pointer type it is spelled
-        // as, so it is carried across as it is.
-        (ReprClass::Pointer(_), ReprClass::Pointer(_)) => {
-            match (
-                value::peel_pattern(inner_from).builtin_deref(true),
-                value::peel_pattern(inner_to).builtin_deref(true),
-            ) {
-                (Some(from_pointee), Some(to_pointee)) => {
-                    crate::ptr::cast_pointer(fx, from_pointee, to_pointee, value)
-                }
-                _ => value,
-            }
-        }
-        // A thin pointer and a pointer sized integer. Rust itself calls the integer direction
-        // "exposing an address" and the pointer direction a pointer *without provenance*: the
-        // result is a pointer that must never be dereferenceable, only compared or turned back into
-        // an integer.
+        // Two pointers: the same question `CastKind::PtrToPtr` asks, and the same answer, once
+        // the references among them are raw pointers.
+        (ReprClass::Pointer(_), ReprClass::Pointer(_)) => transmute_pointer(fx, inner_from, inner_to, value),
+        // A thin pointer and a pointer sized integer. The pointer direction makes a pointer *without
+        // provenance*, that must never be dereferenceable, only compared or turned back into an integer.
         (ReprClass::Pointer(true), ReprClass::Scalar(ScalarKind::Int(to))) if to.bits == pointer_bits(tcx) => {
-            let address = match value::peel_pattern(inner_from).builtin_deref(true) {
-                Some(pointee) => crate::ptr::addr(fx, pointee, value),
-                None => value,
-            };
-            to.wrap(address)
+            // A function has no pointee, and any size will do for it.
+            let pointee = value::peel_pattern(inner_from).builtin_deref(true).unwrap_or(tcx.types.unit);
+            let is_address = crate::ptr::is_mere_address(tcx, fx.instance, fx.mir, fx.source(), inner_to);
+            let address = if is_address { crate::ptr::addr } else { crate::ptr::expose };
+            to.wrap(address(fx, pointee, value))
         }
-        (ReprClass::Scalar(ScalarKind::Int(from)), ReprClass::Pointer(true)) if from.bits == pointer_bits(tcx) => value,
+        (ReprClass::Scalar(ScalarKind::Int(from)), ReprClass::Pointer(true)) if from.bits == pointer_bits(tcx) => {
+            if is_function(tcx, inner_to) { jsast::rt_call("from_handle", vec![value]) } else { value }
+        }
         // `[u8; N]` and `uN`, little endian: `u32::from_le_bytes`, `u16::to_le_bytes`,
         // `u128::to_le_bytes`, and `core::fmt`'s integer formatting.
         (ReprClass::Other, ReprClass::Scalar(ScalarKind::Int(to)))
@@ -193,6 +181,40 @@ pub(super) fn transmute_scalar<'tcx>(
             Some(decoded) => decoded,
             None => record_unsupported_transmute(fx, from_ty, to_ty),
         },
+    }
+}
+
+/// Whether a `ty` is a pointer to a function, which is that function.
+fn is_function<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    value::scalar_kind(tcx, value::peel_pattern(ty)) == Some(ScalarKind::FnPtr)
+}
+
+/// A pointer as one of another type, either of which may be a reference or a function.
+///
+/// A reference to an aggregate is that object, and what `ptr::cast_pointer` casts is a place, so it goes
+/// there and back. An erased pointer (`*const ()`) is a reference already.
+fn transmute_pointer<'tcx>(fx: &FnCx<'_, 'tcx>, from: Ty<'tcx>, to: Ty<'tcx>, value: Expr) -> Expr {
+    let tcx = fx.tcx;
+    let (from, to) = (value::peel_pattern(from), value::peel_pattern(to));
+    let (Some(from_pointee), Some(to_pointee)) = (from.builtin_deref(true), to.builtin_deref(true)) else {
+        // A function is a function whatever its type says, but its address may be a number by now.
+        let is_address = is_function(tcx, to) && !is_function(tcx, from);
+        return if is_address { jsast::rt_call("from_handle", vec![value]) } else { value };
+    };
+    if is_zst(tcx, from_pointee) || is_zst(tcx, to_pointee) {
+        return crate::ptr::cast_pointer(fx, from_pointee, to_pointee, value);
+    }
+    let raw = match from.is_ref() {
+        true => crate::ptr::ref_to_raw(fx, from_pointee, value.clone()),
+        false => value.clone(),
+    };
+    let cast = crate::ptr::cast_pointer(fx, from_pointee, to_pointee, raw.clone());
+    if !to.is_ref() {
+        cast
+    } else if from.is_ref() && cast == raw {
+        value
+    } else {
+        crate::ptr::raw_to_ref(fx, to_pointee, cast)
     }
 }
 

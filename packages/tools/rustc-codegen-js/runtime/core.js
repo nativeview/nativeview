@@ -84,8 +84,9 @@ globalThis.__rt.f2i_big = (x, bits, signed) => {
 // `Object.assign` alone is wrong for an enum: assigning a variant with fewer
 // fields over one with more leaves the old payload keys beside the new `TAG`,
 // and a later read of the *new* variant's field would find a stale value. So
-// the old keys go first. An array (a tuple, an array, a closure environment)
-// truncates instead, since `delete` cannot remove its `length`.
+// the keys that the new value does not have go first. The others are assigned, because
+// one may be an accessor by now (`to_linear`). An array (a tuple, an array, a closure
+// environment) truncates instead, since `delete` cannot remove its `length`.
 globalThis.__rt.overwrite = (target, value) => {
   if (target !== null && typeof target === "object" && target._enumLinAddr !== undefined) {
     if (target._enumWrite !== undefined) target._enumWrite(value);
@@ -101,21 +102,72 @@ globalThis.__rt.overwrite = (target, value) => {
   }
   if (globalThis.__rt._struct_views.has(target)) return Object.assign(target, value);
   if (Array.isArray(target)) {
-    target.length = 0;
+    if (target.length !== value?.length) target.length = 0;
   } else if (ArrayBuffer.isView(target)) {
     target.set(value);
     return target;
   } else {
-    for (const key of Object.keys(target)) delete target[key];
+    for (const key of Object.keys(target)) if (value?.[key] === undefined) delete target[key];
   }
   return Object.assign(target, value);
+};
+
+// made(p, n): the aggregate that `p` points to, for somebody who is about to write a part of it. Nothing
+// is there as long as nothing was written (`MaybeUninit`, fresh memory), and then it is made here: an
+// object, or an array of `n`.
+globalThis.__rt.made = (p, n) => {
+  const rt = globalThis.__rt;
+  const fresh = () => (n === undefined ? {} : new Array(n));
+  if (typeof p === "number") {
+    if (rt.lin_obj_get(p) === undefined) rt.lin_obj_set(p, fresh());
+    return rt.lin_obj_get(p);
+  }
+  if (!("buf" in p)) return p;
+  const { buf, off } = p;
+  if (buf[off] === undefined) {
+    rt._heap_block(buf);
+    rt._put(buf, off, fresh());
+  }
+  return buf[off];
+};
+
+// _indexed(length, get, set, target): what looks like an array of `length()` elements that `get(i)` reads
+// and `set(i, v)` writes. It is one to `Array.isArray`, too, if `target` is.
+globalThis.__rt._indexed = (length, get, set, target = {}) => {
+  const indexOf = (k) => (typeof k === "string" ? Number(k) : NaN);
+  return new Proxy(target, {
+    get: (t, k, self) => {
+      if (k === "length") return length();
+      const i = indexOf(k);
+      return Number.isInteger(i) ? get(i) : Reflect.get(t, k, self);
+    },
+    set: (_t, k, v) => {
+      const i = indexOf(k);
+      if (!Number.isInteger(i)) return false;
+      set(i, v);
+      return true;
+    },
+    has: (t, k) => k === "length" || Number.isInteger(indexOf(k)) || Reflect.has(t, k),
+  });
+};
+
+// _known(buf, name, make): the view of `buf` that `make` made when the first pointer asked for that name.
+// Two pointers to one place name one buffer, and a reference to what is in it is one object.
+globalThis.__rt._views = new WeakMap();
+globalThis.__rt._known = (buf, name, make) => {
+  const { _views } = globalThis.__rt;
+  let known = _views.get(buf);
+  if (known === undefined) _views.set(buf, (known = new Map()));
+  let view = known.get(name);
+  if (view === undefined) known.set(name, (view = make()));
+  return view;
 };
 
 // wrap(p, path, mk): a pointer to a value, as a pointer to a struct that is nothing but that
 // value (`*mut u32` to `*mut AtomicU32`), which is found at the end of `path`. In the object
 // model such a struct is an object of its own, so one is made whose field is the place. A
-// heap block may hold real ones, and a fresh one is about to: `mk` makes a zero of them.
-globalThis.__rt._wraps = new WeakMap();
+// heap block may hold real ones, and a fresh one is about to: `mk` makes a zero of them. If the value is
+// in such an object already, the pointer came from there and goes back.
 globalThis.__rt.wrap = (p, path, mk) => {
   const rt = globalThis.__rt;
   if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
@@ -124,10 +176,14 @@ globalThis.__rt.wrap = (p, path, mk) => {
     if (block?.fresh) return rt.unscale(p, 1, mk);
     if (block !== undefined && typeof p.buf[p.off] !== "number") return p;
   }
-  let known = rt._wraps.get(p.buf);
-  if (known === undefined) rt._wraps.set(p.buf, (known = new Map()));
-  let slot = known.get(p.off);
-  if (slot === undefined) {
+  let at = rt._leaf(p);
+  for (let i = path.length - 1; i >= 0 && at !== undefined; i--) {
+    const { buf, off } = at;
+    const isHome = off === path[i] && Object.keys(buf).length === 1;
+    at = isHome ? rt._boxes.get(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
+  }
+  if (at !== undefined) return rt._is_view(p) ? rt._underlying(p) : at;
+  return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
     let value = {};
     Object.defineProperty(value, path[path.length - 1], {
       get: () => p.buf[p.off],
@@ -135,9 +191,8 @@ globalThis.__rt.wrap = (p, path, mk) => {
       enumerable: true,
     });
     for (let i = path.length - 2; i >= 0; i--) value = { [path[i]]: value };
-    known.set(p.off, (slot = rt.box(value)));
-  }
-  return slot;
+    return rt.box(value);
+  });
 };
 
 // restruct(p, spec): a pointer to a struct (`spec.from`), as a pointer to another one (`spec.to`)
@@ -149,12 +204,13 @@ globalThis.__rt.wrap = (p, path, mk) => {
 // variants, and what it has the pointer under. `size` and `step` are the sizes of the two. If they
 // are the same, the pointer reaches the structs next to it as well.
 globalThis.__rt._struct_views = new WeakSet();
-globalThis.__rt._views_of = new WeakMap();
 
 // _own(v): a value that is about to leave its place. One that is shown there as another struct
-// is still the place, and the structs in it are, so that is copied into an object of its own.
+// is still the place, and the structs in it are, so that is copied into an object of its own. So is an
+// array that shows the elements of something else.
 globalThis.__rt._own = (v) => {
   const rt = globalThis.__rt;
+  if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
   if (!rt._struct_views.has(v)) return v;
   const own = {};
   for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
@@ -253,31 +309,28 @@ globalThis.__rt._own = (v) => {
     const at = (i) => {
       if (!isRun && i !== 0) throw new Error("rustc_codegen_js: there is one struct at this pointer, and not one at " + i);
       let view = shown.get(i);
-      if (view === undefined) shown.set(i, (view = show(() => ({ buf, off: isRun ? i : off }), spec.fields)));
+      if (view === undefined) {
+        view = show(() => ({ buf, off: isRun ? i : off }), spec.fields);
+        shown.set(i, view);
+        // A reference to it is the object, and the way back to a pointer is `box`.
+        rt._boxes.set(view, { buf: views, off: i });
+      }
       return view;
     };
-    const indexOf = (k) => (typeof k === "string" ? Number(k) : NaN);
-    const view = new Proxy([], {
-      get: (t, k, self) => {
-        if (k === "length") return isRun ? buf.length : 1;
-        const i = indexOf(k);
-        if (!Number.isInteger(i)) return Reflect.get(t, k, self);
-        return isRun && buf[i] === undefined ? undefined : at(i);
-      },
-      set: (_t, k, v) => {
-        const i = indexOf(k);
-        if (!Number.isInteger(i)) return false;
+    const views = rt._indexed(
+      () => (isRun ? buf.length : 1),
+      (i) => (isRun && buf[i] === undefined ? undefined : at(i)),
+      (i, v) => {
         const view = at(i);
         buf[isRun ? i : off] ??= fill({}, spec.fields);
         Object.assign(view, v);
-        return true;
       },
-      has: (t, k) => Number.isInteger(indexOf(k)) || Reflect.has(t, k),
-    });
+      [],
+    );
     const { size, step } = spec;
     const isField = typeof off === "string";
-    rt._strided_of.set(view, { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from });
-    return view;
+    rt._strided_of.set(views, { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from });
+    return views;
   };
 
   rt.restruct = (p, spec) => {
@@ -286,15 +339,12 @@ globalThis.__rt._own = (v) => {
     // The way back.
     const of = rt._strided_of.get(p.buf);
     if (of !== undefined && of.type === spec.to) {
-      const back = rt._underlying(p);
+      const back = rt._below(p);
       return slot(back.buf, back.off);
     }
     const isRun = typeof p.off === "number" && spec.size === spec.step;
     const key = spec.from + ">" + spec.to + (isRun ? "" : "@" + p.off);
-    let known = rt._views_of.get(p.buf);
-    if (known === undefined) rt._views_of.set(p.buf, (known = new Map()));
-    let view = known.get(key);
-    if (view === undefined) known.set(key, (view = viewOf(p.buf, isRun ? undefined : p.off, spec)));
+    const view = rt._known(p.buf, key, () => viewOf(p.buf, isRun ? undefined : p.off, spec));
     return slot(view, isRun ? p.off : 0);
   };
 })();

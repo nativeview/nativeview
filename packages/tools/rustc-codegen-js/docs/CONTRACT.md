@@ -15,7 +15,7 @@ The nightly pinned by the repository's `rust-toolchain.toml` (`nightly-2026-12-1
 ## Compilation command (produced .js file)
 
 ```
-rustc +nightly-2026-07-27 \
+rustc +nightly-2026-12-17 \
   -Zcodegen-backend=<abs path to target/release/librustc_codegen_js.dylib> \
   --edition 2021 --crate-type lib --emit=obj \
   -Ccodegen-units=1 -Cpanic=abort -Coverflow-checks=off -Cdebuginfo=0 \
@@ -549,8 +549,8 @@ answering.
 | form | shape | what it is |
 |---|---|---|
 | slot | `{ buf, off }` | a pointer to one place, dereferenceable |
-| byte slot | `ByteSlot { base, key, off, sc, k }` | a pointer to a byte of a buffer of `sc`-byte elements of kind `k`, from an `as *const u8` cast; its `buf` is a [recast view](#one-type-read-as-another), made when somebody reads it |
-| recast slot | `{ buf: <recast view>, off }` | a pointer to a scalar read as another scalar type |
+| byte slot | `ByteSlot { of, off, to }` | a pointer to a byte, read as a `to`, of the values `of` (their buffer, the key if it is one place, their size, and their kind or [what they consist of](#a-struct-as-what-it-consists-of)), from an `as *const u8` cast; its `buf` is a [recast view](#one-type-read-as-another), made when somebody reads it |
+| recast slot | `{ buf: <recast view>, off }` | a pointer to a scalar read as another scalar type, or to one of the scalars that structs consist of |
 | erased slot | `{ buf, off, es, k }` | `*const ()`: a slot that remembers the size and kind of what it pointed to |
 | linear slot | `{ buf: __rt.U8, off }` or `{ buf: <typed view>, off }` | a pointer to a scalar at a byte address in [linear memory](#linear-memory) |
 | window slot | `{ buf, off, w }` | a pointer to `w` consecutive elements, from an `as *const [E; N]` cast |
@@ -581,8 +581,12 @@ The two differ for aggregate pointees only.
   (`let x = [init]`, used as `x[0]`, with a parameter re-bound in the function prelude), and so is
   a static of such a type.
 
-One rule about boxing is easy to get wrong, and is a miscompilation when it is:
+Two rules about locals are easy to get wrong, and each is a miscompilation when it is:
 
+- **An assignment does not replace an object that a raw pointer goes to.** After `p = &raw mut v` an
+  assignment `v = V { .. }` overwrites the object that `v` is (`Uses::keeps_object`), because `p` has a
+  slot over that one, and a value that is moved out of `v` is a copy. Nobody has to write such an
+  assignment: the optimizer makes one of `*p = V { .. }`.
 - **A boxed return place is read through its box.** The return place is a local like any other and
   can be boxed, so `return` reads `_0[0]`, and destination passing (folding the last assignment to
   `_0` into the `return`) is off for one: the box may still be named by a slot the body handed out,
@@ -691,11 +695,13 @@ One function owns the matrix, `ptr::cast_pointer`, and every pointer to pointer 
 | same size, two scalar types | `__rt.recast`: the same place, [read as the other type](#one-type-read-as-another) |
 | zero sized pointee on the target side | the **reference form** of the source pointee: `&T`, which is the object for an aggregate and the slot for a primitive, erased (`__rt.erase`) |
 | zero sized pointee on the source side | the way back: `__rt.recast` for a scalar, `__rt.thin` for an aggregate; see [below](#a-pointer-that-lost-its-type) |
-| struct to what is at its start, however many structs deep | reproject: `{ buf: p.buf[p.off], off: "<field>" }` |
+| struct to a struct that it starts with, however many structs deep | `__rt.field`: `{ buf: p.buf[p.off], off: "<field>" }`, written out if `p` is in sight |
+| struct to a scalar or a struct that it has [more than one of in a row](#a-struct-as-what-it-consists-of), or an array of those | `__rt.run`: the first of them, from which the others are in reach |
+| struct of a single scalar to that, or one of its size | the field, by `__rt.run` |
 | struct to one whose fields are its first ones, by the same names | identity |
 | struct to one [whose fields are where it has some, too](#a-struct-read-as-another) | `__rt.restruct`: the same object under other names |
 | a scalar to a struct that is nothing else (`*mut u32` to `*mut AtomicU32`) | `__rt.wrap`: the box of an object whose field is that place |
-| size N to size 1 | `__rt.scale`: a byte slot over the same buffer, and an address unchanged |
+| size N to size 1 | `__rt.scale`: a byte slot over the same buffer, and an address unchanged. This is also what a struct of a single field becomes behind a `*mut c_void`, which is one byte large |
 | size 1 to size N | `__rt.unscale`: the element at that byte, a view of the bytes there, or the first type of a [heap block](#retyping) |
 | element to array of elements | a window slot |
 | array of elements to anything | `__rt.unwindow`, then the element's answer |
@@ -754,13 +760,40 @@ that `slice_assume_init_ref` and `str::from_utf8_unchecked` can read as the byte
 With the wrappers left opaque it was `{ value: { _0: 5 } }`, and every buffer `core::fmt` builds
 its digits in held objects where bytes belonged.
 
+#### A struct as what it consists of
+
+`&v as *const V3 as *const f32` is how `Index`, `AsRef<[f32; 3]>` and every slice of a vector type start, and
+they go on to the fields after the first. A field has a name here and no neighbour, so the compiler
+lists what a type consists of, its **leaves** (`ptr/structs/leaves.rs`): `[start, path, kind, count]` for the byte
+that each scalar starts at, the keys that lead to it, its kind, and for an array of them, how many there are. A
+[recast view](#one-type-read-as-another) finds the value for an index in that list:
+
+- `__rt.run(p, size, to, step, leaves)` is a pointer to the first `to`, which has `step` bytes. The other
+  ones are in reach, and so are those of the structs before and after this one. The kind `"#"` stands for a `to` that
+  has no kind, like the `V3`s of a `Mat`. If there is only the one, the pointer is one to the field;
+- `__rt.scale(p, size, undefined, to, leaves)` is a pointer to the bytes. Numbers have them, and what has none (a
+  pointer, an enum) is in the list as `""` with the bytes that it takes, so a struct that starts with a
+  byte can be asked for that. One that starts with something else is only freed, and has no leaves;
+- an array is a struct of `[[0, [], kind, n]]`, which is how `[[E; N]; M]` is walked through as `E`s.
+
+A type with more than 64 leaves is not walked through, and neither are those that do not follow each other: then
+the pointer is one to the first field.
+
+A pointer to a field (`&v.x`) reaches that field. LLVM does not promise more either: the provenance of a
+reference to a field is the field.
+
+What is around a place has to be there before somebody writes a part of it. In memory that nothing was written to
+(`MaybeUninit`, `Box::new_uninit`, what a `Vec` has to spare) it is not, so the place walk of a write through a `*mut`
+makes it: `(&raw mut (*p).name).write(..)` is a write to `{ buf: __rt.made(p), off: "name" }`.
+
 #### A struct read as another
 
-`ptr/structs.rs` compares the two layouts for both lowerers. If every field of the target is where the
+`ptr/structs/` compares the two layouts for both lowerers. If every field of the target is where the
 source has one of the same type, or of one that is read as it by its kind, there is no need for bytes:
 `__rt.restruct(p, spec)` answers with a buffer of objects whose accessors lead to those fields. They are
 views, so what is written through one pointer is read through the other, and a cast back is the first
-pointer again. The same names at the same offsets take no view at all, which is the cast of a table of
+pointer again: the object that shows a struct is registered like any other that lives somewhere (`__rt._boxes`), so a
+reference that a `transmute` made (`&Size` to `&Vector`) finds the way back, too. The same names at the same offsets take no view at all, which is the cast of a table of
 callbacks to the header that every such table starts with.
 
 An enum that is a pointer or nothing (`Option<fn()>`, `Option<&T>`) is an object in the object model,
@@ -791,6 +824,10 @@ compiled where nobody knows what went in. So the pointer keeps what it can say:
   back can still be offset;
 - `*const c_void` is a byte slot, which knows its place anyway.
 
+A struct that is nothing but one field has the size of that, and a pointer to nothing cannot say which of the two
+it is to. So the cast back looks at the place, at what is in it, and then outward at what it is in
+(`__rt._same_size`): `Box<S>` to `*mut c_void` and back is an `S` again, whatever `S` has inside.
+
 A cast to a scalar decodes what is there as that type. A cast to an aggregate may mean the object, its
 first field at any depth, or in `#[repr(C)]` what it is the first field of. The compiler passes what it
 looks for (a zero value of the type, or its field names if it has none) and `__rt._fit` finds the
@@ -802,10 +839,15 @@ the tag.
 
 ### Addresses
 
-`p as usize` is `__rt.addr(p, size_of::<pointee>())`. Every buffer is given a synthetic base of
-`4096 * n` the first time it is asked about, kept in a `WeakMap` so that it never moves, and the
-address of an element is `base + off * size`; a pointer that reads its buffer as something else is at
-a byte of the values under it (`__rt._place`), and a number is an address already.
+`ptr.addr()` is `__rt.addr(p, size_of::<pointee>())`: a number, and nothing else. `p as usize` is
+`__rt.expose` of the same number, and that one keeps what the pointer names so that
+`__rt.from_addr` can turn the integer back into it. Every buffer is given a range of addresses the
+first time it is asked about, kept in a `WeakMap` so that it never moves. The range is a power of
+two, at least 256 bytes, and as large as the buffer; an element at `off` is at `base + off * size`.
+A pointer that reads its buffer as something else is at a byte of the values under it
+(`__rt._place`), and a number is an address already. A function has the address that a pointer to
+it has as a word, however it is asked for (`f as fn() as usize`, `f as *const ()`), and a
+`transmute` of that is the function again.
 
 The size does not always survive to the call. `<*const T>::addr` is written
 `transmute(self.cast::<()>())`, so the pointee is `()` by the time the address is taken while the
@@ -819,6 +861,13 @@ A reference to an aggregate that arrived as a value (a parameter, a result) is a
 seen in a place yet, and has an address of its own until a pointer to its place is erased. An address
 that was given out never changes.
 
+An address from `ptr.addr()` does not keep what it names. One from `p as usize` (`__rt.expose`)
+does, until that is freed or the garbage collector takes an object nobody else has. The bytes of a
+string are never freed, so an address does not keep those: they stay while the call from JavaScript
+is running, and longer if something else has them. The range leads back to every byte of what was
+exposed, and to nothing else. A buffer that grows past its range is given a new one.
+`examples/core-tests/ownership/100_address_ranges.rs` is the fixture.
+
 The scheme is chosen for four guarantees, not for convenience:
 
 - `is_null()` is false for every real pointer and true only for `null()`, because no base is zero;
@@ -827,8 +876,9 @@ The scheme is chosen for four guarantees, not for convenience:
 - `fmt::Arguments::as_str` tests `bits & 1` on an 8 byte element, so the answer is deterministic.
 
 Addresses are **not** ordered across buffers in any way a program may rely on. An exposed address
-turns back into the pointer (`with_exposed_provenance`, `as *const T`, `__rt.from_addr`), one that was
-transmuted does not.
+turns back into the pointer (`with_exposed_provenance`, `as *const T`, `__rt.from_addr`). One that
+was only asked for with `ptr.addr()` does not. A `transmute` of a pointer to an integer exposes,
+unless the integer is nothing but the address (`ptr.addr()` in the standard library).
 
 ### Element offsets
 
@@ -861,7 +911,8 @@ transmuted does not.
   work. An array of scalars has no padding, so element by element asks what the bytes would.
 
 Equality and ordering are `__rt.ptr_eq` and `__rt.ptr_cmp`. `ptr_eq` is `===` first, `false` for a
-non object, and a comparison of the place otherwise; `len` is deliberately ignored, so
+non object, and a comparison of the place otherwise, which is the value that has the byte and how far
+into it that is (`__rt._home`), so a struct and its first field are equal; `len` is deliberately ignored, so
 a fat pointer equals the thin pointer to its start. `ptr_cmp` compares `off` when both sides share
 a buffer and the addresses otherwise, and returns -1, 0 or 1.
 
@@ -877,6 +928,9 @@ a buffer and the addresses otherwise, and returns -1, 0 or 1.
   if it is asked for before an equal string is cut out elsewhere (`unicode_segmentation` finds the
   offsets of its graphemes and words like that). A string is a JavaScript value without an identity,
   so nothing more than that can be promised.
+- A string that is read out of memory (`__rt.as_str`: `&*rc` of an `Rc<str>`, a reborrowed `*const str`) is kept with
+  where it was. Its bytes are a copy, because those in memory may change, but they have the address of the
+  original ones. So `part.as_ptr()` and `rc.as_ptr()` agree, whichever of the two the optimizer reads from memory.
 - `from_utf8_unchecked`, and a raw pointer whose pointee is `str` (`str::from_raw_parts`), are
   `__rt.bytes_str(buf, off, len)`.
 - The metadata of a `&str` is `__rt.str_len(s)`, the UTF-8 byte length, with an ASCII fast path.
@@ -916,6 +970,8 @@ output (`u8` to `AsciiChar`) and how `core::mem::Alignment` is read as a `usize`
 ```js
 __rt.box(value)              // the slot a raw pointer to a bare aggregate names
 __rt.addr(p, size)           // the synthetic address of a pointer
+__rt.expose(p, size)         // the same number, and the pointer can be found by it
+__rt.from_addr(addr, size, kind) // the pointer at an exposed address
 __rt.ptr_eq(a, b)            // whether two pointers name the same place
 __rt.ptr_cmp(a, b, size)     // -1, 0 or 1
 __rt.offset(p, count, size)  // the wrapping offset, for a pointer that may be an address
@@ -925,14 +981,18 @@ __rt.write_bytes(dst, byte, count, zero?, elem?)      // repeat a byte pattern
 __rt.compare_bytes(a, b, count)        // lexicographic byte comparison
 __rt.read_array(p, n)        // the `n` elements at `p`, as a JS array
 __rt.write_array(p, values)  // the write half of read_array
-__rt.scale(p, size, kind, to)      // the byte slot at the first byte of an element
+__rt.scale(p, size, kind, to, leaves)  // the byte slot at the first byte of an element
+__rt.field(p, path)                // a pointer to a struct, as one to what `path` leads to in it
+__rt.run(p, size, to, step, leaves)    // as one to the first of the `to`s that it consists of
+__rt.made(p, n)                    // the object at `p`, or the array of `n`, which may have to be made
 __rt.unscale(p, size, mk, kind)    // a pointer to a byte, as one to the element there
 __rt.recast(p, from, to, mk)       // a pointer to a `from`, as one to a `to`
 __rt.wrap(p, path, mk)             // a pointer to a value, as one to a struct of nothing else
 __rt.slice(p, n, kind)             // `from_raw_parts`; other values' bytes are copied out
 __rt.slice_mut(p, n, kind)         // `from_raw_parts_mut`; other values' bytes are a view
-__rt.chunk_slice(p, n, w, kind)    // a slice read at chunk granularity
-__rt.unwindow(p, kind)             // a pointer to `[E; N]`, as a pointer to its first element
+__rt.chunk_slice(p, n, w, size, kind)  // a slice read at chunk granularity
+__rt.unwindow(p, n, size, kind)    // a pointer to `[E; n]`, as a pointer to its first element
+__rt.swap(x, y, clone)             // `mem::swap` of two aggregates or arrays
 __rt.thin(p, size, shape, kind)    // a pointer to nothing, as one to a value of `size` bytes
 __rt.erase(p, size, kind)          // the way there, and what is left to say
 __rt.tail_rec(p, size)             // the object a raw pointer to an aggregate names
@@ -956,9 +1016,9 @@ has only the bits of `mask`, so the result is in the allocation that `p` is in.
 
 The word of a pointer has two spellings. One that is stored in linear memory to be a pointer again is
 a **handle** (`__rt.object_handle`), and one that is asked for as a number is an **address**
-(`__rt.addr`), which has an alignment and can be calculated with. A `transmute` goes by the other type:
-one that holds no pointer, like `usize`, `[u8; 4]` or `Option<NonZero<usize>>`, gets the address, and a
-pointer made out of one is found by it (`__rt.from_addr`).
+(`__rt.addr` or `__rt.expose`), which has an alignment and can be calculated with. A `transmute` goes
+by the other type: one that holds no pointer, like `usize`, `[u8; 4]` or `Option<NonZero<usize>>`,
+gets the exposed address, and a pointer made out of one is found by it (`__rt.from_addr`).
 
 ### Numbers
 
@@ -988,10 +1048,17 @@ past the end of its buffer, which is undefined behaviour in Rust; `write_bytes` 
 over an aggregate; and an `addr`, `ptr_eq` or `ptr_cmp` on a record the *strict* offset built from an
 address, which is why those three ask.
 
-One read is wrong without saying so. Code that already holds a `*mut u8` reads `p.buf[p.off]` inline,
-so after `alloc` was typed as a `*mut u32` a read of a **byte** through the first pointer sees the
-word. Every cast of it is right (`*(block.add(4) as *mut u32)`), and so is a byte pointer made from
-the typed one.
+Three things are wrong without saying so, because the code that does them is an inline `p.buf[p.off]` or `u.field`:
+
+- a byte read through a pointer that was made **before** the memory got its type by another one:
+  `q = p.add(4)`, then `w = p as *mut u32`, then `*q`. The same for a type that another function gives it.
+  The pointer that is cast is [taken care of](#retyping), and so is every one that is made from the typed one;
+- a **union** that one function writes by one field and only other functions read by another one, unless something
+  else puts it into linear memory. A function that does both is what makes it bytes (`punned_unions`): a union
+  that has a tag beside it is written and read by several fields as well, and has no need for them;
+- a pointer **into** an aggregate that is replaced as a whole where it lives in something else:
+  `q = &raw mut points[i].x`, then `points[i] = Point { .. }`, then `*q`. That puts another object there. A
+  whole local is [overwritten](#references-and-raw-pointers) instead, and so is what a reference is to.
 
 ### A reference to a fixed size array
 
@@ -1086,8 +1153,13 @@ memory: `items.as_chunks_mut::<2>()` in a program whose `[u32; 2]` does. How man
 pointer reaches is known to nobody at the cast, and what it writes has to be seen through the old ones.
 So `__rt.to_linear` moves the **whole** storage, whatever kind its elements are, and leaves the
 JavaScript array as a mirror: it keeps its length and nothing else, and every index is looked up on its
-prototype, which reads and writes the bytes. A field of an object becomes an accessor. Views, chunks and
-rows made before the move lead to the same bytes.
+prototype, which reads and writes the bytes. A field of an object becomes an accessor, and so does every field of
+a struct of numbers that is cast to an array of those. Views, chunks and rows made before the move lead to the
+same bytes.
+
+An object may be kept at an address (`__rt.lin_obj_set`), when a pointer to something in linear memory is cast to
+an aggregate that is not. It is forgotten when other bytes are copied or written there, and when the memory is
+given back.
 
 A `Vec` or a `Box` that moved grows and is freed there. An array nobody frees (a local, a `static`, a
 field) keeps its bytes for good, so a loop that casts a fresh local array this way uses up memory.
@@ -1341,6 +1413,11 @@ the only moment at which it is sound, which is why the fresh flag exists. `RawVe
 `Box::new` both allocate and immediately cast, so the retype always happens before anything is
 written.
 
+The pointer that was cast is still one to bytes, and its offsets count those. The cast says nothing about it, so
+a body in which it goes on to read or write some gets `p = w as *mut u8` after `w = p as *mut T`
+(`body/retype.rs`), before either lowering sees it. It does not take a program that uses `p` for that:
+`w as *mut u8` is `p` to the optimizer.
+
 What a later cast asks for decides what it gets. The offset of a `*mut u8` counts bytes by then too:
 
 - the type the block holds, at a whole element: that element;
@@ -1392,7 +1469,8 @@ freed, which turns the next cast through a pointer into it into a refusal that s
 
 `realloc` resizes the **same** array. That is the whole point: a JavaScript array grows and shrinks
 without moving, so every pointer already derived from the block stays valid and there is nothing to
-copy. The new length is in elements at whatever size the block currently holds.
+copy. The new length is in elements at whatever size the block currently holds, and a pointer to the bytes of
+those stays one.
 
 ### Run time refusals
 
@@ -1606,7 +1684,7 @@ __rt.realloc(p, size, align, new_size)  // __rust_realloc: the same array, resiz
 __rt.alloc_error(size, align)           // __rust_alloc_error_handler: diverging
 __rt.retype_rc(p, header_mk, es, len, path)  // the reshape into a header plus an unsized tail
 __rt.unref(p)                           // the raw pointer a `&dyn Trait`'s data half denotes
-__rt.unwindow_slice(p, len, kind)       // the fat slice a raw `&[E; N] -> &[E]` produces
+__rt.unwindow_slice(p, len, size, kind) // the fat slice a raw `&[E; N] -> &[E]` produces
 __rt._put(buf, off, value)              // the one element store, now also emitted by the backend
 __rt.sb_new()                           // a string sink handle
 __rt.sb_push(handle, s)

@@ -112,7 +112,8 @@ fn classify_pure_ptr_helper(
                             kind:
                                 IrCastKind::PtrToPtr
                                 | IrCastKind::MutToConstPointer
-                                | IrCastKind::Transmute,
+                                | IrCastKind::Transmute
+                                | IrCastKind::Address,
                             operand: IrOperand::Copy(p) | IrOperand::Move(p),
                             ..
                         } if p.projections.is_empty() && env.get(&p.local) == Some(&Val::Ptr) => {

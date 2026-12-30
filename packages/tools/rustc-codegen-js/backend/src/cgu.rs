@@ -86,12 +86,11 @@ impl<'tcx> CguCx<'tcx> {
     ) -> Option<crate::ptr::Reprojected> {
         let (from, to) = (self.intern_type(from), self.intern_type(to));
         let types = self.types.borrow();
-        let mut found = crate::ptr::reproject(&types, from, to, &mut |ty| self.kind_of(ty))?;
-        found.view = found.view.map(|view| {
-            let key = jsast::expr_to_string(&view);
-            self.hoist("struct_view", &key, "how a struct is shown as another".to_owned(), || view)
-        });
-        Some(found)
+        let found = crate::ptr::reproject(&types, from, to, &mut |ty| self.kind_of(ty))?;
+        Some(found.shared(|stem, value| {
+            let key = jsast::expr_to_string(&value);
+            self.hoist(stem, &key, format!("{stem} of a struct"), || value)
+        }))
     }
 
     /// What it asks for that a `from` is taken for a `to` ([`crate::ptr::behind_pointers`]).

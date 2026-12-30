@@ -45,6 +45,8 @@ pub(crate) struct IrLocal {
     pub(crate) spread_arity: Option<usize>,
     /// Whether a reference/raw-pointer/drop-glue directly targets this local.
     pub(crate) bare_borrowed: bool,
+    /// Whether an assignment to this local overwrites its object ([`crate::body::uses::Uses::keeps_object`]).
+    pub(crate) keeps_object: bool,
 }
 
 /// One non-cleanup basic block.
@@ -248,6 +250,8 @@ pub(crate) enum IrCastKind {
     PointerExposeProvenance,
     PointerWithExposedProvenance,
     Transmute,
+    /// A `transmute` of a pointer that only asks for its address (`ptr::is_mere_address`).
+    Address,
     /// A `str`, as bytes nobody else has (`place::str_home`).
     OwnStr,
     Unsize { vtable: Option<JsName> },

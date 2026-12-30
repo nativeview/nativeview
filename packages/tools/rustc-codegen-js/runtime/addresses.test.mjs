@@ -1,0 +1,274 @@
+// The addresses that objects get: how much room each has, who can be found by one, and when it is given back.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+
+import { loadBindgen, loadRuntime } from "./testing.mjs";
+
+const HANDLES = 0x80000000;
+const same = (p, { buf, off }) => {
+  assert.equal(p.buf, buf);
+  assert.equal(p.off, off);
+};
+
+setFlagsFromString("--expose-gc");
+const collect = runInNewContext("gc");
+const collected = async () => {
+  for (let i = 0; i < 4; i++) {
+    collect();
+    await new Promise((done) => setTimeout(done, 5));
+  }
+};
+
+test("a buffer has all of its bytes to itself", () => {
+  const rt = loadRuntime();
+  const sizes = [1, 255, 256, 257, 4095, 4096, 4097, 5000, 100_000];
+  const at = sizes.map((size) => {
+    const p = rt.alloc(size, 1);
+    return { p, size, start: rt.expose(p, 1) };
+  });
+  for (const { p, size, start } of at) {
+    for (const off of [0, 1, size >> 1, size - 1]) same(rt.from_addr(start + off, 1), { buf: p.buf, off });
+    // Nobody else starts there, nor where it ends.
+    for (const other of at) assert.ok(other.start < start || other.start > start + size || other.p === p, `${size}`);
+  }
+  // The same goes for what is not on the heap: the elements count.
+  const words = Array.from({ length: 3000 }, (_, i) => i);
+  const start = rt.expose({ buf: words, off: 0 }, 4), next = rt.expose({ buf: [1], off: 0 }, 4);
+  same(rt.from_addr(start + 4 * 2999, 4), { buf: words, off: 2999 });
+  assert.ok(next < start || next > start + 12_000);
+  const bytes = new Uint8Array(9000);
+  const typed = rt.expose({ buf: bytes, off: 10 }, 1);
+  same(rt.from_addr(typed + 8000, 1), { buf: bytes, off: 8010 });
+});
+
+test("an address is a multiple of what the memory was asked to be aligned to", () => {
+  const rt = loadRuntime();
+  rt.addr(rt.alloc(3, 1), 1);
+  for (const align of [16, 256, 4096, 65536]) assert.equal(rt.addr(rt.alloc(8, align), 1) % align, 0, `${align}`);
+  for (const align of [512, 8192]) assert.equal(rt.addr(rt.alloc_zeroed(8, align), 1) % align, 0, `${align}`);
+});
+
+test("only a pointer that was exposed is found by its address", () => {
+  const rt = loadRuntime();
+  const p = { buf: [1, 2], off: 1 }, field = { buf: { a: 1 }, off: "a" };
+  const at = rt.addr(p, 4), name = rt.addr(field, 4);
+  assert.equal(rt.from_addr(at, 4), at);
+  assert.equal(rt.from_addr(name, 4), name);
+  // It has the same address before and after.
+  assert.equal(rt.expose(p, 4), at);
+  assert.equal(rt.expose(field, 4), name);
+  same(rt.from_addr(at, 4), p);
+  same(rt.from_addr(name, 4), field);
+  assert.equal(rt.addr(p, 4), at);
+  // Neither is an address for null, a dangling pointer or one that is a number.
+  for (const plain of [0, 8, 4095]) assert.equal(rt.expose(plain, 4), plain);
+  assert.equal(rt.expose(null, 4), 0);
+  assert.equal(rt.expose(rt._dangling(8), 8), 8);
+  assert.equal(rt._exposed.size, 2);
+});
+
+test("the bytes of a string that was read out of memory are found where those are", () => {
+  const rt = loadRuntime();
+  const block = rt.unscale(rt.alloc(9, 1), 1, () => 0, "u8");
+  [..."some text"].forEach((c, i) => (block.buf[i] = c.charCodeAt(0)));
+  const bytes = rt.str_bytes(rt.as_str({ ...block, len: 9 }));
+  assert.notEqual(bytes.buf, block.buf);
+  same(rt.from_addr(rt.expose({ buf: bytes.buf, off: 5 }, 1), 1), { buf: block.buf, off: 5 });
+});
+
+test("memory that is freed gives its address back", () => {
+  const rt = loadRuntime();
+  // More than there would be room for, if each kept its own.
+  for (let i = 0; i < 300_000; i++) {
+    const p = rt.alloc(5000, 8), at = rt.expose(p, 1);
+    if (at >= HANDLES || rt.from_addr(at + 4999, 1).buf !== p.buf) assert.fail(`${i}: ${at}`);
+    rt.dealloc(i % 2 ? p : at, 5000, 8);
+    if (rt.from_addr(at, 1) !== at) assert.fail(`${i}: found after it was freed`);
+  }
+  assert.equal(rt._exposed.size, 0);
+  // So does a `Vec`, whatever it is kept in.
+  for (let i = 0; i < 300_000; i++) {
+    const p = rt.vec_alloc(1000), at = rt.expose(p, 8);
+    if (at >= HANDLES) assert.fail(`${i}: ${at}`);
+    rt.vec_dealloc(p, 1000, 8, 8);
+  }
+  assert.equal(rt._exposed.size, 0);
+  // A pointer to what is gone still says where it was.
+  const p = rt.alloc(8, 8), at = rt.expose(p, 1);
+  rt.dealloc(p, 8, 8);
+  assert.equal(rt.addr(p, 1), at);
+  assert.equal(rt.expose(p, 1), at);
+  assert.equal(rt.from_addr(at, 1), at);
+});
+
+test("an object that is gone gives its address back, unless it was exposed", async () => {
+  const rt = loadRuntime();
+  const highest = (n, name) => {
+    let most = 0;
+    for (let i = 0; i < n; i++) most = Math.max(most, name(i));
+    return most;
+  };
+  const text = (i) => rt.addr(rt.str_bytes(`text ${i}`), 1);
+  const first = highest(50_000, text);
+  await collected();
+  const second = highest(40_000, text);
+  assert.ok(second <= first, `${second} is above ${first}`);
+  // Nothing but the number is left of these.
+  const kept = Array.from({ length: 100 }, (_, i) => rt.expose({ buf: [i], off: 0 }, 4));
+  await collected();
+  kept.forEach((at, i) => assert.deepEqual(rt.from_addr(at, 4).buf, [i]));
+});
+
+test("the bytes of a string are found until nobody has them", async () => {
+  const rt = loadRuntime();
+  const at = (i) => rt.expose(rt.str_bytes(`text ${i}`), 1);
+  const found = (a, i) => String.fromCharCode(...rt.from_addr(a, 1).buf) === `text ${i}`;
+  const all = Array.from({ length: 5000 }, (_, i) => at(i));
+  assert.ok(all.every(found));
+  const held = rt.str_bytes("held"), start = rt.expose(held, 1);
+  await collected();
+  // The last ones may still be there for an import.
+  assert.ok(rt._exposed.size < 100, `${rt._exposed.size}`);
+  assert.equal(rt.from_addr(all[0], 1), all[0]);
+  for (let i = 0; i < 200; i++) at(i);
+  await collected();
+  same(rt.from_addr(start + 2, 1), { buf: held.buf, off: 2 });
+});
+
+test("a block that outgrows its place moves to another", () => {
+  const rt = loadRuntime();
+  const p = rt.alloc(200, 8), old = rt.expose(p, 1);
+  const next = rt.expose(rt.alloc(200, 8), 1);
+  // There is room for that much.
+  assert.equal(rt.addr(rt.realloc(p, 200, 8, 240), 1), old);
+  const grown = rt.realloc(p, 240, 8, 9000);
+  const at = rt.expose(grown, 1);
+  assert.notEqual(at, old);
+  assert.ok(next < at || next > at + 9000);
+  same(rt.from_addr(at + 8999, 1), { buf: p.buf, off: 8999 });
+  assert.equal(rt.from_addr(old, 1), old);
+  // A `Vec` as well.
+  const list = rt.vec_alloc(4), was = rt.expose(list, 8);
+  const more = rt.vec_realloc(list, 4, 1000, 8, 8);
+  assert.notEqual(rt.expose(more, 8), was);
+  same(rt.from_addr(rt.addr(more, 8) + 8 * 999, 8), { buf: more.buf, off: 999 });
+  assert.equal(rt.from_addr(was, 8), was);
+});
+
+test("there is an end to the addresses, and nobody gets one beyond it", () => {
+  const rt = loadRuntime();
+  const half = () => rt.addr(rt._register([], 2 ** 28, 1, false), 1);
+  const given = [half()];
+  assert.throws(() => { while (given.length < 9) given.push(half()); }, /addresses exhausted/);
+  assert.ok(given.every((at) => at >= rt._ADDR_BASE && at < HANDLES), `${given}`);
+  assert.equal(new Set(given).size, given.length);
+});
+
+// What an import borrows is found as long as the call lasts.
+const REF_STR = (w) => ({ tag: w.T.REF, inner: { tag: w.T.STRING } });
+const text = (rt, s) => rt.expose(rt.slice_ptr(rt.str_bytes(s)), 1);
+
+test("what an import borrows is not kept", () => {
+  const rt = loadBindgen().__rt, w = rt._wbg;
+  const read = w.compileDecoder(REF_STR(w));
+  for (let i = 0; i < 5000; i++) {
+    const s = `text ${i}`;
+    if (read(text(rt, s), s.length) !== s) assert.fail(s);
+  }
+  assert.ok(rt._exposed.size <= 1, `${rt._exposed.size}`);
+  // The same without the shortcut, for an option, and for numbers.
+  const bytes = { tag: w.T.REF, inner: { tag: w.T.SLICE, inner: { tag: w.T.U8 } } };
+  const mutable = { ...bytes, tag: w.T.REFMUT }, option = { tag: w.T.OPTIONAL, inner: REF_STR(w) };
+  for (const desc of [REF_STR(w), option]) {
+    for (const decode of [w.compileDecoder(desc), (p, n) => w.decodeFromWasm(desc, p, n, 0, 0)]) {
+      for (let i = 0; i < 10; i++) assert.equal(decode(text(rt, `again ${i}`), 7), `again ${i}`);
+      assert.ok(rt._exposed.size <= 1, `${desc.tag}: ${rt._exposed.size}`);
+    }
+  }
+  for (const desc of [bytes, mutable]) {
+    for (let i = 0; i < 10; i++) {
+      const buf = [i, 2, 3], back = [];
+      const view = w.decodeFromWasm(desc, rt.expose({ buf, off: 1 }, 1), 2, 0, 0, back);
+      assert.deepEqual([...view], [2, 3]);
+      view[0] = 9;
+      back.forEach((write) => write());
+      assert.deepEqual(buf, desc === mutable ? [i, 9, 3] : [i, 2, 3]);
+    }
+    assert.ok(rt._exposed.size <= 1, `${desc.tag}: ${rt._exposed.size}`);
+  }
+});
+
+test("what was exposed before an import borrows it stays that way", () => {
+  const rt = loadBindgen().__rt, w = rt._wbg;
+  const read = w.compileDecoder(REF_STR(w));
+  const buf = [..."abc"].map((c) => c.charCodeAt(0)), p = { buf, off: 0 };
+  const at = rt.expose(p, 1);
+  for (let i = 0; i < 3; i++) assert.equal(read(rt.expose(p, 1), 3), "abc");
+  rt.expose({ buf: [0], off: 0 }, 1);
+  same(rt.from_addr(at, 1), p);
+  // Both arguments may be the same pointer, which was exposed once.
+  const other = { buf: buf.slice(), off: 0 }, once = rt.expose(other, 1);
+  assert.equal(read(once, 3) + read(once, 3), "abcabc");
+  rt.expose({ buf: [0], off: 0 }, 1);
+  assert.equal(rt.from_addr(once, 1), once);
+  // An owned one is, until it is freed.
+  const owned = rt.expose(rt.alloc(3, 1), 1);
+  rt.from_addr(owned, 1).buf.splice(0, 3, ...buf);
+  assert.equal(w.decodeFromWasm({ tag: w.T.STRING }, owned, 3, 0, 0), "abc");
+  assert.equal(typeof rt.from_addr(owned, 1), "object");
+  rt.dealloc(owned, 3, 1);
+  assert.equal(rt.from_addr(owned, 1), owned);
+});
+
+test("the elements of a slice are what an import gets, whatever they are kept in", () => {
+  const rt = loadBindgen().__rt, w = rt._wbg, { T } = w;
+  const slice = (tag, elem) => ({ tag, inner: { tag: T.SLICE, inner: { tag: elem } } });
+  const read = (p, size, tag, elem, n, back) => w.decodeFromWasm(slice(tag, elem), rt.expose(p, size), n, 0, 0, back);
+  const cases = [
+    [T.I8, 1, [-1, 2, -3]], [T.U8, 1, [1, 200, 3]], [T.I16, 2, [-300, 2, 3]], [T.U16, 2, [60_000, 2, 3]],
+    [T.I32, 4, [-70_000, 2, 3]], [T.U32, 4, [4e9, 2, 3]], [T.F32, 4, [0.5, -1.5, 2]], [T.F64, 8, [0.1, 2, 1e300]],
+    [T.I64, 8, [-5n, 2n, 3n]], [T.U64, 8, [2n ** 63n, 2n, 3n]],
+  ];
+  for (const [elem, size, values] of cases) {
+    const buf = values.slice(), p = { buf, off: 1 };
+    assert.deepEqual([...read(p, size, T.REF, elem, 2)], values.slice(1));
+    assert.equal(read(p, size, T.REF, elem, 0).length, 0);
+    const back = [], view = read(p, size, T.REFMUT, elem, 2, back);
+    [view[0], view[1]] = [view[1], view[0]];
+    assert.deepEqual(buf, values);
+    back.forEach((write) => write());
+    assert.deepEqual(buf, [values[0], values[2], values[1]]);
+  }
+  // Numbers that are looked at as bytes, and that are written as such.
+  const floats = [0.5, 1.5, 2.5], bytes = rt.scale({ buf: floats, off: 1 }, 4, "f32");
+  const spelled = new Uint8Array(Float32Array.of(1.5, 2.5).buffer);
+  assert.deepEqual([...read(bytes, 1, T.REF, T.U8, 8)], [...spelled]);
+  const back = [], view = read(rt.offset(bytes, 4, 1), 1, T.REFMUT, T.U8, 4, back);
+  view.set(spelled.subarray(0, 4));
+  back.forEach((write) => write());
+  assert.deepEqual(floats, [0.5, 1.5, 1.5]);
+  // What is in such an array already is not copied for a call, only for somebody who gets to keep it.
+  const at = rt.lin_alloc(16, 8);
+  rt.F64.set([1.25, 2.5], at / 8);
+  const owned = { buf: Float64Array.of(0, 1.25, 2.5), off: 1 };
+  for (const [p, { buffer }] of [[at, rt.F64], [owned, owned.buf]]) {
+    for (const tag of [T.REF, T.REFMUT]) {
+      const view = read(p, 8, tag, T.F64, 2, []);
+      assert.equal(view.buffer, buffer);
+      assert.deepEqual([...view], [1.25, 2.5]);
+    }
+    const kept = w.decodeFromWasm({ tag: T.VECTOR, inner: { tag: T.F64 } }, rt.expose(p, 8), 2, 0, 0);
+    assert.notEqual(kept.buffer, buffer);
+    assert.deepEqual([...kept], [1.25, 2.5]);
+  }
+  // The same for an option, which may be nothing.
+  for (const inner of [{ tag: T.VECTOR, inner: { tag: T.F64 } }, slice(T.REF, T.F64)]) {
+    const option = { tag: T.OPTIONAL, inner };
+    for (const decode of [w.compileDecoder(option), (p, n) => w.decodeFromWasm(option, p, n, 0, 0)]) {
+      assert.deepEqual([...decode(rt.expose(owned, 8), 2)], [1.25, 2.5]);
+      assert.equal(decode(0, 0), undefined);
+    }
+  }
+});

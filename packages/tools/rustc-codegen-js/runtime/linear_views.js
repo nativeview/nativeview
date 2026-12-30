@@ -153,21 +153,11 @@
   // An array-like whose `i`-th element is the one at byte `i * size + phase`.
   const makeView = (codec, phase) => {
     const { size, get, set } = codec;
-    const indexOf = (k) => (typeof k === "string" ? Number(k) : NaN);
-    const view = new Proxy({}, {
-      get: (_t, k) => {
-        if (k === "length") return Math.floor((rt.U8.length - phase) / size);
-        const i = indexOf(k);
-        return Number.isInteger(i) ? get(i * size + phase) : undefined;
-      },
-      set: (_t, k, v) => {
-        const i = indexOf(k);
-        if (!Number.isInteger(i)) return false;
-        set(i * size + phase, v);
-        return true;
-      },
-      has: (_t, k) => k === "length" || Number.isInteger(indexOf(k)),
-    });
+    const view = rt._indexed(
+      () => Math.floor((rt.U8.length - phase) / size),
+      (i) => get(i * size + phase),
+      (i, v) => set(i * size + phase, v),
+    );
     rt._view_shapes.set(view, { size, phase });
     return view;
   };

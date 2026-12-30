@@ -7,7 +7,7 @@
   const w = globalThis.__rt._wbg;
   const {
     JSIDX_UNDEFINED, T, getObject, takeObject, addHeapObject,
-    readString, writeString, readBytes, wbgRt, exportedClasses,
+    readString, writeString, readBytes, lend, wbgRt, exportedClasses,
     captureDesc, drainDescBuf, pushDesc, parseDesc, parseFnDesc,
     decodeFromWasm, decodeRet, encodeToWasm, toWasmRet,
     needsWritebacks, compileDecoder, compileRetEncoder,
@@ -193,7 +193,7 @@
     }
     if (shim.startsWith("__wbg___wbindgen_throw_")) {
       return (ptr, len) => {
-        throw new Error(readString(ptr, len));
+        throw new Error(readString(lend(ptr), len));
       };
     }
     if (shim.startsWith("__wbg___wbindgen_rethrow_")) {
@@ -209,7 +209,7 @@
     }
     if (shim.startsWith("__wbg___wbindgen_copy_to_typed_array_")) {
       return (ptr, len, _a3, _a4, arrIdx) => {
-        new Uint8Array(getObject(arrIdx >>> 0).buffer).set(readBytes(ptr, len));
+        new Uint8Array(getObject(arrIdx >>> 0).buffer).set(readBytes(lend(ptr), len));
       };
     }
     if (shim.startsWith("__wbg__wbg_cb_unref_")) {

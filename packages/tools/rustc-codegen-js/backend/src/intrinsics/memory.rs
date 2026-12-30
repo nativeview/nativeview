@@ -115,23 +115,20 @@ impl<'tcx> Intrinsic<'_, 'tcx> {
     /// arithmetic and so would zombie the whole of `mem::swap`. Swapping the two values instead is
     /// both expressible and exactly what the intrinsic means.
     ///
-    /// An aggregate goes through `__rt.swap`, because which side has to be copied depends on the
-    /// two places: a reference to an aggregate is written by overwriting the object in place, and
-    /// an element or a field by storing the other object there.
-    ///
-    /// A scalar and an array are exchanged here. The saved value is *cloned* rather than aliased,
-    /// since an array is written element by element into the one that is there.
+    /// An aggregate or an array goes through `__rt.swap`, because which side has to be copied depends
+    /// on the two places: a reference to one is written by overwriting the object in place, and an
+    /// element or a field by storing the other object there. A scalar is exchanged here.
     pub(super) fn typed_swap(&self) -> Outcome {
         let tcx = self.fx.tcx;
         let pointee = self.type_at(0);
         let (x, y) = (self.arg(0), self.arg(1));
-        if ptr::stores_object(tcx, pointee) {
+        let is_array = matches!(value::peel_pattern(value::peel_transparent(tcx, pointee)).kind(), ty::Array(..));
+        if is_array || ptr::stores_object(tcx, pointee) {
             let mut args = vec![x, y];
             args.extend(self.fx.cgu.copy_fn(pointee));
             return Outcome::Done(vec![jsast::expr_stmt(jsast::rt_call("swap", args))]);
         }
-        let read = ptr::deref_read(self.fx, pointee, x.clone());
-        let saved = self.temp(self.fx.cgu.copy(pointee, read));
+        let saved = self.temp(ptr::deref_read(self.fx, pointee, x.clone()));
         let mut statements =
             ptr::deref_write(self.fx, pointee, x, ptr::deref_read(self.fx, pointee, y.clone()));
         statements.extend(ptr::deref_write(self.fx, pointee, y, saved));

@@ -96,7 +96,7 @@ fn can_init_aggregate_in_place(
 }
 
 pub(super) fn collect_proj_written_locals(ir_fn: &IrFn) -> Vec<bool> {
-    let mut flags = vec![false; ir_fn.locals.len()];
+    let mut flags: Vec<bool> = ir_fn.locals.iter().map(|local| local.keeps_object).collect();
     let mut mark = |place: &IrPlace| {
         if !place.projections.is_empty()
             && !matches!(place.projections.first(), Some(IrPlaceElem::Deref))
@@ -122,9 +122,11 @@ pub(super) fn js_local_init(cx: &LowerCx<'_>, idx: u32, proj_written: bool) -> O
     if cx.is_js_boxed(idx) {
         return Some(jsast::array(Vec::new()));
     }
-    if !proj_written {
-        return None;
-    }
+    if proj_written { empty_object(cx, idx) } else { None }
+}
+
+/// The object that a local is before anything was written into it, if it is one.
+pub(super) fn empty_object(cx: &LowerCx<'_>, idx: u32) -> Option<Expr> {
     let ty = cast::peel_transparent(cx.types, cx.local_info(idx).ty);
     let info = cx.types.get(ty)?;
     if !info.is_indirect_js {

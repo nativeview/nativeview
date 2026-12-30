@@ -193,6 +193,14 @@ impl<'a> LowerCx<'a> {
             && self.types.get(local.ty).is_some_and(|i| !i.is_indirect_js)
     }
 
+    /// Whether an assignment to `local` overwrites the object that it is.
+    pub(super) fn keeps_object(&self, idx: u32) -> bool {
+        self.local_info(idx).keeps_object
+            && !self.is_linear_local(idx)
+            && !self.is_js_boxed(idx)
+            && stmt::empty_object(self, idx).is_some()
+    }
+
     pub(super) fn type_size(&self, ty: TypeId) -> u32 {
         self.types.get(ty).map_or(0, |i| i.size)
     }

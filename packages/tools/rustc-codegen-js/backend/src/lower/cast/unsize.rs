@@ -139,9 +139,7 @@ pub(super) fn lower_unsize(
             let kind = cx.elem_kind(*elem).unwrap_or_else(|| jsast::string("u8"));
             jsast::rt_call("lin_slice", vec![raw_ptr, jsast::num(*len as f64), kind])
         } else {
-            let mut args = vec![raw_ptr, jsast::num(*len as f64)];
-            args.extend(cx.elem_kind(*elem));
-            jsast::rt_call("unwindow_slice", args)
+            super::array_call(cx, "unwindow_slice", vec![raw_ptr], *len, *elem)
         }
     } else if cx.types.get(to_p).is_some_and(|i| !i.is_sized)
         && let Some(len) = unsized_struct_array_tail_len(cx.types, from_p, to_p)

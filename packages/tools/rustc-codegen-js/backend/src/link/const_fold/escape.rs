@@ -343,7 +343,7 @@ fn derive_static_alias(
             }
         }
         IrRvalue::Cast {
-            kind: IrCastKind::PtrToPtr | IrCastKind::MutToConstPointer | IrCastKind::Transmute,
+            kind: IrCastKind::PtrToPtr | IrCastKind::MutToConstPointer | IrCastKind::Transmute | IrCastKind::Address,
             operand,
             ..
         } => op_static(operand),

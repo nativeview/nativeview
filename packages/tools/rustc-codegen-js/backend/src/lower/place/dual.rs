@@ -10,13 +10,19 @@ use super::super::LowerCx;
 use super::super::mem::store_discriminant;
 use super::{ResolvedPlace, resolve_place, write_place};
 
-pub(super) fn dual_write(ptr: Expr, value: Expr, lin: Vec<Stmt>) -> Stmt {
+/// Writes a value that is a JavaScript object if `is_object` says so, and then goes into the one that is
+/// there if somebody else has it (`__rt._put`).
+pub(super) fn dual_write(ptr: Expr, value: Expr, lin: Vec<Stmt>, is_object: bool) -> Stmt {
     let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
-    let slot = jsast::assign_stmt(
-        jsast::index(jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")),
-        value,
-    );
-    jsast::if_else(is_num, lin, vec![slot])
+    jsast::if_else(is_num, lin, vec![slot_write(ptr, value, is_object)])
+}
+
+fn slot_write(ptr: Expr, value: Expr, is_object: bool) -> Stmt {
+    if !is_object {
+        return jsast::assign_stmt(crate::ptr::slot_element(ptr), value);
+    }
+    let place = [jsast::member(ptr.clone(), "buf"), jsast::member(ptr, "off")];
+    jsast::expr_stmt(jsast::rt_call("_put", place.into_iter().chain([value]).collect()))
 }
 
 /// Writes a whole aggregate. An array may be a window over somebody else's elements, which are then
@@ -31,7 +37,7 @@ pub(super) fn dual_slot_write(ptr: Expr, value: Expr, lin: Vec<Stmt>, is_array: 
     let slot = if is_array {
         jsast::expr_stmt(jsast::rt_call("write_array", vec![ptr.clone(), value.clone()]))
     } else {
-        jsast::assign_stmt(crate::ptr::slot_element(ptr.clone()), value.clone())
+        slot_write(ptr.clone(), value.clone(), true)
     };
     let direct = jsast::expr_stmt(jsast::rt_call("overwrite", vec![ptr, value]));
     jsast::if_else(is_num, lin, vec![jsast::if_else(has_slot, vec![slot], vec![direct])])

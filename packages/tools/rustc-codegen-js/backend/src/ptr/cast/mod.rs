@@ -6,7 +6,7 @@ mod reproject;
 pub(crate) use fat::{build_fat, raw_to_ref, ref_to_raw, slice_helper};
 
 use super::*;
-use reproject::{apply, recast_sole_value, reproject, reshape_to_tail, wrap_sole_value};
+use reproject::{apply, elements, reproject, reshape_to_tail};
 
 /// `value as *const to_pointee`, where `value` points at `from_pointee`.
 ///
@@ -26,11 +26,12 @@ use reproject::{apply, recast_sole_value, reproject, reshape_to_tail, wrap_sole_
 /// | same size, same indirectness, no two structs with other names | identity |
 /// | element to array of elements | a [`window_slot`] |
 /// | array of elements to anything | `__rt.unwindow`, then the element's answer |
-/// | struct to what is at its start | reproject: `{ buf: p.buf[p.off], off: "<field>" }` |
+/// | struct to what is at its start | `__rt.field`: `{ buf: p.buf[p.off], off: "<field>" }` |
+/// | struct to the first of several in a row | `__rt.run`: a view of all that is there |
 /// | struct to one with the same fields up to its end | identity |
 /// | struct to one with its fields in the same places | `__rt.restruct`: the object under other names |
 /// | value to an aggregate of nothing else | `__rt.wrap`: such an aggregate, around that place |
-/// | size N to size 1 | a byte pointer into the same buffer |
+/// | size N to size 1 | `__rt.scale`: a byte pointer into the same buffer |
 /// | size 1 to size N | `__rt.unscale`: the element at that byte, or a view of the bytes there; a fresh heap block takes that type |
 /// | anything else | a zombie naming both types, recorded at the cast |
 ///
@@ -262,7 +263,7 @@ pub(super) fn cast_pointer_sized<'tcx>(
                 return value;
             }
             return match fx.cgu.reproject(from_element, to_element) {
-                Some(found) if found.path.is_empty() => apply(fx, found, value),
+                Some(found) if found.is_each() => apply(fx, found, to_element, value),
                 _ => unsupported(),
             };
         }
@@ -306,7 +307,7 @@ pub(super) fn cast_pointer_sized<'tcx>(
             scalar_cast(fx, value.clone(), (from, from_size), (element, element_size)).or_else(|| {
                 (from_size == 1 && !is_indirect(tcx, from))
                     .then(|| unscale(fx, value.clone(), from, (element_size, element)))
-            })
+            }).or_else(|| elements(fx, from, to, (element, width), &value))
         } else {
             None
         };
@@ -319,10 +320,9 @@ pub(super) fn cast_pointer_sized<'tcx>(
     // The other direction: a pointer to an array becomes a pointer to its first element, and only
     // the record knows whether that means stepping into the array it holds or keeping the window
     // it already is.
-    if let ty::Array(element, _) = from.kind() {
-        let mut args = vec![value];
-        args.extend(fx.cgu.elem_kind(element));
-        let unwindowed = jsast::rt_call("unwindow", args);
+    if let ty::Array(element, count) = from.kind() {
+        let width = count.try_to_target_usize(tcx).unwrap_or(0);
+        let unwindowed = array_call(fx, "unwindow", vec![value], width, element);
         return cast_pointer_at(fx, seed_from, element, to, unwindowed, depth + 1);
     }
 
@@ -333,10 +333,7 @@ pub(super) fn cast_pointer_sized<'tcx>(
     // A struct as what is at its start or as another struct over the same fields. Checked before the
     // same-size identity row so a same-size non-transparent wrapper around an aggregate reprojects
     // into its field instead of leaving the outer object in place.
-    if let Some(reprojected) = reproject(fx, from, to, &value)
-        .or_else(|| recast_sole_value(fx, from, to, &value))
-        .or_else(|| wrap_sole_value(fx, (from, from_size), to, &value))
-    {
+    if let Some(reprojected) = reproject(fx, from, to, &value) {
         return reprojected;
     }
 
@@ -379,6 +376,21 @@ pub(super) fn cast_pointer_sized<'tcx>(
     }
 
     unsupported()
+}
+
+/// A runtime call about the elements of an array: `args`, how many there are, their size, and their kind if
+/// they have one.
+pub(crate) fn array_call<'tcx>(
+    fx: &FnCx<'_, 'tcx>,
+    helper: &str,
+    mut args: Vec<Expr>,
+    width: u64,
+    element: Ty<'tcx>,
+) -> Expr {
+    let size = size_of(fx.tcx, element).unwrap_or(0);
+    args.extend([jsast::num(width as f64), jsast::num(size as f64)]);
+    args.extend(fx.cgu.elem_kind(element));
+    jsast::rt_call(helper, args)
 }
 
 /// [`recast`] between two types that both have an element kind.
@@ -443,7 +455,7 @@ pub(crate) fn unerase_array(value: Expr, len: u64, kind: Expr) -> Expr {
 /// The way back from [`erase`] to a pointer to a value of `size` bytes, which `__rt.thin` finds from
 /// what the pointer still says: a byte of it, the place it lives in, or the value itself. A struct
 /// has a `shape`, for a value that is the first field of what the pointer was taken from
-/// (`alloc_support::shape`), or `1` where it is known to be no field.
+/// (`alloc_support::shape`).
 pub(crate) fn thin(value: Expr, size: u64, shape: Option<Expr>, kind: Option<Expr>) -> Expr {
     let mut args = vec![value, jsast::num(size as f64)];
     if let Some(shape) = shape {
@@ -454,20 +466,28 @@ pub(crate) fn thin(value: Expr, size: u64, shape: Option<Expr>, kind: Option<Exp
     jsast::rt_call("thin", args)
 }
 
-/// `__rt.unscale`: a pointer to bytes, as a pointer to the `size`-byte `to` they hold. One that is no
-/// `*const u8` (a `*const c_void`) was never one to fresh memory, so it needs no zero to say what
-/// it looks for.
+/// What `__rt.unscale` is told to look for: what makes a zero of the type, or else the names it has. Bytes
+/// that are fresh memory have no names yet, and any other `u8`s are those of a struct of its size. So
+/// it only takes the names if the struct has one field, which is as large and starts there, too, or if
+/// the pointer is to something else than a `u8` (a `*const c_void`), which is never one to fresh memory.
+pub(crate) fn sought(zero: Expr, shape: Option<Expr>, is_byte: bool) -> Expr {
+    let is_sole = |shape: &Expr| matches!(shape, Expr::Object(names) if names.len() == 1);
+    match zero {
+        Expr::Null => shape.filter(|shape| !is_byte || is_sole(shape)).unwrap_or_else(jsast::null),
+        zero => zero,
+    }
+}
+
+/// `__rt.unscale`: a pointer to bytes, as a pointer to the `size`-byte `to` they hold.
 fn unscale<'tcx>(
     fx: &FnCx<'_, 'tcx>,
     value: Expr,
     from: Ty<'tcx>,
     (size, to): (u64, Ty<'tcx>),
 ) -> Expr {
-    let shape = || crate::alloc_support::shape(fx.cgu, to).unwrap_or_else(jsast::null);
-    let sought = match crate::alloc_support::zero_factory(fx.cgu, to) {
-        Expr::Null if from != fx.tcx.types.u8 => shape(),
-        zero => zero,
-    };
+    let zero = crate::alloc_support::zero_factory(fx.cgu, to);
+    let shape = crate::alloc_support::shape(fx.cgu, to);
+    let sought = sought(zero, shape, from == fx.tcx.types.u8);
     let mut args = vec![value, jsast::num(size as f64), sought];
     args.extend(fx.cgu.elem_kind(to));
     jsast::rt_call("unscale", args)

@@ -170,8 +170,8 @@ mod tests {
             arg_count: 1,
             tracks_caller: false,
             locals: vec![
-                IrLocal { name: "_0".into(), ty: i32_ty, is_param: false, bare_borrowed: false, spread_arity: None },
-                IrLocal { name: "flag".into(), ty: bool_ty, is_param: true, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "_0".into(), ty: i32_ty, is_param: false, bare_borrowed: false, keeps_object: false, spread_arity: None },
+                IrLocal { name: "flag".into(), ty: bool_ty, is_param: true, bare_borrowed: false, keeps_object: false, spread_arity: None },
             ],
             blocks: vec![
                 IrBlock {
@@ -242,10 +242,10 @@ mod tests {
             arg_count: 2,
             tracks_caller: false,
             locals: vec![
-                IrLocal { name: "_0".into(), ty: i32_ty, is_param: false, bare_borrowed: false, spread_arity: None },
-                IrLocal { name: "p".into(), ty: ptr_u8, is_param: true, bare_borrowed: false, spread_arity: None },
-                IrLocal { name: "n".into(), ty: u32_ty, is_param: true, bare_borrowed: false, spread_arity: None },
-                IrLocal { name: "q".into(), ty: ptr_u32, is_param: false, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "_0".into(), ty: i32_ty, is_param: false, bare_borrowed: false, keeps_object: false, spread_arity: None },
+                IrLocal { name: "p".into(), ty: ptr_u8, is_param: true, bare_borrowed: false, keeps_object: false, spread_arity: None },
+                IrLocal { name: "n".into(), ty: u32_ty, is_param: true, bare_borrowed: false, keeps_object: false, spread_arity: None },
+                IrLocal { name: "q".into(), ty: ptr_u32, is_param: false, bare_borrowed: false, keeps_object: false, spread_arity: None },
             ],
             blocks: vec![IrBlock {
                 stmts: vec![
@@ -282,9 +282,9 @@ mod tests {
             arg_count: 2,
             tracks_caller: false,
             locals: vec![
-                IrLocal { name: "_0".into(), ty: pair_ty, is_param: false, bare_borrowed: false, spread_arity: None },
-                IrLocal { name: "x".into(), ty: u32_ty, is_param: true, bare_borrowed: false, spread_arity: None },
-                IrLocal { name: "y".into(), ty: i32_ty, is_param: true, bare_borrowed: false, spread_arity: None },
+                IrLocal { name: "_0".into(), ty: pair_ty, is_param: false, bare_borrowed: false, keeps_object: false, spread_arity: None },
+                IrLocal { name: "x".into(), ty: u32_ty, is_param: true, bare_borrowed: false, keeps_object: false, spread_arity: None },
+                IrLocal { name: "y".into(), ty: i32_ty, is_param: true, bare_borrowed: false, keeps_object: false, spread_arity: None },
             ],
             blocks: vec![IrBlock {
                 stmts: vec![IrStmt::Assign {

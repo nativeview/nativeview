@@ -174,3 +174,80 @@ test("the time to find a block does not depend on how many are free", () => {
   const [few, many] = [cost(200), cost(20_000)];
   assert.ok(many < 8 * few + 20_000, `${few} µs with few blocks and ${many} µs with many`);
 });
+
+test("an address that is used again keeps no object of what was there", () => {
+  const rt = loadRuntime();
+  const old = { s: "old" };
+  const bytesAt = (addr) => {
+    const block = rt.alloc(8, 1);
+    block.buf.fill(7);
+    rt.to_linear(block, 1);
+    return rt.lin_addr({ buf: block.buf, off: addr });
+  };
+
+  // Freed, and allocated again.
+  const p = rt.lin_alloc(8, 4);
+  rt.lin_obj_set(p, old);
+  rt.lin_obj_set(p + 7, old);
+  rt.lin_dealloc(p, 8, 4);
+  assert.equal(rt.lin_alloc(8, 4), p);
+  assert.equal(rt.lin_obj_get(p), undefined);
+  assert.equal(rt.lin_obj_get(p + 7), undefined);
+  // What is made there is new.
+  rt.made(p).s = "new";
+  assert.equal(old.s, "old");
+  // The neighbours are not touched, and neither is the first byte after it.
+  const next = rt.lin_alloc(8, 4);
+  rt.lin_obj_set(next, old);
+  rt.lin_dealloc(p, 8, 4);
+  assert.equal(rt.lin_obj_get(next), old);
+
+  // A block whose bytes moved there shows them, and no object.
+  rt.lin_obj_set(next + 2, old);
+  rt.lin_dealloc(next, 8, 4);
+  const at = bytesAt(2);
+  assert.equal(at, next + 2);
+  assert.equal(rt.lin_obj_get(at), undefined);
+
+  // One that shrinks gives the rest away, and one that moves takes them along.
+  const q = rt.lin_alloc(16, 4);
+  rt.lin_obj_set(q, old);
+  rt.lin_obj_set(q + 12, old);
+  assert.equal(rt.lin_realloc(q, 16, 4, 8), q);
+  assert.equal(rt.lin_obj_get(q + 12), undefined);
+  assert.equal(rt.lin_obj_get(q), old);
+  rt.lin_alloc(8, 4);
+  rt.lin_alloc(8, 4);
+  const moved = rt.lin_realloc(q, 8, 4, 64);
+  assert.notEqual(moved, q);
+  assert.equal(rt.lin_obj_get(moved), old);
+  assert.equal(rt.lin_obj_get(q), undefined);
+
+  // Bytes that are written over one, by a copy or a fill, are all that is there.
+  const [from, to] = [rt.lin_alloc(16, 4), rt.lin_alloc(16, 4)];
+  rt.lin_obj_set(from + 4, old);
+  rt.lin_obj_set(to, old);
+  rt.lin_obj_set(to + 12, old);
+  rt.lin_copy(to, from, 12);
+  assert.deepEqual([0, 4, 12].map((i) => rt.lin_obj_get(to + i)), [undefined, old, old]);
+  rt.lin_copy(to + 4, to, 12);
+  assert.deepEqual([0, 4, 8, 12].map((i) => rt.lin_obj_get(to + i)), [undefined, undefined, old, undefined]);
+  rt.lin_write_bytes(to, 0, 16);
+  assert.equal(rt.lin_obj_get(to + 8), undefined);
+
+  // The stack is used again all the time.
+  const sp = rt.sp;
+  const local = rt.sp_alloc(8, 4);
+  rt.lin_obj_set(local, old);
+  rt.sp_restore(sp);
+  assert.equal(rt.sp_alloc(8, 4), local);
+  assert.equal(rt.lin_obj_get(local), undefined);
+
+  // A byte that replaces one in a block that moved.
+  const block = rt.alloc(4, 1);
+  block.buf[1] = old;
+  rt.to_linear(block, 1);
+  assert.equal(block.buf[1], old);
+  block.buf[1] = 5;
+  assert.equal(block.buf[1], 5);
+});

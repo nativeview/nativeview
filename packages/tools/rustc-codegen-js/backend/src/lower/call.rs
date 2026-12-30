@@ -316,6 +316,15 @@ fn lower_intrinsic(
                 let args = vec![dst, byte, bytes];
                 vec![jsast::expr_stmt(jsast::rt_call("lin_write_bytes", args))]
             } else {
+                // Arrays are filled by their elements, which know what any byte makes of them.
+                let (mut ty, mut dst, mut count) = (ty, dst, count);
+                while let Some(TypeKind::Array { elem, len }) =
+                    cx.types.get(super::cast::peel_transparent(cx.types, ty)).map(|info| &info.kind)
+                {
+                    dst = super::cast::array_call(cx, "unwindow", vec![dst], *len, *elem);
+                    count = jsast::binary(BinOp::Mul, count, jsast::num(*len as f64));
+                    ty = *elem;
+                }
                 let zero = super::consts::vec_zero_arg(cx.types, ty);
                 vec![crate::ptr::fill_call(dst, byte, count, zero, cx.elem_spec(ty))]
             })

@@ -18,7 +18,11 @@ pub(super) fn lower_operand(cx: &LowerCx<'_>, op: &IrOperand) -> (Vec<Stmt>, Exp
             let (pre, value) = read_place(cx, place);
             (pre, cx.copy(super::cfg::place_ty(cx, place), value))
         }
-        IrOperand::Move(place) => read_place(cx, place),
+        IrOperand::Move(place) => {
+            let (pre, value) = read_place(cx, place);
+            let is_kept = place.projections.is_empty() && cx.keeps_object(place.local);
+            (pre, if is_kept { jsast::rt_call("shallow_copy", vec![value]) } else { value })
+        }
         IrOperand::Const(konst) => {
             let mut zombies = cx.zombies.borrow_mut();
             let mut pool = cx.lin_statics.borrow_mut();

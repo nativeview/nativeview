@@ -61,35 +61,19 @@ globalThis.__rt._named = (p, op) => {
 // The dangling pointer
 // ---------------------------------------------------------------------------
 //
-// `NonNull::dangling()` is an alignment held as a bare number, which is what
-// `addr` reserves every address below 4096 for. That worked for as long as such
-// a pointer was only ever compared against null -- and it is not. A collection
-// that has never allocated holds one as its data pointer, so `Vec::new()`
-// followed by `for x in &v` builds a fat pointer out of it (`{ buf: p.buf,
-// off: p.off, len: 0 }` over a number) and gets `{ buf: undefined, off:
-// undefined }`. `slice::Iter` then offsets that by the length, producing the
-// poisoned `{ buf: undefined, off: NaN }` record `_named` refuses -- so
-// iterating an empty `Vec` threw, on a program that is perfectly sound Rust.
+// `NonNull::dangling()` is an alignment held as a bare number, which is what `addr` reserves every address
+// below 4096 for. A collection that has never allocated holds one as its data pointer, so `for x in &Vec::new()`
+// makes a slice of it, which needs a buffer. So it gets one the moment it is cast to elements: a FROZEN EMPTY
+// ARRAY, one per alignment.
 //
-// The fix is to give the dangling pointer a buffer of its own the moment it is
-// cast to elements, rather than to teach every consumer about numbers. It is a
-// FROZEN EMPTY ARRAY, one per alignment, so:
+//   * Two dangling pointers of the same alignment compare EQUAL (same buffer, same offset), which is what
+//     makes `iter.ptr === iter.end` terminate the loop on the first test.
+//   * The strict offset builds `{ buf: <that array>, off: 0 + n }`, so nothing downstream has to know.
+//   * `_named` keeps its job. The poisoned shape `{ buf: undefined, off: NaN }` can only be built by offsetting
+//     a real `without_provenance` address, which is the case Rust genuinely forbids.
 //
-//   * two dangling pointers of the same alignment compare EQUAL (same buffer,
-//     same offset), which is what makes `iter.ptr === iter.end` terminate the
-//     loop on the first test;
-//   * the strict offset builds `{ buf: <that array>, off: 0 + n }` rather than
-//     a poisoned record, so nothing downstream has to know;
-//   * `_named` keeps its job. The poisoned shape can still be built -- by
-//     offsetting a real `without_provenance` address, which is the case Rust
-//     genuinely forbids -- and that is now the ONLY way to build one, which is
-//     what makes the refusal mean something.
-//
-// A dangling pointer is not dereferenceable, and the empty array is why: there
-// is no element at any index. A program that reads one is already undefined
-// behaviour in Rust, and reads `undefined` here rather than throwing. That is
-// the one thing this trades away, and it is traded for `for x in v` over a
-// `Vec` that has never allocated, which is ordinary code.
+// There is no element at any index of it. A program that reads one is already undefined behaviour in Rust,
+// and reads `undefined` here rather than throwing.
 //
 // `0` is not converted: that is `null()`, and `is_null()` is `addr(p) === 0`.
 globalThis.__rt._dangling_bufs = new Map();
@@ -107,11 +91,17 @@ globalThis.__rt._dangling = (align) => {
   return { buf, off: 0 };
 };
 
-// `p as usize`: the synthetic address of a pointer, where `size` is the size of
-// the pointee in bytes. Every buffer is given a base of `4096 * n` the first
-// time it is asked about, kept in a WeakMap so that it never moves, and an
-// element at offset `off` sits at `base + off * size`. A recast is at a byte of
-// the values under it, and a number is an address already and comes back unchanged.
+// addr(p, size): the address of a pointer to something of `size` bytes, which is all that is asked of most
+// of them (`ptr.addr()`, `is_null`, a comparison). Whatever `p` points into has a range of addresses of its
+// own (`_addrs`) from the first time on, as large as it is, and an element at `off` is at `base + off *
+// size`. A recast is at a byte of the values under it, and a number is an address already.
+//
+// expose(p, size): `p as usize`, which is the same number, and `from_addr` brings the pointer back. So
+// nothing may happen to what it points into until that is freed, even if the number is all that is left of it.
+//
+// The range is given back when the memory is freed, or when the garbage collector takes the object. The bytes
+// of a string are never freed, so an address does not keep those: they are there until the call from
+// JavaScript returns, and longer if somebody else has them.
 //
 // The four properties this scheme exists for: a base is never zero, so
 // `is_null()` is false for every real pointer and true only for `null()`; a
@@ -120,89 +110,169 @@ globalThis.__rt._dangling = (align) => {
 // size, so alignment predicates answer correctly; and the low bits are
 // therefore determined by the element size, which is what `fmt::Arguments`
 // tests when it looks at `bits & 1`.
-globalThis.__rt._addrs = new WeakMap();
-globalThis.__rt._addrToBuf = new Map();
-globalThis.__rt._addrToSlot = new Map();
-globalThis.__rt._addrNext = 0;
 globalThis.__rt._ADDR_BASE = 0x40000000;
-globalThis.__rt.from_addr = (addr, size, kind) => {
-  if (typeof addr !== "number") return addr;
-  const a = addr >>> 0;
-  // A linear address is a pointer into real memory; below it are null and the danglings.
-  if (a < globalThis.__rt._ADDR_BASE) return kind === undefined || a < 4096 ? a : globalThis.__rt.lin_slot(a, kind);
-  const slot = globalThis.__rt._addrToSlot.get(a);
-  if (slot !== undefined) return slot;
-  const base = (a & ~4095) >>> 0;
-  const buf = globalThis.__rt._addrToBuf.get(base);
-  if (buf === undefined) return a;
-  const step = size > 0 ? size : 1;
-  return { buf, off: ((a - base) / step) | 0 };
-};
+globalThis.__rt._addrs = new WeakMap();
+globalThis.__rt._exposed = new Map();
+(() => {
+  const rt = globalThis.__rt;
+  const { _ADDR_BASE, _addrs, _exposed } = rt;
+  const END = 0x80000000, SMALLEST = 256;
+  let space;
+
+  // A range is `{ base, size, uses, buf, others }`. As long as it has `uses`, which is how often it was
+  // exposed, it is in `_exposed` under its base, and `buf` is what is there. `others` are the pointers
+  // into it that say more than an offset does, by their address.
+  const hide = (range) => {
+    _exposed.delete(range.base);
+    range.uses = 0;
+    range.buf = range.others = undefined;
+  };
+  const vacate = (range) => {
+    if (range === undefined || range.size === 0) return;
+    hide(range);
+    space.give(range.base, range.size);
+    range.size = 0;
+  };
+  const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(vacate) : undefined;
+
+  // The range for `buf`, whose elements are `size` bytes each. It is a power of two in size and starts at a
+  // multiple of that, which is how `rangeAt` finds it, and the address behind the last byte is in it.
+  const rangeFor = (buf, size) => {
+    const block = rt._blocks.get(buf);
+    const bytes = block?.bytes ?? buf.byteLength ?? (Array.isArray(buf) ? buf.length * size : size);
+    const room = 2 ** (32 - Math.clz32(Math.max(bytes, (block?.align ?? 1) - 1, SMALLEST - 1)));
+    space ??= rt._ranges(_ADDR_BASE, () => END, "addresses");
+    const range = { base: space.take(room, room), size: room, uses: 0, buf: undefined, others: undefined };
+    _addrs.set(buf, range);
+    gone?.register(buf, range);
+    return range;
+  };
+
+  // The exposed range that the address `a` is in.
+  const rangeAt = (a) => {
+    const range = _exposed.get(a);
+    if (range !== undefined || _exposed.size === 0) return range;
+    for (let size = SMALLEST; size < _ADDR_BASE; size *= 2) {
+      const range = _exposed.get(a - (a % size));
+      if (range !== undefined && a < range.base + range.size) return range;
+    }
+    return undefined;
+  };
+
+  const locate = (p, size, isExposed) => {
+    if (typeof p === "number") return p;
+    if (p === null || p === undefined) return 0;
+    if (typeof p === "function") return rt.handle_of(p);
+    if (typeof p === "string") p = rt.str_bytes(p);
+    if (typeof p !== "object") return 0;
+    const linear = rt.lin_addr(p);
+    if (linear >= 0) return linear;
+    // An object is where it was last seen, if that is an element of something.
+    const place = p.buf === undefined && !rt._isBuf(p) ? rt._boxes.get(p) : undefined;
+    if (typeof place?.off === "number") {
+      const stride = rt._stride(place) ?? (place.off === 0 ? 0 : undefined);
+      if (stride !== undefined) return locate(place, stride, isExposed);
+    }
+    if (rt._is_view(p)) {
+      const { buf, key, at, size: unit } = rt._place(p);
+      return locate({ buf, off: key ?? 0, es: unit }, unit, isExposed) + at;
+    }
+    const isField = typeof p.off === "string";
+    const owner = isField ? rt._boxes.get(p.buf) : rt._rc_of.get(p);
+    const block = owner && rt._blocks.get(owner.buf);
+    if (block?.dynOffset !== undefined && (!isField || p.off === block.dynKey)) {
+      return locate(owner, 1, isExposed) + block.dynOffset;
+    }
+    rt._named(p, "addr");
+    const buf = typeof p.buf === "object" && p.buf !== null ? p.buf : p;
+    // `es` is the element size a `*const ()` remembers (see `erase`): the caller that reaches here for an
+    // erased pointer knows only that the pointee is zero sized, and the offset is still counted in the
+    // elements it was erased from.
+    const unit = p.es ?? size;
+    const at = typeof p.off === "number" ? p.off * unit : 0;
+    // A dangling pointer keeps the alignment it was born as, which is the
+    // guarantee this whole scheme is built on: it is below 4096, so it never
+    // collides with a base. The buffer is recognised rather than a field on the
+    // record, because the strict offset and `__rt.offset` both rebuild the record
+    // and only the buffer survives both.
+    const align = rt._dangling_of.get(buf);
+    if (align !== undefined) return align + at;
+    // The bytes of a string that was read out of memory are where those are.
+    if (buf._origin !== undefined) return locate(buf._origin, 1, isExposed) + at;
+    const range = _addrs.get(buf) ?? rangeFor(buf, unit);
+    if (isExposed && range.size > 0 && range.uses++ === 0) {
+      range.buf = buf;
+      _exposed.set(range.base, range);
+      if (buf._strShared === true) keepString(range);
+    }
+    // A slot keyed by a property name (a field of an aggregate) has no address of
+    // its own, and reports the address of the object it is a field of.
+    return range.base + at;
+  };
+
+  // The strings that were exposed last. Most are for an import, which is done with them by the time that the
+  // others are let go.
+  const strings = [];
+  const keepString = (range) => {
+    if (gone === undefined || strings.push(range) < 64) return;
+    for (const range of strings) if (range.uses > 0) range.buf = new WeakRef(range.buf);
+    strings.length = 0;
+  };
+
+  // conceal(a): takes back one `expose` of a pointer to `a`.
+  const conceal = (a) => {
+    const range = rangeAt(a);
+    if (range !== undefined && --range.uses === 0) hide(range);
+  };
+
+  // _lend(a): `a`, which an import got as a part of a `&str` or a `&[T]`. That was exposed for the import, and
+  // nobody may use it once the call is over. By the next `expose`, all of its arguments were read.
+  const lent = [];
+  rt._lend = (a) => {
+    if (a >= _ADDR_BASE && a < END) lent.push(a);
+    return a;
+  };
+
+  rt.addr = (p, size) => locate(p, size, false);
+  rt.expose = (p, size) => {
+    while (lent.length > 0) conceal(lent.pop());
+    const a = locate(p, size, true);
+    if (a < _ADDR_BASE || a >= END || p.buf === undefined) return a;
+    if (typeof p.off === "string" || p.w !== undefined || rt._is_view(p)) {
+      const range = rangeAt(a);
+      if (range !== undefined) (range.others ??= new Map()).set(a, { p, size });
+    }
+    return a;
+  };
+
+  // from_addr(addr, size, kind): the pointer to something of `size` bytes at an exposed address. A linear
+  // address is a pointer into real memory; below it are null and the danglings.
+  rt.from_addr = (addr, size, kind) => {
+    if (typeof addr !== "number") return addr;
+    const a = addr >>> 0;
+    if (a < _ADDR_BASE) return kind === undefined || a < 4096 ? a : rt.lin_slot(a, kind);
+    const range = rangeAt(a);
+    const buf = range?.buf instanceof WeakRef ? range.buf.deref() : range?.buf;
+    if (buf === undefined) return a;
+    const other = range.others?.get(a);
+    if (other !== undefined && (other.size === size || typeof other.p.off === "string")) return other.p;
+    return { buf, off: ((a - range.base) / (size > 0 ? size : 1)) | 0 };
+  };
+
+  // _vacate(buf): what is done with the address of memory that is freed. A pointer to it is where it was.
+  rt._vacate = (buf) => vacate(_addrs.get(buf));
+
+  // _grown(buf, bytes): the same for a block that got larger, unless it still has enough room. It is
+  // somewhere else from now on, which is what a reallocation may do.
+  rt._grown = (buf, bytes) => {
+    const range = _addrs.get(buf);
+    if (range === undefined || bytes < range.size) return;
+    vacate(range);
+    _addrs.delete(buf);
+  };
+})();
 // The size of what the pointer `place` counts in, if it is known.
 globalThis.__rt._stride = (place) => place.es ?? globalThis.__rt._blocks.get(place.buf)?.es;
-globalThis.__rt.addr = (p, size) => {
-  if (typeof p === "number") return p;
-  if (p === null || p === undefined) return 0;
-  if (typeof p === "function") return globalThis.__rt.handle_of(p);
-  if (typeof p === "string") p = globalThis.__rt.str_bytes(p);
-  if (typeof p !== "object") return 0;
-  const linear = globalThis.__rt.lin_addr(p);
-  if (linear >= 0) return linear;
-  // An object is where it was last seen, if that is an element of something.
-  const place = p.buf === undefined && !globalThis.__rt._isBuf(p) ? globalThis.__rt._boxes.get(p) : undefined;
-  if (typeof place?.off === "number") {
-    const stride = globalThis.__rt._stride(place) ?? (place.off === 0 ? 0 : undefined);
-    if (stride !== undefined) return globalThis.__rt.addr(place, stride);
-  }
-  if (globalThis.__rt._is_view(p)) {
-    const { buf, key, at } = globalThis.__rt._place(p);
-    return globalThis.__rt.addr({ buf, off: key ?? 0 }, 1) + at;
-  }
-  const field = typeof p.off === "string";
-  const owner = field ? globalThis.__rt._boxes.get(p.buf) : globalThis.__rt._rc_of.get(p);
-  const block = owner && globalThis.__rt._blocks.get(owner.buf);
-  if (block?.dynOffset !== undefined && (!field || p.off === block.dynKey)) {
-    return globalThis.__rt.addr(owner, 1) + block.dynOffset;
-  }
-  const cmeta = globalThis.__rt._chunk_meta && globalThis.__rt._chunk_meta.get(p.buf);
-  if (cmeta !== undefined) {
-    return globalThis.__rt.addr(
-      { buf: cmeta.buf, off: cmeta.off + (p.off | 0) * cmeta.w },
-      cmeta.w > 0 ? size / cmeta.w : size,
-    );
-  }
-  const flat = globalThis.__rt._flat_of.get(p.buf);
-  if (flat !== undefined) return globalThis.__rt.addr({ buf: flat.buf, off: p.off / flat.w }, size * flat.w);
-  globalThis.__rt._named(p, "addr");
-  const key = typeof p.buf === "object" && p.buf !== null ? p.buf : p;
-  // A dangling pointer keeps the alignment it was born as, which is the
-  // guarantee this whole scheme is built on: it is below 4096, so it never
-  // collides with a base. The buffer is recognised rather than a field on the
-  // record, because the strict offset and `__rt.offset` both rebuild the record
-  // and only the buffer survives both.
-  const align = globalThis.__rt._dangling_of.get(key);
-  if (align !== undefined) {
-    const at = typeof p.off === "number" ? p.off : 0;
-    return align + at * (p.es === undefined ? size : p.es);
-  }
-  let base = globalThis.__rt._addrs.get(key);
-  if (base === undefined) {
-    base = (globalThis.__rt._ADDR_BASE + 4096 * ++globalThis.__rt._addrNext) >>> 0;
-    globalThis.__rt._addrs.set(key, base);
-    globalThis.__rt._addrToBuf.set(base, key);
-  }
-  // A slot keyed by a property name (a field of an aggregate) has no address of
-  // its own, and reports the address of the object it is a field of.
-  if (typeof p.off === "string") {
-    globalThis.__rt._addrToSlot.set(base, { buf: key, off: p.off });
-    return base;
-  }
-  const off = typeof p.off === "number" ? p.off : 0;
-  // `es` is the element size a `*const ()` remembers (see `erase`): the caller
-  // that reaches here for an erased pointer knows only that the pointee is zero
-  // sized, and the offset is still counted in the elements it was erased from.
-  return base + off * (p.es === undefined ? size : p.es);
-};
 
 // offset_from(a, b): how many elements `a` is past `b`, for an *aggregate*
 // pointee. The thin case is `a.off - b.off` and the backend emits it inline;
@@ -221,7 +291,9 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
       && !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== globalThis.__rt.U8) {
     return a.off - b.off;
   }
-  if (_is_view(a) || _is_view(b)) return ((addr(a, size) - addr(b, size)) / size) | 0;
+  if (_is_view(a) || _is_view(b) || a?.buf?._origin !== undefined || b?.buf?._origin !== undefined) {
+    return ((addr(a, size) - addr(b, size)) / size) | 0;
+  }
   const x = globalThis.__rt.lin_addr(a);
   const y = globalThis.__rt.lin_addr(b);
   if (x >= 0 && y >= 0) return ((x - y) / size) | 0;
@@ -256,18 +328,11 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const { _is_byte_slot, _is_view, _place } = globalThis.__rt;
+    const { _home, _is_byte_slot, _is_view } = globalThis.__rt;
     if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined) return a.off === b.off;
-    const x = _is_view(a) ? _place(a) : undefined;
-    const y = _is_view(b) ? _place(b) : undefined;
-    if (x !== undefined || y !== undefined) {
-      const l = x ?? _place(a, y.size);
-      const r = y ?? _place(b, x.size);
-      if (l.buf === r.buf && l.key === r.key && l.at === r.at) return true;
-      // The first byte of a struct is also a field of it, or of a struct in there.
-      const [of, field] = l.first !== undefined ? [l, b] : [r, a];
-      const first = of.first && globalThis.__rt._byte_at(of);
-      return first !== undefined && first.buf === field.buf && first.off === field.off;
+    if (_is_view(a) || _is_view(b)) {
+      const [x, y] = [_home(a), _home(b)];
+      if (x.buf === y.buf && x.buf !== undefined && x.off === y.off && x.rest === y.rest) return true;
     }
   }
   const x = globalThis.__rt.lin_addr(a);
@@ -279,7 +344,8 @@ globalThis.__rt.ptr_eq = (a, b) => {
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   globalThis.__rt._named(a, "ptr_eq");
   globalThis.__rt._named(b, "ptr_eq");
-  return false;
+  const isCopy = a.buf?._origin !== undefined || b.buf?._origin !== undefined;
+  return isCopy && globalThis.__rt.addr(a, 1) === globalThis.__rt.addr(b, 1);
 };
 
 // `<`, `<=`, `>`, `>=` and `Ord` on two pointers, as -1, 0 or 1. Two slots into
@@ -394,14 +460,14 @@ globalThis.__rt.slice = (data, meta, kind, elemOff, byteOff) => {
     return { buf: data, off: elemOff | 0, len: meta };
   }
   if (globalThis.__rt._is_byte_slot(data)) {
-    return data.first === undefined ? globalThis.__rt._snapshot(data, meta) : { buf: data.buf, off: data.off, len: meta };
+    return globalThis.__rt._snapshot(data, meta);
   }
   return { buf: data.buf, off: (data.off | 0) + (elemOff | 0), len: meta };
 };
 
 // slice_mut(data, meta, kind): [`slice`] for elements that are written through it.
 globalThis.__rt.slice_mut = (data, meta, kind) =>
-  globalThis.__rt._is_byte_slot(data) && data.k !== undefined
+  globalThis.__rt._is_byte_slot(data) && (data.of.kind ?? data.of.leaves) !== undefined
     ? { buf: data.buf, off: data.off, len: meta }
     : globalThis.__rt.slice(data, meta, kind);
 
@@ -497,14 +563,17 @@ globalThis.__rt.erase = (p, size, kind) => {
 // bytes, or to an array of them, without a mark. There is no kind for an aggregate, or for what was
 // behind a `*const dyn`.
 globalThis.__rt._unerase = (p, to) => {
-  const { _erased, _fit, _isBuf, _like, box, unwindow } = globalThis.__rt;
+  const { _erased, _fit, _isBuf, _like, box, elem_codec, unwindow } = globalThis.__rt;
   if (!_isBuf(p) && p.buf === undefined && p.ptr === undefined) {
     return { p: _fit(box(p), _like(to)) ?? p, kind: undefined };
   }
   if (!_isBuf(p)) return { p, kind: p.k ?? (p.es === undefined && p.w === undefined ? "u8" : undefined) };
-  let first = { buf: p, off: 0 };
-  while (_isBuf(first.buf[first.off])) first = unwindow(first);
-  return { p: first, kind: _erased.has(p) ? _erased.get(p) : "u8" };
+  const kind = _erased.has(p) ? _erased.get(p) : "u8";
+  const widths = [];
+  for (let row = p[0]; _isBuf(row); row = row[0]) widths.push(row.length);
+  let size = widths.reduce((size, width) => size * width, kind === undefined ? 1 : elem_codec(kind).size);
+  const into = (first, width) => unwindow(first, width, (size /= width));
+  return { p: widths.reduce(into, { buf: p, off: 0 }), kind };
 };
 
 // thin(p, size, shape, kind): the pointer `from_raw_parts` answers with when the metadata is
@@ -526,24 +595,15 @@ globalThis.__rt.thin = (p, size, shape, kind) => {
   if (p === null || typeof p !== "object" || size === 0) return p;
   // A byte pointer: key it back. No zero factory: it is never a fresh block, so no
   // retype can happen here and there is nothing to fill.
-  const like = typeof shape === "object" ? shape : null;
+  const like = shape ?? null;
   if (globalThis.__rt._is_recast(p)) return globalThis.__rt.unscale(p, size, like, kind);
   // Already a slot -- including the provenance-less record `_named` reports on,
   // which stays as it is so that the operation that cannot answer says so.
   // A fresh byte-granular heap block from `Global::allocate` + `with_metadata_of`
-  // (e.g. `Arc::allocate_for_layout`) is retyped here, and sized struct slots get
-  // `{}` so immediate field writes (`(*inner).strong = ...`) land in an object.
+  // (e.g. `Arc::allocate_for_layout`) is retyped here.
   if ("buf" in p) {
     const block = globalThis.__rt._heap_block(p.buf);
-    if (block !== undefined && block.fresh && size > 0) {
-      const q = globalThis.__rt._retype(p, block, size, null);
-      if (shape !== undefined && !block.zeroed) {
-        for (let i = 0; i < q.buf.length; i++) {
-          if (q.buf[i] === undefined) q.buf[i] = {};
-        }
-      }
-      return q;
-    }
+    if (block?.fresh) return globalThis.__rt._retype(p, block, size, null);
   }
   // A bare aggregate: the reference form, whose raw pointer is its box.
   const { _fit, box } = globalThis.__rt;

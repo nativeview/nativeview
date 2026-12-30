@@ -2,7 +2,7 @@
 
 mod term;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
@@ -25,7 +25,7 @@ use term::{unsize_vtable_name};
 /// Extracts a serializable [`IrFn`] from a monomorphized `Instance`.
 pub(crate) fn extract_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> IrFn {
     let tcx = cgu.tcx;
-    let mir = tcx.instance_mir(instance.def);
+    let mir = crate::body::retype::body_of(tcx, instance);
     let uses = Uses::of(tcx, instance, mir);
     let names = LocalNames::new(mir, cgu.opts.names);
 
@@ -51,6 +51,7 @@ pub(crate) fn extract_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> I
                 is_param,
                 spread_arity,
                 bare_borrowed: uses.bare_borrowed(local),
+                keeps_object: uses.keeps_object(local),
             }
         })
         .collect();
@@ -76,6 +77,7 @@ pub(crate) fn extract_fn<'tcx>(cgu: &CguCx<'tcx>, instance: Instance<'tcx>) -> I
         first_added,
         added: RefCell::default(),
         copied_strs: RefCell::default(),
+        source: Cell::new(mir::SourceInfo::outermost(mir.span)),
     };
     let mut blocks: Vec<IrBlock> = live_bbs.into_iter().map(|bb| cx.extract_block(bb)).collect();
     blocks.append(&mut cx.added.borrow_mut());
@@ -111,6 +113,8 @@ pub(super) struct ExtractCx<'a, 'tcx> {
     added: RefCell<Vec<IrBlock>>,
     /// The locals [`Uses::writes_str`] is about that the statement being extracted copies.
     copied_strs: RefCell<Vec<mir::Local>>,
+    /// Where that statement is from.
+    source: Cell<mir::SourceInfo>,
 }
 
 impl<'tcx> ExtractCx<'_, 'tcx> {
@@ -157,6 +161,7 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
         let data = &self.mir.basic_blocks[bb];
         let mut stmts = Vec::with_capacity(data.statements.len());
         for stmt in &data.statements {
+            self.source.set(stmt.source_info);
             if let Some(loc) = crate::names::location_of(self.tcx, stmt.source_info.span) {
                 stmts.push(IrStmt::Loc(loc));
             }
@@ -381,6 +386,12 @@ impl<'tcx> ExtractCx<'_, 'tcx> {
             CastKind::PtrToPtr => IrCastKind::PtrToPtr,
             CastKind::PointerExposeProvenance => IrCastKind::PointerExposeProvenance,
             CastKind::PointerWithExposedProvenance => IrCastKind::PointerWithExposedProvenance,
+            CastKind::Transmute
+                if value::peel_transparent(self.tcx, from_ty).builtin_deref(true).is_some()
+                    && crate::ptr::is_mere_address(self.tcx, self.instance, self.mir, self.source.get(), to_ty) =>
+            {
+                IrCastKind::Address
+            }
             CastKind::Transmute | CastKind::BoxDerefTransmute => IrCastKind::Transmute,
             CastKind::PointerCoercion(coercion, _) => match coercion {
                 PointerCoercion::ReifyFnPointer(_) => match from_ty.kind() {

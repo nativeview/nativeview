@@ -439,7 +439,7 @@ test("chunk_slice Object-model chunk views support aliasing, overwrite, copy iso
   const rt = loadRuntime();
   const flat = [10, 20, 30, 40, 50, 60, 70];
   const win = { buf: flat, off: 1, w: 2 };
-  const chunks = rt.chunk_slice(win, 3, 2);
+  const chunks = rt.chunk_slice(win, 3, 2, 4);
   assert.equal(chunks.len, 3);
   assert.equal(chunks.off, 0);
   // Read through chunk view
@@ -464,7 +464,7 @@ test("chunk_slice Object-model chunk views support aliasing, overwrite, copy iso
   assert.equal(flat[5], 61);
   assert.equal(flat[6], 71);
   // unwindow restores original flat buffer + offset (as_flattened)
-  const unwound = rt.unwindow({ buf: chunks.buf, off: 1 });
+  const unwound = rt.unwindow({ buf: chunks.buf, off: 1 }, 2, 4);
   assert.equal(unwound.buf, flat);
   assert.equal(unwound.off, 3);
   // Synthetic address matches flat pointer at same element
