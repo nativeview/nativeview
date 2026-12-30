@@ -154,7 +154,7 @@ impl DevToolsState {
             .or_else(|| snap.nodes.first().map(|n| n.node_id.raw()));
         self.tree.set(Some(snap));
         if let Some(fid) = focused {
-            self.expand_ancestors(fid);
+            self.prepare_tree_reveal(fid);
             let _ = self.request(&DevToolsRequest::SetOverlay {
                 flags: None,
                 selected: Some(Some(fid)),

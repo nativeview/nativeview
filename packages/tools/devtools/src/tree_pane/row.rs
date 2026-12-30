@@ -58,7 +58,10 @@ pub(super) fn tree_row_view(
     let expanded =
         move || !query.with(|q| q.trim().is_empty()) || !collapsed.with(|set| set.contains(&nid));
 
+    let rows = state.rows;
+    rows.track(nid);
     let row_node = Node::new()
+        .on_resize(move |cx| rows.measure(nid, cx.event().height()))
         .debug_id(format!("nv-dt-row-{nid}"))
         .test_id(format!("nv-dt-row-{nid}"))
         .aria(

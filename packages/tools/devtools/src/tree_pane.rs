@@ -1,10 +1,11 @@
 //! Searchable Elements & `#[component]` tree pane with collapsible subtrees, live hover sync,
 //! and bottom component/source breadcrumb bar.
 
+mod layout;
 mod navigation;
 mod row;
 
-use std::collections::{BTreeMap, BTreeSet};
+pub(crate) use layout::TreeRows;
 
 use nativeview_abi::{FlexAlign, FlexJustify, InteractionEvent};
 use nativeview_engine::devtools::{SourcePlace, TreeNodeInfo};
@@ -25,64 +26,6 @@ use row::tree_row_view;
 const TREE_GUTTER: f32 = 4.;
 /// Reserve a second gutter underneath revealed rows for overlay scrollbars.
 const TREE_BOTTOM: f32 = TREE_GUTTER * 2.;
-
-impl DevToolsState {
-    /// Computes visible tree rows honoring `search_query` (retaining ancestors of matches) and
-    /// `collapsed` subtrees.
-    pub fn visible_tree_rows(&self) -> Vec<TreeNodeInfo> {
-        let Some(tree) = self.tree.get() else {
-            return Vec::new();
-        };
-        let query = self.search_query.get();
-        let needle = query.trim();
-        let collapsed = self.collapsed.get();
-
-        if needle.is_empty() {
-            let mut out = Vec::with_capacity(tree.nodes.len());
-            let mut skip_depth: Option<u16> = None;
-            for node in tree.nodes {
-                if let Some(sd) = skip_depth {
-                    if node.depth > sd {
-                        continue;
-                    }
-                    skip_depth = None;
-                }
-                if node.child_count > 0 && collapsed.contains(&node.node_id.raw()) {
-                    skip_depth = Some(node.depth);
-                }
-                out.push(node);
-            }
-            return out;
-        }
-
-        let parent_map: BTreeMap<u32, u32> = tree
-            .nodes
-            .iter()
-            .map(|n| (n.node_id.raw(), n.parent_id.raw()))
-            .collect();
-        let mut keep = BTreeSet::new();
-        for node in &tree.nodes {
-            if matches_query(node, needle) {
-                keep.insert(node.node_id.raw());
-                let mut cur = node.node_id.raw();
-                for _ in 0..128 {
-                    let Some(&p) = parent_map.get(&cur) else {
-                        break;
-                    };
-                    if p == 0 || p == cur {
-                        break;
-                    }
-                    keep.insert(p);
-                    cur = p;
-                }
-            }
-        }
-        tree.nodes
-            .into_iter()
-            .filter(|n| keep.contains(&n.node_id.raw()))
-            .collect()
-    }
-}
 
 /// Whether `n` matches the tree search `needle` (`#<node id>`, or any of its table, component,
 /// test id, text preview, or source file containing `needle` ignoring ASCII case).
@@ -146,11 +89,10 @@ pub(crate) fn tree_pane_view(
 
     let list = use_node_ref();
     let viewport = use_node_rect(list);
-    let column = use_node_ref();
-    let content = use_node_rect(column);
-    let visible = LocalSignal::new(Vec::new());
+    let rows = state.rows;
+    let visible = rows.rendered;
     let was_filtered = std::cell::Cell::new(false);
-    let reveal = navigation::reveal_selection(&state, viewport, content, visible);
+    let reveal = navigation::reveal_selection(&state, viewport);
 
     let selected = state.selected_id;
     let s_dock = state.clone();
@@ -172,9 +114,14 @@ pub(crate) fn tree_pane_view(
             if horizontal {
                 base.flex_grow(46.0).height_pct(100.0)
             } else {
-                // Reserve the fixed search, actions and breadcrumb area before
-                // dividing the remaining space between rows and inspector.
-                base.flex_grow(62.).flex_basis_px(100.).width_pct(100.)
+                // Base the stacked tree on the dock itself. A toolbar reflow
+                // must never take space back from the rows as the dock grows.
+                let height = s_dock.source.structure.root_size.get().1;
+                if height > 0. {
+                    base.flex_basis_px(height * 0.55).width_pct(100.)
+                } else {
+                    base.flex_grow(62.).flex_basis_px(100.).width_pct(100.)
+                }
             }
         })
         .on_layout(move |cx| {
@@ -188,7 +135,7 @@ pub(crate) fn tree_pane_view(
                     let p = pal();
                     TypedStyle::new()
                         .flex_shrink(0.0)
-                        .padding_xy(8.0, 6.0)
+                        .padding_xy(8.0, 4.0)
                         .border_width(1.0)
                         .border_color(p.border)
                         .bg(p.bg_subtle)
@@ -225,7 +172,11 @@ pub(crate) fn tree_pane_view(
                         .label("View tree")
                         .active_descendant(move || {
                             let id = selected.get()?;
-                            visible.with(|ids| ids.contains(&id).then(|| format!("nv-dt-row-{id}")))
+                            visible.with(|ids| {
+                                ids.iter()
+                                    .any(|r| r.id == id)
+                                    .then(|| format!("nv-dt-row-{id}"))
+                            })
                         }),
                 )
                 .node_ref(list)
@@ -286,7 +237,7 @@ pub(crate) fn tree_pane_view(
                         if ev.is_composing() || ev.alt() || ev.has_primary_modifier() {
                             return;
                         }
-                        if s_nav.navigate_tree(ev.key(), viewport, visible) {
+                        if s_nav.navigate_tree(ev.key(), viewport) {
                             cx.prevent_default();
                         }
                     }
@@ -295,19 +246,21 @@ pub(crate) fn tree_pane_view(
                 // real content extent. Short rows still fill the pane and share its scroll offset.
                 .child(
                     Node::new()
-                        .node_ref(column)
+                        .on_layout(move |cx| {
+                            let ev = cx.event();
+                            rows.column.set_if_changed((ev.y(), ev.height()));
+                        })
                         .style(
                             TypedStyle::new()
                                 .flex_col()
                                 .flex_shrink(0.0)
                                 .min_width_pct(100.0)
-                                .gap(1.0),
+                                .gap(layout::ROW_GAP),
                         )
                         .child(For::new(
                             move || {
                                 let rows = display_rows(&s_rows, deepest);
-                                visible
-                                    .set_if_changed(rows.iter().map(|r| r.node_id.raw()).collect());
+                                visible.set_if_changed(s_rows.rows.order.get());
                                 let filtered = s_rows.search_query.with(|q| !q.trim().is_empty());
                                 if was_filtered.replace(filtered)
                                     && !filtered

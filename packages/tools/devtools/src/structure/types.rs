@@ -1,6 +1,6 @@
 //! Data types and reactive signal container for Elements tree structural editing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use nativeview_engine::devtools::{ComponentCatalogEntry, SourcePlace, SourcePlacement};
@@ -165,8 +165,6 @@ pub(crate) struct StructureUiState {
     pub(crate) pending_focus: LocalSignal<Option<PendingFocus>>,
     pub(crate) verifying: LocalSignal<bool>,
     pub(crate) rollback_banner: LocalSignal<Option<String>>,
-    /// Per-row pre-scroll `(top_y, height)` in logical px.
-    pub(crate) row_rects: LocalSignal<BTreeMap<u32, (f32, f32)>>,
     pub(crate) tree_scroll_top: LocalSignal<f32>,
     pub(crate) pane_width: LocalSignal<f32>,
     pub(crate) pane_height: LocalSignal<f32>,
@@ -191,7 +189,6 @@ impl StructureUiState {
             pending_focus: LocalSignal::new(None),
             verifying: LocalSignal::new(false),
             rollback_banner: LocalSignal::new(None),
-            row_rects: LocalSignal::new(BTreeMap::new()),
             tree_scroll_top: LocalSignal::new(0.0),
             pane_width: LocalSignal::new(0.0),
             pane_height: LocalSignal::new(0.0),

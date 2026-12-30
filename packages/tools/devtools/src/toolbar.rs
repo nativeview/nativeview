@@ -87,20 +87,17 @@ fn group(compact: Memo<bool>, gap: f32) -> Node {
     })
 }
 
-/// Budget one band per group at the normal right-dock width. A stacked
-/// inspector needs two panes of vertical budget, a side-by-side split one.
+/// Keep the bottom split on a single scrolling line. A right dock can
+/// wrap once it has room for both panes plus the control groups. Budget
+/// two lines each for tabs and overlay/history and one for host controls
+/// at the default width, scaling for narrow panels and host dividers.
 fn compact_toolbar(width: f32, height: f32, dock: DevToolsDockMode) -> bool {
-    if width <= 0. || height <= 0. {
+    if dock != DevToolsDockMode::Right || width <= 0. {
         return true;
     }
-    let panes = if dock == DevToolsDockMode::Right {
-        2.
-    } else {
-        1.
-    };
-    let bands = (3. * crate::DEFAULT_DOCK_RIGHT_WIDTH / width).ceil();
+    let bands = (5. * crate::DEFAULT_DOCK_RIGHT_WIDTH / width).ceil();
     let band_height = 24. + 2. * RING_SPACE;
-    height < panes * crate::MIN_PANEL_EXTENT + bands * band_height
+    height < 2. * crate::MIN_PANEL_EXTENT + bands * band_height
 }
 
 fn chip_style(p: DevToolsPalette, active: bool, errors: bool, warnings: bool) -> TypedStyle {
@@ -275,20 +272,17 @@ pub(crate) fn toolbar_view(
     let s_theme_lbl = state.clone();
     let s_close = state.clone();
 
-    strip(move || compact.get())
-        .test_id("nv-devtools-toolbar")
+    let controls = strip(move || compact.get())
         .with(reveal.container())
         .on_layout(move |_| untrack(reveal_active))
         .style(move || {
-            let p = pal();
             group_style(compact.get())
+                .flex_grow(1.)
+                .flex_shrink(1.)
+                .flex_basis_px(0.)
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::SpaceBetween)
                 .column_gap(4.)
-                .padding_xy(4., 2.)
-                .bg(p.bg_subtle)
-                .border_width(1.0)
-                .border_color(p.border)
         })
         .child(
             Node::new()
@@ -436,7 +430,7 @@ pub(crate) fn toolbar_view(
                     move || s_refresh.refresh(),
                 )),
         )
-        // Right group: Dock mode (Right / Bottom / Pop out) + Theme + Close
+        // Dock mode and theme scroll with the other controls.
         .child(
             group(compact, 3.)
                 .child(chip_button(
@@ -490,18 +484,33 @@ pub(crate) fn toolbar_view(
                             "Dark"
                         }
                     })),
-                )
-                .child(Show::new(s_close.has_close_callback(), move || {
-                    let s_c = s_close.clone();
-                    pressable(
-                        Node::new()
-                            .test_id("nv-dt-close")
-                            .style(move || chip_style(pal(), false, false, false)),
-                        AriaRole::Button,
-                        "Close DevTools",
-                        move || s_c.close(),
-                    )
-                    .child(Text("×"))
-                })),
-        )
+                ),
+        );
+
+    Node::new()
+        .test_id("nv-devtools-toolbar")
+        .style(move || {
+            let p = pal();
+            TypedStyle::new()
+                .flex_row()
+                .flex_shrink(0.)
+                .min_width_px(0.)
+                .align_items(FlexAlign::FlexStart)
+                .bg(p.bg_subtle)
+                .border_width(1.)
+                .border_color(p.border)
+        })
+        .child(controls)
+        .child(Show::new(s_close.has_close_callback(), move || {
+            let s_c = s_close.clone();
+            pressable(
+                Node::new()
+                    .test_id("nv-dt-close")
+                    .style(move || chip_style(pal(), false, false, false).margin(RING_SPACE)),
+                AriaRole::Button,
+                "Close DevTools",
+                move || s_c.close(),
+            )
+            .child(Text("×"))
+        }))
 }

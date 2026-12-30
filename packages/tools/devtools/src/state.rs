@@ -5,7 +5,7 @@
 //! Mode A (detached pop-out window / remote WebSocket client) with zero observer effect.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use nativeview_engine::devtools::{
@@ -116,6 +116,7 @@ pub struct DevToolsState {
     pub collapsed: LocalSignal<BTreeSet<u32>>,
     /// Currently selected `NodeId` raw value.
     pub selected_id: LocalSignal<Option<u32>>,
+    pub(crate) rows: crate::tree_pane::TreeRows,
     /// The latest explicit reveal and its generation, independent of host selection.
     pub(crate) tree_reveal: LocalSignal<(u64, Option<u32>)>,
     /// Currently hovered `NodeId` raw value.
@@ -182,6 +183,9 @@ impl DevToolsState {
     ) -> Self {
         let initial_remote = callbacks.initial_remote.clone().unwrap_or_default();
         let initial_url = initial_remote.url.clone();
+        let tree = LocalSignal::new(None);
+        let search_query = LocalSignal::new(String::new());
+        let collapsed = LocalSignal::new(BTreeSet::new());
         let state = Self {
             transport,
             callbacks,
@@ -189,9 +193,10 @@ impl DevToolsState {
             dock_mode: LocalSignal::new(initial_dock),
             active_tab: LocalSignal::new(DevToolsTab::Elements),
             dark_mode: LocalSignal::new(true),
-            search_query: LocalSignal::new(String::new()),
-            tree: LocalSignal::new(None),
-            collapsed: LocalSignal::new(BTreeSet::new()),
+            tree,
+            search_query,
+            collapsed,
+            rows: crate::tree_pane::TreeRows::new(tree, search_query, collapsed),
             selected_id: LocalSignal::new(None),
             tree_reveal: LocalSignal::new((0, None)),
             hovered_id: LocalSignal::new(None),
@@ -460,40 +465,6 @@ impl DevToolsState {
             set.insert(node_id);
         }
         self.collapsed.set(set);
-    }
-
-    /// Ensures every ancestor of `node_id` is expanded so `node_id` is visible in the tree.
-    pub fn expand_ancestors(&self, node_id: u32) {
-        let ancestors: Vec<u32> = untrack(|| {
-            let mut out = Vec::new();
-            let Some(tree) = self.tree.get() else {
-                return out;
-            };
-            let parent_map: BTreeMap<u32, u32> = tree
-                .nodes
-                .iter()
-                .map(|n| (n.node_id.raw(), n.parent_id.raw()))
-                .collect();
-            let mut cur = node_id;
-            for _ in 0..128 {
-                let Some(&p) = parent_map.get(&cur) else {
-                    break;
-                };
-                if p == 0 || p == cur {
-                    break;
-                }
-                out.push(p);
-                cur = p;
-            }
-            out
-        });
-        if !ancestors.is_empty() {
-            let mut set = untrack(|| self.collapsed.get());
-            for a in ancestors {
-                set.remove(&a);
-            }
-            self.collapsed.set_if_changed(set);
-        }
     }
 
     /// Toggles whether compile-time default fields are fetched for `GetNodeDetail`.

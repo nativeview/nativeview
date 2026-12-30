@@ -177,20 +177,14 @@ pub(crate) fn drag_ghost_view<P: Fn() -> DevToolsPalette + Copy + 'static>(
     )
 }
 
-/// Attaches pointer drag handlers and layout rect tracking to a tree row node.
+/// Attaches pointer drag handlers to a tree row node.
 pub(crate) fn attach_row_drag_handlers(node: Node, state: DevToolsState, nid: u32) -> Node {
-    state.track_tree_row(nid);
-    let s_layout = state.clone();
     let s_down = state.clone();
     let s_move = state.clone();
     let s_up = state.clone();
     let s_cancel = state.clone();
     let s_ctx = state;
-    node.on_layout(move |cx| {
-        let ev = cx.event();
-        s_layout.record_tree_row_rect(nid, ev.y(), ev.height());
-    })
-    .on_context_menu(move |cx| {
+    node.on_context_menu(move |cx| {
         cx.prevent_default();
         cx.stop_propagation();
         let ev = cx.event();

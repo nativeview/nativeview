@@ -2,7 +2,7 @@
 //! request, but cannot create one.
 use nativeview_abi::reveal::reveal_delta;
 use nativeview_engine::LayoutRect;
-use nativeview_reactive::{LocalSignal, ReadSignal, untrack};
+use nativeview_reactive::{ReadSignal, untrack};
 use nativeview_tables::tables::Scroll;
 use nativeview_view::{Modifier, table_effect};
 
@@ -13,9 +13,7 @@ impl DevToolsState {
         if self
             .search_query
             .with_untracked(|query| !query.trim().is_empty())
-            && !untrack(|| self.visible_tree_rows())
-                .iter()
-                .any(|r| r.node_id.raw() == id)
+            && !self.rows.order.peek().iter().any(|r| r.id == id)
         {
             self.search_query.set(String::new());
         }
@@ -31,13 +29,16 @@ impl DevToolsState {
     }
 
     fn select_visible_node_by(&self, step: isize) -> Option<u32> {
-        let rows = untrack(|| self.visible_tree_rows());
+        let rows = self.rows.order.peek();
+        let position = |id| rows.iter().position(|r| r.id == id);
         let index = self
             .selected_id
             .peek()
-            .and_then(|id| rows.iter().position(|r| r.node_id.raw() == id))
+            .and_then(|id| {
+                position(id).or_else(|| self.ancestors(id).into_iter().find_map(position))
+            })
             .map_or(0, |idx| idx.saturating_add_signed(step));
-        let target = rows.get(index).or_else(|| rows.last())?.node_id.raw();
+        let target = rows.get(index).or_else(|| rows.last())?.id;
         self.select_node(target);
         Some(target)
     }
@@ -46,7 +47,6 @@ impl DevToolsState {
         &self,
         key: &str,
         viewport: ReadSignal<Option<LayoutRect>>,
-        visible: LocalSignal<Vec<u32>>,
     ) -> bool {
         use nativeview_abi::key_names::*;
         match key {
@@ -59,11 +59,13 @@ impl DevToolsState {
             ARROW_RIGHT => self.expand_or_descend_selected(),
             ARROW_LEFT => self.collapse_or_ascend_selected(),
             HOME | END => {
-                let edge = visible.with_untracked(|ids| {
-                    if key == HOME { ids.first() } else { ids.last() }.copied()
-                });
-                if let Some(id) = edge {
-                    self.select_node(id);
+                let rows = self.rows.order.peek();
+                if let Some(row) = if key == HOME {
+                    rows.first()
+                } else {
+                    rows.last()
+                } {
+                    self.select_node(row.id);
                 }
             }
             PAGE_UP | PAGE_DOWN => {
@@ -72,19 +74,7 @@ impl DevToolsState {
                     - super::TREE_BOTTOM;
                 // Count complete measured rows, including the actual gaps between
                 // them, without depending on a particular platform font metric.
-                let page = visible.with_untracked(|ids| {
-                    self.source.structure.row_rects.with_untracked(|rects| {
-                        let Some(&(top, _)) = ids.first().and_then(|id| rects.get(id)) else {
-                            return 1;
-                        };
-                        ids.iter()
-                            .take_while(|&id| {
-                                rects.get(id).is_some_and(|(y, h)| y + h <= top + height)
-                            })
-                            .count()
-                            .max(1) as isize
-                    })
-                });
+                let page = untrack(|| self.rows.page_size(height));
                 self.select_visible_node_by(if key == PAGE_UP { -page } else { page });
             }
             _ => return false,
@@ -150,41 +140,30 @@ impl DevToolsState {
 pub(super) fn reveal_selection(
     state: &DevToolsState,
     viewport: ReadSignal<Option<LayoutRect>>,
-    content: ReadSignal<Option<LayoutRect>>,
-    visible: LocalSignal<Vec<u32>>,
 ) -> impl Modifier + use<> {
     let request = state.tree_reveal;
     let selected = state.selected_id;
-    let bounds = state.source.structure.row_rects;
+    let rows = state.rows;
     let scroll = state.source.structure.tree_scroll_top;
     table_effect(
         move || {
             let (generation, pending) = request.get();
             let id = pending?;
-            let view = viewport.get()?;
-            let col = content.get()?;
-            if !view.is_finite_non_empty() || !col.is_finite_non_empty() {
-                return None;
-            }
-            let rows = visible.read();
-            if selected.get() != Some(id) || !rows.contains(&id) {
+            if selected.get() != Some(id) || !rows.current()?.iter().any(|r| r.id == id) {
                 request.set((generation, None));
                 return None;
             }
-            // Filtering can move retained rows. Wait until the column and the
-            // last mounted row agree on the bottom edge (within pixel rounding).
-            let measured = bounds.read();
-            let &(last, h) = measured.get(rows.last()?)?;
-            if measured.len() != rows.len() || (last + h - col.y - col.height).abs() > 1. {
+            let view = viewport.get()?;
+            if !view.is_finite_non_empty() {
                 return None;
             }
-            let &(top, height) = measured.get(&id)?;
-            let max_offset =
-                (col.y + col.height + super::TREE_BOTTOM - view.y - view.height).max(0.);
+            let row = rows.bounds(id)?;
+            let (y, extent) = rows.column.get();
+            let max_offset = (y + extent + super::TREE_BOTTOM - view.y - view.height).max(0.);
             let offset = scroll.peek().min(max_offset);
             let delta = reveal_delta(
-                top,
-                top + height,
+                row.top,
+                row.top + row.height,
                 view.y + offset + super::TREE_GUTTER,
                 view.y + offset + view.height - super::TREE_BOTTOM,
             );

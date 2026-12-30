@@ -73,27 +73,40 @@ fn right_docks_reserve_a_usable_tree_and_inspector() {
     }
 }
 
-#[test]
-fn bottom_docks_gain_tree_space_continuously_as_they_grow() {
-    let (mut session, _) = desktop(320., 260., DevToolsDockMode::Bottom);
+fn sweep(mode: DevToolsDockMode, width: u32, heights: std::ops::RangeInclusive<u32>) {
+    let (mut session, _) = desktop(width as f32, *heights.start() as f32, mode);
     let mut previous = 0.;
-    for height in [260, 280, 299, 300, 301, 302, 320, 340, 360] {
-        session.resize(320, height, 1.).unwrap();
+    for height in heights {
+        session.resize(width, height, 1.).unwrap();
         settle(&mut session);
-        capture(&session, 320., height as f32);
         let tree = bounds(&session, "nv-devtools-tree-list");
+        let close = bounds(&session, "nv-dt-close");
+        let dock = bounds(&session, "nv-devtools-root");
         assert!(
-            tree.height >= 100. && tree.height >= previous,
-            "320×{height}: {tree:?} after {previous}"
+            tree.height >= 120. && tree.height >= previous,
+            "{width}×{height}: {tree:?} after {previous}"
+        );
+        assert!(close.is_finite_non_empty());
+        assert_eq!(
+            intersect_rects(dock, close),
+            Some(close),
+            "{width}×{height}"
         );
         previous = tree.height;
     }
-    for width in [280, 240] {
-        session.resize(width, 260, 1.).unwrap();
-        settle(&mut session);
-        capture(&session, width as f32, 260.);
-        assert!(bounds(&session, "nv-devtools-tree-list").height >= 100.);
+}
+
+#[test]
+fn bottom_docks_gain_tree_space_continuously_as_they_grow() {
+    for width in [320, 240] {
+        sweep(DevToolsDockMode::Bottom, width, 260..=500);
     }
+    sweep(DevToolsDockMode::Bottom, 800, 300..=300);
+}
+
+#[test]
+fn right_docks_gain_tree_space_continuously_as_they_grow() {
+    sweep(DevToolsDockMode::Right, 420, 440..=760);
 }
 
 #[test]
@@ -162,9 +175,7 @@ fn home_end_and_page_keys_move_and_reveal_one_viewport_at_a_time() {
     }
 }
 
-#[test]
-fn desktop_wheel_offset_survives_disclosure_resize_and_refresh() {
-    let (app, state, truncate) = reveal::branching();
+fn branching_session(app: ReactiveRuntimeApp) -> Session {
     let mut session = DesktopSession::new(
         RuntimeAppDesktopBridge::new(app),
         PANEL,
@@ -173,6 +184,54 @@ fn desktop_wheel_offset_survives_disclosure_resize_and_refresh() {
         false,
     );
     settle(&mut session);
+    session
+}
+
+#[test]
+fn desktop_picks_track_expansion_creation_deletion_insertion_and_reorder() {
+    use reveal::{Snapshot, id};
+    let (app, state, snapshot) = reveal::branching();
+    let mut session = branching_session(app);
+    let update = |session: &mut Session, action: &dyn Fn()| {
+        session.app().app().surface().run_in_runtime(action);
+        settle(session);
+    };
+    let pick = |session: &mut Session, target: u32| {
+        update(session, &|| state.on_external_pick(target));
+        let view = bounds(session, "nv-devtools-tree-list");
+        let row = bounds(session, &format!("nv-dt-row-{target}"));
+        assert_eq!(
+            intersect_rects(view, row),
+            Some(row),
+            "pick {target} in {view:?}"
+        );
+    };
+    let [parent, leaf, last, first] = session.app().app().surface().run_in_runtime(|| {
+        ["group-3", "leaf-3-9", "leaf-7-9", "leaf-0-3"].map(|name| id(&state, name))
+    });
+    update(&mut session, &|| state.toggle_collapse(parent));
+    pick(&mut session, leaf);
+    snapshot.set(Snapshot::TrimLast);
+    update(&mut session, &|| state.refresh());
+    snapshot.set(Snapshot::Full);
+    pick(&mut session, last);
+    for count in [1, 12] {
+        snapshot.set(Snapshot::RemoveAbove(count));
+        pick(&mut session, leaf);
+        update(&mut session, &|| state.jump_to_node(parent));
+        snapshot.set(Snapshot::Full);
+        pick(&mut session, leaf);
+        pick(&mut session, last);
+    }
+    pick(&mut session, first);
+    snapshot.set(Snapshot::Reorder);
+    pick(&mut session, first);
+}
+
+#[test]
+fn desktop_wheel_offset_survives_disclosure_resize_and_refresh() {
+    let (app, state, snapshot) = reveal::branching();
+    let mut session = branching_session(app);
     let list = session
         .store()
         .get_by_test_id("nv-devtools-tree-list")
@@ -215,7 +274,7 @@ fn desktop_wheel_offset_survives_disclosure_resize_and_refresh() {
     session.resize(424, 760, 1.).unwrap();
     settle(&mut session);
     assert_eq!(session.backend().scroll_offset(list), before);
-    truncate.set(true);
+    snapshot.set(reveal::Snapshot::TrimLast);
     session
         .app()
         .app()

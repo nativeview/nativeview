@@ -1,6 +1,5 @@
 //! Pointer drag-to-reorder & reparent engine, drop-zone hit-testing, and stationary hover-expand.
 
-use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use nativeview_abi::DurationUs;
@@ -277,28 +276,6 @@ impl DevToolsState {
         }
     }
 
-    /// Records the vertical pre-scroll layout bounds `(top, height)` of a tree row for drag hit-testing.
-    pub(crate) fn record_tree_row_rect(&self, node_id: u32, top: f32, height: f32) {
-        if height <= 0.0 {
-            return;
-        }
-        let rects = self.source.structure.row_rects;
-        let entry = (top, height);
-        if untrack(|| rects.with(|rows| rows.get(&node_id).copied())) != Some(entry) {
-            rects.with_mut(|rows| {
-                rows.insert(node_id, entry);
-            });
-        }
-    }
-
-    /// Tie geometry to keyed row lifetimes, including filtering, collapse and tab disposal.
-    pub(crate) fn track_tree_row(&self, node_id: u32) {
-        let rects = self.source.structure.row_rects;
-        nativeview_reactive::on_cleanup(move || {
-            let _ = rects.try_write(|rows| rows.remove(&node_id));
-        });
-    }
-
     /// Records the vertical scroll offset of `nv-devtools-tree-list`.
     pub(crate) fn record_tree_scroll_top(&self, scroll_y: f32) {
         let clean = if scroll_y.is_finite() {
@@ -497,33 +474,14 @@ impl DevToolsState {
     }
 
     fn visual_row_bounds(&self, node_id: u32) -> Option<(f32, f32)> {
-        let cur_scroll = untrack(|| self.source.structure.tree_scroll_top.get());
-        let (top, height) = self
-            .source
-            .structure
-            .row_rects
-            .with_untracked(|rows| rows.get(&node_id).copied())?;
-        Some((top - cur_scroll, height))
+        let scroll = self.source.structure.tree_scroll_top.peek();
+        let row = untrack(|| self.rows.bounds(node_id))?;
+        Some((row.top - scroll, row.height))
     }
 
     fn hit_test_tree_row_by_y(&self, y: f32) -> Option<(u32, Option<f32>)> {
-        let visible: BTreeSet<u32> = untrack(|| self.visible_tree_rows())
-            .into_iter()
-            .map(|r| r.node_id.raw())
-            .collect();
-        let cur_scroll = untrack(|| self.source.structure.tree_scroll_top.get());
-        let rects = untrack(|| self.source.structure.row_rects.get());
-        for (nid, (top, height)) in rects {
-            if !visible.contains(&nid) || height <= 0.0 {
-                continue;
-            }
-            let visual_top = top - cur_scroll;
-            if y >= visual_top && y <= visual_top + height {
-                let norm = ((y - visual_top) / height).clamp(0.0, 1.0);
-                return Some((nid, Some(norm)));
-            }
-        }
-        None
+        let y = y + self.source.structure.tree_scroll_top.peek();
+        untrack(|| self.rows.hit(y))
     }
 
     /// Commits an active valid tree drag on pointer release, returning `true` if a move was sent.

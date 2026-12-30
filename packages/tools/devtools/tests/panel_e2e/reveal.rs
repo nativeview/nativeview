@@ -1,25 +1,79 @@
 //! Explicit reveal requests and passive layout changes in a long, branching tree.
 use super::*;
+use nativeview_engine::devtools::{SourceChange, SourcePlacement};
 use std::cell::Cell;
 
-pub(super) fn branching() -> (ReactiveRuntimeApp, DevToolsState, Rc<Cell<bool>>) {
+const ROOT_ROWS: usize = 2;
+const LEAVES: usize = 10;
+const GROUP_SIZE: usize = LEAVES + 1;
+const GROUPS: usize = 8;
+
+fn place(line: u32) -> SourcePlace {
+    SourcePlace {
+        file: FILE.into(),
+        line,
+        col: 1,
+        ..Default::default()
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum Snapshot {
+    #[default]
+    Full,
+    TrimLast,
+    RemoveAbove(usize),
+    Reorder,
+}
+
+pub(super) fn branching() -> (ReactiveRuntimeApp, DevToolsState, Rc<Cell<Snapshot>>) {
     let mut fixture = InspectedFixture::with_view(|| {
-        (0..8).fold(Node::new(), |root, g| {
+        (0..GROUPS).fold(Node::new(), |root, g| {
             let group = Node::new().test_id(format!("group-{g}"));
-            root.child((0..10).fold(group, |parent, i| {
+            root.child((0..LEAVES).fold(group, |parent, i| {
                 parent.child(Node::new().test_id(format!("leaf-{g}-{i}")))
             }))
         })
     });
-    let truncate = Rc::new(Cell::new(false));
-    let remove = Rc::clone(&truncate);
+    let snapshot = Rc::new(Cell::new(Snapshot::Full));
+    let change = Rc::clone(&snapshot);
     let transport = Rc::new(RefCell::new(FnTransport(move |req: &DevToolsRequest| {
+        if let DevToolsRequest::Source(request) = req {
+            let mut answer = SourceAnswer::default();
+            if let SourceRequest::Edit(edit) = request {
+                match edit.change {
+                    SourceChange::Insert { .. } => change.set(Snapshot::Full),
+                    SourceChange::Move { .. } => {
+                        change.set(Snapshot::Reorder);
+                        answer.focus_place = Some(edit.place.clone());
+                    }
+                    _ => {}
+                }
+            }
+            return DevToolsResponse::Source(answer);
+        }
         let mut response = fixture.handle(req);
-        if let DevToolsResponse::Tree(tree) = &mut response
-            && remove.get()
-        {
-            tree.nodes.pop();
-            tree.total_live_nodes -= 1;
+        if let DevToolsResponse::Tree(tree) = &mut response {
+            for node in &mut tree.nodes {
+                node.place = Some(place(node.node_id.raw()));
+            }
+            match change.get() {
+                Snapshot::Full => {}
+                Snapshot::TrimLast => {
+                    tree.nodes.pop();
+                    tree.nodes[ROOT_ROWS + (GROUPS - 1) * GROUP_SIZE].child_count -= 1;
+                }
+                Snapshot::RemoveAbove(count) => {
+                    // Remove preceding leaves, keeping all eight groups and the target.
+                    for index in (0..count).rev() {
+                        let group = ROOT_ROWS + (index / LEAVES) * GROUP_SIZE;
+                        tree.nodes[group].child_count -= 1;
+                        tree.nodes.remove(group + 1 + index % LEAVES);
+                    }
+                }
+                Snapshot::Reorder => tree.nodes[ROOT_ROWS..].rotate_left(GROUP_SIZE),
+            }
+            tree.total_live_nodes = tree.nodes.len() as u32;
         }
         response
     })));
@@ -29,7 +83,7 @@ pub(super) fn branching() -> (ReactiveRuntimeApp, DevToolsState, Rc<Cell<bool>>)
         DevToolsDockMode::Right,
         DevToolsCallbacks::default(),
     );
-    (app, state, truncate)
+    (app, state, snapshot)
 }
 
 pub(super) fn id(state: &DevToolsState, name: &str) -> u32 {
@@ -50,13 +104,13 @@ struct Tree {
     state: DevToolsState,
     backend: HeadlessBackend,
     list: NodeId,
-    truncate: Rc<Cell<bool>>,
+    snapshot: Rc<Cell<Snapshot>>,
     frame: u64,
 }
 
 impl Tree {
     fn new() -> Self {
-        let (mut app, state, truncate) = branching();
+        let (mut app, state, snapshot) = branching();
         let mut backend = HeadlessBackend::new();
         backend.set_viewport(PANEL, viewport(420., 760.));
         draw(&mut app, &mut backend, 1);
@@ -73,7 +127,7 @@ impl Tree {
             state,
             backend,
             list,
-            truncate,
+            snapshot,
             frame: 5,
         }
     }
@@ -131,7 +185,7 @@ fn collapsing_the_selected_parent_cannot_reveal_a_stale_row() {
 fn refreshing_without_the_last_row_keeps_the_manual_scroll() {
     let mut t = Tree::new();
     t.select_then_scroll_away("leaf-3-9");
-    t.truncate.set(true);
+    t.snapshot.set(Snapshot::TrimLast);
     t.stays_put(DevToolsState::refresh);
     t.app
         .surface()
@@ -226,4 +280,150 @@ fn navigation_obeys_filtered_edges_and_empty_results() {
         assert_eq!(t.state.selected_id.get(), Some(id(&t.state, "leaf-1-9")));
         assert!(t.state.visible_tree_rows().is_empty());
     });
+}
+
+#[test]
+fn pick_and_jump_reveal_a_leaf_in_a_collapsed_group() {
+    for select in [DevToolsState::on_external_pick, DevToolsState::jump_to_node] {
+        let mut t = Tree::new();
+        t.update(|s| s.toggle_collapse(id(s, "group-6")));
+        t.update(|s| select(s, id(s, "leaf-6-3")));
+        t.assert_visible("leaf-6-3");
+    }
+}
+
+#[test]
+fn pick_reveals_a_newly_created_node() {
+    let mut t = Tree::new();
+    let target = t.app.surface().run_in_runtime(|| id(&t.state, "leaf-7-9"));
+    t.snapshot.set(Snapshot::TrimLast);
+    t.update(DevToolsState::refresh);
+    t.snapshot.set(Snapshot::Full);
+    t.update(|s| s.on_external_pick(target));
+    t.assert_visible("leaf-7-9");
+}
+
+#[test]
+fn pick_from_below_after_removing_preceding_rows() {
+    for count in (1..=12).rev() {
+        let mut t = Tree::new();
+        t.update(|s| s.jump_to_node(id(s, "leaf-7-9")));
+        t.snapshot.set(Snapshot::RemoveAbove(count));
+        t.update(|s| s.on_external_pick(id(s, "leaf-3-9")));
+        t.assert_visible("leaf-3-9");
+    }
+}
+
+#[test]
+fn pick_reveals_a_retained_row_after_adding_preceding_rows() {
+    let mut t = Tree::new();
+    t.snapshot.set(Snapshot::RemoveAbove(12));
+    t.update(DevToolsState::refresh);
+    t.snapshot.set(Snapshot::Full);
+    t.update(|s| s.on_external_pick(id(s, "leaf-3-9")));
+    t.assert_visible("leaf-3-9");
+}
+
+#[test]
+fn pick_reveals_a_reordered_row_without_a_column_resize() {
+    let mut t = Tree::new();
+    t.snapshot.set(Snapshot::Reorder);
+    t.update(|s| s.on_external_pick(id(s, "leaf-0-3")));
+    t.assert_visible("leaf-0-3");
+}
+
+#[test]
+fn hidden_selection_steps_from_the_nearest_collapsed_ancestor() {
+    for name in ["ArrowDown", "ArrowUp", "PageDown", "PageUp"] {
+        let mut t = Tree::new();
+        t.update(|s| s.jump_to_node(id(s, "leaf-3-9")));
+        t.update(|s| s.toggle_collapse(id(s, "group-3")));
+        let view = rect(&t.backend, t.list);
+        let rows = t
+            .app
+            .surface()
+            .run_in_runtime(|| t.state.visible_tree_rows());
+        let page = rows
+            .iter()
+            .take_while(|r| {
+                let store = t.app.surface().store();
+                let node = store
+                    .get_by_test_id(&format!("nv-dt-row-{}", r.node_id.raw()))
+                    .unwrap();
+                let bounds = rect(&t.backend, node);
+                bounds.y + bounds.height <= view.y + view.height - 8.
+            })
+            .count();
+        assert!(page > 1);
+        let parent = rows
+            .iter()
+            .position(|r| r.test_id.as_deref() == Some("group-3"))
+            .unwrap();
+        let step = if name.starts_with("Page") { page } else { 1 };
+        let expected = if name.ends_with("Up") {
+            parent - step
+        } else {
+            parent + step
+        };
+        key(&mut t.app, &mut t.backend, t.list, name, t.frame);
+        t.assert_visible(rows[expected].test_id.as_deref().unwrap());
+        assert!(
+            t.backend.scroll_offset(t.list).1 > 0.,
+            "{name} jumped to the top"
+        );
+    }
+}
+
+#[test]
+fn inserting_offscreen_reveals_the_new_child() {
+    let mut t = Tree::new();
+    t.snapshot.set(Snapshot::TrimLast);
+    t.update(DevToolsState::refresh);
+    t.update(|s| {
+        s.insert_element(
+            place(id(s, "group-7")),
+            SourcePlacement::InsideLast,
+            "Node".into(),
+            vec![],
+            None,
+        );
+    });
+    t.assert_visible("leaf-7-9");
+    t.stays_put(DevToolsState::refresh);
+}
+
+#[test]
+fn moving_the_selected_group_reveals_its_new_position() {
+    let mut t = Tree::new();
+    t.update(|s| s.select_node(id(s, "group-0")));
+    t.update(|s| {
+        s.move_element(
+            place(id(s, "group-0")),
+            place(id(s, "group-7")),
+            SourcePlacement::After,
+        );
+    });
+    t.assert_visible("group-0");
+}
+
+#[test]
+fn removed_target_cannot_replay_a_pick_when_it_returns() {
+    let mut t = Tree::new();
+    t.select_then_scroll_away("leaf-3-9");
+    t.snapshot.set(Snapshot::TrimLast);
+    t.stays_put(|s| s.on_external_pick(id(s, "leaf-7-9")));
+    t.snapshot.set(Snapshot::Full);
+    t.stays_put(DevToolsState::refresh);
+}
+
+#[test]
+fn latest_selection_wins_before_layout_arrives() {
+    let mut t = Tree::new();
+    t.update(|s| s.toggle_collapse(id(s, "group-7")));
+    t.update(|s| {
+        s.on_external_pick(id(s, "leaf-7-9"));
+        s.jump_to_node(id(s, "leaf-2-2"));
+    });
+    t.assert_visible("leaf-2-2");
+    t.stays_put(|s| s.toggle_collapse(id(s, "group-7")));
 }
