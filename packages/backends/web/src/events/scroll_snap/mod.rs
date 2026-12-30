@@ -231,6 +231,7 @@ mod wheel_tests {
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();
         let mut st = WebEventState::new();
+        let listed = |st: &WebEventState| [&st.wheel_nodes, &st.claiming_nodes].map(|nodes| nodes.iter().collect::<Vec<_>>());
         assert!(st.wheel_nodes.is_empty() && st.claiming_nodes.is_empty(), "the browser scrolls an idle surface alone");
 
         let mut tx = store.tx();
@@ -247,7 +248,7 @@ mod wheel_tests {
         tx.edit::<Interaction>(strip).listeners(EventSet::one(InteractionEvent::Wheel));
         tx.commit_into(&mut changes);
         st.sync(&store, &changes, |_, _, _| {});
-        assert_eq!((&st.wheel_nodes[..], &st.claiming_nodes[..]), (&[strip][..], &[][..]));
+        assert_eq!(listed(&st), [vec![strip], vec![]]);
         assert_eq!(
             resolve_wheel_dispatch(&st, [pill, strip, NodeId::ROOT].into_iter()),
             Some(pill),
@@ -287,7 +288,7 @@ mod wheel_tests {
                 .listeners(EventSet::one(InteractionEvent::LostPointerCapture));
             tx.commit_into(&mut changes);
             st.sync(&store, &changes, |_, _, _| {});
-            assert_eq!((&st.wheel_nodes[..], &st.claiming_nodes[..]), (&[][..], &[pill][..]));
+            assert_eq!(listed(&st), [vec![], vec![pill]]);
         }
         let mut tx = store.tx();
         tx.remove(pill);

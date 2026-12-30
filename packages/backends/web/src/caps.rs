@@ -11,7 +11,7 @@
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WebCap {
-    /// CSS anchor positioning (`anchor-name` + `position-area`).
+    /// CSS anchor positioning (`anchor-name` + `position-area`), with names that stay in their surface (`anchor-scope`).
     AnchorPositioning,
     /// `container-type: anchored` fallback-tactic container queries.
     AnchoredContainerQueries,
@@ -127,7 +127,7 @@ impl WebCap {
         use ProbeTarget as T;
         use WebCapProbe::{Css, Has};
         match self {
-            Self::AnchorPositioning => Css("(anchor-name:--a) and (position-area:bottom center)"),
+            Self::AnchorPositioning => Css("(anchor-name:--a) and (position-area:bottom center) and (anchor-scope:all)"),
             Self::AnchoredContainerQueries => Css("(container-type:anchored)"),
             Self::CornerShape => Css("(corner-shape:scoop)"),
             Self::CornerShapeSquircle => Css("(corner-shape:squircle)"),

@@ -26,11 +26,12 @@ use wasm_bindgen::closure::Closure;
 
 use crate::caps::WebCap;
 use crate::css::write_px;
+use crate::document_host::MOUNT_ROOT_SELECTOR;
 use crate::events::DomListenerGuard;
 use crate::overlay_anchor::{
-    FALLBACK_STYLE_PROPS, FallbackInlineCache, FallbackSyncState, clamp_overlay_max_height,
-    fallback_kind_attr_value, needs_js_anchor_fallback, needs_js_anchored_fallback_state,
-    side_css_keyword,
+    FALLBACK_STYLE_PROPS, FallbackInlineCache, FallbackSyncState, SurfaceBox, clamp_overlay_max_height,
+    fallback_kind_attr_value, layout_on_surface, needs_js_anchor_fallback, needs_js_anchored_fallback_state,
+    place_on_surface, side_css_keyword, surface_box,
 };
 
 
@@ -61,6 +62,8 @@ fn apply_fallback_inline_cache(
     };
     let _ = style.set_property("position-area", "none");
     let _ = style.set_property("margin", "0");
+    let _ = style.set_property("right", "auto");
+    let _ = style.set_property("bottom", "auto");
     let _ = style.set_property("position", if cache.is_fixed { "fixed" } else { "absolute" });
     set_opt_px(buf, "left", Some(cache.left));
     set_opt_px(buf, "top", Some(cache.top));
@@ -75,6 +78,17 @@ fn apply_fallback_inline_cache(
     set_opt_px(buf, "max-height", cache.max_height);
 }
 
+/// Where a node stands.
+#[derive(Clone, Copy)]
+enum Place {
+    /// Next to its anchor.
+    Beside,
+    /// On top of it.
+    Over,
+    /// At the insets of its surface, which is the anchor then.
+    OnSurface(SurfaceBox),
+}
+
 #[derive(Clone)]
 struct FallbackEntry {
     el: web_sys::Element,
@@ -84,9 +98,22 @@ struct FallbackEntry {
     is_fixed: bool,
     opts: PositionOptions,
     size_match: AnchorSizeMatch,
-    inset_over: bool,
+    place: Place,
     author_max_height: Length,
     last_written: Option<FallbackInlineCache>,
+}
+
+impl FallbackEntry {
+    /// Whether it sets the width and the height itself.
+    fn sets_size(&self) -> [bool; 2] {
+        match self.place {
+            Place::OnSurface(of) => {
+                let (_, size) = place_on_surface(Rect::new(0.0, 0.0, 0.0, 0.0), Size::new(0.0, 0.0), of);
+                size.map(|side| side.is_some())
+            }
+            Place::Beside | Place::Over => [self.size_match.matches_width(), self.size_match.matches_height()],
+        }
+    }
 }
 
 /// Owns active `getBoundingClientRect()` fallback registrations and a single pair of shared
@@ -192,8 +219,10 @@ impl OverlayAnchorFallbackManager {
         let spec = if let Some(ov) = store.try_row::<Overlay>(id) {
             let opts = ov.options();
             let anchor_id = ov.anchor_id();
-            let active = opts.contains(OverlayFlags::OPEN) && !anchor_id.is_empty();
-            let force_js = needs_js_anchor_fallback(self.supports_css_anchor, !anchor_id.is_empty(), opts);
+            let on_surface = layout_on_surface(store, id).map(|layout| surface_box(&layout));
+            let active = opts.contains(OverlayFlags::OPEN) && (!anchor_id.is_empty() || on_surface.is_some());
+            let force_js = needs_js_anchor_fallback(self.supports_css_anchor, !anchor_id.is_empty(), opts)
+                || (on_surface.is_some() && !self.supports_css_anchor);
             active.then(|| (
                 anchor_id,
                 force_js,
@@ -205,7 +234,7 @@ impl OverlayAnchorFallbackManager {
                 opts.contains(OverlayFlags::SHIFT),
                 opts.contains(OverlayFlags::AUTO_SIZE),
                 ov.size_match(),
-                false,
+                on_surface.map_or(Place::Beside, Place::OnSurface),
                 layout.as_ref().map_or(Length::AUTO, |l| l.max_height()),
             ))
         } else if let Some(r) = store.try_row::<Responsive>(id)
@@ -225,19 +254,21 @@ impl OverlayAnchorFallbackManager {
                 flags.contains(AnchorFlags::SHIFT),
                 false,
                 r.anchor_size_match(),
-                adj.is_none(),
+                if adj.is_none() { Place::Over } else { Place::Beside },
                 Length::AUTO,
             ))
         } else {
             None
         };
-        let Some((anchor_name, force_js, is_fixed, placement, offset, viewport_padding, flip, shift, auto_size, size_match, inset_over, author_max_height)) = spec else {
+        let Some((anchor_name, force_js, is_fixed, placement, offset, viewport_padding, flip, shift, auto_size, size_match, place, author_max_height)) = spec else {
             return self.remove(id);
         };
-        let need_fb = force_js || needs_js_anchored_fallback_state(
-            self.supports_css_anchored_queries,
-            subtree_has_anchored_fallback_rules(store, id, &mut self.dfs_stack),
-        );
+        let need_fb = force_js
+            || !matches!(place, Place::OnSurface(_))
+                && needs_js_anchored_fallback_state(
+                    self.supports_css_anchored_queries,
+                    subtree_has_anchored_fallback_rules(store, id, &mut self.dfs_stack),
+                );
         if !need_fb {
             return self.remove(id);
         }
@@ -253,7 +284,7 @@ impl OverlayAnchorFallbackManager {
                 };
                 (true, an, ael, e.last_written)
             });
-        let entry = FallbackEntry {
+        let mut entry = FallbackEntry {
             el: el.clone(),
             anchor_name: anchor_name.to_owned(),
             anchor_node,
@@ -261,14 +292,23 @@ impl OverlayAnchorFallbackManager {
             is_fixed,
             opts: PositionOptions { placement, offset, viewport_padding, flip, shift, auto_size, fallback_placements: Vec::new() },
             size_match,
-            inset_over,
+            place,
             author_max_height,
             last_written,
         };
+        // A size that it set before and does not set any more gives way to that of the author.
+        let is_freed = last_written.is_some_and(|last: FallbackInlineCache| {
+            let set = [last.width.is_some(), last.height.is_some()];
+            set.iter().zip(entry.sets_size()).any(|(was_set, is_set)| *was_set && !is_set)
+        });
+        if is_freed {
+            clear_fallback_styles(el);
+            entry.last_written = None;
+        }
         self.entries.borrow_mut().insert(id, entry);
         self.dirty = true;
         self.ensure_listeners();
-        FallbackSyncState::Active { was_active }
+        if is_freed { FallbackSyncState::Exited } else { FallbackSyncState::Active { was_active } }
     }
 
     /// Resolves and caches every active fallback entry's target anchor `NodeId` and live DOM
@@ -284,6 +324,10 @@ impl OverlayAnchorFallbackManager {
         }
         self.anchor_index.rebuild_named(store);
         for (&id, entry) in entries.iter_mut() {
+            if let Place::OnSurface(_) = entry.place {
+                entry.anchor_el = entry.el.closest(MOUNT_ROOT_SELECTOR).ok().flatten();
+                continue;
+            }
             let aid = self
                 .anchor_index
                 .lookup_scoped(store, id, &entry.anchor_name, true)
@@ -419,31 +463,27 @@ fn reposition_entries(
         } else {
             or.height() as f32
         };
-        let (x, y, max_w, max_h, fb_attr, side_attr) = if entry.inset_over {
-            (
-                ar.left() as f32,
-                ar.top() as f32,
-                None,
-                None,
-                fallback_kind_attr_value(AnchorFallbackKind::None),
-                None,
-            )
-        } else {
-            let pos = compute_overlay_position(
-                Rect::new(ar.left() as f32, ar.top() as f32, anchor_w, anchor_h),
-                Size::new(eff_w, eff_h),
-                viewport,
-                &entry.opts,
-            );
-            let max_h = clamp_overlay_max_height(pos.max_height, entry.author_max_height, vp_h);
-            (
-                pos.x,
-                pos.y,
-                pos.max_width,
-                max_h,
-                fallback_kind_attr_value(pos.fallback.kind),
-                pos.fallback.side.map(side_css_keyword),
-            )
+        let anchor = Rect::new(ar.left() as f32, ar.top() as f32, anchor_w, anchor_h);
+        let own = [entry.size_match.matches_width().then_some(eff_w), entry.size_match.matches_height().then_some(eff_h)];
+        let unmoved = fallback_kind_attr_value(AnchorFallbackKind::None);
+        let ((x, y), [width, height], max_w, max_h, fb_attr, side_attr) = match entry.place {
+            Place::Over => ((anchor.x, anchor.y), own, None, None, unmoved, None),
+            Place::OnSurface(of) => {
+                let (at, size) = place_on_surface(anchor, Size::new(eff_w, eff_h), of);
+                (at, size, None, None, unmoved, None)
+            }
+            Place::Beside => {
+                let pos = compute_overlay_position(anchor, Size::new(eff_w, eff_h), viewport, &entry.opts);
+                let max_h = clamp_overlay_max_height(pos.max_height, entry.author_max_height, vp_h);
+                (
+                    (pos.x, pos.y),
+                    own,
+                    pos.max_width,
+                    max_h,
+                    fallback_kind_attr_value(pos.fallback.kind),
+                    pos.fallback.side.map(side_css_keyword),
+                )
+            }
         };
         let min_w = (entry.opts.auto_size && anchor_w > 0.0)
             .then(|| max_w.map_or(anchor_w, |mw| anchor_w.min(mw)));
@@ -461,8 +501,8 @@ fn reposition_entries(
             is_fixed: entry.is_fixed,
             left,
             top,
-            width: entry.size_match.matches_width().then_some(eff_w),
-            height: entry.size_match.matches_height().then_some(eff_h),
+            width,
+            height,
             min_width: min_w,
             max_width: max_w,
             max_height: max_h,

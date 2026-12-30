@@ -22,8 +22,8 @@ use crate::events::scroll_snap::{
     attach_scroll_prepare_listener, attach_scroll_snap_listener,
 };
 use crate::events::{
-    DomListenerGuard, EventSinks, ProgrammaticScrollGuard, WebEventState, collect_ancestors,
-    target_to_element,
+    DomListenerGuard, EventSinks, ListenedNodes, ProgrammaticScrollGuard, WebEventState,
+    collect_ancestors, target_to_element,
 };
 use crate::key_events::WebKeyHooks;
 use crate::pointer_dom::{PointerCaptures, SharedCaptures, SharedHover};
@@ -307,29 +307,39 @@ pub(crate) trait PointerEventsHook {
 
 /// Listeners on single elements, for events that a browser only waits for where somebody listens.
 #[derive(Default)]
-struct ElementGuards(nativeview_abi::hash::HashMap<nativeview_abi::NodeId, (web_sys::Element, DomListenerGuard)>);
+struct ElementGuards {
+    guards: nativeview_abi::hash::HashMap<nativeview_abi::NodeId, (web_sys::Element, DomListenerGuard)>,
+    /// The [`ListenedNodes::version`] that `guards` has a listener for each node of.
+    synced: Option<u32>,
+}
 
 impl ElementGuards {
     /// Keeps one for every node of `nodes`, on the element that it has now.
     fn sync(
         &mut self,
-        nodes: &[nativeview_abi::NodeId],
+        nodes: &ListenedNodes,
         live_elements: &nativeview_abi::hash::HashMap<nativeview_abi::NodeId, web_sys::Element>,
         attach: impl Fn(&web_sys::Element) -> DomListenerGuard,
     ) {
-        if nodes.is_empty() {
-            return self.0.clear();
+        if self.synced == Some(nodes.version()) {
+            return;
         }
-        self.0.retain(|id, (el, _)| {
-            nodes.contains(id) && live_elements.get(id).is_some_and(|live| live.is_same_node(Some(el)))
+        self.guards.retain(|&id, (el, _)| {
+            nodes.contains(id) && live_elements.get(&id).is_some_and(|live| live.is_same_node(Some(el)))
         });
-        for id in nodes {
-            if !self.0.contains_key(id)
-                && let Some(el) = live_elements.get(id)
-            {
-                self.0.insert(*id, (el.clone(), attach(el)));
+        let mut has_all = true;
+        for id in nodes.iter() {
+            if self.guards.contains_key(&id) {
+                continue;
+            }
+            match live_elements.get(&id) {
+                Some(el) => {
+                    self.guards.insert(id, (el.clone(), attach(el)));
+                }
+                None => has_all = false,
             }
         }
+        self.synced = has_all.then(|| nodes.version());
     }
 }
 
@@ -419,8 +429,8 @@ impl PointerEventsHook for PointerEventsState {
     }
 
     fn clear(&mut self) {
-        self.wheel.0.clear();
-        self.touch_claims.0.clear();
+        self.wheel = ElementGuards::default();
+        self.touch_claims = ElementGuards::default();
         self.captures.borrow_mut().retain(|_| false, |_| {});
         self.entered_chain.borrow_mut().clear();
     }

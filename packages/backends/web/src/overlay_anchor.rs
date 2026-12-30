@@ -5,9 +5,10 @@
 
 use nativeview_abi::table::effect;
 use nativeview_layout::AnchoredFallbackSubtreeRules;
-use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable, TableStorage};
+use nativeview_layout::overlay::{Rect, Size};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, NvTable, TableStorage};
 use nativeview_tables::tables::{
-    AnchorFallbackKind, AnchorFlags, AnchorSizeMatch, DebugId, Display, Layout, Overlay,
+    AnchorFallbackKind, AnchorFlags, AnchorSizeMatch, DebugId, Display, Layout, LayoutRef, Overlay,
     OverlayFlags, OverlayLayer, OverlayPlacement, Position, Responsive, Side, Transform,
 };
 
@@ -19,7 +20,7 @@ use crate::css::write_px;
 pub(crate) enum FallbackSyncState {
     /// Node is not (and was not) positioned by the JS fallback.
     Inactive,
-    /// Node just exited the JS fallback (its fallback inline properties were removed).
+    /// Its inline properties were removed: the node left the JS fallback, or begins anew with others.
     Exited,
     /// Node is positioned by the JS fallback (`was_active` is `true` on updates/retargets).
     Active { was_active: bool },
@@ -104,12 +105,14 @@ pub fn write_adjacent_anchor_inset_css(placement: OverlayPlacement, out: &mut St
 }
 
 /// Inline CSS properties managed by the JS anchor positioning fallback.
-pub const FALLBACK_STYLE_PROPS: [&str; 10] = [
+pub const FALLBACK_STYLE_PROPS: [&str; 12] = [
     "position",
     "position-area",
     "margin",
     "left",
     "top",
+    "right",
+    "bottom",
     "width",
     "height",
     "min-width",
@@ -357,15 +360,53 @@ pub fn write_overlay_anchor_css_scoped(
             }
             write_viewport_clamped_overlay_bounds(store, id, 32, true, out);
         }
-    } else if let Some(layout) = store.try_row::<Layout>(id).filter(|layout| layout.position() == Position::Absolute) {
-        // Its insets are those of the surface, as on every other host. `position:fixed` alone would take the window, and a
-        // surface can be anywhere in a page.
+    } else if let Some(layout) = layout_on_surface(store, id) {
+        // `position:fixed` alone would take the window, and a surface can be anywhere in a page.
         out.push_str("position-anchor:--nv-surface;position-area:center;justify-self:");
         out.push_str(area_side(layout.inset_left().is_auto(), layout.inset_right().is_auto(), ["unsafe left", "unsafe right"]));
         out.push_str(";align-self:");
         out.push_str(area_side(layout.inset_top().is_auto(), layout.inset_bottom().is_auto(), ["unsafe start", "unsafe end"]));
         out.push(';');
     }
+}
+
+/// The layout of an open overlay without an anchor whose insets are those of its surface, as on every other host.
+pub fn layout_on_surface(store: &NodeStore, id: NodeId) -> Option<LayoutRef<'_>> {
+    let overlay = store.try_row::<Overlay>(id)?;
+    let has_own_place = overlay.layer() == OverlayLayer::Modal || !overlay.anchor_id().is_empty();
+    let is_open = overlay.options().contains(OverlayFlags::OPEN);
+    store.try_row::<Layout>(id).filter(|layout| is_open && !has_own_place && layout.position() == Position::Absolute)
+}
+
+/// The insets and the size of such an overlay, on both axes: `[left, right, width]` and `[top, bottom, height]`.
+pub type SurfaceBox = [[Length; 3]; 2];
+
+/// Its [`SurfaceBox`].
+pub fn surface_box(layout: &LayoutRef<'_>) -> SurfaceBox {
+    [
+        [layout.inset_left(), layout.inset_right(), layout.width()],
+        [layout.inset_top(), layout.inset_bottom(), layout.height()],
+    ]
+}
+
+/// Where it stands in the window, for a browser without CSS anchor positioning: its left top corner, and its width and
+/// height where they follow the surface. `size` is how large it is now.
+pub fn place_on_surface(surface: Rect, size: Size, of: SurfaceBox) -> ((f32, f32), [Option<f32>; 2]) {
+    let place = |at: f32, room: f32, size: f32, [start, end, len]: [Length; 3]| {
+        let own = match (start.resolve(room), end.resolve(room)) {
+            (Some(start), Some(end)) if len.is_auto() => Some((room - start - end).max(0.0)),
+            _ if len.is_percent() => len.resolve(room),
+            _ => None,
+        };
+        let from_start = match (start.resolve(room), end.resolve(room)) {
+            (None, Some(end)) => room - end - own.unwrap_or(size),
+            (start, _) => start.unwrap_or(0.0),
+        };
+        (at + from_start, own)
+    };
+    let (x, width) = place(surface.x, surface.width, size.width, of[0]);
+    let (y, height) = place(surface.y, surface.height, size.height, of[1]);
+    ((x, y), [width, height])
 }
 
 /// Where a box stands on one axis of its `position-area`, which takes an inset that is `auto` as zero.
@@ -383,9 +424,9 @@ const fn area_side(is_start_auto: bool, is_end_auto: bool, [start, end]: [&'stat
 /// A percentage is one of the viewport, as in the layout of the other hosts. Written as `%`, a browser would take it of
 /// the room beside the anchor: an overlay near an edge would be squashed into what is left there. It would always fit,
 /// and never flip to the side with more room.
-fn write_clamped_axis(len: Option<nativeview_store::Length>, prop: &str, vp: &str, margin_px: u32, out: &mut String) {
+fn write_clamped_axis(len: Option<Length>, prop: &str, vp: &str, margin_px: u32, out: &mut String) {
     use core::fmt::Write as _;
-    let is_cap = |l: &nativeview_store::Length| {
+    let is_cap = |l: &Length| {
         l.is_points() || l.is_percent() || l.container_unit().is_some() || l.viewport_unit().is_some()
     };
     let Some(cap) = len.filter(is_cap) else {
@@ -423,7 +464,7 @@ fn write_viewport_clamped_overlay_bounds(store: &NodeStore, id: NodeId, margin_p
 /// without reading computed styles back from the DOM ([INV:web-no-dom-readback]).
 pub fn clamp_overlay_max_height(
     computed: Option<f32>,
-    author_max_height: nativeview_store::Length,
+    author_max_height: Length,
     viewport_h: f32,
 ) -> Option<f32> {
     let mh = computed?;

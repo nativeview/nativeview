@@ -31,7 +31,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **`use_scroll_around`** (`nativeview-view`) says how far the scrollers around a node are scrolled, and listens to them only while somebody asks.
 - **`DragOverlay::is_aside`** makes the preview small and puts it below the pointer, for targets that it would cover. The board uses it over the names of stages on a phone and over hidden stages.
 - **Web**: a finger that a gesture has taken no longer scrolls the page. Before, the browser took it back after the first few points and ended the gesture. Moves and releases of a finger say that they are captured, as on every other host.
-- **Web**: an open overlay with `position:absolute` and no anchor belongs to its surface and not to the window, as on every other host.
+- **Web**: an open overlay with `position:absolute` and no anchor belongs to its surface and not to the window, as on every other host. Browsers without CSS anchor positioning or `anchor-scope` place it by script.
+- **Web**: a captured pointer is heard also if its owner does not listen itself, for example by a drag that watches the whole surface. Before, the browser backend dropped these moves and releases.
+- **Web**: an overlay that is placed by script gets the size of its author back when it no longer takes that of its anchor.
 - Listening to a box that scrolls sideways because of its `overflow` style no longer makes it scroll up and down.
 - Hosts no longer put a layout event with the rectangle on the screen in front of a press.
 

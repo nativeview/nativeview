@@ -223,3 +223,30 @@ fn an_absolute_overlay_belongs_to_the_surface_and_a_fixed_one_to_the_window() {
         assert_eq!(css_of(Position::Absolute, insets, OverlayFlags::OPEN), expected);
     }
 }
+
+/// The same places as `position-area` gives in a browser that has it.
+#[test]
+fn without_anchor_positioning_an_overlay_is_placed_on_its_surface() {
+    use super::place_on_surface;
+    use nativeview_layout::overlay::{Rect, Size};
+    use nativeview_store::Length;
+
+    let (pt, auto) = (Length::points, Length::AUTO);
+    // The surface is as wide as it is high, and the overlay too, so both axes give the same distance.
+    let surface = Rect::new(100.0, 50.0, 200.0, 200.0);
+    let size = Size::new(40.0, 40.0);
+    for (name, axis, start, own) in [
+        ("no inset", [auto, auto, auto], 0.0, None),
+        ("start", [pt(10.0), auto, pt(40.0)], 10.0, None),
+        ("outside", [pt(-10.0), auto, auto], -10.0, None),
+        ("end", [auto, pt(10.0), auto], 150.0, None),
+        ("both", [pt(10.0), pt(20.0), auto], 10.0, Some(170.0)),
+        ("both, no room", [pt(150.0), pt(100.0), auto], 150.0, Some(0.0)),
+        ("both, with a size", [pt(10.0), pt(20.0), pt(40.0)], 10.0, None),
+        ("percent", [Length::percent(25.0), auto, auto], 50.0, None),
+        ("half as wide", [auto, pt(10.0), Length::percent(50.0)], 90.0, Some(100.0)),
+    ] {
+        let expected = ((100.0 + start, 50.0 + start), [own, own]);
+        assert_eq!(place_on_surface(surface, size, [axis, axis]), expected, "{name}");
+    }
+}

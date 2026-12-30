@@ -8,6 +8,8 @@ use nativeview_store::{ChangeSet, HasEvents, NodeStore, SurfaceEventTracker, Tab
 
 use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPayloadRegistry};
 
+use super::ListenedNodes;
+
 #[cfg(target_arch = "wasm32")]
 pub(crate) use crate::events_dom::RootEventDelegator;
 #[cfg(target_arch = "wasm32")]
@@ -65,22 +67,10 @@ pub struct WebEventState {
     /// `None` while nobody waits.
     pub app_answer: Option<Option<super::AppAnswer>>,
     /// Live nodes subscribing to `InteractionEvent::Wheel` (for per-element non-passive wheel).
-    pub wheel_nodes: Vec<NodeId>,
+    pub wheel_nodes: ListenedNodes,
     /// Live nodes that can claim a pointer in the middle of a gesture: they listen to
     /// `InteractionEvent::LostPointerCapture` (for per-element non-passive `touchmove`).
-    pub claiming_nodes: Vec<NodeId>,
-}
-
-/// Puts `id` into a list of nodes, or takes it out.
-fn list_node(nodes: &mut Vec<NodeId>, id: NodeId, is_in: bool) {
-    let at = nodes.iter().position(|&known| known == id);
-    match at {
-        None if is_in => nodes.push(id),
-        Some(at) if !is_in => {
-            nodes.swap_remove(at);
-        }
-        _ => {}
-    }
+    pub claiming_nodes: ListenedNodes,
 }
 
 impl Default for WebEventState {
@@ -103,7 +93,7 @@ impl WebEventState {
             value_control_count: 0, capture_count: 0, global_key_target_count: 0,
             keep_focus_count: 0, keyboard_dismiss_scroll_count: 0, until_found_count: 0,
             draggable_count: 0, drop_target_count: 0, app_answer: None,
-            wheel_nodes: Vec::new(), claiming_nodes: Vec::new(),
+            wheel_nodes: ListenedNodes::default(), claiming_nodes: ListenedNodes::default(),
         }
     }
 
@@ -223,8 +213,8 @@ impl WebEventState {
                 self.drag_payloads.remove(&removed);
                 self.contributed_drag_payloads.remove(&removed);
             }
-            list_node(&mut self.wheel_nodes, removed, false);
-            list_node(&mut self.claiming_nodes, removed, false);
+            self.wheel_nodes.set(removed, false);
+            self.claiming_nodes.set(removed, false);
         }
         let active_contribs = if nativeview_tables::usage::drag_drop_used() {
             drag_contributors.filter(|r| !r.is_empty())
@@ -248,8 +238,8 @@ impl WebEventState {
                 hears_wheel = inter.listeners().contains(InteractionEvent::Wheel);
                 can_claim = inter.listeners().contains(InteractionEvent::LostPointerCapture);
             }
-            list_node(&mut self.wheel_nodes, id, hears_wheel);
-            list_node(&mut self.claiming_nodes, id, can_claim);
+            self.wheel_nodes.set(id, hears_wheel);
+            self.claiming_nodes.set(id, can_claim);
             if let Some(scroll) = store.try_row::<Scroll>(id)
                 && scroll.keyboard_dismiss_mode() != KeyboardDismissMode::None
             {
@@ -390,7 +380,7 @@ pub fn find_capture_target_in_chain(
 
 /// Resolves `(target_id, extra_flags)` for a `PointerDown` event:
 /// - During active pointer capture, chorded non-primary `pointerdown` routes directly to `cap_id`
-///   with `CAPTURE | NO_BUBBLE`, gated strictly on `cap_id`'s direct `PointerDown` listener.
+///   with `CAPTURE | NO_BUBBLE`, also if only somebody else listens: a gesture can watch the whole surface.
 /// - Otherwise gates on any ancestor listener in `chain_ids` and flags `CAPTURE` when primary
 ///   capture was just acquired.
 pub fn resolve_pointerdown_dispatch(
@@ -404,7 +394,8 @@ pub fn resolve_pointerdown_dispatch(
         && let Some(cap_id) = active_cap
     {
         return st
-            .listens::<Interaction>(cap_id, InteractionEvent::PointerDown)
+            .tracker
+            .has_active_of::<Interaction>(InteractionEvent::PointerDown)
             .then_some((cap_id, EventFlags::CAPTURE | EventFlags::NO_BUBBLE));
     }
     let target_id = chain_ids.clone().next()?;

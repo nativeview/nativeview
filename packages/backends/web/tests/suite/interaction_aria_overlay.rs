@@ -436,26 +436,25 @@ fn p1_3_disabled_ancestor_blocks_capture_and_chorded_pointerdown_uses_capture_no
     assert_eq!(find_capture_target_in_chain(&ev_state, chain.iter().copied()), Some(1));
 
     // Chorded non-primary pointerdown while `capture_slider` holds capture:
-    // 1) When `capture_slider` does NOT directly listen to PointerDown (even though `outer_listener` does),
-    //    must emit NOTHING (never bubble out of active capture!).
+    // 1) It goes to `capture_slider` and never bubbles out of it, also if only `outer_listener` listens: somebody can
+    //    watch the pointers of the whole surface, as a drag does.
     let chain_ids = [child_thumb, capture_slider, grandparent, outer_listener];
+    let of_slider = Some((capture_slider, EventFlags::CAPTURE | EventFlags::NO_BUBBLE));
     assert_eq!(
         resolve_pointerdown_dispatch(&ev_state, chain_ids.iter().copied(), Some(capture_slider), false, 2),
-        None
+        of_slider
     );
 
-    // 2) When `capture_slider` DOES listen to PointerDown, chorded non-primary emits directly to
-    //    `capture_slider` with `CAPTURE | NO_BUBBLE`!
+    // 2) Nothing, once nobody listens to PointerDown at all.
     {
         let mut tx = store.tx();
-        tx.edit::<Interaction>(capture_slider)
-            .listeners(EventSet::one(InteractionEvent::PointerDown));
+        tx.edit::<Interaction>(outer_listener).listeners(EventSet::EMPTY);
         tx.commit_into(&mut changes);
     }
     ev_state.sync(&store, &changes, |_, _, _| {});
     assert_eq!(
         resolve_pointerdown_dispatch(&ev_state, chain_ids.iter().copied(), Some(capture_slider), false, 2),
-        Some((capture_slider, EventFlags::CAPTURE | EventFlags::NO_BUBBLE))
+        None
     );
 }
 

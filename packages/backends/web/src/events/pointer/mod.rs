@@ -258,17 +258,16 @@ pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, c
     let scratch = ChainScratch::default();
     on_root(root, "pointermove", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        if !sinks.state.borrow().tracker.has_active_of::<Interaction>(InteractionEvent::PointerMove) {
+            return;
+        }
         let s = Sample::new(pe, pe.button(), &r);
         let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
-            if sinks.state.borrow().listens::<Interaction>(cap, InteractionEvent::PointerMove) {
-                s.emit(&sinks, cap, InteractionEvent::PointerMove, CAPTURED, norm);
-            }
+            s.emit(&sinks, cap, InteractionEvent::PointerMove, CAPTURED, norm);
             return;
         }
-        if !sinks.state.borrow().tracker.has_active_of::<Interaction>(InteractionEvent::PointerMove)
-            || owned_chain(&ev, &r, &scratch).is_none()
-        {
+        if owned_chain(&ev, &r, &scratch).is_none() {
             return;
         }
         if let Some(leaf) = bubbling_target(&sinks, &scratch.borrow(), InteractionEvent::PointerMove) {
@@ -376,8 +375,8 @@ fn start_capture(
     }
 }
 
-/// `pointerup` / `pointercancel`: to the capture owner (`CAPTURE | NO_BUBBLE`) while captured,
-/// else bubbling from the hit. The browser releases the capture right after and fires
+/// `pointerup` / `pointercancel`: to the capture owner (`CAPTURE | NO_BUBBLE`) while captured, also if only somebody
+/// else listens (a gesture can watch the whole surface), else bubbling from the hit. The browser releases the capture right after and fires
 /// `lostpointercapture`, which ends the slot.
 fn attach_routed(
     root: &web_sys::Element,
@@ -404,7 +403,7 @@ fn attach_routed(
         let s = Sample::new(pe, button, &r);
         let captured = captured_target(&captures.borrow(), pe.pointer_id(), pe.client_x() as f32, pe.client_y() as f32);
         if let Some((cap, norm)) = captured {
-            if sinks.state.borrow().listens::<Interaction>(cap, kind) {
+            if sinks.state.borrow().tracker.has_active_of::<Interaction>(kind) {
                 s.emit(&sinks, cap, kind, CAPTURED, norm);
             } else if tracker_changed {
                 sinks.notify_interaction_refresh();
