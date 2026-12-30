@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 11J — `nativeview-query-view` `ActionForm` Hardening, Optimistic Settlement & `FormControllerBridge` Seam
+
+- **`ActionForm` lifecycle, validation, arrays & focus hardening (`packages/framework/query-view/src/action_form/{mod,state,submit,arrays,view,field,focus,snapshot,validation,controller}.rs`)**: unified per-field validation over `self.named()` in registration/array order with last-wins `FormPairs::get` semantics and active `async_error` propagation (including `value: None` fields without sync validators); routed `value: None` server errors through `Stamp` freshness and array move tracking; preserved native `<form>` submit serialization on `Enter` in DOM-driven forms while intercepting controlled/external-controller/busy states; fixed cross-scope repeated rejection focus transfer (`Interaction::focus_request(token.next())`); eliminated spurious `serial` bumps in `ensure()`/`register()` and bumped `revision` on adopted array fields; exposed `ActionField` and `FormControllerBridge` (`prepare_submit`/`settle_submit`, `FormSettlement`) with complete `ActionFormState` isolation on `Source::Controller` rejections.
+- **Disposed-scope & optimistic settlement safety (`src/action_hooks/{mod,optimistic}.rs`, `src/bridge/{mod,provider}.rs`)**: converted `UseAction`/`UseOptimisticAction` read/run/call paths to `try_with`/`try_bridge`, gated fire-and-forget optimistic dispatch on `bridge.is_alive()` before mutating `ui`/`EntityStore`/`QueryClient`, and hardened reverse-order overlapping optimistic rollback (`85/85` nextest, Clippy `--all-targets -D warnings`, `wasm32-unknown-unknown`, 2-pass cross-model `# READY` with `0 P0`/`0 P1`/`0 P2`).
+
+---
+
 ## Wave 11L — `nativeview-ssr`, `nativeview-server` & `nativeview-web-delivery` Conformance Hardening
 
 - **HTML5/CSP/URL SSR & streaming hardening (`packages/framework/ssr`, `packages/framework/web-delivery`)**: enforced CSP3 base64 nonce validation and forwarded `page.style_nonce` to `early_start_script_tag_with_nonce` and `speculation_script_tag_with_nonce`; validated `font_preloads` (`href`/`mime`), `with_canonical`/`with_manifest`/`with_apple_touch_icon`, `boot_plan.islands` + resolved link entries, and `early_start::validate_fetch_url` against control chars and protocol-relative/`/\` URLs; escaped `\u{2028}`/`\u{2029}` in `escape_script_json`; replaced naive quote scanning in `extract_state_snapshot` with a WHATWG HTML5 §13.2.5.8/§13.2.5.32–40 attribute state machine; isolated streaming-only helpers behind `#[cfg(any(feature = "hyper", feature = "wasip2"))] mod streaming`; eliminated the post-headers `Instant + keepalive_interval` overflow panic window via `checked_add`.
