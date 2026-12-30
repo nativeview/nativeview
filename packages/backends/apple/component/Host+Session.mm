@@ -398,6 +398,10 @@
 
 - (BOOL)_focusVirtualNodeId:(uint32_t)targetId {
   if (targetId == 0u) { [self _clearVirtualFocus]; return NO; }
+#if !TARGET_OS_OSX
+  // A field tells the app itself that it lost the focus. In a sheet or a popover, it is not in the root view.
+  (void)[_reconciler blurNodeId:[_reconciler focusedPluginNodeId]];
+#endif
   const uint32_t prev = [self _focusedNodeId];
   NvPlatformView *owner = [_adapter nvHostRootView];
   if (auto guard = _session.acquire_scene()) {
@@ -418,7 +422,6 @@
     if (![owner.window makeFirstResponder:owner]) [owner.window makeFirstResponder:[_adapter nvHostRootView]];
   }
 #else
-  if ([_reconciler focusedPluginNodeId] != 0u) [[_adapter nvHostRootView] endEditing:YES];
   if (owner != nil && owner.canBecomeFirstResponder) (void)[owner becomeFirstResponder];
   _trackedFocusedNodeId = targetId;
 #endif
