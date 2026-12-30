@@ -365,3 +365,115 @@ fn release_reports_finger_position_and_cancellation_even_when_snaps_are_instant(
         assert_eq!(drag.x().get(), -80.0);
     }
 }
+
+#[test]
+fn cancel_mid_drag_ignores_subsequent_updates_until_fresh_began() {
+    let values = MotionValues::new();
+    let (x, y) = (values.create(0.0), values.create(68.0));
+    let starts = Rc::new(Cell::new(0u32));
+    let moves = Rc::new(Cell::new(0u32));
+    let ends: Rc<RefCell<Vec<nativeview_motion::DragState>>> = Rc::default();
+    let (st, mv, en) = (Rc::clone(&starts), Rc::clone(&moves), Rc::clone(&ends));
+    let mut drag = DragController::new(
+        DragConfig::new()
+            .axis(DragAxis::Y)
+            .bounds_y(0.0, 152.0)
+            .snap_points_y([0.0, 68.0, 152.0]),
+        x,
+        y,
+    )
+    .on_start(move |_| st.set(st.get() + 1))
+    .on_move(move |_| mv.set(mv.get() + 1))
+    .on_end(move |s| en.borrow_mut().push(*s));
+
+    // Start dragging upward, then cancel mid-drag (e.g. Escape / backdrop press).
+    drag.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    drag.handle_pan(&pan(P::Active, [0.0, -20.0], [0.0; 2]));
+    drag.handle_pan(&pan(P::Update, [0.0, -50.0], [0.0; 2]));
+    assert!(drag.is_dragging());
+    assert_eq!(y.get(), 18.0);
+    assert_eq!((starts.get(), moves.get(), ends.borrow().len()), (1, 2, 0));
+
+    drag.cancel();
+    assert!(!drag.is_dragging());
+    assert_eq!(ends.borrow().len(), 1);
+    assert!(ends.borrow()[0].cancelled);
+    // Simulate programmatic settle to Closed (152.0) after cancel.
+    y.set(152.0);
+
+    // Trailing Update and End events from the cancelled contact must be ignored: no jump, no
+    // resurrected drag, no second on_start / on_end!
+    drag.handle_pan(&pan(P::Update, [0.0, -60.0], [0.0; 2]));
+    drag.handle_pan(&pan(P::Update, [0.0, -70.0], [0.0; 2]));
+    drag.handle_pan(&pan(P::End, [0.0, -70.0], [0.0, -900.0]));
+    assert!(!drag.is_dragging());
+    assert_eq!(y.get(), 152.0, "cancelled contact must not jump the value back to the pointer");
+    assert_eq!((starts.get(), moves.get(), ends.borrow().len()), (1, 2, 1));
+
+    // Stranded Update while idle must not auto-begin.
+    drag.handle_pan(&pan(P::Update, [0.0, -40.0], [0.0; 2]));
+    assert!(!drag.is_dragging());
+    assert_eq!(y.get(), 152.0);
+
+    // Cancelling right after Began (before Active) must also ignore subsequent Active/Update.
+    drag.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    drag.cancel();
+    drag.handle_pan(&pan(P::Active, [0.0, -40.0], [0.0; 2]));
+    drag.handle_pan(&pan(P::Update, [0.0, -50.0], [0.0; 2]));
+    drag.handle_pan(&pan(P::End, [0.0, -50.0], [0.0; 2]));
+    assert_eq!(y.get(), 152.0);
+    assert_eq!((starts.get(), moves.get(), ends.borrow().len()), (1, 2, 1));
+
+    // A fresh Began starts cleanly again.
+    drag.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    drag.handle_pan(&pan(P::Active, [0.0, -84.0], [0.0; 2]));
+    assert!(drag.is_dragging());
+    assert_eq!(y.get(), 68.0);
+    drag.handle_pan(&pan(P::End, [0.0, -84.0], [0.0; 2]));
+    assert_eq!((starts.get(), ends.borrow().len()), (2, 2));
+    assert!(!ends.borrow()[1].cancelled);
+}
+
+#[test]
+fn overlapping_began_emits_cancelled_on_end_before_starting_new_contact() {
+    let values = MotionValues::new();
+    let (x, y) = (values.create(0.0), values.create(0.0));
+    let starts = Rc::new(Cell::new(0u32));
+    let ends: Rc<RefCell<Vec<nativeview_motion::DragState>>> = Rc::default();
+    let (st, en) = (Rc::clone(&starts), Rc::clone(&ends));
+    let mut drag = DragController::new(
+        DragConfig::new().axis(DragAxis::X).bounds_x(0.0, 300.0),
+        x,
+        y,
+    )
+    .on_start(move |_| st.set(st.get() + 1))
+    .on_end(move |s| en.borrow_mut().push(*s));
+
+    drag.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    drag.handle_pan(&pan(P::Active, [60.0, 0.0], [0.0; 2]));
+    drag.handle_pan(&pan(P::Update, [120.0, 0.0], [0.0; 2]));
+    assert_eq!(x.get(), 120.0);
+    assert!(ends.borrow().is_empty());
+
+    // Overlapping Began without End must emit on_end(cancelled: true) for contact 1, then catch
+    // contact 2 in place without jumping.
+    drag.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    assert_eq!(ends.borrow().len(), 1);
+    assert!(ends.borrow()[0].cancelled);
+    assert_eq!(ends.borrow()[0].x, 120.0);
+    assert!(drag.is_dragging());
+    assert_eq!(x.get(), 120.0);
+
+    // An overlapping Began while the new contact has not moved must not emit a spurious on_end.
+    drag.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    assert_eq!(ends.borrow().len(), 1);
+
+    // Moving and releasing contact 2 runs cleanly.
+    drag.handle_pan(&pan(P::Update, [30.0, 0.0], [0.0; 2]));
+    assert_eq!(x.get(), 150.0);
+    assert_eq!(starts.get(), 2);
+    drag.handle_pan(&pan(P::End, [30.0, 0.0], [0.0; 2]));
+    assert_eq!(ends.borrow().len(), 2);
+    assert!(!ends.borrow()[1].cancelled);
+    assert_eq!(ends.borrow()[1].x, 150.0);
+}

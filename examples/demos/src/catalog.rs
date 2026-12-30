@@ -510,19 +510,7 @@ fn matches_query(spec: &DemoSpec, needle: &str) -> bool {
             .any(|p| contains_ignore_ascii_case(p.label, needle))
 }
 
-fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    let h = haystack.as_bytes();
-    let n = needle.as_bytes();
-    if n.is_empty() {
-        return true;
-    }
-    if n.len() > h.len() {
-        return false;
-    }
-    h.windows(n.len()).any(|window| {
-        window
-            .iter()
-            .zip(n.iter())
-            .all(|(a, b)| a.eq_ignore_ascii_case(b))
-    })
+pub(crate) fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }

@@ -25,7 +25,6 @@ pub const NEAR_DUP_RUST_ALLOWLIST: &[super::Pair] = &[
     ("packages/modules/date-picker/skia/src/lib.rs::DatePickerSkiaSystem::paint", "packages/modules/time-picker/skia/src/lib.rs::TimePickerSkiaSystem::paint"),
     ("packages/modules/lottie/web/src/canvas_driver.rs::ensure_raf_armed", "packages/modules/particles/web/src/canvas_driver.rs::ensure_raf_armed"),
     ("packages/modules/lottie/web/src/canvas_driver.rs::measure_canvas_css", "packages/modules/particles/web/src/canvas_driver.rs::measure_canvas_css"),
-    ("packages/modules/motion/example/src/desktop.rs::dispatch_layout_events", "packages/modules/splash/example/src/desktop.rs::dispatch_layout_events"),
     ("packages/tools/bench-schema/src/history.rs::parse_history_jsonl", "packages/tools/progress-schema/src/rollup.rs::parse_history_jsonl"),
     ("packages/tools/cli/src/debug/mod.rs::format_warnings", "packages/tools/devtools/src/warnings_pane.rs::format_warning_flags"),
 ];

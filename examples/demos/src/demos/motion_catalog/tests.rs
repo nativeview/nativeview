@@ -365,3 +365,223 @@ fn travel_cards_expose_and_operate_every_action_by_keyboard_in_both_directions()
         }
     }
 }
+
+#[test]
+fn gesture_cards_handle_mid_drag_cancel_catch_reverse_scrub_a11y_and_escape_bubbling() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_abi::{EventFlags, InteractionEvent, KeyEventInput, NvGesturePhase as P};
+    use nativeview_gestures::{
+        CustomEvent, CustomGesturePayload, GestureCommon, GestureEvent, GestureTarget, PanEvent,
+        ScreenEdge,
+    };
+    use nativeview_motion::MotionChannel;
+    use nativeview_motion::value::{MotionValueId, provide_motion_values};
+    use nativeview_tables::tables::{AriaTriState, Interaction};
+    use nativeview_view::Node;
+
+    register_core_tables();
+    let values = MotionValues::new();
+    let parent_escapes = Rc::new(Cell::new(0u32));
+    let cap_esc = Rc::clone(&parent_escapes);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_motion_values(values);
+        Node::new()
+            .on_key(InteractionEvent::KeyDown, move |cx| {
+                if cx.event().key() == "Escape" {
+                    cap_esc.set(cap_esc.get() + 1);
+                }
+            })
+            .child(super::gestures::sheet())
+            .child(super::gestures::inbox())
+            .child(super::gestures::photo())
+    });
+    let mut frame = 1u64;
+    surface.reconcile(FrameId(frame));
+
+    let bound_val = |surface: &ReactiveSurface, id: &str, ch: MotionChannel| -> f32 {
+        let node = find_by_test_id(surface, id).expect(id);
+        values.with_arena_ref(|a| {
+            let b = a.bindings_of(node).iter().find(|b| b.channel == ch).expect(id);
+            a.value(MotionValueId(b.value))
+        })
+    };
+    let settle_all = || {
+        for _ in 0..4_000 {
+            if !values.tick(1.0 / 120.0) {
+                break;
+            }
+        }
+    };
+    let send_key = |surface: &mut ReactiveSurface, frame: &mut u64, id: &str, key: &str| {
+        let node = find_by_test_id(surface, id).expect(id);
+        let mut events = EventBatchBuf::new();
+        *frame += 1;
+        events.push_key_down(KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node,
+            timestamp: TimestampUs(*frame * 16_000),
+            key,
+            code: key,
+            flags: EventFlags::EMPTY,
+            key_code: 0,
+        });
+        surface.dispatch_events(events.as_validated());
+        surface.reconcile(FrameId(*frame));
+    };
+    let send_pan = |surface: &mut ReactiveSurface, frame: &mut u64, id: &str, phase: P, t: [f32; 2], v: [f32; 2]| {
+        let node = find_by_test_id(surface, id).expect(id);
+        let mut events = EventBatchBuf::new();
+        *frame += 1;
+        let ev = GestureEvent::Pan(PanEvent {
+            common: GestureCommon {
+                phase,
+                x: 0.0,
+                y: 0.0,
+                pointer_count: 1,
+                modifiers: EventFlags::EMPTY,
+                timestamp: TimestampUs(*frame * 16_000),
+            },
+            translation_x: t[0],
+            translation_y: t[1],
+            delta_x: 0.0,
+            delta_y: 0.0,
+            velocity_x: v[0],
+            velocity_y: v[1],
+        });
+        ev.push(GestureTarget { surface: SurfaceId::ROOT, node, slot: 0 }, &mut events).expect("pan");
+        surface.dispatch_events(events.as_validated());
+        surface.reconcile(FrameId(*frame));
+    };
+    let send_edge = |surface: &mut ReactiveSurface, frame: &mut u64, phase: P, inward: f32, vel: f32| {
+        let node = find_by_test_id(surface, "photo-edge").expect("photo-edge");
+        let mut events = EventBatchBuf::new();
+        *frame += 1;
+        let mut payload = CustomGesturePayload::from_f32([0.0, inward, vel]);
+        payload.0[0] = ScreenEdge::LEFT.bits() as u32;
+        let ev = GestureEvent::Custom(CustomEvent {
+            common: GestureCommon {
+                phase,
+                x: inward,
+                y: 50.0,
+                pointer_count: 1,
+                modifiers: EventFlags::EMPTY,
+                timestamp: TimestampUs(*frame * 16_000),
+            },
+            payload,
+        });
+        ev.push(GestureTarget { surface: SurfaceId::ROOT, node, slot: 0 }, &mut events).expect("edge");
+        surface.dispatch_events(events.as_validated());
+        surface.reconcile(FrameId(*frame));
+    };
+    let hidden = |surface: &ReactiveSurface, id: &str| {
+        surface.store().row::<Accessibility>(find_by_test_id(surface, id).expect(id)).hidden()
+    };
+
+    // --- 1. Sheet: mid-drag Escape + backdrop cancel, aria_hidden, and Escape bubbling ---
+    assert!(!hidden(&surface, "sheet-panel"));
+    assert!(hidden(&surface, "sheet-view-stay"));
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::Began, [0.0; 2], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::Active, [0.0, -50.0], [0.0; 2]);
+    assert!((bound_val(&surface, "sheet-panel", MotionChannel::TranslateY) - 18.0).abs() < 1e-2);
+    // Press Escape while dragging: cancels active drag, moves to Closed, ignores trailing Update/End.
+    send_key(&mut surface, &mut frame, "mc-sheet", "Escape");
+    assert_eq!(parent_escapes.get(), 0, "closing open sheet consumes Escape");
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::Update, [0.0, -68.0], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::End, [0.0, -68.0], [0.0, -900.0]);
+    settle_all();
+    let sheet_node = find_by_test_id(&surface, "mc-sheet").expect("mc-sheet");
+    assert_eq!(surface.store().row::<Accessibility>(sheet_node).value_text(), "Closed");
+    assert!((bound_val(&surface, "sheet-panel", MotionChannel::TranslateY) - 152.0).abs() < 1e-2);
+    assert!(hidden(&surface, "sheet-panel"));
+    assert!(!hidden(&surface, "sheet-view-stay"));
+    // Escape while already closed (not dragging) bubbles to enclosing container.
+    send_key(&mut surface, &mut frame, "mc-sheet", "Escape");
+    assert_eq!(parent_escapes.get(), 1, "Escape on closed sheet must bubble");
+    // Re-open to Summary, drag up, then press backdrop mid-drag -> cancels and closes cleanly.
+    press_id(&mut surface, &mut frame, "sheet-backdrop");
+    settle_all();
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::Began, [0.0; 2], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::Active, [0.0, -40.0], [0.0; 2]);
+    press_id(&mut surface, &mut frame, "sheet-backdrop");
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::Update, [0.0, -60.0], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "sheet-handle", P::End, [0.0, -60.0], [0.0; 2]);
+    settle_all();
+    assert_eq!(surface.store().row::<Accessibility>(sheet_node).value_text(), "Closed");
+    assert!((bound_val(&surface, "sheet-panel", MotionChannel::TranslateY) - 152.0).abs() < 1e-2);
+
+    // --- 2. Inbox: wrong-direction drag, open ARIA label, focusable action, Escape bubbling ---
+    let row0 = find_by_test_id(&surface, "inbox-row-0").expect("inbox-row-0");
+    let act0 = find_by_test_id(&surface, "inbox-action-0").expect("inbox-action-0");
+    assert!(!surface.store().row::<Interaction>(act0).focusable());
+    // Escape while closed bubbles to parent.
+    send_key(&mut surface, &mut frame, "inbox-row-0", "Escape");
+    assert_eq!(parent_escapes.get(), 2, "Escape on closed inbox row must bubble");
+    // Wrong-direction (rightward in LTR) rubber-band drag must NOT mark aria-expanded="true".
+    send_pan(&mut surface, &mut frame, "inbox-row-0", P::Began, [0.0; 2], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "inbox-row-0", P::Active, [50.0, 0.0], [0.0; 2]);
+    assert_eq!(surface.store().row::<Accessibility>(row0).expanded(), Some(AriaTriState::False));
+    assert!(!surface.store().row::<Interaction>(act0).focusable());
+    send_pan(&mut surface, &mut frame, "inbox-row-0", P::End, [50.0, 0.0], [0.0; 2]);
+    settle_all();
+    // Reveal-direction drag opens, aligns open ARIA label with Enter/Space, and makes action focusable.
+    send_pan(&mut surface, &mut frame, "inbox-row-0", P::Began, [0.0; 2], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "inbox-row-0", P::Active, [-56.0, 0.0], [0.0; 2]);
+    send_pan(&mut surface, &mut frame, "inbox-row-0", P::End, [-56.0, 0.0], [0.0; 2]);
+    settle_all();
+    assert_eq!(surface.store().row::<Accessibility>(row0).expanded(), Some(AriaTriState::True));
+    assert!(surface.store().row::<Accessibility>(row0).label().ends_with("Mark as read"));
+    assert!(surface.store().row::<Interaction>(act0).focusable());
+    assert_eq!(surface.store().row::<Interaction>(act0).tab_index(), Some(0));
+    // Keyboard Enter directly on inbox-action-0 commits read and collapses.
+    send_key(&mut surface, &mut frame, "inbox-action-0", "Enter");
+    settle_all();
+    assert_eq!(surface.store().row::<Accessibility>(row0).expanded(), Some(AriaTriState::False));
+    assert!(surface.store().row::<Accessibility>(row0).label().contains(", read. Show action"));
+    assert!(!surface.store().row::<Interaction>(act0).focusable());
+    assert_eq!(surface.store().row::<Interaction>(act0).tab_index(), None);
+
+    // --- 3. Photo: mid-flight catch commit + reverse scrub, momentum preservation, a11y, Escape ---
+    // Default card width before layout rect is HEIGHT = 204.0.
+    let w = 204.0f32;
+    assert!(!hidden(&surface, "photo-image"));
+    assert!(!hidden(&surface, "photo-hint"));
+    // Scrub to 0.40 and release slowly -> springs back open; catch immediately at 0.40 and reverse
+    // outward by -0.40 -> dim opacity must scrub cleanly back to 0.84 (progress 0.0), not stall!
+    send_edge(&mut surface, &mut frame, P::Began, 0.0, 0.0);
+    send_edge(&mut surface, &mut frame, P::Active, 0.40 * w, 0.0);
+    send_edge(&mut surface, &mut frame, P::End, 0.40 * w, 0.0);
+    send_edge(&mut surface, &mut frame, P::Began, 0.0, 0.0);
+    send_edge(&mut surface, &mut frame, P::Active, 0.05 * w, 0.0);
+    send_edge(&mut surface, &mut frame, P::Update, -0.40 * w, 0.0);
+    assert!(
+        (bound_val(&surface, "photo-dim", MotionChannel::Opacity) - 0.84).abs() < 1e-2,
+        "reverse scrubbing past start must reach progress 0.0 (dim 0.84)"
+    );
+    // From the same catch at 0.40, drag inward +0.30 (total 0.70 >= 0.45) and release slowly -> commits!
+    send_edge(&mut surface, &mut frame, P::Update, 0.30 * w, 0.0);
+    send_edge(&mut surface, &mut frame, P::End, 0.30 * w, 0.0);
+    settle_all();
+    let photo_node = find_by_test_id(&surface, "mc-photo").expect("mc-photo");
+    assert_eq!(surface.store().row::<Accessibility>(photo_node).expanded(), Some(AriaTriState::False));
+    assert!(hidden(&surface, "photo-image"));
+    assert!(hidden(&surface, "photo-hint"));
+    // Escape while photo is already closed bubbles to parent.
+    send_key(&mut surface, &mut frame, "mc-photo", "Escape");
+    assert_eq!(parent_escapes.get(), 3, "Escape on closed photo must bubble");
+    // Programmatic toggle mid-spring preserves live spring velocity (carries smoothly through the
+    // turn rather than zeroing velocity to a sharp corner).
+    press_id(&mut surface, &mut frame, "mc-photo");
+    values.tick(1.0 / 60.0);
+    values.tick(1.0 / 60.0);
+    let x_at_toggle = bound_val(&surface, "photo-image", MotionChannel::TranslateX);
+    assert!(x_at_toggle > 10.0 && x_at_toggle < w - 10.0, "mid-flight x={x_at_toggle}");
+    press_id(&mut surface, &mut frame, "mc-photo");
+    values.tick(1.0 / 240.0);
+    let x_next = bound_val(&surface, "photo-image", MotionChannel::TranslateX);
+    assert!(
+        x_next < x_at_toggle,
+        "programmatic toggle must preserve live opening momentum: at_toggle={x_at_toggle}, next={x_next}"
+    );
+}

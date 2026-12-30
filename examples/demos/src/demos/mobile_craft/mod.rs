@@ -23,6 +23,8 @@ use nativeview_view::{
     AnyView, IntoAnyView, Node, SafeArea, SafeAreaEdges, Text, table_effect, use_safe_area_insets,
 };
 
+use crate::catalog::contains_ignore_ascii_case;
+
 /// Active tab of the concentric floating bottom navigation bar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum NavTab {
@@ -317,11 +319,6 @@ pub(crate) fn buzzing_headline(count: u32) -> String {
         1 => "1 topic is buzzing today".to_owned(),
         n => format!("{n} topics are buzzing today"),
     }
-}
-
-fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
-    n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
 pub(crate) fn topic_matches(topic: &TopicEntry, focused_person: Option<usize>, query: &str) -> bool {

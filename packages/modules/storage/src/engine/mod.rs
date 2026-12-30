@@ -200,8 +200,39 @@ impl KvStore {
         Ok(self.entries.get(key).map(Vec::as_slice))
     }
 
+    /// Builds synchronous `(load, save)` counter callbacks backed by a caller-owned
+    /// `Rc<RefCell<KvStore>>`, keeping direct handle access for [`Self::compact`], metrics, or
+    /// unrelated keys on the owning thread.
+    ///
+    /// Missing counters start at zero. Invalid keys, malformed values, or active borrow conflicts
+    /// fail the read (`None`) instead of pretending to be missing; failed writes return `false`.
+    /// Each successful write stores exactly four little-endian bytes.
+    pub fn shared_counter_store(
+        store: std::rc::Rc<std::cell::RefCell<Self>>,
+        key: impl Fn(&str) -> String + Clone,
+    ) -> (impl Fn(&str) -> Option<u32>, impl Fn(&str, u32) -> bool) {
+        let reader = std::rc::Rc::clone(&store);
+        let read_key = key.clone();
+        let load = move |name: &str| {
+            let key = read_key(name);
+            let db = reader.try_borrow().ok()?;
+            match db.get_ref(key.as_bytes()).ok()? {
+                None => Some(0),
+                Some(bytes) => Some(u32::from_le_bytes(bytes.try_into().ok()?)),
+            }
+        };
+        let save = move |name: &str, count: u32| {
+            let key = key(name);
+            store.try_borrow_mut().is_ok_and(|mut db| {
+                db.put(key.as_bytes(), &count.to_le_bytes()).is_ok()
+            })
+        };
+        (load, save)
+    }
+
     /// Turn this WAL into synchronous `(load, save)` callbacks for named counters.
-    /// Both callbacks share the same store. Use them serially on the owning thread.
+    /// Both callbacks share the same store; use [`Self::shared_counter_store`] when you also
+    /// need [`Self::compact`] or direct store access while the callbacks are live.
     /// The key function determines the namespace, for example
     /// `db.into_counter_store(nativeview_motion::visit_key)` for a `VisitDecayContext`.
     ///
@@ -212,26 +243,7 @@ impl KvStore {
         self,
         key: impl Fn(&str) -> String + Clone,
     ) -> (impl Fn(&str) -> Option<u32>, impl Fn(&str, u32) -> bool) {
-        use std::{cell::RefCell, rc::Rc};
-
-        let db = Rc::new(RefCell::new(self));
-        let reader = Rc::clone(&db);
-        let read_key = key.clone();
-        let load = move |name: &str| {
-            let key = read_key(name);
-            let store = reader.try_borrow().ok()?;
-            match store.get_ref(key.as_bytes()).ok()? {
-                None => Some(0),
-                Some(bytes) => Some(u32::from_le_bytes(bytes.try_into().ok()?)),
-            }
-        };
-        let save = move |name: &str, count: u32| {
-            let key = key(name);
-            db.try_borrow_mut().is_ok_and(|mut store| {
-                store.put(key.as_bytes(), &count.to_le_bytes()).is_ok()
-            })
-        };
-        (load, save)
+        Self::shared_counter_store(std::rc::Rc::new(std::cell::RefCell::new(self)), key)
     }
 
     /// Owned lookup cloning the stored value for `key`.

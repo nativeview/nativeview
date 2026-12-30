@@ -6,7 +6,9 @@ use std::cell::Cell;
 use nativeview_gestures::ScreenEdge;
 use nativeview_motion::projection::ProjectionCommand;
 use nativeview_motion::value::{use_motion_value, with_timing};
-use nativeview_motion::{EasingCurve, EdgeSwipeScrubConfig, Key64, NodeMotionExt};
+use nativeview_motion::{
+    EasingCurve, EdgeSwipeScrubConfig, EdgeSwipeScrubController, Key64, NodeMotionExt,
+};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::{AriaRole, AriaTriState, TouchAction};
 use nativeview_view::{AriaProps, KeyedRemount, Text, use_node_rect, use_node_ref};
@@ -34,13 +36,17 @@ impl Viewer {
         next
     }
 
-    fn finish(self, dismiss: bool, velocity: f32) {
+    fn finish(self, dismiss: bool, velocity: Option<f32>) {
         self.open.set(!dismiss);
         let target = if dismiss { 1.0 } else { 0.0 };
         let animation = if self.refresh_preference() {
             with_timing(target, FADE_MS, EasingCurve::EaseOut).reduced_motion_instant(false)
         } else {
-            with_spring(target, SpringSpec::snappy()).with_velocity(velocity)
+            let spring = with_spring(target, SpringSpec::snappy());
+            match velocity {
+                Some(v) => spring.with_velocity(v),
+                None => spring,
+            }
         };
         self.progress.animate(animation);
     }
@@ -48,11 +54,11 @@ impl Viewer {
     fn key(self, key: &str) -> bool {
         let dismiss = match key {
             "Enter" | " " => self.open.peek(),
-            "Escape" => true,
+            "Escape" if self.open.peek() => true,
             "ArrowRight" | "ArrowLeft" => (key == "ArrowRight") != use_style_env().is_rtl,
             _ => return false,
         };
-        self.finish(dismiss, 0.0);
+        self.finish(dismiss, None);
         true
     }
 
@@ -67,23 +73,30 @@ impl Viewer {
         let config = EdgeSwipeScrubConfig::new(Key64::of("lake"), edge)
             .margin_dp(f32::MAX)
             .travel_dp(width);
-        let origin = Cell::new(None);
+        let controller = EdgeSwipeScrubController::new(config).start_progress(move || {
+            if self.open.is_alive() && self.open.peek() {
+                self.refresh_preference();
+                self.progress.get()
+            } else {
+                0.0
+            }
+        });
+        let active = Cell::new(false);
         let scrub = move |cmd| match cmd {
-            ProjectionCommand::Scrub { progress, .. } if self.open.peek() => {
-                let start = origin.get().unwrap_or_else(|| {
-                    self.refresh_preference();
-                    let caught = self.progress.get();
-                    origin.set(Some(caught));
-                    caught
-                });
-                self.progress.set((start + progress).clamp(0.0, 1.0));
+            ProjectionCommand::Scrub { progress, .. } => {
+                if self.open.is_alive() && self.open.peek() {
+                    active.set(true);
+                    self.progress.set(progress);
+                } else {
+                    active.set(false);
+                }
             }
             ProjectionCommand::ReleaseProgress {
                 progress_per_s,
                 commit,
                 ..
-            } if origin.take().is_some() && self.open.is_alive() && self.open.peek() => {
-                self.finish(commit, progress_per_s);
+            } if active.replace(false) && self.open.is_alive() && self.open.peek() => {
+                self.finish(commit, Some(progress_per_s));
             }
             _ => {}
         };
@@ -101,6 +114,7 @@ impl Viewer {
                 move |&stationary| {
                     let image = Node::new()
                         .test_id("photo-image")
+                        .aria(AriaProps::new().hidden(move || !self.open.get()))
                         .style(
                             fill()
                                 .align(FlexAlign::Center)
@@ -112,14 +126,18 @@ impl Viewer {
                         )
                         .child(artwork(LAKE))
                         .child(
-                            Node::new().style(pill().position_relative()).child(
-                                Text(if rtl {
-                                    "Swipe from right"
-                                } else {
-                                    "Swipe from left"
-                                })
-                                .style(caption()),
-                            ),
+                            Node::new()
+                                .test_id("photo-hint")
+                                .aria(AriaProps::new().hidden(move || !self.open.get()))
+                                .style(pill().position_relative())
+                                .child(
+                                    Text(if rtl {
+                                        "Swipe from right"
+                                    } else {
+                                        "Swipe from left"
+                                    })
+                                    .style(caption()),
+                                ),
                         );
                     if stationary {
                         image.motion_opacity(mapped(self.progress, [0.0, 1.0], [1.0, 0.0]))
@@ -152,7 +170,7 @@ impl Viewer {
                             strip.pointer_events_none()
                         }
                     })
-                    .edge_swipe_scrub(config, scrub),
+                    .edge_swipe_scrub_with(controller, scrub),
             )
     }
 }
@@ -189,7 +207,7 @@ pub(crate) fn photo() -> Node {
                 .gap(10.0),
         )
     })
-    .on_press(move |_| viewer.finish(viewer.open.peek(), 0.0))
+    .on_press(move |_| viewer.finish(viewer.open.peek(), None))
     .child(
         Node::new()
             .style(

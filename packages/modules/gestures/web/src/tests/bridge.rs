@@ -431,3 +431,95 @@ fn the_engine_queue_is_published_and_withdrawn_with_the_system() {
     f.touch(Down, 1, 0, [100.0, 100.0], c);
     assert!(GestureCommandQueue::published(S).is_some());
 }
+
+#[test]
+fn post_drag_take_over_suppresses_only_one_derived_pointer_click() {
+    use nativeview_gestures::{EdgeSwipeRecognizer, ScreenEdge};
+
+    let mut f = Fx::new();
+    let (row, button, plain) = (f.row, f.button, f.plain);
+
+    // 1. Pan drag activates -> take_over arms one-shot click suppression that survives pointerup.
+    f.pointer(Down, PointerType::Mouse, 1, 0, [100.0, 50.0], row);
+    assert!(!f.system.lock().suppresses_click());
+    f.pointer(Move, PointerType::Mouse, 1, 16, [145.0, 50.0], row);
+    assert!(f.phases(row).contains(&(0, P::Active)));
+    assert!(f.system.lock().suppresses_click(), "take_over must arm suppress_click");
+    f.pointer(Up, PointerType::Mouse, 1, 32, [145.0, 50.0], row);
+    assert!(f.system.lock().no_contacts());
+    assert!(
+        f.system.lock().suppresses_click(),
+        "suppress_click must survive pointerup to swallow the derived browser click"
+    );
+
+    // Keyboard clicks (detail == 0) and untrusted synthetic clicks are NEVER suppressed.
+    assert!(!f.system.lock().take_suppressed_click(true, 0));
+    assert!(!f.system.lock().take_suppressed_click(false, 1));
+    assert!(f.system.lock().suppresses_click(), "non-derived clicks do not consume the flag");
+
+    // The real derived pointer click (trusted, detail > 0) is swallowed once.
+    assert!(f.system.lock().take_suppressed_click(true, 1));
+    assert!(!f.system.lock().suppresses_click(), "click suppression is one-shot");
+    assert!(!f.system.lock().take_suppressed_click(true, 1));
+
+    // 2. Normal tap on a draggable node without takeover NEVER suppresses click.
+    f.pointer(Down, PointerType::Mouse, 1, 100, [100.0, 50.0], row);
+    f.pointer(Up, PointerType::Mouse, 1, 140, [100.0, 50.0], row);
+    assert!(!f.system.lock().suppresses_click());
+    assert!(!f.system.lock().take_suppressed_click(true, 1));
+
+    // 3. Discrete Tap recognizer completes without calling take_over -> click is preserved.
+    f.touch(Down, 1, 200, [10.0, 10.0], button);
+    f.touch(Up, 1, 240, [10.0, 10.0], button);
+    run_timers(&mut f, 240, 2_000);
+    assert!(!f.system.lock().suppresses_click());
+
+    // 4. Stale suppression (drag ended off-target without firing click) clears on next pointerdown.
+    f.pointer(Down, PointerType::Mouse, 1, 3_000, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 3_016, [150.0, 50.0], row);
+    f.pointer(Up, PointerType::Mouse, 1, 3_032, [150.0, 50.0], row);
+    assert!(f.system.lock().suppresses_click());
+    f.pointer(Down, PointerType::Mouse, 1, 3_100, [100.0, 50.0], row);
+    assert!(!f.system.lock().suppresses_click(), "fresh pointerdown clears stale suppression");
+    f.pointer(Up, PointerType::Mouse, 1, 3_120, [100.0, 50.0], row);
+    assert!(!f.system.lock().take_suppressed_click(true, 1));
+
+    // 5. Keydown (`clear_suppressed_click`) and `blur` both clear armed suppression.
+    f.pointer(Down, PointerType::Mouse, 1, 4_000, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 4_016, [150.0, 50.0], row);
+    f.pointer(Up, PointerType::Mouse, 1, 4_032, [150.0, 50.0], row);
+    assert!(f.system.lock().suppresses_click());
+    f.system.lock().clear_suppressed_click();
+    assert!(!f.system.lock().suppresses_click());
+
+    f.pointer(Down, PointerType::Mouse, 1, 5_000, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 5_016, [150.0, 50.0], row);
+    assert!(f.system.lock().suppresses_click());
+    f.system.lock().blur(S, TimestampUs(5_020_000), &mut f.out);
+    assert!(!f.system.lock().suppresses_click(), "blur clears click suppression");
+
+    // 6. Multi-touch: a second finger going down while a drag is active keeps suppression armed.
+    f.touch(Down, 1, 6_000, [100.0, 50.0], row);
+    f.touch(Move, 1, 6_016, [160.0, 50.0], row);
+    assert!(f.system.lock().suppresses_click());
+    f.touch(Down, 2, 6_024, [200.0, 50.0], plain);
+    assert!(f.system.lock().suppresses_click(), "second contact must not clear active drag suppression");
+    f.touch(Up, 2, 6_032, [200.0, 50.0], plain);
+    f.touch(Up, 1, 6_040, [160.0, 50.0], row);
+    assert!(f.system.lock().take_suppressed_click(true, 1));
+
+    // 7. Edge-swipe custom continuous recognizer also arms post-drag click suppression.
+    f.commit(|tx| {
+        NodeGestures::new()
+            .gesture(EdgeSwipeRecognizer::config(ScreenEdge::LEFT, f32::MAX, 0.0))
+            .compile()
+            .unwrap()
+            .write(tx, plain)
+    });
+    f.pointer(Down, PointerType::Mouse, 1, 7_000, [10.0, 50.0], plain);
+    f.pointer(Move, PointerType::Mouse, 1, 7_016, [60.0, 50.0], plain);
+    assert!(f.phases(plain).contains(&(0, P::Active)));
+    assert!(f.system.lock().suppresses_click());
+    f.pointer(Up, PointerType::Mouse, 1, 7_032, [60.0, 50.0], plain);
+    assert!(f.system.lock().take_suppressed_click(true, 1));
+}

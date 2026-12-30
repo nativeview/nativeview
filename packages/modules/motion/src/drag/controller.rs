@@ -88,6 +88,10 @@ pub struct DragController {
     raw: [f32; 2],
     active: bool,
     started: bool,
+    /// Set when an active drag was cancelled programmatically (`cancel()` / `cancel_deferred()`)
+    /// so trailing `PanEvent::{Active, Update}` samples from that same contact are ignored until
+    /// `Began`, `End`, `Failed`, or `Cancelled` terminates it.
+    cancelled_contact: bool,
     on_start: Option<DragCallback>,
     on_move: Option<DragCallback>,
     on_end: Option<DragCallback>,
@@ -114,6 +118,7 @@ impl DragController {
             raw: [0.0; 2],
             active: false,
             started: false,
+            cancelled_contact: false,
             on_start: None,
             on_move: None,
             on_end: None,
@@ -166,10 +171,17 @@ impl DragController {
         self.active
     }
 
-    /// A contact went down: stops any running settle at its current value (catching it) and
-    /// records where the drag starts. Starting from an overscrolled value continues from its
-    /// unresisted position, so the value does not jump.
+    /// A contact went down: if a prior drag is still active, cancels it (`on_end(cancelled: true)`)
+    /// first, then stops any running settle at its current value (catching it) and records where
+    /// the drag starts. Starting from an overscrolled value continues from its unresisted position,
+    /// so the value does not jump.
     pub fn begin(&mut self) {
+        self.begin_deferred().run(|| false);
+    }
+
+    /// [`Self::begin`] returning any `on_end(cancelled: true)` owed by an interrupted active drag.
+    pub(crate) fn begin_deferred(&mut self) -> DragCalls {
+        let calls = if self.active { self.cancel_deferred() } else { DragCalls::none() };
         for i in self.axes() {
             let mv = self.values[i];
             mv.cancel();
@@ -178,6 +190,8 @@ impl DragController {
         }
         self.active = true;
         self.started = false;
+        self.cancelled_contact = false;
+        calls
     }
 
     /// The drag moved to `(translation_x, translation_y)` since [`Self::begin`] (which runs
@@ -222,6 +236,7 @@ impl DragController {
             return DragCalls::none();
         }
         self.active = false;
+        self.cancelled_contact = cancelled;
         let v = velocity.map(|v| if v.is_finite() { v } else { 0.0 });
         let mut state = self.state(v, cancelled);
         let mut target = [state.x, state.y];
@@ -240,9 +255,10 @@ impl DragController {
         self.cancel_deferred().run(|| false);
     }
 
-    /// Dispatches a pan event: `Began` → [`Self::begin`], `Active` / `Update` →
-    /// [`Self::update`], `End` → [`Self::release`] with its velocity, `Failed` / `Cancelled` →
-    /// [`Self::cancel`].
+    /// Dispatches a pan event: `Began` → [`Self::begin`] (cancelling any still-active drag first),
+    /// `Active` → [`Self::update`] (auto-beginning only when idle and not cancelled), `Update` →
+    /// [`Self::update`] while active, `End` → [`Self::release`] with its velocity, `Failed` /
+    /// `Cancelled` → [`Self::cancel`].
     #[cfg(feature = "gestures")]
     #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
     pub fn handle_pan(&mut self, ev: &nativeview_gestures::PanEvent) {
@@ -254,13 +270,30 @@ impl DragController {
     pub(crate) fn pan_deferred(&mut self, ev: &nativeview_gestures::PanEvent) -> DragCalls {
         use nativeview_abi::NvGesturePhase as P;
         match ev.common.phase {
-            P::Began => {
-                self.begin();
-                DragCalls::none()
+            P::Began => self.begin_deferred(),
+            P::Active => {
+                if self.cancelled_contact {
+                    DragCalls::none()
+                } else {
+                    self.update_deferred(ev.translation_x, ev.translation_y)
+                }
             }
-            P::Active | P::Update => self.update_deferred(ev.translation_x, ev.translation_y),
-            P::End => self.release_deferred(ev.velocity_x, ev.velocity_y),
-            P::Failed | P::Cancelled => self.cancel_deferred(),
+            P::Update => {
+                if self.active && !self.cancelled_contact {
+                    self.update_deferred(ev.translation_x, ev.translation_y)
+                } else {
+                    DragCalls::none()
+                }
+            }
+            P::End => {
+                self.cancelled_contact = false;
+                self.release_deferred(ev.velocity_x, ev.velocity_y)
+            }
+            P::Failed | P::Cancelled => {
+                let calls = self.cancel_deferred();
+                self.cancelled_contact = false;
+                calls
+            }
             P::Undetermined => DragCalls::none(),
         }
     }

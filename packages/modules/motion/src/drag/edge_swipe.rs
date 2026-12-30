@@ -166,10 +166,15 @@ impl ScrubEffects {
 pub struct EdgeSwipeScrubController {
     config: EdgeSwipeScrubConfig,
     start: [f32; 2],
+    /// Initial progress (`0..=1`) for the current swipe, added to signed `inward / travel`
+    /// before clamping and commit evaluation so catching a mid-flight transition can both commit
+    /// on cumulative progress and scrub backward below the caught point.
+    base_progress: f32,
     progress: f32,
     /// `Began` seeded `start` for the current contact.
     began: bool,
     active: bool,
+    start_progress: Option<Rc<dyn Fn() -> f32>>,
     on_activate: Option<Rc<dyn Fn()>>,
     on_release: Option<ReleaseCallback>,
 }
@@ -187,7 +192,35 @@ impl std::fmt::Debug for EdgeSwipeScrubController {
 impl EdgeSwipeScrubController {
     /// A controller for `config`.
     pub fn new(config: EdgeSwipeScrubConfig) -> Self {
-        Self { config, start: [0.0; 2], progress: 0.0, began: false, active: false, on_activate: None, on_release: None }
+        Self {
+            config,
+            start: [0.0; 2],
+            base_progress: 0.0,
+            progress: 0.0,
+            began: false,
+            active: false,
+            start_progress: None,
+            on_activate: None,
+            on_release: None,
+        }
+    }
+
+    /// Samples the starting progress (`0..=1`) when a swipe activates so catching a mid-flight
+    /// transition adds signed inward travel to that progress before clamping and commit evaluation.
+    #[must_use]
+    pub fn start_progress(mut self, f: impl Fn() -> f32 + 'static) -> Self {
+        self.start_progress = Some(Rc::new(f));
+        self
+    }
+
+    /// Sets the starting progress (`0..=1`) for the next swipe (or before activation), enabling
+    /// mid-flight catch and outward reverse scrubbing for imperative [`Self::handle_event`]
+    /// callers. Non-finite values clamp to `0.0`; resets to `0.0` once the swipe releases.
+    pub fn begin_from(&mut self, progress: f32) {
+        self.base_progress = finite_or_zero(progress).clamp(0.0, 1.0);
+        if !self.active {
+            self.progress = self.base_progress;
+        }
     }
 
     /// Runs `f` when the swipe activates (before its first scrub).
@@ -234,8 +267,14 @@ impl EdgeSwipeScrubController {
         let c = ev.common;
         match c.phase {
             NvGesturePhase::Began => {
-                let fx = self.release(0.0, false);
-                (self.start, self.progress, self.began) = ([c.x, c.y], 0.0, true);
+                let fx = if self.active || self.began {
+                    self.release(0.0, false)
+                } else {
+                    ScrubEffects::default()
+                };
+                self.start = [c.x, c.y];
+                self.progress = self.base_progress;
+                self.began = true;
                 fx
             }
             NvGesturePhase::Active | NvGesturePhase::Update => {
@@ -244,9 +283,14 @@ impl EdgeSwipeScrubController {
                     self.start = [c.x, c.y];
                 }
                 if !std::mem::replace(&mut self.active, true) {
+                    if let Some(sample) = &self.start_progress {
+                        self.base_progress = finite_or_zero(sample()).clamp(0.0, 1.0);
+                    }
                     fx.activate = self.on_activate.clone();
                 }
-                self.progress = (finite_or_zero(ev.payload.f32(1)) / self.config.travel()).clamp(0.0, 1.0);
+                self.progress = (self.base_progress
+                    + finite_or_zero(ev.payload.f32(1)) / self.config.travel())
+                .clamp(0.0, 1.0);
                 let edge = ScreenEdge::from_bits_truncate(ev.payload.0[0] as u8);
                 let (dx, dy) = (finite_or_zero(c.x - self.start[0]), finite_or_zero(c.y - self.start[1]));
                 let drag_offset = if edge.intersects(ScreenEdge::LEFT | ScreenEdge::RIGHT) { (0.0, dy) } else { (dx, 0.0) };
@@ -277,6 +321,7 @@ impl EdgeSwipeScrubController {
     /// Ends the contact; an active swipe releases its flight.
     pub(crate) fn release(&mut self, progress_per_s: f32, commit: bool) -> ScrubEffects {
         self.began = false;
+        self.base_progress = 0.0;
         if !std::mem::take(&mut self.active) {
             return ScrubEffects::default();
         }

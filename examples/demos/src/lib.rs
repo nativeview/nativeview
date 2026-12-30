@@ -129,15 +129,9 @@ mod tests {
             assert!(!spec.web_systems.is_empty(), "missing web_systems for {}", spec.slug);
 
             for banned in BANNED_PROMOTIONAL_WORDS {
-                let contains_ci = |haystack: &str| {
-                    let h = haystack.as_bytes();
-                    let n = banned.as_bytes();
-                    n.len() <= h.len()
-                        && h.windows(n.len())
-                            .any(|w| w.iter().zip(n.iter()).all(|(a, b)| a.eq_ignore_ascii_case(b)))
-                };
                 assert!(
-                    !contains_ci(spec.title) && !contains_ci(spec.tagline),
+                    !crate::catalog::contains_ignore_ascii_case(spec.title, banned)
+                        && !crate::catalog::contains_ignore_ascii_case(spec.tagline, banned),
                     "banned promotional term '{banned}' in demo {}",
                     spec.slug
                 );

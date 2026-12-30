@@ -10,131 +10,15 @@ use nativeview_engine::ext::gesture::{
     PointerPhase, PointerSample, TrackpadGestureKind, TrackpadSample,
 };
 use nativeview_engine::tracker::{PointerKey, PointerType};
-use nativeview_gestures::{
-    GestureEngineState, GestureHost, GestureNodeFlags, HostEngineMark, MAX_ATTACHED_NODES,
-};
+use nativeview_gestures::{GestureEngineState, GestureNodeFlags, HostEngineMark};
 use nativeview_store::NodeStore;
 
+pub use crate::host::{GestureChain, WebGestureHost};
 use crate::scene::{GestureScene, RowChange};
 use crate::trackpad::{Focal, SafariGesture, SafariSamples, WheelPinch, wheel_scale};
 
 /// Contacts tracked at once (W3C pointers that went down on the surface).
 pub const MAX_CONTACTS: usize = 10;
-
-/// The gesture nodes of one DOM `data-nv-id` ancestor chain, innermost first, and the union of
-/// their flags (decides `preventDefault()` before any recognizer runs).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct GestureChain {
-    ids: [NodeId; MAX_ATTACHED_NODES],
-    len: usize,
-    flags: GestureNodeFlags,
-}
-
-impl Default for GestureChain {
-    fn default() -> Self {
-        Self::EMPTY
-    }
-}
-
-impl GestureChain {
-    /// No gesture node.
-    pub const EMPTY: Self = Self {
-        ids: [NodeId::NULL; MAX_ATTACHED_NODES],
-        len: 0,
-        flags: GestureNodeFlags::empty(),
-    };
-
-    /// The gesture nodes among `ancestors` (innermost first) according to `scene`.
-    pub fn collect(scene: &GestureScene, ancestors: impl IntoIterator<Item = NodeId>) -> Self {
-        let mut chain = Self::EMPTY;
-        for id in ancestors {
-            chain.visit(scene, id);
-        }
-        chain
-    }
-
-    /// Appends `id` (the next ancestor outwards) when `scene` has a gesture row for it; nodes
-    /// beyond the engine's [`MAX_ATTACHED_NODES`] are ignored.
-    pub fn visit(&mut self, scene: &GestureScene, id: NodeId) {
-        if let Some(flags) = scene.flags(id)
-            && self.len < MAX_ATTACHED_NODES
-        {
-            self.ids[self.len] = id;
-            self.len += 1;
-            self.flags = self.flags.union(flags);
-        }
-    }
-
-    /// The gesture nodes, innermost first.
-    #[inline]
-    pub fn ids(&self) -> &[NodeId] {
-        &self.ids[..self.len]
-    }
-
-    /// The union of their flags.
-    #[inline]
-    pub fn flags(&self) -> GestureNodeFlags {
-        self.flags
-    }
-
-    /// The innermost gesture node.
-    #[inline]
-    pub fn hit(&self) -> Option<NodeId> {
-        self.ids().first().copied()
-    }
-}
-
-/// The browser seen by the engine during one callback. The browser owns scrolling (decided by
-/// `touch-action` before any script runs) and the app's DOM pointer stream, so the scroll and
-/// takeover requests have nothing to act on; a cancelled long-press menu suppresses the next
-/// `contextmenu` event while the contact lasts.
-pub struct WebGestureHost<'a> {
-    store: &'a NodeStore,
-    surface: SurfaceId,
-    hit: Option<NodeId>,
-    viewport: [f32; 2],
-    block_menu: &'a mut bool,
-}
-
-impl std::fmt::Debug for WebGestureHost<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("WebGestureHost")
-            .field("surface", &self.surface)
-            .field("hit", &self.hit)
-            .field("viewport", &self.viewport)
-            .finish_non_exhaustive()
-    }
-}
-
-impl GestureHost for WebGestureHost<'_> {
-    fn store(&self) -> &NodeStore {
-        self.store
-    }
-
-    fn surface(&self) -> SurfaceId {
-        self.surface
-    }
-
-    fn hit(&self) -> Option<NodeId> {
-        self.hit
-    }
-
-    fn viewport(&self) -> [f32; 2] {
-        self.viewport
-    }
-
-    fn scroll_pending(&self, _key: PointerKey) -> bool {
-        false
-    }
-
-    fn cancel_scroll(&mut self) {}
-
-    fn cancel_context_menu(&mut self, _key: PointerKey) {
-        *self.block_menu = true;
-    }
-
-    fn take_over(&mut self, _key: PointerKey, _timestamp: TimestampUs) {}
-}
 
 /// The engine, its replica scene and the browser input state (see the module docs).
 #[derive(Debug)]
@@ -147,6 +31,7 @@ pub struct GestureCore {
     safari_hit: Option<NodeId>,
     viewport: [f32; 2],
     block_menu: bool,
+    suppress_click: bool,
     stale: bool,
     /// The surface the engine's command queue is published for (view-layer manual gestures).
     published: Option<SurfaceId>,
@@ -174,6 +59,7 @@ impl GestureCore {
             safari_hit: None,
             viewport: [0.0; 2],
             block_menu: false,
+            suppress_click: false,
             stale: false,
             published: None,
             _mark: HostEngineMark::default(),
@@ -295,6 +181,33 @@ impl GestureCore {
         self.block_menu
     }
 
+    /// Whether a continuous gesture claimed the most recent pointer contact, arming one-shot
+    /// suppression of the browser's derived pointer `click`.
+    #[inline]
+    pub fn suppresses_click(&self) -> bool {
+        self.suppress_click
+    }
+
+    /// Clears any armed post-gesture click suppression (e.g. on `keydown` or a fresh pointer
+    /// contact elsewhere in the window).
+    #[inline]
+    pub fn clear_suppressed_click(&mut self) {
+        self.suppress_click = false;
+    }
+
+    /// Consumes the one-shot post-gesture click suppression for a trusted pointer click
+    /// (`is_trusted && detail > 0`), leaving keyboard (`detail == 0`) and synthetic clicks alone.
+    /// Returns `true` when the click must be prevented and stopped.
+    #[inline]
+    pub fn take_suppressed_click(&mut self, is_trusted: bool, detail: i32) -> bool {
+        if is_trusted && detail > 0 && self.suppress_click {
+            self.suppress_click = false;
+            true
+        } else {
+            false
+        }
+    }
+
     /// Publishes the engine's command queue as `surface`'s (view-layer manual gestures), once
     /// per surface.
     pub fn publish(&mut self, surface: SurfaceId) {
@@ -318,6 +231,7 @@ impl GestureCore {
             engine,
             viewport,
             block_menu,
+            suppress_click,
             ..
         } = self;
         let mut host = WebGestureHost {
@@ -326,6 +240,7 @@ impl GestureCore {
             hit,
             viewport: *viewport,
             block_menu,
+            suppress_click,
         };
         f(engine, &mut host);
     }
@@ -341,6 +256,9 @@ impl GestureCore {
     ) {
         match s.phase {
             PointerPhase::Down => {
+                if self.no_contacts() {
+                    self.suppress_click = false;
+                }
                 if !self.is_tracking(s.key)
                     && let Some(slot) = self.contacts.iter_mut().find(|c| c.is_none())
                 {
@@ -549,6 +467,7 @@ impl GestureCore {
         self.safari_finish(surface, NvTrackpadPhase::Cancelled, timestamp, out);
         self.contacts = [None; MAX_CONTACTS];
         self.block_menu = false;
+        self.suppress_click = false;
         if self.engine.is_idle() {
             return;
         }

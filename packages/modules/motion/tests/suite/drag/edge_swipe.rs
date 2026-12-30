@@ -262,3 +262,100 @@ fn scrub_and_release_round_trip_through_the_projection_engine() {
         assert_eq!(pose, !commit, "commit lands on the laid-out box; a cancel holds at the source");
     }
 }
+
+#[test]
+fn start_progress_and_begin_from_commit_on_cumulative_progress_and_scrub_in_reverse() {
+    use std::cell::Cell;
+
+    #[track_caller]
+    fn assert_cmds_close(got: &[ProjectionCommand], want: &[ProjectionCommand], msg: &str) {
+        assert_eq!(got.len(), want.len(), "{msg}: len {got:?} vs {want:?}");
+        for (a, b) in got.iter().zip(want) {
+            match (a, b) {
+                (
+                    ProjectionCommand::Scrub { layout_id: la, progress: pa, drag_offset: oa },
+                    ProjectionCommand::Scrub { layout_id: lb, progress: pb, drag_offset: ob },
+                ) => {
+                    assert_eq!(la, lb, "{msg}");
+                    assert!((pa - pb).abs() < 1e-5, "{msg}: {pa} vs {pb}");
+                    assert!((oa.0 - ob.0).abs() < 1e-5 && (oa.1 - ob.1).abs() < 1e-5, "{msg}");
+                }
+                (
+                    ProjectionCommand::ReleaseProgress { layout_id: la, progress_per_s: va, commit: ca },
+                    ProjectionCommand::ReleaseProgress { layout_id: lb, progress_per_s: vb, commit: cb },
+                ) => {
+                    assert_eq!((la, ca), (lb, cb), "{msg}: {a:?} vs {b:?}");
+                    assert!((va - vb).abs() < 1e-5, "{msg}: {va} vs {vb}");
+                }
+                _ => assert_eq!(a, b, "{msg}"),
+            }
+        }
+    }
+
+    let cfg = EdgeSwipeScrubConfig::new(KEY, ScreenEdge::LEFT).travel_dp(200.0);
+    let live = Rc::new(Cell::new(0.40f32));
+    let sample = Rc::clone(&live);
+    let mut c = EdgeSwipeScrubController::new(cfg).start_progress(move || sample.get());
+
+    // Trigger 1: catch mid-flight at 0.40, drag inward +0.30 (60 dp < 90 dp commit threshold on
+    // its own, but 0.40 + 0.30 = 0.70 >= 0.45!) -> slow release MUST commit.
+    let commit_cmds = run(&mut c, &[
+        event(P::Began, [4.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Active, [24.0, 100.0], ScreenEdge::LEFT, 20.0, 0.0),
+        event(P::Update, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+        event(P::End, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+    ]);
+    assert_cmds_close(
+        &commit_cmds,
+        &[scrub(0.50, (0.0, 0.0)), scrub(0.70, (0.0, 0.0)), release(0.0, true)],
+        "cumulative 0.70 progress must commit even though single-touch delta was 0.30",
+    );
+
+    // Trigger 2: catch mid-flight at 0.40, activate inward +0.05, then reverse outward past the
+    // touch-down point -> progress MUST scrub smoothly below 0.40 all the way down to 0.0!
+    live.set(0.40);
+    let reverse_cmds = run(&mut c, &[
+        event(P::Began, [20.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Active, [30.0, 100.0], ScreenEdge::LEFT, 10.0, 0.0),
+        event(P::Update, [-20.0, 100.0], ScreenEdge::LEFT, -40.0, 0.0),
+        event(P::Update, [-60.0, 100.0], ScreenEdge::LEFT, -80.0, 0.0),
+        event(P::Update, [-100.0, 100.0], ScreenEdge::LEFT, -120.0, 0.0),
+        event(P::End, [-60.0, 100.0], ScreenEdge::LEFT, -80.0, 0.0),
+    ]);
+    assert_cmds_close(
+        &reverse_cmds,
+        &[
+            scrub(0.45, (0.0, 0.0)),
+            scrub(0.20, (0.0, 0.0)),
+            scrub(0.0, (0.0, 0.0)),
+            scrub(0.0, (0.0, 0.0)),
+            release(0.0, false),
+        ],
+        "outward reversal must scrub cleanly from 0.40 down to 0.0 without stalling",
+    );
+
+    // Trigger 3: imperative `begin_from` works before Began, resets on release, and clamps inputs.
+    let mut imp = EdgeSwipeScrubController::new(cfg);
+    imp.begin_from(0.40);
+    assert_eq!(imp.progress(), 0.40);
+    let cmds = run(&mut imp, &[
+        event(P::Began, [4.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Active, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+        event(P::End, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+    ]);
+    assert_cmds_close(&cmds, &[scrub(0.70, (0.0, 0.0)), release(0.0, true)], "imperative begin_from");
+    // Subsequent swipe without `begin_from` starts cleanly from 0.0 again.
+    let fresh = run(&mut imp, &[
+        event(P::Began, [4.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Active, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+        event(P::End, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+    ]);
+    assert_cmds_close(&fresh, &[scrub(0.30, (0.0, 0.0)), release(0.0, false)], "base resets on release");
+
+    imp.begin_from(f32::NAN);
+    assert_eq!(imp.progress(), 0.0);
+    imp.begin_from(2.5);
+    assert_eq!(imp.progress(), 1.0);
+    imp.begin_from(-0.5);
+    assert_eq!(imp.progress(), 0.0);
+}

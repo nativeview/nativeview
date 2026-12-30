@@ -42,7 +42,7 @@ use crate::trackpad::{Focal, wheel_delta_px};
 pub(crate) fn sync_root_listeners(system: &WebGestureSystem, ctx: &mut WebRootEventsCtx<'_>) {
     let (wants, stale) = {
         let mut c = system.lock();
-        (c.wants_listeners(), c.take_stale())
+        (c.wants_listeners() || c.suppresses_click(), c.take_stale())
     };
     let released = system.released.swap(false, Ordering::Relaxed);
     if !wants {
@@ -209,7 +209,7 @@ impl Driver {
     fn reschedule(&self) {
         let (demand, wants) = {
             let c = self.core.lock();
-            (c.demand(now_ms()), c.wants_listeners())
+            (c.demand(now_ms()), c.wants_listeners() || c.suppresses_click())
         };
         self.arm(demand);
         if !wants && self.release.get().is_none() && !self.own.borrow().is_empty() {
@@ -222,9 +222,11 @@ impl Driver {
     }
 
     fn release_if_idle(&self) {
-        if self.core.lock().wants_listeners() {
+        let c = self.core.lock();
+        if c.wants_listeners() || c.suppresses_click() {
             return;
         }
+        drop(c);
         self.cancel_timers();
         self.own.borrow_mut().clear();
         // The next listener sync attaches a fresh driver when the core wants one again.
@@ -411,6 +413,19 @@ impl Driver {
         let ts = now_us();
         self.run(|c, sid, q| c.blur(sid, ts, q));
     }
+
+    /// Swallows the one-shot pointer `click` derived from a contact claimed by a gesture
+    /// (`take_over`), preserving keyboard (`detail == 0`) and synthetic (`!is_trusted()`) clicks.
+    fn click(&self, ev: &web_sys::Event) {
+        let detail = ev
+            .dyn_ref::<web_sys::MouseEvent>()
+            .map_or(0, |m| m.detail());
+        if self.core.lock().take_suppressed_click(ev.is_trusted(), detail) {
+            ev.prevent_default();
+            ev.stop_propagation();
+            self.reschedule();
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -467,6 +482,38 @@ fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
     let root: web_sys::EventTarget = driver.root.clone().into();
     let window: web_sys::EventTarget = driver.window.clone().into();
     let doc: Option<web_sys::EventTarget> = driver.root.owner_document().map(Into::into);
+    // Clear any stale post-gesture click suppression on a fresh pointer contact or keypress
+    // anywhere in the window, and swallow the browser's derived pointer `click` before it reaches
+    // the backend's bubble-phase `on_press` handler on `root`.
+    own(driver, window.clone(), "pointerdown", CAPTURE, |d, _| {
+        let cleared = {
+            let mut c = d.core.lock();
+            if c.no_contacts() && c.suppresses_click() {
+                c.clear_suppressed_click();
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            d.reschedule();
+        }
+    });
+    own(driver, window.clone(), "keydown", CAPTURE, |d, _| {
+        let cleared = {
+            let mut c = d.core.lock();
+            if c.suppresses_click() {
+                c.clear_suppressed_click();
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            d.reschedule();
+        }
+    });
+    own(driver, window.clone(), "click", ACTIVE_CAPTURE, Driver::click);
     // Before the backend's own `pointerdown` handling, so the gesture events of a press always
     // precede its pointer events.
     own(driver, root.clone(), "pointerdown", CAPTURE, |d, ev| {

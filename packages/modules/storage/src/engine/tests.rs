@@ -98,3 +98,48 @@ fn counter_store_distinguishes_missing_unreadable_and_zero_and_survives_reopen()
     fs::remove_file(path)?;
     Ok(())
 }
+
+#[test]
+fn shared_counter_store_supports_compaction_and_borrow_conflict_safety() -> Result<(), StorageError> {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let path = std::env::temp_dir().join(format!("nv-shared-counter-{}.wal", std::process::id()));
+    let _ = fs::remove_file(&path);
+    let key = |name: &str| format!("visits.{name}");
+    {
+        let db = Rc::new(RefCell::new(KvStore::open(&path)?));
+        db.borrow_mut().put(b"other", b"keep")?;
+        let (load, save) = KvStore::shared_counter_store(Rc::clone(&db), key);
+        for n in 1..=20u32 {
+            assert!(save("home", n));
+        }
+        assert_eq!(load("home"), Some(20));
+
+        // Active mutable borrow fails gracefully without panicking.
+        {
+            let _borrowed = db.borrow_mut();
+            assert_eq!(load("home"), None);
+            assert!(!save("home", 99));
+        }
+
+        // Caller retains direct handle access to compact the WAL while callbacks stay live.
+        let stats = db.borrow_mut().compact()?;
+        assert_eq!(stats.live_keys, 2);
+        assert!(
+            stats.bytes_after < stats.bytes_before,
+            "compaction must shrink repeated counter overwrites: {stats:?}"
+        );
+        assert_eq!(load("home"), Some(20));
+        assert!(save("home", 21));
+        assert_eq!(load("home"), Some(21));
+    }
+    {
+        let store = KvStore::open(&path)?;
+        assert_eq!(store.get_ref(b"other")?, Some(b"keep".as_slice()));
+        let (load, _) = store.into_counter_store(key);
+        assert_eq!(load("home"), Some(21));
+    }
+    fs::remove_file(path)?;
+    Ok(())
+}

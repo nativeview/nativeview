@@ -45,18 +45,34 @@ pub(crate) fn sheet() -> Node {
             }
         }
     });
+    let controls_for_go = controls.clone();
     let go = move |next: usize| {
         level.set(next);
+        if controls_for_go.is_dragging() {
+            controls_for_go.cancel();
+        }
         settle(offset, DETENTS[next]);
     };
-    let cycle = move || go(if level.peek() == 1 { 2 } else { 1 });
+    let go_for_key = go.clone();
+    let controls_for_key = controls.clone();
+    let cycle = {
+        let go = go.clone();
+        move || go(if level.peek() == 1 { 2 } else { 1 })
+    };
+    let cycle_for_key = cycle.clone();
     let stage = keyboard(Node::new().test_id("mc-sheet"), move |key| {
         match key {
-            "ArrowUp" => go((level.peek() + 1).min(2)),
-            "ArrowDown" => go(level.peek().saturating_sub(1)),
-            "Escape" | "Home" => go(0),
-            "End" => go(2),
-            "Enter" | " " => cycle(),
+            "ArrowUp" => go_for_key((level.peek() + 1).min(2)),
+            "ArrowDown" => go_for_key(level.peek().saturating_sub(1)),
+            "Escape" => {
+                if level.peek() == 0 && !controls_for_key.is_dragging() {
+                    return false;
+                }
+                go_for_key(0);
+            }
+            "Home" => go_for_key(0),
+            "End" => go_for_key(2),
+            "Enter" | " " => cycle_for_key(),
             _ => return false,
         }
         true
@@ -104,6 +120,7 @@ pub(crate) fn sheet() -> Node {
 
     let panel = Node::new()
         .test_id("sheet-panel")
+        .aria(AriaProps::new().hidden(move || level.get() == 0))
         .style(|| {
             TypedStyle::col()
                 .position_absolute()
@@ -147,6 +164,8 @@ pub(crate) fn sheet() -> Node {
                 )
                 .child(
                     Node::new()
+                        .test_id("sheet-view-stay")
+                        .aria(AriaProps::new().hidden(move || level.get() != 0))
                         .style(move || {
                             pill()
                                 .position_relative()

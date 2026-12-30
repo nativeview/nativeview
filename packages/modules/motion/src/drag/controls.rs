@@ -145,7 +145,8 @@ impl DragControls {
     /// Starts (or catches mid-flight) a drag on the attached target.
     pub fn start(&self) {
         if let Some(ctrl) = self.target() {
-            ctrl.borrow_mut().begin();
+            let calls = ctrl.borrow_mut().begin_deferred();
+            calls.run(|| false);
         }
     }
 

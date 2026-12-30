@@ -112,10 +112,10 @@ pub(crate) fn setup_tactile_controls_web(cx: &mut MountCx<'_>) {
     setup_demo_web(cx, "web:demo_tactile_controls", DemoWebSystems { shader: true, glass: false, gestures: true, haptics: true });
 }
 
-/// Registers lazy web systems required by `motion-catalog` (`haptics`; `motion` and `svg` are
-/// already mounted on the Frame-0 shell).
+/// Registers lazy web systems required by `motion-catalog` (`gestures`, `haptics`; `motion` and
+/// `svg` are already mounted on the Frame-0 shell).
 pub(crate) fn setup_motion_catalog_web(cx: &mut MountCx<'_>) {
-    setup_demo_web(cx, "web:demo_motion_catalog", DemoWebSystems { shader: false, glass: false, gestures: false, haptics: true });
+    setup_demo_web(cx, "web:demo_motion_catalog", DemoWebSystems { shader: false, glass: false, gestures: true, haptics: true });
 }
 
 /// Registers lazy web systems required by `like-burst` (`gestures`, `haptics`; `motion` and `svg`
