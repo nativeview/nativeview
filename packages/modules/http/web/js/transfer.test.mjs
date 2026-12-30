@@ -501,3 +501,105 @@ test('transfer IDs are unique, uploads cannot be paused, and sessions can be ano
   assert.deepEqual(inits.map((i) => [i.credentials, i.redirect]), [['omit', 'manual'], ['omit', 'manual']]);
   mgr.cancelAll();
 });
+
+test('background fetch settlement enforces captured policy, canonical URL matching, opaque rejection, and pre-buffer cancel', async () => {
+  const mockResp = (overrides = {}) => {
+    let bodyCancelled = 0;
+    let buffered = 0;
+    return {
+      ok: true,
+      status: 200,
+      type: 'basic',
+      redirected: false,
+      url: 'https://a.test/file',
+      body: { cancel: async () => { bodyCancelled += 1; } },
+      arrayBuffer: async () => { buffered += 1; return ENC.encode('ok').buffer; },
+      get bodyCancelled() { return bodyCancelled; },
+      get buffered() { return buffered; },
+      ...overrides,
+    };
+  };
+  const makeReg = (id, record, result = 'success') => {
+    const reg = createMockBgReg(id, 2);
+    reg.result = result;
+    reg.matchAll = async () => [record];
+    return reg;
+  };
+
+  // 1. Re-attached transfers: mismatch via record.request.url, insecure/unverified empty response.url, canonical match, opaque
+  const mismatchResp = mockResp({ url: 'https://evil.test/file' });
+  const opaqueResp = mockResp({ type: 'opaque', url: '' });
+  const canonResp = mockResp({ url: 'https://A.TEST:443/file' });
+  const regs = new Map([
+    ['app\u001fmismatch', makeReg('app\u001fmismatch', { request: { url: 'https://a.test/file' }, responseReady: Promise.resolve(mismatchResp) })],
+    ['app\u001finsecure-empty', makeReg('app\u001finsecure-empty', { request: { url: 'http://a.test/file' }, responseReady: Promise.resolve(new Response('x')) })],
+    ['app\u001funverified-empty', makeReg('app\u001funverified-empty', { responseReady: Promise.resolve(new Response('x')) })],
+    ['app\u001fcanonical', makeReg('app\u001fcanonical', { request: { url: 'https://a.test/file' }, responseReady: Promise.resolve(canonResp) })],
+    ['app\u001fopaque', makeReg('app\u001fopaque', { request: { url: 'https://a.test/file' }, responseReady: Promise.resolve(opaqueResp) })],
+  ]);
+  const sw = {
+    getRegistration: async () => ({
+      backgroundFetch: {
+        fetch: async () => { throw new Error('unused'); },
+        get: async (id) => regs.get(id),
+        getIds: async () => [...regs.keys()],
+      },
+    }),
+  };
+  const mgr = new BrowserTransferManager({ serviceWorker: sw });
+  mgr.openSession(1n, { omitCredentials: false, backgroundId: 'app', schemePolicy: 'HttpsOnly' });
+  await mgr.syncBackgroundTransfers(1n);
+  for (const id of ['mismatch', 'insecure-empty', 'unverified-empty', 'canonical', 'opaque']) {
+    await mgr.waitForTransfer(id);
+  }
+  const byId = new Map(mgr.listTransfers(1n).map((t) => [t.transferId, t]));
+  assert.equal(byId.get('mismatch').state, TransferStateCode.Failed);
+  assert.equal(byId.get('mismatch').url, 'https://a.test/file');
+  assert.equal(mismatchResp.bodyCancelled, 1);
+  assert.equal(mismatchResp.buffered, 0);
+  assert.equal(byId.get('insecure-empty').state, TransferStateCode.Failed);
+  assert.equal(byId.get('unverified-empty').state, TransferStateCode.Failed);
+  assert.equal(byId.get('canonical').state, TransferStateCode.Completed);
+  assert.equal(byId.get('canonical').url, 'https://a.test/file');
+  assert.equal(DEC.decode(mgr.getDownloadedBytes('canonical')), 'ok');
+  assert.equal(byId.get('opaque').state, TransferStateCode.Failed);
+  assert.equal(opaqueResp.bodyCancelled, 1);
+  assert.equal(opaqueResp.buffered, 0);
+
+  // 2. Captured schemePolicy survives session removal, and post-cancel skips response.arrayBuffer()
+  const pendingResp = Promise.withResolvers();
+  const cancelReg = makeReg('s2\u001fcancelled', { request: { url: 'https://a.test/big' }, responseReady: pendingResp.promise }, '');
+  const detachedResp = mockResp({ url: 'http://a.test/downgrade' });
+  const detachedReg = makeReg('s2\u001fdetached', { request: { url: 'https://a.test/ok' }, responseReady: Promise.resolve(detachedResp) }, '');
+  const regs2 = new Map([['s2\u001fcancelled', cancelReg], ['s2\u001fdetached', detachedReg]]);
+  const mgr2 = new BrowserTransferManager({
+    serviceWorker: {
+      getRegistration: async () => ({
+        backgroundFetch: {
+          fetch: async () => { throw new Error('unused'); },
+          get: async (id) => regs2.get(id),
+          getIds: async () => [...regs2.keys()],
+        },
+      }),
+    },
+  });
+  mgr2.openSession(2n, { omitCredentials: false, backgroundId: 's2', schemePolicy: 'HttpsOnly' });
+  await mgr2.syncBackgroundTransfers(2n);
+
+  // Start settling, then cancel before responseReady resolves -> body cancelled, arrayBuffer never called.
+  cancelReg.emitProgress(2, 'success');
+  mgr2.cancelTransfer('cancelled');
+  const lateResp = mockResp({ url: 'https://a.test/big' });
+  pendingResp.resolve(lateResp);
+  await mgr2.waitForTransfer('cancelled');
+  assert.equal(lateResp.bodyCancelled, 1);
+  assert.equal(lateResp.buffered, 0);
+
+  // Remove session before settle runs -> captured HttpsOnly still rejects http:// response.
+  mgr2.sessions.delete(2n);
+  detachedReg.emitProgress(2, 'success');
+  await mgr2.waitForTransfer('detached');
+  assert.equal(mgr2.transfers.get('detached').info.state, TransferStateCode.Failed);
+  assert.equal(detachedResp.bodyCancelled, 1);
+  assert.equal(detachedResp.buffered, 0);
+});

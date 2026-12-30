@@ -281,3 +281,26 @@ fn url_parser_redirect_resolver_and_header_validators_reject_hostile_inputs() {
     assert!(is_sensitive_redirect_header("cookie"));
     assert!(!is_sensitive_redirect_header("X-Trace-Id"));
 }
+
+#[test]
+fn parse_url_classifies_relative_paths_with_colons_as_invalid_url_not_scheme_blocked() {
+    for rel in ["/foo:bar", "?a:b", "#a:b", "a/b:c", "//a.test:443/x"] {
+        assert!(
+            matches!(
+                parse_url(rel, MAX_URL_BYTES as usize),
+                Err(HttpError::InvalidUrl(_))
+            ),
+            "expected InvalidUrl for relative input '{rel}', got {:?}",
+            parse_url(rel, MAX_URL_BYTES as usize),
+        );
+    }
+    for blocked in ["file:///etc/passwd", "javascript:void(0)", "data:,a", "ftp://a.test/"] {
+        assert!(
+            matches!(
+                parse_url(blocked, MAX_URL_BYTES as usize),
+                Err(HttpError::SchemeBlocked(_))
+            ),
+            "expected SchemeBlocked for '{blocked}'",
+        );
+    }
+}

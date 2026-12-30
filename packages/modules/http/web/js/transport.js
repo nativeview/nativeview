@@ -22,7 +22,7 @@ export const HttpStatus = Object.freeze({
   NotFound: -5,
   Cancelled: -6,
   IoError: -7,
-  Codec: -8,
+  Codec: -11,
 });
 
 /**
@@ -95,9 +95,9 @@ function loopback(host, authority) {
  * @param {string} raw
  * @param {number} maxBytes
  * @param {SchemePolicy} [policy]
- * @param {string} [base]
+ * @param {string | null} [base]
  */
-export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base) {
+export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base = null) {
   const value = String(raw ?? '').replace(/^ +| +$/g, '');
   if (!value || /[\x00-\x20\x7f\\]/.test(value) || new TextEncoder().encode(value).length > maxBytes) {
     throw httpStatusError(HttpStatus.InvalidArg, 'invalid HTTP URL or length');
@@ -112,7 +112,7 @@ export function checkedUrl(raw, maxBytes, policy = 'HttpAndHttps', base) {
   }
   let parsed;
   try {
-    parsed = new URL(value, base ?? globalThis.location?.href);
+    parsed = base != null ? new URL(value, base) : new URL(value);
   } catch {
     throw httpStatusError(HttpStatus.InvalidArg, 'malformed HTTP URL');
   }
@@ -134,7 +134,7 @@ export function redirectMode(follow, limit) {
 
 const REDIRECT = new Set([301, 302, 303, 307, 308]);
 const ORIGIN_HEADERS = ['authorization', 'cookie', 'proxy-authorization', 'range', 'if-range',
-  'if-none-match', 'if-modified-since'];
+  'if-none-match', 'if-modified-since', 'if-match', 'if-unmodified-since'];
 const BODY_HEADERS = ['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location'];
 
 /**
@@ -160,7 +160,7 @@ export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
       // A custom Fetch implementation or a service worker may ignore manual mode. A safe
       // final URL alone cannot establish what schemes, origins or hop count led to it.
       if (res.url && res.url !== targetUrl) {
-        const actual = checkedUrl(res.url, maxUrlBytes, schemePolicy);
+        const actual = checkedUrl(res.url, maxUrlBytes, schemePolicy, null);
         if (actual.href !== targetUrl) throw httpStatusError(hidden, 'unexpected final URL');
       }
       if (res.redirected) throw httpStatusError(hidden, 'unobservable redirect chain');
@@ -176,14 +176,15 @@ export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
         return { res, finalUrl: targetUrl };
       }
       if (hop >= maxRedirects) throw httpStatusError(HttpStatus.IoError, 'HTTP redirect limit exceeded');
-      const location = res.headers.get('location');
-      if (!location?.trim() || /,[\t ]/.test(location)) {
+      const location = res.headers.get('location')?.replace(/^[ \t]+|[ \t]+$/g, '');
+      if (!location || /,[\t ]/.test(location)) {
         throw httpStatusError(HttpStatus.Codec, 'missing, empty or multiple redirect Locations');
       }
       const next = checkedUrl(location, maxUrlBytes, schemePolicy, targetUrl);
       const crossOrigin = next.origin !== new URL(targetUrl).origin;
+      const method = (init.method ?? 'GET').toUpperCase();
       const rewrite = res.status === 303 ||
-        ((res.status === 301 || res.status === 302) && init.method === 'POST');
+        ((res.status === 301 || res.status === 302) && method === 'POST');
       if (!rewrite && plan.streamingUpload && init.body) {
         throw httpStatusError(HttpStatus.InvalidArg, 'cannot replay a streaming request body');
       }
@@ -195,7 +196,7 @@ export async function fetchWithRedirects(plan, fetchImpl, onRedirect) {
           init.credentials = 'omit';
         }
         if (rewrite) {
-          if (init.method !== 'HEAD') init.method = 'GET';
+          if (method !== 'HEAD') init.method = 'GET';
           delete init.body;
           delete init.duplex;
           bodyView = undefined;
@@ -230,7 +231,7 @@ export async function fetchBuffered(plan, fetchImpl, ac) {
     /** @type {Uint8Array[]} */
     const chunks = [];
     let total = 0;
-    if (plan.init.method === 'HEAD' || res.status === 204 || res.status === 304) {
+    if ((plan.init.method ?? 'GET').toUpperCase() === 'HEAD' || res.status === 204 || res.status === 304) {
       cancelQuiet(res.body);
     } else {
       if (Number(res.headers.get('content-length')) > cap) {
@@ -317,7 +318,7 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, memor
   const headers = new Headers();
   let targetUrl;
   try {
-    targetUrl = checkedUrl(url, maxUrlBytes, schemePolicy).href;
+    targetUrl = checkedUrl(url, maxUrlBytes, schemePolicy, null).href;
     headerNames.forEach((name, i) => headers.append(name, headerValues[i] ?? ''));
   } catch (error) {
     onDone(false, isHttpStatusError(error) ? error : { code: HttpStatus.InvalidArg });
@@ -338,7 +339,12 @@ export function nvHttpBrowserFetch(method, url, headerNames, headerValues, memor
   const plan = { targetUrl, init, timeoutMs, readTimeoutMs, maxResponseBytes, maxUrlBytes,
     schemePolicy, followRedirects, maxRedirects };
   if (len && init.method !== 'GET' && init.method !== 'HEAD') {
-    plan.bodyView = () => new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0);
+    plan.bodyView = () => {
+      const view = new Uint8Array(memory.buffer, ptr >>> 0, len >>> 0);
+      return view.buffer instanceof ArrayBuffer
+        ? /** @type {Uint8Array<ArrayBuffer>} */ (view)
+        : view.slice();
+    };
   }
   fetchBuffered(plan, globalThis.fetch, ac).then(({ res, chunks, total, finalUrl }) => {
     /** @type {string[]} */

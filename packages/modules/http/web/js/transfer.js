@@ -68,7 +68,7 @@ export {
  *   result: '' | 'success' | 'failure', failureReason?: string,
  *   abort: () => Promise<boolean>,
  *   addEventListener?: (type: string, listener: () => void) => void,
- *   matchAll?: () => Promise<Array<{ responseReady: Promise<Response> }>>,
+ *   matchAll?: () => Promise<Array<{ request?: { url?: string }, responseReady: Promise<Response> }>>,
  * }} BackgroundFetchRegistrationLike
  * @typedef {{
  *   fetch: (id: string, requests: Array<string | Request>, options?: { title?: string, downloadTotal?: number }) => Promise<BackgroundFetchRegistrationLike>,
@@ -233,16 +233,20 @@ export class BrowserTransferManager {
    * @returns {Promise<BrowserTransferInfo[]>}
    */
   async syncBackgroundTransfers(sessionId) {
-    const backgroundId = this.sessions.get(sessionId)?.backgroundId;
+    const session = this.sessions.get(sessionId);
+    const backgroundId = session?.backgroundId;
     const bg = await this.resolveBackgroundFetch();
-    if (!bg || backgroundId == null) return this.listTransfers(sessionId);
+    if (!bg || backgroundId == null || this.sessions.get(sessionId) !== session) return this.listTransfers(sessionId);
     const prefix = backgroundId + ID_SEPARATOR;
     try {
       for (const fetchId of await bg.getIds()) {
+        if (this.sessions.get(sessionId) !== session) break;
         if (!fetchId.startsWith(prefix)) continue;
         const transferId = fetchId.slice(prefix.length);
         if (this.transfers.has(transferId)) continue;
         const reg = await bg.get(fetchId);
+        if (this.sessions.get(sessionId) !== session) break;
+        if (this.transfers.has(transferId)) continue;
         if (reg) attachBackgroundFetch(this, sessionId, transferId, '', false, null, reg, true);
       }
     } catch {

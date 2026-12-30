@@ -30,6 +30,7 @@ export const isFinished = (state) =>
  * @param {Uint8Array | null} [expectedSha256]
  */
 export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpload, destPath, bgReg, emitInitialState, expectedSha256 = null) {
+  const policy = manager.schemePolicy(sessionId);
   const total = bgReg.downloadTotal > 0 ? bgReg.downloadTotal : null;
   // Success counts once the content has been taken over; `settle` reports it.
   const failed = bgReg.result === 'failure';
@@ -69,6 +70,11 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
     manager.transfers.set(transferId, entry);
   } else {
     entry.bgReg = bgReg;
+    if (entry.cancelled) {
+      void Promise.resolve(bgReg.abort()).catch(() => {});
+      manager._setState(transferId, TransferStateCode.Cancelled);
+      return;
+    }
   }
 
   const attached = entry;
@@ -85,19 +91,36 @@ export function attachBackgroundFetch(manager, sessionId, transferId, url, isUpl
     try {
       const [record] = (await bgReg.matchAll?.()) ?? [];
       const response = await record?.responseReady;
+      if (attached.cancelled) {
+        cancelQuiet(response?.body);
+        return;
+      }
       if (!response) throw new Error('the browser no longer has the response');
       try {
-        const policy = manager.schemePolicy(sessionId);
-        if (response.url) checkedUrl(response.url, NvHttpPolicy.maxUrlBytes, policy);
-        if (response.redirected || response.type === 'opaqueredirect' ||
-            (url && response.url && response.url !== url)) {
+        const rawExpected = url || record?.request?.url || '';
+        const expectedUrl = rawExpected
+          ? checkedUrl(rawExpected, NvHttpPolicy.maxUrlBytes, policy, null).href
+          : '';
+        if (!attached.info.url && expectedUrl) attached.info.url = expectedUrl;
+        if (response.redirected || response.type === 'opaqueredirect' || response.type === 'opaque') {
           throw new Error('unobservable background redirect');
         }
+        const actual = response.url
+          ? checkedUrl(response.url, NvHttpPolicy.maxUrlBytes, policy, null).href
+          : '';
+        if (expectedUrl && actual && actual !== expectedUrl) {
+          throw new Error('unobservable background redirect');
+        }
+        if (policy !== 'HttpAndHttps' && !actual && !expectedUrl) {
+          throw new Error('unverified background response URL');
+        }
+        if (!attached.info.url && actual) attached.info.url = actual;
       } catch (error) {
         cancelQuiet(response.body);
         throw error;
       }
       const bytes = new Uint8Array(await response.arrayBuffer());
+      if (attached.cancelled) return;
       const problem = response.ok
         ? await checksumProblem(manager.cryptoImpl, bytes, expectedSha256)
         : `HTTP ${response.status}`;

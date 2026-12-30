@@ -21,6 +21,9 @@ export function statusCodeFromError(err: unknown): number {
   if (err instanceof _nv.DirectError) {
     return err.code;
   }
+  if (err instanceof _nv.WireCodecError) {
+    return _nv.ModStatus.Codec;
+  }
   return _nv.ModStatus.IoError;
 }
 

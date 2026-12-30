@@ -68,7 +68,9 @@ pub fn parse_url(raw: &str, max_url_bytes: usize) -> Result<ParsedUrl, HttpError
         (true, r)
     } else if let Some(r) = strip_prefix_ignore_ascii_case(url, "http://") {
         (false, r)
-    } else if let Some((scheme, _)) = url.split_once(':') {
+    } else if let Some((scheme, _)) = url.split_once(':')
+        && !scheme.contains(['/', '?', '#'])
+    {
         return Err(HttpError::SchemeBlocked(format!(
             "unsupported scheme '{scheme}'"
         )));

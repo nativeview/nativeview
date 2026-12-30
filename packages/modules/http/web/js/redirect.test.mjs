@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { HttpStatus, sendBrowserBeacon, sendBrowserHttp } from './fetch.js';
 import { openBrowserStream } from './stream.js';
+import { fetchWithRedirects, nvHttpBrowserFetch } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { BrowserTransferManager, TransferStateCode } from './transfer.js';
 
@@ -110,7 +111,7 @@ for (const stream of [false, true]) {
   });
 
   test(name + ' rewrites only the required methods, reuses the body and strips secrets on origin changes', async () => {
-    const sensitive = ['Authorization', 'CookIE', 'Proxy-Authorization', 'Range', 'If-Range', 'If-None-Match', 'If-Modified-Since'];
+    const sensitive = ['Authorization', 'CookIE', 'Proxy-Authorization', 'Range', 'If-Range', 'If-None-Match', 'If-Modified-Since', 'If-Match', 'If-Unmodified-Since'];
     const entity = ['Content-Type', 'Content-Encoding', 'Content-Language', 'Content-Location', 'Content-Length'];
     const headers = [...sensitive, ...entity, 'X-Ordinary'].map((name) => ({ name, value: 'v' }));
     for (const status of [301, 302, 303, 307, 308]) {
@@ -298,4 +299,164 @@ test('buffered cancellation interrupts a synthetic response stream after the fin
   call.cancel();
   await assert.rejects(call.promise, { code: HttpStatus.Cancelled });
   assert.equal(cancelled, 1);
+});
+
+test('checkedUrl never falls back to globalThis.location.href and Location trims HTTP tab OWS', async () => {
+  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', {
+    value: { href: url },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    // Direct relative URL must reject even when globalThis.location.href is present.
+    await assert.rejects(
+      sendBrowserHttp({ url: '/dir/sub/start?old' }, async () => ok()).promise,
+      { code: InvalidArg },
+    );
+    // Relative res.url must reject instead of resolving against location.href to match targetUrl.
+    await assert.rejects(
+      sendBrowserHttp({ url }, async () => ({
+        status: 200,
+        type: 'basic',
+        redirected: false,
+        url: '/dir/sub/start?old',
+        headers: new Headers(),
+        body: null,
+      })).promise,
+      { code: InvalidArg },
+    );
+    // Relative response.url in background fetch must also reject rather than resolve against location.href.
+    const bgReg = {
+      id: 'app\u001frel',
+      downloaded: 0,
+      downloadTotal: 1,
+      result: 'success',
+      failureReason: '',
+      abort: async () => true,
+      matchAll: async () => [{
+        request: { url },
+        responseReady: Promise.resolve({
+          ok: true, status: 200, type: 'basic', redirected: false, url: '/dir/sub/start?old',
+          body: null, arrayBuffer: async () => new Uint8Array([1]).buffer,
+        }),
+      }],
+    };
+    const mgr = new BrowserTransferManager({
+      serviceWorker: {
+        getRegistration: async () => ({
+          backgroundFetch: {
+            fetch: async () => bgReg,
+            get: async () => bgReg,
+            getIds: async () => ['app\u001frel'],
+          },
+        }),
+      },
+    });
+    mgr.openSession(1n, { omitCredentials: false, backgroundId: 'app', schemePolicy: 'HttpsOnly' });
+    await mgr.syncBackgroundTransfers(1n);
+    await mgr.waitForTransfer('rel');
+    assert.equal(mgr.listTransfers(1n)[0].state, TransferStateCode.Failed);
+  } finally {
+    if (prevDesc) Object.defineProperty(globalThis, 'location', prevDesc);
+    else delete globalThis.location;
+  }
+
+  // Tab OWS around Location matches Rust resolve_redirect; tab-only fails Codec; interior tab fails InvalidArg.
+  const seen = [];
+  const res = await sendBrowserHttp({ url }, async (target) => {
+    seen.push(target);
+    if (seen.length === 1) {
+      return {
+        status: 302,
+        type: 'basic',
+        redirected: false,
+        url: target,
+        headers: { get: (k) => (k.toLowerCase() === 'location' ? '\t/next\t ' : null) },
+        body: null,
+      };
+    }
+    return ok();
+  }).promise;
+  assert.equal(res.status, 200);
+  assert.deepEqual(seen, [url, 'https://a.test/next']);
+
+  for (const [loc, code] of [['\t \t', Codec], ['/a\t/b', InvalidArg]]) {
+    await assert.rejects(
+      sendBrowserHttp({ url }, async (target) => ({
+        status: 302,
+        type: 'basic',
+        redirected: false,
+        url: target,
+        headers: { get: (k) => (k.toLowerCase() === 'location' ? loc : null) },
+        body: null,
+      })).promise,
+      { code },
+    );
+  }
+});
+
+test('fetchWithRedirects normalizes lowercase methods and nvHttpBrowserFetch copies SharedArrayBuffer body views', async () => {
+  // Lowercase post on 301/302 must rewrite to GET and strip body + entity headers.
+  for (const status of [301, 302]) {
+    const calls = [];
+    const { res } = await fetchWithRedirects({
+      targetUrl: url,
+      init: { method: 'post', body: new Uint8Array([1, 2]), headers: { 'content-type': 'text/plain' } },
+      schemePolicy: 'HttpsOnly',
+      followRedirects: true,
+      maxRedirects: 2,
+      maxUrlBytes: NvHttpPolicy.maxUrlBytes,
+    }, async (target, init) => {
+      calls.push({ target, method: init.method, body: init.body, ct: new Headers(init.headers).get('content-type') });
+      return calls.length === 1 ? redirect('/done', status) : ok();
+    });
+    assert.equal(res.status, 200);
+    assert.equal(calls[1].method, 'GET');
+    assert.equal(calls[1].body, undefined);
+    assert.equal(calls[1].ct, null);
+  }
+  // Lowercase head on 303 must NOT rewrite to GET.
+  const headCalls = [];
+  await fetchWithRedirects({
+    targetUrl: url,
+    init: { method: 'head', headers: {} },
+    schemePolicy: 'HttpsOnly',
+    followRedirects: true,
+    maxRedirects: 2,
+    maxUrlBytes: NvHttpPolicy.maxUrlBytes,
+  }, async (_target, init) => {
+    headCalls.push(init.method);
+    return headCalls.length === 1 ? redirect('/done', 303) : ok();
+  });
+  assert.equal(headCalls[1].toUpperCase(), 'HEAD');
+
+  // SharedArrayBuffer-backed memory must copy into a regular ArrayBuffer view; ArrayBuffer borrows zero-copy.
+  const origFetch = globalThis.fetch;
+  try {
+    for (const shared of [true, false]) {
+      const buf = shared ? new SharedArrayBuffer(16) : new ArrayBuffer(16);
+      new Uint8Array(buf).set([9, 8, 7, 6], 4);
+      let seenBody = null;
+      globalThis.fetch = async (_u, init) => {
+        seenBody = init.body;
+        return ok();
+      };
+      const done = Promise.withResolvers();
+      nvHttpBrowserFetch(
+        'POST', url, [], [], { buffer: buf }, 4, 4,
+        5000, 0, 1024, NvHttpPolicy.maxUrlBytes, 'HttpsOnly', 2, true,
+        '', '', '', '', '', '', false,
+        (success, value) => done.resolve({ success, value }),
+      );
+      const outcome = await done.promise;
+      assert.equal(outcome.success, true);
+      assert.ok(seenBody instanceof Uint8Array);
+      assert.ok(seenBody.buffer instanceof ArrayBuffer, 'fetch body must be backed by a non-shared ArrayBuffer');
+      assert.deepEqual(Array.from(seenBody), [9, 8, 7, 6]);
+      if (!shared) assert.strictEqual(seenBody.buffer, buf);
+    }
+  } finally {
+    globalThis.fetch = origFetch;
+  }
 });

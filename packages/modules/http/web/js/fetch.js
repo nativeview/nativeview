@@ -4,7 +4,7 @@
  */
 
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
-import { fetchBuffered } from './transport.js';
+import { cancelQuiet, fetchBuffered } from './transport.js';
 import { extractResourceTimingMetrics } from './metrics.js';
 import {
   HttpStatus,
@@ -60,6 +60,9 @@ export {
  * @returns {Uint8Array<ArrayBuffer>}
  */
 function extractBeaconBytes(req) {
+  if (req.bodySource && req.body && (!(req.body instanceof Uint8Array) || req.body.byteLength > 0)) {
+    throw httpStatusError(HttpStatus.InvalidArg, 'request cannot have both body and bodySource');
+  }
   /** @type {Uint8Array} */
   let raw = new Uint8Array(0);
   if (req.bodySource) {
@@ -131,7 +134,7 @@ export function sendBrowserBeacon(reqOrUrl, bodyOrOpts, contentType, legacyBeaco
       const init = { method: 'POST', keepalive: true, redirect: 'manual' };
       if (bytes.byteLength > 0) init.body = bytes;
       if (contentType) init.headers = { 'content-type': contentType };
-      void Promise.resolve(globalThis.fetch(targetUrl, init)).catch(() => {});
+      void Promise.resolve(globalThis.fetch(targetUrl, init)).then((res) => cancelQuiet(res?.body), () => {});
       return true;
     }
     throw httpStatusError(HttpStatus.Unsupported, 'neither navigator.sendBeacon nor fetch is available');
@@ -150,11 +153,15 @@ export function sendBrowserBeacon(reqOrUrl, bodyOrOpts, contentType, legacyBeaco
   const hdrs = Array.isArray(reqOrUrl.headers) ? reqOrUrl.headers : [];
   const headerFreePost =
     built.method === 'POST' &&
+    hdrs.length <= 1 &&
     hdrs.every((h) => h.name.toLowerCase() === 'content-type') &&
     built.schemePolicy === 'HttpAndHttps' &&
     reqOrUrl.redirectPolicyOverride == null &&
     reqOrUrl.followRedirects === undefined &&
+    reqOrUrl.cachePolicyOverride == null &&
     reqOrUrl.webOptions?.credentials === undefined &&
+    reqOrUrl.webOptions?.cache === undefined &&
+    reqOrUrl.webOptions?.priority === undefined &&
     !reqOrUrl.webOptions?.integrity &&
     !reqOrUrl.webOptions?.referrerPolicy &&
     reqOrUrl.webOptions?.mode === undefined;
@@ -190,8 +197,7 @@ export function sendBrowserBeacon(reqOrUrl, bodyOrOpts, contentType, legacyBeaco
 
   if (fetchFn) {
     try {
-      const p = fetchFn(built.targetUrl, built.init);
-      if (p && typeof p.catch === 'function') p.catch(() => {});
+      void Promise.resolve(fetchFn(built.targetUrl, built.init)).then((res) => cancelQuiet(res?.body), () => {});
       return true;
     } catch {
       const fallback = tryNavigatorBeacon();

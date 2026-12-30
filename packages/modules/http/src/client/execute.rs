@@ -464,6 +464,8 @@ fn apply_redirect_mutation(
                 && !h.name.eq_ignore_ascii_case("range")
                 && !h.name.eq_ignore_ascii_case("if-none-match")
                 && !h.name.eq_ignore_ascii_case("if-modified-since")
+                && !h.name.eq_ignore_ascii_case("if-match")
+                && !h.name.eq_ignore_ascii_case("if-unmodified-since")
         });
     }
     let downgrades_to_get =

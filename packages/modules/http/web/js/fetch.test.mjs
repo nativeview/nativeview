@@ -521,3 +521,80 @@ test('sendBrowserHttp cancels and releases reader lock on mid-stream read error'
   assert.equal(cancelled, 1, 'reader.cancel() must be invoked on mid-stream error');
   assert.equal(released, 1, 'reader.releaseLock() must always be invoked in finally');
 });
+
+test('sendBrowserBeacon cancels keepalive response bodies, rejects dual bodies, and guards sendBeacon fallback', async () => {
+  // 1. Both structured and legacy 4-arg keepalive fetch cancel response.body
+  let structuredCancels = 0;
+  assert.equal(
+    sendBrowserBeacon(
+      { method: 'POST', url: 'https://example.com/beacon', body: new Uint8Array([1]) },
+      {
+        fetchImpl: async () => ({
+          body: { cancel: async () => { structuredCancels += 1; } },
+        }),
+      },
+    ),
+    true,
+  );
+  await new Promise(setImmediate);
+  assert.equal(structuredCancels, 1, 'structured keepalive fetch must cancel response.body');
+
+  let legacyCancels = 0;
+  const origFetch = globalThis.fetch;
+  const origNavDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  globalThis.fetch = async () => ({ body: { cancel: async () => { legacyCancels += 1; } } });
+  Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true, writable: true });
+  try {
+    assert.equal(sendBrowserBeacon('https://example.com/legacy', new Uint8Array([2]), 'text/plain'), true);
+    await new Promise(setImmediate);
+    assert.equal(legacyCancels, 1, 'legacy keepalive fetch must cancel response.body');
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origNavDesc) Object.defineProperty(globalThis, 'navigator', origNavDesc);
+    else delete globalThis.navigator;
+  }
+
+  // 2. Dual-body rejection (non-empty body alongside bodySource)
+  for (const bodySource of [{ tag: 'Empty' }, { tag: 'Bytes', value: new Uint8Array([2]) }]) {
+    assert.throws(
+      () => sendBrowserBeacon(
+        { method: 'POST', url: 'https://example.com/dual', body: new Uint8Array([1]), bodySource },
+        { fetchImpl: async () => new Response(null, { status: 204 }) },
+      ),
+      (err) => err && err.code === HttpStatus.InvalidArg,
+    );
+  }
+  // Empty Uint8Array(0) alongside bodySource remains valid (standard wire form)
+  assert.equal(
+    sendBrowserBeacon(
+      { method: 'POST', url: 'https://example.com/ok', body: new Uint8Array(0), bodySource: { tag: 'Bytes', value: new Uint8Array([9]) } },
+      { fetchImpl: async () => new Response(null, { status: 204 }) },
+    ),
+    true,
+  );
+
+  // 3. headerFreePost must refuse navigator.sendBeacon for duplicate Content-Type, cachePolicyOverride, webOptions.cache, webOptions.priority
+  const bypassCases = [
+    { headers: [{ name: 'Content-Type', value: 'text/plain' }, { name: 'content-type', value: 'application/json' }] },
+    { cachePolicyOverride: 0 },
+    { cachePolicyOverride: 'no-store' },
+    { webOptions: { cache: 'no-store' } },
+    { webOptions: { priority: 'high' } },
+    { webOptions: { priority: 0 } },
+  ];
+  for (const extra of bypassCases) {
+    let fetchCalls = 0;
+    let beaconCalls = 0;
+    const sent = sendBrowserBeacon(
+      { method: 'POST', url: 'https://example.com/strict-beacon', ...extra },
+      {
+        preferNavigatorBeacon: true,
+        beaconImpl: () => { beaconCalls += 1; return true; },
+        fetchImpl: async () => { fetchCalls += 1; return new Response(null, { status: 204 }); },
+      },
+    );
+    assert.equal(sent, true);
+    assert.equal(beaconCalls, 0, `navigator.sendBeacon must not bypass ${JSON.stringify(extra)}`);
+    assert.equal(fetchCalls, 1, `fetch(keepalive) must handle ${JSON.stringify(extra)}`);
+  }
+});

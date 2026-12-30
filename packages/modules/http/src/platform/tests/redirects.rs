@@ -3,44 +3,48 @@ use crate::spec::HttpRedirectPolicy::{Follow, Manual};
 
 #[test]
 fn redirects_take_no_secrets_to_another_origin() {
-    let (http, script) = client(vec![
-        reply(302, "Location: /same\r\n", ""),
-        reply(302, "Location: https://b.test/other\r\n", ""),
-        reply(200, "", ""),
-    ]);
-    let mut req = HttpRequest::get("https://a.test/");
-    let secrets = [
-        "Authorization",
-        "Cookie",
-        "Range",
-        "If-Range",
-        "If-None-Match",
-        "If-Modified-Since",
-        "Proxy-Authorization",
-    ];
-    req.headers = secrets.map(|name| header(name, "x")).to_vec();
-    req.headers.push(header("X-Plain", "x"));
-    http.send(&req).unwrap();
-    let opened = script.opened();
-    for name in &secrets[..6] {
-        let line = format!("\r\n{}: x\r\n", lowercase_key(name));
+    for stream in [false, true] {
+        let (http, script) = client(vec![
+            reply(302, "Location: /same\r\n", ""),
+            reply(302, "Location: https://b.test/other\r\n", ""),
+            reply(200, "", ""),
+        ]);
+        let mut req = HttpRequest::get("https://a.test/");
+        let secrets = [
+            "Authorization",
+            "Cookie",
+            "Range",
+            "If-Range",
+            "If-None-Match",
+            "If-Modified-Since",
+            "If-Match",
+            "If-Unmodified-Since",
+            "Proxy-Authorization",
+        ];
+        req.headers = secrets.map(|name| header(name, "x")).to_vec();
+        req.headers.push(header("X-Plain", "x"));
+        send(&http, &req, stream).unwrap();
+        let opened = script.opened();
+        for name in &secrets[..secrets.len() - 1] {
+            let line = format!("\r\n{}: x\r\n", lowercase_key(name));
+            assert!(
+                opened[0].1.contains(&line) && opened[1].1.contains(&line),
+                "{name}"
+            );
+            assert!(!opened[2].1.contains(&line), "{name}");
+        }
         assert!(
-            opened[0].1.contains(&line) && opened[1].1.contains(&line),
-            "{name}"
+            opened
+                .iter()
+                .all(|(_, headers)| headers.contains("x-plain: x"))
         );
-        assert!(!opened[2].1.contains(&line), "{name}");
+        // There is no proxy, so nobody is entitled to this one.
+        assert!(
+            opened
+                .iter()
+                .all(|(_, headers)| !headers.contains("proxy-authorization"))
+        );
     }
-    assert!(
-        opened
-            .iter()
-            .all(|(_, headers)| headers.contains("x-plain: x"))
-    );
-    // There is no proxy, so nobody is entitled to this one.
-    assert!(
-        opened
-            .iter()
-            .all(|(_, headers)| !headers.contains("proxy-authorization"))
-    );
 }
 
 #[test]

@@ -37,6 +37,7 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
     let srv_payload_v2: Vec<u8> = (0..120_000usize).map(|i| ((i * 7) % 251) as u8).collect();
     let good_sha_v2: Vec<u8> = Sha256::digest(&srv_payload_v2).to_vec();
     let srv_v2 = srv_payload_v2.clone();
+    let (pause_release_tx, pause_release_rx) = std::sync::mpsc::channel::<()>();
 
     let server = thread::spawn(move || {
         for _ in 0..8 {
@@ -127,12 +128,9 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
                     );
                     let _ = s.write_all(hdr.as_bytes());
                     if path == "/resumable" && range_start.is_none() {
-                        for chunk in data.chunks(16 * 1024) {
-                            if s.write_all(chunk).is_err() {
-                                break;
-                            }
+                        if s.write_all(&data[..32 * 1024]).is_ok() {
                             let _ = s.flush();
-                            thread::sleep(Duration::from_millis(25));
+                            let _ = pause_release_rx.recv_timeout(Duration::from_secs(5));
                         }
                     } else {
                         let _ = s.write_all(data);
@@ -240,10 +238,15 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
         )
         .unwrap();
     assert!(
-        cap.wait_state(&tid_p, HttpTransferState::Running, Duration::from_secs(3))
-            .is_some()
+        cap.wait_for(Duration::from_secs(5), |c| {
+            c.progress
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|p| p.transfer_id == tid_p && p.bytes_transferred > 0)
+        }),
+        "dl-pause reported no progress before pause"
     );
-    thread::sleep(Duration::from_millis(60));
     let (ptx, prx) = std::sync::mpsc::channel();
     engine.pause_transfer(10, &tid_p, move |res| {
         let _ = ptx.send(res);
@@ -253,6 +256,7 @@ fn resumable_downloads_sha256_conflict_pause_resume_206_200_cancel_and_upload() 
         .unwrap()
         .unwrap()
         .expect("resume token produced");
+    let _ = pause_release_tx.send(());
     let decoded_tok = ResumeToken::decode_cbor(&token_bytes).unwrap();
     assert_eq!(decoded_tok.etag.as_deref(), Some("\"v1\""));
     assert!(decoded_tok.bytes_written > 0 && decoded_tok.bytes_written < payload.len() as u64);
