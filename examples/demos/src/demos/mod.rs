@@ -3,6 +3,7 @@
 //! Each submodule is self-contained and exposes `pub fn preview() -> AnyView` and
 //! `pub fn view() -> AnyView` so individual demos can evolve independently.
 
+pub mod crm;
 pub mod flight_search;
 pub mod fluid_sheet;
 pub mod like_burst;

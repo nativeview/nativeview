@@ -359,6 +359,7 @@ fn emit_writes_every_file_next_to_its_html_route() {
         "demos/motion-catalog.rs",
         "demos/like-burst.rs",
         "demos/mobile-craft.rs",
+        "demos/crm.rs",
         "docs/modules.json",
         "docs/api/index.json",
     ] {

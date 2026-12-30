@@ -40,16 +40,47 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Guest WASM hardening & deduplication (`packages/framework/guest-wasm/`)**: fixed `--no-default-features` (no-runner) Clippy and test compilation (`tests/no_engine.rs`), extracted dedicated cancel-pipe accept-loop wakeup (`src/policy/proxy/accept.rs`), deduplicated `JscBackend::call_collect_overrides` / `call_render` (`runner/jsc/calls.rs`) and `validate_and_clamp_memory` / `validate_and_clamp_table` (`runner/sandbox.rs`) while pruning both resolved entries from `NEAR_DUP_RUST_ALLOWLIST`, and aligned `milestone1_e2e` (`tests/e2e_fixture/published.rs`) to invoke the real `nv build -t wasm-guest --release` publication pipeline while keeping the production 16 MiB guest loader cap intact.
 - **Hot-reload equivalence (`packages/tools/cli/tests/hot_reload_equivalence*`)**: fixed the `add_child` structural-edit regression so live-patchable cases compare against a fresh render and undo cleanly (`139/139` `guest-wasm` default incl. `2/2` `milestone1_e2e`, `68/68` no-engine, `11/11` `hot_reload_equivalence`, Clippy `-D warnings`, Opus 5.6 `# READY`).
 
+## A Small CRM Among the Demos
+
+- **`/demos/crm`**: tasks in groups by when they are due, deals on a board, companies and people as galleries, and a page for every record with what belongs to it: the tasks of a deal, the deals of a company, and a history of calls and notes. Every screen is a `CollectionView` of one store, and people can look at each part in another layout.
+- On a computer a page opens beside its list and can take the whole window. On a phone and a small tablet it covers the list. On a phone, the parts are at the bottom.
+
+## Collections: The Page of a Record
+
+- **`CollectionView`** shows one record with `layout.kind = "record"`: its name on top, and its fields below each other. It is a table on its side, so rules, editors, the selection, copy and paste, undo and messages are those of the table.
+  - ↑, ↓ and Tab go from field to field, and Enter or a click edits a value. An empty field says so. Names and texts take as many lines as they need, and Shift+Enter begins a new one in a text.
+  - The `cover` and `avatar` of `layout.roles` stand above and beside the name. The keys do not go there, and nothing that people copy, empty or paste changes them (`UseTable::set_aside`).
+  - Pasting only changes the record on the page (`UseTable::paste_into_record`). Several lines stay in the text that people are in. A row or a column of cells goes down the fields.
+  - With little room, or a large text, the names of the fields stand above the values.
+- **`on_follow`**: a field that refers to a record has a button that opens it, and Space does the same. The app gets the table and the id (`Reference`).
+- **`CollectionLook::is_in_page`** makes a list as high as its records, for the few that belong to a record on its page. Names in it take as many lines as they need.
+
 ## Collections: Groups Around Today, One Record & New Records
 
-- **`GroupBy::Ahead`** divides dates by how far ahead they are: before today, today, tomorrow, the next 7 days, the next 30 days, and later. **`GroupBy::Ago`** does the same backwards. Today and the day next to it always have a group, so that people can drop something there. A record that is put into `Tomorrow` gets that date, and a time keeps its hour. The groups move on at midnight, in the time zone of whoever looks.
+- **`GroupBy::Ahead`** divides dates by how far ahead they are: before today, today, tomorrow, the next 7 days, the next 30 days, and later. **`GroupBy::Ago`** does the same backwards. Today and the day next to it always have a group, so that people can drop something there. A record that is put into `Tomorrow` gets that date, and a time keeps its hour. The groups move on at midnight, in the time zone of whoever looks, if the `Environment` has its time from **`use_now`**. That looks at the clock at least once a minute, also after a device was asleep.
+- **Groups that take no record**: "next 7 days" is no value, so it has no button for a new record any more, and no card can be dropped there. ⌘⏎ in such a group adds the record to the closest one that takes it (`UseTable::can_add_to`). A group with others in it gives a new record to the first of those that takes one. Before, that did nothing.
+- **Boxes** follow `EditOn`: where a click does not edit, a tap on a box opens the record.
+- **`nativeview_timer::epoch_ms`** is the time of day on every target.
 - **`Formula::Id`** is the record itself, so a view can show one record (`Formula::Id.equals(id)`) or some of them, without a field for it.
 - **New records**: when the server gives a new record its own id, open views whose filter mentions the old one go on with the new one (`Collection::rename`), and closed groups stay closed (`Outline::rename`). Before, a list of the tasks of a new deal went empty at that moment.
 
+## Router: Icons for Tabs
+
+- **`TopTabNavigator::icon`** draws an icon for every tab: before the name in a sidebar and in a bar at the top, and above a small name in a bar at the bottom. It gets the color of the name.
+- In a sidebar, names begin at the start of the line and badges are at the end. It takes 30 % of a small window, between 200 and 260 pixels. A line is 36 pixels high for a pointer and 44 for a finger. A thin line is between the bar and the page. The open tab keeps its color below a pointer.
+
+## Reading Direction, Limits & Live Regions
+
+- **Right to left**: tabs, `NavigationSplitView`, `TimeGridScheduleView`, `CellPaintGrid` and `WindowTitlebar` were mirrored twice in an app that sets a `direction` itself. They set the direction of the language on their outermost node now (`use_reading_direction`), and what is in them follows. That also holds for a part in English inside of an app in Arabic.
+- **Layout**: a box with a width, an `aspect_ratio` and a `max_height` keeps its width when it reaches the height, as in browsers.
+- **Dragging** no longer makes the whole page scrollable. What only screen readers say stands in the first corner of the page (`nativeview_primitives::live_region`), and what interrupts them is an alert.
+- **Headings on the web** that have no size look like the text around them, as on other platforms. In the documentation, links in texts have their color and their underline again.
+
 ## Router: A List Stays Beside Its Details
 
-- **`RoutePresentation::Split`** keeps the list of a navigator beside the details that people go through, also when they open one detail from another. On a phone, and for details that have no list, the details have the whole window.
-- **`detail_width`** on `RouterProvider`, `Tabs` and `NestedOutlet` says which share of the width the details get (0.2 to 0.8, default 0.65).
+- **`RoutePresentation::Split`** keeps the list of a navigator beside the details that people go through, also when they open one detail from another. On a phone, and for details that have no list, the details have the whole window. In a nested `Outlet`, the list stays as well.
+- **`use_screen_place`** tells a screen whether it stands on its own or beside another one, so that it can offer to go back or to close.
+- **`detail_width`** on `RouterProvider`, `Tabs` and `NestedOutlet` says which share of the width the details get (0.2 to 0.8, default 0.65). A route can ask for another one (`Routable::detail_width`), up to all of the width: the list comes back beside the next details that leave room for it.
 
 ## Collections: The Gallery
 

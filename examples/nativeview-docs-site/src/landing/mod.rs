@@ -141,6 +141,11 @@ define_routes! {
             crate::demos::setup_mobile_craft_web(cx);
         })]
         DemoMobileCraft,
+        #[route("/demos/crm", title = "Small CRM", split = "demo_crm")]
+        #[view(|| crate::demos::DemoStagePage::new("crm"), setup: |cx| {
+            crate::demos::setup_crm_web(cx);
+        })]
+        DemoCrm,
         #[route("/download", title = "Download Companion", split = "docs_download")]
         #[view(|| download::DownloadPage::new())]
         Download,

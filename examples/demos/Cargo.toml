@@ -15,16 +15,26 @@ nativeview-motion = { workspace = true, features = ["view", "style", "gestures"]
 nativeview-physics = { workspace = true }
 nativeview-primitives = { version = "=0.2.0", path = "../../packages/framework/primitives", default-features = false, features = ["button", "checkbox", "context-menu", "haptics", "text-input", "overlays", "web-html"] }
 nativeview-reactive = { workspace = true }
+nativeview-router = { version = "=0.2.0", path = "../../packages/framework/router", default-features = false }
 nativeview-shader = { workspace = true, features = ["view"] }
 nativeview-shader-macros = { workspace = true }
 nativeview-style = { workspace = true, features = ["physics"] }
 nativeview-tables = { workspace = true }
 nativeview-text-input = { workspace = true }
+nativeview-timer = { workspace = true }
 nativeview-ui = { version = "=0.2.0", path = "../../packages/framework/ui", default-features = false, features = ["all-widgets"] }
 nativeview-view = { workspace = true, features = ["macros"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-backend-skia = { workspace = true }
+nativeview-engine = { workspace = true }
+nativeview-golden = { workspace = true }
+nativeview-interop = { workspace = true }
+nativeview-layout = { workspace = true, features = ["taffy"] }
 nativeview-shader-skia = { workspace = true }
+nativeview-svg-skia = { workspace = true }
+nativeview-test-support = { workspace = true, features = ["text"] }
+nativeview-text-input-skia = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 skia-safe = { workspace = true }
 

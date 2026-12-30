@@ -149,6 +149,11 @@ pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
         description: nativeview_demos::DEMOS[9].tagline,
     },
     CustomRouteMeta {
+        route: nativeview_demos::DEMOS[10].route,
+        title: "Small CRM — Demos — Native View Engine",
+        description: nativeview_demos::DEMOS[10].tagline,
+    },
+    CustomRouteMeta {
         route: "/download",
         title: "Download Native View Companion — Native View Engine",
         description: "Install the Native View Companion app for macOS, iOS, Android, Windows, and Linux to open nativeview.org URLs and pair with cargo nv dev --companion.",

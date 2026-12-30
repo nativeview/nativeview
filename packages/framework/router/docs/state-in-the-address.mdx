@@ -65,6 +65,20 @@ For a single string field, `use_search_param` selects it by the name used in lin
 
 Call `set(Some("Plan"))` to replace the value, `push(Some("Plan"))` to create a history entry, or `set(None)` to clear it. A value the route cannot represent leaves the address unchanged.
 
+## Keep a list beside its details
+
+On a wide screen, the details of something can stand beside the list they were opened from. Return `Split` for such a route:
+
+```rust file=../../../../examples/demos/src/demos/crm/mod.rs region=split
+```
+
+`detail_width` on the router says which share of the width the details get. A route can ask for another one, as here for all of it. The list stays when people go on from one detail to another, and `pop_to_root` closes the details. On a narrow screen, the details cover the list.
+
+A screen that asks `use_screen_place()` knows whether it stands on its own or beside another one. Details can have a button to close them beside the list, and one to go back where they cover it.
+
+```rust file=../../../../examples/demos/src/demos/crm/mod.rs region=screens
+```
+
 ## Keep a screen mounted
 
 Use `RetentionPolicy::Pause` for screens that should keep their views and run dirty effects once on return. Choose `Keep` for a screen whose effects need to run in the background. Both keep up to seven inactive screens. Memory pressure releases older screens first. Choose `Unmount` to dispose of each screen after it leaves.

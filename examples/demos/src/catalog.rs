@@ -17,6 +17,8 @@ pub enum DemoCategory {
     InputsAndForms,
     /// Spring physics showcases, micro-interactions, and motion catalogs.
     Motion,
+    /// Records that people look through, sort, group and change.
+    Data,
 }
 
 impl DemoCategory {
@@ -29,6 +31,7 @@ impl DemoCategory {
         Self::ShadersAndCanvas,
         Self::InputsAndForms,
         Self::Motion,
+        Self::Data,
     ];
 
     /// Stable URL-safe identifier for this category.
@@ -42,6 +45,7 @@ impl DemoCategory {
             Self::ShadersAndCanvas => "shaders-and-canvas",
             Self::InputsAndForms => "inputs-and-forms",
             Self::Motion => "motion",
+            Self::Data => "data",
         }
     }
 
@@ -56,6 +60,7 @@ impl DemoCategory {
             Self::ShadersAndCanvas => "Shaders & Canvas",
             Self::InputsAndForms => "Inputs & Forms",
             Self::Motion => "Motion",
+            Self::Data => "Data",
         }
     }
 
@@ -464,6 +469,27 @@ pub const DEMOS: &[DemoSpec] = &[
         ],
         source: include_str!("demos/mobile_craft/mod.rs"),
         web_systems: &["shader", "glass", "svg", "haptics", "motion", "text-input"],
+    },
+    DemoSpec {
+        slug: "crm",
+        route: "/demos/crm",
+        title: "Small CRM",
+        tagline: "Tasks, deals, companies and people as a list, a board, galleries and pages over one set of records.",
+        category: DemoCategory::Data,
+        default_frame: DemoFrame::Auto,
+        accent_hex: "#2F7D5B",
+        primitives: &[
+            DemoPrimitiveRef {
+                label: "CollectionView",
+                docs_route: "/docs/guides/ui-components",
+            },
+            DemoPrimitiveRef {
+                label: "Tabs & Pages",
+                docs_route: "/docs/guides/routing",
+            },
+        ],
+        source: include_str!("demos/crm/mod.rs"),
+        web_systems: &["svg", "text-input"],
     },
 ];
 

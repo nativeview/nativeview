@@ -130,6 +130,21 @@ pub(crate) fn setup_mobile_craft_web(cx: &mut MountCx<'_>) {
     setup_demo_web(cx, "web:demo_mobile_craft", DemoWebSystems { shader: true, glass: true, gestures: false, haptics: true });
 }
 
+/// Registers lazy web systems required by `crm` (`motion`, `text-input`, and `svg` are already mounted on the Frame-0
+/// shell).
+pub(crate) fn setup_crm_web(cx: &mut MountCx<'_>) {
+    let _ = cx;
+}
+
+define_split_view!(
+    demo_live_crm_split,
+    "demo_live_crm",
+    || nativeview_demos::build_demo_live("crm").unwrap_or_else(AnyView::empty),
+    setup: |cx| {
+        setup_crm_web(cx);
+    }
+);
+
 define_split_view!(
     demo_live_flight_search_split,
     "demo_live_flight_search",
@@ -225,6 +240,7 @@ define_split_view!(
 #[must_use]
 pub fn lazy_live_demo_view(slug: &'static str) -> AnyView {
     let chunk = match slug {
+        "crm" => demo_live_crm_split(),
         "flight-search" => demo_live_flight_search_split(),
         "fluid-sheet" => demo_live_fluid_sheet_split(),
         "shared-deck" => demo_live_shared_deck_split(),

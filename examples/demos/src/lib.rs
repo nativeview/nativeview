@@ -25,6 +25,7 @@ pub use primitives::{ClipInsetRect, ClipInversionPortal};
 #[must_use]
 pub fn build_demo_live(slug: &str) -> Option<AnyView> {
     match slug {
+        "crm" => Some(demos::crm::view()),
         "flight-search" => Some(demos::flight_search::view()),
         "fluid-sheet" => Some(demos::fluid_sheet::view()),
         "shared-deck" => Some(demos::shared_deck::view()),
@@ -45,6 +46,7 @@ pub fn build_demo_live(slug: &str) -> Option<AnyView> {
 #[must_use]
 pub fn build_demo_preview(slug: &str) -> Option<AnyView> {
     match slug {
+        "crm" => Some(demos::crm::preview()),
         "flight-search" => Some(demos::flight_search::preview()),
         "fluid-sheet" => Some(demos::fluid_sheet::preview()),
         "shared-deck" => Some(demos::shared_deck::preview()),
@@ -90,7 +92,7 @@ mod tests {
 
     #[test]
     fn catalog_entries_are_well_formed_and_unique() {
-        assert_eq!(DEMOS.len(), 10);
+        assert_eq!(DEMOS.len(), 11);
         let mut slugs = BTreeSet::new();
         let mut routes = BTreeSet::new();
 

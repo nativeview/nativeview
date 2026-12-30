@@ -377,6 +377,7 @@ mod tests {
             ("/demos/motion-catalog", &["demo_motion_catalog"]),
             ("/demos/like-burst", &["demo_like_burst"]),
             ("/demos/mobile-craft", &["demo_mobile_craft"]),
+            ("/demos/crm", &["demo_crm"]),
             ("/download", &["docs_download"]),
             ("/progress", &["docs_progress"]),
             ("/benchmarks", &["docs_benchmarks"]),
@@ -413,6 +414,7 @@ mod tests {
                     "demo_live_motion_catalog",
                     "demo_live_like_burst",
                     "demo_live_mobile_craft",
+                    "demo_live_crm",
                 ] {
                     assert!(
                         !chunks.contains(&live_chunk),

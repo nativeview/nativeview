@@ -1,6 +1,6 @@
 # Collections: One Engine Behind Tables, Boards, Calendars & Charts
 
-> **Status:** Slices 1 and 2 and the board of slice 3 are built, the rest is proposed
+> **Status:** Slices 1 to 3 are built, the rest is proposed
 > **Scope:** `packages/framework/collection` (new), `packages/framework/collection-view`, then `packages/framework/ui`, `packages/modules/charts`, `examples/`
 > **Backlog:** Collections
 
@@ -109,7 +109,7 @@ A formula per column fits this model. In a spreadsheet every cell can have a for
    - The default look is quiet: hairlines between rows, no lines between columns. Lines like in a sheet are an option, as is the height of the rows.
    - Table and list are two layouts of the same view, and both work on every platform. Only the default differs: a list on phones, a table elsewhere.
    - One click selects. A double-click, Enter or typing edits. Apps can change what starts an edit, for the grid or for a field, and turn editing off.
-3. **Board, gallery** — on `nativeview_primitives::dnd`, virtualized. The board is built (3.8) and replaced `StageBoard`. The gallery and a small CRM in `examples/`, the test that it is enough, are next.
+3. **Board, gallery** — on `nativeview_primitives::dnd`, virtualized. Built: the board (3.8) replaced `StageBoard`, the gallery is a list with several columns, and the page of a record is the table on its side. The small CRM in `examples/demos/src/demos/crm/` is the test that it is enough.
 4. **Controls** — filter, sort, group and field menus, saved views with personal changes, state in the URL. One facet engine instead of two; `FilterBar` reads and writes `Formula`. CSV export. Replaces `DataTable`, which has all of these today.
 5. **Relations, rollups, formulas** — `Formula` over referred records, computed fields, sorting references by title, and its text form.
 6. **Calendar and timeline** — `Schedule` over a collection.
