@@ -20,17 +20,30 @@ const MESSAGE_MS: u32 = 8_000;
 
 /// How many records there are, or what the selected cells add up to, and why something was not done.
 pub(crate) fn footer(frame: CollectionFrame) -> impl View {
-    line(frame, false)
+    line(frame, Under::Lines)
+}
+
+/// Only why something was not done, below a single record.
+pub(crate) fn footer_of_record(frame: CollectionFrame) -> impl View {
+    line(frame, Under::Record)
 }
 
 /// The same below a table: with the keys that do most of the work while a single cell is selected.
 pub(crate) fn footer_of_table(frame: CollectionFrame) -> impl View {
-    line(frame, true)
+    line(frame, Under::Table)
 }
 
-fn line(frame: CollectionFrame, is_table: bool) -> impl View {
+/// What the footer stands below.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Under {
+    Lines,
+    Table,
+    Record,
+}
+
+fn line(frame: CollectionFrame, under: Under) -> impl View {
     forget_in_time(frame);
-    let is_hidden = Memo::new(move || frame.look.get().is_footer_hidden);
+    let is_hidden = Memo::new(move || under == Under::Record || frame.look.get().is_footer_hidden);
     let has_problem = Memo::new(move || frame.table.problem().is_some());
     // What went wrong is said also where nothing else is.
     Show::new(
@@ -52,7 +65,7 @@ fn line(frame: CollectionFrame, is_table: bool) -> impl View {
                         .border_top_color(theme.border.default)
                         .background(theme.surface.base)
                 })
-                .child(Show::new(move || !is_hidden.get(), move || facts(frame, is_table)))
+                .child(Show::new(move || !is_hidden.get(), move || facts(frame, under == Under::Table)))
                 .child(message(frame, has_problem))
         },
     )

@@ -1,6 +1,6 @@
 //! A board where there is room for one stage at a time.
 
-use nativeview_tables::tables::Visual;
+use nativeview_tables::tables::{Scrollbars, Visual};
 
 use super::*;
 
@@ -228,4 +228,15 @@ fn the_names_stay_where_they_are_under_a_card() {
     assert_eq!(owner(&mut phone, "r00"), "p02");
     phone.wait(60);
     assert_ne!(asked(&phone), before, "then they follow");
+}
+
+/// The names say where people are, and a bar over them would hide what they say.
+#[test]
+fn a_narrow_board_shows_no_bars_to_scroll() {
+    let mut phone = phone();
+    let bars = |phone: &Phone, id: &str| phone.surface.store().row::<Scroll>(phone.node(id)).scrollbars();
+    assert_eq!(["deals-names", "deals-lanes"].map(|id| bars(&phone, id)), [Scrollbars::Never; 2]);
+    phone.resize_screen(1_000.0, 700.0);
+    phone.wait(4);
+    assert_eq!(bars(&phone, "deals-lanes"), Scrollbars::Auto);
 }

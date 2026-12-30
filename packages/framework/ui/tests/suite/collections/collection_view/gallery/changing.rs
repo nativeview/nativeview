@@ -44,6 +44,31 @@ fn a_card_goes_between_the_two_that_people_drop_it_between() {
     }
 }
 
+/// "Later" is no day. Those that are there have a place that people can choose, and others cannot come in.
+#[test]
+fn a_card_does_not_go_where_no_value_leads() {
+    use nativeview_collection_view::prelude::GroupBy;
+    let groups = vec![Group { hide_empty: true, ..Group::by("closes", GroupBy::Ahead) }];
+    let mut gallery = by_hand(ViewSpec { groups, ..seeing(&["title"]) }, "en-US");
+    gallery.set("a", "closes", EntityValue::Int(0));
+    gallery.settle();
+    // The headings are lines 0 and 2. Today has A, and later come B, C, D and E.
+    let later = part(&gallery, 4, 0.8);
+    take(&mut gallery, "deals-card-1", MOUSE);
+    carry(&mut gallery, "deals-card-1", MOUSE, later);
+    assert_eq!(mark(&gallery), None);
+    drop_at(&mut gallery, "deals-card-1", MOUSE, later);
+    assert_eq!((gallery.value("a", "closes"), gallery.act(|table| table.problem())), (EntityValue::Int(0), None));
+    let last = gallery.rect("deals-card-6");
+    take(&mut gallery, "deals-card-6", MOUSE);
+    let first = part(&gallery, 3, 0.2);
+    carry(&mut gallery, "deals-card-6", MOUSE, first);
+    assert!(mark(&gallery).is_some(), "{last:?}");
+    drop_at(&mut gallery, "deals-card-6", MOUSE, first);
+    let order = gallery.lines();
+    assert!(order.ends_with("E B C D"), "{order}");
+}
+
 /// The last row has one card. All that is beside it and below is the end.
 #[test]
 fn a_card_that_is_dropped_behind_the_last_one_is_the_last() {

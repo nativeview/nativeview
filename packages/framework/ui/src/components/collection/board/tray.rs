@@ -60,10 +60,7 @@ fn hidden(board: Board, path: Path) -> impl View {
                 && board.shared.stop.with(|stop| matches!(stop, Some(Stop::Heading(at)) if *at == path))
         }
     });
-    let is_over = Memo::new({
-        let path = Rc::clone(&path);
-        move || drag.is_over(&path)
-    });
+    let is_over = drag.over(&path);
     let id = move || frame.id(format_args!("line-{}", line.get()));
     let place = drag.place(&path, None, move || section.name());
     Node::new()

@@ -162,6 +162,7 @@ impl Board {
             menus: Menus::new(frame),
             ground: Memo::new(|| use_theme().surface.base),
             columns: None,
+            gutter: Memo::new(<(f32, f32)>::default),
         };
         Self {
             frame,
@@ -334,9 +335,10 @@ impl Board {
                         .height_pct(100.0)
                         .user_select(UserSelect::None)
                         .on_focus_visible_with(|style| style.outline(ring, theme.border.focus).outline_offset(-2.0));
-                    // One stage at a time.
+                    // One stage at a time. The names above say which.
                     Some(if is_narrow {
-                        style.scroll_snap_axis(ScrollSnapAxis::X).scroll_snap_strictness(ScrollSnapStrictness::Mandatory)
+                        let style = style.scroll_snap_axis(ScrollSnapAxis::X);
+                        style.scroll_snap_strictness(ScrollSnapStrictness::Mandatory).scrollbar_none()
                     } else {
                         style
                     })

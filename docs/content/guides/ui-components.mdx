@@ -381,7 +381,7 @@ What people see and what they can do are separate. A `ViewSpec` holds fields, fi
 
 </LangOnly>
 
-Dates can be grouped by day, week, month, quarter, or year. `GroupBy::Ahead` groups them by how soon they are: before today, today, tomorrow, the next 7 days, the next 30 days, and later. `GroupBy::Ago` does the same for the past. The groups move on at midnight:
+Dates can be grouped by day, week, month, quarter, or year. `GroupBy::Ahead` groups them by how soon they are: before today, today, tomorrow, the next 7 days, the next 30 days, and later. `GroupBy::Ago` does the same for the past. The `Environment` says what day it is. With the time from `use_now`, the groups move on when the next day begins:
 
 <LangOnly lang="rust">
 
@@ -390,7 +390,9 @@ Dates can be grouped by day, week, month, quarter, or year. `GroupBy::Ahead` gro
 
 </LangOnly>
 
-Set `layout.kind` on the view to table, list, board, or gallery to choose the layout yourself, or let people choose it:
+Records can only be added to a group, or dragged there, if it stands for one value. Today is a day, and the next 7 days are several.
+
+Set `layout.kind` on the view to table, list, board, gallery, or record to choose the layout yourself, or let people choose it:
 
 <LangOnly lang="rust">
 
@@ -412,6 +414,17 @@ Cards can have pictures. In `layout.roles`, name the text field with the address
 
 </LangOnly>
 
+The page of one record is a view of it too. With the kind `record`, its first field stands on top as the name, and all others below each other. People edit a value where it stands, go from field to field with the arrow keys and Tab, and copy, paste, and undo as in the table. Names and texts take as many lines as they need. Pasted lines stay in the text that people are in, and a row or a column of cells fills the fields from there on:
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/collection.rs region=collection_record
+```
+
+</LangOnly>
+
+For the records that belong to it, such as the lines of an order, put a second `CollectionView` below. With `is_in_page` in its `CollectionLook`, a list is as high as its records and scrolls with the page.
+
 For a picture that does not come from an address, give the field a `Column` with `render`.
 
 | To change | Use |
@@ -419,6 +432,7 @@ For a picture that does not come from an address, give the field a `Column` with
 | Row height, width of cards, grid lines, the footer, and boxes around stages | `look` with a `CollectionLook` |
 | The text, width, cell, or editor of one field | `columns` with a `Column` |
 | What happens when a record is opened | `on_open` |
+| Showing a record that a field refers to | `on_follow` |
 | What stands in an empty collection | `empty` |
 | The language of buttons, menus, and messages | `phrases` |
 | Records below other records | `nest` in the `ViewSpec` |
@@ -445,6 +459,17 @@ And these on the board:
 | Alt with Down | Open the menu of the card or the stage |
 | Alt and Shift with an arrow key | Move the selected cards to the next stage, or up and down |
 | Ctrl or Command with Enter | Add a card to the stage |
+
+On the page of a record, the fields are below each other:
+
+| Keys | What they do |
+|---|---|
+| Up, Down, Home, End | Go to another field. With Shift, select on the way |
+| Enter, F2, or typing | Edit the value |
+| Tab | Go to the next field |
+| Shift with Enter | Begin a new line in a text |
+| Space | Check a checkbox, open the record that a field refers to, or edit the value |
+| Ctrl or Command with C, X, V, or Z | Copy, cut, paste, or undo |
 
 ## Build a production data table
 

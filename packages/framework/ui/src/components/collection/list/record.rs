@@ -13,8 +13,9 @@ use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::lines::{Found, HEIGHT};
-use super::{List, SIDE, Stop, card, counted, fields, picture, roomy};
-use crate::components::collection::{CellContext, Phrase, cell, parts};
+use super::{List, SIDE, Stop, card, counted, done, fields, picture, roomy};
+use crate::components::collection::frame::TITLE_ROOM;
+use crate::components::collection::{CellContext, CollectionFrame, Phrase, cell, parts};
 use crate::components::interactive::{InteractionProps, active_bg, hover_bg};
 use crate::theme::{Theme, use_theme};
 
@@ -220,7 +221,7 @@ pub(super) fn toggle(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
     Show::new(move || has_children.get(), move || {
         let icon = parts::chevron(move || list.is_rtl.get(), move || found.get().is_open);
         let button = parts::button(id, move || list.frame.say(Phrase::Below), icon, toggle.clone());
-        roomy(11.0, toggle.clone(), button)
+        roomy(11.0, done(toggle.clone()), button)
     })
 }
 
@@ -241,7 +242,7 @@ fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
 /// The round picture beside what a record is called, if the view has one.
 pub(super) fn avatar(list: List, record: &EntityId, fields: &fields::Fields) -> Option<impl View + use<>> {
     let is_name = |field: &Rc<Field>| fields.title.as_ref().is_some_and(|title| title.id == field.id);
-    fields.avatar.as_ref().map(|field| picture::avatar(list, record, field, is_name(field)))
+    fields.avatar.as_ref().map(|field| picture::avatar(list.frame, list.name(record), record, field, is_name(field)))
 }
 
 /// The box in front of a record, if there is one.
@@ -251,9 +252,11 @@ pub(super) fn boxed(list: List, record: &EntityId, fields: &fields::Fields, line
         let cell = CellContext { is_end_aligned: false, ..frame.context(record, field) };
         let small = cell::content(frame, cell.clone());
         let check = move || {
-            if untrack(|| table.rules(|rules| rules.of(&cell.field.id).is_possible())) {
+            let is_possible = untrack(|| table.rules(|rules| rules.of(&cell.field.id).is_by_pointer()));
+            if is_possible {
                 cell.set(&EntityValue::Bool(untrack(|| cell.value()).as_bool() != Some(true)));
             }
+            is_possible
         };
         roomy(14.0, check, small).test_id(move || frame.id(format_args!("line-{}-check", line.get())))
     })
@@ -271,7 +274,7 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
     // How many of them say something.
     let filled = Memo::new({
         let more = more.clone();
-        move || more.iter().filter(|cell| !fields::is_empty(frame, cell)).count()
+        move || more.iter().filter(|cell| !cell::is_empty(frame, cell)).count()
     });
     let first = Node::new()
         .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).min_width_px(0.0))
@@ -336,7 +339,7 @@ pub(super) fn value(list: List, cell: CellContext, style: impl Fn(TypedStyle) ->
     let frame = list.frame;
     let is_there = Memo::new({
         let cell = cell.clone();
-        move || !fields::is_empty(frame, &cell)
+        move || !cell::is_empty(frame, &cell)
     });
     Show::new(move || is_there.get(), move || {
         Node::new()
@@ -350,8 +353,16 @@ pub(super) fn title(list: List, record: &EntityId, fields: &fields::Fields, line
     let frame = list.frame;
     match &fields.title {
         Some(field) => {
-            let cell = CellContext { is_end_aligned: false, ..frame.context(record, field) };
-            edited_title(list, cell, line).into_any_view()
+            // On a page around it, a list has room for all that a name says.
+            KeyedRemount::new(move || frame.look.get().is_in_page, {
+                let (record, field) = (record.clone(), Rc::clone(field));
+                move |is_in_page: &bool| {
+                    let frame = if *is_in_page { frame.for_title() } else { frame };
+                    let cell = CellContext { is_end_aligned: false, ..frame.context(&record, &field) };
+                    edited_title(list, frame, cell, line)
+                }
+            })
+            .into_any_view()
         }
         None => {
             let record = record.clone();
@@ -360,8 +371,8 @@ pub(super) fn title(list: List, record: &EntityId, fields: &fields::Fields, line
     }
 }
 
-fn edited_title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
-    let (frame, table) = (list.frame, list.frame.table);
+fn edited_title(list: List, frame: CollectionFrame, cell: CellContext, line: Memo<usize>) -> impl View {
+    let table = frame.table;
     let is_edited = Memo::new({
         let cell = cell.clone();
         move || {
@@ -372,15 +383,14 @@ fn edited_title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
     });
     let is_missing = Memo::new({
         let cell = cell.clone();
-        move || fields::is_empty(frame, &cell)
+        move || cell::is_empty(frame, &cell)
     });
     let edited = cell.clone();
     Node::new()
         .style(|| TypedStyle::new().position_relative().flex_row().align_items(FlexAlign::Center).min_width_px(0.0))
         .child(KeyedRemount::new(move || is_missing.get(), move |is_missing: &bool| {
             if *is_missing {
-                let says = Text(move || frame.say(Phrase::Untitled));
-                says.style(|| parts::one_line().color(use_theme().text.tertiary)).into_any_view()
+                cell::untitled(frame, &cell).into_any_view()
             } else {
                 cell::content(frame, cell.clone())
             }
@@ -394,8 +404,8 @@ fn edited_title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
                 .style(|| {
                     TypedStyle::new()
                         .position_absolute()
-                        .inset_top_px(-7.0)
-                        .inset_bottom_px(-7.0)
+                        .inset_top_px(-TITLE_ROOM)
+                        .inset_bottom_px(-TITLE_ROOM)
                         .inset_left_px(-cell::CELL_PADDING)
                         .inset_right_px(-cell::CELL_PADDING)
                         .z_index(1)

@@ -48,7 +48,9 @@ impl Part {
     pub(in crate::components::collection) fn adds(&self, frame: CollectionFrame) -> bool {
         let is_innermost = frame.table.spec().with(|spec| spec.groups.len()) <= self.depth();
         // An empty list has a better place to say so. An empty group has none.
-        is_innermost && (self.len > 0 || self.group.is_some()) && frame.table.rules(|rules| rules.add)
+        is_innermost
+            && (self.len > 0 || self.group.is_some())
+            && frame.table.can_add_to(self.group.as_deref().unwrap_or_default())
     }
 
     /// Where the line after the last one would be.

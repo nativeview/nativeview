@@ -1,11 +1,13 @@
 //! Tests of [`CollectionView`]: deals on a surface without a window.
 
+mod adding;
 mod board;
 mod cells;
 mod gallery;
 mod layouts;
 mod list;
 mod phrases;
+mod record;
 mod table;
 
 use std::cell::Cell;

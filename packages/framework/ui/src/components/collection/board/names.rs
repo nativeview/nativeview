@@ -198,7 +198,8 @@ pub(super) fn names(board: Board) -> impl View {
                     .with(names.stop_for_keys().with(drag.row(scroller, is_rtl, true, true)))
                     // The ring is around the name that the keys go from.
                     .nv_style(|| {
-                        let style = TypedStyle::new().height_pct(100.0);
+                        // The line below the name shows where people are.
+                        let style = TypedStyle::new().height_pct(100.0).scrollbar_none();
                         Some(style.on_focus_visible_with(|style| style.outline(0.0, use_theme().border.focus)))
                     })
                     .build(),
@@ -226,10 +227,7 @@ fn name(names: Names, path: &Path) -> impl View + use<> {
     });
     let is_current = Memo::new(move || share.get() >= 0.5);
     let is_hidden = Memo::new(move || at.get().is_none());
-    let is_over = Memo::new({
-        let path = Rc::clone(path);
-        move || drag.is_over(&path)
-    });
+    let is_over = drag.over(path);
     let id = Memo::new({
         let path = Rc::clone(path);
         move || id_of(board, &path)

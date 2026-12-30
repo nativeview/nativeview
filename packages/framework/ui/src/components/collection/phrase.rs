@@ -78,6 +78,8 @@ pub enum Phrase<'a> {
     Empty,
     /// `No records match the filter`.
     NoMatch,
+    /// `This record is not here`: the page of a record that is not there yet, or that somebody has deleted.
+    Gone,
     /// `This view cannot be shown: there is no field …`.
     BadView(&'a ViewError),
     /// Why something was not done, for example `3 cells could not take the value`.
@@ -85,6 +87,10 @@ pub enum Phrase<'a> {
 
     /// `Untitled`: a record without a name.
     Untitled,
+    /// `Empty`: stands on the page of a record where a field has no value.
+    Blank,
+    /// `Open Harbour Logistics`: the button beside a record that a field refers to.
+    Follow(&'a str),
     /// `No stage`: the group of the records that have no value in this field.
     No(&'a str),
     /// `Checked`.
@@ -216,6 +222,7 @@ impl fmt::Display for Phrase<'_> {
             Self::Over(group) => return write!(f, "Over {group}"),
             Self::MovedTo { record, group } => return write!(f, "{record} moved to {group}"),
             Self::PutBack(record) => return write!(f, "{record} put back"),
+            Self::Follow(record) => return write!(f, "Open {record}"),
             Self::Find(field) => return write!(f, "Find {}", field.to_lowercase()),
             Self::OptionsOf(field) => return write!(f, "Options of {field}"),
             Self::Sort { kind, order } => sort(kind, order),
@@ -228,7 +235,9 @@ impl fmt::Display for Phrase<'_> {
             Self::Totals => "Total",
             Self::Empty => "No records yet",
             Self::NoMatch => "No records match the filter",
+            Self::Gone => "This record is not here",
             Self::Untitled => "Untitled",
+            Self::Blank => "Empty",
             Self::Checked => "Checked",
             Self::NotChecked => "Not checked",
             Self::Near(Near::Earlier) => "Earlier",

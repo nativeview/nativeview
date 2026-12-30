@@ -240,7 +240,7 @@ pub use crate::components::{
 #[cfg(feature = "collections")]
 pub use crate::components::{
     CellContext, CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, CollectionView, Column,
-    GridLines, Phrase, Phrases, RowSize, ValueFormat,
+    GridLines, Phrase, Phrases, Reference, RowSize, ValueFormat,
 };
 #[cfg(feature = "charts")]
 pub use crate::components::{

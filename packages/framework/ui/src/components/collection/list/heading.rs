@@ -6,7 +6,7 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
 use nativeview_view::{AriaProps, Node, Show, View};
 
-use super::{List, Part, Stop, counted, roomy};
+use super::{List, Part, Stop, counted, done, roomy};
 use crate::components::collection::group::{Path, Section};
 use crate::components::collection::{Phrase, parts};
 use crate::theme::use_theme;
@@ -47,13 +47,14 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
             None => frame.id(format_args!("pinned-add-{depth}")),
         })
     };
-    let can_add = Memo::new(move || table.rules(|rules| rules.add));
+    let can_add = Memo::new({
+        let path = path.clone();
+        move || table.can_add_to(&path)
+    });
     // In a gallery, people can drop a card on a group that is closed, or go past all that is in it.
     let gallery = list.cards.filter(|cards| cards.columns.is_some());
-    let is_over = Memo::new({
-        let path = path.clone();
-        move || gallery.is_some_and(|cards| cards.drag.is_over(&path))
-    });
+    let over = gallery.map(|cards| cards.drag.over(&path));
+    let is_over = move || over.is_some_and(|over| over.get());
     // The copy at the top lies over the cards, and is no place of its own.
     let place = gallery.filter(|_| line.is_some()).map(|cards| cards.drag.place(&path, None, move || group.name()));
     let into = path.clone();
@@ -80,7 +81,7 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
                 .cursor(CursorKind::Pointer);
             let style = match list.cards {
                 // Between cards, it is only a text. Those that go below it do not shine through.
-                Some(_) if is_over.get() => style.bg(parts::tinted(&theme)).radius(theme.radius.md),
+                Some(_) if is_over() => style.bg(parts::tinted(&theme)).radius(theme.radius.md),
                 Some(cards) => style.bg(cards.ground.get()),
                 None => {
                     let style = style.border_bottom_width(1.0).border_bottom_color(theme.border.subtle);
@@ -113,7 +114,7 @@ pub(super) fn heading(list: List, path: Path, line: Option<Memo<usize>>) -> impl
                 }
             };
             let icon = parts::line_icon(parts::PLUS, 16.0);
-            roomy(11.0, add.clone(), parts::button(add_id, add_label, icon, add))
+            roomy(11.0, done(add.clone()), parts::button(add_id, add_label, icon, add))
         }))
         .child(Node::new().style(|| TypedStyle::new().flex_grow(1.0)))
         .child(

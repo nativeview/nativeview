@@ -27,25 +27,31 @@ fn photos(spec: ViewSpec, width: f32) -> Phone {
 
 const PHOTO: &str = "https://example.com/a.jpg";
 
-/// What people see in a line: the addresses of its pictures, and its texts.
-fn card(gallery: &Phone, at: usize) -> (Vec<String>, Vec<String>) {
-    let store = gallery.surface.store();
-    let (mut pictures, mut texts) = (Vec::new(), Vec::new());
-    let mut nodes = vec![gallery.node(&format!("deals-line-{at}"))];
-    while let Some(node) = nodes.pop() {
-        if let Some(image) = store.try_row::<Image>(node)
-            && let Some(ImageSrcView::Url(address)) = read_image_src(store, image.src())
-        {
-            pictures.push(address.to_owned());
+impl Sheet {
+    /// What people see in something: the addresses of its pictures, and its texts.
+    pub(in super::super) fn pictures_and_texts(&self, id: &str) -> (Vec<String>, Vec<String>) {
+        let store = self.surface.store();
+        let (mut pictures, mut texts) = (Vec::new(), Vec::new());
+        let mut nodes = vec![self.node(id)];
+        while let Some(node) = nodes.pop() {
+            if let Some(image) = store.try_row::<Image>(node)
+                && let Some(ImageSrcView::Url(address)) = read_image_src(store, image.src())
+            {
+                pictures.push(address.to_owned());
+            }
+            let children = store.children(node);
+            if children.is_empty() {
+                texts.push(subtree_text(store, node, TextScope::All));
+            }
+            nodes.extend(children.iter().rev());
         }
-        let children = store.children(node);
-        if children.is_empty() {
-            texts.push(subtree_text(store, node, TextScope::All));
-        }
-        nodes.extend(children.iter().rev());
+        texts.retain(|text| !text.is_empty());
+        (pictures, texts)
     }
-    texts.retain(|text| !text.is_empty());
-    (pictures, texts)
+}
+
+fn card(gallery: &Phone, at: usize) -> (Vec<String>, Vec<String>) {
+    gallery.pictures_and_texts(&format!("deals-line-{at}"))
 }
 
 #[test]
@@ -71,6 +77,26 @@ fn a_view_without_a_field_for_it_has_no_pictures() {
         let gallery = photos(spec, 1_000.0);
         assert!(!gallery.html().contains("collection-cover"));
         assert!(gallery.rect("deals-card-0").height < 80.0);
+    }
+}
+
+/// A picture has a greatest height. It fills the width of its card also then.
+#[test]
+fn a_picture_is_as_wide_as_its_card() {
+    for width in [300.0, 484.0, 1_000.0] {
+        let gallery = photos(roles(&[("cover", "photo")], &["title"]), width);
+        let store = gallery.surface.store();
+        let mut nodes = vec![gallery.node("deals-line-0")];
+        let picture = loop {
+            let node = nodes.pop().expect("a picture");
+            if store.try_row::<Image>(node).is_some() {
+                break gallery.rect_of(node);
+            }
+            nodes.extend(store.children(node));
+        };
+        let card = gallery.rect("deals-ground-0");
+        assert!(picture.height <= 220.5 && (card.width - 2.0 - picture.width).abs() < 1.0, "{width}: {picture:?} {card:?}");
+        assert!(width != 484.0 || card.width > 442.0, "the limit is reached: {card:?}");
     }
 }
 

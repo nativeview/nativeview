@@ -1,31 +1,33 @@
-//! [`CollectionView`]: the records of a collection as a table, a list, a board, a gallery, or in a way of
-//! the app.
+//! [`CollectionView`]: the records of a collection as a table, a list, a board, a gallery, one by one, or
+//! in a way of the app.
 
 use nativeview_collection_view::prelude::UseTable;
 use nativeview_query::EntityId;
 use nativeview_reactive::{Callback, Memo, Signal, StoredValue, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_view::{
     AnyView, IntoAnyView, KeyedRemount, ModifierList, Node, OptProp, OptTextProp, Prop, View, component,
 };
 
 use crate::components::collection::{
-    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, board, gallery, list,
-    table,
+    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, Reference, board,
+    gallery, list, record, table,
 };
-use crate::parts::{use_instance_id, use_is_rtl};
+use crate::parts::{use_instance_id, use_reading_direction};
 
 /// The records of a collection as a table, a list, a board or a gallery, in which people find, change, sort and group them.
 ///
 /// `table` holds everything that people do, and [`ViewSpec`](nativeview_collection_view::prelude::ViewSpec) what is
-/// shown. Its `layout.kind` is `"table"`, `"list"`, `"board"`, `"gallery"` or the name of one of the `layouts`. With any
-/// other name, or none, a wide collection is a table and a narrow one a list. The stages of a board are the outermost groups
-/// of the view.
+/// shown. Its `layout.kind` is `"table"`, `"list"`, `"board"`, `"gallery"`, `"record"` or the name of one of the `layouts`.
+/// With any other name, or none, a wide collection is a table and a narrow one a list. The stages of a board are the
+/// outermost groups of the view.
 ///
-/// `layout.roles` can name fields with pictures: the `cover` on top of a card, and the `avatar` beside what a record is
-/// called in a list or on a card. Such a field holds the address of the picture, or a [`Column`] draws it. If the `avatar`
-/// is the first field, there are the initials of the record.
+/// `"record"` is the page of one record, with its fields below each other. It shows the record with the cursor, or the
+/// first, so a view for it has a filter like `Formula::Id.equals(id)`.
+///
+/// `layout.roles` can name fields with pictures: the `cover` on top of a card or page, and the `avatar` beside what a
+/// record is called in a list, on a card or on its page. Such a field holds the address of the picture, or a [`Column`]
+/// draws it. If the `avatar` is the first field, there are the initials of the record.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn CollectionView(
@@ -43,6 +45,10 @@ pub fn CollectionView(
     /// Shows a record on its own. Called for a tap in a list, and in a table for Space, or Enter where it does not edit.
     #[prop(optional, strip_option, into)]
     on_open: Option<Callback<EntityId>>,
+    /// Shows a record of another collection that a field refers to. Without it, the page of a record has no button for
+    /// that.
+    #[prop(optional, strip_option, into)]
+    on_follow: Option<Callback<Reference>>,
     /// What stands here if there are no records.
     #[prop(optional, strip_option, into)]
     empty: Option<Callback<(), AnyView>>,
@@ -69,6 +75,7 @@ pub fn CollectionView(
         columns,
         look: Memo::new(move || look.get()),
         on_open,
+        on_follow,
         empty,
         phrases,
         label: accessibility_label.into_copy(),
@@ -76,7 +83,6 @@ pub fn CollectionView(
     });
     let layouts = StoredValue::new(layouts);
     let width = Signal::new(0.0_f32);
-    let is_rtl = Memo::new(|| use_is_rtl(None));
     let kind = Memo::new(move || {
         let kind = table.spec().with(|spec| spec.layout.kind.clone());
         if let Some(own) = layouts.with(|layouts| layouts.iter().position(|layout| layout.kind() == kind)) {
@@ -87,6 +93,7 @@ pub fn CollectionView(
             "table" => Kind::Table,
             "board" => Kind::Board,
             "gallery" => Kind::Gallery,
+            "record" => Kind::Record,
             _ if (1.0..LIST_BELOW).contains(&width.get()) => Kind::List,
             _ => Kind::Table,
         }
@@ -101,7 +108,7 @@ pub fn CollectionView(
                 .height_pct(100.0)
                 .min_width_px(0.0)
                 .min_height_px(0.0)
-                .direction(if is_rtl.get() { LayoutDirection::Rtl } else { LayoutDirection::Ltr })
+                .direction(use_reading_direction(None))
                 .merge_opt(nv_style.get().as_ref())
         })
         .on_resize(move |cx| width.set(cx.event().width()))
@@ -112,6 +119,7 @@ pub fn CollectionView(
                 Kind::List => list::layout(frame).into_any_view(),
                 Kind::Board => board::layout(frame).into_any_view(),
                 Kind::Gallery => gallery::layout(frame).into_any_view(),
+                Kind::Record => record::layout(frame).into_any_view(),
                 Kind::Own(own) => layouts.with(|layouts| layouts[*own].clone()).render(frame),
             },
         ))
@@ -123,6 +131,7 @@ enum Kind {
     List,
     Board,
     Gallery,
+    Record,
     /// The one of the app at this place.
     Own(usize),
 }

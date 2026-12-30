@@ -2,10 +2,10 @@
 #![allow(dead_code, clippy::expect_used)]
 
 // region: collection_view
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_ui::nativeview_collection_view::prelude::*;
-use nativeview_ui::nativeview_query::{EntityStore, EntityValue};
+use nativeview_ui::nativeview_query::{EntityId, EntityStore, EntityValue};
 use nativeview_ui::prelude::*;
 use nativeview_view::{View, component, view};
 
@@ -70,14 +70,42 @@ pub fn as_gallery(spec: LocalSignal<ViewSpec>) {
 }
 // endregion: collection_pictures
 
+// region: collection_record
+#[component]
+pub fn OrderPage(orders: UseCollection, id: EntityId, on_show: Callback<Reference>) -> impl View {
+    let spec = LocalSignal::new(ViewSpec {
+        filter: Some(Formula::Id.equals(id)),
+        fields: ["customer", "status", "total", "due", "paid"].map(str::to_owned).to_vec(),
+        layout: Layout { kind: "record".to_owned(), ..Layout::default() },
+        ..ViewSpec::default()
+    });
+    view! {
+        CollectionView(
+            table: orders.use_table(spec, Rules::default),
+            on_follow: on_show,
+            accessibility_label: "Order",
+            test_id: "order",
+        )
+    }
+}
+// endregion: collection_record
+
 // region: collection_today
-pub fn unpaid_by_due_date() -> ViewSpec {
-    ViewSpec {
+pub fn unpaid_by_due_date(store: &EntityStore, invoices: Schema) -> UseTable {
+    let time_zone = nativeview_i18n::system_time_zone().unwrap_or_default();
+    let now = use_now(time_zone.clone());
+    let invoices = use_collection(store, invoices, move || Environment {
+        now_ms: now.get(),
+        time_zone: time_zone.clone(),
+        ..Environment::default()
+    });
+    let spec = LocalSignal::new(ViewSpec {
         filter: Some(!field("paid").equals(true)),
         groups: vec![Group::by("due", GroupBy::Ahead)],
         sort: vec![Sort::ascending("due")],
         ..ViewSpec::default()
-    }
+    });
+    invoices.use_table(spec, Rules::default)
 }
 // endregion: collection_today
 

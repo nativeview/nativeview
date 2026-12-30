@@ -10,7 +10,6 @@ mod fields;
 mod heading;
 mod keys;
 mod lines;
-mod picture;
 mod record;
 
 use std::rc::Rc;
@@ -19,14 +18,14 @@ use std::sync::Arc;
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_accessibility::SetSemantics;
 use nativeview_collection_view::prelude::{CellAt, Line, UseTable};
-use nativeview_primitives::SwipeReveal;
+use nativeview_primitives::{ScrollIntoViewOptions, SwipeReveal, use_scroll_into_view};
 use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::{LocalSignal, Memo, StoredValue, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, Interaction, UserSelect};
 use nativeview_view::{
-    AriaProps, IntoAnyView, KeyedRemount, Modifier, ModifierList, Node, NodeRef, Show, TypedEventModifier,
+    AnyView, AriaProps, IntoAnyView, KeyedRemount, Modifier, ModifierList, Node, NodeRef, Show, TypedEventModifier,
     View, table_effect, use_node_ref,
 };
 use nativeview_virtual_list::{
@@ -42,7 +41,7 @@ use super::cards::{Cards, menu::What};
 use super::edges::{self, Edges};
 use super::footer::footer;
 use super::group::Path;
-use super::{CollectionFrame, LIST_BELOW, parts};
+use super::{CollectionFrame, LIST_BELOW, parts, picture};
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::interactive::InteractionProps;
 use crate::shortcuts::use_is_apple_platform;
@@ -50,6 +49,8 @@ use crate::theme::use_theme;
 
 /// Room at both ends of a line.
 const SIDE: f32 = 18.0;
+/// How high a list in a page is that has no records, before the scale of the text.
+const NOTHING: f32 = 120.0;
 
 /// Shows a collection as a list. A layout of an app can have it as a part.
 pub fn layout(frame: CollectionFrame) -> impl View {
@@ -141,6 +142,12 @@ pub(super) enum Stop {
 }
 
 impl List {
+    /// What a record is called.
+    fn name(self, record: &EntityId) -> Memo<String> {
+        let record = record.clone();
+        Memo::new(move || self.fields.with(|fields| fields.name(self.frame, &record)))
+    }
+
     pub(super) fn new(
         frame: CollectionFrame,
         part: Memo<Part>,
@@ -197,6 +204,7 @@ impl List {
         let frame = self.frame;
         self.follow();
         let is_empty = Memo::new(move || frame.table.lines() == 0);
+        let height = self.height_in_page(is_empty);
         Node::new()
             .node_ref(node)
             .test_id(frame.id(format_args!("list")))
@@ -214,16 +222,15 @@ impl List {
             .on_resize(move |cx| self.width.set(cx.event().width()))
             .child(
                 Node::new()
-                    .style(|| {
-                        TypedStyle::new()
-                            .position_relative()
-                            .flex_grow(1.0)
-                            .flex_basis_px(0.0)
-                            .width_pct(100.0)
-                            .min_height_px(0.0)
-                            .overflow_clip()
+                    .style(move || {
+                        let style = TypedStyle::new().position_relative().width_pct(100.0).min_height_px(0.0).overflow_clip();
+                        match height.get() {
+                            Some(height) => style.flex_shrink(0.0).height_px(height),
+                            None => style.flex_grow(1.0).flex_basis_px(0.0),
+                        }
                     })
                     .child(self.lines())
+                    .child(Show::new(move || height.get().is_some(), move || self.place_in_page()))
                     .child(Show::new(move || is_empty.get(), move || {
                         let add = move || self.name_new(|table| table.add_near(None));
                         parts::nothing(frame, || 0.0, add)
@@ -235,6 +242,40 @@ impl List {
                     .test_id(frame.id(format_args!("below")))
                     .style(move || TypedStyle::new().flex_shrink(0.0).min_height_px(self.edges.get().below)),
             )
+    }
+
+    /// How high the list is if it does not scroll by itself: as high as its lines, or as what it says without any.
+    fn height_in_page(self, is_empty: Memo<bool>) -> Memo<Option<f32>> {
+        let frame = self.frame;
+        Memo::new(move || {
+            let lines = || self.scroller.total_extent().get() as f32;
+            let nothing = || use_theme().scaled_control_px(NOTHING).max(NOTHING);
+            frame.look.get().is_in_page.then(|| if is_empty.get() { nothing() } else { lines() })
+        })
+    }
+
+    /// Where the line is that the keys go from. The page around the list scrolls there.
+    fn place_in_page(self) -> impl View {
+        let place = Memo::new(move || {
+            let line = self.cursor.get().filter(|_| self.has_ring.get())?;
+            self.scroller.total_extent().get();
+            let frame = self.scroller.item_frame(self.place_of(line))?;
+            Some((frame.main_offset_px16.to_f32(), frame.main_size_px16.to_f32()))
+        });
+        // Each place is something new: what only moves would be looked for where it was before.
+        KeyedRemount::new(move || place.get(), |place: &Option<(f32, f32)>| {
+            place.map(|(top, height)| {
+                let node = use_node_ref();
+                use_scroll_into_view(node, || true, ScrollIntoViewOptions::nearest());
+                Node::new().node_ref(node).style(TypedStyle::new()
+                    .position_absolute()
+                    .inset_left_px(0.0)
+                    .inset_top_px(top)
+                    .width_px(1.0)
+                    .height_px(height)
+                    .pointer_events_none())
+            })
+        })
     }
 
     /// The cards of a stage. What is around them has the keys.
@@ -346,7 +387,7 @@ impl List {
                     .sticky_headers(move || Some(headings.get().into()))
                     .render_sticky_header(move |pinned: StickyHeaderPlacement| {
                         match untrack(|| self.item(self.line_at(pinned.index))) {
-                            Some(Item::Heading(_, path)) => heading::heading(self, path, None).into_any_view(),
+                            Some(Item::Heading(_, path)) => self.inside(heading::heading(self, path, None)),
                             _ => ().into_any_view(),
                         }
                     })
@@ -418,7 +459,11 @@ impl List {
             // The card in the hand is there also when it is scrolled away: it hears where the pointer is.
             let is_held = !is_active && self.cards.is_some_and(|cards| cards.drag.kept() == Some(slot.key.get()));
             last.with_mut(|last| {
-                if !is_held && !self.is_renamed(last.as_ref(), now.as_ref()) {
+                let is_renamed = match (last.as_ref(), &now) {
+                    (Some(Item::Record(before, _)), Some(Item::Record(now, _))) => self.frame.is_renamed(before, now),
+                    _ => false,
+                };
+                if !is_held && !is_renamed {
                     *last = now;
                 }
                 last.clone()
@@ -428,26 +473,25 @@ impl List {
             Some(Item::Record(record, group)) => match self.cards {
                 Some(cards) => {
                     let group = group.clone().or_else(|| self.group()).unwrap_or_default();
-                    card::card(self, cards, record.clone(), &group, line, slot.main_size).into_any_view()
+                    self.inside(card::card(self, cards, record.clone(), &group, line, slot.main_size))
                 }
                 None => record::record(self, record.clone(), line).into_any_view(),
             },
-            Some(Item::Heading(_, path)) => heading::heading(self, path.clone(), Some(line)).into_any_view(),
-            Some(Item::End) => record::end(self).into_any_view(),
+            Some(Item::Heading(_, path)) => self.inside(heading::heading(self, path.clone(), Some(line))),
+            Some(Item::End) => self.inside(record::end(self)),
             None => ().into_any_view(),
         })
     }
 
-    /// Whether a line has the record it had, under the id that the server gave it, while people type its name. It stays
-    /// as it is until they are done: another field would lose their place, or the keyboard on the screen.
-    fn is_renamed(self, before: Option<&Item>, now: Option<&Item>) -> bool {
-        let (Some(Item::Record(before, _)), Some(Item::Record(now, _))) = (before, now) else {
-            return false;
-        };
-        let table = self.frame.table;
-        before != now
-            && table.collection().known_as(before) == *now
-            && table.editing().is_some_and(|editing| editing.record == *now)
+    /// Leaves room beside a line in a stage of a board, see [`Cards::gutter`].
+    fn inside(self, line: impl View + 'static) -> AnyView {
+        match self.cards.filter(|cards| cards.columns.is_none()) {
+            Some(Cards { gutter, .. }) => {
+                let style = move || beside(gutter, TypedStyle::new().flex_col().width_pct(100.0));
+                Node::new().style(style).child(line).into_any_view()
+            }
+            None => line.into_any_view(),
+        }
     }
 
     /// What a line is called in tests, and for screen readers.
@@ -534,17 +578,32 @@ impl List {
     }
 }
 
-/// Gives something small as much room as a finger needs. A press next to it does the same as one on it. For screen readers,
-/// only the small one is there.
-fn roomy(around: f32, press: impl Fn() + 'static, small: impl View + 'static) -> Node {
+/// Leaves room at both sides.
+pub(super) fn beside(gutter: Memo<(f32, f32)>, style: TypedStyle) -> TypedStyle {
+    let (left, right) = gutter.get();
+    style.padding_left(left).padding_right(right)
+}
+
+/// Gives something small as much room as a finger needs. A press next to it does the same as one on it, and goes on to what
+/// is around it if `press` says that it did nothing. For screen readers, only the small one is there.
+fn roomy(around: f32, press: impl Fn() -> bool + 'static, small: impl View + 'static) -> Node {
     Node::new()
         .aria(AriaProps::new().role(AriaRole::Presentation))
         .style(move || TypedStyle::new().flex_row().align_items(FlexAlign::Center).flex_shrink(0.0).hit_outset(around))
         .on_press(move |cx| {
-            cx.stop_propagation();
-            press();
+            if press() {
+                cx.stop_propagation();
+            }
         })
         .child(small)
+}
+
+/// For what is done with every press.
+fn done(press: impl Fn()) -> impl Fn() -> bool {
+    move || {
+        press();
+        true
+    }
 }
 
 /// Says where a line is among those of its group, for screen readers.

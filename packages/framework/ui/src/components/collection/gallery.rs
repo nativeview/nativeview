@@ -45,6 +45,7 @@ fn gallery(frame: CollectionFrame, columns: Columns, seen: StoredValue<Seen>) ->
         menus: Menus::new(frame),
         ground: Memo::new(|| use_theme().surface.base),
         columns: Some(columns),
+        gutter: Memo::new(<(f32, f32)>::default),
     };
     let shared = Shared::new(edges::follow(frame, node));
     let list = List::new(frame, Memo::new(move || Part::all(frame)), shared, Some(cards), seen.get());

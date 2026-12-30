@@ -21,9 +21,6 @@ use crate::components::collection::parts as shared;
 use crate::components::collection::{Phrase, cell};
 use crate::theme::use_theme;
 
-/// An arrow that leaves a box.
-const OPEN: &str = "M6.2 3.4H3.6v9h9V9.8M9 3.4h3.6V7M12.4 3.6L7.6 8.4";
-
 /// The record of a line, and its place among the others.
 #[derive(Clone, PartialEq)]
 struct Place {
@@ -276,7 +273,7 @@ fn opener(sheet: Sheet, slot: RecycledCell, place: Memo<Option<Place>>, around: 
                         });
                     if sheet.is_rtl != is_at_start.get() { style.inset_left_px(2.0) } else { style.inset_right_px(2.0) }
                 })
-                .child(shared::button(id, move || sheet.frame.say(Phrase::Open), shared::line_icon(OPEN, 14.0), press))
+                .child(shared::button(id, move || sheet.frame.say(Phrase::Open), shared::line_icon(shared::OPEN, 14.0), press))
         },
     )
 }

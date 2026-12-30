@@ -21,7 +21,7 @@ const LAST_DAY: i64 = 20_818;
 
 impl Sheet {
     /// What people hear in a node.
-    fn says(&self, id: &str) -> String {
+    pub(super) fn says(&self, id: &str) -> String {
         subtree_text(self.surface.store(), self.node(id), TextScope::Accessible)
     }
 
@@ -40,7 +40,7 @@ impl Sheet {
     }
 
     /// The tag of a node.
-    fn tag_of(&self, id: &str) -> String {
+    pub(super) fn tag_of(&self, id: &str) -> String {
         self.tag(&format!("data-testid=\"{id}\""))
     }
 
@@ -61,7 +61,7 @@ impl Sheet {
         self.act(|table| table.set(&record.into(), field, &value));
     }
 
-    fn value(&self, record: &str, field: &str) -> EntityValue {
+    pub(super) fn value(&self, record: &str, field: &str) -> EntityValue {
         let table = self.table;
         self.surface.runtime().run(|| untrack(|| table.value(&record.into(), field)))
     }
@@ -81,31 +81,31 @@ impl Sheet {
     }
 
     /// Whether a node asks for the focus as it appears.
-    fn takes_focus(&self, id: &str) -> bool {
+    pub(super) fn takes_focus(&self, id: &str) -> bool {
         self.surface.store().try_row::<Interaction>(self.node(id)).is_some_and(|row| row.autofocus())
     }
 
-    fn cursor(&mut self) -> (usize, usize) {
+    pub(super) fn cursor(&mut self) -> (usize, usize) {
         let cursor = self.act(|table| table.selection(|selection| selection.cursor())).expect("a cursor");
         (cursor.record, cursor.field)
     }
 
-    fn is_editing(&mut self) -> bool {
+    pub(super) fn is_editing(&mut self) -> bool {
         self.act(|table| table.editing()).is_some()
     }
 
     /// Changes the text in a field, as people do with the keyboard.
-    fn type_in(&mut self, id: &str, text: &str) {
+    pub(super) fn type_in(&mut self, id: &str, text: &str) {
         let node = self.node(id);
         self.send(|batch, at| batch.push_text_change(SurfaceId::ROOT, node, at, text));
     }
 
-    fn blur(&mut self, id: &str) {
+    pub(super) fn blur(&mut self, id: &str) {
         let node = self.node(id);
         self.send(|batch, at| batch.push_blur(SurfaceId::ROOT, node, at));
     }
 
-    fn focus(&mut self, id: &str) {
+    pub(super) fn focus(&mut self, id: &str) {
         let node = self.node(id);
         self.send(|batch, at| batch.push_focus(SurfaceId::ROOT, node, at));
     }
@@ -116,13 +116,13 @@ impl Sheet {
     }
 
     /// The text in a field, and which part of it is selected.
-    fn input(&self, id: &str) -> (String, u32, u32) {
+    pub(super) fn input(&self, id: &str) -> (String, u32, u32) {
         let row = self.surface.store().try_row::<TextInput>(self.node(id)).expect("a field");
         (row.value().to_owned(), row.selection_start(), row.selection_end())
     }
 }
 
-fn many(ids: &[&str]) -> EntityValue {
+pub(super) fn many(ids: &[&str]) -> EntityValue {
     EntityValue::List(ids.iter().map(|id| text(id)).collect())
 }
 

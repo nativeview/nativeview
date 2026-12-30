@@ -54,4 +54,7 @@ pub struct CollectionLook {
     pub is_footer_hidden: bool,
     /// Gives every stage of a board a surface of its own, and not only the cards.
     pub has_boxes: bool,
+    /// Makes a list as high as its records, for a few of them in a page that scrolls. All of them are there at once, so
+    /// this is not for thousands.
+    pub is_in_page: bool,
 }

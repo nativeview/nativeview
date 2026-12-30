@@ -3,9 +3,9 @@
 use std::rc::Rc;
 
 use nativeview_collection_view::prelude::{Field, FieldType, Group, GroupBy};
-use nativeview_query::{EntityId, EntityValue};
+use nativeview_query::EntityId;
 
-use crate::components::collection::{CellContext, CollectionFrame, Phrase, cell};
+use crate::components::collection::{CollectionFrame, Phrase, cell};
 
 /// How many fields the second line has room for.
 const MORE: usize = 3;
@@ -37,11 +37,7 @@ impl Fields {
             !field.kind.is_many() && frame.table.spec().with(|spec| spec.groups.iter().any(divides))
         };
         // The view names these, also if they are none of the fields that it shows.
-        let role = |name: &str| {
-            let field = frame.table.spec().with(|spec| spec.layout.roles.get(name).cloned());
-            field.and_then(|field| frame.field(&field))
-        };
-        let mut fields = Self { cover: role("cover"), avatar: role("avatar"), ..Self::default() };
+        let mut fields = Self { cover: frame.role("cover"), avatar: frame.role("avatar"), ..Self::default() };
         let mut rest: Vec<(usize, Rc<Field>)> =
             frame.table.fields().iter().enumerate().filter_map(|(at, field)| Some((at, frame.field(field)?))).collect();
         // More boxes would say nothing without their names.
@@ -93,18 +89,4 @@ impl Fields {
 fn is_box(frame: CollectionFrame, field: &Field) -> bool {
     let is_changed = frame.column(&field.id, |column| (column.render.is_some() || column.format.is_some()).then_some(()));
     field.kind == FieldType::Checkbox && is_changed.is_none()
-}
-
-/// Whether there is nothing to show of a value. The caller runs again when that changes.
-pub(super) fn is_empty(frame: CollectionFrame, cell: &CellContext) -> bool {
-    let value = cell.value();
-    if frame.column(&cell.field.id, |column| column.render).is_some() {
-        return match &value {
-            EntityValue::Null => true,
-            EntityValue::Text(text) => text.is_empty(),
-            EntityValue::List(values) => values.is_empty(),
-            _ => false,
-        };
-    }
-    value == EntityValue::Null || cell::text(frame, &cell.field, &value).is_empty()
 }

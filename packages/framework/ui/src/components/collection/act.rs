@@ -28,21 +28,35 @@ pub(crate) fn gives_up(key: &str) -> bool {
 /// own keys, and so has what makes the collection `is_busy`, as a menu or a drag. If an editor has no focus, Escape and
 /// Tab still end the edit.
 pub(crate) fn keys(frame: CollectionFrame, is_busy: impl Fn() -> bool + Copy + 'static) -> impl Modifier {
-    let paste = TypedEventModifier::<Interaction> {
+    let paste = paste(frame, is_busy, move |text| frame.table.paste(cells_of(text)));
+    (commands(frame, is_busy, move |command| frame.table.run(command)), paste)
+}
+
+/// Hands what is pasted to `put`, while the node has the focus, no editor is open, and nothing else `is_busy`.
+pub(crate) fn paste(
+    frame: CollectionFrame,
+    is_busy: impl Fn() -> bool + 'static,
+    put: impl Fn(&str) + 'static,
+) -> impl Modifier {
+    TypedEventModifier::<Interaction> {
         event: InteractionEvent::Paste,
         listener: Rc::new(move |cx| {
             if is_busy() || is_for_an_editor(frame, cx) {
                 return;
             }
-            let rows = cx.paste_payload().and_then(|payload| Some(parse_delimited_cells(payload.text()?, b'\t')));
-            if let Some(rows) = rows.filter(|rows| !rows.is_empty()) {
+            let text = cx.paste_payload().and_then(|payload| payload.text().map(str::to_owned));
+            if let Some(text) = text.filter(|text| !text.is_empty()) {
                 cx.prevent_default();
                 cx.stop_propagation();
-                frame.table.paste(rows);
+                put(&text);
             }
         }),
-    };
-    (commands(frame, is_busy, move |command| frame.table.run(command)), paste)
+    }
+}
+
+/// The cells that a text from the clipboard stands for.
+pub(crate) fn cells_of(text: &str) -> Vec<Vec<String>> {
+    parse_delimited_cells(text, b'\t')
 }
 
 /// Hands what the keys mean to `run`, while the node has the focus, no editor is open, and nothing else `is_busy`.

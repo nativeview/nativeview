@@ -12,11 +12,11 @@ use nativeview_tables::tables::{CursorKind, FlexWrap};
 use nativeview_view::{IntoAnyView, KeyedRemount, Node, Show, View, use_style_env};
 
 use super::record::{Row, avatar, boxed, title, toggle, value};
-use super::{List, fields, picture};
+use super::{List, fields};
 use crate::components::collection::cards::Cards;
 use crate::components::collection::gallery::Columns;
 use crate::components::collection::group::Path;
-use crate::components::collection::{CellContext, CollectionFrame, parts};
+use crate::components::collection::{CellContext, CollectionFrame, cell, parts, picture};
 use crate::components::interactive::{active_bg, hover_bg};
 use crate::theme::{Theme, use_theme};
 
@@ -60,10 +60,7 @@ pub(super) fn card(
         let (record, group) = (record.clone(), group.clone());
         move || drag.holds(&record, &group)
     });
-    let side = Memo::new({
-        let (record, group) = (record.clone(), group.clone());
-        move || drag.side(&record, &group)
-    });
+    let side = drag.side(&record, group);
     let name = Rc::new({
         let record = record.clone();
         move || list.fields.with(|fields| fields.name(list.frame, &record))
@@ -174,7 +171,7 @@ pub(in crate::components::collection) fn content(list: List, record: &EntityId, 
         let more: Vec<_> = fields.end.iter().chain(&fields.more).map(cell).collect();
         let has_more = Memo::new({
             let more = more.clone();
-            move || more.iter().any(|cell| !fields::is_empty(list.frame, cell))
+            move || more.iter().any(|cell| !cell::is_empty(list.frame, cell))
         });
         let lines = (
             Node::new()
@@ -192,21 +189,25 @@ pub(in crate::components::collection) fn content(list: List, record: &EntityId, 
                         .child(title),
                 ),
             Show::new(move || has_more.get(), move || {
+                let is_gallery = list.has_columns();
                 let fields = more.clone().into_iter().map(|cell| {
                     value(list, cell, |style| style.min_width_px(0.0).max_width_pct(100.0)).into_any_view()
                 });
                 Node::new()
-                    .style(|| {
+                    .style(move || {
                         let theme = use_theme();
-                        TypedStyle::new()
-                            .flex_row()
-                            .flex_wrap(FlexWrap::Wrap)
-                            .align_items(FlexAlign::Center)
+                        let style = TypedStyle::new()
                             .column_gap(12.0)
                             .row_gap(4.0)
                             .min_width_px(0.0)
                             .color(theme.text.secondary)
-                            .font_size(theme.typography.ui.size)
+                            .font_size(theme.typography.ui.size);
+                        // Cards next to each other are easier to compare if every field has a line.
+                        if is_gallery {
+                            style.flex_col().align_items(FlexAlign::FlexStart)
+                        } else {
+                            style.flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center)
+                        }
                     })
                     .children(fields.collect::<Vec<_>>())
             }),
@@ -216,12 +217,13 @@ pub(in crate::components::collection) fn content(list: List, record: &EntityId, 
         let below = match avatar(list, &record, fields) {
             Some(avatar) => below.child(
                 Node::new()
-                    .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).min_width_px(0.0))
+                    // Beside the name, so that those of a row of cards are next to each other.
+                    .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::FlexStart).gap(10.0).min_width_px(0.0))
                     .child(avatar)
                     .child(Node::new().style(move || column().flex_grow(1.0).flex_basis_px(0.0)).child(lines)),
             ),
             None => below.child(lines),
         };
-        (fields.cover.as_ref().map(|field| picture::cover(list, &record, field)), below).into_any_view()
+        (fields.cover.as_ref().map(|field| picture::cover(list.frame, list.name(&record), &record, field)), below).into_any_view()
     })
 }

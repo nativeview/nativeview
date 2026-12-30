@@ -21,6 +21,8 @@ pub(super) struct Cards {
     pub(super) ground: Memo<ColorRgba>,
     /// They stand next to each other, and not only below each other.
     pub(super) columns: Option<Columns>,
+    /// Room at the left and at the right of the lines, where the scrollbar has its place.
+    pub(super) gutter: Memo<(f32, f32)>,
 }
 
 impl Cards {

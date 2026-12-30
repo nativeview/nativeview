@@ -1,5 +1,5 @@
-//! [`CollectionView`]: the records of a collection as a table, a list, a board, a gallery, or in a way of
-//! the app.
+//! [`CollectionView`]: the records of a collection as a table, a list, a board, a gallery, one by one, or
+//! in a way of the app.
 
 mod act;
 pub mod board;
@@ -15,11 +15,13 @@ pub mod list;
 mod look;
 mod parts;
 mod phrase;
+mod picture;
+pub mod record;
 pub mod table;
 pub mod view;
 
 pub use column::{CellContext, Column, ValueFormat};
-pub use frame::{CollectionFrame, CollectionLayout, CollectionParts};
+pub use frame::{CollectionFrame, CollectionLayout, CollectionParts, Reference};
 pub use look::{CollectionLook, GridLines, RowSize};
 pub use phrase::{Phrase, Phrases};
 pub use view::CollectionView;

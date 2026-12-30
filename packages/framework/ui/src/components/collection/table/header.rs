@@ -15,11 +15,9 @@ use nativeview_virtual_list::RecycledCell;
 use super::boxes::cell_box;
 use super::pointer::{Drag, Grip};
 use super::{Sheet, counted, size};
-use crate::IconSize;
 use crate::components::collection::{Phrase, cell};
 use crate::components::collection::parts as shared;
 use crate::components::pan::{PanNodeExt, PanPhase};
-use crate::components::primitives::icon::Icon;
 use crate::theme::use_theme;
 
 /// How wide the edge of a column is for a pointer.
@@ -122,9 +120,7 @@ fn column(sheet: Sheet, slot: RecycledCell, field: Rc<Field>, is_first: bool) ->
                 open_menu();
             }
         })
-        .child(
-            Icon::builder().icon(cell::icon(&field)).size(|| IconSize::Px(use_theme().scaled_control_px(14.0))).build(),
-        )
+        .child(shared::field_icon(&field))
         .child(Text(name.clone()).style(shared::one_line))
         .child(KeyedRemount::new(
             move || sorted.get(),

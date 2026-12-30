@@ -267,10 +267,13 @@ impl Drag {
         self.hand.with(|hand| Some(stage_of(&hand.as_ref()?.front.from)))
     }
 
-    /// On which side of a card the one in the hand would go.
-    pub(in crate::components::collection) fn side(self, record: &EntityId, group: &Path) -> Option<DropPosition> {
-        let hit = self.coord.active_target()?;
-        (hit.item == Some(id_of(record, group)) && self.is_by_hand()).then_some(hit.position)
+    /// On which side of a card the one in the hand would go. This runs again with every move, so the card is named only once.
+    pub(in crate::components::collection) fn side(self, record: &EntityId, group: &Path) -> Memo<Option<DropPosition>> {
+        let (id, group) = (id_of(record, group), Rc::clone(group));
+        Memo::new(move || {
+            let hit = self.coord.active_target().filter(|hit| hit.item == Some(id))?;
+            (self.is_by_hand() && self.takes(&group)).then_some(hit.position)
+        })
     }
 
     /// Whether people hold this card. A record with several tags has others, which stay where they are.
@@ -286,14 +289,16 @@ impl Drag {
 
     /// Whether a card would go into this group if people let go of it now. If the order is theirs, a mark in a gallery
     /// shows more than this.
-    pub(in crate::components::collection) fn is_over(self, group: &Path) -> bool {
-        let is_beside = || {
-            let card = self.coord.active_target().and_then(|hit| self.found(hit.item?));
-            card.is_some_and(|card| card.moved.from[..] == group[..])
-        };
-        self.coord.is_container_over(group_id(group))
-            || self.coord.is_container_over(name_id(group))
-            || (self.columns.is_some() && !self.is_by_hand() && is_beside())
+    pub(in crate::components::collection) fn over(self, group: &Path) -> Memo<bool> {
+        let (places, group) = ([group_id(group), name_id(group)], Rc::clone(group));
+        Memo::new(move || {
+            let is_beside = || {
+                let card = self.coord.active_target().and_then(|hit| self.found(hit.item?));
+                card.is_some_and(|card| card.moved.from[..] == group[..]) && self.takes(&group)
+            };
+            places.iter().any(|place| self.coord.is_container_over(*place))
+                || (self.columns.is_some() && !self.is_by_hand() && is_beside())
+        })
     }
 
     /// Whether the order of the cards is one that people set by hand.
@@ -399,7 +404,8 @@ impl Drag {
             Some(card) if self.columns.is_some() => Some(Path::from(&card.moved.from[..])),
             _ => self.known.with(|known| known.group(place)),
         };
-        let Some(stage) = stage else {
+        // Nothing has shown that they could go there, so nobody has to hear why they do not.
+        let Some(stage) = stage.filter(|stage| self.can_move_to(&hand.cards, stage)) else {
             return;
         };
         let group = match on.filter(|_| self.is_by_hand()) {

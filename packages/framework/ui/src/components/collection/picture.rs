@@ -9,21 +9,21 @@ use nativeview_reactive::Memo;
 use nativeview_style::TypedStyle;
 use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Text, View};
 
-use super::{List, fields};
-use crate::components::collection::{CellContext, cell, parts};
+use super::{CellContext, CollectionFrame, cell, parts};
 use crate::components::primitives::avatar::initials;
 use crate::theme::use_theme;
 
 /// How much wider than high the picture on top of a card is.
 pub(super) const COVER: f32 = 2.0;
+/// The highest that one is, before the scale of the text.
+const HIGHEST: f32 = 220.0;
 /// How large the round picture beside a name is, before the scale of the text.
 const FACE: f32 = 36.0;
 
 /// The picture on top of a card. A record without one has its initials there, so that the names in a row of cards are next
-/// to each other.
-pub(super) fn cover(list: List, record: &EntityId, field: &Rc<Field>) -> impl View + use<> {
-    let (is_there, picture) = picture(list, record, field);
-    let name = name(list, record);
+/// to each other. `name` is what the record is called.
+pub(super) fn cover(frame: CollectionFrame, name: Memo<String>, record: &EntityId, field: &Rc<Field>) -> impl View + use<> {
+    let (is_there, picture) = picture(frame, record, field);
     Node::new()
         .data_slot("collection-cover")
         // The record says what it is, and nobody has said what is in the picture.
@@ -37,6 +37,8 @@ pub(super) fn cover(list: List, record: &EntityId, field: &Rc<Field>) -> impl Vi
                 .justify_content(FlexJustify::Center)
                 .width_pct(100.0)
                 .aspect_ratio(COVER)
+                // On a wide page it would leave no room for anything else.
+                .max_height_px(theme.scaled_control_px(HIGHEST))
                 // The line around the card is one pixel wide.
                 .rounded_top(theme.radius.lg - 1.0)
                 .overflow_clip()
@@ -56,11 +58,17 @@ pub(super) fn cover(list: List, record: &EntityId, field: &Rc<Field>) -> impl Vi
         }))
 }
 
-/// The round picture beside the name, over the initials of the record. If the field is the name itself, there are only the
+/// The round picture beside the name, over the initials of the record. If the field `is_name` itself, there are only the
 /// initials.
-pub(super) fn avatar(list: List, record: &EntityId, field: &Rc<Field>, is_name: bool) -> impl View + use<> {
-    let (is_there, picture) = picture(list, record, field);
-    let (name, record) = (name(list, record), record.clone());
+pub(super) fn avatar(
+    frame: CollectionFrame,
+    name: Memo<String>,
+    record: &EntityId,
+    field: &Rc<Field>,
+    is_name: bool,
+) -> impl View + use<> {
+    let (is_there, picture) = picture(frame, record, field);
+    let record = record.clone();
     KeyedRemount::new(move || is_there.get() && !is_name, move |has_picture: &bool| {
         let picture = has_picture.then(|| filled(picture()));
         cell::face(move || name.get(), cell::hue_of(&record), FACE, picture)
@@ -68,14 +76,13 @@ pub(super) fn avatar(list: List, record: &EntityId, field: &Rc<Field>, is_name: 
 }
 
 /// Whether a record has a picture, and the picture.
-fn picture(list: List, record: &EntityId, field: &Rc<Field>) -> (Memo<bool>, impl Fn() -> AnyView + use<>) {
-    let frame = list.frame;
+fn picture(frame: CollectionFrame, record: &EntityId, field: &Rc<Field>) -> (Memo<bool>, impl Fn() -> AnyView + use<>) {
     let cell = frame.context(record, field);
     let is_there = Memo::new({
         let cell = cell.clone();
         // Only a text can be an address. An app can draw a picture for everything.
         let is_drawn = move |cell: &CellContext| frame.column(&cell.field.id, |column| column.render).is_some();
-        move || (cell.field.kind == FieldType::Text || is_drawn(&cell)) && !fields::is_empty(frame, &cell)
+        move || (cell.field.kind == FieldType::Text || is_drawn(&cell)) && !cell::is_empty(frame, &cell)
     });
     (is_there, move || match frame.column(&cell.field.id, |column| column.render) {
         Some(render) => render.render(cell.clone()),
@@ -108,9 +115,4 @@ fn loaded(_: &CellContext) -> AnyView {
 fn filled(view: AnyView) -> AnyView {
     let style = TypedStyle::new().position_absolute().inset_top_px(0.0).inset_left_px(0.0);
     Node::new().style(style.flex_col().width_pct(100.0).height_pct(100.0).overflow_clip()).child(view).into_any_view()
-}
-
-fn name(list: List, record: &EntityId) -> Memo<String> {
-    let record = record.clone();
-    Memo::new(move || list.fields.with(|fields| fields.name(list.frame, &record)))
 }

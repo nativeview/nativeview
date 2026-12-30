@@ -11,7 +11,7 @@ use nativeview_i18n::{
 use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::Memo;
 
-use crate::components::collection::{CollectionFrame, Phrase};
+use crate::components::collection::{CellContext, CollectionFrame, Phrase};
 
 const SECONDS_PER_DAY: i64 = 86_400;
 /// More digits than this are the noise of calculating with `f64`.
@@ -117,6 +117,20 @@ pub(crate) fn text(frame: CollectionFrame, field: &Field, value: &EntityValue) -
         }
         _ => String::new(),
     }
+}
+
+/// Whether there is nothing to show of a value. The caller runs again when that changes.
+pub(crate) fn is_empty(frame: CollectionFrame, cell: &CellContext) -> bool {
+    let value = cell.value();
+    if frame.column(&cell.field.id, |column| column.render).is_some() {
+        return match &value {
+            EntityValue::Null => true,
+            EntityValue::Text(text) => text.is_empty(),
+            EntityValue::List(values) => values.is_empty(),
+            _ => false,
+        };
+    }
+    value == EntityValue::Null || text(frame, &cell.field, &value).is_empty()
 }
 
 /// The id of an option or of a record.

@@ -118,7 +118,15 @@ fn name(sheet: Sheet, line: Memo<Option<usize>>, is_open: Memo<Option<bool>>, de
         });
         count.unwrap_or(0)
     });
-    let can_add = Memo::new(move || table.rules(|rules| rules.add));
+    let can_add = Memo::new(move || {
+        let path = line.get().and_then(|line| {
+            table.line(line, |shown, found| match found {
+                Line::Heading { .. } => Some(shown.outline.path(shown.view, line)),
+                Line::Record { .. } => None,
+            })
+        });
+        path.flatten().is_some_and(|path| table.can_add_to(&path))
+    });
     (
         KeyedRemount::new(move || depth.get(), |depth: &usize| shared::indent(*depth)),
         Node::new()

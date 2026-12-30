@@ -13,7 +13,7 @@ use crate::components::collection::cards::Cards;
 use crate::components::collection::cards::drag::group_id;
 use crate::components::collection::cards::menu::What;
 use crate::components::collection::group::{Path, Section, key_of};
-use crate::components::collection::list::{CARD_SIDE, List, Part, Stop};
+use crate::components::collection::list::{CARD_SIDE, List, Part, Stop, beside};
 use crate::components::collection::{Phrase, parts};
 use crate::theme::use_theme;
 
@@ -34,20 +34,27 @@ pub(super) fn lane(board: Board, path: &Path) -> impl View + use<> {
             Part::of(Rc::clone(&path), lines.unwrap_or_default())
         }
     });
-    let ground = Memo::new({
-        let path = Rc::clone(path);
-        move || {
-            let theme = use_theme();
-            if drag.is_over(&path) {
-                parts::tinted(&theme)
-            } else if frame.look.get().has_boxes && !is_narrow {
-                parts::shaded(&theme, 10)
-            } else {
-                theme.surface.base
-            }
+    let is_over = drag.over(path);
+    let ground = Memo::new(move || {
+        let theme = use_theme();
+        if is_over.get() {
+            parts::tinted(&theme)
+        } else if frame.look.get().has_boxes && !is_narrow {
+            parts::shaded(&theme, 10)
+        } else {
+            theme.surface.base
         }
     });
-    let cards = Cards { ground, ..board.cards };
+    // What scrolls is as wide as the stage, so that the scrollbar stands beside the cards and not on them.
+    let gutter = Memo::new(move || {
+        let edges = board.edges.get();
+        if is_narrow {
+            (SIDE - CARD_SIDE + edges.left, SIDE - CARD_SIDE + edges.right)
+        } else {
+            (GAP / 2.0, GAP / 2.0)
+        }
+    });
+    let cards = Cards { ground, gutter, ..board.cards };
     let seen = board.left.with(|left| left.seen.get(&key_of(path)).copied()).unwrap_or_default();
     let list = List::new(frame, part, board.shared, Some(cards), seen);
     let key = key_of(path);
@@ -67,32 +74,39 @@ pub(super) fn lane(board: Board, path: &Path) -> impl View + use<> {
         .test_id(move || frame.id(format_args!("lane-{}", heading_line.get())))
         .with(drag.place(path, Some((list.scroller(), heading_height)), move || section.name()))
         .style(move || {
-            let theme = use_theme();
-            let edges = board.edges.get();
-            let (left, right) = if is_narrow {
-                (SIDE - CARD_SIDE + edges.left, SIDE - CARD_SIDE + edges.right)
-            } else {
-                (GAP / 2.0, GAP / 2.0)
-            };
-            let style = around().height_pct(100.0).padding_left(left).padding_right(right);
+            let style = around().position_relative().height_pct(100.0);
             if is_narrow {
                 style.scroll_snap_align(ScrollSnapAlign::Start).scroll_snap_stop(ScrollSnapStop::Always).bg(ground.get())
             } else {
-                style.radius(theme.radius.lg)
+                style
             }
         })
+        // The stage itself, below everything in it.
+        .child((!is_narrow).then(|| {
+            Node::new().style(move || {
+                let (left, right) = gutter.get();
+                TypedStyle::new()
+                    .position_absolute()
+                    .inset_top_px(0.0)
+                    .inset_right_px(right)
+                    .inset_bottom_px(0.0)
+                    .inset_left_px(left)
+                    .radius(use_theme().radius.lg)
+                    .bg(ground.get())
+            })
+        }))
+        .child(
+            Node::new()
+                .style(move || beside(gutter, TypedStyle::new().position_relative().flex_col().flex_shrink(0.0).width_pct(100.0)))
+                .child(heading(board, list, path, section, heading_line)),
+        )
         .child(
             Node::new()
                 .style(move || {
-                    let style = around().height_pct(100.0);
-                    if is_narrow { style } else { style.bg(ground.get()).radius(use_theme().radius.lg).overflow_clip() }
+                    let style = around().position_relative().flex_basis_px(0.0).overflow_clip();
+                    if is_narrow { style } else { style.radius(use_theme().radius.lg) }
                 })
-                .child(heading(board, list, path, section, heading_line))
-                .child(
-                    Node::new()
-                        .style(|| around().position_relative().flex_basis_px(0.0).overflow_clip())
-                        .child(list.stage(cards)),
-                ),
+                .child(list.stage(cards)),
         )
 }
 
@@ -111,9 +125,8 @@ fn heading(board: Board, list: List, path: &Path, section: Section, line: Memo<u
                 && board.shared.stop.with(|stop| matches!(stop, Some(Stop::Heading(at)) if *at == path))
         }
     });
-    let can_add = Memo::new(move || frame.table.rules(|rules| rules.add) && list.has_end());
     let into = Rc::clone(path);
-    let add = Show::new(move || can_add.get(), move || {
+    let add = Show::new(move || list.has_end(), move || {
         let into = Rc::clone(&into);
         let id = move || Some(frame.id(format_args!("add-{}", line.get())));
         let label = move || frame.say(Phrase::AddTo(&section.name()));

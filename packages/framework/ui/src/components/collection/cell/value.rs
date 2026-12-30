@@ -7,7 +7,7 @@ use nativeview_collection_view::prelude::{Field, FieldType, GroupBy};
 use nativeview_query::{EntityId, EntityValue};
 use nativeview_reactive::{Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, OverflowWrap, WhiteSpace};
 use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::color::{color, tint, wash};
@@ -28,7 +28,7 @@ pub(super) fn read<R>(cell: &CellContext, read: impl FnOnce(&EntityValue) -> R) 
     })
 }
 
-/// What is in a cell, in one line. It follows its value.
+/// What is in a cell, in one line, or on the page of a record in as many as it takes. It follows its value.
 pub(crate) fn content(frame: CollectionFrame, cell: CellContext) -> AnyView {
     if let Some(render) = frame.column(&cell.field.id, |column| column.render) {
         return render.render(cell);
@@ -59,7 +59,7 @@ pub(crate) fn heading(frame: CollectionFrame, field: &Rc<Field>, by: GroupBy, va
         return entry(frame, field, value);
     }
     let (field, value) = (Rc::clone(field), value.clone());
-    title_or_quiet(move || group_name(frame, &field, by, &value), is_missing).into_any_view()
+    title_or_quiet(frame, move || group_name(frame, &field, by, &value), is_missing).into_any_view()
 }
 
 /// An option or a record, as it looks in cells, in headings and in the menu to pick from.
@@ -97,15 +97,46 @@ fn title(frame: CollectionFrame, cell: CellContext) -> impl View {
                 && frame.table.read(|shown| shown.fields.first() == Some(&cell.field.id)) == Some(true)
         }
     });
-    let says = move || {
-        if is_missing.get() { frame.say(Phrase::Untitled) } else { read(&cell, |value| text(frame, &cell.field, value)) }
+    let typed = typed(frame, &cell);
+    let says = move || match typed.get() {
+        Some(typed) => typed,
+        None if is_missing.get() => frame.say(Phrase::Untitled),
+        None => read(&cell, |value| text(frame, &cell.field, value)),
     };
-    title_or_quiet(says, is_missing)
+    title_or_quiet(frame, says, is_missing)
+}
+
+/// What stands for the name of a record that has none.
+pub(crate) fn untitled(frame: CollectionFrame, cell: &CellContext) -> impl View + use<> {
+    let typed = typed(frame, cell);
+    title_or_quiet(frame, move || typed.get().unwrap_or_else(|| frame.say(Phrase::Untitled)), Memo::new(|| true))
+}
+
+/// What people type into a text that can be long. Its place grows with that.
+fn typed(frame: CollectionFrame, cell: &CellContext) -> Memo<Option<String>> {
+    let cell = cell.clone();
+    Memo::new(move || {
+        if !frame.has_long_texts() || cell.field.kind != FieldType::Text {
+            return None;
+        }
+        let edit = frame.table.editing()?;
+        // Without something behind it, a new line at the end would not count.
+        (edit.record == cell.record && edit.field == cell.field.id).then(|| edit.text + "\u{200b}")
+    })
 }
 
 /// A text that steps back where it stands for something that is missing.
-fn title_or_quiet(text: impl Fn() -> String + 'static, is_missing: Memo<bool>) -> impl View {
-    Text(text).style(move || if is_missing.get() { one_line().color(use_theme().text.tertiary) } else { one_line() })
+fn title_or_quiet(frame: CollectionFrame, text: impl Fn() -> String + 'static, is_missing: Memo<bool>) -> impl View {
+    Text(text).style(move || {
+        let style = if frame.has_long_texts() { long(frame) } else { one_line() };
+        if is_missing.get() { style.color(use_theme().text.tertiary) } else { style }
+    })
+}
+
+/// A text with the lines that people gave it, and more where it is too long for one.
+pub(super) fn long(frame: CollectionFrame) -> TypedStyle {
+    let style = TypedStyle::new().min_width_px(0.0).white_space(WhiteSpace::PreWrap);
+    style.overflow_wrap(OverflowWrap::Anywhere).line_height_ratio(frame.line_ratio())
 }
 
 /// The height of an option. Without a part of a pixel, it is the same wherever the option is.
@@ -220,8 +251,9 @@ fn checkbox(frame: CollectionFrame, cell: CellContext) -> impl View {
                 .cursor(if is_disabled.get() { CursorKind::Default } else { CursorKind::Pointer })
         })
         .on_press(move |cx| {
-            cx.stop_propagation();
-            if !untrack(|| is_disabled.get()) {
+            // Where a click does not change it, the box is a part of its cell or its line as any other value.
+            if untrack(|| cell.table.rules(|rules| rules.of(&cell.field.id).is_by_pointer())) {
+                cx.stop_propagation();
                 cell.set(&EntityValue::Bool(!untrack(|| is_checked.get())));
             }
         })

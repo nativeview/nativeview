@@ -36,6 +36,18 @@ fn drawn(width: f32, schema: Schema, spec: ViewSpec, locale: &str, look: Collect
     board
 }
 
+/// The scrollbar of a stage has room beside the cards: what scrolls goes from one side of the stage to the other.
+#[test]
+fn a_scrollbar_does_not_lie_on_the_cards() {
+    for (width, room) in [(1_000.0, 8.0), (390.0, 14.0)] {
+        let board = drawn(width, deals(), stages(), "en-US", CollectionLook::default());
+        let (lane, grid, card) = (board.rect("deals-lane-0"), board.rect("deals-grid-0"), board.rect("deals-card-1"));
+        assert_eq!((grid.x, grid.width), (lane.x, lane.width), "{width}");
+        assert_eq!((card.x - grid.x, grid.x + grid.width - card.x - card.width), (room, room), "{width}");
+        assert_eq!(board.rect("deals-line-0").x, card.x - 4.0, "the heading stands where it did");
+    }
+}
+
 /// `Lead: A B E | Won: C D`.
 fn board() -> Phone {
     drawn(1_000.0, deals(), stages(), "en-US", CollectionLook::default())

@@ -7,7 +7,7 @@ use nativeview_primitives::is_ime_composition_event;
 use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{AriaRole, OverlayLayer, TextAlign};
-use nativeview_view::{AriaProps, EventListener, Node, Show, Text, View};
+use nativeview_view::{AriaProps, EventListener, Node, Show, Text, View, use_style_env};
 
 use super::{CELL_PADDING, cancel, commit, cover};
 use crate::components::collection::act::gives_up;
@@ -41,6 +41,11 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
     let edit = Memo::new(move || table.editing().map(|edit| (edit.text, edit.is_refused)).unwrap_or_default());
     let is_refused = Memo::new(move || edit.with(|(_, is_refused)| *is_refused));
     let is_end = cell.is_end_aligned;
+    // Another line begins with Shift, and on a phone with the key that would else end the edit: there, people tap
+    // somewhere else for that.
+    let is_long = frame.has_long_texts() && cell.field.kind == FieldType::Text;
+    let is_touch = Memo::new(|| use_style_env().coarse_pointer);
+    let begins_line = move |shift: bool| is_long && frame.has_lines() && (shift || untrack(|| is_touch.get()));
     let selected = untrack(|| table.editing()).map_or_else(TextSelection::default, |edit| {
         let end = edit.text.len() as u32;
         TextSelection::new(if edit.is_changed { end } else { 0 }, end)
@@ -56,6 +61,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
             }
             let back = event.shift();
             match event.key() {
+                "Enter" if begins_line(back) => return,
                 "Enter" => commit(frame, &cell, true, back),
                 "Tab" => commit(frame, &cell, false, back),
                 name if gives_up(name) => cancel(frame, &cell),
@@ -72,6 +78,7 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
         .value(move || edit.with(|(text, _)| text.clone()))
         .selection(selected)
         .selection_gen(1_u32)
+        .multiline(is_long)
         .input_mode(match cell.field.kind {
             FieldType::Number => InputMode::Decimal,
             FieldType::Integer => InputMode::Numeric,
@@ -95,16 +102,19 @@ pub(super) fn field<Key: Fn(&str) -> bool + 'static, Blur: Fn() + 'static>(
         .on_key_down(keys)
         .nv_style(move || {
             let theme = use_theme();
-            Some(
-                TypedStyle::new()
-                    .width_pct(100.0)
-                    .height_pct(100.0)
-                    .min_width_px(0.0)
-                    .padding_xy(CELL_PADDING, 0.0)
-                    .color(theme.text.primary)
-                    .font_size(frame.text_size(&theme))
-                    .text_align(if is_end { TextAlign::End } else { TextAlign::Start }),
-            )
+            let style = TypedStyle::new()
+                .width_pct(100.0)
+                .height_pct(100.0)
+                .min_width_px(0.0)
+                .color(theme.text.primary)
+                .font_size(frame.text_size(&theme))
+                .text_align(if is_end { TextAlign::End } else { TextAlign::Start });
+            // Every line stays where it was before the edit.
+            Some(if is_long {
+                style.padding_xy(CELL_PADDING, frame.text_room(&theme)).font_weight(frame.weight()).line_height_ratio(frame.line_ratio())
+            } else {
+                style.padding_xy(CELL_PADDING, 0.0)
+            })
         })
         .build();
     let owner = anchor.to_owned();

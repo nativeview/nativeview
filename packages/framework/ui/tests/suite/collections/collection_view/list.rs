@@ -4,6 +4,7 @@ mod changing;
 mod content;
 mod drawn;
 mod going;
+mod page;
 mod room;
 
 use std::cell::RefCell;
@@ -47,7 +48,7 @@ impl From<Sheet> for Phone {
 }
 
 impl Phone {
-    fn new(spec: ViewSpec) -> Self {
+    pub(super) fn new(spec: ViewSpec) -> Self {
         Self::with(spec, TraitOverrides::new(), CollectionLook::default())
     }
 

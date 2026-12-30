@@ -24,6 +24,8 @@ const INDENT: f32 = 20.0;
 
 pub(super) const PLUS: &str = "M8 3.6v8.8M3.6 8h8.8";
 pub(super) const DOWN: &str = "M4.5 6.2L8 9.8l3.5-3.6";
+/// An arrow that leaves a box.
+pub(super) const OPEN: &str = "M6.2 3.4H3.6v9h9V9.8M9 3.4h3.6V7M12.4 3.6L7.6 8.4";
 /// Three dots.
 pub(super) const MORE: &str =
     "M3.2 8a.4.4 0 1 0 .8 0a.4.4 0 1 0-.8 0M7.6 8a.4.4 0 1 0 .8 0a.4.4 0 1 0-.8 0M12 8a.4.4 0 1 0 .8 0a.4.4 0 1 0-.8 0";
@@ -70,6 +72,12 @@ pub(super) fn line_icon(path: &'static str, size: f32) -> impl View {
         .icon(IconSource::from_stroked_paths(16.0, 16.0, 1.4, &[path]))
         .size(move || IconSize::Px(use_theme().scaled_control_px(size)))
         .build()
+}
+
+/// What says which kind of values a field has.
+pub(super) fn field_icon(field: &Field) -> impl View + use<> {
+    let size = || IconSize::Px(use_theme().scaled_control_px(14.0));
+    Icon::builder().icon(cell::icon(field)).size(size).build()
 }
 
 /// Points down while something is open, and to the side when it is closed.

@@ -108,12 +108,23 @@ pub(super) fn several(frame: CollectionFrame, cell: CellContext) -> impl View {
     });
     let is_line = Memo::new(move || keys.with(|keys| keys.len() > 1));
     KeyedRemount::new(move || is_line.get(), move |is_line: &bool| {
-        if *is_line {
+        if *is_line && frame.has_long_texts() {
+            lines(frame, &cell, keys).into_any_view()
+        } else if *is_line {
             line(frame, &cell, keys).into_any_view()
         } else {
             one(frame, cell.clone()).into_any_view()
         }
     })
+}
+
+/// All of them, in as many lines as they take.
+fn lines(frame: CollectionFrame, cell: &CellContext, keys: Memo<Vec<Key>>) -> impl View + use<> {
+    let field = Rc::clone(&cell.field);
+    let style = || TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(GAP);
+    Node::new()
+        .style(move || style().min_width_px(0.0))
+        .child(ForKeyed::new(move || keys.get(), move |key| entry(frame, &field, &key.0)))
 }
 
 /// They stand in a line that wraps, and only the first row of it can be seen. So no layout ever cuts one in the middle.

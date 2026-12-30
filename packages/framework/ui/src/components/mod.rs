@@ -240,7 +240,7 @@ pub use craft::{
 #[cfg(feature = "collections")]
 pub use collection::{
     CellContext, CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, CollectionView, Column,
-    GridLines, Phrase, Phrases, RowSize, ValueFormat,
+    GridLines, Phrase, Phrases, Reference, RowSize, ValueFormat,
 };
 #[cfg(feature = "virtual-list")]
 pub use data_table::{

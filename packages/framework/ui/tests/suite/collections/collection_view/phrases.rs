@@ -94,6 +94,7 @@ fn spoken(kind: &str, spec: ViewSpec, say: fn(&Phrase<'_>) -> String) -> Spoken 
             .table(table)
             .test_id("deals")
             .on_open(|_: EntityId| {})
+            .on_follow(|_: Reference| {})
             .phrases(move |phrase: &Phrase<'_>| is_own.get().then(|| say(phrase)))
             .build()
             .into_any_view()
@@ -244,6 +245,18 @@ fn scenes_of_a_board() -> Vec<(&'static str, Box<Spoken>)> {
     all
 }
 
+/// What only the page of a record has.
+fn scenes_of_a_record() -> Vec<(&'static str, Box<Spoken>)> {
+    let show = || Box::new(spoken("record", seeing(&FIELDS), mark));
+    let mut blank = show();
+    for field in ["title", "stage", "amount"] {
+        blank.sheet.act(|table| table.set(&"a".into(), field, &EntityValue::Null));
+    }
+    let mut gone = show();
+    gone.sheet.act(|table| table.collection().delete(["a", "b", "c", "d", "e"].map(Into::into)).expect("they are there"));
+    vec![("a page", show()), ("a page without values", blank), ("a page without its record", gone)]
+}
+
 /// The collection first speaks English, so this also finds a text that does not follow when the language changes.
 #[test]
 fn an_app_can_translate_everything() {
@@ -254,6 +267,7 @@ fn an_app_can_translate_everything() {
         ("board", scenes("board")),
         ("table", scenes_of_a_table()),
         ("board", scenes_of_a_board()),
+        ("record", scenes_of_a_record()),
     ];
     for (kind, (scene, mut spoken)) in kinds.into_iter().flat_map(|(kind, all)| all.into_iter().map(move |scene| (kind, scene))) {
         spoken.switch(true);
@@ -403,10 +417,13 @@ fn english() -> Vec<(Phrase<'static>, &'static str)> {
         (total(Aggregate::Max), "Max 12"),
         (Phrase::Empty, "No records yet"),
         (Phrase::NoMatch, "No records match the filter"),
+        (Phrase::Gone, "This record is not here"),
         (Phrase::Problem(&Problem::Refused(1)), "One cell could not take the value"),
         (Phrase::Problem(&Problem::Refused(2)), "2 cells could not take the value"),
         (Phrase::Problem(&Problem::NotShown), "The new record is not in this view"),
         (Phrase::Untitled, "Untitled"),
+        (Phrase::Blank, "Empty"),
+        (Phrase::Follow("Harbour Logistics"), "Open Harbour Logistics"),
         (Phrase::No("Stage"), "No stage"),
         (Phrase::Checked, "Checked"),
         (Phrase::NotChecked, "Not checked"),
