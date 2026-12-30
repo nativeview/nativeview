@@ -40,7 +40,7 @@ pub(super) fn position(
 
 /// Keep zero-advance marks at their ink origins when adding tracking or
 /// extending a tab to the next stop. Storage order follows the paragraph pen.
-pub(super) fn extend_cluster(cluster: &mut [ShapeGlyph], paragraph_rtl: bool, extra: f32) {
+fn extend_cluster(cluster: &mut [ShapeGlyph], paragraph_rtl: bool, extra: f32) {
     let advances = |g: &ShapeGlyph| g.x_advance > 0.0;
     let index = if paragraph_rtl {
         cluster.iter().position(advances)
@@ -48,15 +48,24 @@ pub(super) fn extend_cluster(cluster: &mut [ShapeGlyph], paragraph_rtl: bool, ex
         cluster.iter().rposition(advances)
     };
     if let Some(i) = index {
-        cluster[i].x_advance += extra;
-        let marks = if paragraph_rtl {
-            &mut cluster[..i]
-        } else {
-            &mut cluster[i + 1..]
-        };
-        for mark in marks {
+        set_advance(cluster, i, paragraph_rtl, cluster[i].x_advance + extra);
+    }
+}
+
+/// Adjust only marks attached to this glyph. An advancing follower and
+/// its marks move with the pen to the far side of the gap.
+pub(super) fn set_advance(cluster: &mut [ShapeGlyph], i: usize, paragraph_rtl: bool, advance: f32) {
+    let extra = advance - cluster[i].x_advance;
+    cluster[i].x_advance = advance;
+    fn shift<'a>(marks: impl Iterator<Item = &'a mut ShapeGlyph>, extra: f32) {
+        for mark in marks.take_while(|g| g.x_advance == 0.0) {
             mark.x_offset -= extra;
         }
+    }
+    if paragraph_rtl {
+        shift(cluster[..i].iter_mut().rev(), extra);
+    } else {
+        shift(cluster[i + 1..].iter_mut(), extra);
     }
 }
 

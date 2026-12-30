@@ -131,7 +131,7 @@ impl Variations {
                             .count();
                     }
                     self.glyphs.clear();
-                    if axes.needs_shaping(settings) {
+                    if axes.needs_shaping(settings) && (!tab || first.end > first.start + 1) {
                         let px = first.metrics_opt.map_or(size, |m| m.font_size);
                         let key = variation_key(axes.resolve(px, first.font_weight.0, settings));
                         let mut range = first.start..first.end;
@@ -175,23 +175,6 @@ impl Variations {
                                 settings,
                             },
                         );
-                    } else if tab && first.end == first.start + 1 {
-                        // cosmic-text only pre-snaps a bare tab. A tab with marks
-                        // still has its original space advance and glyph order.
-                        let mut tab = ShapeWord {
-                            blank: true,
-                            glyphs: std::mem::take(&mut self.glyphs),
-                        };
-                        tab.build(
-                            fs,
-                            input.text(),
-                            input.attrs_list(),
-                            first.start..first.end,
-                            span.level,
-                            true,
-                            Shaping::Advanced,
-                        );
-                        self.glyphs = tab.glyphs;
                     } else if !tab {
                         // A static face needs no per-glyph location lookup.
                         end += word.glyphs[end..]
@@ -221,20 +204,93 @@ impl Variations {
                         span.level.is_rtl(),
                         line.rtl,
                     );
-                    if has_tabs {
-                        let width = cluster.iter().map(|g| g.x_advance).sum::<f32>();
-                        let step = f32::from(tab_width) * width;
-                        if is_tab(&cluster[0]) && step > 0.0 {
-                            let stop = ((x / step).floor() + 1.0) * step;
-                            marks::extend_cluster(cluster, line.rtl, stop - x - width);
-                            x = stop;
+                    if !has_tabs {
+                        continue;
+                    }
+                    if is_tab(&cluster[0]) {
+                        // A run opposite the paragraph pen is stored backwards.
+                        let base = if span.level.is_rtl() == line.rtl {
+                            0
                         } else {
-                            x += width;
-                        }
+                            cluster.len() - 1
+                        };
+                        let tab = &cluster[base];
+                        let px = tab.metrics_opt.map_or(size, |m| m.font_size);
+                        let space = self.tab_space(
+                            fs,
+                            input,
+                            tab,
+                            span.level,
+                            px,
+                            settings_for(tab.metadata),
+                        );
+                        let advance = if px > 0.0 {
+                            tab_advance(x, space * px, tab_width) / px
+                        } else {
+                            0.0
+                        };
+                        marks::set_advance(cluster, base, line.rtl, advance);
+                    }
+                    for glyph in cluster {
+                        x += glyph.width(size);
                     }
                 }
             }
         }
+    }
+
+    // cosmic-text pre-snaps a bare tab and can substitute a fallback face
+    // for the entire cluster when a follower is missing. Shape just the tab
+    // in the original style to recover its unsnapped space advance.
+    fn tab_space(
+        &mut self,
+        fs: &mut FontSystem,
+        input: &BufferLine,
+        tab: &ShapeGlyph,
+        level: unicode_bidi::Level,
+        size: f32,
+        settings: &[NvFontSetting],
+    ) -> f32 {
+        let start = tab.start;
+        let mut word = ShapeWord {
+            blank: true,
+            glyphs: std::mem::take(&mut self.glyphs),
+        };
+        word.build(
+            fs,
+            input.text(),
+            input.attrs_list(),
+            start..start + 1,
+            level,
+            true,
+            Shaping::Advanced,
+        );
+        self.glyphs = word.glyphs;
+        let Some(space) = self.glyphs.pop() else {
+            return 0.0;
+        };
+        let axes = self.axes(fs, space.font_id).unwrap_or_default();
+        if axes.needs_shaping(settings) {
+            self.glyphs.clear();
+            self.reshape(
+                fs,
+                Run {
+                    first: &space,
+                    input,
+                    start,
+                    end: start + 1,
+                    rtl: level.is_rtl(),
+                    paragraph_rtl: level.is_rtl(),
+                    axes,
+                    size,
+                    settings,
+                },
+            );
+            if let Some(shaped) = self.glyphs.first() {
+                return shaped.x_advance;
+            }
+        }
+        space.x_advance
     }
 
     fn reshape(&mut self, fs: &mut FontSystem, run: Run<'_>) -> Option<()> {
@@ -381,6 +437,17 @@ impl Variations {
         self.buffer = result.clear();
         Some(())
     }
+}
+
+/// Leave at least half a space to the next stop. The remainder also
+/// handles a pen rounded just short of an exact multiple of the step.
+fn tab_advance(x: f32, space: f32, columns: u16) -> f32 {
+    let step = space * f32::from(columns);
+    if step <= 0.0 || !step.is_finite() {
+        return 0.0;
+    }
+    let gap = step - x.rem_euclid(step);
+    if gap < space * 0.5 { gap + step } else { gap }
 }
 
 struct Run<'a> {

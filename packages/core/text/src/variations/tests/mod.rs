@@ -138,124 +138,19 @@ fn cluster_tracking_preserves_aat_and_opentype_marks() {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn tracked_hebrew_tabs_snap_inside_a_single_shape_word() {
-    let Some(engine) = hebrew_face(false) else {
-        return;
-    };
-    for spacing in [0.0, 0.4, 2.0, -1.0] {
-        let mut style = nativeview_layout::TextStyle::sized(40.0);
-        style.letter_spacing = spacing;
-        let step = engine.with_shaped_text("\t", &style, &[], None, |b| {
-            b.layout_runs().next().expect("tab").glyphs[0].w
-        });
-        for text in ["שָׁלוֹם\tשלום\tx", "בְּרֵאשִׁ֖ית\tבְּרֵאשִׁ֖ית\tx"]
-        {
-            engine.with_shaped_text(text, &style, &[], None, |buffer| {
-                let run = buffer.layout_runs().next().expect("tabbed line");
-                let mut x = 0.0_f32;
-                let mut tabs = 0;
-                for g in run.glyphs {
-                    if &text[g.start..g.end] == "\t" {
-                        let stop = ((x / step).floor() + 1.0) * step;
-                        assert!(
-                            (x + g.w - stop).abs() < 0.001,
-                            "{text} at {spacing}: {} vs {stop}",
-                            x + g.w
-                        );
-                        tabs += 1;
-                    }
-                    x += g.w;
-                }
-                assert_eq!(tabs, 2);
-            });
-        }
-    }
-}
-
-// JetBrains Mono uses cosmic-text's default axes. Inter also needs an optical
-// size and takes the variation reshaping path.
-fn tab_cluster_cases(check: impl Fn(&CosmicTextEngine)) {
-    check(&bundled_font("JetBrainsMono-Variable.ttf"));
-    check(&inter());
-}
-
-#[test]
-fn tab_cluster_keeps_its_marks_once_and_snaps_once() {
-    tab_cluster_cases(|engine| {
-        // hb-shape places these zero-advance followers at the end of one
-        // untracked space in both bundled faces. An ordinary space in running
-        // text would introduce a word break before the combining mark.
-        let base = nativeview_layout::TextStyle::sized(16.0);
-        let space = engine.with_shaped_text(" ", &base, &[], None, |buffer| {
-            buffer.layout_runs().next().expect("space").glyphs[0].w
-        });
-        for spacing in [0.0, 0.4, 2.0, -1.0] {
-            let style = nativeview_layout::TextStyle {
-                letter_spacing: spacing,
-                ..nativeview_layout::TextStyle::sized(16.0)
-            };
-            let layout = |text: &str| {
-                engine.with_shaped_text(text, &style, &[], None, |buffer| {
-                    let line = buffer.layout_runs().next().expect("tabbed line");
-                    (line.line_w, line.glyphs.to_vec())
-                })
-            };
-            let (width, plain) = layout("x\ta");
-            for suffix in ["\u{0301}", "\u{200d}", "\u{fe0f}"] {
-                let text = format!("x\t{suffix}a");
-                let (actual, glyphs) = layout(&text);
-                assert_eq!(glyphs.len(), 4, "{text:?} at {spacing}");
-                assert!(
-                    (actual - width).abs() < 0.001,
-                    "{text:?}: {actual} vs {width}"
-                );
-                assert!((glyphs[3].x - plain[2].x).abs() < 0.001);
-                assert_eq!(glyphs[2].w, 0.0);
-                assert_eq!((glyphs[2].start, glyphs[2].end), (1, text.len() - 1));
-                let (tab, mark) = (&glyphs[1], &glyphs[2]);
-                let offset = mark.x - tab.x + (mark.x_offset - tab.x_offset) * tab.font_size;
-                assert!(
-                    (offset - space).abs() < 0.001,
-                    "{text:?} at {spacing}: {offset} vs {space}, {tab:?} {mark:?}"
-                );
-            }
-        }
-    });
-}
-
-#[test]
-fn long_tab_cluster_grows_linearly() {
-    tab_cluster_cases(|engine| {
-        let style = nativeview_layout::TextStyle::sized(16.0);
-        let layout = |text: &str| {
-            engine.with_shaped_text(text, &style, &[], None, |buffer| {
-                let line = buffer.layout_runs().next().expect("tab cluster");
-                (line.glyphs.len(), line.line_w)
-            })
-        };
-        let (_, tab_width) = layout("\t");
-        for count in [1, 32, 1_000] {
-            let text = format!("\t{}", "\u{0301}".repeat(count));
-            let (glyphs, width) = layout(&text);
-            assert_eq!(glyphs, count + 1);
-            assert!((width - tab_width).abs() < 0.001, "{width} vs {tab_width}");
-        }
-    });
-}
+mod tabs;
 
 fn inter() -> CosmicTextEngine {
-    bundled_font("InterVariable.ttf")
+    font_from_file("InterVariable.ttf")
 }
 
-fn bundled_font(name: &str) -> CosmicTextEngine {
+fn font_from_file(name: &str) -> CosmicTextEngine {
     let mut db = fontdb::Database::new();
     let dir =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/export-fonts/assets");
     db.load_font_file(dir.join(name))
-        .expect("bundled test font");
-    let family = db.faces().next().expect("bundled face").families[0]
+        .expect("load test font");
+    let family = db.faces().next().expect("test face").families[0]
         .0
         .clone();
     db.set_sans_serif_family(family);
@@ -491,33 +386,6 @@ fn opentype_positioned_clusters_are_not_reattached_by_kerx() {
             .expect("mark")
             .x_offset,
         0.125
-    );
-}
-
-#[test]
-fn a_static_tab_uses_the_updated_variable_run_advance() {
-    let engine = inter();
-    engine.load_font_bytes(crate::tests::build_minimal_test_ttf(
-        "TabFace", 400, false, false,
-    ));
-    let mut slot = engine.lock_font_system();
-    let mut source = Buffer::new_empty(Metrics::new(32.0, 40.0));
-    source.set_wrap(Wrap::None);
-    let base = Attrs::new().family(Family::SansSerif);
-    let tab = Attrs::new().family(Family::Name("TabFace"));
-    source.set_rich_text(
-        [("AV", base.clone()), ("\tX", tab)],
-        &base,
-        Shaping::Advanced,
-        None,
-    );
-    let text = ShapedText::plain(source, &mut slot);
-    let line = text.layout_runs().next().unwrap();
-    assert_ne!(line.glyphs[0].font_id, line.glyphs[2].font_id);
-    assert!(
-        (line.glyphs[3].x - 8.0 * 0.3 * 32.0).abs() < 0.001,
-        "{:?}",
-        line.glyphs
     );
 }
 
