@@ -60,7 +60,7 @@ fn release_web_pack_emits_hashed_single_js_wasm_sidecars_manifest_and_preloaded_
         ..WebSection::default()
     };
     let manifest =
-        pack_release_web_pwa(&glue(&raw_dir, "demo_app"), &pwa_dir, "demo_app", &web_cfg, &[], None, None, true)
+        pack_release_web_pwa(&glue(&raw_dir, "demo_app"), &pwa_dir, None, "demo_app", &web_cfg, &[], None, None, true)
             .expect("pack release pwa");
 
     assert!(!pwa_dir.join("pkg").exists());
@@ -173,6 +173,7 @@ fn dictionary_history_is_namespaced_per_app_lib_name() {
     let m_a = pack_release_web_pwa(
         &glue(&raw_a, "app_alpha"),
         &pwa_a,
+        None,
         "app_alpha",
         &web_cfg,
         &[],
@@ -184,6 +185,7 @@ fn dictionary_history_is_namespaced_per_app_lib_name() {
     let m_b = pack_release_web_pwa(
         &glue(&raw_b, "app_beta"),
         &pwa_b,
+        None,
         "app_beta",
         &web_cfg,
         &[],
@@ -254,6 +256,7 @@ fn release_web_pack_wires_declared_web_fonts_into_manifest_html_and_headers() {
     let manifest = pack_release_web_pwa(
         &glue(&raw_dir, "font_app"),
         &pwa_dir,
+        None,
         "font_app",
         &web_cfg,
         &[web_src.as_path()],
@@ -330,6 +333,7 @@ fn release_web_pack_resizes_declared_web_images_and_registers_manifest_variants(
     let manifest = pack_release_web_pwa(
         &glue(&raw_dir, "img_app"),
         &pwa_dir,
+        None,
         "img_app",
         &web_cfg,
         &[web_src.as_path()],
@@ -359,5 +363,135 @@ fn release_web_pack_resizes_declared_web_images_and_registers_manifest_variants(
     }
     for v in &hero.variants {
         assert!(pwa_dir.join(&v.path).is_file(), "missing emitted variant {}", v.path);
+    }
+}
+
+/// Minimal valid splittable WASM exporting `main`, `__nv_split_a`, and `__nv_split_b`.
+fn splittable_wasm(a_val: u8, b_val: u8) -> Vec<u8> {
+    let mut out = vec![
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic + version
+        0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // type: () -> i32
+        0x03, 0x04, 0x03, 0x00, 0x00, 0x00, // 3 funcs of type 0
+        0x04, 0x04, 0x01, 0x70, 0x00, 0x01, // table: 1 funcref
+        0x05, 0x03, 0x01, 0x00, 0x01, // memory: 1 page
+    ];
+    // Export section: main (0), __nv_split_a (1), __nv_split_b (2)
+    let mut exports = vec![0x03];
+    for (name, idx) in [("main", 0u8), ("__nv_split_a", 1), ("__nv_split_b", 2)] {
+        exports.push(name.len() as u8);
+        exports.extend_from_slice(name.as_bytes());
+        exports.push(0x00);
+        exports.push(idx);
+    }
+    out.push(0x07);
+    out.push(exports.len() as u8);
+    out.extend_from_slice(&exports);
+    // Code section: 3 bodies returning i32.const
+    let code = [
+        0x03, // count
+        0x04, 0x00, 0x41, 0x01, 0x0b, // main: i32.const 1
+        0x04, 0x00, 0x41, a_val & 0x3f, 0x0b, // __nv_split_a
+        0x04, 0x00, 0x41, b_val & 0x3f, 0x0b, // __nv_split_b
+    ];
+    out.push(0x0a);
+    out.push(code.len() as u8);
+    out.extend_from_slice(&code);
+    out
+}
+
+#[test]
+fn release_web_pack_reuses_split_cache_and_bounds_inventory_across_ephemeral_stages() {
+    use std::time::{Duration, SystemTime};
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let out_dir = tmp.path().join("dist");
+    let state_root = tmp.path().join("target");
+    fs::create_dir_all(&out_dir).expect("mkdir out_dir");
+    let publish_pwa = out_dir.join("pwa");
+    let web_cfg = WebSection::default();
+
+    // Build 1: ephemeral staging dirs BEFORE `dist/pwa` exists on disk.
+    let bindgen_1 = out_dir.join(".bindgen.staging-1-1");
+    let pwa_stage_1 = out_dir.join(".pwa.staging-1-1");
+    fs::create_dir_all(&pwa_stage_1).expect("stage 1");
+    write_fake_bindgen(&bindgen_1, "split_app");
+    fs::write(bindgen_1.join("split_app_bg.wasm"), splittable_wasm(10, 20)).expect("wasm 1");
+
+    let m1 = pack_release_web_pwa(
+        &glue(&bindgen_1, "split_app"),
+        &pwa_stage_1,
+        Some(&publish_pwa),
+        "split_app",
+        &web_cfg,
+        &[],
+        Some(&state_root),
+        None,
+        false,
+    )
+    .expect("pack stage 1");
+    assert_eq!(m1.wasm_chunks.len(), 2);
+
+    // Publish stage 1 into `dist/pwa` so `publish_pwa` DOES exist during Build 2.
+    fs::rename(&pwa_stage_1, &publish_pwa).expect("publish pwa");
+
+    let cache_root = state_root.join("nv-web-cache");
+    let split_slots: Vec<_> = fs::read_dir(cache_root.join("wasm-split"))
+        .expect("read wasm-split")
+        .map(|e| e.expect("slot").path())
+        .collect();
+    assert_eq!(split_slots.len(), 1);
+    let slot = &split_slots[0];
+
+    let old_time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for entry in fs::read_dir(slot).expect("read slot") {
+        let path = entry.expect("entry").path();
+        if path.is_file() {
+            fs::File::options()
+                .write(true)
+                .open(&path)
+                .expect("open")
+                .set_modified(old_time)
+                .expect("backdate");
+        }
+    }
+
+    // Build 2: brand new ephemeral staging dirs AFTER `dist/pwa` exists on disk.
+    let bindgen_2 = out_dir.join(".bindgen.staging-1-2");
+    let pwa_stage_2 = out_dir.join(".pwa.staging-1-2");
+    fs::create_dir_all(&pwa_stage_2).expect("stage 2");
+    write_fake_bindgen(&bindgen_2, "split_app");
+    fs::write(bindgen_2.join("split_app_bg.wasm"), splittable_wasm(10, 20)).expect("wasm 2");
+
+    let m2 = pack_release_web_pwa(
+        &glue(&bindgen_2, "split_app"),
+        &pwa_stage_2,
+        Some(&publish_pwa),
+        "split_app",
+        &web_cfg,
+        &[],
+        Some(&state_root),
+        None,
+        false,
+    )
+    .expect("pack stage 2");
+    assert_eq!(m1, m2);
+
+    // Must hit the single stable `wasm-split` slot and single `split-outputs` inventory (zero leak).
+    let split_slots_after: Vec<_> = fs::read_dir(cache_root.join("wasm-split"))
+        .expect("read wasm-split 2")
+        .collect();
+    assert_eq!(split_slots_after.len(), 1);
+    let output_inventories: Vec<_> = fs::read_dir(cache_root.join("split-outputs"))
+        .expect("read split-outputs")
+        .collect();
+    assert_eq!(output_inventories.len(), 1);
+    for name in ["primary.wasm", "chunk_a.wasm", "chunk_b.wasm", "index.json"] {
+        let mtime = slot
+            .join(name)
+            .metadata()
+            .expect("meta")
+            .modified()
+            .expect("mtime");
+        assert_eq!(mtime, old_time, "{name} should have been reused from split cache");
     }
 }

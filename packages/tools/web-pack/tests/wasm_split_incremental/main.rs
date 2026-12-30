@@ -1,195 +1,19 @@
 //! Split-cache parity with the uncached splitter and the files consumed by the JS loader.
 #![cfg(feature = "bundle")]
 
-use std::collections::BTreeMap;
+mod isolation;
+mod reconcile;
+mod support;
+
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::path::Path;
 
+use nativeview_web_pack::PackOptions;
 use nativeview_web_pack::wasm_split::{
-    SplitDelta, SplitOptions, SplitResult, split_wasm_module_incremental,
-    split_wasm_module_with_options,
+    SplitOptions, split_wasm_module_incremental, split_wasm_module_with_options,
 };
 
-use nativeview_web_pack::{BundleInput, PackOptions, PackResult, pack_web_bundle};
-use wasm_encoder::{
-    CodeSection, EntityType, ExportKind, ExportSection, Function, FunctionSection, ImportSection,
-    Instruction, MemorySection, MemoryType, Module, RefType, TableSection, TableType, TypeSection,
-    ValType,
-};
-
-// Route mask bits call the left and right branches of a diamond respectively. The helpers
-// stay in the module when they change ownership, so function numbering stays stable.
-#[derive(Clone)]
-struct Graph {
-    routes: Vec<(String, u8, i32)>,
-    base: i32,
-    left: i32,
-    core: i32,
-    padding: usize,
-    table: u64,
-    pages: u64,
-    imported: bool,
-    extra_type: bool,
-}
-
-impl Default for Graph {
-    fn default() -> Self {
-        Self {
-            routes: [("a", 1, 1), ("b", 3, 2), ("c", 2, 3), ("d", 0, 4)]
-                .map(|(id, mask, add)| (id.to_owned(), mask, add))
-                .into(),
-            base: 10,
-            left: 100,
-            core: 5,
-            padding: 0,
-            table: 1,
-            pages: 1,
-            imported: false,
-            extra_type: false,
-        }
-    }
-}
-
-impl Graph {
-    fn wasm(&self) -> Vec<u8> {
-        let mut m = Module::new();
-        let mut types = TypeSection::new();
-        types.ty().function([], [ValType::I32]);
-        if self.extra_type {
-            types.ty().function([ValType::I64], []);
-        }
-        m.section(&types);
-        let offset = u32::from(self.imported);
-        if self.imported {
-            let mut imports = ImportSection::new();
-            imports.import("host", "value", EntityType::Function(0));
-            m.section(&imports);
-        }
-        let mut functions = FunctionSection::new();
-        for _ in 0..4 + self.routes.len() {
-            functions.function(0);
-        }
-        m.section(&functions);
-        let mut tables = TableSection::new();
-        tables.table(TableType {
-            element_type: RefType::FUNCREF,
-            minimum: self.table,
-            maximum: None,
-            table64: false,
-            shared: false,
-        });
-        m.section(&tables);
-        let mut memory = MemorySection::new();
-        memory.memory(MemoryType {
-            minimum: self.pages,
-            maximum: None,
-            memory64: false,
-            shared: false,
-            page_size_log2: None,
-        });
-        m.section(&memory);
-        let mut exports = ExportSection::new();
-        exports.export("main", ExportKind::Func, offset);
-        for (i, (name, ..)) in self.routes.iter().enumerate() {
-            exports.export(
-                &format!("__nv_split_{name}"),
-                ExportKind::Func,
-                offset + 4 + i as u32,
-            );
-        }
-        m.section(&exports);
-        let mut code = CodeSection::new();
-        let mut body = |value, calls: &[u32], padding, mem| {
-            let mut f = Function::new([]);
-            f.instruction(&Instruction::I32Const(value));
-            for &idx in calls {
-                f.instruction(&Instruction::Call(idx));
-                f.instruction(&Instruction::I32Add);
-            }
-            if mem {
-                f.instruction(&Instruction::MemorySize(0));
-                f.instruction(&Instruction::I32Add);
-            }
-            for _ in 0..padding {
-                f.instruction(&Instruction::I32Const(8));
-                f.instruction(&Instruction::I32Add);
-            }
-            f.instruction(&Instruction::End);
-            code.function(&f);
-        };
-        body(self.core, &[], 0, false);
-        body(self.base, &[], 0, false);
-        body(self.left, &[offset + 1], 0, false);
-        body(200, &[offset + 1], 0, false);
-        for (_, mask, add) in &self.routes {
-            let mut calls = vec![offset];
-            for i in 0..2 {
-                if mask & (1 << i) != 0 {
-                    calls.push(offset + 2 + i);
-                }
-            }
-            body(*add, &calls, self.padding, *mask == 0);
-        }
-        m.section(&code);
-        m.finish()
-    }
-}
-
-fn files(root: &Path) -> Vec<PathBuf> {
-    let mut list = Vec::new();
-    for entry in fs::read_dir(root).expect("list") {
-        let path = entry.expect("entry").path();
-        if path.is_dir() {
-            list.extend(files(&path));
-        } else {
-            list.push(path);
-        }
-    }
-    list
-}
-
-fn backdate(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
-    for path in files(root) {
-        fs::File::options()
-            .write(true)
-            .open(path)
-            .expect("open")
-            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000))
-            .expect("backdate");
-    }
-    mtimes(root)
-}
-
-fn mtimes(root: &Path) -> BTreeMap<PathBuf, SystemTime> {
-    files(root)
-        .into_iter()
-        .map(|p| {
-            let mtime = p.metadata().expect("metadata").modified().expect("mtime");
-            (p, mtime)
-        })
-        .collect()
-}
-
-fn bundle(root: &Path, wasm: &[u8], opts: &PackOptions) -> PackResult {
-    let js = root.join("app.js");
-    let source = root.join("app_bg.wasm");
-    fs::write(
-        &js,
-        r#"
-async function init() {
-  const url = new URL("app_bg.wasm", import.meta.url);
-  const bytes = await (await fetch(url)).arrayBuffer();
-  const { instance } = await WebAssembly.instantiate(bytes, {});
-  return instance.exports;
-}
-export { init as default };
-"#,
-    )
-    .expect("JS");
-    fs::write(&source, wasm).expect("input");
-    pack_web_bundle(&BundleInput::single_wasm_bindgen(js, source), opts).expect("pack")
-}
+use support::{Graph, backdate, bundle, files, mtimes, parity, tree};
 
 #[test]
 fn unchanged_pack_preserves_every_mtime_including_manifest_loader_and_sidecars() {
@@ -209,28 +33,6 @@ fn unchanged_pack_preserves_every_mtime_including_manifest_loader_and_sidecars()
     assert_eq!(cache_times, mtimes(&cache));
 }
 
-fn parity(root: &Path, graph: &Graph, options: &SplitOptions) -> SplitDelta {
-    let wasm = graph.wasm();
-    let (fresh, delta) = split_wasm_module_incremental(&wasm, options, root).expect("incremental");
-    let cold = split_wasm_module_with_options(&wasm, options).expect("cold");
-    assert_eq!(fresh, cold);
-    if let SplitResult::Split(out) = fresh {
-        assert_eq!(
-            fs::read(root.join("primary.wasm")).expect("primary"),
-            out.primary
-        );
-        for (id, chunk) in out.chunks {
-            let path = root.join(format!("chunk_{id}.wasm"));
-            assert_eq!(fs::read(path).expect("route"), chunk.wasm);
-        }
-        assert_eq!(
-            delta.emitted.len() + delta.reused.len(),
-            out.shared_chunks.len() + graph.routes.len() + 1
-        );
-    }
-    delta
-}
-
 #[test]
 fn selective_emission_cascades_through_content_named_imports_only() {
     let cache = tempfile::tempdir().expect("cache");
@@ -246,7 +48,10 @@ fn selective_emission_cascades_through_content_named_imports_only() {
     assert_eq!(edit.emitted, ["chunk_a.wasm".to_owned()].into());
     for name in edit.reused {
         let path = cache.path().join(name);
-        assert_eq!(stamp[&path], path.metadata().unwrap().modified().unwrap());
+        assert_eq!(
+            stamp[&path],
+            path.metadata().expect("meta").modified().expect("mtime")
+        );
     }
     graph.left += 1;
     let left = split(&graph);
@@ -340,7 +145,7 @@ fn damaged_or_incomplete_state_never_returns_unverified_modules() {
     let split = || parity(&root, &Graph::default(), &SplitOptions::default());
     split();
     let outside = tmp.path().join("chunk_precious.wasm");
-    fs::write(&outside, b"preserve").unwrap();
+    fs::write(&outside, b"preserve").expect("outside");
     let index = root.join("index.json");
     for invalid in [
         b"".as_slice(),
@@ -348,64 +153,58 @@ fn damaged_or_incomplete_state_never_returns_unverified_modules() {
         br#"{"version":123,"modules":{}}"#,
         b"null",
     ] {
-        fs::write(&index, invalid).unwrap();
+        fs::write(&index, invalid).expect("corrupt index");
         assert_eq!(split().emitted.len(), 8);
         assert_eq!(split().reused.len(), 8);
     }
-    let raw = fs::read_to_string(&index).unwrap();
+    let raw = fs::read_to_string(&index).expect("read index");
     fs::write(
         &index,
         raw.replace("chunk_a.wasm", "../chunk_precious.wasm"),
     )
-    .unwrap();
+    .expect("rewrite index");
     split();
-    assert_eq!(fs::read(&outside).unwrap(), b"preserve");
+    assert_eq!(fs::read(&outside).expect("read outside"), b"preserve");
     let shared = files(&root)
         .into_iter()
         .find(|p| {
             p.file_name()
-                .unwrap()
+                .expect("name")
                 .to_string_lossy()
                 .starts_with("shared_")
         })
-        .unwrap();
+        .expect("shared module");
     for path in [root.join("primary.wasm"), root.join("chunk_b.wasm"), shared] {
-        let original = fs::read(&path).unwrap();
+        let original = fs::read(&path).expect("read module");
         let mut tampered = original.clone();
-        let last = tampered.last_mut().unwrap();
+        let last = tampered.last_mut().expect("non-empty module");
         *last ^= 1;
         for corrupt in [Some(tampered), Some(original[..5].to_vec()), None] {
             match corrupt {
-                Some(bytes) => fs::write(&path, bytes).unwrap(),
-                None => fs::remove_file(&path).unwrap(),
+                Some(bytes) => fs::write(&path, bytes).expect("write corrupt"),
+                None => fs::remove_file(&path).expect("remove module"),
             }
             let delta = split();
             assert_eq!(
                 delta.emitted,
-                [path.file_name().unwrap().to_str().unwrap().to_owned()].into()
+                [path
+                    .file_name()
+                    .expect("name")
+                    .to_str()
+                    .expect("utf8")
+                    .to_owned()]
+                .into()
             );
-            assert_eq!(fs::read(&path).unwrap(), original);
+            assert_eq!(fs::read(&path).expect("restored"), original);
         }
     }
-    assert!(
-        files(&root).iter().all(|path| !path
+    assert!(files(&root).iter().all(|path| {
+        !path
             .file_name()
-            .unwrap()
+            .expect("name")
             .to_string_lossy()
-            .contains(".tmp"))
-    );
-}
-
-fn tree(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    files(root)
-        .into_iter()
-        .map(|p| {
-            (
-                p.strip_prefix(root).expect("beneath root").to_owned(),
-                fs::read(p).expect("asset"),
-            )
-        })
-        .collect()
+            .contains(".tmp")
+    }));
 }
 
 #[test]
@@ -420,7 +219,7 @@ fn packed_mutations_prune_only_owned_outputs_and_execute_in_node() {
     let check = |graph: &Graph| {
         let bytes = graph.wasm();
         let packed = bundle(root, &bytes, &opts);
-        let cold = tempfile::tempdir().unwrap();
+        let cold = tempfile::tempdir().expect("cold tempdir");
         let cold_opts = PackOptions {
             out_dir: cold.path().into(),
             cache_dir: None,
@@ -446,7 +245,7 @@ fn packed_mutations_prune_only_owned_outputs_and_execute_in_node() {
     };
     let first = check(&graph);
     let unrelated = opts.out_dir.join("assets/chunk_manual.0123456789ab.wasm");
-    fs::write(&unrelated, b"manual").unwrap();
+    fs::write(&unrelated, b"manual").expect("unrelated");
     let old = backdate(&opts.out_dir);
     graph.routes[0].2 = 9;
     let edited = check(&graph);
@@ -461,7 +260,7 @@ fn packed_mutations_prune_only_owned_outputs_and_execute_in_node() {
     }
     // A published file can be lost independently of the raw split cache.
     let route = opts.out_dir.join(&edited.manifest.wasm_chunks["b"].path);
-    fs::write(&route, b"truncated").unwrap();
+    fs::write(&route, b"truncated").expect("truncate");
     assert_eq!(check(&graph).cache_stats.split_misses, 0);
     graph.routes[1].1 = 2;
     check(&graph);
@@ -494,17 +293,17 @@ console.log(JSON.stringify(routes.map(id => primary["__nv_split_" + id]())));
         String::from_utf8_lossy(&node.stderr)
     );
     assert_eq!(
-        serde_json::from_slice::<Vec<i32>>(&node.stdout).unwrap(),
+        serde_json::from_slice::<Vec<i32>>(&node.stdout).expect("json"),
         [135, 338, 218, 10]
     );
     graph.routes.clear();
     check(&graph);
-    assert_eq!(fs::read(unrelated).unwrap(), b"manual");
+    assert_eq!(fs::read(unrelated).expect("unrelated intact"), b"manual");
 }
 
 #[test]
 fn one_route_edit_scale_reports_paired_cold_and_incremental_medians() {
-    let cache = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().expect("tempdir");
     let mut graph = Graph {
         padding: 256,
         ..Graph::default()
@@ -519,11 +318,11 @@ fn one_route_edit_scale_reports_paired_cold_and_incremental_medians() {
         graph.routes[30].2 += 1;
         let bytes = graph.wasm();
         let start = std::time::Instant::now();
-        let full = split_wasm_module_with_options(&bytes, &options).unwrap();
+        let full = split_wasm_module_with_options(&bytes, &options).expect("cold");
         let full_time = start.elapsed();
         let start = std::time::Instant::now();
         let (partial, delta) =
-            split_wasm_module_incremental(&bytes, &options, cache.path()).unwrap();
+            split_wasm_module_incremental(&bytes, &options, cache.path()).expect("incremental");
         let partial_time = start.elapsed();
         assert_eq!(full, partial);
         if round > 0 {
@@ -569,11 +368,12 @@ fn failed_validation_and_publish_do_not_poison_a_previous_build() {
     fs::remove_file(&index).expect("unlink");
     fs::create_dir(&index).expect("block atomic rename");
     assert!(split_wasm_module_incremental(&graph.wasm(), &opts, root).is_err());
-    assert!(
-        files(root)
-            .iter()
-            .all(|p| !p.file_name().unwrap().to_string_lossy().contains(".tmp"))
-    );
+    assert!(files(root).iter().all(|p| {
+        !p.file_name()
+            .expect("name")
+            .to_string_lossy()
+            .contains(".tmp")
+    }));
     fs::remove_dir(&index).expect("unblock");
     assert_eq!(parity(root, &graph, &opts).emitted.len(), 8);
 }

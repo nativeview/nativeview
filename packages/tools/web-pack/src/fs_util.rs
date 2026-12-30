@@ -32,10 +32,15 @@ fn is_same_existing_file(src: &Path, dst: &Path) -> bool {
     false
 }
 
+#[cfg(any(windows, test))]
+fn is_replaceable_dst(dst: &Path) -> bool {
+    fs::symlink_metadata(dst).is_ok_and(|m| m.is_file() || m.is_symlink())
+}
+
 /// Windows-only fallback for `fs::rename` failures where `dst` already exists and cannot be
 /// overwritten in place. Strictly verifies `src` is a real file, `dst` is a distinct existing
-/// file, and the error is `PermissionDenied` or `AlreadyExists` — never unlinks `dst` on
-/// `NotFound` or `CrossesDevices`.
+/// file or symlink (including dangling symlinks), and the error is `PermissionDenied` or
+/// `AlreadyExists` — never unlinks `dst` on `NotFound`, directories, or `CrossesDevices`.
 #[cfg(windows)]
 fn retry_replace_existing(src: &Path, dst: &Path, first_err: &io::Error) -> bool {
     if !matches!(
@@ -44,7 +49,7 @@ fn retry_replace_existing(src: &Path, dst: &Path, first_err: &io::Error) -> bool
     ) {
         return false;
     }
-    if !src.is_file() || !dst.is_file() || is_same_existing_file(src, dst) {
+    if !src.is_file() || !is_replaceable_dst(dst) || is_same_existing_file(src, dst) {
         return false;
     }
     fs::remove_file(dst).is_ok() && fs::rename(src, dst).is_ok()
@@ -229,5 +234,37 @@ mod tests {
         let bad_dst = dir.path().join("missing-dir").join("target.bin");
         assert!(replace_cross_device(&src_fail, &bad_dst).is_err());
         assert!(!src_fail.exists());
+    }
+
+    #[test]
+    fn replaceable_dst_accepts_regular_files_and_symlinks_including_dangling_and_rejects_dirs() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("regular.bin");
+        fs::write(&file, b"ok").expect("write regular");
+        let sub = dir.path().join("subdir");
+        fs::create_dir(&sub).expect("mkdir sub");
+        let missing = dir.path().join("missing.bin");
+
+        assert!(is_replaceable_dst(&file));
+        assert!(!is_replaceable_dst(&sub));
+        assert!(!is_replaceable_dst(&missing));
+
+        #[cfg(unix)]
+        {
+            let live_link = dir.path().join("live-link.bin");
+            std::os::unix::fs::symlink(&file, &live_link).expect("live symlink");
+            assert!(is_replaceable_dst(&live_link));
+
+            let dangling = dir.path().join("dangling-link.bin");
+            std::os::unix::fs::symlink(dir.path().join("no-such-target"), &dangling)
+                .expect("dangling symlink");
+            assert!(is_replaceable_dst(&dangling));
+
+            let src = dir.path().join(".replacement.tmp");
+            fs::write(&src, b"fresh-bytes").expect("write src");
+            atomic_replace_file(&src, &dangling).expect("replace dangling symlink");
+            assert!(!dangling.is_symlink());
+            assert_eq!(fs::read(&dangling).expect("read replaced"), b"fresh-bytes");
+        }
     }
 }

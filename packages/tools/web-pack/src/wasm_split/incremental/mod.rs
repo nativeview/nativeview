@@ -20,8 +20,8 @@ use crate::cache::{read_regular, write_if_changed};
 
 pub(super) use fingerprint::{child_key, primary_key};
 
-// Bump when encoding or validation rules change independently of the hashed inputs.
-const VERSION: u32 = 1;
+// Bump when encoding, fingerprinting, or validation rules change independently of hashed inputs.
+const VERSION: u32 = 2;
 const INDEX: &str = "index.json";
 
 /// Raw module filenames from the last incremental build, before optimization and compression.
@@ -69,6 +69,14 @@ pub(super) enum Unit {
 }
 
 impl Unit {
+    const fn tag(&self) -> u8 {
+        match self {
+            Self::Primary => 0,
+            Self::Shared(_) => 1,
+            Self::Route(_) => 2,
+        }
+    }
+
     // Shared names are determined only after emission and collision resolution.
     fn file<'a>(&self, output: &'a SplitOutput) -> (String, &'a [u8]) {
         match self {
@@ -152,7 +160,7 @@ impl<'a> SplitCache<'a> {
                 modules.insert(name, pending.record);
             }
         }
-        if modules.is_empty() && !self.root.exists() {
+        if modules.is_empty() && !self.root.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             return Ok(delta);
         }
         // Recover orphans even when the previous index was lost. Never delete a path from JSON.
@@ -212,7 +220,7 @@ pub(super) fn emit(
     let Some(cache) = cache else { return build() };
     let mut hash = Xxh64Hasher::new(const_id("nativeview.wasm-split"));
     VERSION.hash(&mut hash);
-    std::mem::discriminant(&unit).hash(&mut hash);
+    unit.tag().hash(&mut hash);
     if let Unit::Route(id) = &unit {
         id.hash(&mut hash);
     }
@@ -232,4 +240,17 @@ pub(super) fn emit(
         source,
     });
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Unit;
+
+    #[test]
+    fn unit_variant_tags_are_explicit_and_distinct() {
+        assert_eq!(Unit::Primary.tag(), 0);
+        assert_eq!(Unit::Shared(0).tag(), 1);
+        assert_eq!(Unit::Shared(7).tag(), 1);
+        assert_eq!(Unit::Route("a".into()).tag(), 2);
+    }
 }

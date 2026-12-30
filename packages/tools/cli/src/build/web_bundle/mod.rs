@@ -444,6 +444,7 @@ pub(crate) fn stage_web_app_with_toolchain_logged(
         let mut packed_manifest = pack::pack_release_web_pwa(
             bindings,
             pwa_guard.path(),
+            Some(&out_dir.join("pwa")),
             &app.lib_name,
             &manifest.web,
             &[web_src.as_path(), app.manifest_dir.as_path()],

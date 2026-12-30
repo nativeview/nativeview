@@ -17,7 +17,7 @@ use crate::dictionary::{
 };
 use crate::js_bundle::WasmUrlRewrite;
 use nativeview_web_delivery::manifest::{AssetRecord, DictionaryRecord};
-use crate::pack::{PackError, PackOptions, join_rel};
+use crate::pack::{PackError, PackOptions, bundle_scope_key, join_rel};
 use crate::wasm_opt::{
     WasmDebugInfo, WasmOptOptions, WasmOptReport, optimize_wasm, resolve_source_map_url,
     rewrite_source_mapping_url,
@@ -67,10 +67,19 @@ pub(crate) fn pack_wasm_asset(
         PackError::Message(format!("failed to read WASM input {}: {e}", wasm_src.display()))
     })?;
 
-    let split_dir = cache.map(|c| {
-        let key = step_cache_key("wasm-split", wasm_src.as_os_str().as_encoded_bytes(), "v1");
-        c.root().join("wasm-split").join(key)
-    });
+    let split_dir = cache
+        .map(|c| {
+            let key = bundle_scope_key(
+                "wasm-split",
+                assets_dir,
+                assets_subdir,
+                opts.cache_scope.as_deref(),
+                &orig_filename,
+            )?;
+            Ok::<_, std::io::Error>(c.root().join("wasm-split").join(key))
+        })
+        .transpose()
+        .map_err(|e| PackError::Message(format!("failed to resolve split cache scope: {e}")))?;
     let split = if opts.enable_wasm_split && may_contain_split_exports(&raw_wasm) {
         if let Some(dir) = &split_dir {
             let (split, delta) = split_wasm_module_incremental(&raw_wasm, &opts.wasm_split, dir)
@@ -83,7 +92,9 @@ pub(crate) fn pack_wasm_asset(
                 .map_err(|e| PackError::Message(e.to_string()))?
         }
     } else {
-        if let Some(dir) = &split_dir && dir.exists() {
+        if let Some(dir) = &split_dir
+            && dir.symlink_metadata().is_ok_and(|m| m.is_dir())
+        {
             clear_split_cache(dir).map_err(|e| PackError::Message(e.to_string()))?;
         }
         SplitResult::Unsplit

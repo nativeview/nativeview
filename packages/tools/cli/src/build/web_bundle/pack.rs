@@ -31,6 +31,7 @@ use super::{copy_file_ensuring_parent, emit_web_info};
 pub(crate) fn pack_release_web_pwa(
     bindings: &Bindings,
     pwa_stage: &Path,
+    publish_dir: Option<&Path>,
     lib_name: &str,
     web: &WebSection,
     font_search_roots: &[&Path],
@@ -101,6 +102,9 @@ pub(crate) fn pack_release_web_pwa(
         .collect();
     if let Some(root) = state_root {
         opts.cache_dir = Some(root.join("nv-web-cache"));
+        if let Some(stable_dir) = publish_dir {
+            opts.cache_scope = Some(stable_publish_cache_scope(stable_dir));
+        }
         if web.dictionaries {
             opts.dictionary_history_dir = Some(root.join("nv-web-dict-history").join(lib_name));
             opts.dictionary_history_limit = web.dictionary_history;
@@ -263,6 +267,42 @@ pub(super) fn relative_base_prefix(rel_file: &str) -> String {
     } else {
         "../".repeat(depth)
     }
+}
+
+/// Derives a canonical, stable cache scope from the final publish directory so consecutive
+/// release builds packing into ephemeral `.pwa.staging-*` / `.bindgen.staging-*` directories
+/// hit the same `wasm-split` snapshot before and after `publish_dir` exists on disk.
+fn stable_publish_cache_scope(stable_dir: &Path) -> String {
+    let mut suffix = Vec::new();
+    let mut cursor = stable_dir;
+    let canonical = loop {
+        if let Ok(canon) = cursor.canonicalize() {
+            let mut out = canon;
+            for part in suffix.into_iter().rev() {
+                out.push(part);
+            }
+            break out;
+        }
+        let Some(name) = cursor.file_name() else {
+            break stable_dir.to_path_buf();
+        };
+        suffix.push(name.to_os_string());
+        let Some(parent) = cursor.parent() else {
+            break stable_dir.to_path_buf();
+        };
+        cursor = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+    };
+    canonical.to_str().map(str::to_owned).unwrap_or_else(|| {
+        nativeview_web_pack::cache::step_cache_key(
+            "publish-dir",
+            canonical.as_os_str().as_encoded_bytes(),
+            "v1",
+        )
+    })
 }
 
 fn is_text_script_or_html(path: &Path) -> bool {

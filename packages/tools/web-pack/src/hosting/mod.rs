@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 use nativeview_web_delivery::boot_plan::{PreconnectOrigin, WebBootPlan};
 use nativeview_web_delivery::manifest::{
-    AssetManifest, contains_header_control_chars, normalize_root_base_path, resolve_root_asset_url,
+    AssetManifest, AssetRecord, contains_header_control_chars, normalize_root_base_path,
+    resolve_root_asset_url,
 };
 use crate::pwa_sw::SW_MUTABLE_CACHE_CONTROL;
 
@@ -325,46 +326,35 @@ pub fn render_headers_file(manifest: &AssetManifest, opts: &HostingConfigOptions
     out
 }
 
+/// Iterates over every [`AssetRecord`] referenced anywhere in `manifest` (`entry`, `chunks`,
+/// `wasm`, `wasm_chunks`, `js_fallback`, `assets` including `.wasm.map`, and external fonts).
+pub(crate) fn manifest_asset_records(
+    manifest: &AssetManifest,
+) -> impl Iterator<Item = &AssetRecord> {
+    manifest
+        .code_records()
+        .map(|(_, rec)| rec)
+        .chain(manifest.wasm_chunks.values())
+        .chain(manifest.js_fallback.iter().flat_map(|fb| fb.all_records()))
+        .chain(manifest.assets.values())
+        .chain(manifest.external_font_assets())
+}
+
 pub(super) fn manifest_hashed_asset_paths(manifest: &AssetManifest) -> Vec<&str> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for (_, rec) in manifest.code_records() {
-        if seen.insert(rec.path.as_str()) {
-            out.push(rec.path.as_str());
-        }
-    }
-    for rec in manifest.wasm_chunks.values() {
-        if seen.insert(rec.path.as_str()) {
-            out.push(rec.path.as_str());
-        }
-    }
-    if let Some(fb) = &manifest.js_fallback {
-        for rec in fb.all_records() {
-            if seen.insert(rec.path.as_str()) {
-                out.push(rec.path.as_str());
-            }
-        }
-    }
-    for rec in manifest.assets.values() {
-        if seen.insert(rec.path.as_str()) {
-            out.push(rec.path.as_str());
-        }
-    }
-    for rec in manifest.external_font_assets() {
-        if seen.insert(rec.path.as_str()) {
-            out.push(rec.path.as_str());
-        }
-    }
-    for dict in &manifest.dictionaries {
-        if seen.insert(dict.dcb_path.as_str()) {
-            out.push(dict.dcb_path.as_str());
-        }
-    }
-    for img in manifest.images.values() {
-        for v in &img.variants {
-            if seen.insert(v.path.as_str()) {
-                out.push(v.path.as_str());
-            }
+    for path in manifest_asset_records(manifest)
+        .map(|rec| rec.path.as_str())
+        .chain(manifest.dictionaries.iter().map(|d| d.dcb_path.as_str()))
+        .chain(
+            manifest
+                .images
+                .values()
+                .flat_map(|img| img.variants.iter().map(|v| v.path.as_str())),
+        )
+    {
+        if seen.insert(path) {
+            out.push(path);
         }
     }
     out

@@ -35,10 +35,15 @@ pub(in crate::wasm_split) fn primary_key(
     }
     data.len().hash(hash);
     for segment in data {
-        std::mem::discriminant(segment).hash(hash);
         match segment {
-            PrimaryDataSeg::Verbatim(datum) => module.wasm_bytes[datum.range.clone()].hash(hash),
-            PrimaryDataSeg::ActiveSlice { addr, bytes } => (addr, bytes).hash(hash),
+            PrimaryDataSeg::Verbatim(datum) => {
+                0u8.hash(hash);
+                module.wasm_bytes[datum.range.clone()].hash(hash);
+            }
+            PrimaryDataSeg::ActiveSlice { addr, bytes } => {
+                1u8.hash(hash);
+                (addr, bytes).hash(hash);
+            }
         }
     }
     Ok(())

@@ -136,9 +136,14 @@ pub struct PackOptions {
     pub brotli_budget_bytes: Option<u64>,
     /// Fail with [`PackError::Budget`] when `brotli_budget_bytes` is exceeded (otherwise warns).
     pub strict_budget: bool,
-    /// Enables per-bundle split snapshots and pruning of replaced split assets.
+    /// Enables per-bundle split snapshots and pruning of replaced published assets.
     /// Optional step-level `xxh64` build cache directory (e.g. `target/nv-web-cache`).
     pub cache_dir: Option<PathBuf>,
+    /// Optional stable bundle scope used to isolate per-bundle split snapshots and
+    /// published-output inventories inside `cache_dir` (for example when packing into ephemeral
+    /// staging directories before an atomic publish). When `None`, keys are derived from the
+    /// canonicalized output asset directory.
+    pub cache_scope: Option<String>,
     /// Optional history directory of prior release `.wasm` binaries for RFC 9842 `.dcb` deltas.
     pub dictionary_history_dir: Option<PathBuf>,
     /// Maximum number of prior `.wasm` binaries kept in `dictionary_history_dir` (default 5).
@@ -177,6 +182,7 @@ impl PackOptions {
             brotli_budget_bytes: None,
             strict_budget: false,
             cache_dir: None,
+            cache_scope: None,
             dictionary_history_dir: None,
             dictionary_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
             hosting_adapter: None,
@@ -207,6 +213,7 @@ impl PackOptions {
             brotli_budget_bytes: None,
             strict_budget: false,
             cache_dir: None,
+            cache_scope: None,
             dictionary_history_dir: None,
             dictionary_history_limit: DEFAULT_DICTIONARY_HISTORY_LIMIT,
             hosting_adapter: None,
@@ -459,7 +466,20 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
         None
     };
 
-    // 6. Optional brotli size budget check.
+    // 6. Reconcile tracked published outputs before strict budget enforcement so newly written
+    //    hashed files are recorded even when a strict budget fails.
+    if let Some(cache) = &cache {
+        published::reconcile(
+            cache,
+            &assets_dir,
+            assets_subdir,
+            opts.cache_scope.as_deref(),
+            &manifest,
+        )
+        .map_err(|e| PackError::Message(format!("failed to reconcile split outputs: {e}")))?;
+    }
+
+    // 7. Optional brotli size budget check.
     if let Some(budget) = opts.brotli_budget_bytes
         && let Err(exceeded) = manifest.check_brotli_budget(budget)
     {
@@ -467,11 +487,6 @@ pub fn pack_web_bundle(input: &BundleInput, opts: &PackOptions) -> Result<PackRe
             return Err(PackError::Budget(exceeded));
         }
         warnings.push(exceeded.to_string());
-    }
-
-    if let Some(cache) = &cache {
-        published::reconcile(cache, &assets_dir, &manifest)
-            .map_err(|e| PackError::Message(format!("failed to reconcile split outputs: {e}")))?;
     }
 
     Ok(PackResult {
@@ -546,4 +561,24 @@ pub(crate) fn join_rel(subdir: &str, filename: &str) -> String {
     } else {
         format!("{subdir}/{filename}")
     }
+}
+
+pub(super) fn bundle_scope_key(
+    step: &str,
+    assets_dir: &Path,
+    assets_subdir: &str,
+    cache_scope: Option<&str>,
+    qualifier: &str,
+) -> std::io::Result<String> {
+    if let Some(scope) = cache_scope.filter(|s| !s.is_empty()) {
+        let fp = format!("v2|scope|{}:{assets_subdir}|{qualifier}", assets_subdir.len());
+        return Ok(crate::cache::step_cache_key(step, scope.as_bytes(), &fp));
+    }
+    let canonical = assets_dir.canonicalize()?;
+    let fp = format!("v2|dir|{qualifier}");
+    Ok(crate::cache::step_cache_key(
+        step,
+        canonical.as_os_str().as_encoded_bytes(),
+        &fp,
+    ))
 }
