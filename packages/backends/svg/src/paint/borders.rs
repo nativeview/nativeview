@@ -9,7 +9,7 @@ use nativeview_tables::tables::{
 };
 
 use super::SvgDocumentBuffers;
-use super::primitives::{paint_border_rrect, paint_border_shape};
+use super::primitives::{inset_rect, paint_border_rrect, paint_border_shape};
 use super::writer::{
     Contour, safe_radius, sanitize_coord, write_num, write_rrect_element_open, write_stroke_attrs, write_values,
 };
@@ -75,39 +75,21 @@ pub(crate) fn paint_border_rrect_styled(
     }
     match style {
         BorderStyle::None => {}
-        BorderStyle::Solid => paint_border_rrect(out, rect, radius, width, color, curve),
-        BorderStyle::Double => {
-            if width < 1.5 {
-                paint_border_rrect(out, rect, radius, width, color, curve);
-                return;
-            }
+        BorderStyle::Double if width >= 1.5 => {
             let band = width / 3.0;
-            paint_border_rrect(out, rect, radius, band, color, curve);
             let inset = width - band;
-            let iw = rect.width - 2.0 * inset;
-            let ih = rect.height - 2.0 * inset;
-            if iw > 0.0 && ih > 0.0 {
-                paint_border_rrect(
-                    out,
-                    LayoutRect { x: rect.x + inset, y: rect.y + inset, width: iw, height: ih },
-                    (safe_radius(radius) - inset).max(0.0),
-                    band,
-                    color,
-                    curve,
-                );
-            }
+            paint_border_rrect(out, rect, radius, band, color, curve);
+            paint_border_rrect(out, inset_rect(rect, inset), safe_radius(radius) - inset, band, color, curve);
         }
+        BorderStyle::Solid | BorderStyle::Double => paint_border_rrect(out, rect, radius, width, color, curve),
         BorderStyle::Dashed | BorderStyle::Dotted => {
             let half = width * 0.5;
-            let mw = (rect.width - width).max(0.0);
-            let mh = (rect.height - width).max(0.0);
-            if mw <= 0.0 || mh <= 0.0 {
-                paint_border_rrect(out, rect, radius, width, color, curve);
-                return;
+            let mid_rect = inset_rect(rect, half);
+            if !mid_rect.is_finite_non_empty() {
+                return paint_border_rrect(out, rect, radius, width, color, curve);
             }
-            let mid_rect = LayoutRect { x: rect.x + half, y: rect.y + half, width: mw, height: mh };
             let r = (safe_radius(radius) - half).max(0.0);
-            let perimeter = rrect_perimeter(mw, mh, r, curve);
+            let perimeter = rrect_perimeter(mid_rect.width, mid_rect.height, r, curve);
             write_rrect_element_open(out, mid_rect, r, curve);
             out.push_str(r#" fill="none""#);
             write_styled_stroke(out, color, width, style, perimeter, dash);
@@ -170,10 +152,7 @@ pub(crate) fn paint_focus_ring(
             let inset = if ring.inset { gap } else { -(gap + width) };
             paint_border_shape(buffers, rect, sh, width, inset, color.into());
         } else if ring.inset {
-            let inner = LayoutRect {
-                x: rect.x + gap, y: rect.y + gap,
-                width: rect.width - 2.0 * gap, height: rect.height - 2.0 * gap,
-            };
+            let inner = inset_rect(rect, gap);
             paint_border_rrect(&mut buffers.body, inner, (safe_radius(radius) - gap).max(0.0), width, color.into(), curve);
         } else if let Some(ob) = OutlineOuterBox::compute(rect.x, rect.y, rect.width, rect.height, radius, width, gap) {
             let outer = LayoutRect { x: ob.x, y: ob.y, width: ob.width, height: ob.height };

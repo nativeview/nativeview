@@ -108,13 +108,16 @@ mod native {
         group.finish();
     }
 
-    fn bench_cubic_pens(c: &mut Criterion) {
-        use super::border_support::{Case, cubic_ring, nested_rings};
-        let mut group = c.benchmark_group("svg_cubic_pens");
+    fn bench_path_pens(c: &mut Criterion) {
+        use super::border_support::{Case, cubic_ring, dense_pens, nested_rings};
+        let mut group = c.benchmark_group("svg_path_pens");
         let single = [256, 1024, 4094].map(|n| (n, n.to_string(), 160., cubic_ring(n, 0.5)));
-        let nested = [128, 256, 512].map(|n| (4 * n, format!("nested/{n}"), 1000., nested_rings(n)));
-        for (count, name, size, shape) in single.into_iter().chain(nested) {
-            let case = Case::shape(size, size, shape, [1., 1., 12., 1.]);
+        let nested = [128, 256, 512].map(|n| (4 * n, format!("nested/{n}"), 1000., nested_rings(n, true)));
+        let cubics = single.into_iter().chain(nested).map(|(count, name, size, shape)| {
+            (count, name, Case::shape(size, size, shape, [1., 1., 12., 1.]))
+        });
+        let dense = dense_pens().map(|(count, name, case)| (count, name.to_string(), case));
+        for (count, name, case) in cubics.chain(dense) {
             let (mut backend, store) = case.prepare(1.);
             let mut out = backend.export_svg(&store);
             group.throughput(criterion::Throughput::Elements(count as u64));
@@ -131,7 +134,7 @@ mod native {
         group.finish();
     }
 
-    criterion_group!(benches, bench_svg_export, bench_polygon_pens, bench_cubic_pens);
+    criterion_group!(benches, bench_svg_export, bench_polygon_pens, bench_path_pens);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

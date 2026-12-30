@@ -253,35 +253,10 @@ fn relative_circles_have_the_same_pen_as_an_exact_closure_at_every_origin() {
 #[test]
 #[ignore = "requires Node 22+ and Chrome or Chromium"]
 fn chrome_inward_pen_pixels() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
     let mut pairs = Vec::from(lobes());
     pairs.push(distant_circle());
     pairs.extend(banks());
-    let mut chrome = Command::new("node")
-        .arg("tests/border_support/chrome.mjs")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("start Chrome test");
-    let mut input = chrome.stdin.take().expect("SVG input");
-    for (i, shot) in pairs.iter().flatten().enumerate() {
-        if i > 0 {
-            input.write_all(&[0]).expect("delimiter");
-        }
-        input.write_all(shot.svg.as_bytes()).expect("SVG");
-    }
-    drop(input);
-    let output = chrome.wait_with_output().expect("Chrome pixels");
-    assert!(output.status.success());
-    let mut alpha = output.stdout.into_iter();
-    for shot in pairs.iter_mut().flatten() {
-        for pixel in shot.rgba.as_chunks_mut::<4>().0 {
-            pixel[3] = alpha.next().expect("missing Chrome pixel");
-        }
-    }
-    assert!(alpha.next().is_none());
+    border_support::chrome(pairs.iter_mut().flatten());
     check_pairs(&pairs[..4]);
     check_banks(&pairs[4..]);
 }

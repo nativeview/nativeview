@@ -29,6 +29,10 @@ pub(crate) fn paint_fill_rrect(
     body.push_str("/>");
 }
 
+pub(super) fn inset_rect(r: LayoutRect, d: f32) -> LayoutRect {
+    LayoutRect { x: r.x + d, y: r.y + d, width: r.width - 2. * d, height: r.height - 2. * d }
+}
+
 pub(crate) fn paint_border_rrect(
     body: &mut String,
     rect: LayoutRect,
@@ -40,21 +44,11 @@ pub(crate) fn paint_border_rrect(
     if !rect.is_finite_non_empty() || !width.is_finite() || width <= 0.0 || color.a == 0 {
         return;
     }
-    let outer_r = safe_radius(radius)
-        .min(rect.width * 0.5)
-        .min(rect.height * 0.5);
+    let outer_r = safe_radius(radius).min(rect.width.min(rect.height) * 0.5);
     if width * 2.0 >= rect.width.min(rect.height) {
-        write_rrect_element_open(body, rect, outer_r, curve);
-        write_fill_attrs(body, color);
-        body.push_str("/>");
-        return;
+        return paint_fill_rrect(body, rect, outer_r, color, curve);
     }
-    let inner = LayoutRect {
-        x: rect.x + width,
-        y: rect.y + width,
-        width: rect.width - width * 2.0,
-        height: rect.height - width * 2.0,
-    };
+    let inner = inset_rect(rect, width);
     let inner_r = (outer_r - width).max(0.0);
     body.push_str("<path d=\"");
     let mut first = true;

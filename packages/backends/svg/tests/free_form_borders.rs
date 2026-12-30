@@ -476,7 +476,7 @@ fn subpixel_pens_keep_the_entire_base() {
 #[test]
 fn nested_cubic_rings_keep_their_winding_and_reuse_the_first_export() {
     for count in [128, 256, 512] {
-        let case = Case::shape(1000., 1000., border_support::nested_rings(count), [1., 1., 12., 1.]);
+        let case = Case::shape(1000., 1000., border_support::nested_rings(count, true), [1., 1., 12., 1.]);
         let (mut backend, store) = case.prepare(1.);
         let start = std::time::Instant::now();
         let mut svg = backend.export_svg(&store);
@@ -535,5 +535,23 @@ fn nonfinite_widths_leave_no_trace_in_the_other_sides() {
     let reference = render(0.);
     for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         assert_eq!(difference(&render(invalid), &reference), 0);
+    }
+}
+
+#[test]
+fn dense_nonzero_exports_reuse_their_pens() {
+    use std::time::Instant;
+
+    for (_, name, case) in border_support::dense_pens() {
+        let (mut backend, store) = case.prepare(1.);
+        let start = Instant::now();
+        let mut svg = backend.export_svg(&store);
+        let cold = start.elapsed();
+        let first = svg.clone();
+        let start = Instant::now();
+        let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+        eprintln!("{name}: {} bytes, cold {cold:.3?}, warm {:.3?}, {} allocs", svg.len(), start.elapsed(), stats.allocs);
+        assert_eq!(stats.allocs, 0);
+        assert!(first == svg, "{name} changed after warming the cache");
     }
 }

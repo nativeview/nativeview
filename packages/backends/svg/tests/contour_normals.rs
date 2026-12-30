@@ -3,6 +3,8 @@
 
 mod border_support;
 mod parity_support;
+#[path = "border_support/crossings.rs"]
+mod crossings;
 
 use border_support::{Case, PAD, circle_path};
 use nativeview_engine::{PathVerb, emit_box_shape};
@@ -20,7 +22,7 @@ const BLOB: &str = "M40 20C90 -20 150 10 155 70C160 130 110 170 60 150C10 130 -1
 
 /// Independent Bernstein evaluation. Uniform sampling here avoids sharing the exporter's
 /// extrema, de Casteljau subdivision, intersection detection or normal classification.
-fn outline(shape: &BoxShape, size: f32, horizontal: bool) -> Vec<(Point, Point)> {
+fn outline(shape: &BoxShape, size: f32, horizontal: bool, samples: i32) -> Vec<(Point, Point)> {
     let point = |x: f32, y: f32| {
         if horizontal {
             (f64::from(y), f64::from(x))
@@ -53,8 +55,8 @@ fn outline(shape: &BoxShape, size: f32, horizontal: bool) -> Vec<(Point, Point)>
                 y,
             } => {
                 let (a, b, q) = (point(c1x, c1y), point(c2x, c2y), point(x, y));
-                for i in 1..=1024 {
-                    let t = f64::from(i) / 1024.;
+                for i in 1..=samples {
+                    let t = f64::from(i) / f64::from(samples);
                     let u = 1. - t;
                     let eval =
                         |p, a, b, q| u * u * u * p + 3. * u * t * (u * a + t * b) + t * t * t * q;
@@ -80,7 +82,7 @@ fn polygon(points: &[(f32, f32)], radius: f32) -> BoxShape {
 fn verify(name: &str, size: f32, shape: &BoxShape, widths: [f32; 4]) {
     let shot = Case::shape(size, size, shape.clone(), widths).shoot();
     let horizontal = widths[1].max(widths[3]) > widths[0].max(widths[2]);
-    let edges = outline(shape, size, horizontal);
+    let edges = outline(shape, size, horizontal, 1024);
     let filled = |w: i32| match shape.fill_rule() {
         ShapeFillRule::EvenOdd => w & 1 != 0,
         ShapeFillRule::NonZero => w != 0,
@@ -108,11 +110,11 @@ fn verify(name: &str, size: f32, shape: &BoxShape, widths: [f32; 4]) {
         let mut winding = 0;
         let mut bands = Vec::new();
         for &(y, delta) in &events {
-            let before = filled(winding);
+            let before = winding;
             winding += delta;
-            let right_below = (delta > 0) != horizontal;
-            let right_filled = if right_below { filled(winding) } else { before };
-            if right_filled == right_below {
+            // Each crossing points toward the filled interval. If both are filled,
+            // take the one covered by more layers, independent of path direction.
+            if filled(winding) && (!filled(before) || winding.abs() > before.abs()) {
                 if near > 0. { bands.push((y, y + near)); }
             } else if far > 0. {
                 bands.push((y - far, y));
@@ -246,9 +248,11 @@ fn pentagram_normals_follow_the_fill_rule() {
         (80. + 80. * s, 80. - 80. * c)
     });
     verify("star", 160., &polygon(&points, 0.), DOWN);
-    let points = points.map(|(x, y)| (DimCoord::px(x), DimCoord::px(y)));
+    let mut points = points.map(|(x, y)| (DimCoord::px(x), DimCoord::px(y)));
     for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
         verify("star", 160., &border_support::path(&points, rule), DOWN);
+        points.reverse();
+        verify("reversed star", 160., &border_support::path(&points, rule), DOWN);
     }
 }
 

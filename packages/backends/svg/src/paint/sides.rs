@@ -152,21 +152,33 @@ impl Edge {
         (self.b.0 - self.a.0) * self.normal.1 > (self.b.1 - self.a.1) * self.normal.0
     }
 
-    fn new(a: Point, b: Point, right: bool, first: bool) -> Self {
+    fn new(a: Point, b: Point, first: bool, paint: bool) -> Self {
         let (x, y) = (a.1 - b.1, b.0 - a.0);
-        let length = if right { x.hypot(y) } else { -x.hypot(y) };
-        Self { a, b, normal: (x / length, y / length), joint: None, first, paint: true, split: false }
+        let len = x.hypot(y);
+        Self { a, b, normal: (x / len, y / len), joint: None, first, paint, split: false }
     }
+
+    fn meet(&mut self, (x, y): Point) {
+        if x * (self.b.0 - self.a.0) + y * (self.b.1 - self.a.1) < 0. {
+            self.joint = Some((x, y));
+        }
+    }
+}
+
+fn inward((x, y): Point, right: bool) -> Point {
+    if right { (x, y) } else { (-x, -y) }
 }
 
 /// Strictly monotone polar angle through exactly one revolution proves that a polygon
 /// is simple. A pentagram has consistent turns too, but crosses the axis four times.
-fn polygon_facing(vertices: impl ExactSizeIterator<Item = Point> + Clone) -> Option<bool> {
-    let points = vertices.map(|(x, y)| (f64::from(x), f64::from(y)));
+fn polygon_facing(ring: &[Edge]) -> Option<bool> {
+    let last = ring.last()?;
+    if !last.paint || last.b != ring[0].a { return None; }
+    let points = ring.iter().map(|e| (f64::from(e.a.0), f64::from(e.a.1)));
     let (x, y) = points.clone().fold((0., 0.), |(x, y), (a, b)| (x + a, y + b));
     let n = points.len() as f64;
     let relative = |(a, b): (f64, f64)| (a - x / n, b - y / n);
-    let mut prev = relative(points.clone().last()?);
+    let mut prev = relative(points.clone().next_back()?);
     let (mut crossings, mut direction) = (0, None);
     for next in points.map(relative) {
         let cross = prev.0 * next.1 - prev.1 * next.0;
@@ -220,12 +232,13 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
     edges.reserve(src.len());
     // Emit in contour order. Reuse the adjacent face through ordinary vertices,
     // but re-probe after a cut and wherever another chord could touch the vertex.
-    let (mut cuts, mut facing) = (Vec::new(), None);
+    let (mut cuts, mut face) = (Vec::new(), None);
     for (i, edge) in src.iter().enumerate().filter(|(_, e)| e.paint) {
         let [x, y, u, v] = coords(edge);
         let (dx, dy) = (u - x, v - y);
-        if edge.first { facing = None; }
+        if edge.first { face = None; }
         cuts.clear();
+        let mut crossing = None;
         // Relative commands can revisit the same vertex a few ulps away. Expand
         // both candidate tests, never the actual intersections or winding ray.
         let pad = f64::from(roundoff(edge.a)).max(1e-3);
@@ -233,18 +246,21 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
         visit([l - pad, top - pad, r + pad, bottom + pad], &mut |j, [a, b, c, d]| {
             if i == j { return; }
             if j + 1 != i && a.min(c) <= x + pad && a.max(c) >= x - pad && b.min(d) <= y + pad && b.max(d) >= y - pad {
-                facing = None;
+                face = None;
             }
             let det = dx * (d - b) - dy * (c - a);
             let s = ((a - x) * dy - (b - y) * dx) / det;
             let t = ((a - x) * (d - b) - (b - y) * (c - a)) / det;
-            if (0.0..=1.0).contains(&s) && t > EPS && t < 1. - EPS { cuts.push(t); }
+            if !(0.0..=1.0).contains(&s) || !(0.0..1. - EPS).contains(&t) { return; }
+            let normal = src[j].paint.then_some(src[j].normal);
+            if t > EPS { cuts.push((t, normal)); }
+            else if s > 0. && s < 1. { crossing = normal; }
         });
-        cuts.sort_unstable_by(f64::total_cmp);
+        cuts.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
         let (mut prev, mut a) = (0., edge.a);
-        for t in cuts.iter().copied().chain([1.]) {
+        for (t, other) in cuts.iter().copied().chain([(1., None)]) {
             if t - prev <= EPS { continue; }
-            let right = *facing.get_or_insert_with(|| {
+            let winding = *face.get_or_insert_with(|| {
                 let mid = (t + prev) * 0.5;
                 let shift = (EPS / dx.hypot(dy)).min((t - prev) * 0.01);
                 let (px, py) = (x + mid * dx - shift * dy, y + mid * dy + shift * dx);
@@ -254,28 +270,35 @@ fn split_crossings(edges: &mut Vec<Edge>, rule: ShapeFillRule) {
                         winding += if r > l { 1 } else { -1 };
                     }
                 });
-                if rule == ShapeFillRule::EvenOdd { winding & 1 != 0 } else { winding != 0 }
+                winding
             });
-            let b = if t == 1. { edge.b } else { facing = None; ((x + t * dx) as f32, (y + t * dy) as f32) };
+            // The downward ray counts clockwise turns negatively. Where both
+            // faces are filled, point toward the larger absolute winding.
+            let right = if rule == ShapeFillRule::EvenOdd { winding & 1 != 0 } else { winding < 0 };
+            let b = if t == 1. { edge.b } else { face = None; ((x + t * dx) as f32, (y + t * dy) as f32) };
             if a != b {
-                edges.push(Edge { split: !cuts.is_empty(), ..Edge::new(a, b, right, edge.first && a == edge.a) });
+                let mut part = Edge { a, b, normal: inward(edge.normal, right), first: edge.first && a == edge.a, split: !cuts.is_empty(), ..*edge };
+                // The right and left windings are w and w + 1. At a zero exterior
+                // the other chord can form a reflex corner even across subpaths.
+                if let Some(n) = crossing && matches!(winding, -1 | 0) { part.meet(inward(n, right)); }
+                if a != edge.a && part.joint.is_none() && let Some(last) = edges.last_mut() && last.normal == part.normal {
+                    last.b = b;
+                } else {
+                    edges.push(part);
+                }
             }
-            (prev, a) = (t, b);
+            (prev, a, crossing) = (t, b, other);
         }
     }
 }
 
 fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>) {
-    let clockwise = match path.shape {
-        BoxShape::RoundedPolygon(v) => polygon_facing(v.iter().map(|p| (p.x.resolve(path.rect.width), p.y.resolve(path.rect.height)))),
-        BoxShape::Path(_) => None,
-        _ => Some(true),
-    };
+    let free = matches!(path.shape, BoxShape::RoundedPolygon(_) | BoxShape::Path(_));
     edges.clear();
     // A fill implicitly closes every open subpath. Only authored segments get pens.
     let (mut first, mut start, mut cur) = (true, (0., 0.), (0., 0.));
     let close = |edges: &mut Vec<Edge>, a, b| {
-        if clockwise.is_none() && a != b { edges.push(Edge { paint: false, ..Edge::new(a, b, true, false) }); }
+        if free && a != b { edges.push(Edge::new(a, b, false, false)); }
     };
     path.pieces(|verb, [_, _, _, b]| {
         if matches!(verb, PathVerb::MoveTo(..)) {
@@ -283,20 +306,25 @@ fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>) {
             (first, start, cur) = (true, b, b);
         } else {
             if (cur.0 - b.0).hypot(cur.1 - b.1) >= 1e-4 {
-                edges.push(Edge::new(cur, b, clockwise.unwrap_or(true), first));
+                edges.push(Edge::new(cur, b, first, true));
                 (first, cur) = (false, b);
             }
             if matches!(verb, PathVerb::Close) { first = true; }
         }
     });
     close(edges, cur, start);
-    // Every right face of simple clockwise contours has nonzero winding,
-    // even where such contours overlap. No crossing can change that verdict.
-    let rule = path.shape.fill_rule();
-    let all_right = || rule == ShapeFillRule::NonZero && edges.chunk_by(|_, e| !e.first).all(|ring| {
-        ring.last().is_some_and(|e| e.paint && e.b == ring[0].a) && polygon_facing(ring.iter().map(|e| e.a)) == Some(true)
-    });
-    if clockwise.is_none() && !all_right() { split_crossings(edges, rule); }
+    // Overlapping simple rings of one orientation agree on the inward
+    // side everywhere under nonzero fill. Even-odd only admits a single ring.
+    if free {
+        let rule = path.shape.fill_rule();
+        let mut direction = None;
+        let simple = edges.chunk_by(|_, e| !e.first).all(|ring| {
+            let Some(right) = polygon_facing(ring) else { return false };
+            direction.replace(right).is_none_or(|old| old == right && rule == ShapeFillRule::NonZero)
+        });
+        if !simple { split_crossings(edges, rule); }
+        else if direction == Some(false) { for edge in &mut *edges { edge.normal = inward(edge.normal, false); } }
+    }
     // A concave corner needs a round joint using both adjacent widths.
     let mut head = 0;
     for i in 0..edges.len() {
@@ -304,11 +332,7 @@ fn classify_edges(edges: &mut Vec<Edge>, path: Contour<'_>) {
         if e.first { head = i; }
         let j = if i + 1 == edges.len() || edges[i + 1].first { head } else { i + 1 };
         let next = &mut edges[j];
-        let (dx, dy) = (next.b.0 - next.a.0, next.b.1 - next.a.1);
-        let (x, y) = e.normal;
-        if e.b == next.a && e.right() == next.right() && x * dx + y * dy < 0. {
-            next.joint = Some(e.normal);
-        }
+        if e.b == next.a && e.normal != next.normal && e.right() == next.right() { next.meet(e.normal); }
     }
 }
 
@@ -325,6 +349,17 @@ fn radii([t, r, b, l]: [f32; 4], (x, y): Point) -> Point {
     (side(x, l, r), side(y, t, b))
 }
 
+// Use the writer's thousandth-pixel grid. Integer deltas between rounded
+// endpoints preserve the original corners without accumulating rounding error.
+fn grid(v: f32) -> i64 { (f64::from(sanitize_coord(v)) * 1000.).round() as i64 }
+
+fn pen_point(out: &mut String, op: char, x: i64, y: i64) {
+    out.push(op);
+    nativeview_abi::num::write_i64(out, x);
+    if y >= 0 { out.push(' '); }
+    nativeview_abi::num::write_i64(out, y);
+}
+
 /// Only the inward sector bridges a reflex corner. Split at quadrant
 /// boundaries because each quadrant may have different elliptical radii.
 fn join(out: &mut String, p: Point, a: Point, b: Point, widths: [f32; 4]) {
@@ -338,15 +373,11 @@ fn join(out: &mut String, p: Point, a: Point, b: Point, widths: [f32; 4]) {
     let pen = radii(widths, (a.0 + b.0, a.1 + b.1));
     if pen.0.min(pen.1) == 0. { return; }
     let ((x, y), (u, v)) = (offset(a, pen), offset(b, pen));
-    out.push('M');
-    write_pair(out, p.0, p.1);
-    out.push('L');
-    write_pair(out, p.0 + x, p.1 + y);
-    out.push('A');
-    write_pair(out, pen.0, pen.1);
-    out.push_str(" 0 0 1 ");
-    write_pair(out, p.0 + u, p.1 + v);
-    out.push('Z');
+    pen_point(out, 'M', grid(p.0), grid(p.1));
+    pen_point(out, 'L', grid(p.0 + x), grid(p.1 + y));
+    pen_point(out, 'A', grid(pen.0), grid(pen.1));
+    out.push_str(" 0 0 1");
+    pen_point(out, ' ', grid(p.0 + u), grid(p.1 + v));
 }
 
 /// Wind every strip and join the same way, so one nonzero fill unites them.
@@ -364,11 +395,12 @@ fn sweep(out: &mut String, e: &Edge, widths: [f32; 4], coverage: f32) {
     let aa = if coverage > 0. || e.split { coverage } else { 0.25 };
     let scale = -aa / d.0.hypot(d.1);
     let outer = (d.0 * scale, d.1 * scale);
-    for (op, p, v) in [('M', a, outer), ('L', b, outer), ('L', b, d), ('L', a, d)] {
-        out.push(op);
-        write_pair(out, p.0 + v.0, p.1 + v.1);
+    let mut last = (0, 0);
+    for (op, p, v) in [('M', a, outer), ('l', b, outer), ('l', b, d), ('l', a, d)] {
+        let q = (grid(p.0 + v.0), grid(p.1 + v.1));
+        pen_point(out, op, q.0 - last.0, q.1 - last.1);
+        last = q;
     }
-    out.push('Z');
 }
 
 fn intern_pen_mask(
@@ -378,7 +410,7 @@ fn intern_pen_mask(
     b: LayoutRect,
     widths: [f32; 4],
 ) -> DefId {
-    let widths = widths.map(|w| ((f64::from(sanitize_coord(w)) * 1000.).round() / 1000.) as f32);
+    let widths = widths.map(|w| (grid(w) as f64 / 1000.) as f32);
     let edges = if let Some(slot) = path.facing() {
         slot.get_or_init(|| {
             let mut edges = Vec::new();
@@ -392,7 +424,7 @@ fn intern_pen_mask(
     defs.intern(DefKind::Mask, "<mask", |out| {
         out.push_str(" maskUnits=\"userSpaceOnUse\"");
         write_rect_attrs(out, expanded(b, 1.0));
-        out.push_str("><path fill=\"#fff\" d=\"");
+        out.push_str("><path fill=\"#fff\" transform=\"scale(.001)\" d=\"");
         let coverage = widths.into_iter().fold(0.75, f32::min);
         for edge in edges { sweep(out, edge, widths, coverage); }
         out.push_str("\"/></mask>");

@@ -204,14 +204,67 @@ pub(crate) fn cubic_ring(count: usize, radius: f32) -> BoxShape {
 }
 
 /// Four cubics per contour, 512 contours still below the engine's command cap.
-pub(crate) fn nested_rings(count: usize) -> BoxShape {
+pub(crate) fn nested_rings(count: usize, clockwise: bool) -> BoxShape {
     use std::fmt::Write;
     let mut path = String::new();
     for i in 1..=count {
-        let r = 500. * i as f32 / count as f32;
+        let r = 500. * i as f64 / count as f64;
         let k = r * 0.5523;
         let (l, h, a, b) = (500. - r, 500. + r, 500. - k, 500. + k);
-        write!(path, "M500 {l}C{b} {l} {h} {a} {h} 500C{h} {b} {b} {h} 500 {h}C{a} {h} {l} {b} {l} 500C{l} {a} {a} {l} 500 {l}Z").expect("write path");
+        let (x, y, u, v) = if clockwise { (l, h, a, b) } else { (h, l, b, a) };
+        write!(path, "M500 {l}C{v} {l} {y} {a} {y} 500C{y} {b} {v} {h} 500 {h}C{u} {h} {x} {b} {x} 500C{x} {a} {u} {l} 500 {l}Z").expect("write path");
     }
     BoxShape::from_svg_path(&path)
+}
+
+fn chord_star(n: usize) -> BoxShape {
+    let points: Vec<_> = (0..n).map(|i| {
+        let angle = std::f64::consts::TAU * i as f64 * (n / 2) as f64 / n as f64;
+        let at = |v: f64| DimCoord::px(((500. + 499. * v) * 1000.).round() as f32 / 1000.);
+        (at(angle.cos()), at(angle.sin()))
+    }).collect();
+    path(&points, ShapeFillRule::NonZero)
+}
+
+pub(crate) fn dense_pens() -> [(usize, &'static str, Case); 3] {
+    [
+        (512, "128 CW", nested_rings(128, true)),
+        (512, "128 CCW", nested_rings(128, false)),
+        (201, "201 chords", chord_star(201)),
+    ].map(|(count, name, shape)| {
+        let mut case = Case::shape(1000., 1000., shape, [1., 24., 2., 3.]);
+        case.origin = (0., 0.);
+        (count, name, case)
+    })
+}
+
+/// Send the same documents to the browser and replace the resvg alpha samples.
+pub(crate) fn chrome<'a>(shots: impl Iterator<Item = &'a mut Shot>) {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let shots: Vec<_> = shots.collect();
+    let mut chrome = Command::new("node")
+        .arg("tests/border_support/chrome.mjs")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("start Chrome test");
+    let mut input = chrome.stdin.take().expect("SVG input");
+    for (i, shot) in shots.iter().enumerate() {
+        if i > 0 {
+            input.write_all(&[0]).expect("delimiter");
+        }
+        input.write_all(shot.svg.as_bytes()).expect("SVG");
+    }
+    drop(input);
+    let output = chrome.wait_with_output().expect("Chrome pixels");
+    assert!(output.status.success());
+    let mut alpha = output.stdout.into_iter();
+    for shot in shots {
+        for pixel in shot.rgba.as_chunks_mut::<4>().0 {
+            pixel[3] = alpha.next().expect("missing Chrome pixel");
+        }
+    }
+    assert!(alpha.next().is_none());
 }
