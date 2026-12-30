@@ -161,3 +161,102 @@ fn the_lift_can_be_the_only_later_timestamp_for_an_entire_flick() {
         }
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Stamp {
+    Start,
+    End,
+}
+
+/// Vary the last lift independently of the position on the final move.
+/// A large viewport keeps every trace below the distance threshold, and the
+/// slowest trace still crosses the horizontal lock.
+fn grouped_lift(
+    rtl: bool, stamp: Stamp, group: usize, speed: u32, lift_us: u64, step: f32,
+) -> EdgeSwipeOutcome {
+    let x = |dx: f32| if rtl { 2044. - dx } else { 4. + dx };
+    let mut g = InteractiveBackGesture::new(EdgeSwipeConfig::new().rtl(rtl));
+    g.pointer_down(1, x(0.), 0., 2048., 0, true);
+    for i in 1usize..=160 {
+        let bucket = match stamp {
+            Stamp::Start => i / group,
+            Stamp::End => i.div_ceil(group),
+        };
+        let us = (bucket * group) as u64 * 1000;
+        g.pointer_move(1, x((i as u32 * speed) as f32 / 1000.), 0., us);
+    }
+    assert!(g.is_dragging());
+    g.pointer_up(1, x((160 * speed) as f32 / 1000. + step), 0., 160_000 + lift_us)
+}
+
+fn check_lifts(speeds: &[u32], steps: &[f32], expected: EdgeSwipeOutcome) {
+    let mut errors = 0;
+    let mut total = 0;
+    let mut first = None;
+    for rtl in [false, true] {
+        for stamp in [Stamp::Start, Stamp::End] {
+            for group in [1, 2, 4, 8, 16] {
+                for &speed in speeds {
+                    for us in [0, 1, 125, 500, 1000, 2000, 4000, 7999, 8000, 16000] {
+                        for &step in steps {
+                            total += 1;
+                            if grouped_lift(rtl, stamp, group, speed, us, step) != expected {
+                                errors += 1;
+                                first.get_or_insert((rtl, stamp, group, speed, us, step));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(errors, 0, "of {total} lifts, first {first:?}");
+}
+
+#[test]
+fn tiny_lift_adjustments_do_not_turn_slow_drags_into_flicks() {
+    check_lifts(&[60, 100, 150, 200, 300, 400], &[0., 0.01, 0.10, 0.25, 0.5], EdgeSwipeOutcome::Cancelled);
+}
+
+#[test]
+fn tiny_lift_adjustments_preserve_measured_forward_flicks() {
+    check_lifts(&[500, 700, 1000, 1500, 2000, 3000, 4000], &[0., 0.01, 0.10, 0.25, 0.5], EdgeSwipeOutcome::Committed);
+}
+
+#[test]
+fn a_reversing_lift_cancels_even_the_fastest_flick() {
+    check_lifts(&[500, 700, 1000, 1500, 2000, 3000, 4000], &[-0.1, -1., -4., -8.], EdgeSwipeOutcome::Cancelled);
+}
+
+#[test]
+fn without_any_elapsed_time_only_distance_can_commit() {
+    for travel in [20., 100., 160.] {
+        let mut g = InteractiveBackGesture::default();
+        g.pointer_down(1, 4., 0., 400., 0, true);
+        g.pointer_move(1, 4. + travel, 0., 0);
+        let release = g.pointer_up(1, 4. + travel, 0., 0);
+        assert_eq!(release == EdgeSwipeOutcome::Committed, travel >= 140.);
+    }
+}
+
+#[test]
+fn one_end_stamped_group_can_be_the_whole_swipe() {
+    for rtl in [false, true] {
+        let x = |dx: f32| if rtl { 396. - dx } else { 4. + dx };
+        for speed in [300, 400, 500, 700, 1000, 2000, 4000] {
+            for reverse in [false, true] {
+                let mut g = InteractiveBackGesture::new(EdgeSwipeConfig::new().rtl(rtl));
+                g.pointer_down(1, x(0.), 0., 400., 0, true);
+                for i in 1..=16 {
+                    g.pointer_move(1, x((i * 2 * speed) as f32 / 1000.), 0., 32_000);
+                }
+                let end = x((32 * speed) as f32 / 1000. + if reverse { -1. } else { 0.01 });
+                let release = g.pointer_up(1, end, 0., 32_001);
+                assert_eq!(
+                    release == EdgeSwipeOutcome::Committed, speed >= 500 && !reverse,
+                    "rtl={rtl} speed={speed} reverse={reverse}"
+                );
+            }
+        }
+    }
+}

@@ -101,15 +101,17 @@ impl PageSwipe {
 
     /// Update the position. Returns true only for captured horizontal motion.
     pub fn drag(&mut self, id: u32, x: f32, y: f32, us: u64) -> bool {
+        matches!(
+            self.drag.move_ptr(self.config, id, x, y, us),
+            EdgeSwipeOutcome::Updated(_)
+        ) && self.follow(x)
+    }
+
+    fn follow(&mut self, x: f32) -> bool {
         let delta = (x - self.drag.start_x) * self.direction();
         let width = self.drag.span;
         let raw = self.origin + delta / width;
-        if !raw.is_finite()
-            || !matches!(
-                self.drag.move_ptr(self.config, id, x, y, us),
-                EdgeSwipeOutcome::Updated(_)
-            )
-        {
+        if !raw.is_finite() {
             return false;
         }
         // One gesture can reveal exactly one neighbor on either side.
@@ -127,10 +129,11 @@ impl PageSwipe {
         if !self.owns(id) {
             return None;
         }
-        if !self.dragging() || !self.drag(id, x, y, us) {
+        if !self.dragging() || !y.is_finite() || !self.follow(x) {
             self.cancel(id);
             return None;
         }
+        self.drag.lift(x, y, us);
         let width = self.drag.span;
         let spec = DecaySpec::apple();
         let velocity = (self.direction() * self.drag.velocity_dp_s())

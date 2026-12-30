@@ -1,7 +1,7 @@
 //! A docked or interactive navigation panel with one guarded dismissal path.
 
 use nativeview_reactive::{
-    LocalSignal, Memo, Signal, create_child_scope, create_effect, current_scope_id, in_scope,
+    LocalSignal, Memo, ScopeId, Signal, create_child_scope, create_effect, current_scope_id, in_scope,
     provide_context, try_use_context,
 };
 use nativeview_style::TypedStyle;
@@ -195,6 +195,7 @@ impl DrawerNavigator {
 }
 
 struct Panel {
+    scope: ScopeId,
     guards: LeaveGuards,
     geometry: Memo<DrawerGeometry>,
     view: AnyView,
@@ -202,18 +203,16 @@ struct Panel {
 
 impl View for Panel {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        if let Some(scope) = create_child_scope(current_scope_id()) {
-            in_scope(scope, || {
-                provide_context(self.guards);
-                let geometry = self.geometry;
-                SafeArea::new()
-                    // The page is at its other side.
-                    .edges(move || SafeAreaEdges::ALL.without(side(geometry.with(|at| at.right))))
-                    .nv_style(TypedStyle::new().flex(1.))
-                    .child(self.view)
-                    .mount(cx, target);
-            });
-        }
+        in_scope(self.scope, || {
+            provide_context(self.guards);
+            let geometry = self.geometry;
+            SafeArea::new()
+                // The page is at its other side.
+                .edges(move || SafeAreaEdges::ALL.without(side(geometry.with(|at| at.right))))
+                .nv_style(TypedStyle::new().flex(1.))
+                .child(self.view)
+                .mount(cx, target);
+        });
     }
 }
 
@@ -285,7 +284,8 @@ impl View for DrawerNavigator {
                         motion.reset(usize::from(drawer.is_open()));
                     }
                 });
-            let close_keys = super::BackLayers::for_surface(cx).listener(drawer);
+            let Some(panel_scope) = create_child_scope(scope) else { return };
+            let close_keys = super::BackLayers::for_surface(cx).listener(drawer, panel_scope);
             let root = motion.bind(
                 root,
                 move |x| drawer.activation_span(x),
@@ -366,6 +366,7 @@ impl View for DrawerNavigator {
                     }
                 })
                 .child(Panel {
+                    scope: panel_scope,
                     guards,
                     geometry,
                     view: self.panel,

@@ -430,7 +430,7 @@ impl InteractiveBackGesture {
             } else {
                 x - self.start_x
             };
-            self.update_velocity(x, timestamp_us);
+            self.velocity.lift(x, timestamp_us, self.config.rtl);
             if self.viewport_width > 0.0 {
                 self.progress = clamp_unit(self.initial_progress + dx_toward_pop / self.viewport_width);
             }

@@ -55,7 +55,7 @@ impl Handlers {
         self, scope: ScopeId, store: &NodeStore, viewport: NodeId,
     ) -> bool {
         self.layers.with(|layers| {
-            layers.allows(scope, None) && !layers.overlays(store).blocks(viewport, false)
+            layers.allows_pointer(scope) && !layers.overlays(store).blocks_pointer(viewport)
         })
     }
 
@@ -63,8 +63,8 @@ impl Handlers {
         let layers = self.layers.try_read().ok()?;
         self.targets.try_with(|targets| {
             targets.iter().rev().copied().find(|t| {
-                t.available() && layers.allows(t.gesture.scope, t.owner)
-                    && t.gesture.tracking.try_with(|state| !state.covered).unwrap_or(false)
+                t.available() && layers.allows_back(t.gesture.scope, t.owner)
+                    && t.gesture.tracking.try_with(|state| !state.back_blocked).unwrap_or(false)
             })
         }).ok().flatten()
     }
@@ -78,12 +78,12 @@ impl Handlers {
             for target in targets {
                 let gesture = target.gesture;
                 let covered = gesture.tracking.try_write(|state| {
-                    state.covered = overlays.blocks(state.viewport, false);
-                    state.covered
+                    state.back_blocked = overlays.blocks_back(state.viewport);
+                    overlays.blocks_pointer(state.viewport)
                 });
                 // Losing the page to a new overlay ends the whole contact,
                 // even if the overlay disappears again before the lift.
-                if (covered.unwrap_or(false) || !layers.allows(gesture.scope, None))
+                if (covered.unwrap_or(false) || !layers.allows_pointer(gesture.scope))
                     && gesture.dragging().is_some()
                 {
                     gesture.reset();

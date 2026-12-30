@@ -3,7 +3,7 @@ use super::*;
 use nativeview_tables::tables::{AriaRole, Overlay, OverlayFlags, OverlayLayer};
 use nativeview_view::{AriaProps, ErrorBoundary};
 
-fn overlay(layer: OverlayLayer, role: AriaRole) -> Node {
+pub(super) fn overlay(layer: OverlayLayer, role: AriaRole) -> Node {
     Node::new()
         .aria(AriaProps::new().role(role))
         .with(table_fn(move |tx, node| {
@@ -13,7 +13,7 @@ fn overlay(layer: OverlayLayer, role: AriaRole) -> Node {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Input {
+pub(super) enum Input {
     Finger,
     Predictive,
     Key,
@@ -108,9 +108,8 @@ fn passive_overlays_do_not_claim_the_page_gesture() {
         h.swipe([6., 80., 206.], 200.);
         assert_eq!(screen.backs.get(), 1, "{layer:?}");
         let g = screen.gesture();
-        g.apply_external_progress(0.25, true);
-        assert!(g.is_active());
-        g.cancel();
+        assert_eq!(g.apply_external_progress(0.25, true), EdgeSwipeOutcome::Ignored);
+        assert!(!g.is_active());
     }
 }
 

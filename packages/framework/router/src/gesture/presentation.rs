@@ -93,10 +93,20 @@ impl PresentationDrag {
         self.velocity.speed
     }
 
-    pub(crate) fn update_velocity(&mut self, x: f32, y: f32, ts_us: u64) {
+    fn axis_position(&self, x: f32, y: f32) -> (f32, bool) {
         let flipped = matches!(self.axis, Some(DragAxis::DrawerLeading { rtl: false }));
         let pos = if self.axis == Some(DragAxis::SheetDown) { y } else { x };
+        (pos, flipped)
+    }
+
+    pub(crate) fn update_velocity(&mut self, x: f32, y: f32, ts_us: u64) {
+        let (pos, flipped) = self.axis_position(x, y);
         self.velocity.sample(pos, ts_us, flipped);
+    }
+
+    pub(super) fn lift(&mut self, x: f32, y: f32, ts_us: u64) {
+        let (pos, flipped) = self.axis_position(x, y);
+        self.velocity.lift(pos, ts_us, flipped);
     }
 
     pub(crate) fn move_ptr(
@@ -155,7 +165,7 @@ impl PresentationDrag {
             return EdgeSwipeOutcome::Ignored;
         }
         let p = if x.is_finite() && y.is_finite() {
-            self.update_velocity(x, y, ts_us);
+            self.lift(x, y, ts_us);
             clamp_unit(self.delta_along(x, y).0 / self.span)
         } else {
             let delta = match axis {
