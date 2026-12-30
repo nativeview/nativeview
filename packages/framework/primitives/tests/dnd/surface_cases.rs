@@ -109,7 +109,7 @@ fn headless_surface_dispatches_layout_pointer_keyboard_and_scoped_click_suppress
     let store = surface.store();
     let has_live = store.live_nodes().any(|n| {
         store.try_row::<Accessibility>(n).is_some_and(|a| {
-            a.role() == Some(AriaRole::Status) && a.live() == Some(AriaLive::Assertive)
+            a.role() == Some(AriaRole::Alert) && a.live() == Some(AriaLive::Assertive)
         })
     });
     assert!(has_live, "dnd::Root must mount an assertive ARIA live region");
