@@ -2,7 +2,7 @@
 //! keyframe animation parsers.
 
 use crate::classes::layout::parse_size_value;
-use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
+use crate::classes::parse_util::{decode_tailwind_underscores, parse_angle_deg, parse_strict_non_neg_f32};
 use crate::classes::utility::{
     AnimationPreset, Axis2D, CursorValue, EasingKind, OverflowKind, OverscrollKind,
     ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ScrollbarsKind,
@@ -435,45 +435,6 @@ fn parse_scale_factor(
     Err(StyleSyntaxError::new(
         span,
         format!("invalid scale value `{rest}` in `{full}`"),
-    ))
-}
-
-fn parse_angle_deg(
-    rest: &str,
-    negative: bool,
-    kind: &str,
-    full: &str,
-    span: ByteSpan,
-) -> Result<f32, StyleSyntaxError> {
-    if let Some(inner) = rest.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let t = inner.trim();
-        let deg = if let Some(n) = t.strip_suffix("deg") {
-            n.parse::<f32>().ok()
-        } else if let Some(n) = t.strip_suffix("turn") {
-            n.parse::<f32>().ok().map(|v| v * 360.0)
-        } else if let Some(n) = t.strip_suffix("grad") {
-            n.parse::<f32>().ok().map(|v| v * 0.9)
-        } else if let Some(n) = t.strip_suffix("rad") {
-            n.parse::<f32>().ok().map(f32::to_degrees)
-        } else {
-            t.parse::<f32>().ok()
-        };
-        if let Some(d) = deg
-            && d.is_finite()
-        {
-            return Ok(if negative { -d } else { d });
-        }
-        return Err(StyleSyntaxError::new(
-            span,
-            format!("invalid arbitrary {kind} `[{inner}]` in `{full}`"),
-        ));
-    }
-    if let Some(d) = parse_strict_non_neg_f32(rest) {
-        return Ok(if negative { -d } else { d });
-    }
-    Err(StyleSyntaxError::new(
-        span,
-        format!("invalid {kind} `{rest}` in `{full}`"),
     ))
 }
 

@@ -30,7 +30,6 @@ type KitchenSinkWebApp = nativeview_backend_web_runtime::ReactiveWebApp<module::
 /// Optional Kitchen Sink demo extension methods on [`WebAppSession`] (`feature = "app-kitchen-sink"`).
 pub trait KitchenSinkWebAppSessionExt: Sized {
     fn new_kitchen_sink(sid: SurfaceId, b: WebBackend, vp: Viewport) -> Self;
-    fn new_kitchen_sink_with_state(sid: SurfaceId, b: WebBackend, vp: Viewport, s: Option<&[u8]>) -> (Self, bool);
     #[cfg(target_arch = "wasm32")]
     fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink_app::KitchenSinkState) -> bool) -> Result<bool, nativeview_engine::BackendError>;
     #[cfg(test)]
@@ -39,7 +38,6 @@ pub trait KitchenSinkWebAppSessionExt: Sized {
 
 impl KitchenSinkWebAppSessionExt for WebAppSession {
     fn new_kitchen_sink(sid: SurfaceId, b: WebBackend, vp: Viewport) -> Self { new_session_with_state(sid, b, vp, None).0 }
-    fn new_kitchen_sink_with_state(sid: SurfaceId, b: WebBackend, vp: Viewport, s: Option<&[u8]>) -> (Self, bool) { new_session_with_state(sid, b, vp, s) }
     #[cfg(target_arch = "wasm32")]
     fn update_kitchen_sink_state(&mut self, f: impl FnOnce(&mut nativeview_example_kitchen_sink_app::KitchenSinkState) -> bool) -> Result<bool, nativeview_engine::BackendError> {
         let Some(ks) = self.app_mut().as_any_mut().downcast_mut::<KitchenSinkWebApp>() else { return Ok(false); };
@@ -113,6 +111,5 @@ pub fn descriptor() -> WebAppDescriptor {
 
 #[cfg(target_arch = "wasm32")]
 crate::apps::export_wasm_app_aliases!(
-    "kitchen-sink", start_kitchen_sink_app, start_kitchen_sink_app_on_surface,
-    hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface, render_kitchen_sink_ssr_bundle
+    "kitchen-sink", start_kitchen_sink_app, start_kitchen_sink_app_on_surface
 );

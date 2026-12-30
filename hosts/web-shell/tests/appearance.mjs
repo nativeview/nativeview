@@ -1,6 +1,6 @@
 // Run with `node hosts/web-shell/tests/appearance.mjs` after building the dev bundle.
 import assert from "node:assert/strict";
-import { collectPageErrors, navigateAndWait, pollUntil } from "../../../scripts/e2e/chrome_cdp.mjs";
+import { collectPageErrors, navigateAndWait, pollUntil, waitForEvent } from "../../../scripts/e2e/chrome_cdp.mjs";
 import { connectFirstPage, evalJs, findChromeBinary, launchHeadlessChrome, startStaticServer, stopChrome } from "../e2e/cdp.mjs";
 import { WEB_SHELL_DIR, clickElement, pressKey, waitForCondition } from "../e2e/helpers.mjs";
 import { capturePng, findByTestId, setViewport } from "../e2e/kitchen_sink/helpers.mjs";
@@ -11,6 +11,10 @@ let cdp;
 
 const read = (fn) => evalJs(cdp, `(${fn})()`);
 const capture = (name) => capturePng(cdp, process.env.NV_KS_QA_DIR, name);
+
+// Theme commits suppress transitions for a paint regardless of the motion preference.
+const afterThemePaint = () => waitForCondition(cdp, "theme commit painted",
+  () => !document.querySelector(".nv-no-transition"));
 
 async function media(scheme, reduced = false, contrast = false, forced = false) {
   await cdp.send("Emulation.setEmulatedMedia", {
@@ -23,11 +27,48 @@ async function media(scheme, reduced = false, contrast = false, forced = false) 
   });
   // Let both the media listeners and the system-env microtask deliver their updates.
   await read(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))));
+  await afterThemePaint();
 }
 
 async function mount(app) {
   await navigateAndWait(cdp, `http://127.0.0.1:${port}/?bundle=dev&reset=1&ws=off&app=${app}`);
   await waitForCondition(cdp, "shell mounted", () => Boolean(window.__nvController));
+  await afterThemePaint();
+}
+
+const topbar = () => read(() => getComputedStyle(document.querySelector(".topbar")).backgroundColor);
+const setTheme = value => evalJs(cdp, `window.__nvController.set_prop("theme", ${JSON.stringify(value)})`);
+
+async function checkReload() {
+  await media("dark", true);
+  await mount("kitchen-sink");
+  const dark = await topbar();
+  const surface = () => read(() => getComputedStyle(document.querySelector("[data-testid=kitchen-sink-root]")).backgroundColor);
+  const darkSurface = await surface();
+  for (const id of ["ks-workbench-toggle", "ks-theme-mode-light", "ks-workbench-toggle"]) {
+    await clickElement(cdp, findByTestId(id), id);
+  }
+  const light = await topbar();
+  const lightSurface = await surface();
+  assert.notEqual(light, dark);
+  assert.notEqual(lightSurface, darkSurface);
+  assert.equal(await read(() => window.__nvController.save_snapshot_now()), true);
+  await read(() => {
+    const url = new URL(location.href);
+    url.searchParams.delete("reset");
+    history.replaceState(null, "", url);
+  });
+  const loaded = waitForEvent(cdp, "Page.loadEventFired");
+  await cdp.send("Page.reload");
+  await loaded.promise;
+  await waitForCondition(cdp, "Kitchen Sink restored", () => window.__nvController?.restored_from_snapshot());
+  assert.equal(await surface(), lightSurface, "Workbench Light must persist on a dark OS");
+  assert.equal(await topbar(), light, "reloading overwrote the Workbench Light top bar");
+  await capture("workbench-light-reloaded");
+  assert.equal(await read(() => {
+    const app = JSON.parse(window.__nvWasmMod.registered_web_apps()).find(a => a.slug === "kitchen-sink");
+    return Number(document.getElementById("app").dataset.nvSchema) === app.schemaVersion;
+  }), true, "the shell manifest must use the runtime snapshot schema");
 }
 
 async function checkStudio() {
@@ -41,6 +82,17 @@ async function checkStudio() {
     assert.deepEqual(await polarity(), initial, `Studio lost its light pin on OS ${os}`);
   }
   await capture("studio-pinned");
+  const light = await topbar();
+  assert.equal(await setTheme("auto"), true);
+  assert.ok((await polarity()).includes("Dark |"), "Studio did not release its URL pin");
+  assert.notEqual(await topbar(), light);
+  await media("light");
+  assert.deepEqual(await polarity(), initial);
+  assert.equal(await topbar(), light);
+  assert.equal(await setTheme("dark"), true);
+  assert.ok((await polarity()).includes("Dark |"));
+  assert.equal(await setTheme("system"), true);
+  assert.deepEqual(await polarity(), initial);
 }
 
 async function checkKitchenSink() {
@@ -64,9 +116,12 @@ async function checkKitchenSink() {
       ]])),
     };
   });
+  const darkBar = await topbar();
   const dark = await colors();
   await media("light");
   const light = await colors();
+  const lightBar = await topbar();
+  assert.notEqual(lightBar, darkBar, "the top bar must follow a live OS change");
   assert.notEqual(light.surface, dark.surface);
   for (const [id, pair] of Object.entries(light.text)) {
     assert.notEqual(pair[0], dark.text[id][0], id);
@@ -77,11 +132,22 @@ async function checkKitchenSink() {
   await media("light", true, true);
   const contrast = await colors();
   assert.notEqual(contrast.title, light.title);
-  assert.ok(light.transitions.some(ms => ms > 0) && contrast.transitions.every(ms => ms === 0));
+  assert.ok(light.transitions.some(seconds => seconds > 0), "normal motion needs a color transition");
+  assert.ok(contrast.transitions.every(seconds => seconds === 0), "reduced motion must disable transitions");
   for (const [id, pair] of Object.entries(contrast.text)) assert.notEqual(pair[0], light.text[id][0], id);
   await capture("samples-contrast");
   await media("dark");
   assert.deepEqual(await colors(), dark, "return to dark");
+  assert.equal(await topbar(), darkBar);
+  await mount("kitchen-sink&theme=light");
+  assert.equal(await topbar(), lightBar);
+  assert.equal(await setTheme("system"), true);
+  assert.equal(await topbar(), darkBar);
+  assert.equal((await colors()).surface, dark.surface);
+  await media("light");
+  assert.equal(await topbar(), lightBar);
+  await media("dark");
+  assert.equal(await topbar(), darkBar);
   console.log("Kitchen Sink", [dark, light, contrast].map(({ surface, title, transitions, text }) =>
     ({ surface, title, transitions, oldstyle: text["ks-type-oldstyle"] })));
 }
@@ -127,7 +193,23 @@ async function checkShell() {
   assert.equal(active.id, "tab-kitchen-sink");
   assert.equal(active.border, "solid");
   assert.notEqual(active.fill, active.color);
-  console.log("Forced colors", active);
+  const sidebar = await read(() => {
+    const rows = [...document.querySelectorAll('#app [data-testid^="ks-nav-"][role=button]')];
+    const current = rows.filter(el => el.getAttribute("aria-current") === "page");
+    const style = getComputedStyle(current[0]);
+    const other = getComputedStyle(rows.find(el => el !== current[0]));
+    return {
+      count: current.length, id: current[0].dataset.testid, border: style.borderTopStyle,
+      width: parseFloat(style.borderTopWidth), otherWidth: parseFloat(other.borderTopWidth),
+      color: style.borderTopColor, background: style.backgroundColor,
+    };
+  });
+  assert.equal(sidebar.count, 1);
+  assert.equal(sidebar.id, "ks-nav-overview");
+  assert.equal(sidebar.border, "solid");
+  assert.ok(sidebar.width > sidebar.otherWidth);
+  assert.notEqual(sidebar.color, sidebar.background);
+  console.log("Forced colors", active, sidebar);
   await capture("forced");
   await media("light", true);
   await read(() => document.querySelector("#tab-studio").focus());
@@ -179,6 +261,32 @@ async function checkLargeText() {
   }
 }
 
+async function checkDock() {
+  await setViewport(cdp, 320, 844, true);
+  const toggle = () => clickElement(cdp, 'document.getElementById("nv-devtools-toggle")', "DevTools");
+  await toggle();
+  for (const [width, height] of [[320, 844], [640, 320], [1024, 768], [320, 568]]) {
+    await setViewport(cdp, width, height, width <= 640);
+    const { app, dock, viewport } = await read(() => {
+      const rect = id => document.getElementById(id).getBoundingClientRect().toJSON();
+      return { app: rect("app"), dock: rect("nv-devtools-dock"), viewport: innerWidth };
+    });
+    assert.equal(viewport, width);
+    for (const rect of [app, dock]) {
+      assert.ok(rect.width > 0 && rect.height > 0, JSON.stringify(rect));
+      assert.ok(rect.left >= 0 && rect.right <= width && rect.bottom <= height, JSON.stringify(rect));
+    }
+    if (width <= 640) {
+      assert.ok(dock.top >= app.bottom && app.width === width && dock.width === width);
+    } else {
+      assert.ok(dock.left >= app.right, "resizing back to desktop must restore the side dock");
+    }
+    if (height === 844) await capture("devtools-bottom");
+  }
+  await toggle();
+  await setViewport(cdp, 1280, 840, false);
+}
+
 async function checkZoom() {
   await setViewport(cdp, 320, 844, true);
   const bounds = await read(() => {
@@ -213,9 +321,11 @@ try {
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
   await setViewport(cdp, 1280, 840, false);
+  await checkReload();
   await checkStudio();
   await checkKitchenSink();
   await checkShell();
+  await checkDock();
   await checkLargeText();
   await checkZoom();
   assert.deepEqual([...errors.consoleErrors, ...errors.pageErrors], []);

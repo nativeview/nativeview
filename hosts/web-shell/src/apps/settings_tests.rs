@@ -554,3 +554,60 @@ fn viewport_replay_goes_through_the_owner_on_first_commit() {
         1
     );
 }
+
+#[test]
+fn host_theme_reaches_plain_reactive_apps_without_a_module() {
+    use nativeview_abi::ContrastLevel;
+    use nativeview_app::ReactiveRuntimeApp;
+    use nativeview_system_env::ThemeSnapshot;
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || ());
+    let mut s = WebAppSession::new_reactive(SurfaceId::ROOT, app, |_| {}, WebBackend::new(), DESKTOP);
+    let settings = crate::appearance::HostThemeOverride::default();
+    s.app_mut().bind_appearance_override(settings.clone());
+    s.seed_color_scheme(ColorScheme::Light);
+    s.render_initial().expect("mount");
+    for (scheme, contrast) in [
+        (Some(ColorScheme::Dark), ContrastLevel::High),
+        (None, ContrastLevel::Standard),
+    ] {
+        settings.set((scheme, Some(contrast)));
+        let os = ThemeSnapshot { color_scheme: Some(ColorScheme::Light), ..Default::default() };
+        let merged = crate::appearance::resolve_theme(&settings, os);
+        assert!(crate::appearance::stage_appearance(&mut s, merged));
+        s.render_and_submit().expect("host theme");
+        assert_eq!(traits(&s).peek::<ColorScheme>(), scheme.unwrap_or(ColorScheme::Light));
+        assert_eq!(traits(&s).peek::<HighContrast>(), contrast == ContrastLevel::High);
+        assert!(!crate::appearance::stage_appearance(&mut s, merged));
+    }
+}
+
+#[cfg(feature = "app-studio")]
+#[test]
+fn studio_theme_prop_releases_a_launch_pin_and_preserves_contrast() {
+    use nativeview_abi::ContrastLevel;
+    use nativeview_system_env::ThemeSnapshot;
+    let mut s = super::studio::descriptor().build_session(SurfaceId::ROOT, WebBackend::new(), DESKTOP);
+    let settings = crate::appearance::HostThemeOverride::default();
+    settings.set((Some(ColorScheme::Light), Some(ContrastLevel::High)));
+    s.app_mut().bind_appearance_override(settings.clone());
+    s.seed_color_scheme(ColorScheme::Dark);
+    s.seed_high_contrast(false);
+    s.render_initial().expect("pinned");
+    let os = ThemeSnapshot { color_scheme: Some(ColorScheme::Dark), ..Default::default() };
+    for (token, changed, pin) in [
+        ("sepia", false, Some(ColorScheme::Light)),
+        (" auto ", true, None),
+        ("LIGHT", true, Some(ColorScheme::Light)),
+        ("system", true, None),
+        ("system", false, None),
+    ] {
+        assert_eq!(crate::appearance::set_theme_prop(&mut s, &settings, token, os), changed, "{token}");
+        if changed {
+            s.render_and_submit().expect("apply theme");
+        }
+        assert_eq!(settings.get(), (pin, Some(ContrastLevel::High)));
+        assert_eq!(traits(&s).peek::<ColorScheme>(), pin.unwrap_or(ColorScheme::Dark));
+        assert!(traits(&s).peek::<HighContrast>());
+    }
+    assert!(s.seed_color_scheme(ColorScheme::Light));
+}

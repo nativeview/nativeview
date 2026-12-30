@@ -5,7 +5,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{ColorScheme, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
+use nativeview_abi::{ColorScheme, NvMapEntry, NvPropsRef, NvValue, SurfaceId};
 use nativeview_backend_web::WebBackend;
 #[cfg(feature = "ssr")]
 use nativeview_backend_web_runtime::SsrRenderResult;
@@ -94,6 +94,8 @@ pub fn registered_web_apps() -> String { registered_apps_json() }
 pub struct WebAppController {
     inner: WebSurfaceController,
     tv: Option<Rc<dyn WebTvExtension>>,
+    theme_override: HostThemeOverride,
+    system_env: std::sync::Arc<nativeview_system_env_web::WebSystemEnv>,
 }
 
 #[cfg(feature = "dev")]
@@ -190,8 +192,14 @@ impl WebAppController {
     pub fn tv_controller_released(&self) -> bool { self.tv.as_ref().is_none_or(|tv| tv.controller_released()) }
     pub fn set_prop(&self, key: &str, value: &str) -> Result<bool, JsValue> {
         let mut s = self.inner.session().borrow_mut();
-        let props = [(key.to_owned(), value.to_owned())];
-        let changed = apply_props_to_session(&mut s, &props);
+        let entries = [NvMapEntry::new(key, NvValue::from_str(value))];
+        // SAFETY: the entry and both borrowed strings are live until set_props returns.
+        let mut changed = s.set_props(unsafe { NvPropsRef::from_slice(&entries) });
+        if key == "theme" {
+            changed |= crate::appearance::set_theme_prop(
+                &mut s, &self.theme_override, value, live_theme(&self.system_env),
+            );
+        }
         if changed {
             s.render_and_submit()
                 .map_err(|e| JsValue::from_str(&format!("set_prop render failed: {e}")))?;
@@ -204,23 +212,9 @@ fn apply_props_to_session(session: &mut WebAppSession, props: &[(String, String)
     if props.is_empty() {
         return false;
     }
-    let entries: Vec<NvMapEntry> = props
-        .iter()
-        .map(|(k, v)| NvMapEntry {
-            key: NvStrSlice::from_str(k),
-            value: NvValue::from_str(v),
-        })
-        .collect();
-    // SAFETY: `entries` and all borrowed string slices in `props` live for the duration of `set_props`.
-    let props_ref = unsafe { NvPropsRef::from_raw_parts(entries.as_ptr(), entries.len() as u32) };
-    session.set_props(props_ref)
-}
-
-fn pinned_theme_from_props(props: &[(String, String)]) -> Option<ColorScheme> {
-    props
-        .iter()
-        .rev()
-        .find_map(|(k, v)| if k == "theme" { ColorScheme::parse(v) } else { None })
+    let entries: Vec<_> = props.iter().map(|(k, v)| NvMapEntry::new(k, NvValue::from_str(v))).collect();
+    // SAFETY: the entries and the borrowed strings in props live through this call.
+    session.set_props(unsafe { NvPropsRef::from_slice(&entries) })
 }
 
 fn browser_search_launch_props() -> Vec<(String, String)> {
@@ -244,7 +238,8 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     on_live_mount: Option<crate::registry::LiveMountFn>,
     initial_props: Vec<(String, String)>,
 ) -> Result<WebAppController, JsValue> {
-    let host_theme_override: HostThemeOverride = Rc::new(Cell::new((pinned_theme_from_props(&initial_props), None)));
+    let scheme = initial_props.iter().find(|(key, _)| key == "theme").and_then(|(_, v)| ColorScheme::parse(v));
+    let host_theme_override: HostThemeOverride = Rc::new(Cell::new((scheme, None)));
     #[cfg(feature = "host-hybrid-web")]
     let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(
         surface_id,
@@ -258,7 +253,8 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     let host_guard_slot: Rc<RefCell<Option<SurfaceHostGuard>>> = Rc::default();
     let tv_slot: Rc<RefCell<Option<Rc<dyn WebTvExtension>>>> = Rc::default();
 
-    let pre_boot_props = initial_props.clone();
+    let initial_props = Rc::new(initial_props);
+    let pre_boot_props = Rc::clone(&initial_props);
     let pre_boot_appearance = Rc::clone(&host_theme_override);
     #[cfg(feature = "host-hybrid-web")]
     let web_host_pre = std::sync::Arc::clone(&web_host);
@@ -305,6 +301,8 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
         Ok(())
     });
 
+    let theme_override = Rc::clone(&host_theme_override);
+    let env = std::sync::Arc::clone(&system_env);
     let tv_slot_attach = Rc::clone(&tv_slot);
     let on_attach_guards = Box::new(move |window: &web_sys::Window, container: &web_sys::Element, session: &Rc<RefCell<WebAppSession>>, suspended: Rc<Cell<bool>>, trigger: Option<nativeview_backend_web_runtime::SnapshotTrigger>| {
         let mut guards: Vec<Box<dyn Any>> = Vec::new();
@@ -339,7 +337,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
             on_attach_guards: Some(on_attach_guards),
         },
     )?;
-    Ok(WebAppController { inner, tv: tv_slot.borrow_mut().take() })
+    Ok(WebAppController { inner, tv: tv_slot.borrow_mut().take(), theme_override, system_env: env })
 }
 
 fn parse_surface_id(surface_id: u32) -> Result<SurfaceId, JsValue> {

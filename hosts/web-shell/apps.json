@@ -20,7 +20,7 @@
       "label": "Kitchen Sink",
       "title": "Kitchen Sink · Native View Engine Web WASM",
       "brandTitle": "Native View Engine · Kitchen Sink Gallery (Web WASM)",
-      "schemaVersion": 2,
+      "schemaVersion": 3,
       "bundle": "kitchen-sink",
       "features": "--no-default-features --features app-kitchen-sink",
       "brotliBudgetEnv": "WASM_BROTLI_BUDGET_KITCHEN_SINK",

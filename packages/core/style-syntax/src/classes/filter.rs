@@ -5,7 +5,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_tables::filter::Filter;
 
-use crate::classes::parse_util::parse_strict_non_neg_f32;
+use crate::classes::parse_util::{parse_angle_deg, parse_strict_non_neg_f32};
 use crate::classes::utility::UtilityDecl;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -26,10 +26,15 @@ const DROP_SHADOW_SCALE: [(&str, f32, f32, f32); 6] = [
 
 /// Attempts to parse `raw` as a filter or backdrop-filter utility.
 pub(crate) fn try_parse_filter(raw: &str, span: ByteSpan) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
-    let (backdrop, body) = match raw.strip_prefix("backdrop-") {
+    let unsigned = raw.strip_prefix('-').unwrap_or(raw);
+    let negative = unsigned.len() != raw.len();
+    let (backdrop, body) = match unsigned.strip_prefix("backdrop-") {
         Some(rest) => (true, rest),
-        None => (false, raw),
+        None => (false, unsigned),
     };
+    if negative && !body.starts_with("hue-rotate-") {
+        return Ok(None);
+    }
     if body == "filter-none" {
         return Ok(Some(UtilityDecl::Filter { backdrop, func: None }));
     }
@@ -57,9 +62,7 @@ pub(crate) fn try_parse_filter(raw: &str, span: ByteSpan) -> Result<Option<Utili
             } else if let Some(rest) = body.strip_prefix("opacity-").filter(|_| backdrop) {
                 Filter::Opacity(parse_unit(rest).ok_or_else(|| err("expected 0..=100 or `[0..=1]`"))?)
             } else if let Some(rest) = body.strip_prefix("hue-rotate-") {
-                Filter::HueRotate(parse_degrees(rest).ok_or_else(|| err("expected degrees or `[<n>deg]`"))?)
-            } else if let Some(rest) = body.strip_prefix("-hue-rotate-") {
-                Filter::HueRotate(-parse_degrees(rest).ok_or_else(|| err("expected degrees or `[<n>deg]`"))?)
+                Filter::HueRotate(parse_angle_deg(rest, negative, "hue rotation", raw, span)?)
             } else if let Some(rest) = body.strip_prefix("drop-shadow-").filter(|_| !backdrop) {
                 parse_drop_shadow(rest).ok_or_else(|| err("expected xs..2xl or none"))?
             } else {
@@ -95,22 +98,6 @@ fn parse_amount(rest: &str) -> Option<f32> {
 /// Like [`parse_amount`], limited to `0..=1`.
 fn parse_unit(rest: &str) -> Option<f32> {
     parse_amount(rest).filter(|v| *v <= 1.0)
-}
-
-/// `90` -> `90`; `[45deg]`, `[0.5turn]`, `[1.5rad]`.
-fn parse_degrees(rest: &str) -> Option<f32> {
-    let Some(inner) = arbitrary(rest) else {
-        return parse_strict_non_neg_f32(rest);
-    };
-    if let Some(v) = inner.strip_suffix("deg") {
-        parse_strict_non_neg_f32(v)
-    } else if let Some(v) = inner.strip_suffix("turn") {
-        parse_strict_non_neg_f32(v).map(|t| t * 360.0)
-    } else if let Some(v) = inner.strip_suffix("rad") {
-        parse_strict_non_neg_f32(v).map(f32::to_degrees)
-    } else {
-        parse_strict_non_neg_f32(inner)
-    }
 }
 
 fn parse_drop_shadow(rest: &str) -> Option<Filter> {

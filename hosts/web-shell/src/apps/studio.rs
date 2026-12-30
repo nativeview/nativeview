@@ -27,12 +27,10 @@ pub fn new_session_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport,
 /// Optional Studio demo extension methods on [`WebAppSession`] (`feature = "app-studio"`).
 pub trait StudioWebAppSessionExt: Sized {
     fn new_studio_workspace(sid: SurfaceId, b: WebBackend, vp: Viewport) -> Self;
-    fn new_studio_workspace_with_state(sid: SurfaceId, b: WebBackend, vp: Viewport, s: Option<&[u8]>) -> (Self, bool);
 }
 
 impl StudioWebAppSessionExt for WebAppSession {
     fn new_studio_workspace(sid: SurfaceId, b: WebBackend, vp: Viewport) -> Self { new_session_with_state(sid, b, vp, None).0 }
-    fn new_studio_workspace_with_state(sid: SurfaceId, b: WebBackend, vp: Viewport, s: Option<&[u8]>) -> (Self, bool) { new_session_with_state(sid, b, vp, s) }
 }
 
 pub fn descriptor() -> WebAppDescriptor {
@@ -47,7 +45,5 @@ pub fn descriptor() -> WebAppDescriptor {
 
 #[cfg(target_arch = "wasm32")]
 crate::apps::export_wasm_app_aliases!(
-    "studio", start_studio_workspace_app, start_studio_workspace_app_on_surface,
-    hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface,
-    render_studio_ssr_bundle, render_studio_ssr_document
+    "studio", start_studio_workspace_app, start_studio_workspace_app_on_surface
 );

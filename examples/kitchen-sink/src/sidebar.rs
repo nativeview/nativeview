@@ -103,7 +103,12 @@ pub(crate) fn SidebarNavItem(
                     .on_active_with(|p| p.bg(pressed))
                     .on_focus_visible_with(|p| p.outline(2.0, focus).outline_offset(-2.0));
                 if is_active {
-                    st = st.bg(theme.state.active);
+                    // Forced colors removes the active fill but paints transparent borders
+                    // with the system button border. Inset the padding to keep rows aligned.
+                    st = st
+                        .bg(theme.state.active)
+                        .border(2.0, ColorRgba::TRANSPARENT)
+                        .padding_xy(6.0, 4.0);
                 } else {
                     st = st
                         .bg(ColorRgba::TRANSPARENT)

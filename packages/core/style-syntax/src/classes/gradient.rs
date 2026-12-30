@@ -323,21 +323,12 @@ fn parse_conic_position(t1: &str, t2: Option<&str>) -> Option<(f32, f32)> {
     }
 }
 
-fn parse_css_angle_deg(tok: &str) -> Option<f32> {
-    let d = if let Some(n) = tok.strip_suffix("deg") {
-        n.parse::<f32>().ok()
-    } else if let Some(n) = tok.strip_suffix("turn") {
-        n.parse::<f32>().ok().map(|v| v * 360.0)
-    } else if let Some(n) = tok.strip_suffix("grad") {
-        n.parse::<f32>().ok().map(|v| v * 0.9)
-    } else if let Some(n) = tok.strip_suffix("rad") {
-        n.parse::<f32>().ok().map(f32::to_degrees)
-    } else if tok == "0" {
-        Some(0.0)
-    } else {
-        None
-    }?;
-    d.is_finite().then_some(d)
+fn parse_css_angle_deg(token: &str) -> Option<f32> {
+    // Conic gradients require a dimension except for the literal zero.
+    if token != "0" && !token.ends_with(|c: char| c.is_ascii_alphabetic()) {
+        return None;
+    }
+    super::parse_util::css_angle_deg(token)
 }
 
 fn parse_stop_position(tok: &str) -> Option<f32> {

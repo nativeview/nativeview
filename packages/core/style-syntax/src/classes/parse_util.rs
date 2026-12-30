@@ -22,6 +22,33 @@ pub(crate) fn parse_strict_non_neg_f32(s: &str) -> Option<f32> {
     (v.is_finite() && v >= 0.0).then_some(v)
 }
 
+/// Reuse the CSS parser, except that utility angles cannot be a missing color channel
+/// (`none`). Reject overflow after conversion to degrees, too.
+pub(super) fn css_angle_deg(token: &str) -> Option<f32> {
+    let token = token.trim();
+    if token.eq_ignore_ascii_case("none") {
+        return None;
+    }
+    crate::css::color_expr::parse_angle_deg(token).filter(|v| v.is_finite())
+}
+
+/// Bare scale steps are unsigned decimal degrees. Arbitrary values can carry their own sign.
+pub(super) fn parse_angle_deg(
+    rest: &str,
+    negative: bool,
+    kind: &str,
+    full: &str,
+    span: crate::span::ByteSpan,
+) -> Result<f32, crate::error::StyleSyntaxError> {
+    let angle = match strip_bracket_prefix(rest, "") {
+        Some(inner) => css_angle_deg(inner),
+        None => parse_strict_non_neg_f32(rest),
+    };
+    angle
+        .map(|deg| if negative { -deg } else { deg })
+        .ok_or_else(|| crate::error::StyleSyntaxError::new(span, format!("invalid {kind} `{rest}` in `{full}`")))
+}
+
 /// Extracts the inner slice of `<prefix>[<inner>]` when both prefix and brackets match.
 #[inline]
 pub(crate) fn strip_bracket_prefix<'a>(raw: &'a str, prefix: &str) -> Option<&'a str> {
@@ -138,4 +165,69 @@ pub(crate) fn char_len_at(src: &str, offset: usize) -> usize {
     src.get(offset..)
         .and_then(|rest| rest.chars().next())
         .map_or(0, char::len_utf8)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::classes::{parse_class_token, utility::UtilityDecl};
+    use nativeview_tables::filter::Filter;
+
+    fn angle(token: &str) -> f32 {
+        match parse_class_token(token, 0).expect(token).utility {
+            UtilityDecl::MaskLinearAngle(d) | UtilityDecl::MaskConicAngle(d)
+            | UtilityDecl::Rotate(d) | UtilityDecl::SkewX(d)
+            | UtilityDecl::Filter { func: Some(Filter::HueRotate(d)), .. } => d,
+            UtilityDecl::BgConic(gradient) => gradient.start_angle_deg,
+            other => panic!("expected an angle in {token}, got {other:?}"),
+        }
+    }
+
+    fn check_angles(prefixes: &[&str]) {
+        for prefix in prefixes {
+            for value in ["45deg", "50grad", "0.7853981634rad", ".125turn", "50GRAD"] {
+                for (sign, expected) in [("", 45.0), ("-", -45.0)] {
+                    let token = if *prefix == "bg-conic" {
+                        format!("bg-conic-[from_{sign}{value},red,blue]")
+                    } else {
+                        format!("{prefix}-[{sign}{value}]")
+                    };
+                    assert!((angle(&token) - expected).abs() < 0.0001, "{token}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn signed_mask_angles() {
+        check_angles(&["mask-linear", "mask-conic"]);
+        assert_eq!(angle("-mask-conic-[50grad]"), -45.0);
+        assert!(parse_class_token("-mask-linear-from-50%", 0).is_err());
+        assert!(parse_class_token("-mask-radial", 0).is_err());
+    }
+
+    #[test]
+    fn signed_hue_angles() {
+        check_angles(&["hue-rotate", "backdrop-hue-rotate"]);
+        assert_eq!(angle("-hue-rotate-[50grad]"), -45.0);
+        assert_eq!(angle("-hue-rotate-45"), -45.0);
+        assert_eq!(angle("-backdrop-hue-rotate-[50grad]"), -45.0);
+        assert!(parse_class_token("-blur-sm", 0).is_err());
+    }
+
+    #[test]
+    fn signed_transform_and_gradient_angles() {
+        check_angles(&["rotate", "skew-x", "bg-conic"]);
+        assert_eq!(angle("bg-conic-[from_0,red,blue]"), 0.0);
+        assert!(parse_class_token("bg-conic-[from_45,red,blue]", 0).is_err());
+    }
+
+    #[test]
+    fn utility_angles_reject_invalid_units_and_overflow() {
+        for prefix in ["mask-conic", "mask-linear", "rotate", "skew-x", "hue-rotate"] {
+            for value in ["[none]", "[1foo]", "[NaN]", "[infdeg]", "[1e38turn]", "-2", "2deg"] {
+                let token = format!("{prefix}-{value}");
+                assert!(parse_class_token(&token, 0).is_err(), "{token}");
+            }
+        }
+    }
 }

@@ -5,7 +5,7 @@
 use nativeview_tables::tables::{BlendMode, MaskImage, MaskMode};
 
 use crate::classes::color::{try_parse_color_spec, ColorSpec};
-use crate::classes::parse_util::{decode_tailwind_underscores, parse_strict_non_neg_f32};
+use crate::classes::parse_util::{decode_tailwind_underscores, parse_angle_deg, parse_strict_non_neg_f32};
 use crate::classes::utility::UtilityDecl;
 use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
@@ -68,15 +68,7 @@ pub(crate) fn try_parse_blend_or_mask(
         return Ok(None);
     };
 
-    if negative {
-        if let Some(ang_str) = rest.strip_prefix("linear-") {
-            return parse_mask_angle(ang_str, true, raw, span)
-                .map(|deg| Some(UtilityDecl::MaskLinearAngle(deg)));
-        }
-        if let Some(ang_str) = rest.strip_prefix("conic-") {
-            return parse_mask_angle(ang_str, true, raw, span)
-                .map(|deg| Some(UtilityDecl::MaskConicAngle(deg)));
-        }
+    if negative && !rest.starts_with("linear-") && !rest.starts_with("conic-") {
         return Err(StyleSyntaxError::new(
             span,
             format!("cannot negate mask utility `{raw}`"),
@@ -118,30 +110,19 @@ pub(crate) fn try_parse_blend_or_mask(
         ("conic-", MaskEdge::Conic),
     ] {
         if let Some(after_edge) = rest.strip_prefix(prefix) {
-            if let Some(val_str) = after_edge.strip_prefix("from-") {
-                let value = parse_mask_stop_value(val_str, raw, span)?;
-                return Ok(Some(UtilityDecl::MaskEdgeStop {
-                    edge,
-                    bound: MaskStopBound::From,
-                    value,
+            for (bound_prefix, bound) in [("from-", MaskStopBound::From), ("to-", MaskStopBound::To)] {
+                if !negative && let Some(stop) = after_edge.strip_prefix(bound_prefix) {
+                    let value = parse_mask_stop_value(stop, raw, span)?;
+                    return Ok(Some(UtilityDecl::MaskEdgeStop { edge, bound, value }));
+                }
+            }
+            if matches!(edge, MaskEdge::Linear | MaskEdge::Conic) {
+                let angle = parse_angle_deg(after_edge, negative, "mask angle", raw, span)?;
+                return Ok(Some(if edge == MaskEdge::Linear {
+                    UtilityDecl::MaskLinearAngle(angle)
+                } else {
+                    UtilityDecl::MaskConicAngle(angle)
                 }));
-            }
-            if let Some(val_str) = after_edge.strip_prefix("to-") {
-                let value = parse_mask_stop_value(val_str, raw, span)?;
-                return Ok(Some(UtilityDecl::MaskEdgeStop {
-                    edge,
-                    bound: MaskStopBound::To,
-                    value,
-                }));
-            }
-            // Angle forms: `mask-linear-<deg>`, `mask-conic-<deg>`
-            if edge == MaskEdge::Linear {
-                return parse_mask_angle(after_edge, false, raw, span)
-                    .map(|deg| Some(UtilityDecl::MaskLinearAngle(deg)));
-            }
-            if edge == MaskEdge::Conic {
-                return parse_mask_angle(after_edge, false, raw, span)
-                    .map(|deg| Some(UtilityDecl::MaskConicAngle(deg)));
             }
             if edge == MaskEdge::Radial
                 && let Some(inner) = after_edge.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
@@ -189,38 +170,6 @@ fn parse_mix_blend_mode(
         }
     };
     Ok(UtilityDecl::MixBlendMode(mode))
-}
-
-fn parse_mask_angle(
-    raw_val: &str,
-    negative: bool,
-    full: &str,
-    span: ByteSpan,
-) -> Result<f32, StyleSyntaxError> {
-    let deg = if let Some(inner) = raw_val.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
-        let s = inner.trim();
-        let parsed = if let Some(n) = s.strip_suffix("deg") {
-            n.parse::<f32>().ok()
-        } else if let Some(n) = s.strip_suffix("turn") {
-            n.parse::<f32>().ok().map(|v| v * 360.0)
-        } else if let Some(n) = s.strip_suffix("rad") {
-            n.parse::<f32>().ok().map(f32::to_degrees)
-        } else if let Some(n) = s.strip_suffix("grad") {
-            n.parse::<f32>().ok().map(|v| v * 0.9)
-        } else {
-            s.parse::<f32>().ok()
-        };
-        parsed.filter(|v| v.is_finite())
-    } else {
-        parse_strict_non_neg_f32(raw_val)
-    };
-    let Some(v) = deg else {
-        return Err(StyleSyntaxError::new(
-            span,
-            format!("invalid mask angle `{raw_val}` in `{full}`"),
-        ));
-    };
-    Ok(if negative { -v } else { v })
 }
 
 fn parse_mask_stop_value(

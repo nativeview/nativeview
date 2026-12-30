@@ -303,6 +303,14 @@ pub(crate) fn StudioPanel(mobile: bool) -> impl View {
     }
 }
 
+fn sync_error_detail(error: Option<String>) -> impl View {
+    error.map(|reason| {
+        Text(reason)
+            .test_id("studio-sync-error")
+            .class(tw!("w-full min-w-0 break-words text-[11px] text-foreground"))
+    })
+}
+
 /// Live `nativeview-sync` multiplayer room status, online count, `SyncDigest` anti-entropy trigger,
 /// and offline/reconnect control (reads ONLY `status_signal` and `presence_meta_signal` — 0
 /// mutations on 30 Hz remote cursor moves).
@@ -403,6 +411,7 @@ fn SyncCard() -> impl View {
                     },
                 )
             }
+            {sync_error_detail(sync_ctrl.and_then(|ctrl| ctrl.connect_error()))}
             Node(class: "w-full flex-row gap-1") {
                 Button(
                     variant: ButtonVariant::Secondary,
@@ -521,6 +530,33 @@ fn TimeTravelCard() -> impl View {
                     "Live >>"
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::{FrameId, SurfaceId};
+    use nativeview_app::ReactiveRuntimeApp;
+    use nativeview_backend_headless::HeadlessBackend;
+    use nativeview_sync::SyncError;
+    use nativeview_tables::TestIdExt;
+
+    #[test]
+    fn sync_error_detail_displays_the_connection_failure_only_when_present() {
+        let reason = SyncError::NoRandom.to_string();
+        for error in [None, Some(reason)] {
+            let input = error.clone();
+            let mut app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, move || {
+                super::sync_error_detail(input)
+            });
+            app.surface_mut()
+                .commit_to(FrameId(1), &mut HeadlessBackend::new())
+                .expect("render connection status");
+            assert_eq!(
+                app.surface().store().text_by_test_id("studio-sync-error"),
+                error.as_deref()
+            );
         }
     }
 }

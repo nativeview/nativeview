@@ -218,8 +218,8 @@
 
 			#nv-devtools-dock {
 				flex: 0 0 420px;
-				min-width: 260px;
-				min-height: 220px;
+				min-width: 0;
+				min-height: 0;
 				border-left: 1px solid var(--border);
 				background: var(--bg);
 				display: flex;
@@ -228,7 +228,7 @@
 			}
 
 			.workspace-split[data-devtools-dock="bottom"] > #nv-devtools-dock {
-				flex: 0 0 300px;
+				flex-basis: min(300px, 45%);
 				border-left: none;
 				border-top: 1px solid var(--border);
 			}
@@ -497,6 +497,8 @@
 						const controller = hasPreRenderedSsr && typeof wasmMod.hydrate_web_app === "function"
 							? wasmMod.hydrate_web_app(slug, "app", hotReloadWsUrl)
 							: wasmMod.start_web_app(slug, "app", hotReloadWsUrl);
+						// The URL scheme is only a first-paint hint. The mounted surface now owns it.
+						delete document.documentElement.dataset.theme;
 						window.__nvController = controller;
 						if (tvToggleBtn && resolvedMeta?.supportsTvMode && typeof controller.set_tv_mode === "function") {
 							tvToggleBtn.hidden = false;
@@ -512,7 +514,8 @@
 							const dtBtn = document.getElementById("nv-devtools-toggle");
 							let dtCtrl = null;
 							let dtPopup = null;
-							let dtMode = "right";
+							const narrow = matchMedia("(max-width: 640px)");
+							let requestedDock = "right";
 							const syncButton = () => {
 								if (dtBtn) setToggleState(dtBtn, Boolean(dtCtrl || (dtPopup && !dtPopup.closed)));
 							};
@@ -525,7 +528,6 @@
 								window.dispatchEvent(new Event("resize"));
 							};
 							const openDevTools = (mode = "right") => {
-								dtMode = mode;
 								if (mode === "detached") {
 									if (dtCtrl) { try { dtCtrl.unmount(); } catch {} dtCtrl = null; }
 									if (dockEl) { dockEl.hidden = true; dockEl.textContent = ""; }
@@ -550,8 +552,10 @@
 										window.dispatchEvent(new Event("resize"));
 										return;
 									}
-									dtMode = "right";
+									mode = "right";
 								}
+								requestedDock = mode;
+								const dtMode = narrow.matches ? "bottom" : requestedDock;
 								if (dtPopup && !dtPopup.closed) { try { dtPopup.close(); } catch {} dtPopup = null; }
 								if (splitEl) splitEl.dataset.devtoolsDock = dtMode;
 								if (dockEl) dockEl.hidden = false;
@@ -564,7 +568,12 @@
 								syncButton();
 								window.dispatchEvent(new Event("resize"));
 							};
-							window.__nvOnDevToolsDockChange = (nextMode) => openDevTools(nextMode);
+							narrow.addEventListener("change", () => {
+								if (dtCtrl) openDevTools(requestedDock);
+							});
+							window.__nvOnDevToolsDockChange = (mode) => queueMicrotask(() => {
+								if (dtCtrl) openDevTools(mode);
+							});
 							window.__nvOnDevToolsClose = () => closeDevTools();
 							window.__nvOpenDevTools = openDevTools;
 							window.__nvCloseDevTools = closeDevTools;

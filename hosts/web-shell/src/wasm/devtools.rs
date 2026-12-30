@@ -46,7 +46,8 @@ impl WebDevToolsController {
     /// Switches the active dock mode (`"right"`, `"bottom"`, `"detached"`).
     pub fn set_dock_mode(&self, mode: &str) {
         if let Some(parsed) = DevToolsDockMode::parse(mode) {
-            self.run_state(|s| s.set_dock_mode(parsed));
+            // The host is applying the resolved layout. Only user actions request a new mode.
+            self.run_state(|s| s.dock_mode.set(parsed));
         }
     }
 

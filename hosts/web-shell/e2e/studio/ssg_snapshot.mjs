@@ -382,9 +382,13 @@ export async function runSsgSnapshotSuite({ cdp, nvBin, setAllowExpectedOfflineW
     await waitForCondition(
       cdp,
       "Kitchen Sink snapshot + binary state persisted to localStorage",
-      () =>
-        (localStorage.getItem("nv:snap:kitchen-sink:v2") || "").startsWith("NV_WEB_SNAPSHOT|2|") &&
-        (localStorage.getItem("nv:state:kitchen-sink:v2") || "").startsWith("NV_WEB_STATE|2|")
+      () => {
+        const version = document.getElementById("app").dataset.nvSchema;
+        return (
+          localStorage.getItem(`nv:snap:kitchen-sink:v${version}`)?.startsWith(`NV_WEB_SNAPSHOT|${version}|`) &&
+          localStorage.getItem(`nv:state:kitchen-sink:v${version}`)?.startsWith(`NV_WEB_STATE|${version}|`)
+        );
+      }
     );
 
     // Verify returning-user 0ms instant restore even with .wasm BLOCKED!

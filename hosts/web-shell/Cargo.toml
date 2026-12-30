@@ -149,7 +149,6 @@ nativeview-color-picker-web = { workspace = true, optional = true }
 nativeview-context-menu-web = { workspace = true, optional = true }
 nativeview-date-picker-web = { workspace = true, optional = true }
 nativeview-date-text-web = { workspace = true, optional = true }
-nativeview-devtools = { workspace = true, optional = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-adaptive-paint-web = { workspace = true, optional = true }
 nativeview-paint-effects-web = { workspace = true, optional = true }
@@ -171,7 +170,6 @@ nativeview-reactive = { workspace = true }
 nativeview-view = { workspace = true }
 nativeview-backend-web = { workspace = true }
 nativeview-backend-web-runtime = { workspace = true, features = ["wasm-bindgen-exports"] }
-nativeview-inspector-web = { workspace = true, optional = true }
 nativeview-app-scene = { workspace = true, optional = true }
 nativeview-app-scene-web = { workspace = true, optional = true }
 nativeview-camera = { workspace = true, optional = true }
@@ -185,10 +183,8 @@ nativeview-filesystem-web = { workspace = true, optional = true }
 nativeview-haptics = { workspace = true, optional = true }
 nativeview-haptics-web = { workspace = true, optional = true }
 nativeview-host-services = { workspace = true }
-nativeview-hybrid-web = { workspace = true, optional = true }
 nativeview-interop = { workspace = true }
 nativeview-island = { workspace = true }
-nativeview-island-web = { workspace = true }
 nativeview-linking = { workspace = true, optional = true }
 nativeview-linking-web = { workspace = true, optional = true }
 nativeview-share = { workspace = true, optional = true }
@@ -200,7 +196,6 @@ nativeview-video = { workspace = true, optional = true }
 nativeview-video-web = { workspace = true, optional = true }
 nativeview-web-auth = { workspace = true, optional = true }
 nativeview-web-auth-web = { workspace = true, optional = true }
-nativeview-web-probes = { workspace = true, optional = true }
 nativeview-webview = { workspace = true, optional = true }
 nativeview-webview-web = { workspace = true, optional = true }
 nativeview-example-kitchen-sink-app = { workspace = true, optional = true }
@@ -221,6 +216,11 @@ tungstenite = { workspace = true }
 nativeview-workspace-hack = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+nativeview-devtools = { workspace = true, optional = true }
+nativeview-hybrid-web = { workspace = true, optional = true }
+nativeview-inspector-web = { workspace = true, optional = true }
+nativeview-island-web = { workspace = true }
+nativeview-web-probes = { workspace = true, optional = true }
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
 web-sys = { workspace = true, features = ["Document", "Element", "HtmlElement", "Location", "Node", "WebSocket", "Window"] }

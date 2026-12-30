@@ -19,8 +19,6 @@ use crate::host_services::{WebHostBridgeOwner, WebHostServices};
 pub trait WebAppSessionExt {
     fn new_reactive_app(sid: SurfaceId, app: ReactiveRuntimeApp, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self;
     fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self;
-    fn new_registered_app(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport) -> Option<Self> where Self: Sized;
-    fn new_registered_app_with_state(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport, state_bytes: Option<&[u8]>) -> Option<(Self, bool)> where Self: Sized;
     #[cfg(feature = "host-hybrid-web")]
     fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool;
     #[cfg(feature = "host-hybrid-web")]
@@ -35,12 +33,6 @@ impl WebAppSessionExt for WebAppSession {
     }
     fn new_reactive_view<V: View + 'static>(sid: SurfaceId, root: impl FnOnce() -> V + 'static, reg: fn(&mut WebTableRegistry), backend: WebBackend, vp: Viewport) -> Self {
         Self::new_reactive_app(sid, ReactiveRuntimeApp::from_view(sid, root), reg, backend, vp)
-    }
-    fn new_registered_app(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport) -> Option<Self> {
-        crate::registry::find_app(slug).map(|d| d.build_session(surface_id, backend, viewport))
-    }
-    fn new_registered_app_with_state(slug: &str, surface_id: SurfaceId, backend: WebBackend, viewport: Viewport, state_bytes: Option<&[u8]>) -> Option<(Self, bool)> {
-        crate::registry::find_app(slug).map(|d| (d.build_session_with_state)(surface_id, backend, viewport, state_bytes))
     }
     #[cfg(feature = "host-hybrid-web")]
     fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool {

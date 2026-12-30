@@ -6,6 +6,8 @@
 static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
 mod app_sessions;
+#[cfg(any(target_arch = "wasm32", all(test, any(feature = "app-studio", feature = "app-kitchen-sink"))))]
+mod appearance;
 pub mod apps;
 #[cfg(all(test, feature = "ssr", not(target_arch = "wasm32")))]
 mod close_bridge_session_tests;
@@ -25,8 +27,6 @@ pub use host as host_services;
 pub(crate) use wasm::appearance as wasm_appearance;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::island as wasm_island;
-#[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
-pub use wasm::issues as wasm_issues;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::shell as wasm_shell;
 
@@ -70,29 +70,22 @@ pub fn install_panic_hook() {
     host::probe_hooks::register_host_services_probe_hooks();
 }
 
-pub use app_sessions::WebAppSessionExt;
-#[cfg(feature = "app-kitchen-sink")]
-pub use apps::kitchen_sink::KitchenSinkWebAppSessionExt;
-#[cfg(feature = "app-studio")]
-pub use apps::studio::StudioWebAppSessionExt;
+pub use session::*;
 #[cfg(feature = "host-hybrid-web")]
 pub use host_services::WebHostServices;
 #[cfg(feature = "dev")]
-pub use nativeview_backend_web_runtime::{HotReloadAction, PairClientMachine, PairClientState, PairInboundOutcome, PairedWebSession};
+pub use nativeview_backend_web_runtime::{PairClientMachine, PairClientState, PairInboundOutcome, PairedWebSession};
 #[cfg(feature = "multi-window")]
 pub use nativeview_backend_web_runtime::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost, DEFAULT_WINDOW_SYNC_CHANNEL};
-pub use nativeview_backend_web_runtime::{WebAppSession, DEFAULT_SURFACE_ID};
 pub use registry::{find_app, register_web_app, registered_apps, registered_apps_json, schema_version_for_slug, WebAppDescriptor};
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
 pub use wasm::devtools::{mount_devtools_dock, WebDevToolsController};
-#[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub use wasm_shell::NvWebHost;
 #[cfg(all(target_arch = "wasm32", feature = "ssr"))]
 pub use nativeview_backend_web_runtime::SsrRenderResult;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
 pub use nativeview_backend_web_runtime::{broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController};
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
-pub use wasm_issues::start_issues_app;
+pub use wasm::issues::start_issues_app;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
 pub use nativeview_example_issues_client::wasm_probe::{
     nv_probe_cross_origin_cors, nv_probe_fetch_transport,
@@ -100,31 +93,8 @@ pub use nativeview_example_issues_client::wasm_probe::{
 #[cfg(all(target_arch = "wasm32", any(feature = "issues-probes", feature = "dev-probes")))]
 pub use nativeview_web_probes::*;
 #[cfg(target_arch = "wasm32")]
-pub use wasm_shell::{
-    active_shell_count, active_surface_ids, registered_web_apps, start_web_app,
-    start_web_app_on_surface, WebAppController,
-};
-#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-pub use wasm_shell::{hydrate_web_app, hydrate_web_app_on_surface};
-#[cfg(all(target_arch = "wasm32", feature = "ssr"))]
-pub use wasm_shell::{render_web_app_ssr_bundle, render_web_app_ssr_document};
+pub use wasm_shell::*;
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-pub use apps::kitchen_sink::wasm_exports::{
-    start_kitchen_sink_app, start_kitchen_sink_app_on_surface,
-};
-#[cfg(all(target_arch = "wasm32", feature = "hydrate", feature = "app-kitchen-sink"))]
-pub use apps::kitchen_sink::wasm_exports::{
-    hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface,
-};
-#[cfg(all(target_arch = "wasm32", feature = "ssr", feature = "app-kitchen-sink"))]
-pub use apps::kitchen_sink::wasm_exports::render_kitchen_sink_ssr_bundle;
+pub use apps::kitchen_sink::wasm_exports::*;
 #[cfg(all(target_arch = "wasm32", feature = "app-studio"))]
-pub use apps::studio::wasm_exports::{
-    start_studio_workspace_app, start_studio_workspace_app_on_surface,
-};
-#[cfg(all(target_arch = "wasm32", feature = "hydrate", feature = "app-studio"))]
-pub use apps::studio::wasm_exports::{
-    hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface,
-};
-#[cfg(all(target_arch = "wasm32", feature = "ssr", feature = "app-studio"))]
-pub use apps::studio::wasm_exports::{render_studio_ssr_bundle, render_studio_ssr_document};
+pub use apps::studio::wasm_exports::*;
