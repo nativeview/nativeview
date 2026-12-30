@@ -25,6 +25,13 @@ pub const NV_CORE_ABI_SCHEMA_HASH: u64 = crate::schema::compute_core_abi_schema_
 nativeview_abi_macros::abi_consts! {
     pub(crate) const FFI_ABI_CONSTS;
 
+    /// Release pending pointer capture.
+    pub const NV_CAPTURE_RELEASE: u8 = 0;
+    /// Acquire pointer capture while handling the press. The hold remains eligible for a menu.
+    pub const NV_CAPTURE_PRESS: u8 = 1;
+    /// Acquire or reaffirm pointer capture for a gesture that has won the contact.
+    pub const NV_CAPTURE_CLAIM: u8 = 2;
+
     /// Wire magic bytes (`"NV02"` little-endian).
     #[nativeview_abi(hex)]
     pub const NV_ABI_MAGIC: u32 = u32::from_le_bytes(*b"NV02");
@@ -529,7 +536,7 @@ pub struct NvInspectApi {
     ),
 }
 
-/// One W3C `setPointerCapture` (`capture = 1`) / `releasePointerCapture` (`capture = 0`) call
+/// One W3C `setPointerCapture` / `releasePointerCapture` call
 /// of an app listener: pointer `(kind: NV_POINTER_TYPE_*, id)` to / from `node`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, NvAbi)]
@@ -544,7 +551,7 @@ pub struct NvPointerCaptureRequest {
     /// Pointer device type (`NV_POINTER_TYPE_*`).
     #[nativeview_abi(offset = 8)]
     pub kind: u8,
-    /// `1` to acquire capture (`setPointerCapture`), `0` to release (`releasePointerCapture`).
+    /// `NV_CAPTURE_RELEASE`, `NV_CAPTURE_PRESS` or `NV_CAPTURE_CLAIM`.
     #[nativeview_abi(offset = 9)]
     pub capture: u8,
     /// Explicit alignment padding (`0`).

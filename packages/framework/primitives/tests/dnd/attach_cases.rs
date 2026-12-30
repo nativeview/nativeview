@@ -12,7 +12,7 @@ use nativeview_primitives::dnd::{
     ContainerDescriptor, DndContainerId, DndEvent, DndItemId, DndRect, DragDropConfig, DragDropCoordinator, Draggable, Droppable,
     ItemDescriptor, Root, ScrollContainerState,
 };
-use nativeview_reactive::{Callback, Signal};
+use nativeview_reactive::{Callback, LocalSignal, Signal};
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
 use nativeview_tables::TestIdExt;
@@ -31,6 +31,7 @@ struct Board {
     coord: DragDropCoordinator,
     is_there: Signal<bool>,
     is_locked: Signal<bool>,
+    action: LocalSignal<TouchAction>,
     frame: u64,
 }
 
@@ -49,6 +50,10 @@ fn lane(id: &'static str, scrolled: Option<Scrolled>, cards: AnyView) -> AnyView
 
 impl Board {
     fn new() -> Self {
+        Self::with_action(None)
+    }
+
+    fn with_action(before: Option<bool>) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
         let scrolled = Rc::new(RefCell::new(Vec::new()));
         let found = Rc::new(RefCell::new(None));
@@ -58,13 +63,22 @@ impl Board {
                 let hears = Callback::new(move |event| events.borrow_mut().push(event));
                 let coord = DragDropCoordinator::new(DragDropConfig::default(), Some(hears));
                 let (is_there, is_locked) = (Signal::new(true), Signal::new(false));
-                *found.borrow_mut() = Some((coord, is_there, is_locked));
+                let action = LocalSignal::new(TouchAction::PAN_X);
+                *found.borrow_mut() = Some((coord, is_there, is_locked, action));
                 let card = Show::new(move || is_there.get(), move || {
                     let grab = Draggable::new(move || ItemDescriptor {
                         disabled: is_locked.get(),
                         ..ItemDescriptor::new(DndItemId::of("card"), DndContainerId::of("lead"), 0, "Card")
                     });
-                    Node::new().test_id("card").with(grab)
+                    let card = Node::new().test_id("card");
+                    let app = nativeview_view::table_effect(move || action.get(), |tx, node, value: &TouchAction| {
+                        tx.edit::<Interaction>(node).touch_action(*value);
+                    });
+                    match before {
+                        Some(true) => card.with(app).with(grab),
+                        Some(false) => card.with(grab).with(app),
+                        None => card.with(grab),
+                    }
                 });
                 let lanes = (lane("lead", Some(scrolled), card.into_any_view()), lane("won", None, ().into_any_view()));
                 let page = TypedStyle::new().overflow_y(Overflow::Auto);
@@ -74,8 +88,8 @@ impl Board {
         // The board is made with the first frame.
         let mut backend = HeadlessBackend::new();
         surface.commit_to(FrameId(1), &mut backend).expect("commit");
-        let (coord, is_there, is_locked) = found.borrow().expect("a board");
-        let mut board = Self { surface, backend, events, scrolled, coord, is_there, is_locked, frame: 1 };
+        let (coord, is_there, is_locked, action) = found.borrow().expect("a board");
+        let mut board = Self { surface, backend, events, scrolled, coord, is_there, is_locked, action, frame: 1 };
         let mut batch = EventBatchBuf::new();
         for (id, x, height) in [("lead", 0.0, 400.0), ("won", 200.0, 400.0), ("card", 0.0, 60.0)] {
             batch.push_layout(LayoutEventInput {
@@ -164,7 +178,7 @@ fn a_node_with_the_modifiers_has_no_role_and_no_stop_of_its_own() {
         assert!(store.try_row::<Interaction>(node).is_none_or(|row| !row.focusable() && row.tab_index().is_none()), "{id}");
     }
     let row = store.try_row::<Interaction>(board.node("card")).expect("it hears of the pointer");
-    assert_eq!(row.touch_action(), TouchAction::MANIPULATION);
+    assert_eq!(row.touch_action(), TouchAction::AUTO);
 }
 
 #[test]
@@ -257,4 +271,31 @@ fn a_board_in_a_page_that_is_scrolled_has_its_cards_where_people_see_them() {
     assert!(is_heard(&board), "it still flies back");
     board.wait(164, 5_000);
     assert!(!hand(&board).visible && !is_heard(&board));
+}
+
+#[test]
+fn dragging_borrows_the_apps_touch_action_only_while_active() {
+    for before in [false, true] {
+        let mut board = Board::with_action(Some(before));
+        let action = |b: &Board| b.surface.store().try_row::<Interaction>(b.node("card")).expect("card").touch_action();
+        assert_eq!(action(&board), TouchAction::PAN_X);
+        board.act(|b| b.is_locked.set(true));
+        assert_eq!(action(&board), TouchAction::PAN_X);
+        board.act(|b| b.is_locked.set(false));
+        board.act(|b| b.action.set(TouchAction::PAN_Y));
+        board.act(|b| b.is_locked.set(true));
+        assert_eq!(action(&board), TouchAction::PAN_Y);
+        board.act(|b| b.is_locked.set(false));
+        for change in [false, true] {
+            board.mouse(InteractionEvent::PointerDown, "card", 30., 30., 100);
+            board.mouse(InteractionEvent::PointerMove, "card", 50., 30., 116);
+            assert_eq!(action(&board), TouchAction::NONE);
+            if change {
+                board.act(|b| b.action.set(TouchAction::PAN_X));
+                board.act(|b| b.is_locked.set(true));
+            }
+            board.mouse(InteractionEvent::PointerUp, "card", 50., 30., 132);
+            assert_eq!(action(&board), if change { TouchAction::PAN_X } else { TouchAction::PAN_Y });
+        }
+    }
 }

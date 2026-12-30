@@ -95,6 +95,7 @@ impl RuntimeApp for App {
                     key: PointerKey::new(PointerType::Touch, ev.pointer_id()),
                     node: ev.node(),
                     capture: true,
+                    after_down: ev.interaction() != Some(InteractionEvent::PointerDown),
                 });
             }
             if ev.interaction() == Some(InteractionEvent::PointerMove)

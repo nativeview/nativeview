@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use nativeview_abi::hash::HashMap;
 use nativeview_backend_web::WebRootEventsCtx;
-use nativeview_backend_web::menu_request::attach_menu_requests;
+use nativeview_backend_web::menu_request::{attach_menu_requests, find_trigger};
 use nativeview_store::NodeId;
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -132,6 +132,7 @@ pub(crate) fn hoist_node_into_slot(
 }
 
 fn find_context_menu_node(
+    state: &nativeview_backend_web::WebEventState,
     el: &web_sys::Element,
     root: &web_sys::Element,
     specs: &Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
@@ -141,10 +142,8 @@ fn find_context_menu_node(
     }
     let chain = nativeview_backend_web::collect_ancestors(el, root);
     let map = specs.lock().unwrap_or_else(|e| e.into_inner());
-    chain.into_iter().find_map(|(nid, anc_el)| {
-        let (_, disabled) = map.get(&nid)?;
-        (!*disabled).then(|| (nid, anc_el.dyn_into::<web_sys::HtmlElement>().ok()))
-    })
+    let (id, owner) = find_trigger(state, &chain, |id| map.get(&id).is_some_and(|(_, disabled)| !disabled))?;
+    Some((id, owner.dyn_into::<web_sys::HtmlElement>().ok()))
 }
 
 pub(crate) fn attach_root_listeners(
@@ -152,7 +151,8 @@ pub(crate) fn attach_root_listeners(
     specs: &Arc<Mutex<HashMap<NodeId, (CachedMenuSpec, bool)>>>,
 ) {
     let (root, trigger_specs) = (ctx.root.clone(), Arc::clone(specs));
-    let trigger = move |el: &web_sys::Element| find_context_menu_node(el, &root, &trigger_specs);
+    let state = std::rc::Rc::clone(ctx.sinks.state());
+    let trigger = move |el: &web_sys::Element| find_context_menu_node(&state.borrow(), el, &root, &trigger_specs);
     let (root, specs, sinks) = (ctx.root.clone(), Arc::clone(specs), ctx.sinks.clone());
     ctx.keep(attach_menu_requests(ctx.root, trigger, move |(node, trigger_el), request| {
         open_popover_for_node(&root, *node, request, trigger_el.clone(), &specs, &sinks);

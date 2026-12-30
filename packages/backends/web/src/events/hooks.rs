@@ -26,7 +26,7 @@ use crate::events::{
     collect_ancestors, target_to_element,
 };
 use crate::key_events::WebKeyHooks;
-use crate::pointer_dom::{PointerCaptures, SharedCaptures, SharedHover};
+use crate::pointer_dom::{PointerCaptures, SharedCaptures, SharedHover, TouchClaims};
 use crate::table_system::WebTableEntry;
 
 macro_rules! sync_slot {
@@ -306,20 +306,29 @@ pub(crate) trait PointerEventsHook {
 }
 
 /// Listeners on single elements, for events that a browser only waits for where somebody listens.
-#[derive(Default)]
-struct ElementGuards {
-    guards: nativeview_abi::hash::HashMap<nativeview_abi::NodeId, (web_sys::Element, DomListenerGuard)>,
+pub(crate) struct ElementGuards<G = DomListenerGuard> {
+    guards: nativeview_abi::hash::HashMap<nativeview_abi::NodeId, (web_sys::Element, G)>,
     /// The [`ListenedNodes::version`] that `guards` has a listener for each node of.
     synced: Option<u32>,
 }
 
-impl ElementGuards {
+impl<G> Default for ElementGuards<G> {
+    fn default() -> Self {
+        Self { guards: Default::default(), synced: None }
+    }
+}
+
+impl<G> ElementGuards<G> {
+    pub(crate) fn get(&self, id: NodeId) -> Option<&(web_sys::Element, G)> {
+        self.guards.get(&id)
+    }
+
     /// Keeps one for every node of `nodes`, on the element that it has now.
-    fn sync(
+    pub(crate) fn sync(
         &mut self,
         nodes: &ListenedNodes,
         live_elements: &nativeview_abi::hash::HashMap<nativeview_abi::NodeId, web_sys::Element>,
-        attach: impl Fn(&web_sys::Element) -> DomListenerGuard,
+        attach: impl Fn(&web_sys::Element) -> G,
     ) {
         if self.synced == Some(nodes.version()) {
             return;
@@ -351,7 +360,7 @@ struct PointerEventsState {
     pointer_move: Option<DomListenerGuard>,
     pointer_hover: Option<[DomListenerGuard; 2]>,
     wheel: ElementGuards,
-    touch_claims: ElementGuards,
+    touch_claims: TouchClaims,
 }
 
 impl Default for PointerEventsState {
@@ -364,7 +373,7 @@ impl Default for PointerEventsState {
             pointer_move: None,
             pointer_hover: None,
             wheel: ElementGuards::default(),
-            touch_claims: ElementGuards::default(),
+            touch_claims: TouchClaims::default(),
         }
     }
 }
@@ -404,7 +413,7 @@ impl PointerEventsHook for PointerEventsState {
         sync_slot!(
             self.pointer_core,
             want_pointer_core,
-            crate::pointer_dom::attach_pointer_core(root, sinks, &self.captures)
+            crate::pointer_dom::attach_pointer_core(root, sinks, &self.captures, &self.touch_claims)
         );
         sync_slot!(
             self.pointer_move,
@@ -423,14 +432,12 @@ impl PointerEventsHook for PointerEventsState {
         self.wheel.sync(&st.wheel_nodes, live_elements, |el| {
             crate::pointer_dom::attach_wheel_on_element(el, root, sinks)
         });
-        self.touch_claims.sync(&st.claiming_nodes, live_elements, |el| {
-            crate::pointer_dom::attach_touch_claim(el, &self.captures)
-        });
+        self.touch_claims.sync(&st.claiming_nodes, live_elements, &self.captures);
     }
 
     fn clear(&mut self) {
         self.wheel = ElementGuards::default();
-        self.touch_claims = ElementGuards::default();
+        self.touch_claims.clear();
         self.captures.borrow_mut().retain(|_| false, |_| {});
         self.entered_chain.borrow_mut().clear();
     }

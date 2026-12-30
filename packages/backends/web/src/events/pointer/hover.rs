@@ -94,6 +94,7 @@ fn attach_pointerover(root: &web_sys::Element, sinks: &EventSinks, hover: &Share
     let ids = RefCell::new(Vec::new());
     on_root(root, "pointerover", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+        let _clear = super::ClearChain(&scratch);
         if owned_chain(&ev, &r, &scratch).is_none() {
             return;
         }

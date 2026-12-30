@@ -94,7 +94,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// The app's W3C `setPointerCapture` / `releasePointerCapture` calls become pending captures
     /// (applied before each pointer's next sample; invalid ones are dropped).
-    fn apply_pointer_capture_requests(&mut self) {
+    pub(crate) fn apply_pointer_capture_requests(&mut self) {
         let app = &mut self.app;
         let reqs = nativeview_engine::tracker::PointerCaptureRequests::collect(|sink| app.drain_pointer_capture_requests(sink));
         let (store, backend) = self.replica.store_and_backend_mut();

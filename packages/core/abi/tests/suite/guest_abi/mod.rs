@@ -172,7 +172,7 @@ fn pointer_capture_codec_roundtrip_zero_alloc_and_hostile_vectors() {
             node: NodeId::new(99, 2),
             id: 3,
             kind: NV_POINTER_TYPE_PEN,
-            capture: 1,
+            capture: nativeview_abi::ffi::NV_CAPTURE_CLAIM,
             _pad: 0,
         },
     ];
@@ -220,10 +220,10 @@ fn pointer_capture_codec_roundtrip_zero_alloc_and_hostile_vectors() {
     assert_eq!(emitted, 0);
 
     let mut bad_cap = buf.clone();
-    bad_cap[4 + 9] = 2;
+    bad_cap[4 + 9] = 3;
     assert_eq!(
         decode_pointer_captures(&bad_cap),
-        Err(CodecError::BadBool(2))
+        Err(CodecError::BadEnum { ty: "PointerCapture", raw: 3 })
     );
 
     let bad_pad = [NvPointerCaptureRequest {

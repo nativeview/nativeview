@@ -119,13 +119,13 @@ impl<'a> InputInterceptor<ViewInputCtx<'a>> for DndSurfaceDriver {
                     let owner = || coord.pointer_owner().filter(|&node| cx.store().is_connected(node));
                     match kind {
                         InteractionEvent::PointerMove => {
+                            let was_dragging = coord.is_dragging_untracked();
                             coord.pointer_move(pointer.id, pt, now_ms);
-                            // An implicit capture still follows the original hit. Promote it
-                            // to the item only if no other control has claimed the contact.
-                            if ev.is_capture()
-                                && ev.bubbles()
-                                && coord.is_dragging_untracked()
+                            // A pen already routes to the item on down. Reaffirm that
+                            // capture once when its drag wins, even inside menu slop.
+                            if !was_dragging && coord.is_dragging_untracked()
                                 && let Some(owner) = owner()
+                                && (cx.pointer_owner(ev) == Some(owner) || (ev.is_capture() && ev.bubbles()))
                             {
                                 cx.set_pointer_capture(ev, owner);
                             }

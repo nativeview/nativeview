@@ -286,6 +286,27 @@ impl GestureEngineState {
         true
     }
 
+    /// One contact drives an app drag. A second finger can participate in
+    /// other recognizers, but must not join this hold or shift its centroid.
+    pub(super) fn app_drag_grip(&self, store: &nativeview_store::NodeStore, i: usize) -> Option<nativeview_abi::NodeId> {
+        use nativeview_abi::InteractionEvent;
+        use nativeview_tables::tables::Interaction;
+        use crate::table::{GestureNodeFlags, GestureTable};
+
+        let inst = self.pool[i].as_ref()?;
+        if inst.rec.claim() != Claim::PointersAndMenu || inst.filter.kinds != crate::PointerKinds::TOUCH
+            || inst.filter.min_pointers != 1
+        {
+            return None;
+        }
+        let node = self.nodes[inst.node as usize].as_ref()?.id;
+        if store.try_row::<GestureTable>(node)?.flags().contains(GestureNodeFlags::AUTO_TOUCH_ACTION) {
+            return None;
+        }
+        let events = store.try_row::<Interaction>(node)?.listeners();
+        (events.contains(InteractionEvent::PointerMove) && events.contains(InteractionEvent::PointerUp)).then_some(node)
+    }
+
     /// Takes the activated recognizer's contacts from the host (and the scroll / menu it needs).
     fn claim<H: GestureHost>(&mut self, cx: &mut Cx<'_, H>, i: usize) {
         let Some(inst) = self.pool[i] else { return };
@@ -298,12 +319,9 @@ impl GestureEngineState {
         let claim = inst.rec.claim();
         // A hold can be the activation step of an app-driven drag. Let that contact
         // keep its pointer stream and retire only its own pending host gestures.
-        if claim == Claim::PointersAndMenu
-            && inst.filter.kinds == crate::PointerKinds::TOUCH
-            && count(inst.ptrs) == 1
-            && let Some(node) = &self.nodes[inst.node as usize]
+        if let Some(node) = self.app_drag_grip(cx.host.store(), i)
             && let Some((_, contact)) = self.pointers.iter(inst.ptrs).next()
-            && cx.host.try_app_drag(node.id, contact.key)
+            && cx.host.try_app_drag(node, contact.key)
         {
             return;
         }

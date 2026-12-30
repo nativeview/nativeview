@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use std::sync::Mutex;
 
@@ -214,6 +216,7 @@ fn web_app_session_notify_memory_pressure_reaches_hub_and_web_plugins() {
 struct ClockWebApp {
     inner: ReactiveWebApp,
     job: Option<Option<u64>>,
+    pending_capture: Rc<Cell<bool>>,
     ticks: Arc<AtomicU32>,
     fired: Arc<Mutex<Vec<u64>>>,
 }
@@ -240,7 +243,13 @@ impl WebSessionApp for ClockWebApp {
     fn take_answer(&mut self) -> AppAnswer {
         AppAnswer::default()
     }
+    fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(nativeview_engine::tracker::PointerCaptureRequest)) {
+        if self.pending_capture.take() {
+            sink(nativeview_engine::tracker::PointerCaptureRequest { capture: true, ..Default::default() });
+        }
+    }
     fn tick(&mut self, now_ms: u64) -> bool {
+        self.pending_capture.set(true);
         self.ticks.fetch_add(1, Ordering::AcqRel);
         match self.job {
             Some(None) => {
@@ -274,9 +283,11 @@ impl WebSessionApp for ClockWebApp {
 fn web_app_session_ticks_the_app_only_on_the_frames_it_asked_for() {
     let ticks = Arc::new(AtomicU32::new(0));
     let fired = Arc::new(Mutex::new(Vec::new()));
+    let pending_capture = Rc::new(Cell::new(false));
     let app = ClockWebApp {
         inner: ReactiveWebApp::from_surface(ReactiveSurface::new(SurfaceId::ROOT, || ()), |_| {}),
         job: None,
+        pending_capture: Rc::clone(&pending_capture),
         ticks: Arc::clone(&ticks),
         fired: Arc::clone(&fired),
     };
@@ -297,6 +308,7 @@ fn web_app_session_ticks_the_app_only_on_the_frames_it_asked_for() {
     assert!(session.pacer().is_active());
     // The next frame arms it as a timeout; frames before it is due leave the app alone.
     assert_eq!(session.tick_at(1_016).unwrap().1, TickDemand::AfterMs(300));
+    assert!(!pending_capture.get(), "tick left capture pending until another event");
     assert!(!session.pacer().is_active());
     assert_eq!(session.pacer().pending_timeout_ms(), Some(300));
     assert_eq!(session.tick_at(1_100).unwrap().1, TickDemand::AfterMs(216));
@@ -306,6 +318,7 @@ fn web_app_session_ticks_the_app_only_on_the_frames_it_asked_for() {
     assert_eq!(demand, TickDemand::Idle);
     assert_eq!(*fired.lock().unwrap(), [1_316]);
     assert!(timing.is_some() && session.frame_id() > frame, "a dirty app tick renders");
+    assert!(!pending_capture.get(), "tick left capture pending until another event");
     assert_eq!(session.pacer().pending_timeout_ms(), None);
     for now in [2_000, 9_000] {
         assert_eq!(session.tick_at(now).unwrap().1, TickDemand::Idle);

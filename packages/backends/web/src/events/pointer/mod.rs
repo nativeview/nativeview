@@ -11,6 +11,9 @@
 pub mod hold;
 mod hover;
 pub mod scrub;
+mod touch;
+
+pub(crate) use touch::TouchClaims;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,6 +44,15 @@ pub(crate) type PointerCaptures = CaptureSlots<web_sys::Element>;
 pub(crate) type SharedCaptures = Rc<RefCell<PointerCaptures>>;
 /// A listener's reused `data-nv-id` ancestor chain (no per-event `Vec`).
 type ChainScratch = RefCell<Vec<(NodeId, web_sys::Element)>>;
+
+/// Keep the scratch capacity between events without pinning a detached subtree.
+struct ClearChain<'a>(&'a ChainScratch);
+
+impl Drop for ClearChain<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().clear();
+    }
+}
 
 const CAPTURED: EventFlags = EventFlags::CAPTURE.union(EventFlags::NO_BUBBLE);
 
@@ -201,7 +213,12 @@ fn bubbling_target(sinks: &EventSinks, chain: &[(NodeId, web_sys::Element)], kin
 /// `gotpointercapture` / `lostpointercapture`, capture-phase window `scroll` / `resize` guards,
 /// and window-level `pointerup` / `pointercancel` / `blur` guards that clear `:active` on release
 /// outside the mount root or chorded button release.
-pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, captures: &SharedCaptures) -> [DomListenerGuard; 10] {
+pub(crate) fn attach_pointer_core(
+    root: &web_sys::Element,
+    sinks: &EventSinks,
+    captures: &SharedCaptures,
+    touches: &TouchClaims,
+) -> [DomListenerGuard; 10] {
     let epoch = captures.borrow().rect_epoch();
     let active_owner: Rc<std::cell::Cell<Option<i32>>> = Rc::new(std::cell::Cell::new(None));
     let win_target = || -> web_sys::EventTarget {
@@ -213,10 +230,12 @@ pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, c
         DomListenerGuard::attach(win_target(), name, true, cb)
     };
     let window_active_release = |name: &'static str| {
+        let touches = touches.clone();
         let owner = Rc::clone(&active_owner);
         let sinks = sinks.clone();
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
             let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+            touches.end(pe.pointer_id());
             if owner.get() == Some(pe.pointer_id()) {
                 owner.set(None);
                 if sinks.interaction.borrow_mut().sync_active_chain(&[]) {
@@ -224,12 +243,14 @@ pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, c
                 }
             }
         });
-        DomListenerGuard::attach(win_target(), name, false, cb)
+        DomListenerGuard::attach(win_target(), name, true, cb)
     };
     let window_blur_release = {
+        let touches = touches.clone();
         let owner = Rc::clone(&active_owner);
         let sinks = sinks.clone();
         let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |_: web_sys::Event| {
+            touches.end_all();
             if owner.take().is_some() && sinks.interaction.borrow_mut().sync_active_chain(&[]) {
                 sinks.notify_interaction_refresh();
             }
@@ -237,7 +258,7 @@ pub(crate) fn attach_pointer_core(root: &web_sys::Element, sinks: &EventSinks, c
         DomListenerGuard::attach(win_target(), "blur", false, cb)
     };
     [
-        attach_pointerdown(root, sinks, captures, &active_owner),
+        attach_pointerdown(root, sinks, captures, &active_owner, touches.clone()),
         attach_routed(root, sinks, captures, &active_owner, "pointerup", InteractionEvent::PointerUp),
         attach_routed(root, sinks, captures, &active_owner, "pointercancel", InteractionEvent::PointerCancel),
         attach_capture_change(root, sinks, captures, "gotpointercapture"),
@@ -267,6 +288,7 @@ pub(crate) fn attach_pointer_move(root: &web_sys::Element, sinks: &EventSinks, c
             s.emit(&sinks, cap, InteractionEvent::PointerMove, CAPTURED, norm);
             return;
         }
+        let _clear = ClearChain(&scratch);
         if owned_chain(&ev, &r, &scratch).is_none() {
             return;
         }
@@ -281,6 +303,7 @@ fn attach_pointerdown(
     sinks: &EventSinks,
     captures: &SharedCaptures,
     active_owner: &Rc<std::cell::Cell<Option<i32>>>,
+    touches: TouchClaims,
 ) -> DomListenerGuard {
     let r = root.clone();
     let sinks = sinks.clone();
@@ -290,11 +313,13 @@ fn attach_pointerdown(
     let active_ids = RefCell::new(Vec::new());
     on_root(root, "pointerdown", move |ev| {
         let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
-        if owned_chain(&ev, &r, &scratch).is_none() {
-            return;
-        }
+        let _clear = ClearChain(&scratch);
+        let Some(origin) = owned_chain(&ev, &r, &scratch) else { return };
         let chain = scratch.borrow();
         let pid = pe.pointer_id();
+        if pointer_type_code(pe) == NV_POINTER_TYPE_TOUCH {
+            touches.begin(pid, origin, &chain, &captures);
+        }
         let existing = captures.borrow().node_of(pid);
         let mut captured = false;
         let mut tracker_changed = false;
@@ -410,6 +435,7 @@ fn attach_routed(
             }
             return;
         }
+        let _clear = ClearChain(&scratch);
         if owned_chain(&ev, &r, &scratch).is_none() {
             if tracker_changed {
                 sinks.notify_interaction_refresh();
@@ -453,6 +479,7 @@ fn attach_capture_change(
         if lost && owns.is_some() {
             let _ = captures.borrow_mut().end(pid);
         }
+        let _clear = ClearChain(&scratch);
         collect_ancestors_into(&target, &r, &mut scratch.borrow_mut());
         let chain = scratch.borrow();
         let owner = match owns {
@@ -500,8 +527,11 @@ pub(crate) fn apply_capture_request(
         any = true;
         enabled &= !is_dom_disabled(e) && !st.is_disabled(id);
     });
-    if owned && any && enabled && start_capture(captures, pid, req.node, el, req.key.kind != PointerType::Mouse) {
-        // Promoting implicit capture in place fires no DOM capture-change event.
+    // Promoting implicit capture in place fires no DOM capture-change event.
+    if owned && any && enabled
+        && start_capture(captures, pid, req.node, el, req.key.kind != PointerType::Mouse)
+        && req.after_down
+    {
         hold::claimed(req.key);
     }
 }
@@ -512,11 +542,11 @@ pub(crate) fn apply_capture_request(
 pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, hover: &SharedHover) -> Vec<DomListenerGuard> {
     let (r, st, scratch) = (root.clone(), sinks.clone(), ChainScratch::default());
     let listener = move |el: &web_sys::Element| {
+        let _clear = ClearChain(&scratch);
         collect_ancestors_into(el, &r, &mut scratch.borrow_mut());
         let chain = scratch.borrow();
         let st = st.state.borrow();
-        let disabled = chain.iter().any(|(cid, cel)| st.is_disabled(*cid) || is_dom_disabled(cel));
-        (!disabled).then(|| chain.iter().find(|(cid, _)| st.listens::<Interaction>(*cid, InteractionEvent::ContextMenu)).cloned()).flatten()
+        hold::find_trigger(&st, &chain, |id| st.listens::<Interaction>(id, InteractionEvent::ContextMenu))
     };
     let (root_el, sinks, hover) = (root.clone(), sinks.clone(), Rc::clone(hover));
     hold::attach_menu_requests(root, listener, move |(id, owner), request| {
@@ -538,19 +568,6 @@ pub(crate) fn attach_contextmenu(root: &web_sys::Element, sinks: &EventSinks, ho
     })
 }
 
-/// Per-element non-passive `touchmove` listener on a node that can claim a pointer in the middle of a gesture, as a card
-/// that people hold for a moment to drag it. Until then, the finger scrolls. From then on, the browser must not take it
-/// back for that (`pointercancel`), and it only asks a listener that was there before the finger came down.
-pub(crate) fn attach_touch_claim(el: &web_sys::Element, captures: &SharedCaptures) -> DomListenerGuard {
-    let captures = Rc::clone(captures);
-    let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
-        if ev.cancelable() && captures.borrow().has_claimed() {
-            ev.prevent_default();
-        }
-    });
-    DomListenerGuard::attach_active(el.clone().into(), "touchmove", cb)
-}
-
 /// Per-element non-passive `wheel` listener attached strictly to an individual node that
 /// subscribes to `InteractionEvent::Wheel`, keeping browser compositor wheel scrolling passive
 /// across the rest of the page. Dispatches synchronously and calls `ev.prevent_default()` iff
@@ -566,6 +583,7 @@ pub(crate) fn attach_wheel_on_element(
     let scratch = ChainScratch::default();
     let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
         let Some(we) = ev.dyn_ref::<web_sys::WheelEvent>() else { return };
+        let _clear = ClearChain(&scratch);
         if owned_chain(&ev, &r, &scratch).is_none() {
             return;
         }

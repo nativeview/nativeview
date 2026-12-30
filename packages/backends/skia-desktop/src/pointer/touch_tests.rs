@@ -76,3 +76,56 @@ fn window_blur_cancels_every_touch() {
     assert!(s.backend().interaction_tracker().pointers().is_empty());
     assert!(!s.backend().interaction_state(n10).contains(InteractionState::ACTIVE));
 }
+
+/// The request is made by a frame job during reconciliation, after the last input
+/// dispatch. It must reach the scene even if the finger never moves again.
+#[test]
+fn a_frame_job_claims_a_stationary_touch_before_the_desktop_menu() {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use nativeview_abi::{DurationUs, TimestampUs};
+    use nativeview_style::TypedStyle;
+    use nativeview_view::{FrameJob, FrameShare, FrameStep, MountCx, Node, register_frame_job};
+    use crate::ReactiveSkiaApp;
+
+    struct Pickup(Rc<Cell<Option<(PointerKey, NodeId)>>>);
+    impl FrameJob for Pickup {
+        fn share(&self) -> FrameShare {
+            FrameShare { budget_us: DurationUs(1_000), max_steps: 1 }
+        }
+        fn step(&self, cx: &mut MountCx<'_>) -> FrameStep {
+            let (pointer, owner) = self.0.take().expect("press");
+            assert!(cx.claim_implicit_pointer(pointer, owner));
+            FrameStep::Done
+        }
+    }
+
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let output = Rc::clone(&log);
+    let app = ReactiveSkiaApp::from_reactive_view(SurfaceId::ROOT, move || {
+        let pending = Rc::new(Cell::new(None));
+        let pickup = register_frame_job(Pickup(Rc::clone(&pending))).expect("frame queue");
+        let (menu, cancel) = (Rc::clone(&output), Rc::clone(&output));
+        let size = || TypedStyle::new().width_px(120.).height_px(100.);
+        Node::new().style(size())
+            .on_context_menu(move |_| menu.borrow_mut().push("menu"))
+            .on_pointer(InteractionEvent::PointerDown, move |cx| {
+                pending.set(cx.pointer_key().map(|key| (key, cx.current_target())));
+                pickup.request_next_frame();
+            })
+            .on_pointer(InteractionEvent::PointerCancel, move |_| cancel.borrow_mut().push("cancel"))
+            .on_pointer(InteractionEvent::PointerUp, move |cx| {
+                assert!(cx.event().is_capture() && !cx.event().bubbles());
+                output.borrow_mut().push("up");
+            })
+            .child(Node::new().style(size()).on_press(|_| {}))
+    });
+    let vp = Viewport { width: 300., height: 240., scale_factor: 1. };
+    let mut session = DesktopSession::new(app, SurfaceId::ROOT, vp, ColorRgba::BLACK, false);
+    session.render_and_rasterize().expect("scene");
+    session.handle_touch_logical_at(Started, 7, 30., 40., None, TimestampUs(100_000)).expect("press");
+    session.tick_demand_dt(0.016, 116, false);
+    session.tick_demand_dt(0.600, 716, false);
+    session.handle_touch_logical_at(Ended, 7, 30., 40., None, TimestampUs(730_000)).expect("lift");
+    assert_eq!(&*log.borrow(), &["up"]);
+}

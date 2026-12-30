@@ -82,6 +82,8 @@ web-sys = { workspace = true, features = [
     "Storage",
     "SvgElement",
     "Text",
+    "TouchEvent",
+    "TouchList",
     "VisualViewport",
     "WheelEvent",
 ] }

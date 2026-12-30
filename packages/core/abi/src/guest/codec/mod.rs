@@ -7,7 +7,7 @@ mod overrides;
 use nativeview_codec::{ByteReader, ByteWriter, CodecError};
 
 use crate::event::NV_POINTER_TYPE_TOUCH;
-use crate::ffi::NvPointerCaptureRequest;
+use crate::ffi::{NV_CAPTURE_CLAIM, NvPointerCaptureRequest};
 use crate::id::NodeId;
 use crate::runtime::MAX_ACTIVE_POINTERS;
 
@@ -49,8 +49,8 @@ pub fn encode_pointer_captures(
                     raw: i64::from(rec.kind),
                 });
             }
-            if rec.capture > 1 {
-                return Err(CodecError::BadBool(rec.capture));
+            if rec.capture > NV_CAPTURE_CLAIM {
+                return Err(CodecError::BadEnum { ty: "PointerCapture", raw: i64::from(rec.capture) });
             }
             if rec._pad != 0 {
                 return Err(CodecError::NonZeroReserved(u64::from(rec._pad)));
@@ -72,7 +72,7 @@ pub fn encode_pointer_captures(
 /// Zero-allocation visitor decoding an `nv_guest_drain_captures` byte slice.
 ///
 /// Empty slices succeed with 0 records. Rejects truncated buffers, trailing bytes, counts above
-/// [`MAX_ACTIVE_POINTERS`], unknown pointer types, and invalid boolean bytes.
+/// [`MAX_ACTIVE_POINTERS`], unknown pointer types, and unknown capture actions.
 pub fn decode_pointer_captures_with(
     bytes: &[u8],
     mut on_record: impl FnMut(NvPointerCaptureRequest),
@@ -116,8 +116,8 @@ pub fn decode_pointer_captures_with(
                 raw: i64::from(kind),
             });
         }
-        if capture > 1 {
-            return Err(CodecError::BadBool(capture));
+        if capture > NV_CAPTURE_CLAIM {
+            return Err(CodecError::BadEnum { ty: "PointerCapture", raw: i64::from(capture) });
         }
     }
     let mut r2 = ByteReader::new(&bytes[start..]);

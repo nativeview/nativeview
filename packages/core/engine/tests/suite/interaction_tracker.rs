@@ -251,7 +251,7 @@ fn disabled_node_or_container_blocks_the_press_on_every_ancestor() {
 #[test]
 fn capture_requests_keep_the_latest_per_pointer_in_order_and_evict_the_oldest() {
     use nativeview_engine::tracker::{PointerCaptureRequest, PointerCaptureRequests};
-    let req = |id: u32, node: u32, capture| PointerCaptureRequest { key: touch(id), node: NodeId::new(node, 0), capture };
+    let req = |id: u32, node: u32, capture| PointerCaptureRequest { key: touch(id), node: NodeId::new(node, 0), capture, after_down: false };
     let mut q = PointerCaptureRequests::default();
     q.push(req(1, 5, true));
     q.push(req(2, 6, true));

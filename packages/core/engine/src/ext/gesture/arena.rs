@@ -45,7 +45,6 @@ pub struct PointerArena {
     /// dominant axis of the slop decision.
     free_pan: bool,
     beyond_slop: bool,
-    received_move: bool,
     claim_after_down: bool,
     long_press: Deadline,
     velocity: [VelocityTracker; 2],
@@ -159,10 +158,10 @@ impl PointerArena {
         self.long_press = Deadline::after(delay_ms);
     }
 
-    /// Capture requested while dispatching the initial press is compatible with a menu.
-    /// After a move or the first frame, a new claim competes with the pending hold.
-    pub fn note_capture_request(&mut self) {
-        self.claim_after_down = self.received_move || matches!(self.long_press, Deadline::At { .. });
+    /// Remember the requesting dispatch phase. A drag can start before the first
+    /// frame arms the menu, or while the pointer is still within its slop.
+    pub fn note_capture_request(&mut self, after_down: bool) {
+        self.claim_after_down = after_down;
     }
 
     /// Last event-clock sample of a hold that needs its app claim settled before the timer.
@@ -192,7 +191,6 @@ impl PointerArena {
         self.velocity[1].record_at(at[1] - self.last[1], ts_ms);
         self.last = at;
         self.last_ts = ts;
-        self.received_move = true;
         let (dx, dy) = (at[0] - self.down[0], at[1] - self.down[1]);
         if self.beyond_slop || dx * dx + dy * dy <= self.slop * self.slop {
             return d;

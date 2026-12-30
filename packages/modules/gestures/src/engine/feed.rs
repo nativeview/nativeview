@@ -208,6 +208,7 @@ impl GestureEngineState {
                     || blocked
                     || busy
                     || !x.filter.accepts(s.key.kind, s.button)
+                    || (x.ptrs != 0 && self.app_drag_grip(cx.host.store(), i).is_some())
                 {
                     continue;
                 }

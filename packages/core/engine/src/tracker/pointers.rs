@@ -16,6 +16,7 @@ use nativeview_abi::{
     NV_POINTER_TYPE_TOUCH,
 };
 
+use nativeview_abi::ffi::{NV_CAPTURE_CLAIM, NV_CAPTURE_PRESS, NV_CAPTURE_RELEASE};
 pub use nativeview_abi::runtime::MAX_ACTIVE_POINTERS;
 
 /// W3C `pointerType` (`NV_POINTER_TYPE_*`; `try_from_u8` rejects unknown codes).
@@ -83,6 +84,9 @@ pub struct PointerCaptureRequest {
     pub node: NodeId,
     /// `true` for `setPointerCapture`, `false` for `releasePointerCapture`.
     pub capture: bool,
+    /// Capture acquired by a gesture after the initial press. Unlike routing on
+    /// down, this also retires a pending context menu when capture settles.
+    pub after_down: bool,
 }
 
 /// The capture requests of one dispatch: the latest per pointer, in request order, inline and
@@ -161,20 +165,27 @@ impl PointerCaptureRequest {
             node: self.node,
             id: self.key.id,
             kind: self.key.kind.as_u8(),
-            capture: self.capture as u8,
+            capture: if !self.capture {
+                NV_CAPTURE_RELEASE
+            } else if self.after_down {
+                NV_CAPTURE_CLAIM
+            } else {
+                NV_CAPTURE_PRESS
+            },
             _pad: 0,
         }
     }
 
-    /// The request of C ABI record `r` (`None`: unknown pointer type, `capture > 1` or nonzero
+    /// The request of C ABI record `r` (`None`: unknown pointer type, unknown capture action or nonzero
     /// padding).
     #[inline]
     pub fn from_abi(r: NvPointerCaptureRequest) -> Option<Self> {
         let kind = PointerType::try_from_u8(r.kind)?;
-        (r.capture <= 1 && r._pad == 0).then_some(Self {
+        (r.capture <= NV_CAPTURE_CLAIM && r._pad == 0).then_some(Self {
             key: PointerKey::new(kind, r.id),
             node: r.node,
-            capture: r.capture == 1,
+            capture: r.capture != NV_CAPTURE_RELEASE,
+            after_down: r.capture == NV_CAPTURE_CLAIM,
         })
     }
 }

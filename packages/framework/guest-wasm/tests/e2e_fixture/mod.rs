@@ -227,6 +227,7 @@ impl NvApp for E2eGuestApp {
                     key: PointerKey::new(PointerType::Mouse, 7),
                     node: self.root,
                     capture: true,
+                    after_down: false,
                 });
                 // Attempt gesture-gated clipboard write during Press activation.
                 let mut cw = ByteWriter::new();

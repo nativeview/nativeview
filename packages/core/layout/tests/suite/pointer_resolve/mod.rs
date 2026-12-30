@@ -195,7 +195,7 @@ fn a_right_drag_can_capture_and_chords_keep_the_pointer() {
     let mut f = Fx::new(None);
     let mouse = PointerKey::MOUSE;
     let _ = f.send(Down, NV_POINTER_TYPE_MOUSE, 1, 2, 10.0, 10.0);
-    f.scene.request_pointer_capture(&f.store, PointerCaptureRequest { key: mouse, node: f.a, capture: true }).expect("an active right-drag captures");
+    f.scene.request_pointer_capture(&f.store, PointerCaptureRequest { key: mouse, node: f.a, capture: true, after_down: false }).expect("an active right-drag captures");
     let r = f.mouse(Move, 210.0, 10.0);
     assert_eq!(r.capture, Some(f.a));
     assert_eq!(f.kinds(), vec![(Some(Got), f.a), (Some(Move), f.a)]);
@@ -318,7 +318,7 @@ fn declarative_capture_claims_and_routes_to_the_owner() {
 fn app_capture_requests_are_pending_until_the_next_sample() {
     let mut f = Fx::new(None);
     let mouse = PointerKey::MOUSE;
-    let req = |node, capture| PointerCaptureRequest { key: mouse, node, capture };
+    let req = |node, capture| PointerCaptureRequest { key: mouse, node, capture, after_down: false };
     assert!(f.scene.request_pointer_capture(&f.store, req(f.b, true)).is_err(), "inactive pointer");
     let _ = f.mouse(Down, 10.0, 10.0);
     f.scene.request_pointer_capture(&f.store, req(f.b, true)).unwrap();

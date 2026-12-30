@@ -2,7 +2,7 @@
 
 use nativeview_abi::{EventBatchBuf, EventFlags, InteractionEvent, NodeId, ROOT_NODE_ID};
 use nativeview_engine::ext::gesture::CoreRecognizer;
-use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest, PointerKey, PointerType};
+use nativeview_engine::tracker::{CaptureError, PointerCaptureRequest, PointerKey};
 use nativeview_store::NodeStore;
 
 use super::resolve::Emit;
@@ -46,8 +46,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             return Err(CaptureError::InvalidTarget);
         }
         self.interaction.pointers_mut().set_capture(req.key, req.node)?;
-        if req.key.kind == PointerType::Touch && let Some(arena) = self.gestures.get_mut(req.key) {
-            arena.note_capture_request();
+        if let Some(arena) = self.gestures.get_mut(req.key) {
+            arena.note_capture_request(req.after_down);
         }
         Ok(())
     }

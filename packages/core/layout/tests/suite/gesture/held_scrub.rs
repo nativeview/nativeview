@@ -446,7 +446,7 @@ fn mouse_secondary_down_respects_nested_native_trigger_precedence_and_balances_p
     let mut m3 = Menu::open_by_mouse_down();
     let trigger3 = m3.f.menu;
     let key = nativeview_engine::tracker::PointerKey::new(nativeview_engine::tracker::PointerType::Mouse, 1);
-    m3.f.scene.request_pointer_capture(&m3.f.store, nativeview_engine::tracker::PointerCaptureRequest { key, node: trigger3, capture: true }).expect("capture");
+    m3.f.scene.request_pointer_capture(&m3.f.store, nativeview_engine::tracker::PointerCaptureRequest { key, node: trigger3, capture: true, after_down: false }).expect("capture");
     // Intervening Move directly over a menu row settles GotPointerCapture, sets TARGETED|CAPTURED
     // + r.capture, and delivers ONLY ONE PointerMove (CAPTURE, to trigger3) — never a duplicate!
     let r_cap_move = send_mouse_btn(&mut m3.f, Move, 2, 2, 200, ROWS[0]);

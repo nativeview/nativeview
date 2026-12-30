@@ -66,6 +66,7 @@ mod tests {
             key: PointerKey::new(PointerType::Touch, id),
             node: NodeId::from_raw_or_null(id + 1),
             capture: id.is_multiple_of(2),
+            after_down: id.is_multiple_of(4),
         }
     }
 
@@ -121,7 +122,7 @@ mod tests {
         assert_eq!(PointerCaptureRequest::from_abi(ok), Some(request(3)));
         for bad in [
             NvPointerCaptureRequest { kind: 9, ..ok },
-            NvPointerCaptureRequest { capture: 2, ..ok },
+            NvPointerCaptureRequest { capture: 3, ..ok },
             NvPointerCaptureRequest { _pad: 1, ..ok },
         ] {
             assert_eq!(PointerCaptureRequest::from_abi(bad), None);

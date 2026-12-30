@@ -1,3 +1,5 @@
+mod pointer_owner;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -527,7 +529,7 @@ fn has_pointer_capture_follows_implicit_capture_got_events_and_sequential_reques
     let mut reqs = Vec::new();
     surface.drain_pointer_capture_requests(&mut |r| reqs.push(r));
     let key = PointerKey::new(PointerType::Touch, 4);
-    assert_eq!(reqs, [PointerCaptureRequest { key, node: other, capture: true }], "set(other) survives release(leaf)");
+    assert_eq!(reqs, [PointerCaptureRequest { key, node: other, capture: true, after_down: true }], "set(other) survives release(leaf)");
 
     batch.clear();
     push(&mut batch, InteractionEvent::PointerUp, captured);

@@ -58,3 +58,83 @@ async fn a_key_during_a_held_menu_does_not_make_the_gesture_ask_twice() {
     drop(guards);
     root.remove();
 }
+
+#[wasm_bindgen_test]
+fn a_menu_request_stops_at_the_open_layer_including_its_root() {
+    use nativeview_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
+    let root = make_mount_container("nv-layer-menu");
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut backend = WebBackend::mount_into(root.clone());
+    let mut tx = store.tx();
+    let (row, pop, child) = (tx.create(), tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[row]);
+    tx.set_children(row, &[pop]);
+    tx.set_children(pop, &[child]);
+    tx.edit::<Interaction>(row).listen(InteractionEvent::ContextMenu);
+    tx.edit::<Overlay>(pop).layer(OverlayLayer::Popover).options(OverlayFlags::OPEN | OverlayFlags::MANUAL);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("mount");
+    for own in [false, true] {
+        if own {
+            let mut tx = store.tx();
+            tx.edit::<Interaction>(pop).listen(InteractionEvent::ContextMenu);
+            tx.commit_into(&mut changes);
+            backend.commit(&store, &changes).expect("listen");
+        }
+        let target = query_node(&root, child).expect("popup child");
+        assert_eq!(fire(&target, "PointerEvent", "contextmenu", "{pointerType:'mouse',button:2}"), own);
+        let mut events = EventBatchBuf::new();
+        backend.drain_events(&mut events);
+        let requests: Vec<_> = events.as_validated().iter()
+            .filter(|ev| ev.interaction() == Some(InteractionEvent::ContextMenu)).map(|ev| ev.node()).collect();
+        assert_eq!(requests, own.then_some(pop).into_iter().collect::<Vec<_>>());
+    }
+    drop(backend);
+    root.remove();
+}
+
+#[wasm_bindgen_test]
+fn detached_touch_guards_live_through_the_drag_and_no_longer() {
+    use nativeview_engine::tracker::{PointerCaptureRequest, PointerKey, PointerType};
+    const DOWN: &str = "{pointerId:7,pointerType:'touch',isPrimary:true,button:0,buttons:1}";
+    for end in ["pointerup", "pointercancel", "touchend", "touchcancel", "detach"] {
+        let root = make_mount_container("nv-detached-handle");
+        let mut backend = WebBackend::mount_into(root.clone());
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let (card, grip) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[card]);
+        tx.set_children(card, &[grip]);
+        for id in [card, grip] {
+            tx.edit::<Interaction>(id).listen(InteractionEvent::PointerDown).listen(InteractionEvent::LostPointerCapture);
+        }
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("mount");
+        let target = query_node(&root, grip).expect("grip");
+        let owner = query_node(&root, card).expect("card");
+        fire(&target, "PointerEvent", "pointerdown", DOWN);
+        assert!(!fire(&target, "Event", "touchmove", "{}"), "idle touch can scroll");
+        // The browser refuses setPointerCapture for a synthetic pointer.
+        js_sys::Reflect::set(&owner, &"setPointerCapture".into(), &js_sys::Function::new_no_args("")).expect("capture");
+        backend.request_pointer_capture(PointerCaptureRequest {
+            key: PointerKey::new(PointerType::Touch, 7), node: card, capture: true, after_down: true,
+        });
+        let mut tx = store.tx();
+        tx.set_children(card, &[]);
+        tx.remove(grip);
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("remove grip");
+        assert!(!target.is_connected());
+        assert!(fire(&target, "Event", "touchmove", "{}"), "the detached grip still guards its touch");
+        match end {
+            "detach" => backend.detach_dom(),
+            "touchend" | "touchcancel" => { fire(&target, "TouchEvent", end, "{}"); }
+            _ => { fire(&owner, "PointerEvent", end, DOWN); }
+        }
+        assert!(!fire(&target, "Event", "touchmove", "{}"), "guard survived {end}");
+        drop(backend);
+        root.remove();
+    }
+}

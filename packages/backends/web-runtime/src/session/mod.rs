@@ -397,10 +397,14 @@ impl WebAppSession {
     fn dispatch_app_events(&mut self, events: nativeview_abi::ValidatedEvents<'_>) -> bool {
         let changed = self.app.dispatch_events(events);
         self.backend.report_answer(self.app.take_answer());
-        let backend = &mut self.backend;
-        self.app.drain_pointer_capture_requests(&mut |req| backend.request_pointer_capture(req));
+        self.apply_pointer_capture_requests();
         self.refresh_app_deadline();
         changed
+    }
+
+    fn apply_pointer_capture_requests(&mut self) {
+        let backend = &mut self.backend;
+        self.app.drain_pointer_capture_requests(&mut |req| backend.request_pointer_capture(req));
     }
 
     /// Asks the app for its frame-clock demand after a dispatch or a render, at the latest tick
@@ -541,6 +545,8 @@ impl WebAppSession {
         } else {
             None
         };
+        // A long press can claim a stationary contact during reconciliation.
+        self.apply_pointer_capture_requests();
         if !self.tick_hooks.has_due(now_ms) {
             self.frame_clock.reset();
             let demand = self.next_demand(now_ms);

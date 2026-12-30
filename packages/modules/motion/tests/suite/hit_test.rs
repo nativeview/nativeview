@@ -338,6 +338,7 @@ fn hover_pointer_move_and_capture_during_motion() {
                     ),
                     node: self.capture_btn,
                     capture: true,
+                    after_down: false,
                 });
             }
         }

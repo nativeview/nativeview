@@ -70,11 +70,6 @@ impl<E> CaptureSlots<E> {
         Ok(None)
     }
 
-    /// Whether a gesture took a finger or a pen. A `TouchEvent` does not say which pointers it is about.
-    pub fn has_claimed(&self) -> bool {
-        self.slots.iter().any(|slot| slot.is_claimed)
-    }
-
     /// Ends `pointer_id`'s capture.
     pub fn end(&mut self, pointer_id: i32) -> Option<CaptureSlot<E>> {
         let i = self.slots.iter().position(|s| s.pointer_id == pointer_id)?;
@@ -128,11 +123,10 @@ mod tests {
         assert_eq!(slots.end(3).map(|s| s.element), Some(40));
         assert_eq!(slots.node_of(3), None);
         assert!(slots.end(3).is_none());
-        assert!(!slots.has_claimed());
         assert!(slots.begin(3, NodeId::new(40, 0), 40, true).is_ok());
-        assert!(slots.has_claimed(), "one finger is enough");
+        assert!(slots.get(3).is_some_and(|slot| slot.is_claimed));
         slots.end(3);
-        assert!(!slots.has_claimed());
+        assert!(slots.get(3).is_none());
         let mut ended = Vec::new();
         slots.retain(|s| s.pointer_id % 2 == 0, |s| ended.push(s.pointer_id));
         ended.sort_unstable();

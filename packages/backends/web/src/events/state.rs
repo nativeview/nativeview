@@ -21,6 +21,8 @@ pub use super::wasm_helpers::{
 
 /// Dense node-kind flag: node carries a registered [`crate::WebTableCaps::VALUE_CONTROL`] table.
 pub const NODE_KIND_VALUE_CONTROL: u8 = 1 << 0;
+/// Menu lookup includes this node and stops here.
+const NODE_KIND_OPEN_OVERLAY: u8 = 1 << 1;
 /// Dense node-kind flag: node carries `PointerCaptureMode::OnPrimaryDown`.
 pub const NODE_KIND_CAPTURE_PRIMARY: u8 = 1 << 2;
 /// Dense node-kind flag: node carries `Interaction::disabled() == true`.
@@ -119,6 +121,11 @@ impl WebEventState {
     #[inline]
     pub fn has_active_slot_event(&self, slot: TableSlot, event: EventId) -> bool {
         (self.tracker.active_mask(slot) & (1u32 << event.0)) != 0
+    }
+
+    /// The open layer itself is eligible for a context menu. Its ancestors are outside it.
+    pub fn is_open_overlay(&self, id: NodeId) -> bool {
+        self.node_kinds.get(id.index()).is_some_and(|kind| kind & NODE_KIND_OPEN_OVERLAY != 0)
     }
 
     /// Returns `true` when `id` requests primary-button pointer capture (`OnPrimaryDown`).
@@ -226,6 +233,9 @@ impl WebEventState {
                 continue;
             }
             let mut next = 0u8;
+            if nativeview_tables::tables::is_open_overlay(store, id) {
+                next |= NODE_KIND_OPEN_OVERLAY;
+            }
             let (mut hears_wheel, mut can_claim) = (false, false);
             if value_control_mask != 0 && (store.node_tables(id).raw() & value_control_mask) != 0 {
                 next |= NODE_KIND_VALUE_CONTROL;

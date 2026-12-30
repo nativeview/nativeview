@@ -253,7 +253,6 @@ pub fn Sortable(
         Prop::Derived(Box::new(move || dis_copy.get())),
         |tx, node, &dis| {
             tx.edit::<Interaction>(node)
-                .disabled(dis)
                 .focusable(!dis)
                 .tab_index(if dis { None } else { Some(0) });
         },

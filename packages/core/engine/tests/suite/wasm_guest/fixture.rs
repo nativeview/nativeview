@@ -209,6 +209,7 @@ impl NvApp for FullGuestTestApp {
                     key: PointerKey::new(PointerType::Touch, 2),
                     node: NodeId::new(5, 1),
                     capture: true,
+                    after_down: false,
                 });
                 self.emitted.push_custom(
                     self.surface_id,

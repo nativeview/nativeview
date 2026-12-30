@@ -3,16 +3,14 @@
 //! [`GestureEngineState`].
 
 use nativeview_abi::runtime::NvGestureSettings;
-use nativeview_abi::{EventBatchBuf, InteractionEvent, NodeId, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, NodeId, SurfaceId, TimestampUs};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::{CoreRecognizer, PointerSample, TrackpadSample};
 use nativeview_engine::tracker::PointerKey;
 use nativeview_layout::{GestureEngine, GestureEngineCx, LaidOutScene, StoreLayoutEngine};
 use nativeview_store::NodeStore;
-use nativeview_tables::tables::Interaction;
 
 use crate::engine::{GestureCommandQueue, GestureEngineState, GestureHost, HostEngineMark};
-use crate::table::{GestureNodeFlags, GestureTable};
 
 /// The gesture engine of one `LaidOutScene` surface. It holds a [`HostEngineMark`] (the view
 /// layer on its thread leaves recognition to it) and publishes its command queue for its surface
@@ -105,18 +103,7 @@ impl GestureHost for SceneHost<'_, '_> {
         self.cx.request_cancel_context_menu(key);
     }
 
-    fn try_app_drag(&mut self, node: NodeId, key: PointerKey) -> bool {
-        // The app manages touch-action AND subscribes to the continuation of the
-        // pointer stream on the grip. A standalone hold still takes the pointer.
-        let store = self.cx.store;
-        let manual = store.try_row::<GestureTable>(node)
-            .is_some_and(|g| !g.flags().contains(GestureNodeFlags::AUTO_TOUCH_ACTION));
-        if !manual || !store.try_row::<Interaction>(node).is_some_and(|i| {
-            let events = i.listeners();
-            events.contains(InteractionEvent::PointerMove) && events.contains(InteractionEvent::PointerUp)
-        }) {
-            return false;
-        }
+    fn try_app_drag(&mut self, _node: NodeId, key: PointerKey) -> bool {
         self.cx.request_app_drag(key);
         true
     }

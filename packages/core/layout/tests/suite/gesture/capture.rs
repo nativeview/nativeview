@@ -33,7 +33,7 @@ const DEVICES: [(u8, PointerType); 2] =
 
 fn ask(f: &mut Fx, key: PointerKey, node: NodeId, capture: bool) {
     f.scene
-        .request_pointer_capture(&f.store, PointerCaptureRequest { key, node, capture })
+        .request_pointer_capture(&f.store, PointerCaptureRequest { key, node, capture, after_down: false })
         .expect("the contact is active");
 }
 
@@ -368,7 +368,10 @@ fn a_touch_claim_after_down_retires_the_menu_before_its_deadline() {
             f.touch(Down, 0, 50., 250.);
             f.tick(100);
             let owner = if transfer { f.list } else { f.menu };
-            ask(&mut f, PointerKey::new(PointerType::Touch, 3), owner, true);
+            let key = PointerKey::new(PointerType::Touch, 3);
+            f.scene.request_pointer_capture(&f.store, PointerCaptureRequest {
+                key, node: owner, capture: true, after_down: true,
+            }).expect("active contact");
             if moved {
                 f.touch(Move, 420, 51., 250.);
             }
@@ -389,7 +392,9 @@ fn a_withdrawn_or_invalidated_late_claim_leaves_the_menu_available() {
         f.touch(Down, 0, 50., 250.);
         f.tick(100);
         let other = f.outside;
-        ask(&mut f, key, other, true);
+        f.scene.request_pointer_capture(&f.store, PointerCaptureRequest {
+            key, node: other, capture: true, after_down: true,
+        }).expect("active contact");
         if withdrawn {
             ask(&mut f, key, other, false);
         } else {

@@ -95,7 +95,7 @@ impl RuntimeApp for App {
             if self.capture_on_plain_down && kind == InteractionEvent::PointerDown && ev.node() == PLAIN {
                 self.capture_on_plain_down = false;
                 let key = PointerKey::new(PointerType::Mouse, ev.pointer_id());
-                self.requests.push(PointerCaptureRequest { key, node: PLAIN, capture: true });
+                self.requests.push(PointerCaptureRequest { key, node: PLAIN, capture: true, after_down: false });
             }
         }
         self.consume_keys && events.iter().any(|ev| ev.interaction() == Some(InteractionEvent::KeyDown))

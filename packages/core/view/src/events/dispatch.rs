@@ -291,45 +291,31 @@ impl EventRegistry {
                 continue;
             }
 
-            // Snapshot ancestor chain strictly on stack (0 heap allocations!).
-            // For `InteractionEvent::Paste`, stop bubbling at any open `OverlayLayer::Modal`
-            // boundary so pasting inside a modal never leaks to background ancestors behind it.
-            let is_paste = ev.table() == NV_TABLE_INTERACTION
-                && ev.interaction() == Some(InteractionEvent::Paste);
+            // The layer itself can listen. Its background ancestors cannot
+            // receive context menus, or paste routed inside an open modal.
+            let boundary = |id| match ev.interaction() {
+                Some(InteractionEvent::ContextMenu) => nativeview_tables::tables::is_open_overlay(store, id),
+                Some(InteractionEvent::Paste) => nativeview_engine::semantics::is_open_modal(
+                    store,
+                    &nativeview_engine::semantics::StaticSemanticOracle,
+                    id,
+                ),
+                _ => false,
+            };
             let mut chain = [NodeId::NULL; MAX_TREE_DEPTH];
             let mut chain_len = 0usize;
             if !target.is_null() && store.is_live(target) && store.is_connected(target) {
-                chain[0] = target;
-                chain_len = 1;
-                let stop_at_target = is_paste
-                    && nativeview_engine::semantics::is_open_modal(
-                        store,
-                        &nativeview_engine::semantics::StaticSemanticOracle,
-                        target,
-                    );
-                if bubbles && !stop_at_target {
-                    let mut cur = store.parent(target);
-                    while let Some(p) = cur {
-                        if chain_len >= MAX_TREE_DEPTH || !store.is_live(p) {
-                            break;
-                        }
-                        chain[chain_len] = p;
-                        chain_len += 1;
-                        if is_paste
-                            && nativeview_engine::semantics::is_open_modal(
-                                store,
-                                &nativeview_engine::semantics::StaticSemanticOracle,
-                                p,
-                            )
-                        {
-                            break;
-                        }
-                        let next = store.parent(p);
-                        if next == Some(p) {
-                            break;
-                        }
-                        cur = next;
+                let mut cur = target;
+                loop {
+                    chain[chain_len] = cur;
+                    chain_len += 1;
+                    if !bubbles || chain_len == MAX_TREE_DEPTH || boundary(cur) {
+                        break;
                     }
+                    let Some(parent) = store.parent(cur).filter(|&p| p != cur && store.is_live(p)) else {
+                        break;
+                    };
+                    cur = parent;
                 }
             }
 

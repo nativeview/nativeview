@@ -11,7 +11,7 @@ use nativeview_gestures::view::{GestureModifier, ManualTouchAction};
 use nativeview_reactive::{LocalSignal, create_effect, on_cleanup, untrack};
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{Interaction, Layout, Scroll, TouchAction};
-use nativeview_view::{Modifier, MountCx, TypedEventModifier, WhenModifier, table_cleanup, table_effect};
+use nativeview_view::{Modifier, MountCx, TypedEventModifier, WhenModifier, table_cleanup};
 
 use super::activation::dnd_touch_gesture;
 use super::coordinator::{DragDropCoordinator, try_use_dnd_coordinator};
@@ -50,12 +50,12 @@ impl Modifier for Draggable {
             return;
         };
         let Self { item, has_handle } = self;
-        let (id, container) = untrack(|| {
+        let (id, container, enabled) = untrack(|| {
             let item = item();
-            (item.id, item.container)
+            (item.id, item.container, !item.disabled)
         });
         let token = coord.alloc_item_registration_token();
-        let enabled = LocalSignal::new(false);
+        let enabled = LocalSignal::new(enabled);
         create_effect(move || {
             let item = item();
             enabled.set_if_changed(!item.disabled);
@@ -86,18 +86,7 @@ struct DragTarget {
 impl Modifier for DragTarget {
     fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
         let Self { coord, id, has_handle } = self;
-        let previous = cx.tx().store().try_row::<Interaction>(node).map_or(TouchAction::AUTO, |i| i.touch_action());
-        table_effect(
-            move || coord.is_item_dragging(id),
-            |tx, node, is_dragged: &bool| {
-                let action = if *is_dragged { TouchAction::NONE } else { TouchAction::MANIPULATION };
-                tx.edit::<Interaction>(node).touch_action(action);
-            },
-        )
-        .apply(cx, node);
-        table_cleanup(move |tx, node| {
-            tx.edit::<Interaction>(node).touch_action(previous);
-        }).apply(cx, node);
+        WhenModifier::new(move || coord.is_item_dragging(id), || DragTouchAction).apply(cx, node);
         on_cleanup(move || {
             if coord.pointer_owner() == Some(node) {
                 coord.cancel(0);
@@ -109,6 +98,25 @@ impl Modifier for DragTarget {
         } else {
             Grip { coord, item: id, is_part: false }.apply(cx, node);
         }
+    }
+}
+
+/// The drag owns touch-action only between pickup and release. A new app
+/// setting during the drag belongs to the app even if the grip is disabled.
+struct DragTouchAction;
+
+impl Modifier for DragTouchAction {
+    fn apply(self, cx: &mut MountCx<'_>, node: NodeId) {
+        let previous = cx.tx().store().try_row::<Interaction>(node).map_or(TouchAction::AUTO, |i| i.touch_action());
+        if previous == TouchAction::NONE {
+            return;
+        }
+        cx.tx().edit::<Interaction>(node).touch_action(TouchAction::NONE);
+        table_cleanup(move |tx, node| {
+            if tx.store().try_row::<Interaction>(node).is_some_and(|i| i.touch_action() == TouchAction::NONE) {
+                tx.edit::<Interaction>(node).touch_action(previous);
+            }
+        }).apply(cx, node);
     }
 }
 

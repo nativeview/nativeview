@@ -188,7 +188,8 @@ pub(crate) fn request_capture_for(
     let Some(key) = pointer_key_of(ev) else {
         return false;
     };
-    request(captures, capture_requests, key, node, capture)
+    let after_down = ev.interaction() != Some(InteractionEvent::PointerDown);
+    request(captures, capture_requests, key, node, capture, after_down)
 }
 
 fn request(
@@ -197,6 +198,7 @@ fn request(
     key: PointerKey,
     node: NodeId,
     capture: bool,
+    after_down: bool,
 ) -> bool {
     if !capture && captures.get(key).is_none_or(|c| c.node != node) {
         return true;
@@ -209,7 +211,7 @@ fn request(
         explicit: capture,
         requested: true,
     });
-    capture_requests.push(PointerCaptureRequest { key, node, capture });
+    capture_requests.push(PointerCaptureRequest { key, node, capture, after_down: capture && after_down });
     true
 }
 
@@ -222,7 +224,7 @@ impl crate::MountCx<'_> {
         if captures.get(key).is_none_or(|c| c.explicit || c.node.is_null()) {
             return false;
         }
-        request(captures, &mut events.capture_requests, key, node, true);
+        request(captures, &mut events.capture_requests, key, node, true, true);
         events.post_dispatch.mark_claims(&events.capture_requests);
         true
     }
