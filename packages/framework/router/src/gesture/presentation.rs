@@ -36,6 +36,11 @@ impl PresentationDrag {
         self.axis.is_some()
     }
 
+    /// Whether the followed contact drags already (`None` without one).
+    pub(crate) fn contact_drags(&self) -> Option<bool> {
+        self.is_armed().then_some(self.dragging)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn down(
         &mut self,
@@ -211,21 +216,6 @@ impl PresentationDrag {
             EdgeSwipeOutcome::Committed
         } else {
             EdgeSwipeOutcome::Cancelled
-        }
-    }
-
-    pub(crate) fn cancel(&mut self, pointer_id: u32) -> EdgeSwipeOutcome {
-        if self.axis.is_none()
-            || (pointer_id != nativeview_abi::NV_POINTER_ID_ALL && self.pointer_id != pointer_id)
-        {
-            return EdgeSwipeOutcome::Ignored;
-        }
-        let was_dragging = self.dragging;
-        self.reset();
-        if was_dragging {
-            EdgeSwipeOutcome::Cancelled
-        } else {
-            EdgeSwipeOutcome::Ignored
         }
     }
 }

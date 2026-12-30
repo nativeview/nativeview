@@ -264,10 +264,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         } else if p.phase == InteractionEvent::PointerCancel {
             self.scrub_trigger = None;
-            let end = self.interaction.pointer_cancel(p.key);
-            if let Some(slot) = end.slot {
-                self.emit_cancel(store, em, out, &slot);
-            }
+            self.emit_cancel(store, em, out);
+            let _ = self.interaction.pointer_cancel(p.key);
         } else if matching_up {
             self.scrub_trigger = None;
             if let Some(cap) = cap {

@@ -62,6 +62,10 @@ impl PageSwipe {
         self.drag.dragging
     }
 
+    pub(crate) fn contact_drags(&self) -> Option<bool> {
+        self.drag.contact_drags()
+    }
+
     /// Arm one pointer. A second finger cannot take over an active or pending gesture.
     pub fn begin(&mut self, id: u32, x: f32, y: f32, width: f32, us: u64) -> bool {
         if id == nativeview_abi::NV_POINTER_ID_ALL {

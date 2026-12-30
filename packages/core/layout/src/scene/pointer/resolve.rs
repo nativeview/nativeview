@@ -8,7 +8,7 @@ use nativeview_abi::{
     ResolvedPointerTarget, SurfaceId, TimestampUs, ValidatedEvent, NV_POINTER_ID_ALL, ROOT_NODE_ID,
 };
 use nativeview_engine::ext::input::{has_ancestor_listener, has_direct_listener};
-use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerSlot, PointerType};
+use nativeview_engine::tracker::{button_bit, CaptureError, PointerCaptureRequest, PointerKey, PointerType};
 use nativeview_store::NodeStore;
 
 use super::{PointerOutcomeFlags, PointerProbe, PointerResolution};
@@ -511,37 +511,33 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         }
         if em.key.id != NV_POINTER_ID_ALL {
             // W3C order: `pointercancel`, `lostpointercapture`, then the boundary events.
-            let end = self.interaction.pointer_cancel(em.key);
-            let em = em.with(em.key, end.slot.is_none_or(|s| s.primary));
-            if let Some(slot) = end.slot {
-                self.emit_cancel(store, &em, out, &slot);
-            }
-            self.emit_transitions(&em, out);
+            let primary = self.interaction.pointers().get(em.key).is_none_or(|s| s.primary);
+            self.emit_cancel(store, em, out);
+            let _ = self.interaction.pointer_cancel(em.key);
+            self.emit_transitions(&em.with(em.key, primary), out);
             return true;
         }
         let (keys, n) = self.interaction.pointers().keys();
-        for key in &keys[..n] {
-            if let Some(slot) = self.interaction.pointers().get(*key).copied() {
-                self.emit_cancel(store, &em.with(*key, slot.primary), out, &slot);
-            }
+        for &key in &keys[..n] {
+            self.emit_cancel(store, &em.with(key, em.primary), out);
         }
         let _ = self.interaction.pointer_cancel_all();
         self.emit_transitions(em, out);
         true
     }
 
-    /// W3C `pointercancel` to the ended pointer's capture target (else its down target), then
-    /// `lostpointercapture`, then (non-hovering pointers) the down chain's `pointerleave`.
-    pub(super) fn emit_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf, slot: &PointerSlot) {
-        if slot.blocked {
+    /// The app loses `em.key`, still in the table: its pending capture is processed first, as
+    /// before every pointer event (W3C), then `pointercancel` goes to its capture target (else
+    /// its down target), followed by `lostpointercapture` and (non-hovering pointers) the down
+    /// chain's `pointerleave`. A blocked pointer was never the app's or is already cancelled.
+    pub(super) fn emit_cancel(&mut self, store: &NodeStore, em: &Emit<'_, '_>, out: &mut EventBatchBuf) {
+        let Some(slot) = self.interaction.pointers().get(em.key).copied().filter(|s| !s.blocked) else {
             return;
-        }
-        if !slot.lost.is_null() {
-            em.push(out, InteractionEvent::LostPointerCapture, Self::lost_target(store, slot.lost), EventFlags::EMPTY);
-        }
-        if self.is_capture_target(store, slot.capture) {
-            em.push(out, InteractionEvent::PointerCancel, slot.capture, CAPTURED_FLAGS);
-            em.push(out, InteractionEvent::LostPointerCapture, slot.capture, EventFlags::EMPTY);
+        };
+        let em = &em.with(em.key, slot.primary);
+        if let Some(cap) = self.settle_capture(store, em, out) {
+            em.push(out, InteractionEvent::PointerCancel, cap, CAPTURED_FLAGS);
+            em.push(out, InteractionEvent::LostPointerCapture, cap, EventFlags::EMPTY);
         } else if !slot.down_target.is_null() && store.is_connected(slot.down_target) {
             em.push(out, InteractionEvent::PointerCancel, slot.down_target, EventFlags::EMPTY);
         }

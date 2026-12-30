@@ -551,6 +551,7 @@ fn trailing_drawer_only_opens_at_its_edge_and_back_dismisses_without_popping_a_r
     assert!(!surface.run_in_runtime(|| drawer.is_open()));
 }
 
+mod contacts;
 mod interactions;
 
 #[test]

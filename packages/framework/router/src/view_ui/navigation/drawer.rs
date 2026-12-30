@@ -12,7 +12,7 @@ use nativeview_view::{
 };
 use std::borrow::Cow;
 
-use super::{DrawerConfig, DrawerEdge, DrawerGeometry, DrawerType, Motion, focus_when};
+use super::{DrawerConfig, DrawerEdge, DrawerGeometry, DrawerType, FocusOrigin, Motion, focus_when};
 use crate::view_ui::nav::{BubbleOutcome, LeaveGuards, NavigatorKind, NavigatorNode};
 use crate::view_ui::retention::underlay_scrim;
 
@@ -26,6 +26,7 @@ pub struct DrawerController {
     edge_width: f32,
     motion: Motion,
     guards: LocalSignal<LeaveGuards>,
+    pub(super) origin: FocusOrigin,
 }
 
 impl DrawerController {
@@ -236,6 +237,7 @@ impl View for DrawerNavigator {
                 geometry,
                 motion,
                 guards: LocalSignal::new(guards.clone()),
+                origin: FocusOrigin::new(),
             };
             provide_context(drawer);
             NavigatorNode::register_in_scope(

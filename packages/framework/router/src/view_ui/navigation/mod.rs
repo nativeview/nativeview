@@ -16,7 +16,7 @@ use motion::Motion;
 
 pub(crate) use back::{BackLayers, ModalBack};
 pub(crate) use focus::observe_screen;
-use focus::{DrawerContent, focus_when, request_focus};
+use focus::{DrawerContent, FocusOrigin, focus_when, request_focus};
 
 use nativeview_store::{NodeId, NodeStore, NvTable};
 use nativeview_view::MountCx;

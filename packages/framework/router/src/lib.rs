@@ -62,6 +62,11 @@
 //! - **Reactive View Integration** ([`view_ui`]): [`RouterProvider`], [`Tabs`], [`Outlet`],
 //!   [`ModalHost`], [`Link`], [`Navigator`], and hooks ([`use_router`], [`use_route`],
 //!   [`use_params`], [`use_active_modal`]).
+//! - **Drawers & Tab Pagers** ([`DrawerNavigator`], [`TopTabNavigator`]): containers that follow a
+//!   finger, pen, or mouse. A swipe may start on a card or link; a control that captures the
+//!   pointer keeps its drag. Closing a drawer returns the focus to the control that had it when
+//!   the drawer opened. A control that a `Show` or `Match` builds later takes part with
+//!   `.with(drawer.focus_source())` ([`DrawerController::focus_source`]).
 //! - **State in the Address** ([`use_url_state`], [`Outlet::nested`], [`use_leave_guard`]): the
 //!   path identifies a view, query and fragment are its state. Changing state updates its readers
 //!   and builds nothing; Back restores views, state, and scroll offsets.

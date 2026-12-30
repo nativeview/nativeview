@@ -75,6 +75,11 @@ assert_eq!(router.current_route(), &AppRoute::Home);
 - **Reactive View Integration** ([`view_ui`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=view_ui)): [`RouterProvider`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=RouterProvider), [`Tabs`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=Tabs), [`Outlet`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=Outlet),
   [`ModalHost`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=ModalHost), [`Link`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=Link), [`Navigator`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=Navigator), and hooks ([`use_router`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=use_router), [`use_route`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=use_route),
   [`use_params`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=use_params), [`use_active_modal`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=use_active_modal)).
+- **Drawers & Tab Pagers** ([`DrawerNavigator`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=DrawerNavigator), [`TopTabNavigator`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=TopTabNavigator)): containers that follow a
+  finger, pen, or mouse. A swipe may start on a card or link; a control that captures the
+  pointer keeps its drag. Closing a drawer returns the focus to the control that had it when
+  the drawer opened. A control that a `Show` or `Match` builds later takes part with
+  `.with(drawer.focus_source())` ([`DrawerController::focus_source`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=DrawerController%3A%3Afocus_source)).
 - **State in the Address** ([`use_url_state`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=use_url_state), [`Outlet::nested`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=Outlet%3A%3Anested), [`use_leave_guard`](https://docs.rs/nativeview-router/latest/nativeview_router/?search=use_leave_guard)): the
   path identifies a view, query and fragment are its state. Changing state updates its readers
   and builds nothing; Back restores views, state, and scroll offsets.

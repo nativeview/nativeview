@@ -118,8 +118,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         r
     }
 
-    /// The takeover itself: the slot blocked, `:active` dropped, `pointercancel` emitted, the
-    /// installed gesture engine told.
+    /// The takeover itself: the installed gesture engine told, `pointercancel` emitted, the slot
+    /// blocked, `:active` dropped.
     pub(super) fn cancel_for_takeover(
         &mut self,
         store: &NodeStore,
@@ -130,11 +130,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     ) {
         self.notify_takeover(em.key, by);
         r.outcome.insert(PointerOutcomeFlags::CONSUMED);
-        let slot = self.interaction.pointer_take_over(em.key);
+        self.emit_cancel(store, em, out);
+        let _ = self.interaction.pointer_take_over(em.key);
         self.sync_tracker(store, r);
-        if let Some(slot) = slot {
-            self.emit_cancel(store, em, out, &slot);
-        }
     }
 
     /// Opens the arena of a primary touch / pen down (see the module docs).
@@ -342,12 +340,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             .pointers()
             .iter()
             .find(|s| {
-                let captured = s.claimed
-                    || (!s.key.kind.captures_implicitly() && (!s.capture.is_null() || !s.pending_capture.is_null()))
-                    || s.pending_capture != s.capture;
+                // Implicit capture is no claim, and neither is one the app has released.
+                let claimed = s.claimed && !s.pending_capture.is_null();
                 s.key.kind == kind
                     && !s.blocked
-                    && !captured
+                    && !claimed
                     && !self.gestures.get(s.key).is_some_and(|a| a.taken_over())
                     && !s.last_target.is_null()
                     && nativeview_engine::is_within_subtree(store, s.last_target, scroller)

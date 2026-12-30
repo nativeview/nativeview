@@ -230,6 +230,10 @@ impl InteractiveBackGesture {
         matches!(self.phase, EdgeSwipePhase::Dragging)
     }
 
+    pub(crate) fn contact_drags(&self) -> Option<bool> {
+        (self.phase != EdgeSwipePhase::Idle).then_some(self.is_dragging())
+    }
+
     /// Returns the current clamped progress (`0.0..=1.0`), or `0.0` when idle.
     #[inline]
     pub const fn progress(&self) -> f32 {

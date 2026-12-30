@@ -1,9 +1,11 @@
 //! Gesture conformance through `LaidOutScene::resolve_pointer` / `resolve_trackpad` /
 //! `tick_gestures`: the core arena ([`arena`]), an installed `GestureEngine` arbitrating with it
-//! ([`engine`]), a long press scrubbing the menu it opened ([`held_scrub`]) and trackpad `Magnify` / `Rotate` samples ([`trackpad`]). Every case drives raw
-//! samples exactly as hosts send them.
+//! ([`engine`]), pointer capture around a contact that ends early ([`capture`]), a long press
+//! scrubbing the menu it opened ([`held_scrub`]) and trackpad `Magnify` / `Rotate` samples
+//! ([`trackpad`]). Every case drives raw samples exactly as hosts send them.
 
 mod arena;
+mod capture;
 mod engine;
 mod held_scrub;
 mod trackpad;

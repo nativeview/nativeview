@@ -12,6 +12,7 @@
 
 mod back;
 mod closing;
+mod contact;
 mod components;
 mod driver;
 mod elements;

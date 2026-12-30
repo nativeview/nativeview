@@ -20,6 +20,7 @@ use crate::route::{Routable, RoutePresentation};
 use crate::stack::{NavDirection, NavigationError};
 
 use super::closing::quit;
+use super::contact::{Contact, Recognizer};
 use super::retention::SPLIT_BREAKPOINT_PX;
 use super::Navigator;
 
@@ -286,6 +287,22 @@ impl BackGestureState {
     }
 }
 
+impl Recognizer for BackGestureState {
+    fn dragging(&self) -> Option<bool> {
+        // The host's predictive back follows no contact of ours.
+        if self.is_external() {
+            return None;
+        }
+        self.pres_drag
+            .with_untracked(|d| d.borrow().contact_drags())
+            .or_else(|| self.machine.with_untracked(|m| m.borrow().contact_drags()))
+    }
+
+    fn cancel_contact(&self) {
+        self.cancel();
+    }
+}
+
 /// Returns the [`BackGestureState`] provided by the enclosing [`super::RouterProvider`] or
 /// [`super::Tabs`].
 pub fn use_back_gesture_state() -> BackGestureState {
@@ -429,6 +446,8 @@ pub(crate) fn wrap_edge_swipe_container_with(
     gesture: BackGestureState,
     slots: AnyView,
 ) -> AnyView {
+    let contact = Contact::new(gesture);
+    let (press, moved, lifted) = (contact.clone(), contact.clone(), contact.clone());
     let container = Node::new()
         .style(
             TypedStyle::new()
@@ -442,7 +461,10 @@ pub(crate) fn wrap_edge_swipe_container_with(
             gesture.set_viewport_rect(ev.x(), ev.y(), ev.width(), ev.height());
         })
         .on_pointer(InteractionEvent::PointerDown, move |ev_cx| {
-            let ev = ev_cx.event();
+            if !press.accepts(ev_cx) {
+                return;
+            }
+            let ev = *ev_cx.event();
             let (origin_x, origin_y, width, height) = gesture.viewport_rect();
             let pres = gesture.presentation.peek();
             if pres == RoutePresentation::Split && width >= SPLIT_BREAKPOINT_PX {
@@ -495,6 +517,7 @@ pub(crate) fn wrap_edge_swipe_container_with(
                 }
             };
             if !matches!(outcome, EdgeSwipeOutcome::Ignored) {
+                press.follow(ev_cx);
                 // Yield unclaimed sequences to a surrounding tab pager or drawer.
                 ev_cx.stop_propagation();
                 gesture.external.with_untracked(|e| e.set(false));
@@ -502,7 +525,14 @@ pub(crate) fn wrap_edge_swipe_container_with(
             gesture.sync_outcome(outcome);
         })
         .on_pointer(InteractionEvent::PointerMove, move |ev_cx| {
-            let ev = ev_cx.event();
+            if !moved.owns(ev_cx) {
+                return;
+            }
+            if moved.is_lost(ev_cx) {
+                moved.give_up(ev_cx);
+                return;
+            }
+            let ev = *ev_cx.event();
             let (origin_x, origin_y, _, _) = gesture.viewport_rect();
             let (was_dragging, outcome) = gesture.pres_drag.with_untracked(|d| {
                 let mut pd = d.borrow_mut();
@@ -533,7 +563,14 @@ pub(crate) fn wrap_edge_swipe_container_with(
             gesture.sync_outcome(outcome);
         })
         .on_pointer(InteractionEvent::PointerUp, move |ev_cx| {
-            let ev = ev_cx.event();
+            let ev = *ev_cx.event();
+            if ev.pointer_button() != 0 || !lifted.owns(ev_cx) {
+                return;
+            }
+            if lifted.is_lost(ev_cx) {
+                lifted.give_up(ev_cx);
+                return;
+            }
             let (origin_x, origin_y, _, _) = gesture.viewport_rect();
             let outcome = gesture.pres_drag.with_untracked(|d| {
                 let mut pd = d.borrow_mut();
@@ -568,25 +605,7 @@ pub(crate) fn wrap_edge_swipe_container_with(
                 on_commit();
             }
         })
-        .on_pointer(InteractionEvent::PointerCancel, move |ev_cx| {
-            let ev = ev_cx.event();
-            let outcome = gesture.pres_drag.with_untracked(|d| {
-                let mut pd = d.borrow_mut();
-                if pd.is_armed() {
-                    pd.cancel(ev.pointer_id())
-                } else {
-                    drop(pd);
-                    gesture
-                        .machine
-                        .with_untracked(|m| m.borrow_mut().pointer_cancel(ev.pointer_id()))
-                }
-            });
-            if matches!(outcome, EdgeSwipeOutcome::Cancelled) {
-                ev_cx.release_pointer_capture(ev_cx.current_target());
-            }
-            gesture.sync_outcome(outcome);
-        })
         .child(slots);
 
-    AnyView::new(container)
+    AnyView::new(contact.watch(container))
 }

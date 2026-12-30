@@ -8,6 +8,7 @@
 //! carries `CAPTURE | NO_BUBBLE`, a capturing `PointerDown` carries `CAPTURE` and captures to its
 //! target's capture owner, `Got/LostPointerCapture` name their node) and from its own requests,
 //! so it holds inside an implicitly captured touch `pointerdown` and inside `GotPointerCapture`.
+//! A request stands until the host applies it: the rest of the sample was resolved before it.
 
 use nativeview_abi::{
     EventFlags, InteractionEvent, NV_POINTER_ID_ALL, ValidatedEvent, is_pointer_kind,
@@ -33,8 +34,11 @@ fn pointer_key_of(ev: &ValidatedEvent<'_>) -> Option<PointerKey> {
 #[derive(Debug, Clone, Copy, Default)]
 struct Capture {
     key: PointerKey,
+    /// `NULL`: the app asked to release the pointer.
     node: NodeId,
     explicit: bool,
+    /// The app asked for this and the host has not applied it yet.
+    requested: bool,
 }
 
 /// The pending target of each pointer, bounded by the core pointer table.
@@ -43,9 +47,6 @@ struct Capture {
 pub(crate) struct CaptureMirror {
     entries: [Capture; MAX_ACTIVE_POINTERS],
     len: u8,
-    // Down and its initial Got are resolved together, before Down handlers
-    // can release or transfer capture. That Got acknowledges the old owner.
-    down_owner: Option<(PointerKey, NodeId)>,
 }
 
 impl CaptureMirror {
@@ -57,25 +58,18 @@ impl CaptureMirror {
         self.slice().iter().find(|c| c.key == key).copied()
     }
 
-    fn set(&mut self, key: PointerKey, node: NodeId, explicit: bool) {
+    fn set(&mut self, next: Capture) {
         let len = self.len as usize;
-        if let Some(i) = self.slice().iter().position(|c| c.key == key) {
-            if self.entries[i].node == node {
-                // A control can explicitly claim its own implicit touch capture.
-                self.entries[i].explicit = explicit;
-                return;
-            }
-            self.entries.copy_within(i + 1..len, i);
-        } else if len == MAX_ACTIVE_POINTERS {
-            self.entries.copy_within(1..len, 0);
+        if let Some(entry) = self.entries[..len].iter_mut().find(|c| c.key == next.key) {
+            *entry = next;
+            return;
+        }
+        if len == MAX_ACTIVE_POINTERS {
+            self.entries.copy_within(1.., 0);
         } else {
             self.len += 1;
         }
-        self.entries[self.len as usize - 1] = Capture {
-            key,
-            node,
-            explicit,
-        };
+        self.entries[self.len as usize - 1] = next;
     }
 
     fn clear(&mut self, key: PointerKey) {
@@ -88,21 +82,24 @@ impl CaptureMirror {
     /// The down event names the hit. A declarative owner may be an ancestor.
     fn begin(&mut self, store: &NodeStore, key: PointerKey, hit: NodeId) {
         let owner = capture_owner(store, hit);
-        let node = owner.unwrap_or(hit);
-        self.down_owner = Some((key, node));
-        self.set(
+        self.set(Capture {
             key,
-            node,
-            owner.is_some() || !key.kind.captures_implicitly(),
-        );
+            node: owner.unwrap_or(hit),
+            explicit: owner.is_some() || !key.kind.captures_implicitly(),
+            requested: false,
+        });
     }
 
     fn confirm(&mut self, store: &NodeStore, key: PointerKey, node: NodeId) {
         // Got and captured samples describe the existing owner. Do not lose
         // a same-hit explicit claim when its notification arrives.
         if self.get(key).is_none_or(|c| c.node != node) {
-            let explicit = !key.kind.captures_implicitly() || capture_owner(store, node).is_some();
-            self.set(key, node, explicit);
+            self.set(Capture {
+                key,
+                node,
+                explicit: !key.kind.captures_implicitly() || capture_owner(store, node).is_some(),
+                requested: false,
+            });
         }
     }
 
@@ -111,21 +108,19 @@ impl CaptureMirror {
         let (Some(kind), Some(key)) = (ev.interaction(), pointer_key_of(ev)) else {
             return;
         };
+        let known = self.get(key);
+        if known.is_some_and(|c| c.requested) {
+            return;
+        }
         let target = ev.node();
-        let down_owner = self.down_owner.take();
         match kind {
-            InteractionEvent::GotPointerCapture if down_owner == Some((key, target)) => {}
             InteractionEvent::LostPointerCapture => {
-                if self.get(key).is_some_and(|c| c.node == target) {
+                if known.is_some_and(|c| c.node == target) {
                     self.clear(key);
                 }
             }
-            InteractionEvent::PointerDown if ev.pointer_button() == 0 => {
-                if ev.is_capture() {
-                    self.begin(store, key, target);
-                } else {
-                    self.clear(key);
-                }
+            InteractionEvent::PointerDown if ev.pointer_button() == 0 && ev.is_capture() => {
+                self.begin(store, key, target);
             }
             InteractionEvent::GotPointerCapture => self.confirm(store, key, target),
             _ if ev.flags().contains(CAPTURED) => self.confirm(store, key, target),
@@ -134,6 +129,22 @@ impl CaptureMirror {
             | InteractionEvent::PointerUp => self.clear(key),
             _ => {}
         }
+    }
+
+    /// The host takes the requests over: from here on the samples tell where a pointer goes.
+    fn requests_drained(&mut self) {
+        let mut kept = 0;
+        for i in 0..self.len as usize {
+            let entry = self.entries[i];
+            if !entry.node.is_null() {
+                self.entries[kept] = Capture {
+                    requested: false,
+                    ..entry
+                };
+                kept += 1;
+            }
+        }
+        self.len = kept as u8;
     }
 
     /// A chorded mouse up does not release the primary pointer. Cancellation always does.
@@ -161,19 +172,18 @@ pub(crate) fn request_capture_for(
     let Some(key) = pointer_key_of(ev) else {
         return false;
     };
-    if capture {
-        // Forward even a same-target claim so the host marks its slot claimed too.
-        captures.set(key, node, true);
-    } else if captures.get(key).is_some_and(|c| c.node == node) {
-        captures.clear(key);
-    } else {
+    if !capture && captures.get(key).is_none_or(|c| c.node != node) {
         return true;
     }
-    capture_requests.push(PointerCaptureRequest {
+    // Forward even a same-target claim so the host marks its slot claimed too.
+    let node = if capture { node } else { NodeId::NULL };
+    captures.set(Capture {
         key,
-        node: if capture { node } else { NodeId::NULL },
-        capture,
+        node,
+        explicit: capture,
+        requested: true,
     });
+    capture_requests.push(PointerCaptureRequest { key, node, capture });
     true
 }
 
@@ -216,21 +226,22 @@ impl EventCx<'_, ValidatedEvent<'_>> {
                 .is_some_and(|key| self.captures.get(key).is_some_and(|c| c.node == node))
     }
 
-    /// Whether this node holds capture through a control's declared capture mode
-    /// or an explicit `set_pointer_capture` request. Implicit touch and pen
-    /// capture alone leaves an ancestor free to recognize a swipe.
-    pub fn has_explicit_pointer_capture(&self, node: NodeId) -> bool {
-        !node.is_null()
-            && self
-                .pointer_key()
-                .and_then(|key| self.captures.get(key))
-                .is_some_and(|c| c.node == node && c.explicit)
+    /// The node that claimed the current event's pointer, through a declared capture mode or
+    /// `set_pointer_capture` (a listener that ran earlier in this dispatch included). `None` while
+    /// the pointer is free or a touch or pen only captured its hit implicitly: that leaves an
+    /// ancestor free to recognize a swipe.
+    pub fn explicit_pointer_capture_target(&self) -> Option<NodeId> {
+        self.captures
+            .get(self.pointer_key()?)
+            .filter(|c| c.explicit && !c.node.is_null())
+            .map(|c| c.node)
     }
 }
 
 impl EventRegistry {
     /// Drains the capture requests of the last dispatch into `sink`.
     pub fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) {
+        self.pointer_captures.requests_drained();
         self.capture_requests.drain(sink);
     }
 }
@@ -292,7 +303,7 @@ mod tests {
                         if kind == PointerDown {
                             assert!(cx.has_pointer_capture(id));
                             assert_eq!(
-                                cx.has_explicit_pointer_capture(id),
+                                cx.explicit_pointer_capture_target() == Some(id),
                                 device == NV_POINTER_TYPE_MOUSE
                             );
                             if recapture {
@@ -302,7 +313,7 @@ mod tests {
                         output.borrow_mut().push((
                             kind,
                             cx.has_pointer_capture(id),
-                            cx.has_explicit_pointer_capture(id),
+                            cx.explicit_pointer_capture_target() == Some(id),
                         ));
                     });
                 }
@@ -353,13 +364,13 @@ mod tests {
                 .on_pointer(PointerDown, move |cx| {
                     let (owner, hit) = (cx.current_target(), cx.target());
                     assert_ne!(owner, hit);
-                    assert!(cx.has_explicit_pointer_capture(owner));
+                    assert!(cx.explicit_pointer_capture_target() == Some(owner));
                     assert!(!cx.has_pointer_capture(hit));
                     assert!(cx.release_pointer_capture(hit));
-                    assert!(cx.has_explicit_pointer_capture(owner));
+                    assert!(cx.explicit_pointer_capture_target() == Some(owner));
                     assert!(cx.release_pointer_capture(owner));
                     assert!(!cx.has_pointer_capture(owner));
-                    assert!(!cx.has_explicit_pointer_capture(owner));
+                    assert!(cx.explicit_pointer_capture_target() != Some(owner));
                     out.set(out.get() + 1);
                 })
                 .child(Node::new())
@@ -429,10 +440,11 @@ mod tests {
                 registry.pointer_captures.observe(surface.store(), &ev);
                 if index < 2 {
                     let mut cx = EventCx::new(ev, node, node, surface.store(), &mut registry);
-                    assert!(!cx.has_explicit_pointer_capture(node));
+                    assert!(cx.explicit_pointer_capture_target() != Some(node));
                     assert!(cx.set_pointer_capture(node));
                 }
                 registry.pointer_captures.observe_end(&ev);
+                registry.drain_pointer_capture_requests(&mut |_| {});
                 if index == 2 {
                     assert!(registry.pointer_captures.get(active).is_none());
                     assert!(registry.pointer_captures.get(pen).is_some());
@@ -464,7 +476,7 @@ mod tests {
                             let parent = cx.store().parent(hit).expect("parent");
                             out.borrow_mut().push((
                                 cx.has_pointer_capture(hit),
-                                cx.has_explicit_pointer_capture(parent),
+                                cx.explicit_pointer_capture_target() == Some(parent),
                             ));
                         }),
                 )
@@ -494,12 +506,101 @@ mod tests {
         }
     }
 
+    /// One sample can resolve to several events. What a listener of an early one asks for is
+    /// newer than the rest of them, and the host applies it only after the last.
+    #[test]
+    fn a_request_outlives_the_later_events_of_its_sample() {
+        let plain = EventFlags::EMPTY;
+        for device in [NV_POINTER_TYPE_PEN, NV_POINTER_TYPE_TOUCH, NV_POINTER_TYPE_MOUSE] {
+            for (sample_events, capture) in [
+                (vec![(PointerEnter, plain), (PointerMove, plain)], true),
+                (vec![(PointerEnter, plain), (PointerUp, plain)], true),
+                (
+                    vec![
+                        (PointerEnter, plain),
+                        (PointerDown, EventFlags::CAPTURE),
+                        (GotPointerCapture, plain),
+                    ],
+                    true,
+                ),
+                (vec![(LostPointerCapture, plain), (PointerMove, plain)], true),
+                (vec![(GotPointerCapture, plain), (PointerMove, CAPTURED)], false),
+                (vec![(GotPointerCapture, plain), (PointerMove, CAPTURED)], true),
+            ] {
+                let mut surface = ReactiveSurface::new(SID, || Node::new().child(Node::new()));
+                surface.reconcile(FrameId(1));
+                let owner = surface.store().children(NodeId::ROOT)[0];
+                let hit = surface.store().children(owner)[0];
+                let mut registry = EventRegistry::new();
+                let mut batch = EventBatchBuf::new();
+                for &(kind, flags) in &sample_events {
+                    sample(&mut batch, hit, kind, device, 1, flags);
+                }
+                let asked = if capture { owner } else { hit };
+                for (index, ev) in batch.as_validated().iter().enumerate() {
+                    registry.pointer_captures.observe(surface.store(), &ev);
+                    let mut cx = EventCx::new(ev, hit, hit, surface.store(), &mut registry);
+                    if index == 0 {
+                        assert!(cx.request_capture(asked, capture));
+                    }
+                    let case = format!("device {device}, {sample_events:?}, event {index}");
+                    assert_eq!(cx.has_pointer_capture(owner), capture, "{case}");
+                    assert_eq!(cx.explicit_pointer_capture_target() == Some(owner), capture, "{case}");
+                    assert!(!cx.has_pointer_capture(hit), "{case}");
+                    registry.pointer_captures.observe_end(&ev);
+                }
+                // Applied: from now on the samples tell where the pointer goes.
+                registry.drain_pointer_capture_requests(&mut |r| assert_eq!(r.capture, capture));
+                let mut next = EventBatchBuf::new();
+                sample(&mut next, hit, PointerMove, device, 1, plain);
+                for ev in next.as_validated().iter() {
+                    registry.pointer_captures.observe(surface.store(), &ev);
+                    let cx = EventCx::new(ev, hit, hit, surface.store(), &mut registry);
+                    assert!(!cx.has_pointer_capture(owner) && !cx.has_pointer_capture(hit));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_request_ends_with_its_contact() {
+        for (end, flags) in [(PointerUp, CAPTURED), (PointerCancel, EventFlags::EMPTY)] {
+            let mut surface = ReactiveSurface::new(SID, Node::new);
+            surface.reconcile(FrameId(1));
+            let node = surface.store().children(NodeId::ROOT)[0];
+            let mut registry = EventRegistry::new();
+            let mut batch = EventBatchBuf::new();
+            let touch = NV_POINTER_TYPE_TOUCH;
+            sample(&mut batch, node, PointerDown, touch, 1, EventFlags::CAPTURE);
+            sample(&mut batch, node, end, touch, 1, flags);
+            sample(&mut batch, node, PointerDown, touch, 1, EventFlags::CAPTURE);
+            for (index, ev) in batch.as_validated().iter().enumerate() {
+                registry.pointer_captures.observe(surface.store(), &ev);
+                let mut cx = EventCx::new(ev, node, node, surface.store(), &mut registry);
+                match index {
+                    0 => assert!(cx.set_pointer_capture(node)),
+                    1 => assert!(cx.explicit_pointer_capture_target() == Some(node)),
+                    _ => {
+                        assert!(cx.has_pointer_capture(node));
+                        assert!(cx.explicit_pointer_capture_target() != Some(node), "{end:?}");
+                    }
+                }
+                registry.pointer_captures.observe_end(&ev);
+            }
+        }
+    }
+
     #[test]
     fn capture_eviction_does_not_move_explicit_state_to_another_pointer() {
         let mut mirror = CaptureMirror::default();
         for index in 0..=MAX_ACTIVE_POINTERS {
             let key = PointerKey::new(PointerType::Touch, index as u32);
-            mirror.set(key, NodeId::ROOT, index % 2 == 0);
+            mirror.set(Capture {
+                key,
+                node: NodeId::ROOT,
+                explicit: index % 2 == 0,
+                requested: false,
+            });
         }
         assert!(mirror.get(PointerKey::new(PointerType::Touch, 0)).is_none());
         for index in 1..=MAX_ACTIVE_POINTERS {
