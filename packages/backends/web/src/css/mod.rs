@@ -145,6 +145,8 @@ pub const NV_BASE_RESET_CSS: &str = concat!(
     crate::css::list::list_base_css!(),
     // Margins default to 0 like on native hosts: drop user-agent heading, paragraph, and `pre` margins.
     ":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv,p.nv,pre.nv){margin:0}",
+    // A heading is as large and as bold as its style says. Without one it looks like the text around it, as on native hosts.
+    ":where(h1.nv,h2.nv,h3.nv,h4.nv,h5.nv,h6.nv){font-size:inherit;font-weight:inherit}",
     ":where(pre.nv>code){display:flex;flex-direction:column;width:100%;min-width:0}",
     ":where(a.nv){color:inherit;text-decoration:none}",
     ":where(button.nv){background:none;border-style:none;padding:0;font-family:inherit;color:inherit;text-align:inherit;cursor:pointer}",

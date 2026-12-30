@@ -35,8 +35,12 @@ pub(crate) fn docs_chrome_css(base_path: &str) -> String {
         concat!(
             "@font-face{{font-family:\"Inter\";src:url(\"{inter_url}\") format(\"woff2\");font-weight:400 700;font-style:normal;font-display:swap;}}",
             "@font-face{{font-family:\"JetBrains Mono\";src:url(\"{mono_url}\") format(\"woff2\");font-weight:400 600;font-style:normal;font-display:swap;}}",
-            "*,*::before,*::after{{box-sizing:border-box;}}",
-            "h1,h2,h3,h4,h5,h6{{margin:0;font-size:inherit;font-weight:inherit;}}",
+            // What holds for all elements of a kind is in the base layer. Outside of all layers, it would win over the style
+            // that a view gives such an element, and links would look like the text around them.
+            "@layer nv-base{{",
+            ":where(a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]):where(:not(:disabled,[aria-disabled=\"true\"])){{cursor:pointer;}}",
+            ":where(code,pre){{font-family:{code_font};}}",
+            "}}",
             "html,body{{margin:0;padding:0;width:100%;height:100%;",
             "font-family:Inter,-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif;",
             "-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;}}",
@@ -53,10 +57,7 @@ pub(crate) fn docs_chrome_css(base_path: &str) -> String {
             "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"],[data-testid=\"demos-catalog-page\"],[data-testid=\"demo-stage-page\"],[data-testid=\"progress-page\"],[data-testid=\"benchmarks-page\"],[data-testid=\"download-page\"]{{flex-shrink:0;}}",
             "[data-testid=\"docs-inlines\"] a{{text-underline-offset:3px;}}",
             "[data-testid^=\"docs-code-\"][data-testid$=\"-link\"]{{text-decoration-thickness:1px;text-underline-offset:3px;}}",
-            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"]{{white-space:nowrap;}}",
-            "a,button,[role=\"button\"],[role=\"link\"],[role=\"tab\"]{{cursor:pointer;}}",
-            "a{{color:inherit;text-decoration:none;}}",
-            "code,pre{{font-family:{code_font};}}"
+            "[data-testid=\"landing-cta-row\"] a,[data-testid=\"hero-tab-live\"],[data-testid=\"hero-tab-code\"],[data-testid=\"landing-cli-copy\"],[data-testid^=\"examples-pg-tab-\"]{{white-space:nowrap;}}"
         ),
         inter_url = inter_url,
         mono_url = mono_url,

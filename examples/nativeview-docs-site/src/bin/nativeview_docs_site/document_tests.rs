@@ -346,6 +346,23 @@ fn docs_chrome_preloads_and_declares_self_hosted_fonts() {
     assert_eq!(css.matches("font-display:swap").count(), 2, "{css}");
 }
 
+/// The styles of views are in layers, and a rule outside of all layers wins over them. Such a rule may only be for one place
+/// of the site. One for every link took the color and the underline from the links in texts.
+#[test]
+fn no_rule_of_the_site_is_stronger_than_the_styles_of_its_views() {
+    let css = docs_chrome_css("");
+    let (before, rest) = css.split_once("@layer nv-base{").expect("what holds for all elements of a kind");
+    let (base, after) = rest.split_once("}}").expect("the end of the layer");
+    assert!(base.contains("cursor:pointer") && base.contains("font-family:"), "{base}");
+    let rules = [before, after].into_iter().flat_map(|css| css.split_inclusive('}'));
+    for (selectors, _) in rules.filter_map(|rule| rule.split_once('{')) {
+        for selector in selectors.split(',') {
+            let is_for_one_place = ["@font-face", "html", "body", "#app", "[data-testid"].iter().any(|start| selector.starts_with(start));
+            assert!(is_for_one_place, "{selector}");
+        }
+    }
+}
+
 #[test]
 fn minimal_favicon_ico_has_valid_header_and_size() {
     let ico = build_minimal_favicon_ico();
