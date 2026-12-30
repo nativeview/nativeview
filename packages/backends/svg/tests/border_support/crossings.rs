@@ -3,6 +3,8 @@
 use super::{BoxShape, Case, PAD, Point, ShapeFillRule, outline};
 use crate::border_support::Shot;
 
+nativeview_test_support::install_counting_allocator!();
+
 type Segment = (Point, Point);
 
 fn scan(edges: &[Segment], y: f64, events: &mut Vec<(f64, i32)>) {
@@ -36,12 +38,21 @@ fn boundary(edges: &[Segment], rule: ShapeFillRule) -> Vec<Segment> {
         let mut cuts = vec![0., 1.];
         for &((a, b), (c, d)) in edges {
             let cross = |p, q| (p - x) * dy - (q - y) * dx;
-            if (cross(a, b) > 0.) != (cross(c, d) > 0.) {
-                let t = ((a - x) * (d - b) - (b - y) * (c - a)) / (dx * (d - b) - dy * (c - a));
+            let (start, end) = (cross(a, b), cross(c, d));
+            // Include contacts from either side and both ends of a collinear overlap.
+            for (p, q, side) in [(a, b, start), (c, d, end)] {
+                if side == 0. {
+                    let t = if dx.abs() >= dy.abs() { (p - x) / dx } else { (q - y) / dy };
+                    if t > 0. && t < 1. { cuts.push(t); }
+                }
+            }
+            if start * end < 0. {
+                let t = ((a - x) * (d - b) - (b - y) * (c - a)) / (start - end);
                 if t > 0. && t < 1. { cuts.push(t); }
             }
         }
         cuts.sort_unstable_by(f64::total_cmp);
+        cuts.dedup();
         for span in cuts.windows(2) {
             let (a, b) = at((span[0] + span[1]) * 0.5);
             let eps = 1e-6 / dx.hypot(dy);
@@ -51,6 +62,23 @@ fn boundary(edges: &[Segment], rule: ShapeFillRule) -> Vec<Segment> {
         }
     }
     result
+}
+
+const ELBOW: &str = "M0 0H80V80H0Z M0 80V160H160V80H0Z";
+
+#[test]
+fn boundary_cuts_both_directions_at_a_one_sided_contact() {
+    let mut edges = outline(&BoxShape::from_svg_path(ELBOW), 160., false, 1);
+    for _ in 0..2 {
+        for rule in [ShapeFillRule::NonZero, ShapeFillRule::EvenOdd] {
+            let seam: Vec<_> = boundary(&edges, rule).into_iter()
+                .filter(|&((_, y), (_, v))| y == 80. && v == 80.)
+                .map(|((x, _), (u, _))| (x.min(u), x.max(u)))
+                .collect();
+            assert_eq!(seam, [(80., 160.)]);
+        }
+        for (a, b) in &mut edges { std::mem::swap(a, b); }
+    }
 }
 
 /// Minimize squared elliptical distance along each part of the segment that
@@ -222,10 +250,133 @@ fn reflex_crossings_keep_their_pen_at_the_seam_and_between_vertices() {
     verify(&overshoots(), false);
 }
 
+const TILED_PLUS: &str = "M60 10H100V60H60Z M10 60V100H150V60Z M60 100H100V150H60Z";
+const ICON: [f32; 4] = [2., 2., 2., 3.];
+
+fn fixture(d: &str, rule: ShapeFillRule, widths: [f32; 4], size: f32, scale: usize) -> (Case, usize) {
+    (Case::shape(size, size, BoxShape::from_svg_path_with_rule(d, rule), widths), scale)
+}
+
+fn contacts() -> Vec<(Case, usize)> {
+    use ShapeFillRule::{EvenOdd, NonZero};
+    let mut cases = vec![
+        fixture("M0 0H160V160H0Z M50 50H110V110H50V49.9995Z", EvenOdd, WIDE, 160., 1),
+        fixture("M0 0h24v24H0z m5.99 6h12v12h-12v-12.01z", EvenOdd, ICON, 24., 3),
+        fixture("M0 0H160V160H0Z M20 20H60V60H20V19.995Z M100 20H140V60H100V19.995Z \
+                 M20 100H60V140H20V99.995Z M100 100H140V140H100V99.995Z",
+                EvenOdd, [6., 6., 6., 8.], 160., 1),
+        fixture("M50 50L130 130L70 90L50 120L120 90L70 90L70 130Z",
+                EvenOdd, [4., 5., 6., 7.], 160., 1),
+        fixture("M16 16H24V24H16Z M24 16H32V24H24Z M16 20H32V28H16Z M8 0H32V16H8Z M4 16H32V32H4Z",
+                EvenOdd, [2., 3., 4., 3.], 32., 1),
+    ];
+    for rule in [NonZero, EvenOdd] {
+        cases.push(fixture(TILED_PLUS, rule, WIDE, 160., 1));
+        cases.push(fixture(ELBOW, rule, WIDE, 160., 1));
+        cases.push(fixture("M9 0h6v9H9z M0 9v6h24V9z M9 15h6v9H9z", rule, ICON, 24., 3));
+    }
+    cases
+}
+
+#[test]
+fn exposed_corners_survive_hole_seams_touching_tiles_and_repeated_vertices() {
+    verify(&contacts(), false);
+}
+
+#[test]
+fn reversing_all_tiles_preserves_the_mask_and_emits_each_reflex_arc_once() {
+    let reversed = "M60 10V60H100V10Z M10 60H150V100H10Z M60 100V150H100V100Z";
+    for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
+        let [a, b] = [TILED_PLUS, reversed].map(|d| {
+            let shot = render(&fixture(d, rule, WIDE, 160., 1));
+            let mask = shot.svg.split_once("<mask").expect("pen").1.split_once("</mask>").expect("end of pen").0;
+            assert_eq!(mask.matches('A').count(), 4, "{d} {rule:?}");
+            shot
+        });
+        assert_eq!(crate::border_support::difference(&a, &b), 0, "{rule:?}");
+    }
+}
+
+#[test]
+fn warm_exports_reuse_contact_geometry() {
+    for (case, scale) in contacts() {
+        let (mut backend, store) = case.prepare(scale as f32);
+        let mut svg = backend.export_svg(&store);
+        let first = svg.clone();
+        let (_, stats) = nativeview_test_support::measure_allocs(|| backend.export_svg_into(&store, &mut svg));
+        assert_eq!(stats.allocs, 0, "{stats:?}");
+        assert_eq!(first, svg);
+    }
+}
+
+// Vary subpath order, direction and shared runs. Grid alignment keeps the pixel
+// oracle independent of antialiasing at outer edges even on these small boxes.
+fn tile_sweep(count: usize, mixed: bool) {
+    use std::fmt::Write;
+    let mut seed = 7u32;
+    let mut pick = |n: u32| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) % n
+    };
+    let mut failures = Vec::new();
+    for _ in 0..count {
+        let mut path = String::new();
+        let mut tiles: Vec<_> = (0..if mixed { 3 } else { 5 }).collect();
+        tiles.rotate_left(pick(3) as usize);
+        let direction = if mixed { 1 + pick(6) } else { 31 * pick(2) };
+        let transpose = pick(2) == 1;
+        for i in tiles {
+            let (mut x, mut u) = (pick(4) * 4, 20 + pick(4) * 4);
+            let (mut y, mut v) = match (mixed, i) {
+                (true, _) => (i * 10, i * 10 + 10),
+                (false, 0) => (0, 16),
+                (false, 1) => (16, 32),
+                // More tiles can touch, cross or coincide with the shared run.
+                (false, _) => {
+                    let mut range = || {
+                        let start = 4 * pick(7);
+                        (start, start + 8 + 4 * pick(7 - start / 4))
+                    };
+                    (x, u) = range();
+                    range()
+                }
+            };
+            if transpose {
+                std::mem::swap(&mut x, &mut y);
+                std::mem::swap(&mut u, &mut v);
+            }
+            if direction & (1 << i) != 0 {
+                write!(path, "M{x} {y}H{u}V{v}H{x}Z").expect("tile");
+            } else {
+                write!(path, "M{x} {y}V{v}H{u}V{y}Z").expect("tile");
+            }
+        }
+        for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
+            if !mixed && rule == ShapeFillRule::NonZero { continue; }
+            let case = fixture(&path, rule, [2., 3., 4., 3.], 32., 1);
+            let error = errors(&case.0, &render(&case));
+            if error != (0, 0) { failures.push((path.clone(), rule, error)); }
+        }
+    }
+    let total = if mixed { 2 * count } else { count };
+    assert!(failures.is_empty(), "{}/{total} layouts failed, first {:?}", failures.len(), failures.first());
+}
+
+#[test]
+fn mixed_direction_tiles_cover_both_fill_rules() {
+    tile_sweep(600, true);
+}
+
+#[test]
+fn partly_coincident_even_odd_tiles_keep_their_corners() {
+    tile_sweep(800, false);
+}
+
 #[test]
 #[ignore = "requires Node 22+ and Chrome or Chromium"]
 fn chrome_crossing_pixels() {
-    let mut cases = overlaps();
+    let mut cases = contacts();
+    cases.extend(overlaps());
     cases.extend(overshoots());
     verify(&cases, true);
 }
