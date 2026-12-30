@@ -19,11 +19,11 @@ mod picture;
 pub mod record;
 pub mod table;
 pub mod view;
-mod width;
+pub mod width;
 
 pub use column::{CellContext, Column, ValueFormat};
 pub use frame::{CollectionFrame, CollectionLayout, CollectionParts, Reference};
 pub use look::{CollectionLook, GridLines, RowSize};
 pub use phrase::{Phrase, Phrases};
 pub use view::CollectionView;
-pub use width::LIST_BELOW;
+pub use width::{LIST_BELOW, Width};

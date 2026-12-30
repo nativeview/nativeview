@@ -22,8 +22,7 @@ use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, Vi
 
 use super::cell::CELL_PADDING;
 use super::footer::footer_of_record;
-use super::width::Width;
-use super::{CellContext, CollectionFrame, Phrase, Reference, act, cell, parts, picture};
+use super::{CellContext, CollectionFrame, Phrase, Reference, Width, act, cell, parts, picture};
 use crate::components::interactive::{InteractionProps, hover_bg};
 use crate::theme::use_theme;
 

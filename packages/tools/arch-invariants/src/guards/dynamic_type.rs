@@ -39,6 +39,11 @@ pub const GEOMETRY: &[(&str, &str, &str)] = &[
     ("packages/framework/ui/src/components/overlays/sheet/dock/morph.rs", "apply_morph_style", "transient sheet-to-dock morph frame"),
     ("packages/framework/ui/src/components/collection/cell/options.rs", "list", "viewport of a virtual list, as high as its scaled rows"),
     ("packages/framework/ui/src/components/collection/cell/several.rs", "line", "one line of wrapped chips, as high as the scaled text"),
+    ("packages/framework/ui/src/components/collection/list/mod.rs", "view", "viewport of a virtual list, as high as its scaled rows"),
+    ("packages/framework/ui/src/components/collection/list/mod.rs", "place_in_page", "an empty box where a row is, for the page around it to scroll to"),
+    ("packages/framework/ui/src/components/collection/list/card.rs", "card", "the surface behind a card, as high as the measured row"),
+    ("packages/framework/ui/src/components/collection/list/card.rs", "mark", "the line where a card is dropped, as high as the measured row"),
+    ("packages/framework/ui/src/components/collection/picture.rs", "cover", "a picture, not higher than a part of the page"),
 ];
 
 fn is_geometry(rel: &str, func: &str) -> bool {

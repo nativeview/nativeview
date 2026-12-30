@@ -10,10 +10,9 @@ use nativeview_view::{
 };
 
 use crate::components::collection::{
-    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, Phrases, Reference, board, gallery, list,
-    record, table,
+    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, Reference, Width,
+    board, gallery, list, record, table,
 };
-use crate::components::collection::width::{LIST_BELOW, Width};
 use crate::parts::{use_instance_id, use_reading_direction};
 
 /// The records of a collection as a table, a list, a board or a gallery, in which people find, change, sort and group them.
