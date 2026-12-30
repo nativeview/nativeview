@@ -14,7 +14,7 @@ use nativeview_ui::{
     Button, ButtonSize, ButtonVariant, CollectionLook, CollectionView, IconButton, Input, ListOption, Reference,
     Phrase, Phrases, SegmentedControl, use_theme,
 };
-use nativeview_view::{AriaProps, IntoAnyView, Match, Node, SafeArea, SafeAreaEdges, Show, Text, View};
+use nativeview_view::{AriaProps, IntoAnyView, Match, Node, SafeArea, SafeAreaEdges, Show, Text, View, use_safe_area_insets};
 
 use super::{Crm, Part, Place, columns, follow, go_on, icon};
 
@@ -93,6 +93,29 @@ pub(super) fn page(crm: Crm, part: Part, id: &EntityId) -> impl View + use<> {
             (details, sections.collect::<Vec<_>>())
         })
     };
+    let scroll = Node::new()
+        .test_id("crm-scroll")
+        .style(|| {
+            TypedStyle::new()
+                .flex_col()
+                .flex_grow(1.0)
+                .flex_basis_px(0.0)
+                .min_height_px(0.0)
+                .overflow_y(Overflow::Scroll)
+                .padding_xy(SIDE, 4.0)
+                // It goes on behind the home indicator, and its end can come out from there.
+                .padding_bottom(28.0 + use_safe_area_insets().bottom)
+        })
+        .child(
+            Node::new()
+                // In a wide window, lines stay short enough to read.
+                .style(|| {
+                    let style = TypedStyle::new().flex_col().gap(18.0).width_pct(100.0).flex_shrink(0.0);
+                    style.max_width_px(WIDEST).align_self(AlignSelf::Center)
+                })
+                .child(tabs)
+                .child(content),
+        );
     Node::new()
         .test_id("crm-page")
         .style(move || {
@@ -106,47 +129,52 @@ pub(super) fn page(crm: Crm, part: Part, id: &EntityId) -> impl View + use<> {
                 _ => style,
             }
         })
-        .child(SafeArea::new().edges(SafeAreaEdges::TOP).child(head(part, id, router)))
         .child(
-            Node::new()
-                .test_id("crm-scroll")
-                .style(|| {
-                    TypedStyle::new()
-                        .flex_col()
-                        .flex_grow(1.0)
-                        .flex_basis_px(0.0)
-                        .min_height_px(0.0)
-                        .overflow_y(Overflow::Scroll)
-                        .padding_xy(SIDE, 4.0)
-                        .padding_bottom(28.0)
-                })
-                .child(
-                    Node::new()
-                        // In a wide window, lines stay short enough to read.
-                        .style(|| {
-                            let style = TypedStyle::new().flex_col().gap(18.0).width_pct(100.0).flex_shrink(0.0);
-                            style.max_width_px(WIDEST).align_self(AlignSelf::Center)
-                        })
-                        .child(tabs)
-                        .child(content),
-                ),
+            SafeArea::new()
+                .edges(SafeAreaEdges::TOP | SafeAreaEdges::HORIZONTAL)
+                .nv_style(TypedStyle::new().flex_grow(1.0).min_height_px(0.0))
+                .child((head(part, id, router), scroll)),
         )
 }
 
 /// The buttons above a page.
 fn head(part: Part, id: &EntityId, router: Navigator<Place>) -> impl View + use<> {
-    let (place, is_shown, last) = (use_screen_place(), use_is_focused(), StoredValue::new(None::<Place>));
+    let is_shown = use_is_focused();
     // While the page goes away, it still says what it was opened from.
+    let last = StoredValue::new((None::<Place>, false));
     let before = Memo::new(move || {
         router.rev_signal().get();
         if is_shown.get() {
-            last.set(router.previous_route());
+            last.set((router.previous_route(), router.primary_route().is_some()));
         }
         last.get()
     });
+    let has_list = Memo::new(move || before.with(|(_, has_list)| *has_list));
+    // region: beside
+    let place = use_screen_place();
+    // The page stays the same one when only this changes.
+    let route = use_route::<Place>();
+    let is_full = Memo::new(move || route.with(Place::is_full));
+    let other = Place::Record { part, id: id.as_str().to_owned(), is_full: false };
+    let beside = Match::new(move || (place.get(), is_full.get(), has_list.get()), move |&(at, is_full, has_list)| {
+        let choice = match at {
+            ScreenPlace::Detail => Some((LARGER, "Use the whole window")),
+            ScreenPlace::Alone if is_full && has_list => Some((SMALLER, "Show it beside the list")),
+            // Without room for two, or without a list, there is nothing to choose.
+            _ => None,
+        };
+        let other = other.with_size(!is_full);
+        choice.map(|(paths, name)| {
+            (
+                button(paths, name, "crm-size", move || drop(router.replace(other.clone()))),
+                button(CLOSE, "Close", "crm-close", move || drop(router.pop_to_root())),
+            )
+        })
+    });
+    // endregion: beside
     // Beside its list, a page goes back to the record that led here. Elsewhere, this is the way out of it.
     let back = Match::new(
-        move || (place.get() == ScreenPlace::Detail, before.get(), use_is_rtl(None)),
+        move || (place.get() == ScreenPlace::Detail, before.with(|(before, _)| before.clone()), use_is_rtl(None)),
         move |(is_beside, before, is_rtl): &(bool, Option<Place>, bool)| {
             let name = match before {
                 Some(Place::Record { .. }) => "Back",
@@ -175,22 +203,6 @@ fn head(part: Part, id: &EntityId, router: Navigator<Place>) -> impl View + use<
             )
         },
     );
-    let id = id.clone();
-    // The page stays the same one when only this changes.
-    let route = use_route::<Place>();
-    let is_full = Memo::new(move || route.with(Place::is_full));
-    let beside = Match::new(move || (place.get(), is_full.get()), move |&(at, is_full): &(ScreenPlace, bool)| {
-        // Without room for two, or without a list, there is nothing to choose.
-        let has_choice = at == ScreenPlace::Detail || (at == ScreenPlace::Alone && is_full);
-        let other = Place::Record { part, id: id.as_str().to_owned(), is_full: !is_full };
-        let (paths, name) = if is_full { (SMALLER, "Show it beside the list") } else { (LARGER, "Use the whole window") };
-        has_choice.then(|| {
-            (
-                button(paths, name, "crm-size", move || drop(router.replace(other.clone()))),
-                button(CLOSE, "Close", "crm-close", move || drop(router.pop_to_root())),
-            )
-        })
-    });
     Node::new()
         .style(|| {
             let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(2.0).flex_shrink(0.0);

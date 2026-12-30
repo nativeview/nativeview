@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The CRM on Phones, and Pages That Share the Edges of a Window
+
+- **`nativeview-router`**: a page only leaves room for the notch and the home indicator where it reaches the edge of the window. The bar, a sidebar, a drawer that stays open, the columns of `NavigationSplitView`, and a list beside its details each take their own edges, and the pages get what is left. A count on a tab with an icon above its name stands at the icon. `Navigator::primary_route` says which list a page came from.
+- **`nativeview-view`**: `override_traits_in_scope` does for a scope what `TraitScope` does for its children.
+- **`nativeview-example-crm`** ([`examples/crm`](../examples/crm)): the CRM of the demos as an app for phones and computers.
+- **`nativeview-ui`** (feature `collections`): on the page of a record and in the table, Shift and a click select up to that field, also on a checkbox. The room of a name grows only where people type it, and stays when the server gives the record its id meanwhile. If a view has a mistake, the page of a record says so instead of what the app shows without a record. Only a text can be its headline.
+- **`nativeview-query`**: a filter on a new record finds what others added to it before this device knew its id.
+
 ## Wave 10C — Unified `ScrollDrag`, App-Drag Handover, Touch/Pen `TouchClaims` & `suppress_touch_action`
 
 - **Core pointer arbitration & DnD handover (`packages/core/{engine,layout,tables}/`, `packages/framework/primitives/src/dnd/`, `packages/modules/gestures/`)**: unified `ScrollDrag` and app-drag handover so mid-drag handle unmounts preserve capture on the registered item and deliver bubbling loss on removed capture targets; prevented held-touch context menus from stealing active drags; kept second-finger grips isolated; suppressed disabled hold gestures; packed `Interaction::suppress_touch_action` beside `authored_touch_action` inside the existing 5-word row layout (zero extra bytes) and compared `authored_touch_action()` in `AttachedGestures`; and reserved panning on enabled zero-delay (`touch_long_press_ms = 0`) grips while preserving child taps.

@@ -321,6 +321,7 @@ members = [
     "packages/modules/widgets/macros",
     "packages/modules/widgets/view",
     "packages/modules/widgets/web",
+    "examples/crm",
     "examples/demos",
     "examples/embed-card",
     "examples/kitchen-sink",

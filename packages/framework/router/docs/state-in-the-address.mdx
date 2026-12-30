@@ -72,11 +72,16 @@ On a wide screen, the details of something can stand beside the list they were o
 ```rust file=../../../../examples/demos/src/demos/crm/mod.rs region=split
 ```
 
-`detail_width` on the router says which share of the width the details get. A route can ask for another one, as here for all of it. The list stays when people go on from one detail to another, and `pop_to_root` closes the details. On a narrow screen, the details cover the list.
-
-A screen that asks `use_screen_place()` knows whether it stands on its own or beside another one. Details can have a button to close them beside the list, and one to go back where they cover it.
+`detail_width` on the router says which share of the width the details get. A route can ask for another one, as here for all of it:
 
 ```rust file=../../../../examples/demos/src/demos/crm/mod.rs region=screens
+```
+
+The list stays when people go on from one detail to another, and `pop_to_root` closes the details. On a narrow screen, the details cover the list.
+
+A screen that asks `use_screen_place()` knows whether it stands on its own or beside another one. These details can be closed beside the list, or take the whole window:
+
+```rust file=../../../../examples/demos/src/demos/crm/record.rs region=beside
 ```
 
 ## Keep a screen mounted

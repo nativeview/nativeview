@@ -4,7 +4,7 @@ use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, 
 use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
-use nativeview_interop::traits::{Locale, TraitOverrides};
+use nativeview_interop::traits::{Locale, SafeAreaInsets, TraitOverrides};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_router::Routable;
 use nativeview_svg_skia::SvgSkiaSystem;
@@ -32,7 +32,12 @@ impl Desk {
         Self::with(size, Theme::LIGHT, "en-US")
     }
 
-    fn with((width, height): (f32, f32), theme: Theme, language: &'static str) -> Self {
+    fn with(size: (f32, f32), theme: Theme, language: &'static str) -> Self {
+        Self::on(size, theme, language, SafeAreaInsets::ZERO)
+    }
+
+    /// `edges` are not for people, because the notch or the home indicator is there.
+    fn on((width, height): (f32, f32), theme: Theme, language: &'static str, edges: SafeAreaInsets) -> Self {
         let text = std::sync::Arc::new(CosmicTextEngine::new());
         let mut screen = SkiaBackend::with_layout_and_text_engine(TaffyStoreLayout::new(), text);
         screen.register_table_system(SvgSkiaSystem);
@@ -40,7 +45,8 @@ impl Desk {
         screen.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 2.0 });
         let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let view = ThemeProvider::builder().theme(theme).children(view()).build();
-            TraitScope::new(TraitOverrides::new().with::<Locale>(Locale::new(language)), view.into_any_view())
+            let traits = TraitOverrides::new().with::<Locale>(Locale::new(language)).with::<SafeAreaInsets>(edges);
+            TraitScope::new(traits, view.into_any_view())
         });
         let mut desk = Self { surface, screen, now_us: 1_000 };
         desk.wait(4);
@@ -409,5 +415,36 @@ fn every_part_fits_every_screen() {
             let is_at_the_end = if language == "ar" { switch.x + switch.width < middle } else { switch.x > middle };
             assert!(is_at_the_end || switch.width > root.width - 40.0, "{part:?} {size:?} {switch:?} {root:?}");
         }
+    }
+}
+
+/// The background goes to every edge. What people read and press stays away from the notch and the home indicator, and
+/// nothing leaves room for them where something else stands.
+#[test]
+fn a_phone_with_a_notch_shows_everything() {
+    for language in ["en-US", "ar"] {
+        let is_rtl = language == "ar";
+        let mut desk = Desk::on(PHONE, Theme::LIGHT, language, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+        assert!(desk.rect("crm-layout").y >= 59.0 && desk.rect("crm-tasks").y == 0.0);
+        let (tab, root) = (desk.rect("nv-tab-0"), desk.rect("tasks-root"));
+        assert!(tab.y + tab.height <= PHONE.1 - 34.0, "{tab:?}");
+        assert!((0.0..8.0).contains(&(tab.y - root.y - root.height)), "the list goes down to the bar: {root:?} {tab:?}");
+        desk.go(Part::Deals);
+        desk.open("deals", "Alpine Outdoor shop");
+        assert!(desk.rect("crm-back").y >= 59.0 && desk.rect("crm-page").y == 0.0);
+
+        // Held sideways, the parts are at the side, and the notch can be at either one.
+        let size = (932.0, 430.0);
+        let mut desk = Desk::on(size, Theme::LIGHT, language, SafeAreaInsets::new(0.0, 59.0, 21.0, 59.0));
+        desk.go(Part::Deals);
+        desk.draw(&format!("crm-notch-{language}"));
+        let from_start = |rect: LayoutRect| if is_rtl { size.0 - rect.x - rect.width } else { rect.x };
+        let to_end = |rect: LayoutRect| size.0 - from_start(rect) - rect.width;
+        let (tab, root) = (desk.rect("nv-tab-0"), desk.rect("deals-root"));
+        assert!((59.0..90.0).contains(&from_start(tab)), "{language} {tab:?}");
+        let (tabs, page) = (desk.rect("nv-tab-list"), desk.rect("crm-deals"));
+        assert!((0.0..=16.0).contains(&(from_start(page) - from_start(tabs) - tabs.width)), "{language} {tabs:?} {page:?}");
+        assert_eq!((from_start(root), to_end(root)), (from_start(page), 59.0), "{language} {root:?} {page:?}");
+        assert_eq!((to_end(page), page.height, root.y + root.height), (0.0, size.1, size.1 - 21.0), "{language} {root:?}");
     }
 }

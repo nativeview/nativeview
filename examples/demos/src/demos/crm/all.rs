@@ -10,7 +10,7 @@ use nativeview_ui::nativeview_collection_view::prelude::{
 };
 use nativeview_ui::nativeview_query::EntityId;
 use nativeview_ui::{CollectionView, ListOption, Reference, SegmentedControl, use_theme};
-use nativeview_view::{AriaProps, Node, SafeArea, SafeAreaEdges, Text, View};
+use nativeview_view::{AriaProps, Node, SafeArea, Text, View};
 
 use super::{Crm, Part, Place, columns, follow};
 
@@ -138,6 +138,9 @@ pub(super) fn page(crm: Crm, part: Part) -> impl View {
         .style(|| {
             TypedStyle::new().flex_col().width_pct(100.0).height_pct(100.0).min_width_px(0.0).bg(use_theme().surface.base)
         })
-        .child(SafeArea::new().edges(SafeAreaEdges::TOP).child(head))
-        .child(Node::new().style(TypedStyle::new().flex_col().flex_grow(1.0).min_height_px(0.0)).child(view))
+        .child(
+            SafeArea::new()
+                .nv_style(TypedStyle::new().flex_grow(1.0).min_height_px(0.0))
+                .child((head, Node::new().style(TypedStyle::new().flex_col().flex_grow(1.0).min_height_px(0.0)).child(view))),
+        )
 }

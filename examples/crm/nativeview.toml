@@ -1,0 +1,5 @@
+[app]
+name = "Small CRM"
+id = "io.github.nativeview.crm"
+width = 1180
+height = 760

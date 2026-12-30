@@ -6333,6 +6333,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "nativeview-example-crm"
+version = "0.2.0"
+dependencies = [
+ "nativeview-abi",
+ "nativeview-app",
+ "nativeview-demos",
+ "nativeview-engine",
+ "nativeview-motion",
+ "nativeview-ui",
+ "nativeview-view",
+ "nativeview-workspace-hack",
+]
+
+[[package]]
 name = "nativeview-example-issues-api"
 version = "0.2.0"
 dependencies = [

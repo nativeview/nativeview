@@ -93,6 +93,14 @@ impl Place {
     const fn is_full(&self) -> bool {
         matches!(self, Self::Record { is_full: true, .. })
     }
+
+    /// The same record, with the whole window or without.
+    fn with_size(&self, is_full: bool) -> Self {
+        match self {
+            Self::Record { part, id, .. } => Self::Record { part: *part, id: id.clone(), is_full },
+            Self::All(part) => Self::All(*part),
+        }
+    }
 }
 
 impl Routable for Place {
