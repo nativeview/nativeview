@@ -201,7 +201,15 @@ pub fn build_stepper_nav(
                                     .role(AriaRole::Button)
                                     .label(OptTextProp::Derived(Box::new(move || {
                                         entry_sig
-                                            .try_with(|(_, st)| Cow::Owned(st.title.clone()))
+                                            .try_with(|(_, st)| {
+                                                let status = match st.status {
+                                                    StepStatus::Complete => "Complete",
+                                                    StepStatus::Error => "Error",
+                                                    StepStatus::Skipped => "Skipped",
+                                                    _ => return Cow::Owned(st.title.clone()),
+                                                };
+                                                Cow::Owned(format!("{}, {status}", st.title))
+                                            })
                                             .ok()
                                     })))
                                     .current(move || is_current.get().then_some(AriaCurrent::Step)),

@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, InteractionEvent};
+use nativeview_abi::{EventBatchBuf, InteractionEvent, SurfaceId};
 use nativeview_engine::StoreBackend;
 use nativeview_interop::traits::ReducedMotion;
 use nativeview_reactive::LocalSignal;
@@ -37,6 +37,15 @@ fn marquee_ui_dual_track_clone_pause_hover_focus_and_reduced_motion() {
                         AnyView::new(
                             Node::new()
                                 .style(TypedStyle::new().width_px(180.0).height_px(24.0))
+                                .aria(
+                                    nativeview_view::AriaProps::new()
+                                        .role(nativeview_tables::tables::AriaRole::Link),
+                                )
+                                .with(
+                                    nativeview_ui::parts::InteractionProps::new()
+                                        .focusable(true)
+                                        .tab_index(0i16),
+                                )
                                 .child(Text("Ticker item")),
                         )
                     }))
@@ -93,6 +102,18 @@ fn marquee_ui_dual_track_clone_pause_hover_focus_and_reduced_motion() {
     let off_paused = h.surface.in_root_scope(|| ctrl.offset_px());
     assert!((off_paused - 25.0).abs() < 1e-2, "hover must pause marquee");
     h.pointer_event("mq", InteractionEvent::PointerLeave, 10.0, 10.0, 0, false);
+
+    let link = h.children_of(strip_kids[0])[0];
+    for target in [link, root] {
+        super::super::send(&mut h, |batch, [at]| {
+            batch.push_focus(SurfaceId::ROOT, target, at)
+        });
+        assert!(h.surface.in_root_scope(|| ctrl.is_paused()));
+        super::super::send(&mut h, |batch, [at]| {
+            batch.push_blur(SurfaceId::ROOT, target, at)
+        });
+        assert!(!h.surface.in_root_scope(|| ctrl.is_paused()));
+    }
 
     // ReducedMotion unmounts clone track and resets offset to 0.0.
     let traits = h.traits.clone();

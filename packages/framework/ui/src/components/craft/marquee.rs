@@ -6,7 +6,9 @@
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{HostToolkit, ReducedMotion, use_trait};
 use nativeview_primitives::craft::{DEFAULT_MARQUEE_SPEED_PX_PER_SEC, MarqueeController};
-use nativeview_reactive::{LocalSignal, StoredValue, Task, create_effect, on_cleanup, untrack};
+use nativeview_reactive::{
+    Callback, LocalSignal, StoredValue, Task, create_effect, on_cleanup, untrack,
+};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::PointerEvents;
@@ -221,6 +223,7 @@ pub fn Marquee(
             s.merge_opt(nv_style_copy.get().as_ref())
         });
     if pause_on_hover {
+        on_cleanup(move || controller.set_hover_paused(false));
         root = root
             .on_pointer(InteractionEvent::PointerEnter, move |_| {
                 controller.set_hover_paused(true);
@@ -232,12 +235,12 @@ pub fn Marquee(
     if pause_on_focus {
         root = root
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
-            .on_focus(move |_| {
-                controller.set_focus_paused(true);
-            })
-            .on_blur(move |_| {
-                controller.set_focus_paused(false);
-            });
+            .with(crate::parts::standard::FocusWithin(Callback::new(
+                move |inside| {
+                    controller.set_focus_paused(inside);
+                },
+            )));
+        on_cleanup(move || controller.set_focus_paused(false));
     }
     root.child(strip)
 }

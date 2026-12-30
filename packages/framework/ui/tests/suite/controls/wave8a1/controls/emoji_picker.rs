@@ -9,7 +9,9 @@ use nativeview_abi::{
 use nativeview_interop::traits::ReducedMotion;
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{Accessibility, AriaRole, FocusRequestToken, Interaction};
-use nativeview_text_input::{TextInput as TextInputTable, TextInputEvent, TextInputEventBufExt};
+use nativeview_text_input::{
+    TextInput as TextInputTable, TextInputEvent, TextInputEventBufExt, TextSelection,
+};
 use nativeview_ui::prelude::*;
 use nativeview_view::AnyView;
 
@@ -138,7 +140,13 @@ fn emoji_picker_ui_tablist_grid_search_ime_skin_tone_recents_and_rtl() {
         TextInputEvent::CompositionEnd,
         "up",
     );
-    b_end.push_text_change(SurfaceId::ROOT, search_id, ts3, "thumbs_up");
+    b_end.push_text_change_with_selection(
+        SurfaceId::ROOT,
+        search_id,
+        ts3,
+        "thumbs_up",
+        TextSelection::collapsed(9),
+    );
     let _ = h.dispatch_events(b_end.as_validated());
     h.render();
 
@@ -172,12 +180,30 @@ fn emoji_picker_ui_tablist_grid_search_ime_skin_tone_recents_and_rtl() {
     h.change_text("ep-search", "");
     assert!(h.maybe_find("ep-recents").is_some());
 
-    // RTL grid keydown ArrowLeft moves forward without panicking, ReducedMotion works cleanly.
+    for key in ["Enter", " "] {
+        let recent = h.children_of(h.children_of(h.find("ep-recents"))[1])[0];
+        send(&mut h, |b, [at]| {
+            b.push_key_down(nativeview_abi::KeyEventInput {
+                surface: SurfaceId::ROOT,
+                node: recent,
+                timestamp: at,
+                key,
+                code: "",
+                flags: EventFlags::EMPTY,
+                key_code: 0,
+            });
+        });
+    }
+    assert_eq!(selected.borrow().as_slice(), ["👍🏽", "👍🏽", "👍🏽"]);
+
+    // The logical next cell is to the left in RTL, including with reduced motion.
     let traits = h.traits.clone();
     h.surface
         .in_root_scope(|| traits.set::<ReducedMotion>(true));
+    let second = h.children_of(h.children_of(h.find("ep-grid"))[0])[1];
+    let expected = h.raw_str(second, "testID").expect("second cell").to_owned();
     h.keydown("ep-grid", "ArrowLeft", false);
-    h.render();
+    assert_eq!(focused_cells(&h), [expected]);
 }
 
 #[test]
@@ -336,4 +362,93 @@ fn escape_and_choosing_a_recent_emoji_keep_the_focus_in_the_grid() {
     assert_eq!(h.children_of(row)[0], h.find("ep-cell-fire"));
     assert_ne!(before, FocusRequestToken::None);
     assert_ne!(focus_request(&h, "ep-cell-fire"), FocusRequestToken::None);
+}
+
+#[test]
+fn no_match_and_empty_recents_have_no_active_cell_and_escape_returns_to_search() {
+    let mut h = UiHarness::new(|| {
+        let picker = use_emoji_picker();
+        picker.set_category(EmojiCategory::Recent);
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                EmojiPicker::builder()
+                    .test_id("ep")
+                    .handle(Some(picker))
+                    .build(),
+            ))
+            .build()
+    });
+    assert!(h.maybe_find("ep-empty").is_some());
+    h.change_text("ep-search", "rocket");
+    h.keydown("ep-search", "ArrowDown", false);
+    assert_eq!(focused_cells(&h), ["ep-cell-rocket"]);
+    let before = focus_request(&h, "ep-search");
+    h.keydown("ep-grid", "Escape", false);
+    assert!(h.maybe_find("ep-empty").is_some());
+    assert!(h.maybe_find("ep-grid").is_none());
+    assert_ne!(focus_request(&h, "ep-search"), before);
+    h.change_text("ep-search", "fire");
+    assert!(focused_cells(&h).is_empty());
+}
+
+#[test]
+fn no_search_results_can_be_cleared_without_moving_focus() {
+    let mut h = picker(None);
+    h.change_text("ep-search", "zzzqqq");
+    assert!(h.maybe_find("ep-empty").is_some());
+    assert!(h.maybe_find("ep-grid").is_none());
+    h.keydown("ep-search", "ArrowDown", false);
+    h.keydown("ep-search", "Escape", false);
+    assert!(focused_cells(&h).is_empty());
+}
+
+#[test]
+fn tab_arrows_update_the_host_focus_along_with_the_tab_stop() {
+    let mut h = picker(None);
+    for (from, key, to) in [
+        ("ep-tab-smileys", "ArrowRight", "ep-tab-people"),
+        ("ep-tab-people", "ArrowLeft", "ep-tab-smileys"),
+    ] {
+        let before = focus_request(&h, to);
+        h.keydown(from, key, false);
+        assert_ne!(focus_request(&h, to), before);
+        for (tab, stop) in [(from, -1), (to, 0)] {
+            assert_eq!(
+                h.surface
+                    .store()
+                    .try_row::<Interaction>(h.find(tab))
+                    .and_then(|row| row.tab_index()),
+                Some(stop)
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unserved_focus_request_expires_before_an_unrelated_mount() {
+    use nativeview_reactive::LocalSignal;
+    use nativeview_ui::parts::RovingFocusRequest;
+    use nativeview_view::{Node, Show};
+
+    let slot = Rc::new(std::cell::Cell::new(None));
+    let out = Rc::clone(&slot);
+    let mut h = UiHarness::new(move || {
+        let mounted = LocalSignal::new(false);
+        let focus = RovingFocusRequest::new();
+        out.set(Some((mounted, focus)));
+        Show::new(
+            move || mounted.get(),
+            move || Node::new().test_id("cell").with(focus.follow(|| true)),
+        )
+    });
+    let (mounted, focus) = slot.get().expect("group");
+    h.surface.in_root_scope(|| focus.request());
+    h.render();
+    h.surface.in_root_scope(|| mounted.set(true));
+    h.render();
+    assert_eq!(focus_request(&h, "cell"), FocusRequestToken::None);
+    h.surface.in_root_scope(|| focus.request());
+    h.render();
+    assert_ne!(focus_request(&h, "cell"), FocusRequestToken::None);
 }

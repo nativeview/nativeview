@@ -131,13 +131,7 @@ impl UiHarness {
 
     #[cfg(feature = "text-input")]
     pub fn change_text(&mut self, tid: &str, value: &str) {
-        let id = self.find(tid);
-        let ts = TimestampUs(self.next_ts());
-        use nativeview_text_input::TextInputEventBufExt;
-        let mut batch = EventBatchBuf::new();
-        batch.push_text_change(SurfaceId::ROOT, id, ts, value);
-        assert!(self.dispatch_events(batch.as_validated()));
-        self.render();
+        self.change_text_with_selection(tid, value, nativeview_text_input::TextSelection::collapsed(value.len() as u32));
     }
 
     #[cfg(feature = "text-input")]

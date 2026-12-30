@@ -18,7 +18,7 @@ use super::floating::{
 };
 use crate::components::layout::keyboard::avoiding::use_keyboard_insets;
 use crate::components::layout::safe_area::SafeAreaEdges;
-use crate::components::overlays::sheet::dock::SheetDockHandle;
+use super::dock::SheetDockHandle;
 use crate::components::overlays::sheet::parts::{
     live_viewport_extent, resolve_detents, resolve_layout_dir,
 };

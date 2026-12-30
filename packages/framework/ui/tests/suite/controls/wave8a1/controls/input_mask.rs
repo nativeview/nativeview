@@ -11,6 +11,7 @@ use nativeview_text_input::{
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, TextProp};
 
+use super::super::send;
 use crate::common::UiHarness;
 
 #[test]
@@ -105,7 +106,13 @@ fn input_mask_ui_numeric_mode_formatting_raw_complete_and_ime_guard() {
         TextInputEvent::CompositionEnd,
         "0199",
     );
-    b2.push_text_change(SurfaceId::ROOT, input_id, ts5, "(415) 5550199");
+    b2.push_text_change_with_selection(
+        SurfaceId::ROOT,
+        input_id,
+        ts5,
+        "(415) 5550199",
+        TextSelection::collapsed(13),
+    );
     let _ = h.dispatch_events(b2.as_validated());
     h.render();
 
@@ -206,7 +213,13 @@ fn input_mask_controlled_unnormalized_sync_non_reactive_selection_and_ime_select
         TextInputEvent::CompositionStart,
         "あ",
     );
-    b_ime.push_text_change(SurfaceId::ROOT, input_id, ts2, "(555) 123-4あ");
+    b_ime.push_text_change_with_selection(
+        SurfaceId::ROOT,
+        input_id,
+        ts2,
+        "(555) 123-4あ",
+        TextSelection::collapsed(14),
+    );
     let _ = h.dispatch_events(b_ime.as_validated());
     h.render();
     let sgen_during_ime = h
@@ -219,6 +232,21 @@ fn input_mask_controlled_unnormalized_sync_non_reactive_selection_and_ime_select
         sgen_during_ime, sgen_before,
         "active IME composition must not force-write selection_gen"
     );
+    for external in ["111", "2223334444"] {
+        h.surface.in_root_scope(|| sig.set(external.to_owned()));
+        h.render();
+        assert_eq!(h.raw_str(input_id, "value"), Some("(555) 123-4あ"));
+    }
+    send(&mut h, |b, [at]| {
+        b.push_composition(
+            SurfaceId::ROOT,
+            input_id,
+            at,
+            TextInputEvent::CompositionEnd,
+            "",
+        );
+    });
+    assert_eq!(h.raw_str(input_id, "value"), Some("(222) 333-4444"));
 }
 
 /// `on_raw_change` gives raw characters and `value` takes them. Where they start like the literals
@@ -259,5 +287,311 @@ fn a_raw_value_handed_back_leaves_the_field_as_it_is() {
             "after typing {digit}"
         );
         shown.clone_into(&mut typed);
+    }
+}
+
+fn mask(pattern: MaskPattern, initial: &'static str) -> UiHarness {
+    UiHarness::new(move || {
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                InputMask::builder()
+                    .test_id("m")
+                    .pattern(pattern)
+                    .default_value(initial)
+                    .build(),
+            ))
+            .build()
+    })
+}
+
+fn select(h: &mut UiHarness, anchor: u32, focus: u32) {
+    let field = h.find("m");
+    send(h, |b, [at]| {
+        b.push_selection_change(
+            SurfaceId::ROOT,
+            field,
+            at,
+            TextSelection::new(anchor, focus),
+        );
+    });
+}
+
+fn field(h: &UiHarness) -> (&str, u32, u32) {
+    let row = h
+        .surface
+        .store()
+        .try_row::<TextInputTable>(h.find("m"))
+        .expect("field");
+    (row.value(), row.selection_end(), row.selection_gen())
+}
+
+fn splice(h: &mut UiHarness, start: usize, end: usize, insert: &str) {
+    let mut buffer = field(h).0.to_owned();
+    buffer.replace_range(start..end, insert);
+    let post = TextSelection::collapsed((start + insert.len()) as u32);
+    h.change_text_with_selection("m", &buffer, post);
+}
+
+fn check_edit(h: &UiHarness, expected: &str, caret: u32) {
+    let (text, end, _) = field(h);
+    assert_eq!((text, end), (expected, caret));
+    assert!(text.is_char_boundary(end as usize));
+}
+
+#[test]
+fn backspace_and_forward_delete_use_the_side_of_the_literal_before_the_edit() {
+    for (pat, initial, before, deleted, expected, after) in [
+        ("(999) 999-9999", "4155550199", 1, 0, "(415) 555-0199", 1),
+        ("(999) 999-9999", "4155550199", 6, 5, "(415) 550-199", 3),
+        ("(999) 999-9999", "4155550199", 4, 4, "(415) 550-199", 4),
+        ("99/99/9999", "12292026", 3, 2, "12/92/026", 1),
+        (
+            "9999 9999 9999 9999",
+            "4242424242424242",
+            5,
+            4,
+            "4244 2424 2424 242",
+            3,
+        ),
+        ("aa99", "ab12", 1, 0, "b", 0),
+        ("9999", "5555", 1, 1, "555", 1),
+    ] {
+        let mut h = mask(MaskPattern::parse(pat), initial);
+        select(&mut h, before, before);
+        splice(&mut h, deleted, deleted + 1, "");
+        check_edit(&h, expected, after);
+    }
+}
+
+#[test]
+fn consecutive_backspaces_start_at_the_corrected_caret() {
+    for (start, count, text, end) in [
+        (6, 3, "(555) 019-9", 1),
+        (1, 4, "(415) 555-0199", 1),
+        (14, 4, "(415) 555", 9),
+    ] {
+        let mut h = mask(MaskPattern::us_phone(), "4155550199");
+        select(&mut h, start, start);
+        let mut caret = start as usize;
+        for _ in 0..count {
+            splice(&mut h, caret - 1, caret, "");
+            caret = field(&h).1 as usize;
+        }
+        check_edit(&h, text, end);
+    }
+}
+
+#[test]
+fn typing_and_replacing_repeated_digits_continues_at_the_edit_site() {
+    for (pattern, initial, start, end, typed, expected, caret) in [
+        ("999999", "5555", 1, 1, "51", "551555", 3),
+        ("(999) 999-9999", "5555", 2, 2, "51", "(551) 555", 6),
+        ("(999) 999-9999", "1234", 1, 3, "29", "(293) 4", 3),
+        ("(999) 999-9999", "1234", 1, 1, "112", "(112) 123-4", 6),
+        (
+            "(999) 999-9999",
+            "",
+            0,
+            0,
+            "4155550199",
+            "(415) 555-0199",
+            14,
+        ),
+        (
+            "+1 (999) 999-9999",
+            "",
+            0,
+            0,
+            "+14155550199",
+            "+1 (415) 555-0199",
+            17,
+        ),
+        ("aa-aa", "é日", 2, 2, "本", "é本-日", 6),
+    ] {
+        let mut h = mask(MaskPattern::parse(pattern), initial);
+        select(&mut h, start, end);
+        let mut range = (start as usize, end as usize);
+        for ch in typed.chars() {
+            splice(&mut h, range.0, range.1, &ch.to_string());
+            let next = field(&h).1 as usize;
+            range = (next, next);
+        }
+        check_edit(&h, expected, caret);
+    }
+}
+
+#[test]
+fn rejected_text_preserves_the_selection_and_the_digits_it_would_replace() {
+    for (anchor, focus) in [(0, 14), (6, 6), (8, 2)] {
+        let mut h = mask(MaskPattern::us_phone(), "4155550199");
+        select(&mut h, anchor, focus);
+        let (lo, hi) = (anchor.min(focus), anchor.max(focus));
+        splice(&mut h, lo as usize, hi as usize, "x");
+        assert_eq!(field(&h).0, "(415) 555-0199");
+        let row = h
+            .surface
+            .store()
+            .try_row::<TextInputTable>(h.find("m"))
+            .expect("field");
+        assert_eq!(
+            (row.selection_start(), row.selection_end()),
+            (anchor, focus)
+        );
+    }
+    let mut h = mask(MaskPattern::us_phone(), "4155550199");
+    select(&mut h, 4, 6);
+    splice(&mut h, 4, 6, "");
+    check_edit(&h, "(415) 550-199", 3);
+}
+
+#[test]
+fn cancelled_composition_without_text_preserves_the_host_caret() {
+    let mut h = mask(MaskPattern::parse("aaa-aaa"), "abcdef");
+    let id = h.find("m");
+    select(&mut h, 2, 2);
+    let generation = field(&h).2;
+    send(&mut h, |b, [start, end]| {
+        b.push_composition(
+            SurfaceId::ROOT,
+            id,
+            start,
+            TextInputEvent::CompositionStart,
+            "",
+        );
+        b.push_composition(SurfaceId::ROOT, id, end, TextInputEvent::CompositionEnd, "");
+    });
+    assert_eq!(field(&h).2, generation);
+    splice(&mut h, 2, 2, "x");
+    check_edit(&h, "abx-cde", 4);
+}
+
+#[test]
+fn raw_date_and_formatted_date_round_trip_and_pasted_country_code_is_not_a_slot() {
+    for initial in ["201229", "2020-12-29"] {
+        let h = mask(MaskPattern::parse("2099-99-99"), initial);
+        assert_eq!(field(&h).0, "2020-12-29");
+    }
+    let mut h = mask(MaskPattern::parse("+1 (999) 999-9999"), "");
+    splice(&mut h, 0, 0, "14155550199");
+    check_edit(&h, "+1 (415) 555-0199", 17);
+}
+
+#[test]
+fn unicode_guides_empty_masks_and_custom_normalizers_use_valid_host_offsets() {
+    for spec in [
+        "(999) 999-9999",
+        "+1 (999) 999-9999",
+        "0x****",
+        "é9ß-aa*",
+        "99",
+        "",
+        "--",
+        "aa99",
+        "2099-99-99",
+    ] {
+        for guide in [None, Some('_')] {
+            let mut h = mask(MaskPattern::parse(spec).with_guide(guide), "15aé2");
+            for token in [
+                "1",
+                "5",
+                "x",
+                "é",
+                "日本",
+                "👨‍👩‍👧",
+                "-",
+                "(415) 555",
+                "+1",
+                "_",
+                " ",
+                "e\u{301}",
+            ] {
+                let len = field(&h).0.len();
+                select(&mut h, u32::MAX, 0);
+                splice(&mut h, 0, len, token);
+                let (text, end, _) = field(&h);
+                assert!(text.is_char_boundary(end as usize), "{spec} / {token}");
+            }
+        }
+    }
+    fn upper(c: char) -> Option<char> {
+        c.is_ascii_lowercase().then(|| c.to_ascii_uppercase())
+    }
+    let mut h = mask(
+        MaskPattern::custom(vec![MaskToken::Slot(MaskSlotKind::Custom(upper)); 2]),
+        "",
+    );
+    splice(&mut h, 0, 0, "a");
+    splice(&mut h, 1, 1, "b");
+    check_edit(&h, "AB", 2);
+}
+
+#[test]
+fn explicit_raw_value_wins_over_the_last_preedit_on_commit_or_blur() {
+    for blur in [true, false] {
+        let signal = Rc::new(Cell::new(None));
+        let out = Rc::clone(&signal);
+        let mut h = UiHarness::new(move || {
+            let raw = LocalSignal::new("201229".to_owned());
+            out.set(Some(raw));
+            ThemeProvider::builder()
+                .theme(Theme::LIGHT)
+                .children(AnyView::new(
+                    InputMask::builder()
+                        .test_id("m")
+                        .pattern(MaskPattern::parse("2099-99-99"))
+                        .raw_value(TextProp::Derived(Box::new(move || {
+                            std::borrow::Cow::Owned(raw.get())
+                        })))
+                        .on_raw_change(move |value: String| raw.set(value))
+                        .build(),
+                ))
+                .build()
+        });
+        let raw = signal.get().expect("controlled raw value");
+        let id = h.find("m");
+        assert_eq!(field(&h).0, "2020-12-29");
+        select(&mut h, 8, 10);
+        send(&mut h, |events, [start, edit]| {
+            events.push_composition(
+                SurfaceId::ROOT,
+                id,
+                start,
+                TextInputEvent::CompositionStart,
+                "",
+            );
+            events.push_text_change_with_selection(
+                SurfaceId::ROOT,
+                id,
+                edit,
+                "2020-12-あ",
+                TextSelection::collapsed(11),
+            );
+        });
+        h.surface.in_root_scope(|| raw.set("200101".to_owned()));
+        h.render();
+        assert_eq!(field(&h).0, "2020-12-あ");
+        if blur {
+            h.blur("m");
+        } else {
+            send(&mut h, |events, [end, edit]| {
+                events.push_composition(
+                    SurfaceId::ROOT,
+                    id,
+                    end,
+                    TextInputEvent::CompositionEnd,
+                    "31",
+                );
+                events.push_text_change_with_selection(
+                    SurfaceId::ROOT,
+                    id,
+                    edit,
+                    "2020-12-31",
+                    TextSelection::collapsed(10),
+                );
+            });
+        }
+        assert_eq!(field(&h).0, "2020-01-01");
+        assert_eq!(h.surface.in_root_scope(|| raw.get()), "200101");
     }
 }

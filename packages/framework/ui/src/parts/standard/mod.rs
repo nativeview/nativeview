@@ -2,10 +2,14 @@
 //! `nativeview-ui` controls (`Skeleton`, `Spinner`, `AlertDialog`, `Toggle`/`ToggleGroup`,
 //! `HoldToConfirm`, `Breadcrumb`, `SkipLink`, and `LinkifiedText`).
 
+mod action;
 mod focus_scroll;
+mod focus_within;
 mod linkify;
 mod roving_focus;
 
+pub(crate) use action::action_button;
+pub(crate) use focus_within::FocusWithin;
 pub use focus_scroll::{
     FocusScrollController, FocusTargetRegistration, ReactiveFocusTargetRegistration,
     collect_tabbable_nodes_in_subtree, focus_skip_target, node_focus_identifier,

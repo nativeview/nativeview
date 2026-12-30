@@ -75,6 +75,10 @@ pub fn NativeTextInput(
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    /// Receives a host edit atomically. When supplied, only independent selection moves
+    /// go to on_selection_change, so the selection before this edit remains available.
+    #[prop(optional, strip_option, into)]
+    on_change_with_selection: Option<Callback<(String, Option<TextSelection>)>>,
     #[prop(optional, strip_option, into)] on_selection_change: Option<Callback<TextSelection>>,
     #[prop(optional, strip_option, into)] on_selection_rect: Option<Callback<TextSelectionRect>>,
     #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
@@ -244,12 +248,13 @@ pub fn NativeTextInput(
         })
         .with(with);
 
-    if on_change.is_some() || on_selection_change.is_some() {
+    if on_change.is_some() || on_change_with_selection.is_some() || on_selection_change.is_some() {
         node = node.on_event::<TextInputTable>(TextInputEvent::Change, move |cx| {
-            if let Some(sel_cb) = on_selection_change
-                && let Some(sel) = text_input_selection(cx.event())
-            {
-                let _ = sel_cb.try_call(sel);
+            let post = text_input_selection(cx.event());
+            if let Some(edit) = on_change_with_selection {
+                let _ = edit.try_call((cx.event().text().to_owned(), post));
+            } else if let (Some(callback), Some(selection)) = (on_selection_change, post) {
+                let _ = callback.try_call(selection);
             }
             if let Some(cb) = on_change {
                 let _ = cb.try_call(cx.event().text().to_owned());

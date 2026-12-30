@@ -367,11 +367,6 @@ pub const COMPONENT_SOURCES: &[ComponentSource] = &[
                 content: include_str!("components/overlays/sheet/dock/mod.rs"),
             },
             SourceFile {
-                rel_path: "sheet/dock/metrics.rs",
-                origin_path: "components/overlays/sheet/dock/metrics.rs",
-                content: include_str!("components/overlays/sheet/dock/metrics.rs"),
-            },
-            SourceFile {
                 rel_path: "sheet/dock/morph.rs",
                 origin_path: "components/overlays/sheet/dock/morph.rs",
                 content: include_str!("components/overlays/sheet/dock/morph.rs"),

@@ -290,7 +290,7 @@ impl MaskPattern {
             else {
                 break;
             };
-            if let Some(len) = repeated_literals(&tokens[..run_len], kind, &chars[pos..]) {
+            if let Some(len) = repeated_literals(&tokens[..run_len], kind, &chars[pos..], tokens) {
                 pos += len;
                 token_idx += run_len;
                 continue;
@@ -308,7 +308,11 @@ impl MaskPattern {
     /// and stopping once all slots are filled.
     #[must_use]
     pub fn format_raw(&self, raw_input: &str) -> String {
-        let clean = self.sanitize_raw(raw_input);
+        self.format_normalized(&self.sanitize_raw(raw_input))
+    }
+
+    /// The output of a custom slot need not be a valid *input* to that same slot.
+    pub(super) fn format_normalized(&self, clean: &str) -> String {
         if clean.is_empty() {
             return String::new();
         }
@@ -357,8 +361,12 @@ impl MaskPattern {
     /// Evaluates completion/validation status for `raw`.
     #[must_use]
     pub fn validate(&self, raw: &str) -> MaskValidationState {
+        self.validate_normalized(&self.sanitize_raw(raw))
+    }
+
+    pub(super) fn validate_normalized(&self, raw: &str) -> MaskValidationState {
         let total = self.slot_count();
-        let filled = self.sanitize_raw(raw).chars().count();
+        let filled = raw.chars().count();
         if filled == 0 {
             MaskValidationState::Empty
         } else if filled >= total {
@@ -455,7 +463,12 @@ impl MaskPattern {
 ///
 /// Separators (literals the slot does not take) may be missing. Every literal the slot would take
 /// must be there, and either a separator or more input has to tell it from a typed character.
-fn repeated_literals(run: &[MaskToken], kind: MaskSlotKind, input: &[char]) -> Option<usize> {
+fn repeated_literals(
+    run: &[MaskToken],
+    kind: MaskSlotKind,
+    input: &[char],
+    remaining: &[MaskToken],
+) -> Option<usize> {
     let mut len = 0usize;
     let mut has_separator = false;
     let mut is_complete = !run.is_empty();
@@ -473,7 +486,20 @@ fn repeated_literals(run: &[MaskToken], kind: MaskSlotKind, input: &[char]) -> O
             return None;
         }
     }
-    (has_separator || (is_complete && input.len() > len)).then_some(len)
+    if len == 0 || has_separator {
+        return has_separator.then_some(len);
+    }
+    // A numeric prefix can itself be valid raw data. Only consume it with evidence:
+    // an explicit separator, or more valid digits than the remaining slots can hold.
+    let capacity = remaining
+        .iter()
+        .filter(|t| matches!(t, MaskToken::Slot(_)))
+        .count();
+    let overflow = input.iter().filter(|&&c| kind.accept(c).is_some()).count() > capacity;
+    let formatted = is_complete && remaining.iter().zip(input).skip(len).any(|(token, &ch)| {
+        matches!(token, MaskToken::Literal(c) if *c == ch && kind.accept(ch).is_none())
+    });
+    (overflow || formatted).then_some(len)
 }
 
 /// Converts a character offset into a UTF-8 byte offset inside `s` (clamped safely to `s.len()`).

@@ -20,11 +20,14 @@ impl EditSpan {
         old: &[char],
         new: &[char],
         selection: MaskSelection,
+        post_caret: Option<usize>,
     ) -> Option<Self> {
         let MaskSelection { start, end, .. } = selection;
         let removed = old.len().saturating_sub(new.len());
         let deletes = selection.is_collapsed() && removed > 0;
-        [
+        // A deletion within repeated digits can be either Backspace or Delete.
+        // Only the post-edit caret distinguishes the two.
+        let mut candidates = [
             Some((start, end)),
             start
                 .checked_sub(removed)
@@ -34,7 +37,14 @@ impl EditSpan {
         ]
         .into_iter()
         .flatten()
-        .find_map(|(start, old_end)| Self::replacing(old, new, start, old_end))
+        .filter_map(|(start, old_end)| Self::replacing(old, new, start, old_end));
+        let first = candidates.next()?;
+        if post_caret.is_none_or(|post| post == first.new_end) {
+            return Some(first);
+        }
+        candidates
+            .find(|span| Some(span.new_end) == post_caret)
+            .or(Some(first))
     }
 
     /// The shortest edit that turns `old` into `new`, wherever it took place.
@@ -74,7 +84,7 @@ mod tests {
 
     fn span(old: &str, new: &str, selection: MaskSelection) -> Option<(usize, usize, usize)> {
         let (old, new): (Vec<char>, Vec<char>) = (old.chars().collect(), new.chars().collect());
-        EditSpan::at_selection(&old, &new, selection).map(|s| (s.start, s.old_end, s.new_end))
+        EditSpan::at_selection(&old, &new, selection, None).map(|s| (s.start, s.old_end, s.new_end))
     }
 
     #[test]

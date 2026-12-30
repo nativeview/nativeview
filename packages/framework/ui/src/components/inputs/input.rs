@@ -49,6 +49,10 @@ pub fn Input(
     #[prop(default)] input_type: OptTextProp,
     #[prop(default = false)] required: Prop<bool>,
     #[prop(optional, strip_option, into)] on_change: Option<Callback<String>>,
+    /// Receives a host edit atomically. When supplied, only independent selection moves
+    /// go to on_selection_change, so the selection before this edit remains available.
+    #[prop(optional, strip_option, into)]
+    on_change_with_selection: Option<Callback<(String, Option<TextSelection>)>>,
     #[prop(optional, strip_option, into)] on_selection_change: Option<Callback<TextSelection>>,
     #[prop(optional, strip_option, into)] on_submit: Option<Callback<String>>,
     #[prop(optional, strip_option, into)] on_blur: Option<Callback<()>>,
@@ -294,6 +298,13 @@ pub fn Input(
         ti = ti.on_change(move |next: String| {
             if !untrack(|| disabled_copy.get()) && !untrack(|| read_only_copy.get()) {
                 let _ = handler.try_call(next);
+            }
+        });
+    }
+    if let Some(handler) = on_change_with_selection {
+        ti = ti.on_change_with_selection(move |edit: (String, Option<TextSelection>)| {
+            if !untrack(|| disabled_copy.get() || read_only_copy.get()) {
+                let _ = handler.try_call(edit);
             }
         });
     }

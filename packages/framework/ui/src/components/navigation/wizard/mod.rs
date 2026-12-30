@@ -12,21 +12,22 @@ pub use nativeview_primitives::wizard::{
 
 use std::borrow::Cow;
 
-use nativeview_abi::{FlexDirection, InteractionEvent};
+use nativeview_abi::FlexDirection;
 use nativeview_interop::traits::{ReducedMotion, use_trait};
-use nativeview_primitives::is_ime_composition_event;
-use nativeview_reactive::{Callback, Memo, StoredValue, create_effect, untrack};
+use nativeview_reactive::{Callback, LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{AriaLive, AriaRole};
 use nativeview_view::{
     AnyView, AriaProps, KeyedRemount, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text,
-    TextProp, View, component,
+    TextProp, View, component, use_frame_loop, use_style_env,
 };
 
 use crate::components::layout::Separator;
+use crate::parts::standard::action_button;
 use crate::parts::wizard::{build_compact_header, build_stepper_nav, is_compact_size};
-use crate::parts::{InteractionProps, use_instance_id};
+use crate::parts::{use_instance_id, use_is_rtl};
+use crate::theme::use_theme;
 
 /// Accessible multi-step [`Wizard`] with horizontal/vertical progress stepper, non-color status
 /// indicators (`✓` / number / `!` / `–`), `aria-current="step"`, responsive compact header,
@@ -102,17 +103,38 @@ pub fn Wizard(
         let _ = wizard.write(|s| s.set_steps(next_steps));
     });
 
-    // Notify caller ONLY on subsequent step transitions (skip initial mount).
-    let last_step_seen = Memo::new(move || wizard.current_index());
-    let prev_step_emitted = StoredValue::new(Option::<usize>::None);
+    // Key both the mounted panel and transition notifications by the stable step identity.
+    let active_id = Memo::new(move || {
+        wizard
+            .with(|s| s.current_step().map(|step| step.id.clone()))
+            .flatten()
+    });
+    let previous = StoredValue::new(untrack(|| active_id.get()));
+    let progress = LocalSignal::new(1.0f32);
+    let duration = StoredValue::new(0.0f32);
+    let frames = use_frame_loop(move |dt| {
+        let next = (progress.peek() + dt / duration.get()).min(1.0);
+        progress.set(next);
+        next < 1.0
+    });
     create_effect(move || {
-        let idx = last_step_seen.get();
-        let prev = prev_step_emitted.try_with(|v| *v).ok().flatten();
-        let _ = prev_step_emitted.try_set(Some(idx));
-        if prev.is_some() && prev != Some(idx) {
-            let dir = untrack(|| wizard.direction());
-            if let Some(cb) = on_step_change {
-                let _ = cb.try_call((idx, dir));
+        let id = active_id.get();
+        let changed = previous.try_with(|old| *old != id).unwrap_or(false);
+        let reduced = use_trait::<ReducedMotion>() || use_style_env().reduced_motion;
+        let seconds = f32::from(use_theme().motion.base_ms) / 1000.0;
+        if reduced || seconds == 0.0 || id.is_none() {
+            frames.stop();
+            progress.set_if_changed(1.0);
+        } else if changed {
+            duration.set(seconds);
+            progress.set(0.0);
+            frames.start();
+        }
+        if changed {
+            let active = id.is_some();
+            let _ = previous.try_set(id);
+            if active && let Some(cb) = on_step_change {
+                let _ = untrack(|| cb.try_call((wizard.current_index(), wizard.direction())));
             }
         }
     });
@@ -150,23 +172,29 @@ pub fn Wizard(
             )]
         }))
         .style(move || {
-            let reduced = use_trait::<ReducedMotion>();
-            let mut st = TypedStyle::col().flex_1().min_width_px(0.0);
-            if !reduced {
-                st = st.transition_transform().transition_opacity();
+            let mut style = TypedStyle::col().flex_1().min_width_px(0.0);
+            let t = progress.get();
+            if t < 1.0 {
+                let theme = use_theme();
+                let forward = wizard.direction() == WizardDirection::Forward;
+                let sign = if forward == use_is_rtl(dir_copy.get()) {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let eased = theme.motion.ease_out.evaluate(t);
+                style = style
+                    .translate_x(sign * theme.spacing.lg * (1.0 - eased))
+                    .opacity(eased);
             }
-            st
+            style
         })
         .child(Show::new(
             move || has_steps.get(),
             move || {
                 // By id, so a step added in front of the active one does not drop its input.
                 KeyedRemount::new(
-                    move || {
-                        wizard
-                            .with(|s| s.current_step().map(|step| step.id.clone()))
-                            .flatten()
-                    },
+                    move || active_id.get(),
                     move |_: &Option<String>| {
                         let active = untrack(|| {
                             wizard.with(|s| Some((s.current_index(), s.current_step()?.clone())))
@@ -219,48 +247,43 @@ pub fn Wizard(
     let is_last = Memo::new(move || wizard.with(WizardState::is_last).unwrap_or(false));
     let is_validating = Memo::new(move || wizard.is_validating());
 
-    let back_btn = Node::new()
-        .test_id(format!("{base_id}-back"))
-        .data_slot("wizard-back")
-        .aria(AriaProps::new().role(AriaRole::Button))
-        .with(
-            InteractionProps::new()
-                .disabled(move || !can_back.get())
-                .focusable(move || can_back.get())
-                .tab_index(move || Some(if can_back.get() { 0i16 } else { -1i16 })),
-        )
-        .class(tw!("min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-border bg-surface text-sm font-semibold text-foreground cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed"))
-        .on_press(move |_| {
-            let _ = wizard.back();
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            let ev = cx.event();
-            if !is_ime_composition_event(ev) && matches!(ev.key(), "Enter" | " ") {
-                cx.stop_propagation();
-                let _ = wizard.back();
-            }
-        })
-        .child(Text(move || back_copy.get()));
+    let back_btn = action_button(
+        format!("{base_id}-back"),
+        "wizard-back",
+        OptTextProp::default(),
+        Prop::Derived(Box::new(move || !can_back.get())),
+        tw!(
+            "min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-border bg-surface text-sm font-semibold text-foreground cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 disabled:cursor-not-allowed"
+        ),
+        ModifierList::new(),
+        move || {
+            wizard.back();
+        },
+        AnyView::new(Text(move || back_copy.get())),
+    );
 
     let skip_tid = format!("{base_id}-skip");
     let skip_btn = Show::new(
         move || can_skip.get(),
         move || {
-            let tid = skip_tid.clone();
-            Node::new()
-                .test_id(tid)
-                .data_slot("wizard-skip")
-                .aria(AriaProps::new().role(AriaRole::Button))
-                .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                .class(tw!("min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-medium text-muted-foreground cursor-pointer hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"))
-                .on_press(move |_| {
-                    let _ = wizard.skip_current();
-                })
-                .child(Text(move || skip_copy.get()))
+            action_button(
+                skip_tid.clone(),
+                "wizard-skip",
+                OptTextProp::default(),
+                Prop::Derived(Box::new(move || !can_skip.get())),
+                tw!(
+                    "min-h-9 px-3 py-2 flex flex-row items-center justify-center rounded-md border border-transparent bg-transparent text-sm font-medium text-muted-foreground cursor-pointer hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                ),
+                ModifierList::new(),
+                move || {
+                    wizard.skip_current();
+                },
+                AnyView::new(Text(move || skip_copy.get())),
+            )
         },
     );
 
-    let trigger_next = Callback::new(move |()| {
+    let trigger_next = move || {
         let _ = wizard.advance_with(|step, idx| {
             if let Some(cb) = on_validate {
                 cb.try_call((idx, step.id.clone()))
@@ -269,30 +292,19 @@ pub fn Wizard(
                 WizardValidationResult::Valid
             }
         });
-    });
+    };
 
-    let next_btn = Node::new()
-        .test_id(format!("{base_id}-next"))
-        .data_slot("wizard-next")
-        .aria(AriaProps::new().role(AriaRole::Button))
-        .with(
-            InteractionProps::new()
-                .disabled(move || !can_advance.get())
-                .focusable(move || can_advance.get())
-                .tab_index(move || Some(if can_advance.get() { 0i16 } else { -1i16 })),
-        )
-        .class(tw!("min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-primary bg-primary text-sm font-semibold text-primary-foreground cursor-pointer hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"))
-        .on_press(move |_| {
-            let _ = trigger_next.try_call(());
-        })
-        .on_key(InteractionEvent::KeyDown, move |cx| {
-            let ev = cx.event();
-            if !is_ime_composition_event(ev) && matches!(ev.key(), "Enter" | " ") {
-                cx.stop_propagation();
-                let _ = trigger_next.try_call(());
-            }
-        })
-        .child(Text(move || {
+    let next_btn = action_button(
+        format!("{base_id}-next"),
+        "wizard-next",
+        OptTextProp::default(),
+        Prop::Derived(Box::new(move || !can_advance.get())),
+        tw!(
+            "min-h-9 px-4 py-2 flex flex-row items-center justify-center rounded-md border border-primary bg-primary text-sm font-semibold text-primary-foreground cursor-pointer hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 disabled:cursor-not-allowed"
+        ),
+        ModifierList::new(),
+        trigger_next,
+        AnyView::new(Text(move || {
             if is_validating.get() {
                 validating_copy.get()
             } else if is_last.get() {
@@ -300,7 +312,8 @@ pub fn Wizard(
             } else {
                 next_copy.get()
             }
-        }));
+        })),
+    );
 
     let footer = Node::new()
         .test_id(format!("{base_id}-footer"))

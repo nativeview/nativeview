@@ -228,3 +228,64 @@ fn wizard_set_steps_drops_the_validation_of_a_step_that_is_gone() {
     assert!(!wiz.resolve_validation(ticket, WizardValidationResult::Valid));
     assert_eq!(wiz.current_index(), 0);
 }
+
+#[test]
+fn validation_tracks_both_step_ids_across_insert_remove_reorder_and_disable() {
+    let steps = |ids: &[&str]| {
+        ids.iter()
+            .map(|&id| WizardStep::new(id, id))
+            .collect::<Vec<_>>()
+    };
+    for new_ids in [
+        &["a", "new", "b", "c"][..],
+        &["b", "c"],
+        &["a", "b", "new", "c"],
+        &["c", "a", "b"],
+    ] {
+        let mut wizard = WizardState::new(steps(&["a", "b", "c"]))
+            .with_mode(WizardMode::NonLinear)
+            .with_initial_step(1);
+        let ticket = wizard.begin_validation(Some(2)).expect("ticket");
+        wizard.set_steps(steps(new_ids));
+        assert!(wizard.resolve_validation(ticket, WizardValidationResult::Valid));
+        assert_eq!(wizard.current_step().map(|s| s.id.as_str()), Some("c"));
+        assert!(!wizard.is_validating());
+        assert!(wizard.begin_validation(None).is_some());
+    }
+    for id in ["a", "c"] {
+        for remove in [false, true] {
+            let mut list = steps(&["a", "b", "c"]);
+            let mut wizard = WizardState::new(list.clone());
+            let stale = wizard.begin_validation(Some(2)).expect("ticket");
+            if remove {
+                list.retain(|step| step.id != id);
+            } else {
+                for step in &mut list {
+                    step.disabled = step.id == id;
+                }
+            }
+            wizard.set_steps(list);
+            assert!(!wizard.is_validating());
+            let fresh = wizard.begin_validation(None).expect("replacement");
+            assert!(!wizard.resolve_validation(stale, WizardValidationResult::Valid));
+            assert!(wizard.is_validating());
+            assert!(
+                wizard.resolve_validation(fresh, WizardValidationResult::Invalid("bad".into()))
+            );
+            assert_eq!(wizard.error(), Some("bad"));
+        }
+    }
+}
+
+#[test]
+fn back_from_an_invalid_step_keeps_the_error_badge_and_allows_returning_to_it() {
+    let mut w = WizardState::new(vec![WizardStep::new("a", "A"), WizardStep::new("b", "B")]);
+    assert_eq!(w.advance_with(|_, _| WizardValidationResult::Valid), Ok(1));
+    assert!(
+        w.advance_with(|_, _| WizardValidationResult::Invalid("bad".into()))
+            .is_err()
+    );
+    assert!(w.back());
+    assert_eq!(w.steps()[1].status, StepStatus::Error);
+    assert!(w.can_jump_to(1));
+}

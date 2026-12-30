@@ -231,6 +231,7 @@ fn input_mask_reads_literals_without_their_separators() {
     for input in [
         "+1 (415) 555-0199",
         "+14155550199",
+        "14155550199",
         "+1 415 555 0199",
         "+1-415-555-0199",
         "1 (415) 555-0199",
@@ -303,4 +304,16 @@ fn input_mask_reads_a_text_the_caret_does_not_explain_as_a_whole() {
     let replaced = st.apply_change("650-555-0100");
     assert_eq!(replaced.formatted, "(650) 555-0100");
     assert_eq!(replaced.caret_char, 14);
+}
+
+#[test]
+fn a_rejected_paste_and_an_unchanged_composition_preserve_a_backward_selection() {
+    let mut state = InputMaskState::with_initial(MaskPattern::parse("2099-99-99"), "201229");
+    assert_eq!(state.formatted(), "2020-12-29");
+    state.set_selection_chars(7, 2);
+    assert!(!state.apply_paste("no digits").changed);
+    assert_eq!(state.selection(), MaskSelection::range(7, 2));
+    state.begin_composition();
+    assert!(!state.finish_composition().changed);
+    assert_eq!(state.selection(), MaskSelection::range(7, 2));
 }

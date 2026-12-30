@@ -114,6 +114,22 @@ impl UiHarness {
         }
     }
 
+    /// Hosts include the post-edit UTF-8 selection in the same event as the full buffer.
+    #[cfg(feature = "text-input")]
+    pub fn change_text_with_selection(
+        &mut self,
+        tid: &str,
+        value: &str,
+        selection: nativeview_text_input::TextSelection,
+    ) {
+        use nativeview_text_input::TextInputEventBufExt;
+        let mut batch = EventBatchBuf::new();
+        batch.push_text_change_with_selection(
+            SurfaceId::ROOT, self.find(tid), nativeview_abi::TimestampUs(self.next_ts()), value, selection,
+        );
+        self.dispatch(&batch);
+    }
+
     pub fn render(&mut self) {
         self.frame_id = self.frame_id.next();
         self.surface

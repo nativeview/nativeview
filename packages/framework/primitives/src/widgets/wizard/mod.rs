@@ -2,6 +2,7 @@
 
 pub mod handle;
 pub mod state;
+mod validation;
 
 pub use handle::{WizardHandle, use_wizard};
 pub use state::{

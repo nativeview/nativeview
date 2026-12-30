@@ -7,7 +7,7 @@ use nativeview_abi::EventFlags;
 use nativeview_interop::traits::{ReducedMotion, SizeClass};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::{
-    Accessibility, AriaCurrent, AriaRole, FocusRequestToken, Interaction, Visual,
+    Accessibility, AriaCurrent, AriaRole, FocusRequestToken, Interaction, Transform,
 };
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, Node, Prop, Text};
@@ -95,6 +95,11 @@ fn wizard_ui_stepper_aria_current_validation_skip_compact_and_reduced_motion() {
     );
     assert!(subtree_text(h.surface.store(), s0, TextScope::All).contains('!'));
 
+    assert!(
+        h.raw_str(s0, "accessibilityLabel")
+            .is_some_and(|s| s.contains("Error"))
+    );
+
     // Fix validation, press Next -> step 1 active, step 0 shows non-color check mark '✓'.
     allow_step0.set(true);
     h.press("wiz-next");
@@ -109,14 +114,36 @@ fn wizard_ui_stepper_aria_current_validation_skip_compact_and_reduced_motion() {
         Some(AriaCurrent::Step)
     );
 
+    assert!(
+        h.raw_str(s0, "accessibilityLabel")
+            .is_some_and(|s| s.contains("Complete"))
+    );
+    let panel = h.find("wiz-panel");
+    let offset = |h: &UiHarness| {
+        h.surface
+            .store()
+            .try_row::<Transform>(panel)
+            .map_or(0.0, |row| row.translate_x())
+    };
+    assert!(offset(&h) > 0.0 && h.opacity(panel) < 1.0);
+
     // Optional step 1 renders Skip button; skipping moves to step 2 and shows '–' badge.
     h.press("wiz-skip");
     assert!(h.maybe_find("wiz-body-2").is_some());
     assert!(subtree_text(h.surface.store(), s1, TextScope::All).contains('\u{2013}'));
 
+    assert!(
+        h.raw_str(s1, "accessibilityLabel")
+            .is_some_and(|s| s.contains("Skipped"))
+    );
+
     // Back moves to step 1 and marks panel direction backward.
     h.press("wiz-back");
     assert!(h.maybe_find("wiz-body-1").is_some());
+
+    #[cfg(feature = "web-html")]
+    assert_eq!(h.raw_str(panel, "data-direction"), Some("backward"));
+    assert!(offset(&h) < 0.0 && h.opacity(panel) < 1.0);
 
     // Advance to final step and Finish triggers on_complete.
     h.press("wiz-next");
@@ -136,7 +163,13 @@ fn wizard_ui_stepper_aria_current_validation_skip_compact_and_reduced_motion() {
 
     // Non-IME keydown on Next works cleanly; IME keydown is ignored.
     let _ = h.keydown_with("wiz-back", "Enter", EventFlags::COMPOSING);
-    let _ = h.surface.store().try_row::<Visual>(h.find("wiz-panel"));
+    assert!(h.maybe_find("wiz-body-2").is_some());
+    h.keydown("wiz-back", "Enter", false);
+    assert!(h.maybe_find("wiz-body-1").is_some());
+    assert_eq!((offset(&h), h.opacity(panel)), (0.0, 1.0));
+    h.keydown("wiz-next", " ", false);
+    assert!(h.maybe_find("wiz-body-2").is_some());
+    assert_eq!((offset(&h), h.opacity(panel)), (0.0, 1.0));
 }
 
 #[test]
@@ -321,15 +354,27 @@ fn next_keeps_the_focus_after_the_keyboard_was_in_the_stepper() {
 fn a_step_added_before_the_active_one_keeps_its_panel_mounted() {
     let steps: Rc<Cell<Option<LocalSignal<Vec<WizardStep>>>>> = Rc::default();
     let slot = Rc::clone(&steps);
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&changes);
+    let handles = Rc::new(Cell::new(None));
+    let out = Rc::clone(&handles);
     let mut h = UiHarness::new(move || {
         let sig = LocalSignal::new(vec![WizardStep::new("a", "A"), WizardStep::new("b", "B")]);
         slot.set(Some(sig));
+        let wh = use_wizard(sig.get(), WizardMode::Linear);
+        out.set(Some(wh));
         ThemeProvider::builder()
             .theme(Theme::LIGHT)
             .children(AnyView::new(
                 Wizard::builder()
                     .test_id("w")
                     .steps(Prop::Derived(Box::new(move || sig.get())))
+                    .handle(Some(wh))
+                    .on_step_change(move |e: (usize, WizardDirection)| log.borrow_mut().push(e))
+                    .on_validate(move |(idx, _): (usize, String)| {
+                        assert_eq!(wh.with(WizardState::current_index), Some(idx));
+                        WizardValidationResult::Valid
+                    })
                     .render_step(|(_, step): (usize, WizardStep)| {
                         AnyView::new(Node::new().test_id(format!("body-{}", step.id)))
                     })
@@ -339,6 +384,12 @@ fn a_step_added_before_the_active_one_keeps_its_panel_mounted() {
     });
     h.press("w-next");
     let body = h.find("body-b");
+    let wh = handles.get().expect("wizard");
+    let ticket = h
+        .surface
+        .in_root_scope(|| wh.write(|s| s.begin_validation(None)))
+        .flatten()
+        .expect("validation");
     let sig = steps.get().expect("steps signal");
     h.surface.in_root_scope(|| {
         sig.set(vec![
@@ -350,4 +401,188 @@ fn a_step_added_before_the_active_one_keeps_its_panel_mounted() {
     h.render();
     assert_eq!(h.maybe_find("body-b"), Some(body));
     assert!(h.text_of("w-compact-header").contains("Step 3 of 3"));
+    assert_eq!(*changes.borrow(), [(1, WizardDirection::Forward)]);
+    h.surface.in_root_scope(|| {
+        assert_eq!(
+            wh.write(|s| s.resolve_validation(ticket, WizardValidationResult::Valid)),
+            Some(true)
+        );
+        assert!(!wh.is_validating());
+        assert!(wh.is_completed());
+    });
+    h.render();
+    h.surface
+        .in_root_scope(|| sig.set(vec![WizardStep::new("x", "X")]));
+    h.render();
+    assert_eq!(changes.borrow().len(), 2);
+}
+
+#[test]
+fn footer_keys_ignore_repeats_chords_and_ime_and_validation_can_defer() {
+    let pending = Rc::new(RefCell::new(None));
+    let captured = Rc::clone(&pending);
+    let mut h = UiHarness::new(move || {
+        let steps = vec![
+            WizardStep::new("opt", "Optional").with_optional(true),
+            WizardStep::new("b", "B"),
+            WizardStep::new("c", "C"),
+            WizardStep::new("d", "D"),
+        ];
+        let wh = use_wizard(steps.clone(), WizardMode::Linear);
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Wizard::builder()
+                    .test_id("w")
+                    .handle(Some(wh))
+                    .steps(steps)
+                    .on_validate(move |_: (usize, String)| {
+                        let ticket = wh
+                            .write(|s| s.begin_validation(None))
+                            .flatten()
+                            .expect("async guard");
+                        captured.replace(Some((wh, ticket)));
+                        WizardValidationResult::Valid
+                    })
+                    .render_step(|(_, step): (usize, WizardStep)| {
+                        AnyView::new(Node::new().test_id(format!("body-{}", step.id)))
+                    })
+                    .build(),
+            ))
+            .build()
+    });
+    let ignore = |h: &mut UiHarness, id: &str, body: &str| {
+        for flags in [
+            EventFlags::COMPOSING,
+            EventFlags::from_modifiers(false, false, false, false, true),
+            EventFlags::from_modifiers(true, false, false, false, false),
+            EventFlags::from_modifiers(false, true, false, false, false),
+            EventFlags::from_modifiers(false, false, true, false, false),
+            EventFlags::from_modifiers(false, false, false, true, false),
+        ] {
+            for key in ["Enter", " "] {
+                let _ = h.keydown_with(id, key, flags);
+                assert!(h.maybe_find(body).is_some(), "{id} {key} {flags:?}");
+            }
+        }
+    };
+    ignore(&mut h, "w-skip", "body-opt");
+    h.keydown("w-skip", "Enter", false);
+    ignore(&mut h, "w-next", "body-b");
+    ignore(&mut h, "w-back", "body-b");
+    assert!(pending.borrow().is_none());
+    h.keydown("w-next", "Enter", false);
+    let (wh, ticket) = pending.take().expect("pending");
+    assert!(h.maybe_find("body-b").is_some());
+    h.surface.in_root_scope(|| {
+        assert!(wh.is_validating());
+        assert_eq!(
+            wh.write(|s| s.resolve_validation(ticket, WizardValidationResult::Valid)),
+            Some(true)
+        );
+    });
+    h.render();
+    assert!(h.maybe_find("body-c").is_some());
+}
+
+#[test]
+fn rtl_panel_enters_from_the_left_then_settles_and_reverses() {
+    let mut h = UiHarness::new(|| {
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Wizard::builder()
+                    .test_id("rtl")
+                    .direction(nativeview_tables::LayoutDirection::Rtl)
+                    .steps(vec![WizardStep::new("a", "A"), WizardStep::new("b", "B")])
+                    .render_step(|_: (usize, WizardStep)| AnyView::new(Node::new()))
+                    .build(),
+            ))
+            .build()
+    });
+    let panel = h.find("rtl-panel");
+    let offset = |h: &UiHarness| {
+        h.surface
+            .store()
+            .try_row::<Transform>(panel)
+            .map_or(0.0, |row| row.translate_x())
+    };
+    assert_eq!((offset(&h), h.opacity(panel)), (0.0, 1.0));
+    h.press("rtl-next");
+    let start = offset(&h);
+    assert!(start < 0.0);
+    for now in [0, 50] {
+        h.surface.tick(now);
+        h.render();
+    }
+    assert!(offset(&h) > start && offset(&h) < 0.0);
+    h.press("rtl-back");
+    assert!(offset(&h) > 0.0);
+    for now in (100..=500).step_by(50) {
+        h.surface.tick(now);
+        h.render();
+    }
+    assert_eq!((offset(&h), h.opacity(panel)), (0.0, 1.0));
+}
+
+#[test]
+fn deferred_jump_follows_the_destination_and_cancels_when_it_disappears() {
+    let slot = Rc::new(Cell::new(None));
+    let out = Rc::clone(&slot);
+    let steps = |ids: &[&str]| {
+        ids.iter()
+            .map(|&id| WizardStep::new(id, id))
+            .collect::<Vec<_>>()
+    };
+    let mut h = UiHarness::new(move || {
+        let list = LocalSignal::new(steps(&["a", "b", "c"]));
+        let wh = use_wizard(list.get(), WizardMode::NonLinear);
+        out.set(Some((wh, list)));
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                Wizard::builder()
+                    .test_id("w")
+                    .handle(Some(wh))
+                    .steps(Prop::Derived(Box::new(move || list.get())))
+                    .render_step(|(_, step): (usize, WizardStep)| {
+                        AnyView::new(Node::new().test_id(format!("body-{}", step.id)))
+                    })
+                    .build(),
+            ))
+            .build()
+    });
+    let (wh, list) = slot.get().expect("wizard");
+    let ticket = h
+        .surface
+        .in_root_scope(|| wh.write(|s| s.begin_validation(Some(2))))
+        .flatten()
+        .expect("initial ticket");
+    h.surface
+        .in_root_scope(|| list.set(steps(&["a", "b", "new", "c"])));
+    h.render();
+    h.surface.in_root_scope(|| {
+        assert_eq!(
+            wh.write(|s| s.resolve_validation(ticket, WizardValidationResult::Valid)),
+            Some(true)
+        );
+    });
+    h.render();
+    assert!(h.maybe_find("body-c").is_some());
+    let stale = h
+        .surface
+        .in_root_scope(|| wh.write(|s| s.begin_validation(Some(1))))
+        .flatten()
+        .expect("return ticket");
+    h.surface.in_root_scope(|| list.set(steps(&["a", "c"])));
+    h.render();
+    h.surface.in_root_scope(|| {
+        assert!(!wh.is_validating());
+        assert_eq!(
+            wh.write(|s| s.resolve_validation(stale, WizardValidationResult::Valid)),
+            Some(false)
+        );
+    });
+    h.keydown("w-back", " ", false);
+    assert!(h.maybe_find("body-a").is_some());
 }

@@ -1,4 +1,4 @@
-//! Theme-derived [`SheetDockMetrics`] tokens for [`super::SheetDock`] (zero hardcoded layout magic
+//! Theme-derived [`SheetDockMetrics`] tokens for [`crate::SheetDock`] (zero hardcoded layout magic
 //! numbers; scales with `Theme` density, Dynamic Type typography, high-contrast flat elevation,
 //! and Light/Dark polarity).
 
@@ -11,7 +11,7 @@ use nativeview_tables::tables::BoxShadow;
 
 use crate::theme::{Breakpoint, Layer, Theme};
 
-/// Theme-derived geometry, spacing, radius, stacking, and elevation metrics for [`super::SheetDock`].
+/// Theme-derived geometry, spacing, radius, stacking, and elevation metrics for [`crate::SheetDock`].
 ///
 /// Pure `Copy` value type with zero heap allocations.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,7 +134,7 @@ impl SheetDockMetrics {
     }
 
     /// Builds the dynamic geometry, continuous top squircle corners, hairline rim borders, and
-    /// upward ambient shadow for a floating bottom [`super::SheetDock`]. Surface fill & hover
+    /// upward ambient shadow for a floating bottom [`crate::SheetDock`]. Surface fill & hover
     /// states are styled via [`crate::SheetDockRecipe`] so recipe themes and `class` overrides
     /// compose cleanly without specificity clashes.
     pub fn floating_root_style(
@@ -198,9 +198,9 @@ const NATIVE_DRAG_UP_MAX_LIFT_PX: f32 = NATIVE_DRAG_UP_HANDOFF_PX * NATIVE_DRAG_
 /// without ever swallowing subsequent AT / VoiceOver activations.
 const PRESS_SUPPRESS_WINDOW_MS: f64 = 80.0;
 
-/// Builds the bidirectional primary-pointer drag-up gesture modifier for [`super::SheetDock`].
+/// Builds the bidirectional primary-pointer drag-up gesture modifier for [`crate::SheetDock`].
 pub fn build_dock_drag_pan(
-    dock: super::SheetDockHandle,
+    dock: super::dock::SheetDockHandle,
     draggable_copy: nativeview_reactive::CopyProp<bool>,
     on_press: Option<nativeview_reactive::Callback<()>>,
     pan_engaged: nativeview_reactive::StoredValue<bool>,
@@ -212,7 +212,7 @@ pub fn build_dock_drag_pan(
     use nativeview_primitives::sheet::DEFAULT_AXIS_LOCK_SLOP_PX;
     use nativeview_reactive::untrack;
 
-    use super::DockDragEvent;
+    use super::dock::DockDragEvent;
     use crate::components::pan::{PanPhase, pan_modifier};
 
     pan_modifier(move |pan| {

@@ -96,8 +96,23 @@ impl WizardHandle {
     where
         F: FnOnce(&WizardStep, usize) -> WizardValidationResult,
     {
-        self.write(|s| s.advance_with(validate))
-            .unwrap_or_else(|| Err(String::from("Wizard scope disposed")))
+        // User code may inspect the handle or install its own asynchronous guard.
+        let disposed = || String::from("Wizard scope disposed");
+        let (step, index, generation) = untrack(|| {
+            self.with(|s| {
+                s.validation_source()
+                    .map(|step| (step.clone(), s.current_index(), s.validation_gen))
+            })
+        })
+        .ok_or_else(disposed)??;
+        let result = validate(&step, index);
+        self.write(|s| {
+            if s.validation_gen != generation || s.validation_source()?.id != step.id {
+                return Err(String::from("Validation superseded"));
+            }
+            s.apply_validation(result, None)
+        })
+        .ok_or_else(disposed)?
     }
 
     /// Advances without extra validation.
@@ -116,11 +131,12 @@ impl WizardHandle {
         F: Future<Output = WizardValidationResult> + 'static,
     {
         let ticket = untrack(|| self.write(|s| s.begin_validation(target_index)))??;
+        let completion = ticket.clone();
         let handle = *self;
         let _ = spawn_in_scope(self.scope_id, async move {
             let outcome = fut.await;
             if handle.is_alive() {
-                let _ = handle.write(|s| s.resolve_validation(ticket, outcome));
+                let _ = handle.write(|s| s.resolve_validation(completion, outcome));
             }
         });
         Some(ticket)

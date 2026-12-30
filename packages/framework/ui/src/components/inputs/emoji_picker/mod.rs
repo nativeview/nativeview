@@ -27,11 +27,11 @@ use nativeview_style::{StyleSpec, TypedStyle, tw};
 #[cfg(feature = "text-input")]
 use nativeview_tables::LayoutDirection;
 #[cfg(feature = "text-input")]
-use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, TextAlign};
+use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind, Interaction, TextAlign};
 #[cfg(feature = "text-input")]
 use nativeview_view::{
-    AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp, View,
-    component,
+    AnyView, AriaProps, For, ModifierList, Node, OptProp, OptTextProp, Prop, Show, Text, TextProp,
+    TypedEventModifier, View, component,
 };
 
 #[cfg(feature = "text-input")]
@@ -103,6 +103,7 @@ pub fn EmojiPicker(
 
     let hovered_catalog = LocalSignal::new(Option::<usize>::None);
     let grid_focus = RovingFocusRequest::new();
+    let tab_focus = RovingFocusRequest::new();
 
     let commit_selection = Callback::new(move |catalog_idx: usize| {
         if let Some((entry, glyph)) = picker.select_catalog(catalog_idx) {
@@ -149,6 +150,7 @@ pub fn EmojiPicker(
                         .focusable(true)
                         .tab_index(move || if is_tab_stop.get() { 0i16 } else { -1i16 }),
                 )
+                .with(tab_focus.follow(move || is_tab_stop.get()))
                 .style(move || {
                     let theme = use_theme();
                     let active = is_active.get();
@@ -192,13 +194,17 @@ pub fn EmojiPicker(
                     }
                     let rtl = untrack(|| use_is_rtl(dir_copy.get()));
                     match ev.key() {
-                        "ArrowRight" => {
+                        "ArrowRight" | "ArrowLeft" | "Home" | "End" => {
+                            let key = ev.key();
+                            let _ = picker.write(|s| match key {
+                                "Home" => s.set_category(EmojiCategory::Recent),
+                                "End" => s.set_category(EmojiCategory::Symbols),
+                                _ => s.step_category(if key == "ArrowRight" { 1 } else { -1 }, rtl),
+                            });
+                            let _ = hovered_catalog.try_set(None);
+                            tab_focus.request();
+                            cx.prevent_default();
                             cx.stop_propagation();
-                            let _ = picker.write(|s| s.step_category(1, rtl));
-                        }
-                        "ArrowLeft" => {
-                            cx.stop_propagation();
-                            let _ = picker.write(|s| s.step_category(-1, rtl));
                         }
                         "Enter" | " " => {
                             cx.stop_propagation();
@@ -240,6 +246,9 @@ pub fn EmojiPicker(
             .id(sid.clone())
             .test_id(sid)
             .data_slot("emoji-search")
+            .with(ModifierList::new().with(grid_focus.follow(move || {
+                picker.with(|s| s.visible_len() == 0).unwrap_or(false)
+            })))
             .value(TextProp::Derived(Box::new(move || Cow::Owned(picker.query()))))
             .placeholder(OptTextProp::Derived(Box::new(move || {
                 Some(placeholder_copy.get())
@@ -302,6 +311,7 @@ pub fn EmojiPicker(
     // Optional bounded MRU recents strip reading `s.columns()` dynamically from the handle.
     let recents_strip = show_recents_strip.then(|| {
         let strip_tid = format!("{base_id}-recents");
+        let recent_base = base_id.clone();
         Show::new(
             move || {
                 picker
@@ -314,6 +324,7 @@ pub fn EmojiPicker(
             },
             move || {
                 let tid = strip_tid.clone();
+                let recent_id = recent_base.clone();
                 let recent_ids = Prop::Derived(Box::new(move || {
                     picker
                         .with(|s| {
@@ -337,34 +348,36 @@ pub fn EmojiPicker(
                                     let cat_idx =
                                         untrack(|| cat_sig.try_with(|v| *v)).unwrap_or(0);
                                     let entry = EMOJI_CATALOG.get(cat_idx);
-                                    Node::new()
-                                        .data_slot("emoji-recent-cell")
-                                        .aria(
-                                            AriaProps::new()
-                                                .role(AriaRole::Button)
-                                                .label(entry.map_or("Emoji", |e| e.name)),
-                                        )
-                                        .with(InteractionProps::new().focusable(true).tab_index(0i16))
-                                        .class(tw!("min-w-8 min-h-8 flex items-center justify-center rounded-sm border border-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"))
-                                        .on_pointer(InteractionEvent::PointerEnter, move |_| {
+                                    let mut mods = ModifierList::new();
+                                    mods.push(TypedEventModifier::<Interaction> {
+                                        event: InteractionEvent::PointerEnter,
+                                        listener: Rc::new(move |_| {
                                             let _ = hovered_catalog.try_set(Some(cat_idx));
-                                        })
-                                        .on_pointer(InteractionEvent::PointerLeave, move |_| {
-                                            if hovered_catalog.try_with_untracked(|v| *v).ok()
-                                                == Some(Some(cat_idx))
-                                            {
+                                        }),
+                                    });
+                                    mods.push(TypedEventModifier::<Interaction> {
+                                        event: InteractionEvent::PointerLeave,
+                                        listener: Rc::new(move |_| {
+                                            if hovered_catalog.peek() == Some(cat_idx) {
                                                 let _ = hovered_catalog.try_set(None);
                                             }
-                                        })
-                                        .on_press(move |_| {
-                                            let _ = commit_selection.try_call(cat_idx);
-                                        })
-                                        .child(Text(move || {
+                                        }),
+                                    });
+                                    crate::parts::standard::action_button(
+                                        format!("{recent_id}-recent-{cat_idx}"),
+                                        "emoji-recent-cell",
+                                        OptTextProp::Static(Some(Cow::Borrowed(entry.map_or("Emoji", |e| e.name)))),
+                                        Prop::Static(false),
+                                        tw!("min-w-8 min-h-8 flex items-center justify-center rounded-sm border border-transparent cursor-pointer hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"),
+                                        mods,
+                                        move || { let _ = commit_selection.try_call(cat_idx); },
+                                        AnyView::new(Text(move || {
                                             let tone = picker.skin_tone();
                                             EMOJI_CATALOG
                                                 .get(cat_idx)
                                                 .map_or(Cow::Borrowed(""), |e| apply_skin_tone(e, tone))
-                                        }))
+                                        })),
+                                    )
                                 },
                             )),
                     )

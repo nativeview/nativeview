@@ -192,7 +192,10 @@ impl EmojiPickerState {
     #[inline]
     #[must_use]
     pub fn focused_index(&self) -> Option<usize> {
-        (!self.visible.is_empty()).then_some(self.focused.min(self.visible.len() - 1))
+        self.visible
+            .len()
+            .checked_sub(1)
+            .map(|last| self.focused.min(last))
     }
 
     /// Returns the currently focused [`EmojiEntry`], if any.
@@ -223,10 +226,7 @@ impl EmojiPickerState {
     pub fn step_category(&mut self, delta: isize, is_rtl: bool) {
         let effective = if is_rtl { -delta } else { delta };
         let tabs = EmojiCategory::ALL;
-        let cur = tabs
-            .iter()
-            .position(|&c| c == self.category)
-            .unwrap_or(0) as isize;
+        let cur = tabs.iter().position(|&c| c == self.category).unwrap_or(0) as isize;
         let len = tabs.len() as isize;
         let next = (cur + effective).rem_euclid(len) as usize;
         if let Some(&cat) = tabs.get(next) {
@@ -302,14 +302,20 @@ impl EmojiPickerState {
 
     /// Selects a catalog entry directly, recording it in MRU recents and returning
     /// `(entry, tone_applied_glyph)`.
-    pub fn select_catalog(&mut self, catalog_idx: usize) -> Option<(&'static EmojiEntry, Cow<'static, str>)> {
+    pub fn select_catalog(
+        &mut self,
+        catalog_idx: usize,
+    ) -> Option<(&'static EmojiEntry, Cow<'static, str>)> {
         let entry = EMOJI_CATALOG.get(catalog_idx)?;
         self.record_recent(catalog_idx);
         Some((entry, apply_skin_tone(entry, self.skin_tone)))
     }
 
     /// Selects `visible_idx` from the current grid, recording it in MRU recents.
-    pub fn select_visible(&mut self, visible_idx: usize) -> Option<(&'static EmojiEntry, Cow<'static, str>)> {
+    pub fn select_visible(
+        &mut self,
+        visible_idx: usize,
+    ) -> Option<(&'static EmojiEntry, Cow<'static, str>)> {
         let &cat_idx = self.visible.get(visible_idx)?;
         self.focused = visible_idx;
         self.select_catalog(cat_idx)
@@ -534,7 +540,10 @@ impl EmojiPickerHandle {
 
     /// Selects a catalog entry, recording MRU recents and returning `(entry, rendered_glyph)`.
     #[inline]
-    pub fn select_catalog(&self, catalog_idx: usize) -> Option<(&'static EmojiEntry, Cow<'static, str>)> {
+    pub fn select_catalog(
+        &self,
+        catalog_idx: usize,
+    ) -> Option<(&'static EmojiEntry, Cow<'static, str>)> {
         untrack(|| self.write(|s| s.select_catalog(catalog_idx))).flatten()
     }
 }

@@ -30,7 +30,7 @@ use crate::components::interactive::{InteractionProps, custom_event_f64};
 use crate::components::layout::Separator;
 use crate::components::layout::keyboard::avoiding::use_keyboard_insets;
 use crate::components::layout::safe_area::SafeAreaEdges;
-use crate::components::overlays::sheet::dock::SheetDockHandle;
+use super::dock::SheetDockHandle;
 use crate::components::overlays::sheet::dock::morph::eval_sheet_morph;
 use crate::components::overlays::sheet::parts::resolve_layout_dir;
 use crate::components::pan::{PanNodeExt, PanPhase};

@@ -35,7 +35,7 @@ use nativeview_view::{
     component, use_node_rect_when, use_node_ref,
 };
 
-pub use self::dock::metrics::{SheetDockMetrics, build_dock_drag_pan};
+pub use crate::parts::sheet::metrics::{SheetDockMetrics, build_dock_drag_pan};
 use self::dock::morph::{
     build_dock_preview_layer, register_dock_drag_handler, sheet_destination_mod,
     spawn_sheet_anim_loop, sync_sheet_open_state, sync_sheet_presenter, watch_dock_minimize,

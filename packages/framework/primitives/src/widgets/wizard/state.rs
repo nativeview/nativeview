@@ -118,17 +118,7 @@ pub enum WizardValidationResult {
     Invalid(String),
 }
 
-/// Generation-stamped token for async/deferred step validation; stale tickets from superseded or
-/// cancelled transitions are cleanly ignored by [`WizardState::resolve_validation`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ValidationTicket {
-    /// Step index that initiated validation.
-    pub step_index: usize,
-    /// Explicit destination step (`None` = advance to next enabled step or finish wizard).
-    pub target_index: Option<usize>,
-    /// Monotonic generation guard rejecting stale completions.
-    pub generation: u64,
-}
+pub use super::validation::ValidationTicket;
 
 /// Pure, deterministic headless multi-step wizard state machine.
 #[derive(Debug, Clone)]
@@ -137,9 +127,9 @@ pub struct WizardState {
     current: usize,
     mode: WizardMode,
     direction: WizardDirection,
-    validating: bool,
-    validation_gen: u64,
-    error: Option<String>,
+    pub(super) validation: Option<ValidationTicket>,
+    pub(super) validation_gen: u64,
+    pub(super) error: Option<String>,
     completed: bool,
 }
 
@@ -158,7 +148,7 @@ impl WizardState {
             current: first_enabled,
             mode: WizardMode::Linear,
             direction: WizardDirection::Forward,
-            validating: false,
+            validation: None,
             validation_gen: 0,
             error: None,
             completed: false,
@@ -244,7 +234,7 @@ impl WizardState {
     #[inline]
     #[must_use]
     pub const fn is_validating(&self) -> bool {
-        self.validating
+        self.validation.is_some()
     }
 
     /// Latest validation error message, if any.
@@ -317,20 +307,20 @@ impl WizardState {
     #[inline]
     #[must_use]
     pub fn can_go_back(&self) -> bool {
-        !self.validating && self.prev_enabled_before(self.current).is_some()
+        !self.is_validating() && self.prev_enabled_before(self.current).is_some()
     }
 
     /// Returns `true` when advancing or submitting from the current step is permitted.
     #[inline]
     #[must_use]
     pub fn can_advance(&self) -> bool {
-        !self.validating && self.current_step().is_some_and(|s| !s.disabled)
+        !self.is_validating() && self.current_step().is_some_and(|s| !s.disabled)
     }
 
     /// Returns `true` when jumping directly to `target` is permitted under the active [`WizardMode`].
     #[must_use]
     pub fn can_jump_to(&self, target: usize) -> bool {
-        if self.validating || target >= self.steps.len() || target == self.current {
+        if self.is_validating() || target >= self.steps.len() || target == self.current {
             return false;
         }
         if self.steps[target].disabled {
@@ -370,6 +360,14 @@ impl WizardState {
                 .position(|step| step.id == active.id && !step.disabled)
         });
         self.steps = steps;
+        if self
+            .validation
+            .as_ref()
+            .and_then(|v| v.target_id.as_deref())
+            .is_some_and(|id| self.enabled_index(id).is_none())
+        {
+            self.cancel_validation();
+        }
         if let Some(index) = kept {
             self.current = index;
         } else {
@@ -459,7 +457,7 @@ impl WizardState {
     /// Skips the current step when it is marked `optional`, marking it [`StepStatus::Skipped`]
     /// and advancing forward (or completing the wizard if it was the final step).
     pub fn skip_current(&mut self) -> bool {
-        if self.validating
+        if self.is_validating()
             || !self
                 .current_step()
                 .is_some_and(|s| s.optional && !s.disabled)
@@ -482,89 +480,6 @@ impl WizardState {
             self.completed = true;
         }
         true
-    }
-
-    /// Synchronously validates the current step via `validate`, marking it [`StepStatus::Complete`]
-    /// and advancing forward on [`WizardValidationResult::Valid`], or marking it
-    /// [`StepStatus::Error`] and recording the message on [`WizardValidationResult::Invalid`].
-    pub fn advance_with<F>(&mut self, validate: F) -> Result<usize, String>
-    where
-        F: FnOnce(&WizardStep, usize) -> WizardValidationResult,
-    {
-        let Some(step) = self.steps.get(self.current).cloned() else {
-            return Err(String::from("No active wizard step"));
-        };
-        if step.disabled {
-            return Err(String::from("Active wizard step is disabled"));
-        }
-        if self.validating {
-            return Err(String::from("Validation already in progress"));
-        }
-        match validate(&step, self.current) {
-            WizardValidationResult::Valid => {
-                self.complete_and_move(None);
-                Ok(self.current)
-            }
-            WizardValidationResult::Invalid(msg) => {
-                self.mark_current_error(msg.clone());
-                Err(msg)
-            }
-        }
-    }
-
-    /// Begins an async/deferred guarded transition from the current step, returning a
-    /// generation-stamped [`ValidationTicket`] or `None` if already validating / empty.
-    pub fn begin_validation(&mut self, target_index: Option<usize>) -> Option<ValidationTicket> {
-        if !self.can_advance() {
-            return None;
-        }
-        if let Some(target) = target_index
-            && (target >= self.steps.len() || self.steps[target].disabled)
-        {
-            return None;
-        }
-        self.validating = true;
-        self.error = None;
-        self.validation_gen = self.validation_gen.wrapping_add(1).max(1);
-        Some(ValidationTicket {
-            step_index: self.current,
-            target_index,
-            generation: self.validation_gen,
-        })
-    }
-
-    /// Resolves a previously issued [`ValidationTicket`]; returns `false` if the ticket is stale
-    /// (superseded by a back/jump/cancel/reset) without mutating wizard state.
-    pub fn resolve_validation(
-        &mut self,
-        ticket: ValidationTicket,
-        result: WizardValidationResult,
-    ) -> bool {
-        if !self.validating
-            || ticket.generation != self.validation_gen
-            || ticket.step_index != self.current
-        {
-            return false;
-        }
-        self.validating = false;
-        match result {
-            WizardValidationResult::Valid => {
-                self.complete_and_move(ticket.target_index);
-            }
-            WizardValidationResult::Invalid(msg) => {
-                self.mark_current_error(msg);
-            }
-        }
-        true
-    }
-
-    /// Cancels any in-flight validation and increments the generation counter so pending async
-    /// results are ignored upon arrival.
-    pub fn cancel_validation(&mut self) {
-        if self.validating {
-            self.validating = false;
-            self.validation_gen = self.validation_gen.wrapping_add(1).max(1);
-        }
     }
 
     /// Updates a specific step's [`StepStatus`] explicitly.
@@ -592,15 +507,12 @@ impl WizardState {
         }
     }
 
-    fn complete_and_move(&mut self, explicit_target: Option<usize>) {
+    pub(super) fn complete_and_move(&mut self, explicit_target: Option<usize>) {
         self.error = None;
         if let Some(cur) = self.steps.get_mut(self.current) {
             cur.status = StepStatus::Complete;
         }
-        let destination = match explicit_target {
-            Some(t) if t < self.steps.len() && !self.steps[t].disabled => Some(t),
-            _ => self.next_enabled_after(self.current),
-        };
+        let destination = explicit_target.or_else(|| self.next_enabled_after(self.current));
         if let Some(next) = destination {
             self.direction = if next >= self.current {
                 WizardDirection::Forward
@@ -620,7 +532,7 @@ impl WizardState {
         }
     }
 
-    fn mark_current_error(&mut self, message: String) {
+    pub(super) fn mark_current_error(&mut self, message: String) {
         self.error = Some(message);
         if let Some(cur) = self.steps.get_mut(self.current) {
             cur.status = StepStatus::Error;

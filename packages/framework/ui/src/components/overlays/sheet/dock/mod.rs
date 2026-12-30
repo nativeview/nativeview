@@ -1,7 +1,7 @@
 //! Composable docked-sheet anchor handle ([`SheetDockHandle`] / [`use_sheet_dock`]) and
 //! [`SheetDock`] anchor component with bidirectional 1:1 interactive drag-up support.
 //!
-//! - On hosts advertising [`NV_HOST_CAP_NATIVE_DOCKED_SHEET`] (iOS UIKit / SwiftUI with
+//! - On hosts advertising [`nativeview_abi::NV_HOST_CAP_NATIVE_DOCKED_SHEET`] (iOS UIKit / SwiftUI with
 //!   runtime-probed `_UISheetAnimationController`) and `HeroTransitionMode::Native`, [`SheetDock`]
 //!   publishes `SharedTransition { role: Element }` and [`super::Sheet`] publishes
 //!   `SharedTransition { role: SheetDestination }` + `OverlayPresentation::Native` so UIKit drives
@@ -13,32 +13,25 @@
 //!   into the full sheet, snapping open past threshold or velocity projection and springing back
 //!   into the dock below threshold.
 
-/// Docked sheet metrics and interactive drag pan builder.
-pub mod metrics;
 /// Sheet-to-dock morph frame evaluation and animation coordination.
 pub mod morph;
 #[cfg(all(test, feature = "web-html"))]
 mod tests;
 
-use std::borrow::Cow;
-
-use nativeview_abi::{InteractionEvent, NV_HOST_CAP_NATIVE_DOCKED_SHEET};
-use nativeview_interop::traits::{ContainerSize, RealizedTables, try_use_trait, use_trait};
-use nativeview_primitives::sheet::{SheetDockRect, SheetEdge};
-use nativeview_reactive::{Callback, LocalSignal, StoredValue, create_effect, on_cleanup, untrack};
+use nativeview_abi::InteractionEvent;
+use nativeview_interop::traits::{ContainerSize, use_trait};
+use nativeview_primitives::sheet::SheetDockRect;
+use nativeview_reactive::{Callback, LocalSignal, StoredValue, create_effect, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
-use nativeview_tables::LayoutDirection;
 use nativeview_tables::shape::{CornerKind, CornerSpec};
 use nativeview_tables::tables::{
-    AriaRole, HeroTransitionMode, PointerEvents, SharedTransition, SharedTransitionRole, Transform,
-    Visibility,
+    AriaRole, PointerEvents, SharedTransition, SharedTransitionRole, Transform, Visibility,
 };
 use nativeview_view::{
-    AnyView, AriaProps, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, Show, View,
-    component, table_effect, use_node_rect, use_node_ref, use_window_safe_area_insets,
+    AnyView, AriaProps, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View, component,
+    table_effect, use_node_rect, use_window_safe_area_insets,
 };
 
-use crate::components::pan::PanPhase;
 use crate::parts::{InteractionProps, SheetDockMetrics, build_dock_drag_pan};
 use crate::recipes::{
     SheetDockRecipe, SheetDockRecipeProps, SheetDockSlots, merge_slot_and_class,
@@ -46,215 +39,9 @@ use crate::recipes::{
 };
 use crate::theme::use_theme;
 
-/// Zero-allocation pan event forwarded from [`SheetDock`] to its linked [`crate::Sheet`].
-#[doc(hidden)]
-#[derive(Debug, Clone, Copy)]
-pub struct DockDragEvent {
-    pub phase: PanPhase,
-    pub total_dx: f32,
-    pub total_dy: f32,
-    pub vx: f32,
-    pub vy: f32,
-}
-
-/// Returns `true` when the active host advertises [`NV_HOST_CAP_NATIVE_DOCKED_SHEET`]
-/// (iOS UIKit / SwiftUI with runtime-probed `_UISheetAnimationController`).
-#[inline]
-pub fn host_supports_native_docked_sheet() -> bool {
-    try_use_trait::<RealizedTables>()
-        .is_some_and(|t| t.realizes(NV_HOST_CAP_NATIVE_DOCKED_SHEET.0) == Some(true))
-}
-
-/// Reactive `Copy` handle linking a [`SheetDock`] anchor lip/bar with its [`super::Sheet`].
-///
-/// Created via [`use_sheet_dock`]. Tracks the shared transition tag, live unscaled viewport
-/// rectangle, resting corner radius, docked/minimized state, active drag-up gesture state, and
-/// source visibility during flight.
-#[derive(Clone, Copy)]
-pub struct SheetDockHandle {
-    tag: StoredValue<Cow<'static, str>>,
-    node_ref: NodeRef,
-    corner_radius: LocalSignal<f32>,
-    resting_rect: LocalSignal<Option<SheetDockRect>>,
-    hide_source: LocalSignal<bool>,
-    dragging_up: LocalSignal<bool>,
-    docked: LocalSignal<bool>,
-    mounted: LocalSignal<bool>,
-    minimize_nonce: LocalSignal<u32>,
-    transition_mode: LocalSignal<HeroTransitionMode>,
-    edge: LocalSignal<SheetEdge>,
-    direction: LocalSignal<LayoutDirection>,
-    drag_handler: StoredValue<Option<Callback<DockDragEvent>>>,
-}
-
-/// Creates a reactive [`SheetDockHandle`] identified by `tag` (matching `nv.shared_transition.tag`
-/// across [`SheetDock`] and [`super::Sheet`]).
-pub fn use_sheet_dock(tag: impl Into<Cow<'static, str>>) -> SheetDockHandle {
-    SheetDockHandle {
-        tag: StoredValue::new(tag.into()),
-        node_ref: use_node_ref(),
-        corner_radius: LocalSignal::new(22.0),
-        resting_rect: LocalSignal::new(None),
-        hide_source: LocalSignal::new(false),
-        dragging_up: LocalSignal::new(false),
-        docked: LocalSignal::new(false),
-        mounted: LocalSignal::new(false),
-        minimize_nonce: LocalSignal::new(0),
-        transition_mode: LocalSignal::new(HeroTransitionMode::Native),
-        edge: LocalSignal::new(SheetEdge::Bottom),
-        direction: LocalSignal::new(LayoutDirection::Ltr),
-        drag_handler: StoredValue::new(None),
-    }
-}
-
-impl SheetDockHandle {
-    /// Returns the shared transition tag identifying this dock target.
-    pub fn tag(self) -> Cow<'static, str> {
-        self.tag.try_with(Clone::clone).unwrap_or(Cow::Borrowed(""))
-    }
-
-    /// Returns the [`NodeRef`] attached to the [`SheetDock`] root node.
-    #[inline]
-    pub fn node_ref(self) -> NodeRef {
-        self.node_ref
-    }
-
-    /// Returns the latest resting (unscaled) viewport rectangle of the mounted [`SheetDock`].
-    #[inline]
-    pub fn rect(self) -> Option<SheetDockRect> {
-        self.resting_rect.get()
-    }
-
-    /// Returns the latest resting viewport rectangle without subscribing to reactive updates.
-    #[inline]
-    pub fn rect_untracked(self) -> Option<SheetDockRect> {
-        untrack(|| self.resting_rect.get())
-    }
-
-    /// Returns `true` while a [`SheetDock`] component using this handle is currently mounted.
-    #[inline]
-    pub fn is_mounted(self) -> bool {
-        self.mounted.get()
-    }
-
-    /// Returns `true` when the linked sheet is currently minimized into this dock.
-    #[inline]
-    pub fn is_docked(self) -> bool {
-        self.docked.get()
-    }
-
-    /// Returns `true` while the user is actively dragging this dock to scrub the sheet open.
-    #[inline]
-    pub fn is_dragging(self) -> bool {
-        self.dragging_up.get()
-    }
-
-    /// Updates the logical docked flag (`true` when minimized into this dock, `false` when
-    /// open or fully discarded).
-    #[inline]
-    pub fn set_docked(self, docked: bool) {
-        if untrack(|| self.docked.get()) != docked {
-            self.docked.set(docked);
-        }
-    }
-
-    /// Returns `true` while the real [`SheetDock`] visual chrome should stay hidden because the
-    /// Layer 1 morphing sheet is open or in flight over it.
-    #[inline]
-    pub fn is_source_hidden(self) -> bool {
-        self.hide_source.get()
-    }
-
-    /// Requests the linked [`super::Sheet`] to minimize/dock smoothly into this anchor.
-    #[inline]
-    pub fn minimize(self) {
-        self.minimize_nonce.with_mut(|n| *n = n.wrapping_add(1));
-    }
-
-    /// Returns `true` when the linked sheet should use native OS docked-sheet presentation
-    /// (`NV_HOST_CAP_NATIVE_DOCKED_SHEET` advertised and `mode == HeroTransitionMode::Native`).
-    #[inline]
-    pub fn uses_native_transition(self, mode: HeroTransitionMode) -> bool {
-        mode == HeroTransitionMode::Native && host_supports_native_docked_sheet()
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn minimize_nonce(self) -> u32 {
-        self.minimize_nonce.get()
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn set_source_hidden(self, hidden: bool) {
-        if untrack(|| self.hide_source.get()) != hidden {
-            self.hide_source.set(hidden);
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn set_dragging_up(self, active: bool) {
-        if untrack(|| self.dragging_up.get()) != active {
-            self.dragging_up.set(active);
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn set_transition_mode(self, mode: HeroTransitionMode) {
-        if untrack(|| self.transition_mode.get()) != mode {
-            self.transition_mode.set(mode);
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn transition_mode(self) -> HeroTransitionMode {
-        self.transition_mode.get()
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn set_edge_and_direction(self, edge: SheetEdge, dir: LayoutDirection) {
-        if untrack(|| self.edge.get()) != edge {
-            self.edge.set(edge);
-        }
-        if untrack(|| self.direction.get()) != dir {
-            self.direction.set(dir);
-        }
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn edge_untracked(self) -> SheetEdge {
-        untrack(|| self.edge.get())
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn direction_untracked(self) -> LayoutDirection {
-        untrack(|| self.direction.get())
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn set_drag_handler(self, handler: Option<Callback<DockDragEvent>>) {
-        let _ = self.drag_handler.try_write(|slot| *slot = handler);
-    }
-
-    #[doc(hidden)]
-    #[inline]
-    pub fn dispatch_drag(self, ev: DockDragEvent) -> bool {
-        let cb = self.drag_handler.try_with(|slot| *slot).ok().flatten();
-        if let Some(cb) = cb {
-            let _ = cb.try_call(ev);
-            true
-        } else {
-            false
-        }
-    }
-}
+pub use crate::parts::sheet::dock::{
+    DockDragEvent, SheetDockHandle, host_supports_native_docked_sheet, use_sheet_dock,
+};
 
 /// Composable docked-sheet anchor lip / bar (e.g. Apple Mail's minimized "New Message" bar).
 ///
@@ -321,12 +108,7 @@ pub fn SheetDock(
     let suppress_press_until_ms = StoredValue::new(f64::NEG_INFINITY);
     let native_pull_px = LocalSignal::new(0.0f32);
 
-    dock.mounted.set(true);
-    on_cleanup(move || {
-        let _ = dock.mounted.try_write(|m| *m = false);
-        let _ = dock.resting_rect.try_write(|r| *r = None);
-        let _ = dock.dragging_up.try_write(|d| *d = false);
-    });
+    dock.mount();
 
     let resolve_metrics = move || {
         let theme = use_theme();
@@ -345,22 +127,14 @@ pub fn SheetDock(
         };
         let r = m.resolved_corner_radius(vw, radius_copy.get());
         let is_floating = floating_copy.get();
-        if untrack(|| dock.corner_radius.get()) != r {
-            dock.corner_radius.set(r);
-        }
-        let hidden = dock.hide_source.get();
         if let Some(lr) = live_rect.get()
             && lr.width > 0.5
             && lr.height > 0.5
         {
-            let next = SheetDockRect::new(lr.x, lr.y, lr.width, lr.height, r);
-            // Floating docks live in the unscaled top layer so they always stay fresh across
-            // resize/rotation even while hidden; inline docks capture resting unscaled bounds.
-            if (is_floating || !hidden || untrack(|| dock.resting_rect.get()).is_none())
-                && untrack(|| dock.resting_rect.get()) != Some(next)
-            {
-                dock.resting_rect.set(Some(next));
-            }
+            dock.measure(
+                SheetDockRect::new(lr.x, lr.y, lr.width, lr.height, r),
+                is_floating,
+            );
         }
     });
 

@@ -53,6 +53,10 @@ fn inline_edit_ui_zero_shift_focus_handoff_escape_enter_validation_and_ime() {
             .and_then(|a| a.role()),
         Some(AriaRole::Button)
     );
+    assert!(
+        h.raw_str(read_id, "accessibilityLabel")
+            .is_some_and(|s| s.contains("Initial Name"))
+    );
     let read_lay = h
         .surface
         .store()

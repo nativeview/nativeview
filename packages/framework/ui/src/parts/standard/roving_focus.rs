@@ -1,6 +1,6 @@
 //! Host focus requests: one node now, or whichever item of a roving group is active.
 
-use nativeview_reactive::{LocalSignal, StoredValue};
+use nativeview_reactive::{LocalSignal, StoredValue, create_effect, on_post_mount};
 use nativeview_store::{NodeId, Transaction};
 use nativeview_tables::tables::{FocusRequestToken, Interaction};
 use nativeview_view::{Modifier, Prop, table_effect};
@@ -30,15 +30,26 @@ impl RovingFocusRequest {
     /// Creates a request in the current reactive scope.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            requested: LocalSignal::new(0),
-            served: StoredValue::new(0),
-        }
+        let requested = LocalSignal::new(0u32);
+        let served = StoredValue::new(0u32);
+        // The group outlives individual cells. Register expiry in its scope, even when
+        // the key handler that made the request is about to be unmounted.
+        create_effect(move || {
+            let generation = requested.get();
+            if generation != 0 {
+                on_post_mount(move || {
+                    if requested.try_with_untracked(|n| *n).ok() == Some(generation) {
+                        let _ = served.try_set(generation);
+                    }
+                });
+            }
+        });
+        Self { requested, served }
     }
 
     /// Focuses the item that is active after the current update.
     pub fn request(self) {
-        let _ = self.requested.try_write(|n| *n = n.wrapping_add(1));
+        let _ = self.requested.try_write(|n| *n = n.wrapping_add(1).max(1));
     }
 
     /// Lets an item take the focus while `is_active` says it is the active one.
@@ -49,8 +60,10 @@ impl RovingFocusRequest {
         }));
         table_effect(target, move |tx, node, requested: &Option<u32>| {
             let served = self.served.try_with(|n| *n).ok();
-            if requested.is_some() && *requested != served {
-                let _ = self.served.try_set(requested.unwrap_or(0));
+            if let Some(generation) = *requested
+                && Some(generation) != served
+            {
+                let _ = self.served.try_set(generation);
                 request_host_focus(tx, node);
             }
         })

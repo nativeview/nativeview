@@ -314,7 +314,13 @@ pub fn InlineEdit(
                 AriaProps::new()
                     .role(AriaRole::Button)
                     .label(OptTextProp::Derived(Box::new(move || {
-                        Some(a11y_copy.get())
+                        let name = a11y_copy.get();
+                        let value = edit_handle.value();
+                        Some(if value.is_empty() {
+                            name
+                        } else {
+                            Cow::Owned(format!("{name}, {value}"))
+                        })
                     }))),
             )
             .with(

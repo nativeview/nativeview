@@ -2,5 +2,7 @@
 //! [`crate::SheetDock`].
 
 pub mod chrome;
+pub mod dock;
+pub mod metrics;
 pub mod floating;
 pub mod lifecycle;
