@@ -4,6 +4,13 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 11I — `nativeview-lsp` UTF-16 Incremental Rope Sync, URI Normalization & `view!`/`tw!`/`#[story]` Intelligence
+
+- **Sub-quadratic UTF-16 incremental sync & protocol hardening (`packages/tools/lsp/src/{rope,text,server,uri}.rs`)**: implemented a zero-copy AVL piece-tree `Rope` with associative `(bytes, utf16, breaks, starts_lf, ends_cr)` summaries handling `\r\n`/`\n`/`\r`, surrogate-pair boundaries, exact `rangeLength`, `MAX_MESSAGE_BYTES`, and atomic batch rollback (`10,000` batched edits on ~100 KiB cut from `38.87s` to `0.48s`); normalized file URIs (percent-encoding, drive letters, Windows separators, localhost/UNC, dot segments); enforced document version/open lifecycle; validated `colorPresentation` params up front and returned `[]` on valid requests for malformed tokens/out-of-bounds ranges; added LSP 3.17 hierarchical `CodeActionKind::Empty` (`""`) + dot-prefix matching.
+- **Precision `view!`, `tw!`, and `#[story]` diagnostics & completions (`packages/tools/edit/src/lib.rs`, `packages/tools/lsp/src/{classes,source,index/{mod,lookup,story,declarations}}.rs`)**: fixed `nativeview_edit::literal_word_range` for zero-width escaped literal spans; preserved `/alpha` suffixes during mid-word class completion; clamped recovered EOF string spans to `<= src.len()`; tracked individual `//` and nested `/* ... */` comment spans; exempted repeatable primitive `Node`/`LeafNode`/`Text` modifiers and distinct `#[cfg(...)]` arms from `duplicate-prop`; aligned `#[story(widths = [...])]` parsing with `nativeview-view-macros`; collected post-attribute `///` doc comments (`206/206` nextest: `157` edit + `49` lsp, Clippy `--all-targets -D warnings`, 2-pass cross-model `# READY`).
+
+---
+
 ## Wave 11N — `nativeview-search` Unicode Highlighting Safety, Incremental `Index`/`Facets` & `IntentMap` Hardening
 
 - **Unicode-safe highlighting, excerpts & folding (`packages/framework/search/src/{words,excerpt,index}.rs`)**: guaranteed valid UTF-8 `char_indices()` highlight spans across combining marks, multi-byte Greek NFC/NFD tonos/dialytika folding, voiced kana, and mark-led tokens; shared `inside_offset` between ranking (`standing_for`) and highlighting so closed prefixes surface later `INSIDE` matches; sorted `Index::rank` `(document, f64)` scores before clamping/narrowing to `f32`.
