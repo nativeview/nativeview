@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use nativeview_abi::FlexAlign;
 use nativeview_ui::nativeview_collection_view::prelude::{
-    Aggregate, ChoiceOption, Environment, Field, FieldType, Group, Layout, Rules, Schema, Tint, Titles, Total,
-    UseTable, ViewSpec, use_collection,
+    Aggregate, ChoiceOption, Environment, Field, FieldType, Group, Layout, Rules, Schema, SchemaError, Tint, Titles,
+    Total, UseTable, ViewSpec, use_collection,
 };
 use nativeview_ui::nativeview_query::{Clock, EntityId, EntityRow, EntityStore, EntityValue, FieldMap, Shared, SnapshotStamp};
 use nativeview_reactive::LocalSignal;
@@ -45,7 +45,7 @@ impl Clock for SinceStart {
     }
 }
 
-fn deals() -> Schema {
+fn deals() -> Result<Schema, SchemaError> {
     let stages = STAGES.map(|(id, name, tint)| ChoiceOption::new(id).named(name).tinted(tint));
     Schema::new("deals", vec![
         Field::new("title", FieldType::Text).named("Deal"),
@@ -57,7 +57,6 @@ fn deals() -> Schema {
         Field::new("signed", FieldType::Checkbox).named("Signed"),
         Field::new("parent", FieldType::reference("deals")).named("Part of"),
     ])
-    .expect("the fields have different ids")
 }
 
 fn deal(at: usize) -> EntityRow {
@@ -103,16 +102,16 @@ fn filled_store() -> EntityStore {
     store
 }
 
-fn use_deals(spec: LocalSignal<ViewSpec>, can_edit: LocalSignal<bool>) -> UseTable {
+fn use_deals(spec: LocalSignal<ViewSpec>, can_edit: LocalSignal<bool>) -> Result<UseTable, SchemaError> {
     let store = filled_store();
-    let named = Schema::new("people", vec![Field::new("name", FieldType::Text)]).expect("there is one field");
+    let named = Schema::new("people", vec![Field::new("name", FieldType::Text)])?;
     let people = use_collection(&store, named, Environment::default);
-    let deals = use_collection(&store, deals(), Environment::default);
+    let deals = use_collection(&store, deals()?, Environment::default);
     let names = Rc::new(Titles::new([(people, "name"), (deals, "title")]));
-    deals.use_table(spec, move || {
+    Ok(deals.use_table(spec, move || {
         let rules = if can_edit.get() { Rules::default() } else { Rules::read_only() };
         Rules { names: names.clone(), ..rules }
-    })
+    }))
 }
 
 fn first_view() -> ViewSpec {
@@ -125,11 +124,11 @@ fn first_view() -> ViewSpec {
 }
 
 #[component]
-pub(super) fn CollectionDemo() -> impl View {
+pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
     let spec = LocalSignal::new(first_view());
     let (can_edit, look) = (LocalSignal::new(true), LocalSignal::new(CollectionLook::default()));
     let opened = LocalSignal::new(None::<EntityId>);
-    let table = use_deals(spec, can_edit);
+    let table = use_deals(spec, can_edit)?;
     let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List")];
     let heights = [("compact", "Compact"), ("medium", "Medium"), ("roomy", "Roomy")];
     let euros = Column::new("amount").format(|value| match value {
@@ -137,7 +136,7 @@ pub(super) fn CollectionDemo() -> impl View {
         _ => String::new(),
     });
 
-    view! {
+    Ok(view! {
         Node(style: TypedStyle::new().width_pct(100.0).flex_col().gap(10.0)) {
             Node(
                 style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(12.0),
@@ -221,7 +220,7 @@ pub(super) fn CollectionDemo() -> impl View {
                 style: caption_muted_style,
             )
         }
-    }
+    })
 }
 
 /// A whole number with a comma for every thousand.

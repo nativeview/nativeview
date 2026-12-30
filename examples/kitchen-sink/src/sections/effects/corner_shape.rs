@@ -14,12 +14,13 @@ use crate::sections::animation_card::row;
 use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
-const KINDS: [(&str, CornerKind); 5] = [
-    ("Round", CornerKind::Round),
-    ("Squircle", CornerKind::Squircle),
-    ("Bevel", CornerKind::Bevel),
-    ("Scoop", CornerKind::Scoop),
-    ("Notch", CornerKind::Notch),
+/// Id, label and corner of every kind.
+const KINDS: [(&str, &str, CornerKind); 5] = [
+    ("round", "Round", CornerKind::Round),
+    ("squircle", "Squircle", CornerKind::Squircle),
+    ("bevel", "Bevel", CornerKind::Bevel),
+    ("scoop", "Scoop", CornerKind::Scoop),
+    ("notch", "Notch", CornerKind::Notch),
 ];
 const TILE: f32 = 132.0;
 const MORPH_MS: u32 = 700;
@@ -28,10 +29,10 @@ fn kind_buttons(kind: LocalSignal<usize>, pseudo: impl Fn() -> bool + Copy + 'st
     KINDS
         .iter()
         .enumerate()
-        .map(|(i, &(name, _))| {
+        .map(|(i, &(id, name, _))| {
             AnyView::new(view! {
                 Button(
-                    test_id: format!("ks-corner-kind-{}", name.to_ascii_lowercase()),
+                    test_id: format!("ks-corner-kind-{id}"),
                     variant: move || if kind.get() == i { ButtonVariant::Primary } else { ButtonVariant::Secondary },
                     size: ButtonSize::Sm,
                     on_press: move |()| kind.set(i),
@@ -89,7 +90,7 @@ pub fn CornerShapeCard(handle: AppHandle) -> impl View {
                             .bg(theme.status.accent.solid)
                             .border(3.0, theme.status.accent.on_solid)
                             .radius(if large.get() { 40.0 } else { 16.0 })
-                            .corner_shape(KINDS[kind.get()].1)
+                            .corner_shape(KINDS[kind.get()].2)
                             .transition_shape()
                             .duration_ms(MORPH_MS)
                     },

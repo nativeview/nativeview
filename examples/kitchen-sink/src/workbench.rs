@@ -534,7 +534,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
             let (hover, focus) = (theme.state.hover, theme.border.focus);
             let st = TypedStyle::new()
                 .position_relative()
-                .height_px(28.0)
+                .min_height_px(28.0)
                 .flex_row()
                 .align_items(FlexAlign::Center)
                 .justify_content(FlexJustify::Center)
@@ -569,7 +569,7 @@ pub(crate) fn KitchenSinkWorkbench(handle: AppHandle, pseudo_memo: Memo<bool>) -
 
     Node::new()
         .test_id("ks-workbench")
-        .style(TypedStyle::new().position_relative().flex_row())
+        .style(TypedStyle::new().position_relative().flex_row().flex_shrink(0.0))
         .on_key(InteractionEvent::KeyDown, move |cx| {
             if open.peek() && matches!(cx.event().key(), "Escape" | "Esc") {
                 cx.stop_propagation();

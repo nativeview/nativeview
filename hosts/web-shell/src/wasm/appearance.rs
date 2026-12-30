@@ -1,32 +1,40 @@
 //! Browser OS appearance -> app host events and `document.__nvHost` `CHANNEL_ID_THEME` override,
 //! backed by the browser system-env host ([`nativeview_system_env_web::WebSystemEnv`]).
 
-use std::cell::{Cell, RefCell};
-use std::rc::{Rc, Weak};
+use std::cell::RefCell;
+use std::rc::Weak;
 use std::sync::Arc;
 
-use nativeview_abi::{ColorScheme, ContrastLevel, NV_DIRECT_EVENT_FLAG_RETAINED};
+use nativeview_abi::{ColorScheme, NV_DIRECT_EVENT_FLAG_RETAINED};
 use nativeview_backend_web_runtime::WebAppSession;
-use nativeview_system_env::{EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, RawThemeSnapshot, SystemEnvBackend, SystemEnvThemeChangedEvent, ThemeSnapshot};
+use nativeview_system_env::{EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvBackend, ThemeSnapshot};
 use nativeview_system_env_web::WebSystemEnv;
 use wasm_bindgen::JsValue;
 
-pub(crate) type HostThemeOverride = Rc<Cell<Option<(Option<ColorScheme>, ContrastLevel)>>>;
+pub(crate) use nativeview_backend_web_runtime::WebAppearanceOverride as HostThemeOverride;
+
+pub(crate) fn resolve_theme(settings: &HostThemeOverride, mut theme: ThemeSnapshot) -> ThemeSnapshot {
+    let (scheme, contrast) = settings.get();
+    theme.color_scheme = scheme.or(theme.color_scheme);
+    theme.contrast = contrast.unwrap_or(theme.contrast);
+    theme
+}
 
 /// The live browser theme (defaults if the host cannot answer).
 pub(crate) fn live_theme(system_env: &WebSystemEnv) -> ThemeSnapshot { SystemEnvBackend::get_theme(system_env).map(ThemeSnapshot::from).unwrap_or_default() }
 
 #[cfg(feature = "host-hybrid-web")]
 pub(crate) fn apply_host_theme_override_to_events(override_slot: &HostThemeOverride, evs: &mut [nativeview_backend_web_runtime::WebDirectEvent]) {
-    let Some((scheme, contrast)) = override_slot.get() else { return };
+    if override_slot.get() == (None, None) { return; }
     for ev in evs.iter_mut() {
         if ev.service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID && ev.event_id == EVENT_THEME_CHANGED
-            && let Ok(mut snap) = ThemeSnapshot::from_repr_c_bytes(&ev.payload)
+            && let Ok(snap) = ThemeSnapshot::from_repr_c_bytes(&ev.payload)
         {
-            snap.color_scheme = scheme;
-            snap.contrast = contrast;
-            ev.payload.clear();
-            ev.payload.extend_from_slice(&snap.to_repr_c_bytes());
+            let resolved = resolve_theme(override_slot, snap);
+            if resolved != snap {
+                ev.payload.clear();
+                ev.payload.extend_from_slice(&resolved.to_repr_c_bytes());
+            }
         }
     }
 }
@@ -35,10 +43,8 @@ pub(crate) fn subscribe_host_theme_channel(window: &web_sys::Window, session: We
     let doc = window.document()?;
     Some(nativeview_backend_web::document_host::subscribe_channel_bytes(&doc, nativeview_interop::CHANNEL_ID_THEME, move |bytes: &[u8]| {
         let Ok(incoming) = ThemeSnapshot::from_repr_c_bytes(bytes) else { return };
-        theme_override.set(Some((incoming.color_scheme, incoming.contrast)));
-        let mut merged = live_theme(&system_env);
-        merged.color_scheme = incoming.color_scheme;
-        merged.contrast = incoming.contrast;
+        theme_override.set((incoming.color_scheme, Some(incoming.contrast)));
+        let merged = resolve_theme(&theme_override, live_theme(&system_env));
         if let Some(s) = session.upgrade() && let Ok(mut g) = s.try_borrow_mut() { dispatch_appearance(&mut g, merged); }
     }))
 }
@@ -58,8 +64,7 @@ fn sync_document_color_scheme(scheme: Option<ColorScheme>) {
 
 pub(crate) fn dispatch_appearance(session: &mut WebAppSession, theme: ThemeSnapshot) {
     sync_document_color_scheme(theme.color_scheme);
-    let ev = SystemEnvThemeChangedEvent { snapshot: RawThemeSnapshot::from(theme) };
-    let Ok(payload) = nativeview_abi::codec::try_write_fixed::<12>(|w| nativeview_abi::codec::NvEncode::encode(&ev, w)) else { return };
+    let payload = theme.to_repr_c_bytes();
     if let Err(err) = session.dispatch_direct_event(NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED, NV_DIRECT_EVENT_FLAG_RETAINED, &payload) {
         web_sys::console::error_1(&JsValue::from_str(&format!("[NV Web] appearance: {err}")));
     }
@@ -70,8 +75,8 @@ pub(crate) fn dispatch_appearance(session: &mut WebAppSession, theme: ThemeSnaps
 #[cfg(not(feature = "host-hybrid-web"))]
 pub(crate) fn install_standalone_theme_watcher(session: Weak<RefCell<WebAppSession>>, theme_override: HostThemeOverride) -> Option<nativeview_system_env_web::SystemEnvObservation> {
     nativeview_system_env_web::observe(move |ev| {
-        let nativeview_system_env::SystemEnvEvent::ThemeChanged(mut theme) = ev else { return };
-        if let Some((s, ct)) = theme_override.get() { theme.color_scheme = s; theme.contrast = ct; }
+        let nativeview_system_env::SystemEnvEvent::ThemeChanged(theme) = ev else { return };
+        let theme = resolve_theme(&theme_override, theme);
         if let Some(s) = session.upgrade() && let Ok(mut g) = s.try_borrow_mut() { dispatch_appearance(&mut g, theme); }
     })
     .ok()

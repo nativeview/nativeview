@@ -387,7 +387,7 @@ fn press_module_test_id(
         .surface()
         .store()
         .get_by_test_id(test_id)
-        .unwrap_or_else(|e| panic!("missing test_id '{test_id}': {e:?}"));
+        .expect("one node to press");
     let rect = backend.layout_of(id).unwrap_or_default();
     let mut batch = EventBatchBuf::new();
     batch.push_press(SurfaceId::ROOT, id, TimestampUs(frame_id * 16_000), rect.x + 2.0, rect.y + 2.0);

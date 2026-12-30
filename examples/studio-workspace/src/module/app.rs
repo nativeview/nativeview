@@ -109,6 +109,10 @@ impl NvApp for StudioWorkspaceModule {
         NvGestureDisposition::Claim
     }
 
+    fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool {
+        self.app.set_color_scheme(scheme)
+    }
+
     fn set_props(&mut self, props: NvPropsRef<'_>) -> bool {
         let opt_i64 = |k: &str| {
             props
@@ -235,24 +239,19 @@ impl NvApp for StudioWorkspaceModule {
             flags,
             payload,
         );
-        let mut scale_changed = false;
-        if !self.mounted {
-            let outcome = {
-                let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
-                direct_host::apply_direct_event_to_state(
-                    &mut guard,
-                    Some(self.app.direct_host()),
-                    Some(self.host_services.slots()),
-                    service_id,
-                    event_id,
-                    payload,
-                )
-            };
-            if let Some(theme) = outcome.updated_theme {
-                scale_changed = self.app.set_text_scale(theme.font_scale());
-            }
-        }
-        let mutated = self.state_stamp() != before || scale_changed;
+        let host_changed = if service_id == nativeview_system_env::NV_MOD_SYSTEM_ENV_SERVICE_ID {
+            direct_host::decode_environment(event_id, payload)
+                .is_some_and(|report| self.apply_env_report(report))
+        } else if !self.mounted {
+            let mut guard = self.store.lock().unwrap_or_else(|e| e.into_inner());
+            direct_host::apply_direct_event_to_state(
+                &mut guard, Some(self.app.direct_host()), Some(self.host_services.slots()),
+                service_id, event_id, payload,
+            ).mutated
+        } else {
+            false
+        };
+        let mutated = host_changed || self.state_stamp() != before;
         if mutated {
             self.sync_native_menu_state();
             self.persist_if_dirty();

@@ -15,6 +15,7 @@ use crate::i18n_copy::copy;
 use crate::sections::animation_card::row;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage};
 use crate::shell::AppHandle;
+use crate::state::use_reduced_motion;
 
 const FLIP_W: f32 = 256.0;
 const FLIP_H: f32 = 164.0;
@@ -90,7 +91,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                         Node(
                             test_id: "ks-3d-flip-card",
                             style: move || {
-                                let reduced = handle.read_state().reduced_motion;
+                                let reduced = use_reduced_motion();
                                 let angle = if reduced { 0.0 } else { flip_angle.get() };
                                 let mut s = TypedStyle::new()
                                     .width_px(FLIP_W)
@@ -107,7 +108,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                             Node(
                                 test_id: "ks-3d-front-face",
                                 style: move || {
-                                    let reduced = handle.read_state().reduced_motion;
+                                    let reduced = use_reduced_motion();
                                     let show_front = flip_angle.get() < 90.0;
                                     let mut s = TypedStyle::new()
                                         .position(Position::Absolute)
@@ -156,7 +157,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                             Node(
                                 test_id: "ks-3d-back-face",
                                 style: move || {
-                                    let reduced = handle.read_state().reduced_motion;
+                                    let reduced = use_reduced_motion();
                                     let show_back = flip_angle.get() >= 90.0;
                                     let mut s = TypedStyle::new()
                                         .position(Position::Absolute)
@@ -207,7 +208,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
 
                     Text(
                         move || {
-                            let mode = if handle.read_state().reduced_motion {
+                            let mode = if use_reduced_motion() {
                                 "reduced-motion cross-fade"
                             } else {
                                 "3D preserve-3d flip"
@@ -277,7 +278,7 @@ pub fn Transform3DCard(handle: AppHandle) -> impl View {
                         Node(
                             test_id: "ks-3d-tilt-card",
                             style: move || {
-                                let reduced = handle.read_state().reduced_motion;
+                                let reduced = use_reduced_motion();
                                 let mut s = TypedStyle::new()
                                     .width_px(TILT_W)
                                     .height_px(TILT_H)

@@ -3,8 +3,8 @@
 use nativeview_abi::SurfaceId;
 use nativeview_backend_web::WebBackend;
 use nativeview_backend_web_runtime::WebAppSession;
-use nativeview_engine::{NvApp, Viewport};
-use nativeview_studio_workspace_app::{sdk_color_scheme_to_trait, StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
+use nativeview_engine::Viewport;
+use nativeview_studio_workspace_app::{StudioWorkspaceModule, STUDIO_SNAPSHOT_SCHEMA_VERSION};
 
 use super::module::{self, ModuleHooks, WebModule};
 use crate::registry::WebAppDescriptor;
@@ -18,13 +18,6 @@ impl WebModule for StudioWorkspaceModule {
         restore: Self::try_restore_state,
         register: nativeview_studio_workspace_app::register_web_systems,
     };
-
-    fn create_web(surface: SurfaceId) -> Self {
-        let app = Self::create(surface);
-        // Use Studio's initial appearance before the browser seeds Light, the runtime default.
-        app.runtime_app().set_color_scheme(sdk_color_scheme_to_trait(None));
-        app
-    }
 }
 
 pub fn new_session_with_state(sid: SurfaceId, backend: WebBackend, vp: Viewport, state: Option<&[u8]>) -> (WebAppSession, bool) {

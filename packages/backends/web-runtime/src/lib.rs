@@ -120,7 +120,7 @@ pub use multi_window::{
 #[cfg(feature = "dev")]
 pub use pairing::{PairClientMachine, PairClientState, PairInboundOutcome, PairedWebSession};
 pub use session::{AsyncPumpOutcome, SessionCleanupHook, WebAppSession, DEFAULT_SURFACE_ID};
-pub use session_app::{ReactiveWebApp, WebSessionApp};
+pub use session_app::{ReactiveWebApp, ReactiveWebOwner, WebAppearanceOverride, WebSessionApp};
 pub use session_host::OwnedHostBridge;
 #[cfg(feature = "dev")]
 pub use session_hot_reload::HotReloadAction;

@@ -6,8 +6,7 @@ use nativeview_abi::{
 };
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
-use nativeview_backend_web_runtime::session_app::ReactiveWebOwner;
-use nativeview_backend_web_runtime::{ReactiveWebApp, WebAppSession, WebSessionApp};
+use nativeview_backend_web_runtime::{ReactiveWebApp, ReactiveWebOwner, WebAppSession, WebSessionApp};
 use nativeview_engine::{BackendApplyStats, BackendError, NvApp, Viewport};
 
 use crate::WebAppDescriptor;
@@ -26,10 +25,6 @@ pub(super) struct ModuleHooks<M> {
 
 pub(super) trait WebModule: NvApp {
     const WEB: ModuleHooks<Self>;
-
-    fn create_web(surface: SurfaceId) -> Self {
-        Self::create(surface)
-    }
 }
 
 pub(super) struct Module<M>(pub(super) M);
@@ -92,7 +87,7 @@ pub(super) fn session<M: WebModule>(
     vp: Viewport,
     state: Option<&[u8]>,
 ) -> (WebAppSession, bool) {
-    let create = |surface| Module(M::create_web(surface));
+    let create = |surface| Module(M::create(surface));
     let mut app = ReactiveWebApp::new(create(sid), M::WEB.register)
         .with_backend_setup(crate::install_input_systems)
         .with_persistence(descriptor.slug, descriptor.schema_version, create);

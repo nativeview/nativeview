@@ -5,7 +5,7 @@ use std::any::Any;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use nativeview_abi::{EventBatchBuf, FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, NvPropsRef, SurfaceId, ValidatedEvents};
+use nativeview_abi::{ColorScheme, ContrastLevel, EventBatchBuf, FrameId, HostServiceId, NvDirectHostEnv, NvHostCallbacks, NvPropsRef, SurfaceId, ValidatedEvents};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_web::events::AppAnswer;
 use nativeview_backend_web::{WebBackend, WebTableRegistry};
@@ -13,6 +13,10 @@ use nativeview_engine::tracker::PointerCaptureRequest;
 use nativeview_engine::{BackendApplyStats, BackendError, RuntimeApp, StoreBackend, TickDemand, Viewport};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_view::{ReactiveSurface, View};
+
+/// Shared browser preferences supplied by the embedding shell. Each unset
+/// field follows the corresponding live media query.
+pub type WebAppearanceOverride = std::rc::Rc<std::cell::Cell<(Option<ColorScheme>, Option<ContrastLevel>)>>;
 
 /// Hosted application seam decoupled from specific app crates so `nativeview-backend-web-runtime`
 /// remains reusable across any web host or bundle.
@@ -91,6 +95,9 @@ pub trait WebSessionApp: 'static {
     /// Dispatches an encoded `NvHostEventBatch` (`NVHB` v1) buffer to the app.
     fn dispatch_host_events(&mut self, _batch: &[u8]) -> bool { false }
 
+    /// Use the same appearance override for media-query inputs as for direct host events.
+    fn bind_appearance_override(&mut self, _settings: WebAppearanceOverride) {}
+
     /// Updates the ambient [`nativeview_abi::ColorScheme`] (`Light` / `Dark`) reported by the host.
     fn set_color_scheme(&mut self, _scheme: nativeview_abi::ColorScheme) -> bool { false }
 
@@ -116,25 +123,10 @@ pub trait WebSessionApp: 'static {
     fn bind_direct_host(&mut self, _env: Option<NvDirectHostEnv>) -> bool { false }
 
     /// Delivers an asynchronous Direct-FFI completion payload for `local_req_id`.
-    fn dispatch_direct_completion(
-        &mut self,
-        _local_req_id: u64,
-        _status: i32,
-        _payload: &[u8],
-    ) -> bool {
-        false
-    }
+    fn dispatch_direct_completion(&mut self, _id: u64, _status: i32, _payload: &[u8]) -> bool { false }
 
     /// Delivers a Direct-FFI host push event to the app.
-    fn dispatch_direct_event(
-        &mut self,
-        _service_id: HostServiceId,
-        _event_id: u32,
-        _flags: u32,
-        _payload: &[u8],
-    ) -> bool {
-        false
-    }
+    fn dispatch_direct_event(&mut self, _service: HostServiceId, _event: u32, _flags: u32, _payload: &[u8]) -> bool { false }
 
     /// Captures the app's binary persistence snapshot payload, if supported.
     fn snapshot_state(&mut self) -> Option<Vec<u8>> { None }
@@ -196,21 +188,19 @@ pub trait ReactiveWebOwner: 'static {
     fn restore(&mut self, bytes: &[u8]) -> bool { self.runtime_mut().restore_state_checked(bytes).is_ok() }
     /// Commit a frame. Bare views replay the first viewport for listeners created during mount.
     fn commit(&mut self, frame_id: FrameId, backend: &mut WebBackend, initial: Option<EventBatchBuf>) -> Result<(u64, BackendApplyStats), BackendError> {
-        let app = self.runtime_mut();
-        let Some(batch) = initial else { return app.commit_to_timed(frame_id, backend) };
+        let Some(batch) = initial else { return self.runtime_mut().commit_to_timed(frame_id, backend) };
         #[cfg(not(target_arch = "wasm32"))] let t_rec = std::time::Instant::now();
-        let _ = app.surface_mut().reconcile_frame(frame_id);
-        let stats = if app.dispatch_events(batch.as_validated()) {
+        self.runtime_mut().reconcile(frame_id);
+        let merged = self.input(batch.as_validated()).then(|| {
+            let app = self.runtime_mut();
             let mut merged = ChangeSet::default();
             merged.copy_from(app.surface().last_changes());
-            let _ = app.surface_mut().reconcile_frame(frame_id);
-            merged.merge_from(app.surface().last_changes());
-            app.surface_mut().flush_pending_extensions(backend);
-            backend.commit(app.surface().store(), &merged)?
-        } else {
-            app.surface_mut().flush_pending_extensions(backend);
-            backend.commit(app.surface().store(), app.surface().last_changes())?
-        };
+            merged.merge_from(app.reconcile(frame_id));
+            merged
+        });
+        let app = self.runtime_mut();
+        app.flush_pending_extensions(backend);
+        let stats = backend.commit(app.surface().store(), merged.as_ref().unwrap_or_else(|| app.surface().last_changes()))?;
         #[cfg(not(target_arch = "wasm32"))] let us = t_rec.elapsed().as_micros() as u64;
         #[cfg(target_arch = "wasm32")] let us = 0u64;
         Ok((us, stats))
@@ -232,6 +222,7 @@ pub struct ReactiveWebApp<T = ReactiveRuntimeApp> {
     register: fn(&mut WebTableRegistry),
     on_register_backend: Option<BackendSetupCallback>,
     pending_initial_viewport: Option<EventBatchBuf>,
+    appearance: Option<WebAppearanceOverride>,
     app_slug: Option<&'static str>,
     schema_version: u32,
     canonical_factory: Option<CanonicalReactiveFactory<T>>,
@@ -249,7 +240,7 @@ impl ReactiveWebApp {
 impl<T: ReactiveWebOwner> ReactiveWebApp<T> {
     /// Wraps an existing app with its [`WebTableRegistry`] plugin registrar.
     pub fn new(app: T, register: fn(&mut WebTableRegistry)) -> Self {
-        Self { app, register, on_register_backend: None, pending_initial_viewport: None, app_slug: None, schema_version: 1, canonical_factory: None }
+        Self { app, register, on_register_backend: None, pending_initial_viewport: None, appearance: None, app_slug: None, schema_version: 1, canonical_factory: None }
     }
     /// Installs a backend-level setup hook invoked on every `register_web_systems` call.
     pub fn with_backend_setup(mut self, setup: impl Fn(&mut WebBackend) + 'static) -> Self { self.on_register_backend = Some(Arc::new(setup)); self }
@@ -314,11 +305,17 @@ impl<T: ReactiveWebOwner> WebSessionApp for ReactiveWebApp<T> {
     fn drain_pointer_capture_requests(&mut self, sink: &mut dyn FnMut(PointerCaptureRequest)) { self.surface_mut().drain_pointer_capture_requests(sink) }
     fn bind_host(&mut self, callbacks: Option<NvHostCallbacks>) -> bool { self.app.host_callbacks(callbacks); false }
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool { self.app.host_events(batch) }
-    fn set_color_scheme(&mut self, scheme: nativeview_abi::ColorScheme) -> bool { self.app.runtime().set_color_scheme(scheme) }
+    fn bind_appearance_override(&mut self, settings: WebAppearanceOverride) { self.appearance = Some(settings); }
+    fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
+        self.app.runtime().set_color_scheme(self.appearance.as_ref().and_then(|v| v.get().0).unwrap_or(scheme))
+    }
     fn set_device_tier(&mut self, tier: nativeview_abi::DeviceTier) -> bool { self.app.runtime().set_device_tier(tier) }
     fn set_printing(&mut self, printing: bool) -> bool { self.app.runtime().set_printing(printing) }
     fn set_reduced_motion(&mut self, reduced: bool) -> bool { self.app.runtime_mut().set_reduced_motion(reduced) }
-    fn set_high_contrast(&mut self, high_contrast: bool) -> bool { self.app.runtime().set_high_contrast(high_contrast) }
+    fn set_high_contrast(&mut self, high_contrast: bool) -> bool {
+        let pinned = self.appearance.as_ref().and_then(|v| v.get().1);
+        self.app.runtime().set_high_contrast(pinned.map_or(high_contrast, |c| c == ContrastLevel::High))
+    }
     fn set_browser_viewport_alignment(&mut self, alignment: nativeview_abi::BrowserViewportAlignment) -> bool {
         self.surface().run_in_runtime(|| self.traits().set_browser_viewport_alignment(alignment))
     }
@@ -333,7 +330,7 @@ impl<T: ReactiveWebOwner> WebSessionApp for ReactiveWebApp<T> {
         if bytes.is_empty() { return None; }
         let mut app = (self.canonical_factory.as_ref()?)(sid);
         if !app.restore(bytes) { return None; }
-        Some(Box::new(Self { app, register: self.register, on_register_backend: self.on_register_backend.clone(), pending_initial_viewport: None, app_slug: self.app_slug, schema_version: self.schema_version, canonical_factory: self.canonical_factory.clone() }))
+        Some(Box::new(Self { app, register: self.register, on_register_backend: self.on_register_backend.clone(), pending_initial_viewport: None, appearance: self.appearance.clone(), app_slug: self.app_slug, schema_version: self.schema_version, canonical_factory: self.canonical_factory.clone() }))
     }
     fn reactive_runtime(&self) -> Option<&ReactiveRuntimeApp> { Some(self.app.runtime()) }
     fn as_any(&self) -> &dyn Any { self }

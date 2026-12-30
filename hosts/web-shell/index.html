@@ -88,6 +88,7 @@
 			}
 
 			.brand-dot {
+				flex-shrink: 0;
 				width: 8px;
 				height: 8px;
 				border-radius: 999px;
@@ -105,6 +106,11 @@
 
 			.app-switcher {
 				display: inline-flex;
+				min-width: 0;
+				max-width: 100%;
+				overflow-x: auto;
+				/* A scrollbar would cover the pill. Focus and swipes scroll it. */
+				scrollbar-width: none;
 				align-items: center;
 				gap: 4px;
 				padding: 2px;
@@ -118,6 +124,8 @@
 			}
 
 			.app-tab {
+				flex-shrink: 0;
+				border: 1px solid transparent;
 				padding: 3px clamp(6px, 1.5vw, 10px);
 				white-space: nowrap;
 				border-radius: 999px;
@@ -130,6 +138,18 @@
 					background 0.15s ease;
 			}
 
+			button.app-tab {
+				background: transparent;
+				border-color: var(--border);
+				cursor: pointer;
+				font-family: inherit;
+			}
+
+			.app-tab:focus-visible {
+				outline: 2px solid currentColor;
+				outline-offset: -2px;
+			}
+
 			.app-tab:hover {
 				color: var(--text);
 			}
@@ -137,6 +157,15 @@
 			.app-tab[data-active="true"] {
 				background: rgba(56, 189, 248, 0.16);
 				color: var(--accent);
+			}
+
+			@media (forced-colors: active) {
+				.app-tab[data-active="true"] {
+					forced-color-adjust: none;
+					background: Highlight;
+					color: HighlightText;
+					border-color: HighlightText;
+				}
 			}
 
 			@media (prefers-reduced-motion: reduce) {
@@ -245,8 +274,8 @@
 				</div>
 				<div class="topbar-right">
 					<nav id="nv-app-switcher" class="app-switcher" aria-label="NV Web Apps"></nav>
-					<button id="nv-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
-					<button id="nv-devtools-toggle" type="button" class="app-tab" data-testid="shell-devtools-toggle" data-active="false" style="display:none;cursor:pointer;background:transparent;border:1px solid var(--border);font:inherit" title="Toggle Elements & Styles DevTools (Cmd/Ctrl+Shift+I)">DevTools</button>
+					<button id="nv-tv-toggle" type="button" class="app-tab" data-testid="shell-tv-toggle" data-active="false" hidden aria-pressed="false" title="Toggle TV D-Pad & Gamepad Spatial Navigation (?tv=1)">TV D-Pad</button>
+					<button id="nv-devtools-toggle" type="button" class="app-tab" data-testid="shell-devtools-toggle" data-active="false" hidden aria-pressed="false" title="Toggle Elements & Styles DevTools (Cmd/Ctrl+Shift+I)">DevTools</button>
 					<a id="nv-reset-btn" class="app-tab" data-testid="shell-reset-btn" href="?reset=1" title="Clear persisted workspace snapshot & state">Reset</a>
 					<div id="nv-status" class="status-pill" data-state="booting">Booting WASM…</div>
 				</div>
@@ -255,7 +284,7 @@
 				<main id="app">
 					<div class="boot-fallback">Loading the NV Web WASM bundle…</div>
 				</main>
-				<aside id="nv-devtools-dock" hidden></aside>
+				<aside id="nv-devtools-dock" data-nv-scope="nv-devtools" hidden></aside>
 			</div>
 		</div>
 
@@ -322,6 +351,11 @@
 				return { defaultApp: "", apps: [], extraBundles: {} };
 			}
 
+			function setToggleState(button, pressed) {
+				button.dataset.active = String(pressed);
+				button.setAttribute("aria-pressed", String(pressed));
+			}
+
 			function renderSwitcher(apps, activeSlug, defaultApp) {
 				if (!switcherEl) return;
 				switcherEl.innerHTML = "";
@@ -330,7 +364,9 @@
 					a.id = `tab-${item.slug}`;
 					a.className = "app-tab";
 					a.href = buildAppHref(item.slug, defaultApp);
-					a.dataset.active = String(!isPaired && item.slug === activeSlug);
+					const current = !isPaired && item.slug === activeSlug;
+					a.dataset.active = String(current);
+					if (current) a.setAttribute("aria-current", "page");
 					a.textContent = item.label || item.slug;
 					switcherEl.appendChild(a);
 				}
@@ -463,11 +499,11 @@
 							: wasmMod.start_web_app(slug, "app", hotReloadWsUrl);
 						window.__nvController = controller;
 						if (tvToggleBtn && resolvedMeta?.supportsTvMode && typeof controller.set_tv_mode === "function") {
-							tvToggleBtn.style.display = "";
-							tvToggleBtn.dataset.active = String(Boolean(controller.tv_mode_enabled()));
+							tvToggleBtn.hidden = false;
+							setToggleState(tvToggleBtn, controller.tv_mode_enabled());
 							tvToggleBtn.addEventListener("click", () => {
 								const next = !controller.tv_mode_enabled();
-								tvToggleBtn.dataset.active = String(Boolean(controller.set_tv_mode(next)));
+								setToggleState(tvToggleBtn, controller.set_tv_mode(next));
 							});
 						}
 						if (typeof wasmMod.mount_devtools_dock === "function") {
@@ -478,7 +514,7 @@
 							let dtPopup = null;
 							let dtMode = "right";
 							const syncButton = () => {
-								if (dtBtn) dtBtn.dataset.active = String(Boolean(dtCtrl || (dtPopup && !dtPopup.closed)));
+								if (dtBtn) setToggleState(dtBtn, Boolean(dtCtrl || (dtPopup && !dtPopup.closed)));
 							};
 							const closeDevTools = () => {
 								if (dtCtrl) { try { dtCtrl.unmount(); } catch {} dtCtrl = null; }
@@ -533,7 +569,7 @@
 							window.__nvOpenDevTools = openDevTools;
 							window.__nvCloseDevTools = closeDevTools;
 							if (dtBtn) {
-								dtBtn.style.display = "";
+								dtBtn.hidden = false;
 								dtBtn.addEventListener("click", () => {
 									if (dtCtrl || (dtPopup && !dtPopup.closed)) closeDevTools();
 									else openDevTools("right");

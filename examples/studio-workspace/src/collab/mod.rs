@@ -145,6 +145,80 @@ struct SyncControllerInner {
     web_client: Option<nativeview_sync_web::BrowserSyncClient>,
 }
 
+impl SyncControllerInner {
+    fn new(room: RoomHandle, room_name: String, mode_label: &'static str, local_meta: StudioPeerMeta) -> Self {
+        Self {
+            room,
+            room_name,
+            mode_label,
+            connect_error: None,
+            local_meta,
+            auth_token: None,
+            #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+            web_client: None,
+        }
+    }
+
+    /// The room in this process, for people who work without a server.
+    fn local(cfg: &StudioSyncConfig) -> Self {
+        let room = RoomHandle::from_doc(
+            cfg.room_id(),
+            SyncDoc::new(PeerId::new(1)),
+            PresenceTable::new(64, DEFAULT_PRESENCE_TTL_MS),
+        );
+        if let Ok(me) = Person::new("local", &cfg.peer_name) {
+            room.set_in_process_people(me, PeerRole::CrdtPeer, People::default());
+        }
+        let mut local = Self::new(room, cfg.room_name.clone(), "Local Room", StudioPeerMeta::new("board"));
+        local.auth_token = (!cfg.bearer_token.is_empty()).then(|| cfg.bearer_token.clone());
+        local
+    }
+
+    /// Enters the room as a client of a server. Without random numbers nobody can be one: the local room stays,
+    /// shown as offline, and [`Self::connect_error`] says why.
+    #[cfg(any(test, all(target_arch = "wasm32", target_os = "unknown")))]
+    fn become_client(&mut self, room_id: RoomId, random: &dyn nativeview_sync::SyncRandom) -> bool {
+        match RoomHandle::local_client(room_id, random) {
+            Ok(room) => {
+                self.room = room;
+                true
+            }
+            Err(err) => {
+                self.room.set_in_process_status(RoomStatus::Offline);
+                self.connect_error = Some(err.to_string());
+                false
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    fn connected(mut self, cfg: &StudioSyncConfig) -> Self {
+        if !self.become_client(cfg.room_id(), &nativeview_sync_web::BrowserSyncRandom) {
+            return self;
+        }
+        let mut web_cfg = nativeview_sync_web::WebSyncConfig::new(cfg.ws_url.clone().unwrap_or_default())
+            .with_bearer_token(demo_login_token(&cfg.bearer_token, &cfg.peer_name))
+            .with_client_name(format!("studio:{}", cfg.peer_name))
+            .with_reconnect_backoff(150, 2_000);
+        if let Some(wt_url) = cfg.wt_url.clone() {
+            web_cfg = web_cfg.with_webtransport_url(wt_url);
+        }
+        if let Some(hash) = cfg.cert_hash {
+            web_cfg = web_cfg.with_cert_hash(hash);
+        }
+        self.mode_label = if cfg.wt_url.is_some() { "Live WT/WSS" } else { "Live WSS" };
+        match nativeview_sync_web::BrowserSyncClient::connect(web_cfg, self.room.clone()) {
+            Ok(client) => self.web_client = Some(client),
+            Err(err) => self.connect_error = Some(err.to_string()),
+        }
+        self
+    }
+
+    fn mount(self) -> StudioSyncController {
+        StudioSyncController { inner: StoredValue::new_in_scope(ScopeId::ROOT, self) }
+    }
+}
+
 impl Drop for SyncControllerInner {
     fn drop(&mut self) {
         scrub_opt_string(&mut self.auth_token);
@@ -194,109 +268,21 @@ impl StudioSyncController {
         if let Some((room, local_meta, mode_label)) =
             PENDING_ROOM.with(|slot| slot.borrow_mut().take())
         {
-            return Self {
-                inner: StoredValue::new_in_scope(
-                    ScopeId::ROOT,
-                    SyncControllerInner {
-                        room,
-                        room_name: DEFAULT_STUDIO_ROOM_NAME.to_owned(),
-                        mode_label,
-                        connect_error: None,
-                        local_meta,
-                        auth_token: None,
-                        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                        web_client: None,
-                    },
-                ),
-            };
+            return SyncControllerInner::new(room, DEFAULT_STUDIO_ROOM_NAME.to_owned(), mode_label, local_meta)
+                .mount();
         }
 
         let cfg = PENDING_SYNC_CONFIG
             .with(|slot| slot.borrow_mut().take())
             .unwrap_or_else(StudioSyncConfig::from_browser_location);
-        Self::mount_with_config(cfg)
+        Self::mount_with_config(&cfg)
     }
 
-    pub fn mount_with_config(cfg: StudioSyncConfig) -> Self {
-        let local_meta = StudioPeerMeta::new("board");
-        let room_id = cfg.room_id();
-        let initial_token = (!cfg.bearer_token.is_empty()).then(|| cfg.bearer_token.clone());
-
+    pub fn mount_with_config(cfg: &StudioSyncConfig) -> Self {
+        let room = SyncControllerInner::local(cfg);
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-        if cfg.has_remote_endpoint() {
-            let room = RoomHandle::local_client(room_id, &nativeview_sync_web::BrowserSyncRandom)
-                .expect("the browser has random numbers");
-            let ws_url = cfg.ws_url.clone().unwrap_or_default();
-            let mut web_cfg = nativeview_sync_web::WebSyncConfig::new(ws_url)
-                .with_bearer_token(demo_login_token(&cfg.bearer_token, &cfg.peer_name))
-                .with_client_name(format!("studio:{}", cfg.peer_name))
-                .with_reconnect_backoff(150, 2_000);
-            if let Some(wt_url) = cfg.wt_url.clone() {
-                web_cfg = web_cfg.with_webtransport_url(wt_url);
-            }
-            if let Some(hash) = cfg.cert_hash {
-                web_cfg = web_cfg.with_cert_hash(hash);
-            }
-            let mode_label = if cfg.wt_url.is_some() {
-                "Live WT/WSS"
-            } else {
-                "Live WSS"
-            };
-            return match nativeview_sync_web::BrowserSyncClient::connect(web_cfg, room.clone()) {
-                Ok(web_client) => Self {
-                    inner: StoredValue::new_in_scope(
-                        ScopeId::ROOT,
-                        SyncControllerInner {
-                            room,
-                            room_name: cfg.room_name,
-                            mode_label,
-                            connect_error: None,
-                            local_meta,
-                            auth_token: initial_token,
-                            web_client: Some(web_client),
-                        },
-                    ),
-                },
-                Err(err) => Self {
-                    inner: StoredValue::new_in_scope(
-                        ScopeId::ROOT,
-                        SyncControllerInner {
-                            room,
-                            room_name: cfg.room_name,
-                            mode_label: "Sync Error",
-                            connect_error: Some(err.to_string()),
-                            local_meta,
-                            auth_token: initial_token,
-                            web_client: None,
-                        },
-                    ),
-                },
-            };
-        }
-
-        let room = RoomHandle::from_doc(
-            room_id,
-            SyncDoc::new(PeerId::new(1)),
-            PresenceTable::new(64, DEFAULT_PRESENCE_TTL_MS),
-        );
-        if let Ok(me) = Person::new("local", &cfg.peer_name) {
-            room.set_in_process_people(me, PeerRole::CrdtPeer, People::default());
-        }
-        Self {
-            inner: StoredValue::new_in_scope(
-                ScopeId::ROOT,
-                SyncControllerInner {
-                    room,
-                    room_name: cfg.room_name,
-                    mode_label: "Local Room",
-                    connect_error: None,
-                    local_meta,
-                    auth_token: initial_token,
-                    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-                    web_client: None,
-                },
-            ),
-        }
+        let room = if cfg.has_remote_endpoint() { room.connected(cfg) } else { room };
+        room.mount()
     }
 
     pub fn room(&self) -> RoomHandle {
@@ -455,4 +441,45 @@ impl StudioSyncController {
 /// Returns the mounted [`StudioSyncController`] from reactive context if present.
 pub fn try_use_studio_sync() -> Option<StudioSyncController> {
     try_use_context::<StudioSyncController>()
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_sync::SyncError;
+
+    use super::*;
+
+    struct Nothing;
+
+    impl nativeview_sync::SyncRandom for Nothing {
+        fn next_u64(&self) -> Result<u64, SyncError> {
+            Err(SyncError::NoRandom)
+        }
+    }
+
+    fn live() -> StudioSyncConfig {
+        StudioSyncConfig::from_query_string("?sync=wss%3A%2F%2F127.0.0.1%3A9443%2Fwire&sync_token=tok-1&peer=Ann")
+    }
+
+    #[test]
+    fn without_random_numbers_the_local_room_stays_offline_and_says_why() {
+        let cfg = live();
+        let mut room = SyncControllerInner::local(&cfg);
+        assert_eq!(room.room.status(), RoomStatus::Connected);
+
+        assert!(!room.become_client(cfg.room_id(), &Nothing));
+        assert_eq!(room.room.status(), RoomStatus::Offline);
+        assert!(room.room.with_client(|_| ()).is_none(), "still the local room");
+        assert_eq!(room.connect_error, Some(SyncError::NoRandom.to_string()));
+        assert_eq!(room.auth_token.as_deref(), Some("tok-1"));
+    }
+
+    #[test]
+    fn a_client_replaces_the_local_room() {
+        let cfg = live();
+        let mut room = SyncControllerInner::local(&cfg);
+        assert!(room.become_client(cfg.room_id(), &nativeview_sync::SystemSyncRandom));
+        assert!(room.room.with_client(|_| ()).is_some());
+        assert_eq!((room.connect_error.as_deref(), room.room_name.as_str()), (None, DEFAULT_STUDIO_ROOM_NAME));
+    }
 }

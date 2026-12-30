@@ -28,7 +28,6 @@ fn binary_state_codec_roundtrips_all_fields_and_rejects_corruption() {
     let state = KitchenSinkState {
         active_section: GallerySection::Motion,
         theme_mode: ThemeMode::Light,
-        os: nativeview_ui::Appearance::DARK,
         platform_look: nativeview_ui::PlatformLook::Fluent,
         accent: nativeview_example_kitchen_sink_app::AccentPreset::Violet,
         text_scale_override: None,
@@ -567,4 +566,42 @@ fn kitchen_sink_3d_card_flip_skia_backface_hit_test_and_reduced_motion() {
         "expected reduced-motion cross-fade label, got: {rm_readout}"
     );
     dump_crop(&mut skia, "skia_reduced_motion");
+}
+
+#[test]
+fn toolbar_motion_tracks_runtime_and_workbench_preferences() {
+    use nativeview_motion::{Motion, Transitions};
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    let mut backend = HeadlessBackend::new();
+    let mut verify = |module: &mut KitchenSinkModule, frame, reduced| {
+        module
+            .commit_to(FrameId(frame), &mut backend)
+            .expect("commit");
+        let store = module.surface().store();
+        for name in ["ks-sidebar-toggle", "ks-workbench-toggle"] {
+            let node = store.get_by_test_id(name).expect("toolbar control");
+            let list = store
+                .resource::<Transitions>(store.row::<Motion>(node).transitions())
+                .expect("theme transitions");
+            assert!(list.iter().next().is_some());
+            assert!(
+                list.iter().all(|t| (t.duration_ms.0 == 0) == reduced),
+                "{name} uses the theme fast duration"
+            );
+        }
+    };
+    verify(&mut module, 1, false);
+    module.runtime_app_mut().set_reduced_motion(true);
+    verify(&mut module, 2, true);
+    module.update_state(|s| {
+        s.reduced_motion = true;
+        true
+    });
+    module.runtime_app_mut().set_reduced_motion(false);
+    verify(&mut module, 3, true);
+    module.update_state(|s| {
+        s.reduced_motion = false;
+        true
+    });
+    verify(&mut module, 4, false);
 }

@@ -24,7 +24,8 @@ use crate::menu::{
 use crate::persist::{
     PersistConfig, PersistError, PersistOutcome, STUDIO_PERSIST_ENV_VAR, WorkspaceStore,
 };
-use crate::sdk::{HostEventSyncReport, StudioHostServices};
+use crate::sdk::{HostEventSyncReport, StudioHostServices, StudioSystemEnv};
+use crate::traits::{ModuleEnvironment, publish_host_traits};
 use crate::state::{ActiveView, LayoutEngineMode, WorkspaceState};
 use crate::{build_surface, ui};
 
@@ -124,14 +125,19 @@ impl StudioWorkspaceModule {
         persist_store: Option<WorkspaceStore>,
         persist_open_error: Option<String>,
     ) -> Self {
-        let initial = persist_store
+        let mut initial = persist_store
             .as_ref()
             .map(|p| p.initial_state().clone())
             .unwrap_or_default();
+        initial.sync_system_env(None, &host_services);
         let last_reported_layout_engine = initial.current.studio.layout_engine;
         let last_persisted_frame_count = initial.frame_count;
         let store = Arc::new(Mutex::new(initial));
-        let app = build_surface(surface_id, Arc::clone(&store), Arc::clone(&host_services));
+        let app = build_surface(surface_id, Arc::clone(&store), Arc::clone(&host_services))
+            .with_context(ModuleEnvironment);
+        let initial = store.lock().unwrap_or_else(|e| e.into_inner());
+        publish_host_traits(app.traits(), initial.trait_store(), true, true);
+        drop(initial);
         Self {
             surface_id,
             last_reported_layout_engine,
@@ -282,21 +288,12 @@ impl StudioWorkspaceModule {
     }
 
     fn apply_env_report(&mut self, report: HostEventSyncReport) -> bool {
-        let scale_changed = report
-            .updated_theme
-            .is_some_and(|t| self.app.set_text_scale(t.font_scale()));
-        let changed = report.env_changed()
-            && self.update_state(|state| {
-                let mut next = state.system_env.clone();
-                if let Some(theme) = report.updated_theme {
-                    next.theme = theme;
-                }
-                if let Some(locale) = report.updated_locale {
-                    next.locale = locale;
-                }
-                state.apply_system_env(next)
-            });
-        changed || scale_changed || report.non_cancelled_responses > 0
+        let responses = report.non_cancelled_responses;
+        let changed = report.env_changed() && {
+            let traits = self.app.traits().clone();
+            self.update_state(|state| report.apply_to(state, &traits))
+        };
+        changed || responses > 0
     }
 
     /// Binds or unbinds lean `NV_IFACE_HOST = 5` callbacks (`SERVICE_WINDOW` / `SERVICE_CHANNEL`).
@@ -350,11 +347,12 @@ impl StudioWorkspaceModule {
         let slots = Some(services.slots());
         let fetched_env = direct_host::fetch_system_env(Some(&direct), slots).ok();
         let pending_urls = direct_host::drain_pending_urls(Some(&direct), slots);
-        let scale_changed = fetched_env
-            .as_ref()
-            .is_some_and(|e| self.app.set_text_scale(e.theme.font_scale()));
+        let traits = self.app.traits().clone();
         let (env_changed, url_changed, active_view, panel_open, frame_count) = self.update_state(|state| {
-            let env_changed = fetched_env.is_some_and(|e| state.apply_system_env(e));
+            let env_changed = fetched_env.is_some_and(|env| {
+                let changed = state.apply_system_env(env);
+                publish_host_traits(&traits, state.trait_store(), true, true) || changed
+            });
             let mut url_changed = false;
             for url in &pending_urls {
                 url_changed |= direct_host::apply_launch_url(state, url);
@@ -371,7 +369,7 @@ impl StudioWorkspaceModule {
         } else if env_changed {
             self.last_persisted_frame_count = frame_count;
         }
-        env_changed || url_changed || scale_changed || self.mounted
+        env_changed || url_changed || self.mounted
     }
 
     /// Two-way incremental sync: pushes O(1) checkbox & radio patches when view or panel changes.
@@ -406,7 +404,8 @@ impl StudioWorkspaceModule {
     pub fn try_restore_state(&mut self, state: &[u8]) -> bool {
         let Some(restored) = WorkspaceState::from_bytes(state) else { return false };
         *self.store.lock().unwrap_or_else(|e| e.into_inner()) = restored;
-        let mut next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services));
+        let mut next = build_surface(self.surface_id, Arc::clone(&self.store), Arc::clone(&self.host_services))
+            .with_context(ModuleEnvironment);
         next.inherit_host_state_from(&mut self.app);
         // The inherited binding's launch URL was already applied; restored state must win.
         let rev = next.direct_host().peek_env().map(|_| next.direct_host().binding_revision());
@@ -415,5 +414,23 @@ impl StudioWorkspaceModule {
         self.mounted = false;
         self.last_synced_menu_state = None;
         true
+    }
+}
+
+impl HostEventSyncReport {
+    pub(crate) fn apply_to(self, state: &mut WorkspaceState, traits: &ReactiveTraitStore) -> bool {
+        let theme = self.updated_theme.is_some();
+        let locale = self.updated_locale.is_some();
+        let changed = if self.updated_theme.is_some_and(|t| t != state.system_env.theme)
+            || self.updated_locale.as_ref().is_some_and(|l| *l != state.system_env.locale)
+        {
+            state.apply_system_env(StudioSystemEnv {
+                theme: self.updated_theme.unwrap_or(state.system_env.theme),
+                locale: self.updated_locale.unwrap_or_else(|| state.system_env.locale.clone()),
+            })
+        } else {
+            false
+        };
+        publish_host_traits(traits, state.trait_store(), theme, locale) || changed
     }
 }

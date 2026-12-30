@@ -91,10 +91,19 @@ pub use state::{
     SpringPreset, TextScalePreset, ThemeMode, KITCHEN_SINK_STATE_MAGIC, KITCHEN_SINK_STATE_VERSION,
 };
 
+fn gallery_surface<V: nativeview_view::View + 'static>(
+    surface_id: SurfaceId,
+    root: impl FnOnce() -> V + 'static,
+) -> ReactiveRuntimeApp {
+    let app = ReactiveRuntimeApp::from_view(surface_id, root);
+    app.set_color_scheme(Appearance::DARK.scheme);
+    app
+}
+
 /// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with env-bootstrapped
 /// default state (`NV_DEMO`, `NV_THEME`, `NV_CHROME`).
 pub fn create_surface(surface_id: SurfaceId) -> ReactiveRuntimeApp {
-    ReactiveRuntimeApp::from_view(surface_id, KitchenSinkApp::new)
+    gallery_surface(surface_id, KitchenSinkApp::new)
 }
 
 /// Creates a standalone [`ReactiveRuntimeApp`] rendering [`KitchenSinkApp`] with an explicit
@@ -104,7 +113,7 @@ pub fn create_surface_with_motion_values(
     surface_id: SurfaceId,
     values: nativeview_motion::MotionValues,
 ) -> ReactiveRuntimeApp {
-    ReactiveRuntimeApp::from_view(surface_id, move || {
+    gallery_surface(surface_id, move || {
         nativeview_motion::value::provide_motion_values(values);
         KitchenSinkApp::new()
     })
@@ -115,7 +124,7 @@ pub fn create_surface_with_store(
     surface_id: SurfaceId,
     store: SharedKitchenSinkStore,
 ) -> ReactiveRuntimeApp {
-    ReactiveRuntimeApp::from_view(surface_id, move || {
+    gallery_surface(surface_id, move || {
         state::set_pending_store(Some(store));
         let view = KitchenSinkApp::new();
         // `KitchenSinkApp` runs its body inside `mount_body`, so `pending_store` is consumed
@@ -222,10 +231,9 @@ impl KitchenSinkModule {
             return false;
         };
         if let Ok(mut guard) = self.store.lock() {
-            // Host environment (OS appearance, chrome mode, presentation policy, interactive text
+            // Host environment (chrome mode, presentation policy, interactive text
             // scale override, and desktop menu caps) is live runtime state, not snapshot state.
             *guard = KitchenSinkState {
-                os: guard.os,
                 chrome_mode: guard.chrome_mode,
                 presentation: guard.presentation,
                 text_scale_override: guard.text_scale_override,
@@ -261,16 +269,10 @@ impl KitchenSinkModule {
         true
     }
 
-    /// Applies the host OS appearance (followed by the `Auto` theme mode) in place: the mounted
-    /// tree's state signal is written through the root scope, so the surface is never rebuilt.
+    /// Update the same ambient appearance the web host and mounted views use.
     pub fn set_os_appearance(&mut self, os: Appearance) -> bool {
-        self.update_state(|st| {
-            if st.os == os {
-                return false;
-            }
-            st.os = os;
-            true
-        })
+        self.app.set_color_scheme(os.scheme)
+            | self.app.set_high_contrast(os.contrast == nativeview_abi::ContrastLevel::High)
     }
 
     /// Applies an incoming host [`ThemeSnapshot`] (OS appearance polarity, Dynamic Type
@@ -518,13 +520,7 @@ impl NvApp for KitchenSinkModule {
     }
 
     fn set_color_scheme(&mut self, scheme: ColorScheme) -> bool {
-        self.update_state(|st| {
-            if st.os.scheme == scheme {
-                return false;
-            }
-            st.os.scheme = scheme;
-            true
-        })
+        self.app.set_color_scheme(scheme)
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> bool {

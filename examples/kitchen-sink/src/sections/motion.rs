@@ -31,6 +31,7 @@ use crate::sections::hero_zoom_card::HeroZoomCard;
 use crate::sections::camera::CameraShowcaseCard;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage, SectionHeader};
 use crate::shell::AppHandle;
+use crate::state::use_reduced_motion;
 use crate::state::SpringPreset;
 
 const SPARKLINE_A: [f32; 16] = [
@@ -207,14 +208,14 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                             Badge(
                                 label: move || {
                                     let st = handle.read_state();
-                                    if st.reduced_motion {
+                                    if use_reduced_motion() {
                                         "Reduced Motion (0ms)".to_owned()
                                     } else {
                                         format!("{}ms", transition_ms_for(st.spring_preset, false))
                                     }
                                 },
                                 variant: move || {
-                                    if handle.read_state().reduced_motion {
+                                    if use_reduced_motion() {
                                         BadgeVariant::Warning
                                     } else {
                                         BadgeVariant::Accent
@@ -228,7 +229,7 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                 let st = handle.read_state();
                                 let spec = st.spring_preset.spec();
                                 let (t80, t200, t500) =
-                                    sample_spring_curve(st.spring_preset, st.reduced_motion);
+                                    sample_spring_curve(st.spring_preset, use_reduced_motion());
                                 format!(
                                     "k={:.0}, c={:.0}, m={:.1} · 80ms={t80:.1}% · 200ms={t200:.1}% · 500ms={t500:.1}%",
                                     spec.stiffness, spec.damping, spec.mass
@@ -279,7 +280,7 @@ pub fn MotionSection(handle: AppHandle) -> impl View {
                                 with: table_effect(
                                     move || {
                                         let st = handle.read_state();
-                                        transition_ms_for(st.spring_preset, st.reduced_motion)
+                                        transition_ms_for(st.spring_preset, use_reduced_motion())
                                     },
                                     |tx, node, &ms| {
                                         let specs = [TransitionSpec::all(ms)

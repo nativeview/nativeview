@@ -2,7 +2,8 @@
 
 use nativeview_abi::FlexAlign;
 use nativeview_ui::nativeview_collection_view::prelude::{
-    Aggregate, CellAt, Environment, Field, FieldType, Layout, Rules, Schema, Total, ViewSpec, use_collection,
+    Aggregate, CellAt, Environment, Field, FieldType, Layout, Rules, Schema, SchemaError, Total, ViewSpec,
+    use_collection,
 };
 use nativeview_ui::nativeview_query::{EntityRow, EntityStore, EntityValue, FieldMap, Shared, SnapshotStamp};
 use nativeview_reactive::LocalSignal;
@@ -20,7 +21,7 @@ const ACCOUNTS: usize = 10_000;
 const FIELDS: usize = 50;
 const REGIONS: [&str; 5] = ["EMEA", "APAC", "AMER", "LATAM", "DACH"];
 
-fn accounts() -> Schema {
+fn accounts() -> Result<Schema, SchemaError> {
     let own = [
         Field::new("account", FieldType::Text).named("Account"),
         Field::new("region", FieldType::choice(REGIONS)).named("Region"),
@@ -28,7 +29,7 @@ fn accounts() -> Schema {
     ];
     let metrics = (own.len()..FIELDS).map(|at| Field::new(metric(at), FieldType::Integer).named(format!("Metric {at}")));
     let metrics: Vec<_> = metrics.collect();
-    Schema::new("accounts", own.into_iter().chain(metrics).collect()).expect("the fields have different ids")
+    Schema::new("accounts", own.into_iter().chain(metrics).collect())
 }
 
 fn metric(at: usize) -> String {
@@ -46,10 +47,10 @@ fn account(at: usize) -> EntityRow {
 }
 
 #[component]
-pub(super) fn SheetDemo() -> impl View {
+pub(super) fn SheetDemo() -> Result<impl View, SchemaError> {
     let store = EntityStore::with_clock(Shared::new(SinceStart));
     store.apply_table_snapshot("accounts", (0..ACCOUNTS).map(account), SnapshotStamp::new(1, 1), true);
-    let schema = accounts();
+    let schema = accounts()?;
     let spec = LocalSignal::new(ViewSpec {
         fields: schema.fields().iter().map(|field| field.id.clone()).collect(),
         totals: vec![Total { field: Some("revenue".to_owned()), aggregate: Aggregate::Sum }],
@@ -60,7 +61,7 @@ pub(super) fn SheetDemo() -> impl View {
     let look = CollectionLook { lines: GridLines::All, rows: RowSize::Compact, ..CollectionLook::default() };
     let places = [("top", "Top left", (0, 0)), ("mid", "Record 500, field 20", (500, 20)), ("end", "End", (ACCOUNTS - 1, FIELDS - 1))];
 
-    view! {
+    Ok(view! {
         Node(style: TypedStyle::new().width_pct(100.0).flex_col().gap(10.0)) {
             Node(
                 style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).align_items(FlexAlign::Center).gap(8.0),
@@ -94,5 +95,5 @@ pub(super) fn SheetDemo() -> impl View {
                 )
             }
         }
-    }
+    })
 }

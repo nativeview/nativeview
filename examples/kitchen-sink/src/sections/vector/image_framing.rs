@@ -2,7 +2,7 @@
 //! cropped avatar, aligned with `position`, and with a view box reaching past the image. Used for
 //! live verification of `view_box` / `position` on every host.
 
-use std::sync::LazyLock;
+use std::io;
 
 use nativeview_image::encode_rgba_png;
 use nativeview_reactive::LocalSignal;
@@ -32,9 +32,9 @@ const HUES: [[u8; 3]; 8] = [
     [216, 27, 96],
 ];
 
-/// `data:` URI of a 128x64 PNG: eight 32x32 cells, each a solid colour with `index + 1` white pips along its
+/// A 128x64 PNG: eight 32x32 cells, each a solid colour with `index + 1` white pips along its
 /// bottom edge and a white top-left corner mark, so crops and frame numbers read at a glance.
-static SHEET: LazyLock<String> = LazyLock::new(|| {
+fn sheet() -> io::Result<ImageSrc> {
     let (w, h) = (CELL * COLS, CELL * ROWS);
     let mut rgba = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
@@ -47,26 +47,7 @@ static SHEET: LazyLock<String> = LazyLock::new(|| {
             rgba.extend_from_slice(&[r, g, b, 255]);
         }
     }
-    let png = encode_rgba_png(w, h, &rgba).expect("encode sheet");
-    format!("data:image/png;base64,{}", base64(&png))
-});
-
-fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (u32::from(chunk[0]) << 16)
-            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
-            | u32::from(*chunk.get(2).unwrap_or(&0));
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            out.push(if i <= chunk.len() { TABLE[(n >> shift & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
-}
-
-fn sheet() -> ImageSrc {
-    ImageSrc::Url(SHEET.clone())
+    Ok(ImageSrc::EncodedBytes(encode_rgba_png(w, h, &rgba)?.into()))
 }
 
 fn framed_box(w: f32, h: f32) -> TypedStyle {
@@ -80,12 +61,14 @@ fn framed_box(w: f32, h: f32) -> TypedStyle {
 
 /// Image framing card of the Vector & media section.
 #[component]
-pub fn ImageFramingCard(handle: AppHandle) -> impl View {
+pub fn ImageFramingCard(handle: AppHandle) -> io::Result<impl View> {
     let pseudo = move || handle.read_state().pseudo_locale;
     let t = move |s: &'static str| move || copy(s, pseudo());
     let frame = LocalSignal::new(5u32);
+    let sheet = sheet()?;
+    let aligned = sheet.clone();
 
-    view! {
+    Ok(view! {
         DemoStage(test_id: "ks-image-framing-card", title: t("Image Framing")) {
             Text(
                 t("view_box picks the part of an image that is shown (CSS object-view-box); position aligns the fitted image (object-position)."),
@@ -94,7 +77,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
             Node(style: row().gap(16.0)) {
                 Image(
                     test_id: "ks-framing-sheet",
-                    src: move || sheet(),
+                    src: sheet.clone(),
                     alt: t("Sprite sheet"),
                     fit: ImageFit::Contain,
                     sampling: ImageSampling::Nearest,
@@ -102,7 +85,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 )
                 Image(
                     test_id: "ks-framing-sprite",
-                    src: move || sheet(),
+                    src: sheet.clone(),
                     alt: move || format!("Frame {}", frame.get() + 1),
                     fit: ImageFit::Contain,
                     sampling: ImageSampling::Nearest,
@@ -119,7 +102,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 }
                 Image(
                     test_id: "ks-framing-avatar",
-                    src: move || sheet(),
+                    src: sheet.clone(),
                     alt: t("Cropped avatar"),
                     fit: ImageFit::Cover,
                     sampling: ImageSampling::Nearest,
@@ -131,7 +114,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 for pos in [("left", ObjectPosition::LEFT), ("center", ObjectPosition::CENTER), ("right", ObjectPosition::RIGHT)] key |&(id, _)| id {
                     Image(
                         test_id: format!("ks-framing-pos-{}", pos.peek().0),
-                        src: move || sheet(),
+                        src: aligned.clone(),
                         alt: format!("Aligned {}", pos.peek().0),
                         fit: ImageFit::Contain,
                         sampling: ImageSampling::Nearest,
@@ -141,7 +124,7 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 }
                 Image(
                     test_id: "ks-framing-past",
-                    src: move || sheet(),
+                    src: sheet.clone(),
                     alt: t("View box wider than the image"),
                     fit: ImageFit::Contain,
                     sampling: ImageSampling::Nearest,
@@ -150,5 +133,5 @@ pub fn ImageFramingCard(handle: AppHandle) -> impl View {
                 )
             }
         }
-    }
+    })
 }

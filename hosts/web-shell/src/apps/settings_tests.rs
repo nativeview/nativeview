@@ -270,3 +270,287 @@ fn studio_keeps_seeded_accessibility_on_mount() {
     assert!(studio.traits().peek::<HighContrast>());
     assert!(studio.traits().peek::<ReducedMotion>());
 }
+
+#[cfg(feature = "app-kitchen-sink")]
+#[test]
+fn kitchen_sink_paints_host_polarity_contrast_and_keeps_user_choice() {
+    use nativeview_tables::tables::{ColorSchemeHint, Typography, Visual};
+
+    let mut session = super::kitchen_sink::descriptor().build_session(
+        SurfaceId::ROOT,
+        WebBackend::new(),
+        DESKTOP,
+    );
+    let colors = |s: &WebAppSession, expected: ColorSchemeHint| {
+        let store = s.store();
+        let visual = store.row::<Visual>(store.get_by_test_id("kitchen-sink-root").expect("root"));
+        assert_eq!(visual.color_scheme(), expected);
+        let title = store.get_by_test_id("ks-brand-title").expect("title");
+        (visual.background(), store.row::<Typography>(title).color())
+    };
+    let _ = session.seed_color_scheme(ColorScheme::Light);
+    session.render_initial().expect("first frame");
+    let light = colors(&session, ColorSchemeHint::Light);
+    assert!(light.0.r() > light.1.r());
+    assert!(
+        session
+            .set_color_scheme(ColorScheme::Dark)
+            .expect("dark")
+            .is_some()
+    );
+    let dark = colors(&session, ColorSchemeHint::Dark);
+    assert!(dark.0.r() < dark.1.r());
+    session
+        .set_color_scheme(ColorScheme::Light)
+        .expect("return to light");
+    assert_eq!(light, colors(&session, ColorSchemeHint::Light));
+    assert!(session.seed_high_contrast(true));
+    session.render_and_submit().expect("high contrast");
+    assert_ne!(light.1, colors(&session, ColorSchemeHint::Light).1);
+    let pin = |session: &mut WebAppSession, value: &str| {
+        let entries = [NvMapEntry::new("theme", NvValue::from_str(value))];
+        // SAFETY: the string and its entry are live throughout synchronous prop delivery.
+        assert!(session.set_props(unsafe { NvPropsRef::from_slice(&entries) }));
+        session.render_and_submit().expect("apply preference");
+    };
+    pin(&mut session, "dark");
+    colors(&session, ColorSchemeHint::Dark);
+    session.seed_high_contrast(false);
+    session.render_and_submit().expect("contrast while pinned");
+    assert_eq!(dark, colors(&session, ColorSchemeHint::Dark));
+    pin(&mut session, "auto");
+    assert_eq!(light, colors(&session, ColorSchemeHint::Light));
+}
+
+#[cfg(feature = "app-kitchen-sink")]
+#[test]
+fn kitchen_sink_native_appearance_updates_the_runtime() {
+    use nativeview_abi::ContrastLevel;
+    use nativeview_engine::NvApp;
+    use nativeview_example_kitchen_sink_app::KitchenSinkModule;
+    use nativeview_system_env::ThemeSnapshot;
+
+    let mut module = KitchenSinkModule::create(SurfaceId::ROOT);
+    assert_eq!(
+        module.runtime_app().traits().peek::<ColorScheme>(),
+        ColorScheme::Dark
+    );
+    assert!(module.set_color_scheme(ColorScheme::Light));
+    assert_eq!(
+        module.runtime_app().traits().peek::<ColorScheme>(),
+        ColorScheme::Light
+    );
+    let theme = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Dark),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        ..Default::default()
+    };
+    assert!(module.apply_os_theme(theme));
+    assert!(!module.apply_os_theme(theme));
+    let store = module.runtime_app().traits();
+    assert_eq!(store.peek::<ColorScheme>(), ColorScheme::Dark);
+    assert!(store.peek::<HighContrast>() && store.peek::<ReducedMotion>());
+}
+
+#[cfg(feature = "app-studio")]
+mod studio_env {
+    use super::*;
+    use nativeview_engine::NvApp;
+    use nativeview_interop::traits::{Locale, ScaleFactor, TextScale};
+    use nativeview_studio_workspace_app::StudioWorkspaceModule;
+    use nativeview_system_env::{EVENT_THEME_CHANGED, NV_MOD_SYSTEM_ENV_SERVICE_ID, ThemeSnapshot};
+
+    fn session() -> WebAppSession {
+        super::super::studio::descriptor().build_session(
+            SurfaceId::ROOT,
+            WebBackend::new(),
+            DESKTOP,
+        )
+    }
+
+    #[test]
+    fn repeated_direct_theme_reasserts_a_pin_after_a_media_query_change() {
+        let mut s = session();
+        s.render_initial().expect("mount");
+        for scheme in [ColorScheme::Light, ColorScheme::Dark] {
+            let theme = ThemeSnapshot {
+                color_scheme: Some(scheme),
+                ..Default::default()
+            };
+            let deliver = |s: &mut WebAppSession| {
+                s.dispatch_direct_event(
+                    NV_MOD_SYSTEM_ENV_SERVICE_ID,
+                    EVENT_THEME_CHANGED,
+                    nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED,
+                    &theme.to_repr_c_bytes(),
+                )
+                .expect("direct theme")
+            };
+            deliver(&mut s);
+            let opposite = if scheme == ColorScheme::Light {
+                ColorScheme::Dark
+            } else {
+                ColorScheme::Light
+            };
+            s.set_color_scheme(opposite).expect("OS changed");
+            s.seed_high_contrast(true);
+            s.seed_reduced_motion(true);
+            assert!(deliver(&mut s).is_some());
+            assert_eq!(traits(&s).peek::<ColorScheme>(), scheme);
+            assert!(!traits(&s).peek::<HighContrast>());
+            assert!(!traits(&s).peek::<ReducedMotion>());
+            assert!(deliver(&mut s).is_none());
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn browser_seeds_after_direct_binding_survive_mount() {
+        use crate::{WebAppSessionExt, WebHostServices};
+        use std::sync::Arc;
+        let mut s = session();
+        let host = WebHostServices::headless(
+            Arc::new(nativeview_clipboard_web::WebClipboard::default()),
+            Arc::new(nativeview_system_env_web::WebSystemEnv::with_initial(
+                ThemeSnapshot::default(),
+                Default::default(),
+            )),
+        );
+        s.bind_web_host_services(host);
+        s.seed_color_scheme(ColorScheme::Dark);
+        s.seed_high_contrast(true);
+        s.seed_reduced_motion(true);
+        s.render_initial().expect("mount after binding");
+        assert_eq!(traits(&s).peek::<ColorScheme>(), ColorScheme::Dark);
+        assert!(traits(&s).peek::<HighContrast>() && traits(&s).peek::<ReducedMotion>());
+    }
+
+    #[test]
+    fn light_preference_survives_live_snapshot_restore() {
+        let mut s = session();
+        s.render_initial().expect("mount");
+        let bytes = s.snapshot_state().expect("snapshot");
+        s.set_color_scheme(ColorScheme::Light).expect("light");
+        assert!(s.try_restore_state(&bytes));
+        s.render_and_submit().expect("remount");
+        assert_eq!(traits(&s).peek::<ColorScheme>(), ColorScheme::Light);
+    }
+
+    #[test]
+    fn native_light_preference_survives_mount() {
+        let mut module = StudioWorkspaceModule::create(SurfaceId::ROOT);
+        let _ = module.set_color_scheme(ColorScheme::Light);
+        module.render(FrameId(1));
+        assert_eq!(module.traits().peek::<ColorScheme>(), ColorScheme::Light);
+    }
+
+    #[test]
+    fn retained_theme_is_not_replayed_over_newer_browser_inputs_on_restore() {
+        let mut s = session();
+        let dark = ThemeSnapshot {
+            color_scheme: Some(ColorScheme::Dark),
+            ..Default::default()
+        };
+        s.app_mut().dispatch_direct_event(
+            NV_MOD_SYSTEM_ENV_SERVICE_ID,
+            EVENT_THEME_CHANGED,
+            nativeview_abi::NV_DIRECT_EVENT_FLAG_RETAINED,
+            &dark.to_repr_c_bytes(),
+        );
+        s.seed_color_scheme(ColorScheme::Light);
+        s.seed_reduced_motion(true);
+        s.render_initial().expect("mount");
+        assert_eq!(traits(&s).peek::<ColorScheme>(), ColorScheme::Light);
+        let state = s.snapshot_state().expect("snapshot");
+        assert!(s.try_restore_state(&state));
+        s.render_and_submit().expect("remount");
+        assert_eq!(traits(&s).peek::<ColorScheme>(), ColorScheme::Light);
+        assert!(traits(&s).peek::<ReducedMotion>());
+        assert!(
+            s.dispatch_direct_event(
+                NV_MOD_SYSTEM_ENV_SERVICE_ID,
+                EVENT_THEME_CHANGED,
+                0,
+                &[1, 2]
+            )
+            .expect("ignore malformed theme")
+            .is_none()
+        );
+        assert!(traits(&s).peek::<ReducedMotion>());
+    }
+
+    #[test]
+    fn shell_scheme_pin_leaves_contrast_and_motion_independent() {
+        use nativeview_abi::ContrastLevel;
+        use std::{cell::Cell, rc::Rc};
+        let mut s = session();
+        let settings = Rc::new(Cell::new((Some(ColorScheme::Light), None)));
+        s.app_mut().bind_appearance_override(Rc::clone(&settings));
+        s.seed_color_scheme(ColorScheme::Dark);
+        s.seed_high_contrast(true);
+        s.seed_reduced_motion(true);
+        s.render_initial().expect("pinned");
+        assert_eq!(traits(&s).peek::<ColorScheme>(), ColorScheme::Light);
+        assert!(traits(&s).peek::<HighContrast>() && traits(&s).peek::<ReducedMotion>());
+        settings.set((None, Some(ContrastLevel::High)));
+        assert!(s.seed_color_scheme(ColorScheme::Dark));
+        assert!(!s.seed_high_contrast(false));
+        settings.set((None, None));
+        assert!(s.seed_high_contrast(false));
+    }
+
+    #[test]
+    fn workspace_actions_leave_host_scale_and_locale_alone() {
+        let mut s = session();
+        s.render_initial().expect("mount");
+        let app = s.app().reactive_runtime().expect("runtime");
+        app.in_root_scope(|| {
+            app.traits().set::<ScaleFactor>(2.5);
+            app.traits().set::<TextScale>(1.75);
+            app.traits().set::<Locale>(Locale::new("ja-JP"));
+        });
+        s.resize_viewport(PHONE).expect("resize");
+        assert_eq!(traits(&s).peek::<ScaleFactor>(), 2.5);
+        assert_eq!(traits(&s).peek::<TextScale>(), 1.75);
+        assert_eq!(traits(&s).peek::<Locale>(), Locale::new("ja-JP"));
+    }
+}
+
+#[test]
+fn viewport_replay_goes_through_the_owner_on_first_commit() {
+    use nativeview_app::ReactiveRuntimeApp;
+    use nativeview_backend_web_runtime::{ReactiveWebApp, ReactiveWebOwner};
+    use nativeview_engine::RuntimeApp;
+    struct Owner(ReactiveRuntimeApp, nativeview_reactive::LocalSignal<u32>);
+    impl ReactiveWebOwner for Owner {
+        fn runtime(&self) -> &ReactiveRuntimeApp {
+            &self.0
+        }
+        fn runtime_mut(&mut self) -> &mut ReactiveRuntimeApp {
+            &mut self.0
+        }
+        fn input(&mut self, batch: nativeview_abi::ValidatedEvents<'_>) -> bool {
+            let handled = self.0.dispatch_events(batch);
+            if self.0.surface().is_mounted() && batch.iter().any(|e| e.is_viewport()) {
+                self.0.in_root_scope(|| self.1.set(1));
+                return true;
+            }
+            handled
+        }
+    }
+    let app = ReactiveRuntimeApp::from_view(SurfaceId::ROOT, || ());
+    let signal = app.in_root_scope(|| nativeview_reactive::LocalSignal::new(0));
+    let owner = ReactiveWebApp::new(Owner(app, signal), |_| {});
+    let mut session =
+        WebAppSession::with_app(SurfaceId::ROOT, Box::new(owner), WebBackend::new(), DESKTOP);
+    session.render_initial().expect("mount");
+    assert_eq!(
+        session
+            .app()
+            .reactive_runtime()
+            .expect("app")
+            .in_root_scope(|| signal.get()),
+        1
+    );
+}

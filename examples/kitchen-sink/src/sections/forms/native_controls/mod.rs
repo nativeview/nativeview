@@ -35,6 +35,7 @@ use self::time_stepper::{
 use crate::i18n_copy::copy;
 use crate::sections::{ui_secondary_style, ui_text_style, DemoStage};
 use crate::shell::AppHandle;
+use crate::state::use_reduced_motion;
 use crate::state::{LocalePreset, SHOWCASE_DATE};
 
 fn indeterminate_progress_animation() -> AnimationSpec {
@@ -130,7 +131,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                 )
                 Text(
                     move || {
-                        if handle.read_state().reduced_motion {
+                        if use_reduced_motion() {
                             copy("Reduced Motion active", pseudo.get())
                         } else {
                             copy("Synchronized live signals", pseudo.get())
@@ -354,7 +355,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                                 .label(move || Some(copy("Styled indeterminate progress", pseudo.get()))),
                             style: move || {
                                 let theme = use_theme();
-                                let reduced = handle.read_state().reduced_motion;
+                                let reduced = use_reduced_motion();
                                 TypedStyle::new()
                                     .width_pct(100.0)
                                     .height_px(10.0)
@@ -373,7 +374,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                             Node(
                                 test_id: "ks-styled-progress-indeterminate-bar",
                                 animate: move || {
-                                    if handle.read_state().reduced_motion {
+                                    if use_reduced_motion() {
                                         Animations::new(Vec::<AnimationSpec>::new())
                                     } else {
                                         Animations::new([indeterminate_progress_animation()])
@@ -381,7 +382,7 @@ pub fn NativeControlsCard(handle: AppHandle, pseudo: Prop<bool>) -> impl View {
                                 },
                                 style: move || {
                                     let theme = use_theme();
-                                    let reduced = handle.read_state().reduced_motion;
+                                    let reduced = use_reduced_motion();
                                     TypedStyle::new()
                                         .width_pct(35.0)
                                         .height_pct(100.0)

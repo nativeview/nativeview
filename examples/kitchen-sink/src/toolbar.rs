@@ -123,9 +123,9 @@ pub(crate) fn KitchenSinkToolbar(
                             let theme = use_theme();
                             TypedStyle::new()
                                 .flex_shrink(0.0)
-                                .height_px(22.0)
+                                .min_height_px(22.0)
                                 .min_width_px(22.0)
-                                .padding_xy(5.0, 0.0)
+                                .padding_xy(5.0, 2.0)
                                 .align_items(FlexAlign::Center)
                                 .justify_content(FlexJustify::Center)
                                 .radius(theme.radius.sm)
@@ -212,6 +212,7 @@ pub(crate) fn KitchenSinkToolbar(
                             let grp = handle.with_state(|st| st.active_section.group().label());
                             copy(grp, pseudo_memo.get())
                         },
+                        class: "min-w-0 shrink truncate",
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()
@@ -228,6 +229,7 @@ pub(crate) fn KitchenSinkToolbar(
                             let sec = handle.with_state(|st| st.active_section.short_label());
                             copy(sec, pseudo_memo.get())
                         },
+                        class: "min-w-0 shrink truncate",
                         style: move || {
                             let theme = use_theme();
                             TypedStyle::new()
@@ -239,14 +241,17 @@ pub(crate) fn KitchenSinkToolbar(
                 }
             }
 
-            // Give the filter the remaining space up to its preferred width. Reserve
-            // two fifths for the controls when a larger text scale forces the title to elide.
+            // On narrow screens the filter can shrink, keeping space for the title
+            // and the icon. With breadcrumbs, size the controls to their content.
             Node(
-                class: "flex-row items-center justify-end gap-2 flex-1",
-                style: TypedStyle::new().min_width_pct(40.0),
+                class: "flex-row items-center justify-end gap-2 min-w-0 shrink",
+                style: TypedStyle::new().at(
+                    MediaQuery::max_width(639),
+                    RowPatch::new().flex(1.0).min_width_pct(40.0),
+                ),
             ) {
                 Node(
-                    class: "flex-1 min-w-0",
+                    class: "min-w-0",
                     style: move || {
                         let theme = use_theme();
                         let w = if theme.text_scale >= 1.5 {
@@ -255,15 +260,15 @@ pub(crate) fn KitchenSinkToolbar(
                             176.0
                         };
                         TypedStyle::new()
-                            .max_width_px(w)
-                            .at(MediaQuery::max_width(639), RowPatch::new().max_width_px(124.0))
+                            .width_px(w)
+                            .at(MediaQuery::max_width(639), RowPatch::new().flex(1.0).max_width_px(124.0))
                     },
                 ) {
                     Input(
                         test_id: "ks-search-input",
                         accessibility_label: "Filter gallery components",
                         slots: InputSlots {
-                            field: tw!("h-7 min-h-0 px-2 py-0.5 text-sm"),
+                            field: tw!("min-h-7 px-2 py-0.5 text-sm text-ellipsis"),
                             ..Default::default()
                         },
                         value: move || search_query.get(),

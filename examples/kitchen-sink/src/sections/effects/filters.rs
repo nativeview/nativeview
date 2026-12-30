@@ -17,15 +17,15 @@ use crate::sections::animation_card::row;
 use crate::sections::DemoStage;
 use crate::shell::AppHandle;
 
-/// One chip: its label and the function it turns on (its identity value when off).
-const CHIPS: [(&str, Filter, Filter); 7] = [
-    ("Blur", Filter::Blur(0.0), Filter::Blur(8.0)),
-    ("Saturation", Filter::Saturate(1.0), Filter::Saturate(3.0)),
-    ("Hue", Filter::HueRotate(0.0), Filter::HueRotate(180.0)),
-    ("Contrast", Filter::Contrast(1.0), Filter::Contrast(1.8)),
-    ("Brightness", Filter::Brightness(1.0), Filter::Brightness(1.6)),
-    ("Invert", Filter::Invert(0.0), Filter::Invert(1.0)),
-    ("Motion", Filter::DirectionalBlur { angle: 90.0, blur: 0.0 }, Filter::DirectionalBlur { angle: 90.0, blur: 6.0 }),
+/// One chip: its id, its label and the function it turns on (its identity value when off).
+const CHIPS: [(&str, &str, Filter, Filter); 7] = [
+    ("blur", "Blur", Filter::Blur(0.0), Filter::Blur(8.0)),
+    ("saturation", "Saturation", Filter::Saturate(1.0), Filter::Saturate(3.0)),
+    ("hue", "Hue", Filter::HueRotate(0.0), Filter::HueRotate(180.0)),
+    ("contrast", "Contrast", Filter::Contrast(1.0), Filter::Contrast(1.8)),
+    ("brightness", "Brightness", Filter::Brightness(1.0), Filter::Brightness(1.6)),
+    ("invert", "Invert", Filter::Invert(0.0), Filter::Invert(1.0)),
+    ("motion", "Motion", Filter::DirectionalBlur { angle: 90.0, blur: 0.0 }, Filter::DirectionalBlur { angle: 90.0, blur: 6.0 }),
 ];
 const TILE: f32 = 132.0;
 /// The artwork's hues: the theme's accent presets, so every function has vivid color to act on.
@@ -41,7 +41,7 @@ fn list_of(on: u8) -> FilterList {
     CHIPS
         .iter()
         .enumerate()
-        .map(|(i, &(_, off, active))| if on & (1 << i) != 0 { active } else { off })
+        .map(|(i, &(.., off, active))| if on & (1 << i) != 0 { active } else { off })
         .collect()
 }
 
@@ -57,10 +57,10 @@ fn chip_buttons(on: LocalSignal<u8>, pseudo: impl Fn() -> bool + Copy + 'static)
         }
     });
     core::iter::once(none)
-        .chain(CHIPS.iter().enumerate().map(|(i, &(name, ..))| {
+        .chain(CHIPS.iter().enumerate().map(|(i, &(id, name, ..))| {
             AnyView::new(view! {
                 Button(
-                    test_id: format!("ks-filter-{}", name.to_ascii_lowercase()),
+                    test_id: format!("ks-filter-{id}"),
                     variant: move || if on.get() & (1 << i) != 0 { ButtonVariant::Primary } else { ButtonVariant::Secondary },
                     size: ButtonSize::Sm,
                     on_press: move |()| on.set(on.peek() ^ (1 << i)),

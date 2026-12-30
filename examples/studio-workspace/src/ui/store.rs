@@ -23,7 +23,7 @@ use crate::state::{
     ActiveView, BoardFilter, ChatMessage, DocBlockKind, Shared, Stream100kState, StudioConfig,
     SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
-use crate::traits::{StudioCompactModeTrait, ThemeSync, sync_reactive_trait_store};
+use crate::traits::{ModuleEnvironment, StudioCompactModeTrait, publish_host_traits, sync_workspace_traits};
 
 /// The authoritative workspace state shared with `StudioWorkspaceModule`.
 pub type SharedWorkspace = Arc<Mutex<WorkspaceState>>;
@@ -300,23 +300,20 @@ impl WorkbenchDomain {
 }
 
 impl StudioStore {
-    /// Creates the store and provides it at the surface's root scope (to every view, and to the
-    /// owning module via [`Self::from_root`]): syncs the host's live appearance/locale first
-    /// (authoritative from frame one) and reuses `ReactiveRuntimeApp`'s root [`ReactiveTraitStore`]
-    /// when present so host `SERVICE_WINDOW` insets (`KeyboardInsets`, `SafeAreaInsets`) flow
-    /// unshadowed into mounted Studio components.
+    /// Reuse the live surface traits. A module has already installed the host
+    /// defaults before any browser seeds, including on a restored surface.
     pub fn mount(backing: SharedWorkspace, services: Arc<StudioHostServices>) -> Self {
-        let direct_host = nativeview_app::try_use_direct_host();
+        let standalone = try_use_context::<ModuleEnvironment>().is_none();
         let (traits, owns_traits) = {
             let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
-            guard.sync_system_env(direct_host.as_ref(), &services);
+            if standalone {
+                guard.sync_system_env(nativeview_app::try_use_direct_host().as_ref(), &services);
+            }
             if let Some(root_traits) = use_trait_store() {
-                let theme = if direct_host.as_ref().is_some_and(|host| host.is_bound()) {
-                    ThemeSync::Bound
-                } else {
-                    ThemeSync::Fallback
-                };
-                let _ = sync_reactive_trait_store(&root_traits, &guard.current, &guard.system_env, theme);
+                if standalone {
+                    publish_host_traits(&root_traits, guard.trait_store(), true, true);
+                }
+                sync_workspace_traits(&root_traits, &guard.current);
                 root_traits.set::<StudioCompactModeTrait>(false);
                 (root_traits, false)
             } else {
@@ -344,10 +341,9 @@ impl StudioStore {
     pub fn update_masked<R>(&self, f: impl FnOnce(&mut WorkspaceState) -> R) -> (R, DomainMask) {
         let backing = self.backing.with(Arc::clone);
         let mut guard = backing.lock().unwrap_or_else(|e| e.into_inner());
-        let theme = ThemeSync::Update(guard.system_env.theme);
         let out = f(&mut guard);
         self.traits.with(|tr| {
-            let _ = sync_reactive_trait_store(tr, &guard.current, &guard.system_env, theme);
+            sync_workspace_traits(tr, &guard.current);
         });
         let mask = self.publish(&guard);
         (out, mask)

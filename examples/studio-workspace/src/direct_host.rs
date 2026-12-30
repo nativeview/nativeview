@@ -318,7 +318,6 @@ pub fn secure_store_delete(
 pub(crate) struct DirectEventOutcome {
     pub mutated: bool,
     pub host_effect: Option<PaletteHostEffect>,
-    pub updated_theme: Option<ThemeSnapshot>,
     pub haptic_select: bool,
 }
 
@@ -338,6 +337,18 @@ pub(crate) fn apply_launch_url(state: &mut WorkspaceState, url: &str) -> bool {
     state.navigate_uri(url)
 }
 
+/// Decode exactly the domain supplied by this event. A malformed payload
+/// must not overwrite live traits with the previous service snapshot.
+pub(crate) fn decode_environment(event_id: u32, payload: &[u8]) -> Option<crate::HostEventSyncReport> {
+    let mut report = crate::HostEventSyncReport::default();
+    match event_id {
+        EVENT_THEME_CHANGED => report.updated_theme = Some(decode_system_env_theme_changed(payload).ok()?.snapshot.into()),
+        EVENT_LOCALE_CHANGED => report.updated_locale = Some(decode_system_env_locale_changed(payload).ok()?.locale),
+        _ => return None,
+    }
+    Some(report)
+}
+
 pub(crate) fn apply_direct_event_to_state(
     state: &mut WorkspaceState,
     host: Option<&DirectHostHandle>,
@@ -347,23 +358,7 @@ pub(crate) fn apply_direct_event_to_state(
     payload: &[u8],
 ) -> DirectEventOutcome {
     let mut out = DirectEventOutcome::default();
-    if service_id == NV_MOD_SYSTEM_ENV_SERVICE_ID {
-        if event_id == EVENT_THEME_CHANGED
-            && let Ok(ev) = decode_system_env_theme_changed(payload)
-        {
-            let theme = ThemeSnapshot::from(ev.snapshot);
-            let mut next = state.system_env.clone();
-            next.theme = theme;
-            out.mutated = state.apply_system_env(next);
-            out.updated_theme = Some(theme);
-        } else if event_id == EVENT_LOCALE_CHANGED
-            && let Ok(ev) = decode_system_env_locale_changed(payload)
-        {
-            let mut next = state.system_env.clone();
-            next.locale = ev.locale;
-            out.mutated = state.apply_system_env(next);
-        }
-    } else if service_id == NV_MOD_DESKTOP_MENU_SERVICE_ID
+    if service_id == NV_MOD_DESKTOP_MENU_SERVICE_ID
         && event_id == EVENT_MENU_ACTION
         && let Some(DesktopMenuEvent::MenuAction { item_id, .. }) =
             DesktopMenuEvent::read_direct(event_id, payload)
@@ -482,9 +477,19 @@ pub(crate) fn StudioDirectHostBridge() -> impl View {
         }
     };
 
+    // Module sessions consume environment events even before mount. Only
+    // standalone views subscribe here, avoiding stale retained replay on restore.
+    if nativeview_reactive::try_use_context::<crate::traits::ModuleEnvironment>().is_none() {
+        for event in [EVENT_THEME_CHANGED, EVENT_LOCALE_CHANGED] {
+            use_direct_event(NV_MOD_SYSTEM_ENV_SERVICE_ID, event, move |payload| {
+                if let Some(report) = decode_environment(event, payload) {
+                    store.update(|state| report.apply_to(state, &store.traits()));
+                }
+            });
+        }
+    }
+
     for (svc, ev_id) in [
-        (NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_THEME_CHANGED),
-        (NV_MOD_SYSTEM_ENV_SERVICE_ID, EVENT_LOCALE_CHANGED),
         (NV_MOD_DESKTOP_MENU_SERVICE_ID, EVENT_MENU_ACTION),
         (NV_MOD_LINKING_SERVICE_ID, EVENT_URL_RECEIVED),
     ] {

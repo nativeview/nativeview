@@ -20,6 +20,7 @@ use nativeview_view::{component, view, AnyView, AriaProps, Show, View};
 use crate::i18n_copy::copy;
 use crate::sections::{ui_muted_style, DemoStage};
 use crate::shell::AppHandle;
+use crate::state::use_reduced_motion;
 
 const TABS: [&str; 3] = ["Inbox", "Drafts", "Sent"];
 const TAB_W: f32 = 84.0;
@@ -127,7 +128,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
     let settle_heights = heights.clone();
     let stop_timeline = std::rc::Rc::clone(&timeline);
     create_effect(move || {
-        if handle.read_state().reduced_motion {
+        if use_reduced_motion() {
             stop_timeline.stop();
             puck.cancel();
             for h in &settle_heights {
@@ -148,7 +149,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
             Node(style: row().justify_content(FlexJustify::SpaceBetween)) {
                 Text(
                     move || {
-                        if handle.read_state().reduced_motion {
+                        if use_reduced_motion() {
                             copy("Reduced Motion ON: continuous spin/pulse stopped; transitions snap cleanly.", pseudo())
                         } else {
                             copy("Presence enter/exit, shared-element tab pill, keyframes, and staggered Timeline.", pseudo())
@@ -158,14 +159,14 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                 )
                 Badge(
                     label: move || {
-                        if handle.read_state().reduced_motion {
+                        if use_reduced_motion() {
                             "Reduced Motion"
                         } else {
                             "nativeview-motion"
                         }
                     },
                     variant: move || {
-                        if handle.read_state().reduced_motion {
+                        if use_reduced_motion() {
                             BadgeVariant::Warning
                         } else {
                             BadgeVariant::Accent
@@ -238,7 +239,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                     test_id: "ks-anim-spin",
                     style: move || TypedStyle::new().width_px(28.0).height_px(28.0).radius(6.0).bg(use_theme().status.accent.solid),
                     animate: move || {
-                        if handle.read_state().reduced_motion {
+                        if use_reduced_motion() {
                             Animations::new(Vec::<AnimationSpec>::new())
                         } else {
                             Animations::new([AnimationSpec::spin()])
@@ -249,7 +250,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                     test_id: "ks-anim-pulse",
                     style: move || TypedStyle::new().width_px(28.0).height_px(28.0).radius(14.0).bg(use_theme().status.success.solid),
                     animate: move || {
-                        if handle.read_state().reduced_motion {
+                        if use_reduced_motion() {
                             Animations::new(Vec::<AnimationSpec>::new())
                         } else {
                             Animations::new([AnimationSpec::pulse()])
@@ -275,7 +276,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                     size: ButtonSize::Sm,
                     on_press: move |()| {
                         let to = if puck.get() > 0.0 { 0.0 } else { TRAVEL * 2.0 };
-                        if handle.peek_state().reduced_motion {
+                        if use_reduced_motion() {
                             puck.set(to);
                         } else {
                             puck.animate(with_spring(to, SpringSpec::bouncy()));
@@ -289,7 +290,7 @@ pub fn AnimationCard(handle: AppHandle) -> impl View {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     on_press: move |()| {
-                        if handle.peek_state().reduced_motion {
+                        if use_reduced_motion() {
                             let next = !bars_elevated.peek();
                             bars_elevated.set(next);
                             for (i, h) in snap_heights.iter().enumerate() {

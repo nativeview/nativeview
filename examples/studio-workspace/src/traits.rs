@@ -152,51 +152,42 @@ pub fn build_studio_trait_store(
     store
 }
 
-/// A live host may already have seeded the root before mount. Only use fallback
-/// preferences for untouched slots. Once mounted, edits to unrelated workspace
-/// state must leave the browser's more recent preferences alone.
-pub(crate) enum ThemeSync {
-    Fallback,
-    Bound,
-    Update(ThemeSnapshot),
-}
+/// A module publishes its host environment at construction, binding, and event
+/// delivery. Standalone views without a module need to do this themselves.
+#[derive(Clone, Copy)]
+pub(crate) struct ModuleEnvironment;
 
-impl ThemeSync {
-    fn sync<K: TraitKey>(
-        &self,
-        store: &ReactiveTraitStore,
-        next: &ThemeSnapshot,
-        read: impl Fn(&ThemeSnapshot) -> K::Value,
-    ) {
-        let value = read(next);
-        let write = match self {
-            Self::Fallback => store.revision::<K>() == 0,
-            Self::Bound => true,
-            Self::Update(previous) => read(previous) != value,
-        };
-        if write {
-            store.set::<K>(value);
-        }
+/// Publish only the domains supplied by this host update. Even a repeated system
+/// snapshot can supersede an intervening browser update to the live traits.
+pub(crate) fn publish_host_traits(
+    live: &ReactiveTraitStore,
+    source: &TraitStore,
+    theme: bool,
+    locale: bool,
+) -> bool {
+    let mut changed = false;
+    if theme {
+        changed |= live.set::<ColorScheme>(source.get::<ColorScheme>());
+        changed |= live.set::<HighContrast>(source.get::<HighContrast>());
+        changed |= live.set::<ReducedMotion>(source.get::<ReducedMotion>());
+        changed |= live.set::<ScaleFactor>(source.get::<ScaleFactor>());
+        changed |= live.set::<TextScale>(source.get::<TextScale>());
     }
+    if locale {
+        changed |= live.set::<Locale>(source.get::<Locale>());
+    }
+    changed
 }
 
-/// Synchronizes workspace traits and changed host preferences.
-pub(crate) fn sync_reactive_trait_store(
+/// Workspace edits own layout and Studio tokens. They never replay host preferences.
+pub(crate) fn sync_workspace_traits(
     reactive: &ReactiveTraitStore,
     snapshot: &WorkspaceSnapshot,
-    system_env: &StudioSystemEnv,
-    theme: ThemeSync,
 ) -> ViewportChangeMask {
     let mask = reactive.update_viewport(
         snapshot.viewport_width as f32,
         snapshot.viewport_height as f32,
     );
-    theme.sync::<ColorScheme>(reactive, &system_env.theme, |t| sdk_color_scheme_to_trait(t.color_scheme));
-    theme.sync::<HighContrast>(reactive, &system_env.theme, |t| t.contrast == ContrastLevel::High);
-    theme.sync::<ReducedMotion>(reactive, &system_env.theme, |t| t.reduced_motion);
-    reactive.set::<ScaleFactor>(system_env.theme.scale_factor().max(0.5));
-    reactive.set::<TextScale>(TextScale::sanitize(system_env.theme.font_scale()));
-    reactive.set::<Locale>(sdk_locale_to_trait(&system_env.locale));
     reactive.set::<UiDensity>(studio_density_to_trait(snapshot.studio.density));
     reactive.set::<StudioAccentTrait>(snapshot.studio.accent);
     mask

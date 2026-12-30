@@ -5,7 +5,7 @@ use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use nativeview_abi::{ColorScheme, ContrastLevel, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
+use nativeview_abi::{ColorScheme, NvMapEntry, NvPropsRef, NvStrSlice, NvValue, SurfaceId};
 use nativeview_backend_web::WebBackend;
 #[cfg(feature = "ssr")]
 use nativeview_backend_web_runtime::SsrRenderResult;
@@ -30,7 +30,7 @@ use crate::registry::{find_app, registered_apps_json, AttachTvExtensionFn, WebTv
 #[cfg(not(feature = "host-hybrid-web"))]
 use crate::wasm_appearance::install_standalone_theme_watcher;
 use crate::wasm_appearance::{
-    dispatch_appearance, live_theme, subscribe_host_theme_channel, HostThemeOverride,
+    dispatch_appearance, live_theme, resolve_theme, subscribe_host_theme_channel, HostThemeOverride,
 };
 
 #[cfg(feature = "inspector")]
@@ -244,9 +244,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     on_live_mount: Option<crate::registry::LiveMountFn>,
     initial_props: Vec<(String, String)>,
 ) -> Result<WebAppController, JsValue> {
-    let pinned_theme = pinned_theme_from_props(&initial_props);
-    let host_theme_override: HostThemeOverride =
-        Rc::new(Cell::new(pinned_theme.map(|scheme| (Some(scheme), ContrastLevel::Standard))));
+    let host_theme_override: HostThemeOverride = Rc::new(Cell::new((pinned_theme_from_props(&initial_props), None)));
     #[cfg(feature = "host-hybrid-web")]
     let web_host = WebHostServices::new_for_surface(nativeview_abi::SurfaceToken::new(
         surface_id,
@@ -261,9 +259,11 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     let tv_slot: Rc<RefCell<Option<Rc<dyn WebTvExtension>>>> = Rc::default();
 
     let pre_boot_props = initial_props.clone();
+    let pre_boot_appearance = Rc::clone(&host_theme_override);
     #[cfg(feature = "host-hybrid-web")]
     let web_host_pre = std::sync::Arc::clone(&web_host);
     let on_pre_boot_session = Box::new(move |session: &mut WebAppSession, should_hydrate: bool| {
+        session.app_mut().bind_appearance_override(pre_boot_appearance);
         #[cfg(feature = "inspector")]
         session.set_on_unbind(Some(Box::new(|b: &mut WebBackend| b.set_inspector_flags(InspectorFlags::NONE))));
         #[cfg(feature = "host-hybrid-web")]
@@ -288,6 +288,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
     #[cfg(feature = "host-hybrid-web")]
     let wh_b = std::sync::Arc::clone(&web_host);
     let env_boot = std::sync::Arc::clone(&system_env);
+    let boot_appearance = Rc::clone(&host_theme_override);
     let on_boot_ready = Box::new(move |guard: &mut WebAppSession, _window: &web_sys::Window, should_hydrate: bool| {
         #[cfg(feature = "host-hybrid-web")]
         if should_hydrate && guard.bind_web_host_services(std::sync::Arc::clone(&wh_b)) {
@@ -296,11 +297,7 @@ pub(crate) fn start_shell_surface<F: FnOnce(SurfaceId, WebBackend, Viewport) -> 
         if should_hydrate && apply_props_to_session(guard, &initial_props) {
             guard.render_and_submit().map_err(|e| JsValue::from_str(&format!("post-hydration set_props render failed: {e}")))?;
         }
-        let mut theme = live_theme(&env_boot);
-        if let Some(scheme) = pinned_theme {
-            theme.color_scheme = Some(scheme);
-        }
-        dispatch_appearance(guard, theme);
+        dispatch_appearance(guard, resolve_theme(&boot_appearance, live_theme(&env_boot)));
         #[cfg(feature = "host-splash")]
         {
             let _ = nativeview_splash_web::notify_first_frame();

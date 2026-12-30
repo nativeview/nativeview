@@ -3,7 +3,7 @@
 
 use nativeview_desktop_menu::DesktopMenuCapabilities;
 use nativeview_i18n::CalendarDate;
-use nativeview_ui::{Appearance, DateRange, PlatformLook, ThemeMode};
+use nativeview_ui::{DateRange, PlatformLook, ThemeMode};
 
 use super::{
     AccentPreset, ChromeMode, DensityPreset, GallerySection, KitchenSinkState, LocalePreset,
@@ -200,7 +200,6 @@ pub fn decode_kitchen_sink_state(bytes: &[u8]) -> Option<KitchenSinkState> {
     Some(KitchenSinkState {
         active_section,
         theme_mode,
-        os: Appearance::DARK,
         chrome_mode: ChromeMode::Full,
         presentation: nativeview_ui::PresentationPresetKey::Adaptive,
         platform_look,

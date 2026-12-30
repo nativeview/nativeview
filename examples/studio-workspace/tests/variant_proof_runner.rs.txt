@@ -8,8 +8,23 @@ use nativeview_abi::{ColorRgba, FrameId, NodeId, SurfaceId};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::inspect::{InspectValue, read_node_tables};
-use nativeview_store::{NodeStore, NvTable, ResourceId, ResourceStore};
+use nativeview_store::{NodeStore, NvTable, ResourceId, ResourceStore, RowPatch, RowPatchView};
 use nativeview_tables::StyleRules;
+
+/// Follow only typed resource operations. A scalar word can equal a store slot number.
+fn dump_patch(out: &mut String, store: &ResourceStore, ids: &mut BTreeMap<ResourceId, usize>, patch: RowPatchView<'_>) {
+    for table in patch.tables() {
+        let _ = write!(out, " table={:?}", table.key());
+        for op in table.ops() {
+            if op.is_resource() {
+                let _ = write!(out, " word={} ", op.word());
+                dump_resource(out, store, ids, ResourceId(op.set_bits()));
+            } else {
+                let _ = write!(out, " {op:?}");
+            }
+        }
+    }
+}
 
 /// Resource slots are local to a store. Number references in traversal order, recording
 /// the complete value on first use and an alias on later uses, so sharing is checked too.
@@ -28,23 +43,13 @@ fn dump_resource(out: &mut String, store: &ResourceStore, ids: &mut BTreeMap<Res
     let payload = store.payload_bytes(id).expect("live resource payload");
     let _ = write!(out, "Resource#{index}({kind:?} ");
     if let Some(rules) = store.get::<StyleRules>(id) {
-        // Only typed resource operations contain IDs. Scalar words can happen to
-        // equal a slot number and must remain byte-exact.
         let _ = write!(out, "{:?}", rules.summary_mask());
         for rule in rules.iter() {
             let _ = write!(out, " rule={:?}", rule.predicate);
-            for table in rule.patch.tables() {
-                let _ = write!(out, " table={:?}", table.key());
-                for op in table.ops() {
-                    if op.is_resource() {
-                        let _ = write!(out, " word={} ", op.word());
-                        dump_resource(out, store, ids, ResourceId(op.set_bits()));
-                    } else {
-                        let _ = write!(out, " {op:?}");
-                    }
-                }
-            }
+            dump_patch(out, store, ids, rule.patch);
         }
+    } else if let Some(patch) = store.get::<RowPatch>(id) {
+        dump_patch(out, store, ids, patch);
     } else {
         let _ = write!(out, "{payload:?}");
         for &child in store.children_of(id) {

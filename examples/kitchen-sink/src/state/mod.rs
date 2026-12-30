@@ -11,7 +11,7 @@ use nativeview_desktop_menu::DesktopMenuCapabilities;
 use nativeview_i18n::CalendarDate;
 use nativeview_tables::LayoutDirection;
 use nativeview_ui::{
-    Appearance, DateRange, PlatformLook, PresentationPresetKey, Skin, Theme, ThemeConfig,
+    DateRange, PlatformLook, PresentationPresetKey, Skin, Theme, ThemeConfig, use_system_appearance,
 };
 
 pub use codec::{
@@ -35,8 +35,6 @@ pub const SHOWCASE_DATE: CalendarDate = CalendarDate { year: 2026, month: 11, da
 pub struct KitchenSinkState {
     pub active_section: GallerySection,
     pub theme_mode: ThemeMode,
-    /// Host OS appearance (runtime environment, not persisted), followed by [`ThemeMode::System`].
-    pub os: Appearance,
     /// Shell chrome visibility (`Full` vs `Minimal` stage-only mode, runtime/bootstrap state).
     pub chrome_mode: ChromeMode,
     /// Control presentation policy for the whole gallery (`NV_PRESENTATION` / `presentation`
@@ -52,6 +50,7 @@ pub struct KitchenSinkState {
     pub density: DensityPreset,
     pub locale: LocalePreset,
     pub pseudo_locale: bool,
+    /// The workbench can force reduced motion on top of the host preference.
     pub reduced_motion: bool,
     pub counter: i32,
     pub checkbox_terms: bool,
@@ -81,7 +80,6 @@ impl Default for KitchenSinkState {
         Self {
             active_section: GallerySection::Overview,
             theme_mode: ThemeMode::System,
-            os: Appearance::DARK,
             chrome_mode: ChromeMode::Full,
             presentation: PresentationPresetKey::Adaptive,
             platform_look: PlatformLook::Auto,
@@ -205,18 +203,23 @@ impl KitchenSinkState {
             accent: self.accent.accent(),
             ..ThemeConfig::new(Skin::Precision)
         }
-        .resolve(self.os);
+        .resolve(use_system_appearance());
         if self.platform_look != PlatformLook::Auto {
             theme = theme.with_platform_look(self.platform_look);
             if let Some(accent) = self.accent.accent() {
                 theme = theme.with_accent(accent);
             }
         }
-        if self.reduced_motion {
+        if self.reduced_motion || use_reduced_motion() {
             theme.motion = theme.motion.reduced();
         }
         theme
     }
+}
+
+/// The effective preference includes the gallery's local trait override.
+pub(crate) fn use_reduced_motion() -> bool {
+    nativeview_interop::traits::use_trait::<nativeview_interop::traits::ReducedMotion>()
 }
 
 /// Shared synchronized store bridging `KitchenSinkModule` and the `KitchenSinkApp` view tree.

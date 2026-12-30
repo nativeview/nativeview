@@ -21,6 +21,7 @@ use nativeview_view::{component, view, View};
 use crate::i18n_copy::copy;
 use crate::sections::{responsive_two_col, responsive_two_col_cell, DemoStage};
 use crate::shell::AppHandle;
+use crate::state::use_reduced_motion;
 
 fn phase_label(phase: AngularDragPhase) -> &'static str {
     match phase {
@@ -52,7 +53,7 @@ pub fn AngularDragCard(handle: AppHandle) -> impl View {
     let effective_reduced = move || {
         local_reduced_override
             .get()
-            .unwrap_or_else(|| handle.read_state().reduced_motion)
+            .unwrap_or_else(use_reduced_motion)
     };
     let pseudo = move || handle.read_state().pseudo_locale;
 
