@@ -21,6 +21,7 @@ web = [
     "dep:nativeview-backend-web",
     "dep:nativeview-backend-web-runtime",
     "dep:nativeview-gestures-web",
+    "dep:nativeview-image-web",
     "dep:nativeview-motion-web",
     "dep:wasm-bindgen",
     "dep:web-sys",
@@ -35,19 +36,24 @@ nativeview-reactive = { path = "../../../core/reactive" }
 nativeview-store = { path = "../../../core/store" }
 nativeview-style = { path = "../../../core/style", features = ["macros"] }
 nativeview-tables = { path = "../../../core/tables" }
-nativeview-ui = { path = "../../../framework/ui" }
+nativeview-ui = { path = "../../../framework/ui", features = ["image"] }
 nativeview-view = { path = "../../../core/view", features = ["macros"] }
 
 nativeview-backend-web = { path = "../../../backends/web", optional = true }
 nativeview-backend-web-runtime = { path = "../../../backends/web-runtime", optional = true }
 nativeview-gestures-web = { path = "../../gestures/web", optional = true }
+nativeview-image-web = { path = "../../image/web", optional = true }
 nativeview-motion-web = { path = "../web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = ["CssStyleDeclaration", "Document", "Element", "HtmlElement", "MediaQueryList", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nativeview-image-skia = { path = "../../image/skia" }
 nativeview-backend-skia = { path = "../../../backends/skia" }
 nativeview-backend-skia-desktop = { path = "../../../backends/skia-desktop" }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nativeview-storage = { path = "../../storage" }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 js-sys = "0.3.80"

@@ -319,6 +319,11 @@ pub(crate) fn buzzing_headline(count: u32) -> String {
     }
 }
 
+fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
+    let (h, n) = (haystack.as_bytes(), needle.as_bytes());
+    n.is_empty() || h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
+}
+
 pub(crate) fn topic_matches(topic: &TopicEntry, focused_person: Option<usize>, query: &str) -> bool {
     if let Some(person_idx) = focused_person
         && topic.person_idx != person_idx
@@ -329,10 +334,9 @@ pub(crate) fn topic_matches(topic: &TopicEntry, focused_person: Option<usize>, q
     if q.is_empty() {
         return true;
     }
-    let q_lower = q.to_ascii_lowercase();
-    topic.title.to_ascii_lowercase().contains(&q_lower)
-        || topic.sender.to_ascii_lowercase().contains(&q_lower)
-        || topic.preview.to_ascii_lowercase().contains(&q_lower)
+    contains_ignore_ascii_case(topic.title, q)
+        || contains_ignore_ascii_case(topic.sender, q)
+        || contains_ignore_ascii_case(topic.preview, q)
 }
 
 pub(crate) fn portrait_picture(idx: usize) -> SvgPicture {

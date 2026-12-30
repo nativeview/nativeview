@@ -5,7 +5,9 @@ use std::{cell::RefCell, rc::Rc};
 use nativeview_abi::hash::HashMap;
 
 /// Namespaces a stable app-defined surface identifier for persistent storage.
-/// Use the result as a byte key with `KvStore::get_ref` and `KvStore::put`.
+/// With `nativeview-storage`, pass `db.into_counter_store(visit_key)` to
+/// `VisitDecayContext::new` to persist visits across launches without a module
+/// dependency. The adapter owns the WAL and performs I/O only on open edges.
 pub fn visit_key(surface: &str) -> String {
     format!("nv.motion.visits.{surface}")
 }

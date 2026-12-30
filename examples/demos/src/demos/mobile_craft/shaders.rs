@@ -135,7 +135,7 @@ mod tests {
             RippleCardShader::SPIRV.is_some_and(|w| !w.is_empty()),
             "missing SPIR-V target"
         );
-        assert!(RippleCardShader::STD140_SIZE_BYTES >= 32);
+        const { assert!(RippleCardShader::STD140_SIZE_BYTES >= 32); }
     }
 
     #[test]

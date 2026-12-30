@@ -374,7 +374,7 @@ pub const DEMOS: &[DemoSpec] = &[
         slug: "motion-catalog",
         route: "/demos/motion-catalog",
         title: "Motion Catalog",
-        tagline: "Interactive studio board of spring-driven micro-interactions spanning charts, dials, media, controls, and playful pills.",
+        tagline: "Drag a cabin sheet, swipe through an inbox, dismiss a photo, and explore spring-driven charts and controls.",
         category: DemoCategory::Motion,
         default_frame: DemoFrame::Auto,
         accent_hex: "#1D5BFF",
@@ -401,7 +401,7 @@ pub const DEMOS: &[DemoSpec] = &[
             },
         ],
         source: include_str!("demos/motion_catalog/mod.rs"),
-        web_systems: &["motion", "svg", "haptics"],
+        web_systems: &["motion", "gestures", "image", "svg", "haptics"],
     },
     DemoSpec {
         slug: "like-burst",

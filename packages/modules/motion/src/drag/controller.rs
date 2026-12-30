@@ -9,9 +9,12 @@ use crate::value::{with_decay, with_spring, MotionAnimation, MotionValue};
 /// Where a dragged pair of values is, how fast it moves, and where it will rest.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DragState {
-    /// Current x.
+    /// True for a cancelled drag, including lost contacts and unmounts.
+    /// A release at rest has zero velocity but is still a deliberate release.
+    pub cancelled: bool,
+    /// Current x, sampled before any instant release snap.
     pub x: f32,
-    /// Current y.
+    /// Current y, sampled before any instant release snap.
     pub y: f32,
     /// Release velocity x (units/s; `0` while dragging).
     pub velocity_x: f32,
@@ -196,7 +199,7 @@ impl DragController {
             }
         }
         let start = if std::mem::replace(&mut self.started, true) { None } else { self.on_start.clone() };
-        DragCalls { calls: [start, self.on_move.clone()], state: self.state([0.0; 2], None) }
+        DragCalls { calls: [start, self.on_move.clone()], state: self.state([0.0; 2], false) }
     }
 
     /// The contact lifted with `(velocity_x, velocity_y)` units/s: every dragged axis settles
@@ -207,24 +210,34 @@ impl DragController {
 
     /// [`Self::release`] returning its callback instead of running it.
     pub(crate) fn release_deferred(&mut self, velocity_x: f32, velocity_y: f32) -> DragCalls {
+        self.finish([velocity_x, velocity_y], false)
+    }
+
+    pub(crate) fn cancel_deferred(&mut self) -> DragCalls {
+        self.finish([0.0; 2], true)
+    }
+
+    fn finish(&mut self, velocity: [f32; 2], cancelled: bool) -> DragCalls {
         if !self.active {
             return DragCalls::none();
         }
         self.active = false;
-        let v = [velocity_x, velocity_y].map(|v| if v.is_finite() { v } else { 0.0 });
-        let mut target = [self.values[0].get(), self.values[1].get()];
+        let v = velocity.map(|v| if v.is_finite() { v } else { 0.0 });
+        let mut state = self.state(v, cancelled);
+        let mut target = [state.x, state.y];
         for i in self.axes() {
             target[i] = self.settle(i, v[i]);
         }
+        [state.target_x, state.target_y] = target;
         let end = if std::mem::take(&mut self.started) { self.on_end.clone() } else { None };
-        DragCalls { calls: [end, None], state: self.state(v, Some(target)) }
+        DragCalls { calls: [end, None], state }
     }
 
     /// The drag was cancelled (another gesture won, the OS took the contact): settles without
     /// momentum, like a release at rest.
     #[inline]
     pub fn cancel(&mut self) {
-        self.release(0.0, 0.0);
+        self.cancel_deferred().run(|| false);
     }
 
     /// Dispatches a pan event: `Began` → [`Self::begin`], `Active` / `Update` →
@@ -247,7 +260,7 @@ impl DragController {
             }
             P::Active | P::Update => self.update_deferred(ev.translation_x, ev.translation_y),
             P::End => self.release_deferred(ev.velocity_x, ev.velocity_y),
-            P::Failed | P::Cancelled => self.release_deferred(0.0, 0.0),
+            P::Failed | P::Cancelled => self.cancel_deferred(),
             P::Undetermined => DragCalls::none(),
         }
     }
@@ -257,16 +270,16 @@ impl DragController {
         (0..2).filter(move |&i| enabled[i])
     }
 
-    fn state(&self, v: [f32; 2], target: Option<[f32; 2]>) -> DragState {
+    fn state(&self, v: [f32; 2], cancelled: bool) -> DragState {
         let at = [self.values[0].get(), self.values[1].get()];
-        let target = target.unwrap_or(at);
         DragState {
+            cancelled,
             x: at[0],
             y: at[1],
             velocity_x: v[0],
             velocity_y: v[1],
-            target_x: target[0],
-            target_y: target[1],
+            target_x: at[0],
+            target_y: at[1],
         }
     }
 

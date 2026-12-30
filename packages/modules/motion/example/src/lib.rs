@@ -6,6 +6,9 @@ pub mod content_card;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod desktop;
 pub mod drag_timeline_card;
+// Share the three demo views without linking the catalog's other widgets into this app.
+#[path = "../../../../../examples/demos/src/demos/motion_catalog/gestures/mod.rs"]
+mod gestures;
 pub mod keyframes_card;
 pub mod presence_card;
 pub mod shared_elements_card;

@@ -13,6 +13,7 @@ use nativeview_view::{component, table_effect, view, AnyView, AriaProps, ScrollP
 
 use crate::content_card::ContentCard;
 use crate::drag_timeline_card::DragTimelineCard;
+use crate::gestures;
 use crate::keyframes_card::KeyframesCard;
 use crate::presence_card::PresenceCard;
 use crate::shared_elements_card::SharedElementsCard;
@@ -49,7 +50,6 @@ fn resolve_initial_appearance() -> Appearance {
 pub fn MotionShowcaseApp() -> impl View {
     let preset = LocalSignal::new(MotionPreset::SnappySpring);
     let pose = LocalSignal::new(StagePose::Resting);
-    let transitions_count = LocalSignal::new(0u32);
 
     let motion_modifier = table_effect(
         move || (preset.get(), pose.get()),
@@ -108,10 +108,7 @@ pub fn MotionShowcaseApp() -> impl View {
                             ButtonVariant::Outline
                         }
                     },
-                    on_press: move |()| {
-                        pose.set(target);
-                        transitions_count.set(transitions_count.peek().saturating_add(1));
-                    },
+                    on_press: move |()| pose.set(target),
                 ) {
                     Text(target.label())
                 }
@@ -164,16 +161,11 @@ pub fn MotionShowcaseApp() -> impl View {
                             variant: BadgeVariant::Success,
                             label: move || format!("Pose: {}", pose.get().label()),
                         )
-                        Badge(
-                            test_id: "badge-moves",
-                            variant: BadgeVariant::Neutral,
-                            label: move || format!("Moves: {}", transitions_count.get()),
-                        )
                     }
                 }
 
                 Text(
-                    "Transitions, @keyframes, @starting-style, Presence enter/exit, layout projection and shared elements, MotionValues, drag, and Timeline choreography.",
+                    "Drag the cabin details, swipe a message to mark it read, or swipe from the photo’s edge to close it.",
                     style: move || {
                         let theme = use_theme();
                         TypedStyle::new()
@@ -219,6 +211,22 @@ pub fn MotionShowcaseApp() -> impl View {
                     }
                 }
 
+                Node(
+                    test_id: "gesture-cards",
+                    style: TypedStyle::row()
+                        .width_pct(100.0)
+                        .flex_wrap(FlexWrap::Wrap)
+                        .flex_shrink(0.0)
+                        .gap(12.0),
+                ) {
+                    { [gestures::sheet(), gestures::inbox(), gestures::photo()]
+                        .into_iter()
+                        .map(|card| nativeview_view::Node::new()
+                            .style(TypedStyle::col().flex_grow(1.0).flex_basis_px(208.0).min_width_px(0.0))
+                            .child(card))
+                        .collect::<Vec<_>>() }
+                }
+
                 KeyframesCard()
 
                 MotionValuesCard()
@@ -248,10 +256,7 @@ pub fn MotionShowcaseApp() -> impl View {
                             test_id: "action-cycle-pose",
                             size: ButtonSize::Sm,
                             variant: ButtonVariant::Secondary,
-                            on_press: move |()| {
-                                pose.set(pose.peek().next());
-                                transitions_count.set(transitions_count.peek().saturating_add(1));
-                            },
+                            on_press: move |()| pose.set(pose.peek().next()),
                         ) {
                             Text("Cycle Pose")
                         }

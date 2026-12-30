@@ -1,4 +1,4 @@
-//! Comprehensive unit, interaction, geometry, and reduced-motion tests for all 21 widgets of
+//! Comprehensive unit, interaction, geometry, and reduced-motion tests for all 24 widgets of
 //! the Motion Catalog showcase.
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
@@ -163,7 +163,7 @@ fn pure_geometry_and_simulation_math_stay_finite_and_bounded() {
 }
 
 #[test]
-fn all_twenty_one_widgets_mount_and_respond_to_interactions() {
+fn all_twenty_four_widgets_mount_and_respond_to_interactions() {
     register_core_tables();
     let _guard = MotionPrefGuard::set(MotionPreference::Reduce);
 
@@ -175,7 +175,7 @@ fn all_twenty_one_widgets_mount_and_respond_to_interactions() {
     let mut frame = 1u64;
     surface.reconcile(FrameId(frame));
 
-    // Verify all 21 interactive widget roots are present.
+    // Verify all 24 interactive widget roots are present.
     for id in [
         "motion-catalog-stage",
         "motion-catalog-board",
@@ -200,6 +200,9 @@ fn all_twenty_one_widgets_mount_and_respond_to_interactions() {
         "mc-weekly-focus",
         "mc-shoot-three",
         "mc-say-hello",
+        "mc-sheet",
+        "mc-inbox",
+        "mc-photo",
     ] {
         assert!(find_by_test_id(&surface, id).is_some(), "missing widget {id}");
     }
@@ -295,4 +298,70 @@ fn full_motion_mode_mounts_and_handles_interactions_cleanly() {
     let hello_node = find_by_test_id(&surface, "mc-say-hello").expect("say hello node");
     press_id(&mut surface, &mut frame, "mc-say-hello");
     assert!(collect_all_text(&surface, hello_node).contains("Hello there!"));
+}
+
+#[test]
+fn travel_cards_expose_and_operate_every_action_by_keyboard_in_both_directions() {
+    use nativeview_abi::{EventFlags, KeyEventInput};
+    use nativeview_style::StyleEnv;
+    use nativeview_tables::tables::{AriaTriState, Interaction};
+    use nativeview_view::ScopedTheme;
+
+    register_core_tables();
+    let _guard = MotionPrefGuard::set(MotionPreference::Reduce);
+    for is_rtl in [false, true] {
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            ScopedTheme::with_env(StyleEnv { is_rtl, reduced_motion: true, ..Default::default() })
+                .child(view())
+        });
+        let mut frame = 1;
+        surface.reconcile(FrameId(frame));
+        let send = |surface: &mut ReactiveSurface, frame: &mut u64, id: &str, key: &str| {
+            let node = find_by_test_id(surface, id).expect(id);
+            let store = surface.store();
+            assert!(store.row::<Interaction>(node).focusable(), "{id} must be focusable");
+            assert!(!store.row::<Accessibility>(node).label().is_empty());
+            let mut events = EventBatchBuf::new();
+            *frame += 1;
+            events.push_key_down(KeyEventInput {
+                surface: SurfaceId::ROOT,
+                node,
+                timestamp: TimestampUs(*frame * 16_000),
+                key,
+                code: key,
+                flags: EventFlags::EMPTY,
+                key_code: 0,
+            });
+            surface.dispatch_events(events.as_validated());
+            surface.reconcile(FrameId(*frame));
+        };
+        let expanded = |surface: &ReactiveSurface, id: &str| {
+            let node = find_by_test_id(surface, id).expect(id);
+            surface.store().row::<Accessibility>(node).expanded()
+        };
+        let sheet = find_by_test_id(&surface, "mc-sheet").expect("sheet");
+        for (key, text) in [
+            ("ArrowUp", "Details"), ("ArrowUp", "Details"), ("ArrowDown", "Summary"),
+            ("Escape", "Closed"), ("ArrowDown", "Closed"), ("Enter", "Summary"),
+        ] {
+            send(&mut surface, &mut frame, "mc-sheet", key);
+            assert_eq!(surface.store().row::<Accessibility>(sheet).value_text(), text);
+        }
+        let (reveal, back) = if is_rtl { ("ArrowRight", "ArrowLeft") } else { ("ArrowLeft", "ArrowRight") };
+        send(&mut surface, &mut frame, "inbox-row-0", reveal);
+        assert_eq!(expanded(&surface, "inbox-row-0"), Some(AriaTriState::True));
+        send(&mut surface, &mut frame, "inbox-row-1", "Enter");
+        assert_eq!(expanded(&surface, "inbox-row-0"), Some(AriaTriState::False));
+        assert_eq!(expanded(&surface, "inbox-row-1"), Some(AriaTriState::True));
+        send(&mut surface, &mut frame, "inbox-row-1", "Escape");
+        send(&mut surface, &mut frame, "inbox-row-1", reveal);
+        send(&mut surface, &mut frame, "inbox-row-1", "Enter");
+        let row = find_by_test_id(&surface, "inbox-row-1").expect("row");
+        assert!(surface.store().row::<Accessibility>(row).label().contains(", read."));
+        assert_eq!(expanded(&surface, "inbox-row-1"), Some(AriaTriState::False));
+        for (key, open) in [(back, false), (reveal, true), ("Escape", false), ("Enter", true)] {
+            send(&mut surface, &mut frame, "mc-photo", key);
+            assert_eq!(expanded(&surface, "mc-photo"), Some(AriaTriState::from(open)));
+        }
+    }
 }

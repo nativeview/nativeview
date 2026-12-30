@@ -101,7 +101,7 @@ impl DragControls {
         if let Some(old) = prev_target
             && old.borrow().is_dragging()
         {
-            let calls = old.borrow_mut().release_deferred(0.0, 0.0);
+            let calls = old.borrow_mut().cancel_deferred();
             calls.run(|| false);
         }
         #[cfg(all(feature = "view", feature = "gestures"))]
@@ -168,7 +168,10 @@ impl DragControls {
     /// Cancels an active drag on the attached target without momentum.
     #[inline]
     pub fn cancel(&self) {
-        self.release(0.0, 0.0);
+        if let Some(ctrl) = self.target() {
+            let calls = ctrl.borrow_mut().cancel_deferred();
+            calls.run(|| false);
+        }
     }
 
     /// Dispatches a `PanEvent` from a separate handle node into the attached target controller

@@ -14,6 +14,7 @@ use wasm_bindgen::prelude::*;
 use crate::app::MotionShowcaseApp;
 
 fn register_motion_web(reg: &mut WebTableRegistry) {
+    reg.register(nativeview_image_web::ImageWebSystem::new());
     reg.register(MotionWebSystem::new());
     reg.register(WebGestureSystem::new());
 }

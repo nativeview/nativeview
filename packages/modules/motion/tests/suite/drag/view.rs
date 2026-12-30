@@ -343,3 +343,25 @@ fn warm_drag_dispatch_allocates_nothing() {
     assert_eq!(cycle(&mut c.fx, 2_000, true), 0, "pan updates reaching the drag allocate");
     assert!(c.x.get() > 0.0);
 }
+
+#[test]
+fn release_reports_finger_position_and_cancellation_even_when_snaps_are_instant() {
+    for phase in [P::End, P::Failed, P::Cancelled] {
+        let values = MotionValues::new();
+        values.set_preference(nativeview_motion::MotionPreference::Reduce);
+        let last = Rc::new(Cell::new(None));
+        let capture = last.clone();
+        let mut drag = DragController::new(
+            DragConfig::new().axis(DragAxis::X).snap_points_x([-80.0, 0.0]),
+            values.create(0.0),
+            values.create(0.0),
+        ).on_end(move |state| capture.set(Some(*state)));
+        drag.handle_pan(&pan(P::Active, [-160.0, 0.0], [0.0; 2]));
+        drag.handle_pan(&pan(phase, [-160.0, 0.0], [0.0; 2]));
+        let result = last.take().expect("drag ended");
+        assert_eq!(result.x, -160.0, "the release must preserve full-swipe distance");
+        assert_eq!(result.target_x, -80.0);
+        assert_eq!(result.cancelled, phase != P::End);
+        assert_eq!(drag.x().get(), -80.0);
+    }
+}

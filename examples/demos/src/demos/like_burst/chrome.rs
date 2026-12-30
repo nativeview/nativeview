@@ -132,18 +132,30 @@ fn pinned_icon(
         })
 }
 
-fn static_rail_btn(
+struct RailBtnSpec {
     test_id: &'static str,
     label: &'static str,
     icon: IconSource,
-    px: impl Fn() -> f32 + Copy + 'static,
-    btn_px: impl Fn() -> f32 + Copy + 'static,
     tint: Option<ColorRgba>,
     scale: MotionValue<f32>,
     peak: f32,
+}
+
+fn static_rail_btn(
+    spec: RailBtnSpec,
+    px: impl Fn() -> f32 + Copy + 'static,
+    btn_px: impl Fn() -> f32 + Copy + 'static,
     haptics: ViewHaptics,
     hide_when_compact: Option<Box<dyn Fn() -> bool>>,
 ) -> Node {
+    let RailBtnSpec {
+        test_id,
+        label,
+        icon,
+        tint,
+        scale,
+        peak,
+    } = spec;
     let icon_view = pinned_icon(move || icon.clone(), px, move || tint);
     let btn = circle_button(
         test_id,
@@ -495,40 +507,46 @@ pub(super) fn build_action_rail(
         .children((
             like_btn,
             static_rail_btn(
-                "like-burst-comment-btn",
-                "Comment",
-                comment_icon(),
+                RailBtnSpec {
+                    test_id: "like-burst-comment-btn",
+                    label: "Comment",
+                    icon: comment_icon(),
+                    tint: Some(ColorRgba::WHITE),
+                    scale: comment_scale,
+                    peak: 1.16,
+                },
                 icon_sz,
                 btn_sz,
-                Some(ColorRgba::WHITE),
-                comment_scale,
-                1.16,
                 haptics.clone(),
                 None,
             ),
             repost_btn,
             static_rail_btn(
-                "like-burst-share-btn",
-                "Share reel",
-                share_icon(),
+                RailBtnSpec {
+                    test_id: "like-burst-share-btn",
+                    label: "Share reel",
+                    icon: share_icon(),
+                    tint: Some(ColorRgba::WHITE),
+                    scale: share_scale,
+                    peak: 1.18,
+                },
                 icon_sz,
                 btn_sz,
-                Some(ColorRgba::WHITE),
-                share_scale,
-                1.18,
                 haptics.clone(),
                 Some(Box::new(compact)),
             ),
             bookmark_btn,
             static_rail_btn(
-                "like-burst-more-btn",
-                "More options",
-                more_icon(),
+                RailBtnSpec {
+                    test_id: "like-burst-more-btn",
+                    label: "More options",
+                    icon: more_icon(),
+                    tint: None,
+                    scale: more_scale,
+                    peak: 1.14,
+                },
                 more_sz,
                 btn_sz,
-                None,
-                more_scale,
-                1.14,
                 haptics,
                 Some(Box::new(compact)),
             ),

@@ -200,6 +200,40 @@ impl KvStore {
         Ok(self.entries.get(key).map(Vec::as_slice))
     }
 
+    /// Turn this WAL into synchronous `(load, save)` callbacks for named counters.
+    /// Both callbacks share the same store. Use them serially on the owning thread.
+    /// The key function determines the namespace, for example
+    /// `db.into_counter_store(nativeview_motion::visit_key)` for a `VisitDecayContext`.
+    ///
+    /// Missing counters start at zero. Invalid keys or values fail the read instead
+    /// of pretending to be missing. A failed write returns false. Each successful
+    /// write stores exactly four little-endian bytes.
+    pub fn into_counter_store(
+        self,
+        key: impl Fn(&str) -> String + Clone,
+    ) -> (impl Fn(&str) -> Option<u32>, impl Fn(&str, u32) -> bool) {
+        use std::{cell::RefCell, rc::Rc};
+
+        let db = Rc::new(RefCell::new(self));
+        let reader = Rc::clone(&db);
+        let read_key = key.clone();
+        let load = move |name: &str| {
+            let key = read_key(name);
+            let store = reader.try_borrow().ok()?;
+            match store.get_ref(key.as_bytes()).ok()? {
+                None => Some(0),
+                Some(bytes) => Some(u32::from_le_bytes(bytes.try_into().ok()?)),
+            }
+        };
+        let save = move |name: &str, count: u32| {
+            let key = key(name);
+            db.try_borrow_mut().is_ok_and(|mut store| {
+                store.put(key.as_bytes(), &count.to_le_bytes()).is_ok()
+            })
+        };
+        (load, save)
+    }
+
     /// Owned lookup cloning the stored value for `key`.
     pub fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, StorageError> {
         Ok(self.get_ref(key)?.map(ToOwned::to_owned))

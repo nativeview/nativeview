@@ -214,7 +214,7 @@ fn bind_pointer_end(node: Node, active_id: impl Fn() -> Option<u32> + Copy + 'st
 
 #[inline]
 fn dial_tick_style(idx: usize, total: usize, d: f32, active: bool, accent: (ColorRgba, Option<ColorRgba>), idle: (ColorRgba, ColorRgba)) -> TypedStyle {
-    let (cardinal, major) = (total >= 4 && idx % (total / 4) == 0, idx % 3 == 0);
+    let (cardinal, major) = (total >= 4 && idx.is_multiple_of(total / 4), idx.is_multiple_of(3));
     let (tw, th) = if cardinal { (2.4, (d * 0.056).clamp(8.0, 12.5)) } else if major { (1.9, (d * 0.042).clamp(6.0, 9.5)) } else { (1.4, (d * 0.028).clamp(4.5, 6.5)) };
     let deg = (idx as f32) * (360.0 / total as f32);
     let (rad, r) = (deg.to_radians(), d * 0.448);

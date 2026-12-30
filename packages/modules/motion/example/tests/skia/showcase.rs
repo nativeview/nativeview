@@ -4,10 +4,11 @@
 
 use nativeview_abi::FrameId;
 use nativeview_backend_skia::{CpuSkiaSurface, SkiaBackend};
+use nativeview_backend_skia_desktop::dispatch_layout_events;
 use nativeview_motion::MotionValues;
 use nativeview_motion_showcase::create_showcase_surface;
 use nativeview_motion_showcase::desktop::{
-    advance_frames, create_headless_motion_backend, dispatch_layout_events, drag_touch, press_test_id, rect_of, render_full_rgba,
+    advance_frames, create_headless_motion_backend, drag_touch, press_test_id, rect_of, render_full_rgba,
     render_test_id_interior, write_qa_png, StageFrame, WINDOW_WIDTH,
 };
 use nativeview_motion_showcase::drag_timeline_card::{BARS, DETENTS, KNOB};
@@ -25,7 +26,10 @@ struct Fx {
 impl Fx {
     fn new() -> Self {
         let values = MotionValues::new();
-        let surface = create_showcase_surface(values);
+        Self::mount(values, create_showcase_surface(values))
+    }
+
+    fn mount(values: MotionValues, surface: ReactiveSurface) -> Self {
         let (backend, cpu) = create_headless_motion_backend(values).expect("headless backend");
         let mut fx = Self { surface, backend, cpu, frame: FrameId(1) };
         fx.commit();
@@ -378,3 +382,6 @@ fn rolling_balance_moves_changed_digits_and_settles_on_the_new_amount() {
     let after = fx.rect("content-balance");
     assert!(after.width > before.width, "two more characters: {before:?} → {after:?}");
 }
+
+#[path = "gestures.rs"]
+mod gestures;

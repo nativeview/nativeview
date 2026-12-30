@@ -4,11 +4,11 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, FrameId, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken, TimestampUs};
+use nativeview_abi::{ColorRgba, FrameId, NvModStatus, OwnedHostOps, SurfaceId, SurfaceToken};
 use nativeview_app::ReactiveRuntimeApp;
 use nativeview_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
 use nativeview_backend_skia_desktop::{
-    has_non_uniform_pixels, press_test_id, run_reactive_app_with_bridge, write_pixel_buffer_png,
+    dispatch_layout_events, has_non_uniform_pixels, press_test_id, run_reactive_app_with_bridge, write_pixel_buffer_png,
     CoreHostServices, DesktopHostBridge, DesktopHostError, DesktopPreviewOptions, ShellSkiaBackend,
 };
 use nativeview_backend_web_runtime::{DirectOpsEntry, WebDirectState};
@@ -103,26 +103,6 @@ pub fn create_headless_splash_backend(
     let cpu = CpuSkiaSurface::new(px_w, px_h)
         .map_err(|e| format!("CpuSkiaSurface({px_w}x{px_h}) failed: {e}"))?;
     Ok((backend, cpu))
-}
-
-/// Dispatches changed layout events from `backend` back to `surface` so `Presence` / projection
-/// observers stay synchronized.
-pub fn dispatch_layout_events(surface: &mut ReactiveSurface, backend: &mut SkiaBackend) {
-    let mut batch = EventBatchBuf::new();
-    let empty = nativeview_store::ChangeSet::default();
-    backend
-        .layout_tree_mut()
-        .scene_mut()
-        .push_changed_layout_events(
-            surface.store(),
-            &empty,
-            SurfaceId::ROOT,
-            TimestampUs(0),
-            &mut batch,
-        );
-    if !batch.is_empty() {
-        let _ = surface.dispatch_events(batch.as_validated());
-    }
 }
 
 /// Commits `surface` to `backend` and rasterizes the full framebuffer at `scale_factor`.

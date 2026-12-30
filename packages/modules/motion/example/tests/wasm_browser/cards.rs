@@ -208,6 +208,56 @@ async fn presence_shared_elements_drag_and_timeline_run_live_without_raf() {
     assert!((knob_offset() - 120.0).abs() < 1.5, "snapped to the middle detent: {}", knob_offset());
     assert_zero_raf("drag + timeline");
 
+    reveal("sheet-handle");
+    sleep(200).await;
+    let (x, y) = center(rect("sheet-handle"));
+    let summary = rect("sheet-panel")[1];
+    pointer("down", (x, y));
+    pointer("move", (x, y - 52.0));
+    handle.flush();
+    assert!((rect("sheet-panel")[1] - summary + 52.0).abs() < 2.0);
+    pointer("up", (x, y - 52.0));
+    handle.flush();
+    sleep(700).await;
+    assert!((rect("sheet-panel")[1] - summary + 68.0).abs() < 1.5);
+    click("sheet-backdrop");
+    sleep(700).await;
+    let stage = rect("mc-sheet");
+    assert!((rect("sheet-panel")[1] - stage[1] - stage[3]).abs() < 1.5);
+
+    reveal("inbox-row-0");
+    sleep(200).await;
+    let row = rect("inbox-row-0");
+    let (x, y) = center(row);
+    pointer("down", (x, y));
+    pointer("move", (x - 60.0, y));
+    pointer("up", (x - 60.0, y));
+    handle.flush();
+    sleep(700).await;
+    assert!((rect("inbox-row-0")[0] - row[0] + rect("inbox-action-0")[2]).abs() < 1.5);
+    click("inbox-action-0");
+    sleep(700).await;
+    assert!((rect("inbox-row-0")[0] - row[0]).abs() < 1.5);
+
+    reveal("photo-edge");
+    sleep(200).await;
+    let photo = rect("photo-image");
+    let (x, y) = center(rect("photo-edge"));
+    pointer("down", (x, y));
+    let end = (x + photo[2] * 0.6, y);
+    pointer("move", end);
+    handle.flush();
+    assert!(rect("photo-image")[2] < photo[2]);
+    assert!(num(&format!("Number(getComputedStyle({}).opacity)", q("photo-dim"))) < 0.5);
+    pointer("up", end);
+    handle.flush();
+    sleep(700).await;
+    assert_eq!(el("mc-photo").get_attribute("aria-expanded").as_deref(), Some("false"));
+    click("mc-photo");
+    sleep(700).await;
+    assert!((rect("photo-image")[0] - photo[0]).abs() < 1.0);
+    assert_zero_raf("sheet, inbox, and photo");
+
     drop(handle);
     mount.remove();
     // Sibling browser tests see the real `requestAnimationFrame` again.

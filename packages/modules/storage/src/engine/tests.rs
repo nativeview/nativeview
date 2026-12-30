@@ -65,3 +65,36 @@ fn append_frame_poisons_handle_when_rollback_fails_and_recovers_when_rollback_su
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn counter_store_distinguishes_missing_unreadable_and_zero_and_survives_reopen() -> Result<(), StorageError> {
+    let path = std::env::temp_dir().join(format!("nv-counter-{}.wal", std::process::id()));
+    let _ = fs::remove_file(&path);
+    let key = |name: &str| format!("test.{name}");
+    {
+        let mut store = KvStore::open(&path)?;
+        store.put(b"test.short", &[1])?;
+        store.put(b"test.long", &[1; 5])?;
+        let (load, save) = store.into_counter_store(key);
+        assert_eq!(load("missing"), Some(0));
+        assert_eq!(load("short"), None);
+        assert_eq!(load("long"), None);
+        assert!(save("設定", 0x1234_5678));
+        assert!(save("zero", 0));
+        assert!(save("max", u32::MAX));
+        assert_eq!(load("設定"), Some(0x1234_5678));
+        let oversized = "a".repeat(crate::MAX_KEY_LEN + 1);
+        assert_eq!(load(&oversized), None);
+        assert!(!save(&oversized, 42));
+    }
+    {
+        let store = KvStore::open(&path)?;
+        assert_eq!(store.get_ref("test.設定".as_bytes())?, Some([0x78, 0x56, 0x34, 0x12].as_slice()));
+        assert_eq!(store.get_ref(b"test.zero")?, Some([0; 4].as_slice()));
+        let (load, _) = store.into_counter_store(key);
+        assert_eq!(load("max"), Some(u32::MAX));
+        assert_eq!(load("long"), None);
+    }
+    fs::remove_file(path)?;
+    Ok(())
+}

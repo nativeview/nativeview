@@ -40,35 +40,32 @@ struct CardSpec {
     sky: [ColorRgba; 3], glow: ColorRgba, accent: ColorRgba, motif: ArchMotif,
 }
 
-const fn card(
-    id: &'static str, title: &'static str, location: &'static str, tag: &'static str,
-    coords: &'static str, elevation: &'static str, season: &'static str, note: &'static str,
-    sky: [ColorRgba; 3], glow: ColorRgba, accent: ColorRgba, motif: ArchMotif,
-) -> CardSpec {
-    CardSpec { id, title, location, tag, coords, elevation, season, note, sky, glow, accent, motif }
-}
-
 const CARDS: [CardSpec; 5] = [
-    card("deck-hero-kyoto", "Kyoto Pavilion", "Higashiyama, Japan", "TIMBER & MOSS", "35.00°N 135.78°E", "118 m", "Autumn",
-        "Charred cedar eaves float above a dry-stone plinth, framing raked gravel and low maple canopies in late-afternoon ember light.",
-        [ColorRgba::rgb(0x43, 0x1A, 0x12), ColorRgba::rgb(0x9A, 0x34, 0x12), ColorRgba::rgb(0xEA, 0x58, 0x0C)],
-        ColorRgba::rgba(0xFD, 0xBA, 0x74, 210), ColorRgba::rgb(0xFB, 0x92, 0x3C), ArchMotif::Pavilion),
-    card("deck-hero-dolomites", "Dolomites Ridge", "Alto Adige, Italy", "LIMESTONE SPIRE", "46.54°N 12.13°E", "2,480 m", "Early Winter",
-        "Pale dolomitic walls catch first alpenglow above a quiet timber refuge anchored directly into the fractured scree shelf.",
-        [ColorRgba::rgb(0x16, 0x20, 0x44), ColorRgba::rgb(0x2B, 0x45, 0x82), ColorRgba::rgb(0x63, 0x84, 0xB8)],
-        ColorRgba::rgba(0xFE, 0xD7, 0xAA, 195), ColorRgba::rgb(0x93, 0xC5, 0xFD), ArchMotif::Ridge),
-    card("deck-hero-reykjavik", "Reykjavik Basalt", "Vík, Iceland", "VOLCANIC COLUMN", "63.40°N 19.04°W", "42 m", "Solstice",
-        "Hexagonal basalt prisms rise out of black tidewater, mirrored by a cantilevered dark-concrete coastal pavilion.",
-        [ColorRgba::rgb(0x0D, 0x1D, 0x22), ColorRgba::rgb(0x19, 0x3A, 0x3D), ColorRgba::rgb(0x37, 0x69, 0x63)],
-        ColorRgba::rgba(0x99, 0xF6, 0xE4, 175), ColorRgba::rgb(0x5E, 0xEA, 0xD4), ArchMotif::Basalt),
-    card("deck-hero-marrakech", "Marrakech Courtyard", "Medina, Morocco", "OCHRE RIAD", "31.63°N 7.99°W", "466 m", "Spring",
-        "Lime-plastered tadelakt arches cool an interior plunge basin where midday sun slices sharp geometry across hand-cut zellige.",
-        [ColorRgba::rgb(0x4C, 0x1D, 0x24), ColorRgba::rgb(0xA4, 0x44, 0x28), ColorRgba::rgb(0xD9, 0x77, 0x36)],
-        ColorRgba::rgba(0xFE, 0xF0, 0x8A, 190), ColorRgba::rgb(0xFD, 0xBA, 0x74), ArchMotif::Courtyard),
-    card("deck-hero-amalfi", "Amalfi Cliffside", "Ravello, Italy", "COASTAL VILLA", "40.65°N 14.61°E", "365 m", "Late Summer",
-        "Travertine terraces step cleanly down the sheer limestone headland toward the Tyrrhenian horizon through lemon-grove pergolas.",
-        [ColorRgba::rgb(0x0E, 0x2A, 0x4F), ColorRgba::rgb(0x1D, 0x5E, 0x8E), ColorRgba::rgb(0x52, 0x99, 0xB8)],
-        ColorRgba::rgba(0xFD, 0xE6, 0x8A, 210), ColorRgba::rgb(0x7D, 0xD3, 0xFC), ArchMotif::Cliffside),
+    CardSpec { id: "deck-hero-kyoto", title: "Kyoto Pavilion", location: "Higashiyama, Japan", tag: "TIMBER & MOSS",
+        coords: "35.00°N 135.78°E", elevation: "118 m", season: "Autumn", motif: ArchMotif::Pavilion,
+        note: "Charred cedar eaves float above a dry-stone plinth, framing raked gravel and low maple canopies in late-afternoon ember light.",
+        sky: [ColorRgba::rgb(0x43, 0x1A, 0x12), ColorRgba::rgb(0x9A, 0x34, 0x12), ColorRgba::rgb(0xEA, 0x58, 0x0C)],
+        glow: ColorRgba::rgba(0xFD, 0xBA, 0x74, 210), accent: ColorRgba::rgb(0xFB, 0x92, 0x3C) },
+    CardSpec { id: "deck-hero-dolomites", title: "Dolomites Ridge", location: "Alto Adige, Italy", tag: "LIMESTONE SPIRE",
+        coords: "46.54°N 12.13°E", elevation: "2,480 m", season: "Early Winter", motif: ArchMotif::Ridge,
+        note: "Pale dolomitic walls catch first alpenglow above a quiet timber refuge anchored directly into the fractured scree shelf.",
+        sky: [ColorRgba::rgb(0x16, 0x20, 0x44), ColorRgba::rgb(0x2B, 0x45, 0x82), ColorRgba::rgb(0x63, 0x84, 0xB8)],
+        glow: ColorRgba::rgba(0xFE, 0xD7, 0xAA, 195), accent: ColorRgba::rgb(0x93, 0xC5, 0xFD) },
+    CardSpec { id: "deck-hero-reykjavik", title: "Reykjavik Basalt", location: "Vík, Iceland", tag: "VOLCANIC COLUMN",
+        coords: "63.40°N 19.04°W", elevation: "42 m", season: "Solstice", motif: ArchMotif::Basalt,
+        note: "Hexagonal basalt prisms rise out of black tidewater, mirrored by a cantilevered dark-concrete coastal pavilion.",
+        sky: [ColorRgba::rgb(0x0D, 0x1D, 0x22), ColorRgba::rgb(0x19, 0x3A, 0x3D), ColorRgba::rgb(0x37, 0x69, 0x63)],
+        glow: ColorRgba::rgba(0x99, 0xF6, 0xE4, 175), accent: ColorRgba::rgb(0x5E, 0xEA, 0xD4) },
+    CardSpec { id: "deck-hero-marrakech", title: "Marrakech Courtyard", location: "Medina, Morocco", tag: "OCHRE RIAD",
+        coords: "31.63°N 7.99°W", elevation: "466 m", season: "Spring", motif: ArchMotif::Courtyard,
+        note: "Lime-plastered tadelakt arches cool an interior plunge basin where midday sun slices sharp geometry across hand-cut zellige.",
+        sky: [ColorRgba::rgb(0x4C, 0x1D, 0x24), ColorRgba::rgb(0xA4, 0x44, 0x28), ColorRgba::rgb(0xD9, 0x77, 0x36)],
+        glow: ColorRgba::rgba(0xFE, 0xF0, 0x8A, 190), accent: ColorRgba::rgb(0xFD, 0xBA, 0x74) },
+    CardSpec { id: "deck-hero-amalfi", title: "Amalfi Cliffside", location: "Ravello, Italy", tag: "COASTAL VILLA",
+        coords: "40.65°N 14.61°E", elevation: "365 m", season: "Late Summer", motif: ArchMotif::Cliffside,
+        note: "Travertine terraces step cleanly down the sheer limestone headland toward the Tyrrhenian horizon through lemon-grove pergolas.",
+        sky: [ColorRgba::rgb(0x0E, 0x2A, 0x4F), ColorRgba::rgb(0x1D, 0x5E, 0x8E), ColorRgba::rgb(0x52, 0x99, 0xB8)],
+        glow: ColorRgba::rgba(0xFD, 0xE6, 0x8A, 210), accent: ColorRgba::rgb(0x7D, 0xD3, 0xFC) },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,7 +369,9 @@ pub fn view() -> AnyView {
         let sign = if decision == SwipeDecision::Keep { 1.0 } else { -1.0 };
         let launch_vx = if vx.abs() > 120.0 && vx.signum() == sign { vx } else { sign * 920.0 };
         flyer.set(Some((swiped_idx, decision)));
-        (fly_x.set(start_x), fly_y.set(start_y), fly_opacity.set(1.0));
+        fly_x.set(start_x);
+        fly_y.set(start_y);
+        fly_opacity.set(1.0);
         let spec = SpringSpec::new(210.0, 26.0, 1.0);
         fly_x.animate(with_spring(sign * (metrics_now().card_w + 220.0), spec).with_velocity(launch_vx));
         fly_y.animate(with_spring((start_y + vy * 0.22).clamp(-180.0, 180.0), spec).with_velocity(vy));
@@ -383,22 +382,22 @@ pub fn view() -> AnyView {
         let mut next = deck.peek();
         let Some(rec) = next.undo() else { return; };
         deck.set(next);
-        (flyer.set(None), fly_opacity.set(0.0), card_enter_scale.set(1.0));
-        if reduced_now() { (card_x.set(0.0), card_y.set(0.0)); } else {
+        flyer.set(None); fly_opacity.set(0.0); card_enter_scale.set(1.0);
+        if reduced_now() { card_x.set(0.0); card_y.set(0.0); } else {
             let sign = if rec.decision == SwipeDecision::Keep { 1.0 } else { -1.0 };
-            (card_x.set(sign * 310.0), card_y.set(-22.0));
+            card_x.set(sign * 310.0); card_y.set(-22.0);
             let spec = SpringSpec::new(290.0, 25.0, 1.0);
-            (card_x.animate(with_spring(0.0, spec)), card_y.animate(with_spring(0.0, spec)));
+            card_x.animate(with_spring(0.0, spec)); card_y.animate(with_spring(0.0, spec));
         }
     };
     let trigger_redeal = move || {
         let mut next = deck.peek();
         next.redeal();
         deck.set(next);
-        (flyer.set(None), card_x.set(0.0), card_y.set(0.0));
+        flyer.set(None); card_x.set(0.0); card_y.set(0.0);
         if reduced_now() { card_enter_scale.set(1.0); } else { card_enter_scale.set(0.90); card_enter_scale.animate(with_spring(1.0, SpringSpec::bouncy())); }
     };
-    let open_detail = move || { let mut n = deck.peek(); if n.open_detail().is_some() { (detail_y.set(0.0), card_x.set(0.0), card_y.set(0.0)); deck.set(n); } };
+    let open_detail = move || { let mut n = deck.peek(); if n.open_detail().is_some() { detail_y.set(0.0); card_x.set(0.0); card_y.set(0.0); deck.set(n); } };
     let close_detail = move || { let mut n = deck.peek(); if n.close_detail() { deck.set(n); } };
 
     let hero_cfg = SharedElementConfig::new().layer(SharedLayer::TopLayer).reduced_motion(ReducedMotionSharedMode::CrossFade);

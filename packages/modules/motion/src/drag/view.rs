@@ -66,14 +66,14 @@ impl Modifier for DragModifier {
                 })
                 // Unmounting mid-drag: settle where the drag left the values.
                 .on_finalize(move |_| {
-                    let calls = finalize.borrow_mut().release_deferred(0.0, 0.0);
+                    let calls = finalize.borrow_mut().cancel_deferred();
                     calls.run(|| false);
                 });
             GestureModifier::new(TreePriority::Default, gesture).apply(cx, node);
         } else {
             // Keep the controller alive for the node's scope and settle cleanly on unmount.
             nativeview_reactive::on_cleanup(move || {
-                let calls = controller.borrow_mut().release_deferred(0.0, 0.0);
+                let calls = controller.borrow_mut().cancel_deferred();
                 calls.run(|| false);
             });
         }
@@ -126,7 +126,7 @@ impl Modifier for DragHandleModifier {
                     let gesture = Gesture::pan()
                         .config(|_| pan)
                         .on_state(move |e, _| steer.handle_pan(e))
-                        .on_finalize(move |_| finalize.release(0.0, 0.0));
+                        .on_finalize(move |_| finalize.cancel());
                     nativeview_reactive::in_scope(next_scope, || {
                         GestureModifier::new(TreePriority::Default, gesture).apply(cx, node);
                     });

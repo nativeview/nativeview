@@ -1,12 +1,14 @@
-//! Interactive Motion Catalog showcase: 21 physics-driven micro-interaction widgets arranged on
+//! Interactive Motion Catalog showcase: 24 physics-driven micro-interaction widgets arranged on
 //! a responsive 4-column studio board (Smart Navigation, Segmented Tabs, Storage Ring, Pagination,
 //! Photo Strip, Revenue Dot-Matrix, Voice Note Player, Studio Mug Radial Dial, Rolling Countdown,
 //! After Hours Audio Room, Week Date Strip, Control Center, Heart Rate ECG, File Upload Progress,
 //! Fanned Photo Stack, Active Users Sparkline, Flight Progress Tracker, Formatting Toolbar,
-//! Weekly Focus Bars, Basketball Shot Button, and Eye-Tracking Greeting Pill).
+//! Weekly Focus Bars, Basketball Shot Button, Eye-Tracking Greeting Pill,
+//! Cabin Sheet, Travel Inbox and Lake Photo).
 
 mod audio_room;
 mod date_controls;
+mod gestures;
 mod live_media;
 mod mug_timer;
 mod nav_card;
@@ -194,7 +196,7 @@ fn column_shell(test_id: &'static str, cols: impl Fn() -> usize + Copy + 'static
     })
 }
 
-/// Full interactive Motion Catalog studio board presenting all 21 physics-driven widgets.
+/// Full interactive Motion Catalog studio board presenting all 24 physics-driven widgets.
 #[must_use]
 pub fn view() -> AnyView {
     let stage_ref = use_node_ref();
@@ -209,21 +211,24 @@ pub fn view() -> AnyView {
         .child(segmented_tabs_bar(storage_tab))
         .child(storage_ring_card(storage_tab))
         .child(pagination_pill_bar())
-        .child(photo_strip_card());
+        .child(photo_strip_card())
+        .child(gestures::sheet());
 
     let col2 = column_shell("mc-col-2", cols)
         .child(revenue_dots_card())
         .child(voice_note_card())
         .child(studio_mug_card())
         .child(countdown_timer_row())
-        .child(audio_room_card());
+        .child(audio_room_card())
+        .child(gestures::inbox());
 
     let col3 = column_shell("mc-col-3", cols)
         .child(date_strip_card())
         .child(control_center_card())
         .child(heart_rate_card())
         .child(file_upload_card())
-        .child(fanned_photos_card());
+        .child(fanned_photos_card())
+        .child(gestures::photo());
 
     let col4 = column_shell("mc-col-4", cols)
         .child(active_users_card())

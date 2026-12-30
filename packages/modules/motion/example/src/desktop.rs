@@ -12,6 +12,7 @@ use nativeview_backend_skia_desktop::{
 };
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_gestures::{GestureTable, RuntimeGestureEngine};
+use nativeview_image_skia::ImageSkiaSystem;
 use nativeview_store::NvTable;
 use nativeview_motion::MotionValues;
 use nativeview_motion::{MotionDriver, MotionValueHook};
@@ -27,7 +28,7 @@ pub const WINDOW_WIDTH: u32 = 720;
 /// Default desktop window height in logical pixels.
 pub const WINDOW_HEIGHT: u32 = 760;
 /// Height of the headless CPU surface: tall enough to lay out every card without scrolling.
-pub const HEADLESS_HEIGHT: u32 = 1700;
+pub const HEADLESS_HEIGHT: u32 = 1950;
 
 /// Cropped straight RGBA8 pixel buffer of the laid-out `motion-stage-frame` interior.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +65,7 @@ impl DesktopHostBridge for MotionDesktopBridge {
     }
 
     fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+        backend.register_table_system(ImageSkiaSystem::new());
         let _ = GestureTable::slot();
         backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
         backend.register_frame_hook(MotionDriver::new());
@@ -154,9 +156,30 @@ pub fn drag_touch(
     hold_ms: u64,
 ) {
     use nativeview_abi::InteractionEvent::{PointerDown, PointerMove, PointerUp};
+    let t0 = 1_000;
+    let end = t0 + u64::from(steps) * 16;
+    let moves = (1..=steps).map(|i| {
+        let t = i as f32 / steps as f32;
+        let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+        (PointerMove, t0 + u64::from(i) * 16, at)
+    });
+    let samples = std::iter::once((PointerDown, t0, from))
+        .chain(moves)
+        .chain((hold_ms > 0).then_some((PointerMove, end + hold_ms, to)))
+        .chain(std::iter::once((PointerUp, end + hold_ms, to)));
+    touch_path(surface, backend, samples);
+}
+
+/// Delivers an arbitrary touch path, including a reversal or OS cancellation.
+/// Samples use monotonic milliseconds and viewport coordinates.
+pub fn touch_path(
+    surface: &mut ReactiveSurface,
+    backend: &mut SkiaBackend,
+    samples: impl IntoIterator<Item = (nativeview_abi::InteractionEvent, u64, (f32, f32))>,
+) {
     use nativeview_abi::{EventFlags, InteractionEvent, RawPointerInput, NV_POINTER_TYPE_TOUCH};
     let (mut raw, mut out) = (EventBatchBuf::with_capacity(1, 0), EventBatchBuf::with_capacity(64, 2048));
-    let mut send = |surface: &mut ReactiveSurface, backend: &mut SkiaBackend, event: InteractionEvent, ms: u64, (x, y): (f32, f32)| {
+    for (event, ms, (x, y)) in samples {
         raw.clear();
         out.clear();
         raw.push_pointer_raw(RawPointerInput {
@@ -166,7 +189,7 @@ pub fn drag_touch(
             x,
             y,
             pointer_id: 1,
-            buttons: u16::from(event != PointerUp),
+            buttons: u16::from(!matches!(event, InteractionEvent::PointerUp | InteractionEvent::PointerCancel)),
             pointer_type: NV_POINTER_TYPE_TOUCH,
             flags: EventFlags::EMPTY,
         });
@@ -174,32 +197,6 @@ pub fn drag_touch(
             let _ = backend.resolve_pointer(surface.store(), &ev, &mut out);
         }
         let _ = surface.dispatch_events(out.as_validated());
-    };
-    let t0 = 1_000;
-    send(surface, backend, PointerDown, t0, from);
-    for i in 1..=steps {
-        let t = i as f32 / steps as f32;
-        let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
-        send(surface, backend, PointerMove, t0 + u64::from(i) * 16, at);
-    }
-    let end = t0 + u64::from(steps) * 16;
-    if hold_ms > 0 {
-        send(surface, backend, PointerMove, end + hold_ms, to);
-    }
-    send(surface, backend, PointerUp, end + hold_ms, to);
-}
-
-/// Dispatches the changed `LayoutEvent::Layout` observer rects of the last commit to `surface`
-/// (what the desktop host does after every frame; `Presence`'s `PopLayout` pins from them).
-pub fn dispatch_layout_events(surface: &mut ReactiveSurface, backend: &mut SkiaBackend) {
-    let mut batch = EventBatchBuf::new();
-    let empty = nativeview_store::ChangeSet::default();
-    backend
-        .layout_tree_mut()
-        .scene_mut()
-        .push_changed_layout_events(surface.store(), &empty, SurfaceId::ROOT, TimestampUs(0), &mut batch);
-    if !batch.is_empty() {
-        let _ = surface.dispatch_events(batch.as_validated());
     }
 }
 
@@ -282,6 +279,7 @@ pub fn press_test_id(surface: &mut ReactiveSurface, test_id: &str) -> Result<boo
 /// painting `values` installed.
 pub fn create_headless_motion_backend(values: MotionValues) -> Result<(SkiaBackend, CpuSkiaSurface), String> {
     let mut backend = SkiaBackend::new();
+    backend.register_table_system(ImageSkiaSystem::new());
     let _ = GestureTable::slot();
     backend.set_gesture_engine(Box::new(RuntimeGestureEngine::new()));
     backend.register_frame_hook(MotionDriver::new());
