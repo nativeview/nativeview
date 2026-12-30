@@ -443,7 +443,22 @@ pub fn collect_subtree_tab_order<O: SemanticStyleOracle + ?Sized>(
     stable_sort_positive_tab_index(positive, positive_scratch);
 }
 
-/// Picks the initial focus target inside a modal subtree: `autofocus` descendant first, then
+/// The element of `root`'s subtree that has `autofocus`. The one around the others, `root` itself, only if no other has it: so a
+/// dialog can keep the focus instead of its first field, and a field in it can still ask for it.
+pub fn autofocus_in_subtree<O: SemanticStyleOracle + ?Sized>(
+    store: &NodeStore,
+    oracle: &O,
+    root: NodeId,
+    dfs_scratch: &mut Vec<NodeId>,
+) -> Option<NodeId> {
+    let asks = |s: &NodeStore, id| {
+        is_focusable_self(s, id) && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
+    };
+    first_matching_in_subtree(store, oracle, root, dfs_scratch, |s, id| id != root && asks(s, id))
+        .or_else(|| (asks(store, root) && is_focusable_node(store, oracle, root)).then_some(root))
+}
+
+/// Picks the initial focus target inside a modal subtree: the element with `autofocus` first ([`autofocus_in_subtree`]), then
 /// first tabbable descendant in `TabOrderPolicy` sequential order (lowest positive `tab_index`
 /// first, then document order), falling back to first programmatically focusable descendant.
 pub fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
@@ -452,11 +467,7 @@ pub fn pick_modal_initial_focus<O: SemanticStyleOracle + ?Sized>(
     modal_root: NodeId,
     dfs_scratch: &mut Vec<NodeId>,
 ) -> Option<NodeId> {
-    if let Some(auto) = first_matching_in_subtree(store, oracle, modal_root, dfs_scratch, |s, id| {
-        id != modal_root
-            && is_focusable_self(s, id)
-            && s.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
-    }) {
+    if let Some(auto) = autofocus_in_subtree(store, oracle, modal_root, dfs_scratch) {
         return Some(auto);
     }
     let mut best_pos: Option<(i16, NodeId)> = None;

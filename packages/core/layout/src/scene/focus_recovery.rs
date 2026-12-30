@@ -1,7 +1,7 @@
 //! Post-commit deterministic focus recovery and `:focus-visible` reconciliation on [`LaidOutScene`].
 
 use nativeview_engine::{
-    FocusRecoveryResult, first_matching_in_subtree, is_focusable_node, is_focusable_self, is_text_entry_node,
+    FocusRecoveryResult, autofocus_in_subtree, is_focusable_node, is_text_entry_node,
     is_within_subtree, resolve_focus_recovery, snapshot_focus_anchor, topmost_open_modal,
 };
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
@@ -172,10 +172,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 if !is_open || was_open || autofocused.is_some_and(|auto| is_within_subtree(store, auto, id)) {
                     continue;
                 }
-                let wants = |store: &NodeStore, id| {
-                    is_focusable_self(store, id) && store.try_row::<Interaction>(id).is_some_and(|i| i.autofocus())
-                };
-                autofocused = first_matching_in_subtree(store, &oracle, id, &mut self.focus_dfs_scratch, wants)
+                autofocused = autofocus_in_subtree(store, &oracle, id, &mut self.focus_dfs_scratch)
                     .filter(|&auto| is_within_subtree(store, auto, scope_root))
                     .or(autofocused);
             }

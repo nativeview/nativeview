@@ -60,6 +60,7 @@ use self::parts::{
     build_body_pan, build_sheet_overlay_mods, resolve_layout_dir, resolve_sheet_root_style,
 };
 use crate::components::layout::safe_area::SafeAreaEdges;
+use crate::components::overlays::dialog::focus_stays_on_dialog;
 use crate::parts::{InteractionProps, use_instance_id, use_modal_close_latch_when};
 pub use crate::recipes::{SheetDockRecipe, SheetDockRecipeProps, SheetDockSlots};
 use crate::recipes::{
@@ -560,7 +561,7 @@ pub fn Sheet(
                         trap.with(|t| t.active_dom_id().map(|s| Cow::Owned(s.to_owned())))
                     }))),
             )
-            .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+            .with(InteractionProps::new().focusable(true).tab_index(-1i16).autofocus(focus_stays_on_dialog))
             .class(move || merge_slot_and_class(resolve_sheet().root, sr.clone(), class_copy.get()))
             .style(sheet_style)
             .on_press(move |cx| cx.stop_propagation())

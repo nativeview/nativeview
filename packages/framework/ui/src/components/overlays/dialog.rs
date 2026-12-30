@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::{EdgeInsets, InteractionEvent};
-use nativeview_interop::traits::{ContainerSize, HostToolkit, ReducedMotion, SizeClass, use_trait};
+use nativeview_interop::traits::{ContainerSize, HostToolkit, PointerKind, ReducedMotion, SizeClass, use_trait};
 use nativeview_primitives::sheet::{
     DragHandoff, PresenterEffectConfig, SheetDetent, SheetEdge, SheetSnapOutcome, SheetState,
     SheetToken, use_sheet_presenter,
@@ -36,13 +36,27 @@ use crate::recipes::{
     DialogRecipe, DialogRecipeProps, DialogSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::{Layer, use_theme};
+use crate::parts::sheet::chrome::with_more_padding;
 use nativeview_primitives::LiveFocusTrapSync;
 use nativeview_primitives::focus::notify_focus_scope_restored;
+
+/// Where people tap with a finger, a dialog keeps the focus itself: its first field would open the on-screen keyboard over what
+/// the dialog says. A field that is the point of the dialog asks for the focus with `autofocus`.
+pub(crate) fn focus_stays_on_dialog() -> bool {
+    use_trait::<PointerKind>() == PointerKind::Coarse
+}
 
 /// Accessible modal dialog emitting native HTML5 `<dialog closedby="...">` + Invoker Commands
 /// on Web while preserving native Skia/Headless [`FocusTrap`] (`Tab`/`Shift+Tab` wrap-around +
 /// focus restoration), subtle [`SheetPresenter`] background scale (honoring reduced motion),
 /// responsive bottom-sheet presentation below the compact breakpoint, and backdrop scrim dismissal.
+///
+/// As a bottom sheet the dialog adds the safe area to the padding of its recipe, so that its content keeps its distance to the
+/// edges of the screen on every device.
+///
+/// With a mouse or a keyboard the first element of the dialog that takes the focus gets it. On a touch screen the dialog keeps
+/// the focus itself, because a focused field opens the on-screen keyboard. If writing is the point of the dialog, set
+/// `autofocus` on the field: it then gets the focus on every device.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn Dialog(
@@ -465,15 +479,19 @@ pub fn Dialog(
                         trap.with(|t| t.active_dom_id().map(|s| Cow::Owned(s.to_owned())))
                     }))),
             )
-            .with(InteractionProps::new().focusable(true).tab_index(-1i16))
+            .with(InteractionProps::new().focusable(true).tab_index(-1i16).autofocus(focus_stays_on_dialog))
             .class(move || {
-                merge_slot_and_class(resolve_dialog_slots().root, sr.clone(), class_copy.get())
+                let root = merge_slot_and_class(resolve_dialog_slots().root, sr.clone(), class_copy.get());
+                if !is_bottom_sheet() {
+                    return root;
+                }
+                let safe = use_safe_area_insets();
+                with_more_padding(&root, EdgeInsets { top: 0.0, right: safe.right, bottom: safe.bottom, left: safe.left })
             })
             .style(move || {
                 let mut s = TypedStyle::new().z_index(Layer::Modal.z() + 1);
                 if is_bottom_sheet() {
                     let theme = use_theme();
-                    let safe = use_safe_area_insets();
                     let r = CornerSpec::new(theme.radius.lg.max(16.0), CornerKind::Squircle);
                     let sq = CornerSpec::new(0.0, CornerKind::Round);
                     s = s
@@ -484,13 +502,7 @@ pub fn Dialog(
                         .width_pct(100.0)
                         .max_width_pct(100.0)
                         .max_height_pct(90.0)
-                        .corners(r, r, sq, sq)
-                        .add_padding_insets(EdgeInsets {
-                            top: 0.0,
-                            right: safe.right,
-                            bottom: safe.bottom,
-                            left: safe.left,
-                        });
+                        .corners(r, r, sq, sq);
                     let dy = compact_sheet.with(|sh| sh.translate_xy(LayoutDirection::Ltr).1);
                     if dy > 0.5 && !use_trait::<ReducedMotion>() {
                         s = s.translate_y(dy);

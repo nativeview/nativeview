@@ -185,7 +185,7 @@ pub use focus::{
 pub use focus_query::{
     collect_subtree_tab_order, find_node_by_focus_label, is_a11y_target_reachable,
     is_interactive_activation_target, is_subtree_inert, is_subtree_until_found,
-    node_authored_dom_id, node_focus_label, pick_modal_initial_focus, press_focus_target,
+    autofocus_in_subtree, node_authored_dom_id, node_focus_label, pick_modal_initial_focus, press_focus_target,
     stable_sort_positive_tab_index,
 };
 pub use semantics::ModalAwareSemanticOracle;

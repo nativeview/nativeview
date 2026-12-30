@@ -416,7 +416,8 @@ fn recover_from_trail<O: SemanticStyleOracle + ?Sized>(
 /// - modal open (`pre_modal_focus` push + `autofocus`/first focusable entry),
 /// - modal close (`explicit_return_focus` -> `pre_modal_focus.pop()` -> trail fallback),
 /// - roving `tab_index: 0 -> -1` demotion inside composite ARIA groups, and
-/// - focused node/ancestor unmount, `display: none`, closed overlay, or disablement.
+/// - focused node/ancestor unmount, `display: none`, closed overlay, or disablement (after a tap or a click, never into a text
+///   field, unless one had the focus).
 ///
 /// `oracle` resolves effective `display` for the top-layer / modal predicate
 /// (`[INV:top-layer-single-definition]`): `LaidOutScene` passes its `DisplayEnv`, store-only
@@ -613,7 +614,12 @@ pub fn resolve_focus_recovery<O: SemanticStyleOracle + ?Sized>(
     }
 
     // 4. Focused node became invalid (unmounted / display:none / closed overlay / disabled / out of scope).
-    if let Some(next) = recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch) {
+    // After a tap or a click it does not go into a text field that nobody chose: on a phone, that would open the keyboard. If
+    // the lost element was a field itself, somebody is writing, and the next field may have it.
+    let nobody_writes = last_input == FocusModality::Pointer && !anchor.was_text_entry;
+    if let Some(next) = recover_from_trail(store, oracle, anchor, scope_root, dfs_scratch)
+        .filter(|&next| !(nobody_writes && is_text_entry_node(store, next)))
+    {
         let fv = resolve_focus_visible(
             FocusModality::Programmatic,
             last_input,

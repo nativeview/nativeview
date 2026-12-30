@@ -378,6 +378,11 @@ pub fn build_sheet_handles(
     ((leading, native_pill), trailing)
 }
 
+/// `spec` with `insets` on top of its own padding. In a style of their own they would take the place of the padding of the class.
+pub fn with_more_padding(spec: &StyleSpec, insets: EdgeInsets) -> StyleSpec {
+    StyleSpec::from_owned(spec.resolve(&use_theme().to_theme_values(), &use_style_env()).add_padding_insets(insets))
+}
+
 /// Builds the scrollable sheet content. While it overflows, its inline-end padding also holds the
 /// scrollbar gutter, on top of the padding the caller set.
 #[allow(clippy::too_many_arguments)]
@@ -412,15 +417,7 @@ pub fn build_sheet_content_node(
             let gutter = sheet_scrollbar_gutter_px(true, theme.text_scale);
             let is_rtl = resolve_layout_dir(dir_copy.get()) == LayoutDirection::Rtl;
             let (left, right) = if is_rtl { (gutter, 0.0) } else { (0.0, gutter) };
-            StyleSpec::from_owned(
-                content
-                    .resolve(&theme.to_theme_values(), &use_style_env())
-                    .add_padding_insets(EdgeInsets {
-                        left,
-                        right,
-                        ..EdgeInsets::default()
-                    }),
-            )
+            with_more_padding(&content, EdgeInsets { left, right, ..EdgeInsets::default() })
         })
         .on_resize(move |cx| {
             let _ = viewport_h.try_set(cx.event().height());
