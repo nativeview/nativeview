@@ -14,7 +14,7 @@ use crate::devtools::{track_router_node, untrack_router_node, RouterNodeKind};
 use crate::route::{Routable, RouteTransition};
 use crate::stack::RouteEntry;
 
-use super::back::{wrap_edge_swipe_container, BackGestureState};
+use super::back::BackGestureState;
 use super::hero_transition::{ReactiveSharedTransition, ZoomSlotContext};
 use super::nav::{CurrentView, RoutePart, ScreenLifecycleHandle};
 use super::retention::{
@@ -74,7 +74,6 @@ pub(crate) fn make_outlet_context<R: Routable>(
     nav: Navigator<R>,
     screens: ScreenBuilder<R>,
     policy: RetentionPolicy,
-    edge_swipe_enabled: bool,
     gesture: BackGestureState,
     forbidden: Option<RouteRenderer<R>>,
     default_transition: RouteTransition,
@@ -102,15 +101,16 @@ pub(crate) fn make_outlet_context<R: Routable>(
         transition_for,
         detail_pct,
     };
-    let edge_swipe: Option<Rc<dyn Fn(AnyView) -> AnyView>> = edge_swipe_enabled
-        .then(|| Rc::new(move |slots| wrap_edge_swipe_container(nav, gesture, slots)) as Rc<_>);
     OutletContext {
         render: Rc::new(move || {
             let outlet = RetainedOutlet {
                 source: source.clone(),
                 screens: screens.clone(),
                 policy,
-                edge_swipe: edge_swipe.clone(),
+                can_pop: nativeview_reactive::CopyProp::from_derived(move || {
+                    !nav.has_modal() && nav.can_pop_sync()
+                }),
+                commit: nativeview_reactive::Callback::new(move |()| { let _ = nav.pop(); }),
                 gesture,
             };
             match &forbidden {

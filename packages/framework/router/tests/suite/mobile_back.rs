@@ -49,7 +49,7 @@ enum MobileTab {
     Profile,
 }
 
-fn read_back_handler(rt: &SurfaceRuntime) -> u32 {
+pub(crate) fn read_back_handler(rt: &SurfaceRuntime) -> u32 {
     let g = rt.acquire_scene().expect("acquire_scene");
     let f = g.facts().expect("facts");
     let bytes = f.bytes(SceneFact::BackHandler);
@@ -371,6 +371,26 @@ fn interactive_back_gesture_covers_edge_slop_vertical_yield_velocity_rtl_and_red
         rm.set_external_progress(0.5, 400.0, false),
         EdgeSwipeOutcome::Cancelled
     );
+}
+
+#[test]
+fn edge_flick_keeps_the_last_moving_sample_until_a_pause_or_reversal() {
+    for rtl in [false, true] {
+        let x = |dx: f32| if rtl { 396. - dx } else { 4. + dx };
+        let mut g = InteractiveBackGesture::new(EdgeSwipeConfig::new().rtl(rtl));
+        let mut flick = |dx, up| {
+            g.pointer_down(1, x(0.), 20., 400., 0, true);
+            g.pointer_move(1, x(dx), 20., 40_000);
+            g.pointer_up(1, x(dx), 20., up)
+        };
+        assert_eq!(flick(20., 48_000), EdgeSwipeOutcome::Committed);
+        assert_eq!(flick(19., 48_000), EdgeSwipeOutcome::Cancelled);
+        assert_eq!(flick(80., 500_000), EdgeSwipeOutcome::Cancelled);
+        g.pointer_down(1, x(0.), 20., 400., 0, true);
+        g.pointer_move(1, x(190.), 20., 40_000);
+        g.pointer_move(1, x(85.), 20., 56_000);
+        assert_eq!(g.pointer_up(1, x(85.), 20., 64_000), EdgeSwipeOutcome::Cancelled);
+    }
 }
 
 #[test]

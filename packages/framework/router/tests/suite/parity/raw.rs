@@ -1,6 +1,7 @@
 //! Hit-tested input sent through the host's raw-pointer resolution and real layout.
 mod back;
 mod contacts;
+mod standalone;
 
 use InteractionEvent::*;
 use nativeview_abi::{

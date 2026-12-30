@@ -64,9 +64,9 @@ impl BackLayers {
         overlay
     }
 
-    pub fn precedes_stack(&self, owner: Signal<u64>) -> bool {
+    pub fn precedes_stack(&self, owner: Option<Signal<u64>>) -> bool {
         match self.top() {
-            Some((_, Layer::Modal(router))) => router != owner,
+            Some((_, Layer::Modal(router))) => Some(router) != owner,
             Some((_, Layer::Drawer(_))) => true,
             None => false,
         }

@@ -8,7 +8,6 @@ use std::rc::Rc;
 
 #[cfg(all(target_arch = "wasm32", feature = "web-dom"))]
 use nativeview_reactive::{current_surface_waker, register_drain_hook, SurfaceWaker};
-use nativeview_interop::traits::{use_trait, ReducedMotion};
 use nativeview_reactive::{create_effect_in_scope, provide_context_in_scope, ScopeId};
 use nativeview_view::{AnyView, ChildTarget, MountCx, View};
 
@@ -85,11 +84,9 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     );
     let hero = HeroRegistry::new_in_scope(router_scope);
     hero.attach_to_surface(cx);
+    gesture.follow_config(router_scope, config);
     create_effect_in_scope(router_scope, move || {
-        let reduced = config.reduced_motion || use_trait::<ReducedMotion>();
-        let rtl = config.rtl || use_trait::<nativeview_interop::traits::Locale>().is_rtl();
-        gesture.set_config(config.rtl(rtl).reduced_motion(reduced));
-        hero.set_reduced_motion(reduced);
+        hero.set_reduced_motion(gesture.config.get().reduced_motion);
     });
     provide_context_in_scope(router_scope, gesture);
     let held = nativeview_reactive::Memo::new_in_scope(router_scope, move || nav.has_unsaved());
@@ -121,7 +118,6 @@ pub(crate) fn mount_router_subtree<R: Routable>(
                 wrap_devtools: wrap_outlet_devtools::<R>,
             },
             subtree.retention,
-            subtree.edge_swipe.is_some(),
             gesture,
             subtree.render_forbidden,
             subtree.default_transition,
@@ -147,9 +143,7 @@ pub(crate) fn mount_router_subtree<R: Routable>(
     }
 
     super::closing::ask_before_window_closes(nav);
-    if subtree.system_back {
-        SystemBackBridge::new(router_scope, nav, gesture).mount(cx, target);
-    }
+    SystemBackBridge::router(nav, gesture, subtree.system_back).mount(cx, target);
     match subtree.child {
         Some(child) => child.mount(cx, target),
         None if has_modal => (Outlet::new(), ModalHost::new()).mount(cx, target),

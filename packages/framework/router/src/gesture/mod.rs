@@ -29,6 +29,8 @@ pub struct EdgeSwipeConfig {
     /// When `true`, mirrors the active edge to the right edge (`x >= viewport_width - edge_width`)
     /// and expects a right-to-left swipe for RTL layouts. Defaults to `false`.
     pub rtl: bool,
+    // Preserve the difference between the default and an explicit left edge in an RTL locale.
+    rtl_explicit: bool,
     /// When `true`, suppresses interactive translation and parallax (respecting system
     /// `prefers-reduced-motion`) while still allowing threshold/velocity-based commit.
     pub reduced_motion: bool,
@@ -57,6 +59,7 @@ impl EdgeSwipeConfig {
             commit_progress: 0.35,
             commit_velocity: 500.0,
             rtl: false,
+            rtl_explicit: false,
             reduced_motion: false,
             parallax_ratio: 0.30,
             scrim_max_alpha: 0.25,
@@ -95,6 +98,16 @@ impl EdgeSwipeConfig {
     #[inline]
     pub const fn rtl(mut self, rtl: bool) -> Self {
         self.rtl = rtl;
+        self.rtl_explicit = true;
+        self
+    }
+
+    pub(crate) fn resolved(mut self) -> Self {
+        use nativeview_interop::traits::{Locale, ReducedMotion, use_trait};
+        if !self.rtl_explicit {
+            self.rtl |= use_trait::<Locale>().is_rtl();
+        }
+        self.reduced_motion |= use_trait::<ReducedMotion>();
         self
     }
 
@@ -485,25 +498,48 @@ impl InteractiveBackGesture {
 
     #[inline]
     fn update_velocity(&mut self, x: f32, timestamp_us: u64) {
-        let dt_us = timestamp_us.saturating_sub(self.last_timestamp_us);
-        if dt_us > 0 {
-            let step_dx = if self.config.rtl {
-                self.last_x - x
-            } else {
-                x - self.last_x
-            };
-            let inst = step_dx * (1_000_000.0 / dt_us as f32);
-            if inst.is_finite() {
-                self.velocity_dp_s = if self.velocity_dp_s == 0.0 {
-                    inst
-                } else {
-                    self.velocity_dp_s * 0.4 + inst * 0.6
-                };
-            }
-        }
-        self.last_x = x;
-        self.last_timestamp_us = timestamp_us;
+        sample_velocity(
+            &mut self.last_x,
+            &mut self.last_timestamp_us,
+            &mut self.velocity_dp_s,
+            x,
+            timestamp_us,
+            self.config.rtl,
+        );
     }
+}
+
+/// All navigation drags use the host's microsecond samples. A stationary lift is
+/// the end of the last movement, so only a pause should erase its velocity.
+fn sample_velocity(
+    last: &mut f32,
+    last_us: &mut u64,
+    velocity: &mut f32,
+    pos: f32,
+    us: u64,
+    flipped: bool,
+) {
+    let Some(elapsed) = us.checked_sub(*last_us) else { return };
+    let config = nativeview_physics::VelocityTrackerConfig::DRAG;
+    if !pos.is_finite() {
+        return;
+    }
+    if elapsed > config.pause_reset_ms.as_u64() * 1_000 {
+        *velocity = 0.;
+    } else if pos == *last || elapsed == 0 {
+        return;
+    } else {
+        let delta = if flipped { *last - pos } else { pos - *last };
+        let instantaneous = (delta * 1_000_000. / elapsed as f32)
+            .clamp(-config.max_velocity, config.max_velocity);
+        *velocity = if *velocity == 0. {
+            instantaneous
+        } else {
+            config.alpha * instantaneous + (1. - config.alpha) * *velocity
+        };
+    }
+    *last = pos;
+    *last_us = us;
 }
 
 #[inline]

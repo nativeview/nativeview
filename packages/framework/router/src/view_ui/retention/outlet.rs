@@ -6,18 +6,17 @@
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_effect_with_payload_in_scope, current_scope_id, untrack, LocalSignal, ReadSignal,
+    create_effect_with_payload_in_scope, current_scope_id, untrack, ReadSignal,
     ScopeId,
 };
-use nativeview_style::TypedStyle;
 use nativeview_view::{
-    with_mount_cx, AnyView, ChildTarget, KeepAlive, MountCx, Node, RegionChild, RegionId,
+    with_mount_cx, AnyView, ChildTarget, KeepAlive, MountCx, RegionChild, RegionId,
     RetainSet, ScrollMemory, View,
 };
 
 use crate::route::{Routable, RoutePresentation, RouteTransition};
 use crate::stack::{RouteEntry, ViewId};
-use crate::view_ui::back::BackGestureState;
+use crate::view_ui::back::{BackGestureState, container};
 use crate::view_ui::hero_transition::host_supports_native_zoom;
 use crate::view_ui::nav::{
     route_preload_key, PreloadQueue, RouteOps, ScreenLifecycleHandle, ScrollHistory,
@@ -110,8 +109,8 @@ pub(crate) struct RetainedOutlet<R: Routable> {
     pub(crate) source: OutletSource<R>,
     pub(crate) screens: ScreenBuilder<R>,
     pub(crate) policy: RetentionPolicy,
-    /// Wraps the slots in the container that recognizes the edge swipe.
-    pub(crate) edge_swipe: Option<Rc<dyn Fn(AnyView) -> AnyView>>,
+    pub(crate) can_pop: nativeview_reactive::CopyProp<bool>,
+    pub(crate) commit: nativeview_reactive::Callback<()>,
     pub(crate) gesture: BackGestureState,
 }
 
@@ -119,37 +118,24 @@ impl<R: Routable> View for RetainedOutlet<R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let gesture = self.gesture;
         let slots_view = RetainedStackSlots {
-            width: gesture.measured,
-            height: gesture.measured_height,
             outlet_scope: current_scope_id(),
             source: self.source,
             screens: self.screens,
             policy: self.policy,
             gesture,
         };
-        match self.edge_swipe {
-            Some(wrap) => wrap(AnyView::new(slots_view)).mount(cx, target),
-            None => Node::new()
-                .style(
-                    TypedStyle::new()
-                        .position_relative()
-                        .overflow(nativeview_tables::tables::Overflow::Hidden)
-                        .width_pct(100.0)
-                        .height_pct(100.0),
-                )
-                .on_layout(move |cx| {
-                    let event = cx.event();
-                    gesture.set_viewport_rect(event.x(), event.y(), event.width(), event.height());
-                })
-                .child(slots_view)
-                .mount(cx, target),
-        }
+        let can_pop = self.can_pop;
+        let commit = self.commit;
+        container(
+            gesture,
+            move || can_pop.get(),
+            move || { let _ = commit.try_call(()); },
+            AnyView::new(slots_view),
+        ).mount(cx, target);
     }
 }
 
 struct RetainedStackSlots<R: Routable> {
-    width: LocalSignal<f32>,
-    height: LocalSignal<f32>,
     outlet_scope: ScopeId,
     source: OutletSource<R>,
     screens: ScreenBuilder<R>,
@@ -171,7 +157,7 @@ impl<R: Routable> View for RetainedStackSlots<R> {
             source: source.clone(),
             screens: self.screens,
             policy: self.policy,
-            motion: Motion::new(self.gesture, self.width, self.height),
+            motion: Motion::new(self.gesture),
             shown: Vec::with_capacity(2),
             hidden: RetainSet::new(outlet_scope, self.policy.retain_policy()),
             order: Vec::new(),

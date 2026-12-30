@@ -7,13 +7,13 @@ use nativeview_reactive::{
     create_child_scope, create_effect_in_scope, current_scope_id, in_scope,
     provide_context_in_scope,
 };
-use nativeview_view::{AnyView, ChildTarget, MountCx, View};
+use nativeview_view::{ChildTarget, MountCx, View};
 
 use crate::gesture::EdgeSwipeConfig;
 use crate::route::{Routable, RouteTransition};
 use crate::stack::{HistoryMode, NavigationError, RouteEntry, ViewId};
 use crate::view_ui::back::{
-    use_back_gesture_state, wrap_edge_swipe_container_with, BackGestureState,
+    use_back_gesture_state, BackGestureState, SystemBackBridge,
 };
 use crate::view_ui::elements::wrap_outlet_devtools;
 use crate::view_ui::nav::{
@@ -94,8 +94,7 @@ impl<P: Routable, R: Routable> NestedOutlet<P, R> {
 
 impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
-        let parent = try_use_route_scope::<P>()
-            .expect("nested Outlet mounted outside a screen of its parent route");
+        let Some(parent) = try_use_route_scope::<P>() else { return };
         let outer_gesture = use_back_gesture_state();
         let part = self.part;
         let enabled = self.edge_swipe.is_some() || outer_gesture.edge_swipe_enabled;
@@ -111,69 +110,27 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
             outer_gesture.action,
             outer_gesture.direction,
             enabled,
-        )
-        .with_parent_external(nested_scope, outer_gesture);
-        let explicit_cfg = self.edge_swipe;
-        create_effect_in_scope(nested_scope, move || match explicit_cfg {
-            Some(cfg) => {
-                let reduced = cfg.reduced_motion
-                    || nativeview_interop::traits::use_trait::<
-                        nativeview_interop::traits::ReducedMotion,
-                    >();
-                let rtl = cfg.rtl
-                    || nativeview_interop::traits::use_trait::<nativeview_interop::traits::Locale>()
-                        .is_rtl();
-                nested_gesture.set_config(cfg.rtl(rtl).reduced_motion(reduced));
-            }
-            None => nested_gesture.set_config(outer_gesture.config.get()),
-        });
-        // Mirror external OS predictive-back progress (e.g. Android 14+ OnBackAnimationCallback)
-        // delivered to the outer router's BackGestureState into this nested outlet when it owns
-        // the previous sibling page.
-        create_effect_in_scope(nested_scope, move || {
-            let outer_active = outer_gesture.active_signal().get();
-            let outer_progress = outer_gesture.progress_signal().get();
-            if outer_active && outer_gesture.is_external() && !nested_gesture.is_pointer_dragging()
-            {
-                let can_pop = nativeview_reactive::untrack(|| {
-                    parent
-                        .ops()
-                        .is_some_and(|ops| !ops.has_modal() && ops.can_pop_sync())
-                        && below(parent, part, 1).is_some()
-                });
-                nested_gesture.apply_external_progress(outer_progress, can_pop);
-            } else if !outer_active && nested_gesture.is_external() {
-                nested_gesture.cancel();
-            }
-        });
+        );
+        if let Some(config) = self.edge_swipe {
+            nested_gesture.follow_config(nested_scope, config);
+        } else {
+            create_effect_in_scope(nested_scope, move || {
+                nested_gesture.set_config(outer_gesture.config.get());
+            });
+        }
         provide_context_in_scope(nested_scope, nested_gesture);
-
-        let edge_swipe: Option<Rc<dyn Fn(AnyView) -> AnyView>> = enabled.then(|| {
-            Rc::new(move |slots| {
-                wrap_edge_swipe_container_with(
-                    move || {
-                        let Some(ops) = parent.ops() else { return false };
-                        if ops.has_modal() || !ops.can_pop_sync() {
-                            return false;
-                        }
-                        below(parent, part, 1).is_some()
-                    },
-                    move || {
-                        if let Some(ops) = parent.ops() {
-                            let _ = ops.pop();
-                        }
-                    },
-                    Some(outer_gesture),
-                    nested_gesture,
-                    slots,
-                )
-            }) as Rc<_>
-        });
+        let available = move || {
+            below(parent, part, 1).is_some()
+                && parent.ops().is_some_and(|ops| !ops.has_modal() && ops.can_pop_sync())
+        };
 
         let default_transition = self.default_transition;
         let transition_for = self.transition_for;
         let detail_pct = self.detail_pct;
         in_scope(nested_scope, || {
+            if let Some(bridge) = SystemBackBridge::nested(nested_gesture, available) {
+                bridge.mount(cx, target);
+            }
             RetainedOutlet {
                 source: OutletSource {
                     entry: Rc::new(move || project(parent.entry.get(), part)),
@@ -196,7 +153,12 @@ impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
                     wrap_devtools: wrap_outlet_devtools::<R>,
                 },
                 policy: self.retention,
-                edge_swipe,
+                can_pop: nativeview_reactive::CopyProp::from_derived(available),
+                commit: nativeview_reactive::Callback::new(move |()| {
+                    if let Some(ops) = parent.ops() {
+                        let _ = ops.pop();
+                    }
+                }),
                 gesture: nested_gesture,
             }
             .mount(cx, target);

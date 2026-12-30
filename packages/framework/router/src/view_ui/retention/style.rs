@@ -1,11 +1,9 @@
 //! Presentation mode enum and per-slot style / scrim helpers backing [`super::RetainedOutlet`].
 
 use nativeview_abi::ColorRgba;
-use nativeview_style::TypedStyle;
+use nativeview_style::{SemanticShadow, TypedStyle};
 use nativeview_tables::tables::{Display, Visibility};
 use nativeview_view::SuspendedHideMode;
-
-use crate::stack::ViewId;
 
 use super::slide::Slide;
 
@@ -35,11 +33,11 @@ pub(super) enum SlotDisplayMode {
     SplitDetail { rtl: bool, detail_pct: u8 },
 }
 
-pub(super) fn slot_style(
+pub(super) fn slot_style<K: Copy + Eq + 'static>(
     mode: SlotDisplayMode,
     is_dialog: bool,
-    view: ViewId,
-    slide: Slide,
+    view: K,
+    slide: Slide<K>,
 ) -> TypedStyle {
     let style = match mode {
         SlotDisplayMode::Suspended => return SuspendedHideMode::DisplayNone.hidden_style(),
@@ -96,6 +94,12 @@ pub(super) fn slot_style(
     let style = match slide.transform(view) {
         Some(transform) => style.transform(transform),
         None => style,
+    };
+    let style = if slide.casts_shadow(view) {
+        let theme = nativeview_view::use_theme_values();
+        style.box_shadows_arc(theme.shadow(SemanticShadow::Lg).clone())
+    } else {
+        style
     };
     let op = slide.opacity(view);
     if op < 1.0 {

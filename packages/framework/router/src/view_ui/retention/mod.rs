@@ -4,6 +4,8 @@
 mod nested;
 mod outlet;
 mod place;
+mod preview;
+pub(super) use preview::preview;
 mod slide;
 mod slot;
 mod style;

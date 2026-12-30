@@ -33,7 +33,7 @@ use nativeview_view::{AnyView, View};
 
 use crate::route::Routable;
 
-pub use back::{try_use_back_gesture_state, use_back_gesture_state, BackGestureState};
+pub use back::{try_use_back_gesture, try_use_back_gesture_state, use_back_gesture, use_back_gesture_state, BackGestureState, EdgeSwipeBack};
 pub use components::{RouterProvider, Tabs};
 pub(crate) use driver::{SharedDriver, SharedTabDriver};
 pub use driver::{NavDriver, WebHistoryNavDriver};
@@ -103,15 +103,15 @@ pub mod prelude {
     pub use super::{
         compute_split_geometry, lazy_route, lazy_route_with_fallback, lazy_route_with_suspense,
         on_transition_end, on_transition_start, register_drawer_back_handler,
-        try_use_active_screen_chrome, try_use_back_gesture_state, try_use_hero_registry,
+        try_use_active_screen_chrome, try_use_back_gesture, try_use_back_gesture_state, try_use_hero_registry,
         try_use_is_focused, try_use_navigation_bubbling, try_use_router, try_use_split_view,
         try_use_tab_navigator, use_active_modal, use_active_screen_chrome, use_active_tab,
-        use_back_gesture_state, use_can_pop_sync, use_focus_effect, use_forbidden_route,
+        use_back_gesture, use_back_gesture_state, use_can_pop_sync, use_focus_effect, use_forbidden_route,
         use_guard, use_hero_registry, use_is_focused, use_leave_guard, use_leave_guard_while,
         use_navigation_bubbling, use_params, use_query_state, use_route, use_route_instance_id,
         use_router, use_screen_chrome, use_screen_chrome_static, use_screen_place, use_search_param, use_split_view,
         use_tab_navigator, use_tab_reselect, use_tab_reselect_for, use_url_param, use_url_state,
-        BackGestureState, BackHistoryEntry, BubbleNavigator, BubbleResult, Hero, HeroRegistry,
+        BackGestureState, BackHistoryEntry, EdgeSwipeBack, BubbleNavigator, BubbleResult, Hero, HeroRegistry,
         LargeTitleMode, LeaveAttempt, Link, ModalHost, NavDriver, NavigationSplitView, Navigator,
         NavigatorKind, NestedOutlet, OpenLinkError, Outlet, QueryState, ResolvedScreenChrome,
         RouteRenderer, RouterProvider, ScreenChrome, ScreenPlace, SearchParam, SearchScope, SearchSuggestion,

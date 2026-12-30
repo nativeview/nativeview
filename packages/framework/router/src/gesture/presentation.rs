@@ -93,36 +93,15 @@ impl PresentationDrag {
     }
 
     fn step_velocity(&mut self, pos: f32, ts_us: u64) {
-        if !pos.is_finite() {
-            return;
-        }
-        let sign = if matches!(self.axis, Some(DragAxis::DrawerLeading { rtl: false })) {
-            -1.0
-        } else {
-            1.0
-        };
-        if ts_us < self.last_ts_us {
-            return;
-        }
-        let elapsed = ts_us - self.last_ts_us;
-        let config = nativeview_physics::VelocityTrackerConfig::DRAG;
-        if elapsed > config.pause_reset_ms.as_u64() * 1_000 {
-            self.velocity_dp_s = 0.;
-        } else if pos == self.last_pos || elapsed == 0 {
-            // A stationary up is the end of the last movement, not a velocity
-            // sample. Keep the time of that movement for the pause cutoff.
-            return;
-        } else {
-            let instantaneous = ((pos - self.last_pos) * sign * 1_000_000. / elapsed as f32)
-                .clamp(-config.max_velocity, config.max_velocity);
-            self.velocity_dp_s = if self.velocity_dp_s == 0. {
-                instantaneous
-            } else {
-                config.alpha * instantaneous + (1. - config.alpha) * self.velocity_dp_s
-            };
-        }
-        self.last_pos = pos;
-        self.last_ts_us = ts_us;
+        let flipped = matches!(self.axis, Some(DragAxis::DrawerLeading { rtl: false }));
+        super::sample_velocity(
+            &mut self.last_pos,
+            &mut self.last_ts_us,
+            &mut self.velocity_dp_s,
+            pos,
+            ts_us,
+            flipped,
+        );
     }
 
     pub(crate) fn move_ptr(

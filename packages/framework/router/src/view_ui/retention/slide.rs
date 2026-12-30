@@ -23,9 +23,9 @@ use super::style::SlotDisplayMode;
 pub(crate) const SPLIT_BREAKPOINT_PX: f32 = 768.0;
 
 #[derive(Clone, Copy, PartialEq)]
-struct Layers {
-    front: ViewId,
-    back: ViewId,
+struct Layers<K> {
+    front: K,
+    back: K,
     presentation: RoutePresentation,
     transition: RouteTransition,
     direction: NavDirection,
@@ -34,9 +34,9 @@ struct Layers {
 /// Lifecycle notification emitted by [`Motion::update`] for [`crate::on_transition_start`] and
 /// [`crate::on_transition_end`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct TransitionNotice {
-    pub(super) entering: ViewId,
-    pub(super) exiting: ViewId,
+pub(super) struct TransitionNotice<K = ViewId> {
+    pub(super) entering: K,
+    pub(super) exiting: K,
     pub(super) direction: NavDirection,
     pub(super) immediate: bool,
 }
@@ -45,12 +45,10 @@ pub(super) struct TransitionNotice {
 pub(super) type SettleNotifier = Rc<RefCell<Option<Box<dyn FnOnce(bool)>>>>;
 
 #[derive(Clone, Copy)]
-pub(super) struct Slide {
-    layers: LocalSignal<Option<Layers>>,
+pub(super) struct Slide<K: 'static = ViewId> {
+    layers: LocalSignal<Option<Layers<K>>>,
     spring: LocalSignal<SpringState>,
     pub(super) gesture: BackGestureState,
-    width: LocalSignal<f32>,
-    height: LocalSignal<f32>,
 }
 
 /// Returns whether `(transition, presentation)` animates along the horizontal axis and can be
@@ -72,8 +70,8 @@ fn is_horizontally_scrubbable(
     }
 }
 
-pub(super) struct Motion {
-    pub(super) slide: Slide,
+pub(super) struct Motion<K: 'static = ViewId> {
+    pub(super) slide: Slide<K>,
     spec: LocalSignal<SpringSpec>,
     clock: FrameLoop,
     dragging: bool,
@@ -81,13 +79,9 @@ pub(super) struct Motion {
     cancel_on_settle: Rc<Cell<bool>>,
 }
 
-impl Motion {
-    pub(super) fn new(
-        gesture: BackGestureState,
-        width: LocalSignal<f32>,
-        height: LocalSignal<f32>,
-    ) -> Self {
-        let layers: LocalSignal<Option<Layers>> = LocalSignal::new(None);
+impl<K: Copy + Eq + 'static> Motion<K> {
+    pub(super) fn new(gesture: BackGestureState) -> Self {
+        let layers: LocalSignal<Option<Layers<K>>> = LocalSignal::new(None);
         let spring = LocalSignal::new(SpringState::settled(0.0));
         let default_spec = SpringSpec::from_duration_bounce(0.35, 0.0);
         let spec = LocalSignal::new(default_spec);
@@ -131,8 +125,6 @@ impl Motion {
                 layers,
                 spring,
                 gesture,
-                width,
-                height,
             },
             spec,
             clock,
@@ -226,14 +218,14 @@ impl Motion {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn update(
         &mut self,
-        old: Option<ViewId>,
-        active: ViewId,
-        previous: Option<ViewId>,
+        old: Option<K>,
+        active: K,
+        previous: Option<K>,
         active_pres: RoutePresentation,
         old_pres: Option<RoutePresentation>,
         requested_transition: RouteTransition,
         in_place: bool,
-    ) -> (Option<(ViewId, bool)>, Option<TransitionNotice>) {
+    ) -> (Option<(K, bool)>, Option<TransitionNotice<K>>) {
         let Slide {
             layers,
             spring,
@@ -452,24 +444,18 @@ impl Motion {
     }
 }
 
-impl Slide {
+impl<K: Copy + Eq + 'static> Slide<K> {
+    pub(super) fn has_layers(self) -> bool {
+        self.layers.get().is_some()
+    }
+
     pub(super) fn width(self) -> f32 {
-        let width = self.width.get();
-        if width > 0.0 {
-            width
-        } else {
-            self.gesture.measured.get()
-        }
+        self.gesture.measured.get()
     }
 
     fn height(self) -> f32 {
-        let height = self.height.get();
-        if height > 0.0 {
-            height
-        } else {
-            let mh = self.gesture.measured_height.get();
-            if mh > 0.0 { mh } else { self.width() }
-        }
+        let height = self.gesture.measured_height.get();
+        if height > 0.0 { height } else { self.width() }
     }
 
     fn progress(self) -> f32 {
@@ -490,7 +476,25 @@ impl Slide {
         InteractiveBackGesture::new(gesture.config.get()).visual_for(progress, width)
     }
 
-    pub(super) fn transform(self, view: ViewId) -> Option<Transform2D> {
+    fn horizontal(self, view: K, pair: Layers<K>) -> Option<Transform2D> {
+        let x = if pair.front == view {
+            self.sample().active_translate_x
+        } else if pair.back == view {
+            self.sample().underlay_translate_x
+        } else {
+            0.0
+        };
+        (x != 0.0).then(|| Transform2D::translate(x, 0.0))
+    }
+
+    pub(super) fn casts_shadow(self, view: K) -> bool {
+        self.layers.get().is_some_and(|p| {
+            p.front == view && is_horizontally_scrubbable(p.transition, p.presentation)
+                && !self.gesture.config.get().reduced_motion
+        })
+    }
+
+    pub(super) fn transform(self, view: K) -> Option<Transform2D> {
         let pair = self.layers.get()?;
         let cfg = self.gesture.config.get();
         if cfg.reduced_motion {
@@ -521,16 +525,7 @@ impl Slide {
                         .backface_hidden(),
                 )
             }
-            RouteTransition::SlideHorizontal => {
-                let x = if pair.front == view {
-                    self.sample().active_translate_x
-                } else if pair.back == view {
-                    self.sample().underlay_translate_x
-                } else {
-                    0.0
-                };
-                (x != 0.0).then(|| Transform2D::translate(x, 0.0))
-            }
+            RouteTransition::SlideHorizontal => self.horizontal(view, pair),
             RouteTransition::Spring(_) => {
                 let raw_p = self.progress();
                 let dir = if cfg.rtl { -1.0 } else { 1.0 };
@@ -546,16 +541,7 @@ impl Slide {
                 (x != 0.0).then(|| Transform2D::translate(x, 0.0))
             }
             RouteTransition::Default => match pair.presentation {
-                RoutePresentation::Push | RoutePresentation::Split => {
-                    let x = if pair.front == view {
-                        self.sample().active_translate_x
-                    } else if pair.back == view {
-                        self.sample().underlay_translate_x
-                    } else {
-                        0.0
-                    };
-                    (x != 0.0).then(|| Transform2D::translate(x, 0.0))
-                }
+                RoutePresentation::Push | RoutePresentation::Split => self.horizontal(view, pair),
                 RoutePresentation::Sheet => {
                     if pair.front != view {
                         return None;
@@ -575,7 +561,7 @@ impl Slide {
         }
     }
 
-    pub(super) fn opacity(self, view: ViewId) -> f32 {
+    pub(super) fn opacity(self, view: K) -> f32 {
         let Some(pair) = self.layers.get() else {
             return 1.0;
         };
@@ -603,7 +589,7 @@ impl Slide {
         }
     }
 
-    pub(super) fn scrim(self, view: ViewId, mode: SlotDisplayMode) -> f32 {
+    pub(super) fn scrim(self, view: K, mode: SlotDisplayMode) -> f32 {
         let max_alpha = self.gesture.config.get().scrim_max_alpha.clamp(0.0, 1.0);
         if let Some(pair) = self.layers.get()
             && pair.back == view
