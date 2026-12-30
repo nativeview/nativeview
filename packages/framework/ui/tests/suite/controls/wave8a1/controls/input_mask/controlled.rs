@@ -426,36 +426,62 @@ fn view_accepts_literal_signals_shared_handles_and_projected_values() {
 #[test]
 fn unmount_during_a_controlled_change_cancels_pending_validation() {
     use nativeview_view::Show;
-    let reports = Rc::new(Cell::new(0));
-    let out = Rc::clone(&reports);
-    let mut h = UiHarness::new(move || {
-        let visible = LocalSignal::new(true);
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new(Show::new(
-                move || visible.get(),
-                move || {
-                    let digits = LocalSignal::new(String::new());
-                    let validation = Rc::clone(&out);
-                    let complete = Rc::clone(&out);
-                    AnyView::new(
-                        InputMask::builder()
-                            .test_id("m")
-                            .pattern(MaskPattern::parse("9999"))
-                            .raw_value(digits)
-                            .on_raw_change(move |text: String| {
+    for (controlled, raw) in [(true, false), (true, true), (false, false), (false, true)] {
+        for terminal in ["change", "submit", "blur"] {
+            let reports = Rc::new(Cell::new(0));
+            let out = Rc::clone(&reports);
+            let mut h = UiHarness::new(move || {
+                let visible = LocalSignal::new(true);
+                ThemeProvider::builder()
+                    .theme(Theme::LIGHT)
+                    .children(AnyView::new(Show::new(
+                        move || visible.get(),
+                        move || {
+                            let digits = LocalSignal::new(String::new());
+                            let validation = Rc::clone(&out);
+                            let complete = Rc::clone(&out);
+                            let unmount = move |text: String| {
                                 digits.set(text);
                                 visible.set(false);
+                            };
+                            let mask = InputMask::builder()
+                                .test_id("m")
+                                .pattern(MaskPattern::parse("9999"))
+                                .on_submit(|_: String| {})
+                                .on_blur(|()| {})
+                                .on_validation_change(move |_| validation.set(validation.get() + 1))
+                                .on_complete(move |_| complete.set(complete.get() + 1));
+                            AnyView::new(match (controlled, raw) {
+                                (true, true) => {
+                                    mask.raw_value(digits).on_raw_change(unmount).build()
+                                }
+                                (true, false) => mask.value(digits).on_change(unmount).build(),
+                                (false, true) => mask.on_raw_change(unmount).build(),
+                                (false, false) => mask.on_change(unmount).build(),
                             })
-                            .on_validation_change(move |_| validation.set(validation.get() + 1))
-                            .on_complete(move |_| complete.set(complete.get() + 1))
-                            .build(),
-                    )
-                },
-            )))
-            .build()
-    });
-    splice(&mut h, 0, 0, "1234");
-    assert!(h.maybe_find("m").is_none());
-    assert_eq!(reports.get(), 0);
+                        },
+                    )))
+                    .build()
+            });
+            let id = h.find("m");
+            send(&mut h, |events, [edit, end]| {
+                events.push_text_change(SurfaceId::ROOT, id, edit, "1234");
+                match terminal {
+                    "submit" => {
+                        events.push_submit(SurfaceId::ROOT, id, end, "1234");
+                    }
+                    "blur" => {
+                        events.push_blur(SurfaceId::ROOT, id, end);
+                    }
+                    _ => {}
+                }
+            });
+            assert!(h.maybe_find("m").is_none());
+            assert_eq!(
+                reports.get(),
+                0,
+                "controlled={controlled} raw={raw} terminal={terminal}"
+            );
+        }
+    }
 }

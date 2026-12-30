@@ -9,13 +9,12 @@ pub use nativeview_primitives::input_mask::{
 };
 
 #[cfg(feature = "text-input")]
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::VecDeque};
 
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
-    Callback, CopyProp, FieldSignal, FlatStr, LocalSignal, Memo, MemoState, ReadSignal,
-    SharedAtomHandle, SharedSignal, SharedSignalHandle, Signal, StoredValue, Trigger,
-    create_effect, untrack,
+    Callback, CopyProp, FieldSignal, FlatStr, LocalSignal, Memo, ReadSignal, SharedAtomHandle,
+    SharedSignal, SharedSignalHandle, Signal, StoredValue, create_effect, on_post_mount, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -125,6 +124,69 @@ impl nativeview_view::origins::template::LiveScalar for MaskBinding {
     }
 }
 
+// A model notification is an answer in the edit's own flush. Later writes
+// must identify an outstanding proposal by its normalized slots.
+#[cfg(feature = "text-input")]
+struct Validation {
+    last_reported: MaskValidationState,
+    pending_edits: VecDeque<String>,
+    in_edit_flush: bool,
+    accepted: bool,
+    ready: VecDeque<(MaskValidationState, Option<String>)>,
+    editor_write: bool,
+}
+
+#[cfg(feature = "text-input")]
+impl Validation {
+    fn propose(&mut self, raw: String) {
+        const MAX_OUTSTANDING: usize = 16;
+        if self.pending_edits.len() == MAX_OUTSTANDING {
+            self.pending_edits.pop_front();
+        }
+        self.pending_edits.push_back(raw);
+    }
+
+    fn answer_matches(&mut self, raw: &str) -> bool {
+        if self.pending_edits.is_empty() {
+            return false;
+        }
+        if self.in_edit_flush {
+            self.pending_edits.clear();
+            return true;
+        }
+        // Prefer an exact later answer over a possible truncation of an
+        // earlier proposal. A newer answer supersedes older proposals.
+        let index = self
+            .pending_edits
+            .iter()
+            .position(|target| target == raw)
+            .or_else(|| {
+                self.pending_edits
+                    .iter()
+                    .position(|target| target.starts_with(raw))
+            });
+        if let Some(index) = index {
+            self.pending_edits.drain(..=index);
+            true
+        } else {
+            self.pending_edits.clear();
+            false
+        }
+    }
+
+    fn capture(&mut self, state: &InputMaskState, complete: bool) {
+        if !std::mem::take(&mut self.accepted) {
+            return;
+        }
+        let current = state.validation();
+        if self.last_reported != current {
+            self.last_reported = current;
+            let text = (complete && current.is_complete()).then(|| state.formatted().to_owned());
+            self.ready.push_back((current, text));
+        }
+    }
+}
+
 /// Styled masked text input composing [`Input`] with declarative slot formatting, exact caret
 /// mapping across literal delimiters, paste normalization, IME composition guard, and validation
 /// callbacks.
@@ -171,7 +233,9 @@ pub fn InputMask(
     /// Fired when the stored slot characters change. Typing only a literal leaves them unchanged.
     #[prop(optional, strip_option, into)]
     on_raw_change: Option<Callback<String>>,
-    /// Fired with the formatted value whenever all mask slots become complete.
+    /// Fired with the accepted formatted value when an edit completes the mask.
+    /// The parent can transform an edit in the same reactive flush. A later
+    /// answer must match the proposed slots or a prefix before the field blurs.
     #[prop(optional, strip_option, into)]
     on_complete: Option<Callback<String>>,
     /// Fired whenever [`MaskValidationState`] changes.
@@ -230,6 +294,60 @@ pub fn InputMask(
         }
     };
 
+    let validation = StoredValue::new(Validation {
+        last_reported: mask_handle
+            .with_untracked(InputMaskState::validation)
+            .unwrap_or(MaskValidationState::Empty),
+        pending_edits: VecDeque::new(),
+        in_edit_flush: false,
+        accepted: false,
+        ready: VecDeque::new(),
+        editor_write: false,
+    });
+    let pending = StoredValue::new(false);
+    // Only the external handle can reset the editor independently of a
+    // model notification. Native edits and pattern projection are ours.
+    let mark_write = move || {
+        if handle.is_some() {
+            let _ = validation.try_write(|v| v.editor_write = true);
+        }
+    };
+    if handle.is_some() {
+        create_effect(move || {
+            let _ = mask_handle.with(|state| {
+                validation.with_mut(|v| {
+                    if !std::mem::take(&mut v.editor_write) && !pending.get() {
+                        v.pending_edits.clear();
+                        v.last_reported = state.validation();
+                    }
+                });
+            });
+        });
+    }
+
+    // Take the final value after sibling effects settle. If several edits
+    // share a host batch, preserve each prior transition before the next edit.
+    let capture = move || {
+        if validation.try_with(|v| v.accepted) == Ok(true) {
+            let _ = mask_handle.with_untracked(|state| {
+                validation.with_mut(|v| v.capture(state, on_complete.is_some()));
+            });
+        }
+    };
+    let deliver = move || {
+        capture();
+        while let Ok(Some((status, text))) = validation.try_write(|v| v.ready.pop_front()) {
+            if let Some(cb) = on_validation_change {
+                let _ = cb.try_call(status);
+            }
+            if let (Some(text), Some(cb)) = (text, on_complete)
+                && validation.is_alive()
+            {
+                let _ = cb.try_call(text);
+            }
+        }
+    };
+
     // Sync external pattern changes without subscribing to `mask_handle.state`.
     let sync_pattern = move || {
         let next_pat = pattern_copy.get();
@@ -237,6 +355,7 @@ pub fn InputMask(
             .with_untracked(|s| *s.pattern() != next_pat)
             .unwrap_or(false);
         if needs_update {
+            mark_write();
             publish_external(mask_handle.write(|s| s.set_pattern(next_pat)));
         }
     };
@@ -244,7 +363,6 @@ pub fn InputMask(
 
     // Keep parent writes separate from preedit. A commit can deliver CompositionEnd and
     // Change in one host batch, so replay the latest parent value after the whole batch.
-    let pending = StoredValue::new(false);
     let sync_external = move |text: &str, raw: bool| {
         let Some((composing, changed)) = mask_handle.with_untracked(|s| {
             // A custom slot may reject its own transformed output. Check the
@@ -266,6 +384,7 @@ pub fn InputMask(
             // and imperative finishes wake this effect after the event batch.
             let _ = mask_handle.with(InputMaskState::is_composing);
         } else if changed {
+            mark_write();
             publish_external(mask_handle.write(|s| {
                 if raw {
                     s.set_raw(text)
@@ -275,58 +394,12 @@ pub fn InputMask(
             }));
         }
     };
-    // A revert to the old value can precede a later answer. An accepted
-    // transition instead owns its payload, even if a callback clears the code.
-    enum Validation {
-        Waiting(Memo<Option<MaskValidationState>>),
-        Ready(MaskValidationState, Option<String>),
-    }
-    let before_edit = StoredValue::new(None::<Validation>);
-    // Only pull this memo on a revert. A handle write invalidates it even when
-    // set_value("") resets an already empty field or replaces a same-length code.
-    let baseline =
-        is_controlled.then(|| Memo::new(move || mask_handle.with(InputMaskState::validation)));
-    let report_validation = move |previous: MaskValidationState, candidate: Option<&str>| {
-        let Some(report) = mask_handle.with_untracked(|state| {
-            let current = state.validation();
-            if current == previous {
-                let baseline = baseline?;
-                if candidate? == state.formatted() {
-                    return None;
-                }
-                untrack(|| baseline.get());
-                return Some(Validation::Waiting(baseline));
-            }
-            let completed = (current.is_complete() && on_complete.is_some())
-                .then(|| state.formatted().to_owned());
-            Some(Validation::Ready(current, completed))
-        }) else {
-            return;
-        };
-        let _ = before_edit.try_set(report);
-    };
-    // Finish each accepted transition before another input event can observe
-    // or overwrite it. At batch end the scope-owned effect also lets an
-    // enclosing Show remove the field without firing callbacks after removal.
-    let deliver = move || {
-        let Ok(Some(Validation::Ready(current, completed))) = before_edit
-            .try_write(|slot| slot.take_if(|report| matches!(report, Validation::Ready(..))))
-        else {
-            return;
-        };
-        if let Some(cb) = on_validation_change {
-            let _ = cb.try_call(current);
-        }
-        if let (Some(text), Some(cb)) = (completed, on_complete)
-            && before_edit.is_alive()
-        {
-            let _ = cb.try_call(text);
-        }
-    };
     let reconcile = is_controlled.then(|| {
-        let edited = Trigger::new();
         let bindings = StoredValue::new((raw_value.mount(), value.mount()));
         let read_parent = move |literal: bool| {
+            if pattern_copy.is_reactive() {
+                untrack(sync_pattern);
+            }
             let _ = bindings.try_with(|(raw_value, value)| {
                 raw_value.with_str(|raw| match raw {
                     Some(text) if !literal => sync_external(text, true),
@@ -338,33 +411,27 @@ pub fn InputMask(
                 });
             });
         };
+        // This effect subscribes to the parent, never to the fact that a key
+        // was pressed. An unchanged direct signal write is still an answer.
         create_effect(move || {
-            edited.track();
-            let waiting = before_edit.with(|slot| match slot {
-                Some(Validation::Waiting(baseline)) => Some(*baseline),
-                _ => None,
-            });
-            // Only a write during read_parent can answer a pending edit. A
-            // write before it belongs to a newer edit or an imperative reset.
-            let previous = waiting
-                .filter(|m| m.state() == Some(MemoState::Clean))
-                .and_then(|m| untrack(|| m.get()));
             read_parent(false);
-            untrack(|| {
-                if let Some(baseline) = waiting
-                    && baseline.state() != Some(MemoState::Clean)
-                {
-                    let _ = before_edit.try_set(None);
-                    if let Some(previous) = previous
-                        && !pending.get()
-                    {
-                        report_validation(previous, None);
+            if pending.get() {
+                return;
+            }
+            let _ = mask_handle.with_untracked(|state| {
+                validation.with_mut(|v| {
+                    if v.answer_matches(state.raw()) {
+                        v.accepted = true;
+                        if !v.in_edit_flush {
+                            on_post_mount(deliver);
+                        }
+                    } else if !v.in_edit_flush && !v.accepted {
+                        v.last_reported = state.validation();
                     }
-                }
-                deliver();
+                });
             });
         });
-        (read_parent, edited)
+        read_parent
     });
 
     let emit_result = move |prev_val: MaskValidationState, res: MaskEditResult, raw_input: &str| {
@@ -375,37 +442,52 @@ pub fn InputMask(
             bump(value_gen);
         }
         publish_selection(&res.formatted);
-        if res.changed
-            && let Some(cb) = on_change
-        {
+        if !res.changed {
+            return;
+        }
+        if let Some(cb) = on_change {
             let _ = cb.try_call(res.formatted.clone());
         }
         if res.raw_changed
+            && validation.is_alive()
             && let Some(cb) = on_raw_change
         {
-            let _ = cb.try_call(res.raw);
+            let _ = cb.try_call(res.raw.clone());
         }
-        if !res.changed || !before_edit.is_alive() {
+        if !validation.is_alive() {
             return;
         }
-        if let Some((read_parent, _)) = reconcile
+        if let Some(read_parent) = reconcile
             && (res.raw_changed || (on_change.is_some() && on_raw_change.is_none()))
         {
-            untrack(|| {
-                if pattern_copy.is_reactive() {
-                    sync_pattern();
+            untrack(|| read_parent(!res.raw_changed));
+        }
+        if !res.raw_changed {
+            return;
+        }
+        let _ = mask_handle.with_untracked(|state| {
+            validation.with_mut(|v| {
+                if !v.in_edit_flush && v.pending_edits.is_empty() {
+                    v.last_reported = prev_val;
                 }
-                read_parent(!res.raw_changed);
+                if !v.in_edit_flush {
+                    v.in_edit_flush = true;
+                    // The owner can unmount in response to on_change. Run
+                    // after all sibling effects and before Submit or Blur.
+                    on_post_mount(move || {
+                        if validation.try_write(|v| v.in_edit_flush = false).is_ok() {
+                            deliver();
+                        }
+                    });
+                }
+                if is_controlled && state.raw() != res.raw && state.validation() == prev_val {
+                    v.propose(res.raw);
+                } else {
+                    v.pending_edits.clear();
+                    v.accepted = true;
+                }
             });
-        }
-        if res.raw_changed {
-            report_validation(prev_val, Some(&res.formatted));
-            if let Some((_, edited)) = reconcile {
-                let _ = edited.try_notify();
-            } else {
-                deliver();
-            }
-        }
+        });
     };
 
     let finish = move || {
@@ -417,6 +499,7 @@ pub fn InputMask(
         else {
             return;
         };
+        mark_write();
         let Some(result) = mask_handle.finish_composition() else {
             return;
         };
@@ -477,18 +560,20 @@ pub fn InputMask(
             mask_handle.set_selection_bytes(sel.anchor as usize, sel.focus as usize);
         })
         .on_composition_start(move |_: String| {
-            deliver();
+            capture();
+            mark_write();
             let _ = mask_handle.write(InputMaskState::begin_composition);
         })
         .on_composition_end(move |_: String| finish())
         .on_change_with_selection(move |(next, post): (String, Option<TextSelection>)| {
-            deliver();
             if !pending.is_alive()
                 || pending.get()
                     && mask_handle.with_untracked(InputMaskState::is_composing) == Some(false)
             {
                 return;
             }
+            capture();
+            mark_write();
             let caret = post.map(|s| s.focus as usize);
             if let Some((prev, result)) =
                 mask_handle.write(|state| (state.validation(), state.apply_change_at(&next, caret)))
@@ -498,16 +583,36 @@ pub fn InputMask(
         })
         .on_blur(move |()| {
             finish();
-            deliver();
-            if let Some(cb) = on_blur {
-                let _ = cb.try_call(());
+            let blur = move || {
+                if validation.try_write(|v| v.pending_edits.clear()).is_ok()
+                    && let Some(cb) = on_blur
+                {
+                    let _ = cb.try_call(());
+                }
+            };
+            if pending.try_with(|p| *p) == Ok(true) {
+                // A reply held during preedit will reconcile in the upcoming wave.
+                on_post_mount(move || {
+                    deliver();
+                    blur();
+                });
+            } else if validation.try_with(|v| v.in_edit_flush) == Ok(true) {
+                on_post_mount(blur);
+            } else {
+                blur();
             }
         });
 
     if let Some(cb) = on_submit {
         input_b = input_b.on_submit(move |text: String| {
-            deliver();
-            let _ = cb.try_call(text);
+            let submit = move || {
+                let _ = cb.try_call(text);
+            };
+            if validation.try_with(|v| v.in_edit_flush) == Ok(true) {
+                on_post_mount(submit);
+            } else {
+                submit();
+            }
         });
     }
 

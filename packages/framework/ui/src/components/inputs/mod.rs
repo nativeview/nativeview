@@ -12,7 +12,9 @@ pub mod form_view;
 pub mod forms;
 #[cfg(feature = "text-input")]
 pub mod input;
-pub mod input_mask;
+pub mod mask;
+pub use mask as input_mask;
+pub use mask::*;
 #[cfg(all(feature = "text-input", feature = "button"))]
 pub mod password;
 #[cfg(all(feature = "text-input", feature = "button"))]

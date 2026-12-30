@@ -3,6 +3,9 @@ use super::*;
 use nativeview_reactive::{SharedSignal, create_effect};
 use nativeview_view::{View, component};
 
+#[path = "answers.rs"]
+mod answers;
+
 #[derive(Debug, PartialEq, Eq)]
 enum Report {
     Validation(MaskValidationState),
@@ -21,6 +24,9 @@ const THREE: Report = Validation(MaskValidationState::Incomplete {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Acceptance {
     Immediate,
+    Truncate,
+    Consume,
+    ClearOnComplete,
     NextTick,
     Sibling,
     Background,
@@ -67,7 +73,9 @@ fn mount(accept: Acceptance, initial: &'static str, clear_on_complete: bool) -> 
             .pattern(pattern)
             .handle(Some(handle))
             .on_raw_change(move |text: String| match accept {
-                Acceptance::Immediate => model.set(text),
+                Acceptance::Immediate | Acceptance::ClearOnComplete => model.set(text),
+                Acceptance::Truncate => model.set(text[..3].to_owned()),
+                Acceptance::Consume => model.set(String::new()),
                 Acceptance::Sibling => candidate.set(text),
                 _ => {}
             })
@@ -77,7 +85,12 @@ fn mount(accept: Acceptance, initial: &'static str, clear_on_complete: bool) -> 
                     let _ = handle.set_value("");
                 }
             })
-            .on_complete(move |text: String| completions.borrow_mut().push(Complete(text)))
+            .on_complete(move |text: String| {
+                completions.borrow_mut().push(Complete(text));
+                if accept == Acceptance::ClearOnComplete {
+                    let _ = handle.set_value("");
+                }
+            })
             .on_submit(move |text: String| submits.borrow_mut().push(Submit(text)))
             .on_blur(move |()| log.borrow_mut().push(Blur));
         let input = match accept {
@@ -313,7 +326,7 @@ fn replacing_a_digit_can_be_truncated_by_a_late_parent() {
 }
 
 #[test]
-fn late_parent_acceptance_can_truncate_or_transform_the_edit() {
+fn a_late_prefix_answers_the_edit_but_an_unrelated_fill_does_not() {
     for accepted in ["123", "9876"] {
         let Field {
             mut h,
@@ -327,7 +340,7 @@ fn late_parent_acceptance_can_truncate_or_transform_the_edit() {
         h.render();
         assert_eq!(field(&h).0, accepted);
         if accepted.len() == 4 {
-            assert_eq!(*reports.borrow(), [DONE, Complete(accepted.into())]);
+            assert!(reports.borrow().is_empty());
         } else {
             assert_eq!(*reports.borrow(), [THREE]);
         }
