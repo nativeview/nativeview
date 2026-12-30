@@ -1,4 +1,6 @@
 //! A clock tick, a digitizer sample and a delivered pointer event need not coincide.
+mod release;
+
 use super::*;
 
 const SLOW: [u32; 6] = [60, 100, 150, 200, 300, 400];
