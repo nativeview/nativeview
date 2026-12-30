@@ -61,7 +61,7 @@ pub use types::{
 use std::borrow::Cow;
 
 use nativeview_interop::traits::{ReducedMotion, use_trait};
-use nativeview_reactive::{Callback, create_effect, untrack};
+use nativeview_reactive::{Callback, Memo, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
 use nativeview_tables::tables::{
     AriaLive, AriaRole, Interaction, Overlay as OverlayTable, OverlayFlags, OverlayLayer,
@@ -184,10 +184,6 @@ pub fn Overlay(
     #[prop(default)] data_slot: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
-    /// Whether the preview makes room for a target that it would cover, as a name that is smaller than what people
-    /// drop on it: it is small then, and below the pointer.
-    #[prop(default)]
-    is_aside: Prop<bool>,
     children: ChildrenFn,
 ) -> impl View {
     let coord = try_use_dnd_coordinator();
@@ -195,7 +191,6 @@ pub fn Overlay(
     let data_slot_copy = data_slot.into_copy();
     let nv_copy = nv_style.into_copy();
     let class_copy = class.into_copy();
-    let is_aside = is_aside.into_copy();
     let pose = move || coord.map_or_else(DragOverlayPose::default, |c| c.overlay_pose());
 
     Show::new(
@@ -204,6 +199,8 @@ pub fn Overlay(
         })),
         move || {
             let children = children.clone();
+            // Where it goes, as long as it makes room.
+            let aside = Memo::new(move || Some(pose()).filter(|pose| pose.is_aside).map(|pose| pose.aside()));
             let mut mods = ModifierList::new();
             mods.push(AnyModifier::new(table_effect(
                 Prop::Derived(Box::new(move || {
@@ -255,8 +252,7 @@ pub fn Overlay(
                     Node::new()
                         .class(move || class_copy.get())
                         .style(move || {
-                            let (x, y, scale) =
-                                if is_aside.get() { untrack(pose).aside() } else { (0.0, 0.0, 1.0) };
+                            let (x, y, scale) = aside.get().unwrap_or((0.0, 0.0, 1.0));
                             let mut st = TypedStyle::new()
                                 .width_pct(100.0)
                                 .height_pct(100.0)

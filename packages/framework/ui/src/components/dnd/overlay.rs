@@ -22,10 +22,6 @@ pub fn DragOverlay(
     /// Optional inline style overrides.
     #[prop(default)]
     nv_style: OptProp<TypedStyle>,
-    /// Whether the preview makes room for a target that it would cover, as a name that is smaller than what people
-    /// drop on it: it is small then, and below the pointer.
-    #[prop(default)]
-    is_aside: Prop<bool>,
     /// Preview renderer invoked while an item is lifted or settling on drop.
     children: ChildrenFn,
 ) -> impl View {
@@ -47,7 +43,6 @@ pub fn DragOverlay(
         .data_slot("ui-drag-overlay")
         .class(class)
         .nv_style(themed_style)
-        .is_aside(is_aside)
         .children(children)
         .build()
 }

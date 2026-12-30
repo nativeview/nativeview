@@ -50,8 +50,7 @@ pub(super) fn lane(board: Board, path: &Path) -> impl View + use<> {
     let seen = board.left.with(|left| left.seen.get(&key_of(path)).copied()).unwrap_or_default();
     let list = List::new(frame, part, board.shared, Some(cards), seen);
     let key = key_of(path);
-    create_effect(move || {
-        let seen = list.seen();
+    list.on_seen(move |seen| {
         board.left.with_mut(|left| left.seen.insert(key, seen));
     });
     let section = Section::new(frame, path, move || list.room());

@@ -146,6 +146,34 @@ fn a_scroller_that_somebody_else_listens_to_is_known_at_once() {
     assert!(page.is_heard("list"), "the other one still listens");
 }
 
+/// The host has told whoever listens where a scroller is, unless it has not moved yet.
+#[test]
+fn a_scroller_that_somebody_listens_to_and_that_never_moved_is_at_its_start() {
+    let mut page = Page::new(|node| Node::new().test_id("list").on_scroll(|_| {}).child(node).into_any_view());
+    page.want(true);
+    page.scroll("page", 0.0, 10.0);
+    page.scroll("row", 0.0, 0.0);
+    assert_eq!(page.around(), Some((0.0, 10.0)));
+    page.scroll("list", 0.0, 25.0);
+    assert_eq!(page.around(), Some((0.0, 35.0)));
+}
+
+/// A list that may not scroll now never says where it is.
+#[test]
+fn what_does_not_scroll_is_not_waited_for() {
+    let mut page = Page::new(|node| {
+        let still = |tx: &mut nativeview_store::Transaction<'_>, node, (): &()| {
+            tx.edit::<Scroll>(node).axes(ScrollAxes::None);
+        };
+        Node::new().test_id("still").with(table_effect(|| (), still)).child(node).into_any_view()
+    });
+    page.want(true);
+    assert!(!page.is_heard("still"));
+    page.scroll("page", 0.0, 10.0);
+    page.scroll("row", 0.0, 0.0);
+    assert_eq!(page.around(), Some((0.0, 10.0)));
+}
+
 #[test]
 fn nothing_around_it_scrolls() {
     let found = Rc::new(RefCell::new(None));

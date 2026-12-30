@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::ColorRgba;
+use nativeview_collection_view::prelude::Line;
 use nativeview_query::EntityId;
 use nativeview_reactive::{Callback, LocalSignal, Memo, StoredValue, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -13,6 +14,7 @@ use nativeview_view::{
 };
 
 use super::Board;
+use super::drag::stage_of;
 use crate::components::collection::group::Path;
 use crate::components::collection::list::Stop;
 use crate::components::collection::{CollectionFrame, Phrase, group, parts};
@@ -140,12 +142,16 @@ impl Board {
             Some(Stop::Heading(path)) if path.len() == 1 => What::Lane(path),
             Some(_) => return false,
             None => {
-                let taken = self.frame.table.selected_records();
-                let current = self.frame.table.selection(|selection| selection.current().map(|(record, _)| record.clone()));
-                let Some(card) = taken.into_iter().find(|moved| Some(&moved.record) == current.as_ref()) else {
+                let card = self.all.cursor().and_then(|line| {
+                    self.frame.table.line(line, |shown, found| match found {
+                        Line::Record { id, .. } => Some(What::Card(id.clone(), shown.outline.path(shown.view, line).into())),
+                        Line::Heading { .. } => None,
+                    })
+                });
+                let Some(card) = card.flatten() else {
                     return false;
                 };
-                What::Card(card.record, card.from.into_iter().take(1).collect())
+                card
             }
         };
         self.cards.menus.open(what);
@@ -211,34 +217,44 @@ pub(super) fn panel(board: Board) -> impl View {
 fn items(board: Board) -> Vec<MenuItem> {
     let (frame, table) = (board.frame, board.frame.table);
     let item = |id: &str, name: Phrase<'_>| MenuItem::new(id, frame.say(name));
-    let (can_add, can_delete) = table.rules(|rules| (rules.add, rules.delete));
     match board.cards.menus.opened.with(|menu| menu.as_ref().map(|menu| menu.what.clone())) {
-        Some(What::Lane(path)) if board.lane_of(&path).is_some() => {
+        Some(What::Lane(path)) => {
+            let Some(at) = board.lane_of(&path) else {
+                return Vec::new();
+            };
+            let can_add = board.lanes.with(|lanes| lanes.get(at).is_some_and(|lane| board.can_add(lane)));
             let add = can_add.then(|| item("add", Phrase::NewRecord));
             add.into_iter().chain([item("hide", Phrase::Hide)]).collect()
         }
-        Some(What::Card(record, lane)) => {
-            let Some(card) = board.cards.drag.card_of(&record, &lane) else {
+        Some(What::Card(record, group)) => {
+            let drag = board.cards.drag;
+            let Some(card) = drag.card_of(&record, &group) else {
                 return Vec::new();
             };
             let mut items = Vec::new();
             if frame.on_open.is_some() {
                 items.push(item("open", Phrase::Open));
             }
-            if board.cards.drag.can_move() {
-                if board.cards.drag.is_by_hand() {
-                    items.extend([
-                        item("up", Phrase::MoveUp).disabled(card.is_first),
-                        item("down", Phrase::MoveDown).disabled(card.is_last),
-                    ]);
+            if card.has_children {
+                items.push(item("below", Phrase::Below));
+            }
+            if drag.can_move() {
+                // What people choose here means all that are selected with the card.
+                let all = drag.all_with(&card);
+                if drag.is_by_hand() {
+                    items.extend([("up", Phrase::MoveUp), ("down", Phrase::MoveDown)].map(|(id, name)| {
+                        item(id, name).disabled(!table.can_step(&all, id == "up"))
+                    }));
                 }
                 items.push(MenuItem::heading_id("stages", frame.say(Phrase::MoveTo)));
+                let stage = stage_of(&group);
                 items.extend(board.paths().into_iter().enumerate().map(|(at, path)| {
                     let name = group::name_of(frame, &path);
-                    MenuItem::radio(format!("to-{at}"), name, "stage", path == lane)
+                    let item = MenuItem::radio(format!("to-{at}"), name, "stage", path == stage);
+                    item.disabled(!drag.can_move_to(&all, &path))
                 }));
             }
-            if can_delete {
+            if table.rules(|rules| rules.delete) {
                 items.push(MenuItem::separator_id("end"));
                 items.push(item("delete", Phrase::Delete).destructive(true));
             }
@@ -256,8 +272,9 @@ fn choose(board: Board, what: &What, item: &str) {
         (What::Card(record, _), "open") => {
             board.frame.open(record);
         }
-        (What::Card(record, _), "delete") => {
-            table.delete_record(record);
+        (What::Card(record, _), "below") => {
+            let is_open = table.read(|shown| shown.outline.is_record_open(record)).unwrap_or(false);
+            table.set_record_open(record, !is_open);
         }
         (What::Card(record, group), item) => {
             // As when people take the card in the hand: the others that are selected go with it.
@@ -265,6 +282,7 @@ fn choose(board: Board, what: &What, item: &str) {
             match item {
                 "up" => drop(table.raise()),
                 "down" => drop(table.lower()),
+                "delete" => drop(table.delete()),
                 item => {
                     let to = item.strip_prefix("to-").and_then(|at| at.parse::<usize>().ok());
                     if let Some(to) = to.and_then(|at| board.paths().into_iter().nth(at)) {

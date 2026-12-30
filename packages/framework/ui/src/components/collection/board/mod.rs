@@ -278,6 +278,8 @@ impl Board {
             let count = columns.with(|(paths, has_tray)| paths.len() + usize::from(*has_tray));
             untrack(|| self.scroller.replace_items(count));
         });
+        // The card in the hand hears where the pointer is, so its stage stays there when it is scrolled away.
+        create_effect(move || self.scroller.keep(self.cards.drag.from().as_ref().map(key_of)));
         // Kept as people scroll: when the board goes away, its scroller is gone first. The width is not followed, because
         // with another one the offset means another stage.
         create_effect(move || {
@@ -364,7 +366,10 @@ impl Board {
             .key_shortcuts(keys::SHORTCUTS)
             .active_descendant(move || {
                 let (column, _) = self.place().filter(|_| frame.table.editing().is_none())?;
-                let is_there = self.scroller.visible_range().get().contains(&column);
+                let has_stage = self.scroller.visible_range().get().contains(&column);
+                // The heading of a stage does not scroll with its cards.
+                let is_heading = |stop: &Option<Stop>| matches!(stop, Some(Stop::Heading(path)) if path.len() == 1);
+                let is_there = has_stage && (self.shared.stop.with(is_heading) || self.shared.is_there.get());
                 is_there.then(|| self.id_of_stop()).flatten()
             });
         ModifierList::new()
@@ -405,20 +410,17 @@ impl Board {
 
     /// A place in the row. The stage of the card in the hand stays there when it is scrolled away.
     fn slot(self, slot: RecycledSlot) -> impl View {
-        let last = StoredValue::new(None);
+        let last = StoredValue::new(None::<Option<Path>>);
         let shown = Memo::new(move || {
             let is_active = slot.active.get();
-            let now = is_active.then(|| {
-                let at = slot.index.get();
-                self.lanes.with(|lanes| lanes.get(at).map(|lane| Rc::clone(&lane.path)))
-            });
-            let from = self.cards.drag.from();
-            last.with_mut(|last: &mut Option<Option<Path>>| {
-                if is_active || from.is_none() || *last != Some(from) {
-                    *last = now;
-                }
-                last.clone()
-            })
+            let is_held = !is_active && self.cards.drag.from().as_ref().map(key_of) == Some(slot.key.get());
+            if !is_held {
+                last.set(is_active.then(|| {
+                    let at = slot.index.get();
+                    self.lanes.with(|lanes| lanes.get(at).map(|lane| Rc::clone(&lane.path)))
+                }));
+            }
+            last.get()
         });
         KeyedRemount::new(move || shown.get(), move |shown: &Option<Option<Path>>| match shown {
             Some(Some(path)) => lane::lane(self, path).into_any_view(),

@@ -104,6 +104,7 @@ impl Modifier for Grip {
                     cx.set_pointer_capture(cx.current_target());
                 }
                 let at = DndPoint::new(ev.x(), ev.y());
+                coord.hold_at(cx.current_target());
                 coord.pointer_down(item, ev.pointer_id(), ev.pointer_type(), at, millis(ev.timestamp().0));
                 if is_part {
                     cx.stop_propagation();

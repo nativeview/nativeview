@@ -6,6 +6,7 @@ mod pointer;
 
 pub(super) use pointer::same_target;
 
+use nativeview_engine::tracker::PointerKey;
 use nativeview_physics::VelocityTracker;
 use nativeview_store::{NodeId, NodeStore};
 
@@ -96,6 +97,10 @@ pub(super) struct DropSettlement {
     pub to_rect: DndRect,
     /// Where the layout has that.
     pub to_laid_out: DndRect,
+    /// It goes into the name of something, where people see nothing of it any more.
+    pub is_into_label: bool,
+    /// Where people held it.
+    pub grab_offset: DndPoint,
     /// Release-origin visual rect retained for post-drop measured-rect handoff.
     pub from_rect: DndRect,
     /// Release velocity `(vx, vy)` handed to `ProjectionEngine` on drop / delayed handoff.
@@ -126,6 +131,10 @@ pub struct DragDropEngine {
     pub(super) items: Vec<ItemEntry>,
     /// How far everything around the root is scrolled, if somebody said so.
     pub(super) outer: Option<DndPoint>,
+    /// Something was laid out or scrolled while nobody held anything, and nobody has looked where things are since.
+    pub(super) is_behind: bool,
+    /// The pointer whose drag was cancelled while people still hold it down, and what they dragged.
+    pub(super) cancelled: Option<(PointerKey, NodeId)>,
     pub(super) collision_cache: Vec<CollisionTarget>,
     pub(super) scroll_cache: Vec<ScrollContainerState>,
     pub(super) scroll_remainders: Vec<AutoScrollRemainder>,
@@ -164,6 +173,8 @@ impl DragDropEngine {
             containers: Vec::with_capacity(16),
             items: Vec::with_capacity(64),
             outer: None,
+            is_behind: false,
+            cancelled: None,
             collision_cache: Vec::with_capacity(80),
             scroll_cache: Vec::with_capacity(16),
             scroll_remainders: Vec::with_capacity(16),
@@ -233,7 +244,7 @@ impl DragDropEngine {
 
     /// Device and id of the contact pending activation or actively dragging.
     #[inline]
-    pub fn pointer_key(&self) -> Option<nativeview_engine::tracker::PointerKey> {
+    pub fn pointer_key(&self) -> Option<PointerKey> {
         self.activator.pointer_key()
     }
 
@@ -316,6 +327,11 @@ impl DragDropEngine {
     ) -> bool {
         self.activator
             .consume_suppressed_click(store, press_node, now_ms)
+    }
+
+    /// Whether a container is only the name of something, see [`ContainerDescriptor::is_label`].
+    pub(super) fn is_label(&self, id: DndContainerId) -> bool {
+        self.containers.iter().any(|it| it.desc.id == id && it.desc.is_label)
     }
 
     pub(super) fn clear_pending_pointer(&mut self) {

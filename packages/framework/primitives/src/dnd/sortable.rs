@@ -88,6 +88,9 @@ pub fn Container(
     /// Marks this container as collapsible so hovering it triggers `DndEvent::HoverExpand`.
     #[prop(default = false)]
     collapsible: Prop<bool>,
+    /// Whether this is only the name of a place, see [`ContainerDescriptor::is_label`].
+    #[prop(default = false)]
+    is_label: Prop<bool>,
     /// Directional drop zone policy for container-surface drops.
     #[prop(default = DropZoneConfig::CONTAINER_ONLY)]
     zone: Prop<DropZoneConfig>,
@@ -112,6 +115,7 @@ pub fn Container(
     let accept_copy = accept_groups.into_copy();
     let dis_copy = disabled.into_copy();
     let coll_copy = collapsible.into_copy();
+    let is_label = is_label.into_copy();
     let zone_copy = zone.into_copy();
     let nv_copy = nv_style.into_copy();
     let parent_ctx = use_dnd_container_context();
@@ -147,6 +151,7 @@ pub fn Container(
             accept_groups: accept_copy.get(),
             disabled: dis_copy.get(),
             collapsible: coll_copy.get(),
+            is_label: is_label.get(),
             zone: zone_copy.get(),
             scroll,
             ..ContainerDescriptor::new(cid, label_copy.get().map(Cow::into_owned).unwrap_or_default())

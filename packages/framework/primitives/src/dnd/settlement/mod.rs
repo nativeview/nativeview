@@ -4,13 +4,14 @@
 mod target;
 
 use nativeview_engine::ext::frame::TickDemand;
+use nativeview_store::NodeId;
 
 use super::activation::ActivationDecision;
 use super::auto_scroll::{
     ScrollStep, compute_nested_auto_scroll_with_remainder, has_auto_scroll_demand,
 };
 use super::engine::{DragDropEngine, same_target};
-use super::geometry::{DndPoint, DndRect};
+use super::geometry::{DndItemId, DndPoint, DndRect};
 use super::types::{
     DndEvent, DndTickOutcome, DragInputMode, DragOverlayPose, DropAnimationKind,
 };
@@ -50,6 +51,7 @@ impl DragDropEngine {
                 opacity: 1.0,
                 is_dropping: false,
                 cancelled: false,
+                is_aside: active.target.is_some_and(|hit| self.is_label(hit.container)),
             };
         }
         if let Some(s) = self.settlement {
@@ -72,6 +74,7 @@ impl DragDropEngine {
                         opacity: 1.0,
                         is_dropping: true,
                         cancelled: s.cancelled,
+                        is_aside: false,
                     }
                 }
                 DropAnimationKind::Fade | DropAnimationKind::SpringFlyBack => {
@@ -84,18 +87,32 @@ impl DragDropEngine {
                         visible: t < 1.0,
                         item: s.item,
                         rect: s.last_pose_rect,
-                        grab_offset: DndPoint::ZERO,
+                        grab_offset: s.grab_offset,
                         scale: 1.0,
                         tilt_deg: 0.0,
                         opacity: 1.0 - t,
                         is_dropping: true,
                         cancelled: s.cancelled,
+                        is_aside: s.is_into_label,
                     }
                 }
                 DropAnimationKind::None => DragOverlayPose::default(),
             };
         }
         DragOverlayPose::default()
+    }
+
+    /// Says under which id an item that people have just dropped goes on, so that it flies to where that one is.
+    pub fn lands_as(&mut self, item: DndItemId) {
+        let Some(settlement) = self.settlement.as_mut().filter(|settlement| !settlement.cancelled) else {
+            return;
+        };
+        settlement.item = item;
+        // If it is not there yet, it says where it is when it is laid out.
+        let place = self.items.iter().find(|it| it.desc.id == item && it.laid_out.is_valid());
+        if let Some((container, laid_out)) = place.map(|it| (it.desc.container, it.laid_out)) {
+            let _over = self.update_item_rect_from(item, Some(container), NodeId::NULL, laid_out, self.last_event_ms);
+        }
     }
 
     /// Advances frame-driven sub-machines (touch long-press, hover-hold auto-expand, nested edge

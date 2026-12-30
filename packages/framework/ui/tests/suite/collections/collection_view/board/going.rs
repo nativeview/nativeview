@@ -208,3 +208,23 @@ fn set_tag(board: &mut Phone, record: &str, tag: &str) {
     board.act(|table| table.set(&record.into(), "tags", &EntityValue::List(vec![text(tag)])));
     board.settle();
 }
+
+/// Screen readers follow the line that the keys go from, but only while there is one.
+#[test]
+fn a_card_that_is_scrolled_away_is_not_named() {
+    let mut board = board();
+    let rows = (0..200).map(|at| row(&format!("r{at:04}"), &[("title", text(&format!("R{at}"))), ("stage", text("lead"))]));
+    board.get(rows, 2, true);
+    board.settle();
+    board.press("ArrowDown ArrowDown");
+    assert_eq!(board.here(), "line-2");
+    scroll(&mut board, "deals-grid-0", 0.0, 6_000.0);
+    assert!(!board.has("deals-line-2"));
+    assert_eq!(board.here(), "");
+    scroll(&mut board, "deals-grid-0", 0.0, 0.0);
+    assert_eq!(board.here(), "line-2");
+    // The heading does not scroll.
+    board.press("Meta+ArrowUp");
+    scroll(&mut board, "deals-grid-0", 0.0, 6_000.0);
+    assert_eq!(board.here(), "line-0");
+}

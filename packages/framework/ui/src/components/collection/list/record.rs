@@ -211,20 +211,26 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
         }))
 }
 
-/// What stands in front of a record in a view with records below others.
-fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
+/// The button that shows and hides what is below a record, if there is something.
+pub(super) fn toggle(list: List, record: EntityId, line: Memo<usize>) -> impl View {
     let found = Memo::new(move || list.found(line.get()).unwrap_or_default());
-    let depth = Memo::new(move || found.get().depth);
     let has_children = Memo::new(move || found.get().has_children);
     let toggle = move || list.frame.table.set_record_open(&record, !untrack(|| found.get()).is_open);
     let id = move || Some(list.frame.id(format_args!("toggle-{}", line.get())));
-    // Records without others below them are in line with those that have some.
-    let chevron = Node::new().style(|| TypedStyle::new().width_px(use_theme().scaled_control_px(22.0)).flex_shrink(0.0));
-    let chevron = chevron.child(Show::new(move || has_children.get(), move || {
+    Show::new(move || has_children.get(), move || {
         let icon = parts::chevron(move || list.is_rtl.get(), move || found.get().is_open);
         let button = parts::button(id, move || list.frame.say(Phrase::Below), icon, toggle.clone());
         roomy(11.0, toggle.clone(), button)
-    }));
+    })
+}
+
+/// What stands in front of a record in a view with records below others.
+fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
+    let depth = Memo::new(move || list.found(line.get()).unwrap_or_default().depth);
+    // Records without others below them are in line with those that have some.
+    let chevron = Node::new()
+        .style(|| TypedStyle::new().width_px(use_theme().scaled_control_px(22.0)).flex_shrink(0.0))
+        .child(toggle(list, record, line));
     // Together they are one item of the line, so that the first level has no gap more than the others.
     Node::new()
         .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).flex_shrink(0.0))

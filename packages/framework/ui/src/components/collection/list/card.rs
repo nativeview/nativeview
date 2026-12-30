@@ -11,9 +11,10 @@ use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{CursorKind, FlexWrap};
 use nativeview_view::{IntoAnyView, KeyedRemount, Node, Show, View, use_style_env};
 
-use super::record::{Row, boxed, title, value};
+use super::record::{Row, boxed, title, toggle, value};
 use super::{List, fields};
 use crate::components::collection::board::Cards;
+use crate::components::collection::group::Path;
 use crate::components::collection::{CellContext, parts};
 use crate::components::interactive::{active_bg, hover_bg};
 use crate::theme::{Theme, use_theme};
@@ -25,11 +26,15 @@ pub(super) const GAP: f32 = 8.0;
 /// Room beside the cards, so that their shadow and the ring around them are not cut.
 pub(in crate::components::collection) const SIDE: f32 = 4.0;
 
+/// How much further in a card starts that is below another one, and how often at most: a stage is narrow.
+const INDENT: f32 = 16.0;
+const INDENTS: usize = 3;
+
 /// Room for the button in the corner, before the scale of the text.
 const BUTTON: f32 = 24.0;
 
-/// The card of a record. A tap opens it, and people can drag it to another place.
-pub(super) fn card(list: List, cards: Cards, record: EntityId, line: Memo<usize>) -> impl View {
+/// The card of a record in a group. A tap opens it, and people can drag it to another place.
+pub(super) fn card(list: List, cards: Cards, record: EntityId, group: &Path, line: Memo<usize>) -> impl View + use<> {
     let Cards { drag, menus, .. } = cards;
     let row = Row::new(list, line);
     let hover = LocalSignal::new(false);
@@ -39,10 +44,9 @@ pub(super) fn card(list: List, cards: Cards, record: EntityId, line: Memo<usize>
         if hover.get() { hover_bg(&theme, base(&theme)) } else { base(&theme) }
     });
     let is_held = Memo::new({
-        let record = record.clone();
-        move || drag.holds(&record)
+        let (record, group) = (record.clone(), group.clone());
+        move || drag.holds(&record, &group)
     });
-    let group = list.group().unwrap_or_default();
     let side = Memo::new({
         let (record, group) = (record.clone(), group.clone());
         move || drag.side(&record, &group)
@@ -53,7 +57,7 @@ pub(super) fn card(list: List, cards: Cards, record: EntityId, line: Memo<usize>
     });
     let surface = Node::new()
         .test_id(move || list.frame.id(format_args!("card-{}", line.get())))
-        .with(drag.card(&record, &group, line, {
+        .with(drag.card(&record, group, line, {
             let name = Rc::clone(&name);
             move || name()
         }))
@@ -91,13 +95,15 @@ pub(super) fn card(list: List, cards: Cards, record: EntityId, line: Memo<usize>
             hover.set_if_changed(false);
         })
         .child(content(list, &record, line))
-        .child(menus.of_card(&record, &group, line, move || name(), under_button, move || {
+        .child(menus.of_card(&record, group, line, move || name(), under_button, move || {
             hover.get() || row.has_ring.get()
         }))
         .child(KeyedRemount::new(move || side.get(), |side: &Option<DropPosition>| (*side).map(mark)));
     row.node(list, &record, line, move || !list.put_back())
-        .style(|| {
-            TypedStyle::new().width_pct(100.0).padding_left(SIDE).padding_right(SIDE).padding_bottom(GAP)
+        .style(move || {
+            let depth = row.found.get().depth.min(INDENTS) as f32;
+            let style = TypedStyle::new().width_pct(100.0).padding_bottom(GAP).padding_inline_end(SIDE);
+            style.padding_inline_start(SIDE + depth * use_theme().scaled_control_px(INDENT))
         })
         .child(surface)
 }
@@ -139,6 +145,7 @@ pub(in crate::components::collection) fn content(list: List, record: &EntityId, 
                     let style = TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0);
                     style.min_width_px(0.0).margin_inline_end(use_theme().scaled_control_px(button))
                 })
+                .child(toggle(list, record.clone(), line))
                 .child(boxed(list, &record, fields, line))
                 .child(
                     Node::new()

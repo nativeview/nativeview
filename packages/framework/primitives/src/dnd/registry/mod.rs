@@ -216,9 +216,8 @@ impl DragDropEngine {
         if item_rect.is_valid() {
             self.update_container_metrics_for_item(cid, idx, item_rect);
         }
-        self.rebuild_caches();
+        self.look_again();
         self.reserve_announcement_capacity();
-        self.validate_active_target_and_hover();
     }
 
     /// Unregisters `id` only if `reg_token` still matches the active registration (preventing an
@@ -261,8 +260,7 @@ impl DragDropEngine {
                 a.target = None;
             }
         }
-        self.rebuild_caches();
-        self.validate_active_target_and_hover();
+        self.look_again();
         cancel_event
     }
 
@@ -393,6 +391,10 @@ impl DragDropEngine {
         if is_valid {
             self.update_container_metrics_for_item(reg_cid, reg_idx, laid_out);
         }
+        if !self.is_held() {
+            self.is_behind = true;
+            return None;
+        }
         if was_valid != is_valid {
             self.rebuild_caches();
         } else if is_valid {
@@ -413,6 +415,6 @@ impl DragDropEngine {
         self.items
             .iter()
             .find(|it| it.desc.id == id)
-            .map(|it| it.desc.rect)
+            .map(|it| self.place_in(it.desc.container, it.laid_out))
     }
 }

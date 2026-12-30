@@ -69,6 +69,8 @@ pub(super) struct Shared {
     pulled: LocalSignal<Option<SwipeReveal>>,
     /// A record is aside. Until it is back, all others do nothing else than to bring it there.
     is_aside: Memo<bool>,
+    /// Whether the line that the keys go from is on the screen, in the stage that it is in.
+    pub(super) is_there: LocalSignal<bool>,
     /// What the system covers.
     pub(super) edges: Memo<Edges>,
 }
@@ -80,6 +82,7 @@ impl Shared {
             edges,
             stop: LocalSignal::new(None),
             has_ring: LocalSignal::new(false),
+            is_there: LocalSignal::new(false),
             pulled,
             is_aside: Memo::new(move || pulled.get().is_some_and(|swipe| swipe.pulled() > 0.0)),
         }
@@ -113,6 +116,7 @@ pub(super) struct List {
     cursor: Memo<Option<usize>>,
     /// Whether people use the keyboard, so that they have to see where they are.
     has_ring: LocalSignal<bool>,
+    is_there: LocalSignal<bool>,
     /// Whether people held Shift when they put a finger or the mouse on a line.
     has_shift: StoredValue<bool>,
     /// The line that was pulled aside last.
@@ -141,7 +145,7 @@ impl List {
         cards: Option<Cards>,
         seen: Seen,
     ) -> Self {
-        let Shared { stop, has_ring, pulled, is_aside, edges } = shared;
+        let Shared { stop, has_ring, is_there, pulled, is_aside, edges } = shared;
         let end = Memo::new(move || part.with(|part| End::now(frame, part, edges.get().room)));
         let shown = LocalSignal::new(0);
         let width = LocalSignal::new(0.0_f32);
@@ -165,6 +169,7 @@ impl List {
                 lines::cursor(frame, stop, part, end)
             }),
             has_ring,
+            is_there,
             has_shift: StoredValue::new(false),
             pulled,
             is_aside,
@@ -268,7 +273,7 @@ impl List {
                     .keyboard_navigation(false)
                     .get_key(move |place: usize| self.key(self.line_at(place)))
                     .get_item_type(move |place: usize| ItemType(match self.item(self.line_at(place)) {
-                        Some(Item::Record(_)) => 0,
+                        Some(Item::Record(..)) => 0,
                         Some(Item::Heading(..)) => 1,
                         _ => 2,
                     }))
@@ -354,8 +359,11 @@ impl List {
             })
         });
         KeyedRemount::new(move || item.get(), move |item: &Option<Item>| match item {
-            Some(Item::Record(record)) => match self.cards {
-                Some(cards) => card::card(self, cards, record.clone(), line).into_any_view(),
+            Some(Item::Record(record, group)) => match self.cards {
+                Some(cards) => {
+                    let group = group.clone().or_else(|| self.group()).unwrap_or_default();
+                    card::card(self, cards, record.clone(), &group, line).into_any_view()
+                }
                 None => record::record(self, record.clone(), line).into_any_view(),
             },
             Some(Item::Heading(_, path)) => heading::heading(self, path.clone(), Some(line)).into_any_view(),
@@ -367,7 +375,7 @@ impl List {
     /// Whether a line has the record it had, under the id that the server gave it, while people type its name. It stays
     /// as it is until they are done: another field would lose their place, or the keyboard on the screen.
     fn is_renamed(self, before: Option<&Item>, now: Option<&Item>) -> bool {
-        let (Some(Item::Record(before)), Some(Item::Record(now))) = (before, now) else {
+        let (Some(Item::Record(before, _)), Some(Item::Record(now, _))) = (before, now) else {
             return false;
         };
         let table = self.frame.table;

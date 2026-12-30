@@ -43,6 +43,10 @@ pub fn DroppableContainer(
     /// Enables hover-hold auto-expand on this container.
     #[prop(default = false)]
     collapsible: Prop<bool>,
+    /// Whether this is only the name of a place that people see elsewhere or not at all, like that of a closed folder. The
+    /// preview becomes small and hangs below the pointer while it is over the name, and goes into it on a drop.
+    #[prop(default = false)]
+    is_label: Prop<bool>,
     /// Directional drop zone policy for empty-container drops.
     #[prop(default = DropZoneConfig::CONTAINER_ONLY)]
     zone: Prop<DropZoneConfig>,
@@ -119,6 +123,7 @@ pub fn DroppableContainer(
         .accept_groups(accept_groups)
         .disabled(dis_copy)
         .collapsible(collapsible)
+        .is_label(is_label)
         .zone(zone)
         .scrollable(scrollable)
         .scroll_depth(scroll_depth)

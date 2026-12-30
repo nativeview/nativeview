@@ -68,12 +68,17 @@ fn a_long_list_only_has_what_is_on_the_screen() {
     assert_eq!(phone.cursor(), "deals-add");
     phone.keys("ArrowUp");
     assert_eq!((phone.cursor().as_str(), phone.selected().len()), ("deals-line-99999", 0));
-    // However far people scroll, there are not more nodes.
+    // However far people scroll, there are not more nodes. Lines that nobody needs any more go away after a while, by the
+    // clock of the machine, so this is about the most there ever are.
     let nodes = |phone: &mut Phone, steps: std::ops::Range<u16>| {
-        steps.for_each(|step| phone.scroll(f32::from(step) * 5_000.0));
+        let most = steps.map(|step| {
+            phone.scroll(f32::from(step) * 5_000.0);
+            phone.surface.store().live_count()
+        });
+        let most = most.max().expect("a step");
         assert!(rows(phone) < 60, "{}", rows(phone));
         phone.catch_up();
-        phone.surface.store().live_count()
+        most.max(phone.surface.store().live_count())
     };
     let few = nodes(&mut phone, 1..20);
     let many = nodes(&mut phone, 20..80);

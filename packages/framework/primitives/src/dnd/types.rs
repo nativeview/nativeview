@@ -168,6 +168,8 @@ pub struct DragOverlayPose {
     pub rect: DndRect,
     /// Offset from `rect`'s top-left corner to the pointer grab point.
     pub grab_offset: DndPoint,
+    /// Whether the preview makes room for the name that it is over, see [`ContainerDescriptor::is_label`].
+    pub is_aside: bool,
     /// Uniform visual scale factor (`1.0` at rest, `lift_scale` while held).
     pub scale: f32,
     /// Subtle Z-rotation tilt in degrees (`0.0` under reduced motion or keyboard drag).
@@ -199,6 +201,7 @@ impl Default for DragOverlayPose {
             item: DndItemId::NULL,
             rect: DndRect::ZERO,
             grab_offset: DndPoint::ZERO,
+            is_aside: false,
             scale: 1.0,
             tilt_deg: 0.0,
             opacity: 0.0,
@@ -304,6 +307,11 @@ pub struct ContainerDescriptor {
     pub disabled: bool,
     /// Whether hovering this container triggers hover-hold auto-expand.
     pub collapsible: bool,
+    /// Whether it is only the name of a place that people see elsewhere or not at all, like that of a closed folder.
+    ///
+    /// The preview would cover it. So it becomes small and hangs below the pointer while it is over the name, and goes
+    /// into it on a drop.
+    pub is_label: bool,
     /// Directional drop zone policy for container-level drops.
     pub zone: DropZoneConfig,
     /// Optional scroll state when this container is scrollable.
@@ -324,6 +332,7 @@ impl ContainerDescriptor {
             accept_groups: u64::MAX,
             disabled: false,
             collapsible: false,
+            is_label: false,
             zone: DropZoneConfig::CONTAINER_ONLY,
             scroll: None,
         }

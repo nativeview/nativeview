@@ -1,7 +1,7 @@
 //! Cards in the hand: what people drag, where it would go, and what happens when they let go of it.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use nativeview_abi::Key64;
@@ -26,11 +26,15 @@ type ShowStage = Rc<dyn Fn(&Path)>;
 struct Known {
     /// The records of the mounted cards, and the lines that they are in.
     cards: HashMap<DndItemId, (EntityId, Memo<usize>)>,
-    groups: HashMap<DndContainerId, Path>,
-    /// Those of `groups` that are only a name, which is smaller than a card.
-    names: HashSet<DndContainerId>,
+    groups: HashMap<DndContainerId, (Path, usize)>,
     /// Shows the stage of a name that people hold a card over.
     show: Option<ShowStage>,
+}
+
+impl Known {
+    fn group(&self, place: DndContainerId) -> Option<Path> {
+        self.groups.get(&place).map(|(path, _)| Rc::clone(path))
+    }
 }
 
 /// Cards in the hand.
@@ -58,17 +62,20 @@ pub(super) struct Card {
     line: usize,
     /// Its place among all records.
     at: usize,
-    /// Nothing is in front of it in its group.
-    pub(super) is_first: bool,
-    /// Nothing comes after it in its group.
-    pub(super) is_last: bool,
+    /// Whether others are below it.
+    pub(super) has_children: bool,
     moved: Moved,
 }
 
 /// The row of stages, and that of their names.
 const ROWS: [DndContainerId; 2] = [DndContainerId::of("nv-board-row"), DndContainerId::of("nv-board-names")];
 
-fn id_of(record: &EntityId, group: &Path) -> DndItemId {
+/// The stage that a group is in, which is the outermost one.
+pub(super) fn stage_of(group: &[EntityValue]) -> Path {
+    group.iter().take(1).cloned().collect()
+}
+
+fn id_of(record: &EntityId, group: &[EntityValue]) -> DndItemId {
     // A record with several tags has a card in each of their groups.
     DndItemId::of(&format!("{record:?} {group:?}"))
 }
@@ -113,7 +120,7 @@ impl Drag {
         line: Memo<usize>,
         name: N,
     ) -> impl Modifier + use<N> {
-        let (id, lane) = (id_of(record, group), group_id(group));
+        let (id, lane) = (id_of(record, group), group_id(&stage_of(group)));
         self.known.with_mut(|known| known.cards.insert(id, (record.clone(), line)));
         on_cleanup(move || {
             let _is_there = self.known.try_write(|known| {
@@ -138,10 +145,12 @@ impl Drag {
         name: impl Fn() -> String + 'static,
     ) -> Droppable {
         let id = group_id(group);
-        self.knows(id, group, cards.is_none());
+        self.knows(id, group);
         let group = Rc::clone(group);
         let place = Droppable::new(move || ContainerDescriptor {
             disabled: !self.takes(&group),
+            // A hidden stage is only a name.
+            is_label: cards.is_none(),
             parent_container: cards.map(|_| ROWS[0]),
             scroll: cards.map(|(_, heading)| ScrollContainerState {
                 allow_y: true,
@@ -161,20 +170,29 @@ impl Drag {
     /// stage.
     pub(super) fn name(self, group: &Path, name: impl Fn() -> String + 'static) -> Droppable {
         let id = name_id(group);
-        self.knows(id, group, true);
+        self.knows(id, group);
         let group = Rc::clone(group);
         Droppable::new(move || ContainerDescriptor {
             disabled: !self.takes(&group),
             parent_container: Some(ROWS[1]),
             collapsible: true,
+            is_label: true,
             ..ContainerDescriptor::new(id, name())
         })
     }
 
-    fn knows(self, id: DndContainerId, group: &Path, is_name: bool) {
-        self.known.with_mut(|known| {
-            known.groups.insert(id, Rc::clone(group));
-            if is_name { known.names.insert(id) } else { known.names.remove(&id) }
+    /// Remembers which group a place belongs to, for as long as the place is there. While a stage is hidden or comes
+    /// back, there are two of them for a moment.
+    fn knows(self, id: DndContainerId, group: &Path) {
+        self.known.with_mut(|known| known.groups.entry(id).or_insert_with(|| (Rc::clone(group), 0)).1 += 1);
+        on_cleanup(move || {
+            let _is_there = self.known.try_write(|known| {
+                let Some((_, places)) = known.groups.get_mut(&id) else { return };
+                *places -= 1;
+                if *places == 0 {
+                    known.groups.remove(&id);
+                }
+            });
         });
     }
 
@@ -215,7 +233,7 @@ impl Drag {
 
     /// The stage that the card in the hand comes from.
     pub(super) fn from(self) -> Option<Path> {
-        self.hand.with(|hand| Some(hand.as_ref()?.front.from.iter().take(1).cloned().collect()))
+        self.hand.with(|hand| Some(stage_of(&hand.as_ref()?.front.from)))
     }
 
     /// On which side of a card the one in the hand would go.
@@ -224,9 +242,10 @@ impl Drag {
         (hit.item == Some(id_of(record, group)) && self.is_by_hand()).then_some(hit.position)
     }
 
-    /// Whether people hold this card.
-    pub(in crate::components::collection) fn holds(self, record: &EntityId) -> bool {
-        self.hand.with(|hand| hand.iter().flat_map(|hand| hand.cards.iter()).any(|moved| moved.record == *record))
+    /// Whether people hold this card. A record with several tags has others, which stay where they are.
+    pub(in crate::components::collection) fn holds(self, record: &EntityId, group: &Path) -> bool {
+        let is_this = |moved: &Moved| moved.record == *record && moved.from[..] == group[..];
+        self.hand.with(|hand| hand.iter().flat_map(|hand| hand.cards.iter()).any(is_this))
     }
 
     /// The line that stays mounted.
@@ -237,11 +256,6 @@ impl Drag {
     /// Whether a card would go into this group if people let go of it now.
     pub(super) fn is_over(self, group: &Path) -> bool {
         self.coord.is_container_over(group_id(group)) || self.coord.is_container_over(name_id(group))
-    }
-
-    /// Whether the card in the hand is over a name, which people would not see below it.
-    pub(super) fn is_over_name(self) -> bool {
-        self.coord.active_target().is_some_and(|hit| self.known.with(|known| known.names.contains(&hit.container)))
     }
 
     /// Whether the order of the cards is one that people set by hand.
@@ -257,14 +271,17 @@ impl Drag {
 
     /// Whether a group takes the cards in the hand. An empty hand can go everywhere.
     fn takes(self, group: &Path) -> bool {
-        // The place where they are now is one, too.
-        let place = Place { group, ..Place::default() };
-        self.hand.with(|hand| hand.as_ref().is_none_or(|hand| self.table.can_place(&hand.cards, place)))
+        self.hand.with(|hand| hand.as_ref().is_none_or(|hand| self.can_move_to(&hand.cards, group)))
     }
 
-    /// Moves cards to the end of a stage. They stay in the inner groups that they are in.
-    pub(super) fn move_to(self, cards: &[Moved], group: &Path) {
-        self.table.place(cards, Place { group, ..Place::default() });
+    /// Whether cards can go to a stage. The one where they are now is one, too.
+    pub(super) fn can_move_to(self, cards: &[Moved], group: &Path) -> bool {
+        self.table.can_place(cards, Place { group, ..Place::default() })
+    }
+
+    /// Moves cards to the end of a stage, and says whether they are there. They stay in the inner groups that they are in.
+    pub(super) fn move_to(self, cards: &[Moved], group: &Path) -> bool {
+        self.table.place(cards, Place { group, ..Place::default() })
     }
 
     fn hear(self, event: DndEvent) {
@@ -278,7 +295,7 @@ impl Drag {
             }
             DndEvent::DragEnd { to_container, target_item, position, .. } => {
                 if let Some(hand) = self.hand.get() {
-                    self.drop(&hand.cards, to_container, target_item, position);
+                    self.drop(&hand, to_container, target_item, position);
                 }
                 self.hand.set(None);
             }
@@ -290,20 +307,25 @@ impl Drag {
 
     fn show(self, target: Key64) {
         let id = DndContainerId(target);
-        let (group, show) = self.known.with(|known| (known.groups.get(&id).cloned(), known.show.clone()));
+        let (group, show) = self.known.with(|known| (known.group(id), known.show.clone()));
         if let Some((group, show)) = group.zip(show) {
             show(&group);
         }
     }
 
-    /// The card, and with it all that are selected if it is one of them. If not, only it is selected from then on.
-    fn with_selected(self, card: Card) -> Vec<Moved> {
+    /// The card, and with it all that are selected if it is one of them.
+    pub(super) fn all_with(self, card: &Card) -> Vec<Moved> {
         let selected = self.table.selected_records();
-        if selected.contains(&card.moved) {
-            return selected;
+        if selected.contains(&card.moved) { selected } else { vec![card.moved.clone()] }
+    }
+
+    /// The same. If the card is not one of those that are selected, only it is from then on.
+    fn with_selected(self, card: Card) -> Vec<Moved> {
+        let all = self.all_with(&card);
+        if !self.table.selected_records().contains(&card.moved) {
+            self.table.select(CellAt { record: card.at, field: 0 });
         }
-        self.table.select(CellAt { record: card.at, field: 0 });
-        vec![card.moved]
+        all
     }
 
     /// What people mean when they do something with a card: it, and all that are selected with it.
@@ -321,39 +343,69 @@ impl Drag {
         let line = line.get();
         let found = self.table.line(line, |shown, found| match found {
             // If the record has just gone, the next one has its line until the list knows.
-            Line::Record { id, at, .. } if *id == record => {
+            Line::Record { id, at, children, .. } if *id == record => {
                 let moved = Moved { record: id.clone(), from: shown.outline.path(shown.view, line) };
-                let is_first = at.checked_sub(1).is_none_or(|before| !is_in(shown, before, &moved.from));
-                let is_last = !is_in(shown, at + 1, &moved.from);
-                Some(Card { line, at, is_first, is_last, moved })
+                Some(Card { line, at, has_children: children > 0, moved })
             }
             _ => None,
         });
         found.flatten()
     }
 
-    fn drop(self, cards: &[Moved], group: DndContainerId, on: Option<DndItemId>, position: DropPosition) {
-        let Some(group) = self.known.with(|known| known.groups.get(&group).cloned()) else {
+    fn drop(self, hand: &Hand, place: DndContainerId, on: Option<DndItemId>, position: DropPosition) {
+        let Some(stage) = self.known.with(|known| known.group(place)) else {
             return;
         };
-        let Some(card) = on.filter(|_| self.is_by_hand()).and_then(|on| self.found(on)) else {
-            return self.move_to(cards, &group);
+        let front = &hand.front;
+        let group = match on.filter(|_| self.is_by_hand()).and_then(|on| self.found(on)) {
+            Some(card) => {
+                let beside = self.table.read(|shown| Beside::find(shown, &card, position, &hand.cards));
+                // Nobody can put a card below itself.
+                let Some(Beside { below, before }) = beside.flatten() else {
+                    return;
+                };
+                let place = Place { group: &card.moved.from, below: below.as_ref(), before: before.as_ref() };
+                self.table.place(&hand.cards, place).then(|| card.moved.from.clone())
+            }
+            None => self.move_to(&hand.cards, &stage).then(|| {
+                stage.iter().chain(front.from.iter().skip(stage.len())).cloned().collect()
+            }),
         };
-        let group = &card.moved.from;
-        let first = card.at + usize::from(position == DropPosition::After);
-        // The first one behind the place that stays where it is.
-        let before = self.table.read(|shown| {
-            let behind = (first..).take_while(|at| is_in(shown, *at, group));
-            let mut records = behind.filter_map(|at| shown.outline.record(shown.view, at));
-            records.find(|record| cards.iter().all(|moved| moved.record != **record)).cloned()
-        });
-        self.table.place(cards, Place { group, before: before.flatten().as_ref(), below: None });
+        if let Some(group) = group {
+            // In another group, it is another card.
+            self.coord.lands_as(id_of(&front.record, &group));
+        }
     }
 }
 
-/// Whether the record with so many others above it is in this group.
-fn is_in(shown: Shown<'_>, at: usize, group: &[EntityValue]) -> bool {
-    shown.outline.line_of(at).is_some_and(|line| shown.outline.path(shown.view, line) == group)
+/// The place next to a card.
+struct Beside {
+    /// The record that the card is below.
+    below: Option<EntityId>,
+    /// The first one behind the place that stays where it is.
+    before: Option<EntityId>,
+}
+
+impl Beside {
+    /// The place in front of a card or behind it, and behind all that is below it, for others that are `moved` there.
+    /// `None` if it is below one of those.
+    fn find(shown: Shown<'_>, card: &Card, position: DropPosition, moved: &[Moved]) -> Option<Self> {
+        let record = |line: usize| match shown.outline.line(shown.view, line)? {
+            Line::Record { id, depth, .. } => Some((id, depth)),
+            Line::Heading { .. } => None,
+        };
+        let is_moved = |id: &EntityId| moved.iter().any(|moved| moved.record == *id);
+        let above = |line: &usize| shown.outline.above(shown.view, *line).filter(|above| record(*above).is_some());
+        let mut around = std::iter::successors(above(&card.line), above).filter_map(|line| Some(record(line)?.0));
+        let below = around.next();
+        if below.into_iter().chain(around).any(is_moved) {
+            return None;
+        }
+        let (_, depth) = record(card.line)?;
+        let behind = (card.line + usize::from(position == DropPosition::After)..).map_while(record);
+        let mut beside = behind.take_while(|(_, at)| *at >= depth).filter(|(_, at)| *at == depth).map(|(id, _)| id);
+        Some(Self { below: below.cloned(), before: beside.find(|id| !is_moved(id)).cloned() })
+    }
 }
 
 /// What screen readers hear of a drag.

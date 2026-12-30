@@ -1,6 +1,7 @@
 //! Pointer tracking, drag activation, cancellation, and active collision updates for
 //! [`DragDropEngine`].
 
+use nativeview_engine::tracker::PointerKey;
 use nativeview_physics::{VelocityTracker, VelocityTrackerConfig};
 use nativeview_store::NodeId;
 
@@ -24,6 +25,8 @@ impl DragDropEngine {
         if self.active.is_some() || self.activator.pointer_id().is_some() {
             return None;
         }
+        self.cancelled = None;
+        self.catch_up();
         let entry = self.items.iter().find(|it| it.desc.id == item)?;
         if entry.desc.disabled {
             return None;
@@ -152,8 +155,10 @@ impl DragDropEngine {
     /// starting drop settlement.
     pub fn cancel(&mut self, now_ms: u64) -> Option<DndEvent> {
         self.last_event_ms = now_ms;
+        let still_down = self.activator.pointer_key();
         self.clear_pending_pointer();
         let active = self.active.take()?;
+        self.cancelled = still_down.map(|pointer| (pointer, active.drag_node));
         self.hover_expand.reset();
         self.start_settlement(
             active,
@@ -169,6 +174,13 @@ impl DragDropEngine {
             origin_container: active.origin_container,
             origin_index: active.origin_index,
         })
+    }
+
+    /// Tells that people have let go of a pointer. After a drag that they cancelled, that is no click on the item.
+    pub fn let_go(&mut self, pointer: PointerKey, now_ms: u64) {
+        if let Some((_, node)) = self.cancelled.take_if(|(cancelled, _)| *cancelled == pointer) {
+            self.activator.arm_click_suppression(node, now_ms);
+        }
     }
 
     pub(in crate::dnd) fn detect_with_active_detector(
@@ -195,6 +207,7 @@ impl DragDropEngine {
         mut grab_offset: DndPoint,
         now_ms: u64,
     ) -> Option<DndEvent> {
+        self.catch_up();
         let entry = self.items.iter().find(|it| it.desc.id == item)?;
         if entry.desc.disabled {
             return None;

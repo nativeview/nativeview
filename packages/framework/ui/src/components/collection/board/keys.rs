@@ -64,7 +64,7 @@ pub(super) fn keys(board: Board) -> impl Modifier {
 
 impl Board {
     /// Whether something else has the keys: a menu, or a drag that has to end first.
-    fn is_busy(self) -> bool {
+    pub(super) fn is_busy(self) -> bool {
         self.cards.menus.is_open() || self.cards.drag.coord.is_dragging()
     }
 

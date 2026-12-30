@@ -226,6 +226,39 @@ fn scroll(board: &mut Sheet, id: &str, x: f32, y: f32) {
     }
 }
 
+/// Twelve stages, one for each owner, with two cards in each of them: `p00` has the lines 0 to 2, `p01` those from 3 on.
+fn many_stages(width: f32) -> Phone {
+    let mut spec = stages();
+    spec.groups = vec![Group::new("owner")];
+    let mut board = drawn(width, deals(), spec, "en-US", CollectionLook::default());
+    let rows = (0..24).map(|at| {
+        let owner = EntityValue::Ref(format!("p{:02}", at % 12).as_str().into());
+        row(&format!("r{at:02}"), &[("title", text(&format!("R{at}"))), ("owner", owner)])
+    });
+    board.get(rows, 2, true);
+    board.settle();
+    board
+}
+
+/// Who has a record.
+fn owner(board: &mut Phone, record: &str) -> String {
+    board.act(|table| table.value(&record.into(), "owner")).as_ref_id().map(|id| id.as_str().to_owned()).unwrap_or_default()
+}
+
+/// The deals with others below them: `Lead: A (C D) B E`.
+fn below() -> Phone {
+    let spec = ViewSpec { nest: Some("parent".to_owned()), ..stages() };
+    let mut board = drawn(1_000.0, ordered(), spec, "en-US", CollectionLook::default());
+    board.act(|table| {
+        for record in ["c", "d"] {
+            table.set(&record.into(), "parent", &EntityValue::Ref("a".into()));
+        }
+    });
+    board.settle();
+    assert_eq!(board.stages(), "lead: A C D B E | won:");
+    board
+}
+
 /// What a finger or a mouse does at a place on the screen. `on` is what hears of it.
 fn point(board: &mut Sheet, on: &str, event: InteractionEvent, pointer_type: u8, (x, y): (f32, f32)) {
     let node = board.node(on);

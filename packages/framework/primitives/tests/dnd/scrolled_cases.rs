@@ -327,3 +327,67 @@ fn a_lane_that_goes_away_takes_its_scroll_position_with_it() {
     engine.unregister_container(PAGE, 100);
     assert_eq!(rect_of(&engine, card("right", 0)).x, 200.0);
 }
+
+/// In a window that is very low, there is only the heading of a lane.
+#[test]
+fn no_card_can_be_hit_where_there_is_only_room_for_the_heading() {
+    let mut engine = board();
+    engine.update_container_rect(RIGHT, DndRect::new(200.0, 0.0, 200.0, HEADING - 5.0));
+    press(&mut engine, card("left", 0), at(50.0, 90.0), 0);
+    drag(&mut engine, at(250.0, 30.0), 16);
+    assert_eq!(engine.active_target().map(|hit| (hit.container, hit.item)), Some((RIGHT, None)));
+    drag(&mut engine, at(250.0, 90.0), 32);
+    assert_eq!(over(&engine), None, "it is below the lane, where nothing is");
+}
+
+/// The id of a card says in which lane it is, so it has another one after a drop.
+#[test]
+fn a_card_flies_to_the_place_that_it_has_under_its_new_id() {
+    for is_there in [false, true] {
+        let mut engine = board();
+        press(&mut engine, card("left", 0), at(50.0, 90.0), 0);
+        drag(&mut engine, at(250.0, 190.0), 16);
+        assert!(matches!(engine.pointer_up(1, at(250.0, 190.0), 32), Some(DndEvent::DragEnd { to_container: RIGHT, .. })));
+        let new = DndItemId::of("new");
+        let laid_out = DndRect::new(200.0, HEADING + 900.0, 200.0, 100.0);
+        let register = |engine: &mut DragDropEngine| {
+            engine.register_item(ItemDescriptor::new(new, RIGHT, 9, "new"));
+            engine.update_item_rect(new, laid_out);
+        };
+        // The lane is sorted, so the card is further down than where people let go of it.
+        if is_there {
+            register(&mut engine);
+            engine.lands_as(new);
+        } else {
+            engine.lands_as(new);
+            register(&mut engine);
+        }
+        let mut steps = Vec::new();
+        for ms in (48..2_000).step_by(16) {
+            let pose = engine.overlay_pose();
+            if pose.visible {
+                assert_eq!(pose.item, new);
+                steps.push(pose.rect.y);
+            }
+            engine.tick(ms, &mut []);
+        }
+        let end = steps.last().copied().expect("it flies");
+        assert!((end - laid_out.y).abs() < 2.0, "{is_there}: {end}");
+    }
+}
+
+/// Nobody holds anything most of the time. Where things are is only looked up when somebody does.
+#[test]
+fn what_changed_while_nobody_held_anything_is_right_from_the_first_press() {
+    let mut engine = board();
+    for step in 1..=9 {
+        engine.update_container_scroll(LEFT, 0.0, 100.0 * step as f32, 0.0, 2_040.0);
+    }
+    engine.unregister_item(card("right", 0), 0);
+    engine.update_item_rect(card("right", 1), DndRect::new(200.0, HEADING, 200.0, 100.0));
+    engine.set_outer_scroll(Some(at(0.0, 30.0)), 0);
+    assert_eq!(rect_of(&engine, card("left", 9)).y, HEADING - 30.0);
+    press(&mut engine, card("left", 9), at(50.0, 60.0), 0);
+    drag(&mut engine, at(250.0, 60.0), 16);
+    assert_eq!((hand(&engine).y, over(&engine)), (HEADING - 30.0, Some(card("right", 1))));
+}

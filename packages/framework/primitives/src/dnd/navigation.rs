@@ -47,6 +47,7 @@ impl DragDropEngine {
     /// within and across containers using the active container's axis/RTL, `Escape` cancel).
     pub fn handle_key(&mut self, item: DndItemId, key: &str, now_ms: u64) -> Option<DndEvent> {
         self.last_event_ms = now_ms;
+        self.catch_up();
         let is_kbd_active = self
             .active
             .is_some_and(|a| a.mode == DragInputMode::Keyboard && a.item == item);

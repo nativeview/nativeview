@@ -339,6 +339,7 @@ impl EventRegistry {
 
             #[cfg(feature = "origins")]
             let mut passed_inert = inert_wrapper.is_none();
+            let keeper = self.pointer_captures.keeper(&ev);
 
             for &nid in &chain[..chain_len] {
                 #[cfg(feature = "origins")]
@@ -348,7 +349,7 @@ impl EventRegistry {
                     }
                     continue;
                 }
-                if !store.is_live(nid) || !store.is_connected(nid) {
+                if Some(nid) == keeper || !store.is_live(nid) || !store.is_connected(nid) {
                     continue;
                 }
                 let matched = self.snapshot_node_listeners(nid, ev);

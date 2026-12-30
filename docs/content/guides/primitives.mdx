@@ -145,7 +145,7 @@ Wrap your lanes, grids, or tables in `DndProvider` and add a `DragOverlay` for t
 
 </LangOnly>
 
-The preview can cover a target that is smaller than itself, for example the name of a closed folder. Set `is_aside` on `DragOverlay` while the item is over such a target. The preview then shrinks and hangs below the pointer.
+The preview can cover a target that is smaller than itself, for example the name of a closed folder. Set `is_label` on the `DroppableContainer` of such a target. While the item is over it, the preview shrinks and hangs below the pointer. An item that is dropped there fades out in place.
 
 ### Swiping a row aside
 

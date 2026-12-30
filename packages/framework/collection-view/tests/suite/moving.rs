@@ -199,3 +199,32 @@ fn a_sorted_view_has_no_places_to_go_up_and_down() {
     let empty = Sheet::by_hand(ViewSpec { filter: Some(field("title").equals("nothing")), ..by_stage() });
     assert_eq!(empty.press("Alt+Shift+ArrowDown"), Outcome::Ignored);
 }
+
+#[test]
+fn a_menu_knows_whether_records_can_go_up_or_down() {
+    let can = |sheet: &Sheet, titles: &[&str]| {
+        let moved = picked(sheet, titles);
+        [true, false].map(|up| sheet.act(|table| table.can_step(&moved, up)))
+    };
+    let sheet = Sheet::by_hand(by_stage());
+    for (titles, expected) in [
+        (&["A"][..], [false, true]),
+        (&["B"], [true, true]),
+        (&["E"], [true, false]),
+        (&["A", "B"], [false, true]),
+        (&["B", "E"], [true, false]),
+        (&["A", "B", "E"], [false, false]),
+        // One can go up in its own group.
+        (&["A", "D"], [true, true]),
+        (&[], [false, false]),
+    ] {
+        assert_eq!(can(&sheet, titles), expected, "{titles:?}");
+    }
+    // The first one below another cannot go in front of that.
+    let nested = ViewSpec { nest: Some("above".to_owned()), ..seeing(&["title"]) };
+    let sheet = Sheet::of(nested, &[("c", "a"), ("d", "a")], vec![Field::new("place", FieldType::Rank)]);
+    assert_eq!((can(&sheet, &["C"]), can(&sheet, &["D"])), ([false, true], [true, false]));
+    sheet.act(|_| sheet.rules.with_mut(|rules| rules.fields = BTreeMap::from([("place".to_owned(), EditOn::NEVER)])));
+    assert_eq!(can(&sheet, &["C"]), [false, false], "nobody may change the order");
+    assert_eq!(can(&Sheet::new(by_stage()), &["B"]), [false, false], "there is no order to change");
+}

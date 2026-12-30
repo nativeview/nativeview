@@ -45,6 +45,13 @@ impl UseTable {
         self.step_by_hand(false)
     }
 
+    /// Whether records would move if people put them in front of the one before them, or if not `up`, behind the one
+    /// after them, for a menu that offers that. See [`raise`](Self::raise) and [`lower`](Self::lower).
+    #[must_use]
+    pub fn can_step(self, moved: &[Moved], up: bool) -> bool {
+        self.allowed(|collection, view| collection.step(view, moved, up)).is_ok_and(|changes| !changes.is_empty())
+    }
+
     fn step_by_hand(self, up: bool) -> Outcome {
         if self.look(|view| view.is_ordered_by_hand()) != Some(true) {
             return Outcome::Ignored;

@@ -74,7 +74,8 @@ impl Part {
 /// What a line shows. Another one of these is another content.
 #[derive(Clone, PartialEq)]
 pub(super) enum Item {
-    Record(EntityId),
+    /// With the group that it is in, if it is a card and its stage has several.
+    Record(EntityId, Option<Path>),
     /// With what the group is made by.
     Heading(Option<Group>, Path),
     End,
@@ -311,32 +312,56 @@ impl List {
                 untrack(|| self.reveal(line));
             }
         });
+        // Only the list that has the line knows whether it is on the screen.
+        create_effect(move || {
+            if let Some(line) = self.cursor.get() {
+                let at = self.place_of(line);
+                self.is_there.set_if_changed(self.scroller.visible_range().get().contains(&at));
+            }
+        });
     }
 
-    /// Where people are in the list now, for the next one that shows the same lines. Who asks hears when they scroll.
-    pub(in crate::components::collection) fn seen(self) -> Seen {
-        let (range, offset) = (self.scroller.visible_range().get(), self.scroller.scroll_offset().get());
-        if self.scroller.reveal_phase().get() == RevealPhase::Settling {
-            // It is still on its way to where they were before.
-            return self.seen;
-        }
-        untrack(|| {
-            let first = range.into_iter().find_map(|at| {
-                let place = self.scroller.item_frame(at)?;
-                let start = place.main_offset_px16.to_f64() - offset;
-                let is_seen = start + f64::from(place.main_size_px16.to_f32()) > 0.0;
-                is_seen.then(|| AnchorSnapshot {
-                    key: self.key(self.line_at(at)),
-                    last_index: at,
-                    edge_offset_px16: (start * 16.0).round() as i64,
-                    anchor_end_edge: false,
+    /// Tells where people are in the list whenever that changes, for the next one that shows the same lines.
+    pub(in crate::components::collection) fn on_seen(self, hears: impl Fn(Seen) + 'static) {
+        let scroller = self.scroller;
+        // The first line that they see, and where it starts above the edge.
+        let first = Memo::new(move || {
+            let (range, offset) = (scroller.visible_range().get(), scroller.scroll_offset().get());
+            let first = untrack(|| {
+                range.into_iter().find_map(|at| {
+                    let place = scroller.item_frame(at)?;
+                    let start = place.main_offset_px16.to_f64() - offset;
+                    (start + f64::from(place.main_size_px16.to_f32()) > 0.0).then_some((at, (start * 16.0).round() as i64))
                 })
             });
             // At the top, people see what comes there.
-            let first = first.filter(|_| offset > 0.0);
-            let revealed = self.frame.table.place_to_reveal().map(|(line, _)| self.key(line));
-            Seen { first, revealed }
-        })
+            first.filter(|_| offset > 0.0)
+        });
+        // A name takes more than a frame has to spare, so it is made once for each line and not each time it moves.
+        let at = Memo::new(move || first.get().map(|(at, _)| at));
+        let key = Memo::new(move || {
+            self.shown.get();
+            at.get().map(|at| self.key(self.line_at(at)))
+        });
+        let revealed = Memo::new(move || {
+            self.shown.get();
+            self.frame.table.place_to_reveal().map(|(line, _)| self.key(line))
+        });
+        create_effect(move || {
+            let seen = Seen {
+                first: first.get().zip(key.get()).map(|((last_index, edge_offset_px16), key)| AnchorSnapshot {
+                    key,
+                    last_index,
+                    edge_offset_px16,
+                    anchor_end_edge: false,
+                }),
+                revealed: revealed.get(),
+            };
+            // Else it is still on its way to where they were before.
+            if scroller.reveal_phase().get() != RevealPhase::Settling {
+                hears(seen);
+            }
+        });
     }
 
     /// Which totals the heading of a group has room for.
@@ -401,13 +426,16 @@ impl List {
     /// What is in a line. The caller runs again when the scroller has other lines.
     pub(super) fn item(self, line: usize) -> Option<Item> {
         self.shown.get();
-        let end = self.now(Part::end);
+        let (end, depth) = self.now(|part| (part.end(), part.depth()));
         if line >= end {
             return (line == end).then_some(Item::End);
         }
         untrack(|| {
             self.frame.table.line(line, |shown, found| match found {
-                Line::Record { id, .. } => Item::Record(id.clone()),
+                Line::Record { id, .. } => {
+                    let has_groups = self.cards.is_some() && shown.view.spec().groups.len() > depth;
+                    Item::Record(id.clone(), has_groups.then(|| shown.outline.path(shown.view, line).into()))
+                }
                 Line::Heading { depth, .. } => {
                     let group = shown.view.spec().groups.get(depth).cloned();
                     Item::Heading(group, shown.outline.path(shown.view, line).into())

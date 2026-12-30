@@ -84,16 +84,21 @@ fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
     let log: Rc<RefCell<Vec<PanEvent>>> = Rc::default();
     let asked: Rc<RefCell<Vec<bool>>> = Rc::default();
     let (panned, starts) = (Rc::clone(&log), Rc::clone(&asked));
+    let losses = Rc::new(std::cell::Cell::new(0));
+    let lost = Rc::clone(&losses);
     let mut h = UiHarness::new(move || {
         let (panned, starts) = (Rc::clone(&panned), Rc::clone(&starts));
         let may_start = move |is_finger: bool| {
             starts.borrow_mut().push(is_finger);
             !is_finger
         };
-        Node::new()
+        let lost = Rc::clone(&lost);
+        let pad = Node::new()
             .test_id("pad")
             .on_pan_in_scroller(may_start, move |pan| panned.borrow_mut().push(pan))
-            .child(Node::new().test_id("item"))
+            .child(Node::new().test_id("item"));
+        // What is around the node hears of every loss.
+        Node::new().on_pointer(InteractionEvent::LostPointerCapture, move |_| lost.set(lost.get() + 1)).child(pad)
     });
     let (pad, item) = (h.find("pad"), h.find("item"));
     let mut time = 10_000;
@@ -106,7 +111,7 @@ fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
         h.dispatch(&batch);
     };
     let phases = || log.borrow_mut().drain(..).map(|pan| pan.phase).collect::<Vec<_>>();
-    use InteractionEvent::{PointerCancel, PointerDown, PointerMove, PointerUp};
+    use InteractionEvent::{LostPointerCapture, PointerCancel, PointerDown, PointerMove, PointerUp};
     let (free, held) = (EventFlags::EMPTY, EventFlags::CAPTURE);
 
     // A click with an unsteady hand.
@@ -126,11 +131,20 @@ fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
             assert_eq!((events[1].phase, events[1].x, events[1].total_dx), (PanPhase::Move, 16.0, 6.0));
             assert_eq!(events[1].norm_x, None, "{pointer}");
         }
+        // The item loses a pen to the node that it is in. The pan goes on.
+        send(item, LostPointerCapture, (16.0, 10.0), pointer, free, None);
         send(pad, PointerMove, (40.0, 10.0), pointer, held, Some((0.4, 0.1)));
         assert_eq!(log.borrow().last().and_then(|pan| pan.norm_x), Some(0.4));
         send(pad, PointerUp, (40.0, 10.0), pointer, held, None);
         assert_eq!(phases(), [PanPhase::Start, PanPhase::Move, PanPhase::Move, PanPhase::End]);
     }
+
+    // Somebody else takes the pointer from the node itself.
+    send(item, PointerDown, (10.0, 10.0), 0, free, None);
+    send(item, PointerMove, (16.0, 10.0), 0, free, None);
+    send(pad, LostPointerCapture, (16.0, 10.0), 0, free, None);
+    assert_eq!(phases(), [PanPhase::Start, PanPhase::Move, PanPhase::Cancel]);
+    assert_eq!(losses.get(), 3);
 
     // Lost before it began, nobody hears of it, and the next one begins from its own place.
     send(item, PointerDown, (10.0, 10.0), 0, free, None);
@@ -142,7 +156,7 @@ fn on_pan_in_scroller_leaves_clicks_and_scrolling_alone() {
     send(item, PointerDown, (10.0, 10.0), nativeview_abi::NV_POINTER_TYPE_TOUCH, free, None);
     send(item, PointerMove, (10.0, 90.0), nativeview_abi::NV_POINTER_TYPE_TOUCH, free, None);
     assert_eq!(phases(), []);
-    assert_eq!(*asked.borrow(), [false, false, false, false, true]);
+    assert_eq!(*asked.borrow(), [false, false, false, false, false, true]);
 }
 
 #[test]

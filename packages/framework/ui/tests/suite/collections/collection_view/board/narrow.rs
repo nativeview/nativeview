@@ -27,6 +27,18 @@ impl Phone {
         self.follow("deals-lanes");
     }
 
+    /// The name that the keys go from, as screen readers hear it.
+    fn name(&self) -> String {
+        let id = attribute(&self.tag("deals-names"), "aria-activedescendant");
+        id.strip_prefix("deals-name-").unwrap_or(&id).to_owned()
+    }
+
+    fn type_in_names(&mut self, key: &str) {
+        self.key("deals-names", key);
+        self.settle();
+        self.go();
+    }
+
     /// How much of the line below a name there is.
     fn underline(&self, name: &str) -> f32 {
         let node = *self.surface.store().children(self.node(name)).last().expect("a line");
@@ -146,4 +158,74 @@ fn another_width_does_not_change_the_stage() {
     board.settle();
     board.go();
     assert_eq!(board.current(), ["p3"]);
+}
+
+/// They are what tabs are: one stop of the Tab key, and the arrows go from one to the next.
+#[test]
+fn the_keys_go_from_name_to_name() {
+    for (locale, next, last) in [("en-US", "ArrowRight", "ArrowLeft"), ("ar", "ArrowLeft", "ArrowRight")] {
+        let mut phone = drawn(390.0, deals(), stages(), locale, CollectionLook::default());
+        assert_eq!(attribute(&phone.tag("deals-names"), "tabindex"), "0", "{locale}");
+        assert_eq!(phone.name(), "0");
+        phone.type_in_names(next);
+        assert_eq!((phone.name(), phone.current()), ("4".to_owned(), vec!["Won".to_owned()]), "{locale}");
+        phone.type_in_names(next);
+        assert_eq!((phone.name(), phone.current()), ("0".to_owned(), vec!["Lead".to_owned()]), "{locale}");
+        phone.type_in_names(last);
+        phone.type_in_names("Home");
+        assert_eq!(phone.name(), "0");
+        phone.type_in_names("End");
+        assert_eq!((phone.name(), phone.current()), ("4".to_owned(), vec!["Won".to_owned()]), "{locale}");
+        // Whoever swipes goes on from there.
+        scroll(&mut phone, "deals-lanes", 0.0, 0.0);
+        assert_eq!(phone.name(), "0", "{locale}");
+        // These mean something else, or nothing.
+        for key in ["ArrowDown", "Shift+ArrowRight", "Meta+ArrowLeft", "x"] {
+            phone.key("deals-names", key);
+            phone.settle();
+            assert_eq!(phone.name(), "0", "{locale} {key}");
+        }
+    }
+}
+
+/// People go past a hidden stage without opening it.
+#[test]
+fn a_hidden_stage_opens_with_the_keyboard() {
+    let mut phone = phone();
+    phone.tap("deals-options-0");
+    phone.settle();
+    phone.choose("hide");
+    phone.go();
+    assert_eq!((phone.stages().as_str(), phone.name().as_str()), ("(lead) | won: C D", "1"));
+    assert!(attribute(&phone.tag("deals-name-0"), "aria-label").ends_with("Hidden"));
+    phone.type_in_names("ArrowRight");
+    assert_eq!((phone.stages().as_str(), phone.name().as_str()), ("(lead) | won: C D", "0"));
+    assert_eq!(phone.current(), ["Won"]);
+    phone.type_in_names("Enter");
+    assert_eq!((phone.stages().as_str(), phone.current()), ("lead: A B E | won: C D", vec!["Lead".to_owned()]));
+    assert_eq!(phone.name(), "0");
+    assert!(!attribute(&phone.tag("deals-name-0"), "aria-label").ends_with("Hidden"));
+}
+
+/// A stage opens under a card that is held over its name. If its name went to the middle then, the next one would be under
+/// the finger, and so on.
+#[test]
+fn the_names_stay_where_they_are_under_a_card() {
+    let mut phone = many_stages(390.0);
+    let asked = |phone: &Phone| {
+        let row = phone.surface.store().try_row::<Scroll>(phone.node("deals-names"));
+        row.map(|row| row.requested_scroll_x()).unwrap_or_default()
+    };
+    let before = asked(&phone);
+    take(&mut phone, "deals-card-1", TOUCH);
+    let name = phone.middle("deals-name-6");
+    carry(&mut phone, "deals-card-1", TOUCH, name);
+    phone.wait(90);
+    phone.go();
+    assert_eq!(phone.current(), ["p02"]);
+    assert_eq!(asked(&phone), before);
+    drop_at(&mut phone, "deals-card-1", TOUCH, name);
+    assert_eq!(owner(&mut phone, "r00"), "p02");
+    phone.wait(60);
+    assert_ne!(asked(&phone), before, "then they follow");
 }

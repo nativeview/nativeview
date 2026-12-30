@@ -84,8 +84,8 @@ fn follow(
         let Some(is_heard) = is_heard(cx.store(), parent) else {
             continue;
         };
-        // Whoever listens already has been told, and nobody is told twice.
-        let at = if is_heard { cx.last_scroll_offset(parent) } else { None };
+        // Whoever listens already has been told, and nobody is told twice. If not, it has not moved yet.
+        let at = is_heard.then(|| cx.last_scroll_offset(parent).unwrap_or_default());
         let known = Rc::clone(around);
         let token = cx.events.add_typed_listener::<Scroll>(
             &mut cx.tx,
@@ -107,10 +107,10 @@ fn follow(
     }
 }
 
-/// Whether somebody listens to a scroller already, or `None` if a node is none.
+/// Whether somebody listens to a scroller already, or `None` if a node does not scroll.
 fn is_heard(store: &NodeStore, node: NodeId) -> Option<bool> {
     if let Some(row) = store.try_row::<Scroll>(node) {
-        return Some(row.listeners().contains(ScrollEvent::Scroll));
+        return (row.axes() != ScrollAxes::None).then(|| row.listeners().contains(ScrollEvent::Scroll));
     }
     let visual = store.try_row::<Visual>(node)?;
     ScrollAxes::from_overflow(visual.overflow_x(), visual.overflow_y()).map(|_| false)

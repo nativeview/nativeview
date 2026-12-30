@@ -49,11 +49,10 @@ fn a_stage_lights_up_under_a_card() {
     // Below the stages, the nearest one keeps its light, and gets the card.
     let away = board.middle("deals-footer");
     carry(&mut board, "deals-card-1", MOUSE, away);
-    let is_lit = ground(&board, "deals-lane-4") != quiet;
+    assert_ne!(ground(&board, "deals-lane-4"), quiet);
     drop_at(&mut board, "deals-card-1", MOUSE, away);
-    assert_eq!(board.stages(), if is_lit { "lead: B E | won: A C D" } else { "lead: A B E | won: C D" });
-    let won = if is_lit { "deals-lane-3" } else { "deals-lane-4" };
-    assert_eq!(ground(&board, won), quiet);
+    assert_eq!(board.stages(), "lead: B E | won: A C D");
+    assert_eq!(ground(&board, "deals-lane-3"), quiet);
 }
 
 #[test]
@@ -75,7 +74,7 @@ fn escape_puts_a_card_back() {
     board.press("Escape");
     assert!(!board.has("deals-hand"));
     drop_at(&mut board, "deals-card-1", MOUSE, won);
-    assert_eq!(board.stages(), "lead: A B E | won: C D");
+    assert_eq!((board.stages().as_str(), board.opened().as_str()), ("lead: A B E | won: C D", ""));
     // While people hold a card, the keys mean nothing else.
     take(&mut board, "deals-card-1", MOUSE);
     board.press("Delete Enter");
@@ -206,4 +205,100 @@ fn a_stage_scrolls_under_a_card_at_its_end() {
         board.frame();
     }
     assert!(asked(&board).is_some_and(|y| y > 20.0), "{:?}", asked(&board));
+}
+
+/// The row of stages only has those that are on the screen, and the one that the card comes from.
+#[test]
+fn a_card_goes_to_a_stage_far_away() {
+    // How far the last stage is.
+    for (width, end) in [(1_000.0, 2_476.0), (390.0, 11.0 * 390.0)] {
+        for pointer in [MOUSE, TOUCH] {
+            let mut board = many_stages(width);
+            take(&mut board, "deals-card-1", pointer);
+            scroll(&mut board, "deals-lanes", end, 0.0);
+            assert!(!board.has("deals-lane-3"), "{width}: the next one is gone");
+            assert!(board.has("deals-card-1") && board.has("deals-hand"), "{width}: people still hold the card");
+            // Where people see it.
+            let (x, y) = board.middle("deals-line-34");
+            let last = (x - end, y);
+            assert!(last.0 > 0.0 && last.0 < width, "{width}: {last:?}");
+            drop_at(&mut board, "deals-card-1", pointer, last);
+            assert_eq!(owner(&mut board, "r00"), "p11", "{width}");
+            board.wait(60);
+            assert!(!board.has("deals-lane-0") && !board.has("deals-hand"), "{width}: nobody needs its stage any more");
+        }
+    }
+}
+
+/// The card does not jump to where it was: it flies to its new place.
+#[test]
+fn a_card_flies_to_its_new_place() {
+    let mut board = board();
+    take(&mut board, "deals-card-2", MOUSE);
+    let won = board.middle("deals-lane-4");
+    drop_at(&mut board, "deals-card-2", MOUSE, won);
+    let place = board.rect("deals-card-4");
+    let mut last = f32::MAX;
+    for _ in 0..90 {
+        if !board.has("deals-hand") {
+            break;
+        }
+        let row = board.surface.store().try_row::<Transform>(board.node("deals-hand")).expect("a place on the screen");
+        last = row.translate_x();
+        board.wait(1);
+    }
+    assert!((last - place.x).abs() < 40.0, "{last} {place:?}");
+}
+
+#[test]
+fn a_card_goes_behind_all_that_is_below_another_one() {
+    // `E` behind `A` is in front of `B`, and not between `C` and `D`.
+    let mut board = below();
+    take(&mut board, "deals-card-5", MOUSE);
+    let lower = half(&board, "deals-card-1", false);
+    drop_at(&mut board, "deals-card-5", MOUSE, lower);
+    assert_eq!(board.stages(), "lead: A C D E B | won:");
+    assert_eq!(board.act(|table| table.value(&"e".into(), "parent")), EntityValue::Null);
+}
+
+#[test]
+fn a_card_goes_between_those_below_another_one() {
+    let mut board = below();
+    take(&mut board, "deals-card-5", MOUSE);
+    let upper = half(&board, "deals-card-3", true);
+    drop_at(&mut board, "deals-card-5", MOUSE, upper);
+    assert_eq!(board.stages(), "lead: A C E D B | won:");
+    assert_eq!(board.act(|table| table.value(&"e".into(), "parent")), EntityValue::Ref("a".into()));
+}
+
+#[test]
+fn a_card_is_not_dropped_below_itself() {
+    let mut board = below();
+    take(&mut board, "deals-card-1", MOUSE);
+    let lower = half(&board, "deals-card-2", false);
+    drop_at(&mut board, "deals-card-1", MOUSE, lower);
+    assert_eq!(board.stages(), "lead: A C D B E | won:");
+    assert!(board.act(|table| table.problem()).is_none(), "nothing went wrong");
+}
+
+/// A record with two tags has two cards in the stage, one in each of the groups there.
+#[test]
+fn people_hold_one_card_of_a_record_that_has_several() {
+    let mut spec = stages();
+    spec.groups.push(Group { hide_empty: true, ..Group::new("tags") });
+    let mut board = drawn(1_000.0, deals(), spec, "en-US", CollectionLook::default());
+    board.act(|table| table.set(&"a".into(), "tags", &EntityValue::List(vec![text("hot"), text("big")])));
+    board.settle();
+    // Lines: lead 0, hot 1, A 2, B 3, E 4, big 5, A 6, won 7.
+    assert_eq!(attribute(&board.tag("deals-line-6"), "aria-label"), attribute(&board.tag("deals-line-2"), "aria-label"));
+    take(&mut board, "deals-card-6", MOUSE);
+    let opacity = |board: &Phone, card: &str| {
+        let row = board.surface.store().try_row::<nativeview_tables::tables::Visual>(board.node(card));
+        row.map_or(1.0, |row| row.opacity())
+    };
+    assert!(opacity(&board, "deals-card-6") < 1.0);
+    assert_eq!(opacity(&board, "deals-card-2"), 1.0, "nobody took this one");
+    let won = board.middle("deals-lane-7");
+    drop_at(&mut board, "deals-card-6", MOUSE, won);
+    assert_eq!(board.act(|table| table.value(&"a".into(), "stage")), text("won"));
 }

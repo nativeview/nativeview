@@ -30,8 +30,10 @@ pub(in crate::dnd) fn scrolled_in(
 
 /// The part of something in a container that people see: a container that scrolls shows only some of what is in it.
 pub(in crate::dnd) fn seen_in(containers: &[ContainerEntry], id: Option<DndContainerId>, rect: DndRect) -> DndRect {
-    let shown = outward(containers, id).filter_map(|entry| entry.desc.scroll).map(|scroll| scroll.content_rect());
-    shown.filter(|shown| shown.is_valid()).fold(rect, DndRect::intersection)
+    let scrollers = outward(containers, id).filter_map(|entry| entry.desc.scroll);
+    // One that is lower than its heading shows nothing, and one that was never laid out says nothing about it.
+    let shown = scrollers.filter(|scroll| scroll.viewport_rect.is_valid()).map(|scroll| scroll.content_rect());
+    shown.fold(rect, DndRect::intersection)
 }
 
 impl DndRect {
@@ -65,8 +67,35 @@ impl DragDropEngine {
         self.retarget_under_stationary_pointer(effective_ms)
     }
 
-    /// Puts everything where people see it, after something was laid out or scrolled, or a container came or went.
+    /// Something was laid out or scrolled, or a container came or went. Where things are only matters while people hold
+    /// something, and until then they scroll without any of this work.
     pub(in crate::dnd) fn place_all(&mut self) {
+        if self.is_held() {
+            self.place_now();
+        } else {
+            self.is_behind = true;
+        }
+    }
+
+    /// Items came, went or changed, and nothing has moved.
+    pub(super) fn look_again(&mut self) {
+        if self.is_held() {
+            self.rebuild_caches();
+            self.validate_active_target_and_hover();
+        } else {
+            self.is_behind = true;
+        }
+    }
+
+    /// Makes up for everything that has changed since people held something the last time.
+    pub(in crate::dnd) fn catch_up(&mut self) {
+        if core::mem::take(&mut self.is_behind) {
+            self.place_now();
+        }
+    }
+
+    /// Puts everything where people see it.
+    fn place_now(&mut self) {
         for at in 0..self.containers.len() {
             let around = self.containers[at].desc.parent_container;
             let scrolled = scrolled_in(&self.containers, self.outer, around);

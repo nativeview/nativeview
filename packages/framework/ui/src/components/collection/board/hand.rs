@@ -31,7 +31,6 @@ pub(super) fn hand(board: Board) -> impl View {
     });
     DragOverlay::builder()
         .test_id(frame.id(format_args!("hand")))
-        .is_aside(move || board.cards.drag.is_over_name())
         .children(preview)
         .build()
 }

@@ -1,6 +1,8 @@
 //! Reactive [`DragDropCoordinator`] handle and zero-allocation steady-state signal
 //! synchronization (including in-place announcement buffer reuse).
 
+mod pointers;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -73,6 +75,8 @@ struct CoordinatorInner {
     last_ann_seq: Cell<u64>,
     explicit_reduced_motion: Cell<bool>,
     os_reduced_motion: Cell<bool>,
+    /// The node that people took hold of last. A drag gives it the pointer.
+    grip: Cell<NodeId>,
 }
 
 /// Reactive `Copy` handle coordinating cross-container drag-and-drop and sorting across all
@@ -101,6 +105,7 @@ impl DragDropCoordinator {
             last_ann_seq: Cell::new(0),
             explicit_reduced_motion: Cell::new(explicit_rm),
             os_reduced_motion: Cell::new(false),
+            grip: Cell::new(NodeId::NULL),
         });
         Self {
             inner: StoredValue::new(inner),
@@ -388,51 +393,6 @@ impl DragDropCoordinator {
         }
     }
 
-    /// Feeds primary pointer down on `item`.
-    pub fn pointer_down(
-        &self,
-        item: DndItemId,
-        pointer_id: u32,
-        pointer_type: u8,
-        point: DndPoint,
-        now_ms: u64,
-    ) {
-        let ev =
-            self.with_engine_mut(|e| e.pointer_down(item, pointer_id, pointer_type, point, now_ms));
-        self.sync_after_mutation(ev);
-    }
-
-    /// Activates a pending touch drag from the host gesture arena's `LongPress` recognizer.
-    pub fn force_activate_touch_gesture(&self, item: DndItemId, point: DndPoint, now_ms: u64) {
-        let ev = self.with_engine_mut(|e| e.force_activate_touch_gesture(item, point, now_ms));
-        self.sync_after_mutation(ev);
-    }
-
-    /// Cancels a pending (unactivated) touch drag when the host scroll arena takes over.
-    pub fn cancel_pending_touch_gesture(&self, item: DndItemId) {
-        self.with_engine_mut(|e| e.cancel_pending_touch_gesture(item));
-        self.sync_held();
-    }
-
-    /// Feeds pointer movement (strictly zero-allocation in steady state, including across
-    /// target-transition announcements).
-    pub fn pointer_move(&self, pointer_id: u32, point: DndPoint, now_ms: u64) {
-        let ev = self.with_engine_mut(|e| e.pointer_move(pointer_id, point, now_ms));
-        self.sync_after_mutation(ev);
-    }
-
-    /// Feeds primary pointer release.
-    pub fn pointer_up(&self, pointer_id: u32, point: DndPoint, now_ms: u64) {
-        let ev = self.with_engine_mut(|e| e.pointer_up(pointer_id, point, now_ms));
-        self.sync_after_mutation(ev);
-    }
-
-    /// Feeds pointer cancellation or capture loss.
-    pub fn pointer_cancel(&self, pointer_id: u32, now_ms: u64) {
-        let ev = self.with_engine_mut(|e| e.pointer_cancel(pointer_id, now_ms));
-        self.sync_after_mutation(ev);
-    }
-
     /// Feeds a keyboard DnD command on `item`, returning `true` when the key was handled.
     pub fn handle_key(&self, item: DndItemId, key: &str, now_ms: u64) -> bool {
         let ev = self.with_engine_mut(|e| e.handle_key(item, key, now_ms));
@@ -503,10 +463,6 @@ impl DragDropCoordinator {
 
     pub(crate) fn mount_driver_modifier(self) -> CoordinatorDriverModifier {
         CoordinatorDriverModifier { coordinator: self }
-    }
-
-    pub(super) fn pointer_key(&self) -> Option<nativeview_engine::tracker::PointerKey> {
-        self.with_engine(DragDropEngine::pointer_key)
     }
 
     pub(crate) fn is_dragging_untracked(&self) -> bool {

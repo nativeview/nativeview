@@ -259,6 +259,12 @@ impl<'a> ViewInputCtx<'a> {
         capture::request_capture_for(self.captures, self.capture_requests, ev, node, true)
     }
 
+    /// The node that has the pointer of `ev`, or gets it with its next sample.
+    #[inline]
+    pub fn pointer_owner(&self, ev: &ValidatedEvent<'_>) -> Option<NodeId> {
+        self.captures.owner(ev)
+    }
+
     /// W3C `releasePointerCapture` from a pre-dispatch interceptor for the pointer carrying `ev`.
     #[inline]
     pub fn release_pointer_capture(&mut self, ev: &ValidatedEvent<'_>, node: NodeId) -> bool {

@@ -7,6 +7,7 @@ use std::rc::Rc;
 use nativeview_abi::{InteractionEvent, Key64, SurfaceId, ValidatedEvent};
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::input::{Disposition, InputInterceptor, InputKinds, InputPriority};
+use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_reactive::{
     create_effect, create_effect_with_payload_in_scope, current_scope_id, on_cleanup, untrack,
 };
@@ -102,31 +103,47 @@ impl<'a> InputInterceptor<ViewInputCtx<'a>> for DndSurfaceDriver {
                 if kind == InteractionEvent::PointerUp && ev.pointer_button() != 0 {
                     return Disposition::PassThrough;
                 }
-                let pid = ev.pointer_id();
+                let Some(pointer) = PointerType::try_from_u8(ev.pointer_type()) else {
+                    return Disposition::PassThrough;
+                };
+                let pointer = PointerKey::new(pointer, ev.pointer_id());
                 let pt = DndPoint::new(ev.x(), ev.y());
                 for i in 0..len {
                     let Some(coord) = self.0.get_at(i) else { continue };
-                    let Some(key) = coord.pointer_key() else { continue };
-                    if key.id != pid || key.kind.as_u8() != ev.pointer_type() {
+                    if kind == InteractionEvent::PointerUp {
+                        coord.let_go(pointer, now_ms);
+                    }
+                    if coord.pointer_key() != Some(pointer) {
                         continue;
                     }
+                    let grip = coord.grip();
                     match kind {
                         InteractionEvent::PointerMove => {
-                            coord.pointer_move(pid, pt, now_ms);
-                            // Claim the actual hit, including a child of a grip. Retargeting to
-                            // the sortable would send capture loss to our own driver.
-                            if ev.is_capture() && ev.bubbles() && coord.is_dragging_untracked() {
-                                cx.set_pointer_capture(ev, ev.node());
+                            coord.pointer_move(pointer.id, pt, now_ms);
+                            // The host only keeps the pointer at the hit. That can be a part of the grip that goes away
+                            // during the drag, and others may still take the pointer from it.
+                            if ev.is_capture()
+                                && ev.bubbles()
+                                && coord.is_dragging_untracked()
+                                && let Some(grip) = grip
+                            {
+                                cx.set_pointer_capture(ev, grip);
                             }
                         }
-                        InteractionEvent::PointerUp => coord.pointer_up(pid, pt, now_ms),
-                        _ => coord.pointer_cancel(pid, now_ms),
+                        InteractionEvent::PointerUp => coord.pointer_up(pointer.id, pt, now_ms),
+                        // The hit has lost it to the grip.
+                        InteractionEvent::LostPointerCapture
+                            if grip.is_some_and(|grip| grip != ev.node() && cx.pointer_owner(ev) == Some(grip)) =>
+                        {
+                            continue;
+                        }
+                        _ => coord.pointer_cancel(pointer.id, now_ms),
                     }
                     cx.mark_changed();
                 }
                 Disposition::PassThrough
             }
-            Some(InteractionEvent::KeyDown) if !ev.is_composing() && ev.key() == "Escape" => {
+            Some(InteractionEvent::KeyDown) if ev.is_close_request_key_down() => {
                 let mut cancelled = false;
                 for i in 0..len {
                     if let Some(coord) = self.0.get_at(i)
@@ -184,8 +201,8 @@ impl Modifier for CoordinatorDriverModifier {
 
         // A stationary long press activates on the frame clock, before the next move.
         create_effect_with_payload_in_scope(scope, move |payload| {
-            if coord.is_dragging() && let Some(key) = coord.pointer_key() {
-                let _ = with_mount_cx(payload, |cx| cx.claim_implicit_pointer(key));
+            if coord.is_dragging() && let Some((key, grip)) = coord.pointer_key().zip(coord.grip()) {
+                let _ = with_mount_cx(payload, |cx| cx.claim_implicit_pointer(key, grip));
             }
         });
 
@@ -222,7 +239,7 @@ mod tests {
     use nativeview_view::{AnyView, Node, ReactiveSurface};
 
     #[test]
-    fn touch_drag_claims_only_its_own_hit_after_activation() {
+    fn touch_drag_claims_only_its_own_item_after_activation() {
         for from_tick in [false, true] {
             let mut surface = ReactiveSurface::new(SurfaceId::ROOT, || {
                 let item = Sortable::builder()
@@ -236,6 +253,7 @@ mod tests {
             });
             surface.reconcile(FrameId(1));
             let hit = surface.store().get_by_test_id("hit").expect("child of the sortable");
+            let item = surface.store().parent(hit).expect("the sortable");
             let mut send = |event, pointer_type, pointer_id, ms: u64, x, flags| {
                 let mut batch = EventBatchBuf::new();
                 batch.push_pointer(PointerEventInput {
@@ -262,7 +280,7 @@ mod tests {
             assert_eq!(claims.len(), 1, "from tick {from_tick}");
             let claim = claims[0];
             assert!(claim.capture);
-            assert_eq!((claim.key.id, claim.node), (10, hit));
+            assert_eq!((claim.key.id, claim.node), (10, item));
             let exclusive = implicit.union(EventFlags::NO_BUBBLE);
             assert!(send(PointerMove, touch, 10, 596, 90., exclusive).is_empty());
             assert!(send(PointerCancel, touch, 10, 612, 90., exclusive).is_empty());

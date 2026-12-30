@@ -16,7 +16,7 @@ const stagesOf = (evalJs, cdp) => evalJs(cdp, `(() => {
     const heading = lane.querySelector('[data-testid^="ks-deals-line-"]');
     const cards = [...lane.querySelectorAll('[data-testid^="ks-deals-card-"]')].map((card) => {
       const c = card.getBoundingClientRect();
-      return { id: card.dataset.testid, x: c.left + c.width / 2, y: c.top + c.height / 2, height: c.height, width: c.width, says: card.getAttribute('aria-label') ?? card.textContent };
+      return { id: card.dataset.testid, x: c.left + c.width / 2, y: c.top + c.height / 2, title: { x: c.left + 40, y: c.top + 22 }, height: c.height, width: c.width, says: card.getAttribute('aria-label') ?? card.textContent };
     }).filter((card) => card.height > 0).sort((a, b) => a.y - b.y);
     return { id: lane.dataset.testid, label: heading?.getAttribute('aria-label'), left: r.left, right: r.right, top: r.top, bottom: r.bottom, cards };
   }).filter((lane) => lane.right > root.left + 20 && lane.left < root.right - 20).sort((a, b) => a.left - b.left);
@@ -60,7 +60,8 @@ async function expectInHand({ cdp, evalJs }, x, y) {
 
 async function dragCard({ cdp, evalJs, waitForCondition, qaDir }) {
   const [lead, talks] = await stagesOf(evalJs, cdp);
-  const card = lead.cards[1];
+  // People take a card where its title is, which is a node of its own.
+  const card = lead.cards[1].title;
   const mouse = (type, x, y, buttons = 1) => cdp.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
   await mouse("mouseMoved", card.x, card.y, 0);
   await mouse("mousePressed", card.x, card.y);
@@ -203,7 +204,7 @@ async function boardOnPhone({ cdp, evalJs, waitForCondition, qaDir }) {
 
     // A finger holds a card, and drops it on the name of another stage.
     const shown = (await stagesOf(evalJs, cdp))[0];
-    const card = shown.cards[0];
+    const card = shown.cards[0].title;
     const names = await evalJs(cdp, `[...document.querySelectorAll('[data-testid="ks-deals-names"] [role="tab"]')].map((el) => {
       const r = el.getBoundingClientRect();
       return { label: el.getAttribute('aria-label'), selected: el.getAttribute('aria-selected'), x: r.left + r.width / 2, y: r.top + r.height / 2 };
@@ -231,6 +232,21 @@ async function boardOnPhone({ cdp, evalJs, waitForCondition, qaDir }) {
       return name?.getAttribute('aria-label').includes(${JSON.stringify(`${countIn(target.label) + 1} records`)});
     }`);
     console.log("    PASS Collection board: a phone shows one stage at a time, and a card is dropped on a name");
+
+    // With a keyboard, the names are tabs.
+    const strip = `document.querySelector('[data-testid="ks-deals-names"]')`;
+    const current = () => evalJs(cdp, `${strip}.querySelector('[aria-selected="true"]')?.id`);
+    const before = await current();
+    await evalJs(cdp, `${strip}.focus()`);
+    await key(cdp, "End");
+    await waitForCondition(cdp, "The last stage", `() => {
+      const selected = ${strip}.querySelector('[aria-selected="true"]')?.id;
+      return selected && selected !== ${JSON.stringify(before)} && ${strip}.getAttribute('aria-activedescendant') === selected;
+    }`);
+    await key(cdp, "Home");
+    await waitForCondition(cdp, "The first stage", `() => ${strip}.querySelector('[aria-selected="true"]')?.id === 'ks-deals-name-0'`);
+    expect((await evalJs(cdp, "document.activeElement?.dataset.testid")) === "ks-deals-names", "the names keep the keys", null);
+    console.log("    PASS Collection board: the arrows go from name to name");
   } finally {
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }

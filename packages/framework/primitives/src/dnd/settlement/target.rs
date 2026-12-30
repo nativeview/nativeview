@@ -20,7 +20,9 @@ impl DragDropEngine {
         // Anchor the frame clock to the actual release timestamp so a long idle period before
         // drop never causes the first post-drop tick to clamp `dt_ms` to 100ms.
         self.last_tick_ms = Some(now_ms);
-        let kind = if self.config.reduced_motion
+        let is_into_label = !cancelled && self.is_label(dest_container);
+        // What goes into a name is not to be seen there, so it has nowhere to fly.
+        let kind = if (self.config.reduced_motion || is_into_label)
             && self.config.drop_animation == DropAnimationKind::SpringFlyBack
         {
             DropAnimationKind::Fade
@@ -65,6 +67,8 @@ impl DragDropEngine {
             dest_index,
             to_rect,
             to_laid_out: self.lay_out_in(dest_container, to_rect),
+            is_into_label,
+            grab_offset: active.grab_offset,
             from_rect,
             release_vel: (active.last_vel_x, active.last_vel_y),
             apply_release_vel,

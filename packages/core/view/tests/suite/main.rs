@@ -9,6 +9,7 @@ mod events_and_surface;
 mod for_lis_zero_alloc;
 mod frame_loop;
 mod lazy_split;
+mod pointer_owner;
 mod retain;
 mod review_fixes_api;
 mod review_fixes_reactive;
