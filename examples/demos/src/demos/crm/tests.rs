@@ -4,7 +4,7 @@ use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, KeyEventInput, NodeId, 
 use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
 use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
-use nativeview_interop::traits::{Locale, SafeAreaInsets, TraitOverrides};
+use nativeview_interop::traits::{ContainerSize, Locale, SafeAreaInsets, TraitOverrides};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_router::Routable;
 use nativeview_svg_skia::SvgSkiaSystem;
@@ -45,7 +45,10 @@ impl Desk {
         screen.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 2.0 });
         let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let view = ThemeProvider::builder().theme(theme).children(view()).build();
-            let traits = TraitOverrides::new().with::<Locale>(Locale::new(language)).with::<SafeAreaInsets>(edges);
+            let traits = TraitOverrides::new()
+                .with::<Locale>(Locale::new(language))
+                .with::<ContainerSize>(ContainerSize::new(width, height))
+                .with::<SafeAreaInsets>(edges);
             TraitScope::new(traits, view.into_any_view())
         });
         let mut desk = Self { surface, screen, now_us: 1_000 };
@@ -466,7 +469,13 @@ fn a_phone_with_a_notch_shows_everything() {
         assert!((59.0..90.0).contains(&from_start(tab)), "{language} {tab:?}");
         let (tabs, page) = (desk.rect("nv-tab-list"), desk.rect("crm-deals"));
         assert!((0.0..=16.0).contains(&(from_start(page) - from_start(tabs) - tabs.width)), "{language} {tabs:?} {page:?}");
-        assert_eq!((from_start(root), to_end(root)), (from_start(page), 59.0), "{language} {root:?} {page:?}");
-        assert_eq!((to_end(page), page.height, root.y + root.height), (0.0, size.1, size.1 - 21.0), "{language} {root:?}");
+        assert_eq!((from_start(root), to_end(root)), (from_start(page), 0.0), "{language} {root:?} {page:?}");
+        assert_eq!((to_end(page), page.height, root.y + root.height), (0.0, size.1, size.1), "{language} {root:?}");
+        assert!(to_end(desk.rect("crm-layout")) >= 59.0, "{language}");
+        // The lines of a list reach the edge as well, and what they say does not.
+        desk.go(Part::Tasks);
+        desk.draw(&format!("crm-notch-list-{language}"));
+        let line = desk.rect("tasks-line-1");
+        assert_eq!((from_start(line), to_end(line)), (from_start(desk.rect("crm-tasks")), 0.0), "{language} {line:?}");
     }
 }
