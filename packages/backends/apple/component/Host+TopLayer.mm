@@ -175,7 +175,10 @@ uint32_t press_focus_target(const nv::host::SceneReader &scene, uint32_t hit, ui
 #else
   if (view != nil) {
     const uint32_t nodeId = [_reconciler nodeIdForNativeView:view];
-    if (!view.canBecomeFirstResponder && !view.canBecomeFocused) return NO;
+    if (!view.canBecomeFirstResponder && !view.canBecomeFocused) {
+      UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, view);  // VoiceOver goes there without it.
+      return NO;
+    }
     (void)[_reconciler blurNodeId:[_reconciler focusedPluginNodeId]];
     if (view.canBecomeFirstResponder && ![view becomeFirstResponder]) return NO;
     if (nodeId != 0u) [self _setTrackedFocusNodeId:nodeId];

@@ -80,8 +80,9 @@ struct SceneTopLayerTree {
 /// - `focus(node)`: focuses `node`, 0 blurs (keys still reach the root);
 /// - `trap()`: steps Tab focus into the topmost modal. A trap that leaves focus outside the active
 ///   layer (a modal without focusable content) blurs.
-/// A node that does not take the native focus (a button on a touch screen) leaves it to the topmost modal, else to
-/// nobody. Nothing is touched any more once `alive` (null: always) says that a callback destroyed the host; the result is
+/// The engine or the opener names the node. If that does not take the native focus (a button or a dialog on a touch
+/// screen), nobody has it: another node of the modal would be one that nobody chose, and a text field opens the
+/// keyboard. Nothing is touched any more once `alive` (null: always) says that a callback destroyed the host; the result is
 /// `false` then.
 template <class Focused, class Focus, class Trap>
 bool settle_overlay_focus(std::shared_ptr<std::atomic<bool>> alive, const RuntimeSession& runtime,
@@ -89,12 +90,10 @@ bool settle_overlay_focus(std::shared_ptr<std::atomic<bool>> alive, const Runtim
   const auto live = [&alive] { return !alive || alive->load(std::memory_order_acquire); };
   restore.outermost([&] {
     OverlayFocusStep step;
-    bool has_modal = false;
     {
       const auto guard = runtime.acquire_scene();
       if (!guard) return true;
       const SceneReader& scene = guard->reader();
-      has_modal = scene.top_layer().topmost_modal() != 0u;
       step = restore.settle(scene.top_layer(), focused(), SceneTopLayerTree{scene},
                             FocusMove{scene.facts().focus_target(), scene.facts().focus_moves(), scene.scene_epoch()});
     }
@@ -103,8 +102,7 @@ bool settle_overlay_focus(std::shared_ptr<std::atomic<bool>> alive, const Runtim
       (void)focus(step.node);
       if (!live()) return false;
       if (restore.synced_again() || focused() == step.node) return true;
-    }
-    if (step.action != OverlayFocusAction::Blur && has_modal) {
+    } else if (step.action == OverlayFocusAction::Trap) {
       (void)trap();
       if (!live()) return false;
       const uint32_t now = focused();

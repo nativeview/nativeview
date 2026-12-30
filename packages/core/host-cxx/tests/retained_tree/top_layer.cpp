@@ -234,6 +234,48 @@ void test_modal_focus_contract() {
   if (failed != nullptr) fprintf(stderr, "retained_tree modal_focus_contract failed: %s\n", failed);
 }
 
+/// A touch screen: only a text field takes the native focus. When a modal opens with a button before a field, the engine names
+/// the button, and the field does not get the focus instead, not in that frame and not in the next one.
+void test_refused_focus_goes_to_nobody() {
+  using S = testing::TopLayerScene;
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  S::mount(h.w);
+  S::mount_nested(h.w);
+  OverlayFocusRestore modal_focus;
+  uint32_t focused = 0u;
+  int asked = 0, traps = 0;
+  auto flush = [&] {
+    CHECK(h.submit());
+    const uint32_t before = focused;
+    (void)h.sync();
+    modal_focus.update(h.tree.top_layer(), before);
+    settle_overlay_focus(
+        nullptr, h.host->runtime(), modal_focus, [&] { return focused; },
+        [&](uint32_t node) {
+          asked += node == S::kModalBtn ? 1 : 0;
+          if (node == 0u || node == S::kField) focused = node;
+        },
+        [&] {
+          ++traps;
+          focused = S::kField;
+        });
+  };
+  flush();
+  S::set_modal(h.w, S::kModalOpen);
+  flush();
+  CHECK(asked == 1);
+  CHECK(focused == 0u && traps == 0);
+  S::size(h.w, S::kModal, 210.0f, 120.0f);
+  flush();
+  CHECK(focused == 0u && traps == 0);
+  // Somebody writes in the field: it keeps the focus.
+  focused = S::kField;
+  flush();
+  CHECK(focused == S::kField);
+}
+
 }  // namespace
 
 int main() {
@@ -241,6 +283,7 @@ int main() {
   test_unhoisted_open_overlay_nests_in_its_parent();
   test_scene_tree_anchor_and_press();
   test_modal_focus_contract();
+  test_refused_focus_goes_to_nobody();
   if (g_failures != 0) {
     fprintf(stderr, "nv_host_retained_tree_top_layer_test: %d failure(s)\n", g_failures);
     return 1;
