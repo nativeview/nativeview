@@ -15,8 +15,7 @@ private final class LocalSyncTransport: NvServiceTransport, @unchecked Sendable 
         var w = WireWriter()
         switch methodId {
         case SyncDirectConstants.methodCreateRoom:
-            _ = try r.readStr()
-            _ = try r.readU64()
+            _ = try nvDecodeRawStr(request)
             let id = state.withLock { s -> UInt64 in s.0 += 1; return s.0 }
             w.putU64(id)
             return w.bytes
@@ -84,7 +83,7 @@ struct SyncSwiftExampleMain {
 
         // #region quickstart
         let sync = SyncClient()
-        let room = try sync.createRoom(roomName: "design-review")
+        let room = try sync.createRoom("design-review")
 
         _ = try sync.setLww(room: room, key: "doc.title", value: .text("Launch Plan"), nowMs: 1_000)
         let title = try sync.getLww(room: room, key: "doc.title")

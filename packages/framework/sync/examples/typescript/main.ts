@@ -27,8 +27,7 @@ class LocalSyncTransport implements NvServiceTransport {
     const w = new _nv.WireWriter();
     switch (methodId) {
       case SyncMethods.createRoom: {
-        r.readStr();
-        r.readU64();
+        _nv.decodeRawStr(request);
         this.nextRoom += 1n;
         w.putU64(this.nextRoom);
         return w.toBytes();

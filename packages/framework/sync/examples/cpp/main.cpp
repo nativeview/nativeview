@@ -23,10 +23,11 @@ class LocalSyncTransport final : public nv::host::ServiceTransport {
     WireWriter w;
     switch (method_id) {
       case NV_MOD_SYNC_METHOD_CREATE_ROOM: {
-        (void)r.read_str();
-        (void)r.read_u64();
+        if (!nv_utf8_valid(request.data(), request.size())) {
+          return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_CODEC, "invalid UTF-8 room name"));
+        }
         w.put_u64(++next_room_);
-        return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+        return w.take_bytes();
       }
       case NV_MOD_SYNC_METHOD_DESTROY_ROOM: {
         (void)r.read_u64();
@@ -39,7 +40,7 @@ class LocalSyncTransport final : public nv::host::ServiceTransport {
         (void)r.read_u64();
         values_[key] = val;
         SyncOpId{1u, ++seq_}.encode_wire(w);
-        return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+        return w.take_bytes();
       }
       case NV_MOD_SYNC_METHOD_GET_LWW: {
         (void)r.read_u64();
@@ -51,20 +52,20 @@ class LocalSyncTransport final : public nv::host::ServiceTransport {
           w.put_u8(1);
           it->second.encode_wire(w);
         }
-        return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+        return w.take_bytes();
       }
       case NV_MOD_SYNC_METHOD_COUNTER_INCREMENT: {
         (void)r.read_u64();
         std::string key(r.read_str());
         counter_[key] += static_cast<int64_t>(r.read_u64());
         SyncOpId{1u, ++seq_}.encode_wire(w);
-        return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+        return w.take_bytes();
       }
       case NV_MOD_SYNC_METHOD_COUNTER_VALUE: {
         (void)r.read_u64();
         std::string key(r.read_str());
         w.put_i64(counter_[key]);
-        return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+        return w.take_bytes();
       }
       default:
         return nv::host::Unexpected<DirectError>(DirectError(NV_MOD_UNSUPPORTED, "unknown method"));

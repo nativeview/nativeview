@@ -20,8 +20,7 @@ final class _LocalSyncTransport implements NvServiceTransport {
     final w = WireWriter();
     switch (methodId) {
       case SyncDirectConstants.methodCreateRoom:
-        r.readStr();
-        r.readU64();
+        nvDecodeRawStr(request);
         w.putU64(++_nextRoom);
         return w.toBytes();
       case SyncDirectConstants.methodDestroyRoom:
