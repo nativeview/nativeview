@@ -68,9 +68,12 @@ ResolvedTextInputHints resolve_text_input_hints(const TextInputHintsInput &in) n
     o.autocap = (sec || non_prose) ? ResolvedAutocap::None : ResolvedAutocap::Sentences;
   }
 
+  // Autofill needs autocorrection: without it, iOS does not suggest what it knows from the contacts.
   o.autocorrect = active
                       ? ResolvedAutocorrect::Default
                       : ((exp_off || sec || non_prose) ? ResolvedAutocorrect::No : ResolvedAutocorrect::Default);
+  // An address, a name to sign in with or a code has no spelling, also where autofill suggests one.
+  o.checks_spelling = o.autocorrect == ResolvedAutocorrect::Default && !non_prose && o.autocap != ResolvedAutocap::None;
   return o;
 }
 
@@ -174,8 +177,7 @@ static void apply_uikit_traits(id<UITextInputTraits> t, const ResolvedTextInputH
   const UIReturnKeyType ret = ui_return_key_type(h.return_key);
   const UITextAutocapitalizationType ac = ui_autocap_type(h.autocap);
   const UITextAutocorrectionType ar = ui_autocorrect_type(h.autocorrect);
-  const UITextSpellCheckingType sp =
-      h.autocorrect == ResolvedAutocorrect::No ? UITextSpellCheckingTypeNo : UITextSpellCheckingTypeDefault;
+  const UITextSpellCheckingType sp = h.checks_spelling ? UITextSpellCheckingTypeDefault : UITextSpellCheckingTypeNo;
   if (t.textContentType != ct) t.textContentType = ct;
   if (t.keyboardType != kb) t.keyboardType = kb;
   if (t.returnKeyType != ret) t.returnKeyType = ret;

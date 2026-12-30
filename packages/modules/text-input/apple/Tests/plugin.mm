@@ -88,6 +88,18 @@ void test_input_mode_precedence_secure_pin_and_max_length_guard() {
     EXPECT(h.autocap == ResolvedAutocap::None);
     EXPECT(h.autocorrect == ResolvedAutocorrect::No);
   }
+  // An address or a code has no spelling, with and without a hint for autofill. A text and a name do.
+  for (const bool is_mail : {false, true}) {
+    TextInputHintsInput in{};
+    in.input_mode = is_mail ? NV_INPUT_MODE_EMAIL : NV_INPUT_MODE_TEXT;
+    EXPECT(resolve_text_input_hints(in).checks_spelling == !is_mail);
+    in.autofill_hint = NV_AUTOFILL_HINT_NAME;
+    EXPECT(resolve_text_input_hints(in).checks_spelling == !is_mail);
+    for (const uint8_t hint : {NV_AUTOFILL_HINT_OFF, NV_AUTOFILL_HINT_EMAIL, NV_AUTOFILL_HINT_USERNAME, NV_AUTOFILL_HINT_ONE_TIME_CODE}) {
+      in.autofill_hint = hint;
+      EXPECT(!resolve_text_input_hints(in).checks_spelling);
+    }
+  }
   {
     TextInputHintsInput in{};
     in.input_mode = NV_INPUT_MODE_DECIMAL;
