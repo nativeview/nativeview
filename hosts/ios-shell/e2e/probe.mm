@@ -1,5 +1,6 @@
 #import "probe.h"
 #import "probe_accessibility.h"
+#import "probe_keyboard.h"
 #import "probe_native_component.h"
 
 #if defined(NV_ENABLE_E2E_PROBE) && NV_ENABLE_E2E_PROBE
@@ -481,6 +482,10 @@ void run_probe(RCTNvComponentView *componentView,
 
     if (std::string a11yFailReason; !run_accessibility_probe(componentView.window, a11yFailReason)) {
       fail(a11yFailReason);
+      return;
+    }
+    if (std::string keyboardFailReason; !run_keyboard_probe(componentView.window, keyboardFailReason)) {
+      fail(keyboardFailReason);
       return;
     }
 

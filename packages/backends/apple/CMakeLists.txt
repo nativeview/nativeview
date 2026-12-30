@@ -24,6 +24,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPathViews.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardObserver.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/KeyboardReveal.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/PaintHostView.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Nodes.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/Reconciler.mm"

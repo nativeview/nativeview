@@ -54,7 +54,7 @@ set(NV_IOS_SHELL_SOURCES
   SceneDelegate.mm
 )
 if(NV_ENABLE_E2E_PROBE)
-  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_accessibility.mm e2e/probe_native_component.mm)
+  list(APPEND NV_IOS_SHELL_SOURCES e2e/probe.mm e2e/probe_accessibility.mm e2e/probe_keyboard.mm e2e/probe_native_component.mm)
 endif()
 if(NV_IOS_BUILD_STATIC_HOST)
   add_library(nv_ios_shell_objects OBJECT ${NV_IOS_SHELL_SOURCES})
