@@ -17,6 +17,7 @@
     "isolatedModules": true,
     "skipLibCheck": true,
     "paths": {
+      "@nativeview/http/sw": ["./sw.ts"],
       "@nativeview/host": [
         "./node_modules/@nativeview/host/dist/index.d.ts",
         "../../../core/host-ts/dist/index.d.ts",
@@ -28,6 +29,7 @@
     "index.ts",
     "convert.ts",
     "router.ts",
+    "sw.ts",
     "web.ts",
     "test/*.ts",
     "../../../core/host-ts/test/node.d.ts",

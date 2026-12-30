@@ -10,6 +10,7 @@ import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import { HttpStatus } from '../../web/js/transport.js';
 import { TransferStateCode } from '../../web/js/transfer.js';
+import { backgroundScenarios } from './support/background.mjs';
 import { chromeFor, serveModule, withPage } from './support/chrome.mjs';
 
 const { InvalidArg, IoError, PermissionDenied, Unsupported } = HttpStatus;
@@ -17,7 +18,7 @@ const { Completed, Failed } = TransferStateCode;
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</title><script type="module">
   import * as api from '/http/js/web.js';
-  import { decodeFetchId } from '/http/web/js/background.js';
+  import { decodeFetchId } from '/http/web/js/plan.js';
   const load = (options) => api.loadHttpWasm(fetch('/http.wasm'), null, undefined, options);
   const [normal, navigatorFirst] = await Promise.all([load({}), load({ preferNavigatorBeacon: true })]);
   const { client } = normal;
@@ -84,86 +85,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>HttpClient in Chrome</
   window.download = (url, own = null) => outcome(client.startDownload(session(own), { ...transfer, transferId: null, url, method: api.HttpMethod.Get, destPath: 'f', expectedSha256: null }));
   window.upload = (url, own = null) => outcome(client.startUpload(session(own), { ...transfer, transferId: null, url, method: api.HttpMethod.Post, body: { tag: 'Bytes', value: new Uint8Array([1]) } }));
 
-  const backgroundMode = { tag: 'Background', value: {} };
-  const ready = async () => {
-    await navigator.serviceWorker.register('/worker.js');
-    await navigator.serviceWorker.ready;
-    if (!await normal.transfers.resolveBackgroundFetch()) throw new Error('Background Fetch unavailable');
-  };
-  window.restrictedUpload = async (url) => {
-    await ready();
-    const sid = session({ backgroundSessionId: 'restricted', schemePolicy: api.HttpSchemePolicy.HttpsOnly });
-    const id = client.startUpload(sid, {
-      ...transfer, timeoutMs: 0, transferId: null, url, method: api.HttpMethod.Post, mode: backgroundMode,
-      headers: [{ name: 'X-Api-Key', value: 'private' }],
-      body: { tag: 'Bytes', value: new TextEncoder().encode('payload') },
-    });
-    const done = await outcome(id);
-    return { ...done, handedOff: !!normal.transfers.transfers.get(id).bgReg };
-  };
-
-  window.reportAborted = new Promise((resolve) => {
-    navigator.serviceWorker.addEventListener('message', (e) => resolve(e.data), { once: true });
-  });
-  window.report = async (cancel) => {
-    await ready();
-    const { backgroundFetch } = await navigator.serviceWorker.ready;
-    const sid = session({ backgroundSessionId: 'reports' });
-    const found = client.listTransfers(sid).map((t) => t.transferId);
-    const id = client.startUpload(sid, {
-      ...transfer, transferId: 'report-42', url: location.origin + '/held', method: api.HttpMethod.Post,
-      mode: backgroundMode, timeoutMs: 0, body: { tag: 'Bytes', value: new TextEncoder().encode('report') },
-    });
-    if (cancel === 'now') client.cancelTransfer(id);
-    await normal.transfers.waitForTransfer(id);
-    const [active] = await backgroundFetch.getIds();
-    if (cancel === 'attached') client.cancelTransfer(id);
-    return { found, id, active, state: client.listTransfers(sid)[0].state };
-  };
-  window.reportRegistered = async (id) => !!await (await navigator.serviceWorker.ready).backgroundFetch.get(id);
-
-  window.timedDownload = async () => {
-    await ready();
-    const sid = session({ backgroundSessionId: 'timed' });
-    const id = client.startDownload(sid, {
-      ...transfer, timeoutMs: 300, method: api.HttpMethod.Get, mode: backgroundMode,
-      url: location.origin + '/held', destPath: 'stalled.bin', expectedSha256: null,
-    });
-    const done = await outcome(id);
-    return { ...done, registered: await (await navigator.serviceWorker.ready).backgroundFetch.getIds() };
-  };
-
-  window.autoDownload = async (destPath) => {
-    await ready();
-    const sid = session({ backgroundSessionId: 'auto' });
-    const { transfers } = normal;
-    await transfers.syncBackgroundTransfers(sid);
-    const found = client.listTransfers(sid).map((t) => t.transferId);
-    const id = client.startDownload(sid, {
-      ...transfer, timeoutMs: 0, transferId: null, method: api.HttpMethod.Get, mode: backgroundMode,
-      url: location.origin + '/held', destPath, expectedSha256: null,
-    });
-    await transfers.waitForTransfer(id);
-    const files = client.listTransfers(sid).map((t) => [t.transferId, t.destPath]);
-    return { found, id, files, handedOff: !!transfers.transfers.get(id).bgReg };
-  };
-
-  window.background = async (transferId, url = null, digest = null, headers = []) => {
-    await ready();
-    const { transfers } = normal;
-    transfers.openSession(77n, { omitCredentials: false, backgroundId: 'app' });
-    const { backgroundFetch } = await navigator.serviceWorker.ready;
-    const plans = (await backgroundFetch.getIds()).map((id) => decodeFetchId('app', id));
-    const active = await transfers.syncBackgroundTransfers(77n);
-    const found = active.filter((t) => transfers.transfers.get(t.transferId).bgReg).map((t) => ({
-      id: t.transferId, url: t.url, destPath: t.destPath,
-      checksum: Array.from(plans.find((plan) => plan.transferId === t.transferId).expectedSha256 ?? []),
-    }));
-    if (url) transfers.startDownload(77n, { transferId, url, headers, destPath: transferId + '.bin', expectedSha256: digest && Uint8Array.from(digest), mode: backgroundMode });
-    await transfers.waitForTransfer(transferId);
-    if (transfers.transfers.get(transferId).bgReg) return { found, isInBackground: true };
-    return { found, isInBackground: false, done: await outcome(transferId) };
-  };
+  ${backgroundScenarios}
   window.__harnessReady = true;
 </script>`;
 
@@ -183,8 +105,15 @@ function answer(name) {
   return async (req, res) => {
     const url = new URL(req.url, 'http://x');
     if (name === 'page' && serveModule(url.pathname, res, PAGE)) return;
+    if (name === 'page' && url.pathname === '/installing.js') {
+      res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`
+        addEventListener('install', (event) => event.waitUntil(new Promise(() => {})));
+      `);
+      return;
+    }
     if (name === 'page' && url.pathname === '/worker.js') {
       res.writeHead(200, { 'Content-Type': 'text/javascript' }).end(`
+        import '/http/js/test/worker.js';
         addEventListener('fetch', () => {});
         addEventListener('backgroundfetchabort', (event) => {
           event.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((pages) => {
@@ -202,7 +131,7 @@ function answer(name) {
     const allowed = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': '*' };
     if (req.method === 'OPTIONS') { res.writeHead(204, allowed).end(); return; }
     hits.push([name, req.method, url.pathname, Buffer.concat(parts).toString(), req.headers['sec-fetch-mode']]);
-    if (url.pathname === '/held' && req.method === 'POST') reportArrived.resolve();
+    if (url.pathname === '/held' && req.method === 'POST') reportArrived?.resolve();
     if (url.pathname === '/trace') traces.push(req.headers.traceparent);
     if (req.headers.authorization) trusted.push(`${name} ${url.pathname}`);
     const status = Number(url.searchParams.get('status') ?? 302);
@@ -210,7 +139,8 @@ function answer(name) {
     // No CORS headers: only a `no-cors` request gets through.
     else if (url.pathname === '/closed') res.end('secret');
     else if (url.pathname === '/cached') res.writeHead(200, { 'Cache-Control': 'max-age=600' }).end('stored');
-    else if (url.pathname === '/held' && req.method === 'POST' && hits.length > 1) res.end('duplicate');
+    else if (url.pathname === '/held' && req.method === 'POST' &&
+        (hits.length > 1 || hits.at(-1)[3] === 'second')) res.end('received');
     else if (url.pathname === '/held') res.writeHead(200, allowed).write('con');
     else res.writeHead(200, allowed).end(`${name} got ${req.method}`);
   };
@@ -242,6 +172,7 @@ after(() => {
 });
 
 const redirect = (from, to, status = 302) => `${at[from]}/redirect?status=${status}&to=${encodeURIComponent(to)}`;
+const grant = (cdp) => cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
 const json = JSON.stringify;
 const seen = () => hits.map(([server, method, pathname]) => `${server} ${method} ${pathname}`);
 const HttpsOnly = 0;
@@ -250,11 +181,21 @@ const follow = (maxHops) => ({ tag: 'Follow', maxHops });
 const noCors = { mode: 1 };
 
 /** Runs `use` in a fresh Chrome that accepts the certificate of the `secure` server. */
-const inChrome = (name, use) => test(name, { timeout: 60_000 }, async (t) => {
+const inChrome = (name, use, { blockCookies = false, timeout = 60_000 } = {}) => test(name, { timeout }, async (t) => {
   chromeBin ??= chromeFor(t);
   if (!chromeBin) return;
   hits = [];
-  await withPage(chromeBin, `${at.page}/`, use, ['--ignore-certificate-errors']);
+  const args = ['--ignore-certificate-errors'];
+  if (blockCookies) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nv-http-profile-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(dir, 'Default'));
+    fs.writeFileSync(path.join(dir, 'Default/Preferences'), JSON.stringify({
+      profile: { default_content_setting_values: { cookies: 2 } },
+    }));
+    args.push('--user-data-dir=' + dir);
+  }
+  await withPage(chromeBin, `${at.page}/`, (page) => use(page, t), args);
 });
 
 /** Waits for a request that nobody reports back to the page. */
@@ -332,7 +273,7 @@ inChrome('downloads follow redirects in Chrome like requests, and uploads do not
 });
 
 inChrome('HttpsOnly background uploads stop before a 307 can send headers or a body over HTTP', async ({ run, cdp }) => {
-  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  await grant(cdp);
   plaintextRequests = 0;
   apiKeys = [];
   const url = redirect('secure', at.other + '/target', 307);
@@ -462,7 +403,7 @@ inChrome('Chrome answers from its cache alone when asked to', async ({ run }) =>
 });
 
 inChrome('a background download with a deadline times out while the server holds the body open', async ({ run, cdp }) => {
-  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  await grant(cdp);
   const result = await run('timedDownload()');
   assert.equal(result.state, Failed);
   assert.match(result.errorMessage, /timeout/i);
@@ -472,7 +413,7 @@ inChrome('a background download with a deadline times out while the server holds
 
 for (const cancel of ['now', 'attached']) {
   inChrome('a reloaded WASM client cancels the original POST ' + cancel + ' without sending it twice', async ({ run, open, cdp }) => {
-    await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+    await grant(cdp);
     reportArrived = Promise.withResolvers();
     const first = await run('report(null)');
     assert.equal(first.id, 'report-42');
@@ -492,7 +433,7 @@ for (const cancel of ['now', 'attached']) {
 }
 
 inChrome('a fresh WASM instance gives its first download a different ID from the restored one', async ({ run, open, cdp }) => {
-  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  await grant(cdp);
   const first = await run("autoDownload('first.bin')");
   assert.equal(first.handedOff, true);
   assert.deepEqual(first.found, []);
@@ -505,7 +446,7 @@ inChrome('a fresh WASM instance gives its first download a different ID from the
 });
 
 inChrome('Chrome gives a reloaded page its background download with the checksum, and gets no credentials', async ({ run, open, cdp }) => {
-  await cdp.send('Browser.grantPermissions', { origin: at.page, permissions: ['backgroundFetch'] });
+  await grant(cdp);
   const url = `${at.page}/held`;
   const checksum = Array.from({ length: 32 }, (_, i) => i * 8);
   assert.deepEqual(await run(`background('kept', ${json(url)}, ${json(checksum)})`), { found: [], isInBackground: true });
@@ -521,4 +462,118 @@ inChrome('Chrome gives a reloaded page its background download with the checksum
     assert.equal(own.isInBackground, false, name);
     assert.deepEqual(own.done, { state: Completed, statusCode: 200, errorMessage: null, body: 'page got GET' });
   }
+});
+
+const complete = (upload, delegated = false) => ({
+  state: Completed, statusCode: 200, errorMessage: null, body: upload ? null : 'page got GET', delegated,
+});
+
+for (const blocked of [false, true]) {
+  inChrome(blocked ? 'blocked site data allows a background upload and a foreground download'
+    : 'an installing worker leaves both background directions in the page', async ({ run, cdp }) => {
+    if (blocked) {
+      const probe = await run('navigator.serviceWorker.getRegistration().then(() => null, (e) => e.name)');
+      assert.match(probe, /NotSupportedError|SecurityError/);
+    } else {
+      await grant(cdp);
+      assert.equal(await run("navigator.serviceWorker.register('/installing.js').then((r) => !r.active && !!r.installing)"), true);
+    }
+    await run('openReports(false)');
+    assert.deepEqual(await run("startReport('up')"), complete(true));
+    assert.deepEqual(await run(`startReport('down', { upload: false, foreground: ${blocked} })`), complete(false));
+    assert.deepEqual(seen(), ['page POST /target', 'page GET /target']);
+  }, { blockCookies: blocked });
+}
+
+for (const restart of [false, true]) {
+  inChrome(restart ? 'cancel then immediately restart the same WASM upload ID'
+    : 'a second WASM upload in the same page survives Chrome refusing delegation', async ({ run, cdp }) => {
+    await grant(cdp);
+    await run('openReports()');
+    const first = await run("startReport('first', { path: '/held' })");
+    assert.equal(first.delegated, true);
+    assert.equal(first.state, TransferStateCode.Running);
+    const next = restart
+      ? "cancelReport('first'); startReport('first', { path: '/held', payload: 'second' })"
+      : "startReport('second')";
+    assert.deepEqual(await run(next), complete(true));
+    assert.deepEqual(hits.filter((hit) => hit[3] === 'second').map((hit) => hit[2]), [restart ? '/held' : '/target']);
+    if (!restart) await run("cancelReport('first')");
+  });
+}
+
+inChrome('the worker retains ten consecutive real Background Fetch responses for the WASM client', async ({ run, open, cdp }) => {
+  await grant(cdp);
+  const expected = [];
+  for (let i = 0; i < 10; i++) {
+    // Chrome limits repeat delegations within one page. Require real registrations on every iteration.
+    if (i) await open(at.page + '/?round=' + i);
+    await run('openReports()');
+    const upload = i % 2 === 0;
+    const id = 'round-' + i;
+    const start = await run(`startReport('${id}', { upload: ${upload} })`);
+    assert.equal(start.delegated, true, json({ id, start }));
+    const done = await run(`finishReport('${id}')`);
+    assert.deepEqual(done, complete(upload, true), id + ' ' + json(done));
+    expected.push([upload ? 'POST' : 'GET', '/target', upload ? id : '']);
+    assert.deepEqual(hits.map((hit) => hit.slice(1, 4)), expected);
+  }
+}, { timeout: 360_000 });
+
+inChrome('a WASM restart aborts its existing registration at the original 300 ms deadline', async ({ run, open, cdp }, t) => {
+  await grant(cdp);
+  reportArrived = Promise.withResolvers();
+  const first = await run('report(null)');
+  assert.ok(first.active);
+  await reportArrived.promise;
+  await open(at.page + '/?deadline');
+  const result = await run(`(async () => {
+    await openReports();
+    const start = performance.now();
+    const attached = await startReport('report-42', { path: '/held', timeoutMs: 300 });
+    const done = await Promise.race([finishReport('report-42'), new Promise((resolve) => setTimeout(resolve, 1500))]);
+    return { attached, done, elapsed: performance.now() - start };
+  })()`);
+  assert.equal(result.attached.delegated, true);
+  assert.equal(result.attached.state, TransferStateCode.Running);
+  assert.equal(result.done?.state, Failed, json(result));
+  assert.equal(result.done.errorMessage, 'timeout');
+  assert.ok(result.elapsed >= 290 && result.elapsed < 1500, json(result));
+  t.diagnostic('Restored registration timed out after ' + result.elapsed.toFixed(1) + ' ms');
+  assert.equal(await run('reportAborted'), first.active);
+  assert.equal(await run('reportRegistered(' + json(first.active) + ')'), false);
+  assert.deepEqual(seen(), ['page POST /held']);
+});
+
+inChrome('two Chrome tabs racing different WASM uploads for the same ID send only one POST', async ({ run, cdp }) => {
+  await grant(cdp);
+  await run('openReports()');
+  // Give the page user activation to open a second same-origin tab.
+  await cdp.send('Runtime.evaluate', { userGesture: true, expression: `
+    window.peerReady = new Promise((resolve) => {
+      window.addEventListener('message', (e) => {
+        if (e.source === window.peer && e.data === 'peer-ready') resolve();
+      });
+    });
+    window.peer = window.open('/?peer', '_blank');
+  ` });
+  reportArrived = Promise.withResolvers();
+  const result = await run(`(async () => {
+    try {
+      if (!peer) throw new Error('second tab did not open');
+      await peerReady;
+      await peer.openReports();
+      const starts = await Promise.all([window, peer].map((tab, i) =>
+        tab.startReport('race', { path: '/held?tab=' + i })));
+      const registered = await (await navigator.serviceWorker.ready).backgroundFetch.getIds();
+      return { starts, urls: [reportUrls(), peer.reportUrls()], registered };
+    } finally { peer?.close(); }
+  })()`);
+  assert.equal(result.registered.length, 1, json(result));
+  assert.deepEqual(result.starts.map((s) => s.delegated), [true, true]);
+  assert.deepEqual(result.urls[0], result.urls[1]);
+  await reportArrived.promise;
+  assert.deepEqual(seen(), ['page POST /held']);
+  await run("cancelReport('race')");
+  assert.equal(await run('reportAborted'), result.registered[0]);
 });

@@ -111,11 +111,20 @@ Call `ackBackgroundSession` once you have taken note of the results. It also tel
 
 ## Use background transfers in the browser
 
-Background Fetch needs an active service worker and the user's permission. The session must use `HttpAndHttps` and the default redirect policy. Leave `Follow` at 5 hops so the browser can apply its own limit. With a stricter scheme policy, manual redirects, or a different hop limit, the transfer runs in the page and ends when the page closes.
+Register a module service worker for your page. Add these two lines to the worker before you bundle it.
+
+```typescript file=../js/test/worker.ts region=background-fetch
+```
+
+The worker keeps the response available until the page finishes checking it, for up to five seconds. Without the handler, Chrome can discard the response before the page reads it, even when the server received the upload. If no page is listening when the transfer finishes, the worker releases the response after five seconds. It saves no copy for a later visit.
+
+Background Fetch needs an active service worker and the user's permission. While the worker installs, when site data is blocked, or when the browser refuses the transfer and no registration exists, the request runs in the page. If the browser cannot read an active registration store, the start fails to avoid sending a request twice.
+
+Use `HttpAndHttps` and the default redirect policy. Leave `Follow` at 5 hops so the browser can apply its own limit. With a stricter scheme policy, manual redirects, or a different hop limit, the transfer runs in the page and ends when the page closes.
 
 - Open the session with the same `backgroundSessionId` after a reload. To wait for restoration, call `await transfers.syncBackgroundTransfers(sessionId)` before listing transfers.
 - If you start the same transfer ID during restoration, the browser keeps the original request and sends no second request. A different URL, method, destination, or checksum causes a failure event for the new start. You can still cancel the original with `cancelTransfer`.
-- A positive `timeoutMs` keeps uploads and downloads in the page so it can stop them at the deadline. Set it to `0` to allow Background Fetch without a total time limit.
+- A positive `timeoutMs` keeps a new transfer in the page. When a restart finds the same transfer already running in the browser, the page stops it at the deadline and reports `Failed`. The timer starts with the call and includes the time spent looking up the transfer. Keep the page open to enforce the deadline. Set the timeout to zero to allow Background Fetch without a total time limit.
 - Transfers with an `Authorization` or `Cookie` header stay in the page. So do transfers with proxy credentials, ranges, or conditions such as `If-Match`, and downloads that resume from a partial file.
 - Chrome can follow redirects during Background Fetch even when asked to stop. By the time the transfer fails, a redirect target may have received custom headers such as `X-Api-Key` and the upload body. Use an HTTPS-only session for sensitive transfers.
 - A transfer that the browser carries cannot be paused. `pauseTransfer` fails with `Unsupported`, and the transfer goes on.

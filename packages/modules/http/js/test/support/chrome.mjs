@@ -32,6 +32,7 @@ function resolveTsFile(baseDir, reqRel) {
 /** The types are stripped, and imports that a bundler would resolve lead to this server. */
 function transpiled(filePath) {
   return stripTypeScriptTypes(fs.readFileSync(filePath, 'utf8'), { mode: 'strip' })
+    .replaceAll("'@nativeview/http/sw'", "'/http/js/sw.js'")
     .replaceAll("'@nativeview/host'", "'/host/index.js'")
     .replaceAll('"@nativeview/host"', '"/host/index.js"')
     .replaceAll("'../web/ts/http_hybrid.generated.ts'", "'/http/web/ts/http_hybrid.generated.js'")

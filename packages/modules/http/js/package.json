@@ -25,6 +25,10 @@
       "types": "./dist/js/index.d.ts",
       "import": "./dist/js/index.js"
     },
+    "./sw": {
+      "types": "./dist/js/sw.d.ts",
+      "import": "./dist/js/sw.js"
+    },
     "./web": {
       "types": "./dist/js/web.d.ts",
       "import": "./dist/js/web.js"

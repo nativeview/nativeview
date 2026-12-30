@@ -125,6 +125,11 @@ export async function runForegroundDownload(host, entry, plan, ac) {
     host.setState(plan.transferId, TransferStateCode.Paused, statusCode);
   };
 
+  // Pausing during registration uses the same token and partial bytes without starting a fetch.
+  if (entry.pausing) {
+    savePaused();
+    return;
+  }
   try {
     host.setState(plan.transferId, TransferStateCode.Running);
     const reqHeaders = plan.headers.filter((h) => {

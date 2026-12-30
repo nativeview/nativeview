@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { encodeFetchId } from './background.js';
+import { encodeFetchId } from './plan.js';
 import { HttpStatus } from './fetch.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
-import { BrowserTransferManager, TransferStateCode } from './transfer.js';
+import { browser, registration } from './test/browser.mjs';
+import { TransferStateCode } from './transfer.js';
 
 const ENC = new TextEncoder();
 const DEC = new TextDecoder();
@@ -13,83 +14,6 @@ const { Cancelled, Completed, Failed, Queued, Running } = TransferStateCode;
 const background = (value = {}) => ({ tag: 'Background', value });
 const settled = () => new Promise(setImmediate);
 const sha256 = async (text) => new Uint8Array(await crypto.subtle.digest('SHA-256', ENC.encode(text)));
-
-/** What the browser hands out for a background fetch. It ends when a test says so. */
-function registration(id, { total = 7, answer = () => new Response('content'), downloaded = 0, result = '' } = {}) {
-  const listeners = [];
-  return {
-    id,
-    downloaded,
-    downloadTotal: total,
-    result,
-    failureReason: '',
-    aborted: false,
-    matchAll: async () => [{ responseReady: Promise.resolve(answer()) }],
-    addEventListener(type, fn) {
-      if (type === 'progress') listeners.push(fn);
-    },
-    emit(bytes, outcome = '', failureReason = '') {
-      Object.assign(this, { downloaded: bytes, result: outcome, failureReason });
-      if (outcome) this.ended?.();
-      for (const fn of listeners) fn();
-    },
-    forget() {
-      listeners.length = 0;
-    },
-    async abort() {
-      Object.assign(this, { aborted: true, result: 'failure', failureReason: 'aborted' });
-      this.ended?.();
-      return true;
-    },
-  };
-}
-
-/** The part of the browser that outlives its pages: registrations and their IDs. */
-function browser(options = () => ({})) {
-  const regs = new Map();
-  const calls = [];
-  const opened = [];
-  const backgroundFetch = {
-    async fetch(id, requests, init) {
-      calls.push({ id, requests, init });
-      if (regs.get(id)?.result === '') throw new TypeError('There already is a registration for the given id');
-      const reg = registration(id, options(calls.length - 1));
-      reg.ended = () => { if (regs.get(id) === reg) regs.delete(id); };
-      regs.set(id, reg);
-      opened.push(reg);
-      return reg;
-    },
-    get: async (id) => regs.get(id),
-    getIds: async () => [...regs.keys()],
-  };
-  return {
-    regs,
-    calls,
-    /** Registrations in the order in which they were opened. */
-    opened,
-    backgroundFetch,
-    /** Ends every page: nobody listens to the registrations any more. */
-    closePages() {
-      for (const reg of regs.values()) reg.forget();
-    },
-    /** Opens a page. Transfers of the background session `app` come back in it. */
-    page(session = {}, more = {}) {
-      const states = [];
-      const progress = [];
-      const manager = new BrowserTransferManager({
-        serviceWorker: { getRegistration: async () => ({ backgroundFetch }) },
-        onState: (event) => states.push(event),
-        onProgress: (event) => progress.push(event),
-        ...more,
-      });
-      manager.openSession(1n, { omitCredentials: false, backgroundId: 'app', ...session });
-      const info = (id) => manager.listTransfers(1n).find((t) => t.transferId === id);
-      const download = (transferId, extra = {}) =>
-        manager.startDownload(1n, { transferId, url, destPath: transferId + '.bin', mode: background(), ...extra });
-      return { manager, states, progress, info, download };
-    },
-  };
-}
 
 /** A response that records whether its body was read or discarded. */
 function response(overrides = {}) {
@@ -271,22 +195,6 @@ test('a rejected registration checks for another page winning the same transfer 
     assert.equal(info('other').url, target);
     manager.cancelTransfer('other');
     assert.equal(original.aborted, true);
-  }
-});
-
-test('only an unavailable background transfer can fall back after a rejected registration', async () => {
-  for (const [error, allowed] of [
-    [new DOMException('denied', 'NotAllowedError'), true],
-    [new TypeError('There already is a registration for the given id'), false],
-    [new DOMException('aborted', 'AbortError'), false],
-  ]) {
-    const chrome = browser();
-    const { manager, info, download, sent } = watchRequests(chrome);
-    chrome.backgroundFetch.fetch = async () => { throw error; };
-    download('refused');
-    await manager.waitForTransfer('refused');
-    assert.deepEqual(sent, allowed ? [url] : []);
-    assert.equal(info('refused').state, allowed ? Completed : Failed);
   }
 });
 

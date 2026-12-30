@@ -14,6 +14,7 @@
     "index.ts",
     "convert.ts",
     "router.ts",
+    "sw.ts",
     "web.ts",
     "../web/ts/http_hybrid.generated.ts",
     "../web/js/*.js"

@@ -6,7 +6,7 @@ import { HttpStatus, sendBrowserBeacon, sendBrowserHttp } from './fetch.js';
 import { openBrowserStream } from './stream.js';
 import { checkedUrl, fetchWithRedirects, nvHttpBrowserFetch } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
-import { encodeFetchId } from './background.js';
+import { encodeFetchId } from './plan.js';
 import { BrowserTransferManager, TransferStateCode } from './transfer.js';
 
 const url = 'https://a.test/dir/sub/start?old';
@@ -434,6 +434,7 @@ test('checkedUrl never falls back to globalThis.location.href and Location trims
     const mgr = new BrowserTransferManager({
       serviceWorker: {
         getRegistration: async () => ({
+          active: {},
           backgroundFetch: {
             fetch: async () => bgReg,
             get: async () => bgReg,
