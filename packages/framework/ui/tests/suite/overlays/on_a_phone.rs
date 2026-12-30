@@ -1,13 +1,18 @@
 //! Dialogs and sheets on a phone: they keep their padding beside the safe area, and open no keyboard that nobody asked for.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use nativeview_abi::EdgeInsets;
 use nativeview_engine::pick_modal_initial_focus;
 use nativeview_engine::semantics::ModalAwareSemanticOracle;
 use nativeview_interop::traits::{ContainerSize, PointerKind, SafeAreaInsets, SizeClass};
+use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
 use nativeview_style::TypedStyle;
+use nativeview_tables::interaction::FocusModality;
 use nativeview_ui::prelude::*;
-use nativeview_view::{Text, view};
+use nativeview_view::{KeyedRemount, Text, view};
 
 use crate::common::UiHarness;
 
@@ -90,5 +95,39 @@ fn a_field_that_asks_for_the_focus_gets_it_in_every_dialog() {
     for pointer in [PointerKind::Fine, PointerKind::Coarse] {
         on(&mut h, SizeClass::Compact, pointer, SafeAreaInsets::new(0.0, 0.0, 34.0, 0.0));
         assert_eq!(initial_focus(&h, "modal"), Some(h.find("field")), "{pointer:?}");
+    }
+}
+
+/// Not only the rule: a real tap opens a real dialog, whose content is only made then.
+#[test]
+fn a_dialog_opened_with_a_tap_has_the_focus_itself() {
+    let kept = Rc::new(Cell::new(None));
+    let out = Rc::clone(&kept);
+    let mut h = UiHarness::new(move || {
+        let shown: LocalSignal<Option<bool>> = LocalSignal::new(None);
+        out.set(Some(shown));
+        view! {
+            Col {
+                Button(test_id: "opener", on_press: move |()| shown.set(Some(false))) { Text("Check") }
+                Dialog(open: move || shown.with(Option::is_some), test_id: "modal", title: "Check") {
+                    {KeyedRemount::new(move || shown.get(), move |writes: &Option<bool>| {
+                        writes.map(|writes| view! { Input(test_id: "field", autofocus: writes) })
+                    })}
+                }
+            }
+        }
+    });
+    let shown = kept.get().expect("the view was built");
+    on(&mut h, SizeClass::Compact, PointerKind::Coarse, SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0));
+    let opener = h.find("opener");
+    h.backend.set_focus(h.surface.store(), Some(opener), FocusModality::Pointer);
+    for writes in [false, true, false] {
+        h.surface.run_in_runtime(|| shown.set(Some(writes)));
+        h.render();
+        let has_it = h.backend.interaction_tracker().focused();
+        assert_eq!(has_it, Some(h.find(if writes { "field" } else { "modal" })), "writes: {writes}");
+        h.surface.run_in_runtime(|| shown.set(None));
+        h.render();
+        assert_eq!(h.backend.interaction_tracker().focused(), Some(opener), "and it goes back");
     }
 }

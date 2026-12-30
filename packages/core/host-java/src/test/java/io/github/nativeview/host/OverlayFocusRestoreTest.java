@@ -132,6 +132,7 @@ final class OverlayFocusRestoreTest {
         aBusyRuntimeTakesNoFocusAway(c);
         aTrapThatWaitedLooksAgain(c);
         aRefusedFocusNeverStaysInAClosedPopover(c);
+        aRefusedFocusGoesToNobody(c);
     }
 
     /** Two frames that a focus callback causes: the second one has nothing to say and does not take back the first one's move. */
@@ -315,7 +316,30 @@ final class OverlayFocusRestoreTest {
         c.eq(m.opener(), id(A_BTN), "the popover has an opener");
         isOpen[0] = true;
         m.settleHost(frame(0, 0, MODAL_A, 3, MODAL_A, POP), id(A_BTN), host);
-        c.eq(focused[0], id(MODAL_A), "the modal around it takes the focus");
+        c.eq(focused[0], 0, "and nobody gets it who was not asked");
+    }
+
+    /** On a touch screen, neither a button nor a dialog takes the native focus. The field next to it does not get it instead. */
+    private static void aRefusedFocusGoesToNobody(Check c) {
+        for (int before : new int[] {0, OPENER, A_BTN}) {
+            final OverlayFocusRestore m = new OverlayFocusRestore();
+            final int[] focused = {before == 0 ? 0 : id(before)};
+            final int[] asked = {0};
+            final OverlayFocusRestore.FocusHost host = new OverlayFocusRestore.FocusHost() {
+                @Override public int focusedNode() { return focused[0]; }
+                @Override public boolean focusNode(int nodeId) { return false; }
+                @Override public void clearFocus() { focused[0] = 0; }
+                @Override public int focusTraverseFirst(int[] outTarget, int[] outFlags) {
+                    asked[0]++;
+                    return NvRuntimeAbi.STATUS_OK;
+                }
+            };
+            m.settleHost(frame(0, 0, B_BTN, 3, MODAL_A, MODAL_B), focused[0], host);
+            c.eq(focused[0], 0, "nobody has the focus");
+            c.eq(asked[0], 0, "nobody looks for another element");
+            m.settleHost(frame(0, 0, B_BTN, 3, MODAL_A, MODAL_B), 0, host);
+            c.eq(asked[0], 0, "also not in the next frame");
+        }
     }
 
     private static long restore(int slot) {
@@ -410,7 +434,7 @@ final class OverlayFocusRestoreTest {
         }
 
         testBusyTrapAndReentrantSettle(c);
-        testFailedRestoreFallbacks(c);
+        testRefusedRestoreClears(c);
     }
 
     /** STATUS_BUSY -> completePendingTrap -> re-entrant frame opening/closing another overlay. */
@@ -466,8 +490,8 @@ final class OverlayFocusRestoreTest {
         c.eq(focused[0], id(OPENER), "closing Modal A restores original OPENER");
     }
 
-    /** Failed ACTION_RESTORE (live but disabled/unfocusable opener) traps into outer modal or clears focus. */
-    private static void testFailedRestoreFallbacks(Check c) {
+    /** An opener that refuses the focus leaves it to nobody, with and without a modal around it. */
+    private static void testRefusedRestoreClears(Check c) {
         final int[] openA = {MODAL_A};
         final int[] nested = {MODAL_A, MODAL_B};
         final int[] none = {};
@@ -491,7 +515,7 @@ final class OverlayFocusRestoreTest {
             }
         };
 
-        // Case 1: Nested modal B closes, live opener A_BTN refuses focus -> falls back to trapInModal(MODAL_A).
+        // Case 1: Nested modal B closes, live opener A_BTN refuses focus -> no other element of Modal A gets it.
         m.settleHost(buildScene(MODAL_A, 0, openA), id(OPENER), host);
         c.eq(focused[0], id(A_BTN), "Modal A trapped into A_BTN");
         traverseTarget[0] = id(B_BTN);
@@ -500,7 +524,7 @@ final class OverlayFocusRestoreTest {
         refusedNode[0] = id(A_BTN);
         traverseTarget[0] = id(POP_BTN);  // next focusable inside Modal A
         m.settleHost(buildScene(MODAL_A, 0, openA), id(B_BTN), host);
-        c.eq(focused[0], id(POP_BTN), "refused restore inside open Modal A falls back to trapInModal");
+        c.eq(focused[0], 0, "refused restore inside open Modal A clears focus to 0");
 
         // Case 2: Outer modal A closes, live OPENER refuses focus -> clears focus to 0 (never stays in closed modal).
         refusedNode[0] = id(OPENER);

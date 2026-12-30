@@ -230,14 +230,10 @@ public final class OverlayFocusRestore {
             case ACTION_RESTORE:
                 // A frame that the host caused meanwhile knows better.
                 if (host.focusNode(stepNode(step)) || deferredSettlePending) return;
-                // The host refused it: trap into any remaining active modal, else clear focus so it never stays
-                // inside a closed overlay.
-                if (nextModal != 0) {
-                    trapped = host.focusedNode();
-                    trapInModal(scene, nextModal, host);
-                } else if (host.focusedNode() != 0) {
-                    host.clearFocus();
-                }
+                // The host refused it (a button or a dialog on a touch screen): nobody has the focus. It never stays inside a
+                // closed overlay, and another element of the modal would be one that nobody chose (a text field opens the
+                // keyboard).
+                if (host.focusedNode() != 0) host.clearFocus();
                 return;
             case ACTION_BLUR:
                 host.clearFocus();
