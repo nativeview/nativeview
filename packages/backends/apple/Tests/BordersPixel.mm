@@ -706,6 +706,68 @@ void test_paint_as_sibling_first_frame_mask_orientation_and_per_side_border_clip
   }
 }
 
+// A box may change its size without a change of its style: a sidebar when the window turns. All its edges move along.
+void test_new_size_redraws_every_edge() {
+  const auto red = [](const Px &p) { return p.r > 200 && p.g < 80 && p.b < 80; };
+  const auto drawn = [&](const nv::apple::NodeStyle &style, CGFloat from, CGFloat to, const char *what, auto probe) {
+    NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 120)];
+    root.wantsLayer = YES;
+    root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+    NSView *box = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, from, 60)];
+    box.wantsLayer = YES;
+    [root addSubview:box];
+    nv::apple::apply_common_layer_style(box.layer, style, CGSizeMake(from, 60), false);
+    nv::apple::sync_outline_layer_host(box.layer);
+    box.frame = NSMakeRect(10, 10, to, 60);
+    nv::apple::sync_box_paint(box.layer, CGSizeMake(to, 60));
+    nv::apple::sync_outline_layer_host(box.layer);
+    std::vector<uint8_t> bgra;
+    uint32_t pw = 0, ph = 0;
+    std::string err;
+    const bool ok = nv::apple::capture_view_to_bgra(root, 120, 120, 1.0f, bgra, pw, ph, &err);
+    check(ok, what);
+    if (ok) probe(bgra, pw);
+  };
+  const auto at = [&](const std::vector<uint8_t> &bgra, uint32_t w, uint32_t x) { return red(sample(bgra, w, x, 40)); };
+  for (const auto [from, to] : {std::pair<CGFloat, CGFloat>{90, 40}, {40, 90}}) {
+    const uint32_t old_edge = 10u + static_cast<uint32_t>(from), new_edge = 10u + static_cast<uint32_t>(to);
+    nv::apple::NodeStyle base{};
+    base.visible = true;
+    base.opacity = 1.0f;
+
+    nv::apple::NodeStyle side = base;  // one side only
+    side.resolved_borders.sides[1] = nv::host::ResolvedSideBorder{4.0f, 0xFF0000FFu, NV_BORDER_STYLE_SOLID};
+    drawn(side, from, to, "capture a one-sided border", [&](const auto &px, uint32_t w) {
+      check(at(px, w, new_edge - 2u), "a one-sided border stands at the new edge");
+      check(!at(px, w, old_edge - 2u), "a one-sided border leaves the old edge");
+    });
+
+    nv::apple::NodeStyle twice = base;  // the same on all sides, but drawn as a path
+    for (auto &s : twice.resolved_borders.sides) s = nv::host::ResolvedSideBorder{9.0f, 0xFF0000FFu, NV_BORDER_STYLE_DOUBLE};
+    drawn(twice, from, to, "capture a double border", [&](const auto &px, uint32_t w) {
+      check(at(px, w, new_edge - 2u), "a double border stands at the new edge");
+      check(!at(px, w, old_edge - 2u), "a double border leaves the old edge");
+    });
+
+    nv::apple::NodeStyle outlined = base;
+    outlined.outline_rgba = 0xFF0000FFu;
+    outlined.outline_width = 4.0f;
+    outlined.outline_style = NV_BORDER_STYLE_SOLID;
+    drawn(outlined, from, to, "capture an outline", [&](const auto &px, uint32_t w) {
+      check(at(px, w, new_edge + 2u), "an outline stands around the new box");
+      check(!at(px, w, old_edge + 2u), "an outline leaves the old box");
+    });
+
+    nv::apple::NodeStyle ringed = base;
+    ringed.resolved_borders.ring.width = 4.0f;
+    ringed.resolved_borders.ring.color = 0xFF0000FFu;
+    drawn(ringed, from, to, "capture a focus ring", [&](const auto &px, uint32_t w) {
+      check(at(px, w, new_edge + 2u), "a focus ring stands around the new box");
+      check(!at(px, w, old_edge + 2u), "a focus ring leaves the old box");
+    });
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -720,6 +782,7 @@ int main() {
     test_unflipped_inset_shadow_and_dynamic_mask_host();
     test_svg_clip_path_nonzero_vs_evenodd_pixels_and_hit_test();
     test_paint_as_sibling_first_frame_mask_orientation_and_per_side_border_clip();
+    test_new_size_redraws_every_edge();
   }
   if (g_failures == 0) {
     std::printf("nv_apple_borders_pixel_test: all checks passed\n");

@@ -504,45 +504,48 @@ void apply_box_paint(CALayer *layer, NvAppliedLayerStyle *state, bool gradient_c
 
 void sync_box_paint(CALayer *layer, CGSize box) {
   NvAppliedLayerStyle *state = applied_layer_style(layer);
-  if (state == nil || (state->paintHostLayer == nil && state->borderShapeBytes.empty() && state->boxShadows.empty())) {
-    return;
-  }
+  if (state == nil) return;
+  const bool painted = state->paintHostLayer != nil || !state->borderShapeBytes.empty() || !state->boxShadows.empty();
   if (!CGSizeEqualToSize(state->box, box)) {
     state->box = box;
-    apply_box_paint(layer, state, false);
+    if (painted) apply_box_paint(layer, state, false);
+    // Every edge drawn as a path belongs to one size of the box.
+    apply_custom_borders_layer(layer, state, box);
+    apply_focus_ring_layer(layer, state, box);
+    apply_outline_layer(layer, state, box);
   } else if (state->paintHostLayer != nil && !state->paintAsSibling &&
              !CGPointEqualToPoint(state->paintHostLayer.frame.origin, layer.bounds.origin)) {
     state->paintHostLayer.frame = {layer.bounds.origin, box};  // follow the UIScrollView viewport
   }
-  refresh_uikit_ci_overlay(layer, box);
+  if (painted) refresh_uikit_ci_overlay(layer, box);
 }
 
-bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &style, CGSize box) {
-  if (outline == nil || style.border_shape_bytes.size() < 4u || !(style.outline_width > 0.0f) ||
-      !std::isfinite(style.outline_width) || (style.outline_rgba >> 24u) == 0u ||
-      style.outline_style == NV_BORDER_STYLE_NONE) {
+bool configure_box_shape_outline_layer(CAShapeLayer *outline, NvAppliedLayerStyle *state, CGSize box) {
+  if (outline == nil || state->borderShapeBytes.size() < 4u || !(state->outlineWidth > 0.0f) ||
+      !std::isfinite(state->outlineWidth) || (state->outlineRgba >> 24u) == 0u ||
+      state->outlineStyle == NV_BORDER_STYLE_NONE) {
     return false;
   }
-  const float off = std::isfinite(style.outline_offset) ? style.outline_offset : 0.0f;
+  const float off = std::isfinite(state->outlineOffset) ? state->outlineOffset : 0.0f;
   const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
-  if (style.outline_style == NV_BORDER_STYLE_DASHED || style.outline_style == NV_BORDER_STYLE_DOTTED) {
-    const float mid = off + 0.5f * style.outline_width;
-    CGPathRef midPath = create_box_shape_path(style.border_shape_bytes, bounds, -mid);
+  if (state->outlineStyle == NV_BORDER_STYLE_DASHED || state->outlineStyle == NV_BORDER_STYLE_DOTTED) {
+    const float mid = off + 0.5f * state->outlineWidth;
+    CGPathRef midPath = create_box_shape_path(state->borderShapeBytes, bounds, -mid);
     if (midPath == nullptr) return false;
     outline.path = midPath;
     outline.fillColor = nil;
-    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
-    outline.lineWidth = static_cast<CGFloat>(style.outline_width);
+    outline.strokeColor = color_from_rgba(state->outlineRgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(state->outlineWidth);
     outline.lineJoin = kCALineJoinRound;
-    apply_border_dash_pattern(outline, style.outline_style, style.outline_width, cgpath_perimeter(midPath));
+    apply_border_dash_pattern(outline, state->outlineStyle, state->outlineWidth, cgpath_perimeter(midPath));
     CGPathRelease(midPath);
     return true;
   }
-  if (style.outline_style == NV_BORDER_STYLE_DOUBLE && style.outline_width >= nv::host::kBorderDoubleMinWidth) {
-    const float band = style.outline_width / 3.0f;
+  if (state->outlineStyle == NV_BORDER_STYLE_DOUBLE && state->outlineWidth >= nv::host::kBorderDoubleMinWidth) {
+    const float band = state->outlineWidth / 3.0f;
     CGMutablePathRef dp = CGPathCreateMutable();
-    for (float o : {off, off + style.outline_width - band}) {
-      if (CGPathRef sp = create_box_shape_path(style.border_shape_bytes, bounds, -(o + 0.5f * band))) {
+    for (float o : {off, off + state->outlineWidth - band}) {
+      if (CGPathRef sp = create_box_shape_path(state->borderShapeBytes, bounds, -(o + 0.5f * band))) {
         CGPathAddPath(dp, nullptr, sp);
         CGPathRelease(sp);
       }
@@ -550,20 +553,20 @@ bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &s
     if (CGPathIsEmpty(dp)) { CGPathRelease(dp); return false; }
     outline.path = dp;
     outline.fillColor = nil;
-    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.strokeColor = color_from_rgba(state->outlineRgba).CGColor;
     outline.lineWidth = static_cast<CGFloat>(band);
     outline.lineJoin = kCALineJoinRound;
     outline.lineDashPattern = nil;
     CGPathRelease(dp);
     return true;
   }
-  const float outerInset = -(off + style.outline_width);
+  const float outerInset = -(off + state->outlineWidth);
   if (!std::isfinite(outerInset)) return false;
-  CGPathRef outerPath = create_box_shape_path(style.border_shape_bytes, bounds, outerInset);
+  CGPathRef outerPath = create_box_shape_path(state->borderShapeBytes, bounds, outerInset);
   if (outerPath == nullptr) return false;
   outline.lineDashPattern = nil;
-  if (nv::host::box_shape_offsets_exactly(style.border_shape_bytes)) {  // exact offsets -> EvenOdd ring
-    CGPathRef innerPath = create_box_shape_path(style.border_shape_bytes, bounds, -off);
+  if (nv::host::box_shape_offsets_exactly(state->borderShapeBytes)) {  // exact offsets -> EvenOdd ring
+    CGPathRef innerPath = create_box_shape_path(state->borderShapeBytes, bounds, -off);
     CGMutablePathRef ring = CGPathCreateMutable();
     CGPathAddPath(ring, nullptr, outerPath);
     if (innerPath != nullptr) {
@@ -572,15 +575,15 @@ bool configure_box_shape_outline_layer(CAShapeLayer *outline, const NodeStyle &s
     }
     outline.path = ring;
     outline.fillRule = kCAFillRuleEvenOdd;
-    outline.fillColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.fillColor = color_from_rgba(state->outlineRgba).CGColor;
     outline.strokeColor = nil;
     outline.lineWidth = 0.0;
     CGPathRelease(ring);
   } else {  // `BoxShape::Path` ignores insets: stroke the authored path instead.
     outline.path = outerPath;
     outline.fillColor = nil;
-    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
-    outline.lineWidth = static_cast<CGFloat>(style.outline_width);
+    outline.strokeColor = color_from_rgba(state->outlineRgba).CGColor;
+    outline.lineWidth = static_cast<CGFloat>(state->outlineWidth);
     outline.lineJoin = kCALineJoinRound;
   }
   CGPathRelease(outerPath);

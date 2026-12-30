@@ -446,9 +446,6 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
     }
     cached->cornerCurve = style.corner_curve;
   }
-  if (boxChanged || bordersChanged || shapeChanged || radiusChanged || curveChanged) {
-    apply_custom_borders_layer(layer, style, box);
-  }
   const float nextOpacity = style.visible ? style.opacity : 0.0f;
   const bool opacityChanged = layer.opacity != nextOpacity;
   if (opacityChanged) layer.opacity = nextOpacity;
@@ -460,6 +457,9 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->box = box;
   const bool borderRadiusChanged = !init || cached->borderRadius != style.border_radius;
   cached->borderRadius = style.border_radius;
+  if (boxChanged || bordersChanged || shapeChanged || radiusChanged || curveChanged) {
+    apply_custom_borders_layer(layer, cached, box);
+  }
   const bool hasShadows = !cached->boxShadows.empty();
   const bool paintChanged = hasShape
       ? (boxChanged || borderChanged || shadowsChanged)
@@ -474,7 +474,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   const bool ringDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged
       || maskImageChanged || hostChanged || borderRadiusChanged || bordersChanged;
   if (ringDirty) {
-    apply_focus_ring_layer(layer, style, box);
+    apply_focus_ring_layer(layer, cached, box);
   }
   const bool outlineDirty = boxChanged || clipsChanged || curveChanged || shapeChanged || clipPathChanged
       || maskImageChanged || hostChanged
@@ -495,7 +495,7 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   cached->outlineOffset = style.outline_offset;
   cached->outlineStyle = style.outline_style;
 
-  apply_outline_layer(layer, style, box, hasShape);
+  apply_outline_layer(layer, cached, box);
   apply_layer_filters(layer, style, box);
 }
 

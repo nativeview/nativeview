@@ -67,13 +67,14 @@ void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width, 
                                bool has_dash = false, const nv::host::DashPattern &dash = {});
 void append_per_side_border_sublayers(NSMutableArray<CALayer *> *subs, CGSize box,
                                       const nv::host::ResolvedBoxBorders &rb);
-void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void apply_custom_borders_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box);
 void sync_custom_borders_layer_host(CALayer *layer);
 void remove_custom_borders_layer(CALayer *layer);
-void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box);
+void apply_focus_ring_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box);
 void sync_focus_ring_layer_host(CALayer *layer);
 void remove_focus_ring_layer(CALayer *layer);
-void apply_outline_layer(CALayer *layer, const NodeStyle &style, CGSize box, bool has_shape);
+void apply_outline_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box);
+bool configure_box_shape_outline_layer(CAShapeLayer *outline, NvAppliedLayerStyle *state, CGSize box);
 void place_sibling_ring_above(CALayer *owner, CALayer *ring);
 void place_sibling_outline_above(CALayer *owner, CALayer *outline);
 

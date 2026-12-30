@@ -388,15 +388,12 @@ CGPathRef _Nonnull create_rrect_path(CGRect r, CGFloat radius, uint8_t curve);
 /// concentric `inset_px` via `nv::host::resolve_box_shape` (caller owns and releases).
 CGPathRef _Nullable create_box_shape_path(std::span<const uint8_t> bytes, CGRect rect, float inset_px);
 
-/// Repositions a rectangular gradient or re-resolves shaped paint after a geometry-only change.
+/// Redraws the fill, shadows, borders, focus ring and outline for the new size after a geometry-only change.
 void sync_box_paint(CALayer *_Nullable layer, CGSize box);
 
 /// Drops cached style and owned paint and outline layers when a view leaves the scene.
 void remove_layer_style(CALayer *_Nullable layer);
 
-/// Configures `outline` `CAShapeLayer` for a `border_shape` node (`inset = -(offset + width)`).
-/// Returns `false` when the resolved outline path is empty.
-bool configure_box_shape_outline_layer(CAShapeLayer *_Nonnull outline, const NodeStyle &style, CGSize box);
 
 /// Applies or clears `clip-path` masking on `layer`, composing cleanly with any active fading-edge mask.
 void apply_clip_path_mask(CALayer *_Nullable layer, std::span<const uint8_t> clip, CGSize box);

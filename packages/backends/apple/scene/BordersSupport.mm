@@ -48,16 +48,16 @@ float cubic_arc_length(CGPoint p0, CGPoint p1, CGPoint p2, CGPoint p3) noexcept 
   return static_cast<float>(sum);
 }
 
-CGPathRef create_ring_band_path(const NodeStyle &style, CGSize box, float width, float offset) {
-  if (!style.border_shape_bytes.empty()) {
+CGPathRef create_ring_band_path(NvAppliedLayerStyle *state, CGSize box, float width, float offset) {
+  if (!state->borderShapeBytes.empty()) {
     const float mid = offset + 0.5f * width;
-    return create_box_shape_path(style.border_shape_bytes, CGRectMake(0.0, 0.0, box.width, box.height), -mid);
+    return create_box_shape_path(state->borderShapeBytes, CGRectMake(0.0, 0.0, box.width, box.height), -mid);
   }
   const auto sh = nv::host::outline_stroke_shape(
       0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
-      style.border_radius, width, offset);
+      state->borderRadius, width, offset);
   if (sh.empty()) return nullptr;
-  return create_rrect_path(CGRectMake(sh.x, sh.y, sh.width, sh.height), sh.radius, style.corner_curve);
+  return create_rrect_path(CGRectMake(sh.x, sh.y, sh.width, sh.height), sh.radius, state->cornerCurve);
 }
 
 CAShapeLayer *make_shape_sublayer(CGSize box) {
@@ -216,10 +216,10 @@ void remove_custom_borders_layer(CALayer *layer) {
   }
 }
 
-void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize box) {
+void apply_custom_borders_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box) {
   if (layer == nil) return;
-  const auto &rb = style.resolved_borders;
-  const bool needCustom = !style.border_shape_bytes.empty()
+  const auto &rb = state->resolvedBorders;
+  const bool needCustom = !state->borderShapeBytes.empty()
                               ? false
                               : (rb.has_visible_border() &&
                                  (!rb.is_uniform_border() || rb.sides[0].style != NV_BORDER_STYLE_SOLID || rb.has_dash));
@@ -248,7 +248,7 @@ void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize b
   if (rb.is_uniform_border()) {
     group.mask = nil;
     const auto &s = rb.sides[0];
-    const CGFloat baseR = std::fmax(0.0, std::fmin(static_cast<CGFloat>(style.border_radius),
+    const CGFloat baseR = std::fmax(0.0, std::fmin(static_cast<CGFloat>(state->borderRadius),
                                                    std::fmin(box.width, box.height) * 0.5));
     if (s.style == NV_BORDER_STYLE_DOUBLE && s.width >= nv::host::kBorderDoubleMinWidth) {
       const float bw = s.width / 3.0f;
@@ -257,7 +257,7 @@ void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize b
         if (r.size.width > 0.0 && r.size.height > 0.0) {
           const CGFloat rad = std::clamp(baseR - inset, 0.0, std::fmin(r.size.width, r.size.height) * 0.5);
           CAShapeLayer *l = make_shape_sublayer(box);
-          CGPathRef p = create_rrect_path(r, rad, style.corner_curve);
+          CGPathRef p = create_rrect_path(r, rad, state->cornerCurve);
           l.path = p;
           CGPathRelease(p);
           l.strokeColor = color_from_rgba(s.color).CGColor;
@@ -271,22 +271,22 @@ void apply_custom_borders_layer(CALayer *layer, const NodeStyle &style, CGSize b
       if (r.size.width > 0.0 && r.size.height > 0.0) {
         const CGFloat rad = std::clamp(baseR - inset, 0.0, std::fmin(r.size.width, r.size.height) * 0.5);
         CAShapeLayer *l = make_shape_sublayer(box);
-        CGPathRef p = create_rrect_path(r, rad, style.corner_curve);
+        CGPathRef p = create_rrect_path(r, rad, state->cornerCurve);
         l.path = p;
         CGPathRelease(p);
         l.strokeColor = color_from_rgba(s.color).CGColor;
         l.lineWidth = static_cast<CGFloat>(s.width);
         const float perim = nv::host::rrect_perimeter(
             static_cast<float>(r.size.width), static_cast<float>(r.size.height),
-            static_cast<float>(rad), style.corner_curve);
+            static_cast<float>(rad), state->cornerCurve);
         apply_dash(l, s.style, s.width, perim, rb.has_dash, rb.dash);
         [subs addObject:l];
       }
     }
   } else {
-    if (style.border_radius > 0.0f && std::isfinite(style.border_radius)) {
+    if (state->borderRadius > 0.0f && std::isfinite(state->borderRadius)) {
       const CGRect bounds = CGRectMake(0.0, 0.0, box.width, box.height);
-      CGPathRef clipPath = create_rrect_path(bounds, style.border_radius, style.corner_curve);
+      CGPathRef clipPath = create_rrect_path(bounds, state->borderRadius, state->cornerCurve);
       CAShapeLayer *mask = make_shape_sublayer(box);
       mask.path = clipPath;
       mask.fillColor = color_from_rgba(0xFF000000u).CGColor;
@@ -467,7 +467,7 @@ void remove_outline_layer(CALayer *layer) {
   }
 }
 
-void apply_outline_layer(CALayer *layer, const NodeStyle &style, CGSize box, bool has_shape) {
+void apply_outline_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box) {
   CAShapeLayer *outline = static_cast<CAShapeLayer *>(objc_getAssociatedObject(layer, &kNvOutlineLayerKey));
   if (outline == nil) {
     for (CALayer *sub in layer.sublayers) {
@@ -498,29 +498,29 @@ void apply_outline_layer(CALayer *layer, const NodeStyle &style, CGSize box, boo
       outline.actions = paint_layer_actions();
       objc_setAssociatedObject(layer, &kNvOutlineLayerKey, outline, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    const bool protrudes = (style.outline_offset + style.outline_width) > 0.0f;
-    outline.name = ((style.clips_children || layer.mask != nil) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
+    const bool protrudes = (state->outlineOffset + state->outlineWidth) > 0.0f;
+    outline.name = ((state->clipsChildren || layer.mask != nil) && protrudes) ? kNvOutlineSiblingName : kNvOutlineSublayerName;
   };
-  const bool outlineEnabled = style.outline_style != NV_BORDER_STYLE_NONE && (style.outline_rgba >> 24u) != 0u && style.outline_width > 0.0f;
-  if (has_shape && outlineEnabled) {
+  const bool outlineEnabled = state->outlineStyle != NV_BORDER_STYLE_NONE && (state->outlineRgba >> 24u) != 0u && state->outlineWidth > 0.0f;
+  if (!state->borderShapeBytes.empty() && outlineEnabled) {
     ensure_outline();
-    if (configure_box_shape_outline_layer(outline, style, box)) sync_outline_layer_host(layer);
+    if (configure_box_shape_outline_layer(outline, state, box)) sync_outline_layer_host(layer);
     else drop_outline();
     return;
   }
   const auto shape = nv::host::outline_stroke_shape(
       0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height),
-      style.border_radius, style.outline_width, style.outline_offset);
+      state->borderRadius, state->outlineWidth, state->outlineOffset);
   if (outlineEnabled && !shape.empty()) {
     ensure_outline();
     outline.fillColor = nil;
-    if (style.outline_style == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= nv::host::kBorderDoubleMinWidth) {
+    if (state->outlineStyle == NV_BORDER_STYLE_DOUBLE && shape.stroke_width >= nv::host::kBorderDoubleMinWidth) {
       const float bw = shape.stroke_width / 3.0f;
       CGMutablePathRef dp = CGPathCreateMutable();
-      for (float off : {style.outline_offset, style.outline_offset + style.outline_width - bw}) {
-        const auto s2 = nv::host::outline_stroke_shape(0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height), style.border_radius, bw, off);
+      for (float off : {state->outlineOffset, state->outlineOffset + state->outlineWidth - bw}) {
+        const auto s2 = nv::host::outline_stroke_shape(0.0f, 0.0f, static_cast<float>(box.width), static_cast<float>(box.height), state->borderRadius, bw, off);
         if (!s2.empty()) {
-          CGPathRef sub = create_rrect_path(CGRectMake(s2.x, s2.y, s2.width, s2.height), s2.radius, style.corner_curve);
+          CGPathRef sub = create_rrect_path(CGRectMake(s2.x, s2.y, s2.width, s2.height), s2.radius, state->cornerCurve);
           CGPathAddPath(dp, nullptr, sub);
           CGPathRelease(sub);
         }
@@ -528,22 +528,22 @@ void apply_outline_layer(CALayer *layer, const NodeStyle &style, CGSize box, boo
       outline.path = dp; CGPathRelease(dp);
       outline.lineWidth = static_cast<CGFloat>(bw); outline.lineDashPattern = nil;
     } else {
-      CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, style.corner_curve);
+      CGPathRef p = create_rrect_path(CGRectMake(shape.x, shape.y, shape.width, shape.height), shape.radius, state->cornerCurve);
       outline.path = p; CGPathRelease(p);
       outline.lineWidth = static_cast<CGFloat>(shape.stroke_width);
-      const float perim = nv::host::rrect_perimeter(shape.width, shape.height, shape.radius, style.corner_curve);
-      apply_border_dash_pattern(outline, style.outline_style, shape.stroke_width, perim);
+      const float perim = nv::host::rrect_perimeter(shape.width, shape.height, shape.radius, state->cornerCurve);
+      apply_border_dash_pattern(outline, state->outlineStyle, shape.stroke_width, perim);
     }
-    outline.strokeColor = color_from_rgba(style.outline_rgba).CGColor;
+    outline.strokeColor = color_from_rgba(state->outlineRgba).CGColor;
     sync_outline_layer_host(layer);
   } else {
     drop_outline();
   }
 }
 
-void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box) {
+void apply_focus_ring_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box) {
   if (layer == nil) return;
-  const auto &ring = style.resolved_borders.ring;
+  const auto &ring = state->resolvedBorders.ring;
   if (!ring.visible() || !(box.width > 0.0) || !(box.height > 0.0)) {
     remove_focus_ring_layer(layer);
     return;
@@ -556,11 +556,11 @@ void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box) 
     objc_setAssociatedObject(layer, &kNvFocusRingLayerKey, group, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   }
   const bool protrudes = !ring.inset;
-  group.name = ((style.clips_children || layer.mask != nil) && protrudes) ? kNvRingSiblingName : kNvRingSublayerName;
+  group.name = ((state->clipsChildren || layer.mask != nil) && protrudes) ? kNvRingSiblingName : kNvRingSublayerName;
   NSMutableArray<CALayer *> *subs = [NSMutableArray array];
   if (ring.offset_width > 0.0f && (ring.offset_color >> 24u) != 0u) {
     const float off = ring.inset ? -ring.offset_width : 0.0f;
-    if (CGPathRef bp = create_ring_band_path(style, box, ring.offset_width, off)) {
+    if (CGPathRef bp = create_ring_band_path(state, box, ring.offset_width, off)) {
       CAShapeLayer *bl = make_shape_sublayer(box);
       bl.path = bp;
       bl.strokeColor = color_from_rgba(ring.offset_color).CGColor;
@@ -570,7 +570,7 @@ void apply_focus_ring_layer(CALayer *layer, const NodeStyle &style, CGSize box) 
     }
   }
   const float ringOff = ring.inset ? -(ring.offset_width + ring.width) : ring.offset_width;
-  if (CGPathRef rp = create_ring_band_path(style, box, ring.width, ringOff)) {
+  if (CGPathRef rp = create_ring_band_path(state, box, ring.width, ringOff)) {
     CAShapeLayer *rl = make_shape_sublayer(box);
     rl.path = rp;
     rl.strokeColor = color_from_rgba(ring.color).CGColor;
