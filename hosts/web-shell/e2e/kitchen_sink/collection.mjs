@@ -4,28 +4,9 @@
  * the rows that screen readers get, a list on a phone with a swipe, and 10,000 x 50 cells that show the right record while the wheel turns.
  */
 
+import { runBoardSuite } from "./board.mjs";
+import { ALT, MOD, SHIFT, expect, key, textOf } from "./collection_helpers.mjs";
 import { capturePng, findByTestId, setViewport } from "./helpers.mjs";
-import { pressKey } from "../helpers.mjs";
-
-const MOD = process.platform === "darwin" ? 4 : 2;
-const SHIFT = 8;
-
-const key = (cdp, name, modifiers = 0) => {
-  const isLetter = /^[a-z]$/.test(name);
-  return pressKey(cdp, {
-    key: name,
-    code: isLetter ? `Key${name.toUpperCase()}` : name,
-    windowsVirtualKeyCode: isLetter ? name.toUpperCase().charCodeAt(0) : { Enter: 13, Escape: 27, Tab: 9, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[name] || 0,
-    modifiers,
-    text: name === "Enter" ? "\r" : "",
-  });
-};
-
-const textOf = (evalJs, cdp, id) => evalJs(cdp, `document.querySelector('[data-testid="${id}"]')?.textContent ?? null`);
-
-function expect(is, what, detail) {
-  if (!is) throw new Error(`Collection: ${what}: ${JSON.stringify(detail)}`);
-}
 
 export async function runCollectionSuite(ctx) {
   const { cdp, evalJs, waitForCondition, clickElement } = ctx;
@@ -45,6 +26,8 @@ export async function runCollectionSuite(ctx) {
   await calendarAtTheEdge(ctx);
   await rowsForScreenReaders(ctx);
   await listOnPhone(ctx);
+  await setViewport(cdp, 1280, 840, false);
+  await runBoardSuite(ctx);
   await setViewport(cdp, 1280, 840, false);
   await clickElement(cdp, findByTestId("ks-vl-demo-sheet"), "Switch to the sheet");
   await scrollSheet({ cdp, evalJs, waitForCondition, clickElement });
@@ -118,7 +101,6 @@ async function sortFromHeader({ cdp, evalJs, waitForCondition, clickElement }) {
 
 /** The menu of a column takes the focus, and gives it back. */
 async function menuWithKeys({ cdp, evalJs, waitForCondition, clickElement, qaDir }) {
-  const ALT = 1;
   const inTable = () => document.activeElement?.dataset.testid === "ks-deals-grid";
   await clickElement(cdp, findByTestId("ks-deals-cell-1-3"), "Select an amount");
   await key(cdp, "ArrowDown", ALT);

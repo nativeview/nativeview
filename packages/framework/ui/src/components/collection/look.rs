@@ -42,4 +42,6 @@ pub struct CollectionLook {
     pub rows: RowSize,
     /// Leaves out the line at the end that counts and totals.
     pub is_footer_hidden: bool,
+    /// Gives every stage of a board a surface of its own, and not only the cards.
+    pub has_boxes: bool,
 }

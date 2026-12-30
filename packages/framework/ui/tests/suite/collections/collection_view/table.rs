@@ -164,16 +164,6 @@ impl Grid {
         });
     }
 
-    /// Lets some frames of 16 milliseconds pass.
-    fn wait(&mut self, frames: usize) {
-        for _ in 0..frames {
-            self.now_us += 16_000;
-            let now = self.now_us / 1_000;
-            self.surface.tick(now);
-            self.frame();
-        }
-    }
-
     /// Adds this many records behind the others.
     fn add(&mut self, count: usize) {
         let more = (0..count).map(|at| {

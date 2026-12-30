@@ -10,9 +10,9 @@ use nativeview_reactive::{Memo, on_cleanup, untrack};
 use nativeview_style::TypedStyle;
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, AriaTriState, CursorKind};
-use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
+use nativeview_view::{AnyView, AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
-use super::lines::HEIGHT;
+use super::lines::{Found, HEIGHT};
 use super::{List, SIDE, Stop, counted, fields, roomy};
 use crate::components::collection::{CellContext, Phrase, cell, parts};
 use crate::components::interactive::{InteractionProps, active_bg, hover_bg};
@@ -29,37 +29,82 @@ const NAME_SHRINK: f32 = 10.0;
 /// How much sooner than an option several tags get shorter. A name beside them loses less than a layout rounds away.
 const TAGS_SHRINK: f32 = 1e6;
 
+/// A record in its line, whatever it looks like.
+#[derive(Clone, Copy)]
+pub(super) struct Row {
+    pub(super) found: Memo<Found>,
+    pub(super) is_selected: Memo<bool>,
+    pub(super) has_ring: Memo<bool>,
+}
+
+impl Row {
+    pub(super) fn new(list: List, line: Memo<usize>) -> Self {
+        let found = Memo::new(move || list.found(line.get()).unwrap_or_default());
+        let is_selected = Memo::new(move || {
+            let at = found.get().at;
+            list.frame.table.selection(|selection| {
+                selection.range().is_some_and(|(first, last)| (first.record..=last.record).contains(&at))
+            })
+        });
+        let has_ring = Memo::new(move || list.has_ring.get() && list.cursor.get() == Some(line.get()));
+        Self { found, is_selected, has_ring }
+    }
+
+    /// The node of the record: what it is for screen readers, and that a press selects and opens it, if `is_press`.
+    pub(super) fn node(
+        self,
+        list: List,
+        record: &EntityId,
+        line: Memo<usize>,
+        is_press: impl Fn() -> bool + 'static,
+    ) -> Node {
+        let (frame, table, found) = (list.frame, list.frame.table, self.found);
+        let id = move || list.id(line.get());
+        let label = {
+            let record = record.clone();
+            move || list.fields.with(|fields| fields.label(frame, &record))
+        };
+        let record = record.clone();
+        Node::new()
+            .debug_id(id)
+            .test_id(id)
+            .aria(
+                AriaProps::new()
+                    .role(AriaRole::TreeItem)
+                    .label(label)
+                    .level(move || {
+                        let groups = table.spec().with(|spec| spec.groups.len());
+                        u8::try_from(groups + found.get().depth + 1).ok()
+                    })
+                    .selected(move || Some(if self.is_selected.get() { AriaTriState::True } else { AriaTriState::False }))
+                    .expanded(move || {
+                        let found = found.get();
+                        found.has_children.then_some(if found.is_open { AriaTriState::True } else { AriaTriState::False })
+                    }),
+            )
+            .with(counted(list, line))
+            .on_pointer(InteractionEvent::PointerDown, move |cx| list.has_shift.set(cx.event().shift()))
+            .on_press(move |cx| {
+                // Not every host says with the press which keys are held.
+                let has_shift = list.has_shift.with_mut(std::mem::take);
+                if is_press() {
+                    list.press(&record, untrack(|| found.get()).at, has_shift || cx.event().shift());
+                }
+            })
+    }
+}
+
 /// The line of a record. A tap selects and opens it. A finger pulls it aside to show a button that deletes it.
 pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl View {
     let (frame, table) = (list.frame, list.frame.table);
-    let found = Memo::new(move || list.found(line.get()).unwrap_or_default());
+    let row = Row::new(list, line);
+    let Row { found, is_selected, has_ring } = row;
     let can_delete = Memo::new(move || table.rules(|rules| rules.delete));
     // What the system covers at this side is no place for the button.
     let covered = move || if list.is_rtl.get() { list.edges.get().left } else { list.edges.get().right };
     let width = Memo::new(move || use_theme().scaled_control_px(DELETE) + covered());
     let swipe = use_swipe_reveal(move || width.get());
-    let is_selected = Memo::new(move || {
-        let at = found.get().at;
-        table.selection(|selection| {
-            selection.range().is_some_and(|(first, last)| (first.record..=last.record).contains(&at))
-        })
-    });
-    let has_ring = Memo::new(move || list.has_ring.get() && list.cursor.get() == Some(line.get()));
     let nests = Memo::new(move || table.spec().with(|spec| spec.nest.is_some()));
-    let label = {
-        let record = record.clone();
-        move || list.fields.with(|fields| fields.label(frame, &record))
-    };
-    let id = move || list.id(line.get());
-    let press = {
-        let record = record.clone();
-        move |extend: bool| {
-            // The end of a swipe is no press, and a press closes what a swipe has opened.
-            if !swipe.takes_press() && !list.put_back() {
-                list.press(&record, untrack(|| found.get()).at, extend);
-            }
-        }
-    };
     let pulls = move || {
         let other = list.pulled.with_mut(|pulled| pulled.replace(swipe));
         if let Some(other) = other.filter(|other| *other != swipe) {
@@ -119,31 +164,9 @@ pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl Vi
             let style = TypedStyle::new().position_absolute().inset_top_px(0.0).inset_bottom_px(0.0);
             Node::new().style(move || style.clone().inset_left_px(0.0).inset_right_px(0.0).z_index(1))
         }));
-    Node::new()
-        .debug_id(id)
-        .test_id(id)
-        .aria(
-            AriaProps::new()
-                .role(AriaRole::TreeItem)
-                .label(label)
-                .level(move || {
-                    let groups = table.spec().with(|spec| spec.groups.len());
-                    u8::try_from(groups + found.get().depth + 1).ok()
-                })
-                .selected(move || Some(if is_selected.get() { AriaTriState::True } else { AriaTriState::False }))
-                .expanded(move || {
-                    let found = found.get();
-                    found.has_children.then_some(if found.is_open { AriaTriState::True } else { AriaTriState::False })
-                }),
-        )
-        .with(counted(list, line))
+    // The end of a swipe is no press, and a press closes what a swipe has opened.
+    row.node(list, &record, line, move || !swipe.takes_press() && !list.put_back())
         .style(|| TypedStyle::new().position_relative().width_pct(100.0).overflow_clip())
-        .on_pointer(InteractionEvent::PointerDown, move |cx| list.has_shift.set(cx.event().shift()))
-        .on_press(move |cx| {
-            // Not every host says with the press which keys are held.
-            let has_shift = list.has_shift.with_mut(std::mem::take);
-            press(has_shift || cx.event().shift());
-        })
         .child(front)
         // Screen readers have it after the record: there, nobody can swipe.
         .child(Show::new(move || can_delete.get(), move || {
@@ -209,13 +232,11 @@ fn nested(list: List, record: EntityId, line: Memo<usize>) -> impl View {
         .child(chevron)
 }
 
-fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> impl View + use<> {
+/// The box in front of a record, if there is one.
+pub(super) fn boxed(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> Option<impl View + use<>> {
     let (frame, table) = (list.frame, list.frame.table);
-    // The list has its own places for the fields, whatever their columns in the table say.
-    let cell = |field: &Rc<Field>| CellContext { is_end_aligned: false, ..frame.context(record, field) };
-    let at_end = |cell: CellContext| CellContext { is_end_aligned: true, ..cell };
-    let check = fields.check.as_ref().map(|field| {
-        let cell = cell(field);
+    fields.check.as_ref().map(|field| {
+        let cell = CellContext { is_end_aligned: false, ..frame.context(record, field) };
         let small = cell::content(frame, cell.clone());
         let check = move || {
             if untrack(|| table.rules(|rules| rules.of(&cell.field.id).is_possible())) {
@@ -223,14 +244,16 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
             }
         };
         roomy(14.0, check, small).test_id(move || frame.id(format_args!("line-{}-check", line.get())))
-    });
-    let title = match &fields.title {
-        Some(field) => title(list, cell(field), line).into_any_view(),
-        None => {
-            let record = record.clone();
-            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(parts::one_line).into_any_view()
-        }
-    };
+    })
+}
+
+fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> impl View + use<> {
+    let frame = list.frame;
+    // The list has its own places for the fields, whatever their columns in the table say.
+    let cell = |field: &Rc<Field>| CellContext { is_end_aligned: false, ..frame.context(record, field) };
+    let at_end = |cell: CellContext| CellContext { is_end_aligned: true, ..cell };
+    let check = boxed(list, record, fields, line);
+    let title = title(list, record, fields, line);
     let more: Vec<_> = fields.more.iter().map(cell).collect();
     // How many of them say something.
     let filled = Memo::new({
@@ -295,7 +318,7 @@ fn yielding(kind: &FieldType, is_last: bool) -> (f32, f32) {
 }
 
 /// A value, or nothing if there is none, so that it leaves no gap.
-fn value(list: List, cell: CellContext, style: impl Fn(TypedStyle) -> TypedStyle + Copy + 'static) -> impl View {
+pub(super) fn value(list: List, cell: CellContext, style: impl Fn(TypedStyle) -> TypedStyle + Copy + 'static) -> impl View {
     let frame = list.frame;
     let is_there = Memo::new({
         let cell = cell.clone();
@@ -309,7 +332,21 @@ fn value(list: List, cell: CellContext, style: impl Fn(TypedStyle) -> TypedStyle
 }
 
 /// What the record is called, and the editor for that.
-fn title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
+pub(super) fn title(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<usize>) -> AnyView {
+    let frame = list.frame;
+    match &fields.title {
+        Some(field) => {
+            let cell = CellContext { is_end_aligned: false, ..frame.context(record, field) };
+            edited_title(list, cell, line).into_any_view()
+        }
+        None => {
+            let record = record.clone();
+            Text(move || list.fields.with(|fields| fields.name(frame, &record))).style(parts::one_line).into_any_view()
+        }
+    }
+}
+
+fn edited_title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
     let (frame, table) = (list.frame, list.frame.table);
     let is_edited = Memo::new({
         let cell = cell.clone();
@@ -357,13 +394,13 @@ fn title(list: List, cell: CellContext, line: Memo<usize>) -> impl View {
 pub(super) fn end(list: List) -> impl View {
     let frame = list.frame;
     let has_line = Memo::new(move || list.end.get().line.is_some());
-    let has_ring = Memo::new(move || list.has_ring.get() && list.stop.with(|stop| matches!(stop, Some(Stop::New))));
-    let id = frame.id(format_args!("add"));
+    let has_ring = Memo::new(move || list.has_ring.get() && list.stop.with(|stop| *stop == Some(Stop::New(list.group()))));
+    let id = move || list.end_id();
     (
         Show::new(move || has_line.get(), move || {
             Node::new()
-                .debug_id(id.clone())
-                .test_id(id.clone())
+                .debug_id(id)
+                .test_id(id)
                 .aria(AriaProps::new().role(AriaRole::TreeItem).label(move || frame.say(Phrase::NewRecord)))
                 .style(move || {
                     let theme = use_theme();
@@ -379,14 +416,14 @@ pub(super) fn end(list: List) -> impl View {
                         .color(theme.text.secondary)
                         .font_size(frame.text_size(&theme))
                         .cursor(CursorKind::Pointer);
-                    let style = hovered(style, &theme);
+                    let style = hovered(style, &theme, list.cards.map_or(theme.surface.base, |cards| cards.ground.get()));
                     if has_ring.get() { style.outline(2.0, theme.border.focus).outline_offset(-2.0) } else { style }
                 })
                 .on_press(move |cx| {
                     cx.stop_propagation();
                     list.has_ring.set(false);
                     if !list.put_back() {
-                        list.add(&[]);
+                        list.add(list.group().as_deref().unwrap_or_default());
                     }
                 })
                 .child(parts::line_icon(parts::PLUS, 16.0))
@@ -400,7 +437,7 @@ pub(super) fn end(list: List) -> impl View {
     )
 }
 
-fn hovered(style: TypedStyle, theme: &Theme) -> TypedStyle {
-    let (hover, active) = (hover_bg(theme, theme.surface.base), active_bg(theme, theme.surface.base));
+fn hovered(style: TypedStyle, theme: &Theme, ground: ColorRgba) -> TypedStyle {
+    let (hover, active) = (hover_bg(theme, ground), active_bg(theme, ground));
     style.on_hover_with(|style| style.bg(hover)).on_active_with(|style| style.bg(active))
 }

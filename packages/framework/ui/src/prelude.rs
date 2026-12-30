@@ -170,13 +170,12 @@ pub use crate::components::{
     DropAnimationKind, DropLine, DropPosition, DropZoneConfig, DroppableContainer, FeedNavAction,
     FeedNavigationHandle, FeedNavigationState, FilterBar, FilterBarHandle, FilterBarState,
     FilterPreset, FilterToken, InlineDiffSegment, LiveFeedBanner, PointerActivationConfig,
-    SortableItem, SortableList, Sparkline, SparklineTone, StageBoard, StageBoardAction,
-    StageBoardHandle, StageBoardState, StageCard, StageCardRenderContext, StageColumn, StageCoord,
-    StageTone, StatusBucket, StatusLevel, StatusStrip, StatusStripSummary, compute_inline_diff,
+    SortableItem, SortableList, Sparkline, SparklineTone,
+    StatusBucket, StatusLevel, StatusStrip, StatusStripSummary, compute_inline_diff,
     compute_line_diff, normalize_sparkline_values, parse_filter_query, provide_dnd_coordinator,
     reorder_vec, resolve_insertion_index, serialize_filter_query, transfer_item,
     try_use_dnd_coordinator, use_diff_view, use_dnd_coordinator, use_feed_navigation,
-    use_filter_bar, use_sortable_item, use_stage_board,
+    use_filter_bar, use_sortable_item,
 };
 pub use crate::components::{
     AvailabilityKind, CellBrush, CellPaintAction, CellPaintCoord, CellPaintGrid,

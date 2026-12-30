@@ -13,7 +13,8 @@ use crate::shortcuts::use_is_apple_platform;
 
 /// What screen readers say about the keys.
 pub(super) const SHORTCUTS: &str =
-    "Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight";
+    "Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight Alt+Shift+ArrowLeft Alt+Shift+ArrowRight Alt+Shift+ArrowUp \
+     Alt+Shift+ArrowDown";
 
 /// | Keys | What they do |
 /// | --- | --- |

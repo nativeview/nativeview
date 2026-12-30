@@ -21,7 +21,7 @@ const TOUCH: u8 = 2;
 const MOUSE: u8 = 0;
 
 /// The deals as a list on a phone, and which of them were opened.
-struct Phone {
+pub(super) struct Phone {
     sheet: Sheet,
     opened: Rc<RefCell<Vec<String>>>,
 }
@@ -45,22 +45,24 @@ impl Phone {
         Self::with(spec, TraitOverrides::new(), CollectionLook::default())
     }
 
-    fn with(spec: ViewSpec, traits: TraitOverrides, look: CollectionLook) -> Self {
+    pub(super) fn with(spec: ViewSpec, traits: TraitOverrides, look: CollectionLook) -> Self {
         Self::of(deals(), spec, traits, look)
     }
 
-    fn of(schema: Schema, spec: ViewSpec, traits: TraitOverrides, look: CollectionLook) -> Self {
+    pub(super) fn of(schema: Schema, spec: ViewSpec, traits: TraitOverrides, look: CollectionLook) -> Self {
         let mut phone = Self::on(None, Theme::LIGHT, schema, spec, traits, look);
         phone.resize("deals-list", 390.0, 700.0);
         phone.resize("deals-grid", 390.0, 600.0);
         phone
     }
 
-    fn on(
+    pub(super) fn on(
         screen: Option<SkiaBackend>, theme: Theme, schema: Schema, mut spec: ViewSpec, traits: TraitOverrides,
         look: CollectionLook,
     ) -> Self {
-        spec.layout.kind = "list".to_owned();
+        if spec.layout.kind.is_empty() {
+            spec.layout.kind = "list".to_owned();
+        }
         let opened = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&opened);
         let sheet = Sheet::on(screen, schema, spec, move |table| {
@@ -77,12 +79,12 @@ impl Phone {
         Self { sheet, opened }
     }
 
-    fn opened(&self) -> String {
+    pub(super) fn opened(&self) -> String {
         self.opened.take().concat()
     }
 
     /// What screen readers say about the lines, from top to bottom.
-    fn labels(&self) -> Vec<String> {
+    pub(super) fn labels(&self) -> Vec<String> {
         let html = self.html();
         (0..).map_while(|at| Some(attribute(tag(&html, &format!("deals-line-{at}"))?, "aria-label"))).collect()
     }
@@ -93,7 +95,7 @@ impl Phone {
     }
 
     /// The opening tag of a node.
-    fn tag(&self, id: &str) -> String {
+    pub(super) fn tag(&self, id: &str) -> String {
         tag(&self.html(), id).expect(id).to_owned()
     }
 
@@ -109,7 +111,7 @@ impl Phone {
     }
 
     /// Which lines are selected.
-    fn selected(&self) -> Vec<usize> {
+    pub(super) fn selected(&self) -> Vec<usize> {
         let html = self.html();
         let is_selected = |at: &usize| {
             tag(&html, &format!("deals-line-{at}")).is_some_and(|tag| attribute(tag, "aria-selected") == "true")
@@ -128,7 +130,7 @@ impl Phone {
         }
     }
 
-    fn tap(&mut self, id: &str) {
+    pub(super) fn tap(&mut self, id: &str) {
         self.click(id, 1, EventFlags::EMPTY);
     }
 
@@ -164,7 +166,7 @@ impl Phone {
     }
 
     /// Lets everything that moves come to rest.
-    fn settle(&mut self) {
+    pub(super) fn settle(&mut self) {
         for _ in 0..120 {
             self.now_us += 16_000;
             self.sheet.surface.tick(self.sheet.now_us / 1_000);
@@ -211,17 +213,17 @@ impl Phone {
     }
 
     /// Gets records from the server: these too, or only these.
-    fn get(&mut self, rows: impl IntoIterator<Item = EntityRow>, stamp: u64, only: bool) {
+    pub(super) fn get(&mut self, rows: impl IntoIterator<Item = EntityRow>, stamp: u64, only: bool) {
         self.store.apply_table_snapshot("deals", rows, SnapshotStamp::new(stamp, stamp), only);
         self.frame();
     }
 
-    fn type_text(&mut self, text: &str) {
+    pub(super) fn type_text(&mut self, text: &str) {
         self.act(|table| table.type_text(text.to_owned()));
     }
 }
 
-fn row(id: &str, fields: &[(&str, EntityValue)]) -> EntityRow {
+pub(super) fn row(id: &str, fields: &[(&str, EntityValue)]) -> EntityRow {
     EntityRow::new(id, fields.iter().map(|(field, value)| ((*field).to_owned(), value.clone())).collect::<FieldMap>(), 1)
 }
 
@@ -235,7 +237,7 @@ fn tag<'a>(html: &'a str, id: &str) -> Option<&'a str> {
     Some(&html[start..at + html[at..].find('>')?])
 }
 
-fn attribute(tag: &str, name: &str) -> String {
+pub(super) fn attribute(tag: &str, name: &str) -> String {
     let from = tag.split_once(&format!(" {name}=\"")).map(|(_, rest)| rest);
     from.and_then(|rest| rest.split('"').next()).unwrap_or_default().to_owned()
 }

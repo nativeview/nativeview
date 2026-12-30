@@ -13,7 +13,6 @@ mod live_feed;
 mod media;
 #[cfg(feature = "svg")]
 mod passage_links;
-mod stage_board;
 mod status_strip;
 mod table_component;
 #[cfg(feature = "virtual-list")]

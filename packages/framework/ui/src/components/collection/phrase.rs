@@ -132,7 +132,29 @@ pub enum Phrase<'a> {
     /// `Next month`: a button of the calendar.
     NextMonth,
 
-    /// `Options of Amount`: the button that opens the menu of a column.
+    /// `Hidden`: stands above the stages of a board that people have hidden.
+    Hidden,
+    /// `Move up`: puts a card in front of the one before it.
+    MoveUp,
+    /// `Move down`: puts a card behind the one after it.
+    MoveDown,
+    /// `Move to`: stands above the stages that a card can go to.
+    MoveTo,
+    /// `Harbour bridge picked up`: screen readers hear this when people take a card.
+    PickedUp(&'a str),
+    /// `Over Won`: and this while they hold it over a stage.
+    Over(&'a str),
+    /// `Harbour bridge moved to Won`: and this when they let go of it.
+    MovedTo {
+        /// What the card is called.
+        record: &'a str,
+        /// What the stage is called.
+        group: &'a str,
+    },
+    /// `Harbour bridge put back`: or this, if it stays where it was.
+    PutBack(&'a str),
+
+    /// `Options of Amount`: the button that opens the menu of a column, a stage or a card.
     OptionsOf(&'a str),
     /// `Sort smallest first`: sorts by a field of this type.
     Sort {
@@ -186,6 +208,10 @@ impl fmt::Display for Phrase<'_> {
             Self::Quarter { quarter, year } => return write!(f, "Q{quarter} {year}"),
             Self::AddTo(group) => return write!(f, "Add a record to {group}"),
             Self::DeleteRecord(record) => return write!(f, "Delete {record}"),
+            Self::PickedUp(record) => return write!(f, "{record} picked up"),
+            Self::Over(group) => return write!(f, "Over {group}"),
+            Self::MovedTo { record, group } => return write!(f, "{record} moved to {group}"),
+            Self::PutBack(record) => return write!(f, "{record} put back"),
             Self::Find(field) => return write!(f, "Find {}", field.to_lowercase()),
             Self::OptionsOf(field) => return write!(f, "Options of {field}"),
             Self::Sort { kind, order } => sort(kind, order),
@@ -210,6 +236,10 @@ impl fmt::Display for Phrase<'_> {
             Self::PreviousMonth => "Previous month",
             Self::NextMonth => "Next month",
             Self::DoNotSort => "Do not sort",
+            Self::Hidden => "Hidden",
+            Self::MoveUp => "Move up",
+            Self::MoveDown => "Move down",
+            Self::MoveTo => "Move to",
             Self::MoveLeft => "Move left",
             Self::MoveRight => "Move right",
             Self::Wider => "Wider",

@@ -1,6 +1,6 @@
 # Collections: One Engine Behind Tables, Boards, Calendars & Charts
 
-> **Status:** Slices 1 and 2 are built, the rest is proposed
+> **Status:** Slices 1 and 2 and the board of slice 3 are built, the rest is proposed
 > **Scope:** `packages/framework/collection` (new), `packages/framework/collection-view`, then `packages/framework/ui`, `packages/modules/charts`, `examples/`
 > **Backlog:** Collections
 
@@ -92,6 +92,16 @@ A formula per column fits this model. In a spreadsheet every cell can have a for
 - **What is closed is not part of the view.** `Outline` knows it, for groups and records alike, so one person closing a task does not close it for others.
 - **Keys:** the arrows alone always go to another cell, as the [ARIA treegrid pattern](https://www.w3.org/WAI/ARIA/apg/patterns/treegrid/) has it for cells with the focus. Alt with left and right closes and opens, for records and groups alike. With Shift too, records go a level up or down, as rows do in Excel when they are grouped.
 
+### 3.8 A board is lists next to each other
+
+- **A stage is a part of the list.** The list draws a range of lines of the outline. The list layout gives it all of them, and a board one list per outermost group. So cards have the same fields, groups inside a stage, editors and new records as the lines of the list, and nothing had to be written twice.
+- **Only the cards have a surface.** The stages have no boxes around them unless an app wants them (`CollectionLook::has_boxes`). A heading says how many cards there are and what they add up to, for every total of the view.
+- **A hidden stage is a closed group.** It waits in a tray at the end, and cards can be dropped on it there. The same group is closed in the table and the list, so there is no setting that only boards have.
+- **One Tab stop.** For screen readers the board is a tree: stages, and cards below them. Left and right go to the next stage and stay at the same height. What people do by dragging is also in the menu of a card and has keys.
+- **On a narrow screen one stage at a time.** The names of all stages are above it. The line below them follows the finger. A card is held and dropped on a name, and a name that people wait on shows its stage, so that they can put the card between others.
+- **The card in the hand stays mounted.** Stages and cards are virtualized. The node that has the pointer keeps its place in the list while it is scrolled away (`VirtualListController::keep`), because a pointer whose node is gone is lost on every platform.
+- **Where a card can go follows from the view.** Without `sort` and with a `Rank` field it goes between two others, and a line shows where. With a sort order the whole stage lights up, because the order decides on the place.
+
 ## 4. Slices
 
 1. **Engine** (`nativeview-collection`) — built. Schema, filters, sort, groups, totals, saved views, places, new records.
@@ -99,7 +109,7 @@ A formula per column fits this model. In a spreadsheet every cell can have a for
    - The default look is quiet: hairlines between rows, no lines between columns. Lines like in a sheet are an option, as is the height of the rows.
    - Table and list are two layouts of the same view, and both work on every platform. Only the default differs: a list on phones, a table elsewhere.
    - One click selects. A double-click, Enter or typing edits. Apps can change what starts an edit, for the grid or for a field, and turn editing off.
-3. **Board, list, gallery** — on `nativeview_primitives::dnd`, virtualized. Replaces `StageBoard`. A small CRM in `examples/` is the test that it is enough.
+3. **Board, gallery** — on `nativeview_primitives::dnd`, virtualized. The board is built (3.8) and replaced `StageBoard`. The gallery and a small CRM in `examples/`, the test that it is enough, are next.
 4. **Controls** — filter, sort, group and field menus, saved views with personal changes, state in the URL. One facet engine instead of two; `FilterBar` reads and writes `Formula`. CSV export. Replaces `DataTable`, which has all of these today.
 5. **Relations, rollups, formulas** — `Formula` over referred records, computed fields, sorting references by title, and its text form.
 6. **Calendar and timeline** — `Schedule` over a collection.

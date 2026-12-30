@@ -26,10 +26,6 @@ fn drawn(theme: Theme, schema: Schema, columns: Vec<Column>, spec: ViewSpec) -> 
 }
 
 impl Sheet {
-    fn skia(&self) -> &SkiaBackend {
-        self.screen.as_ref().expect("a screen")
-    }
-
     fn draw(&self, ground: ColorRgba) -> PixelBuffer {
         let mut pixels = PixelBuffer::new(WIDTH * SCALE, HEIGHT * SCALE);
         self.skia().rasterize_with_store(self.surface.store(), &mut pixels, ground);
@@ -54,7 +50,7 @@ impl Sheet {
     }
 
     fn width_of(&self, node: NodeId) -> f32 {
-        self.skia().layout_of(node).expect("a size").width
+        self.rect_of(node).width
     }
 }
 

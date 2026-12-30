@@ -144,11 +144,10 @@ pub use crate::components::{
     CollapsedRange, DiffBlock, DiffDocument, DiffHunk, DiffRow, DiffRowKind, DiffStats, DiffView,
     DiffViewHandle, DiffViewMode, DiffViewState, FeedNavAction, FeedNavigationHandle,
     FeedNavigationState, FilterBar, FilterBarHandle, FilterBarState, FilterPreset, FilterToken,
-    InlineDiffSegment, LiveFeedBanner, Sparkline, SparklineTone, StageBoard, StageBoardAction,
-    StageBoardHandle, StageBoardState, StageCard, StageCardRenderContext, StageColumn, StageCoord,
-    StageTone, StatusBucket, StatusLevel, StatusStrip, StatusStripSummary, compute_inline_diff,
+    InlineDiffSegment, LiveFeedBanner, Sparkline, SparklineTone,
+    StatusBucket, StatusLevel, StatusStrip, StatusStripSummary, compute_inline_diff,
     compute_line_diff, normalize_sparkline_values, parse_filter_query, serialize_filter_query,
-    use_diff_view, use_feed_navigation, use_filter_bar, use_stage_board,
+    use_diff_view, use_feed_navigation, use_filter_bar,
 };
 pub use crate::components::{
     AccessoryVisibility, AppShell, AttributedText, Avatar, AvatarGroup, AvatarItem, AvatarRing,

@@ -1,5 +1,6 @@
 //! Tests of [`CollectionView`]: deals on a surface without a window.
 
+mod board;
 mod cells;
 mod layouts;
 mod list;
@@ -17,7 +18,7 @@ use nativeview_backend_skia::text::CosmicTextEngine;
 use nativeview_collection_view::prelude::*;
 use nativeview_engine::semantics::query::SemanticTree;
 use nativeview_engine::semantics::{effective_semantic_role, hidden_by};
-use nativeview_engine::{StoreBackend, Viewport};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::TaffyStoreLayout;
 use nativeview_query::{
     CommitOutcome, EntityId, EntityRow, EntityStore, EntityValue, FieldMap, ManualClock, MutationQueue, Shared, SnapshotStamp,
@@ -172,6 +173,16 @@ impl Sheet {
         self.settle();
     }
 
+    /// Lets some frames of 16 milliseconds pass.
+    fn wait(&mut self, frames: usize) {
+        for _ in 0..frames {
+            self.now_us += 16_000;
+            let now = self.now_us / 1_000;
+            self.surface.tick(now);
+            self.frame();
+        }
+    }
+
     /// Tells the views on a screen how large they are, until that changes nothing any more.
     fn settle(&mut self) {
         for turn in 0.. {
@@ -219,6 +230,25 @@ impl Sheet {
         self.surface.store().find_by_test_id(id).unwrap_or_else(|| unreachable!("there is no {id}"))
     }
 
+    fn skia(&self) -> &SkiaBackend {
+        self.screen.as_ref().expect("a screen")
+    }
+
+    /// Where something is on the screen.
+    fn rect(&self, id: &str) -> LayoutRect {
+        self.rect_of(self.node(id))
+    }
+
+    fn rect_of(&self, node: NodeId) -> LayoutRect {
+        self.skia().layout_of(node).expect("a place on it")
+    }
+
+    /// Where the middle of something is.
+    fn middle(&self, id: &str) -> (f32, f32) {
+        let rect = self.rect(id);
+        (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    }
+
     fn act<R>(&mut self, act: impl FnOnce(UseTable) -> R) -> R {
         let table = self.table;
         let result = self.surface.runtime().run(|| act(table));
@@ -237,6 +267,13 @@ impl Sheet {
     fn resize(&mut self, id: &str, width: f32, height: f32) {
         let node = self.node(id);
         self.send(|batch, at| batch.push_resize(SurfaceId::ROOT, node, at, width, height));
+    }
+
+    /// Makes the window another size.
+    fn resize_screen(&mut self, width: f32, height: f32) {
+        let screen = self.screen.as_mut().expect("a screen");
+        screen.set_viewport(SurfaceId::ROOT, Viewport { width, height, scale_factor: 2.0 });
+        self.frame();
     }
 
     /// Presses a key where the focus would be, for example `Shift+Tab` or `Meta+c`.
@@ -280,9 +317,10 @@ impl Sheet {
         self.send(|batch, at| batch.push_press_with_detail(SurfaceId::ROOT, node, at, 10.0, 10.0, count));
     }
 
-    /// Changes whenever the table or the list asks for the focus.
+    /// Changes whenever the table, the list or the board asks for the focus.
     fn asks(&self) -> FocusRequestToken {
-        self.surface.store().try_row::<Interaction>(self.node("deals-grid")).expect("the grid takes the focus").focus_request()
+        let id = if self.has("deals-lanes") { "deals-lanes" } else { "deals-grid" };
+        self.surface.store().try_row::<Interaction>(self.node(id)).expect("it takes the focus").focus_request()
     }
 
     /// The server has the record that was added last, under this id.

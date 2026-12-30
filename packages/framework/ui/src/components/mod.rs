@@ -36,7 +36,6 @@ pub mod reading;
 pub mod roles;
 pub mod schedule;
 pub mod selection;
-pub mod stage_board;
 pub mod status_strip;
 pub mod stylus;
 pub mod table;
@@ -525,10 +524,6 @@ pub use sidebar::{
 };
 pub use slider::Slider;
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
-pub use stage_board::{
-    StageBoard, StageBoardAction, StageBoardHandle, StageBoardState, StageCard,
-    StageCardRenderContext, StageColumn, StageCoord, StageTone, use_stage_board,
-};
 pub use status_strip::{
     Sparkline, SparklineTone, StatusBucket, StatusLevel, StatusStrip, StatusStripSummary,
     normalize_sparkline_values,

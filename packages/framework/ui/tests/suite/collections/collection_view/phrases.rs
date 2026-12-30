@@ -6,8 +6,10 @@ use std::collections::BTreeSet;
 use nativeview_collection_view::prelude::field;
 use nativeview_i18n::LocaleId;
 use nativeview_tables::tables::Typography;
+use nativeview_abi::NV_POINTER_TYPE_MOUSE;
 use nativeview_test_support::text::{TextScope, subtree_text};
 
+use super::board::{carry, drop_at, ordered, take};
 use super::*;
 
 thread_local! {
@@ -85,7 +87,7 @@ fn spoken(kind: &str, spec: ViewSpec, say: fn(&Phrase<'_>) -> String) -> Spoken 
     let made = Rc::new(Cell::new(None));
     let slot = Rc::clone(&made);
     let spec = ViewSpec { layout: Layout { kind: kind.to_owned(), ..spec.layout }, ..spec };
-    let sheet = Sheet::new(spec, move |table| {
+    let view = move |table| {
         let is_own = LocalSignal::new(false);
         slot.set(Some(is_own));
         CollectionView::builder()
@@ -95,7 +97,13 @@ fn spoken(kind: &str, spec: ViewSpec, say: fn(&Phrase<'_>) -> String) -> Spoken 
             .phrases(move |phrase: &Phrase<'_>| is_own.get().then(|| say(phrase)))
             .build()
             .into_any_view()
-    });
+    };
+    // What a board has depends on the room there is. Its cards are in an order that people can change.
+    let sheet = if kind == "board" {
+        Sheet::on(Some(screen(1_200.0, 900.0)), ordered(), spec, view)
+    } else {
+        Sheet::new(spec, view)
+    };
     Spoken { sheet, is_own: made.get().expect("the view is there") }
 }
 
@@ -213,11 +221,39 @@ fn scenes_of_a_table() -> Vec<(&'static str, Box<Spoken>)> {
     all
 }
 
+/// What only a board has.
+fn scenes_of_a_board() -> Vec<(&'static str, Box<Spoken>)> {
+    let show = || Box::new(spoken("board", grouped("stage", GroupBy::Value), mark));
+    let mut all = Vec::new();
+    for (scene, keys) in [("the menu of a stage", "ArrowDown ArrowUp Alt+ArrowDown"), ("the menu of a card", "ArrowDown Alt+ArrowDown")] {
+        let mut menu = show();
+        for key in keys.split(' ') {
+            menu.sheet.key("deals-lanes", key);
+        }
+        assert!(menu.sheet.has("deals-menu"), "{scene}");
+        all.push((scene, menu));
+    }
+    for (scene, width) in [("a hidden stage", 1_200.0), ("a hidden stage on a phone", 390.0)] {
+        let mut hidden = show();
+        hidden.sheet.act(|table| table.set_open(&[text("lead")], false));
+        hidden.sheet.resize_screen(width, 900.0);
+        assert_eq!(hidden.sheet.has("deals-names"), width < 600.0, "{scene}");
+        all.push((scene, hidden));
+    }
+    all
+}
+
 /// The collection first speaks English, so this also finds a text that does not follow when the language changes.
 #[test]
 fn an_app_can_translate_everything() {
     let mut left = Vec::new();
-    let kinds = [("table", scenes("table")), ("list", scenes("list")), ("table", scenes_of_a_table())];
+    let kinds = [
+        ("table", scenes("table")),
+        ("list", scenes("list")),
+        ("board", scenes("board")),
+        ("table", scenes_of_a_table()),
+        ("board", scenes_of_a_board()),
+    ];
     for (kind, (scene, mut spoken)) in kinds.into_iter().flat_map(|(kind, all)| all.into_iter().map(move |scene| (kind, scene))) {
         spoken.switch(true);
         let page = spoken.sheet.html();
@@ -232,9 +268,37 @@ fn an_app_can_translate_everything() {
         }
     }
     assert!(left.is_empty(), "{left:#?}");
+    assert_eq!(heard(mark), ["⟦A picked up⟧", "⟦Over Won⟧", "⟦A moved to Won⟧", "⟦B picked up⟧", "⟦B put back⟧"]);
     let asked = ASKED.take();
     let never: Vec<_> = english().iter().map(|(phrase, _)| name_of(phrase)).filter(|name| !asked.contains(name)).collect();
     assert_eq!(never, [""; 0], "nothing in the scenes says this");
+}
+
+/// What screen readers hear when people drag a card to another stage, and when they take one and press Escape.
+fn heard(say: fn(&Phrase<'_>) -> String) -> Vec<String> {
+    let mut spoken = spoken("board", grouped("stage", GroupBy::Value), say);
+    spoken.switch(true);
+    let (mut all, board) = (Vec::new(), &mut spoken.sheet);
+    let mut listen = |board: &Sheet| {
+        let (_, rest) = board.html().split_once("dnd-live-region").map(|(a, b)| (a.len(), b.to_owned())).expect("a place for it");
+        let said = rest.split('>').skip(1).filter_map(|part| part.split('<').next()).find(|text| !text.is_empty());
+        let said = said.unwrap_or_default().to_owned();
+        if all.last() != Some(&said) {
+            all.push(said);
+        }
+    };
+    take(board, "deals-card-1", NV_POINTER_TYPE_MOUSE);
+    listen(board);
+    let won = board.middle("deals-lane-4");
+    carry(board, "deals-card-1", NV_POINTER_TYPE_MOUSE, won);
+    listen(board);
+    drop_at(board, "deals-card-1", NV_POINTER_TYPE_MOUSE, won);
+    listen(board);
+    take(board, "deals-card-1", NV_POINTER_TYPE_MOUSE);
+    listen(board);
+    board.key("deals-lanes", "Escape");
+    listen(board);
+    all
 }
 
 fn german(phrase: &Phrase<'_>) -> String {
@@ -282,7 +346,7 @@ fn numbers_in_phrases_are_written_as_everywhere() {
 
 #[test]
 fn names_of_fields_stay_as_the_app_writes_them() {
-    for kind in ["table", "list"] {
+    for kind in ["table", "list", "board"] {
         let mut spoken = spoken(kind, by_stage(), german);
         spoken.sheet.act(|table| table.collection().delete(["d", "e"].map(Into::into)).expect("they are there"));
         spoken.sheet.act(|table| table.set(&"a".into(), "stage", &EntityValue::Null));
@@ -325,6 +389,9 @@ fn english() -> Vec<(Phrase<'static>, &'static str)> {
         (Phrase::Records { count: 2, number: "2" }, "2 records"),
         (Phrase::Cells { count: 1, number: "1" }, "1 cell"),
         (Phrase::Cells { count: 2, number: "2" }, "2 cells"),
+        (Phrase::Selected { count: 1, number: "1" }, "1 selected"),
+        (Phrase::Selected { count: 2, number: "2" }, "2 selected"),
+        (Phrase::Totals, "Total"),
         (total(Aggregate::Count), "Count 12"),
         (total(Aggregate::Filled), "Filled 12"),
         (total(Aggregate::Empty), "Empty 12"),
@@ -360,6 +427,14 @@ fn english() -> Vec<(Phrase<'static>, &'static str)> {
         (Phrase::Refused(&Text), "This does not fit here"),
         (Phrase::PreviousMonth, "Previous month"),
         (Phrase::NextMonth, "Next month"),
+        (Phrase::Hidden, "Hidden"),
+        (Phrase::MoveUp, "Move up"),
+        (Phrase::MoveDown, "Move down"),
+        (Phrase::MoveTo, "Move to"),
+        (Phrase::PickedUp("Harbour bridge"), "Harbour bridge picked up"),
+        (Phrase::Over("Won"), "Over Won"),
+        (Phrase::MovedTo { record: "Harbour bridge", group: "Won" }, "Harbour bridge moved to Won"),
+        (Phrase::PutBack("Harbour bridge"), "Harbour bridge put back"),
         (Phrase::OptionsOf("Amount"), "Options of Amount"),
         (sort(&Text, Ascending), "Sort A to Z"),
         (sort(&Text, Descending), "Sort Z to A"),

@@ -63,7 +63,7 @@ fn an_app_can_take_the_place_of_the_table() {
 #[test]
 fn a_layout_that_nobody_knows_follows_the_width() {
     // A view that somebody saved with a newer app.
-    let mut sheet = sheet("board", vec![names()]);
+    let mut sheet = sheet("map", vec![names()]);
     assert!(sheet.has("deals-table"));
     sheet.resize("deals-root", 390.0, 700.0);
     assert!(sheet.has("deals-list") && !sheet.has("deals-table"));

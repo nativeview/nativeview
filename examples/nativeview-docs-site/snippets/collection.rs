@@ -1,8 +1,9 @@
-//! Compiled source for the table and list section of `docs/content/guides/ui-components.mdx`, and its live demo.
+//! Compiled source for the section on tables, lists, and boards of `docs/content/guides/ui-components.mdx`, and its live demo.
 #![allow(dead_code, clippy::expect_used)]
 
 // region: collection_view
 use nativeview_reactive::LocalSignal;
+use nativeview_style::TypedStyle;
 use nativeview_ui::nativeview_collection_view::prelude::*;
 use nativeview_ui::nativeview_query::{EntityStore, EntityValue};
 use nativeview_ui::prelude::*;
@@ -31,15 +32,34 @@ pub fn Orders(store: EntityStore) -> impl View {
         _ => String::new(),
     };
     view! {
-        CollectionView(
-            table: orders,
-            columns: vec![Column::new("total").format(euros)],
-            accessibility_label: "Orders",
-            test_id: "orders",
-        )
+        Node(style: TypedStyle::new().flex_col().gap(8.0).width_pct(100.0).height_pct(100.0)) {
+            LayoutSwitch(spec: spec)
+            CollectionView(
+                table: orders,
+                columns: vec![Column::new("total").format(euros)],
+                accessibility_label: "Orders",
+                test_id: "orders",
+            )
+        }
     }
 }
 // endregion: collection_view
+
+// region: collection_layouts
+#[component]
+pub fn LayoutSwitch(spec: LocalSignal<ViewSpec>) -> impl View {
+    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List"), ("board", "Board")];
+    view! {
+        SegmentedControl(
+            options: layouts.map(|(id, name)| ListOption::new(id, name)).to_vec(),
+            value: move || Some(spec.with(|spec| spec.layout.kind.clone())),
+            on_change: move |kind: String| spec.with_mut(|spec| spec.layout.kind = kind),
+            accessibility_label: "Layout",
+            test_id: "orders-layout",
+        )
+    }
+}
+// endregion: collection_layouts
 
 // region: collection_rules
 pub fn orders_to_read(orders: UseCollection, spec: LocalSignal<ViewSpec>) -> UseTable {

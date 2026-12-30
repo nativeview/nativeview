@@ -13,6 +13,7 @@ use nativeview_view::{AriaProps, IntoAnyView, KeyedRemount, Node, Show, Text, Vi
 use super::footer::{count_in, number_in};
 use super::{CollectionFrame, Phrase, cell};
 use crate::IconSize;
+use crate::components::control_chrome::use_is_rtl;
 use crate::components::interactive::InteractionProps;
 use crate::components::primitives::attributed_text::AttributedText;
 use crate::components::primitives::icon::{Icon, IconSource};
@@ -23,6 +24,9 @@ const INDENT: f32 = 20.0;
 
 pub(super) const PLUS: &str = "M8 3.6v8.8M3.6 8h8.8";
 pub(super) const DOWN: &str = "M4.5 6.2L8 9.8l3.5-3.6";
+/// Three dots.
+pub(super) const MORE: &str =
+    "M3.2 8a.4.4 0 1 0 .8 0a.4.4 0 1 0-.8 0M7.6 8a.4.4 0 1 0 .8 0a.4.4 0 1 0-.8 0M12 8a.4.4 0 1 0 .8 0a.4.4 0 1 0-.8 0";
 
 /// How large something has to be for a finger.
 const FINGER: f32 = 44.0;
@@ -46,6 +50,11 @@ pub(super) fn shaded(theme: &Theme, alpha: u8) -> ColorRgba {
 /// A surface with a little of the colour of the selection in it.
 pub(super) fn tinted(theme: &Theme) -> ColorRgba {
     composite(theme.border.focus.with_alpha(if theme.is_dark() { 46 } else { 28 }), theme.surface.base)
+}
+
+/// Puts a small thing this far from the end of a line, or beyond it.
+pub(super) fn at_end(style: TypedStyle, away: f32) -> TypedStyle {
+    if use_is_rtl(None) { style.inset_left_px(away) } else { style.inset_right_px(away) }
 }
 
 pub(super) fn indent(depth: usize) -> impl View {

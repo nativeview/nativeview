@@ -19,28 +19,35 @@ use crate::shortcuts::use_is_apple_platform;
 /// | ← → | Close and open a group or a record, or go to what it is in |
 /// | Enter | Open the record, or open and close the group |
 /// | Space | Check the box of the selected records. Without one, the same as Enter |
+/// | Alt Shift ↑ ↓ | Move the selected records up or down, where people set the order |
+/// | Alt Shift ← → | Move them out of the record they are below, or below the one in front of them |
 /// | ⌫, Delete | Delete the selected records |
 /// | ⌘ Enter, Ctrl Enter | Add a record next to the line |
 pub(super) fn keys(list: List) -> impl Modifier {
+    (commands(list.frame, || false, move |command| untrack(|| list.run(command))), adds(list, || false))
+}
+
+/// Adds a record next to the line that people are in, unless something else `is_busy` with the keys.
+pub(in crate::components::collection) fn adds(list: List, is_busy: impl Fn() -> bool + 'static) -> impl Modifier {
     let is_apple = Memo::new(use_is_apple_platform);
-    let add = TypedEventModifier::<Interaction> {
+    TypedEventModifier::<Interaction> {
         event: InteractionEvent::KeyDown,
         listener: Rc::new(move |cx| {
             let ev = cx.event();
             let primary = if untrack(|| is_apple.get()) { ev.meta() } else { ev.ctrl() };
-            let is_free = !ev.is_composing() && !ev.in_text_input() && untrack(|| list.frame.table.editing()).is_none();
+            let is_edited = ev.is_composing() || ev.in_text_input() || untrack(|| list.frame.table.editing()).is_some();
+            let is_free = !is_edited && !is_busy();
             if is_free && primary && ev.key() == "Enter" {
                 cx.prevent_default();
                 cx.stop_propagation();
                 list.add_here();
             }
         }),
-    };
-    (commands(list.frame, || false, move |command| untrack(|| list.run(command))), add)
+    }
 }
 
 impl List {
-    fn run(self, command: Command<'_>) -> Outcome {
+    pub(in crate::components::collection) fn run(self, command: Command<'_>) -> Outcome {
         let table = self.frame.table;
         let is_record = self.stop.with(Option::is_none);
         let outcome = match command {
@@ -67,6 +74,7 @@ impl List {
                 }
                 table.run(command)
             }
+            Command::Raise | Command::Lower | Command::Indent | Command::Outdent if is_record => table.run(command),
             Command::Collapse | Command::Undo | Command::Redo => table.run(command),
             _ => Outcome::Ignored,
         };
@@ -77,21 +85,21 @@ impl List {
     }
 
     fn step(self, step: CursorStep) -> Outcome {
-        let lines = self.frame.table.lines() + usize::from(self.end.get().line.is_some());
-        let Some(last) = lines.checked_sub(1) else {
+        let has_end = self.end.get().line.is_some();
+        let Some((first, last)) = self.part.with(|part| part.ends(has_end)) else {
             return Outcome::Ignored;
         };
         self.go_to(match (step, self.cursor.get()) {
             (CursorStep::Bottom | CursorStep::Last, _) => last,
-            (CursorStep::Up(by), Some(line)) => line.saturating_sub(by),
+            (CursorStep::Up(by), Some(line)) => line.saturating_sub(by).max(first),
             (CursorStep::Down(by), Some(line)) => line.saturating_add(by).min(last),
-            _ => 0,
+            _ => first,
         });
         Outcome::Done
     }
 
     /// Goes to a line, whatever is in it.
-    pub(super) fn go_to(self, line: usize) {
+    pub(in crate::components::collection) fn go_to(self, line: usize) {
         let table = self.frame.table;
         let found = table.line(line, |shown, found| match found {
             Line::Heading { .. } => Err(shown.outline.path(shown.view, line)),
@@ -102,7 +110,7 @@ impl List {
                 table.select(CellAt { record: at, field: self.fields.with(|fields| fields.title_at) });
             }
             Some(Err(path)) => self.stop.set(Some(Stop::Heading(path.into()))),
-            None => self.stop.set(self.end.get().line.map(|_| Stop::New)),
+            None => self.stop.set(self.end.get().line.map(|_| Stop::New(self.group()))),
         }
         self.reveal(line);
     }
@@ -126,7 +134,7 @@ impl List {
     fn open(self) -> Outcome {
         let table = self.frame.table;
         match self.stop.get() {
-            Some(Stop::New) => self.add(&[]),
+            Some(Stop::New(group)) => self.add(group.as_deref().unwrap_or_default()),
             Some(Stop::Heading(path)) => {
                 let is_open = table.read(|shown| shown.outline.is_open(&path));
                 self.set_open(&path, is_open == Some(false));
@@ -191,6 +199,9 @@ impl List {
 
     /// Adds a record to the group people are in.
     fn add_here(self) {
+        if let Some(Stop::New(Some(group))) = untrack(|| self.stop.get()) {
+            return self.add(&group);
+        }
         let line = untrack(|| self.cursor.get());
         self.name_new(|table| table.add_near(line));
     }

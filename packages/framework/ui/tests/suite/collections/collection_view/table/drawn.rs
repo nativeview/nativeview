@@ -53,7 +53,7 @@ struct Drawn {
 impl Drawn {
     fn pixels(&self) -> PixelBuffer {
         let mut pixels = PixelBuffer::new(self.size.0 * SCALE as u32, self.size.1 * SCALE as u32);
-        let (screen, store) = (self.screen(), self.sheet.surface.store());
+        let (screen, store) = (self.sheet.skia(), self.sheet.surface.store());
         screen.rasterize_with_store(store, &mut pixels, ColorRgba::WHITE);
         pixels
     }
@@ -61,7 +61,7 @@ impl Drawn {
     /// Where a cell is. Its place from above follows from its line: the layout does not know how far the frozen cells
     /// are moved.
     fn cell(&self, line: usize, column: usize) -> LayoutRect {
-        let rect = self.rect(&format!("deals-cell-{line}-{column}"));
+        let rect = self.sheet.rect(&format!("deals-cell-{line}-{column}"));
         LayoutRect { y: y_of(line) - ROW / 2.0, ..rect }
     }
 
@@ -77,14 +77,6 @@ impl Drawn {
         let beside = |x: f32| thickness(&pixels, color, around(x).filter(|x| (0.0..size).contains(x)).map(|x| (x, y)));
         let above = |y: f32| thickness(&pixels, color, around(y).map(|y| (x, y)));
         [beside(left), beside(right), above(top), above(bottom)]
-    }
-
-    fn rect(&self, id: &str) -> LayoutRect {
-        self.screen().layout_of(self.sheet.node(id)).expect("everything on the screen has a place")
-    }
-
-    fn screen(&self) -> &SkiaBackend {
-        self.sheet.screen.as_ref().expect("the sheet is drawn")
     }
 }
 
@@ -131,7 +123,7 @@ fn lines_and_columns_begin_at_whole_pixels() {
         let shot = Shot { theme: Theme::LIGHT.with_text_scale(scale), ..Shot::default() };
         let drawn = shot.of(seeing(&["title", "stage", "amount", "closes"]));
         for column in 0..4 {
-            let LayoutRect { x, width, height, .. } = drawn.rect(&format!("deals-cell-1-{column}"));
+            let LayoutRect { x, width, height, .. } = drawn.sheet.rect(&format!("deals-cell-1-{column}"));
             assert!([x, width, height].iter().all(|size| size.fract() == 0.0), "{x} {width} {height} at {scale}");
         }
     }
@@ -202,8 +194,8 @@ fn a_line_shows_that_columns_are_hidden() {
 fn the_footer_begins_where_the_table_begins() {
     for is_rtl in [false, true] {
         let drawn = Shot { is_rtl, ..Shot::default() }.of(seeing(&["title", "amount"]));
-        let (footer, cell) = (drawn.rect("deals-footer"), drawn.cell(0, 0));
-        let count = drawn.rect("deals-count");
+        let (footer, cell) = (drawn.sheet.rect("deals-footer"), drawn.cell(0, 0));
+        let count = drawn.sheet.rect("deals-count");
         let from_the_side = |x: f32, width: f32| if is_rtl { footer.x + footer.width - x - width } else { x - footer.x };
         assert!(from_the_side(cell.x, cell.width) < 1.0, "rtl {is_rtl}");
         assert!(from_the_side(count.x, count.width) < 20.0, "rtl {is_rtl}: {count:?}");

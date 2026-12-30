@@ -53,7 +53,7 @@ pub fn CollectionDemo() -> impl View {
                 let theme = use_theme();
                 TypedStyle::new()
                     .width_pct(100.0)
-                    .height_px(440.0)
+                    .height_px(480.0)
                     .radius(theme.radius.md)
                     .border(1.0, theme.border.default)
                     .overflow_clip()

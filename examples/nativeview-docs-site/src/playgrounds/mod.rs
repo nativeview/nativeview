@@ -172,7 +172,7 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
     );
 
     reg.register_split(
-        PlaygroundMeta::new("collection-view", "Orders as a table or list", collection_source())
+        PlaygroundMeta::new("collection-view", "Orders as a table, list, or board", collection_source())
             .with_description(
                 "Orders grouped by status. Edit a cell, sort by a header, select a range, or make the page narrow to get a list.",
             )

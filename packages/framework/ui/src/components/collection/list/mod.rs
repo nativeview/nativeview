@@ -5,6 +5,7 @@
 //! only has those that are on the screen. The headings of groups stay at the top while their records scroll. Below the
 //! records comes a line that adds one.
 
+mod card;
 mod fields;
 mod heading;
 mod keys;
@@ -32,9 +33,14 @@ use nativeview_virtual_list::{
 };
 
 use self::fields::Fields;
+pub(super) use self::card::{SIDE as CARD_SIDE, content as card_content};
+pub(super) use self::keys::adds;
+pub(super) use self::lines::{Part, Seen};
 use self::lines::{End, Heading, Item, Taken};
+use super::board::Cards;
 use super::edges::{self, Edges};
 use super::footer::footer;
+use super::group::Path;
 use super::{CollectionFrame, LIST_BELOW, parts};
 use crate::components::control_chrome::use_is_rtl;
 use crate::components::interactive::InteractionProps;
@@ -44,27 +50,59 @@ use crate::theme::use_theme;
 /// Room at both ends of a line.
 const SIDE: f32 = 18.0;
 
-/// The values on the way to a group.
-type Path = Rc<[EntityValue]>;
-
 /// Shows a collection as a list. A layout of an app can have it as a part.
 pub fn layout(frame: CollectionFrame) -> impl View {
     let frame = frame.for_list();
-    List::new(frame).view()
+    let node = use_node_ref();
+    let shared = Shared::new(edges::follow(frame, node));
+    List::new(frame, Memo::new(move || Part::all(frame)), shared, None, Seen::default()).view(node)
+}
+
+/// What the lists next to each other in a board share: people are in one of them.
+#[derive(Clone, Copy)]
+pub(super) struct Shared {
+    /// Where the keys go from, if that is no record.
+    pub(super) stop: LocalSignal<Option<Stop>>,
+    /// Whether people use the keyboard, so that they have to see where they are.
+    pub(super) has_ring: LocalSignal<bool>,
+    /// The line that was pulled aside last.
+    pulled: LocalSignal<Option<SwipeReveal>>,
+    /// A record is aside. Until it is back, all others do nothing else than to bring it there.
+    is_aside: Memo<bool>,
+    /// What the system covers.
+    pub(super) edges: Memo<Edges>,
+}
+
+impl Shared {
+    pub(super) fn new(edges: Memo<Edges>) -> Self {
+        let pulled = LocalSignal::new(None::<SwipeReveal>);
+        Self {
+            edges,
+            stop: LocalSignal::new(None),
+            has_ring: LocalSignal::new(false),
+            pulled,
+            is_aside: Memo::new(move || pulled.get().is_some_and(|swipe| swipe.pulled() > 0.0)),
+        }
+    }
 }
 
 /// What the parts of a list share.
 #[derive(Clone, Copy)]
-struct List {
+pub(super) struct List {
     frame: CollectionFrame,
-    node: NodeRef,
+    /// The records are cards on a board.
+    cards: Option<Cards>,
     scroller: VirtualListController,
     fields: Memo<Fields>,
+    /// The lines that it shows.
+    part: Memo<Part>,
     end: Memo<End>,
     /// Counts up when the table shows other lines.
     others: Memo<u64>,
     /// What the scroller knows of them.
     taken: StoredValue<Taken>,
+    /// Where people were in this list when it was on the screen before.
+    seen: Seen,
     /// Counts up when the scroller has the lines that the table shows. What is in the lines follows this and not the
     /// table: else a line would show the next record for a moment, before it moves on.
     shown: LocalSignal<u64>,
@@ -89,41 +127,47 @@ struct List {
 
 /// A line that is no record.
 #[derive(Clone, PartialEq)]
-enum Stop {
+pub(super) enum Stop {
     Heading(Path),
-    /// The one that adds a record.
-    New,
+    /// The one that adds a record to this group, or to a list without groups.
+    New(Option<Path>),
 }
 
 impl List {
-    fn new(frame: CollectionFrame) -> Self {
-        let node = use_node_ref();
-        let edges = edges::follow(frame, node);
-        let end = Memo::new(move || End::now(frame, edges.get().room));
-        let (stop, shown) = (LocalSignal::new(None), LocalSignal::new(0));
+    pub(super) fn new(
+        frame: CollectionFrame,
+        part: Memo<Part>,
+        shared: Shared,
+        cards: Option<Cards>,
+        seen: Seen,
+    ) -> Self {
+        let Shared { stop, has_ring, pulled, is_aside, edges } = shared;
+        let end = Memo::new(move || part.with(|part| End::now(frame, part, edges.get().room)));
+        let shown = LocalSignal::new(0);
         let width = LocalSignal::new(0.0_f32);
         let others = lines::others(frame);
-        let pulled = LocalSignal::new(None::<SwipeReveal>);
-        let taken = Taken::now(frame, others, end);
+        let taken = Taken::now(frame, others, part, end);
         Self {
             frame,
-            node,
-            scroller: lines::scroller(&taken),
+            cards,
+            seen,
+            scroller: lines::scroller(&taken, if cards.is_some() { card::HEIGHT } else { lines::HEIGHT }, seen),
             fields: Memo::new(move || Fields::of(frame)),
+            part,
             end,
             others,
-            headings: LocalSignal::new(Heading::all(frame)),
+            headings: LocalSignal::new(untrack(|| part.with(|part| Heading::all(frame, part)))),
             taken: StoredValue::new(taken),
             shown,
             stop,
             cursor: Memo::new(move || {
                 shown.get();
-                lines::cursor(frame, stop, end)
+                lines::cursor(frame, stop, part, end)
             }),
-            has_ring: LocalSignal::new(false),
+            has_ring,
             has_shift: StoredValue::new(false),
             pulled,
-            is_aside: Memo::new(move || pulled.get().is_some_and(|swipe| swipe.pulled() > 0.0)),
+            is_aside,
             edges,
             is_rtl: Memo::new(|| use_is_rtl(None)),
             width,
@@ -131,12 +175,12 @@ impl List {
         }
     }
 
-    fn view(self) -> impl View {
+    fn view(self, node: NodeRef) -> impl View {
         let frame = self.frame;
         self.follow();
         let is_empty = Memo::new(move || frame.table.lines() == 0);
         Node::new()
-            .node_ref(self.node)
+            .node_ref(node)
             .test_id(frame.id(format_args!("list")))
             .style(move || {
                 let theme = use_theme();
@@ -175,11 +219,32 @@ impl List {
             )
     }
 
+    /// The cards of a stage. What is around them has the keys.
+    pub(super) fn stage(self, cards: Cards) -> impl View {
+        self.follow();
+        self.follow_cards(cards);
+        self.lines()
+    }
+
+    /// The line of the table that the keys go from.
+    pub(super) fn cursor(self) -> Option<usize> {
+        self.cursor.get()
+    }
+
+    /// Whether the last line adds a record.
+    pub(super) fn has_end(self) -> bool {
+        self.end.get().line.is_some()
+    }
+
+    pub(super) const fn scroller(self) -> VirtualListController {
+        self.scroller
+    }
+
     fn lines(self) -> impl View {
         let headings = Memo::new(move || {
             self.headings.with(|headings| {
                 let specs = headings.iter().map(|heading| StickySpec {
-                    index: heading.line,
+                    index: self.place_of(heading.line),
                     level: u16::try_from(heading.depth).unwrap_or(u16::MAX),
                 });
                 specs.collect::<Vec<_>>()
@@ -198,24 +263,24 @@ impl List {
             .child(
                 VirtualList::builder()
                     .controller(self.scroller)
-                    .test_id(self.frame.id(format_args!("grid")))
+                    .test_id(move || Some(self.id_of("grid", "grid")))
                     .aria(AriaConfig::new().set_semantics(false))
                     .keyboard_navigation(false)
-                    .get_key(move |line: usize| self.key(line))
-                    .get_item_type(move |line: usize| ItemType(match self.item(line) {
+                    .get_key(move |place: usize| self.key(self.line_at(place)))
+                    .get_item_type(move |place: usize| ItemType(match self.item(self.line_at(place)) {
                         Some(Item::Record(_)) => 0,
                         Some(Item::Heading(..)) => 1,
                         _ => 2,
                     }))
                     .sticky_headers(move || Some(headings.get().into()))
                     .render_sticky_header(move |pinned: StickyHeaderPlacement| {
-                        match untrack(|| self.item(pinned.index)) {
+                        match untrack(|| self.item(self.line_at(pinned.index))) {
                             Some(Item::Heading(_, path)) => heading::heading(self, path, None).into_any_view(),
                             _ => ().into_any_view(),
                         }
                     })
                     .render_recycled_item(move |slot: RecycledSlot| self.line(slot).into_any_view())
-                    .with(self.stop_for_keys())
+                    .with(if self.cards.is_none() { self.stop_for_keys() } else { ModifierList::new() })
                     .nv_style(move || {
                         let theme = use_theme();
                         // The ring is around the line that the keys go from. Without one it is around the list.
@@ -244,7 +309,7 @@ impl List {
             .key_shortcuts(move || Some(if use_is_apple_platform() { "Meta+Enter Space Delete" } else { "Control+Enter Space Delete" }))
             .active_descendant(move || {
                 let line = self.cursor.get().filter(|_| frame.table.editing().is_none())?;
-                self.scroller.visible_range().get().contains(&line).then(|| self.id(line))
+                self.scroller.visible_range().get().contains(&self.place_of(line)).then(|| self.id(line))
             });
         ModifierList::new()
             .with(aria)
@@ -258,7 +323,7 @@ impl List {
                         self.has_ring.set(true);
                         // Without a line, the keys would have nowhere to start.
                         if untrack(|| self.cursor.get()).is_none() {
-                            untrack(|| self.go_to(0));
+                            untrack(|| self.go_to(self.line_at(0)));
                         }
                     }
                 }),
@@ -271,19 +336,28 @@ impl List {
 
     /// A place in the scroller. Its content is made again when another record comes to it.
     fn line(self, slot: RecycledSlot) -> impl View {
-        let line = Memo::new(move || slot.index.get());
+        let line = Memo::new(move || {
+            self.shown.get();
+            self.line_at(slot.index.get())
+        });
         let last = StoredValue::new(None);
         let item = Memo::new(move || {
-            let now = if slot.active.get() { self.item(line.get()) } else { None };
+            let is_active = slot.active.get();
+            let now = if is_active { self.item(line.get()) } else { None };
+            // The card in the hand is there also when it is scrolled away: it hears where the pointer is.
+            let is_held = !is_active && self.cards.is_some_and(|cards| cards.drag.kept() == Some(slot.key.get()));
             last.with_mut(|last| {
-                if !self.is_renamed(last.as_ref(), now.as_ref()) {
+                if !is_held && !self.is_renamed(last.as_ref(), now.as_ref()) {
                     *last = now;
                 }
                 last.clone()
             })
         });
         KeyedRemount::new(move || item.get(), move |item: &Option<Item>| match item {
-            Some(Item::Record(record)) => record::record(self, record.clone(), line).into_any_view(),
+            Some(Item::Record(record)) => match self.cards {
+                Some(cards) => card::card(self, cards, record.clone(), line).into_any_view(),
+                None => record::record(self, record.clone(), line).into_any_view(),
+            },
             Some(Item::Heading(_, path)) => heading::heading(self, path.clone(), Some(line)).into_any_view(),
             Some(Item::End) => record::end(self).into_any_view(),
             None => ().into_any_view(),
@@ -303,11 +377,29 @@ impl List {
     }
 
     /// What a line is called in tests, and for screen readers.
-    fn id(self, line: usize) -> String {
+    pub(super) fn id(self, line: usize) -> String {
         if self.end.get().line == Some(line) {
-            return self.frame.id(format_args!("add"));
+            return self.end_id();
         }
         self.frame.id(format_args!("line-{line}"))
+    }
+
+    /// What the line that adds a record is called there.
+    fn end_id(self) -> String {
+        self.id_of("add", "new")
+    }
+
+    /// What a part of the list is called there. If the list shows one group, it has the number of its heading.
+    fn id_of(self, whole: &str, of_group: &str) -> String {
+        match self.group().and_then(|group| lines::line_of(self.frame, &group)) {
+            Some(line) => self.frame.id(format_args!("{of_group}-{line}")),
+            None => self.frame.id(format_args!("{whole}")),
+        }
+    }
+
+    /// The group that all lines are in, if the list shows one.
+    fn group(self) -> Option<Path> {
+        self.part.with(|part| part.group.clone())
     }
 
     /// Selects the record that people tap, and opens it.
@@ -323,7 +415,7 @@ impl List {
     }
 
     /// Opens or closes a group. The keys go on from its heading, which stays on the screen.
-    fn set_open(self, path: &Path, open: bool) {
+    pub(super) fn set_open(self, path: &Path, open: bool) {
         self.frame.table.set_open(path, open);
         self.stop.set(Some(Stop::Heading(Rc::clone(path))));
         if let Some(line) = lines::line_of(self.frame, path) {
@@ -332,12 +424,12 @@ impl List {
     }
 
     /// Adds a record to a group, or to a list without groups, and lets people name it.
-    fn add(self, path: &[EntityValue]) {
+    pub(super) fn add(self, path: &[EntityValue]) {
         self.name_new(|table| table.add_record(path));
     }
 
     /// Lets people name the record that `add` makes.
-    fn name_new(self, add: impl FnOnce(UseTable) -> Option<EntityId>) {
+    pub(super) fn name_new(self, add: impl FnOnce(UseTable) -> Option<EntityId>) {
         let table = self.frame.table;
         self.put_back();
         let Some(record) = add(table) else {

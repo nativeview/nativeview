@@ -424,8 +424,39 @@ pub fn StatusStrip(
         .child(detail_readout)
 }
 
-/// Semantic color tone for [`Sparkline`], unified onto [`crate::components::stage_board::StageTone`].
-pub type SparklineTone = crate::components::stage_board::StageTone;
+/// What the color of a [`Sparkline`] says about its values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SparklineTone {
+    /// Nothing in particular.
+    #[default]
+    Neutral,
+    /// They are what people look at now.
+    Accent,
+    /// They are good.
+    Success,
+    /// They need attention.
+    Warning,
+    /// They are bad.
+    Danger,
+    /// They are for information.
+    Info,
+}
+
+impl SparklineTone {
+    /// The color of the bars. It stands out from the surface as much as WCAG 1.4.11 asks for.
+    #[must_use]
+    pub const fn fill_color(self, theme: &Theme) -> ColorRgba {
+        let tone = match self {
+            Self::Neutral => return theme.border.strong,
+            Self::Accent => theme.status.accent,
+            Self::Success => theme.status.success,
+            Self::Warning => theme.status.warning,
+            Self::Danger => theme.status.danger,
+            Self::Info => theme.status.info,
+        };
+        tone.text
+    }
+}
 
 /// Normalizes raw `f32` series values into `[0.0, 1.0]` bar heights, sanitizing non-finite values
 /// (`NaN`/`Infinity`) to `0.0`.

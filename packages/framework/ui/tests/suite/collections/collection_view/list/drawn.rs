@@ -2,7 +2,7 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::PixelBuffer;
-use nativeview_engine::{LayoutRect, StoreBackend};
+use nativeview_engine::LayoutRect;
 use nativeview_tables::tables::TextContent;
 use nativeview_ui::theme::Theme;
 
@@ -15,14 +15,6 @@ fn drawn(width: f32, theme: Theme, locale: &str, schema: Schema, spec: ViewSpec)
 }
 
 impl Phone {
-    fn rect(&self, id: &str) -> LayoutRect {
-        self.rect_of(self.node(id))
-    }
-
-    fn rect_of(&self, node: NodeId) -> LayoutRect {
-        self.screen.as_ref().expect("a screen").layout_of(node).expect("a place on it")
-    }
-
     /// Where a text in a line is.
     fn text_rect(&self, line: usize, text: &str) -> LayoutRect {
         let store = self.surface.store();

@@ -359,11 +359,11 @@ Pass a custom `trigger` view to `Popover` or a dropdown menu while keeping its l
 
 Enable `gliding` and `hover_glide` on a tab list to share the same anchor-glide indicator on horizontal or vertical tab bars.
 
-## Table and list views
+## Table, list, and board views
 
-`CollectionView` shows the records of a store and lets people work on them. Describe the fields once. Each type brings its own cell, editor, sort order, and grouping. A wide view is a table, and a narrow one is a list with a tap target for every record. Set `layout.kind` on the view to table or list to choose one yourself. You need the `collections` feature of `nativeview-ui`.
+`CollectionView` shows the records of a store and lets people work on them. Describe the fields once. Each type brings its own cell, editor, sort order, and grouping. A wide view is a table, and a narrow one is a list with a tap target for every record. You need the `collections` feature of `nativeview-ui`.
 
-<LiveDemo id="collection-view" hydrate="interaction" height={480} />
+<LiveDemo id="collection-view" hydrate="interaction" height={520} />
 
 <LangOnly lang="rust">
 
@@ -381,9 +381,20 @@ What people see and what they can do are separate. A `ViewSpec` holds fields, fi
 
 </LangOnly>
 
+Set `layout.kind` on the view to table, list, or board to choose the layout yourself, or let people choose it:
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/collection.rs region=collection_layouts
+```
+
+</LangOnly>
+
+A board has a stage for every group, with the records as cards, the number of cards, and their totals. Group by a choice to get a stage for every option, also for those without records. Dragging a card to another stage changes that field of the record. So does the menu of the card, which people also reach with the keyboard and a screen reader. A view that is grouped by a second field keeps those groups inside every stage. Add a field of type `Rank` and leave `sort` empty to let people put cards in an order of their own. On a narrow screen, one stage is visible at a time. The names of all stages stand above it, and people can drop a card on a name.
+
 | To change | Use |
 |---|---|
-| Row height, grid lines, and the footer | `look` with a `CollectionLook` |
+| Row height, grid lines, the footer, and boxes around stages | `look` with a `CollectionLook` |
 | The text, width, cell, or editor of one field | `columns` with a `Column` |
 | What happens when a record is opened | `on_open` |
 | What stands in an empty collection | `empty` |
@@ -400,6 +411,18 @@ These keys work in the table:
 | Ctrl or Command with C, X, V, D, or Z | Copy, cut, paste, fill down, or undo |
 | Space | Check a checkbox, or open the record |
 | Alt with Left or Right | Close or open a group or a record with others below it |
+| Alt and Shift with Up or Down | Move the selected records up or down, if people set the order |
+
+And these on the board:
+
+| Keys | What they do |
+|---|---|
+| Up, Down | Go to another card of the stage, or to its heading. With Shift, select on the way |
+| Left, Right, Home, End | Go to another stage |
+| Enter | Open the card, or hide or show the stage |
+| Alt with Down | Open the menu of the card or the stage |
+| Alt and Shift with an arrow key | Move the selected cards to the next stage, or up and down |
+| Ctrl or Command with Enter | Add a card to the stage |
 
 ## Build a production data table
 

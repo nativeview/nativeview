@@ -75,7 +75,6 @@ pub fn register_dev_components() {
     crate::Avatar::__nv_register_dev_component();
     crate::AvatarGroup::__nv_register_dev_component();
     crate::SegmentedControl::__nv_register_dev_component();
-    crate::StageBoard::__nv_register_dev_component();
     crate::StatusStrip::__nv_register_dev_component();
     crate::Sparkline::__nv_register_dev_component();
     crate::TableHeaderCell::__nv_register_dev_component();

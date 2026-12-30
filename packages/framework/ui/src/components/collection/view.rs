@@ -1,4 +1,4 @@
-//! [`CollectionView`]: the records of a collection as a table, a list, or in a way of the app.
+//! [`CollectionView`]: the records of a collection as a table, a list, a board, or in a way of the app.
 
 use nativeview_collection_view::prelude::UseTable;
 use nativeview_query::EntityId;
@@ -10,15 +10,15 @@ use nativeview_view::{
 };
 
 use crate::components::collection::{
-    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, list, table,
+    CollectionFrame, CollectionLayout, CollectionLook, CollectionParts, Column, LIST_BELOW, Phrases, board, list, table,
 };
 use crate::parts::{use_instance_id, use_is_rtl};
 
-/// The records of a collection as a table or a list, in which people find, change, sort and group them.
+/// The records of a collection as a table, a list or a board, in which people find, change, sort and group them.
 ///
 /// `table` holds everything that people do, and [`ViewSpec`](nativeview_collection_view::prelude::ViewSpec) what is
-/// shown. Its `layout.kind` is `"table"`, `"list"` or the name of one of the `layouts`. With any other name, or none, a
-/// wide collection is a table and a narrow one a list.
+/// shown. Its `layout.kind` is `"table"`, `"list"`, `"board"` or the name of one of the `layouts`. With any other name, or
+/// none, a wide collection is a table and a narrow one a list. The stages of a board are the outermost groups of the view.
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn CollectionView(
@@ -27,7 +27,7 @@ pub fn CollectionView(
     /// How fields are shown, where that should not follow from their type.
     #[prop(default)]
     columns: Vec<Column>,
-    /// Layouts of the app, besides the table and the list.
+    /// Layouts of the app, besides the table, the list and the board.
     #[prop(default)]
     layouts: Vec<CollectionLayout>,
     /// Lines, height of the records, and the footer.
@@ -78,6 +78,7 @@ pub fn CollectionView(
         match kind.as_str() {
             "list" => Kind::List,
             "table" => Kind::Table,
+            "board" => Kind::Board,
             _ if (1.0..LIST_BELOW).contains(&width.get()) => Kind::List,
             _ => Kind::Table,
         }
@@ -101,6 +102,7 @@ pub fn CollectionView(
             move |kind: &Kind| match kind {
                 Kind::Table => table::layout(frame).into_any_view(),
                 Kind::List => list::layout(frame).into_any_view(),
+                Kind::Board => board::layout(frame).into_any_view(),
                 Kind::Own(own) => layouts.with(|layouts| layouts[*own].clone()).render(frame),
             },
         ))
@@ -110,6 +112,7 @@ pub fn CollectionView(
 enum Kind {
     Table,
     List,
+    Board,
     /// The one of the app at this place.
     Own(usize),
 }

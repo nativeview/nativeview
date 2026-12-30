@@ -1,4 +1,5 @@
-//! The deals of a small company in a [`CollectionView`]: as a table or a list, grouped, and with parts below a deal.
+//! The deals of a small company in a [`CollectionView`]: as a table, a list or a board, grouped, and with parts below a
+//! deal.
 
 use std::rc::Rc;
 
@@ -56,6 +57,8 @@ fn deals() -> Result<Schema, SchemaError> {
         Field::new("tags", FieldType::choices(TAGS)).named("Tags"),
         Field::new("signed", FieldType::Checkbox).named("Signed"),
         Field::new("parent", FieldType::reference("deals")).named("Part of"),
+        // Where people have put a deal among others.
+        Field::new("place", FieldType::Rank),
     ])
 }
 
@@ -129,7 +132,7 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
     let (can_edit, look) = (LocalSignal::new(true), LocalSignal::new(CollectionLook::default()));
     let opened = LocalSignal::new(None::<EntityId>);
     let table = use_deals(spec, can_edit)?;
-    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List")];
+    let layouts = [("", "Automatic"), ("table", "Table"), ("list", "List"), ("board", "Board")];
     let heights = [("compact", "Compact"), ("medium", "Medium"), ("roomy", "Roomy")];
     let euros = Column::new("amount").format(|value| match value {
         EntityValue::Float(amount) => format!("€{}", grouped(*amount)),
@@ -145,7 +148,7 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
                     options: layouts.map(|(id, name)| ListOption::new(id, name)).to_vec(),
                     value: move || Some(spec.with(|spec| spec.layout.kind.clone())),
                     accessibility_label: "Layout",
-                    nv_style: TypedStyle::new().width_px(264.0).max_width_pct(100.0),
+                    nv_style: TypedStyle::new().width_px(340.0).max_width_pct(100.0),
                     test_id: "ks-deals-layout",
                     on_change: move |kind: String| spec.with_mut(|spec| spec.layout = Layout { kind, ..spec.layout.clone() }),
                 )
@@ -188,6 +191,12 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
                     }),
                 )
                 Switch(
+                    label: "Boxes around stages",
+                    test_id: "ks-deals-boxes",
+                    checked: move || look.get().has_boxes,
+                    on_change: move |is_on: bool| look.with_mut(|look| look.has_boxes = is_on),
+                )
+                Switch(
                     label: "Can be edited",
                     test_id: "ks-deals-edit",
                     checked: move || can_edit.get(),
@@ -214,7 +223,7 @@ pub(super) fn CollectionDemo() -> Result<impl View, SchemaError> {
                         EntityValue::Text(title) => title,
                         _ => "a deal without a name".to_owned(),
                     }),
-                    None => "Open a deal with the arrow in its line, or with a tap in the list.".to_owned(),
+                    None => "Open a deal with the arrow in its line, or with a tap in the list or on a card.".to_owned(),
                 },
                 test_id: "ks-deals-opened",
                 style: caption_muted_style,

@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Collections: The Board
+
+- **`CollectionView`** has a third layout, `layout.kind = "board"`: the groups of a view as stages next to each other, with their records as cards. It has the fields, groups, editors, rules and texts of the list.
+  - **Drag**: a card goes to another stage with the mouse or after a finger has held it for a moment, and all selected cards go with it. Where people set the order (a `Rank` field and no `sort`), it goes between two others. Stages scroll while a card is held at their ends. Every drop is one step for undo.
+  - **Without dragging**: the menu of a card opens it, moves it up, down or to a stage, and deletes it. The arrow keys go from card to card and from stage to stage, and with Alt and Shift they take the selected cards with them. Screen readers get a tree of stages and cards, and hear where a card is during a drag.
+  - **Hidden stages** wait at the end with their number of cards and their total. A card can be dropped on them.
+  - **On a narrow screen** there is one stage at a time with the names of all above it. People swipe, and drop a card on a name.
+  - Only the cards have a surface. `CollectionLook::has_boxes` puts boxes around the stages.
+- **`nativeview-collection-view`**: `UseTable::place` moves records to another place of the view, checks the rules for all fields that this changes, and `can_place` says so beforehand. `raise` and `lower` move the selected records up and down with Alt+Shift+Up and Down, in the table and the list too.
+- **`nativeview-collection`**: `Outline::lanes` for layouts that show groups as pieces, and a `Place` can name an outer group: a record that goes there keeps its inner groups.
+- **`nativeview_primitives::dnd`**: `Draggable` and `Droppable` are modifiers for nodes that have roles and keys of their own. `Sortable`, `Container` and `Handle` are made of them. A disabled item can no longer be picked up.
+- **`VirtualListController::keep`**: the item in the hand stays mounted while it is scrolled away.
+- **`StageBoard` is gone.** `CollectionView` takes its place, and `SparklineTone` is a type of its own.
+
 ## Collections — Three Reviews of the Table and the List
 
 - **`nativeview-collection`**: several records can go a level down or up, or to another place, as one step: they are planned together, so indenting three siblings no longer puts one below the other, and records of several groups each stay in theirs. A change of columns or layout does not read the records again.

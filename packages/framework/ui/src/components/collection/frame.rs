@@ -14,10 +14,10 @@ use super::{CellContext, CollectionLook, Column, Phrase, Phrases, cell};
 use crate::components::interactive::InteractionProps;
 use crate::theme::Theme;
 
-/// A way of an app to show a collection, besides the table and the list.
+/// A way of an app to show a collection, besides the table, the list and the board.
 ///
-/// A view shows it if its `layout.kind` is the name of the layout. One that is called `"table"` or `"list"` takes the
-/// place of that one.
+/// A view shows it if its `layout.kind` is the name of the layout. One that is called `"table"`, `"list"` or `"board"`
+/// takes the place of that one.
 ///
 /// ```rust
 /// use nativeview_ui::prelude::*;
@@ -89,7 +89,7 @@ pub struct CollectionFrame {
     pub(crate) empty: Option<Callback<(), AnyView>>,
     /// The language and the names that values are written with.
     pub(crate) words: cell::Words,
-    /// Whether this is the list, where texts are larger.
+    /// Whether this is a list or a board, where texts are larger.
     is_list: bool,
     /// Counts how often an editor gave the focus back.
     focus: LocalSignal<u32>,
@@ -133,12 +133,12 @@ impl CollectionFrame {
         frame
     }
 
-    /// The same with texts as large as a list has them.
+    /// The same with texts as large as a list or a board has them.
     pub(crate) const fn for_list(self) -> Self {
         Self { is_list: true, ..self }
     }
 
-    /// Whether this is the list.
+    /// Whether this is a list or a board.
     pub(crate) const fn is_list(self) -> bool {
         self.is_list
     }
