@@ -8,6 +8,8 @@ use nativeview_reactive::{try_use_context, untrack, LocalSignal, Memo, ScopeId};
 use crate::route::{Routable, RoutePresentation};
 use crate::stack::{HistoryMode, NavigationError, RouteEntry};
 
+use super::Navigator;
+
 /// Where [`RouteOps::navigate`] takes a route.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Destination {
@@ -40,6 +42,20 @@ pub(crate) trait RouteOps<R: Routable> {
 /// The entry that stays beside a [`RoutePresentation::Split`] detail: the closest one `below` that is no detail itself.
 pub(crate) fn primary_of<R: Routable>(below: impl Fn(isize) -> Option<RouteEntry<R>>) -> Option<RouteEntry<R>> {
     (1..).map_while(below).find(|entry| entry.route.presentation() != RoutePresentation::Split)
+}
+
+impl<R: Routable> Navigator<R> {
+    /// Returns the route that stays beside the active one, or comes back beside the next, if the active one is a
+    /// [`RoutePresentation::Split`] detail. People who came from outside have none.
+    pub fn primary_route(&self) -> Option<R> {
+        let is_detail = self.current_route().presentation() == RoutePresentation::Split;
+        is_detail.then(|| self.primary_entry()).flatten().map(|entry| entry.route)
+    }
+
+    /// The entry that stays beside the active one if that is a detail, see [`primary_of`].
+    pub(crate) fn primary_entry(&self) -> Option<RouteEntry<R>> {
+        self.with_driver(|d| primary_of(|steps| d.entry_at(-steps)))
+    }
 }
 
 /// The route of type `R` at the current place in the tree.

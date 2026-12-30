@@ -8,9 +8,9 @@
 //! Where there is no room for more, one stage is there at a time. The names of all of them stand above it, and a card
 //! that is held over a name goes there.
 
+mod actions;
 mod keys;
 mod lane;
-mod menu;
 mod names;
 mod tray;
 
@@ -253,7 +253,7 @@ impl Board {
                     .style(move || TypedStyle::new().flex_shrink(0.0).min_height_px(self.edges.get().below)),
             )
             .child(hand::hand(self.cards, self.all))
-            .child(menu::panel(self));
+            .child(actions::panel(self));
         Root::builder().coordinator(self.cards.drag.coord).nv_style(around()).children(board.into_any_view()).build()
     }
 
