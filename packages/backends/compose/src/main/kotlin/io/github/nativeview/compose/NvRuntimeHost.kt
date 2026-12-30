@@ -1,9 +1,81 @@
 package io.github.nativeview.compose
 
+import android.content.ComponentCallbacks2
+import android.content.res.Configuration
+import android.os.Handler
+import android.os.Looper
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import io.github.nativeview.android.NvAndroidFrameScheduler
 import io.github.nativeview.host.*
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import java.util.concurrent.Executor
+
+/**
+ * Remembers and manages a [NvSurfaceController] bound to [source], closing its native runtime
+ * surface automatically when leaving composition.
+ */
+@Composable
+fun rememberNvSurfaceController(
+    source: NvSource,
+    surfaceId: Int = 1,
+    hostFactory: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, ownerThread: Executor) -> NvRuntimeHost)? = null,
+    components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
+): NvSurfaceController {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val hostView = LocalView.current
+    val density = LocalDensity.current.density.let { if (it > 0f) it else 1f }
+    val controller = remember(surfaceId, components, hostFactory) {
+        val metrics = context.resources.displayMetrics
+        val wDp = if (metrics.widthPixels > 0) metrics.widthPixels / density else 412f
+        val hDp = if (metrics.heightPixels > 0) metrics.heightPixels / density else 915f
+        val main = Handler(Looper.getMainLooper())
+        val executor = Executor { main.post(it) }
+        val scheduler = NvAndroidFrameScheduler(main, context).apply { attachFrameRateTarget(hostView) }
+        val host = hostFactory?.invoke(surfaceId, wDp, hDp, density, executor)
+            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, scheduler)
+        NvSurfaceController(host, components).also { it.appearance.sync(context, configuration) }
+    }
+    DisposableEffect(controller) {
+        val appContext = context.applicationContext ?: context
+        var lastFontScale = appContext.resources.configuration.fontScale
+        val callbacks = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                controller.onTrimMemory(level)
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) {
+                val next = newConfig.fontScale
+                if (next.isFinite() && next > 0f && kotlin.math.abs(next - lastFontScale) > 1e-4f) {
+                    lastFontScale = next
+                    controller.onFontScaleChanged(next)
+                }
+            }
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() {
+                controller.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL)
+            }
+        }
+        appContext.registerComponentCallbacks(callbacks)
+        onDispose {
+            appContext.unregisterComponentCallbacks(callbacks)
+            controller.close()
+        }
+    }
+    LaunchedEffect(controller, source) {
+        controller.start(source)
+    }
+    return controller
+}
 
 /** Thin raw callback bridge for `NV_IFACE_HOST = 5` (passthrough to [NativeRuntime.HostCallbackBridge]). */
 typealias NvHostBridge = NativeRuntime.HostCallbackBridge

@@ -64,6 +64,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     private final NvWindowInsetsBridge insetsBridge;
     private final SlotRegistry.Subscription hostBinding;
     private final NvReducedMotionObserver reducedMotionObserver;
+    private final NvWindowAppearance appearance;
     private final KeySend keySend = new KeySend();
     private final NvTapFocus tapFocus = new NvTapFocus();
     private final EventRingReader eventRingReader = new EventRingReader();
@@ -113,8 +114,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         this.backend = backend;
         this.density = RuntimeSurfaceBackend.readDensity(context);
         this.fontScale = RuntimeSurfaceBackend.readFontScale(context);
-        this.lastOrientation = (context != null && context.getResources() != null && context.getResources().getConfiguration() != null)
-                ? context.getResources().getConfiguration().orientation : Configuration.ORIENTATION_UNDEFINED;
+        this.lastOrientation = getResources().getConfiguration().orientation;
         this.renderer = new NvSceneRenderer(context, this, density, components);
         this.textMeasurer.setDensity(density);
         this.textMeasurer.setFontScale(fontScale);
@@ -124,6 +124,8 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         this.back.setPredictiveBackListener(renderer.predictiveBackListener());
         final WindowEvents.Sink hostEvents = (sid, eid, payload) -> { if (!destroyed) backend.pushHostEvent(sid, eid, payload); };
         this.insetsBridge = new NvWindowInsetsBridge(this, density, hostEvents);
+        this.appearance = new NvWindowAppearance(hostEvents, backend::render);
+        appearance.sync(context, getResources().getConfiguration());
         this.reducedMotionObserver = new NvReducedMotionObserver(context, mainHandler, reduced -> {
             if (!destroyed) {
                 renderer.setReducedMotion(reduced);
@@ -140,16 +142,14 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         });
         backend.setTextMeasurer(textMeasurer);
         this.hostBinding = NvComponentSync.bindHost(renderer.components(), backend, hostEvents, getContext(), renderer, textMeasurer, leafMeasureScratch);
-        if (context != null) {
-            final ViewConfiguration vc = ViewConfiguration.get(context);
-            // Android ScrollView/HorizontalScrollView uses integer-truncated `abs(delta) > mTouchSlop`,
-            // while core's ScrollDrag uses float `dist >= touchSlop`. Add 2px so native ScrollViews
-            // always intercept scroll drags on their axis before core's ScrollDrag cancels them.
-            backend.setGestureSettings((vc.getScaledTouchSlop() + 2f) / density, 0f,
-                    ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(),
-                    vc.getScaledMinimumFlingVelocity() / density);
-            reducedMotionObserver.sync();
-        }
+        final ViewConfiguration vc = ViewConfiguration.get(context);
+        // Android ScrollView/HorizontalScrollView uses integer-truncated `abs(delta) > mTouchSlop`,
+        // while core's ScrollDrag uses float `dist >= touchSlop`. Add 2px so native ScrollViews
+        // always intercept scroll drags on their axis before core's ScrollDrag cancels them.
+        backend.setGestureSettings((vc.getScaledTouchSlop() + 2f) / density, 0f,
+                ViewConfiguration.getLongPressTimeout(), ViewConfiguration.getDoubleTapTimeout(),
+                vc.getScaledMinimumFlingVelocity() / density);
+        reducedMotionObserver.sync();
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
         backend.attachFrameRateTarget(this);
     }
@@ -170,9 +170,14 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
 
     /** Loads an app {@code .so} exporting {@code nv_get_interface} and renders its initial frame on success. */
     public int attachApp(String libraryPath, boolean carryState) {
-        if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        final int status = backend.attachApp(libraryPath, carryState);
-        if (status == NvRuntimeAbi.STATUS_OK) backend.render();
+        return destroyed ? NvRuntimeAbi.STATUS_INVALID_ARG : finishStart(backend.attachApp(libraryPath, carryState));
+    }
+
+    private int finishStart(int status) {
+        if (status == NvRuntimeAbi.STATUS_OK) {
+            appearance.sourceStarted();
+            backend.render();
+        }
         return status;
     }
 
@@ -183,9 +188,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
      */
     public int attachAppSymbol(String libraryPath, String symbolName, boolean carryState) {
         if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        final int status = backend.attachAppSymbol(libraryPath, symbolName, carryState);
-        if (status == NvRuntimeAbi.STATUS_OK) backend.render();
-        return status;
+        return finishStart(backend.attachAppSymbol(libraryPath, symbolName, carryState));
     }
 
     /** Detaches any running local app from this surface and clears stale Views and Back hooks. */
@@ -198,10 +201,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
 
     /** Connects to an {@code nv dev --pair} endpoint for live hot reload and renders on success. */
     public int pair(String uri, String token) {
-        if (destroyed) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        final int status = backend.pair(uri, token);
-        if (status == NvRuntimeAbi.STATUS_OK) backend.render();
-        return status;
+        return destroyed ? NvRuntimeAbi.STATUS_INVALID_ARG : finishStart(backend.pair(uri, token));
     }
 
     /** Disconnects any active pairing session and clears stale Views and Back hooks. */
@@ -437,6 +437,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (destroyed) return;
+        final boolean traitsChanged = appearance.sync(getContext(), newConfig);
         final DisplayMetrics metrics = getResources() != null ? getResources().getDisplayMetrics() : null;
         final float nextDensity = (newConfig != null && newConfig.densityDpi > 0)
                 ? (newConfig.densityDpi / (float) DisplayMetrics.DENSITY_DEFAULT)
@@ -468,7 +469,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         final float nextFontScale = (newConfig != null && Float.isFinite(newConfig.fontScale) && newConfig.fontScale > 0f)
                 ? newConfig.fontScale : RuntimeSurfaceBackend.readFontScale(getContext());
         if (Math.abs(nextFontScale - fontScale) > 1e-4f) onFontScaleChanged(nextFontScale);
-        else backend.render();
+        else if (densityChanged || traitsChanged) backend.render();
     }
 
     @Override
@@ -490,6 +491,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (destroyed) return;
+        if (appearance.attach(getContext(), getResources().getConfiguration())) backend.render();
         insetsBridge.attach();
         reducedMotionObserver.register();
         renderer.prealloc().onAttach(this, getContext());
@@ -501,6 +503,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     @Override
     protected void onDetachedFromWindow() {
         renderer.clearRawPointerRelease();
+        appearance.detach();
         insetsBridge.detach();
         reducedMotionObserver.unregister();
         renderer.prealloc().onDetach();
@@ -527,6 +530,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
             backend.setEmittedEventConsumer(null);
         } finally {
             hostBinding.close();
+            appearance.detach();
             insetsBridge.detach();
             reducedMotionObserver.unregister();
             renderer.prealloc().destroy();

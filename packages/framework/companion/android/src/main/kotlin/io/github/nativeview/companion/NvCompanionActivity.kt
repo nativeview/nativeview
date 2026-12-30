@@ -108,7 +108,7 @@ open class NvCompanionActivity : ComponentActivity() {
         val primaryId = modules.surfaceId()
         val primaryScheduler = NvAndroidFrameScheduler(handler, this)
         val primaryHost = createRuntimeHost(primaryId, widthDp, heightDp, density, ownerExecutor, primaryScheduler)
-        val primary = NvSurfaceController(primaryHost, modules.composeRegistry())
+        val primary = NvSurfaceController(primaryHost, modules.composeRegistry(), context = this)
         primaryController = primary
 
         val sheetHost = createRuntimeHost(
@@ -119,7 +119,7 @@ open class NvCompanionActivity : ComponentActivity() {
             ownerExecutor,
             NvAndroidFrameScheduler(handler, this),
         )
-        val sheet = NvSurfaceController(sheetHost, modules.composeRegistry())
+        val sheet = NvSurfaceController(sheetHost, modules.composeRegistry(), context = this)
         devSheetController = sheet
 
         val dataRoot = File(filesDir, "nv_companion").apply { mkdirs() }.absolutePath

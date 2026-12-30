@@ -43,6 +43,14 @@ val hostTests by tasks.registering(JavaExec::class) {
     mainClass.set("io.github.nativeview.host.HostTestMain")
 }
 
+tasks.register<JavaExec>("windowAppearanceJniTest") {
+    description = "Checks Rust appearance propagation with --args='<absolute shell JNI library> <absolute kitchen sink library>'."
+    group = "verification"
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("io.github.nativeview.host.WindowAppearanceJniTest")
+    jvmArgs("-Xcheck:jni")
+}
+
 // `gradle test` / `gradle check` run the suite; the framework-based `Test` task has nothing to run.
 tasks.test {
     enabled = false

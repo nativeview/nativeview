@@ -56,7 +56,7 @@ open class NvHostActivity : ComponentActivity() {
         val l = ActivityLinking.onCreate(this, savedInstanceState, if (initialPair == null) intent else null)
         linking = l
         val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
-        val c = NvSurfaceController(host, services.hosts.composeRegistry())
+        val c = NvSurfaceController(host, services.hosts.composeRegistry(), context = this)
         controller = c
         val initialProps = if (initialPair == null && !l.isLaunchConsumed()) intent?.let(::encodeLaunchProps) else null
         c.start(

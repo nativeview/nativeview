@@ -2,7 +2,6 @@ package io.github.nativeview.android.internal;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
@@ -245,7 +244,7 @@ public final class NvSystemBars {
     public static boolean lightIcons(View view, int colorScheme) {
         if (colorScheme == NvRuntimeAbi.COLOR_SCHEME_DARK) return true;
         if (colorScheme == NvRuntimeAbi.COLOR_SCHEME_LIGHT) return false;
-        return (view.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return NvWindowAppearance.isDark(view.getResources().getConfiguration());
     }
 
     /** Writes the icon appearance to {@code view}'s window; {@code false} when it has none yet. */

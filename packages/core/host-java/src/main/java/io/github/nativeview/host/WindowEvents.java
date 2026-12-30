@@ -1,16 +1,17 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 /**
  * The {@code NV_SERVICE_WINDOW} push events every Java / Kotlin host sends (keyboard insets,
- * safe-area insets, display cutout, host environment), and the host-environment report that follows
+ * safe-area insets, display cutout, appearance, host environment), and the host-environment report that follows
  * a component registry.
  */
 public final class WindowEvents {
     private WindowEvents() {}
 
-    /** Destination of {@code (service, event, payload)} host pushes (e.g. {@code HostIngress::pushHostEvent}). */
+    /** Consumes a borrowed payload synchronously (e.g. {@code HostIngress::pushHostEvent}). */
     @FunctionalInterface
     public interface Sink {
         void push(int serviceId, int eventId, byte[] payload);
@@ -150,6 +151,48 @@ public final class WindowEvents {
         writeLe(out, NvAbi.DISPLAY_CORNER_RADII_OFFSET_CONTINUOUS, continuous ? 1L : 0L, 4);
     }
 
+    /** Publishes only the appearance traits that changed, using the same window ingress as insets. */
+    public static final class AppearancePublisher {
+        private final Sink sink;
+        private final Record scheme = new Record(NvAbi.EVENT_WINDOW_COLOR_SCHEME, NvAbi.WINDOW_COLOR_SCHEME_BYTES);
+        private final Record contrast = new Record(NvAbi.EVENT_WINDOW_HIGH_CONTRAST, NvAbi.WINDOW_HIGH_CONTRAST_BYTES);
+        private boolean started;
+
+        public AppearancePublisher(Sink sink) {
+            this.sink = sink;
+        }
+
+        /** Returns whether the caller needs to flush a frame. Both traits precede the same tick. */
+        public boolean sync(boolean dark, boolean highContrast) {
+            return colorScheme(dark) | contrast(highContrast);
+        }
+
+        public boolean colorScheme(boolean dark) {
+            return scheme.pushWord(sink, dark ? NvRuntimeAbi.COLOR_SCHEME_DARK : NvRuntimeAbi.COLOR_SCHEME_LIGHT);
+        }
+
+        public boolean contrast(boolean highContrast) {
+            return contrast.pushWord(sink, highContrast ? 1 : 0);
+        }
+
+        /** The first source inherits the pre-render seed. Replacements get the current window again. */
+        public void sourceStarted() {
+            if (started) replay();
+            started = true;
+        }
+
+        /** Re-seed a changed app without waiting for another OS notification. */
+        public void replay() {
+            if (scheme.sent) sink.push(NvAbi.SERVICE_WINDOW, scheme.event, scheme.last);
+            if (contrast.sent) sink.push(NvAbi.SERVICE_WINDOW, contrast.event, contrast.last);
+        }
+
+        /** A detached window has no current traits. Sample both again when it reattaches. */
+        public void reset() {
+            scheme.sent = contrast.sent = false;
+        }
+    }
+
     /**
      * Inset pushes to one {@link Sink}. Each writes what the OS reported into its generated ABI
      * record and is skipped when the bytes did not change; the runtime cleans the values and
@@ -236,8 +279,8 @@ public final class WindowEvents {
     /** One window record: the bytes being written and the last ones pushed. */
     private static final class Record {
         final int event;
-        final byte[] next;
-        final byte[] last;
+        byte[] next;
+        byte[] last;
         boolean sent;
 
         Record(int event, int size) {
@@ -246,11 +289,19 @@ public final class WindowEvents {
             last = new byte[size];
         }
 
-        void push(Sink sink) {
-            if (sent && java.util.Arrays.equals(last, next)) return;
-            System.arraycopy(next, 0, last, 0, next.length);
+        boolean pushWord(Sink sink, int value) {
+            writeLe(next, 0, value, next.length);
+            return push(sink);
+        }
+
+        boolean push(Sink sink) {
+            if (sent && java.util.Arrays.equals(last, next)) return false;
+            final byte[] scratch = last;
+            last = next;
+            next = scratch;
             sent = true;
-            sink.push(NvAbi.SERVICE_WINDOW, event, next);
+            sink.push(NvAbi.SERVICE_WINDOW, event, last);
+            return true;
         }
     }
 

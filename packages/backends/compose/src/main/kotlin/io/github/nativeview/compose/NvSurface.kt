@@ -102,6 +102,7 @@ fun NvSurface(
     onEvent: ((NvEmittedEvent) -> Unit)? = null,
     hostBridge: NvHostBridge? = null,
 ) {
+    NvWindowAppearanceEffect(controller)
     val density = LocalDensity.current
     LaunchedEffect(controller, density.fontScale) {
         controller.onFontScaleChanged(density.fontScale)

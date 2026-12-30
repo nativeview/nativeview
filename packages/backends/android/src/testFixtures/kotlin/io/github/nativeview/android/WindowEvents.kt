@@ -1,0 +1,10 @@
+package io.github.nativeview.android
+
+import io.github.nativeview.host.generated.NvAbi
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Reads scalar window pushes recorded by the Views and Compose host doubles. */
+fun List<Triple<Int, Int, ByteArray?>>.windowWords(event: Int): List<Int> =
+    filter { it.first == NvAbi.SERVICE_WINDOW && it.second == event }
+        .map { ByteBuffer.wrap(it.third!!).order(ByteOrder.LITTLE_ENDIAN).int }

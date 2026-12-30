@@ -7,8 +7,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -17,7 +19,22 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.nativeview.android.internal.NvPrivacyScreen
 import io.github.nativeview.android.internal.NvSystemBars
+import io.github.nativeview.android.internal.NvWindowAppearance
 import io.github.nativeview.host.WindowEvents
+
+/** Seed both traits before the text measurer's first render. Configuration changes keep the observer. */
+@Composable
+internal fun NvWindowAppearanceEffect(controller: NvSurfaceController) {
+    val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val appearance = controller.appearance
+    val dark = NvWindowAppearance.isDark(configuration)
+    DisposableEffect(appearance, LocalView.current, context) {
+        appearance.attach(context, configuration)
+        onDispose { appearance.detach() }
+    }
+    SideEffect { appearance.onNightModeChanged(dark) }
+}
 
 /**
  * Styles the hosting window's status and navigation bar icons from the `color_scheme` scene fact

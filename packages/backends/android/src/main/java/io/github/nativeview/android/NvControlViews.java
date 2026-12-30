@@ -11,6 +11,7 @@ import android.view.KeyEvent;
 import android.view.View;
 
 import io.github.nativeview.android.internal.NvViewStyle;
+import io.github.nativeview.android.internal.NvWindowAppearance;
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.SceneSemantics;
 
@@ -47,8 +48,7 @@ public final class NvControlViews {
     /** The node's effective {@code color_scheme}, falling back to the system night mode for {@code AUTO}. */
     public static boolean isDark(SceneReader scene, SceneSemantics.Tables tables, int nodeIndex, Context ctx) {
         final Configuration config = ctx != null && ctx.getResources() != null ? ctx.getResources().getConfiguration() : null;
-        final boolean sysDark = config != null && (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        return SceneSemantics.isDark(scene, tables, nodeIndex, sysDark);
+        return SceneSemantics.isDark(scene, tables, nodeIndex, NvWindowAppearance.isDark(config));
     }
 
     /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */

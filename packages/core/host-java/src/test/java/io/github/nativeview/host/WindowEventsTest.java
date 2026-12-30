@@ -1,6 +1,7 @@
 package io.github.nativeview.host;
 
 import io.github.nativeview.host.generated.NvAbi;
+import io.github.nativeview.host.generated.NvRuntimeAbi;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -12,10 +13,40 @@ final class WindowEventsTest {
 
     static void run(Check c) {
         hostEnvironmentEncoding(c);
+        appearance(c);
         insetEncoding(c);
         displayCornersEncoding(c);
         registryKeys(c);
         report(c);
+    }
+
+    private static void appearance(Check c) {
+        final List<Integer> events = new ArrayList<>();
+        final List<Long> words = new ArrayList<>();
+        WindowEvents.AppearancePublisher out = new WindowEvents.AppearancePublisher((service, event, payload) -> {
+            c.eq(service, NvAbi.SERVICE_WINDOW, "appearance window service");
+            c.eq(payload.length, event == NvAbi.EVENT_WINDOW_COLOR_SCHEME
+                    ? NvAbi.WINDOW_COLOR_SCHEME_BYTES : NvAbi.WINDOW_HIGH_CONTRAST_BYTES, "appearance word length");
+            events.add(event);
+            words.add(readLe(payload, 0, payload.length));
+        });
+        final int scheme = NvAbi.EVENT_WINDOW_COLOR_SCHEME, contrast = NvAbi.EVENT_WINDOW_HIGH_CONTRAST;
+        final long light = NvRuntimeAbi.COLOR_SCHEME_LIGHT, dark = NvRuntimeAbi.COLOR_SCHEME_DARK;
+        c.that(out.sync(false, false), "initial light, normal contrast is explicit");
+        out.sourceStarted();
+        c.that(!out.sync(false, false), "first app inherits seed with no extra frame");
+        c.that(out.sync(true, false), "night mode changed");
+        c.that(out.sync(true, true), "only contrast changed");
+        c.that(out.sync(false, false), "two changes share one flush");
+        c.that(events.equals(List.of(scheme, contrast, scheme, contrast, scheme, contrast)), "only changed events");
+        c.that(words.equals(List.of(light, 0L, dark, 1L, light, 0L)), "little-endian appearance words");
+        out.sourceStarted();
+        c.eq(events.size(), 8, "replacement app receives both values");
+        out.reset();
+        out.replay();
+        c.eq(events.size(), 8, "detached window cannot replay stale values");
+        c.that(out.sync(false, false), "same appearance is sent again on reattach");
+        c.eq(events.size(), 10, "reattach sends exactly two values");
     }
 
     private static void hostEnvironmentEncoding(Check c) {

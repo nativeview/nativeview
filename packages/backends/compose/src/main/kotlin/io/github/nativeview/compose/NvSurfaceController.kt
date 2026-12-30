@@ -1,23 +1,13 @@
 package io.github.nativeview.compose
 
-import android.content.ComponentCallbacks2
-import android.content.res.Configuration
-import android.os.Handler
-import android.os.Looper
+import android.content.Context
 import android.view.KeyEvent
-import io.github.nativeview.android.NvAndroidFrameScheduler
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
+import io.github.nativeview.android.internal.NvWindowAppearance
 import io.github.nativeview.host.AndroidKeys
 import io.github.nativeview.host.BinCodecException
 import io.github.nativeview.host.BinWriter
@@ -34,75 +24,18 @@ import io.github.nativeview.host.RuntimeSurface
 import io.github.nativeview.host.SurfaceMeasure
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
-import java.util.concurrent.Executor
-
-/**
- * Remembers and manages a [NvSurfaceController] bound to [source], closing its native runtime
- * surface automatically when leaving composition.
- */
-@Composable
-fun rememberNvSurfaceController(
-    source: NvSource,
-    surfaceId: Int = 1,
-    hostFactory: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, ownerThread: Executor) -> NvRuntimeHost)? = null,
-    components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
-): NvSurfaceController {
-    val context = LocalContext.current
-    val hostView = LocalView.current
-    val density = LocalDensity.current.density.let { if (it > 0f) it else 1f }
-    val controller = remember(surfaceId, components, hostFactory) {
-        val metrics = context.resources.displayMetrics
-        val wDp = if (metrics.widthPixels > 0) metrics.widthPixels / density else 412f
-        val hDp = if (metrics.heightPixels > 0) metrics.heightPixels / density else 915f
-        val main = Handler(Looper.getMainLooper())
-        val executor = Executor { main.post(it) }
-        val scheduler = NvAndroidFrameScheduler(main, context).apply { attachFrameRateTarget(hostView) }
-        val host = hostFactory?.invoke(surfaceId, wDp, hDp, density, executor)
-            ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor, scheduler)
-        NvSurfaceController(host, components)
-    }
-    DisposableEffect(controller) {
-        val appContext = context.applicationContext ?: context
-        var lastFontScale = appContext.resources.configuration.fontScale
-        val callbacks = object : ComponentCallbacks2 {
-            override fun onTrimMemory(level: Int) {
-                controller.onTrimMemory(level)
-            }
-
-            override fun onConfigurationChanged(newConfig: Configuration) {
-                val next = newConfig.fontScale
-                if (next.isFinite() && next > 0f && kotlin.math.abs(next - lastFontScale) > 1e-4f) {
-                    lastFontScale = next
-                    controller.onFontScaleChanged(next)
-                }
-            }
-
-            @Deprecated("Deprecated in Java")
-            override fun onLowMemory() {
-                controller.notifyMemoryPressure(NvAbi.MEMORY_PRESSURE_CRITICAL)
-            }
-        }
-        appContext.registerComponentCallbacks(callbacks)
-        onDispose {
-            appContext.unregisterComponentCallbacks(callbacks)
-            controller.close()
-        }
-    }
-    LaunchedEffect(controller, source) {
-        controller.start(source)
-    }
-    return controller
-}
 
 /**
  * Compose-facing state of one runtime surface: the [NvSceneState] (one per-node observable slot
  * each, updated in O(changed)) plus input, Runtime ABI v6 props/events/state/Frame-0/hot-patch,
  * measurement, and thin host-bridge entry points. Use on the main thread (except cross-thread host
- * completion/push/channel helpers).
+ * completion/push/channel helpers). Pass the window [context] when starting an app before mounting
+ * [NvSurface] so the first frame uses the window's appearance.
  */
 class NvSurfaceController(
     private val host: NvRuntimeHost,
     val components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
+    context: Context? = null,
 ) : AutoCloseable {
     val scene = NvSceneState(); internal val sticky = NvStickyState()
 
@@ -134,6 +67,7 @@ class NvSurfaceController(
     private val changedOut = BooleanArray(1)
     private var dispatchDepth = 0
     private var closed = false
+    internal val appearance = NvWindowAppearance(host::pushHostEvent, host::render)
 
     /**
      * Listener receiving each outbound event drained from the attached app after renders and
@@ -160,6 +94,8 @@ class NvSurfaceController(
     private val hostBinding = components.bindHost(host) { activeTextMeasurer }
 
     init {
+        // Activity hosts can start a local app before setContent. Do not retain the Activity.
+        if (context != null) appearance.sync(context, context.resources.configuration)
         host.setFrameListener { reader, resources ->
             if (scene.sceneEpoch != 0 && reader.sceneEpoch() != scene.sceneEpoch) resetOverlayFocus()
             val focusedBefore = focusedNodeId
@@ -240,7 +176,12 @@ class NvSurfaceController(
     }
 
     /** Attaches the app or pairing session (applying optional `initialProps` before first render). */
-    fun start(source: NvSource, initialProps: ByteArray? = null): Boolean = finishSourceOp("start", host.start(source), initialProps)
+    fun start(source: NvSource, initialProps: ByteArray? = null): Boolean {
+        if (closed) return false
+        val status = host.start(source)
+        if (status == NvRuntimeAbi.STATUS_OK) appearance.sourceStarted()
+        return finishSourceOp("start", status, initialProps)
+    }
     /** Detaches the active local app and renders an empty frame; `false` (with [error]) on failure. */
     fun detachApp(): Boolean = !closed && finishSourceOp("detachApp", host.detachApp())
     /** Disconnects any active `nv pair` session and renders; `false` (with [error]) on failure. */
@@ -591,7 +532,10 @@ class NvSurfaceController(
             return false
         }
         error = null
-        if (changedOut[0]) host.render()
+        if (changedOut[0]) {
+            appearance.replay()
+            host.render()
+        }
         return true
     }
 
@@ -642,6 +586,7 @@ class NvSurfaceController(
         if (closed) return
         onEvent = null; onAfterFrame = null; closed = true
         shadowMaskCache.clear()
+        appearance.detach()
         hostBinding.close(); resetOverlayFocus(); host.close()
     }
 
