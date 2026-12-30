@@ -3,7 +3,7 @@
 use nativeview_abi::ColorRgba;
 use nativeview_backend_skia::PixelBuffer;
 use nativeview_engine::{LayoutRect, StoreBackend};
-use nativeview_tables::tables::TextContent;
+use nativeview_tables::tables::{TextContent, Typography, WhiteSpace};
 use nativeview_view::ChildrenFn;
 
 use super::*;
@@ -166,6 +166,26 @@ fn tags_stand_at_the_end_that_the_column_says() {
         }
     }
     assert_eq!(seen.len(), 4, "{seen:?}");
+}
+
+/// Its room is an estimate. In the font of the iPhone, that is a fiftieth of a pixel less than it needs.
+#[test]
+fn the_number_of_hidden_tags_never_ends_in_dots() {
+    let mut sheet = drawn(Theme::LIGHT, tags(), vec![Column::new("tags").width(90.0)], seeing(&["title", "tags", "amount"]));
+    sheet.set("a", "tags", many(&["Renewal", "Partner", "Inbound", "Pilot"]));
+    (0..3).for_each(|_| sheet.frame());
+    let number = number(&sheet).expect("some are hidden");
+    let store = sheet.surface.store();
+    let mut nodes = vec![sheet.node("deals-cell-0-1")];
+    let found = loop {
+        let node = nodes.pop().expect("the number");
+        if store.try_row::<TextContent>(node).is_some_and(|row| row.text() == number) {
+            break node;
+        }
+        nodes.extend_from_slice(store.children(node));
+    };
+    let style = store.try_row::<Typography>(found).expect("a style");
+    assert_eq!((style.max_lines(), style.white_space()), (None, WhiteSpace::NoWrap));
 }
 
 /// A name that wraps would end after a word, look as if it had room, and make the cell go back and forth.

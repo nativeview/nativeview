@@ -7,7 +7,7 @@ use nativeview_abi::{FlexAlign, FlexJustify};
 use nativeview_query::EntityValue;
 use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{FlexWrap, TextAlign};
+use nativeview_tables::tables::{FlexWrap, TextAlign, WhiteSpace};
 use nativeview_view::{AriaProps, ForKeyed, IntoAnyView, KeyedRemount, Node, Show, Text, View};
 
 use super::text::id_of;
@@ -185,15 +185,19 @@ fn line(frame: CollectionFrame, cell: &CellContext, keys: Memo<Vec<Key>>) -> imp
             Node::new()
                 .style(move || {
                     // A line that is as wide as what is in it wants the same width with the number as without. So the number
-                    // takes its room from the one before it, and moving one takes none either.
-                    let number = if more.get().is_some() { GAP + number.get() } else { 0.0 };
+                    // takes its room from the one before it, and moving one takes none either. Only the first one has that
+                    // room beside it, and the second one takes it back: so the least width of the line, which is that of one
+                    // of them, has room for the first one and the number.
+                    let (number, at) = (GAP + number.get(), at.get());
+                    let before = if at == 1 { -number } else { 0.0 };
+                    let after = if at == 0 { number } else { 0.0 } - if more.get().is_some() { number } else { 0.0 };
                     let shift = shift.get().unwrap_or(0.0);
                     TypedStyle::new()
                         .flex_row()
                         .align_items(FlexAlign::Center)
                         .gap(GAP)
-                        .margin_inline_start(shift)
-                        .margin_inline_end(-shift - number)
+                        .margin_inline_start(shift + before)
+                        .margin_inline_end(after - shift)
                         .height_px(height.get())
                         .min_width_px(0.0)
                         .max_width_pct(100.0)
@@ -218,7 +222,10 @@ fn line(frame: CollectionFrame, cell: &CellContext, keys: Memo<Vec<Key>>) -> imp
                         .aria(AriaProps::new().hidden(true))
                         .style(move || {
                             let theme = use_theme();
-                            let style = TypedStyle::new().width_px(number.get()).flex_shrink(0.0).max_lines(1).tabular_nums();
+                            // Its room is about right, and in some fonts too small by a part of a pixel. It says nothing
+                            // with dots, so it is not limited to a line.
+                            let style = TypedStyle::new().width_px(number.get()).flex_shrink(0.0).tabular_nums();
+                            let style = style.white_space(WhiteSpace::NoWrap);
                             let style = if is_end_aligned { style.text_align(TextAlign::End) } else { style };
                             style.color(theme.text.secondary).font_size(theme.typography.caption.size).font_weight(500)
                         })

@@ -26,6 +26,8 @@ const LOW: f32 = 48.0;
 const GAP: f32 = 12.0;
 /// How much sooner than an option a name gets shorter.
 const NAME_SHRINK: f32 = 10.0;
+/// How much sooner than an option several tags get shorter. A name beside them loses less than a layout rounds away.
+const TAGS_SHRINK: f32 = 1e6;
 
 /// The line of a record. A tap selects and opens it. A finger pulls it aside to show a button that deletes it.
 pub(super) fn record(list: List, record: EntityId, line: Memo<usize>) -> impl View {
@@ -238,15 +240,18 @@ fn content(list: List, record: &EntityId, fields: &fields::Fields, line: Memo<us
     let first = Node::new()
         .style(|| TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(10.0).min_width_px(0.0))
         .child(Node::new().style(|| TypedStyle::new().flex_grow(1.0).flex_basis_px(0.0).min_width_px(0.0).font_weight(550)).child(title))
-        .child(fields.end.as_ref().map(|field| value(list, at_end(cell(field)), |style| style.max_width_pct(50.0))));
+        .child(fields.end.as_ref().map(|field| value(list, at_end(cell(field)), |style| style.min_width_px(0.0).max_width_pct(50.0))));
     let second = Show::new(move || filled.get() > 0, move || {
         let mut more = more.clone();
         // Of several, the last has its place at the end, also where the others are empty.
         let last = if more.len() > 1 { more.pop().map(at_end) } else { None };
         let field = move |cell: CellContext, is_last: bool| {
+            let is_many = cell.field.kind.is_many();
             let (shrink, most) = yielding(&cell.field.kind, is_last);
-            // One that has the line for itself takes all of it.
             value(list, cell, move |style| {
+                // Several tags keep room for one of them and the number of the others: that is the least their line can be.
+                let style = if is_many { style } else { style.min_width_px(0.0) };
+                // One that has the line for itself takes all of it.
                 style.flex_shrink(shrink).max_width_pct(if filled.get() > 1 { most } else { 100.0 })
             })
         };
@@ -284,8 +289,8 @@ fn yielding(kind: &FieldType, is_last: bool) -> (f32, f32) {
         FieldType::Date | FieldType::DateTime => (0.0, 100.0),
         // A single option is short.
         FieldType::Choice { many: false, .. } => (1.0, 50.0),
-        // Names can end in dots, so they give way first.
-        _ => (NAME_SHRINK, if is_last { 50.0 } else { 100.0 }),
+        // Names can end in dots, so they give way first. Even sooner go tags, as long as a number can stand for some of them.
+        kind => (if kind.is_many() { TAGS_SHRINK } else { NAME_SHRINK }, if is_last { 50.0 } else { 100.0 }),
     }
 }
 
@@ -298,7 +303,7 @@ fn value(list: List, cell: CellContext, style: impl Fn(TypedStyle) -> TypedStyle
     });
     Show::new(move || is_there.get(), move || {
         Node::new()
-            .style(move || style(TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_width_px(0.0)))
+            .style(move || style(TypedStyle::new().flex_row().align_items(FlexAlign::Center)))
             .child(cell::content(frame, cell.clone()))
     })
 }

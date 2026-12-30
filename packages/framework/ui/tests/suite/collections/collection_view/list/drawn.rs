@@ -187,6 +187,50 @@ fn tags_end_where_the_numbers_above_them_end() {
     assert!(seen.len() > 2, "{seen:?}");
 }
 
+/// Of several tags, one with the number of the others says enough. So they give way first, and a name beside them is whole as
+/// long as that one is.
+#[test]
+fn a_name_is_whole_while_there_are_tags_to_hide() {
+    let names = ["Partner", "Inbound", "Renewal"];
+    let schema = Schema::new("deals", vec![
+        Field::new("title", FieldType::Text),
+        Field::new("owner", FieldType::Text),
+        Field::new("closes", FieldType::Date),
+        Field::new("tags", FieldType::choices(names)),
+    ]);
+    let schema = schema.unwrap();
+    let on = |width: f32, scale: f32, locale: &str, fields: &[&str], owner: &str| {
+        let mut phone = drawn(width, Theme::LIGHT.with_text_scale(scale), locale, schema.clone(), seeing(fields));
+        set(&mut phone, "a", "owner", text(owner));
+        set(&mut phone, "a", "tags", EntityValue::List(names.iter().map(|tag| text(tag)).collect()));
+        phone.catch_up();
+        phone
+    };
+    let long = "Bartholomew Featherstonehaugh-Cholmondeley of Marjoribanks";
+    let (last, first) = (&["title", "owner", "tags"][..], &["title", "tags", "owner"][..]);
+    let mut hidden = std::collections::BTreeSet::new();
+    for (width, scale, locale, fields) in [
+        (280.0, 1.0, "en-US", last), (320.0, 1.0, "en-US", last), (360.0, 1.0, "en-US", last), (390.0, 1.0, "en-US", last),
+        (430.0, 1.0, "en-US", last), (390.0, 1.0, "ar", last), (390.0, 1.5, "en-US", last), (390.0, 2.0, "ar", last),
+        (320.0, 1.0, "en-US", first), (390.0, 1.0, "ar", first), (390.0, 2.0, "en-US", first),
+        (320.0, 1.0, "en-US", &["title", "owner", "closes", "tags"]), (390.0, 1.0, "en-US", &["title", "tags", "closes", "owner"]),
+    ] {
+        let what = format!("{width} {scale} {locale} {fields:?}");
+        let wide = |owner: &str, text: &str| on(1600.0, scale, locale, fields, owner).text_rect(0, text).width;
+        let phone = on(width, scale, locale, fields, "Tom Reyes");
+        let (name, whole) = (phone.text_rect(0, "Tom Reyes").width, wide("Tom Reyes", "Tom Reyes"));
+        assert!((name - whole).abs() < 0.6, "{what}: {name} of {whole}");
+        hidden.insert(phone.texts(0).into_iter().find(|text| text.starts_with('+')));
+        // A name that is wider than the line takes nothing from the tag that is left.
+        let phone = on(width, scale, locale, fields, long);
+        let (tag, whole) = (phone.text_rect(0, "Partner").width, wide(long, "Partner"));
+        assert!((tag - whole).abs() < 0.6, "{what}: {tag} of {whole} beside a long name");
+        assert!(phone.texts(0).iter().any(|text| text.starts_with('+')) && phone.text_rect(0, long).width > 40.0, "{what}: {:?}", phone.texts(0));
+    }
+    // All of them are there, or some, or only one.
+    assert!(hidden.len() > 2, "{hidden:?}");
+}
+
 /// An option takes the whole second line if nothing else is in it, and a name beside it gets shorter first.
 #[test]
 fn an_option_is_not_cut_while_there_is_room() {
