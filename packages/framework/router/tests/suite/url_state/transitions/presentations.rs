@@ -73,7 +73,7 @@ fn adaptive_presentations_sheet_drawer_split_honor_rtl_reduced_motion_and_rapid_
         let mut surface = ReactiveSurface::new(SID, move || {
             let out = out.clone();
             RouterProvider::new(AdaptiveRoute::Home, move |route: &AdaptiveRoute| {
-                out.set(Some((use_router::<AdaptiveRoute>(), use_back_gesture_state())));
+                out.set(Some((use_router::<AdaptiveRoute>(), use_back_gesture())));
                 Node::new().test_id(route.to_path())
             })
             .with_edge_swipe_back(EdgeSwipeConfig::new().rtl(rtl))
@@ -163,7 +163,7 @@ fn sheet_and_drawer_drag_axes_backdrop_scrim_dialog_aria_and_wide_split_guards()
             let question = Rc::clone(&question);
             let dirty_out = Rc::clone(&dirty_out);
             RouterProvider::new(AdaptiveRoute::Home, move |route: &AdaptiveRoute| {
-                out.set(Some((use_router::<AdaptiveRoute>(), use_back_gesture_state())));
+                out.set(Some((use_router::<AdaptiveRoute>(), use_back_gesture())));
                 if *route == AdaptiveRoute::Sheet {
                     let flag = Signal::new(true);
                     dirty_out.set(Some(flag));
@@ -472,7 +472,7 @@ fn presentation_drag_rejects_opposite_direction_scroll_and_zero_velocity_or_zero
     let mut surface = ReactiveSurface::new(SID, move || {
         let out = out.clone();
         RouterProvider::new(AdaptiveRoute::Home, move |route: &AdaptiveRoute| {
-            out.set(Some((use_router::<AdaptiveRoute>(), use_back_gesture_state())));
+            out.set(Some((use_router::<AdaptiveRoute>(), use_back_gesture())));
             Node::new().test_id(route.to_path())
         })
         .with_edge_swipe_back(EdgeSwipeConfig::new().commit_velocity(0.0))

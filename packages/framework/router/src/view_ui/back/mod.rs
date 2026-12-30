@@ -37,6 +37,7 @@ struct Tracking {
 /// visual preview transforms to descendants of an edge swipe or a router.
 #[derive(Clone, Copy)]
 pub struct BackGestureState {
+    scope: ScopeId,
     pub(in crate::view_ui) action: LocalSignal<crate::NavigationAction>,
     pub(in crate::view_ui) direction: LocalSignal<NavDirection>,
     pub(in crate::view_ui) config: LocalSignal<EdgeSwipeConfig>,
@@ -61,7 +62,8 @@ impl BackGestureState {
         edge_swipe_enabled: bool,
     ) -> Self {
         let parent = try_use_back_gesture();
-        Self {
+        let gesture = Self {
+            scope,
             action,
             direction,
             config: LocalSignal::new_in_scope(scope, config),
@@ -82,7 +84,9 @@ impl BackGestureState {
                 parent,
             }),
             handlers: parent.map_or_else(|| Handlers::new(scope), |outer| outer.handlers),
-        }
+        };
+        nativeview_reactive::on_deactivate_in_scope(scope, move || gesture.reset());
+        gesture
     }
 
     #[inline]
@@ -107,6 +111,12 @@ impl BackGestureState {
 
     pub(crate) fn follow_config(self, scope: ScopeId, config: EdgeSwipeConfig) {
         create_effect_in_scope(scope, move || self.set_config(config.resolved()));
+    }
+
+    // Retention pauses effects, but the host can still deliver a raw sample
+    // or a late predictive callback while the old node is connected.
+    fn accepts_input(self) -> bool {
+        self.tracking.is_alive() && nativeview_reactive::is_scope_active(self.scope)
     }
 
     fn is_external(self) -> bool {
@@ -202,7 +212,7 @@ impl BackGestureState {
     /// Applies an external predictive-back progress update (`0.0..=1.0`, e.g. from Android 14+
     /// `OnBackAnimationCallback.onBackProgressed`) and syncs reactive visual signals.
     pub fn apply_external_progress(&self, progress: f32, can_pop: bool) -> EdgeSwipeOutcome {
-        if !self.tracking.is_alive() {
+        if !self.accepts_input() {
             return EdgeSwipeOutcome::Ignored;
         }
         self.handlers.progress(progress, can_pop)
@@ -299,6 +309,3 @@ pub fn use_back_gesture() -> BackGestureState {
 pub fn try_use_back_gesture() -> Option<BackGestureState> {
     try_use_context::<BackGestureState>()
 }
-
-pub use try_use_back_gesture as try_use_back_gesture_state;
-pub use use_back_gesture as use_back_gesture_state;

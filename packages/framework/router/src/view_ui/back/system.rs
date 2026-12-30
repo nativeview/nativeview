@@ -3,13 +3,14 @@
 use nativeview_abi::{CLOSE_KEY_GO_BACK, InteractionEvent};
 use nativeview_app::use_direct_host;
 use nativeview_reactive::{
-    Callback, LocalSignal, Memo, ReadSignal, ScopeId, Signal, create_effect, current_scope_id,
-    in_scope, on_cleanup, parent_scope_of, provide_context, try_use_context, use_is_active,
+    Callback, LocalSignal, Memo, ReadSignal, ScopeId, Signal, StoredValue, create_child_scope,
+    current_scope_id, dispose_scope_with_payload, in_scope, on_cleanup, on_node_cleanup,
+    parent_scope_of, provide_context, try_use_context, use_is_active,
 };
 use nativeview_store::{NodeStore, NvTable};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{Display, Overlay, OverlayFlags, OverlayLayer};
-use nativeview_view::{ChildTarget, MountCx, Node, Show, View};
+use nativeview_view::{ChildTarget, MountCx, Node, Show, View, on_reconcile_end};
 
 use super::BackGestureState;
 use crate::{EdgeSwipeOutcome, NavigationError, Navigator, Routable, try_use_is_focused};
@@ -29,8 +30,9 @@ pub(in crate::view_ui) fn store_has_close_owning_overlay(store: &NodeStore) -> b
         store.try_row::<Overlay>(id).is_some_and(|ov| {
             let flags = ov.options();
             flags.contains(OverlayFlags::OPEN)
-                && (flags.contains(OverlayFlags::CLOSE_ON_ESCAPE)
-                    || ov.layer() == OverlayLayer::Modal)
+                && (flags.closes_on_escape() || ov.layer() == OverlayLayer::Modal
+                    || (ov.layer() == OverlayLayer::Menu && !flags.contains(OverlayFlags::MANUAL)))
+                && !nativeview_engine::semantics::is_subtree_inert(store, id)
         })
     })
 }
@@ -44,23 +46,53 @@ struct Target {
     invoke: Callback<bool, bool>,
 }
 
+impl Target {
+    fn available(self) -> bool {
+        self.active.try_read().unwrap_or(false) && self.can_go_back.try_read().unwrap_or(false)
+    }
+}
+
+/// Predictive callbacks have no event context. Keep the last reconciled
+/// overlay decision next to the surface's live modal/drawer ordering.
+#[derive(Default)]
+struct Surface {
+    layers: BackLayers,
+    overlay: bool,
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Handlers {
     root: ScopeId,
     targets: LocalSignal<Vec<Target>>,
+    surface: StoredValue<Surface>,
 }
 
 impl Handlers {
     pub(super) fn new(root: ScopeId) -> Self {
-        Self { root, targets: LocalSignal::new_in_scope(root, Vec::new()) }
+        Self {
+            root,
+            targets: LocalSignal::new_in_scope(root, Vec::new()),
+            surface: StoredValue::new_in_scope(root, Surface::default()),
+        }
     }
 
     fn current(self) -> Option<Target> {
+        let surface = self.surface.try_read().ok()?;
         self.targets.try_with(|targets| {
             targets.iter().rev().copied().find(|t| {
-                t.active.try_read().unwrap_or(false) && t.can_go_back.try_read().unwrap_or(false)
+                t.available() && surface.layers.allows(t.gesture.scope, t.owner)
             })
         }).ok().flatten()
+    }
+
+    fn observe(self, store: &NodeStore) {
+        let overlay = store_has_close_owning_overlay(store);
+        let _ = self.surface.try_write(|s| s.overlay = overlay);
+        if let Some(old) = self.previewing()
+            && (overlay || self.current().is_none_or(|t| t.gesture.active != old.active))
+        {
+            old.reset();
+        }
     }
 
     fn previewing(self) -> Option<BackGestureState> {
@@ -78,7 +110,8 @@ impl Handlers {
     }
 
     pub(super) fn progress(self, progress: f32, allowed: bool) -> EdgeSwipeOutcome {
-        let target = self.current().filter(|_| allowed && progress.is_finite());
+        let blocked = self.surface.try_with(|s| s.overlay).unwrap_or(true);
+        let target = self.current().filter(|_| !blocked && allowed && progress.is_finite());
         let Some(target) = target else {
             return if self.cancel_preview() {
                 EdgeSwipeOutcome::Cancelled
@@ -192,23 +225,30 @@ impl View for SystemBackBridge {
         if current_scope_id() != handlers.root {
             return;
         }
-        // Keep the listener above retained screens so that suspending a screen
-        // also removes its BackHandler fact, even while its own effects sleep.
-        let current = Memo::new(move || handlers.current().map(|t| t.gesture.active));
-        create_effect(move || {
-            let selected = current.get();
-            if let Some(old) = handlers.previewing()
-                && selected != Some(old.active)
-            {
-                old.reset();
+        handlers.surface.with_mut(|s| s.layers = BackLayers::for_surface(cx));
+        // A sleeping root cannot unmount its own listener. The surface owns
+        // this observer until the navigation tree goes away.
+        let Some(observer) = create_child_scope(ScopeId::ROOT) else { return };
+        on_node_cleanup(observer, move |payload, disposing| {
+            if !disposing {
+                dispose_scope_with_payload(observer, payload);
             }
         });
-        let layers = BackLayers::for_surface(cx);
-        Show::new(move || current.get().is_some(), move || {
-            let layers = layers.clone();
+        in_scope(observer, || handlers.listener().mount(cx, target));
+    }
+}
+
+impl Handlers {
+    fn listener(self) -> impl View {
+        let enabled = Memo::new(move || {
+            self.targets.try_with(|targets| targets.iter().copied().any(Target::available))
+                .unwrap_or(false)
+        });
+        Show::new(enabled, move || {
             Node::new()
                 .style(TypedStyle::new().display(Display::None))
                 .global_key_target(true)
+                .with(on_reconcile_end(move |tx, _| self.observe(tx.store())))
                 .on_key(InteractionEvent::KeyDown, move |cx| {
                     let e = cx.event();
                     if e.key() != CLOSE_KEY_GO_BACK || e.repeat() || e.is_composing()
@@ -217,10 +257,7 @@ impl View for SystemBackBridge {
                     {
                         return;
                     }
-                    let Some(t) = handlers.current() else { return };
-                    if layers.precedes_stack(t.owner) {
-                        return;
-                    }
+                    let Some(t) = self.current() else { return };
                     t.gesture.cancel_ancestors();
                     let interactive = t.gesture.is_external();
                     t.gesture.cancel();
@@ -230,6 +267,5 @@ impl View for SystemBackBridge {
                     }
                 })
         })
-        .mount(cx, target);
     }
 }

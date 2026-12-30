@@ -12,7 +12,7 @@ use nativeview_abi::{
 };
 use nativeview_interop::traits::{Locale, ReducedMotion, TraitOverrides};
 use nativeview_router::{
-    define_routes, use_back_gesture_state, use_router, EdgeSwipeConfig, GuardDecision,
+    define_routes, use_back_gesture, use_router, EdgeSwipeConfig, GuardDecision,
     NavigationAction, Outlet, RetentionPolicy, RouterProvider, Segment,
 };
 use nativeview_store::{NodeId, NodeStore};
@@ -85,7 +85,7 @@ fn nested_outlet_edge_swipe_reveals_sibling_cancels_commits_and_yields_at_root()
                                 _ => None,
                             },
                             |sub: &ProjectSubRoute| {
-                                let nested_g = use_back_gesture_state();
+                                let nested_g = use_back_gesture();
                                 let label = match sub {
                                     ProjectSubRoute::Overview => "NESTED:Overview".to_owned(),
                                     ProjectSubRoute::Doc { name } => format!("NESTED:Doc:{name}"),
@@ -109,7 +109,7 @@ fn nested_outlet_edge_swipe_reveals_sibling_cancels_commits_and_yields_at_root()
         .retention(RetentionPolicy::Unmount)
         .with_edge_swipe_back(EdgeSwipeConfig::default())
         .child(LazyChildren::new(|| {
-            let outer_g = use_back_gesture_state();
+            let outer_g = use_back_gesture();
             Node::new()
                 .style(TypedStyle::new().width_pct(100.0).height_pct(100.0))
                 .child(Text(move || {
@@ -278,7 +278,7 @@ fn nested_outlet_edge_swipe_respects_can_pop_sync_guard_and_live_rtl_reduced_mot
                                     _ => None,
                                 },
                                 |_: &ProjectSubRoute| {
-                                    let g = use_back_gesture_state();
+                                    let g = use_back_gesture();
                                     Text(move || {
                                         let vis = g.visual();
                                         format!(

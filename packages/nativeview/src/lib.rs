@@ -372,8 +372,8 @@ pub mod prelude {
     pub use nativeview_tables::tables::{FlexWrap, Overflow, TextAlign};
     #[cfg(feature = "router")]
     pub use nativeview_router::view_ui::{
-        try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
-        use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator,
+        try_use_back_gesture, try_use_router, try_use_tab_navigator, use_active_modal, use_active_tab,
+        use_back_gesture, use_guard, use_leave_guard, use_leave_guard_while, use_params, use_route, use_router, use_tab_navigator,
         use_url_state, EdgeSwipeBack, LeaveAttempt, Link as RouterLink, ModalHost, NavDriver, Navigator,
         NestedOutlet, Outlet, RouteRenderer, RouterProvider, TabNavigator, Tabs, UrlState,
         WebHistoryNavDriver,

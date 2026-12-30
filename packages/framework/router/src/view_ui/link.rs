@@ -18,7 +18,7 @@ use crate::query::QueryParams;
 use crate::route::{LinkActivation, PrefetchStrategy, Routable};
 use crate::stack::HistoryMode;
 
-use super::back::try_use_back_gesture_state;
+use super::back::try_use_back_gesture;
 use super::nav::{try_use_route_scope, use_focus_effect, Destination};
 use super::prefetch::RouterPrefetch;
 
@@ -353,7 +353,7 @@ impl<R: Routable> View for Link<R> {
                 .then(|| intent.clone())
                 .flatten();
             let fired = Cell::new(false);
-            let gesture = try_use_back_gesture_state();
+            let gesture = try_use_back_gesture();
             node = node.on_layout(move |ev_cx| {
                 let ev = ev_cx.event();
                 let mut st = ps_layout.get();

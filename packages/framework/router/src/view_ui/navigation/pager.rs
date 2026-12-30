@@ -17,7 +17,7 @@ use super::{Motion, bar};
 use crate::view_ui::insets::{beside, side};
 use crate::{
     EdgeSwipeConfig, ModalHost, Outlet, Routable, RouteEntry, TabBarAccessory, TabBarAdaptation,
-    TabBarMinimizeBehavior, TabBarScroll, TabNavigator, try_use_back_gesture_state,
+    TabBarMinimizeBehavior, TabBarScroll, TabNavigator, try_use_back_gesture,
     try_use_tab_navigator, use_active_screen_chrome,
 };
 
@@ -148,7 +148,7 @@ impl<R: Routable> Pager<R> {
     }
 
     fn install<T: Copy + Ord + 'static>(tabs: TabNavigator<T, R>, bar: TabBarController) {
-        let Some(back) = try_use_back_gesture_state() else {
+        let Some(back) = try_use_back_gesture() else {
             return;
         };
         let adjacent = Memo::new(move || {

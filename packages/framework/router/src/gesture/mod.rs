@@ -526,17 +526,24 @@ fn sample_velocity(
     }
     if elapsed > config.pause_reset_ms.as_u64() * 1_000 {
         *velocity = 0.;
-    } else if pos == *last || elapsed == 0 {
+    } else if pos == *last {
         return;
     } else {
         let delta = if flipped { *last - pos } else { pos - *last };
-        let instantaneous = (delta * 1_000_000. / elapsed as f32)
-            .clamp(-config.max_velocity, config.max_velocity);
-        *velocity = if *velocity == 0. {
-            instantaneous
-        } else {
-            config.alpha * instantaneous + (1. - config.alpha) * *velocity
-        };
+        // Momentum belongs to one direction only. Even a coalesced reversal
+        // at the same timestamp must retire the previous fling.
+        if delta * *velocity < 0. {
+            *velocity = 0.;
+        }
+        if elapsed > 0 {
+            let instantaneous = (delta * 1_000_000. / elapsed as f32)
+                .clamp(-config.max_velocity, config.max_velocity);
+            *velocity = if *velocity == 0. {
+                instantaneous
+            } else {
+                config.alpha * instantaneous + (1. - config.alpha) * *velocity
+            };
+        }
     }
     *last = pos;
     *last_us = us;

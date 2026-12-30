@@ -1,14 +1,17 @@
 //! Surface-scoped ordering for transient drawer close targets.
 
 use nativeview_abi::{InteractionEvent, is_close_request_key};
-use nativeview_reactive::{Memo, ScopeId, Signal, current_scope_id, is_scope_active, on_cleanup};
+use nativeview_reactive::{
+    Memo, ScopeId, Signal, current_scope_id, is_scope_active, on_cleanup, parent_scope_of,
+    try_use_context,
+};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::Display;
 use nativeview_view::{Modifier, MountCx, Node, Show, View};
 use std::{cell::RefCell, rc::Rc};
 
 use super::DrawerController;
-use crate::view_ui::back::store_has_close_owning_overlay;
+use crate::view_ui::back::{Preview, store_has_close_owning_overlay};
 
 /// Global keys normally dispatch in registration order. A displayed router
 /// modal owns Back before an overlay drawer, then the active stack handles it.
@@ -26,7 +29,9 @@ pub(crate) struct ModalBack(pub Signal<u64>);
 
 impl Modifier for ModalBack {
     fn apply(self, cx: &mut MountCx<'_>, _: nativeview_store::NodeId) {
-        BackLayers::for_surface(cx).register(Layer::Modal(self.0));
+        if try_use_context::<Preview>().is_none() {
+            BackLayers::for_surface(cx).register(Layer::Modal(self.0));
+        }
     }
 }
 
@@ -64,16 +69,23 @@ impl BackLayers {
         overlay
     }
 
-    pub fn precedes_stack(&self, owner: Option<Signal<u64>>) -> bool {
+    /// Back stays within the top modal. Its own children get first refusal,
+    /// then the presenting router may dismiss it. Other stacks must yield.
+    pub fn allows(&self, scope: ScopeId, owner: Option<Signal<u64>>) -> bool {
         match self.top() {
-            Some((_, Layer::Modal(router))) => Some(router) != owner,
-            Some((_, Layer::Drawer(_))) => true,
-            None => false,
+            Some((modal, Layer::Modal(router))) => {
+                owner == Some(router)
+                    || std::iter::successors(Some(scope), |s| parent_scope_of(*s))
+                        .any(|ancestor| ancestor == modal)
+            }
+            Some((_, Layer::Drawer(_))) => false,
+            None => true,
         }
     }
 
     pub fn listener(self, drawer: DrawerController) -> impl View {
-        let open = Memo::new(move || drawer.can_handle_back());
+        let preview = try_use_context::<Preview>().is_some();
+        let open = Memo::new(move || !preview && drawer.can_handle_back());
         Show::new(open, move || {
             let id = self.register(Layer::Drawer(drawer));
             let order = self.clone();

@@ -12,7 +12,7 @@ fn nested_swipe_moves_only_the_page_and_back_finishes_from_the_finger() {
         let out = handle.clone();
         let mut surface = ReactiveSurface::new(SID, move || {
             RouterProvider::new(doc("a"), move |_| {
-                out.set(Some((use_router::<App>(), use_back_gesture_state())));
+                out.set(Some((use_router::<App>(), use_back_gesture())));
                 Node::new().test_id("frame").child(
                     Outlet::nested(nested, |page| Node::new().test_id(page.to_path()))
                         .retention(RetentionPolicy::Unmount),
@@ -374,7 +374,7 @@ fn viewport_prefetch_skips_offscreen_links_until_intersecting_viewport() {
         let log = Rc::clone(&log);
         let g_out = g_out.clone();
         RouterProvider::new(App::Home, move |_| {
-            g_out.set(Some(use_back_gesture_state()));
+            g_out.set(Some(use_back_gesture()));
             Link::new(doc("far"), Text("Far"))
                 .test_id("far_link")
                 .prefetch_strategy(PrefetchStrategy::Viewport)

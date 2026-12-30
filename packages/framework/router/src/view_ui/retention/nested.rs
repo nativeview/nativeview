@@ -13,7 +13,7 @@ use crate::gesture::EdgeSwipeConfig;
 use crate::route::{Routable, RouteTransition};
 use crate::stack::{HistoryMode, NavigationError, RouteEntry, ViewId};
 use crate::view_ui::back::{
-    use_back_gesture_state, BackGestureState, SystemBackBridge,
+    use_back_gesture, BackGestureState, SystemBackBridge,
 };
 use crate::view_ui::elements::wrap_outlet_devtools;
 use crate::view_ui::nav::{
@@ -95,7 +95,7 @@ impl<P: Routable, R: Routable> NestedOutlet<P, R> {
 impl<P: Routable, R: Routable> View for NestedOutlet<P, R> {
     fn mount(self, cx: &mut MountCx<'_>, target: &mut ChildTarget<'_>) {
         let Some(parent) = try_use_route_scope::<P>() else { return };
-        let outer_gesture = use_back_gesture_state();
+        let outer_gesture = use_back_gesture();
         let part = self.part;
         let enabled = self.edge_swipe.is_some() || outer_gesture.edge_swipe_enabled;
         let initial_cfg = self.edge_swipe.unwrap_or_else(|| outer_gesture.config.peek());

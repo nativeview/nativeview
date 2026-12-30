@@ -446,7 +446,7 @@ fn outlet_edge_swipe_renders_underlay_with_offset_origin_and_commits_pop() {
         .retention(nativeview_router::RetentionPolicy::Unmount)
         .with_edge_swipe_back(EdgeSwipeConfig::default())
         .child(nativeview_view::LazyChildren::new(|| {
-            let gesture = use_back_gesture_state();
+            let gesture = use_back_gesture();
             Node::new()
                 .child(Text(move || {
                     format!("GESTURE:{}|{:.3}", gesture.is_active(), gesture.progress())
@@ -570,6 +570,27 @@ fn drawer_owns_the_host_back_fact_only_for_a_transient_open_panel() {
             rt.dispatch_events(back.as_validated()).unwrap();
             rt.tick(0.).unwrap();
             assert_eq!(read_back_handler(&rt), 0);
+        }
+    }
+}
+
+#[test]
+fn a_small_reversal_discards_the_incoming_flick_velocity() {
+    for rtl in [false, true] {
+        let x = |dx: f32| if rtl { 396. - dx } else { 4. + dx };
+        for speed in [2000., 3000., 4000.] {
+            for reverse in [1., 4., 8.] {
+                let mut g = InteractiveBackGesture::new(EdgeSwipeConfig::new().rtl(rtl));
+                let at = speed * 0.02;
+                g.pointer_down(1, x(0.), 50., 400., 0, true);
+                g.pointer_move(1, x(at), 50., 20_000);
+                g.pointer_move(1, x(at - reverse), 50., 28_000);
+                assert_eq!(
+                    g.pointer_up(1, x(at - reverse), 50., 32_000),
+                    EdgeSwipeOutcome::Cancelled,
+                    "rtl={rtl} speed={speed} reverse={reverse}"
+                );
+            }
         }
     }
 }

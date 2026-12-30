@@ -1,7 +1,6 @@
 //! Back navigation for a screen whose destination is held in application state.
 use nativeview_reactive::{
-    Callback, CopyProp, LocalSignal, create_child_scope, create_effect, current_scope_id, in_scope,
-    on_deactivate, provide_context,
+    Callback, CopyProp, create_child_scope, current_scope_id, in_scope, provide_context,
 };
 use nativeview_view::{AnyView, ChildTarget, IntoProp, MountCx, View};
 
@@ -74,37 +73,13 @@ impl View for EdgeSwipeBack {
             gesture.follow_config(scope, self.config);
             provide_context(gesture);
             let can_go_back = self.can_go_back;
-            let on_back = self.on_back;
-            let committing = LocalSignal::new(false);
-            let available = move || can_go_back.get() && !committing.peek();
-            create_effect(move || {
-                if !can_go_back.get() {
-                    committing.set_if_changed(false);
-                    gesture.reset();
-                }
-            });
-            on_deactivate(move || {
-                committing.set_if_changed(false);
-                gesture.reset();
-            });
-            let commit = move |interactive: bool| {
-                if committing.peek() {
-                    return true;
-                }
-                if !can_go_back.get() {
-                    return false;
-                }
-                if interactive {
-                    committing.set(true);
-                    true
-                } else {
-                    on_back.try_call(()).is_some()
-                }
-            };
-            SystemBackBridge::new(gesture, self.system, move || can_go_back.get(), commit)
-                .mount(cx, target);
-            let pages = preview(gesture, self.previous, self.child, committing, on_back);
-            container(gesture, available, move || { commit(true); }, pages).mount(cx, target);
+            let (motion, pages) = preview(gesture, self.previous, self.child, can_go_back, self.on_back);
+            SystemBackBridge::new(
+                gesture, self.system, move || can_go_back.get(), move |drag| motion.commit(drag),
+            ).mount(cx, target);
+            container(gesture, move || motion.available(), move || {
+                motion.commit(true);
+            }, pages).mount(cx, target);
         });
     }
 }

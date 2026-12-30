@@ -77,7 +77,7 @@ fn the_list_stays_while_people_go_from_one_detail_to_the_next() {
         let mut surface = ReactiveSurface::new(SID, move || {
             let out = out.clone();
             let router = RouterProvider::new(Place::List, move |route: &Place| {
-                out.set(Some((use_router::<Place>(), use_back_gesture_state())));
+                out.set(Some((use_router::<Place>(), use_back_gesture())));
                 Node::new().test_id(route.to_path())
             });
             match share {
@@ -138,7 +138,7 @@ fn details_without_a_list_have_the_whole_window() {
     let mut surface = ReactiveSurface::new(SID, move || {
         let out = out.clone();
         RouterProvider::new(Place::Detail(1), move |route: &Place| {
-            out.set(Some((use_router::<Place>(), use_back_gesture_state())));
+            out.set(Some((use_router::<Place>(), use_back_gesture())));
             Node::new().test_id(route.to_path())
         })
     });
@@ -197,7 +197,7 @@ fn a_list_in_a_frame_stays_beside_every_detail() {
             let (nav, out) = (use_router::<Frame>(), out.clone());
             Node::new().child(Outlet::nested(place_in, move |place: &Place| {
                 // The width that counts is that of the outlet in the frame.
-                out.set(Some((nav, use_back_gesture_state())));
+                out.set(Some((nav, use_back_gesture())));
                 Node::new().test_id(place.to_path())
             }))
         })
@@ -226,7 +226,7 @@ fn a_detail_with_the_whole_window_stays_a_detail() {
     let mut surface = ReactiveSurface::new(SID, move || {
         let out = out.clone();
         RouterProvider::new(Place::List, move |route: &Place| {
-            out.set(Some((use_router::<Place>(), use_back_gesture_state())));
+            out.set(Some((use_router::<Place>(), use_back_gesture())));
             Node::new().test_id(route.to_path())
         })
     });
@@ -260,7 +260,7 @@ fn a_screen_knows_what_stands_beside_it() {
     let mut surface = ReactiveSurface::new(SID, move || {
         let (out, log) = (out.clone(), Rc::clone(&log));
         RouterProvider::new(Place::List, move |route: &Place| {
-            out.set(Some((use_router::<Place>(), use_back_gesture_state())));
+            out.set(Some((use_router::<Place>(), use_back_gesture())));
             let (place, path, log) = (use_screen_place(), route.to_path(), Rc::clone(&log));
             nativeview_reactive::create_effect(move || {
                 log.borrow_mut().insert(path.clone(), place.get());
@@ -312,7 +312,7 @@ fn a_screen_leaves_a_side_to_the_one_beside_it() {
         let mut surface = ReactiveSurface::new(SID, move || {
             let out = out.clone();
             let router = RouterProvider::new(Place::List, move |route: &Place| {
-                out.set(Some((use_router::<Place>(), use_back_gesture_state())));
+                out.set(Some((use_router::<Place>(), use_back_gesture())));
                 Text(|| {
                     let left = use_safe_area_insets();
                     format!("{:?}", (left.left, left.right, left.top, left.bottom))

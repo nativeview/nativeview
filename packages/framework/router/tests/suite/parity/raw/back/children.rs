@@ -123,7 +123,7 @@ fn scrolling_back_slowly_never_moves_the_sheet_even_for_one_frame() {
         let (offset, progress) = (scroll.clone(), peak.clone());
         let mut h = Scene::with_page(RoutePresentation::Sheet, NV_POINTER_TYPE_TOUCH, move || {
             let (offset, progress) = (offset.clone(), progress.clone());
-            let back = use_back_gesture_state();
+            let back = use_back_gesture();
             create_effect(move || progress.set(progress.get().max(back.progress())));
             AnyView::new(Node::new()
                 .style(TypedStyle::new().width_pct(100.).height_pct(100.))

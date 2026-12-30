@@ -8,7 +8,7 @@ use crate::gesture::{DragAxis, EdgeSwipeOutcome};
 use crate::RoutePresentation;
 use crate::view_ui::contact::{Contact, Recognizer};
 use crate::view_ui::retention::SPLIT_BREAKPOINT_PX;
-use super::BackGestureState;
+use super::{BackGestureState, store_has_close_owning_overlay};
 
 pub(in crate::view_ui) fn container(
     gesture: BackGestureState,
@@ -35,6 +35,9 @@ pub(in crate::view_ui) fn container(
     let (press, moved, lifted) = (contact.clone(), contact.clone(), contact.clone());
     let container = container
         .on_pointer(InteractionEvent::PointerDown, move |ev_cx| {
+            if !gesture.accepts_input() {
+                return;
+            }
             if gesture.is_external() || !press.accepts(ev_cx) {
                 // A second finger over a child drag must not arm its parent.
                 if gesture.is_active() || gesture.dragging().is_some() {
@@ -42,7 +45,7 @@ pub(in crate::view_ui) fn container(
                 }
                 return;
             }
-            if !can_pop() {
+            if !can_pop() || store_has_close_owning_overlay(ev_cx.store()) {
                 return;
             }
             let ev = ev_cx.event();
@@ -105,7 +108,9 @@ pub(in crate::view_ui) fn container(
             if ev.pointer_button() != 0 || !lifted.owns(ev_cx) {
                 return;
             }
-            if lifted.is_lost(ev_cx) || !can_pop() {
+            if lifted.is_lost(ev_cx) || !can_pop()
+                || store_has_close_owning_overlay(ev_cx.store())
+            {
                 lifted.give_up(ev_cx);
                 return;
             }

@@ -1,4 +1,8 @@
 //! A signal-owned page under real layout and the same raw input as the routed screens.
+mod background;
+mod interruption;
+mod ownership;
+
 use super::*;
 use crate::mobile_back::read_back_handler;
 use nativeview_abi::{CLOSE_KEY_GO_BACK, KeyEventInput, NodeId};
@@ -109,12 +113,17 @@ fn the_preview_and_foreground_have_distinct_transforms() {
 
 
 fn system_back(hand: &mut Hand) {
+    key(hand, CLOSE_KEY_GO_BACK);
+}
+
+fn key(hand: &mut Hand, name: &str) -> bool {
     let mut batch = EventBatchBuf::new();
     batch.push_key_down(KeyEventInput::new(
-        SurfaceId::ROOT, NodeId::ROOT, TimestampUs(hand.ms * 1_000), CLOSE_KEY_GO_BACK,
+        SurfaceId::ROOT, NodeId::ROOT, TimestampUs(hand.ms * 1_000), name,
     ));
-    hand.rt.dispatch_events(batch.as_validated()).expect("deliver system Back");
+    let result = hand.rt.dispatch_events_with_outcome(batch.as_validated()).expect("deliver key");
     hand.frames(1);
+    result.disposition != nativeview_engine::ext::input::Disposition::PassThrough
 }
 
 #[derive(Clone, Default)]
