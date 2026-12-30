@@ -349,3 +349,56 @@ fn direct_and_value_drags_regrab_the_same_raw_coordinates_bit_for_bit() {
         assert_eq!(allocations, 0);
     }
 }
+
+/// The solver of the other languages treats a contact that never moves like [`DragController`].
+#[test]
+fn direct_contacts_that_never_move_let_the_settle_go_on() {
+    use nativeview_motion::{direct::DirectMotionEngine, spec::{self, MotionHybrid}};
+    let config = |snap_points_x: Vec<f32>| spec::DragConfig {
+        axis: spec::DragAxis::X,
+        bounds: spec::DragBounds { min_x: 0.0, max_x: 300.0, min_y: 0.0, max_y: 0.0 },
+        elastic: None,
+        elastic_viewport: VP,
+        momentum: Some(spec::DecaySpec { deceleration_per_ms: 0.998, stop_velocity_eps: 5.0, max_velocity: 10_000.0 }),
+        spring: spec::SpringSpec { stiffness: 400.0, damping: 30.0, mass: 1.0, rest_displacement: 0.01, rest_velocity: 0.01 },
+        snap_points_x,
+        snap_points_y: Vec::new(),
+    };
+    let rest = |engine: &mut DirectMotionEngine| {
+        let state = (0..20_000).map(|_| engine.drag_step(1.0 / 120.0)).find(|s| !s.settling);
+        state.expect("never settled").x
+    };
+    for frames in 1..=24 {
+        let mut engine = DirectMotionEngine::new();
+        engine.drag_configure(config(vec![0.0, 300.0]), 0.0, 0.0);
+        engine.drag_begin();
+        engine.drag_update(160.0, 0.0);
+        engine.drag_release(-900.0, 0.0);
+        for _ in 0..frames {
+            engine.drag_step(1.0 / 120.0);
+        }
+        // Two contacts, the first of which never reports its end.
+        engine.drag_begin();
+        engine.drag_begin();
+        let released = engine.drag_release(0.0, 0.0);
+        assert_eq!(released.target_x, 0.0, "after {frames} frames");
+        assert_eq!(rest(&mut engine), 0.0, "after {frames} frames");
+    }
+    // A drag that such a contact interrupts still settles.
+    let mut engine = DirectMotionEngine::new();
+    engine.drag_configure(config(vec![0.0, 300.0]), 0.0, 0.0);
+    engine.drag_begin();
+    engine.drag_update(160.0, 0.0);
+    engine.drag_begin();
+    engine.drag_release(0.0, 0.0);
+    assert_eq!(rest(&mut engine), 300.0);
+    // A tap stops a fling.
+    engine.drag_configure(config(Vec::new()), 0.0, 0.0);
+    engine.drag_begin();
+    engine.drag_update(20.0, 0.0);
+    engine.drag_release(400.0, 0.0);
+    let caught = engine.drag_step(1.0 / 60.0).x;
+    engine.drag_begin();
+    engine.drag_release(0.0, 0.0);
+    assert!(caught > 20.0 && rest(&mut engine) == caught);
+}

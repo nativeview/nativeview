@@ -19,6 +19,17 @@ impl DragAxis {
             Self::Both => [true, true],
         }
     }
+
+    /// The pan recognizer that moves only these axes.
+    #[cfg(feature = "gestures")]
+    pub(crate) fn pan_config(self) -> nativeview_gestures::PanConfig {
+        use nativeview_gestures::PanConfig;
+        match self {
+            Self::X => PanConfig::horizontal(),
+            Self::Y => PanConfig::vertical(),
+            Self::Both => PanConfig::new(),
+        }
+    }
 }
 
 /// Where a dragged value may rest (dp, in the bound value's own units). Infinite sides are
@@ -336,12 +347,7 @@ impl DragConfig {
     #[cfg(feature = "gestures")]
     #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
     pub fn pan_config(&self) -> nativeview_gestures::PanConfig {
-        use nativeview_gestures::PanConfig;
-        match self.axis {
-            DragAxis::X => PanConfig::horizontal(),
-            DragAxis::Y => PanConfig::vertical(),
-            DragAxis::Both => PanConfig::new(),
-        }
+        self.axis.pan_config()
     }
 }
 

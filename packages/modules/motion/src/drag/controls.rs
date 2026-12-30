@@ -7,6 +7,8 @@ use std::rc::{Rc, Weak};
 
 use super::config::DragAxis;
 use super::controller::DragController;
+#[cfg(feature = "gestures")]
+use super::controller::DragSource;
 
 #[cfg(all(feature = "view", feature = "gestures"))]
 type AxisListener = Rc<dyn Fn(DragAxis)>;
@@ -98,11 +100,8 @@ impl DragControls {
             }
             prev
         };
-        if let Some(old) = prev_target
-            && old.borrow().is_dragging()
-        {
-            let calls = old.borrow_mut().cancel_deferred();
-            calls.run(|| false);
+        if let Some(old) = prev_target {
+            DragController::drive(&old, DragController::cancel_deferred);
         }
         #[cfg(all(feature = "view", feature = "gestures"))]
         for listener in listeners {
@@ -145,33 +144,30 @@ impl DragControls {
     /// Starts (or catches mid-flight) a drag on the attached target.
     pub fn start(&self) {
         if let Some(ctrl) = self.target() {
-            let calls = ctrl.borrow_mut().begin_deferred();
-            calls.run(|| false);
+            DragController::drive_begin(&ctrl);
         }
     }
 
     /// Updates the attached target's drag translation `(dx, dy)` since [`Self::start`].
     pub fn update(&self, dx: f32, dy: f32) {
         if let Some(ctrl) = self.target() {
-            let calls = ctrl.borrow_mut().update_deferred(dx, dy);
-            calls.run(|| ctrl.borrow().is_dragging());
+            DragController::drive(&ctrl, |c| c.update_deferred(dx, dy));
         }
     }
 
     /// Releases the attached target's drag with velocity `(vx, vy)` (units/s).
     pub fn release(&self, vx: f32, vy: f32) {
         if let Some(ctrl) = self.target() {
-            let calls = ctrl.borrow_mut().release_deferred(vx, vy);
-            calls.run(|| false);
+            DragController::drive(&ctrl, |c| c.release_deferred(vx, vy));
         }
     }
 
-    /// Cancels an active drag on the attached target without momentum.
+    /// Cancels an active drag on the attached target without momentum, whoever steers it. The
+    /// contact that did is ignored until it ends.
     #[inline]
     pub fn cancel(&self) {
         if let Some(ctrl) = self.target() {
-            let calls = ctrl.borrow_mut().cancel_deferred();
-            calls.run(|| false);
+            DragController::drive(&ctrl, DragController::cancel_deferred);
         }
     }
 
@@ -181,13 +177,12 @@ impl DragControls {
     #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
     pub fn handle_pan(&self, ev: &nativeview_gestures::PanEvent) {
         if let Some(ctrl) = self.target() {
-            let calls = ctrl.borrow_mut().pan_deferred(ev);
-            calls.run(|| ctrl.borrow().is_dragging());
+            DragController::drive_pan(&ctrl, DragSource::App, ev);
         }
     }
 
     #[inline]
-    fn target(&self) -> Option<Rc<RefCell<DragController>>> {
+    pub(super) fn target(&self) -> Option<Rc<RefCell<DragController>>> {
         self.inner.borrow().target.upgrade()
     }
 }

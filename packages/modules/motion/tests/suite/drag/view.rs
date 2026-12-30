@@ -5,28 +5,19 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent::{PointerDown as Down, PointerMove as Move, PointerUp as Up};
-use nativeview_abi::{
-    EventBatchBuf, EventFlags, FrameId, InteractionEvent, NodeId, NvGesturePhase as P, RawPointerInput, SurfaceId,
-    TimestampUs, NV_POINTER_TYPE_TOUCH,
-};
-use nativeview_engine::Viewport;
-use nativeview_gestures::{install_gestures, ScreenEdge};
-use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
-use nativeview_motion::value::{MotionChannel, MotionValue};
+use nativeview_abi::NvGesturePhase as P;
+use nativeview_gestures::ScreenEdge;
+use nativeview_motion::projection::ProjectionCommand;
+use nativeview_motion::value::MotionChannel;
 use nativeview_motion::{
     DragAxis, DragConfig, DragController, EdgeSwipeScrubConfig, EdgeSwipeScrubController, Key64, MotionValues,
-    NodeMotionExt, SpringSpec,
+    NodeMotionExt,
 };
-use nativeview_motion::projection::ProjectionCommand;
-use nativeview_reactive::{current_scope_id, dispose_scope, ScopeId, Signal};
-use nativeview_store::Length;
-use nativeview_tables::tables::{core_realization_order, Layout, Position};
+use nativeview_reactive::{dispose_scope, ScopeId};
 use nativeview_test_support::{assert_counts_only_this_thread, count_allocs};
-use nativeview_view::{table_fn, Modifier, Node, ReactiveSurface, Show, View};
 
+use super::fixture::{bound, card, card_with, Fx};
 use super::{pan, settle};
-
-const S: SurfaceId = SurfaceId::new(1, 0);
 
 #[test]
 fn pan_events_dispatch_like_direct_calls() {
@@ -44,14 +35,27 @@ fn pan_events_dispatch_like_direct_calls() {
     settle(values);
     assert_eq!(x.get(), 300.0);
 
-    // A pan that fails or is cancelled settles without momentum.
-    for phase in [P::Failed, P::Cancelled] {
-        d.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
-        d.handle_pan(&pan(P::Update, [-120.0, 0.0], [0.0; 2]));
-        d.handle_pan(&pan(phase, [-120.0, 0.0], [5_000.0, 0.0]));
-        settle(values);
-        assert_eq!(x.get(), 300.0, "{phase:?}: back to the nearest detent, ignoring the velocity");
-    }
+    // A pan the system takes away settles without momentum.
+    d.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    d.handle_pan(&pan(P::Active, [-12.0, 0.0], [0.0; 2]));
+    d.handle_pan(&pan(P::Update, [-120.0, 0.0], [0.0; 2]));
+    d.handle_pan(&pan(P::Cancelled, [-120.0, 0.0], [5_000.0, 0.0]));
+    assert!(!d.is_dragging());
+    settle(values);
+    assert_eq!(x.get(), 300.0, "back to the nearest detent, ignoring the velocity");
+
+    // `Failed` is how a recognizer that never moved ends (`Began -> Failed`), so it never ends a
+    // drag: another recognizer that lost to the dragging one reports it.
+    d.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    d.handle_pan(&pan(P::Failed, [0.0; 2], [0.0; 2]));
+    assert!(!d.is_dragging() && !x.is_animating());
+    d.handle_pan(&pan(P::Began, [0.0; 2], [0.0; 2]));
+    d.handle_pan(&pan(P::Active, [-12.0, 0.0], [0.0; 2]));
+    d.handle_pan(&pan(P::Failed, [0.0; 2], [0.0; 2]));
+    d.handle_pan(&pan(P::Update, [-120.0, 0.0], [0.0; 2]));
+    assert_eq!((d.is_dragging(), x.get()), (true, 180.0));
+    d.handle_pan(&pan(P::End, [0.0; 2], [0.0; 2]));
+    settle(values);
     // `Active` without `Began` (a host that skips it) still starts from the current value.
     d.handle_pan(&pan(P::Active, [-10.0, 0.0], [0.0; 2]));
     assert_eq!(x.get(), 290.0);
@@ -63,134 +67,6 @@ fn pan_recognizer_follows_the_drag_axis() {
     assert_eq!(axes(DragAxis::X), (true, false));
     assert_eq!(axes(DragAxis::Y), (false, true));
     assert_eq!(axes(DragAxis::Both), (true, true));
-}
-
-/// A `ReactiveSurface` whose store a `LaidOutScene` (with the gesture engine) lays out.
-struct Fx {
-    surface: ReactiveSurface,
-    scene: LaidOutScene<TaffyStoreLayout>,
-    raw: EventBatchBuf,
-    out: EventBatchBuf,
-    frame: u64,
-}
-
-impl Fx {
-    fn new<V: View + 'static>(root: impl FnOnce() -> V + 'static) -> Self {
-        let mut surface = ReactiveSurface::new(S, root);
-        surface.store_mut().set_realization_order(core_realization_order());
-        let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
-        scene.set_viewport(Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 });
-        let _ = install_gestures(&mut scene);
-        let mut f = Self {
-            surface,
-            scene,
-            raw: EventBatchBuf::with_capacity(1, 0),
-            out: EventBatchBuf::with_capacity(64, 2048),
-            frame: 0,
-        };
-        f.reconcile();
-        f
-    }
-
-    fn reconcile(&mut self) {
-        self.frame += 1;
-        let _ = self.surface.reconcile(FrameId(self.frame));
-        self.scene.commit_frame(self.surface.store(), self.surface.last_changes());
-    }
-
-    fn resolve(&mut self, kind: InteractionEvent, ms: u64, x: f32, y: f32) {
-        self.raw.clear();
-        self.out.clear();
-        self.raw.push_pointer_raw(RawPointerInput {
-            surface: S,
-            timestamp: TimestampUs(ms * 1_000),
-            event: kind,
-            x,
-            y,
-            pointer_id: 1,
-            buttons: u16::from(kind != Up),
-            pointer_type: NV_POINTER_TYPE_TOUCH,
-            flags: EventFlags::EMPTY,
-        });
-        let ev = self.raw.as_validated().get(0).expect("one raw sample");
-        let _ = self.scene.resolve_pointer(self.surface.store(), &ev, &mut self.out);
-    }
-
-    fn dispatch(&mut self) {
-        let out = std::mem::take(&mut self.out);
-        let _ = self.surface.dispatch_events(out.as_validated());
-        self.out = out;
-    }
-
-    fn touch(&mut self, kind: InteractionEvent, ms: u64, x: f32, y: f32) {
-        self.resolve(kind, ms, x, y);
-        self.dispatch();
-        self.reconcile();
-    }
-
-    /// Drags from `from` to `to` in `steps` moves 16 ms apart; returns the end time.
-    fn drag(&mut self, ms: u64, from: [f32; 2], to: [f32; 2], steps: u32) -> u64 {
-        for s in 1..=steps {
-            let t = s as f32 / steps as f32;
-            let at = [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t];
-            self.touch(Move, ms + u64::from(s) * 16, at[0], at[1]);
-        }
-        ms + u64::from(steps) * 16
-    }
-}
-
-fn place(slot: &Rc<Cell<NodeId>>) -> impl Modifier + use<> {
-    let slot = Rc::clone(slot);
-    table_fn(move |tx, n| {
-        slot.set(n);
-        tx.edit::<Layout>(n)
-            .position(Position::Absolute)
-            .inset_left(Length::points(0.0))
-            .inset_top(Length::points(0.0))
-            .width(Length::points(600.0))
-            .height(Length::points(200.0));
-    })
-}
-
-fn bound(values: MotionValues, node: NodeId) -> Vec<(MotionChannel, u32)> {
-    values.with_arena_ref(|a| a.bindings_of(node).iter().map(|b| (b.channel, b.value)).collect())
-}
-
-struct Card {
-    fx: Fx,
-    values: MotionValues,
-    x: MotionValue<f32>,
-    y: MotionValue<f32>,
-    node: NodeId,
-    shown: Signal<bool>,
-}
-
-fn card(config: DragConfig) -> Card {
-    card_with(move |node, x, y| node.drag(config.clone(), x, y)).0
-}
-
-/// A card whose node `make` decorates; also returns the scope that owns the node.
-fn card_with(make: impl Fn(Node, MotionValue<f32>, MotionValue<f32>) -> Node + 'static) -> (Card, ScopeId) {
-    let values = MotionValues::new();
-    let (x, y) = (values.create(0.0), values.create(0.0));
-    let slot = Rc::new(Cell::new(NodeId::NULL));
-    let shown = Rc::new(Cell::new(None));
-    let scope = Rc::new(Cell::new(None));
-    let (s, sh, sc) = (Rc::clone(&slot), Rc::clone(&shown), Rc::clone(&scope));
-    let make = Rc::new(make);
-    let fx = Fx::new(move || {
-        let visible = Signal::new(true);
-        sh.set(Some(visible));
-        let (s, sc, make) = (Rc::clone(&s), Rc::clone(&sc), Rc::clone(&make));
-        Node::new().child(Show::new(visible, move || {
-            sc.set(Some(current_scope_id()));
-            let node = Node::new().with(place(&s)).spring_transition(SpringSpec::snappy());
-            make(node, x, y).motion_opacity(values.create(1.0))
-        }))
-    });
-    let node = slot.get();
-    let card = Card { fx, values, x, y, node, shown: shown.get().expect("mounted") };
-    (card, scope.get().expect("scope"))
 }
 
 #[test]
@@ -316,6 +192,34 @@ fn an_edge_swipe_whose_on_activate_unmounts_the_node_releases_once() {
     assert_eq!(*log.borrow(), ["activate", "release false", "on_release false"]);
 }
 
+/// `start_progress` runs app code like the other callbacks, so it may unmount the node as well.
+/// The swipe is over before it began: nothing activates and nothing scrubs.
+#[test]
+fn a_start_progress_that_unmounts_the_node_leaves_no_swipe() {
+    let log: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let scope: Rc<Cell<Option<ScopeId>>> = Rc::new(Cell::new(None));
+    let (lg, sc) = (Rc::clone(&log), Rc::clone(&scope));
+    let (c, owner) = card_with(move |node, _, _| {
+        let (sample, activate, release, sink, sc) =
+            (Rc::clone(&lg), Rc::clone(&lg), Rc::clone(&lg), Rc::clone(&lg), Rc::clone(&sc));
+        let controller = EdgeSwipeScrubController::new(EdgeSwipeScrubConfig::new(Key64::of("photo"), ScreenEdge::LEFT))
+            .start_progress(move || {
+                sample.borrow_mut().push("sample");
+                dispose_scope(sc.get().expect("scope"));
+                0.5
+            })
+            .on_activate(move || activate.borrow_mut().push("activate"))
+            .on_release(move |_| release.borrow_mut().push("release"));
+        node.edge_swipe_scrub_with(controller, move |_: ProjectionCommand| sink.borrow_mut().push("command"))
+    });
+    scope.set(Some(owner));
+    let mut fx = c.fx;
+    fx.touch(Down, 0, 2.0, 100.0);
+    let t = fx.drag(0, [2.0, 100.0], [120.0, 100.0], 6);
+    fx.touch(Up, t + 16, 120.0, 100.0);
+    assert_eq!(*log.borrow(), ["sample"]);
+}
+
 #[test]
 fn warm_drag_dispatch_allocates_nothing() {
     assert_counts_only_this_thread();
@@ -323,7 +227,7 @@ fn warm_drag_dispatch_allocates_nothing() {
     let cycle = |fx: &mut Fx, t0: u64, measure: bool| {
         let mut allocs = 0;
         let mut step = |fx: &mut Fx, kind, ms, x: f32| {
-            fx.resolve(kind, ms, x, 100.0);
+            fx.resolve(1, kind, ms, x, 100.0);
             if kind == Move && measure {
                 allocs += count_allocs(|| fx.dispatch()).1;
             } else {
@@ -346,7 +250,7 @@ fn warm_drag_dispatch_allocates_nothing() {
 
 #[test]
 fn release_reports_finger_position_and_cancellation_even_when_snaps_are_instant() {
-    for phase in [P::End, P::Failed, P::Cancelled] {
+    for phase in [P::End, P::Cancelled] {
         let values = MotionValues::new();
         values.set_preference(nativeview_motion::MotionPreference::Reduce);
         let last = Rc::new(Cell::new(None));

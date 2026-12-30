@@ -5,6 +5,7 @@ use nativeview_engine::tracker::PointerKey;
 use nativeview_gestures::{GestureHost, GestureNodeFlags, MAX_ATTACHED_NODES};
 use nativeview_store::NodeStore;
 
+use crate::click::OwedClick;
 use crate::scene::GestureScene;
 
 /// The gesture nodes of one DOM `data-nv-id` ancestor chain, innermost first, and the union of
@@ -72,15 +73,16 @@ impl GestureChain {
 
 /// The browser seen by the engine during one callback. The browser owns scrolling (decided by
 /// `touch-action` before any script runs); a cancelled long-press menu suppresses `contextmenu`
-/// while the contact lasts, and a recognizer takeover arms one-shot suppression of the derived
-/// pointer `click` so a finished drag never synthesizes an `on_press`.
+/// while the contact lasts, and the click of a contact that a recognizer takes over is swallowed.
 pub struct WebGestureHost<'a> {
     pub(crate) store: &'a NodeStore,
     pub(crate) surface: SurfaceId,
     pub(crate) hit: Option<NodeId>,
     pub(crate) viewport: [f32; 2],
+    /// The contacts that are down.
+    pub(crate) contacts: &'a [Option<PointerKey>],
     pub(crate) block_menu: &'a mut bool,
-    pub(crate) suppress_click: &'a mut bool,
+    pub(crate) click: &'a mut OwedClick,
 }
 
 impl std::fmt::Debug for WebGestureHost<'_> {
@@ -120,7 +122,8 @@ impl GestureHost for WebGestureHost<'_> {
         *self.block_menu = true;
     }
 
-    fn take_over(&mut self, _key: PointerKey, _timestamp: TimestampUs) {
-        *self.suppress_click = true;
+    fn take_over(&mut self, key: PointerKey, timestamp: TimestampUs) {
+        let down = self.contacts.contains(&Some(key));
+        *self.click = if down { OwedClick::Held(key) } else { OwedClick::lifted(timestamp) };
     }
 }

@@ -359,3 +359,55 @@ fn start_progress_and_begin_from_commit_on_cumulative_progress_and_scrub_in_reve
     imp.begin_from(-0.5);
     assert_eq!(imp.progress(), 0.0);
 }
+
+/// `begin_from` is for the next swipe, and a tap on the edge is not one.
+#[test]
+fn begin_from_outlives_a_tap_but_not_the_swipe_it_was_for() {
+    let config = EdgeSwipeScrubConfig::new(KEY, ScreenEdge::LEFT).travel_dp(200.0);
+    let tap = [
+        event(P::Began, [4.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Failed, [4.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+    ];
+    let swipe = [
+        event(P::Began, [4.0, 100.0], ScreenEdge::empty(), 0.0, 0.0),
+        event(P::Active, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0),
+    ];
+    let end = [event(P::End, [64.0, 100.0], ScreenEdge::LEFT, 60.0, 0.0)];
+    let mut c = EdgeSwipeScrubController::new(config);
+    c.begin_from(0.4);
+    assert!(run(&mut c, &tap).is_empty() && run(&mut c, &tap).is_empty());
+    // A contact whose end was lost is no swipe either.
+    assert!(run(&mut c, &tap[..1]).is_empty());
+    run(&mut c, &swipe);
+    assert!((c.progress() - 0.7).abs() < 1e-5, "0.4 + 0.3, not {}", c.progress());
+    assert_eq!(run(&mut c, &end), [release(0.0, true)]);
+    run(&mut c, &swipe);
+    assert!((c.progress() - 0.3).abs() < 1e-5, "the next swipe starts over, not at {}", c.progress());
+}
+
+/// Cancelling ends the swipe, not the contact: what the finger still does must not start it again.
+#[test]
+fn a_cancelled_swipe_ignores_the_rest_of_its_contact() {
+    let activations = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&activations);
+    let mut c = EdgeSwipeScrubController::new(EdgeSwipeScrubConfig::new(KEY, ScreenEdge::LEFT))
+        .on_activate(move || count.set(count.get() + 1));
+    let began = event(P::Began, [2.0, 50.0], ScreenEdge::empty(), 0.0, 0.0);
+    let active = event(P::Active, [32.0, 50.0], ScreenEdge::LEFT, 30.0, 0.0);
+    let rest = [
+        event(P::Update, [92.0, 50.0], ScreenEdge::LEFT, 90.0, 0.0),
+        event(P::End, [92.0, 50.0], ScreenEdge::LEFT, 90.0, 900.0),
+    ];
+    let mut released = Vec::new();
+    run(&mut c, &[began, active]);
+    c.cancel(|cmd| released.push(cmd));
+    assert_eq!(released, [release(0.0, false)]);
+    assert!(run(&mut c, &rest).is_empty() && !c.is_active());
+    // Before it activated, too.
+    run(&mut c, &[began]);
+    c.cancel(|cmd| released.push(cmd));
+    assert!(run(&mut c, &[active]).is_empty() && run(&mut c, &rest).is_empty());
+    assert_eq!((released.len(), activations.get()), (1, 1));
+    // The next contact swipes again.
+    assert_eq!(run(&mut c, &[began, active]), [scrub(0.1, (0.0, 0.0))]);
+}

@@ -4,6 +4,8 @@
 mod inbox;
 mod photo;
 mod sheet;
+#[cfg(test)]
+mod tests;
 
 pub(crate) use inbox::inbox;
 pub(crate) use photo::photo;
@@ -58,12 +60,17 @@ fn interactive(style: TypedStyle) -> TypedStyle {
 }
 
 fn keyboard(node: Node, action: impl Fn(&str) -> bool + 'static) -> Node {
-    node.with(table_fn(|tx, node| {
+    let focusable = table_fn(|tx, node| {
         tx.edit::<Interaction>(node)
             .focusable(true)
             .tab_index(Some(0));
-    }))
-    .on_key(InteractionEvent::KeyDown, move |cx| {
+    });
+    on_keys(node.with(focusable), action)
+}
+
+/// Runs `action` with every key pressed on `node`. A key it returns `true` for goes no further.
+fn on_keys(node: Node, action: impl Fn(&str) -> bool + 'static) -> Node {
+    node.on_key(InteractionEvent::KeyDown, move |cx| {
         let ev = cx.event();
         if ev.repeat() && matches!(ev.key(), "Enter" | " ") {
             cx.prevent_default();

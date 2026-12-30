@@ -1,15 +1,13 @@
 //! An edge gesture scrubs one progress value. Dimming, opacity and travel all
 //! derive from that clock, including while its release spring is interrupted.
 
-use std::cell::Cell;
-
 use nativeview_gestures::ScreenEdge;
 use nativeview_motion::projection::ProjectionCommand;
 use nativeview_motion::value::{use_motion_value, with_timing};
 use nativeview_motion::{
     EasingCurve, EdgeSwipeScrubConfig, EdgeSwipeScrubController, Key64, NodeMotionExt,
 };
-use nativeview_reactive::LocalSignal;
+use nativeview_reactive::{LocalSignal, StoredValue};
 use nativeview_tables::tables::{AriaRole, AriaTriState, TouchAction};
 use nativeview_view::{AriaProps, KeyedRemount, Text, use_node_rect, use_node_ref};
 
@@ -23,6 +21,8 @@ struct Viewer {
     progress: MotionValue,
     open: LocalSignal<bool>,
     static_image: LocalSignal<bool>,
+    /// The contact on the edge steers the photo. It stops to when anything else moves the photo.
+    scrubbing: StoredValue<bool>,
 }
 
 impl Viewer {
@@ -37,6 +37,7 @@ impl Viewer {
     }
 
     fn finish(self, dismiss: bool, velocity: Option<f32>) {
+        self.scrubbing.set(false);
         self.open.set(!dismiss);
         let target = if dismiss { 1.0 } else { 0.0 };
         let animation = if self.refresh_preference() {
@@ -74,31 +75,28 @@ impl Viewer {
             .margin_dp(f32::MAX)
             .travel_dp(width);
         let controller = EdgeSwipeScrubController::new(config).start_progress(move || {
-            if self.open.is_alive() && self.open.peek() {
+            let open = self.open.is_alive() && self.open.peek();
+            if open {
+                self.scrubbing.set(true);
                 self.refresh_preference();
                 self.progress.get()
             } else {
                 0.0
             }
         });
-        let active = Cell::new(false);
-        let scrub = move |cmd| match cmd {
-            ProjectionCommand::Scrub { progress, .. } => {
-                if self.open.is_alive() && self.open.peek() {
-                    active.set(true);
-                    self.progress.set(progress);
-                } else {
-                    active.set(false);
-                }
+        let scrub = move |cmd| {
+            if !self.scrubbing.try_with(|on| *on).unwrap_or(false) {
+                return;
             }
-            ProjectionCommand::ReleaseProgress {
-                progress_per_s,
-                commit,
-                ..
-            } if active.replace(false) && self.open.is_alive() && self.open.peek() => {
-                self.finish(commit, Some(progress_per_s));
+            match cmd {
+                ProjectionCommand::Scrub { progress, .. } => self.progress.set(progress),
+                ProjectionCommand::ReleaseProgress {
+                    progress_per_s,
+                    commit,
+                    ..
+                } => self.finish(commit, Some(progress_per_s)),
+                _ => {}
             }
-            _ => {}
         };
         let dim = mapped(self.progress, [0.0, 1.0], [0.84, 0.0]);
         Node::new()
@@ -181,6 +179,7 @@ pub(crate) fn photo() -> Node {
         progress,
         static_image: LocalSignal::new(reduced(progress)),
         open: LocalSignal::new(true),
+        scrubbing: StoredValue::new(false),
     };
     let slot = use_node_ref();
     let bounds = use_node_rect(slot);

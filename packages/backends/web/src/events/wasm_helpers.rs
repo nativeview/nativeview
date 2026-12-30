@@ -47,6 +47,12 @@ pub fn target_to_element(target: Option<web_sys::EventTarget>) -> Option<web_sys
     }
 }
 
+/// [`is_derived_click`](super::is_derived_click) of a `click` event.
+pub fn derived_click(ev: &web_sys::Event) -> bool {
+    let detail = ev.dyn_ref::<web_sys::MouseEvent>().map_or(0, |m| m.detail());
+    super::is_derived_click(ev.is_trusted(), detail)
+}
+
 /// Focused element of the tree hosting `root`: the enclosing `ShadowRoot`'s active element when
 /// `root` is mounted in Shadow DOM, else the owner document's (where `document.activeElement`
 /// would only report the shadow host).

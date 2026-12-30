@@ -2,10 +2,10 @@
 //! deliberate release can mark a message, even after crossing the threshold.
 
 use nativeview_motion::value::use_motion_value;
-use nativeview_motion::{DragAxis, DragConfig, DragController, NodeMotionExt};
-use nativeview_reactive::LocalSignal;
+use nativeview_motion::{DragAxis, DragConfig, DragController, DragControls, NodeMotionExt};
+use nativeview_reactive::{LocalSignal, StoredValue};
 use nativeview_tables::LayoutDirection;
-use nativeview_tables::tables::{AriaRole, AriaTriState, TouchAction};
+use nativeview_tables::tables::{AriaRole, AriaTriState, FocusRequestToken, TouchAction};
 use nativeview_view::{AriaProps, KeyedRemount, Text, table_effect, use_node_rect, use_node_ref};
 
 use super::*;
@@ -27,16 +27,21 @@ const BLUE: ColorRgba = ColorRgba::rgb(30, 94, 203);
 #[derive(Clone, Copy)]
 struct Inbox {
     offsets: [MotionValue; MESSAGES.len()],
+    drags: [StoredValue<DragControls>; MESSAGES.len()],
     open: LocalSignal<Option<usize>>,
     read: LocalSignal<[bool; MESSAGES.len()]>,
+    focus: LocalSignal<[FocusRequestToken; MESSAGES.len()]>,
     reveal: f32,
 }
 
 impl Inbox {
+    /// Makes `row` the open one. The row that was open closes, also under a finger, which then
+    /// has to go down again to swipe it.
     fn select(self, row: Option<usize>) {
         if let Some(old) = self.open.peek()
             && Some(old) != row
         {
+            self.drags[old].get().cancel();
             settle(self.offsets[old], 0.0);
         }
         self.open.set(row);
@@ -48,31 +53,63 @@ impl Inbox {
     }
 
     fn key(self, i: usize, key: &str) -> bool {
-        let open = self.open.peek() == Some(i);
         match key {
-            "Enter" | " " if open => self.commit(i),
-            "Enter" | " " => self.show(i),
-            "Escape" => {
-                if !open {
-                    return false;
-                }
-                self.select(None);
-            }
+            "Enter" | " " => self.toggle(i),
+            "Escape" => return self.close(i),
+            "ArrowLeft" | "ArrowRight" if (key == "ArrowRight") == (self.reveal > 0.0) => self.show(i),
             "ArrowLeft" | "ArrowRight" => {
-                if (key == "ArrowRight") == (self.reveal > 0.0) {
-                    self.show(i);
-                } else {
-                    self.select(None);
-                }
+                self.close(i);
             }
             _ => return false,
         }
         true
     }
 
+    /// Closes row `i`. Returns whether it was open or under a finger.
+    fn close(self, i: usize) -> bool {
+        let drag = self.drags[i].get();
+        let busy = self.is_open(i) || drag.is_dragging();
+        if self.is_open(i) {
+            self.select(None);
+        } else {
+            drag.cancel();
+        }
+        busy
+    }
+
+    /// The action of row `i` is about to hide under the focus, which then belongs to the row.
+    fn leave_action(self, i: usize) {
+        self.focus.with_mut(|tokens| tokens[i] = tokens[i].next());
+    }
+
+    fn is_open(self, i: usize) -> bool {
+        self.open.peek() == Some(i)
+    }
+
     fn show(self, i: usize) {
+        self.drags[i].get().cancel();
         self.select(Some(i));
         settle(self.offsets[i], self.reveal);
+    }
+
+    /// What activating row `i` does, however it is activated.
+    fn toggle(self, i: usize) {
+        if self.is_open(i) {
+            self.select(None);
+        } else {
+            self.show(i);
+        }
+    }
+
+    /// The finger that swipes row `i` has it `open` now.
+    fn follow(self, i: usize, open: bool) {
+        if open != self.is_open(i) {
+            if open {
+                self.select(Some(i));
+            } else {
+                self.open.set(None);
+            }
+        }
     }
 
     fn row(self, i: usize) -> Node {
@@ -92,39 +129,25 @@ impl Inbox {
                 if !self.open.is_alive() {
                     return;
                 }
-                if state.x * direction > 0.0 {
-                    if self.open.peek() != Some(i) {
-                        self.select(Some(i));
-                    }
-                } else if self.open.peek() == Some(i) {
-                    self.open.set(None);
-                }
+                self.follow(i, state.x * direction > 0.0);
             })
             .on_end(move |state| {
                 if !self.open.is_alive() {
                     return;
                 }
-                if state.cancelled {
-                    if self.open.peek() == Some(i) {
-                        self.select(None);
-                    } else if state.target_x != 0.0 {
-                        settle(offset, 0.0);
-                    }
-                } else if state.target_x == 0.0 {
-                    if self.open.peek() == Some(i) {
-                        self.open.set(None);
-                    }
-                } else if bounds.peek().is_some_and(|rect| {
+                let revealed = !state.cancelled && state.target_x != 0.0;
+                let full = bounds.peek().is_some_and(|rect| {
                     rect.width > 0.0 && state.x * direction >= (rect.width * FULL_SWIPE).max(REVEAL)
-                }) {
+                });
+                if revealed && full {
                     self.commit(i);
-                } else {
-                    if self.open.peek() != Some(i) {
-                        self.select(Some(i));
-                    }
-                    if reduced(offset) {
-                        offset.set(self.reveal);
-                    }
+                    return;
+                }
+                self.follow(i, revealed);
+                if state.cancelled {
+                    settle(offset, 0.0);
+                } else if reduced(offset) {
+                    offset.set(state.target_x);
                 }
             });
         let action = move || if self.read.get()[i] { "Unread" } else { "Read" };
@@ -135,29 +158,26 @@ impl Inbox {
                 tx.edit::<Interaction>(node)
                     .focusable(is_open)
                     .tab_index(is_open.then_some(0));
-            }))
-            .on_key(InteractionEvent::KeyDown, move |cx| {
-                let ev = cx.event();
-                if ev.repeat() && matches!(ev.key(), "Enter" | " ") {
-                    cx.prevent_default();
-                    return;
+            }));
+        let apply = move || {
+            let applies = self.is_open(i);
+            if applies {
+                self.commit(i);
+                self.leave_action(i);
+            }
+            applies
+        };
+        let button = on_keys(button, move |key| match key {
+            "Enter" | " " => apply(),
+            "Escape" => {
+                let closes = self.close(i);
+                if closes {
+                    self.leave_action(i);
                 }
-                let handled = match ev.key() {
-                    "Enter" | " " if self.open.peek() == Some(i) => {
-                        self.commit(i);
-                        true
-                    }
-                    "Escape" if self.open.peek() == Some(i) => {
-                        self.select(None);
-                        true
-                    }
-                    _ => false,
-                };
-                if handled {
-                    cx.stop_propagation();
-                    cx.prevent_default();
-                }
-            })
+                closes
+            }
+            _ => false,
+        })
             .aria(
                 AriaProps::new()
                     .role(AriaRole::Button)
@@ -182,31 +202,23 @@ impl Inbox {
                 if open() { st } else { st.pointer_events_none() }
             })
             .on_press(move |_| {
-                if self.open.peek() == Some(i) {
-                    self.commit(i);
-                }
+                apply();
             })
             .child(Text(action).style(caption()));
         let front = keyboard(Node::new().test_id(format!("inbox-row-{i}")), move |key| {
             self.key(i, key)
         })
+        .with(table_effect(move || self.focus.get()[i], |tx, node, &token| {
+            tx.edit::<Interaction>(node).focus_request(token);
+        }))
         .aria(
             AriaProps::new()
                 .role(AriaRole::Button)
                 .label(move || {
-                    let is_read = self.read.get()[i];
-                    let next = if open() {
-                        if is_read {
-                            "Mark as unread"
-                        } else {
-                            "Mark as read"
-                        }
-                    } else {
-                        "Show action"
-                    };
                     format!(
-                        "{sender}, {subject}, {}. {next}",
-                        if is_read { "read" } else { "unread" },
+                        "{sender}, {subject}, {}. {} action",
+                        if self.read.get()[i] { "read" } else { "unread" },
+                        if open() { "Hide" } else { "Show" },
                     )
                 })
                 .expanded(move || AriaTriState::from(open())),
@@ -232,14 +244,8 @@ impl Inbox {
                     .touch_action(TouchAction::PAN_Y),
             )
         })
-        .drag_with(drag)
-        .on_press(move |_| {
-            if self.open.peek() == Some(i) {
-                self.select(None);
-            } else {
-                self.show(i);
-            }
-        })
+        .drag_controller_with_controls(drag, self.drags[i].get())
+        .on_press(move |_| self.toggle(i))
         .child(
             Node::new()
                 .style(
@@ -315,8 +321,10 @@ pub(crate) fn inbox() -> Node {
             move |&rtl| {
                 let inbox = Inbox {
                     offsets: std::array::from_fn(|_| use_motion_value(0.0)),
+                    drags: std::array::from_fn(|_| StoredValue::new(DragControls::for_axis(DragAxis::X))),
                     open: LocalSignal::new(None),
                     read,
+                    focus: LocalSignal::new([FocusRequestToken::None; MESSAGES.len()]),
                     reveal: if rtl { REVEAL } else { -REVEAL },
                 };
                 (0..MESSAGES.len())

@@ -165,7 +165,7 @@ pub use nativeview_engine::drag::{
     DroppedFileLru, MAX_DROPPED_FILES, NV_INTERNAL_DRAG_MIME,
 };
 pub use events::{
-    find_capture_target_in_chain, is_ancestor_disabled, is_hard_nav_anchor,
+    find_capture_target_in_chain, is_ancestor_disabled, is_derived_click, is_hard_nav_anchor,
     is_same_origin_http_href, is_same_page_hash_href, resolve_anchor_click,
     resolve_pointerdown_dispatch, should_intercept_anchor_click, AnchorClickDisposition,
     WebEventState, IME_PROCESS_KEY_CODE, NODE_KIND_CAPTURE_PRIMARY, NODE_KIND_DISABLED,
@@ -173,7 +173,7 @@ pub use events::{
 };
 #[cfg(target_arch = "wasm32")]
 pub use events::{
-    collect_ancestors, find_owned_by_id, node_element_target, now_us, owned_child_index, owned_target,
+    collect_ancestors, derived_click, find_owned_by_id, node_element_target, now_us, owned_child_index, owned_target,
     project_active,
     root_active_element, target_to_element, DomListenerGuard,
 };

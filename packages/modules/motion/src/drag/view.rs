@@ -6,14 +6,38 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_gestures::view::{Gesture, GestureModifier};
-use nativeview_gestures::{EdgeSwipeRecognizer, TreePriority};
+use nativeview_gestures::{EdgeSwipeRecognizer, GestureHandle, PanConfig, PanEvent, TreePriority};
 use nativeview_store::NodeId;
 use nativeview_view::{Modifier, MountCx};
 
-use super::{DragAxis, DragController, DragControls, EdgeSwipeScrubController, PinchZoomController};
+use super::controller::DragSource;
+use super::{DragController, DragControls, EdgeSwipeScrubController, PinchZoomController};
 use crate::projection::ProjectionCommand;
 use crate::value::MotionChannel;
 use crate::view_ext::motion_bind_modifier;
+
+/// A pan that steers whatever `target` is at the time. It ends only its own drag, both when it
+/// loses to another recognizer and when its node unmounts.
+fn steering_pan(
+    pan: PanConfig,
+    target: impl Fn() -> Option<Rc<RefCell<DragController>>> + 'static,
+) -> Gesture<PanEvent> {
+    let source = DragSource::Recognizer(GestureHandle::new());
+    let target = Rc::new(target);
+    let steered = Rc::clone(&target);
+    Gesture::pan()
+        .config(|_| pan)
+        .on_state(move |e, _| {
+            if let Some(controller) = steered() {
+                DragController::drive_pan(&controller, source, e);
+            }
+        })
+        .on_finalize(move |_| {
+            if let Some(controller) = target() {
+                DragController::drive(&controller, |c| c.abandon(source));
+            }
+        })
+}
 
 /// The modifier behind `.drag(..)` / `.drag_with_controls(..)`: binds the dragged axes to
 /// `translate_x` / `translate_y`, optionally links [`DragControls`], and attaches a pan when
@@ -55,28 +79,13 @@ impl Modifier for DragModifier {
             controls.attach(&controller);
         }
         if attach_listener {
-            let finalize = Rc::clone(&controller);
-            // Callbacks run after the borrow ends: one may unmount the node, whose finalizer
-            // borrows the controller again.
-            let gesture = Gesture::pan()
-                .config(|_| pan)
-                .on_state(move |e, _| {
-                    let calls = controller.borrow_mut().pan_deferred(e);
-                    calls.run(|| controller.borrow().is_dragging());
-                })
-                // Unmounting mid-drag: settle where the drag left the values.
-                .on_finalize(move |_| {
-                    let calls = finalize.borrow_mut().cancel_deferred();
-                    calls.run(|| false);
-                });
+            let target = Rc::clone(&controller);
+            let gesture = steering_pan(pan, move || Some(Rc::clone(&target)));
             GestureModifier::new(TreePriority::Default, gesture).apply(cx, node);
-        } else {
-            // Keep the controller alive for the node's scope and settle cleanly on unmount.
-            nativeview_reactive::on_cleanup(move || {
-                let calls = controller.borrow_mut().cancel_deferred();
-                calls.run(|| false);
-            });
         }
+        // Keeps the controller alive for the node's scope. Unmounting settles the values where a
+        // drag left them, also one that a handle steers.
+        nativeview_reactive::on_cleanup(move || DragController::drive(&controller, DragController::cancel_deferred));
     }
 }
 
@@ -116,17 +125,8 @@ impl Modifier for DragHandleModifier {
                     let Some(next_scope) = nativeview_reactive::create_child_scope(scope) else {
                         return;
                     };
-                    let pan = match axis {
-                        DragAxis::X => nativeview_gestures::PanConfig::horizontal(),
-                        DragAxis::Y => nativeview_gestures::PanConfig::vertical(),
-                        DragAxis::Both => nativeview_gestures::PanConfig::new(),
-                    };
-                    let steer = controls.clone();
-                    let finalize = controls.clone();
-                    let gesture = Gesture::pan()
-                        .config(|_| pan)
-                        .on_state(move |e, _| steer.handle_pan(e))
-                        .on_finalize(move |_| finalize.cancel());
+                    let controls = controls.clone();
+                    let gesture = steering_pan(axis.pan_config(), move || controls.target());
                     nativeview_reactive::in_scope(next_scope, || {
                         GestureModifier::new(TreePriority::Default, gesture).apply(cx, node);
                     });
@@ -219,7 +219,9 @@ impl Modifier for EdgeSwipeScrubModifier {
         let gesture = Gesture::custom(EdgeSwipeRecognizer::KIND)
             .config(|_| recognizer)
             .on_state(move |e, _| {
-                let fx = controller.borrow_mut().step(e);
+                let sampler = controller.borrow_mut().activation_sampler(e);
+                let from = sampler.map(|sample| sample());
+                let fx = controller.borrow_mut().step(e, from);
                 fx.run(&mut |cmd| sink(cmd), || controller.borrow().is_active());
             })
             .on_finalize(move |_| {

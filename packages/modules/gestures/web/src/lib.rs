@@ -25,6 +25,7 @@
 
 #![warn(missing_docs)]
 
+mod click;
 mod core;
 #[cfg(target_arch = "wasm32")]
 mod dom;

@@ -10,12 +10,12 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::runtime::{LONG_PRESS_MS, TOUCH_SLOP_DP};
-use nativeview_engine::tracker::PointerType;
+use nativeview_engine::tracker::{PointerKey, PointerType};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
 use super::scrub::{is_scrubbing, Contact};
-use crate::events::{target_to_element, DomListenerGuard, MenuInput};
+use crate::events::{derived_click, target_to_element, DomListenerGuard, MenuInput};
 
 /// One request for a context menu.
 #[derive(Debug, Clone, Copy)]
@@ -39,6 +39,8 @@ struct Hold {
     /// The gesture opened a menu: the `click` or `contextmenu` the browser still derives from it
     /// is not a second request.
     spent: bool,
+    /// The contact that opened the menu, while it is still down.
+    opener: Option<PointerKey>,
 }
 
 thread_local! {
@@ -69,6 +71,7 @@ impl Hold {
         let contact = self.contact.take();
         // A keyboard or post-release request has no contact, and no trailing events.
         self.spent = contact.is_some();
+        self.opener = contact.map(|c| c.key);
         contact
     }
 }
@@ -187,8 +190,10 @@ pub fn attach_menu_requests<T: 'static>(
     for name in ["pointerup", "pointercancel"] {
         listen(win.clone(), name, true, Box::new(|ev| {
             let Some(pe) = ev.dyn_ref::<web_sys::PointerEvent>() else { return };
+            let key = Contact::of(pe).key;
             with_hold(|h| {
-                if h.contact.is_some_and(|c| c.key == Contact::of(pe).key) {
+                h.opener.take_if(|opener| *opener == key);
+                if h.contact.is_some_and(|c| c.key == key) {
                     h.drop_contact();
                 }
             });
@@ -198,15 +203,15 @@ pub fn attach_menu_requests<T: 'static>(
     listen(win.clone(), "pointerdown", true, Box::new(|_| {
         with_hold(|h| {
             h.drop_contact();
-            h.spent = false;
+            (h.spent, h.opener) = (false, None);
         });
     }));
-    listen(win.clone(), "keydown", true, Box::new(|_| with_hold(|h| h.spent = false)));
+    // A key may ask for the next menu, but it does not end a gesture whose contact is still down.
+    listen(win.clone(), "keydown", true, Box::new(|_| with_hold(|h| h.spent &= h.opener.is_some())));
     // The click a browser derives from the opening gesture. Scripted clicks (the scrub's own
-    // activation) are untrusted, keyboard clicks have no `detail`.
+    // activation) and keyboard clicks are not.
     listen(win, "click", true, Box::new(|ev| {
-        let derived = ev.is_trusted() && ev.dyn_ref::<web_sys::MouseEvent>().is_some_and(|m| m.detail() > 0);
-        if derived && with_hold(|h| h.spent) {
+        if derived_click(&ev) && with_hold(|h| h.spent) {
             ev.prevent_default();
             ev.stop_propagation();
         }

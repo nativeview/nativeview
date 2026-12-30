@@ -107,6 +107,10 @@ pub(super) struct PureDragSolver {
     target: [f32; 2],
     origin: [f32; 2],
     dragging: bool,
+    /// The contact moved since it went down.
+    moved: bool,
+    /// Where each axis was heading when the contact caught it (a spring; a fling just stops).
+    caught: [Option<f32>; 2],
     settle: [DragAxisSettle; 2],
 }
 
@@ -130,6 +134,8 @@ impl Default for PureDragSolver {
             target: [0.0; 2],
             origin: [0.0; 2],
             dragging: false,
+            moved: false,
+            caught: [None; 2],
             settle: [DragAxisSettle::Idle; 2],
         }
     }
@@ -207,6 +213,14 @@ impl PureDragSolver {
     }
 
     pub(super) fn begin(&mut self) -> WireDragState {
+        // A contact on top of one whose release was lost takes over what that one owes.
+        if !self.dragging {
+            self.moved = false;
+            self.caught = self.settle.map(|settle| match settle {
+                DragAxisSettle::Spring { state, .. } => Some(state.target),
+                DragAxisSettle::Idle | DragAxisSettle::Decay { .. } => None,
+            });
+        }
         for i in 0..2 {
             if self.axis_enabled(i) {
                 self.settle[i] = DragAxisSettle::Idle;
@@ -223,6 +237,7 @@ impl PureDragSolver {
         if !self.dragging {
             self.begin();
         }
+        self.moved = true;
         let delta = [tx, ty];
         for i in 0..2 {
             if self.axis_enabled(i) && delta[i].is_finite() {
@@ -249,6 +264,15 @@ impl PureDragSolver {
                 continue;
             }
             let pos = self.pos[i];
+            if !self.moved {
+                // Nothing was dragged: what the contact caught goes on.
+                if let Some(target) = self.caught[i].take() {
+                    self.target[i] = target;
+                    let state = SpringState::with_velocity(pos, 0.0, target);
+                    self.settle[i] = DragAxisSettle::Spring { spec: self.spring, state };
+                }
+                continue;
+            }
             let (lo, hi) = self.range(i);
             let projected = pos + self.momentum.map_or(0.0, |d| d.projected_distance(v[i]));
             if pos < lo || pos > hi {

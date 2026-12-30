@@ -4,7 +4,7 @@
 //! unmount, and `reset()`.
 //!
 //! Run in headless Google Chrome via:
-//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web --target wasm32-unknown-unknown --test wasm_layout_observer`
+//! `CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-browser-test-runner.mjs" cargo test -p nativeview-backend-web --target wasm32-unknown-unknown --test wasm_layout_observer`
 
 #![cfg(target_arch = "wasm32")]
 

@@ -3,7 +3,9 @@
 //! the `.drag(..)` modifier on a live `ReactiveSurface` + gesture engine, and edge-swipe
 //! shared-element scrubbing through `ProjectionEngine`.
 
+mod contacts;
 mod edge_swipe;
+mod fixture;
 mod physics;
 mod pinch_and_controls;
 mod view;

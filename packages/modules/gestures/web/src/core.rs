@@ -13,6 +13,7 @@ use nativeview_engine::tracker::{PointerKey, PointerType};
 use nativeview_gestures::{GestureEngineState, GestureNodeFlags, HostEngineMark};
 use nativeview_store::NodeStore;
 
+use crate::click::OwedClick;
 pub use crate::host::{GestureChain, WebGestureHost};
 use crate::scene::{GestureScene, RowChange};
 use crate::trackpad::{Focal, SafariGesture, SafariSamples, WheelPinch, wheel_scale};
@@ -31,7 +32,7 @@ pub struct GestureCore {
     safari_hit: Option<NodeId>,
     viewport: [f32; 2],
     block_menu: bool,
-    suppress_click: bool,
+    click: OwedClick,
     stale: bool,
     /// The surface the engine's command queue is published for (view-layer manual gestures).
     published: Option<SurfaceId>,
@@ -59,7 +60,7 @@ impl GestureCore {
             safari_hit: None,
             viewport: [0.0; 2],
             block_menu: false,
-            suppress_click: false,
+            click: OwedClick::None,
             stale: false,
             published: None,
             _mark: HostEngineMark::default(),
@@ -120,13 +121,15 @@ impl GestureCore {
         std::mem::take(&mut self.stale)
     }
 
-    /// The surface needs its DOM listeners: gesture rows exist, or a gesture still has to end.
+    /// The surface needs its DOM listeners: gesture rows exist, or a gesture still has to end or to
+    /// swallow its click.
     pub fn wants_listeners(&self) -> bool {
         self.scene.rows() > 0
             || !self.engine.is_idle()
             || self.engine.commands().is_pending()
             || self.wheel.active()
             || self.safari.active()
+            || self.click.is_owed()
     }
 
     /// The surface size reported to recognizers (dp).
@@ -137,6 +140,12 @@ impl GestureCore {
     /// Contact `key` went down on this surface and is not up yet.
     pub fn is_tracking(&self, key: PointerKey) -> bool {
         self.contacts.contains(&Some(key))
+    }
+
+    /// The samples of contact `key` matter: it is tracked, or a blur took it from the gesture that
+    /// still has to swallow its click.
+    pub fn follows(&self, key: PointerKey) -> bool {
+        self.is_tracking(key) || self.click.is_held_by(key)
     }
 
     /// No contact is down.
@@ -181,31 +190,23 @@ impl GestureCore {
         self.block_menu
     }
 
-    /// Whether a continuous gesture claimed the most recent pointer contact, arming one-shot
-    /// suppression of the browser's derived pointer `click`.
+    /// A gesture claimed a contact whose derived `click` may still come.
     #[inline]
     pub fn suppresses_click(&self) -> bool {
-        self.suppress_click
+        self.click.is_owed()
     }
 
-    /// Clears any armed post-gesture click suppression (e.g. on `keydown` or a fresh pointer
-    /// contact elsewhere in the window).
-    #[inline]
-    pub fn clear_suppressed_click(&mut self) {
-        self.suppress_click = false;
+    /// A contact goes down somewhere in the window: the click of the gesture before it did not
+    /// come. Returns whether one was still expected. A further finger of the running gesture
+    /// changes nothing.
+    pub fn forget_suppressed_click(&mut self) -> bool {
+        self.no_contacts() && self.click.take()
     }
 
-    /// Consumes the one-shot post-gesture click suppression for a trusted pointer click
-    /// (`is_trusted && detail > 0`), leaving keyboard (`detail == 0`) and synthetic clicks alone.
-    /// Returns `true` when the click must be prevented and stopped.
-    #[inline]
-    pub fn take_suppressed_click(&mut self, is_trusted: bool, detail: i32) -> bool {
-        if is_trusted && detail > 0 && self.suppress_click {
-            self.suppress_click = false;
-            true
-        } else {
-            false
-        }
+    /// Whether to swallow a click, which happens once per gesture and only to the click that is
+    /// `derived` from its contact ([`nativeview_backend_web::is_derived_click`]).
+    pub fn take_suppressed_click(&mut self, derived: bool) -> bool {
+        derived && self.click.take()
     }
 
     /// Publishes the engine's command queue as `surface`'s (view-layer manual gestures), once
@@ -229,9 +230,10 @@ impl GestureCore {
         let Self {
             scene,
             engine,
+            contacts,
             viewport,
             block_menu,
-            suppress_click,
+            click,
             ..
         } = self;
         let mut host = WebGestureHost {
@@ -239,8 +241,9 @@ impl GestureCore {
             surface,
             hit,
             viewport: *viewport,
+            contacts,
             block_menu,
-            suppress_click,
+            click,
         };
         f(engine, &mut host);
     }
@@ -254,11 +257,12 @@ impl GestureCore {
         chain: &GestureChain,
         out: &mut EventBatchBuf,
     ) {
+        if matches!(s.phase, PointerPhase::Up | PointerPhase::Cancel) {
+            self.click.lift(s.key, s.timestamp);
+        }
         match s.phase {
             PointerPhase::Down => {
-                if self.no_contacts() {
-                    self.suppress_click = false;
-                }
+                self.forget_suppressed_click();
                 if !self.is_tracking(s.key)
                     && let Some(slot) = self.contacts.iter_mut().find(|c| c.is_none())
                 {
@@ -449,7 +453,8 @@ impl GestureCore {
     }
 
     /// Window blur or a hidden page: trackpad streams and every contact are cancelled
-    /// (`NV_POINTER_ID_ALL`), so no gesture outlives the focus it started with.
+    /// (`NV_POINTER_ID_ALL`), so no gesture outlives the focus it started with. A click that a
+    /// contact still owes stays suppressed.
     pub fn blur(&mut self, surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf) {
         if self.wheel.cancel() {
             let (k, f) = (TrackpadGestureKind::Magnify, self.wheel.focal);
@@ -467,7 +472,6 @@ impl GestureCore {
         self.safari_finish(surface, NvTrackpadPhase::Cancelled, timestamp, out);
         self.contacts = [None; MAX_CONTACTS];
         self.block_menu = false;
-        self.suppress_click = false;
         if self.engine.is_idle() {
             return;
         }
@@ -486,10 +490,12 @@ impl GestureCore {
         self.with_host(surface, None, |e, h| e.on_pointer(h, &all, out));
     }
 
-    /// A timer fired at frame-clock `now_ms`: ends an idle wheel burst, then runs the engine's
-    /// due deadlines (and cancels recognizers of rows that changed under them).
+    /// A timer fired at frame-clock `now_ms`: ends an idle wheel burst and the wait for a click,
+    /// then runs the engine's due deadlines (and cancels recognizers of rows that changed under
+    /// them).
     pub fn tick(&mut self, surface: SurfaceId, now_ms: u64, out: &mut EventBatchBuf) {
         let timestamp = TimestampUs(now_ms * 1_000);
+        self.click.tick(now_ms);
         if self.wheel.take_due(now_ms) {
             let (k, f) = (TrackpadGestureKind::Magnify, self.wheel.focal);
             self.trackpad(
@@ -506,8 +512,8 @@ impl GestureCore {
         self.with_host(surface, None, |e, h| e.tick(h, now_ms, out));
     }
 
-    /// The next tick the engine and the wheel burst need.
+    /// The next tick the engine, the wheel burst and the wait for a click need.
     pub fn demand(&self, now_ms: u64) -> TickDemand {
-        self.engine.demand(now_ms).merge(self.wheel.demand(now_ms))
+        self.engine.demand(now_ms).merge(self.wheel.demand(now_ms)).merge(self.click.demand(now_ms))
     }
 }

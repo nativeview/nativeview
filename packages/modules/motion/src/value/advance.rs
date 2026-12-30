@@ -37,6 +37,17 @@ impl MotionValueArena {
         }
     }
 
+    /// Where `id`'s running animation, with every queued timeline part after it, comes to rest
+    /// (`None`: at rest already, or repeating for ever).
+    pub(crate) fn resting_value(&self, id: MotionValueId) -> Option<f32> {
+        let slot = self.slots.get(id.index()).filter(|s| s.live)?;
+        let preference = self.preference();
+        slot.tail
+            .as_slice()
+            .iter()
+            .fold(slot.anim.as_ref()?.final_value(), |at, (part, _)| part.start(at?, 0.0, preference).final_value())
+    }
+
     /// Moves `id`'s running animation to the presentation layer's elapsed time, if reported.
     pub(super) fn sync_presentation(&mut self, id: MotionValueId) {
         let elapsed = self.with_observer(|o, arena| o.presentation_elapsed_s(arena, id)).flatten();

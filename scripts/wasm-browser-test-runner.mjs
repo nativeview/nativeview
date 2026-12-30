@@ -4,7 +4,7 @@
  * headless Google Chrome via shared `hosts/web-shell/e2e/cdp.mjs`).
  *
  * Usage:
- *   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node scripts/wasm-browser-test-runner.mjs" \
+ *   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER="node $PWD/scripts/wasm-browser-test-runner.mjs" \
  *     cargo test -p nativeview-router --target wasm32-unknown-unknown --test wasm_browser
  */
 

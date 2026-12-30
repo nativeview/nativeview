@@ -2,15 +2,18 @@
 //! blur, rows changing under a running gesture, listener demand and steady-state allocations.
 
 use nativeview_abi::{EventFlags, NodeId, TimestampUs};
+use nativeview_backend_web::is_derived_click;
 use nativeview_engine::StoreBackend;
 use nativeview_engine::ext::frame::TickDemand;
 use nativeview_engine::ext::gesture::PointerPhase::{Down, Move, Up};
+use nativeview_engine::ext::gesture::PointerSample;
 use nativeview_engine::tracker::PointerType;
 use nativeview_gestures::{GestureEvent, LongPressConfig, NodeGestures};
 use nativeview_test_support::count_allocs;
 
 use super::{Fx, P, S};
 use crate::GestureChain;
+use crate::click::DERIVED_CLICK_MS;
 use crate::trackpad::{Focal, WHEEL_PINCH_IDLE_MS, wheel_scale};
 
 /// Runs the timer the core asks for until it is idle or `until_ms` passes; returns the time.
@@ -249,6 +252,7 @@ fn blur_cancels_contacts_and_trackpad_streams() {
     f.touch(Move, 1, 50, [200.0, 100.0], c);
     f.touch(Up, 1, 60, [200.0, 100.0], c);
     assert!(f.take().is_empty());
+    assert!(f.system.lock().take_suppressed_click(true), "its click comes last");
     // A running ctrl+wheel pinch is cancelled and its idle timer disarmed.
     assert!(f.wheel(-10.0, 100, [100.0, 100.0], c));
     assert!(f.wheel(-10.0, 116, [100.0, 100.0], c));
@@ -306,10 +310,10 @@ fn removing_a_node_mid_gesture_cancels_it_on_the_next_tick_and_releases_the_list
     // The contact's remaining events end it without reporting the dead node again.
     f.touch(Up, 1, 30, [160.0, 100.0], c);
     assert!(f.take().is_empty());
-    let core = f.system.lock();
-    assert!(core.engine().is_idle());
+    assert!(f.system.lock().engine().is_idle());
+    run_timers(&mut f, 30, 2_000);
     assert!(
-        !core.wants_listeners(),
+        !f.system.lock().wants_listeners(),
         "no rows and nothing running: zero listeners"
     );
 }
@@ -453,20 +457,20 @@ fn post_drag_take_over_suppresses_only_one_derived_pointer_click() {
     );
 
     // Keyboard clicks (detail == 0) and untrusted synthetic clicks are NEVER suppressed.
-    assert!(!f.system.lock().take_suppressed_click(true, 0));
-    assert!(!f.system.lock().take_suppressed_click(false, 1));
+    assert!(!f.system.lock().take_suppressed_click(is_derived_click(true, 0)));
+    assert!(!f.system.lock().take_suppressed_click(is_derived_click(false, 1)));
     assert!(f.system.lock().suppresses_click(), "non-derived clicks do not consume the flag");
 
     // The real derived pointer click (trusted, detail > 0) is swallowed once.
-    assert!(f.system.lock().take_suppressed_click(true, 1));
+    assert!(f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
     assert!(!f.system.lock().suppresses_click(), "click suppression is one-shot");
-    assert!(!f.system.lock().take_suppressed_click(true, 1));
+    assert!(!f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
 
     // 2. Normal tap on a draggable node without takeover NEVER suppresses click.
     f.pointer(Down, PointerType::Mouse, 1, 100, [100.0, 50.0], row);
     f.pointer(Up, PointerType::Mouse, 1, 140, [100.0, 50.0], row);
     assert!(!f.system.lock().suppresses_click());
-    assert!(!f.system.lock().take_suppressed_click(true, 1));
+    assert!(!f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
 
     // 3. Discrete Tap recognizer completes without calling take_over -> click is preserved.
     f.touch(Down, 1, 200, [10.0, 10.0], button);
@@ -482,21 +486,34 @@ fn post_drag_take_over_suppresses_only_one_derived_pointer_click() {
     f.pointer(Down, PointerType::Mouse, 1, 3_100, [100.0, 50.0], row);
     assert!(!f.system.lock().suppresses_click(), "fresh pointerdown clears stale suppression");
     f.pointer(Up, PointerType::Mouse, 1, 3_120, [100.0, 50.0], row);
-    assert!(!f.system.lock().take_suppressed_click(true, 1));
+    assert!(!f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
 
-    // 5. Keydown (`clear_suppressed_click`) and `blur` both clear armed suppression.
-    f.pointer(Down, PointerType::Mouse, 1, 4_000, [100.0, 50.0], row);
-    f.pointer(Move, PointerType::Mouse, 1, 4_016, [150.0, 50.0], row);
-    f.pointer(Up, PointerType::Mouse, 1, 4_032, [150.0, 50.0], row);
-    assert!(f.system.lock().suppresses_click());
-    f.system.lock().clear_suppressed_click();
-    assert!(!f.system.lock().suppresses_click());
-
+    // 5. Losing the window focus in the middle of a drag cancels the drag, but the button is still
+    // down: the click of its release is as unwanted as after any other drag.
     f.pointer(Down, PointerType::Mouse, 1, 5_000, [100.0, 50.0], row);
     f.pointer(Move, PointerType::Mouse, 1, 5_016, [150.0, 50.0], row);
-    assert!(f.system.lock().suppresses_click());
     f.system.lock().blur(S, TimestampUs(5_020_000), &mut f.out);
-    assert!(!f.system.lock().suppresses_click(), "blur clears click suppression");
+    assert!(f.phases(row).contains(&(0, P::Cancelled)));
+    f.pointer(Up, PointerType::Mouse, 1, 5_040, [150.0, 50.0], row);
+    assert!(!f.system.lock().take_suppressed_click(is_derived_click(true, 0)), "keys still click");
+    assert!(f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
+    // So is one whose finger went on with a modifier key held.
+    f.pointer(Down, PointerType::Mouse, 1, 5_050, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 5_060, [150.0, 50.0], row);
+    for modifiers in [EventFlags::MOD_SHIFT, EventFlags::MOD_META, EventFlags::EMPTY] {
+        let sample = PointerSample { modifiers, ..f.sample(Move, PointerType::Mouse, 1, 5_070, [160.0, 50.0]) };
+        f.system.lock().pointer(S, &sample, &GestureChain::EMPTY, &mut f.out);
+        assert!(f.system.lock().suppresses_click(), "{modifiers:?}");
+    }
+    f.pointer(Up, PointerType::Mouse, 1, 5_080, [160.0, 50.0], row);
+    assert!(f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
+    // Without such a click, the next contact starts clean.
+    f.pointer(Down, PointerType::Mouse, 1, 5_100, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 5_116, [150.0, 50.0], row);
+    f.system.lock().blur(S, TimestampUs(5_120_000), &mut f.out);
+    f.pointer(Down, PointerType::Mouse, 1, 5_200, [100.0, 50.0], row);
+    assert!(!f.system.lock().suppresses_click());
+    f.pointer(Up, PointerType::Mouse, 1, 5_220, [100.0, 50.0], row);
 
     // 6. Multi-touch: a second finger going down while a drag is active keeps suppression armed.
     f.touch(Down, 1, 6_000, [100.0, 50.0], row);
@@ -506,7 +523,7 @@ fn post_drag_take_over_suppresses_only_one_derived_pointer_click() {
     assert!(f.system.lock().suppresses_click(), "second contact must not clear active drag suppression");
     f.touch(Up, 2, 6_032, [200.0, 50.0], plain);
     f.touch(Up, 1, 6_040, [160.0, 50.0], row);
-    assert!(f.system.lock().take_suppressed_click(true, 1));
+    assert!(f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
 
     // 7. Edge-swipe custom continuous recognizer also arms post-drag click suppression.
     f.commit(|tx| {
@@ -521,5 +538,67 @@ fn post_drag_take_over_suppresses_only_one_derived_pointer_click() {
     assert!(f.phases(plain).contains(&(0, P::Active)));
     assert!(f.system.lock().suppresses_click());
     f.pointer(Up, PointerType::Mouse, 1, 7_032, [60.0, 50.0], plain);
-    assert!(f.system.lock().take_suppressed_click(true, 1));
+    assert!(f.system.lock().take_suppressed_click(is_derived_click(true, 1)));
+}
+
+/// A swiped-away row is gone before its click, and most touches that moved make none: the bridge
+/// waits for the click just long enough, and needs its listeners no longer than that.
+#[test]
+fn the_wait_for_the_click_of_a_gesture_ends_soon_after_the_release() {
+    use nativeview_engine::ext::gesture::PointerPhase::Cancel;
+
+    const WAIT: u64 = DERIVED_CLICK_MS as u64;
+    for (kind, end, blurred) in [
+        (PointerType::Mouse, Up, false),
+        (PointerType::Mouse, Up, true),
+        (PointerType::Touch, Up, false),
+        (PointerType::Touch, Cancel, false),
+    ] {
+        let what = format!("{kind:?} {end:?}, blurred {blurred}");
+        let mut f = Fx::new();
+        let (card, row) = (f.card, f.row);
+        f.pointer(Down, kind, 1, 0, [100.0, 50.0], row);
+        f.pointer(Move, kind, 1, 16, [150.0, 50.0], row);
+        if blurred {
+            f.system.lock().blur(S, TimestampUs(20_000), &mut f.out);
+        }
+        f.commit(|tx| {
+            tx.remove(card);
+            tx.remove(row);
+        });
+        f.tick(32);
+        // However long the contact stays down, its click is still to come.
+        f.tick(60_000);
+        assert_eq!(f.system.lock().demand(60_000), TickDemand::Idle, "{what}: no timer while held");
+        assert!(f.system.lock().suppresses_click() && f.system.lock().wants_listeners(), "{what}: held");
+        f.pointer(end, kind, 1, 90_000, [150.0, 50.0], row);
+        assert_eq!(f.system.lock().demand(90_000), TickDemand::AfterMs(DERIVED_CLICK_MS), "{what}");
+        f.tick(90_000 + WAIT - 1);
+        assert!(f.system.lock().suppresses_click() && f.system.lock().wants_listeners(), "{what}: in time");
+        f.tick(90_000 + WAIT);
+        assert!(!f.system.lock().suppresses_click() && !f.system.lock().wants_listeners(), "{what}: over");
+        assert_eq!(f.system.lock().demand(90_000 + WAIT), TickDemand::Idle, "{what}");
+        assert!(!f.system.lock().take_suppressed_click(true), "{what}: a later click is another one");
+    }
+}
+
+/// The deadline belongs to one release: a click ends it, and the next drag starts its own.
+#[test]
+fn a_swallowed_click_and_the_next_drag_leave_no_deadline_behind() {
+    let mut f = Fx::new();
+    let row = f.row;
+    f.pointer(Down, PointerType::Mouse, 1, 0, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 16, [150.0, 50.0], row);
+    f.pointer(Up, PointerType::Mouse, 1, 32, [150.0, 50.0], row);
+    assert!(f.system.lock().take_suppressed_click(true));
+    assert_eq!(f.system.lock().demand(32), TickDemand::Idle);
+    f.pointer(Down, PointerType::Mouse, 1, 100, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 116, [150.0, 50.0], row);
+    f.pointer(Up, PointerType::Mouse, 1, 132, [150.0, 50.0], row);
+    f.pointer(Down, PointerType::Mouse, 1, 200, [100.0, 50.0], row);
+    f.pointer(Move, PointerType::Mouse, 1, 216, [150.0, 50.0], row);
+    f.tick(132 + u64::from(DERIVED_CLICK_MS));
+    assert!(f.system.lock().suppresses_click(), "the deadline of the drag before does not end this one");
+    f.pointer(Up, PointerType::Mouse, 1, 900, [150.0, 50.0], row);
+    assert!(f.system.lock().take_suppressed_click(true));
 }

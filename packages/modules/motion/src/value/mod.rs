@@ -601,6 +601,22 @@ impl<T: MotionValueType> MotionValue<T> {
         self.live(|a| a.cancel(self.id));
     }
 
+    /// [`Self::cancel`], returning the serial of the animation it stopped and where that was
+    /// heading (`None` inside: nowhere, it repeats for ever).
+    pub(crate) fn interrupt(&self) -> Option<(u32, Option<f32>)> {
+        self.live(|a| {
+            let running = a.animation(self.id).map(|_| (a.animation_serial(self.id), a.resting_value(self.id)));
+            a.cancel(self.id);
+            running
+        })
+        .flatten()
+    }
+
+    /// Serial of the last animation (see [`MotionValueArena::animation_serial`]).
+    pub(crate) fn animation_serial(&self) -> u32 {
+        self.live(|a| a.animation_serial(self.id)).unwrap_or_default()
+    }
+
     /// Whether an animation (or a spring follower) is in flight.
     #[inline]
     pub fn is_animating(&self) -> bool {

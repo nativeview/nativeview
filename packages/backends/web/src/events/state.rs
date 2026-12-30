@@ -12,7 +12,7 @@ use nativeview_engine::drag::{build_internal_drag_payload, DragNodeMeta, DragPay
 pub(crate) use crate::events_dom::RootEventDelegator;
 #[cfg(target_arch = "wasm32")]
 pub use super::wasm_helpers::{
-    collect_ancestors, collect_ancestors_into, find_owned_by_id, for_each_owned_ancestor,
+    collect_ancestors, collect_ancestors_into, derived_click, find_owned_by_id, for_each_owned_ancestor,
     node_element_target, now_us, owned_child_index, owned_target, project_active, root_active_element,
     target_to_element, DomListenerGuard,
 };
@@ -468,6 +468,14 @@ pub fn resolve_scroll_prepare_dispatch(
     chain_ids: impl Iterator<Item = NodeId>,
 ) -> Option<NodeId> {
     resolve_scroll_dispatch(st, chain_ids, nativeview_abi::ScrollEvent::Prepare)
+}
+
+/// Whether a `click` is the one the browser derives from a pointer contact, so that a gesture the
+/// contact already made (a drag, a held menu) has to swallow it. A key or an assistive technology
+/// clicks with `detail == 0`, a script without trust.
+#[inline]
+pub const fn is_derived_click(is_trusted: bool, detail: i32) -> bool {
+    is_trusted && detail > 0
 }
 
 /// Returns `true` when an `<a href="...">` explicitly opts out of client-side SPA interception

@@ -3,14 +3,15 @@
 //! input, and keep one coalesced timer (`setTimeout` or `requestAnimationFrame`) on the core's
 //! next [`TickDemand`].
 //!
-//! Listeners (all removed when the surface has no gesture rows and no gesture is running):
+//! Listeners (all removed when the surface has no gesture rows, no gesture is running and none
+//! waits for the click of its contact):
 //! `pointerdown` (capture phase, so it runs before the backend's own pointer handling),
 //! `wheel` (`passive: false`), `gesturestart` (`passive: false`), `dragstart` and `contextmenu` on the
 //! mount root; `pointermove` / `pointerup` / `pointercancel` on the document in the capture phase (a
 //! mouse drag that leaves the surface keeps reporting; only contacts that went down on this
 //! surface are fed); `gesturechange` / `gestureend` (`passive: false`, capture) and `scroll`
-//! (capture) on the document; `visibilitychange` on the document; `blur` and `resize` on the
-//! window.
+//! (capture) on the document; `visibilitychange` on the document; `blur`, `resize`, and in the
+//! capture phase `pointerdown` and `click` (the click of a finished drag) on the window.
 //!
 //! The driver owns every DOM listener. The backend's listener context keeps the driver alive
 //! through one listener on a script-only `EventTarget` (never dispatched to), so a gesture that
@@ -23,7 +24,7 @@ use std::sync::atomic::Ordering;
 use nativeview_abi::EventFlags;
 use nativeview_backend_web::events::for_each_owned_ancestor;
 use nativeview_backend_web::{
-    DomListenerGuard, WebRootEventSinks, WebRootEventsCtx, now_us, pointer_event_ext,
+    DomListenerGuard, WebRootEventSinks, WebRootEventsCtx, derived_click, now_us, pointer_event_ext,
     target_to_element,
 };
 use nativeview_engine::ext::frame::TickDemand;
@@ -42,7 +43,7 @@ use crate::trackpad::{Focal, wheel_delta_px};
 pub(crate) fn sync_root_listeners(system: &WebGestureSystem, ctx: &mut WebRootEventsCtx<'_>) {
     let (wants, stale) = {
         let mut c = system.lock();
-        (c.wants_listeners() || c.suppresses_click(), c.take_stale())
+        (c.wants_listeners(), c.take_stale())
     };
     let released = system.released.swap(false, Ordering::Relaxed);
     if !wants {
@@ -209,7 +210,7 @@ impl Driver {
     fn reschedule(&self) {
         let (demand, wants) = {
             let c = self.core.lock();
-            (c.demand(now_ms()), c.wants_listeners() || c.suppresses_click())
+            (c.demand(now_ms()), c.wants_listeners())
         };
         self.arm(demand);
         if !wants && self.release.get().is_none() && !self.own.borrow().is_empty() {
@@ -222,11 +223,9 @@ impl Driver {
     }
 
     fn release_if_idle(&self) {
-        let c = self.core.lock();
-        if c.wants_listeners() || c.suppresses_click() {
+        if self.core.lock().wants_listeners() {
             return;
         }
-        drop(c);
         self.cancel_timers();
         self.own.borrow_mut().clear();
         // The next listener sync attaches a fresh driver when the core wants one again.
@@ -294,7 +293,7 @@ impl Driver {
             self.measure();
             chain
         } else {
-            if !self.core.lock().is_tracking(key) {
+            if !self.core.lock().follows(key) {
                 return;
             }
             GestureChain::EMPTY
@@ -414,13 +413,10 @@ impl Driver {
         self.run(|c, sid, q| c.blur(sid, ts, q));
     }
 
-    /// Swallows the one-shot pointer `click` derived from a contact claimed by a gesture
-    /// (`take_over`), preserving keyboard (`detail == 0`) and synthetic (`!is_trusted()`) clicks.
+    /// Swallows the `click` the browser derives from a contact that a gesture claimed
+    /// (`take_over`).
     fn click(&self, ev: &web_sys::Event) {
-        let detail = ev
-            .dyn_ref::<web_sys::MouseEvent>()
-            .map_or(0, |m| m.detail());
-        if self.core.lock().take_suppressed_click(ev.is_trusted(), detail) {
+        if self.core.lock().take_suppressed_click(derived_click(ev)) {
             ev.prevent_default();
             ev.stop_propagation();
             self.reschedule();
@@ -482,33 +478,12 @@ fn attach(driver: &Rc<Driver>, ctx: &mut WebRootEventsCtx<'_>) {
     let root: web_sys::EventTarget = driver.root.clone().into();
     let window: web_sys::EventTarget = driver.window.clone().into();
     let doc: Option<web_sys::EventTarget> = driver.root.owner_document().map(Into::into);
-    // Clear any stale post-gesture click suppression on a fresh pointer contact or keypress
-    // anywhere in the window, and swallow the browser's derived pointer `click` before it reaches
-    // the backend's bubble-phase `on_press` handler on `root`.
+    // Swallow the click the browser derives from a finished gesture before it reaches the
+    // backend's bubble-phase `on_press` handler on `root`. Where that click never comes, the next
+    // contact anywhere in the window or a deadline after the release ends the wait. Nothing else
+    // does: a key pressed or focus lost while the contact is down leaves its click still to come.
     own(driver, window.clone(), "pointerdown", CAPTURE, |d, _| {
-        let cleared = {
-            let mut c = d.core.lock();
-            if c.no_contacts() && c.suppresses_click() {
-                c.clear_suppressed_click();
-                true
-            } else {
-                false
-            }
-        };
-        if cleared {
-            d.reschedule();
-        }
-    });
-    own(driver, window.clone(), "keydown", CAPTURE, |d, _| {
-        let cleared = {
-            let mut c = d.core.lock();
-            if c.suppresses_click() {
-                c.clear_suppressed_click();
-                true
-            } else {
-                false
-            }
-        };
+        let cleared = d.core.lock().forget_suppressed_click();
         if cleared {
             d.reschedule();
         }

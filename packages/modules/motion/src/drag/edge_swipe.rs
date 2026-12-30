@@ -117,6 +117,21 @@ impl EdgeSwipeScrubConfig {
     }
 }
 
+/// How far the current contact got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Contact {
+    /// No contact, or none that could still swipe.
+    None,
+    /// It went down on the edge (`Began`).
+    Down,
+    /// It swipes, but [`EdgeSwipeScrubController::start_progress`] has not said from where.
+    Sampling,
+    /// It scrubs the flight.
+    Active,
+    /// The app cancelled its swipe; what else it does is ignored until it ends.
+    Dropped,
+}
+
 /// `on_release(commit)` of an [`EdgeSwipeScrubController`].
 type ReleaseCallback = Rc<dyn Fn(bool)>;
 
@@ -171,9 +186,7 @@ pub struct EdgeSwipeScrubController {
     /// on cumulative progress and scrub backward below the caught point.
     base_progress: f32,
     progress: f32,
-    /// `Began` seeded `start` for the current contact.
-    began: bool,
-    active: bool,
+    contact: Contact,
     start_progress: Option<Rc<dyn Fn() -> f32>>,
     on_activate: Option<Rc<dyn Fn()>>,
     on_release: Option<ReleaseCallback>,
@@ -184,7 +197,7 @@ impl std::fmt::Debug for EdgeSwipeScrubController {
         f.debug_struct("EdgeSwipeScrubController")
             .field("config", &self.config)
             .field("progress", &self.progress)
-            .field("active", &self.active)
+            .field("contact", &self.contact)
             .finish_non_exhaustive()
     }
 }
@@ -197,8 +210,7 @@ impl EdgeSwipeScrubController {
             start: [0.0; 2],
             base_progress: 0.0,
             progress: 0.0,
-            began: false,
-            active: false,
+            contact: Contact::None,
             start_progress: None,
             on_activate: None,
             on_release: None,
@@ -215,10 +227,11 @@ impl EdgeSwipeScrubController {
 
     /// Sets the starting progress (`0..=1`) for the next swipe (or before activation), enabling
     /// mid-flight catch and outward reverse scrubbing for imperative [`Self::handle_event`]
-    /// callers. Non-finite values clamp to `0.0`; resets to `0.0` once the swipe releases.
+    /// callers. Non-finite values clamp to `0.0`; resets to `0.0` once that swipe releases (a tap
+    /// on the edge is none).
     pub fn begin_from(&mut self, progress: f32) {
         self.base_progress = finite_or_zero(progress).clamp(0.0, 1.0);
-        if !self.active {
+        if !self.is_active() {
             self.progress = self.base_progress;
         }
     }
@@ -252,40 +265,59 @@ impl EdgeSwipeScrubController {
     /// Whether the swipe is active.
     #[inline]
     pub fn is_active(&self) -> bool {
-        self.active
+        self.contact == Contact::Active
     }
 
     /// Handles one edge-swipe event (`payload = [edge, inward dp, inward dp/s]`), sending the
     /// resulting commands to `sink`. A `Began` while a swipe is still active (its end was lost)
     /// releases that one first; `Active` without `Began` starts from its own position.
     pub fn handle_event(&mut self, ev: &CustomEvent, mut sink: impl FnMut(ProjectionCommand)) {
-        self.step(ev).run(&mut sink, || true);
+        let from = self.activation_sampler(ev).map(|sample| sample());
+        self.step(ev, from).run(&mut sink, || true);
     }
 
-    /// [`Self::handle_event`] returning its effects instead of running them.
-    pub(crate) fn step(&mut self, ev: &CustomEvent) -> ScrubEffects {
+    /// The [`Self::start_progress`] callback, when `ev` activates the swipe. Like every other
+    /// callback it may unmount the swipe's node, so the caller runs it while nothing borrows the
+    /// controller, and hands the result to [`Self::step`].
+    pub(crate) fn activation_sampler(&mut self, ev: &CustomEvent) -> Option<Rc<dyn Fn() -> f32>> {
+        if ev.common.phase != NvGesturePhase::Active {
+            return None;
+        }
+        let sample = self.start_progress.clone()?;
+        match self.contact {
+            Contact::None => self.start = [ev.common.x, ev.common.y],
+            Contact::Down => {}
+            _ => return None,
+        }
+        self.contact = Contact::Sampling;
+        Some(sample)
+    }
+
+    /// [`Self::handle_event`] returning its effects instead of running them. `from` is what
+    /// [`Self::activation_sampler`] asked for.
+    pub(crate) fn step(&mut self, ev: &CustomEvent, from: Option<f32>) -> ScrubEffects {
         let c = ev.common;
         match c.phase {
             NvGesturePhase::Began => {
-                let fx = if self.active || self.began {
-                    self.release(0.0, false)
-                } else {
-                    ScrubEffects::default()
-                };
+                let fx = self.release(0.0, false);
                 self.start = [c.x, c.y];
                 self.progress = self.base_progress;
-                self.began = true;
+                self.contact = Contact::Down;
                 fx
             }
             NvGesturePhase::Active | NvGesturePhase::Update => {
                 let mut fx = ScrubEffects::default();
-                if !std::mem::replace(&mut self.began, true) {
-                    self.start = [c.x, c.y];
-                }
-                if !std::mem::replace(&mut self.active, true) {
-                    if let Some(sample) = &self.start_progress {
-                        self.base_progress = finite_or_zero(sample()).clamp(0.0, 1.0);
+                if self.contact != Contact::Active {
+                    match (self.contact, from) {
+                        _ if c.phase == NvGesturePhase::Update => return fx,
+                        (Contact::Sampling, Some(from)) => self.base_progress = finite_or_zero(from).clamp(0.0, 1.0),
+                        // A host may leave out `Began`.
+                        (Contact::None, None) => self.start = [c.x, c.y],
+                        (Contact::Down, None) => {}
+                        // The app cancelled the swipe, or sampling the progress ended it.
+                        _ => return fx,
                     }
+                    self.contact = Contact::Active;
                     fx.activate = self.on_activate.clone();
                 }
                 self.progress = (self.base_progress
@@ -313,18 +345,23 @@ impl EdgeSwipeScrubController {
         self.handle_event(ev, |cmd| handle.send(cmd));
     }
 
-    /// Ends an active swipe without committing (its node unmounted mid-swipe, say).
+    /// Ends an active swipe without committing. What the contact still does is ignored until it
+    /// ends.
     pub fn cancel(&mut self, mut sink: impl FnMut(ProjectionCommand)) {
-        self.release(0.0, false).run(&mut sink, || true);
+        let down = self.contact != Contact::None;
+        let fx = self.release(0.0, false);
+        if down {
+            self.contact = Contact::Dropped;
+        }
+        fx.run(&mut sink, || true);
     }
 
     /// Ends the contact; an active swipe releases its flight.
     pub(crate) fn release(&mut self, progress_per_s: f32, commit: bool) -> ScrubEffects {
-        self.began = false;
-        self.base_progress = 0.0;
-        if !std::mem::take(&mut self.active) {
+        if std::mem::replace(&mut self.contact, Contact::None) != Contact::Active {
             return ScrubEffects::default();
         }
+        self.base_progress = 0.0;
         ScrubEffects {
             release: Some(ProjectionCommand::ReleaseProgress { layout_id: self.config.layout_id, progress_per_s, commit }),
             on_release: self.on_release.clone().map(|f| (f, commit)),

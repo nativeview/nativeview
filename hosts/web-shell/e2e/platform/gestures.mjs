@@ -13,6 +13,8 @@
  *   7. Window blur cancels a running pan
  *   8. Removing a node mid-gesture cancels its pan on the next frame
  *   9. A gesture that ends on a timer after the last row left releases every listener (no commit)
+ *  10. The click a browser derives from a drag never reaches the page, also after a key press or a
+ *      lost window focus in the middle of it; clicks of the keyboard and of a tap do
  */
 
 function assert(cond, msg) {
@@ -76,6 +78,67 @@ const mouse = (cdp, type, x, y, extra = {}) =>
 async function click(cdp, x, y) {
   await mouse(cdp, "mousePressed", x, y, { buttons: 1 });
   await mouse(cdp, "mouseReleased", x, y, { buttons: 0 });
+}
+
+const key = async (cdp, name, windowsVirtualKeyCode, text) => {
+  const ev = { key: name, code: name, windowsVirtualKeyCode };
+  await cdp.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...ev });
+  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...ev });
+};
+
+/** Drags on the row, does `midway` with the button still down, moves on and releases on the row. */
+async function dragRow(cdp, midway) {
+  await mouse(cdp, "mousePressed", 280, 220, { buttons: 1 });
+  for (const x of [300, 330, 350]) await mouse(cdp, "mouseMoved", x, 220, { buttons: 1 });
+  await midway?.();
+  await mouse(cdp, "mouseMoved", 360, 220, { buttons: 1 });
+  await mouse(cdp, "mouseReleased", 360, 220, { buttons: 0 });
+}
+
+/** Every trusted click that reaches the page, as `target:detail`. */
+async function checkDerivedClicks(cdp, evalJs) {
+  await evalJs(
+    cdp,
+    `(() => {
+      window.__gpClicks = [];
+      window.__gpClickFn = (e) => e.isTrusted && window.__gpClicks.push(
+        (e.target.closest('[data-testid]')?.dataset.testid ?? e.target.id) + ':' + e.detail);
+      document.addEventListener('click', window.__gpClickFn);
+      const button = Object.assign(document.createElement('button'), { id: 'gp-key', textContent: 'key' });
+      button.style.cssText = 'position:fixed;left:500px;top:0;z-index:2147483647';
+      document.body.append(button);
+    })()`
+  );
+  const expectClicks = async (what, expected) => {
+    await sleep(16);
+    const got = await evalJs(cdp, `window.__gpClicks.splice(0)`);
+    assert(JSON.stringify(got) === JSON.stringify(expected), `${what}: ${JSON.stringify(got)}`);
+  };
+  try {
+    await click(cdp, 330, 220);
+    await expectClicks("a tap on a draggable node clicks", ["gp-row:1"]);
+    await dragRow(cdp);
+    await expectClicks("the click of a drag is swallowed", []);
+    for (const [name, code] of [["Escape", 27], ["Shift", 16], ["Meta", 91], ["a", 65]]) {
+      await dragRow(cdp, () => key(cdp, name, code));
+      await expectClicks(`the click of a drag with ${name} pressed is swallowed`, []);
+    }
+    await dragRow(cdp, async () => {
+      await evalJs(cdp, `document.getElementById('gp-key').focus()`);
+      await key(cdp, "Enter", 13, "\r");
+      await expectClicks("a key clicks during a drag", ["gp-key:0"]);
+    });
+    await expectClicks("the drag still swallows its own click after that", []);
+    await dragRow(cdp, () => evalJs(cdp, `window.dispatchEvent(new Event('blur'))`));
+    await expectClicks("the click of a drag that lost the window focus is swallowed", []);
+    await click(cdp, 330, 220);
+    await expectClicks("the next tap clicks", ["gp-row:1"]);
+  } finally {
+    await evalJs(
+      cdp,
+      `document.removeEventListener('click', window.__gpClickFn); document.getElementById('gp-key').remove()`
+    );
+  }
 }
 
 export async function runGesturesWebSuite({ cdp, evalJs }) {
@@ -196,6 +259,11 @@ export async function runGesturesWebSuite({ cdp, evalJs }) {
     assert(evs.some((e) => e.kind === "pan" && e.node === "card" && e.phase === "Cancelled"), `blur cancels: ${fmt(evs)}`);
     assert(!evs.some((e) => e.kind === "pan" && e.phase === "End"), `no End after blur: ${fmt(evs)}`);
 
+    // 10. Clicks derived from drags.
+    await checkDerivedClicks(cdp, evalJs);
+    await drain(evalJs, cdp);
+    console.log("    clicks: swallowed after every drag, delivered for taps and keys");
+
     // 8. Removing the card mid-pan cancels it on the next frame.
     await mouse(cdp, "mousePressed", 140, 200, { buttons: 1 });
     for (const x of [160, 190, 220]) await mouse(cdp, "mouseMoved", x, 200, { buttons: 1 });
@@ -211,6 +279,8 @@ export async function runGesturesWebSuite({ cdp, evalJs }) {
     // 2b. Zero listeners once no row is mounted.
     const off = await evalJs(cdp, `window.__nvWasmMod.nv_probe_gestures_set_rows(false)`);
     assert(off.startsWith("PASS"), off);
+    // The removed card's contact makes no click; the bridge soon stops waiting for one.
+    await sleep(500);
     const idle = diff(await listenerCounts(cdp), baseline);
     assert(Object.keys(idle).length === 0, `listeners left without rows: ${JSON.stringify(idle)}`);
     const rowAction = await evalJs(cdp, `getComputedStyle(document.querySelector('#nv-gesture-probe [data-testid="gp-row"]')).touchAction`);

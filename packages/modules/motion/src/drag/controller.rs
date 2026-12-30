@@ -1,6 +1,7 @@
 //! [`DragController`]: drives two [`MotionValue`]s from a drag's translation and settles them on
 //! release with springs, momentum, and snap points.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::config::{DragConfig, DragRange};
@@ -56,6 +57,60 @@ impl DragCalls {
     }
 }
 
+/// Who steers a drag. Several recognizers can be bound to one controller (a `.drag_handle` inside
+/// a target that listens too, or a second finger on the target), so each input says who it is, and
+/// only the one whose contact holds the values moves or ends the drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragSource {
+    /// The app, through the public methods of [`DragController`] and [`super::DragControls`].
+    App,
+    /// The pan recognizer that a modifier attached.
+    #[cfg(all(feature = "view", feature = "gestures"))]
+    Recognizer(nativeview_gestures::GestureHandle),
+}
+
+/// What holds the values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hold {
+    /// Nothing: they rest or settle.
+    Free,
+    /// A contact went down, but the drag it interrupts still has to report its end.
+    Incoming(DragSource),
+    /// A contact that has not moved yet.
+    Caught(DragSource),
+    /// A contact that moves them.
+    Dragged(DragSource),
+    /// Nothing: the app cancelled the drag. Its contact is still down, and ignored until it ends.
+    Dropped(DragSource),
+}
+
+impl Hold {
+    fn source(self) -> Option<DragSource> {
+        match self {
+            Self::Free => None,
+            Self::Incoming(s) | Self::Caught(s) | Self::Dragged(s) | Self::Dropped(s) => Some(s),
+        }
+    }
+}
+
+/// What a contact found on one axis when it went down.
+#[derive(Debug, Clone, Copy, Default)]
+struct Caught {
+    /// Where the value was.
+    at: f32,
+    /// Where it was heading (`None`: nowhere, it was at rest).
+    target: Option<f32>,
+}
+
+/// Where a released axis comes to rest.
+struct Rest {
+    target: f32,
+    /// How it gets there (`None`: it is there).
+    animation: Option<MotionAnimation>,
+    /// Its own momentum takes it there, not a detent or a bound pulling it back.
+    fling: bool,
+}
+
 /// Moves two [`MotionValue`]s with a drag and settles them on release (see [`DragConfig`]).
 ///
 /// Feed it [`Self::begin`] when a contact goes down (a running settle stops where it is, so the
@@ -63,6 +118,9 @@ impl DragCalls {
 /// with the release velocity, or let `handle_pan` (feature `gestures`) dispatch a `PanEvent`. Values are
 /// written with [`MotionValue::set`] while dragging (no re-render, no allocation) and animated
 /// with [`MotionValue::animate`] on release.
+///
+/// A contact that ends without having moved changes nothing and calls nothing: what it caught goes
+/// on to where it was heading. Only a fling stops where it was caught, like a scroll view's.
 ///
 /// ```rust
 /// use nativeview_motion::{DragAxis, DragConfig, DragController, MotionValues};
@@ -86,12 +144,10 @@ pub struct DragController {
     origin: [f32; 2],
     /// Unresisted position of the last update.
     raw: [f32; 2],
-    active: bool,
-    started: bool,
-    /// Set when an active drag was cancelled programmatically (`cancel()` / `cancel_deferred()`)
-    /// so trailing `PanEvent::{Active, Update}` samples from that same contact are ignored until
-    /// `Began`, `End`, `Failed`, or `Cancelled` terminates it.
-    cancelled_contact: bool,
+    hold: Hold,
+    caught: [Caught; 2],
+    /// Animation serial of the last fling each axis was released with.
+    fling: [u32; 2],
     on_start: Option<DragCallback>,
     on_move: Option<DragCallback>,
     on_end: Option<DragCallback>,
@@ -103,7 +159,7 @@ impl std::fmt::Debug for DragController {
             .field("config", &self.config)
             .field("values", &self.values)
             .field("origin", &self.origin)
-            .field("active", &self.active)
+            .field("hold", &self.hold)
             .finish_non_exhaustive()
     }
 }
@@ -116,9 +172,9 @@ impl DragController {
             values: [x, y],
             origin: [0.0; 2],
             raw: [0.0; 2],
-            active: false,
-            started: false,
-            cancelled_contact: false,
+            hold: Hold::Free,
+            caught: [Caught::default(); 2],
+            fling: [0; 2],
             on_start: None,
             on_move: None,
             on_end: None,
@@ -168,30 +224,64 @@ impl DragController {
     /// Whether a contact is down.
     #[inline]
     pub fn is_dragging(&self) -> bool {
-        self.active
+        matches!(self.hold, Hold::Incoming(_) | Hold::Caught(_) | Hold::Dragged(_))
     }
 
-    /// A contact went down: if a prior drag is still active, cancels it (`on_end(cancelled: true)`)
-    /// first, then stops any running settle at its current value (catching it) and records where
-    /// the drag starts. Starting from an overscrolled value continues from its unresisted position,
-    /// so the value does not jump.
+    /// A contact went down: stops any running settle at its current value (catching it) and
+    /// records where the drag starts. Starting from an overscrolled value continues from its
+    /// unresisted position, so the value does not jump.
+    ///
+    /// A drag that is still under way ends first, without settling: its `on_end` reports
+    /// [`DragState::cancelled`], and the new contact starts from where that callback leaves the
+    /// values.
     pub fn begin(&mut self) {
-        self.begin_deferred().run(|| false);
+        self.interrupt(DragSource::App).run(|| false);
+        self.catch(DragSource::App);
     }
 
-    /// [`Self::begin`] returning any `on_end(cancelled: true)` owed by an interrupted active drag.
-    pub(crate) fn begin_deferred(&mut self) -> DragCalls {
-        let calls = if self.active { self.cancel_deferred() } else { DragCalls::none() };
+    /// First half of [`Self::begin`]: ends a drag that is under way where it is. The caller runs
+    /// the `on_end` this returns before the second half, [`Self::catch`].
+    pub(crate) fn interrupt(&mut self, source: DragSource) -> DragCalls {
+        let calls = if let Hold::Dragged(_) = self.hold {
+            let mut state = self.state([0.0; 2], true);
+            let at = [state.x, state.y];
+            let mut target = at;
+            for i in self.axes() {
+                target[i] = self.rest(i, 0.0).target;
+                self.caught[i] = Caught { at: at[i], target: Some(target[i]) };
+            }
+            [state.target_x, state.target_y] = target;
+            DragCalls { calls: [self.on_end.clone(), None], state }
+        } else {
+            DragCalls::none()
+        };
+        self.hold = Hold::Incoming(source);
+        calls
+    }
+
+    /// Second half of [`Self::begin`]. Does nothing when `on_end` ended the new contact as well
+    /// (it cancelled the drag, or unmounted the node).
+    pub(crate) fn catch(&mut self, source: DragSource) {
+        if self.hold != Hold::Incoming(source) {
+            return;
+        }
         for i in self.axes() {
-            let mv = self.values[i];
-            mv.cancel();
-            self.origin[i] = self.axis_range(i).raw(mv.get());
+            let running = self.values[i].interrupt();
+            let at = self.values[i].get();
+            let target = match running {
+                Some((serial, _)) if serial == self.fling[i] => {
+                    let (lo, hi) = self.range(i);
+                    Some(at.clamp(lo, hi))
+                }
+                Some((_, target)) => target,
+                // Still where the contact before this one held it.
+                None => self.caught[i].target.filter(|_| self.caught[i].at == at),
+            };
+            self.caught[i] = Caught { at, target };
+            self.origin[i] = self.axis_range(i).raw(at);
             self.raw[i] = self.origin[i];
         }
-        self.active = true;
-        self.started = false;
-        self.cancelled_contact = false;
-        calls
+        self.hold = Hold::Caught(source);
     }
 
     /// The drag moved to `(translation_x, translation_y)` since [`Self::begin`] (which runs
@@ -202,17 +292,23 @@ impl DragController {
 
     /// [`Self::update`] returning its callbacks instead of running them.
     pub(crate) fn update_deferred(&mut self, translation_x: f32, translation_y: f32) -> DragCalls {
-        if !self.active {
-            self.begin();
+        let source = self.hold.source().filter(|_| self.is_dragging()).unwrap_or(DragSource::App);
+        self.drag_to(source, [translation_x, translation_y])
+    }
+
+    fn drag_to(&mut self, source: DragSource, translation: [f32; 2]) -> DragCalls {
+        if !matches!(self.hold, Hold::Caught(_) | Hold::Dragged(_)) {
+            self.hold = Hold::Incoming(source);
+            self.catch(source);
         }
-        let t = [translation_x, translation_y];
         for i in self.axes() {
-            if t[i].is_finite() {
-                self.raw[i] = self.origin[i] + t[i];
+            if translation[i].is_finite() {
+                self.raw[i] = self.origin[i] + translation[i];
                 self.values[i].set(self.axis_range(i).shown(self.raw[i]));
             }
         }
-        let start = if std::mem::replace(&mut self.started, true) { None } else { self.on_start.clone() };
+        let start = if let Hold::Dragged(_) = self.hold { None } else { self.on_start.clone() };
+        self.hold = Hold::Dragged(source);
         DragCalls { calls: [start, self.on_move.clone()], state: self.state([0.0; 2], false) }
     }
 
@@ -227,75 +323,134 @@ impl DragController {
         self.finish([velocity_x, velocity_y], false)
     }
 
-    pub(crate) fn cancel_deferred(&mut self) -> DragCalls {
-        self.finish([0.0; 2], true)
-    }
-
-    fn finish(&mut self, velocity: [f32; 2], cancelled: bool) -> DragCalls {
-        if !self.active {
-            return DragCalls::none();
-        }
-        self.active = false;
-        self.cancelled_contact = cancelled;
-        let v = velocity.map(|v| if v.is_finite() { v } else { 0.0 });
-        let mut state = self.state(v, cancelled);
-        let mut target = [state.x, state.y];
-        for i in self.axes() {
-            target[i] = self.settle(i, v[i]);
-        }
-        [state.target_x, state.target_y] = target;
-        let end = if std::mem::take(&mut self.started) { self.on_end.clone() } else { None };
-        DragCalls { calls: [end, None], state }
-    }
-
     /// The drag was cancelled (another gesture won, the OS took the contact): settles without
-    /// momentum, like a release at rest.
+    /// momentum, like a release at rest. What `handle_pan` still hears from the contact is ignored.
     #[inline]
     pub fn cancel(&mut self) {
         self.cancel_deferred().run(|| false);
     }
 
-    /// Dispatches a pan event: `Began` → [`Self::begin`] (cancelling any still-active drag first),
-    /// `Active` → [`Self::update`] (auto-beginning only when idle and not cancelled), `Update` →
-    /// [`Self::update`] while active, `End` → [`Self::release`] with its velocity, `Failed` /
-    /// `Cancelled` → [`Self::cancel`].
+    /// [`Self::cancel`] returning its callback instead of running it.
+    pub(crate) fn cancel_deferred(&mut self) -> DragCalls {
+        let source = self.hold.source();
+        let calls = self.finish([0.0; 2], true);
+        self.hold = source.map_or(Hold::Free, Hold::Dropped);
+        calls
+    }
+
+    /// The contact is over: a drag settles with `velocity` and owes `on_end`.
+    fn finish(&mut self, velocity: [f32; 2], cancelled: bool) -> DragCalls {
+        match std::mem::replace(&mut self.hold, Hold::Free) {
+            Hold::Dragged(_) => {}
+            Hold::Incoming(_) | Hold::Caught(_) => {
+                self.resume();
+                return DragCalls::none();
+            }
+            Hold::Free | Hold::Dropped(_) => return DragCalls::none(),
+        }
+        self.caught = [Caught::default(); 2];
+        let v = velocity.map(|v| if v.is_finite() { v } else { 0.0 });
+        let mut state = self.state(v, cancelled);
+        let mut target = [state.x, state.y];
+        for i in self.axes() {
+            let rest = self.rest(i, v[i]);
+            target[i] = rest.target;
+            if let Some(animation) = rest.animation {
+                self.values[i].animate(animation);
+                if rest.fling {
+                    self.fling[i] = self.values[i].animation_serial();
+                }
+            }
+        }
+        [state.target_x, state.target_y] = target;
+        DragCalls { calls: [self.on_end.clone(), None], state }
+    }
+
+    /// Lets every axis go on to where it was heading when a contact that never moved caught it,
+    /// unless the app has moved it since.
+    fn resume(&mut self) {
+        let caught = std::mem::take(&mut self.caught);
+        for i in self.axes() {
+            let (value, Caught { at, target }) = (self.values[i], caught[i]);
+            if let Some(target) = target.filter(|&t| t != at)
+                && value.get() == at
+                && !value.is_animating()
+            {
+                value.animate(self.spring(target, 0.0));
+            }
+        }
+    }
+
+    /// Runs `step` on a shared controller, then the callbacks it returns. They run while nothing
+    /// borrows the controller: one may unmount the node, whose finalizer borrows it again.
+    pub(crate) fn drive(this: &RefCell<Self>, step: impl FnOnce(&mut Self) -> DragCalls) {
+        let calls = step(&mut this.borrow_mut());
+        calls.run(|| this.borrow().is_dragging());
+    }
+
+    /// [`Self::begin`] on a shared controller.
+    pub(crate) fn drive_begin(this: &RefCell<Self>) {
+        Self::drive(this, |c| c.interrupt(DragSource::App));
+        this.borrow_mut().catch(DragSource::App);
+    }
+
+    /// Dispatches a pan event: `Began` → [`Self::begin`], `Active` / `Update` →
+    /// [`Self::update`], `End` → [`Self::release`] with its velocity, `Cancelled` →
+    /// [`Self::cancel`]. `Failed` ends a contact that never moved, so a drag under way ignores it.
+    ///
+    /// After [`Self::cancel`], the rest of the contact is ignored until it ends or another begins.
     #[cfg(feature = "gestures")]
     #[cfg_attr(docsrs, doc(cfg(feature = "gestures")))]
     pub fn handle_pan(&mut self, ev: &nativeview_gestures::PanEvent) {
-        self.pan_deferred(ev).run(|| true);
+        self.pan_interrupts(DragSource::App, ev).run(|| false);
+        self.pan(DragSource::App, ev).run(|| true);
     }
 
-    /// [`Self::handle_pan`] returning its callbacks instead of running them.
+    /// [`Self::handle_pan`] for an event of `source`, on a shared controller.
     #[cfg(feature = "gestures")]
-    pub(crate) fn pan_deferred(&mut self, ev: &nativeview_gestures::PanEvent) -> DragCalls {
-        use nativeview_abi::NvGesturePhase as P;
-        match ev.common.phase {
-            P::Began => self.begin_deferred(),
-            P::Active => {
-                if self.cancelled_contact {
-                    DragCalls::none()
-                } else {
-                    self.update_deferred(ev.translation_x, ev.translation_y)
-                }
-            }
-            P::Update => {
-                if self.active && !self.cancelled_contact {
-                    self.update_deferred(ev.translation_x, ev.translation_y)
-                } else {
-                    DragCalls::none()
-                }
-            }
-            P::End => {
-                self.cancelled_contact = false;
-                self.release_deferred(ev.velocity_x, ev.velocity_y)
-            }
-            P::Failed | P::Cancelled => {
-                let calls = self.cancel_deferred();
-                self.cancelled_contact = false;
-                calls
-            }
-            P::Undetermined => DragCalls::none(),
+    pub(crate) fn drive_pan(this: &RefCell<Self>, source: DragSource, ev: &nativeview_gestures::PanEvent) {
+        Self::drive(this, |c| c.pan_interrupts(source, ev));
+        Self::drive(this, |c| c.pan(source, ev));
+    }
+
+    /// First half of a pan event ([`Self::interrupt`]): a `Began` takes the values, unless
+    /// another source's contact has them.
+    #[cfg(feature = "gestures")]
+    fn pan_interrupts(&mut self, source: DragSource, ev: &nativeview_gestures::PanEvent) -> DragCalls {
+        let held_by_another = self.is_dragging() && self.hold.source() != Some(source);
+        if ev.common.phase == nativeview_abi::NvGesturePhase::Began && !held_by_another {
+            self.interrupt(source)
+        } else {
+            DragCalls::none()
         }
+    }
+
+    /// Second half of a pan event.
+    #[cfg(feature = "gestures")]
+    fn pan(&mut self, source: DragSource, ev: &nativeview_gestures::PanEvent) -> DragCalls {
+        use nativeview_abi::NvGesturePhase as P;
+        let translation = [ev.translation_x, ev.translation_y];
+        let own = self.hold.source() == Some(source);
+        match (ev.common.phase, self.hold) {
+            (P::Began, _) => {
+                self.catch(source);
+                DragCalls::none()
+            }
+            // While a contact only rests, whoever recognizes a movement first takes over. A host
+            // may leave out `Began`.
+            (P::Active, Hold::Free | Hold::Caught(_)) => self.drag_to(source, translation),
+            (P::Active | P::Update, Hold::Caught(_) | Hold::Dragged(_)) if own => self.drag_to(source, translation),
+            (P::End, _) if own => self.finish([ev.velocity_x, ev.velocity_y], false),
+            (P::Failed, Hold::Dragged(_)) => DragCalls::none(),
+            (P::Failed | P::Cancelled, _) => self.abandon(source),
+            _ => DragCalls::none(),
+        }
+    }
+
+    /// The contact of `source` is gone without a release (its node may be, too).
+    #[cfg(feature = "gestures")]
+    pub(crate) fn abandon(&mut self, source: DragSource) -> DragCalls {
+        if self.hold.source() == Some(source) { self.finish([0.0; 2], true) } else { DragCalls::none() }
     }
 
     fn axes(&self) -> impl Iterator<Item = usize> + use<> {
@@ -328,38 +483,42 @@ impl DragController {
         }
     }
 
-    /// Starts axis `i`'s release animation for finger velocity `v`; returns its resting value.
-    fn settle(&self, i: usize, v: f32) -> f32 {
+    fn spring(&self, target: f32, velocity: f32) -> MotionAnimation {
         let c = &self.config;
-        let mv = self.values[i];
-        let pos = mv.get();
+        with_spring(target, c.spring_spec())
+            .with_velocity(velocity)
+            .reduced_motion_instant(c.is_reduced_motion_instant())
+    }
+
+    /// Where axis `i` rests when the finger lets go of it at velocity `v`.
+    fn rest(&self, i: usize, v: f32) -> Rest {
+        let c = &self.config;
+        let pos = self.values[i].get();
         let (lo, hi) = self.range(i);
-        let spring = |target: f32, v: f32| (target, Some(with_spring(target, c.spring_spec()).with_velocity(v)));
+        let spring = |target: f32, v: f32, fling| Rest { target, animation: Some(self.spring(target, v)), fling };
         let snaps = c.snap_points()[i];
         let project = |v: f32| pos + c.momentum_spec().map_or(0.0, |d| d.projected_distance(v));
-        let (target, anim): (f32, Option<MotionAnimation>) = if pos < lo || pos > hi {
+        if pos < lo || pos > hi {
             // Back from overscroll, with the velocity the resisted value moved at, to the
             // detent that velocity carries it to (the nearest bound without detents).
             let v = v * self.band_slope(i);
             let target = if snaps.is_empty() { pos } else { nearest(snaps, project(v)) };
-            spring(target.clamp(lo, hi), v)
+            spring(target.clamp(lo, hi), v, false)
         } else if !snaps.is_empty() {
-            spring(nearest(snaps, project(v)).clamp(lo, hi), v)
+            spring(nearest(snaps, project(v)).clamp(lo, hi), v, false)
         } else if let Some(decay) = c.momentum_spec().filter(|d| d.projected_distance(v) != 0.0) {
             let end = pos + decay.projected_distance(v);
-            if (end < lo || end > hi) && c.elastic_spec().is_some() {
+            let target = end.clamp(lo, hi);
+            if target != end && c.elastic_spec().is_some() {
                 // Flung past a bound: spring into it, overshooting with the remaining momentum.
-                spring(end.clamp(lo, hi), v)
+                spring(target, v, true)
             } else {
-                (end.clamp(lo, hi), Some(with_decay(decay, v).clamp(lo, hi)))
+                let coast = with_decay(decay, v).clamp(lo, hi).reduced_motion_instant(c.is_reduced_motion_instant());
+                Rest { target, animation: Some(coast), fling: true }
             }
         } else {
-            (pos, None)
-        };
-        if let Some(anim) = anim {
-            mv.animate(anim.reduced_motion_instant(c.is_reduced_motion_instant()));
+            Rest { target: pos, animation: None, fling: false }
         }
-        target
     }
 
     /// d(shown) / d(unresisted) at axis `i`'s last unresisted position (`1` inside the bounds).
