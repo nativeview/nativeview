@@ -46,6 +46,11 @@ public final class ActivityLinking {
     private static final ConcurrentHashMap<Integer, WeakReference<ActivityLinking>> INSTANCES =
             new ConcurrentHashMap<>();
 
+    static {
+        // Register the process-wide dispatcher once. Only INSTANCES tracks individual activities.
+        LinkingNative.setConsumedListener(ActivityLinking::onUrlConsumed);
+    }
+
     private final int surfaceId;
     private final boolean acquired;
     private final WeakReference<Activity> activityRef;

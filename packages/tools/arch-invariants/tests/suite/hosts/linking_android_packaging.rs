@@ -52,15 +52,28 @@ fn linking_keep_rules_cover_every_jni_bound_member() {
         );
     }
 
-    // Callbacks are resolved with `GetStaticMethodID(cls, "<name>", "([B)I")`: each needs an exact
-    // keep rule, or R8 renames/strips it and registration fails silently in release builds.
+    // Check both the Java declaration and the exact R8 rule against the JNI descriptor.
     let callbacks = quoted_pairs_after(&cpp, "GetStaticMethodID(");
     assert!(!callbacks.is_empty(), "no GetStaticMethodID callbacks found");
-    for (name, sig) in &callbacks {
-        assert_eq!(*sig, "([B)I", "keep rules below assume `([B)I` for callback {name}");
-        let rule = format!("static int {name}(byte[]);");
+    for (name, sig) in callbacks {
+        let (result, params) = match sig {
+            "([B)I" => ("int", "byte[]"),
+            "(I[B)V" => ("void", "int, byte[]"),
+            _ => panic!("unrecognized JNI signature {sig} for {name}"),
+        };
+        let prefix = format!("static {result} {name}(");
+        let rule = format!("{prefix}{params});");
         assert!(rules.contains(&rule), "consumer-rules.pro lacks `{rule}` for JNI callback {name}");
-        assert!(java.contains(&format!("static int {name}(byte[] ")), "LinkingNative lacks callback {name}");
+        let declared = java
+            .split_once(&prefix)
+            .and_then(|(_, tail)| tail.split_once(')'))
+            .unwrap_or_else(|| panic!("LinkingNative lacks callback {name} with return type {result}"))
+            .0;
+        let types: Vec<_> = declared
+            .split(',')
+            .map(|param| param.split_whitespace().next().expect("Java argument type"))
+            .collect();
+        assert_eq!(types.join(", "), params, "wrong argument types for JNI callback {name}");
     }
 
     let gradle = read("packages/modules/linking/android/build.gradle.kts");

@@ -26,6 +26,12 @@ public final class LinkingNative {
         int canOpen(String url);
     }
 
+    @FunctionalInterface
+    interface ConsumedListener {
+        void onUrlConsumed(int surfaceId, String url);
+    }
+
+    private static volatile ConsumedListener consumedListener;
     private static final Object LOCK = new Object();
     private static volatile Opener opener;
     private static int refCount;
@@ -93,8 +99,15 @@ public final class LinkingNative {
         return o == null ? 0 : o.canOpen(new String(url, StandardCharsets.UTF_8));
     }
 
+    static void setConsumedListener(ConsumedListener listener) {
+        consumedListener = listener;
+    }
+
     static void onUrlConsumedFromNative(int surfaceId, byte[] url) {
-        ActivityLinking.onUrlConsumed(surfaceId, url == null ? null : new String(url, StandardCharsets.UTF_8));
+        final ConsumedListener listener = consumedListener;
+        if (listener != null) {
+            listener.onUrlConsumed(surfaceId, url == null ? null : new String(url, StandardCharsets.UTF_8));
+        }
     }
 
     private static native int nativeRegister();
