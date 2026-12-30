@@ -1,12 +1,16 @@
 // @ts-check
 /** Transfers that the browser carries on its own (Background Fetch). */
 
-import { retainResponse } from './sw.js';
+import { observeOutcome, retainResponse } from './sw.js';
 import { registrationKey } from './plan.js';
 import { checksumProblem } from './foreground.js';
 import { cancelQuiet, checkedUrl } from './transport.js';
 import { NvHttpPolicy } from './nv_http_policy.generated.js';
 import { TransferStateCode } from './resume.js';
+
+// The worker retains records for five seconds. Leave time to read the
+// body after the browser has made response metadata available.
+const RECORD_PROBE_MS = 1_000;
 
 /** @param {number} state */
 export const isFinished = (state) =>
@@ -67,16 +71,18 @@ export async function abortRegistration(bg, reg) {
  * @param {import('./transfer.js').BrowserTransferManager} manager
  * @param {bigint} sessionId
  * @param {string} key
+ * @param {boolean} explicit
  * @param {() => Promise<string | false | undefined>} abort
  */
-export function trackAbort(manager, sessionId, key, abort) {
+export function trackAbort(manager, sessionId, key, explicit, abort) {
   const pending = manager._pendingAborts;
   const restoring = manager._restores.get(sessionId)?.pending;
   const done = abort().catch(/** @returns {false} */ () => false);
-  pending.set(key, done);
+  pending.set(key, { done, explicit });
   void Promise.allSettled([done, restoring]).then(() => {
-    if (pending.get(key) === done) pending.delete(key);
+    if (pending.get(key)?.done === done) pending.delete(key);
   });
+  return done;
 }
 
 /**
@@ -110,6 +116,50 @@ export async function withResponse(id, read, signal) {
 }
 
 /**
+ * A retired handle can miss final progress entirely. Its record may reject,
+ * disappear or stay pending forever after an abort or network error. Race the
+ * worker's verdict against the record, bounding only metadata readiness, never
+ * the response body. A late response still belongs to us and must be discarded.
+ * @param {BackgroundFetchRegistrationLike} reg
+ * @param {Promise<void>} released
+ * @returns {Promise<{response: Response, reason?: never} | {response?: never, reason: string}>}
+ */
+function terminalRecord(reg, released) {
+  return new Promise((resolve) => {
+    let settled = false;
+    let missing = false;
+    let reason = reg.result === '' ? undefined : reg.failureReason || '';
+    const unavailable = 'the browser no longer has the response';
+    /** @param {Response} [response] */
+    const finish = (response) => {
+      if (settled) {
+        cancelQuiet(response?.body);
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      close?.();
+      resolve(response ? { response } : { reason: reason || unavailable });
+    };
+    const timer = setTimeout(finish, RECORD_PROBE_MS);
+    const close = reason === undefined ? observeOutcome(reg.id, (outcome) => {
+      reason = outcome;
+      if (missing || (reason && reason !== 'bad-status')) finish();
+    }) : undefined;
+    void released.then(() => finish());
+    const read = async () => {
+      const [record] = (await reg.matchAll?.()) ?? [];
+      return record?.responseReady;
+    };
+    const absent = () => {
+      missing = true;
+      if (reason !== undefined) finish();
+    };
+    void read().then((response) => response ? finish(response) : absent(), absent);
+  });
+}
+
+/**
  * Follows a background fetch, and takes over its content when it has succeeded.
  * @param {import('./transfer.js').BrowserTransferManager} manager
  * @param {bigint} sessionId
@@ -123,15 +173,11 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
   const policy = manager.schemePolicy(sessionId);
   const bytes = isUpload ? bgReg.uploaded : bgReg.downloaded;
   const total = isUpload ? bgReg.uploadTotal : bgReg.downloadTotal;
-  const failed = bgReg.result === 'failure';
-  const state = failed
-    ? bgReg.failureReason === 'aborted' ? TransferStateCode.Cancelled : TransferStateCode.Failed
-    : TransferStateCode.Running;
   const info = {
-    transferId, sessionId, url, isUpload, destPath, state,
+    transferId, sessionId, url, isUpload, destPath, state: TransferStateCode.Running,
     bytesTransferred: BigInt(Math.max(0, Math.trunc(bytes || 0))),
     totalBytes: total && total > 0 ? BigInt(total) : null,
-    errorMessage: failed ? bgReg.failureReason || 'background fetch failed' : null,
+    errorMessage: null,
   };
   let entry = manager.transfers.get(transferId);
   if (!entry) {
@@ -145,36 +191,37 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
 
   const attached = entry;
   const key = registrationKey(manager.sessions.get(sessionId)?.backgroundId ?? null, transferId);
-  attached.abortBackground = () => trackAbort(manager, sessionId, key, () => abortRegistration(bg, bgReg));
+  attached.abortBackground = () => trackAbort(manager, sessionId, key, attached.cancelled, () => abortRegistration(bg, bgReg));
   // The browser goes on reporting after a transfer was cancelled, when another may have its ID.
   const isCurrent = () => manager.transfers.get(transferId) === attached && !isFinished(attached.info.state);
   let settling = false;
+  /** @param {string} reason */
+  const fail = (reason) => {
+    if (reason === 'aborted') manager._setState(transferId, TransferStateCode.Cancelled);
+    else manager._setState(transferId, TransferStateCode.Failed, null, reason);
+  };
   const settle = async () => {
-    if (bgReg.result === 'failure') {
-      const reason = bgReg.failureReason || 'background fetch failed';
-      if (reason === 'aborted') manager._setState(transferId, TransferStateCode.Cancelled);
-      else manager._setState(transferId, TransferStateCode.Failed, null, reason);
-      return;
-    }
     try {
-      const [record] = (await bgReg.matchAll?.()) ?? [];
-      const response = await record?.responseReady;
+      const { response, reason } = await terminalRecord(bgReg, released);
       if (!isCurrent()) {
         cancelQuiet(response?.body);
         return;
       }
-      if (!response) throw new Error('the browser no longer has the response');
+      if (!response) return fail(reason);
       try {
         checkResponse(response, url, policy);
       } catch (error) {
         cancelQuiet(response.body);
         throw error;
       }
+      if (!response.ok) {
+        cancelQuiet(response.body);
+        manager._setState(transferId, TransferStateCode.Failed, response.status, `HTTP ${response.status}`);
+        return;
+      }
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (!isCurrent()) return;
-      const problem = response.ok
-        ? await checksumProblem(manager.cryptoImpl, bytes, expectedSha256)
-        : `HTTP ${response.status}`;
+      const problem = await checksumProblem(manager.cryptoImpl, bytes, expectedSha256);
       if (!isCurrent()) return;
       if (problem) {
         manager._setState(transferId, TransferStateCode.Failed, response.status, problem);
@@ -189,7 +236,11 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
   };
 
   const finish = () => {
-    if (!settling && isCurrent()) {
+    if (!isCurrent()) return;
+    // Final progress can catch up while a stale handle is probing its record.
+    if (bgReg.result === 'failure' && bgReg.failureReason !== 'bad-status') {
+      fail(bgReg.failureReason || 'background fetch failed');
+    } else if (!settling) {
       settling = true;
       attached.donePromise = settle();
     }
@@ -209,7 +260,7 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
   if (typeof bgReg.addEventListener === 'function') {
     bgReg.addEventListener('progress', onBgProgress);
   }
-  manager._setState(transferId, state, null, attached.info.errorMessage);
+  if (bgReg.result !== 'failure') manager._setState(transferId, TransferStateCode.Running);
   if (bgReg.result !== '') finish();
   else if (isCurrent()) {
     // Chrome can retire the active registration between get() and listener
@@ -218,8 +269,9 @@ export function attachBackgroundFetch(manager, sessionId, plan, bg, bgReg, hold)
       try {
         const active = await bg.get(bgReg.id);
         if (!active || bgReg.result !== '') finish();
-      } catch (error) {
-        if (!settling && isCurrent()) manager._setState(transferId, TransferStateCode.Failed, null, String(error));
+      } catch {
+        // An unavailable store says nothing about a live handle. Keep following progress.
+        if (bgReg.result !== '') finish();
       }
     };
     const checked = check();

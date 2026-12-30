@@ -19,7 +19,14 @@ export const backgroundScenarios = `
   };
 
   window.reportAborted = new Promise((resolve) => {
-    navigator.serviceWorker.addEventListener('message', (e) => resolve(e.data), { once: true });
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (typeof e.data === 'string') resolve(e.data);
+    });
+  });
+  window.appWait = new Promise((resolve) => {
+    navigator.serviceWorker.addEventListener('message', (e) => {
+      if (e.data?.appWait) resolve(e.data);
+    });
   });
   window.report = async (cancel) => {
     await ready();
@@ -92,23 +99,76 @@ export const backgroundScenarios = `
     return { state, statusCode, errorMessage, body: bytes && text(bytes),
       delegated: !!normal.transfers.transfers.get(id).bgReg };
   };
-  window.startReport = async (transferId, { path = '/target', upload = true, foreground = false,
+  const submitReport = (transferId, { path = '/target', upload = true, foreground = false,
       payload = transferId, timeoutMs = 0 } = {}) => {
-    const common = { ...transfer, transferId, timeoutMs, url: location.origin + path,
+    const common = { ...transfer, transferId, timeoutMs, url: new URL(path, location.origin).href,
       mode: foreground ? transfer.mode : backgroundMode };
-    const id = upload ? client.startUpload(sid, {
+    return upload ? client.startUpload(sid, {
       ...common, method: api.HttpMethod.Post, body: { tag: 'Bytes', value: new TextEncoder().encode(payload) },
     }) : client.startDownload(sid, {
       ...common, method: api.HttpMethod.Get, destPath: transferId + '.bin', expectedSha256: null,
     });
+  };
+  window.startReport = async (...args) => {
+    const id = submitReport(...args);
     await normal.transfers.waitForTransfer(id);
     return reportInfo(id);
   };
+
+  // Hold a real opening snapshot while the old request ends or a caller changes intent.
+  window.stageRestore = async (action) => {
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    window.releaseRestore = gate.resolve;
+    const proto = BackgroundFetchManager.prototype;
+    const list = proto.getIds;
+    proto.getIds = async function () {
+      proto.getIds = list;
+      const ids = await list.call(this);
+      entered.resolve(ids);
+      await gate.promise;
+      return ids;
+    };
+    await openReports(false);
+    const id = submitReport('stalled', { path: action === 'deadline' ? '/other' : '/gate',
+      timeoutMs: action === 'deadline' ? 200 : 0, upload: action !== 'pause' });
+    const [key] = await entered.promise;
+    if (action === 'deadline') {
+      const timeout = await finishReport(id);
+      submitReport(id, { path: '/other' });
+      cancelReport(id);
+      gate.resolve();
+      return { key, timeout };
+    }
+    if (action === 'pause') {
+      const pause = await client.pauseTransfer(id).then(() => null, failure);
+      const before = reportInfo(id).state;
+      cancelReport(id);
+      gate.resolve();
+      return { key, pause, before };
+    }
+    if (action === 'close') client.closeSession(sid);
+    else cancelReport(id);
+    return { key };
+  };
+  window.replaceStalled = async (reopen) => {
+    if (reopen) await openReports(false);
+    const next = startReport('stalled', { payload: 'v2' });
+    if (!reopen) releaseRestore();
+    await next;
+    return finishReport('stalled');
+  };
+  window.bounded = async (work, ms = 2500) => {
+    let timer;
+    try {
+      return await Promise.race([work, new Promise(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
+    } finally { clearTimeout(timer); }
+  };
   window.cancelReport = (id) => client.cancelTransfer(id);
   window.reportUrls = () => client.listTransfers(sid).map((t) => t.url);
-  window.busyTask = () => {
+  window.busyTask = (ms = 200) => {
     const start = performance.now();
-    while (performance.now() - start < 200) {}
+    while (performance.now() - start < ms) {}
   };
   window.cancelOnReload = async (replace) => {
     await openReports(false);
@@ -129,13 +189,13 @@ export const backgroundScenarios = `
       proto.get = get;
       const pending = get.call(this, key);
       lookingUp(key);
+      // Keep get() pending on the page through the 300 ms cross-tab abort.
       setTimeout(busyTask);
-      setTimeout(busyTask);
-      busyTask();
+      busyTask(400);
       return pending;
     };
     await restoreReports();
-    return Promise.race([finishReport(id), new Promise(resolve => setTimeout(() => resolve(reportInfo(id)), 6000))]);
+    return await bounded(finishReport(id), 6000) ?? reportInfo(id);
   };
   window.restoreReports = async () => {
     await openReports(false);
@@ -151,7 +211,7 @@ export const backgroundScenarios = `
       await openReports(false);
       const start = performance.now();
       const attached = await startReport('report-42', { path: '/held', timeoutMs: 300 });
-      const done = await Promise.race([finishReport('report-42'), new Promise((resolve) => setTimeout(resolve, 1500))]);
+      const done = await bounded(finishReport('report-42'), 1500);
       return { attached, done, elapsed: performance.now() - start };
     } finally {
       sw.getRegistration = get;
@@ -223,6 +283,17 @@ export const backgroundScenarios = `
 
 /** Observe the lifetime passed by the real handler, including when Chrome restarted the worker. */
 const observeWorker = `
+  // An app can keep the event alive independently of NativeView's worker.
+  for (const type of ['backgroundfetchfail', 'backgroundfetchabort']) {
+    addEventListener(type, (event) => {
+      if (event.registration.id.includes('app-wait')) {
+        event.waitUntil(new Promise((resolve) => setTimeout(resolve, 1500)));
+        event.waitUntil(clients.matchAll({ includeUncontrolled: true }).then((pages) => {
+          for (const page of pages) page.postMessage({ appWait: type, reason: event.registration.failureReason });
+        }));
+      }
+    });
+  }
   addEventListener('backgroundfetchsuccess', (event) => {
     if (!event.registration.id.includes('/gate')) return;
     const start = performance.now();
@@ -277,10 +348,13 @@ export async function blockReader({ cdp, run }, response) {
 }
 
 /** Answer independently of the reloaded page's busy main thread. */
-export async function busyReload({ cdp, run }, id, response, delay) {
+export async function busyReload({ cdp, run }, id, delay, finish) {
   const { promise } = cdp.waitForEvent('Runtime.bindingCalled', ({ name }) => name === 'lookingUp');
-  const done = run(`busyRestore('${id}')`);
-  await promise;
-  setTimeout(() => response.end('ok'), delay);
+  const duringLookup = async () => {
+    await promise;
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    await finish();
+  };
+  const [done] = await Promise.all([run(`busyRestore('${id}')`), duringLookup()]);
   return done;
 }

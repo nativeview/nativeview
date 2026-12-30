@@ -1,13 +1,13 @@
 import { BrowserTransferManager } from '../transfer.js';
 import { installBackgroundFetch } from '../sw.js';
 
-/** Dispatch a browser success event and expose the lifetime promised by the real handler. */
+/** Dispatch a terminal browser event and expose the lifetime promised by the real handler. */
 export function worker() {
   const scope = new EventTarget();
   installBackgroundFetch(scope);
-  return (registration) => {
+  return (registration, outcome = 'success') => {
     let lifetime;
-    scope.dispatchEvent(Object.assign(new Event('backgroundfetchsuccess'), {
+    scope.dispatchEvent(Object.assign(new Event('backgroundfetch' + outcome), {
       registration,
       waitUntil(promise) { lifetime = promise; },
     }));

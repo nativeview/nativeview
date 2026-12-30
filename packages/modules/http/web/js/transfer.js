@@ -65,7 +65,7 @@ export {
  *   bgReg: BackgroundFetchRegistrationLike | null, pausing: boolean, cancelled: boolean,
  *   donePromise: Promise<void>, resumeToken: Uint8Array | null, lastEmitMs: number, lastEmitBytes: number,
  *   completedBytes: Uint8Array | null, deadline?: ReturnType<typeof setTimeout> | null,
- *   releaseResponse?: () => void, abortBackground?: () => void,
+ *   releaseResponse?: () => void, abortBackground?: () => void, cancelPending?: () => void, restoring?: boolean,
  * }} TransferEntry
  * @typedef {{ transferId: string, bytesTransferred: bigint, totalBytes: bigint | null }} BrowserTransferProgress
  * @typedef {{
@@ -128,7 +128,7 @@ export class BrowserTransferManager {
     this._bgFetchAvailable = false;
     /** @type {Map<bigint, { pending: ReturnType<BrowserTransferManager['_restore']>, controller: AbortController }>} */
     this._restores = new Map();
-    /** @type {Map<string, Promise<string | false | undefined>>} */
+    /** @type {Map<string, { done: Promise<string | false | undefined>, explicit: boolean }>} */
     this._pendingAborts = new Map();
     /** @type {Map<bigint, Session>} */
     this.sessions = new Map();
@@ -212,9 +212,9 @@ export class BrowserTransferManager {
    * @param {BrowserBackgroundOptions | null} options
    */
   async _fetchInBackground(entry, plan, init, options) {
-    const { sessionId, transferId } = entry.info;
+    const { transferId } = entry.info;
     try {
-      return await registerTransfer(this, entry, plan, init, options, this._restores.get(sessionId)?.pending);
+      return await registerTransfer(this, entry, plan, init, options);
     } catch (error) {
       if (this.transfers.get(transferId) !== entry || entry.info.state !== TransferStateCode.Queued) return true;
       if (entry.pausing) return false;
@@ -233,16 +233,16 @@ export class BrowserTransferManager {
     const session = this.sessions.get(sessionId);
     const backgroundId = session?.backgroundId;
     const bg = await this.resolveBackgroundFetch();
-    if (!bg || backgroundId == null) return null;
+    if (signal.aborted || !bg || backgroundId == null) return null;
     const plans = await backgroundPlans(bg, backgroundId);
     for (const [transferId, { id, plan }] of plans) {
-      if (this.sessions.get(sessionId) !== session) break;
+      if (signal.aborted || this.sessions.get(sessionId) !== session) break;
       // A synchronous start owns its queued entry and reconciles it from this same snapshot.
       if (this.transfers.has(transferId)) continue;
       try {
         await withResponse(id, async (hold) => {
           const reg = await bg.get(id);
-          if (reg && this.sessions.get(sessionId) === session && !this.transfers.has(transferId)) {
+          if (reg && !signal.aborted && this.sessions.get(sessionId) === session && !this.transfers.has(transferId)) {
             attachBackgroundFetch(this, sessionId, plan, bg, reg, hold);
           }
         }, signal);
@@ -260,7 +260,12 @@ export class BrowserTransferManager {
     let restore = this._restores.get(sessionId);
     if (!restore) {
       const controller = new AbortController();
-      restore = { controller, pending: this._restore(sessionId, controller.signal) };
+      // Browser lookups have no abort signal. Closing the session must release
+      // its snapshot consumers even if getRegistration/getIds/get never return.
+      const { signal } = controller;
+      /** @type {Promise<null>} */
+      const closed = new Promise((resolve) => signal.addEventListener('abort', () => resolve(null), { once: true }));
+      restore = { controller, pending: Promise.race([this._restore(sessionId, signal), closed]) };
       this._restores.set(sessionId, restore);
     }
     try {
@@ -522,7 +527,10 @@ export class BrowserTransferManager {
     if (!entry) throw httpStatusError(HttpStatus.NotFound, `unknown transfer '${transferId}'`);
     if (entry.info.isUpload) throw httpStatusError(HttpStatus.Unsupported, 'uploads cannot be paused');
     if (isFinished(entry.info.state)) return null;
-    if (!entry.bgReg && entry.info.state !== TransferStateCode.Paused) {
+    // A deadline keeps a new transfer in the page. Once the store is known
+    // to be active we may be restoring a browser-owned download instead.
+    const restoring = entry.restoring && (entry.deadline == null || this.hasBackgroundFetch());
+    if (!entry.bgReg && !restoring && entry.info.state !== TransferStateCode.Paused) {
       entry.pausing = true;
       try { entry.abortController?.abort('pause'); } catch { /* ignore */ }
       await entry.donePromise;
@@ -530,7 +538,9 @@ export class BrowserTransferManager {
       if (isFinished(entry.info.state)) return null;
     }
     // The browser may only just have taken the download over.
-    if (entry.bgReg) throw httpStatusError(HttpStatus.Unsupported, 'the browser cannot pause a background fetch');
+    if (entry.bgReg || restoring) {
+      throw httpStatusError(HttpStatus.Unsupported, 'the browser cannot pause a background fetch');
+    }
     return entry.resumeToken;
   }
 
@@ -538,7 +548,11 @@ export class BrowserTransferManager {
   cancelTransfer(transferId) {
     const entry = this.transfers.get(transferId);
     if (!entry) throw httpStatusError(HttpStatus.NotFound, `unknown transfer '${transferId}'`);
-    if (isFinished(entry.info.state)) return;
+    if (isFinished(entry.info.state)) {
+      entry.cancelPending?.();
+      entry.cancelPending = undefined;
+      return;
+    }
     entry.cancelled = true;
     entry.pausing = false;
     if (entry.partialKey) this.partials.delete(entry.partialKey);
@@ -559,7 +573,7 @@ export class BrowserTransferManager {
     this._restores.get(sessionId)?.controller.abort();
     this._restores.delete(sessionId);
     for (const [id, entry] of this.transfers) {
-      if (entry.info.sessionId === sessionId) {
+      if (entry.info.sessionId === sessionId && !isFinished(entry.info.state)) {
         try { this.cancelTransfer(id); } catch { /* ignore */ }
       }
     }

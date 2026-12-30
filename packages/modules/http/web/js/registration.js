@@ -27,16 +27,21 @@ export function clearDeadline(entry) {
  * @param {BackgroundPlan} plan
  * @param {RequestInit} init
  * @param {import('./transfer.js').BrowserBackgroundOptions | null} options
- * @param {Promise<{bg: BackgroundFetchManagerLike, plans: Awaited<ReturnType<typeof backgroundPlans>>} | null>} [restore]
  */
-export async function registerTransfer(manager, entry, plan, init, options, restore) {
+export async function registerTransfer(manager, entry, plan, init, options) {
   const { sessionId, transferId } = entry.info;
   const session = manager.sessions.get(sessionId);
   const backgroundId = session?.backgroundId ?? null;
   const id = encodeFetchId(backgroundId, plan);
   const key = registrationKey(backgroundId, transferId);
   const priorAbort = manager._pendingAborts.get(key);
-  const store = restore ? restore.then((snapshot) => snapshot?.bg) : manager.resolveBackgroundFetch();
+  const opening = manager._restores.get(sessionId);
+  const restore = opening?.pending;
+  entry.restoring = !!restore && !!options;
+  const store = restore ? restore.then((snapshot) => {
+    entry.restoring = snapshot?.plans.has(transferId) ?? false;
+    return snapshot?.bg;
+  }) : manager.resolveBackgroundFetch();
   /** @type {Promise<BackgroundFetchRegistrationLike | null | undefined> | undefined} */
   let lookup;
   /** @type {string | undefined} */
@@ -45,28 +50,50 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
     !entry.cancelled && entry.info.state === TransferStateCode.Queued;
 
   // The caller cancels an ID, whereas a deadline belongs only to its own request.
-  entry.abortBackground = () => {
+  /** @param {boolean} explicit @param {Promise<string | false | undefined>} [previous] */
+  const cancel = (explicit, previous) => {
     const request = lookup;
-    if (!request && priorAbort) return;
-    const explicit = entry.cancelled;
-    trackAbort(manager, sessionId, key, async () => {
-      const snapshot = restore ? await restore : null;
-      const bg = restore ? snapshot?.bg : await store;
+    const done = trackAbort(manager, sessionId, key, explicit, async () => {
+      if (previous) {
+        // Upgrade a deadline-only abort if it skipped a conflicting owner.
+        const cleared = await previous;
+        if (typeof cleared === 'string') return cleared;
+      }
+      const snapshot = await restore;
+      // Closing releases the old snapshot. Resolve the live store afresh so
+      // reopening this background session cannot inherit a stalled lookup.
+      const bg = snapshot?.bg ?? (opening?.controller.signal.aborted
+        ? await manager.resolveBackgroundFetch() : await store);
       if (!bg) return;
+      let target = explicit ? snapshot?.plans.get(transferId)?.id ?? id : id;
       let reg = request && await request.catch(() => undefined);
       if (!reg) {
-        const previous = explicit && snapshot?.plans.get(transferId);
-        reg = await bg.get(previous ? previous.id : id);
+        reg = await bg.get(target);
         if (!reg && explicit) {
           const owner = (await backgroundPlans(bg, backgroundId)).get(transferId);
-          if (owner) reg = await bg.get(owner.id);
+          if (owner) {
+            target = owner.id;
+            reg = await bg.get(target);
+          }
         }
       }
-      if (!reg) return;
+      // A completed POST has already left the store. Only an explicit
+      // cancellation authorizes replacing its exact opening snapshot.
+      if (!reg) return explicit ? target : undefined;
       if (reg.id !== id && !(explicit && backgroundId !== null &&
           decodeFetchId(backgroundId, reg.id)?.transferId === transferId)) return;
       return abortRegistration(bg, reg);
     });
+    if (!explicit) {
+      // The timeout is already terminal locally. A cancel on that same ID
+      // can still widen cleanup until the browser has answered.
+      entry.cancelPending = () => cancel(true, done);
+      void done.then(() => { entry.cancelPending = undefined; });
+    }
+  };
+  entry.abortBackground = () => {
+    if (!lookup && priorAbort?.explicit) return;
+    cancel(entry.cancelled, lookup ? undefined : priorAbort?.done);
   };
 
   // Lookup APIs have no abort signal. Release both the caller and any acquired lock promptly.
@@ -166,7 +193,7 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
   const run = async () => {
     const bg = await store;
     if (priorAbort) {
-      const aborted = await priorAbort;
+      const aborted = await priorAbort.done;
       if (aborted === false) throw new Error('could not cancel the previous background transfer');
       replaced = aborted;
     }
@@ -176,6 +203,7 @@ export async function registerTransfer(manager, entry, plan, init, options, rest
   try {
     return await Promise.race([run(), interrupted]);
   } finally {
+    entry.restoring = false;
     if (!entry.bgReg) entry.abortBackground = undefined;
     signal?.removeEventListener('abort', interrupt);
   }

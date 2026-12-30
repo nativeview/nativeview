@@ -11,6 +11,7 @@ import { once } from 'node:events';
 import { HttpStatus } from '../../web/js/transport.js';
 import { TransferStateCode } from '../../web/js/transfer.js';
 import { PAGE } from './support/page.mjs';
+import { restoreTests } from './support/restore.mjs';
 import { blockReader, busyReload, denyLocks, serveWorker } from './support/background.mjs';
 import { chromeFor, serveModule, withPage } from './support/chrome.mjs';
 
@@ -578,7 +579,7 @@ inChrome('a busy reloaded tab completes each POST even when progress races the l
     assert.equal(start.delegated, true, json(start));
     const response = await reportArrived.promise;
     await open(at.page + '/?delay=' + delay);
-    const done = await busyReload(page, id, response, delay);
+    const done = await busyReload(page, id, delay, () => response.end('ok'));
     const held = await retention.promise;
     t.diagnostic(`${delay} ms, worker held ${held.toFixed(1)} ms, ${json(done)}`);
     outcomes.push(done);
@@ -618,3 +619,17 @@ for (const reason of ['false', 'reject', 'refused']) {
     assert.ok(!hits.some((hit) => hit[3] === 'v1'));
   });
 }
+
+restoreTests({ inChrome, at, async startGated(page, id, upload = true, origin = at.page) {
+  await grant(page.cdp);
+  reportArrived = Promise.withResolvers();
+  retention = Promise.withResolvers();
+  await page.run('openReports()');
+  const start = await page.run(`startReport('${id}', { path: '${origin}/gate', upload: ${upload}, payload: 'v1' })`);
+  assert.equal(start.delegated, true, json(start));
+  const response = await reportArrived.promise;
+  const [key] = await page.run('navigator.serviceWorker.ready.then(r => r.backgroundFetch.getIds())');
+  assert.ok(key);
+  await page.open(at.page + '/?reload');
+  return { key, response, retained: retention.promise, requests: () => hits.map((hit) => hit.slice(1, 4)) };
+} });

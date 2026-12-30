@@ -17,17 +17,30 @@ function channel(id) {
   }
 }
 
-/** Best effort for browsers without Web Locks. @param {string} id */
-function acknowledgeResponse(id) {
+/**
+ * Messages only supplement the lock. A page may miss either the worker's
+ * initial announcement or its own inquiry while the other side starts.
+ * @param {BroadcastChannel | null} port
+ * @param {string | {failureReason: string}} message
+ */
+function send(port, message) {
+  try { port?.postMessage(message); } catch { /* Storage restrictions can change during a fetch. */ }
+}
+
+/**
+ * Ask about a retired handle only. A new fetch can reuse the same browser ID.
+ * @param {string} id
+ * @param {(reason: string) => void} receive
+ */
+export function observeOutcome(id, receive) {
   const port = channel(id);
-  if (!port) return;
-  try {
-    port.postMessage('read');
-  } catch {
-    // Losing the channel only delays release until the worker's grace period elapses.
-  } finally {
-    port.close();
+  if (port) {
+    port.onmessage = ({ data }) => {
+      if (typeof data?.failureReason === 'string') receive(data.failureReason);
+    };
+    send(port, 'outcome');
   }
+  return () => port?.close();
 }
 
 /**
@@ -47,52 +60,62 @@ export function retainResponse(id, signal) {
       resolve({ release, released });
       return released;
     };
-    const fallback = () => hold().then(() => acknowledgeResponse(id));
+    const fallback = () => hold().then(() => {
+      const port = channel(id);
+      send(port, 'read');
+      port?.close();
+    });
     void withWebLock(readLockName(id), { mode: 'shared', signal }, hold, fallback).catch(reject);
   });
 }
 
-/** @param {string} id @param {AbortSignal} signal @returns {Promise<void>} */
-function waitForMessage(id, signal) {
-  return new Promise((resolve) => {
-    const port = channel(id);
-    const finish = () => {
-      signal.removeEventListener('abort', finish);
-      port?.close();
-      resolve();
-    };
-    if (signal.aborted) return finish();
-    signal.addEventListener('abort', finish, { once: true });
-    if (port) port.onmessage = ({ data }) => { if (data === 'read') finish(); };
-  });
-}
-
-/** @param {string} id */
-async function waitForReaders(id) {
+/**
+ * Publish while holding the records, so a busy reader can ask again after
+ * processing its stale handle. Without locks, use a best-effort read receipt.
+ * @param {string} id
+ * @param {string} failureReason
+ */
+async function waitForReaders(id, failureReason) {
   const controller = new AbortController();
   const { signal } = controller;
   const timer = setTimeout(() => controller.abort(), RESPONSE_GRACE_MS);
+  const port = channel(id);
+  /** @type {Promise<void>} */
+  const receipt = new Promise((resolve) => {
+    signal.addEventListener('abort', () => resolve(), { once: true });
+    if (!port) return;
+    port.onmessage = ({ data }) => {
+      if (data === 'read') resolve();
+      if (data === 'outcome') send(port, { failureReason });
+    };
+    send(port, { failureReason });
+  });
   try {
-    // A cold worker has no messages to replay. It acquires immediately if every reader has left.
-    await withWebLock(readLockName(id), { mode: 'exclusive', signal }, async () => {},
-      () => waitForMessage(id, signal));
+    await withWebLock(readLockName(id), { mode: 'exclusive', signal }, async () => {}, () => receipt);
   } catch {
-    if (!signal.aborted) await waitForMessage(id, signal);
+    if (!signal.aborted) await receipt;
   } finally {
     clearTimeout(timer);
+    controller.abort();
+    port?.close();
   }
 }
 
 /**
  * Install this handler once when your service worker starts. Chrome may discard the
- * records as soon as the success event ends, before the page even receives progress.
+ * records as soon as the event ends, before the page even receives progress.
  * @param {EventTarget} [scope] The service worker global scope.
  */
 export function installBackgroundFetch(scope = globalThis) {
-  scope.addEventListener('backgroundfetchsuccess', (event) => {
-    const success = /** @type {Event & {registration: {id: string}, waitUntil(promise: Promise<void>): void}} */ (event);
-    const { id } = success.registration;
-    if (!decodeFetchId(undefined, id)) return;
-    success.waitUntil(waitForReaders(id));
-  });
+  for (const type of ['backgroundfetchsuccess', 'backgroundfetchfail', 'backgroundfetchabort']) {
+    scope.addEventListener(type, (event) => {
+      const terminal = /** @type {Event & {registration: {id: string, failureReason?: string},
+        waitUntil(promise: Promise<void>): void}} */ (event);
+      const { id, failureReason } = terminal.registration;
+      if (!decodeFetchId(undefined, id)) return;
+      const reason = type === 'backgroundfetchabort' ? 'aborted'
+        : type === 'backgroundfetchfail' ? failureReason || 'background fetch failed' : '';
+      terminal.waitUntil(waitForReaders(id, reason));
+    });
+  }
 }
