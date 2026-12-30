@@ -4,6 +4,10 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 12B-4 — `nativeview-guest-wasm` Proxy Stop-Pipe Wakeup, Transient `EMFILE` Retries & Snapshot Quota Test Hardening
+
+- **Proxy shutdown & accept-loop resilience (`packages/framework/guest-wasm/src/policy/proxy/{accept,mod,tests}.rs`, `tests/ssrf_proxy.rs`)**: wrote a wake byte to the Unix stop pipe before closing in `Drop` while keeping the read end alive across the write (preventing `SIGPIPE` even if the accept thread exited early and reducing inherited-writer shutdown from `515 ms` to `~0.1 ms`), retried transient `EMFILE`/`ENFILE`/`ENOBUFS`/`ENOMEM`/`ECONNABORTED` accept errors with a bounded 25 ms interruptible backoff (`0.1 ms` CPU/s under persistent `EMFILE`), and consumed complete ranged responses through EOF in `snapshots_are_capped_per_guest_and_a_full_quota_is_retried` (`143/143` default + `72/72` `--no-default-features`, Clippy `-D warnings`, `300/300` repeat timing checks, Opus 5.6 `# READY`).
+
 ## Wave 10A — `hosts/web-shell` `ReactiveWebApp`, Single `color-scheme` Writer, Shared CSS Angles & Narrow DevTools Dock
 
 - **Full system-settings forwarding & `impl_module_web_app!` deletion (`hosts/web-shell/`, `examples/{kitchen-sink,studio-workspace}/`)**: migrated the web-shell example apps onto `ReactiveWebApp` so `set_color_scheme`, `set_reduced_motion`, `set_high_contrast`, `set_printing`, `set_device_tier`, and `set_browser_viewport_alignment` forward cleanly (and deleted `impl_module_web_app!`), unified document root `color-scheme` ownership onto the web backend (preserving Workbench Light across reloads on a dark OS, live `?theme=` updates and `auto`/`system` pin release), exposed Studio `connect_error()` in the UI, and scoped browser-only dependencies to `wasm32`.
