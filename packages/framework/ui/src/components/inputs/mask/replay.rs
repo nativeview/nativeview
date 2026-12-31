@@ -2,8 +2,8 @@
 //! or truncating pre-edit slots before splicing.
 
 use nativeview_primitives::input_mask::{
-    InputMaskState, MaskEditResult, MaskPattern, MaskSlotKind, MaskToken, byte_to_char,
-    char_to_byte,
+    InputMaskState, MaskEditResult, MaskPattern, MaskSelection, MaskSlotKind, MaskToken,
+    byte_to_char, char_to_byte,
 };
 
 /// Original host edit kept so a later reactive pattern switch can re-apply it once.
@@ -30,6 +30,26 @@ pub struct Replay {
 }
 
 impl Replay {
+    /// Captures a pre-edit host snapshot for a potential reactive pattern switch.
+    pub fn capture(
+        state: &InputMaskState,
+        sel: MaskSelection,
+        next: String,
+        caret: Option<usize>,
+    ) -> Self {
+        Self {
+            next,
+            caret,
+            prev_raw: state.raw().to_owned(),
+            prev_formatted: state.formatted().to_owned(),
+            prev_anchor: sel.anchor,
+            prev_focus: sel.focus,
+            prev_pattern: state.pattern().clone(),
+            emitted: None,
+            replayed: false,
+        }
+    }
+
     /// Returns the raw slots emitted under `prev_pattern`, once recorded.
     pub fn emitted_raw(&self) -> Option<&str> {
         self.emitted.as_ref().map(|(raw, _)| raw.as_str())
@@ -55,6 +75,23 @@ impl Replay {
             return Some(emitted_raw.as_str());
         }
         (text == self.prev_formatted).then_some(self.prev_raw.as_str())
+    }
+
+    /// Projects `raw` (stored under `self.prev_pattern`) into `next_pat` using identical-slot
+    /// preservation and `Custom` output-alphabet matching, matching [`InputMaskState::set_pattern`].
+    pub fn project_raw(&self, next_pat: &MaskPattern, raw: &str) -> String {
+        let chars: Vec<char> = raw.chars().collect();
+        let mut out = String::with_capacity(raw.len());
+        project_slots(&self.prev_pattern, next_pat, &chars, 0, 0, &mut out);
+        out
+    }
+
+    /// Reports whether `actual` (stored under `next_pat`) equals `expected` (stored under
+    /// `self.prev_pattern`) either literally or after projecting/sanitizing into `next_pat`.
+    pub fn matches_raw(&self, next_pat: &MaskPattern, actual: &str, expected: &str) -> bool {
+        actual == expected
+            || actual == self.project_raw(next_pat, expected)
+            || actual == next_pat.sanitize_raw(expected)
     }
 
     /// Replays the original host edit against `next_pat` by splicing in `prev_raw` space first
@@ -92,20 +129,35 @@ impl Replay {
                 }
                 String::new()
             } else {
-                strip_pattern_literals(&self.prev_pattern, &inserted, raw_start)
+                strip_pattern_literals_with_split(&self.prev_pattern, &inserted, raw_start, None).0
             };
 
-            let prefix: String = prev_raw_chars[..raw_start].iter().collect();
-            let mut combined = next_pat.sanitize_raw(&prefix);
+            let mut combined = String::with_capacity(self.prev_raw.len() + clean_inserted.len());
+            project_slots(
+                &self.prev_pattern,
+                &next_pat,
+                &prev_raw_chars[..raw_start],
+                0,
+                0,
+                &mut combined,
+            );
             let prefix_len = combined.chars().count();
             let next_inserted = next_pat.extract_raw_from_slot(&clean_inserted, prefix_len);
             if next_inserted.is_empty() && (!inserted.is_empty() || raw_start == raw_end) {
-                let full = next_pat.sanitize_raw(&self.prev_raw);
+                let mut full = String::with_capacity(self.prev_raw.len());
+                project_slots(
+                    &self.prev_pattern,
+                    &next_pat,
+                    &prev_raw_chars,
+                    0,
+                    0,
+                    &mut full,
+                );
                 return commit_with_caret(state, &next_pat, &full, prefix_len, false);
             }
             combined.push_str(&next_inserted);
             let caret_raw = prefix_len + next_inserted.chars().count();
-            append_suffix(
+            project_slots(
                 &self.prev_pattern,
                 &next_pat,
                 &prev_raw_chars[raw_end..],
@@ -122,29 +174,160 @@ impl Replay {
             );
         }
 
-        // Fallback when the edit did not match the pre-edit selection: extract under `next_pat`
-        // after stripping `prev_pattern`'s literals and preserve the reported caret offset.
-        let clean = strip_pattern_literals(&self.prev_pattern, &self.next, 0);
-        let combined = next_pat.extract_raw(&clean);
+        // Fallback when the edit did not match the pre-edit selection: strip `prev_pattern`'s
+        // literals in one pass (preserving full literal context across the caret) and protect
+        // unchanged `Custom` prefix/suffix outputs from double-transformation.
         let changed_end = post_char
             .map(|pos| pos.min(new_chars.len()))
             .unwrap_or_else(|| shortest_diff_new_end(&old_chars, &new_chars));
-        let until_byte = char_to_byte(&self.next, changed_end);
-        let clean_until = strip_pattern_literals(&self.prev_pattern, &self.next[..until_byte], 0);
-        let caret_raw = next_pat.extract_raw(&clean_until).chars().count();
+        let (clean, clean_split_byte) = strip_pattern_literals_with_split(
+            &self.prev_pattern,
+            &self.next,
+            0,
+            Some(changed_end),
+        );
+        let (combined, caret_raw) = self.extract_fallback(&next_pat, &clean, clean_split_byte);
         commit_with_caret(state, &next_pat, &combined, caret_raw, true)
+    }
+
+    fn extract_fallback(
+        &self,
+        next_pat: &MaskPattern,
+        clean: &str,
+        clean_split_byte: usize,
+    ) -> (String, usize) {
+        let has_custom = next_pat
+            .tokens()
+            .iter()
+            .any(|t| matches!(t, MaskToken::Slot(MaskSlotKind::Custom(_))));
+        if !has_custom {
+            let combined = next_pat.extract_raw(clean);
+            let caret_raw = next_pat
+                .extract_raw(&clean[..clean_split_byte])
+                .chars()
+                .count();
+            return (combined, caret_raw);
+        }
+
+        let prev_chars: Vec<char> = self.prev_raw.chars().collect();
+        let clean_chars: Vec<char> = clean.chars().collect();
+        let common_prefix = prev_chars
+            .iter()
+            .zip(&clean_chars)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let common_suffix = prev_chars[common_prefix..]
+            .iter()
+            .rev()
+            .zip(clean_chars[common_prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+
+        if common_prefix == 0 && common_suffix == 0 {
+            let combined = next_pat.extract_raw(clean);
+            let caret_raw = next_pat
+                .extract_raw(&clean[..clean_split_byte])
+                .chars()
+                .count();
+            return (combined, caret_raw);
+        }
+
+        let split_chars = clean[..clean_split_byte].chars().count();
+        let suffix_clean_start = clean_chars.len() - common_suffix;
+        let suffix_prev_start = prev_chars.len() - common_suffix;
+
+        let mut combined = String::with_capacity(clean.len());
+        let prefix_caret = project_slots_tracked(
+            &self.prev_pattern,
+            next_pat,
+            &clean_chars[..common_prefix],
+            0,
+            0,
+            split_chars,
+            &mut combined,
+        );
+        let prefix_len = combined.chars().count();
+
+        let mid_start_byte = char_to_byte(clean, common_prefix);
+        let mid_end_byte = char_to_byte(clean, suffix_clean_start);
+        let mid = next_pat.extract_raw_from_slot(&clean[mid_start_byte..mid_end_byte], prefix_len);
+        combined.push_str(&mid);
+        let mid_end_len = prefix_len + mid.chars().count();
+
+        let suffix_caret = project_slots_tracked(
+            &self.prev_pattern,
+            next_pat,
+            &clean_chars[suffix_clean_start..],
+            suffix_prev_start,
+            mid_end_len,
+            split_chars.saturating_sub(suffix_clean_start),
+            &mut combined,
+        );
+
+        let caret_raw = if split_chars <= common_prefix {
+            prefix_caret
+        } else if split_chars <= suffix_clean_start {
+            let mid_split_byte = char_to_byte(clean, split_chars);
+            prefix_len
+                + next_pat
+                    .extract_raw_from_slot(&clean[mid_start_byte..mid_split_byte], prefix_len)
+                    .chars()
+                    .count()
+        } else {
+            mid_end_len + suffix_caret
+        };
+        (combined, caret_raw)
     }
 }
 
-fn append_suffix(
+fn accept_custom_raw(kind: MaskSlotKind, ch: char) -> Option<char> {
+    let mut buf = [0u8; 4];
+    let s = ch.encode_utf8(&mut buf);
+    MaskPattern::custom(vec![MaskToken::Slot(kind)])
+        .sanitize_raw(s)
+        .chars()
+        .next()
+}
+
+fn project_slot(
+    prev_kind: Option<MaskSlotKind>,
+    next_kind: MaskSlotKind,
+    ch: char,
+) -> Option<char> {
+    if prev_kind == Some(next_kind) {
+        Some(ch)
+    } else {
+        next_kind.accept(ch).or_else(|| {
+            matches!(next_kind, MaskSlotKind::Custom(_))
+                .then(|| accept_custom_raw(next_kind, ch))
+                .flatten()
+        })
+    }
+}
+
+fn project_slots(
     prev_pat: &MaskPattern,
     next_pat: &MaskPattern,
-    suffix: &[char],
+    slice: &[char],
     prev_start: usize,
     dest_start: usize,
     out: &mut String,
 ) {
-    let mut src = suffix.iter().copied().enumerate();
+    let _ = project_slots_tracked(prev_pat, next_pat, slice, prev_start, dest_start, 0, out);
+}
+
+fn project_slots_tracked(
+    prev_pat: &MaskPattern,
+    next_pat: &MaskPattern,
+    slice: &[char],
+    prev_start: usize,
+    dest_start: usize,
+    split_offset: usize,
+    out: &mut String,
+) -> usize {
+    let mut src = slice.iter().copied().enumerate();
+    let mut pushed_before_split = 0usize;
+    let mut pushed = 0usize;
     for kind in next_pat
         .tokens()
         .iter()
@@ -154,17 +337,18 @@ fn append_suffix(
         })
         .skip(dest_start)
     {
-        let Some(ch) = src.find_map(|(offset, ch)| {
-            if prev_pat.slot_kind(prev_start + offset) == Some(kind) {
-                Some(ch)
-            } else {
-                kind.accept(ch)
-            }
+        let Some((offset, ch)) = src.find_map(|(offset, ch)| {
+            project_slot(prev_pat.slot_kind(prev_start + offset), kind, ch).map(|c| (offset, c))
         }) else {
             break;
         };
         out.push(ch);
+        pushed += 1;
+        if offset < split_offset {
+            pushed_before_split = pushed;
+        }
     }
+    pushed_before_split
 }
 
 fn commit_with_caret(
@@ -241,7 +425,14 @@ fn edit_span(
 
 /// Strips literal runs of `pattern` (leading, interior, and trailing) starting at `start_slot`
 /// without truncating overflow characters or dropping characters meant for another pattern.
-fn strip_pattern_literals(pattern: &MaskPattern, input: &str, start_slot: usize) -> String {
+/// When `split_char` is provided, also returns the corresponding UTF-8 byte offset in the
+/// returned cleaned string while keeping full literal context across the split point.
+fn strip_pattern_literals_with_split(
+    pattern: &MaskPattern,
+    input: &str,
+    start_slot: usize,
+    split_char: Option<usize>,
+) -> (String, usize) {
     let tokens = pattern.tokens();
     let mut token_idx = if start_slot == 0 {
         0
@@ -254,11 +445,24 @@ fn strip_pattern_literals(pattern: &MaskPattern, input: &str, start_slot: usize)
         .checked_sub(1)
         .and_then(|idx| pattern.slot_kind(idx));
     let guide = pattern.guide_char();
-    let chars: Vec<char> = input.chars().filter(|&ch| guide != Some(ch)).collect();
+    let mut chars = Vec::with_capacity(input.len());
+    let mut mapped_split = 0usize;
+    for (idx, ch) in input.chars().enumerate() {
+        if guide != Some(ch) {
+            if split_char.is_some_and(|split| idx < split) {
+                mapped_split += 1;
+            }
+            chars.push(ch);
+        }
+    }
     let mut out = String::with_capacity(input.len());
     let mut pos = 0usize;
+    let mut split_byte = None;
 
     while pos < chars.len() {
+        if split_byte.is_none() && pos >= mapped_split {
+            split_byte = Some(out.len());
+        }
         let rem = &tokens[token_idx..];
         let Some((run_len, kind)) = rem.iter().enumerate().find_map(|(i, token)| match *token {
             MaskToken::Slot(kind) => Some((i, kind)),
@@ -266,8 +470,17 @@ fn strip_pattern_literals(pattern: &MaskPattern, input: &str, start_slot: usize)
         }) else {
             if let Some(len) = matched_trailing_literals(rem, last_slot, &chars[pos..]) {
                 pos += len;
+                if split_byte.is_none() && pos >= mapped_split {
+                    split_byte = Some(out.len());
+                }
             }
-            out.extend(&chars[pos..]);
+            for &ch in &chars[pos..] {
+                if split_byte.is_none() && pos >= mapped_split {
+                    split_byte = Some(out.len());
+                }
+                out.push(ch);
+                pos += 1;
+            }
             break;
         };
         if let Some(len) = matched_literal_run(&rem[..run_len], kind, &chars[pos..], rem) {
@@ -275,14 +488,18 @@ fn strip_pattern_literals(pattern: &MaskPattern, input: &str, start_slot: usize)
             token_idx += run_len;
             continue;
         }
-        if kind.accept(chars[pos]).is_some() {
+        let accepts_slot = kind.accept(chars[pos]).is_some()
+            || (matches!(kind, MaskSlotKind::Custom(_))
+                && accept_custom_raw(kind, chars[pos]).is_some());
+        if accepts_slot {
             token_idx += run_len + 1;
             last_slot = Some(kind);
         }
         out.push(chars[pos]);
         pos += 1;
     }
-    out
+    let final_split = split_byte.unwrap_or(out.len());
+    (out, final_split)
 }
 
 fn matched_literal_run(

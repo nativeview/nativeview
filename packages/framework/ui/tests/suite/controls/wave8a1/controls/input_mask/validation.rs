@@ -13,6 +13,8 @@ mod pass16;
 mod pass17;
 #[path = "pass18.rs"]
 mod pass18;
+#[path = "pass19.rs"]
+mod pass19;
 
 #[derive(Debug, PartialEq, Eq)]
 enum Report {

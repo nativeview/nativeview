@@ -76,8 +76,8 @@ fn two_masks_settle_independently_after_reconcile_and_survive_unmount() {
         [
             Submit("save".into()),
             Complete("a:1234".into()),
-            Complete("a-blur".into()),
             Complete("b:5678".into()),
+            Complete("a-blur".into()),
             Complete("b-blur".into()),
         ],
         "both masks deliver completion + blur after reconcile cleanly"

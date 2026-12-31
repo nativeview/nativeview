@@ -45,7 +45,7 @@ use crate::recipes::InputSlots;
 #[cfg(feature = "text-input")]
 use replay::Replay;
 #[cfg(feature = "text-input")]
-use validation::Validation;
+use validation::{Validation, defer_after_deliver, write_mask};
 
 /// Styled masked text input composing [`Input`] with declarative slot formatting, exact caret
 /// mapping across literal delimiters, paste normalization, IME composition guard, and validation
@@ -154,28 +154,17 @@ pub fn InputMask(
         }
     };
 
-    let validation = StoredValue::new(Validation::new(
+    let validation = StoredValue::new(
         mask_handle
-            .with_untracked(InputMaskState::validation)
-            .unwrap_or(MaskValidationState::Empty),
-    ));
+            .with_untracked(Validation::from_state)
+            .unwrap_or_else(|| Validation::new(MaskValidationState::Empty)),
+    );
     let pending = StoredValue::new(false);
-    // Only the external handle can reset the editor independently of a
-    // model notification. Native edits and pattern projection are ours.
-    let mark_write = move || {
-        if handle.is_some() {
-            let _ = validation.try_write(|v| v.editor_write = true);
-        }
-    };
-    if handle.is_some() {
+    let has_handle = handle.is_some();
+    if has_handle {
         create_effect(move || {
             let _ = mask_handle.with(|state| {
-                validation.with_mut(|v| {
-                    if !std::mem::take(&mut v.editor_write) && !pending.get() {
-                        v.forget_user();
-                        v.last_reported = Some(state.validation());
-                    }
-                });
+                validation.with_mut(|v| v.reconcile_handle_effect(state, pending.get()));
             });
         });
     }
@@ -218,8 +207,13 @@ pub fn InputMask(
             .with_untracked(|s| *s.pattern() != next_pat)
             .unwrap_or(false);
         if needs_update {
-            mark_write();
-            publish_external(mask_handle.write(|s| s.set_pattern(next_pat)));
+            publish_external(write_mask(
+                mask_handle,
+                has_handle,
+                validation,
+                pending,
+                |s| s.set_pattern(next_pat),
+            ));
         }
         needs_update
     };
@@ -231,10 +225,18 @@ pub fn InputMask(
         {
             return;
         }
-        let Some(stash) = validation.try_with(|v| v.replay.clone()).ok().flatten() else {
+        let Some((stash, waiting_on_parent)) = validation
+            .try_with(|v| {
+                v.replay
+                    .clone()
+                    .map(|stash| (stash, !v.pending_edits.is_empty()))
+            })
+            .ok()
+            .flatten()
+        else {
             return;
         };
-        if stash.replayed {
+        if stash.replayed || waiting_on_parent {
             return;
         }
         let Some(emitted_raw) = stash.emitted_raw() else {
@@ -247,8 +249,8 @@ pub fn InputMask(
         let Some(raw) = mask_handle.with_untracked(|s| s.raw().to_owned()) else {
             return;
         };
-        if raw != emitted_raw {
-            if raw != stash.prev_raw {
+        if !stash.matches_raw(&next_pat, &raw, emitted_raw) {
+            if !stash.matches_raw(&next_pat, &raw, &stash.prev_raw) {
                 let _ = validation.try_write(|v| v.replay = None);
             }
             return;
@@ -258,17 +260,18 @@ pub fn InputMask(
                 s.replayed = true;
             }
         });
-        mark_write();
-        let Some((prev, prev_raw, before, mut result)) = mask_handle.write(|state| {
-            if *state.pattern() != next_pat {
-                let _ = state.set_pattern(next_pat.clone());
-            }
-            let prev = state.validation();
-            let prev_raw = state.raw().to_owned();
-            let before = state.formatted().to_owned();
-            let result = stash.apply(state, next_pat);
-            (prev, prev_raw, before, result)
-        }) else {
+        let Some((prev, prev_raw, before, mut result)) =
+            write_mask(mask_handle, has_handle, validation, pending, |state| {
+                if *state.pattern() != next_pat {
+                    let _ = state.set_pattern(next_pat.clone());
+                }
+                let prev = state.validation();
+                let prev_raw = state.raw().to_owned();
+                let before = state.formatted().to_owned();
+                let result = stash.apply(state, next_pat);
+                (prev, prev_raw, before, result)
+            })
+        else {
             return;
         };
         if result.raw != emitted_raw {
@@ -328,32 +331,42 @@ pub fn InputMask(
             // and imperative finishes wake this effect after the event batch.
             let _ = mask_handle.with(InputMaskState::is_composing);
         } else if changed {
-            mark_write();
-            publish_external(mask_handle.write(|s| {
-                if raw {
-                    s.set_raw(text)
-                } else {
-                    s.set_value(text)
-                }
-            }));
+            publish_external(write_mask(
+                mask_handle,
+                has_handle,
+                validation,
+                pending,
+                |s| if raw { s.set_raw(text) } else { s.set_value(text) },
+            ));
         }
     };
     let reconcile = is_controlled.then(|| {
         let bindings = StoredValue::new((raw_value.mount(), value.mount()));
-        move |literal: bool| {
+        move |literal: bool, echoed: Option<(&str, &str)>| -> bool {
             if pattern_copy.is_reactive() {
                 let _ = apply_pattern(untrack(|| pattern_copy.get()));
             }
-            let _ = bindings.try_with(|(raw_value, value)| {
-                raw_value.with_str(|raw| match raw {
-                    Some(text) if !literal => sync_external(text, true),
-                    Some(_) => {}
-                    None => value.with_str(|formatted| match formatted {
-                        Some(text) => sync_external(text, false),
-                        None => pending.set(false),
-                    }),
-                });
-            });
+            bindings
+                .try_with(|(raw_value, value)| {
+                    raw_value.with_str(|raw| match raw {
+                        Some(text) if !literal => {
+                            sync_external(text, true);
+                            echoed.is_some_and(|(r, _)| text == r)
+                        }
+                        Some(_) => false,
+                        None => value.with_str(|formatted| match formatted {
+                            Some(text) => {
+                                sync_external(text, false);
+                                echoed.is_some_and(|(_, f)| text == f)
+                            }
+                            None => {
+                                pending.set(false);
+                                false
+                            }
+                        }),
+                    })
+                })
+                .unwrap_or(false)
         }
     });
 
@@ -390,11 +403,13 @@ pub fn InputMask(
         if !validation.is_alive() {
             return;
         }
-        if let Some(read_parent) = reconcile
+        let parent_echoed = if let Some(read_parent) = reconcile
             && (res.raw_changed || (on_change.is_some() && on_raw_change.is_none()))
         {
-            untrack(|| read_parent(!res.raw_changed));
-        }
+            untrack(|| read_parent(!res.raw_changed, Some((&res.raw, &res.formatted))))
+        } else {
+            false
+        };
         let _ = validation.try_write(|v| {
             if !v.in_change_flush {
                 v.in_change_flush = true;
@@ -418,20 +433,7 @@ pub fn InputMask(
         }
         let _ = mask_handle.with_untracked(|state| {
             validation.with_mut(|v| {
-                if !v.in_edit_flush && v.pending_edits.is_empty() && !v.accepted {
-                    v.last_reported = Some(prev_val);
-                }
-                v.in_edit_flush = true;
-                if is_controlled
-                    && state.raw() != res.raw
-                    && state.raw() == state.pattern().sanitize_raw(prev_raw)
-                {
-                    v.propose(res.raw.clone());
-                } else {
-                    v.clear_answers();
-                    v.accepted = true;
-                    v.user_owned = true;
-                }
+                v.on_edit_reconciled(state, prev_val, prev_raw, &res.raw, is_controlled, parent_echoed);
             });
         });
     };
@@ -444,7 +446,7 @@ pub fn InputMask(
         // classifies the parent write (`forget_user()` on Miss) before pattern sync runs.
         // Subscribes to the parent, never to keystrokes; an unchanged direct write is still an answer.
         create_effect(move || {
-            read_parent(false);
+            let _ = read_parent(false, None);
             if pending.get() {
                 return;
             }
@@ -465,18 +467,14 @@ pub fn InputMask(
         if apply_pattern(next_pat) {
             let composing = mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
             let held = pending.try_with(|p| *p) == Ok(true);
-            let _ = mask_handle.with_untracked(|state| {
-                validation.with_mut(|v| {
-                    if v.user_owned && !held && !composing {
-                        v.accepted = true;
-                        if !v.in_change_flush {
-                            on_post_mount(deliver);
-                        }
-                    } else if !v.user_owned {
-                        v.last_reported = Some(state.validation());
-                    }
-                });
-            });
+            let need_deliver = mask_handle
+                .with_untracked(|state| {
+                    validation.with_mut(|v| v.on_pattern_switched(state, held, composing))
+                })
+                .unwrap_or(false);
+            if need_deliver {
+                on_post_mount(deliver);
+            }
         }
         replay_now();
     });
@@ -490,8 +488,13 @@ pub fn InputMask(
         }) else {
             return;
         };
-        mark_write();
-        let Some(result) = mask_handle.finish_composition() else {
+        let Some(result) = write_mask(
+            mask_handle,
+            has_handle,
+            validation,
+            pending,
+            InputMaskState::finish_composition,
+        ) else {
             return;
         };
         if !pending.get() && (result.changed || before != result.formatted) {
@@ -553,8 +556,13 @@ pub fn InputMask(
         .on_composition_start(move |_: String| {
             capture();
             let _ = validation.try_write(Validation::begin_input_event);
-            mark_write();
-            let _ = mask_handle.write(InputMaskState::begin_composition);
+            let _ = write_mask(
+                mask_handle,
+                has_handle,
+                validation,
+                pending,
+                InputMaskState::begin_composition,
+            );
         })
         .on_composition_end(move |_: String| finish())
         .on_change_with_selection(move |(next, post): (String, Option<TextSelection>)| {
@@ -566,30 +574,21 @@ pub fn InputMask(
             }
             capture();
             let _ = validation.try_write(Validation::begin_input_event);
-            mark_write();
             let caret = post.map(|s| s.focus as usize);
             let sel = mask_handle.selection();
-            let stash = mask_handle.with_untracked(|state| Replay {
-                next: next.clone(),
-                caret,
-                prev_raw: state.raw().to_owned(),
-                prev_formatted: state.formatted().to_owned(),
-                prev_anchor: sel.anchor,
-                prev_focus: sel.focus,
-                prev_pattern: state.pattern().clone(),
-                emitted: None,
-                replayed: false,
-            });
             if pattern_copy.is_reactive()
-                && let Some(stash) = stash
+                && let Some(stash) = mask_handle
+                    .with_untracked(|state| Replay::capture(state, sel, next.clone(), caret))
             {
                 let _ = validation.try_write(|v| v.replay = Some(stash));
             }
-            if let Some((prev, prev_raw, result)) = mask_handle.write(|state| {
-                let prev = state.validation();
-                let prev_raw = state.raw().to_owned();
-                (prev, prev_raw, state.apply_change_at(&next, caret))
-            }) {
+            if let Some((prev, prev_raw, result)) =
+                write_mask(mask_handle, has_handle, validation, pending, |state| {
+                    let prev = state.validation();
+                    let prev_raw = state.raw().to_owned();
+                    (prev, prev_raw, state.apply_change_at(&next, caret))
+                })
+            {
                 let raw_changed = result.raw_changed;
                 emit_result(prev, &prev_raw, result, &next);
                 if !raw_changed {
@@ -601,38 +600,19 @@ pub fn InputMask(
         .on_blur(move |()| {
             finish();
             let blur_epoch = validation.try_with(|v| v.edit_epoch).unwrap_or(0);
-            if pending.try_with(|p| *p) == Ok(true) {
+            if pending.try_with(|p| *p) == Ok(true)
+                || validation.try_with(|v| v.in_change_flush) == Ok(true)
+            {
                 let _ = validation.try_write(|v| v.blur_pending = true);
-                // A reply held during preedit will reconcile in the upcoming wave.
-                on_post_mount(move || {
-                    deliver();
-                    run_blur(blur_epoch);
-                });
-            } else if validation.try_with(|v| v.in_change_flush) == Ok(true) {
-                let _ = validation.try_write(|v| v.blur_pending = true);
-                // A parent hide from `on_change` is still mounted until reconcile.
-                // Defer blur so that unmount cancels it and completion precedes it.
-                on_post_mount(move || run_blur(blur_epoch));
-            } else {
-                run_blur(blur_epoch);
             }
+            defer_after_deliver(validation, pending, deliver, move || run_blur(blur_epoch));
         });
 
     if let Some(cb) = on_submit {
         input_b = input_b.on_submit(move |text: String| {
-            let submit = move || {
+            defer_after_deliver(validation, pending, deliver, move || {
                 let _ = cb.try_call(text);
-            };
-            if pending.try_with(|p| *p) == Ok(true) {
-                on_post_mount(move || {
-                    deliver();
-                    submit();
-                });
-            } else if validation.try_with(|v| v.in_change_flush) == Ok(true) {
-                on_post_mount(submit);
-            } else {
-                submit();
-            }
+            });
         });
     }
 

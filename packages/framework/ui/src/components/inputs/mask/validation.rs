@@ -3,11 +3,33 @@
 use std::collections::VecDeque;
 
 use nativeview_abi::xxh64;
-use nativeview_primitives::input_mask::{InputMaskState, MaskValidationState};
+use nativeview_primitives::input_mask::{
+    InputMaskHandle, InputMaskState, MaskPattern, MaskValidationState,
+};
+use nativeview_reactive::{StoredValue, on_post_mount};
 
 use crate::components::inputs::mask::replay::Replay;
 
 const MAX_OUTSTANDING: usize = 16;
+
+#[derive(PartialEq, Eq)]
+struct EditorSnapshot {
+    raw: String,
+    formatted: String,
+    pattern: MaskPattern,
+    composing: bool,
+}
+
+impl EditorSnapshot {
+    fn capture(state: &InputMaskState) -> Self {
+        Self {
+            raw: state.raw().to_owned(),
+            formatted: state.formatted().to_owned(),
+            pattern: state.pattern().clone(),
+            composing: state.is_composing(),
+        }
+    }
+}
 
 /// How a parent write relates to outstanding user proposals.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,8 +59,11 @@ pub struct Validation {
     pub accepted: bool,
     /// Validation transitions waiting to be delivered.
     pub ready: VecDeque<(MaskValidationState, Option<String>)>,
-    /// True when the external handle wrote the editor.
-    pub editor_write: bool,
+    /// Last editor state observed or written by `InputMask` itself so same-wave sibling
+    /// mutations through an external `InputMaskHandle` (in either mount order) are detected.
+    editor_state: Option<EditorSnapshot>,
+    /// True when `InputMask` wrote the handle since the last handle-effect run.
+    editor_dirty: bool,
     /// True when the displayed value came from an accepted user edit.
     pub user_owned: bool,
     /// One-shot replay of the original host edit after a pattern switch.
@@ -60,12 +85,20 @@ impl Validation {
             in_edit_flush: false,
             accepted: false,
             ready: VecDeque::new(),
-            editor_write: false,
+            editor_state: None,
+            editor_dirty: false,
             user_owned: false,
             replay: None,
             edit_epoch: 0,
             blur_pending: false,
         }
+    }
+
+    /// Creates validation tracking seeded with the initial editor snapshot.
+    pub fn from_state(state: &InputMaskState) -> Self {
+        let mut v = Self::new(state.validation());
+        v.editor_state = Some(EditorSnapshot::capture(state));
+        v
     }
 
     /// Stable fingerprint for an evicted proposal.
@@ -123,8 +156,83 @@ impl Validation {
         }
     }
 
+    /// Checks before an internal write whether a sibling mutated the external handle earlier in
+    /// the same wave, forgetting user ownership before our write overwrites the snapshot.
+    pub fn detect_external_handle(&mut self, state: &InputMaskState) {
+        if let Some(expected) = &self.editor_state
+            && *expected != EditorSnapshot::capture(state)
+        {
+            self.forget_user();
+            self.last_reported = Some(state.validation());
+        }
+    }
+
+    /// Records the editor state just written by `InputMask` itself.
+    pub fn record_editor_state(&mut self, state: &InputMaskState) {
+        self.editor_state = Some(EditorSnapshot::capture(state));
+        self.editor_dirty = true;
+    }
+
+    /// Reconciles the external-handle reactive effect against our last recorded internal write.
+    pub fn reconcile_handle_effect(&mut self, state: &InputMaskState, pending: bool) {
+        let ours = std::mem::take(&mut self.editor_dirty);
+        let actual = EditorSnapshot::capture(state);
+        if !pending && (!ours || self.editor_state.as_ref() != Some(&actual)) {
+            self.forget_user();
+            self.last_reported = Some(state.validation());
+        }
+        self.editor_state = Some(actual);
+    }
+
+    /// Records acceptance or pending-proposal state right after a raw edit reconciles with the parent.
+    pub fn on_edit_reconciled(
+        &mut self,
+        state: &InputMaskState,
+        prev_val: MaskValidationState,
+        prev_raw: &str,
+        res_raw: &str,
+        is_controlled: bool,
+        parent_echoed: bool,
+    ) {
+        if !self.in_edit_flush && self.pending_edits.is_empty() && !self.accepted {
+            self.last_reported = Some(prev_val);
+        }
+        self.in_edit_flush = true;
+        let matches_prev = state.raw() == state.pattern().sanitize_raw(prev_raw)
+            || self
+                .replay
+                .as_ref()
+                .is_some_and(|s| s.matches_raw(state.pattern(), state.raw(), prev_raw));
+        if is_controlled && !parent_echoed && state.raw() != res_raw && matches_prev {
+            self.propose(res_raw.to_owned());
+        } else {
+            self.clear_answers();
+            self.accepted = true;
+            self.user_owned = true;
+        }
+    }
+
+    /// Updates validation tracking after an external pattern update; returns `true` when `deliver`
+    /// should be scheduled on post-mount.
+    pub fn on_pattern_switched(
+        &mut self,
+        state: &InputMaskState,
+        held: bool,
+        composing: bool,
+    ) -> bool {
+        if self.user_owned && !held && !composing {
+            self.accepted = true;
+            !self.in_change_flush
+        } else {
+            if !self.user_owned {
+                self.last_reported = Some(state.validation());
+            }
+            false
+        }
+    }
+
     /// Classifies a parent write against outstanding and evicted proposals.
-    pub fn answer_matches(&mut self, raw: &str) -> Answer {
+    pub fn answer_matches(&mut self, pattern: &MaskPattern, raw: &str) -> Answer {
         if self.in_edit_flush {
             self.clear_answers();
             return Answer::Match;
@@ -133,18 +241,30 @@ impl Validation {
             self.forget_user();
             return Answer::Miss;
         }
-        // Prefer an exact later answer over a possible truncation of an
-        // earlier proposal. A newer answer supersedes older proposals.
+        let projected = |target: &str| {
+            self.replay
+                .as_ref()
+                .map(|stash| stash.project_raw(pattern, target))
+        };
+        // Prefer an exact later answer over a possible truncation of an earlier proposal,
+        // allowing `pattern` to normalize a proposal emitted under the previous pattern.
         let index = self
             .pending_edits
             .iter()
-            .position(|target| target == raw)
+            .position(|target| {
+                target == raw
+                    || (!raw.is_empty()
+                        && (pattern.sanitize_raw(target) == raw
+                            || projected(target).as_deref() == Some(raw)))
+            })
             .or_else(|| {
                 (!raw.is_empty())
                     .then(|| {
-                        self.pending_edits
-                            .iter()
-                            .position(|target| target.starts_with(raw))
+                        self.pending_edits.iter().position(|target| {
+                            target.starts_with(raw)
+                                || pattern.sanitize_raw(target).starts_with(raw)
+                                || projected(target).is_some_and(|p| p.starts_with(raw))
+                        })
                     })
                     .flatten()
             });
@@ -163,7 +283,7 @@ impl Validation {
     /// Reconciles a controlled parent notification against pending answers.
     /// Returns `(should_try_replay, should_schedule_deliver)`.
     pub fn reconcile_parent(&mut self, state: &InputMaskState) -> (bool, bool) {
-        match self.answer_matches(state.raw()) {
+        match self.answer_matches(state.pattern(), state.raw()) {
             Answer::Match => {
                 self.accepted = true;
                 self.user_owned = true;
@@ -199,5 +319,63 @@ impl Validation {
             let text = (complete && current.is_complete()).then(|| state.formatted().to_owned());
             self.ready.push_back((current, text));
         }
+    }
+}
+
+/// Writes `mask_handle` on behalf of `InputMask`, checking first for any earlier same-wave
+/// mutation via an external handle and recording the resulting snapshot afterward.
+pub fn write_mask<R>(
+    mask_handle: InputMaskHandle,
+    has_external_handle: bool,
+    validation: StoredValue<Validation>,
+    pending: StoredValue<bool>,
+    f: impl FnOnce(&mut InputMaskState) -> R,
+) -> Option<R> {
+    if has_external_handle && pending.try_with(|p| *p) != Ok(true) {
+        let _ = mask_handle.with_untracked(|state| {
+            validation.with_mut(|v| v.detect_external_handle(state));
+        });
+    }
+    let out = mask_handle.write(f)?;
+    if has_external_handle {
+        let _ = mask_handle.with_untracked(|state| {
+            validation.with_mut(|v| v.record_editor_state(state));
+        });
+    }
+    Some(out)
+}
+
+/// Runs `action` immediately at rest, or in a second `on_post_mount` round after `deliver` so any
+/// `Show` unmount triggered inside `on_change`, `on_validation_change`, or `on_complete` cancels
+/// same-batch `on_blur` and `on_submit` callbacks.
+pub fn defer_after_deliver(
+    validation: StoredValue<Validation>,
+    pending: StoredValue<bool>,
+    deliver: impl Fn() + 'static,
+    action: impl FnOnce() + 'static,
+) {
+    if pending.try_with(|p| *p) == Ok(true) {
+        on_post_mount(move || {
+            if validation.is_alive() {
+                deliver();
+                on_post_mount(move || {
+                    if validation.is_alive() {
+                        action();
+                    }
+                });
+            }
+        });
+    } else if validation.try_with(|v| v.in_change_flush) == Ok(true) {
+        on_post_mount(move || {
+            if validation.is_alive() {
+                on_post_mount(move || {
+                    if validation.is_alive() {
+                        action();
+                    }
+                });
+            }
+        });
+    } else {
+        action();
     }
 }
