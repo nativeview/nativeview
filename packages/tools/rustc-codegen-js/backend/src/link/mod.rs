@@ -283,12 +283,137 @@ fn read_archive_into(
 }
 
 // -------------------------------------------------------------------------------------------
-// The graph walk
+// Pin-leaf stripping
 // -------------------------------------------------------------------------------------------
+
+/// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl)` calls and
+/// `{ ..., fl: leaves$... }` field slots unless reachable items either call `__rt.to_linear`
+/// (which promotes enclosing containers before any address exposure) or both expose addresses
+/// (`__rt.expose`) and recover them (`__rt.from_addr` / `__rt.lin_from_addr`).
+pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
+    let has_to_linear = reachable
+        .iter()
+        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.to_linear")));
+    if has_to_linear {
+        return false;
+    }
+    let has_expose = reachable
+        .iter()
+        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.expose")));
+    let has_from_addr = reachable.iter().any(|n| {
+        table
+            .get(n)
+            .is_some_and(|it| it.js.contains("__rt.from_addr") || it.js.contains("__rt.lin_from_addr"))
+    });
+    if has_expose && has_from_addr {
+        return false;
+    }
+    let mut changed = false;
+    for name in reachable {
+        let Some(item) = table.get_mut(name) else { continue };
+        let Some(rewritten) = strip_pin_fl_in_js(&item.js) else { continue };
+        let mut live = std::collections::HashSet::new();
+        crate::minify::for_each_ident_kind(&rewritten, |_, ident, kind| {
+            if kind == crate::minify::IdentKind::Code { live.insert(ident.to_owned()); }
+        });
+        item.refs.retain(|r| live.contains(r.as_str()));
+        item.js = rewritten;
+        changed = true;
+    }
+    changed
+}
+
+fn strip_pin_fl_in_js(js: &str) -> Option<String> {
+    if !js.contains("__rt._pin") && !js.contains("fl:") {
+        return None;
+    }
+    let bytes = js.as_bytes();
+    let mut removals: Vec<(usize, usize)> = Vec::new();
+    crate::minify::for_each_ident_kind(js, |at, ident, kind| {
+        let rest = at + ident.len();
+        if kind == crate::minify::IdentKind::Code && ident == "__rt" {
+            let spec = if bytes[rest..].starts_with(b"._pin(") {
+                Some((5, 4))
+            } else if bytes[rest..].starts_with(b"._pin_made(") {
+                Some((10, 5))
+            } else {
+                None
+            };
+            if let Some((open_off, arg_commas)) = spec {
+                let open = rest + open_off;
+                if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
+                    && let Some(comma) = nth_top_level_comma(&js[open + 1..close], arg_commas)
+                {
+                    removals.push((open + 1 + comma, close));
+                }
+                return;
+            }
+        }
+        if kind == crate::minify::IdentKind::Property && ident == "fl" {
+            let mut comma = at;
+            while comma > 0 && bytes[comma - 1].is_ascii_whitespace() { comma -= 1; }
+            if comma == 0 || bytes[comma - 1] != b',' { return; }
+            let mut val = rest;
+            while val < bytes.len() && bytes[val].is_ascii_whitespace() { val += 1; }
+            if bytes.get(val) != Some(&b':') { return; }
+            val += 1;
+            while val < bytes.len() && bytes[val].is_ascii_whitespace() { val += 1; }
+            if !bytes[val..].starts_with(b"leaves$") { return; }
+            let mut end = val + 7;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'$')
+            {
+                end += 1;
+            }
+            if bytes[end..].starts_with(b"()") {
+                end += 2;
+            }
+            removals.push((comma - 1, end));
+        }
+    });
+    if removals.is_empty() {
+        return None;
+    }
+    removals.sort_unstable_by_key(|&(start, _)| start);
+    let mut out = String::with_capacity(js.len());
+    let mut cursor = 0usize;
+    for (start, end) in removals {
+        if start < cursor { continue; }
+        out.push_str(&js[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&js[cursor..]);
+    Some(out)
+}
+
+fn nth_top_level_comma(s: &str, target: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut i, mut depth, mut commas) = (0usize, 0usize, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'\'' | b'`' => {
+                let q = b[i];
+                i += 1;
+                while i < b.len() {
+                    if b[i] == b'\\' { i += 2; } else if b[i] == q { i += 1; break; } else { i += 1; }
+                }
+            }
+            b'(' | b'[' | b'{' => { depth += 1; i += 1; }
+            b')' | b']' | b'}' => { depth = depth.saturating_sub(1); i += 1; }
+            b',' if depth == 0 => {
+                commas += 1;
+                if commas == target { return Some(i); }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
 
 #[cfg(test)]
 mod tests {
-    use super::graph::strip_unused_pin_leaves;
+    use super::strip_unused_pin_leaves;
     use crate::item::{ItemKind, JsName, LinkItem, Linkage};
     use std::collections::BTreeMap;
 
@@ -298,25 +423,33 @@ mod tests {
     }
 
     #[test]
-    fn strip_unused_pin_leaves_keeps_fl_for_expose_plus_to_linear_and_strips_without_expose() {
+    fn strip_unused_pin_leaves_keeps_fl_for_to_linear_without_expose_and_strips_unused() {
         let f = JsName::new("f".to_owned());
         let g = JsName::new("g".to_owned());
+        let h = JsName::new("h".to_owned());
         let l0 = JsName::new("leaves$0".to_owned());
-        let body = "function f(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.expose(__rt.to_linear(q,8,\"u64\"),8);}";
-        let mut with_expose = BTreeMap::from([
-            item("f", body, &["leaves$0"]),
+        let to_lin_only = "function g(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.to_linear(q,8,\"u64\");}";
+        let mut with_to_lin = BTreeMap::from([
+            item("g", to_lin_only, &["leaves$0"]),
             item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
         ]);
-        assert!(!strip_unused_pin_leaves(&mut with_expose, &[f.clone(), l0.clone()]));
-        assert!(with_expose[&f].js.contains("leaves$0"));
+        assert!(!strip_unused_pin_leaves(&mut with_to_lin, &[g.clone(), l0.clone()]));
+        assert!(with_to_lin[&g].js.contains("leaves$0"));
 
-        let no_expose = "function g(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.to_linear(q,8,\"u64\");}";
-        let mut without_expose = BTreeMap::from([
-            item("g", no_expose, &["leaves$0"]),
+        let expose_and_from = "function f(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);return __rt.from_addr(__rt.expose(p,16),8);}";
+        let mut with_expose_from = BTreeMap::from([
+            item("f", expose_and_from, &["leaves$0"]),
             item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
         ]);
-        assert!(strip_unused_pin_leaves(&mut without_expose, &[g.clone(), l0.clone()]));
-        assert!(!without_expose[&g].js.contains("leaves$0"));
-        assert!(!without_expose[&g].refs.contains(&l0));
+        assert!(!strip_unused_pin_leaves(&mut with_expose_from, &[f.clone(), l0.clone()]));
+
+        let unused = "function h(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.expose(q,8);}";
+        let mut stripped = BTreeMap::from([
+            item("h", unused, &["leaves$0"]),
+            item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
+        ]);
+        assert!(strip_unused_pin_leaves(&mut stripped, &[h.clone(), l0.clone()]));
+        assert!(!stripped[&h].js.contains("leaves$0"));
+        assert!(!stripped[&h].refs.contains(&l0));
     }
 }

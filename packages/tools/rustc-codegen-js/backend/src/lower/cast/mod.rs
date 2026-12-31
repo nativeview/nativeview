@@ -517,7 +517,15 @@ pub(super) fn array_call(
     elem: TypeId,
 ) -> Expr {
     args.extend([jsast::num(width as f64), jsast::num(f64::from(cx.type_size(elem)))]);
-    args.extend(cx.elem_kind(elem));
+    if helper == "chunk_slice" && width == 0 {
+        let (kind, leaves) = cx.address_layout(elem);
+        if kind.is_some() || leaves.is_some() {
+            args.push(kind.unwrap_or_else(jsast::undefined));
+            args.extend(leaves);
+        }
+    } else {
+        args.extend(cx.elem_kind(elem));
+    }
     jsast::rt_call(helper, args)
 }
 

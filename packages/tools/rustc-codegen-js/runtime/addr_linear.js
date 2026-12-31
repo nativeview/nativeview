@@ -3,8 +3,8 @@
 (() => {
   const rt = globalThis.__rt;
   const {
-    covers, recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf,
-    hasLinAlias, hasAnyAlias, dropLinAliases, markBoundAncestors, bindContainer, materializeElem,
+    covers, liftArrayLeaves, rangeMeta, rootCoversAt, recordLinAlias, clearLinAliases, canonicalAddr,
+    aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases, markBoundAncestors, bindContainer, materializeElem,
   } = rt._addr_views;
 
   // Promotes an object-model buffer or aggregate into guarded linear memory, returning `{ lin, size }`
@@ -246,7 +246,7 @@
   const recordOwnedLin = (obj, lin, validHome) => {
     let cur = obj, root = obj;
     for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
-      const h = validHome(cur) ?? rt._boxes.get(cur);
+      const h = validHome(cur) ?? rt._valid_box(cur);
       if (h === undefined || h.buf === null || typeof h.buf !== "object" || h.buf?.[h.off] !== cur) break;
       root = h.buf;
       cur = h.buf;
@@ -261,30 +261,36 @@
   // non-`_boxed` `_boxes` heap containers to find the outermost enclosing root buffer & offset.
   const walkEnclosingRoot = (startObj, startAt, startSize, startLeaves, validHome) => {
     let cur = startObj, at = startAt, curSize = startSize;
-    let bestObj = startObj, bestAt = startAt, bestSize = startSize, bestLeaves = startLeaves;
+    let bestObj = startObj, bestAt = startAt, bestSize = startSize, bestLeaves = startLeaves, bestHome;
     let rootBuf, rootElemIdx = 0, rootUnit = startSize;
     for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
       const h = validHome(cur);
       if (h !== undefined) {
         if (h.fo !== undefined) {
+          if (bestObj === cur && bestHome === undefined) bestHome = h;
           at += h.fo;
           cur = h.buf;
           curSize = h.fs ?? curSize;
           if (h.fs !== undefined && h.fl !== undefined && covers(h.fl, h.fs, at)) {
-            bestObj = cur; bestAt = at; bestSize = h.fs; bestLeaves = h.fl;
+            bestObj = cur; bestAt = at; bestSize = h.fs; bestLeaves = h.fl; bestHome = undefined;
           } else if (bestLeaves === undefined && h.fs !== undefined) {
-            bestObj = cur; bestAt = at; bestSize = h.fs;
+            bestObj = cur; bestAt = at; bestSize = h.fs; bestHome = undefined;
           }
           continue;
         }
         if (typeof h.off === "number" && Array.isArray(h.buf)) {
           const es = h.es ?? h.fs ?? curSize ?? rt._elem_stride?.get(h.buf) ?? 0;
           const upHome = validHome(h.buf);
-          const upBox = upHome === undefined ? rt._boxes.get(h.buf) : undefined;
+          const upBox = upHome === undefined ? rt._valid_box(h.buf) : undefined;
           if (upHome !== undefined || (upBox !== undefined && !rt._boxed.has(upBox.buf))) {
+            const lifted = bestObj === cur ? liftArrayLeaves(bestLeaves, es, h.buf.length) : undefined;
+            if (bestObj === cur && lifted === undefined && bestHome === undefined) bestHome = h;
             at += h.off * es;
             cur = h.buf;
             curSize = es > 0 ? h.buf.length * es : curSize;
+            if (lifted !== undefined) {
+              bestObj = cur; bestAt = at; bestSize = curSize; bestLeaves = lifted; bestHome = undefined;
+            }
             continue;
           }
           rootBuf = h.buf;
@@ -298,7 +304,7 @@
         }
         break;
       }
-      const b = rt._boxes.get(cur);
+      const b = rt._valid_box(cur);
       if (b !== undefined && !rt._boxed.has(b.buf) && typeof b.off === "number" && Array.isArray(b.buf)) {
         rootBuf = b.buf;
         rootElemIdx = b.off;
@@ -308,7 +314,7 @@
       break;
     }
     if (rootBuf === undefined) {
-      const owner = validHome(cur) ?? rt._boxes.get(cur);
+      const owner = validHome(cur) ?? rt._valid_box(cur);
       if (owner !== undefined && typeof owner.off === "number" && owner.fo === undefined && Array.isArray(owner.buf)) {
         rootBuf = owner.buf;
         rootElemIdx = owner.off;
@@ -321,13 +327,47 @@
     }
     const unit = rootUnit ?? bestSize;
     const totalOff = rootElemIdx * (unit ?? 0) + at;
-    const canPromoteRoot = bestObj === cur && bestSize !== undefined && bestLeaves !== undefined
-      && covers(bestLeaves, bestSize, bestAt);
+    const hasBest = bestSize !== undefined && bestLeaves !== undefined && covers(bestLeaves, bestSize, bestAt);
+    const canPromoteRoot = bestObj === cur && hasBest;
     return {
       rootBuf, totalOff,
       rootSize: canPromoteRoot ? bestSize : unit,
       rootLeaves: canPromoteRoot ? bestLeaves : undefined,
+      bestObj: !canPromoteRoot && hasBest ? bestObj : undefined,
+      bestAt, bestSize, bestLeaves: !canPromoteRoot && hasBest ? bestLeaves : undefined,
+      bestOff: totalOff - bestAt, bestHome,
     };
+  };
+
+  const promoteInnerBest = (info, align, ensureRange) => {
+    const range = ensureRange(info.rootBuf, info.rootSize, undefined);
+    pruneStaleOthers(range);
+    if (range.others !== undefined) {
+      for (const ent of range.others) {
+        const span = ent.linSize ?? ent.size;
+        if (ent.linear !== undefined && info.totalOff >= ent.at && info.totalOff < ent.at + span
+            && ent.of !== undefined && covers(ent.of.leaves, ent.of.size, info.totalOff - ent.at)) {
+          return (ent.linear + (info.totalOff - ent.at)) >>> 0;
+        }
+      }
+    }
+    const ebuf = [info.bestObj];
+    const { lin, size: lsz } = promoteToLinear(
+      ebuf, false, info.bestSize, undefined, info.bestLeaves, Math.max(align, 8), undefined,
+    );
+    const h = info.bestHome;
+    if (h !== undefined) bindContainer(h.buf, h.off, info.bestObj);
+    const of = h !== undefined
+      ? { buf: h.buf, key: h.off, fo: h.fo, fs: h.fs, fl: h.fl, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 }
+      : { buf: ebuf, key: undefined, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 };
+    const ent = {
+      at: info.bestOff, size: info.bestSize, p: h ?? { buf: ebuf, off: 0 }, kind: undefined,
+      leaves: info.bestLeaves, of, linear: lin, allocBase: lin, linSize: lsz, boundObj: info.bestObj,
+    };
+    (range.others ??= []).push(ent);
+    recordLinAlias(lin, lsz, range.base + info.bestOff, range);
+    syncSubBufs(range);
+    return (lin + info.bestAt) >>> 0;
   };
 
   const promoteRootRange = (rootBuf, totalOff, rootSize, rootLeaves, align, ensureRange) => {
@@ -379,37 +419,23 @@
   const isExposedRange = (buf) => (rt._addrs.get(buf)?.uses ?? 0) > 0;
   const hasExposedAddr = (buf, validHome) => {
     if (isExposedRange(buf)) return true;
-    const selfBox = rt._boxes.get(buf);
+    const selfBox = rt._valid_box(buf);
     if (selfBox !== undefined && isExposedRange(selfBox.buf)) return true;
     let cur = buf;
     for (let d = 0; d < 8 && cur !== null && typeof cur === "object"; d++) {
       const h = validHome(cur);
       if (h === undefined) break;
-      const box = rt._boxes.get(h.buf);
+      const box = rt._valid_box(h.buf);
       if (isExposedRange(h.buf) || (box !== undefined && isExposedRange(box.buf))) return true;
       cur = h.buf;
     }
     return false;
   };
 
-  const rangeMeta = (range, block) => {
-    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
-    const leaves = range.unit !== undefined
-      ? (range.leaves ?? (block && !block.fresh && block.es === range.unit ? block.leaves : undefined))
-      : block?.leaves;
-    let kind = range.unit !== undefined
-      ? (range.kind ?? (block && !block.fresh && block.es === range.unit ? block.kind : undefined))
-      : block?.kind;
-    if (unit === 1 && kind === undefined && leaves === undefined) kind = "u8";
-    return { unit, leaves, kind };
-  };
-  const rootCoversAt = (meta, at) => meta.unit !== undefined
-    && (meta.leaves !== undefined ? covers(meta.leaves, meta.unit, at) : meta.kind !== undefined);
-
   const preSettleLinear = (buf, align, elemSize, kind, locate, rangeAt, end, validHome, ensureRange) => {
     if (!hasExposedAddr(buf, validHome)) {
       const h = validHome(buf);
-      const bOwner = h === undefined ? rt._boxes.get(buf) : undefined;
+      const bOwner = h === undefined ? rt._valid_box(buf) : undefined;
       const hasBoxOwner = bOwner !== undefined && !rt._boxed.has(bOwner.buf) && Array.isArray(bOwner.buf);
       if (h === undefined && !hasBoxOwner) return -1;
       const bytes = Array.isArray(buf) ? buf.length * elemSize : elemSize;
@@ -417,6 +443,9 @@
       const info = walkEnclosingRoot(buf, 0, bytes, arrLeaves, validHome);
       if (info.rootLeaves !== undefined) {
         return promoteRootRange(info.rootBuf, info.totalOff, info.rootSize, info.rootLeaves, align, ensureRange);
+      }
+      if (info.bestLeaves !== undefined && info.bestObj !== buf) {
+        return promoteInnerBest(info, align, ensureRange);
       }
       if (kind === undefined || !Array.isArray(buf) || rt._dangling_of.has(buf)) return -1;
       const range = ensureRange(info.rootBuf, info.rootSize, undefined);
@@ -452,6 +481,9 @@
       const info = walkEnclosingRoot(p.buf, p.fo, p.fs, p.fl, validHome);
       if (info.rootLeaves !== undefined) {
         return promoteRootRange(info.rootBuf, info.totalOff, info.rootSize, info.rootLeaves, align, ensureRange);
+      }
+      if (info.bestLeaves !== undefined) {
+        return promoteInnerBest(info, align, ensureRange);
       }
       const ksz = rt.elem_codec(kind).size;
       const range = ensureRange(info.rootBuf, info.rootSize ?? p.fs, undefined);

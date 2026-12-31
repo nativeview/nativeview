@@ -401,7 +401,15 @@ pub(crate) fn array_call<'tcx>(
 ) -> Expr {
     let size = size_of(fx.tcx, element).unwrap_or(0);
     args.extend([jsast::num(width as f64), jsast::num(size as f64)]);
-    args.extend(fx.cgu.elem_kind(element));
+    if helper == "chunk_slice" && width == 0 {
+        let (kind, leaves) = fx.cgu.address_layout(element);
+        if kind.is_some() || leaves.is_some() {
+            args.push(kind.unwrap_or_else(jsast::undefined));
+            args.extend(leaves);
+        }
+    } else {
+        args.extend(fx.cgu.elem_kind(element));
+    }
     jsast::rt_call(helper, args)
 }
 

@@ -36,7 +36,7 @@ globalThis.__rt._like = (kind) => {
 // `*const Outer as *const c_void as *const u32`. A value that was made also says which of its fields
 // are aggregates, which tells apart two structs that only differ in how deep they go.
 globalThis.__rt._seek = (slot, like, outward) => {
-  const { _boxes, _isBuf, box } = globalThis.__rt;
+  const { _isBuf, _valid_box, box } = globalThis.__rt;
   const isObject = (v) => v !== null && typeof v === "object";
   const isStruct = (v) => isObject(v) && !_isBuf(v) && v.buf === undefined && v.ptr === undefined;
   const isMade = typeof like === "function";
@@ -48,7 +48,7 @@ globalThis.__rt._seek = (slot, like, outward) => {
     ? (v) => isObject(v) && _isBuf(v) === _isBuf(model) && names.every((name) => isLike(v, name))
     : (v) => typeof v !== "string" && (!isObject(v) || v.buf !== undefined || v.ptr !== undefined);
   const next = ({ buf, off }) => {
-    if (outward) return typeof off === "string" ? _boxes.get(buf) ?? box(buf) : undefined;
+    if (outward) return typeof off === "string" ? _valid_box(buf) ?? box(buf) : undefined;
     const value = buf[off];
     const name = isObject(value) ? Object.keys(value).find((key) => value[key] !== undefined) : undefined;
     return name === undefined ? undefined : { buf: value, off: _isBuf(value) ? Number(name) : name };
@@ -126,7 +126,16 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
       : size < of.size ? rt._fit(here, mk)
       : size > of.size ? (isField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
       : rt._same_size(here, mk, isField);
-    if (found !== undefined) return found;
+    const scalarToAgg = kind === undefined && leaves !== undefined && of.kind !== undefined;
+    if (found !== undefined && !scalarToAgg) return found;
+    if (kind === undefined && leaves !== undefined && (of.kind !== undefined || of.leaves !== undefined)) {
+      if (here !== undefined && size === of.size && leaves.length === 1 && leaves[0][0] === 0
+          && leaves[0][3] === undefined && leaves[0][1].length > 0
+          && of.kind !== undefined && rt._same_kind(of.kind, leaves[0][2])) {
+        return rt.wrap(here, leaves[0][1], undefined, leaves[0][2]);
+      }
+      if (rt._addr_views?.aggregateView !== undefined) return rt._addr_views.aggregateView(of, size, leaves);
+    }
     throw new Error(
       "rustc_codegen_js: this pointer is at byte " + of.at + " of " + of.size +
         "-byte elements, so it does not name a " + size + "-byte one",
@@ -191,8 +200,8 @@ globalThis.__rt._same_size = (slot, like, isField) => {
 // the next one `step` bytes after it.
 globalThis.__rt._strided_of = new WeakMap();
 globalThis.__rt._below = (p) => {
-  const { buf, key, fo, base, unit, step } = globalThis.__rt._strided_of.get(p.buf);
-  return key !== undefined && fo !== undefined ? { buf, off: key, fo } : { buf, off: key ?? (base + p.off * step) / unit };
+  const { buf, key, fo, fs, fl, base, unit, step } = globalThis.__rt._strided_of.get(p.buf);
+  return key !== undefined && fo !== undefined ? { buf, off: key, fo, fs, fl } : { buf, off: key ?? (base + p.off * step) / unit };
 };
 globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   const rt = globalThis.__rt;
@@ -314,7 +323,9 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   };
 
   // The pointer to the value that `at` is the first byte of.
-  const slotOf = ({ buf, key, size, at }) => ({ buf, off: key ?? at / size });
+  const slotOf = ({ buf, key, fo, fs, fl, size, at }) => (
+    fo !== undefined ? { buf, off: key, fo, fs, fl } : { buf, off: key ?? at / size }
+  );
 
   // The value that has the byte `at` of the ones in `of`: its place, its kind, its size and the byte it
   // starts at. The padding of a struct has none. What leads there is made if `makes` says so.
@@ -484,7 +495,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       const isObject = p.buf === undefined && p.ptr === undefined && !rt._isBuf(p);
       if (isObject && to === "u8") {
         // The bytes of an object are where it is. One that is nowhere can still be freed.
-        const place = rt._boxes.get(p), size = place && rt._stride(place);
+        const place = rt._valid_box(p), size = place && rt._stride(place);
         return size > 1 ? rt.scale(place, size) : p;
       }
       ({ p, kind: erased } = rt._unerase(p, to));
@@ -552,7 +563,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     for (let i = path.length - 1; i >= 0 && at !== undefined; i--) {
       const { buf, off } = at;
       const isHome = off === path[i] && Object.keys(buf).length === 1;
-      at = isHome ? rt._boxes.get(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
+      at = isHome ? rt._valid_box(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
     }
     if (at !== undefined) return isView(p) ? underlying(p) : at;
     const makeWrapped = (get, set) => {
@@ -562,6 +573,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       for (let j = path.length - 2; j >= 0; j--) {
         const child = obj;
         obj = {};
+        rt._boxes.set(child, { buf: obj, off: path[j], fo: 0 });
         Object.defineProperty(obj, path[j], {
           get: () => child,
           set: (v) => { if (v !== null && typeof v === "object") rt.overwrite(child, v); },

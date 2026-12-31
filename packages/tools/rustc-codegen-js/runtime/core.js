@@ -217,7 +217,7 @@ globalThis.__rt._own = (v) => {
   if (v === null || typeof v !== "object" || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set) return v;
   if ("buf" in v && "off" in v) return v;
   if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
-  const exposed = rt._addrs?.has(v) || rt._addrs?.has(rt._boxes.get(v)?.buf) || rt._homes?.has(v);
+  const exposed = rt._addrs?.has(v) || rt._addrs?.has(rt._valid_box(v)?.buf) || rt._homes?.has(v);
   if (!exposed && !rt._struct_views.has(v) && !rt._bound_containers.has(v)
       && !rt._has_bound_descendant.has(v) && !rt._has_pinned_descendant.has(v)) return v;
   if (Array.isArray(v)) return Array.from(v, (x) => rt._own(x));

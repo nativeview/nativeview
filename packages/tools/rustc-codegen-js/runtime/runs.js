@@ -372,33 +372,22 @@ globalThis.__rt._put = (buf, off, value) => {
     globalThis.__rt.overwrite(old, value);
     return;
   }
+  if (old !== null && typeof old === "object" && old !== value) {
+    const prev = globalThis.__rt._boxes.get(old);
+    if (prev !== undefined && prev.buf === buf && prev.off === off) globalThis.__rt._boxes.delete(old);
+  }
   buf[off] = value;
   // An aggregate stored into a **heap block** remembers where it lives, so that
   // `__rt.box` hands back that place rather than inventing a buffer of one.
-  //
-  // `Box<dyn Trait>` is why. Its data half is the *reference* to the concrete
-  // value, which for an aggregate is the object itself, so the slot naming the
-  // allocation is not in the fat pointer any more -- and dropping the box has to
-  // find it again to free the block. Only a heap block is registered: for every
-  // other buffer, a raw pointer made from a bare object is not expected to name
-  // the place the object happens to sit in.
   if (
     value !== null && typeof value === "object" &&
-    globalThis.__rt._blocks.has(buf) && !globalThis.__rt._boxes.has(value)
+    globalThis.__rt._blocks.has(buf) && globalThis.__rt._valid_box(value) === undefined
   ) {
     globalThis.__rt._boxes.set(value, { buf, off });
   }
 };
 
 // swap(x, y, clone): exchanges the values of two places (`mem::swap`).
-//
-// A boxed place keeps its object and takes over the other one's contents (see
-// `_put`), so what moves *out* of it has to be a copy: the other place would
-// otherwise hold the very object that is about to be overwritten, and the two
-// would be one object from then on. So does what moves out of linear memory, where
-// an enum object is a live view of its bytes, or out of a view of another struct. Any
-// other place gives its object away. An array whose elements are in a row with others is
-// taken out and put back element by element.
 globalThis.__rt.swap = (x, y, clone) => {
   const { read_array, write_array } = globalThis.__rt;
   const out = (p) => {
@@ -412,10 +401,21 @@ globalThis.__rt.swap = (x, y, clone) => {
     return clone !== undefined ? clone(detached) : detached;
   };
   const put = (p, v) => (p.w === undefined ? globalThis.__rt._put(p.buf, p.off, v) : write_array(p, v));
+  const rebox = (p) => {
+    if (p.w !== undefined) return;
+    const v = p.buf[p.off];
+    if (v !== null && typeof v === "object" && !globalThis.__rt._boxed.has(p.buf)
+        && globalThis.__rt._valid_box(v) === undefined
+        && (globalThis.__rt._blocks.has(p.buf) || p.buf.length === 1)) {
+      globalThis.__rt._boxes.set(v, { buf: p.buf, off: p.off });
+    }
+  };
   const vx = out(x);
   const vy = out(y);
   put(x, vy);
   put(y, vx);
+  rebox(x);
+  rebox(y);
 };
 
 // read_array(p, n): the `n` elements at `p` as a JavaScript array, which is
@@ -563,7 +563,7 @@ globalThis.__rt.window = (p, width, kind) => {
   return { buf: p.buf, off: p.off | 0, w: width };
 };
 
-globalThis.__rt.chunk_slice = (p, len, width, size, kind) => {
+globalThis.__rt.chunk_slice = (p, len, width, size, kind, leaves) => {
   const rt = globalThis.__rt;
   if (width === 0) {
     const isDang = (typeof p === "number" && p > 0 && p < 4096) || rt._dangling_of.has(p?.buf);
@@ -579,6 +579,8 @@ globalThis.__rt.chunk_slice = (p, len, width, size, kind) => {
     const target = [];
     target._origin = p;
     target._origin_size = size;
+    target._origin_kind = kind;
+    target._origin_leaves = leaves;
     return { buf: rt._indexed(() => 0, () => [], () => {}, target), off: 0, len };
   }
   if (rt._isBuf(p)) p = rt.box(p);

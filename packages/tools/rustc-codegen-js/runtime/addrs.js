@@ -156,7 +156,7 @@ globalThis.__rt._exposed = new Map();
       return canonicalAddr(linear);
     }
     // Bare aggregate object: follow its recorded container or interior home.
-    const place = p.buf === undefined && !rt._isBuf(p) ? (rt._boxes.get(p) ?? validHome(p)) : undefined;
+    const place = p.buf === undefined && !rt._isBuf(p) ? (rt._valid_box(p) ?? validHome(p)) : undefined;
     if (place !== undefined && depth < 16) {
       if (typeof place.off === "string" || place.fo !== undefined) {
         return locate(place, size, isExposed, depth + 1);
@@ -171,7 +171,7 @@ globalThis.__rt._exposed = new Map();
       return locate({ buf, off: key ?? 0, fo, fs, fl, es: unit }, unit, isExposed, depth + 1) + at;
     }
     const isField = typeof p.off === "string" || p.fo !== undefined;
-    const boxOwner = isField ? rt._boxes.get(p.buf) : undefined;
+    const boxOwner = isField ? rt._valid_box(p.buf) : undefined;
     const owner = isField
       ? (boxOwner !== undefined && !rt._boxed.has(boxOwner.buf) ? boxOwner : validHome(p.buf) ?? boxOwner)
       : rt._rc_of.get(p);
@@ -229,7 +229,7 @@ globalThis.__rt._exposed = new Map();
         const homeSize = bufHome.fs ?? (Array.isArray(buf) && buf.length > 0 ? buf.length * unit : size);
         return locate(bufHome, homeSize, isExposed, depth + 1) + at;
       }
-      const bufBox = rt._boxes.get(buf);
+      const bufBox = rt._valid_box(buf);
       if (bufBox !== undefined && !rt._boxed.has(bufBox.buf)) {
         const boxSize = Array.isArray(buf) && buf.length > 0 ? buf.length * unit : size;
         return locate(bufBox, boxSize, isExposed, depth + 1) + at;
@@ -427,8 +427,25 @@ globalThis.__rt._exposed = new Map();
     const pBuf = isBoxedBuf ? p.buf[0] : p.buf;
     if (pBuf !== rangeBuf && pBuf._origin !== undefined) {
       const orig = pBuf._origin;
-      if (orig !== null && typeof orig === "object" && orig.buf === rangeBuf && pBuf._origin_size > 0) {
-        remember(range, orig, pBuf._origin_size, orig.k);
+      const origSize = pBuf._origin_size;
+      const origKind = pBuf._origin_kind;
+      const origLeaves = pBuf._origin_leaves;
+      if (orig !== null && typeof orig === "object" && origSize > 0) {
+        if (typeof orig.off === "string" || orig.fo !== undefined) {
+          if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) {
+            recordEnclosingOther(range, at, orig);
+          }
+          const of = origLeaves !== undefined
+            ? rt._aggregate(orig, origSize, origLeaves)
+            : { buf: orig.buf, key: orig.off, fo: orig.fo, fs: orig.fs, fl: orig.fl, kind: orig.k ?? origKind, size: orig.es ?? origSize, leaves: undefined, at: 0 };
+          recordOther(range, at, origSize, orig, origKind, origLeaves, of);
+        } else {
+          const origSlot = orig.buf === rangeBuf ? orig
+            : (orig.buf === undefined ? (rt._valid_box(orig) ?? validHome(orig)) : undefined);
+          if (origSlot?.buf === rangeBuf) {
+            remember(range, origSlot, origSize, origSlot.k ?? origKind, origLeaves);
+          }
+        }
       }
       return a;
     }

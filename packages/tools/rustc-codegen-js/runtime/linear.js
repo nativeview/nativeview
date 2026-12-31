@@ -261,7 +261,7 @@
     for (let i = 0; i < targets.length; i += 2) {
       const at = addr + targets[i];
       const to = targets[i + 1];
-      dv.setUint32(at, typeof to === "number" ? to + dv.getUint32(at, true) : handleOf(to), true);
+      dv.setUint32(at, typeof to === "number" ? to + dv.getUint32(at, true) : globalThis.__rt.handle_of(to), true);
     }
   };
 
@@ -276,7 +276,7 @@
     if (bytes <= 0) return;
     const d = ptrOff(dst);
     const n = bytes >>> 0;
-    const sVal = fromHandle(src);
+    const sVal = globalThis.__rt.from_handle(src);
     let s = linAddr(sVal);
     if (s < 0) {
       const isBuf = globalThis.__rt._isBuf;
@@ -374,99 +374,6 @@
 
   const linEq = (a, b, bytes) => linCompareBytes(a, b, bytes) === 0;
 
-  // -------------------------------------------------------------------------
-  // Handle table for Object-model pointers stored in linear memory
-  // -------------------------------------------------------------------------
-  const handles = [undefined];
-  const objHandles = new WeakMap();
-  const slotHandles = new WeakMap();
-  const primHandles = new Map();
-
-  const allocHandle = (value) => {
-    const idx = handles.length;
-    if (idx >= (HANDLE_TAG >>> 3)) {
-      throw new Error("rustc_codegen_js: object handle table exhausted");
-    }
-    handles.push(value);
-    // Keep handles 8-byte aligned so pointer-alignment & tagged-pointer checks
-    // (such as `core::fmt::Arguments` testing `args.addr() & 1`) never see a
-    // spurious low bit on a real handle.
-    return (HANDLE_TAG | (idx << 3)) >>> 0;
-  };
-
-  const slotKey = (p) => {
-    const off = p.off;
-    const sc = globalThis.__rt._is_byte_slot(p) ? ":" + p.of.size + ":" + p.of.key : "";
-    const w = p.w === undefined ? "" : "w" + p.w;
-    const l = p.len === undefined ? "" : "#" + p.len;
-    return String(off) + sc + w + l;
-  };
-
-  // object_handle(value): the word that brings back exactly `value`: a number is itself, and
-  // anything else a handle, keyed by identity (a slot record by the place it names).
-  const objectHandle = (value) => {
-    if (value === null || value === undefined) return 0;
-    if (typeof value === "number") return value >>> 0;
-    if (typeof value === "object") {
-      const owner = globalThis.__rt._is_byte_slot(value) ? value.of.buf : value.buf;
-      if (owner !== null && typeof owner === "object") {
-        let byKey = slotHandles.get(owner);
-        if (byKey === undefined) {
-          byKey = new Map();
-          slotHandles.set(owner, byKey);
-        }
-        const key = slotKey(value);
-        let h = byKey.get(key);
-        if (h === undefined) {
-          h = allocHandle(value);
-          byKey.set(key, h);
-        }
-        return h;
-      }
-      let h = objHandles.get(value);
-      if (h === undefined) {
-        h = allocHandle(value);
-        objHandles.set(value, h);
-      }
-      return h;
-    }
-    // Functions, strings, symbols, bigints.
-    let h = primHandles.get(value);
-    if (h === undefined) {
-      h = allocHandle(value);
-      primHandles.set(value, h);
-    }
-    return h;
-  };
-
-  // handle_of(value): the word a pointer with a known pointee is in linear memory. A place
-  // in linear memory is its address, which a reader that knows the pointee turns back into
-  // a slot (`from_handle_slot`); anything else is a handle.
-  const handleOf = (value) => {
-    if (value !== null && typeof value === "object" && !("len" in value)) {
-      const at = linAddr(value);
-      if (at >= 0) return at;
-    }
-    return objectHandle(value);
-  };
-
-  const fromHandle = (h) => {
-    if (typeof h !== "number") return h;
-    const u = h >>> 0;
-    if (u === 0 || (u & HANDLE_TAG) === 0 || (u & 7) !== 0) return u;
-    const idx = (u & 0x7fffffff) >>> 3;
-    if (idx === 0 || idx >= handles.length) {
-      // High-bit raw sentinel addresses (e.g. `usize::MAX` / `0xffffffff` used by `rc::Weak::new`).
-      return u;
-    }
-    const v = handles[idx];
-    if (v !== null && typeof v === "object" && globalThis.__rt._isBuf(v.buf)) {
-      const at = linAddr(v);
-      if (at >= 0) return at;
-    }
-    return v;
-  };
-
   // moveIn(buf, addr, kind): moves a JS array to linear memory behind a prototype Proxy.
   const moveIn = (from, addr, kind) => {
     const rt = globalThis.__rt;
@@ -540,16 +447,18 @@
     }
     const at = linAddr(p);
     if (at >= 0) return at;
-    if (p === null || typeof p !== "object" || p.buf === undefined) return handleOf(p);
+    if (p === null || typeof p !== "object" || p.buf === undefined) return rt.handle_of(p);
     init();
     if (rt._is_view(p)) {
       if (kind !== undefined && rt._leaf(p) !== undefined) return moveLeaves(p, align, kind);
       const of = rt._place(p);
-      return of.kind === undefined && of.size !== 1
-        ? handleOf(p)
-        : toLinear({ buf: of.buf, off: of.key ?? 0 }, align, of.kind) + of.at;
+      if (of.kind === undefined && of.size !== 1) return rt.handle_of(p);
+      const slot = of.fo !== undefined
+        ? { buf: of.buf, off: of.key ?? 0, fo: of.fo, fs: of.fs, fl: of.fl }
+        : { buf: of.buf, off: of.key ?? 0 };
+      return toLinear(slot, align, of.kind) + of.at;
     }
-    if (kind === undefined) return handleOf(p);
+    if (kind === undefined) return rt.handle_of(p);
     const { buf: from, off } = p;
     const { size } = rt.elem_codec(kind);
     if (typeof off === "string" || p.fo !== undefined) {
@@ -566,7 +475,7 @@
     const block = rt._heap_block(from);
     if (block !== undefined) {
       const held = block.kind ?? (block.fresh || block.es === 1 ? "u8" : size === block.es ? kind : undefined);
-      if (held === undefined) return handleOf(p);
+      if (held === undefined) return rt.handle_of(p);
       const exposed = rt._has_exposed_addr?.(from);
       const addr = exposed ? linAllocGuarded(block.bytes, align, block.zeroed)
         : (block.zeroed ? linAllocZeroed(block.bytes, align) : linAlloc(block.bytes, align));
@@ -582,7 +491,7 @@
       else rt._record_owned_lin?.(from, addr);
       settle(from, addr, kind);
     } else {
-      return handleOf(p);
+      return rt.handle_of(p);
     }
     return linAddr(p);
   };
@@ -635,8 +544,7 @@
     lin_is_live: (addr) => live.has(addr >>> 0), lin_static: linStatic, lin_link: linLink, _ls: [],
     lin_addr: linAddr, _view_shapes: viewShapes, lin_copy: linCopy, lin_write_bytes: linWriteBytes,
     lin_compare_bytes: linCompareBytes, lin_eq: linEq, ptr_off: ptrOff, sp_alloc: spAlloc,
-    sp_restore: spRestore, handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle,
-    to_linear: toLinear, _move_field: moveField, _unmove_fields: (obj) => { movedFields.delete(obj); },
-    _settle: settle, _on_views: onViews,
+    sp_restore: spRestore, to_linear: toLinear, _move_field: moveField,
+    _unmove_fields: (obj) => { movedFields.delete(obj); }, _settle: settle, _on_views: onViews,
   });
 })();

@@ -531,9 +531,34 @@
     return root;
   };
 
+  const liftArrayLeaves = (elemLeaves, elemSize, len) => {
+    if (elemLeaves === undefined || elemSize <= 0 || len <= 0 || elemLeaves.length * len > 256) return undefined;
+    const out = [];
+    for (let i = 0; i < len; i++) {
+      for (const [st, path, lk, cnt, stride] of elemLeaves) {
+        out.push([i * elemSize + st, [i, ...path], lk, cnt, stride]);
+      }
+    }
+    return out;
+  };
+
+  const rangeMeta = (range, block) => {
+    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
+    const leaves = range.unit !== undefined
+      ? (range.leaves ?? (block && !block.fresh && block.es === range.unit ? block.leaves : undefined))
+      : block?.leaves;
+    let kind = range.unit !== undefined
+      ? (range.kind ?? (block && !block.fresh && block.es === range.unit ? block.kind : undefined))
+      : block?.kind;
+    if (unit === 1 && kind === undefined && leaves === undefined) kind = "u8";
+    return { unit, leaves, kind };
+  };
+  const rootCoversAt = (meta, at) => meta.unit !== undefined
+    && (meta.leaves !== undefined ? covers(meta.leaves, meta.unit, at) : meta.kind !== undefined);
+
   rt._addr_views = {
     leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
-    leafCovers, covers, arrayFieldStride,
+    leafCovers, covers, arrayFieldStride, liftArrayLeaves, rangeMeta, rootCoversAt,
     recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
     markBoundAncestors, bindContainer, materializeElem,
   };

@@ -265,7 +265,7 @@ globalThis.__rt._copy_dyn_linear = (dst, src, count) => {
   src = globalThis.__rt.lin_addr(src);
   if (src < 0) return false;
   const { buf, key, at } = globalThis.__rt._place(dst, 1);
-  const slot = key === undefined ? undefined : globalThis.__rt._boxes.get(buf);
+  const slot = key === undefined ? undefined : globalThis.__rt._valid_box(buf);
   const block = slot && globalThis.__rt._heap_block(slot.buf);
   if (!block || block.dynKey !== key) return false;
   if (count !== block.dynSize || at !== 0) {
@@ -316,6 +316,12 @@ globalThis.__rt._retire = (buf) => {
   globalThis.__rt._freed.add(buf);
   globalThis.__rt._vacate(buf);
   if (Array.isArray(buf)) {
+    for (let i = 0; i < buf.length; i++) {
+      const v = buf[i];
+      if (v !== null && typeof v === "object" && globalThis.__rt._boxes.get(v)?.buf === buf) {
+        globalThis.__rt._boxes.delete(v);
+      }
+    }
     // A promoted block was a mirror of its linear memory until now (`to_linear`).
     if (block?.linear !== undefined) Object.setPrototypeOf(buf, Array.prototype);
     buf.length = 0;
@@ -335,7 +341,7 @@ globalThis.__rt.dealloc = (p, size, align) => {
     return;
   }
   if (p !== null && typeof p === "object" && p.buf === undefined) {
-    const boxed = globalThis.__rt._boxes.get(p);
+    const boxed = globalThis.__rt._valid_box(p);
     if (boxed !== undefined) {
       globalThis.__rt._boxes.delete(p);
       p = boxed;
@@ -412,9 +418,10 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
       const isBs = globalThis.__rt._is_byte_slot(given);
       const isRecast = globalThis.__rt._is_recast(given);
-      const meta = isRecast ? globalThis.__rt._place(given) : globalThis.__rt._range_layout?.(buf);
-      const kind = meta?.kind;
-      const leaves = meta?.leaves;
+      const rangeMeta = globalThis.__rt._range_layout?.(buf);
+      const meta = isRecast ? globalThis.__rt._place(given) : rangeMeta;
+      const kind = meta?.kind ?? rangeMeta?.kind;
+      const leaves = meta?.leaves ?? (meta?.kind === undefined ? rangeMeta?.leaves : undefined);
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
       const prom = globalThis.__rt._promoted_linear?.(buf);
       if (prom !== undefined && leaves === undefined && globalThis.__rt.lin_is_live(prom)) {
@@ -584,60 +591,6 @@ globalThis.__rt.vec_clear_slot = (p) => {
   if (p !== null && typeof p === "object" && Array.isArray(p.buf)) {
     p.buf[p.off] = undefined;
   }
-};
-
-// ---------------------------------------------------------------------------
-// Fast JS-native Box::new and Rc/Arc::from_raw (`rcgjs.box.*` / `rcgjs.rc.*`)
-// ---------------------------------------------------------------------------
-
-globalThis.__rt._rc_of = new WeakMap();
-
-globalThis.__rt.box_new = (x) => {
-  const slot = { buf: [x], off: 0 };
-  if (x !== null && typeof x === "object") {
-    globalThis.__rt._boxes.set(x, slot);
-    if ("strong" in x && "weak" in x) {
-      const payload = "value" in x ? x.value : ("data" in x ? x.data : undefined);
-      if (payload !== null && typeof payload === "object") {
-        globalThis.__rt._rc_of.set(payload, slot);
-      }
-    }
-  }
-  return slot;
-};
-
-globalThis.__rt.rc_from_raw = (p, offset) => {
-  p = globalThis.__rt.from_handle(p);
-  const addr = globalThis.__rt.lin_addr(p);
-  if (addr >= 0) {
-    const base = (addr - (offset >>> 0)) >>> 0;
-    const owner = globalThis.__rt._dyn_headers.get(base) ?? base;
-    return p.len !== undefined ? { ptr: owner, meta: p.len } : owner;
-  }
-  if (p === null || typeof p !== "object") return p;
-  if (p.ptr !== undefined && p.buf === undefined) {
-    const inner = globalThis.__rt.rc_from_raw(p.ptr, offset);
-    return { ptr: inner, meta: p.meta };
-  }
-  if (p.len !== undefined && Array.isArray(p.buf) && p.off === 1) {
-    return { ptr: { buf: p.buf, off: 0 }, meta: p.len };
-  }
-  if (p.buf !== undefined && (p.off === "value" || p.off === "data")) {
-    return globalThis.__rt.box(p.buf);
-  }
-  const byPayload = globalThis.__rt._rc_of.get(p);
-  if (byPayload !== undefined) return byPayload;
-  if (p.buf !== undefined) return p;
-  return globalThis.__rt.box(p);
-};
-
-// alloc_error(size, align): `__rust_alloc_error_handler`. Diverging, and there
-// is nothing better to do: a JavaScript array does not run out before the
-// engine does.
-globalThis.__rt.alloc_error = (size, align) => {
-  throw new Error(
-    "rustc_codegen_js: memory allocation of " + size + " bytes failed",
-  );
 };
 
 // ---------------------------------------------------------------------------

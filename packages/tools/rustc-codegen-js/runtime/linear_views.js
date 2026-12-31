@@ -397,8 +397,146 @@
     };
   };
 
+  // Handle table for Object-model pointers stored in linear memory (8-byte aligned handles).
+  const handles = [undefined];
+  const objHandles = new WeakMap();
+  const slotHandles = new WeakMap();
+  const primHandles = new Map();
+  const allocHandle = (value) => {
+    const idx = handles.length;
+    if (idx >= (HANDLE_TAG >>> 3)) throw new Error("rustc_codegen_js: object handle table exhausted");
+    handles.push(value);
+    return (HANDLE_TAG | (idx << 3)) >>> 0;
+  };
+  const slotKey = (p) => {
+    const sc = rt._is_byte_slot(p) ? ":" + p.of.size + ":" + p.of.key : "";
+    const w = p.w === undefined ? "" : "w" + p.w;
+    const l = p.len === undefined ? "" : "#" + p.len;
+    return String(p.off) + sc + w + l;
+  };
+  const objectHandle = (value) => {
+    if (value === null || value === undefined) return 0;
+    if (typeof value === "number") return value >>> 0;
+    if (typeof value === "object") {
+      const owner = rt._is_byte_slot(value) ? value.of.buf : value.buf;
+      if (owner !== null && typeof owner === "object") {
+        let byKey = slotHandles.get(owner);
+        if (byKey === undefined) slotHandles.set(owner, (byKey = new Map()));
+        const key = slotKey(value);
+        let h = byKey.get(key);
+        if (h === undefined) byKey.set(key, (h = allocHandle(value)));
+        return h;
+      }
+      let h = objHandles.get(value);
+      if (h === undefined) objHandles.set(value, (h = allocHandle(value)));
+      return h;
+    }
+    let h = primHandles.get(value);
+    if (h === undefined) primHandles.set(value, (h = allocHandle(value)));
+    return h;
+  };
+  const handleOf = (value) => {
+    if (value !== null && typeof value === "object" && !("len" in value)) {
+      const at = rt.lin_addr(value);
+      if (at >= 0) return at;
+    }
+    return objectHandle(value);
+  };
+  const fromHandle = (h) => {
+    if (typeof h !== "number") return h;
+    const u = h >>> 0;
+    if (u === 0 || (u & HANDLE_TAG) === 0 || (u & 7) !== 0) return u;
+    const idx = (u & 0x7fffffff) >>> 3;
+    if (idx === 0 || idx >= handles.length) return u;
+    const v = handles[idx];
+    if (v !== null && typeof v === "object" && rt._isBuf(v.buf)) {
+      const at = rt.lin_addr(v);
+      if (at >= 0) return at;
+    }
+    return v;
+  };
+
+  // Hybrid pointer/slice helpers shared across Object-model and linear memory.
+  const dynField = (rec, key) => {
+    const slot = rt._valid_box(rec);
+    const block = slot && rt._blocks.get(slot.buf);
+    if (block?.dynOffset !== undefined) {
+      block.dynKey = key;
+      if (block.dynBase !== undefined) return block.dynBase + block.dynOffset;
+    }
+    const v = rec[key];
+    const isPtrVal = v !== null && typeof v === "object"
+      && (("buf" in v && "off" in v) || ("ptr" in v && Array.isArray(v.meta)));
+    if (v === null || typeof v !== "object" || isPtrVal) return { buf: rec, off: key };
+    if (block?.dynOffset !== undefined) {
+      rt._rc_of.set(v, slot);
+      const old = rt._valid_box(v);
+      if (!old) rt._boxes.set(v, { buf: rec, off: key });
+    }
+    return v;
+  };
+  const fatFieldPtr = (p, off, name, meta) => {
+    const base = rt.lin_addr(p);
+    if (base >= 0) {
+      if (!Array.isArray(meta)) return (base + off) >>> 0;
+      const addr = (base + rt._dyn_offset(meta, off)) >>> 0;
+      const kind = meta[meta.length - 1];
+      return typeof kind === "string" || (Array.isArray(kind) && typeof kind[0] === "string")
+        ? linRef(addr, kind) : addr;
+    }
+    if (p !== null && typeof p === "object" && name !== undefined) {
+      const rec = rt.tail_rec(p);
+      return Array.isArray(meta) ? dynField(rec, name) : { buf: rec, off: name };
+    }
+    return p;
+  };
+  const sliceSlot = (s, idx, stride, kind) => {
+    const base = rt.lin_addr(s);
+    if (base >= 0) return linSlot((base + idx * stride) >>> 0, kind);
+    return { buf: s.buf, off: (s.off | 0) + idx };
+  };
+  const readU64 = (p) => {
+    const addr = rt.lin_addr(p);
+    if (addr >= 0) return rt.DV.getBigUint64(addr, true);
+    const v = p.buf[p.off];
+    if (typeof v === "bigint") return v;
+    const b = p.buf, o = p.off;
+    const lo = ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | ((b[o + 3] & 0xff) << 24)) >>> 0;
+    const hi = ((b[o + 4] & 0xff) | ((b[o + 5] & 0xff) << 8) | ((b[o + 6] & 0xff) << 16) | ((b[o + 7] & 0xff) << 24)) >>> 0;
+    return (BigInt(hi) << 32n) | BigInt(lo);
+  };
+  const readI64 = (p) => BigInt.asIntN(64, readU64(p));
+  const slicePtr = (p, kind) => {
+    if (typeof p === "number") return p >>> 0;
+    if (typeof p === "string") { const b = rt.str_bytes(p); return { buf: b.buf, off: b.off }; }
+    if (p !== null && typeof p === "object" && p.buf !== undefined) {
+      if (kind !== undefined && rt.lin_addr(p) >= 0) return linSlot(p, kind);
+      return { buf: p.buf, off: p.off };
+    }
+    return p;
+  };
+  const slice = (data, meta, kind, elemOff, byteOff) => {
+    if (typeof data === "number") {
+      if ((data & HANDLE_TAG) !== 0) data = fromHandle(data);
+      else if (data > 0 && data < 4096 && meta === 0) { const d = rt._dangling(data); return { buf: d.buf, off: d.off, len: 0 }; }
+      else {
+        const addr = (data + (byteOff | 0)) >>> 0;
+        return kind && kind !== "u8" ? linSlice(addr, meta, kind) : { buf: rt.U8, off: addr, len: meta };
+      }
+    }
+    if (Array.isArray(data) || ArrayBuffer.isView(data)) return { buf: data, off: elemOff | 0, len: meta };
+    if (rt._is_byte_slot(data)) return rt._snapshot(data, meta);
+    return { buf: data.buf, off: (data.off | 0) + (elemOff | 0), len: meta };
+  };
+  const sliceMut = (data, meta, kind) =>
+    rt._is_byte_slot(data) && (data.of.kind ?? data.of.leaves) !== undefined
+      ? { buf: data.buf, off: data.off, len: meta } : slice(data, meta, kind);
+
   Object.assign(rt, {
     elem_codec: elemCodec, _tag_key: tagKey, pun, from_handle_slot: fromHandleSlot,
+    handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle,
+    dyn_field: dynField, fat_field_ptr: fatFieldPtr, slice_slot: sliceSlot,
+    read_u64: readU64, read_i64: readI64, slice_ptr: slicePtr, slice, slice_mut: sliceMut,
     lin_load_fat: linLoadFat, lin_store_fat: linStoreFat,
     lin_slot: linSlot, lin_get: linGet, lin_ref: linRef, lin_load_niche: linLoadNiche, lin_store_niche: linStoreNiche,
     lin_slice: linSlice, lin_store_slice: linStoreSlice, lin_load_slice: linLoadSlice,

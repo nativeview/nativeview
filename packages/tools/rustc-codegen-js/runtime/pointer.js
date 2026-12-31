@@ -65,13 +65,23 @@ globalThis.__rt._pin_slot = (p, fs, fl) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
   return globalThis.__rt._pin(p.buf, p.off, p.fo, p.fo !== undefined ? (p.fs ?? fs) : fs, p.fl ?? fl);
 };
+globalThis.__rt._valid_box = (obj) => {
+  if (obj === null || (typeof obj !== "object" && typeof obj !== "function")) return undefined;
+  const rt = globalThis.__rt;
+  const b = rt._boxes.get(obj);
+  if (b === undefined) return undefined;
+  if (rt._freed?.has(b.buf)) { rt._boxes.delete(obj); return undefined; }
+  if (rt._struct_views.has(obj)) return b;
+  if (b.buf?.[b.off] !== obj) { rt._boxes.delete(obj); return undefined; }
+  return b;
+};
 globalThis.__rt.box = (value) => {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
     const slot = { buf: [value], off: 0 };
     globalThis.__rt._boxed.add(slot.buf);
     return slot;
   }
-  let slot = globalThis.__rt._boxes.get(value);
+  let slot = globalThis.__rt._valid_box(value);
   if (slot === undefined) {
     slot = { buf: [value], off: 0 };
     globalThis.__rt._boxes.set(value, slot);
@@ -213,7 +223,7 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // Canonical backing `{ buf, key, at }` for a struct-view field pointer or its matching object field.
 const fieldPlace = (p) => {
   const rt = globalThis.__rt;
-  const { _boxed, _boxes, _dangling_of, _elem_stride, _homes, _is_view, _place, _stride, _strided_of, box } = rt;
+  const { _boxed, _dangling_of, _elem_stride, _homes, _is_view, _place, _stride, _strided_of, _valid_box, box } = rt;
   const validHome = (obj) => {
     if (obj === null || typeof obj !== "object") return undefined;
     const h = _homes.get(obj);
@@ -246,7 +256,7 @@ const fieldPlace = (p) => {
     if (p.buf !== undefined && typeof p.off === "number" && p.fo === undefined) {
       const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? _elem_stride.get(p.buf) ?? rt._unit_of?.(p.buf) ?? 0;
       if (p.off !== 0 && s <= 0) return undefined;
-      const bOwner = _boxes.get(p.buf);
+      const bOwner = _valid_box(p.buf);
       const bufHome = validHome(p.buf) ?? (bOwner !== undefined && !_boxed.has(bOwner.buf) ? bOwner : undefined);
       if (bufHome !== undefined) {
         at += p.off * s;
@@ -256,7 +266,7 @@ const fieldPlace = (p) => {
       return { buf: p.buf, key: undefined, at: p.off * s + at };
     }
     const target = p.buf === undefined ? p : (at += p.fo ?? 0, p.buf);
-    const owner = validHome(target) ?? _boxes.get(target);
+    const owner = validHome(target) ?? _valid_box(target);
     if (owner === undefined) return p.buf === undefined ? undefined : { buf: box(target).buf, key: undefined, at };
     p = owner;
   }
@@ -270,15 +280,19 @@ const shiftOrigin = (orig, bytes, sz) => (bytes === 0 ? orig
   ));
 const unwrapOrigin = (p) => {
   const rt = globalThis.__rt;
+  const tagSize = (orig, sz) => (sz > 1 && orig !== null && typeof orig === "object" && orig.buf !== undefined
+    && orig.es === undefined && !rt._is_byte_slot(orig) ? { ...orig, es: sz } : orig);
   for (let d = 0; d < 8 && p !== null && typeof p === "object"; d++) {
     if (p.buf?._origin !== undefined && (p.off === 0 || p.buf._origin_size !== undefined)) {
-      p = shiftOrigin(p.buf._origin, p.off, p.buf._origin_size ?? 1);
+      const sz = p.buf._origin_size ?? 1;
+      p = tagSize(shiftOrigin(p.buf._origin, p.off * (p.es ?? 1), sz), sz);
       continue;
     }
     if (rt._is_view(p)) {
       const pl = rt._place(p);
       if (pl.buf?._origin !== undefined && (pl.at === 0 || pl.buf._origin_size !== undefined)) {
-        p = shiftOrigin(pl.buf._origin, pl.at, pl.buf._origin_size ?? 1);
+        const sz = pl.buf._origin_size ?? 1;
+        p = tagSize(shiftOrigin(pl.buf._origin, pl.at, sz), sz);
         continue;
       }
     }
@@ -289,25 +303,26 @@ const unwrapOrigin = (p) => {
 
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
-  if ((a !== null && typeof a === "object" && (a.buf?._origin !== undefined || globalThis.__rt._is_view(a)))
-      || (b !== null && typeof b === "object" && (b.buf?._origin !== undefined || globalThis.__rt._is_view(b)))) {
+  const rt = globalThis.__rt;
+  if ((a !== null && typeof a === "object" && (a.buf?._origin !== undefined || rt._is_view(a)))
+      || (b !== null && typeof b === "object" && (b.buf?._origin !== undefined || rt._is_view(b)))) {
     a = unwrapOrigin(a);
     b = unwrapOrigin(b);
     if (a === b) return true;
   }
+  const { _boxed, _dangling_of, _home, _homes, _is_byte_slot, _is_view, _struct_views, _valid_box } = rt;
+  const pa = a !== null && typeof a === "object" && a.buf === undefined && _struct_views.has(a) ? (_valid_box(a) ?? a) : a;
+  const pb = b !== null && typeof b === "object" && b.buf === undefined && _struct_views.has(b) ? (_valid_box(b) ?? b) : b;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const { _boxed, _boxes, _home, _homes, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
     if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined && !isLinBuf(a.buf)) {
       return a.off === b.off;
     }
     if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)
-        || _homes.has(a.buf) || _homes.has(b.buf) || _boxes.has(a.buf) || _boxes.has(b.buf)
-        || _homes.has(a) || _homes.has(b)) {
+        || _homes.has(a.buf) || _homes.has(b.buf) || _valid_box(a.buf) !== undefined || _valid_box(b.buf) !== undefined
+        || _homes.has(a) || _homes.has(b) || _valid_box(a) !== undefined || _valid_box(b) !== undefined) {
       const x = fieldPlace(a), y = fieldPlace(b);
       if (x !== undefined && y !== undefined && x.buf === y.buf && x.key === y.key) return x.at === y.at;
     }
-    const pa = a.buf === undefined && _struct_views.has(a) ? (_boxes.get(a) ?? a) : a;
-    const pb = b.buf === undefined && _struct_views.has(b) ? (_boxes.get(b) ?? b) : b;
     if (_is_view(pa) || _is_view(pb)) {
       const [x, y] = [_home(pa), _home(pb)];
       if (x.buf === y.buf && x.buf !== undefined && x.off === y.off && x.rest === y.rest) return true;
@@ -317,29 +332,28 @@ globalThis.__rt.ptr_eq = (a, b) => {
       if (fx !== undefined && fy !== undefined && fx.buf === fy.buf && fx.key === fy.key) return fx.at === fy.at;
     }
   }
-  const x = globalThis.__rt.lin_addr(a);
-  const y = globalThis.__rt.lin_addr(b);
+  const x = rt.lin_addr(pa);
+  const y = rt.lin_addr(pb);
   if (x >= 0 && y >= 0) {
     if (x === y) return true;
-    if (globalThis.__rt._has_lin_alias?.(x) || globalThis.__rt._has_lin_alias?.(y)) {
-      return globalThis.__rt.addr(a, 1) === globalThis.__rt.addr(b, 1);
-    }
+    if (rt._has_lin_alias?.(x) || rt._has_lin_alias?.(y)) return rt.addr(pa, 1) === rt.addr(pb, 1);
     return false;
   }
   // `NonNull::dangling()` is a number until it is cast to elements. See `_dangling`.
-  const da = globalThis.__rt._dangling_of.get(a?.buf);
-  const db = globalThis.__rt._dangling_of.get(b?.buf);
-  if (x >= 0 && db !== undefined) return db + (b.off | 0) === x;
-  if (y >= 0 && da !== undefined) return da + (a.off | 0) === y;
-  if ((x >= 0 && y < 0 && b !== null && typeof b === "object" && globalThis.__rt._has_lin_alias?.(x))
-      || (y >= 0 && x < 0 && a !== null && typeof a === "object" && globalThis.__rt._has_lin_alias?.(y))) {
-    return globalThis.__rt.addr(a, 1) === globalThis.__rt.addr(b, 1);
+  const da = _dangling_of.get(pa?.buf);
+  const db = _dangling_of.get(pb?.buf);
+  if (da !== undefined && db !== undefined) return da + (pa.off | 0) === db + (pb.off | 0);
+  if (x >= 0 && db !== undefined) return db + (pb.off | 0) === x;
+  if (y >= 0 && da !== undefined) return da + (pa.off | 0) === y;
+  if ((x >= 0 && y < 0 && pb !== null && typeof pb === "object" && rt._has_lin_alias?.(x))
+      || (y >= 0 && x < 0 && pa !== null && typeof pa === "object" && rt._has_lin_alias?.(y))) {
+    return rt.addr(pa, 1) === rt.addr(pb, 1);
   }
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
-  globalThis.__rt._named(a, "ptr_eq");
-  globalThis.__rt._named(b, "ptr_eq");
+  rt._named(a, "ptr_eq");
+  rt._named(b, "ptr_eq");
   const isCopy = a.buf?._origin !== undefined || b.buf?._origin !== undefined;
-  return isCopy && globalThis.__rt.addr(a, 1) === globalThis.__rt.addr(b, 1);
+  return isCopy && rt.addr(a, 1) === rt.addr(b, 1);
 };
 
 // `<`, `<=`, `>`, `>=` and `Ord` on two pointers, as -1, 0 or 1. Two slots into
@@ -363,114 +377,38 @@ globalThis.__rt.ptr_cmp = (a, b, size) => {
   return x < y ? -1 : x > y ? 1 : 0;
 };
 
-// ---------------------------------------------------------------------------
-// Hybrid pointer/slice helpers (shared across Object-model and linear memory)
-// ---------------------------------------------------------------------------
-
-globalThis.__rt.dyn_field = (rec, key) => {
-  const slot = globalThis.__rt._boxes.get(rec);
-  const block = slot && globalThis.__rt._blocks.get(slot.buf);
-  if (block?.dynOffset !== undefined) {
-    block.dynKey = key;
-    if (block.dynBase !== undefined) return block.dynBase + block.dynOffset;
-  }
-  const v = rec[key];
-  const isPtrVal = v !== null && typeof v === "object"
-    && (("buf" in v && "off" in v) || ("ptr" in v && Array.isArray(v.meta)));
-  if (v === null || typeof v !== "object" || isPtrVal) return { buf: rec, off: key };
-  if (block?.dynOffset !== undefined) {
-    // The box was consumed by the move. Subsequent erasure and from_raw must
-    // refer to the new field, including when the old box has been freed.
-    globalThis.__rt._rc_of.set(v, slot);
-    const old = globalThis.__rt._boxes.get(v);
-    if (!old || globalThis.__rt._freed.has(old.buf)) {
-      globalThis.__rt._boxes.set(v, { buf: rec, off: key });
+// Fast JS-native Box::new and Rc/Arc::from_raw (`rcgjs.box.*` / `rcgjs.rc.*`)
+globalThis.__rt._rc_of = new WeakMap();
+globalThis.__rt.box_new = (x) => {
+  const slot = { buf: [x], off: 0 };
+  if (x !== null && typeof x === "object") {
+    globalThis.__rt._boxes.set(x, slot);
+    if ("strong" in x && "weak" in x) {
+      const payload = "value" in x ? x.value : ("data" in x ? x.data : undefined);
+      if (payload !== null && typeof payload === "object") globalThis.__rt._rc_of.set(payload, slot);
     }
   }
-  return v;
+  return slot;
 };
-
-// fat_field_ptr(p, off, name, meta): a field of the struct with an unsized tail at `p`.
-// `meta` is there when the field is the tail and that ends in a trait object, whose
-// alignment says how far past `off` the tail starts. The concrete type is erased, so
-// for a scalar in linear memory the vtable says what is at the address (`vtable.rs`).
-globalThis.__rt.fat_field_ptr = (p, off, name, meta) => {
-  const base = globalThis.__rt.lin_addr(p);
-  if (base >= 0) {
-    if (!Array.isArray(meta)) return (base + off) >>> 0;
-    const addr = (base + globalThis.__rt._dyn_offset(meta, off)) >>> 0;
-    const kind = meta[meta.length - 1];
-    return typeof kind === "string" || (Array.isArray(kind) && typeof kind[0] === "string")
-      ? globalThis.__rt.lin_ref(addr, kind)
-      : addr;
-  }
-  if (p !== null && typeof p === "object" && name !== undefined) {
-    const rec = globalThis.__rt.tail_rec(p);
-    if (Array.isArray(meta)) return globalThis.__rt.dyn_field(rec, name);
-    return { buf: rec, off: name };
-  }
-  return p;
-};
-
-globalThis.__rt.slice_slot = (s, idx, stride, kind) => {
-  const base = globalThis.__rt.lin_addr(s);
-  if (base >= 0) return globalThis.__rt.lin_slot((base + idx * stride) >>> 0, kind);
-  return { buf: s.buf, off: (s.off | 0) + idx };
-};
-
-globalThis.__rt.read_u64 = (p) => {
+globalThis.__rt.rc_from_raw = (p, offset) => {
+  p = globalThis.__rt.from_handle(p);
   const addr = globalThis.__rt.lin_addr(p);
-  if (addr >= 0) return globalThis.__rt.DV.getBigUint64(addr, true);
-  const v = p.buf[p.off];
-  if (typeof v === "bigint") return v;
-  const b = p.buf, o = p.off;
-  const lo = ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | ((b[o + 3] & 0xff) << 24)) >>> 0;
-  const hi = ((b[o + 4] & 0xff) | ((b[o + 5] & 0xff) << 8) | ((b[o + 6] & 0xff) << 16) | ((b[o + 7] & 0xff) << 24)) >>> 0;
-  return (BigInt(hi) << 32n) | BigInt(lo);
+  if (addr >= 0) {
+    const base = (addr - (offset >>> 0)) >>> 0;
+    const owner = globalThis.__rt._dyn_headers.get(base) ?? base;
+    return p.len !== undefined ? { ptr: owner, meta: p.len } : owner;
+  }
+  if (p === null || typeof p !== "object") return p;
+  if (p.ptr !== undefined && p.buf === undefined) return { ptr: globalThis.__rt.rc_from_raw(p.ptr, offset), meta: p.meta };
+  if (p.len !== undefined && Array.isArray(p.buf) && p.off === 1) return { ptr: { buf: p.buf, off: 0 }, meta: p.len };
+  if (p.buf !== undefined && (p.off === "value" || p.off === "data")) return globalThis.__rt.box(p.buf);
+  const byPayload = globalThis.__rt._rc_of.get(p);
+  if (byPayload !== undefined) return byPayload;
+  return p.buf !== undefined ? p : globalThis.__rt.box(p);
 };
-
-globalThis.__rt.read_i64 = (p) => BigInt.asIntN(64, globalThis.__rt.read_u64(p));
-
-globalThis.__rt.slice_ptr = (p, kind) => {
-  if (typeof p === "number") return p >>> 0;
-  if (typeof p === "string") {
-    const b = globalThis.__rt.str_bytes(p);
-    return { buf: b.buf, off: b.off };
-  }
-  if (p !== null && typeof p === "object" && p.buf !== undefined) {
-    if (kind !== undefined && globalThis.__rt.lin_addr(p) >= 0) return globalThis.__rt.lin_slot(p, kind);
-    return { buf: p.buf, off: p.off };
-  }
-  return p;
+globalThis.__rt.alloc_error = (size, align) => {
+  throw new Error("rustc_codegen_js: memory allocation of " + size + " bytes failed");
 };
-
-globalThis.__rt.slice = (data, meta, kind, elemOff, byteOff) => {
-  if (typeof data === "number") {
-    if ((data & 0x80000000) !== 0) {
-      data = globalThis.__rt.from_handle(data);
-    } else if (data > 0 && data < 4096 && meta === 0) {
-      const d = globalThis.__rt._dangling(data);
-      return { buf: d.buf, off: d.off, len: 0 };
-    } else {
-      const addr = (data + (byteOff | 0)) >>> 0;
-      if (kind && kind !== "u8") return globalThis.__rt.lin_slice(addr, meta, kind);
-      return { buf: globalThis.__rt.U8, off: addr, len: meta };
-    }
-  }
-  if (Array.isArray(data) || ArrayBuffer.isView(data)) {
-    return { buf: data, off: elemOff | 0, len: meta };
-  }
-  if (globalThis.__rt._is_byte_slot(data)) {
-    return globalThis.__rt._snapshot(data, meta);
-  }
-  return { buf: data.buf, off: (data.off | 0) + (elemOff | 0), len: meta };
-};
-
-// slice_mut(data, meta, kind): [`slice`] for elements that are written through it.
-globalThis.__rt.slice_mut = (data, meta, kind) =>
-  globalThis.__rt._is_byte_slot(data) && (data.of.kind ?? data.of.leaves) !== undefined
-    ? { buf: data.buf, off: data.off, len: meta }
-    : globalThis.__rt.slice(data, meta, kind);
 
 // align_offset(p, align, elemSize): Rust's `ptr::align_offset`.
 // Linear pointers compute the real element offset; Object-model slots return
@@ -515,9 +453,9 @@ globalThis.__rt.tail_rec = (p, size) => {
       && !globalThis.__rt._dangling_of.has(p.buf)) {
     const obj = p.buf[p.off];
     if (obj !== null && typeof obj === "object") {
-      const { _boxes } = globalThis.__rt;
+      const { _boxes, _valid_box } = globalThis.__rt;
       if (size !== undefined && !globalThis.__rt._isBuf(obj)) globalThis.__rt._settle_in(obj, p, size);
-      else if (!_boxes.has(obj)) _boxes.set(obj, p);
+      else if (_valid_box(obj) === undefined) _boxes.set(obj, p);
       return obj;
     }
   }
@@ -528,8 +466,8 @@ globalThis.__rt.tail_rec = (p, size) => {
 // way back from an erased pointer. A box made for a reference makes way for a place in a buffer,
 // unless somebody has seen the address of the box.
 globalThis.__rt._settle_in = (obj, p, size) => {
-  const { _addrs, _boxed, _boxes, _rc_of } = globalThis.__rt;
-  const box = _boxes.get(obj);
+  const { _addrs, _boxed, _boxes, _rc_of, _valid_box } = globalThis.__rt;
+  const box = _valid_box(obj);
   if (box !== undefined) {
     const isStandIn = _boxed.has(box.buf) && !_boxed.has(p.buf) && !_addrs.has(box.buf);
     const isUnmeasured = box.es === undefined && (box.off !== 0 || (box.buf === p.buf && p.off === 0));

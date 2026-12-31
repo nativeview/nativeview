@@ -156,7 +156,8 @@ fn is_foldable(
     properties: &HashSet<String>,
 ) -> bool {
     let Some(item) = table.get(name) else { return false };
-    item.kind == ItemKind::Fn
+    (item.kind == ItemKind::Fn
+        || (item.kind == ItemKind::Const && item.name.as_str().starts_with("leaves$")))
         && item.linkage.fixed_name.is_none()
         && !item.linkage.root
         && !item.linkage.exported
@@ -164,13 +165,20 @@ fn is_foldable(
 }
 
 fn fn_body_suffix(item: &LinkItem) -> Option<&str> {
-    if item.kind != ItemKind::Fn {
-        return None;
+    if item.kind == ItemKind::Fn {
+        let code = item.code();
+        let after_fn = code.strip_prefix("function ")?;
+        let after_name = after_fn.strip_prefix(item.name.as_str())?;
+        return after_name.starts_with('(').then_some(after_name);
     }
-    let code = item.code();
-    let after_fn = code.strip_prefix("function ")?;
-    let after_name = after_fn.strip_prefix(item.name.as_str())?;
-    after_name.starts_with('(').then_some(after_name)
+    if item.kind == ItemKind::Const && item.name.as_str().starts_with("leaves$") {
+        let code = item.code();
+        let after_const = code.strip_prefix("const ")?;
+        let after_name = after_const.strip_prefix(item.name.as_str())?;
+        return (after_name.starts_with(" = ") || after_name.starts_with('='))
+            .then_some(after_name);
+    }
+    None
 }
 
 fn hash_normalized(
@@ -339,6 +347,36 @@ mod tests {
         assert_eq!(
             table[&JsName::new("entry".into())].js,
             "function entry(){return vtable$a$h0!==vtable$b$h2}\n"
+        );
+    }
+
+    #[test]
+    fn folds_identical_leaves_constants() {
+        let mut table = BTreeMap::new();
+        for (name, js) in [
+            ("leaves$1", "const leaves$1 = [[0, [\"x\"], \"u32\"]];\n"),
+            ("leaves$hdeadbeef", "const leaves$hdeadbeef = [[0, [\"x\"], \"u32\"]];\n"),
+        ] {
+            table.insert(
+                JsName::new(name.into()),
+                LinkItem::for_test(name, ItemKind::Const, js, &[], Linkage::internal()),
+            );
+        }
+        let caller = make_fn(
+            "entry",
+            "(){return [leaves$1,leaves$hdeadbeef]}",
+            &["leaves$1", "leaves$hdeadbeef"],
+            Linkage::exported("entry".into()),
+        );
+        table.insert(caller.name.clone(), caller);
+        let mut reachable: Vec<JsName> = table.keys().cloned().collect();
+        let folded = fold_identical_functions(&mut table, &mut reachable);
+        assert_eq!(folded, 1);
+        assert!(table.contains_key(&JsName::new("leaves$1".into())));
+        assert!(!table.contains_key(&JsName::new("leaves$hdeadbeef".into())));
+        assert_eq!(
+            table[&JsName::new("entry".into())].js,
+            "function entry(){return [leaves$1,leaves$1]}\n"
         );
     }
 }
