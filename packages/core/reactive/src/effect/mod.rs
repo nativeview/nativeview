@@ -56,6 +56,7 @@ pub(crate) struct EffectSlot {
     pub(crate) dirty: bool,
     pub(crate) queued: bool,
     pub(crate) has_run: bool,
+    pub(crate) dirty_count: u64,
     /// The flush it ran in last, and how often it did there.
     pub(crate) flush: u32,
     pub(crate) runs: u8,
@@ -110,11 +111,13 @@ impl RuntimeCore {
 pub(super) struct EffectObserverGuard<'a> {
     rt: &'a RuntimeInner,
     prev_untrack_depth: u32,
+    prev_effect: Option<EffectSlotId>,
     committed: bool,
 }
 
 impl<'a> EffectObserverGuard<'a> {
-    pub(super) fn enter(rt: &'a RuntimeInner, _eid: EffectSlotId) -> Self {
+    pub(super) fn enter(rt: &'a RuntimeInner, eid: EffectSlotId) -> Self {
+        let prev_effect = rt.current_effect.replace(Some(eid));
         let prev_untrack_depth = rt.untrack_depth.replace(0);
         {
             let mut core = rt.core.borrow_mut();
@@ -124,12 +127,14 @@ impl<'a> EffectObserverGuard<'a> {
         Self {
             rt,
             prev_untrack_depth,
+            prev_effect,
             committed: false,
         }
     }
 
     pub(super) fn commit(mut self, eid: EffectSlotId) {
         self.committed = true;
+        self.rt.current_effect.set(self.prev_effect);
         self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
         let new_deps = core
@@ -165,6 +170,7 @@ impl Drop for EffectObserverGuard<'_> {
         if self.committed {
             return;
         }
+        self.rt.current_effect.set(self.prev_effect);
         self.rt.untrack_depth.set(self.prev_untrack_depth);
         let mut core = self.rt.core.borrow_mut();
         if let Some(frame) = core.observer_stack.pop() {
@@ -234,6 +240,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                 e.dirty = false;
                 e.queued = false;
                 e.has_run = false;
+                e.dirty_count = 0;
                 e.runs = 0;
                 e.deps.clear();
                 e.run_fn = Some(run_fn);
@@ -253,6 +260,7 @@ fn create_effect_raw(scope: ScopeId, run_fn: EffectFn) -> EffectId {
                     dirty: false,
                     queued: false,
                     has_run: false,
+                    dirty_count: 0,
                     flush: 0,
                     runs: 0,
                     deps: Vec::new(),

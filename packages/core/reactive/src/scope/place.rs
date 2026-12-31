@@ -145,6 +145,7 @@ pub fn create_child_scope_at(
             parent,
             &reserved.place,
             reserved.old_place.as_ref().map(<[u8; 12]>::as_slice),
+            rt.current_effect.get(),
         )
     })
 }
@@ -157,10 +158,12 @@ pub fn create_child_scope_at(
 pub fn create_keyed_child_scope(parent: ScopeId, key: u64) -> Option<ScopeId> {
     with_runtime(|rt| {
         let bytes = key.to_le_bytes();
-        rt.core
-            .borrow_mut()
-            .scopes
-            .create_child_at(parent, &bytes, Some(&bytes))
+        rt.core.borrow_mut().scopes.create_child_at(
+            parent,
+            &bytes,
+            Some(&bytes),
+            rt.current_effect.get(),
+        )
     })
 }
 
@@ -204,10 +207,12 @@ impl ChildPlace {
             } else {
                 Some(reserved.place.as_slice())
             };
-            rt.core
-                .borrow_mut()
-                .scopes
-                .create_child_at(self.parent, &reserved.place, old_place)
+            rt.core.borrow_mut().scopes.create_child_at(
+                self.parent,
+                &reserved.place,
+                old_place,
+                rt.current_effect.get(),
+            )
         })
     }
 }

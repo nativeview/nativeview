@@ -62,6 +62,7 @@ pub(crate) struct NodeCleanupEntry {
 pub(crate) struct ScopeRecord {
     pub(crate) generation: u32,
     pub(crate) parent: Option<ScopeId>,
+    pub(crate) creator_effect: Option<EffectSlotId>,
     pub(crate) depth: u32,
     pub(crate) path_hash: u64,
     pub(crate) old_path_hash: Option<u64>,
@@ -98,6 +99,7 @@ impl ScopeRecord {
         Self {
             generation: 1,
             parent: None,
+            creator_effect: None,
             depth: 0,
             path_hash,
             old_path_hash: Some(path_hash),
@@ -132,12 +134,14 @@ impl ScopeRecord {
     fn reset_as_child(
         &mut self,
         parent: ScopeId,
+        creator_effect: Option<EffectSlotId>,
         depth: u32,
         path_hash: u64,
         old_path_hash: Option<u64>,
         suspended_depth: u32,
     ) {
         self.parent = Some(parent);
+        self.creator_effect = creator_effect;
         self.depth = depth;
         self.path_hash = path_hash;
         self.old_path_hash = old_path_hash;
@@ -277,6 +281,7 @@ impl ScopeTree {
         parent: ScopeId,
         place: &[u8],
         old_place: Option<&[u8]>,
+        creator_effect: Option<EffectSlotId>,
     ) -> Option<ScopeId> {
         if !self.is_alive(parent) {
             return None;
@@ -299,12 +304,26 @@ impl ScopeTree {
         let id = if let Some(idx) = self.free_list.pop_front() {
             let node = &mut self.records[idx as usize];
             let generation = node.generation;
-            node.reset_as_child(parent, depth, path_hash, old_path_hash, parent_suspended_depth);
+            node.reset_as_child(
+                parent,
+                creator_effect,
+                depth,
+                path_hash,
+                old_path_hash,
+                parent_suspended_depth,
+            );
             ScopeId::new_owned(idx, generation, self.runtime_id)
         } else {
             let idx = u32::try_from(self.records.len()).expect("ScopeTree limit exceeded");
             let mut node = ScopeRecord::new_root();
-            node.reset_as_child(parent, depth, path_hash, old_path_hash, parent_suspended_depth);
+            node.reset_as_child(
+                parent,
+                creator_effect,
+                depth,
+                path_hash,
+                old_path_hash,
+                parent_suspended_depth,
+            );
             self.records.push(node);
             ScopeId::new_owned(idx, 1, self.runtime_id)
         };

@@ -3,6 +3,7 @@
 mod core;
 mod current;
 mod guards;
+mod query;
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
@@ -14,7 +15,7 @@ use std::task::Waker;
 use crate::boundary::CapturedError;
 use crate::effect::FlushResult;
 use crate::executor::{SurfaceWakeInner, SurfaceWaker, WaitForWork};
-use crate::ids::{DepId, RuntimeId, ScopeId};
+use crate::ids::{DepId, EffectSlotId, RuntimeId, ScopeId};
 use crate::scope::dispose_scope_inner;
 use crate::state_slab::{HydrationReport, SlabConflictPolicy, SnapshotError, StateSlab};
 
@@ -33,6 +34,7 @@ pub use guards::{
     UntrackGuard,
 };
 pub(crate) use guards::{enter_inner, ScopeRefGuard};
+pub use query::{effect_dirty_count, has_pending_ancestor_owner, is_effect_pending};
 
 /// Controls whether reactive writes flush synchronously or wait for an explicit `flush()` call.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -63,6 +65,7 @@ pub(crate) struct RuntimeInner {
     pub(crate) core: RefCell<RuntimeCore>,
     pub(crate) state_slab: RefCell<StateSlab>,
     pub(crate) current_scope: Cell<ScopeId>,
+    pub(crate) current_effect: Cell<Option<EffectSlotId>>,
     pub(crate) untrack_depth: Cell<u32>,
     pub(crate) batch_depth: Cell<u32>,
     pub(crate) component_mount_depth: Cell<u32>,
@@ -220,6 +223,7 @@ impl ReactiveRuntime {
                 core: RefCell::new(RuntimeCore::new(id)),
                 state_slab: RefCell::new(StateSlab::new()),
                 current_scope: Cell::new(ScopeId::ROOT),
+                current_effect: Cell::new(None),
                 untrack_depth: Cell::new(0),
                 batch_depth: Cell::new(0),
                 component_mount_depth: Cell::new(0),
@@ -536,54 +540,4 @@ pub fn on_post_mount(f: impl FnOnce() + 'static) {
             .post_mount_hooks
             .push((scope, Box::new(f)));
     });
-}
-
-/// Returns `true` if the current thread's [`ReactiveRuntime`] has queued reactive effects or
-/// post-mount hooks awaiting a flush (and `false` if no runtime is entered or `core` is borrowed).
-#[inline]
-#[must_use]
-pub fn has_pending_effects() -> bool {
-    try_with_runtime(|rt| {
-        rt.core.try_borrow().is_ok_and(|core| {
-            !core.current_wave.is_empty()
-                || !core.next_wave.is_empty()
-                || !core.post_mount_hooks.is_empty()
-        })
-    })
-    .unwrap_or(false)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Signal, create_effect};
-
-    #[test]
-    fn has_pending_effects_tracks_dirty_effects_and_post_mount_hooks() {
-        assert!(!has_pending_effects());
-        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
-        let sig = rt.run(|| {
-            assert!(!has_pending_effects());
-            let sig = Signal::new(1i32);
-            create_effect(move || {
-                let _ = sig.get();
-            });
-            assert!(has_pending_effects());
-            sig
-        });
-        rt.flush();
-        rt.run(|| {
-            assert!(!has_pending_effects());
-            sig.set(2);
-            assert!(has_pending_effects());
-        });
-        rt.flush();
-        rt.run(|| {
-            assert!(!has_pending_effects());
-            on_post_mount(|| {});
-            assert!(has_pending_effects());
-        });
-        rt.flush();
-        rt.run(|| assert!(!has_pending_effects()));
-    }
 }

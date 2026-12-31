@@ -110,9 +110,10 @@ pub use ids::{DrainHookId, EffectId, ReactiveError, ScopeId, TaskId};
 pub use local_slab::{use_local_from, use_rehydrated, ReadGuard, Rehydrate, CHUNK};
 pub use memo::{Memo, MemoState};
 pub use runtime::{
-    current_surface_waker, has_current_runtime, has_pending_effects, in_scope, on_post_mount,
-    with_component_mount, BatchGuard, ComponentMountGuard, EnterGuard, FlushMode, ReactiveRuntime,
-    RuntimeHandle, ScopeGuard, UntrackGuard, UntrackedReadWarning,
+    current_surface_waker, effect_dirty_count, has_current_runtime, has_pending_ancestor_owner,
+    in_scope, is_effect_pending, on_post_mount, with_component_mount, BatchGuard,
+    ComponentMountGuard, EnterGuard, FlushMode, ReactiveRuntime, RuntimeHandle, ScopeGuard,
+    UntrackGuard, UntrackedReadWarning,
 };
 pub use scope::{
     create_child_scope, create_child_scope_at, create_keyed_child_scope, current_scope_id,

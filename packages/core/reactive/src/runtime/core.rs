@@ -443,6 +443,7 @@ impl RuntimeCore {
             return;
         }
         slot.dirty = true;
+        slot.dirty_count = slot.dirty_count.wrapping_add(1);
         let owner = slot.owner_scope;
         if !self.scopes.is_active(owner) {
             return;

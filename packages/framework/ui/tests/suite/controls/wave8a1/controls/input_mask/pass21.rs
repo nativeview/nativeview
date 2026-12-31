@@ -3,7 +3,16 @@
 //! preservation, replay-independent `.value(model)` proposal matching, external handle writes
 //! while IME-pending, derived-binding sync rejection, and refused-clear foreign string rejection.
 use super::*;
-use nativeview_view::{Node, Prop, Show};
+use nativeview_view::{Node, Prop, Show, View};
+
+fn harness<V: View + 'static>(f: impl FnOnce() -> V + 'static) -> UiHarness {
+    UiHarness::new(move || {
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(f()))
+            .build()
+    })
+}
 
 fn amex() -> MaskPattern {
     MaskPattern::parse("9999 999999 99999")
@@ -24,21 +33,18 @@ fn p1_1_at_rest_blur_and_submit_preserve_exact_host_event_order() {
     // 1. [Blur, Press(log)] preserves host order [Blur, Submit("press")].
     let reports = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&reports);
-    let mut h = UiHarness::new(move || {
+    let mut h = harness(move || {
         let (b_log, p_log) = (Rc::clone(&log), Rc::clone(&log));
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new((
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(MaskPattern::parse("9999"))
-                    .on_blur(move |()| b_log.borrow_mut().push(Blur))
-                    .build(),
-                Node::new()
-                    .test_id("btn")
-                    .on_press(move |_| p_log.borrow_mut().push(Submit("press".into()))),
-            )))
-            .build()
+        (
+            InputMask::builder()
+                .test_id("m")
+                .pattern(MaskPattern::parse("9999"))
+                .on_blur(move |()| b_log.borrow_mut().push(Blur))
+                .build(),
+            Node::new()
+                .test_id("btn")
+                .on_press(move |_| p_log.borrow_mut().push(Submit("press".into()))),
+        )
     });
     let (id, btn) = (h.find("m"), h.find("btn"));
     send(&mut h, |events, [blur, press]| {
@@ -50,28 +56,23 @@ fn p1_1_at_rest_blur_and_submit_preserve_exact_host_event_order() {
     // 2. [Blur, Press(unmount)] fires Blur before Show unmounts.
     let reports = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&reports);
-    let mut h = UiHarness::new(move || {
+    let mut h = harness(move || {
         let show = LocalSignal::new(true);
         let mask_log = Rc::clone(&log);
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new((
-                Show::new(
-                    move || show.get(),
-                    move || {
-                        let b_log = Rc::clone(&mask_log);
-                        InputMask::builder()
-                            .test_id("m")
-                            .pattern(MaskPattern::parse("9999"))
-                            .on_blur(move |()| b_log.borrow_mut().push(Blur))
-                            .build()
-                    },
-                ),
-                Node::new()
-                    .test_id("hide")
-                    .on_press(move |_| show.set(false)),
-            )))
-            .build()
+        (
+            Show::new(
+                move || show.get(),
+                move || {
+                    let b_log = Rc::clone(&mask_log);
+                    InputMask::builder()
+                        .test_id("m")
+                        .pattern(MaskPattern::parse("9999"))
+                        .on_blur(move |()| b_log.borrow_mut().push(Blur))
+                        .build()
+                },
+            ),
+            Node::new().test_id("hide").on_press(move |_| show.set(false)),
+        )
     });
     let (id, btn) = (h.find("m"), h.find("hide"));
     send(&mut h, |events, [blur, press]| {
@@ -84,27 +85,24 @@ fn p1_1_at_rest_blur_and_submit_preserve_exact_host_event_order() {
     // 3. [Blur, Press(model.set("1234"))] with pending NextTick "1234" forgets BEFORE Press runs.
     let reports = Rc::new(RefCell::new(Vec::new()));
     let log = Rc::clone(&reports);
-    let mut h = UiHarness::new(move || {
+    let mut h = harness(move || {
         let model = LocalSignal::new("123".to_owned());
         let candidate = LocalSignal::new(String::new());
         let (v_log, c_log, b_log) = (Rc::clone(&log), Rc::clone(&log), Rc::clone(&log));
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new((
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(MaskPattern::parse("9999"))
-                    .raw_value(model)
-                    .on_raw_change(move |t: String| candidate.set(t))
-                    .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
-                    .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
-                    .on_blur(move |()| b_log.borrow_mut().push(Blur))
-                    .build(),
-                Node::new()
-                    .test_id("accept")
-                    .on_press(move |_| model.set(candidate.get())),
-            )))
-            .build()
+        (
+            InputMask::builder()
+                .test_id("m")
+                .pattern(MaskPattern::parse("9999"))
+                .raw_value(model)
+                .on_raw_change(move |t: String| candidate.set(t))
+                .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+                .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
+                .on_blur(move |()| b_log.borrow_mut().push(Blur))
+                .build(),
+            Node::new()
+                .test_id("accept")
+                .on_press(move |_| model.set(candidate.get())),
+        )
     });
     h.change_text_with_selection("m", "1234", TextSelection::collapsed(4));
     let (id, btn) = (h.find("m"), h.find("accept"));
@@ -152,35 +150,32 @@ fn p2_3_sequential_terminal_queue_cancels_second_terminal_when_first_unmounts() 
         for submit_first in [true, false] {
             let reports = Rc::new(RefCell::new(Vec::new()));
             let log = Rc::clone(&reports);
-            let mut h = UiHarness::new(move || {
+            let mut h = harness(move || {
                 let show = LocalSignal::new(true);
                 let mask_log = Rc::clone(&log);
-                ThemeProvider::builder()
-                    .theme(Theme::LIGHT)
-                    .children(AnyView::new(Show::new(
-                        move || show.get(),
-                        move || {
-                            let (b_log, s_log) = (Rc::clone(&mask_log), Rc::clone(&mask_log));
-                            InputMask::builder()
-                                .test_id("m")
-                                .pattern(MaskPattern::parse("9999"))
-                                .default_value("123")
-                                .on_submit(move |t| {
-                                    s_log.borrow_mut().push(Submit(t));
-                                    if submit_first {
-                                        show.set(false);
-                                    }
-                                })
-                                .on_blur(move |()| {
-                                    b_log.borrow_mut().push(Blur);
-                                    if !submit_first {
-                                        show.set(false);
-                                    }
-                                })
-                                .build()
-                        },
-                    )))
-                    .build()
+                Show::new(
+                    move || show.get(),
+                    move || {
+                        let (b_log, s_log) = (Rc::clone(&mask_log), Rc::clone(&mask_log));
+                        InputMask::builder()
+                            .test_id("m")
+                            .pattern(MaskPattern::parse("9999"))
+                            .default_value("123")
+                            .on_submit(move |t| {
+                                s_log.borrow_mut().push(Submit(t));
+                                if submit_first {
+                                    show.set(false);
+                                }
+                            })
+                            .on_blur(move |()| {
+                                b_log.borrow_mut().push(Blur);
+                                if !submit_first {
+                                    show.set(false);
+                                }
+                            })
+                            .build()
+                    },
+                )
             });
             let id = h.find("m");
             if with_change {
@@ -242,29 +237,24 @@ fn p1_2_raw_stored_value_prop_accepts_fmt_sync_replay_and_clear_on_complete_reen
     let log = Rc::clone(&reports);
     let pat_out = Rc::new(Cell::new(None::<LocalSignal<MaskPattern>>));
     let pat_slot = Rc::clone(&pat_out);
-    let mut h = UiHarness::new(move || {
+    let mut h = harness(move || {
         let model = LocalSignal::new("415555".to_owned());
         let pattern = LocalSignal::new(MaskPattern::parse(r"\+1 (999) 999-9999"));
         pat_slot.set(Some(pattern));
         let (v_log, c_log) = (Rc::clone(&log), Rc::clone(&log));
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new(
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(Prop::Derived(Box::new(move || pattern.get())))
-                    .value(model)
-                    .on_raw_change(move |raw: String| {
-                        if raw.len() == 10 {
-                            pattern.set(MaskPattern::parse("999-999-9999"));
-                        }
-                        model.set(raw);
-                    })
-                    .on_change(|_: String| {})
-                    .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
-                    .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
-                    .build(),
-            ))
+        InputMask::builder()
+            .test_id("m")
+            .pattern(Prop::Derived(Box::new(move || pattern.get())))
+            .value(model)
+            .on_raw_change(move |raw: String| {
+                if raw.len() == 10 {
+                    pattern.set(MaskPattern::parse("999-999-9999"));
+                }
+                model.set(raw);
+            })
+            .on_change(|_: String| {})
+            .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+            .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
             .build()
     });
     let pattern = pat_out.get().expect("pattern");
@@ -290,26 +280,21 @@ fn p1_2_raw_stored_value_prop_accepts_fmt_sync_replay_and_clear_on_complete_reen
     // Repro B: ClearOnComplete re-entry with raw-stored .value(model).
     let reports2 = Rc::new(RefCell::new(Vec::new()));
     let log2 = Rc::clone(&reports2);
-    let mut h2 = UiHarness::new(move || {
+    let mut h2 = harness(move || {
         let model = LocalSignal::new(String::new());
         let handle = InputMaskHandle::new(MaskPattern::parse(r"\+1 (999) 999-9999"));
         let (v_log, c_log) = (Rc::clone(&log2), Rc::clone(&log2));
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new(
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(MaskPattern::parse(r"\+1 (999) 999-9999"))
-                    .handle(Some(handle))
-                    .value(model)
-                    .on_raw_change(move |raw: String| model.set(raw))
-                    .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
-                    .on_complete(move |t| {
-                        c_log.borrow_mut().push(Complete(t));
-                        let _ = handle.set_value("");
-                    })
-                    .build(),
-            ))
+        InputMask::builder()
+            .test_id("m")
+            .pattern(MaskPattern::parse(r"\+1 (999) 999-9999"))
+            .handle(Some(handle))
+            .value(model)
+            .on_raw_change(move |raw: String| model.set(raw))
+            .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+            .on_complete(move |t| {
+                c_log.borrow_mut().push(Complete(t));
+                let _ = handle.set_value("");
+            })
             .build()
     });
     for round in 0..2 {
@@ -331,7 +316,7 @@ fn p1_3_same_flush_accepted_write_before_refused_replay_or_second_change_preserv
     let log = Rc::clone(&reports);
     let out = Rc::new(Cell::new(None));
     let slot = Rc::clone(&out);
-    let mut h = UiHarness::new(move || {
+    let mut h = harness(move || {
         let model = LocalSignal::new("37".to_owned());
         let candidate = LocalSignal::new(String::new());
         slot.set(Some((model, candidate)));
@@ -343,24 +328,19 @@ fn p1_3_same_flush_accepted_write_before_refused_replay_or_second_change_preserv
             }
         }));
         let (v_log, c_log) = (Rc::clone(&log), Rc::clone(&log));
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new(
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(pattern)
-                    .raw_value(model)
-                    .on_raw_change(move |t: String| {
-                        if t.len() <= 15 {
-                            model.set(t);
-                        } else {
-                            candidate.set(t);
-                        }
-                    })
-                    .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
-                    .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
-                    .build(),
-            ))
+        InputMask::builder()
+            .test_id("m")
+            .pattern(pattern)
+            .raw_value(model)
+            .on_raw_change(move |t: String| {
+                if t.len() <= 15 {
+                    model.set(t);
+                } else {
+                    candidate.set(t);
+                }
+            })
+            .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+            .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
             .build()
     });
     let (model, candidate) = out.get().expect("mounted");
@@ -389,26 +369,21 @@ fn p1_3_same_flush_accepted_write_before_refused_replay_or_second_change_preserv
     let log2 = Rc::clone(&reports2);
     let out2 = Rc::new(Cell::new(None));
     let slot2 = Rc::clone(&out2);
-    let mut h2 = UiHarness::new(move || {
+    let mut h2 = harness(move || {
         let model = LocalSignal::new(String::new());
         slot2.set(Some(model));
         let (v_log, c_log) = (Rc::clone(&log2), Rc::clone(&log2));
-        ThemeProvider::builder()
-            .theme(Theme::LIGHT)
-            .children(AnyView::new(
-                InputMask::builder()
-                    .test_id("m")
-                    .pattern(MaskPattern::parse("9999"))
-                    .raw_value(model)
-                    .on_raw_change(move |t: String| {
-                        if t.len() <= 3 {
-                            model.set(t);
-                        }
-                    })
-                    .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
-                    .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
-                    .build(),
-            ))
+        InputMask::builder()
+            .test_id("m")
+            .pattern(MaskPattern::parse("9999"))
+            .raw_value(model)
+            .on_raw_change(move |t: String| {
+                if t.len() <= 3 {
+                    model.set(t);
+                }
+            })
+            .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+            .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
             .build()
     });
     let model2 = out2.get().expect("mounted2");
@@ -432,24 +407,19 @@ fn p2_1_disjoint_value_binding_matches_after_earlier_answer_or_noop_invalid_key(
         let log = Rc::clone(&reports);
         let out = Rc::new(Cell::new(None));
         let slot = Rc::clone(&out);
-        let mut h = UiHarness::new(move || {
+        let mut h = harness(move || {
             let model = LocalSignal::new(String::new());
             let candidate = LocalSignal::new(String::new());
             let pattern = LocalSignal::new(MaskPattern::parse("aa-aa"));
             slot.set(Some((model, candidate, pattern)));
             let (v_log, c_log) = (Rc::clone(&log), Rc::clone(&log));
-            ThemeProvider::builder()
-                .theme(Theme::LIGHT)
-                .children(AnyView::new(
-                    InputMask::builder()
-                        .test_id("m")
-                        .pattern(Prop::Derived(Box::new(move || pattern.get())))
-                        .value(model)
-                        .on_change(move |t: String| candidate.set(t))
-                        .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
-                        .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
-                        .build(),
-                ))
+            InputMask::builder()
+                .test_id("m")
+                .pattern(Prop::Derived(Box::new(move || pattern.get())))
+                .value(model)
+                .on_change(move |t: String| candidate.set(t))
+                .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+                .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
                 .build()
         });
         let (model, candidate, pattern) = out.get().expect("mounted");
@@ -536,13 +506,14 @@ fn p2_2_external_handle_write_while_ime_pending_cancels_pending_answer() {
 }
 
 #[test]
-fn p2_4_derived_binding_sync_rejection_cancels_pending_proposal_like_direct_signal() {
+fn p2_4_direct_signal_reassertion_cancels_pending_while_derived_memo_deduplicates_equal_outputs() {
+    // Direct signal handles propagate same-value sync rejections (`model.set("123")`).
     for raw in [true, false] {
         let reports = Rc::new(RefCell::new(Vec::new()));
         let log = Rc::clone(&reports);
         let out = Rc::new(Cell::new(None));
         let slot = Rc::clone(&out);
-        let mut h = UiHarness::new(move || {
+        let mut h = harness(move || {
             let model = LocalSignal::new("123".to_owned());
             slot.set(Some(model));
             let (v_log, c_log) = (Rc::clone(&log), Rc::clone(&log));
@@ -551,35 +522,59 @@ fn p2_4_derived_binding_sync_rejection_cancels_pending_proposal_like_direct_sign
                 .pattern(MaskPattern::parse("9999"))
                 .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
                 .on_complete(move |t| c_log.borrow_mut().push(Complete(t)));
-            let input = if raw {
-                mask.raw_value(move || model.get())
-                    .on_raw_change(move |_: String| model.set("123".into()))
-                    .build()
+            if raw {
+                AnyView::new(
+                    mask.raw_value(model)
+                        .on_raw_change(move |_: String| model.set("123".into()))
+                        .build(),
+                )
             } else {
-                mask.value(move || model.get())
-                    .on_change(move |_: String| model.set("123".into()))
-                    .build()
-            };
-            ThemeProvider::builder()
-                .theme(Theme::LIGHT)
-                .children(AnyView::new(input))
-                .build()
+                AnyView::new(
+                    mask.value(model)
+                        .on_change(move |_: String| model.set("123".into()))
+                        .build(),
+                )
+            }
         });
         let model = out.get().expect("mounted");
         h.change_text_with_selection("m", "1234", TextSelection::collapsed(4));
         assert_eq!(field(&h).0, "123", "raw={raw}");
         assert!(reports.borrow().is_empty(), "raw={raw}");
 
-        // Tick 2 programmatic fill after explicit sync rejection must stay silent.
         h.surface.in_root_scope(|| model.set("1234".into()));
         h.render();
         assert_eq!(field(&h).0, "1234", "raw={raw}");
         assert!(
             reports.borrow().is_empty(),
-            "derived binding sync rejection must cancel pending proposal (raw={raw}): {:?}",
+            "direct signal sync rejection must cancel pending proposal (raw={raw}): {:?}",
             reports.borrow()
         );
     }
+
+    // Derived closures wrap in Memo so equal outputs do not invalidate pending edits.
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&reports);
+    let out = Rc::new(Cell::new(None));
+    let slot = Rc::clone(&out);
+    let mut h = harness(move || {
+        let model = LocalSignal::new("123".to_owned());
+        slot.set(Some(model));
+        let (v_log, c_log) = (Rc::clone(&log), Rc::clone(&log));
+        InputMask::builder()
+            .test_id("m")
+            .pattern(MaskPattern::parse("9999"))
+            .raw_value(move || model.get())
+            .on_raw_change(move |_: String| model.set("123".into()))
+            .on_validation_change(move |s| v_log.borrow_mut().push(Validation(s)))
+            .on_complete(move |t| c_log.borrow_mut().push(Complete(t)))
+            .build()
+    });
+    let model = out.get().expect("mounted");
+    h.change_text_with_selection("m", "1234", TextSelection::collapsed(4));
+    assert!(reports.borrow().is_empty());
+    h.surface.in_root_scope(|| model.set("1234".into()));
+    h.render();
+    assert_eq!(*reports.borrow(), [DONE, Complete("1234".into())]);
 }
 
 #[test]

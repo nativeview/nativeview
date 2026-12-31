@@ -19,12 +19,30 @@ pub struct MaskBinding {
 }
 
 impl MaskBinding {
-    /// Returns the underlying text prop and whether unchanged derived reads should be
-    /// deduplicated outside an active edit flush or held IME write.
-    pub fn mount(self) -> (OptTextProp, bool) {
-        let is_derived = matches!(self.text, OptTextProp::Derived(_)) && !self.shared;
-        (self.text, is_derived)
+    /// Wraps derived projections in a [`Memo`] so unrelated upstream mutations with equal output
+    /// never invalidate pending edits or `user_owned`; direct signal handles (`LocalSignal`,
+    /// `SharedSignal`, `FieldSignal`, `Signal<FlatStr>`) stay unwrapped so explicit same-value
+    /// reassertions propagate to reconciliation.
+    pub fn mount(self) -> OptTextProp {
+        match self.text {
+            OptTextProp::Derived(read) if !self.shared => OptTextProp::MemoOptCow(Memo::new(read)),
+            other => other,
+        }
     }
+}
+
+/// Returns `true` when `prop` is backed by a [`Memo`] whose equal outputs are deduplicated
+/// across unrelated upstream mutations.
+pub fn is_memo_prop(prop: &OptTextProp) -> bool {
+    matches!(
+        prop,
+        OptTextProp::MemoString(_)
+            | OptTextProp::MemoOptString(_)
+            | OptTextProp::MemoCow(_)
+            | OptTextProp::MemoOptCow(_)
+            | OptTextProp::MemoStaticStr(_)
+            | OptTextProp::MemoOptStaticStr(_)
+    )
 }
 
 // Keep conversion, subscription and ownership in IntoOptTextProp.
