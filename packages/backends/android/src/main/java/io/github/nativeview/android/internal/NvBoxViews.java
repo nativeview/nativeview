@@ -65,24 +65,40 @@ public final class NvBoxViews {
         default void setDragCallbacks(DragCallbacks callbacks) {}
         void cancelUserScrollSettle();
         void notifyUserScrollChanged();
-        default boolean isUserScrollActive() { return false; }
+        boolean isUserScrollActive();
+        /** Shows offset {@code (x, y)} px. A fling goes on from there. */
+        void moveTo(int x, int y);
+        void stopFling();
+    }
+
+    /** The scroller itself, and the one in it if a container scrolls along both axes. */
+    private static ScrollSettleTarget scroller(View view, boolean isInner) {
+        final View at = !isInner ? view
+                : view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0 ? ((ViewGroup) view).getChildAt(0) : null;
+        return at instanceof ScrollSettleTarget ? (ScrollSettleTarget) at : null;
     }
 
     public static boolean isUserScrollActive(View view) {
-        if (view instanceof ScrollSettleTarget && ((ScrollSettleTarget) view).isUserScrollActive()) return true;
-        if (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) {
-            final View child = ((ViewGroup) view).getChildAt(0);
-            if (child instanceof ScrollSettleTarget && ((ScrollSettleTarget) child).isUserScrollActive()) return true;
-        }
-        return false;
+        final ScrollSettleTarget outer = scroller(view, false), inner = scroller(view, true);
+        return (outer != null && outer.isUserScrollActive()) || (inner != null && inner.isUserScrollActive());
     }
 
-    public static void cancelScrollSettle(View view) {
-        if (view instanceof ScrollSettleTarget) ((ScrollSettleTarget) view).cancelUserScrollSettle();
-        if (view instanceof ViewGroup && ((ViewGroup) view).getChildCount() > 0) {
-            final View child = ((ViewGroup) view).getChildAt(0);
-            if (child instanceof ScrollSettleTarget) ((ScrollSettleTarget) child).cancelUserScrollSettle();
-        }
+    /** Ends what people did, because the app asked for another place: a fling goes no further, and nothing snaps after it. */
+    public static void endUserScroll(View view) {
+        end(scroller(view, false));
+        end(scroller(view, true));
+    }
+
+    private static void end(ScrollSettleTarget scroller) {
+        if (scroller == null) return;
+        scroller.cancelUserScrollSettle();
+        scroller.stopFling();
+    }
+
+    /** Shows offset {@code (x, y)} px of {@code view}. */
+    public static void moveTo(View view, int x, int y) {
+        final ScrollSettleTarget scroller = scroller(view, false);
+        if (scroller != null) scroller.moveTo(x, y); else view.scrollTo(x, y);
     }
 
     /** {@code Visual::clip_path} ({@code nv.res.box_shape}) paint clip and hit-test of one view. */

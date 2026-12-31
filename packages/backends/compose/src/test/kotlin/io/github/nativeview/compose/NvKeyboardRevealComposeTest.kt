@@ -10,6 +10,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
+import kotlinx.coroutines.MainScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -68,8 +69,10 @@ class NvKeyboardRevealComposeTest {
         scrollsH = false,
         scrollsV = true,
         isRtl = false,
+        density = 1f,
         fallbackXPx = 0f,
         fallbackYPx = initialPx.toFloat(),
+        scope = MainScope(),
     )
 
     private fun buildStickyScene(frameId: Long, insetTopDp: Float, blockHeightDp: Float): PackedSceneBuilder {

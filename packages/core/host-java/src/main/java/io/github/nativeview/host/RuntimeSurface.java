@@ -451,11 +451,11 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     }
 
     /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame} / {@code render}. */
-    @Override
-    public int scrollTo(int nodeId, float x, float y) {
-        if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        return buffers.scrollTo(handle, inFrame || rendering, nodeId, x, y);
+    @Override public int scrollTo(int nodeId, float x, float y) {
+        return handle == 0L ? NvRuntimeAbi.STATUS_INVALID_ARG : buffers.scrollTo(handle, inFrame || rendering, nodeId, x, y);
     }
+
+    @Override public boolean hasScrolledTo(int nodeId, float x, float y) { return buffers.hasScrolledTo(nodeId, x, y); }
 
     /**
      * Ticks the runtime and hands each changed frame to the consumer, then applies what the

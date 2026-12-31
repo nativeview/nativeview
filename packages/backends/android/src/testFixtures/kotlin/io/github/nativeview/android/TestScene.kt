@@ -97,9 +97,10 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
-    /** Runtime scroll offset of container [index] (call in ascending index order). */
+    /** Where the runtime has container [index], from now on (the first time in ascending index order). */
     fun scroll(index: Int, x: Float, y: Float): TestScene {
-        scrolls.add(Triple(index, x, y))
+        val at = scrolls.indexOfFirst { it.first == index }
+        if (at < 0) scrolls.add(Triple(index, x, y)) else scrolls[at] = Triple(index, x, y)
         return this
     }
 

@@ -41,6 +41,13 @@ public interface FrameHost extends EventSink {
     /** Tells the runtime that a native scroll has brought {@code nodeId} to {@code (x, y)}; a {@code STATUS_*} code. */
     int scrollTo(int nodeId, float x, float y);
 
+    /**
+     * Whether the runtime has {@code nodeId} at {@code (x, y)} because of the last {@link #scrollTo}. A frame with that place
+     * repeats what the view has told, and people can be further already: the view stays. Any other place is one that the
+     * runtime chose since, and the view goes there, whoever scrolls it.
+     */
+    default boolean hasScrolledTo(int nodeId, float x, float y) { return false; }
+
     /** {@code true} when {@link #sendEx} runs core raw-pointer resolution (native runtime). */
     default boolean handlesRawPointer() {
         return false;

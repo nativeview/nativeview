@@ -95,6 +95,7 @@ final class RuntimeSurfaceBackend implements SurfaceBackend {
     @Override public int setReducedMotion(boolean reduced) { return surface.setReducedMotion(reduced); }
     @Override public boolean dispatchesSynchronously() { return surface.dispatchesSynchronously(); }
     @Override public int scrollTo(int nodeId, float x, float y) { return surface.scrollTo(nodeId, x, y); }
+    @Override public boolean hasScrolledTo(int nodeId, float x, float y) { return surface.hasScrolledTo(nodeId, x, y); }
     @Override public long pressHit(float x, float y) { return surface.pressHit(x, y); }
     @Override public int focusTraverse(int cur, int dir, int flags, int[] outTarget, int[] outFlags) { return surface.focusTraverse(cur, dir, flags, outTarget, outFlags); }
     @Override public ByteBuffer resource(int id) { return surface.resource(id); }

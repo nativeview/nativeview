@@ -160,6 +160,9 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
     /** A native scroll has brought [nodeId] to `(xDp, yDp)` ([FrameHost.scrollTo]). */
     fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int
 
+    /** Whether a frame that has [nodeId] at `(xDp, yDp)` only repeats the last [scrollTo] ([FrameHost.hasScrolledTo]). */
+    fun hasScrolledTo(nodeId: Int, xDp: Float, yDp: Float): Boolean = false
+
     /** What [read] finds in the scene that is on the screen, between two frames ([FrameHost.readScene]). */
     fun <T : Any> readScene(read: (SceneReader) -> T?): T? = null
 
@@ -316,6 +319,8 @@ class NativeRuntimeHost(
     override fun setReducedMotion(reduced: Boolean): Int = surface.setReducedMotion(reduced)
 
     override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = surface.scrollTo(nodeId, xDp, yDp)
+
+    override fun hasScrolledTo(nodeId: Int, xDp: Float, yDp: Float): Boolean = surface.hasScrolledTo(nodeId, xDp, yDp)
 
     override fun <T : Any> readScene(read: (SceneReader) -> T?): T? = surface.readScene { read(it) }
 

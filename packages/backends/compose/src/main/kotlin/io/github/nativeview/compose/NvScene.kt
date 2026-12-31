@@ -1,6 +1,5 @@
 package io.github.nativeview.compose
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.MutableState
@@ -25,7 +24,6 @@ import io.github.nativeview.host.generated.NvMaskImageView
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import java.nio.ByteBuffer
-import kotlin.math.roundToInt
 
 /** How a node is realized, from the tables it carries (shared with every Java / Kotlin host). */
 typealias NvNodeKind = SceneSemantics.Kind
@@ -322,30 +320,6 @@ internal class IntObjectSparseMap<V : Any>(initialCapacity: Int = 8) {
     }
 }
 
-/** Live Compose scroll viewport reader registered by [NvScrollContainer] for zero-alloc hit-testing & sticky. */
-internal class NvLiveScrollState(
-    val across: ScrollState,
-    val down: ScrollState,
-    var scrollsH: Boolean,
-    var scrollsV: Boolean,
-    var isRtl: Boolean,
-    var fallbackXPx: Float,
-    var fallbackYPx: Float,
-) {
-    /** Direction-aware core horizontal scroll offset in px (`[-max, 0]` for RTL, `[0, max]` for LTR). */
-    fun xPx(): Float =
-        if (!scrollsH) fallbackXPx
-        else if (isRtl) (across.value - across.maxValue).toFloat()
-        else across.value.toFloat()
-
-    fun yPx(): Float = if (scrollsV) down.value.toFloat() else fallbackYPx
-
-    /** Converts a core horizontal scroll target (dp) to Compose's physical `[0, across.maxValue]` px. */
-    fun toPhysicalXPx(coreXDp: Float, density: Float): Int =
-        if (isRtl) (across.maxValue + (coreXDp * density).roundToInt()).coerceIn(0, across.maxValue)
-        else (coreXDp * density).roundToInt().coerceIn(0, across.maxValue)
-}
-
 /**
  * Composition state of one runtime surface, updated in place by [NvSceneCapture] in O(changed).
  *
@@ -356,7 +330,7 @@ internal class NvLiveScrollState(
  * rewritten resources, and the set of containers with a published scroll offset.
  */
 @Stable
-class NvSceneState {
+class NvSceneState(private val host: NvRuntimeHost? = null) {
     /** Last applied frame (`0`: none yet, the next frame reconciles everything). Not observable. */
     var frameId: Long = 0L
         private set
@@ -440,6 +414,8 @@ class NvSceneState {
         if (old?.usesCanvasMatrix() == true) canvasMatrixNodeCount--
         if (n.usesCanvasMatrix()) canvasMatrixNodeCount++
         if (slot == null) slots.put(n.id, mutableStateOf(n)) else slot.value = n
+        val request = n.requestedScrollSeq
+        if (old != null && request != 0 && request != old.requestedScrollSeq) liveScrollStates.get(n.id)?.endFling()
         rebindResources(old, n, n.id)
     }
 
@@ -506,16 +482,19 @@ class NvSceneState {
         for (k in 0 until s.scrollCount()) {
             val id = s.scrollNodeId(k)
             now.add(id)
-            val n = this[id] ?: continue
-            val offset = NvScrollOffset(s.scrollX(id), s.scrollY(id))
-            if (n.scrollOffset != offset) put(n.copy(scrollOffset = offset))
+            applyScrollOffset(id, s.scrollX(id), s.scrollY(id))
         }
-        for (id in scrolled) {
-            if (id in now) continue
-            val n = this[id] ?: continue
-            if (n.scrollOffset != NvScrollOffset.ZERO) put(n.copy(scrollOffset = NvScrollOffset.ZERO))
-        }
+        for (id in scrolled) if (id !in now) applyScrollOffset(id, 0f, 0f)
         scrolled = now
+    }
+
+    /** The runtime has container [id] at ([x], [y]). It goes there, unless the frame only repeats what people did. */
+    private fun applyScrollOffset(id: Int, x: Float, y: Float) {
+        val n = this[id] ?: return
+        if (n.scrollOffset.x != x || n.scrollOffset.y != y) put(n.copy(scrollOffset = NvScrollOffset(x, y)))
+        val live = liveScrollStates.get(id) ?: return
+        if (live.isMoving && host?.hasScrolledTo(id, x, y) == true) return
+        live.moveTo(x, y)
     }
 
     private fun rebindResources(old: NvNode?, next: NvNode?, id: Int) {

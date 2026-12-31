@@ -38,27 +38,10 @@ public final class NvViewNode {
     public float dragStartScrollX;
     public float dragStartScrollY;
     public boolean flingSnapped;
-    public float userScrollMinX;
-    public float userScrollMaxX;
-    public float userScrollMinY;
-    public float userScrollMaxY;
-    public boolean hasUserScrollRange;
     public int keyboardDismissMode;
     public boolean wantsScrollSnap;
     public boolean wantsScrollPrepare;
     public int lastRequestedSeq;
-
-    /** People have scrolled to {@code (x, y)}, and an answer to a step on the way there comes too late. */
-    public void scrolledTo(float x, float y) {
-        final boolean isFirst = !hasUserScrollRange;
-        hasUserScrollRange = true;
-        userScrollMinX = Math.min(isFirst ? scrollX : userScrollMinX, x);
-        userScrollMaxX = Math.max(isFirst ? scrollX : userScrollMaxX, x);
-        userScrollMinY = Math.min(isFirst ? scrollY : userScrollMinY, y);
-        userScrollMaxY = Math.max(isFirst ? scrollY : userScrollMaxY, y);
-        scrollX = x;
-        scrollY = y;
-    }
 
     public boolean hasScrollSnap() {
         return scrollPaging || scrollSnapAxis != NvTables.Values.ScrollSnapAxis.NONE;

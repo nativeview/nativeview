@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.calculateTargetValue
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.rememberSplineBasedDecay
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableDefaults
@@ -21,10 +20,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.MutableIntState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
@@ -46,7 +44,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 @Composable
 internal fun NvScrollContainer(
@@ -64,16 +61,22 @@ internal fun NvScrollContainer(
     val contentH = node.scrollContentHeight
     val densityObj = LocalDensity.current
     val density = densityObj.density
-    val liveScroll = remember(node.id, across, down) {
-        NvLiveScrollState(across, down, node.scrollsHorizontally, node.scrollsVertically, node.box.isRtl, node.scrollOffset.x * density, node.scrollOffset.y * density)
+    val scope = rememberCoroutineScope()
+    val liveScroll = remember(node.id, across, down, scope) {
+        NvLiveScrollState(
+            across, down, node.scrollsHorizontally, node.scrollsVertically, node.box.isRtl,
+            density, node.scrollOffset.x * density, node.scrollOffset.y * density, scope,
+        )
     }
     liveScroll.scrollsH = node.scrollsHorizontally
     liveScroll.scrollsV = node.scrollsVertically
     liveScroll.isRtl = node.box.isRtl
+    liveScroll.density = density
     liveScroll.fallbackXPx = node.scrollOffset.x * density
     liveScroll.fallbackYPx = node.scrollOffset.y * density
     DisposableEffect(scene, node.id, liveScroll) {
         scene.liveScrollStates.put(node.id, liveScroll)
+        scene[node.id]?.scrollOffset?.let { liveScroll.moveTo(it.x, it.y) }
         onDispose {
             if (scene.liveScrollStates.get(node.id) === liveScroll) scene.liveScrollStates.remove(node.id)
         }
@@ -81,38 +84,10 @@ internal fun NvScrollContainer(
     val content by rememberUpdatedState(floatArrayOf(contentW, contentH))
     val latestNode by rememberUpdatedState(node)
     val latestDisabled by rememberUpdatedState(disabled)
-    val reported = remember { FloatArray(2) }
-    // Where `scroll-snap-stop` counts from: the offset a gesture starts at, then the item its fling goes to.
-    val gestureOrigin = remember { FloatArray(2) }
-    val programmaticDepth = remember { mutableIntStateOf(0) }
-    val programmaticGen = remember { mutableIntStateOf(0) }
-    LaunchedEffect(node.id, node.scrollAxes, density) {
-        trackScroll(liveScroll, across, down, node, controller, density, reported, gestureOrigin, programmaticDepth, programmaticGen, { latestNode }, { latestDisabled }) { content }
+    LaunchedEffect(liveScroll, node.scrollAxes, node.box.isRtl, density) {
+        trackScroll(liveScroll, controller, { latestNode }, { latestDisabled }) { content }
     }
     val target = node.scrollOffset
-    val lastSeq = remember(node.id) { intArrayOf(node.requestedScrollSeq) }
-    LaunchedEffect(node.id, node.scrollAxes, target, node.requestedScrollSeq, density, across.maxValue, down.maxValue, node.box.isRtl) {
-        val seek = node.requestedScrollSeq != 0 && node.requestedScrollSeq != lastSeq[0]
-        lastSeq[0] = node.requestedScrollSeq
-        if (seek) {
-            programmaticGen.intValue++
-        }
-        suspend fun sync(s: ScrollState, i: Int, dest: Float, rtlX: Boolean = false) {
-            if (seek || !s.isScrollInProgress) {
-                reported[i] = dest
-                val px = if (rtlX) liveScroll.toPhysicalXPx(dest, density) else (dest * density).roundToInt()
-                if (s.value != px) {
-                    programmaticGen.intValue++
-                    programmaticDepth.intValue++
-                    try { s.scrollTo(px) } finally { programmaticDepth.intValue-- }
-                }
-            } else if (abs(dest - reported[i]) > 0.5f) {
-                reported[i] += s.dispatchRawDelta((dest - reported[i]) * density) / density
-            }
-        }
-        if (node.scrollsHorizontally) sync(across, 0, target.x, rtlX = node.box.isRtl)
-        if (node.scrollsVertically) sync(down, 1, target.y)
-    }
     val containX = node.scrollsHorizontally && node.overscrollBehaviorX != NvTables.Values.OverscrollBehavior.AUTO
     val containY = node.scrollsVertically && node.overscrollBehaviorY != NvTables.Values.OverscrollBehavior.AUTO
     val latestContainX by rememberUpdatedState(containX)
@@ -124,11 +99,11 @@ internal fun NvScrollContainer(
     }
     val prepareScratch = remember { FloatArray(4) }
     var scroller = if (node.scrollsHorizontally || node.scrollsVertically) {
-        base.nestedScroll(remember(across, down, controller, density, hostView, interactiveIme) {
+        base.nestedScroll(remember(liveScroll, controller, hostView, interactiveIme) {
             object : NestedScrollConnection {
                 override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                     val cur = latestNode
-                    if (source == NestedScrollSource.UserInput && programmaticDepth.intValue == 0 && !latestDisabled) {
+                    if (source == NestedScrollSource.UserInput && !latestDisabled) {
                         when (cur.keyboardDismissMode) {
                             NvTables.Values.KeyboardDismissMode.ON_DRAG -> {
                                 if (available.x != 0f || available.y != 0f) {
@@ -146,17 +121,7 @@ internal fun NvScrollContainer(
                 }
 
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                    val cur = latestNode
-                    if (programmaticDepth.intValue == 0 && !latestDisabled && (consumed.x != 0f || consumed.y != 0f)) {
-                        val x = if (cur.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
-                        val y = if (cur.scrollsVertically) liveScroll.yPx() / density else reported[1]
-                        if (x != reported[0] || y != reported[1]) {
-                            reported[0] = x
-                            reported[1] = y
-                            val (w, h) = content
-                            controller.scrolled(cur.id, x, y, w, h)
-                        }
-                    }
+                    if (liveScroll.takeStep()) controller.scrolled(node.id, liveScroll, content)
                     return Offset(
                         if (latestContainX) available.x else 0f,
                         if (latestContainY) available.y else 0f,
@@ -183,18 +148,16 @@ internal fun NvScrollContainer(
     val defaultFling = if (node.scrollsVertically || node.scrollsHorizontally) ScrollableDefaults.flingBehavior() else null
     val splineDecay = if (node.scrollsVertically || node.scrollsHorizontally) rememberSplineBasedDecay<Float>() else null
     val vFling = if (node.scrollsVertically && defaultFling != null && splineDecay != null) {
-        remember(defaultFling, splineDecay, liveScroll, across, down, controller, density) {
+        remember(defaultFling, splineDecay, liveScroll, controller) {
             prepareFlingBehavior(
-                defaultFling, splineDecay, vertical = true, liveScroll, across, down, controller, density,
-                programmaticDepth, prepareScratch, gestureOrigin, { latestNode }, { latestDisabled },
+                defaultFling, splineDecay, vertical = true, liveScroll, controller, prepareScratch, { latestNode }, { latestDisabled },
             ) { content }
         }
     } else null
     val hFling = if (node.scrollsHorizontally && defaultFling != null && splineDecay != null) {
-        remember(defaultFling, splineDecay, liveScroll, across, down, controller, density) {
+        remember(defaultFling, splineDecay, liveScroll, controller) {
             prepareFlingBehavior(
-                defaultFling, splineDecay, vertical = false, liveScroll, across, down, controller, density,
-                programmaticDepth, prepareScratch, gestureOrigin, { latestNode }, { latestDisabled },
+                defaultFling, splineDecay, vertical = false, liveScroll, controller, prepareScratch, { latestNode }, { latestDisabled },
             ) { content }
         }
     } else null
@@ -229,20 +192,21 @@ internal fun NvScrollContainer(
     }
 }
 
-private data class ScrollSample(val ax: Int, val ay: Int, val scrolling: Boolean, val inProg: Boolean, val progGen: Int)
+private data class ScrollSample(
+    val across: Int, val down: Int, val endAcross: Int, val endDown: Int, val isMoving: Boolean, val request: Int,
+)
+
+/** Tells the runtime and the app where people have brought the container to. */
+private fun NvSurfaceController.scrolled(id: Int, at: NvLiveScrollState, content: FloatArray) =
+    scrolled(id, at.placeX, at.placeY, content[0], content[1])
 
 private fun prepareFlingBehavior(
     delegate: FlingBehavior,
     decay: DecayAnimationSpec<Float>,
     vertical: Boolean,
     liveScroll: NvLiveScrollState,
-    across: ScrollState,
-    down: ScrollState,
     controller: NvSurfaceController,
-    density: Float,
-    programmaticDepth: MutableIntState,
     prepareScratch: FloatArray,
-    gestureOrigin: FloatArray,
     latestNode: () -> NvNode,
     latestDisabled: () -> Boolean,
     content: () -> FloatArray,
@@ -250,9 +214,11 @@ private fun prepareFlingBehavior(
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         val cur = latestNode()
         val (cw, ch) = content()
+        val density = liveScroll.density
+        val state = if (vertical) liveScroll.down else liveScroll.across
         val ox = if (cur.scrollsHorizontally) liveScroll.xPx() / density else 0f
         val oy = if (cur.scrollsVertically) liveScroll.yPx() / density else 0f
-        if (programmaticDepth.intValue == 0 && !latestDisabled() && cur.wantsScrollPrepare && abs(initialVelocity) > 1f) {
+        if (!latestDisabled() && cur.wantsScrollPrepare && abs(initialVelocity) > 1f) {
             val velDp = initialVelocity / density
             if (SceneSemantics.scrollPrepareRect(
                     ox, oy, cur.width, cur.height, cw, ch,
@@ -270,15 +236,15 @@ private fun prepareFlingBehavior(
                 )
             }
         }
-        val cfg = if (programmaticDepth.intValue == 0 && !latestDisabled()) controller.snapConfig(cur) else null
+        val cfg = if (!latestDisabled()) controller.snapConfig(cur) else null
         if (cfg != null && (if (vertical) cfg.snapsY() else cfg.snapsX())) {
             val vp = if (vertical) cur.height else cur.width
             val maxDp = maxOf(0f, (if (vertical) ch else cw) - vp)
             if (vp > 0f && maxDp > 0.5f) {
                 val rtlX = !vertical && cur.box.isRtl
-                val curPx = if (vertical) down.value.toFloat() else across.value.toFloat()
+                val curPx = state.value.toFloat()
                 val projectedPx = decay.calculateTargetValue(curPx, initialVelocity)
-                val maxPx = if (vertical) down.maxValue.toFloat() else across.maxValue.toFloat()
+                val maxPx = state.maxValue.toFloat()
                 val curDp = if (rtlX) (curPx - maxPx) / density else curPx / density
                 val projDp = if (rtlX) (projectedPx - maxPx) / density else projectedPx / density
                 val res = ScrollSnap.resolveAxis(
@@ -286,8 +252,8 @@ private fun prepareFlingBehavior(
                     vp, if (rtlX) -maxDp else 0f, if (rtlX) 0f else maxDp, false,
                 )
                 if (res != null) {
-                    gestureOrigin[if (vertical) 1 else 0] = res.offset
-                    val targetPx = if (rtlX) liveScroll.toPhysicalXPx(res.offset, density).toFloat() else res.offset * density
+                    if (vertical) liveScroll.originY = res.offset else liveScroll.originX = res.offset
+                    val targetPx = if (rtlX) liveScroll.toPhysicalXPx(res.offset).toFloat() else res.offset * density
                     var prev = curPx
                     var remainingVel = initialVelocity
                     AnimationState(initialValue = curPx, initialVelocity = initialVelocity).animateTo(
@@ -308,117 +274,62 @@ private fun prepareFlingBehavior(
     }
 }
 
+/** Tells what people scroll without a nested scroll event, and snaps when they are done. */
 private suspend fun trackScroll(
     liveScroll: NvLiveScrollState,
-    across: ScrollState,
-    down: ScrollState,
-    node: NvNode,
     controller: NvSurfaceController,
-    density: Float,
-    reported: FloatArray,
-    gestureOrigin: FloatArray,
-    programmaticDepth: MutableIntState,
-    programmaticGen: MutableIntState,
     latestNode: () -> NvNode,
     latestDisabled: () -> Boolean,
     content: () -> FloatArray,
 ) = coroutineScope {
-    if (!node.scrollsHorizontally && !node.scrollsVertically) return@coroutineScope
-    var wasUserScrolling = false
-    var userStartSeq = latestNode().requestedScrollSeq
-    var lastProgGen = programmaticGen.intValue
-    var selfSnapGen = -1
+    if (!liveScroll.scrollsH && !liveScroll.scrollsV) return@coroutineScope
+    var isGesture = false
+    var request = latestNode().requestedScrollSeq
     var settleJob: Job? = null
     snapshotFlow {
-        ScrollSample(
-            across.value,
-            down.value,
-            across.isScrollInProgress || down.isScrollInProgress,
-            programmaticDepth.intValue > 0,
-            programmaticGen.intValue,
-        )
-    }.collect { (_, ay, scrolling, inProg, progGen) ->
-        val x = if (node.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
-        val y = if (node.scrollsVertically) ay / density else reported[1]
-        if (inProg || progGen != lastProgGen) {
-            lastProgGen = progGen
-            reported[0] = x
-            reported[1] = y
-            if (progGen != selfSnapGen) {
-                settleJob?.cancel()
-                settleJob = null
-                wasUserScrolling = false
-            }
-            return@collect
-        }
-        val settled = wasUserScrolling && !scrolling
-        val user = scrolling || wasUserScrolling
-        if (scrolling) {
-            if (!wasUserScrolling) {
-                userStartSeq = latestNode().requestedScrollSeq
-                gestureOrigin[0] = reported[0]
-                gestureOrigin[1] = reported[1]
-            }
+        val (across, down) = liveScroll.across to liveScroll.down
+        ScrollSample(across.value, down.value, across.maxValue, down.maxValue, liveScroll.isMoving, latestNode().requestedScrollSeq)
+    }.collect { sample ->
+        if (sample.request != request) {
+            // The app has the last word: nothing snaps after it. A finger that still holds the container begins anew.
+            request = sample.request
+            isGesture = false
             settleJob?.cancel()
-            settleJob = null
-            wasUserScrolling = true
         }
-        val moved = x != reported[0] || y != reported[1]
-        reported[0] = x
-        reported[1] = y
-        val (w, h) = content()
-        if (user && moved) {
-            controller.scrolled(node.id, x, y, w, h)
+        if (sample.isMoving) {
+            if (!isGesture) liveScroll.beginGesture()
+            isGesture = true
+            settleJob?.cancel()
         }
-        if (settled) {
-            val genAtStart = lastProgGen
-            val seqAtStart = userStartSeq
+        if (liveScroll.takeStep()) controller.scrolled(latestNode().id, liveScroll, content())
+        if (isGesture && !sample.isMoving) {
             settleJob?.cancel()
             settleJob = launch {
                 withFrameNanos {}
                 withFrameNanos {}
-                if (across.isScrollInProgress || down.isScrollInProgress ||
-                    programmaticDepth.intValue > 0 || programmaticGen.intValue != genAtStart
-                ) return@launch
-                wasUserScrolling = false
+                if (liveScroll.isMoving) return@launch
+                isGesture = false
                 val cur = latestNode()
-                if (!cur.hasScrollSnap || latestDisabled() || cur.requestedScrollSeq != seqAtStart) return@launch
-                val curX = if (cur.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
-                val curY = if (cur.scrollsVertically) liveScroll.yPx() / density else reported[1]
+                if (!cur.hasScrollSnap || latestDisabled() || cur.requestedScrollSeq != request) return@launch
+                val curX = liveScroll.placeX
+                val curY = liveScroll.placeY
                 val (cw, ch) = content()
                 val cfg = controller.snapConfig(cur)
-                val (fromX, fromY) = gestureOrigin
                 val snap = ScrollSnap.resolve2D(
                     cfg, cur.scrollAxes, cur.scrollPaging,
-                    fromX, fromY, curX, curY, curX - fromX, curY - fromY,
+                    liveScroll.originX, liveScroll.originY, curX, curY, curX - liveScroll.originX, curY - liveScroll.originY,
                     cur.width, cur.height, cw, ch, false, cur.box.isRtl,
                 )
-                val snapX = snap.x
-                val snapY = snap.y
-                var expectedGen = genAtStart
-                if (abs(snapX - reported[0]) > 0.5f || abs(snapY - reported[1]) > 0.5f) {
-                    val nextSelf = programmaticGen.intValue + 1
-                    selfSnapGen = nextSelf
-                    expectedGen = nextSelf
-                    programmaticGen.intValue = nextSelf
-                    programmaticDepth.intValue++
-                    try {
-                        reported[0] = snapX
-                        reported[1] = snapY
-                        if (cur.scrollsHorizontally) across.scrollTo(liveScroll.toPhysicalXPx(snapX, density))
-                        if (cur.scrollsVertically) down.scrollTo((snapY * density).roundToInt())
-                    } finally {
-                        programmaticDepth.intValue--
-                    }
-                    controller.scrolled(cur.id, snapX, snapY, cw, ch)
+                if (abs(snap.x - curX) > 0.5f || abs(snap.y - curY) > 0.5f) {
+                    liveScroll.moveTo(snap.x, snap.y)
+                    controller.scrolled(cur.id, liveScroll, content())
                 }
                 val after = latestNode()
-                val activeSnap = after.scrollPaging || (cfg != null && snap.snapped())
-                if (activeSnap && after.wantsScrollSnap && !latestDisabled() &&
-                    after.requestedScrollSeq == seqAtStart &&
-                    programmaticDepth.intValue == 0 && programmaticGen.intValue == expectedGen
+                val isThere = abs(liveScroll.placeX - snap.x) <= 0.5f && abs(liveScroll.placeY - snap.y) <= 0.5f
+                if ((after.scrollPaging || (cfg != null && snap.snapped())) && after.wantsScrollSnap && !latestDisabled() &&
+                    after.requestedScrollSeq == request && isThere
                 ) {
-                    controller.scrollSnapped(after.id, snapX, snapY, cw, ch, snap.itemIndexPlusOne)
+                    controller.scrollSnapped(after.id, snap.x, snap.y, cw, ch, snap.itemIndexPlusOne)
                 }
             }
         }

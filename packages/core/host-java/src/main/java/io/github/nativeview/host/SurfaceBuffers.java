@@ -31,9 +31,10 @@ final class SurfaceBuffers {
     private long lastTickNanos;
     private boolean hasLastTick;
     private EventRingWriter ring;
-    private int[] deferredScrollIds = new int[4];
-    private float[] deferredScrollPlaces = new float[8];
-    private int deferredScrolls;
+    /** Where views have scrolled to during a frame. */
+    private final NodePoints deferredScrolls = new NodePoints();
+    /** What the runtime answered when views told it where they are. */
+    private final NodePoints scrolled = new NodePoints();
 
     SurfaceBuffers(int surfaceId) {
         this.ring = allocRing(RuntimeSurface.INITIAL_RING_BYTES, surfaceId);
@@ -184,30 +185,27 @@ final class SurfaceBuffers {
 
     /** Moves the runtime's {@code nodeId} to {@code (x, y)}, right after the frame if there is one: its last place counts. */
     int scrollTo(long handle, boolean inFrame, int nodeId, float x, float y) {
-        if (!inFrame) return scrollTo(handle, nodeId, x, y);
-        int at = 0;
-        while (at < deferredScrolls && deferredScrollIds[at] != nodeId) at++;
-        if (at == deferredScrollIds.length) {
-            deferredScrollIds = Arrays.copyOf(deferredScrollIds, at * 2);
-            deferredScrollPlaces = Arrays.copyOf(deferredScrollPlaces, at * 4);
+        if (inFrame) {
+            deferredScrolls.put(nodeId, x, y);
+            return NvRuntimeAbi.STATUS_OK;
         }
-        deferredScrollIds[at] = nodeId;
-        deferredScrollPlaces[at * 2] = x; deferredScrollPlaces[at * 2 + 1] = y;
-        deferredScrolls = Math.max(deferredScrolls, at + 1);
-        return NvRuntimeAbi.STATUS_OK;
+        final int status = NativeRuntime.scrollTo(handle, nodeId, x, y, scrollOut);
+        if (status == NvRuntimeAbi.STATUS_OK) scrolled.put(nodeId, scrollOut[0], scrollOut[1]);
+        return status;
     }
 
-    private int scrollTo(long handle, int nodeId, float x, float y) {
-        final int status = NativeRuntime.scrollBy(handle, nodeId, 0f, 0f, scrollOut);
-        if (status != NvRuntimeAbi.STATUS_OK) return status;
-        return NativeRuntime.scrollBy(handle, nodeId, x - scrollOut[0], y - scrollOut[1], scrollOut);
+    /** {@link FrameHost#hasScrolledTo}. The runtime has not heard yet of what was told during a frame. */
+    boolean hasScrolledTo(int nodeId, float x, float y) {
+        if (deferredScrolls.indexOf(nodeId) >= 0) return true;
+        final int at = scrolled.indexOf(nodeId);
+        return at >= 0 && scrolled.x(at) == x && scrolled.y(at) == y;
     }
 
     boolean replayDeferredScrolls(long handle) {
-        final boolean scrolled = deferredScrolls > 0;
-        for (int i = 0; i < deferredScrolls; i++) scrollTo(handle, deferredScrollIds[i], deferredScrollPlaces[i * 2], deferredScrollPlaces[i * 2 + 1]);
-        deferredScrolls = 0;
-        return scrolled;
+        final int count = deferredScrolls.count();
+        for (int i = 0; i < count; i++) scrollTo(handle, false, deferredScrolls.id(i), deferredScrolls.x(i), deferredScrolls.y(i));
+        deferredScrolls.clear();
+        return count > 0;
     }
 
     int acquireScene(long handle) {
@@ -225,7 +223,11 @@ final class SurfaceBuffers {
         return acq;
     }
 
-    void detachAndReleaseScene(long handle) { release(handle, reader); }
+    /** Ends a frame. What does not scroll any more in it has nothing left to repeat. */
+    void detachAndReleaseScene(long handle) {
+        for (int at = scrolled.count() - 1; at >= 0; at--) if (reader.scrollIndexOf(scrolled.id(at)) < 0) scrolled.removeAt(at);
+        release(handle, reader);
+    }
 
     <T> T readScene(long handle, Function<SceneReader, T> read) {
         if (acquireScene(handle) != NvRuntimeAbi.STATUS_OK) return null;

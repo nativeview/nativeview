@@ -81,14 +81,11 @@ final class NvScrollSync {
         return node;
     }
 
-    /**
-     * Runtime / app scroll positions (`scroll_offsets`, O(scrolled containers)): scroll-to and
-     * restore reach the views; a user scroll that the view has told is a no-op here.
-     */
-    void applyScrollOffsets(NvSceneRenderer r, SceneReader s) {
+    /** Brings every view to where the runtime has it (`scroll_offsets`, O(scrolled containers)). */
+    void applyScrollOffsets(NvSceneRenderer r, SceneReader s, FrameHost surface) {
         for (int k = scrolled.size() - 1; k >= 0; k--) {
             final NvViewNode n = scrolled.get(k);
-            if (s.scrollIndexOf(n.id) < 0) scrollTo(r, n, 0f, 0f);
+            if (s.scrollIndexOf(n.id) < 0) follow(r, surface, n, 0f, 0f);
         }
         scrolled.clear();
         for (int k = 0; k < s.scrollCount(); k++) {
@@ -96,18 +93,22 @@ final class NvScrollSync {
             if (n == null || n.kind != Kind.SCROLL) continue;
             final int idx = s.resolve(n.id);
             if (idx > 0) n.isRtl = s.facts().layoutDirectionAt(idx) == NvRuntimeAbi.LAYOUT_DIR_RTL;
-            scrollTo(r, n, s.scrollX(n.id), s.scrollY(n.id));
+            follow(r, surface, n, s.scrollX(n.id), s.scrollY(n.id));
             if (n.scrollX != 0f || n.scrollY != 0f) scrolled.add(n);
         }
         for (int k = 0; k < rtlReconcile.size(); k++) {
             final NvViewNode n = rtlReconcile.get(k);
-            if (r.node(n.id) != n || n.kind != Kind.SCROLL) continue;
-            final float lx = s.scrollIndexOf(n.id) >= 0 ? s.scrollX(n.id) : n.scrollX;
-            final float ly = s.scrollIndexOf(n.id) >= 0 ? s.scrollY(n.id) : n.scrollY;
-            scrollTo(r, n, lx, ly);
+            // Its place is the same, but counts from an end that has moved.
+            if (r.node(n.id) == n && n.kind == Kind.SCROLL) scrollTo(r, n, n.scrollX, n.scrollY);
         }
         rtlReconcile.clear();
         sticky.sync(r, s);
+    }
+
+    /** The runtime has {@code n} at {@code (x, y)}. The view goes there, unless the frame only repeats what people did. */
+    private void follow(NvSceneRenderer r, FrameHost surface, NvViewNode n, float x, float y) {
+        if (NvBoxViews.isUserScrollActive(n.view) && surface.hasScrolledTo(n.id, x, y)) return;
+        scrollTo(r, n, x, y);
     }
 
     /**
@@ -116,27 +117,13 @@ final class NvScrollSync {
      * instead; either way the scroll it causes is not user input.
      */
     private void scrollTo(NvSceneRenderer r, NvViewNode n, float x, float y) {
-        final float density = r.density();
-        final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, density);
-        if (changed && NvBoxViews.isUserScrollActive(n.view) && n.hasUserScrollRange) {
-            // Rust echoes the steps of our own scroll asynchronously; never let a stale echo inside
-            // the active gesture range cancel `NvScrollSettleHelper` or abort an in-flight
-            // `smoothScrollTo` / `OverScroller` animation.
-            final float eps = 2.0f;
-            if (x >= n.userScrollMinX - eps && x <= n.userScrollMaxX + eps
-                    && y >= n.userScrollMinY - eps && y <= n.userScrollMaxY + eps) {
-                return;
-            }
-        }
         n.scrollX = x;
         n.scrollY = y;
-        if (!changed) {
+        if (!NvViewStyle.scrollPositionDiffers(n, x, y, r.density())) {
             disarmPendingScroll(n);
             return;
         }
-        n.hasUserScrollRange = false;
         n.flingSnapped = false;
-        NvBoxViews.cancelScrollSettle(n.view);
         final View outer = n.view;
         final View across = NvViewStyle.horizontalScrollView(n);
         final boolean outerReady = outer.isLaidOut() && outerSizeMatches(outer);
@@ -178,11 +165,11 @@ final class NvScrollSync {
         final float density = r.density();
         final View outer = n.view;
         if (n.axes == NvTables.Values.ScrollAxes.BOTH) {
-            outer.scrollTo(0, NvViewStyle.px(n.scrollY, density));
+            NvBoxViews.moveTo(outer, 0, NvViewStyle.px(n.scrollY, density));
             final View inner = NvViewStyle.horizontalScrollView(n);
-            if (inner != null) inner.scrollTo(NvViewStyle.coreToNativeXPx(n, inner, n.scrollX, density), 0);
+            if (inner != null) NvBoxViews.moveTo(inner, NvViewStyle.coreToNativeXPx(n, inner, n.scrollX, density), 0);
         } else {
-            outer.scrollTo(NvViewStyle.coreToNativeXPx(n, outer, n.scrollX, density), NvViewStyle.px(n.scrollY, density));
+            NvBoxViews.moveTo(outer, NvViewStyle.coreToNativeXPx(n, outer, n.scrollX, density), NvViewStyle.px(n.scrollY, density));
         }
         sticky.onScroll(r, n.id, n.scrollX, n.scrollY);
     }
@@ -201,7 +188,8 @@ final class NvScrollSync {
             if (scroller instanceof NvBoxViews.ScrollSettleTarget) ((NvBoxViews.ScrollSettleTarget) scroller).notifyUserScrollChanged();
             final float cx = across != null ? NvViewStyle.nativeToCoreXDp(node, across, across.getScrollX(), density) : node.scrollX;
             final float cy = down != null ? down.getScrollY() / density : node.scrollY;
-            node.scrolledTo(cx, cy);
+            node.scrollX = cx;
+            node.scrollY = cy;
             sticky.onScroll(r, node.id, cx, cy);
             surface.scrollTo(node.id, cx, cy);
             surface.send(ev -> ev.scroll(node.id, NvSceneRenderer.now(), cx, cy,
@@ -304,7 +292,6 @@ final class NvScrollSync {
     private void onUserScrollSettled(NvSceneRenderer r, NvViewNode n, View across, View down, FrameHost surface) {
         final boolean wasFlingSnapped = n.flingSnapped;
         n.flingSnapped = false;
-        n.hasUserScrollRange = false;
         if (r.reconciling() || r.node(n.id) != n || !n.hasScrollSnap() || r.isSubtreeDisabled(n.view)) return;
         final float density = r.density();
         final float vpW = across != null && across.getWidth() > 0 ? across.getWidth() / density : n.w;

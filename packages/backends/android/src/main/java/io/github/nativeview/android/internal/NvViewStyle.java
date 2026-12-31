@@ -350,7 +350,7 @@ public final class NvViewStyle {
         final int reqSeq = t.scroll.u32(r, NvTables.Scroll.REQUESTED_SCROLL_SEQ);
         final boolean seqChanged = reqSeq != n.lastRequestedSeq && reqSeq != 0;
         n.lastRequestedSeq = reqSeq;
-        if (!n.hasScrollSnap() || seqChanged) NvBoxViews.cancelScrollSettle(n.view);
+        if (seqChanged) NvBoxViews.endUserScroll(n.view);
         final int mX = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NvTables.Values.OverscrollBehavior.NONE
                 ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
         final int mY = t.scroll.u32(r, NvTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NvTables.Values.OverscrollBehavior.NONE

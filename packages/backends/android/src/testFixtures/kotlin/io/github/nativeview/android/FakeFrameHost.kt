@@ -20,6 +20,8 @@ class FakeFrameHost : FrameHost {
     var scene: TestScene? = null
     /** Where the runtime has every container that told its place with [scrollTo]. */
     val offsets = HashMap<Int, Pair<Float, Float>>()
+    /** Where the content ends as far as the runtime knows. It has no container beyond that. */
+    var contentEnd = Float.MAX_VALUE
     private var kind = Key64.ZERO
     var synchronous = false
     /** Runs inside [send] with the recorded events: a local app's frame in answer. */
@@ -45,9 +47,11 @@ class FakeFrameHost : FrameHost {
     override fun dispatchesSynchronously(): Boolean = synchronous
 
     override fun scrollTo(nodeId: Int, x: Float, y: Float): Int {
-        offsets[nodeId] = x to y
+        offsets[nodeId] = minOf(x, contentEnd) to minOf(y, contentEnd)
         return 0
     }
+
+    override fun hasScrolledTo(nodeId: Int, x: Float, y: Float): Boolean = offsets[nodeId] == x to y
 
     override fun pressHit(x: Float, y: Float): Long = 0L
 
