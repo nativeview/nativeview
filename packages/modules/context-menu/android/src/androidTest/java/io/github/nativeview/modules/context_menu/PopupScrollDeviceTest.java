@@ -6,6 +6,8 @@ import static org.junit.Assert.assertTrue;
 import android.graphics.Rect;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
@@ -411,5 +413,144 @@ public final class PopupScrollDeviceTest extends PopupDeviceHarness {
         Rect b1 = bounds(1), b2 = bounds(2), b3 = bounds(3);
         assertEquals("L2 top aligns with flipped L1 Row 0", b1.top, b2.top);
         assertEquals("L3 top aligns with L2 Row 0", b2.top, b3.top);
+    }
+
+    @Test public void originProbeLiveTracksDialogMovesNegativeCoordsPanelMovesAndCleansUp() throws Exception {
+        // Exercises the real production PopupLists.originProbe path on live Android 15 (Dialog + PopupWindow panel).
+        mount(false, false);
+        int[] clicks = {0};
+        View[] dialogBtn = new View[1];
+        scenario.onActivity(activity -> {
+            dialog = new android.app.Dialog(activity);
+            FrameLayout dRoot = new FrameLayout(dialog.getContext());
+            View btn = new View(dialog.getContext());
+            btn.setClickable(true);
+            btn.setOnClickListener(v -> clicks[0]++);
+            dRoot.addView(btn, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            dialogBtn[0] = btn;
+            dialog.setContentView(dRoot);
+            dialog.show();
+            android.view.Window w = dialog.getWindow();
+            w.setBackgroundDrawable(null);
+            w.setLayout(280, 300);
+            WindowManager.LayoutParams dlp = w.getAttributes();
+            dlp.gravity = Gravity.TOP | Gravity.LEFT;
+            dlp.x = 120;
+            dlp.y = 220;
+            dlp.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+            w.setAttributes(dlp);
+            anchor = btn;
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout box = new FrameLayout(dialog.getContext());
+            View inner = new View(dialog.getContext());
+            box.addView(inner, new FrameLayout.LayoutParams(48, 48));
+            panel = new android.widget.PopupWindow(box, 120, 120, false);
+            panel.showAtLocation(dialogBtn[0], Gravity.TOP | Gravity.LEFT, 160, 260);
+            anchor = inner;
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor) {
+                @Override boolean forceOriginProbe() { return true; }
+            };
+            popup = new PopupMenu(windows, anchor);
+            popup.getMenu().add(LONG_LABEL);
+            popup.show();
+        });
+        settle();
+        View[] capturedProbe = new View[1];
+        int[][] moves = {{120, 220}, {420, 220}, {220, 220}, {220, 470}, {220, 220}, {-100, -250}, {120, 220}};
+        for (int[] mv : moves) {
+            moveDialog(mv[0], mv[1]);
+            instrumentation.runOnMainSync(() -> {
+                View probe = windows.originProbe;
+                assertTrue("originProbe attached & laid out", probe != null && probe.isAttachedToWindow() && probe.isLaidOut());
+                capturedProbe[0] = probe;
+                int[] dl = new int[2], pl = new int[2];
+                dialog.getWindow().getDecorView().getLocationOnScreen(dl);
+                probe.getLocationOnScreen(pl);
+                assertEquals("originProbe X matches dialogDecor on move(" + mv[0] + "," + mv[1] + ")", dl[0], pl[0]);
+                assertEquals("originProbe Y matches dialogDecor on move(" + mv[0] + "," + mv[1] + ")", dl[1], pl[1]);
+                if (mv[0] < 0) {
+                    assertTrue("negative X preserved: " + pl[0], pl[0] < 0);
+                    assertTrue("negative Y preserved: " + pl[1], pl[1] < 0);
+                }
+            });
+            Rect menu = bounds(0);
+            assertTrue("menu inside frame on move(" + mv[0] + "," + mv[1] + "): " + menu + " frame=" + frame,
+                    frame.contains(menu));
+        }
+        // panel.update() self-move must NOT shift originProbe away from dialogDecor.
+        instrumentation.runOnMainSync(() -> panel.update(360, 420, 120, 120));
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            int[] dl = new int[2], pl = new int[2];
+            dialog.getWindow().getDecorView().getLocationOnScreen(dl);
+            windows.originProbe.getLocationOnScreen(pl);
+            assertEquals("originProbe X immune to panel.update", dl[0], pl[0]);
+            assertEquals("originProbe Y immune to panel.update", dl[1], pl[1]);
+        });
+        assertTrue("menu inside frame after panel.update", frame.contains(bounds(0)));
+
+        // Touch pass-through & focus invariance: tap at (dialogOriginX + 1, dialogOriginY + 1) while probe is open.
+        int[] tapPt = new int[2];
+        instrumentation.runOnMainSync(() -> {
+            // Make popup non-modal temporarily? Dismiss popup first and verify probe cleanup, then test touch on a
+            // separate non-touchable probe window? No: PopupMenu is modal, so verify dismiss removes probe cleanly
+            // AND verify tapping dialogBtn's exact (0,0) with a live probe attached hits dialogBtn with focus intact!
+            popup.dismiss();
+            panel.dismiss();
+            panel = null;
+            anchor = dialogBtn[0];
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            assertTrue("originProbe detached on popup dismiss", windows.originProbe == null);
+            java.util.List<View> globals = android.view.inspector.WindowInspector.getGlobalWindowViews();
+            assertTrue("zero leaked originProbe in WindowInspector", !globals.contains(capturedProbe[0]));
+            // Re-attach an identical 0x0 probe over dialogBtn's (0,0) while Dialog is interactive to prove pass-through.
+            View probe = new View(dialog.getContext());
+            probe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            probe.setClickable(false);
+            probe.setFocusable(false);
+            probe.setVisibility(View.VISIBLE);
+            WindowManager.LayoutParams slp = new WindowManager.LayoutParams(
+                    0, 0, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    android.graphics.PixelFormat.TRANSPARENT);
+            slp.token = dialog.getWindow().getDecorView().getWindowToken();
+            slp.gravity = Gravity.TOP | Gravity.LEFT;
+            slp.x = 0;
+            slp.y = 0;
+            dialog.getContext().getSystemService(WindowManager.class).addView(probe, slp);
+            capturedProbe[0] = probe;
+            dialogBtn[0].getLocationOnScreen(tapPt);
+        });
+        settle();
+        long now = android.os.SystemClock.uptimeMillis();
+        android.view.MotionEvent down = android.view.MotionEvent.obtain(
+                now, now, android.view.MotionEvent.ACTION_DOWN, tapPt[0] + 1f, tapPt[1] + 1f, 0);
+        android.view.MotionEvent up = android.view.MotionEvent.obtain(
+                now, now + 30, android.view.MotionEvent.ACTION_UP, tapPt[0] + 1f, tapPt[1] + 1f, 0);
+        instrumentation.getUiAutomation().injectInputEvent(down, true);
+        instrumentation.getUiAutomation().injectInputEvent(up, true);
+        down.recycle();
+        up.recycle();
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            assertEquals("tap at originProbe (0,0) must pass through to Dialog button", 1, clicks[0]);
+            assertTrue("Dialog keeps window focus under originProbe", dialog.getWindow().getDecorView().hasWindowFocus());
+            dialog.getContext().getSystemService(WindowManager.class).removeViewImmediate(capturedProbe[0]);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            java.util.List<View> globals = android.view.inspector.WindowInspector.getGlobalWindowViews();
+            assertTrue("touch-test probe removed cleanly", !globals.contains(capturedProbe[0]));
+        });
     }
 }

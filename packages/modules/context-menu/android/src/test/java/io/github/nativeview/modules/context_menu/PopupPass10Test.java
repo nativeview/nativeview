@@ -149,7 +149,10 @@ public final class PopupPass10Test {
             @Deprecated @Override public Display getDefaultDisplay() { return realWm.getDefaultDisplay(); }
             @Override public WindowMetrics getMaximumWindowMetrics() { return realWm.getMaximumWindowMetrics(); }
             @Override public WindowMetrics getCurrentWindowMetrics() { return realWm.getCurrentWindowMetrics(); }
-            @Override public void addView(View v, ViewGroup.LayoutParams p) { realWm.addView(v, p); }
+            @Override public void addView(View v, ViewGroup.LayoutParams p) {
+                realWm.addView(v, p);
+                if (!(v instanceof FrameLayout)) v.layout(0, 0, 0, 0);
+            }
             @Override public void removeView(View v) { realWm.removeView(v); }
             @Override public void removeViewImmediate(View v) { realWm.removeViewImmediate(v); }
             @Override public void updateViewLayout(View v, ViewGroup.LayoutParams p) {
@@ -162,7 +165,19 @@ public final class PopupPass10Test {
                 return WINDOW_SERVICE.equals(n) ? shiftingWm : super.getSystemService(n);
             }
         };
-        PopupLists popupLists = new PopupLists(wmCtx);
+        PopupLists popupLists = new PopupLists(wmCtx) {
+            @Override View createOriginProbe() {
+                return new View(getBaseContext()) {
+                    @Override public boolean isAttachedToWindow() {
+                        return super.isAttachedToWindow() || isLaidOut();
+                    }
+                    @Override public void getLocationOnScreen(int[] out) {
+                        out[0] = hostOrigin[0];
+                        out[1] = hostOrigin[1];
+                    }
+                };
+            }
+        };
         FrameLayout decor = new FrameLayout(ctx) {
             @Override public void getLocationOnScreen(int[] out) { out[0] = hostOrigin[0] + 100; out[1] = hostOrigin[1] + 40; }
             @Override public IBinder getApplicationWindowToken() { return subToken; }

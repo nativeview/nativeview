@@ -360,7 +360,10 @@ public final class PopupPass12Test {
             @Deprecated @Override public Display getDefaultDisplay() { return realWm.getDefaultDisplay(); }
             @Override public WindowMetrics getMaximumWindowMetrics() { return realWm.getMaximumWindowMetrics(); }
             @Override public WindowMetrics getCurrentWindowMetrics() { return realWm.getCurrentWindowMetrics(); }
-            @Override public void addView(View v, ViewGroup.LayoutParams p) { realWm.addView(v, p); }
+            @Override public void addView(View v, ViewGroup.LayoutParams p) {
+                realWm.addView(v, p);
+                if (!(v instanceof FrameLayout)) v.layout(0, 0, 0, 0);
+            }
             @Override public void removeView(View v) { realWm.removeView(v); }
             @Override public void removeViewImmediate(View v) { realWm.removeViewImmediate(v); }
             @Override public void updateViewLayout(View v, ViewGroup.LayoutParams p) {
@@ -387,7 +390,16 @@ public final class PopupPass12Test {
                 return WINDOW_SERVICE.equals(n) ? wm : super.getSystemService(n);
             }
         };
-        PopupLists popupLists = new PopupLists(wmCtx, panelAnchor);
+        PopupLists popupLists = new PopupLists(wmCtx, panelAnchor) {
+            @Override View createOriginProbe() {
+                return new View(getBaseContext()) {
+                    @Override public void getLocationOnScreen(int[] out) {
+                        out[0] = hostOrigin[0];
+                        out[1] = hostOrigin[1];
+                    }
+                };
+            }
+        };
         FrameLayout l0 = new FrameLayout(ctx) {
             @Override public void getLocationOnScreen(int[] o) { o[0] = hostOrigin[0] + l0Pos[0]; o[1] = hostOrigin[1] + l0Pos[1]; }
             @Override public IBinder getApplicationWindowToken() { return subToken; }

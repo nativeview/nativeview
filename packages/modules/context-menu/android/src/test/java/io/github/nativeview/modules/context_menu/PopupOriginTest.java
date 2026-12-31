@@ -45,11 +45,15 @@ public final class PopupOriginTest {
         final View panelAnchor;
         final int[] hostOrigin;
         final int[] panelOrigin;
-        boolean panelLags;
+        final int[] probeOrigin;
+        boolean panelLags, probeLags, delayProbeLayout, failProbeAdd;
         final boolean async;
         final Map<View, int[]> committed = new IdentityHashMap<>();
         final Map<View, Deque<int[]>> queued = new IdentityHashMap<>();
         final List<View> added = new ArrayList<>();
+        final List<View> activeProbes = new ArrayList<>();
+        WindowManager.LayoutParams lastProbeLp;
+        int lastRootType = WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL;
         final PopupLists popupLists;
         int updateCalls;
 
@@ -59,6 +63,7 @@ public final class PopupOriginTest {
             this.realWm = ctx.getSystemService(WindowManager.class);
             this.hostOrigin = new int[]{originX, originY};
             this.panelOrigin = new int[]{originX, originY};
+            this.probeOrigin = new int[]{originX, originY};
             this.async = async;
             final IBinder subToken = subWindowAnchor ? new Binder() : null;
             this.panelRoot = new FrameLayout(ctx) {
@@ -92,10 +97,34 @@ public final class PopupOriginTest {
                 @Deprecated @Override public Display getDefaultDisplay() { return realWm.getDefaultDisplay(); }
                 @Override public WindowMetrics getMaximumWindowMetrics() { return realWm.getMaximumWindowMetrics(); }
                 @Override public WindowMetrics getCurrentWindowMetrics() { return realWm.getCurrentWindowMetrics(); }
-                @Override public void removeView(View view) { realWm.removeView(view); }
-                @Override public void removeViewImmediate(View view) { realWm.removeViewImmediate(view); }
+                @Override public void removeView(View view) {
+                    activeProbes.remove(view);
+                    realWm.removeView(view);
+                }
+                @Override public void removeViewImmediate(View view) {
+                    activeProbes.remove(view);
+                    realWm.removeViewImmediate(view);
+                }
                 @Override public void addView(View view, ViewGroup.LayoutParams params) {
                     WindowManager.LayoutParams w = (WindowManager.LayoutParams) params;
+                    if (!(view instanceof FrameLayout)) {
+                        if (failProbeAdd) throw new WindowManager.BadTokenException("simulated bad token");
+                        assertEquals("originProbe x must be 0", 0, w.x);
+                        assertEquals("originProbe y must be 0", 0, w.y);
+                        assertEquals("originProbe gravity must be TOP|LEFT", Gravity.TOP | Gravity.LEFT, w.gravity);
+                        int reqFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
+                        assertEquals("originProbe flags", reqFlags, w.flags & reqFlags);
+                        assertTrue("originProbe token must be non-null", w.token != null);
+                        assertEquals("originProbe type must match root", lastRootType, w.type);
+                        lastProbeLp = w;
+                        activeProbes.add(view);
+                        realWm.addView(view, params);
+                        if (!delayProbeLayout) view.layout(0, 0, w.width, w.height);
+                        return;
+                    }
+                    lastRootType = w.type;
                     committed.put(view, new int[]{w.x, w.y});
                     realWm.addView(view, params);
                 }
@@ -117,7 +146,21 @@ public final class PopupOriginTest {
                     return WINDOW_SERVICE.equals(name) ? fakeWm : super.getSystemService(name);
                 }
             };
-            this.popupLists = new PopupLists(wmCtx);
+            this.popupLists = new PopupLists(wmCtx) {
+                @Override View createOriginProbe() {
+                    return new View(getBaseContext()) {
+                        @Override public boolean isAttachedToWindow() {
+                            return super.isAttachedToWindow() || (isLaidOut() && activeProbes.contains(this));
+                        }
+                        @Override public void getLocationOnScreen(int[] out) {
+                            WindowManager.LayoutParams w = (WindowManager.LayoutParams) getLayoutParams();
+                            int[] src = probeLags ? probeOrigin : hostOrigin;
+                            out[0] = src[0] + (w != null ? w.x : 0);
+                            out[1] = src[1] + (w != null ? w.y : 0);
+                        }
+                    };
+                }
+            };
         }
 
         FrameLayout addMenu(int initX, int initY, int initW, int rowW, boolean layOut) {
@@ -186,8 +229,12 @@ public final class PopupOriginTest {
 
         void close() {
             for (int i = added.size() - 1; i >= 0; i--) {
-                realWm.removeView(added.get(i));
+                View v = added.get(i);
+                if (v == panelRoot) realWm.removeView(v);
+                else popupLists.removeView(v);
             }
+            shadowOf(Looper.getMainLooper()).runToEndOfTasks();
+            assertTrue("zero leaked originProbes on close, remaining=" + activeProbes.size(), activeProbes.isEmpty());
         }
     }
 

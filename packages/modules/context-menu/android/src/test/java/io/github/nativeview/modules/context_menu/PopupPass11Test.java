@@ -285,14 +285,33 @@ public final class PopupPass11Test {
         realWm.addView(panelRoot, new WindowManager.LayoutParams(
                 120, 100, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL, 0, PixelFormat.TRANSLUCENT));
         WindowManager vrWm = wrapWm(realWm,
-                (v, w) -> { winAttrs[0] = w.x; winAttrs[1] = w.y; },
-                (v, w) -> { winAttrs[0] = w.x; winAttrs[1] = w.y; });
+                (v, w) -> {
+                    if (v instanceof FrameLayout) {
+                        winAttrs[0] = w.x;
+                        winAttrs[1] = w.y;
+                    } else v.layout(0, 0, 0, 0);
+                },
+                (v, w) -> {
+                    if (v instanceof FrameLayout) {
+                        winAttrs[0] = w.x;
+                        winAttrs[1] = w.y;
+                    }
+                });
         Context wmCtx = new ContextWrapper(ctx) {
             @Override public Object getSystemService(String n) {
                 return WINDOW_SERVICE.equals(n) ? vrWm : super.getSystemService(n);
             }
         };
-        PopupLists popupLists = new PopupLists(wmCtx, panelAnchor);
+        PopupLists popupLists = new PopupLists(wmCtx, panelAnchor) {
+            @Override View createOriginProbe() {
+                return new View(getBaseContext()) {
+                    @Override public void getLocationOnScreen(int[] out) {
+                        out[0] = hostOrigin[0];
+                        out[1] = hostOrigin[1];
+                    }
+                };
+            }
+        };
         FrameLayout decor = makeMenu(ctx, subToken, fixedRowAdapter(ctx, "Wide", 320, 48, null),
                 winAttrs, hostOrigin, relaidOut, null, null);
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
@@ -440,7 +459,9 @@ public final class PopupPass11Test {
         realWm.addView(panelRoot, new WindowManager.LayoutParams(
                 120, 100, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL, 0, PixelFormat.TRANSLUCENT));
         final View[] refs = new View[2];
-        WindowManager wm = wrapWm(realWm, null, (v, w) -> {
+        WindowManager wm = wrapWm(realWm,
+                (v, w) -> { if (!(v instanceof FrameLayout)) v.layout(0, 0, 0, 0); },
+                (v, w) -> {
             if (v == refs[0]) {
                 if (shiftOnce[0]) {
                     shiftOnce[0] = false;
@@ -462,7 +483,16 @@ public final class PopupPass11Test {
                 return WINDOW_SERVICE.equals(n) ? wm : super.getSystemService(n);
             }
         };
-        PopupLists popupLists = new PopupLists(wmCtx, panelAnchor);
+        PopupLists popupLists = new PopupLists(wmCtx, panelAnchor) {
+            @Override View createOriginProbe() {
+                return new View(getBaseContext()) {
+                    @Override public void getLocationOnScreen(int[] out) {
+                        out[0] = hostOrigin[0];
+                        out[1] = hostOrigin[1];
+                    }
+                };
+            }
+        };
         FrameLayout l0 = makeMenu(ctx, subToken, fixedRowAdapter(ctx, "A", 120, 48, null),
                 l0Pos, hostOrigin, null, null, null);
         BaseAdapter l1Adapter = new BaseAdapter() {
