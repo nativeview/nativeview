@@ -211,11 +211,21 @@ impl<'a> LinearStopPoolValidator<'a> {
 
     #[inline]
     fn has_prior_entry(&self, entry: (u32, u32)) -> bool {
-        self.inline_entries[..self.inline_len].contains(&entry)
-            || self
-                .overflow_entries
-                .as_ref()
-                .is_some_and(|v| v.contains(&entry))
+        // `record_entry` appends entries only when `offset == self.cursor` with `count >= 2`, so
+        // `inline_entries[..self.inline_len]` followed by `overflow_entries` is strictly ascending
+        // by unique `offset` (`entry.0`) — giving exact `O(log N)` verification.
+        let inline = &self.inline_entries[..self.inline_len];
+        if let Some(&last_inline) = inline.last()
+            && entry.0 <= last_inline.0
+        {
+            return inline
+                .binary_search_by_key(&entry.0, |&(off, _)| off)
+                .is_ok_and(|idx| inline[idx] == entry);
+        }
+        self.overflow_entries.as_ref().is_some_and(|v| {
+            v.binary_search_by_key(&entry.0, |&(off, _)| off)
+                .is_ok_and(|idx| v[idx] == entry)
+        })
     }
 
     #[inline]

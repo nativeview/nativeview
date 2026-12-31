@@ -289,7 +289,8 @@ fn write_easing_css_preserves_small_stops_close_ramps_and_large_magnitudes() {
     assert_eq!(tiny_css, "linear(0 0%,0.5 0.00001%,1 100%)");
     assert!(!tiny_css["linear(".len()..].contains(['e', 'E']), "must not emit scientific notation: {tiny_css}");
 
-    // Large magnitudes (1e13) emit plain decimal without scientific notation or 9.007e12 clamp.
+    // Large magnitudes (1e13) and extreme finite inputs (1e37 -> 1e39%) emit plain decimal without
+    // scientific notation or 9.007e12 clamp and round-trip cleanly through LinearCurve::parse_css.
     let large = LinearCurve::intern(&[
         LinearStop::new(0.0, 0.0),
         LinearStop::new(1e13, 1e13),
@@ -299,4 +300,14 @@ fn write_easing_css_preserves_small_stops_close_ramps_and_large_magnitudes() {
     assert!(large_css.contains("10000000000000"), "large magnitude was truncated: {large_css}");
     let reparsed = LinearCurve::parse_css(&large_css).expect("reparse emitted large linear()");
     assert!((reparsed.evaluate(1e13) - 1e13).abs() <= 1e7);
+
+    let extreme = LinearCurve::intern(&[
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(1e37, 1.0),
+    ]);
+    let extreme_css = render(extreme);
+    assert!(!extreme_css["linear(".len()..].contains(['e', 'E']), "extreme input emitted scientific notation: {extreme_css}");
+    let extreme_reparsed =
+        LinearCurve::parse_css(&extreme_css).expect("reparse emitted 1e39% linear()");
+    assert_eq!(extreme_reparsed.evaluate(1e37), 1.0);
 }

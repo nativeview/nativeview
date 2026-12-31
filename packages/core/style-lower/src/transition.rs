@@ -39,6 +39,38 @@ pub(crate) fn lower_duration_or_delay_ms(ms: f32) -> u32 {
     }
 }
 
+/// Returns `true` when `raw` begins (after optional CSS ASCII whitespace and `/* ... */`
+/// comments — never Unicode whitespace like `\u{00A0}`) with case-insensitive `linear(`.
+fn starts_with_css_linear(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    let mut pos = 0usize;
+    loop {
+        while pos < b.len() && matches!(b[pos], b' ' | b'\t' | b'\n' | b'\r' | 0x0C) {
+            pos += 1;
+        }
+        if b.get(pos..pos + 2) == Some(b"/*") {
+            pos += 2;
+            let mut closed = false;
+            while pos + 1 < b.len() {
+                if b[pos] == b'*' && b[pos + 1] == b'/' {
+                    pos += 2;
+                    closed = true;
+                    break;
+                }
+                pos += 1;
+            }
+            if !closed {
+                return false;
+            }
+        } else {
+            break;
+        }
+    }
+    b.get(pos..pos + 6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"linear"))
+        && b.get(pos + 6) == Some(&b'(')
+}
+
 pub(crate) fn lower_easing(
     target: TokenStream,
     kind: &EasingKind,
@@ -50,14 +82,8 @@ pub(crate) fn lower_easing(
         EasingKind::Out => Ok(quote! { #target.ease_out() }),
         EasingKind::InOut => Ok(quote! { #target.ease_in_out() }),
         EasingKind::Arbitrary(raw) => {
-            let trimmed = raw.trim();
-            if trimmed
-                .as_bytes()
-                .get(..6)
-                .is_some_and(|b| b.eq_ignore_ascii_case(b"linear"))
-                && trimmed.as_bytes().get(6) == Some(&b'(')
-            {
-                let stops = nativeview_physics::parse_css_linear_easing(trimmed).map_err(|e| {
+            if starts_with_css_linear(raw) {
+                let stops = nativeview_physics::parse_css_linear_easing(raw).map_err(|e| {
                     syn::Error::new(span, format!("invalid `linear()` easing `{raw}`: {e}"))
                 })?;
                 let ms = quote! { ::nativeview_style::__macro_support };
@@ -262,12 +288,14 @@ mod tests {
         // Unclosed paren inside arbitrary bracket is caught early by `style-syntax`.
         assert!(compile_tw_str("ease-[linear(0,_1]", Span::call_site()).is_err());
 
-        // Multi-byte UTF-8 inputs must never panic on byte-index char-boundary slicing.
+        // Multi-byte UTF-8 and non-CSS Unicode whitespace must reject cleanly without panicking.
         for utf8_bad in [
             "ease-[abc🎉def]",
             "ease-[aéééé]",
             "ease-[linear(🎉,1)]",
             "ease-[🎉linear(0,1)]",
+            "ease-[\u{00A0}linear(0,1)]",
+            "ease-[linear(0,1)\u{00A0}]",
         ] {
             assert!(
                 compile_tw_str(utf8_bad, Span::call_site()).is_err(),
@@ -284,6 +312,7 @@ mod tests {
             "ease-[linear(0,0.5_25%_75%,1)]",
             "ease-[linear(0,-0.1_20%,1.2_80%,1)]",
             "ease-[LINEAR(0.2,_0.8)]",
+            "ease-[/*_c_*/_linear(0,_1)_/*_c_*/]",
         ] {
             let out = compile_tw_str(class, Span::call_site())
                 .unwrap_or_else(|e| panic!("`{class}` must lower: {e}"))

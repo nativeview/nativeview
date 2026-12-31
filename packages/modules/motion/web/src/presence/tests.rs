@@ -525,4 +525,32 @@ fn presence_segment_progress_at_preserves_non_unit_linear_stops_endpoints() {
     assert_eq!(std_seg.progress_at(0.0), (0.0, 0.0));
     assert_eq!(std_seg.progress_at(50.0), (0.0, 0.0));
     assert_eq!(std_seg.progress_at(250.0), (1.0, 0.0));
+
+    // CSS Easing L1 §2.3.1: Step curves with JumpStart / JumpBoth hold 0.0 during pre-active
+    // delay (before-flag set: t_ms < 0.0) and jump at active start (t_ms == 0.0).
+    use nativeview_motion::StepPosition;
+    for (pos, expected_at_zero) in [
+        (StepPosition::JumpStart, 0.25_f32),
+        (StepPosition::JumpBoth, 0.2_f32),
+        (StepPosition::JumpEnd, 0.0_f32),
+        (StepPosition::JumpNone, 0.0_f32),
+    ] {
+        let step_seg = crate::PresenceSegment {
+            spec: TransitionSpec::new(TransitionProperty::Opacity, 200)
+                .delay_ms(100)
+                .easing(EasingCurve::steps(4, pos)),
+            ..seg
+        };
+        assert_eq!(
+            step_seg.progress_at(50.0),
+            (0.0, 0.0),
+            "{pos:?} during pre-active delay (t_ms < 0) must return (0.0, 0.0)"
+        );
+        let (p0, r0) = step_seg.progress_at(100.0);
+        assert!(
+            (p0 - expected_at_zero).abs() < 1e-6 && r0 == 0.0,
+            "{pos:?} at active start (t_ms == 0): got ({p0}, {r0}), expected ({expected_at_zero}, 0.0)"
+        );
+        assert_eq!(step_seg.progress_at(300.0), (1.0, 0.0));
+    }
 }

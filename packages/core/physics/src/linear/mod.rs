@@ -110,11 +110,19 @@ impl Default for LinearPool {
 impl LinearPool {
     #[inline]
     fn get_slice(&self, slot: u16, generation: u32) -> &[LinearStop] {
-        self.slots
+        let Some(entry) = self
+            .slots
             .get(usize::from(slot))
             .and_then(Option::as_ref)
             .filter(|e| e.generation == generation)
-            .map_or(&IDENTITY_STOPS, |e| &e.stops)
+        else {
+            return &IDENTITY_STOPS;
+        };
+        let tick = self.clock.load(Ordering::Relaxed);
+        if entry.last_used.load(Ordering::Relaxed) != tick {
+            entry.last_used.store(tick, Ordering::Relaxed);
+        }
+        &entry.stops
     }
 
     #[inline]
@@ -450,6 +458,16 @@ impl LinearCurve {
     }
 
     /// Invokes `f` with the underlying stop slice (zero allocations; zero locks for static curves).
+    ///
+    /// # Deadlocks
+    ///
+    /// For runtime-interned curves, this method holds a shared read guard on the process-global
+    /// pool `RwLock` for the duration of `f`. Do **not** call other [`LinearCurve`] methods that
+    /// re-acquire the pool lock (such as [`Self::intern`], [`Self::with_stops`],
+    /// [`Self::evaluate`], or [`Self::segment_limits`]) from inside `f`, as re-entrant read
+    /// locking can deadlock on writer-preferring OS `RwLock` implementations when another thread
+    /// waits to intern a curve. Use [`Self::segment_limits_of`] on the borrowed slice or copy the
+    /// needed data out first.
     #[inline]
     pub fn with_stops<R>(self, f: impl FnOnce(&[LinearStop]) -> R) -> R {
         match self.0 {

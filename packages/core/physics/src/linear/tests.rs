@@ -251,8 +251,10 @@ fn css_syntax_l3_adjacent_tokens_comments_strict_ws_and_early_cap() {
         ]
     );
 
-    // CSS comments (including commas inside comments) and form-feed whitespace `\x0C`.
-    let commented = parse_css_linear_easing("linear(0 /* a, b */, 0.5 /* mid */ 50%, 1)").unwrap();
+    // CSS comments (outer and inner, including commas/parens inside comments) and form-feed `\x0C`.
+    let commented =
+        parse_css_linear_easing("/* pre */ linear(0 /* a, b */, 0.5 /* mid ) */ 50%, 1) /* post */")
+            .unwrap();
     assert_eq!(
         commented,
         vec![
@@ -264,14 +266,26 @@ fn css_syntax_l3_adjacent_tokens_comments_strict_ws_and_early_cap() {
     let ff = parse_css_linear_easing("\x0Clinear(0,\x0C0.5,1)\x0C").unwrap();
     assert_eq!(ff, commented);
 
-    // Reject non-CSS whitespace (`\x0B`, `\u{00A0}`) and unterminated comments.
+    // Large percentage whose `/ 100.0` input still fits in `f32` (`1e39%` -> `1e37`) parses cleanly,
+    // while bare `1e39` (non-finite `f32` output) and `1e41%` (`1e39` input) still reject.
+    let huge_pct = parse_css_linear_easing("linear(0 0%, 1 1e39%)").unwrap();
+    assert_eq!(huge_pct, vec![LinearStop::new(0.0, 0.0), LinearStop::new(1e37, 1.0)]);
+    assert!(parse_css_linear_easing("linear(0, 1e39)").is_err());
+    assert!(parse_css_linear_easing("linear(0 0%, 1 1e41%)").is_err());
+
+    // Reject non-CSS whitespace (`\x0B`, `\u{00A0}`), unterminated outer/inner comments, and trailing junk.
     for bad in [
         "linear(0,\x0B0.5,1)",
         "\x0Blinear(0, 1)",
         "linear(0,\u{00A0}0.5,1)",
         "\u{00A0}linear(0, 1)",
+        "linear(0, 1)\u{00A0}",
         "linear(0, 1 /*)",
         "linear(0, 0.5 /* unclosed, 1)",
+        "/* unclosed linear(0, 1)",
+        "linear(0, 1) /* unclosed",
+        "linear(0, 1) extra",
+        "linear(0, 1))",
     ] {
         assert!(parse_css_linear_easing(bad).is_err(), "expected `{bad}` to be rejected");
     }
@@ -336,4 +350,31 @@ fn linear_pool_stays_strictly_bounded_under_churn() {
 
     // Evicted handle falls back cleanly to IDENTITY without panicking.
     assert_eq!(first.evaluate(0.5), 0.5);
+}
+
+#[test]
+fn actively_evaluated_curve_survives_lru_churn_while_idle_curves_evict() {
+    let _g = TEST_POOL_GUARD.write().unwrap_or_else(|e| e.into_inner());
+    let hot = LinearCurve::intern(&[
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(0.25, 0.875),
+        LinearStop::new(1.0, 1.0),
+    ]);
+    let idle = LinearCurve::intern(&[
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(0.25, 0.125),
+        LinearStop::new(1.0, 1.0),
+    ]);
+    // Churn well past MAX_POOL_ENTRIES while actively evaluating `hot` on every step.
+    for i in 0..(MAX_POOL_ENTRIES + 64) {
+        let _ = LinearCurve::intern(&[
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.5, 0.2 + (i as f32) * 1e-4),
+            LinearStop::new(1.0, 1.0),
+        ]);
+        assert!((hot.evaluate(0.25) - 0.875).abs() < 1e-6, "hot evicted at step {i}");
+    }
+    // `hot` remained resident throughout; `idle` was evicted and fell back to IDENTITY.
+    assert!((hot.evaluate(0.25) - 0.875).abs() < 1e-6);
+    assert_eq!(idle.evaluate(0.25), 0.25);
 }

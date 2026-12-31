@@ -315,6 +315,60 @@ fn flat_resource_validation_rejects_malformed_linear_stop_pools() {
 }
 
 #[test]
+fn overflow_linear_stop_pool_validates_in_log_time_and_rejects_mismatched_overflow_reuse() {
+    // 100 distinct 3-stop curves exceed INLINE_POOL_ENTRIES (64) and exercise binary search in
+    // BOTH inline [0..64) and overflow [64..100) regions on repeated reuse.
+    const DISTINCT: usize = 100;
+    let curves: Vec<EasingCurve> = (0..DISTINCT)
+        .map(|i| {
+            let mid = 0.05 + (i as f32) * 0.008;
+            EasingCurve::LinearStops(LinearCurve::intern(&[
+                LinearStop::new(0.0, 0.0),
+                LinearStop::new(0.5, mid),
+                LinearStop::new(1.0, 1.0),
+            ]))
+        })
+        .collect();
+
+    let total_stops = DISTINCT * 2;
+    let stops: Vec<KeyframeStop> = (0..total_stops)
+        .map(|i| {
+            let offset = i as f32 / (total_stops - 1) as f32;
+            KeyframeStop::eased(offset, offset, curves[i % DISTINCT])
+        })
+        .collect();
+
+    let sa = ScrollAnimations::new([ScrollAnimationSpec::new(
+        ScrollDrivenProperty::Opacity,
+        ScrollTimelineSource::nearest_scroll(false),
+        stops,
+    )]);
+    let valid = roundtrip_words(&sa);
+    let view = ScrollAnimations::view(ValidatedWords::try_new(&valid).expect("validated"));
+    let spec = view.iter().next().expect("scroll spec");
+    assert_eq!(spec.stop(0).unwrap().easing, curves[0]);
+    assert_eq!(spec.stop(99).unwrap().easing, curves[99]);
+    assert_eq!(spec.stop(199).unwrap().easing, curves[99]);
+
+    // Stop 199 (last stop) reuses curve 99 at offset = 99 * 6 = 594, count = 3 inside overflow_entries.
+    let stop199_base = 1 + 4 + 199 * 7;
+    assert_eq!(valid[stop199_base + 3], (99 * 6) as u32);
+    assert_eq!(valid[stop199_base + 4], 3);
+
+    for (label, off, cnt) in [
+        ("overflow sub-slice (wrong count)", (99 * 6) as u32, 2u32),
+        ("overflow shifted suffix", (99 * 6 + 2) as u32, 2),
+        ("overflow cross-entry straddle (98..99)", (98 * 6 + 4) as u32, 3),
+        ("overflow odd word offset", (99 * 6 + 1) as u32, 2),
+    ] {
+        let mut tampered = valid.clone();
+        tampered[stop199_base + 3] = off;
+        tampered[stop199_base + 4] = cnt;
+        assert!(!ScrollAnimations::validate(&tampered), "{label} must be rejected");
+    }
+}
+
+#[test]
 fn repeat_wire_decode_and_evaluation_are_strictly_zero_alloc() {
     let _guard = ALLOC_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let curve = EasingCurve::LinearStops(

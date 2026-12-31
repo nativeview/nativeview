@@ -74,6 +74,9 @@ impl PresenceSegment {
             return self.spring_state().eval_at(&s, (t_ms.max(0.0) / 1000.0) as f32);
         }
         let curve = self.spec.easing;
+        if t_ms < 0.0 && matches!(curve, EasingCurve::Step { .. }) {
+            return (0.0, 0.0);
+        }
         if t_ms <= 0.0 {
             return (curve.evaluate(0.0), 0.0);
         }

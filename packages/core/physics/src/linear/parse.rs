@@ -43,20 +43,6 @@ const fn is_css_ws(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0C)
 }
 
-#[inline]
-fn trim_css_ws(s: &str) -> &str {
-    let b = s.as_bytes();
-    let mut start = 0;
-    while start < b.len() && is_css_ws(b[start]) {
-        start += 1;
-    }
-    let mut end = b.len();
-    while end > start && is_css_ws(b[end - 1]) {
-        end -= 1;
-    }
-    &s[start..end]
-}
-
 fn skip_ws_and_comments(b: &[u8], pos: &mut usize) -> Result<(), LinearEasingParseError> {
     loop {
         while *pos < b.len() && is_css_ws(b[*pos]) {
@@ -161,7 +147,7 @@ fn scan_stop_token(b: &[u8], pos: &mut usize) -> Result<StopToken, LinearEasingP
     let val: f64 = num_str
         .parse()
         .map_err(|_| LinearEasingParseError::new(format!("invalid number `{num_str}`")))?;
-    if !val.is_finite() || !(val as f32).is_finite() {
+    if !val.is_finite() {
         return Err(LinearEasingParseError::new(format!("non-finite number `{num_str}`")));
     }
 
@@ -172,6 +158,9 @@ fn scan_stop_token(b: &[u8], pos: &mut usize) -> Result<StopToken, LinearEasingP
             return Err(LinearEasingParseError::new(format!("non-finite percentage `{num_str}%`")));
         }
         return Ok(StopToken::Percent(val));
+    }
+    if !(val as f32).is_finite() {
+        return Err(LinearEasingParseError::new(format!("non-finite number `{num_str}`")));
     }
     if starts_ident_after_number(b, *pos) {
         return Err(LinearEasingParseError::new(format!(
@@ -190,19 +179,22 @@ fn scan_stop_token(b: &[u8], pos: &mut usize) -> Result<StopToken, LinearEasingP
 /// `> 100%`), default `0%`/`100%` endpoints, monotonic input clamping, and linear interpolation of
 /// omitted interior inputs. Enforces [`MAX_LINEAR_STOPS`] in O(1) memory while scanning.
 pub fn parse_css_linear_easing(raw: &str) -> Result<Vec<LinearStop>, LinearEasingParseError> {
-    let trimmed = trim_css_ws(raw);
-    let bytes = trimmed.as_bytes();
-    if bytes.len() < 8
-        || !bytes[..6].eq_ignore_ascii_case(b"linear")
-        || bytes[6] != b'('
-        || bytes[bytes.len() - 1] != b')'
+    let bytes = raw.as_bytes();
+    let mut pos = 0usize;
+    skip_ws_and_comments(bytes, &mut pos)?;
+    if !bytes
+        .get(pos..pos + 6)
+        .is_some_and(|b| b.eq_ignore_ascii_case(b"linear"))
+        || bytes.get(pos + 6) != Some(&b'(')
     {
         return Err(LinearEasingParseError::new("expected `linear(<stop>, <stop>, ...)`"));
     }
-    let inner = &bytes[7..bytes.len() - 1];
-    let mut pos = 0usize;
-    skip_ws_and_comments(inner, &mut pos)?;
-    if pos == inner.len() {
+    pos += 7;
+    skip_ws_and_comments(bytes, &mut pos)?;
+    if pos == bytes.len() {
+        return Err(LinearEasingParseError::new("unclosed `linear(` parenthesis"));
+    }
+    if bytes[pos] == b')' {
         return Err(LinearEasingParseError::new("empty `linear()` stop list"));
     }
 
@@ -210,8 +202,11 @@ pub fn parse_css_linear_easing(raw: &str) -> Result<Vec<LinearStop>, LinearEasin
     let mut total_points = 0usize;
 
     loop {
-        skip_ws_and_comments(inner, &mut pos)?;
-        if pos == inner.len() || inner[pos] == b',' {
+        skip_ws_and_comments(bytes, &mut pos)?;
+        if pos == bytes.len() {
+            return Err(LinearEasingParseError::new("unclosed `linear(` parenthesis"));
+        }
+        if bytes[pos] == b',' || bytes[pos] == b')' {
             return Err(LinearEasingParseError::new(
                 "empty stop entry in `linear()` (leading, trailing, or consecutive comma)",
             ));
@@ -219,15 +214,15 @@ pub fn parse_css_linear_easing(raw: &str) -> Result<Vec<LinearStop>, LinearEasin
 
         let mut toks = [None; 3];
         let mut tok_count = 0usize;
-        while pos < inner.len() && inner[pos] != b',' {
+        while pos < bytes.len() && bytes[pos] != b',' && bytes[pos] != b')' {
             if tok_count >= 3 {
                 return Err(LinearEasingParseError::new(
                     "too many tokens in `linear()` stop (expected `<number>` with at most two `<percentage>` values)",
                 ));
             }
-            toks[tok_count] = Some(scan_stop_token(inner, &mut pos)?);
+            toks[tok_count] = Some(scan_stop_token(bytes, &mut pos)?);
             tok_count += 1;
-            skip_ws_and_comments(inner, &mut pos)?;
+            skip_ws_and_comments(bytes, &mut pos)?;
         }
 
         let entry = match (toks[0], toks[1], toks[2]) {
@@ -261,15 +256,29 @@ pub fn parse_css_linear_easing(raw: &str) -> Result<Vec<LinearStop>, LinearEasin
         }
         raw_stops.push(entry);
 
-        if pos == inner.len() {
+        if pos == bytes.len() {
+            return Err(LinearEasingParseError::new("unclosed `linear(` parenthesis"));
+        }
+        if bytes[pos] == b')' {
+            pos += 1;
             break;
         }
-        // Must be `,` here; consume it and verify another stop follows.
+        // Must be `,` here; consume it and verify another stop follows before `)`.
         pos += 1;
-        skip_ws_and_comments(inner, &mut pos)?;
-        if pos == inner.len() {
+        skip_ws_and_comments(bytes, &mut pos)?;
+        if pos == bytes.len() {
+            return Err(LinearEasingParseError::new("unclosed `linear(` parenthesis"));
+        }
+        if bytes[pos] == b')' {
             return Err(LinearEasingParseError::new("trailing comma in `linear()` stop list"));
         }
+    }
+
+    skip_ws_and_comments(bytes, &mut pos)?;
+    if pos != bytes.len() {
+        return Err(LinearEasingParseError::new(
+            "unexpected trailing characters after `linear()`",
+        ));
     }
 
     if raw_stops.len() < 2 {
