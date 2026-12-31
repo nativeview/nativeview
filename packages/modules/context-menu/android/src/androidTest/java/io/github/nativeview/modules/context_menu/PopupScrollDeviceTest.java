@@ -341,4 +341,75 @@ public final class PopupScrollDeviceTest extends PopupDeviceHarness {
         assertEquals("hiding rows 0..9 above flipped submenu must un-flip to match fresh: live="
                 + live1 + " fresh=" + fresh1, fresh1, live1);
     }
+
+    @Test public void popupWindowPanelSelfMoveKeepsMenuInsideFrame() throws Exception {
+        // Live Android 15 PopupWindow panel.update() async self-move right & left keeps popup on-screen.
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            View host = anchor;
+            FrameLayout box = new FrameLayout(host.getContext());
+            View inner = new View(host.getContext());
+            box.addView(inner, new FrameLayout.LayoutParams(48, 48));
+            panel = new android.widget.PopupWindow(box, 120, 120, false);
+            panel.showAtLocation(host, Gravity.TOP | Gravity.LEFT, 40, 120);
+            anchor = inner;
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            popup.getMenu().add(LONG_LABEL);
+            popup.show();
+        });
+        settle();
+        for (int nextX : new int[]{180, 60}) {
+            instrumentation.runOnMainSync(() -> panel.update(nextX, 120, 120, 120));
+            settle();
+            Rect cur = bounds(0);
+            assertTrue("panel.update x=" + nextX + " popup inside frame: " + cur, frame.contains(cur));
+        }
+    }
+
+    @Test public void fourLevelCascadeGrowRealignsDescendants() throws Exception {
+        // 4-level cascade L0 -> L1(1->8 items) -> L2 -> L3 stays inside frame with L2/L3 aligned to L1.
+        mount(1280, 800, false);
+        instrumentation.runOnMainSync(() -> {
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) anchor.getLayoutParams();
+            lp.gravity = Gravity.TOP | Gravity.LEFT;
+            lp.leftMargin = 24;
+            lp.topMargin = 472;
+            anchor.setLayoutParams(lp);
+        });
+        settle();
+        android.view.SubMenu[] sRef = new android.view.SubMenu[3];
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext(), anchor);
+            popup = new PopupMenu(windows, anchor);
+            sRef[0] = popup.getMenu().addSubMenu(0, 1, 0, "L1");
+            sRef[1] = sRef[0].addSubMenu(0, 2, 0, "L2");
+            sRef[2] = sRef[1].addSubMenu(0, 3, 0, "L3");
+            sRef[2].add("Leaf");
+            popup.show();
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> assertTrue(popup.getMenu().performIdentifierAction(1, 0)));
+        settle();
+        instrumentation.runOnMainSync(() -> assertTrue(sRef[0].performIdentifierAction(2, 0)));
+        settle();
+        instrumentation.runOnMainSync(() -> assertTrue(sRef[1].performIdentifierAction(3, 0)));
+        settle();
+        assertEquals("4 cascade levels open", 4, windows.lists.size());
+        instrumentation.runOnMainSync(() -> {
+            for (int i = 0; i < 7; i++) sRef[0].add("Extra " + i);
+            windows.remeasure(anchor);
+        });
+        settle();
+        for (int i = 0; i < 4; i++) {
+            Rect b = bounds(i);
+            assertTrue("level " + i + " inside frame: " + b, frame.contains(b));
+        }
+        Rect b1 = bounds(1), b2 = bounds(2), b3 = bounds(3);
+        assertEquals("L2 top aligns with flipped L1 Row 0", b1.top, b2.top);
+        assertEquals("L3 top aligns with L2 Row 0", b2.top, b3.top);
+    }
 }

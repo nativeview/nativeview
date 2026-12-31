@@ -235,8 +235,7 @@ public final class ContextMenuModel {
         }
         final String title = readStr(buf, totalWords, pos);
         if (title == null || pos[0] >= totalWords) return null;
-        final int count = buf.getInt(pos[0] * 4);
-        pos[0]++;
+        final int count = buf.getInt(pos[0]++ * 4);
         final int[] total = new int[] {0};
         final List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, true);
         if (items == null || pos[0] != totalWords) return null;
@@ -253,8 +252,7 @@ public final class ContextMenuModel {
         Map<Integer, List<MenuItem>> map = new HashMap<>(entryCount);
         for (int i = 0; i < entryCount; i++) {
             if (pos[0] + 2 > totalWords) return null;
-            int defId = buf.getInt(pos[0] * 4), count = buf.getInt((pos[0] + 1) * 4);
-            pos[0] += 2;
+            int defId = buf.getInt(pos[0]++ * 4), count = buf.getInt(pos[0]++ * 4);
             List<MenuItem> items = decodeItems(buf, totalWords, pos, count, 0, total, false);
             if (items == null) return null;
             map.putIfAbsent(defId, Collections.unmodifiableList(items));
@@ -268,8 +266,7 @@ public final class ContextMenuModel {
         final List<MenuItem> out = new ArrayList<>(Math.min(count, MAX_ITEMS));
         for (int i = 0; i < count; i++) {
             if (++total[0] > MAX_ITEMS || pos[0] >= totalWords) return null;
-            final int kind = buf.getInt(pos[0] * 4);
-            pos[0]++;
+            final int kind = buf.getInt(pos[0]++ * 4);
             if (kind == KIND_ACTION || kind == KIND_SUBMENU) {
                 final boolean sub = kind == KIND_SUBMENU;
                 final int words = sub ? 5 : 4;
@@ -296,14 +293,10 @@ public final class ContextMenuModel {
                 out.add(new MenuItem(kind, id, flags, sub ? STATE_OFF : lowByte,
                         sub ? lowByte : ELEMENT_SIZE_DEFAULT, hasColor != 0 ? rawColor : null,
                         rendering, title, subtitle, icon, sub ? Collections.unmodifiableList(kids) : kids));
-            } else if (kind == KIND_SEPARATOR) {
-                out.add(new MenuItem(kind, 0, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
-                        ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
-            } else if (kind == KIND_DEFERRED) {
-                if (!allowDeferred || pos[0] >= totalWords) return null;
-                final int defId = buf.getInt(pos[0] * 4);
-                pos[0]++;
-                out.add(new MenuItem(kind, defId, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
+            } else if (kind == KIND_SEPARATOR || kind == KIND_DEFERRED) {
+                if (kind == KIND_DEFERRED && (!allowDeferred || pos[0] >= totalWords)) return null;
+                int id = kind == KIND_DEFERRED ? buf.getInt(pos[0]++ * 4) : 0;
+                out.add(new MenuItem(kind, id, 0, STATE_OFF, ELEMENT_SIZE_DEFAULT, null,
                         ICON_RENDERING_AUTOMATIC, "", "", "", Collections.emptyList()));
             } else return null;
         }
@@ -312,8 +305,7 @@ public final class ContextMenuModel {
 
     private static String readStr(ByteBuffer buf, int totalWords, int[] pos) {
         if (pos[0] >= totalWords) return null;
-        final int byteLen = buf.getInt(pos[0] * 4);
-        pos[0]++;
+        final int byteLen = buf.getInt(pos[0]++ * 4);
         if (byteLen < 0 || byteLen > MAX_STR_BYTES) return null;
         final int strWords = (byteLen + 3) / 4;
         if (strWords > totalWords - pos[0]) return null;

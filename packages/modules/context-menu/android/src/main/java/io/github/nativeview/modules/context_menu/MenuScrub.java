@@ -54,8 +54,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
     void cancel() { scrub.cancel(); }
 
     /** Observes the trigger's touch stream without consuming it. */
-    @Override
-    public boolean onTouch(View v, MotionEvent ev) {
+    @Override public boolean onTouch(View v, MotionEvent ev) {
         final int action = ev.getActionMasked();
         if (action == MotionEvent.ACTION_DOWN) {
             pointerId = ev.getPointerId(0);
@@ -159,8 +158,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         ev.recycle();
     }
 
-    @Override
-    public void activateRow(int row) {
+    @Override public void activateRow(int row) {
         final ListView list = listOf(row);
         final int position = positionOf(row);
         if (list == null || list.getAdapter() == null || position >= list.getAdapter().getCount()) return;

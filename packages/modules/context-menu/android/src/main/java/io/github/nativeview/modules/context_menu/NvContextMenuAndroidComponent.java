@@ -46,8 +46,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
 
     @Override public ViewGroup childContainer(View view) { return view instanceof FrameLayout ? (FrameLayout) view : null; }
 
-    @Override public View mount(Context context, int nodeId, int subtag, SceneReader scene,
-            TableReader table, FrameHost host, float density) {
+    @Override public View mount(Context context, int nodeId, int subtag, SceneReader scene, TableReader table, FrameHost host, float density) {
         FrameLayout container = new FrameLayout(context);
         NodeState state = new NodeState(container, nodeId);
         states.put(nodeId, state);
@@ -59,8 +58,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         return container;
     }
 
-    @Override public void sync(View view, int nodeId, SceneReader scene, TableReader table,
-            FrameHost host, float density, boolean full) {
+    @Override public void sync(View view, int nodeId, SceneReader scene, TableReader table, FrameHost host, float density, boolean full) {
         final NodeState st = states.get(nodeId);
         if (st == null || st.view != view) return;
         st.host = host;
@@ -79,9 +77,8 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         final boolean dismissBumped = model.dismissRevision() != st.lastDismissRevision;
         st.lastDismissRevision = model.dismissRevision();
 
-        final int specRes = model.specResourceId();
-        final boolean specChanged = !st.specLoaded || specRes != st.lastSpecRes
-                || specRes != 0 && scene.isResourceDirty(specRes);
+        int specRes = model.specResourceId(), defRes = model.deferredResourceId();
+        boolean specChanged = !st.specLoaded || specRes != st.lastSpecRes || specRes != 0 && scene.isResourceDirty(specRes);
         if (specChanged) {
             st.lastSpecRes = specRes;
             st.specLoaded = true;
@@ -89,10 +86,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
                     : host.resource(specRes, ContextMenu.SPEC_RESOURCE_KIND, ContextMenuModel::decodeSpec);
             st.spec = spec != null ? spec : ContextMenuModel.Spec.EMPTY;
         }
-
-        final int defRes = model.deferredResourceId();
-        final boolean deferredChanged = !st.defLoaded || defRes != st.lastDefRes
-                || defRes != 0 && scene.isResourceDirty(defRes);
+        boolean deferredChanged = !st.defLoaded || defRes != st.lastDefRes || defRes != 0 && scene.isResourceDirty(defRes);
         if (deferredChanged) {
             st.lastDefRes = defRes;
             st.defLoaded = true;
@@ -115,8 +109,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         }
     }
 
-    @Override public void onDirtyResource(int resourceId, SceneReader scene, TableReader table,
-            FrameHost host, float density) {
+    @Override public void onDirtyResource(int resourceId, SceneReader scene, TableReader table, FrameHost host, float density) {
         if (resourceId == 0) return;
         for (NodeState st : states.values()) {
             if (st.lastSpecRes == resourceId) st.specLoaded = false;
