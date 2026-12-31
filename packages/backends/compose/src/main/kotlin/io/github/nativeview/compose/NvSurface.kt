@@ -163,9 +163,6 @@ fun NvSurface(
     val hasModal = scene.topmostModal != 0
     val zoomScrubState = remember { NvZoomScrubState() }
     val rawPointerTrace = remember { NvRawPointerTrace() }
-    val pressFocus = remember(controller, viewConfig, densityValue) {
-        NvPressFocus(controller, viewConfig.touchSlop / densityValue, viewConfig.longPressTimeoutMillis.toInt())
-    }
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
     LaunchedEffect(scene.topmostModal) {
         // A field that the engine gave the focus to can have it by now.
@@ -186,7 +183,7 @@ fun NvSurface(
             }
             // Forward raw pointer samples (or top-layer press fallback for fake-host tests) before
             // child composables see them; consume when core returns MODAL_BARRIER | CLAIMED | CONSUMED.
-            .pointerInput(controller, densityValue, pressFocus) {
+            .pointerInput(controller, densityValue) {
                 awaitPointerEventScope {
                     var prevButtons = 0
                     try {
@@ -247,12 +244,17 @@ fun NvSurface(
                                 val buttons = if (rawButtons == 0 && ptype != NvAbi.POINTER_TYPE_MOUSE &&
                                     (kind == NvAbi.INTERACTION_EVENT_POINTER_DOWN || kind == NvAbi.INTERACTION_EVENT_POINTER_MOVE)
                                 ) 1 else rawButtons
-                                val (x, y) = change.position / densityValue
-                                val timestampUs = change.uptimeMillis * 1000L
-                                val contact = change.id.value.toInt()
-                                val outcome = pressFocus.dispatch(kind, contact, ptype, button, x, y, timestampUs) {
-                                    controller.dispatchPointerRaw(kind, timestampUs, x, y, contact, ptype, button, buttons, change.pressure)
-                                }
+                                val outcome = controller.dispatchPointerRaw(
+                                    kind = kind,
+                                    timestampUs = change.uptimeMillis * 1000L,
+                                    xDp = change.position.x / densityValue,
+                                    yDp = change.position.y / densityValue,
+                                    pointerId = change.id.value.toInt(),
+                                    pointerType = ptype,
+                                    button = button,
+                                    buttons = buttons,
+                                    pressure = change.pressure,
+                                )
                                 NvScrubHaptics.perform(hostView, outcome)
                                 val consumedByRaw = (outcome and consumeMask) != 0
                                 rawPointerTrace.record(change.id.value, kind, consumedByRaw)
@@ -269,7 +271,6 @@ fun NvSurface(
                         }
                     } finally {
                         rawPointerTrace.markCancelled()
-                        pressFocus.clear()
                         controller.clearRawPointerRelease()
                         if (controller.handlesRawPointer) {
                             controller.dispatchPointerRaw(
@@ -545,7 +546,7 @@ val NvKeyShortcutsSemanticsKey: SemanticsPropertyKey<String> = SemanticsProperty
 private fun hasInteractiveDescendant(scene: NvSceneState, node: NvNode): Boolean {
     for (childId in node.children) {
         val child = scene[childId] ?: continue
-        if (child.pressable || child.focusable || child.componentSlot >= 0) return true
+        if (child.pressable || child.componentSlot >= 0) return true
         if (child.children.isNotEmpty() && hasInteractiveDescendant(scene, child)) return true
     }
     return false
