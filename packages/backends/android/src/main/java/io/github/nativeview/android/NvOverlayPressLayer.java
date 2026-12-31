@@ -313,7 +313,7 @@ final class NvOverlayPressLayer extends NvBoxViews.BoxFrameLayout {
             return NvOverlayLayer.RAW_SWALLOW;
         }
         rawForwardedToChildren = !terminal;
-        return NvOverlayLayer.RAW_PASS;
+        return (outcome & NvRuntimeAbi.POINTER_OUTCOME_TARGETED) != 0 ? NvOverlayLayer.RAW_KEEP : NvOverlayLayer.RAW_PASS;
     }
 
     void dispatchRawGenericMotion(MotionEvent ev) {

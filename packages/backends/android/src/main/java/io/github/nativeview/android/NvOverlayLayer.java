@@ -35,9 +35,14 @@ import java.util.Map;
  * {@link OverlaySlab#pressOutcome}. Scrims only paint the overlay item's own {@code backdrop_color}.
  */
 final class NvOverlayLayer {
+    /** The touch hit no node of the core: the views decide, and if none takes it, what is behind the surface. */
     static final int RAW_PASS = 0;
+    /** Only the core gets this touch. */
     static final int RAW_SWALLOW = 1;
+    /** From here on only the core gets it, and the views hear that it was cancelled. */
     static final int RAW_CANCEL_CHILDREN = 2;
+    /** The views get it too, and the surface keeps the gesture also if none takes it: the core waits for its end. */
+    static final int RAW_KEEP = 3;
 
     private final Context context;
     private final FrameLayout root;

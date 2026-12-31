@@ -7,7 +7,7 @@ use std::hint::black_box;
 
 use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
-use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch, Transaction};
 use nativeview_tables::interaction::{FocusModality, InteractionState};
 use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::tables::{
@@ -23,6 +23,7 @@ use crate::state::layout_rect_to_abi;
 #[path = "../../tests/box_kinds_tree/fill.rs"]
 mod fill;
 use fill::{fill, viewport, Gate, NARROW, WIDE};
+mod inherited;
 
 nativeview_test_support::install_counting_allocator!();
 
@@ -67,11 +68,15 @@ impl Fixture {
     /// Commits a `display` toggle of the first leaf (unmeasured), then returns the allocations
     /// of recording the frame.
     fn touch_allocs(&mut self, display: Display) -> usize {
-        {
-            let mut tx = self.store.tx();
-            tx.edit::<Layout>(self.leaf).display(display);
-            tx.commit_into(&mut self.changes);
-        }
+        let leaf = self.leaf;
+        self.commit_allocs(|tx| { tx.edit::<Layout>(leaf).display(display); })
+    }
+
+    /// Commits `edit` (unmeasured), then returns the allocations of recording the frame.
+    fn commit_allocs(&mut self, edit: impl FnOnce(&mut Transaction<'_>)) -> usize {
+        let mut tx = self.store.tx();
+        edit(&mut tx);
+        tx.commit_into(&mut self.changes);
         let laid_out = self.scene.commit_frame(&self.store, &self.changes).layout_ran;
         let (store, scene, changes) = (&self.store, &self.scene, &self.changes);
         count_allocs(|| self.delta.record(store, changes, scene, laid_out)).1

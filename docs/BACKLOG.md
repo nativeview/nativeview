@@ -214,6 +214,8 @@ Remaining unshipped craft patterns from the 2,245-post audit (shipped craft prim
 
 ## P1 — OS Capabilities, Hosts, Packaging & Hardware QA
 
+- [ ] **What a Node Inherits as a Scene Fact (`nativeview-runtime`, all host readers)**:
+  - The runtime keeps `pointer_events`, `visibility`, `disabled`, `inert`, hidden from assistive technology, `color_scheme` and `direction` as one byte per node (`packages/core/runtime/src/delta/inherited.rs`), but every host still walks up the tree for each of them per view: `effective_pointer_events_none`, `effective_visibility_hidden` and `is_subtree_disabled` (C++), the same rules in `SceneSemantics` (Java), `control_chrome.dart` and the watchOS scene. Publish the byte as a per-node scene fact, read it in the five readers, and delete the walks, the `layout_direction` derivation and the two flags that `RetainedTree` hands down itself.
 - [ ] **CTest suites of the Windows module leaves never run**: `packages/modules/{date-text,gauge,gpu-canvas,progress,shader,svg,toggle,widgets}/windows/CMakeLists.txt` build their tests only as top-level projects, and no CI job configures them that way. `native_modules` (`scripts/suites/desktop.sh`) selects them on Windows now, but they have not run there yet; expect stale assertions.
 - [ ] **Native View Companion Shell — 5-OS Live Release QA** ([docs/design/companion-shell.md](./design/companion-shell.md)):
   - Phases 0, 1, 2 (macOS/iOS/Windows/Linux/Android Compose shells + `nativeview.org` `.well-known` + `nv dev --companion` mDNS), and 3 (`nv build --companion` 5-OS packagers + `.github/workflows/companion-release.yml`) are shipped. Remaining: live 5-OS release artifact install, deep-link, and end-to-end runtime verification across physical/CI hosts.

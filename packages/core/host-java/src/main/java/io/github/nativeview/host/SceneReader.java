@@ -526,7 +526,7 @@ public final class SceneReader {
 
     /**
      * Node index whose content changed this frame (created, row / table / child list changed, or
-     * inherited typography changed); validated {@code 1 .. nodeCapacity)} at attach. Its rect may
+     * something that it inherits changed); validated {@code 1 .. nodeCapacity)} at attach. Its rect may
      * have changed too.
      */
     public int dirtyIndex(int i) {

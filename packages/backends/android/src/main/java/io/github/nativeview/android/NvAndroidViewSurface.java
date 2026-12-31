@@ -591,7 +591,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
                 final MotionEvent c = MotionEvent.obtain(ev); c.setAction(MotionEvent.ACTION_CANCEL);
                 super.dispatchTouchEvent(c); c.recycle(); return true;
             }
-            return raw == NvOverlayLayer.RAW_SWALLOW || childHandled;
+            return raw == NvOverlayLayer.RAW_SWALLOW || raw == NvOverlayLayer.RAW_KEEP || childHandled;
         } finally { if (!destroyed) renderer.finishRawTouchDispatch(isAttachedToWindow()); }
     }
 

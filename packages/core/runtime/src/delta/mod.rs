@@ -9,10 +9,10 @@
 //! through one epoch-stamped slot array, so recording is O(changed) once hydrated (scanning
 //! `1..cap` only on initial hydration or fallback passes) with zero heap allocations once warm.
 //!
-//! Inherited styling is content too: a `Typography` row change / attach / detach, or a subtree
-//! moving under another parent, dirties every text / text-input descendant inheriting it
-//! (paint-only edits move no rect), so retained hosts restyle exactly `dirty` instead of walking
-//! the whole tree.
+//! What a node inherits is content too (`inherited`): a change of the text style, `pointer_events`,
+//! `visibility`, `color_scheme` and the like on an ancestor, or another parent, dirties the
+//! descendants it reaches, so retained hosts restyle exactly `dirty` instead of walking the whole
+//! tree.
 //!
 //! Each frame also publishes every slot's `box_kinds` fact (`NV_BOX_KIND_*`): the node's own
 //! effective box under the scene's full style cascade (`show_on`, `@media`, `@container`, state
@@ -27,13 +27,13 @@
 //! `interaction_epoch` moved (pseudo-state). A relayout no longer resolves every slot.
 
 mod carry;
+mod inherited;
 pub(crate) use carry::Pass0DeltaCarry;
 
-use nativeview_abi::table::effect;
 use nativeview_abi::{NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS, NV_BOX_KIND_NONE, NvLayoutRect};
 use nativeview_layout::{DynLayoutEngine, EffectiveBox, LaidOutScene};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, Responsive, Typography};
+use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Overlay, Responsive};
 
 use crate::state::layout_rect_to_abi;
 
@@ -85,10 +85,15 @@ pub(crate) struct SceneDelta {
     /// `epoch` once a slot is a root of, or was visited by, this frame's inherited-typography
     /// walk.
     inherit_stamp: Vec<u32>,
-    /// Deduplicated roots of this frame's inherited-typography walk (reused).
+    /// Where this frame's inheritance walks start (reused).
     inherit_roots: Vec<NodeId>,
-    /// Reusable DFS stack of the inherited-typography and detached-subtree walks.
+    /// Reusable DFS stack of the inheritance and detached-subtree walks.
     inherit_stack: Vec<NodeId>,
+    /// What each slot inherits besides text style, one bit per property (`inherited`).
+    inherited: Vec<u8>,
+    /// The scene's `(responsive_epoch, interaction_global_epoch)` that `inherited` reflects;
+    /// `None` until the first frame after a reset, which resolves every slot.
+    inherited_epochs: Option<(u64, u64)>,
     /// Count of O(changed) incremental rect passes taken (diagnostic/test assertion).
     pub(crate) incremental_rect_passes: u64,
     /// Monotonic counter bumped whenever canonical `rects` change (keys `RectShadow` cache).
@@ -113,6 +118,8 @@ impl SceneDelta {
         self.layout_box_kinds.clear();
         self.layout_box_kinds_key = None;
         self.kind_epochs = None;
+        self.inherited.clear();
+        self.inherited_epochs = None;
         self.rects_hydrated = false;
         self.box_kinds_epoch = self.box_kinds_epoch.wrapping_add(1).max(1);
         self.layout_presence_epoch = self.layout_presence_epoch.wrapping_add(1).max(1);
@@ -181,6 +188,7 @@ impl SceneDelta {
             }
         }
         self.mark_inherited_typography(store, changes);
+        self.record_inherited_state(store, changes, scene);
         self.removed.extend(changes.removed.iter().map(|id| id.raw()));
 
         let to_box = paragraphs.map_or(&[][..], |paras| paras.inline_to_box_transitions());
@@ -441,72 +449,6 @@ impl SceneDelta {
         }
     }
 
-    /// Roots are the nodes whose `Typography` row changed / attached / detached and the
-    /// containers that moved under another parent (touched with `MEASURE`; leaves have nothing
-    /// to walk). O(union of the roots' subtrees): roots are deduplicated and stamped first, and
-    /// every visited node is stamped, so a walk never enters another root's subtree (that root
-    /// walks it) and nested or repeated roots visit each node once.
-    fn mark_inherited_typography(&mut self, store: &NodeStore, changes: &ChangeSet) {
-        let cap = self.stamp.len();
-        if self.inherit_stamp.len() < cap {
-            self.inherit_stamp.resize(cap, 0);
-        }
-        let epoch = self.epoch;
-        let typo = changes
-            .table(Typography::slot())
-            .map(|t| (t.nodes.as_slice(), t.detached.as_slice()))
-            .unwrap_or_default();
-        let moved = changes
-            .touched
-            .iter()
-            .zip(&changes.effects)
-            .filter(|&(&id, &fx)| fx & effect::MEASURE != 0 && !store.children(id).is_empty())
-            .map(|(&id, _)| id);
-        self.inherit_roots.clear();
-        for id in typo.0.iter().chain(typo.1).copied().chain(moved) {
-            let idx = id.index();
-            if idx < cap
-                && store.is_live(id)
-                && self.inherit_stamp[idx] != epoch
-            {
-                self.inherit_stamp[idx] = epoch;
-                self.inherit_roots.push(id);
-            }
-        }
-        let roots = std::mem::take(&mut self.inherit_roots);
-        for &root in &roots {
-            self.mark_inheriting_box_descendants(store, root);
-        }
-        self.inherit_roots = roots;
-    }
-
-    /// Marks every unstamped live box descendant of `root` carrying an `INHERITS_TYPOGRAPHY`
-    /// table content-dirty. `root` may be a paragraph or an inline run: its box descendants are
-    /// then the out-of-flow roots nested in its runs (open overlay cards), which inherit from it.
-    fn mark_inheriting_box_descendants(&mut self, store: &NodeStore, root: NodeId) {
-        let cap = self.stamp.len();
-        if self.inherit_stamp.len() < cap {
-            self.inherit_stamp.resize(cap, 0);
-        }
-        let epoch = self.epoch;
-        let inherits_typo = store.inherits_typography_slots();
-        self.inherit_stack.clear();
-        let stack = &mut self.inherit_stack;
-        store.for_each_box_child_rev(root, |c| stack.push(c));
-        while let Some(id) = self.inherit_stack.pop() {
-            let idx = id.index();
-            if idx >= cap || !store.is_live(id) || self.inherit_stamp[idx] == epoch {
-                continue;
-            }
-            self.inherit_stamp[idx] = epoch;
-            if store.node_tables(id).intersects(inherits_typo) {
-                self.mark(idx, true);
-            }
-            let stack = &mut self.inherit_stack;
-            store.for_each_box_child_rev(id, |c| stack.push(c));
-        }
-    }
-
     /// Builds the effective laid-out `NV_BOX_KIND_*` slab for `FrameTickHook::on_layout` in
     /// O(1) when visibility/topology epochs are unchanged, or O(visible nodes) with 0 heap
     /// allocations once warm: `NV_BOX_KIND_BOX` iff `id` is connected, has no `Display::None` or
@@ -581,20 +523,6 @@ impl SceneDelta {
         let idx = id.index();
         if idx < self.stamp.len() && store.is_live(id) && !store.is_inline(id) {
             self.mark(idx, false);
-        }
-    }
-
-    /// Marks `root` and every live non-inline descendant inheriting `Typography` content-dirty
-    /// on the current frame (zero allocations once warm).
-    pub(crate) fn mark_inherited_typography_node(&mut self, store: &NodeStore, root: NodeId) {
-        let cap = self.stamp.len();
-        let ridx = root.index();
-        if ridx >= cap || !store.is_live(root) || store.is_inline(root) {
-            return;
-        }
-        self.mark(ridx, true);
-        if !store.children(root).is_empty() {
-            self.mark_inheriting_box_descendants(store, root);
         }
     }
 

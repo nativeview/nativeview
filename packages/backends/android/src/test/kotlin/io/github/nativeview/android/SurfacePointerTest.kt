@@ -350,4 +350,61 @@ class SurfacePointerTest {
         assertEquals("native control inside open modal must still receive click", 1, modalClicks)
         surface.destroy()
     }
+
+    /**
+     * Android only sends the rest of a gesture to a view that took its first press. The app has to
+     * hear how a press ends that hit one of its nodes, also where no view is clickable; a press
+     * that hit nothing belongs to what is behind the surface.
+     */
+    @Test
+    fun aPressThatHitANodeStaysWithTheSurfaceAlsoWhereNoViewTakesIt() {
+        val activity = Robolectric.buildActivity(android.app.Activity::class.java).setup().get()
+        val backend = FakeSurfaceBackend().apply { rawPointerEnabled = true }
+        val scene = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 200f)
+            .node(3, 2, 0f, 0f, 200f, 100f)
+        val interaction = scene.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        scene.set(interaction, 3, NvTables.Interaction.POINTER_EVENTS, NvTables.Values.PointerEvents.NONE)
+        backend.nextScene = scene
+        val surface = NvAndroidViewSurface(activity, 11, backend)
+        val behind = android.view.View(activity)
+        var pressesBehind = 0
+        behind.setOnTouchListener { _, ev -> if (ev.actionMasked == MotionEvent.ACTION_DOWN) pressesBehind++; true }
+        val window = android.widget.FrameLayout(activity).apply { addView(behind); addView(surface) }
+        activity.setContentView(window)
+        surface.attachApp("/libnv_app.so", false)
+        window.measure(MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY))
+        window.layout(0, 0, 200, 200)
+        shadowOf(android.os.Looper.getMainLooper()).idle()
+
+        fun swipe(end: Int, y: Float): List<Int> {
+            backend.sentRings.clear()
+            for ((i, action) in intArrayOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE, end).withIndex()) {
+                val ev = MotionEvent.obtain(100L, 100L + 16L * i, action, 50f, y + 10f * i, 0)
+                window.dispatchTouchEvent(ev)
+                ev.recycle()
+            }
+            return backend.sentRings.map { it.event(0) }
+        }
+
+        backend.rawOutcomeHandler = { NvRuntimeAbi.POINTER_OUTCOME_TARGETED }
+        for (y in floatArrayOf(20f, 150f)) {
+            assertEquals(
+                "at $y",
+                listOf(NvAbi.INTERACTION_EVENT_POINTER_DOWN, NvAbi.INTERACTION_EVENT_POINTER_MOVE, NvAbi.INTERACTION_EVENT_POINTER_UP),
+                swipe(MotionEvent.ACTION_UP, y),
+            )
+            assertEquals(
+                "at $y",
+                listOf(NvAbi.INTERACTION_EVENT_POINTER_DOWN, NvAbi.INTERACTION_EVENT_POINTER_MOVE, NvAbi.INTERACTION_EVENT_POINTER_CANCEL),
+                swipe(MotionEvent.ACTION_CANCEL, y),
+            )
+        }
+        assertEquals(0, pressesBehind)
+
+        backend.rawOutcomeHandler = { 0 }
+        assertEquals(listOf(NvAbi.INTERACTION_EVENT_POINTER_DOWN), swipe(MotionEvent.ACTION_UP, 20f))
+        assertEquals("what is behind gets it", 1, pressesBehind)
+        surface.destroy()
+    }
 }

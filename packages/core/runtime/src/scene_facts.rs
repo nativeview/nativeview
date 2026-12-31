@@ -299,8 +299,10 @@ fn push_table_all(changes: &ChangeSet, slot: TableSlot, stack: &mut Vec<NodeId>)
     }
 }
 
+/// Adds to `stack` every node whose row of the table at `slot` changed in one of the words of
+/// `mask`, or went away.
 #[inline]
-fn push_table_masked(changes: &ChangeSet, slot: TableSlot, mask: u32, stack: &mut Vec<NodeId>) {
+pub(crate) fn push_table_masked(changes: &ChangeSet, slot: TableSlot, mask: u32, stack: &mut Vec<NodeId>) {
     if let Some(td) = changes.table(slot) {
         for (&id, &m) in td.nodes.iter().zip(&td.masks) {
             if (m & mask) != 0 {

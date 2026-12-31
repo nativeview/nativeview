@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## What a Page Hands Down Reaches Everything on It
+
+- **Runtime** (`packages/core/runtime/src/delta/inherited.rs`): `dirty_indices` now lists a node when something flips that it takes over from its ancestors: `pointer_events`, `visibility`, `disabled`, `inert`, hidden from assistive technology, `color_scheme` and `direction`. Only the text style did that before. A host that keeps a view per node held on to the old answer: on Android, a list in a tab stopped scrolling and taking taps after people had opened a page in another tab and gone back, because its page had let touches through while it was hidden.
+- **Android**: a press that hit a node stays with the surface until the finger is gone, also where no view takes it. The app did not hear the end of such a press, so a row stayed highlighted.
+
 ## A Press Outside of a Field Ends the Edit on Every Native Host
 
 - **All native hosts** ([INV:press-focus-conformance]): a press on an empty place, a label or a button takes the focus from the field that has it, as in a browser, and the on-screen keyboard goes. On an iPhone, a number pad had no way to close, and what was typed in a `CollectionView` was not saved. A mouse counts on the way down; a finger or a pen counts when it lifts, unless it scrolled, dragged, rested, or was not alone. From one field to another, the keyboard stays where it is, also if the app opens the next field in answer to the press, as a cell that becomes its editor. `keep_focus_on_press` leaves the focus alone, for the node and all that is in it.
