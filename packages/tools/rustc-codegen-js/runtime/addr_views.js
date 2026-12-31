@@ -104,6 +104,13 @@
     return slot;
   };
 
+  const leafAlign = (k, es) => {
+    if (k === "" || k === "#") return 1;
+    if (k === "str") return 4;
+    if (typeof k === "string") return es;
+    return es >= 8 ? 8 : es >= 4 ? 4 : es >= 2 ? 2 : 1;
+  };
+
   // Detects uniform element stride across an array `groups` map (`0..=maxIdx`) so sub-array views can
   // register `_strided_of` and preserve `sub_ref.as_ptr()` / `&raw const sub_ref[i]` addresses.
   const uniformArrayStride = (groups, maxIdx, nodeSize) => {
@@ -114,11 +121,18 @@
     if (maxIdx === 0) {
       if (nodeSize !== undefined && nodeSize > 0) return { start: start0, step: nodeSize };
       let end = start0;
+      let align = 1;
       for (const [s, , k, c] of g0) {
-        const w = (k === "" ? 1 : rt.elem_codec(k).size) * (c ?? 1);
+        const es = k === "" ? 1 : rt.elem_codec(k).size;
+        const w = es * (c ?? 1);
         if (s + w > end) end = s + w;
+        const a = leafAlign(k, es);
+        if (a > align) align = a;
       }
-      return end > start0 ? { start: start0, step: end - start0 } : undefined;
+      if (end <= start0) return undefined;
+      const raw = end - start0;
+      const rem = raw % align;
+      return { start: start0, step: rem === 0 ? raw : raw + (align - rem) };
     }
     const g1 = groups.get(1);
     if (g1 === undefined || g1.length !== g0.length) return undefined;
@@ -327,5 +341,93 @@
     return rt._typed_slot(of, "u8");
   };
 
-  rt._addr_views = { leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom };
+  const leafCovers = (leaves, unit, at) => {
+    if (leaves === undefined || unit <= 0) return false;
+    const off = at % unit;
+    for (const [start, , lkind, cnt] of leaves) {
+      if (lkind === "" || lkind === "#") continue;
+      const span = rt.elem_codec(lkind).size * (cnt ?? 1);
+      if (off >= start && off < start + span) return true;
+    }
+    return false;
+  };
+
+  // Intercepts whole-field assignments (`o.inner = ...`, `w.a = [...]`, `big.s = ...`) on promoted
+  // containers so writes flow into the bound child's linear backing without detaching it.
+  const bindContainer = (parent, prop, child) => {
+    if (parent === null || typeof parent !== "object" || child === null || typeof child !== "object") return;
+    Object.defineProperty(parent, prop, {
+      enumerable: true,
+      configurable: true,
+      get: () => child,
+      set: (next) => {
+        if (next === child || next === null || typeof next !== "object") return;
+        if (Array.isArray(child)) {
+          for (let i = 0; i < child.length && i < next.length; i++) child[i] = next[i];
+        } else {
+          for (const k of Object.keys(next)) child[k] = next[k];
+        }
+      },
+    });
+  };
+
+  // Promotes an object-model buffer or aggregate into linear memory, returning `{ lin, size }` and
+  // binding intermediate nested struct/array properties so subsequent whole-field writes stay live.
+  const promoteToLinear = (buf, isWhole, unit, kind, leaves, align, block) => {
+    if (leaves === undefined) {
+      const lin = rt.to_linear({ buf, off: 0 }, align, kind ?? "u8");
+      const size = block?.bytes ?? (Array.isArray(buf) ? buf.length * unit : unit);
+      return { lin, size: Math.max(1, size) };
+    }
+    rt.lin_init();
+    const baseBuf = isWhole ? rt.box(buf).buf : buf;
+    const count = Array.isArray(baseBuf) ? baseBuf.length : 1;
+    const size = Math.max(1, count * unit);
+    const linBase = rt.lin_alloc(size, align);
+    const bound = new Map();
+    const bindOnce = (parent, prop, child) => {
+      if (parent === null || typeof parent !== "object" || child === null || typeof child !== "object") return;
+      let keys = bound.get(parent);
+      if (keys === undefined) bound.set(parent, (keys = new Set()));
+      if (keys.has(prop)) return;
+      keys.add(prop);
+      bindContainer(parent, prop, child);
+    };
+    for (let i = 0; i < count; i++) {
+      const root = baseBuf[i];
+      if (root === null || typeof root !== "object") continue;
+      for (const [start, path, lkind, cnt] of leaves) {
+        if (lkind === "" || lkind === "#") continue;
+        bindOnce(baseBuf, i, root);
+        const elemSize = rt.elem_codec(lkind).size;
+        let obj = root;
+        for (let j = 0; j + 1 < path.length && obj != null; j++) {
+          const prop = path[j];
+          const next = obj[prop];
+          bindOnce(obj, prop, next);
+          obj = next;
+        }
+        if (obj === null || typeof obj !== "object") continue;
+        const leafAddr = (linBase + i * unit + start) >>> 0;
+        if (cnt !== undefined) {
+          const prop = path[path.length - 1];
+          const arr = path.length === 0 ? obj : obj[prop];
+          if (Array.isArray(arr)) {
+            if (path.length > 0) bindOnce(obj, prop, arr);
+            if (!rt._blocks.get(arr)?.linear) rt._settle(arr, leafAddr, lkind);
+            else for (let k = 0; k < cnt; k++) rt._move_field(arr, k, (leafAddr + k * elemSize) >>> 0, lkind);
+          }
+        } else if (path.length > 0) {
+          rt._move_field(obj, path[path.length - 1], leafAddr, lkind);
+        }
+      }
+    }
+    if (block !== undefined) block.linear = linBase;
+    return { lin: linBase, size };
+  };
+
+  rt._addr_views = {
+    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
+    leafCovers, bindContainer, promoteToLinear,
+  };
 })();

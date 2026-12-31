@@ -12,13 +12,40 @@ globalThis.__rt._exposed = new Map();
 (() => {
   const rt = globalThis.__rt;
   const { _ADDR_BASE, _addrs, _exposed } = rt;
-  const { leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom } = rt._addr_views;
+  const {
+    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
+    leafCovers, bindContainer, promoteToLinear,
+  } = rt._addr_views;
   const END = 0x80000000, SMALLEST = 256;
+  const subUnits = new WeakMap();
+  const linAliases = [];
   let space;
+
+  const recordLinAlias = (lin, size, synth, range) => {
+    if (lin < 4096 || lin >= _ADDR_BASE || size <= 0) return;
+    linAliases.push({ lin: lin >>> 0, size, synth: synth >>> 0, range });
+    range.hasAlias = true;
+  };
+  const clearLinAliases = (range) => {
+    if (!range.hasAlias) return;
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      if (linAliases[i].range === range) linAliases.splice(i, 1);
+    }
+    range.hasAlias = false;
+  };
+  const canonicalAddr = (lin) => {
+    if (lin < 4096 || lin >= _ADDR_BASE || linAliases.length === 0) return lin;
+    for (let i = 0; i < linAliases.length; i++) {
+      const e = linAliases[i];
+      if (lin >= e.lin && lin < e.lin + e.size) return (e.synth + (lin - e.lin)) >>> 0;
+    }
+    return lin;
+  };
 
   // A range is `{ base, size, stride, uses, buf, whole, linear, others, fieldOffs, unit, kind, leaves }`.
   const hide = (range) => {
     _exposed.delete(range.base);
+    clearLinAliases(range);
     range.uses = 0;
     range.buf = range.others = range.subBufs = range.unit = range.kind = range.leaves = range.linear = undefined;
     range.whole = false;
@@ -111,13 +138,13 @@ globalThis.__rt._exposed = new Map();
   };
 
   const locate = (p, size, isExposed, depth = 0) => {
-    if (typeof p === "number") return p;
+    if (typeof p === "number") return canonicalAddr(p >>> 0);
     if (p === null || p === undefined) return 0;
     if (typeof p === "function") return rt.handle_of(p);
     if (typeof p === "string") p = rt.str_bytes(p);
     if (typeof p !== "object") return 0;
     const linear = rt.lin_addr(p);
-    if (linear >= 0) return linear;
+    if (linear >= 0) return canonicalAddr(linear);
     // Bare aggregate object: follow its recorded container or interior home.
     const place = p.buf === undefined && !rt._isBuf(p) ? (rt._boxes.get(p) ?? validHome(p)) : undefined;
     if (place !== undefined && depth < 16) {
@@ -278,10 +305,33 @@ globalThis.__rt._exposed = new Map();
 
   const recordOther = (range, at, size, p, kind, leaves, of) => {
     const list = (range.others ??= []);
-    const idx = list.findIndex((e) => e.at === at && e.size === size && e.kind === kind && e.leaves === leaves);
-    const entry = { at, size, p, kind, leaves, of };
+    const idx = list.findIndex((e) => e.at === at && e.size === size && e.kind === kind
+      && (e.leaves === leaves || (e.leaves !== undefined && leaves !== undefined && leavesMatch(e.leaves, leaves))));
+    const entry = { at, size, p, kind, leaves, of, linear: idx >= 0 ? list[idx].linear : undefined };
     if (idx >= 0) list[idx] = entry;
     else list.push(entry);
+  };
+
+  // Records the largest promotable enclosing aggregate (`p.fs`/`p.fl` via `_pin` chain) when the
+  // root range lacks covering leaves (`Big66Struct64` >64 leaves or opaque hole) so child-before-parent
+  // promotion shares one contiguous linear block.
+  const recordEnclosingOther = (range, at, p) => {
+    if (p.fo === undefined || p.fs === undefined || p.fl === undefined) return;
+    let curObj = p.buf, curAt = at - p.fo, curSize = p.fs, curLeaves = p.fl;
+    if (!leafCovers(curLeaves, curSize, at - curAt)) return;
+    for (let d = 0; d < 8; d++) {
+      const h = validHome(curObj);
+      if (h === undefined || h.fo === undefined || h.fs === undefined || h.fl === undefined) break;
+      const upAt = curAt - h.fo;
+      if (upAt < 0 || !leafCovers(h.fl, h.fs, at - upAt)) break;
+      curObj = h.buf; curAt = upAt; curSize = h.fs; curLeaves = h.fl;
+    }
+    const h = validHome(curObj);
+    const parentSlot = h !== undefined ? { buf: h.buf, off: h.off, fo: h.fo, fs: h.fs, fl: h.fl } : rt.box(curObj);
+    const of = h !== undefined
+      ? { buf: h.buf, key: h.off, fo: h.fo, fs: h.fs, fl: h.fl, kind: undefined, size: curSize, leaves: curLeaves, at: 0 }
+      : { buf: parentSlot.buf, key: undefined, kind: undefined, size: curSize, leaves: curLeaves, at: 0 };
+    recordOther(range, curAt, curSize, parentSlot, undefined, curLeaves, of);
   };
 
   const exactEntry = (entry, size, kind, targetLeaves) => {
@@ -303,11 +353,13 @@ globalThis.__rt._exposed = new Map();
     const unwritten = block === undefined && Array.isArray(pBuf) && pBuf.length > 0 && pBuf.every((v) => v === undefined);
     const list = (range.subBufs ??= []);
     const idx = list.findIndex((e) => e.buf === pBuf);
+    subUnits.set(pBuf, unit);
     const entry = {
       start, buf: pBuf, bytes,
       unit: unwritten ? undefined : unit,
       kind: unwritten ? undefined : (p.k ?? kind),
       leaves: unwritten ? undefined : leaves,
+      linear: idx >= 0 ? list[idx].linear : undefined,
     };
     if (idx >= 0) list[idx] = entry;
     else list.push(entry);
@@ -318,10 +370,14 @@ globalThis.__rt._exposed = new Map();
     while (lent.length > 0) conceal(lent.pop());
     const a = locate(p, size, true);
     if (a < _ADDR_BASE || a >= END || p == null || typeof p !== "object" || p.buf === undefined) return a;
+    if (rt.lin_addr(p) >= 0) return a;
     const range = rangeAt(a);
     if (range === undefined) return a;
     const at = a - range.base;
     if (typeof p.off === "string" || p.fo !== undefined) {
+      if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) {
+        recordEnclosingOther(range, at, p);
+      }
       const of = leaves !== undefined
         ? rt._aggregate(p, size, leaves)
         : { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind: p.k ?? kind, size: p.es ?? size, leaves: undefined, at: 0 };
@@ -387,7 +443,15 @@ globalThis.__rt._exposed = new Map();
     const buf = range?.buf instanceof WeakRef ? range.buf.deref() : range?.buf;
     if (buf === undefined) return a;
     const at = a - range.base;
-    if (range.linear !== undefined && kind !== undefined) return rt.lin_slot((range.linear + at) >>> 0, kind);
+    const block = rt._blocks.get(buf);
+    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
+    const rleaves = range.unit !== undefined
+      ? (range.leaves ?? (block && !block.fresh && block.es === range.unit ? block.leaves : undefined))
+      : block?.leaves;
+    const rootCovers = unit !== undefined && (rleaves === undefined || leafCovers(rleaves, unit, at));
+    if (rootCovers && range.linear !== undefined && kind !== undefined) {
+      return rt.lin_slot((range.linear + at) >>> 0, kind);
+    }
     if (range.others !== undefined) {
       for (const entry of range.others) {
         if (entry.linear !== undefined && kind !== undefined && at >= entry.at && at < entry.at + entry.size) {
@@ -418,11 +482,6 @@ globalThis.__rt._exposed = new Map();
         }
       }
     }
-    const block = rt._blocks.get(buf);
-    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
-    const rleaves = range.unit !== undefined
-      ? (range.leaves ?? (block && !block.fresh && block.es === range.unit ? block.leaves : undefined))
-      : block?.leaves;
     let rkind = range.unit !== undefined
       ? (range.kind ?? (block && !block.fresh && block.es === range.unit ? block.kind : undefined))
       : block?.kind;
@@ -447,48 +506,6 @@ globalThis.__rt._exposed = new Map();
     return resolveFrom(of, size, kind, targetLeaves);
   };
 
-  const promoteToLinear = (buf, isWhole, unit, kind, leaves, align, block) => {
-    if (leaves === undefined) return rt.to_linear({ buf, off: 0 }, align, kind ?? "u8");
-    rt.lin_init();
-    const baseBuf = isWhole ? rt.box(buf).buf : buf;
-    const count = Array.isArray(baseBuf) ? baseBuf.length : 1;
-    const linBase = rt.lin_alloc(Math.max(1, count * unit), align);
-    for (let i = 0; i < count; i++) {
-      const root = baseBuf[i];
-      if (root === null || typeof root !== "object") continue;
-      for (const [start, path, lkind, cnt] of leaves) {
-        if (lkind === "" || lkind === "#") continue;
-        const elemSize = rt.elem_codec(lkind).size;
-        let obj = root;
-        for (let j = 0; j + 1 < path.length && obj != null; j++) obj = obj[path[j]];
-        if (obj === null || typeof obj !== "object") continue;
-        const leafAddr = (linBase + i * unit + start) >>> 0;
-        if (cnt !== undefined) {
-          const arr = path.length === 0 ? obj : obj[path[path.length - 1]];
-          if (Array.isArray(arr)) {
-            if (!rt._blocks.get(arr)?.linear) rt._settle(arr, leafAddr, lkind);
-            else for (let k = 0; k < cnt; k++) rt._move_field(arr, k, (leafAddr + k * elemSize) >>> 0, lkind);
-          }
-        } else if (path.length > 0) {
-          rt._move_field(obj, path[path.length - 1], leafAddr, lkind);
-        }
-      }
-    }
-    if (block !== undefined) block.linear = linBase;
-    return linBase;
-  };
-
-  const leafCovers = (leaves, unit, at) => {
-    if (leaves === undefined || unit <= 0) return false;
-    const off = at % unit;
-    for (const [start, , lkind, cnt] of leaves) {
-      if (lkind === "" || lkind === "#") continue;
-      const span = rt.elem_codec(lkind).size * (cnt ?? 1);
-      if (off >= start && off < start + span) return true;
-    }
-    return false;
-  };
-
   // lin_from_addr(addr, align): recovers a ByteSet linear-memory address from an exposed address,
   // promoting an exposed object-model buffer, embedded sub-buffer, or aggregate into live linear memory.
   rt.lin_from_addr = (addr, align = 1) => {
@@ -499,9 +516,12 @@ globalThis.__rt._exposed = new Map();
     const buf = range?.buf instanceof WeakRef ? range.buf.deref() : range?.buf;
     if (buf === undefined) return a;
     const at = a - range.base;
-    if (range.linear !== undefined) return (range.linear + at) >>> 0;
     const block = rt._blocks.get(buf);
-    if (block?.linear !== undefined) {
+    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
+    const rleaves = range.leaves ?? block?.leaves;
+    const rootCovers = unit !== undefined && (rleaves === undefined || leafCovers(rleaves, unit, at));
+    if (rootCovers && range.linear !== undefined) return (range.linear + at) >>> 0;
+    if (rootCovers && block?.linear !== undefined) {
       range.linear = block.linear;
       return (block.linear + at) >>> 0;
     }
@@ -513,57 +533,78 @@ globalThis.__rt._exposed = new Map();
         }
       }
     }
-    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
-    const rleaves = range.leaves ?? block?.leaves;
-    const rootCovers = unit !== undefined && (rleaves === undefined || leafCovers(rleaves, unit, at));
     if (!rootCovers && range.subBufs !== undefined) {
       for (const sub of range.subBufs) {
         if (at >= sub.start && at < sub.start + sub.bytes) {
           const { blk: sblk, unit: sunit, kind: skind, leaves: sleaves } = subLayout(sub, 1);
-          sub.linear = promoteToLinear(sub.buf, false, sunit, skind, sleaves, align, sblk);
-          return (sub.linear + (at - sub.start)) >>> 0;
+          const { lin, size: lsz } = promoteToLinear(sub.buf, false, sunit, skind, sleaves, align, sblk);
+          sub.linear = lin;
+          const subHome = validHome(sub.buf);
+          if (subHome !== undefined) bindContainer(subHome.buf, subHome.off, sub.buf);
+          recordLinAlias(lin, lsz, range.base + sub.start, range);
+          return (lin + (at - sub.start)) >>> 0;
         }
       }
     }
     if (!rootCovers && range.others !== undefined) {
       for (const entry of range.others) {
-        if (entry.of !== undefined && at >= entry.at && at < entry.at + entry.size) {
-          if (entry.linear === undefined) {
-            const of = entry.of;
-            if (of.key !== undefined && of.leaves === undefined) {
-              const existing = typeof of.key === "string" ? rt.lin_addr({ buf: of.buf, off: of.key }) : -1;
-              if (existing >= 0) {
-                entry.linear = existing;
-              } else {
-                rt.lin_init();
-                const k = of.kind ?? "u8";
-                entry.linear = rt._move_field(of.buf, of.key, rt.lin_alloc(Math.max(1, rt.elem_codec(k).size), align), k);
-              }
-            } else {
-              const ebuf = of.key !== undefined ? rt.box(of.buf[of.key]).buf : of.buf;
-              const eblk = of.key === undefined ? rt._blocks.get(of.buf) : undefined;
-              const lin = promoteToLinear(ebuf, false, of.size, of.kind, of.leaves, Math.max(align, of.leaves !== undefined ? 8 : 1), eblk);
-              entry.linear = (lin + (of.key === undefined ? of.at : 0)) >>> 0;
-            }
-          }
+        if (entry.linear !== undefined && at >= entry.at && at < entry.at + entry.size) {
           return (entry.linear + (at - entry.at)) >>> 0;
         }
+      }
+      let chosen;
+      for (const entry of range.others) {
+        if (entry.of === undefined || at < entry.at || at >= entry.at + entry.size) continue;
+        const isCoverAgg = entry.of.leaves !== undefined && leafCovers(entry.of.leaves, entry.of.size, at - entry.at);
+        if (chosen === undefined || (isCoverAgg && (chosen.of.leaves === undefined || entry.size > chosen.size))) {
+          chosen = entry;
+        }
+      }
+      if (chosen !== undefined) {
+        const of = chosen.of;
+        if (of.key !== undefined && of.leaves === undefined) {
+          const existing = rt.lin_addr({ buf: of.buf, off: of.key });
+          if (existing >= 0) {
+            chosen.linear = existing;
+          } else {
+            rt.lin_init();
+            const k = of.kind ?? "u8";
+            const ksz = Math.max(1, rt.elem_codec(k).size);
+            chosen.linear = rt._move_field(of.buf, of.key, rt.lin_alloc(ksz, align), k);
+            recordLinAlias(chosen.linear, ksz, range.base + chosen.at, range);
+          }
+        } else {
+          const ebuf = of.key !== undefined ? rt.box(of.buf[of.key]).buf : of.buf;
+          const eblk = of.key === undefined ? rt._blocks.get(of.buf) : undefined;
+          const { lin, size: lsz } = promoteToLinear(
+            ebuf, false, of.size, of.kind, of.leaves, Math.max(align, of.leaves !== undefined ? 8 : 1), eblk,
+          );
+          if (of.key !== undefined) bindContainer(of.buf, of.key, of.buf[of.key]);
+          chosen.linear = (lin + (of.key === undefined ? of.at : 0)) >>> 0;
+          recordLinAlias(chosen.linear, chosen.size ?? lsz, range.base + chosen.at, range);
+        }
+        return (chosen.linear + (at - chosen.at)) >>> 0;
       }
     }
     const effUnit = unit ?? 1;
     let rkind = range.unit !== undefined ? range.kind : block?.kind;
     if (effUnit === 1 && rkind === undefined && rleaves === undefined) rkind = "u8";
-    range.linear = promoteToLinear(buf, range.whole, effUnit, rkind, rleaves, Math.max(align, rleaves !== undefined ? 8 : 1), block);
+    const { lin, size: lsz } = promoteToLinear(
+      buf, range.whole, effUnit, rkind, rleaves, Math.max(align, rleaves !== undefined ? 8 : 1), block,
+    );
+    range.linear = lin;
+    recordLinAlias(lin, lsz, range.base, range);
     if (range.subBufs !== undefined) {
       for (const sub of range.subBufs) {
         const sblk = rt._blocks.get(sub.buf);
         if (sblk?.linear !== undefined) sub.linear = sblk.linear;
       }
     }
-    return (range.linear + at) >>> 0;
+    return (lin + at) >>> 0;
   };
 
-  rt._unit_of = (buf) => _addrs.get(buf)?.unit;
+  rt._has_lin_alias = (lin) => linAliases.length > 0 && canonicalAddr(lin) !== lin;
+  rt._unit_of = (buf) => _addrs.get(buf)?.unit ?? subUnits.get(buf);
 
   rt._retyped = (buf, unit, kind, leaves) => {
     const range = _addrs.get(buf);

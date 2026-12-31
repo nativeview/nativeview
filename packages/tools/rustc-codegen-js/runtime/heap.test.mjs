@@ -20,8 +20,10 @@ test("a pointer to the bytes of a typed block follows it when it grows", () => {
   assert.equal(again.buf, words.buf);
   again.buf[3] = 7;
   assert.equal(read(rt.offset(grown, 12, 1)), 7);
-  // One that counts elements goes on to do that.
-  const typed = rt.realloc(words, 16, 4, 24);
+  // `__rust_realloc` always returns a byte-granular `*mut u8`, even when handed a typed/reused slot.
+  const regrown = rt.realloc(words, 16, 4, 24);
+  assert.deepEqual(list(rt, regrown, 5), [4, 3, 2, 1, 5]);
+  const typed = rt.unscale(regrown, 4, () => 0, "u32");
   assert.equal(typed.buf, words.buf);
   assert.equal(typed.off, 0);
   assert.equal(words.buf.length, 6);

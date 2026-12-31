@@ -343,8 +343,11 @@
     const b = p.buf;
     const off = p.off;
     if (b === null || typeof b !== "object") return -1;
-    // The payload of a one-byte enum in linear memory is the enum's own byte.
-    if (typeof off !== "number") return b._enumLinAddr ?? movedFields.get(b)?.get(off) ?? -1;
+    // The payload of a one-byte enum in linear memory is the enum's own byte, and moved fields
+    // (struct string keys or tuple numeric keys) keep their linear address directly.
+    const moved = movedFields.get(b)?.get(off);
+    if (moved !== undefined) return moved;
+    if (typeof off !== "number") return b._enumLinAddr ?? -1;
     if (b.buffer === buf) return (off * b.BYTES_PER_ELEMENT) >>> 0;
     const shape = viewShapes.get(b);
     if (shape !== undefined) return (off * shape.size + shape.phase) >>> 0;

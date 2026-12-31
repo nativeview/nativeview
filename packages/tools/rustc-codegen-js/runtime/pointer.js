@@ -25,9 +25,11 @@ globalThis.__rt._boxed = new WeakSet();
 // Interior aggregate owners recorded during pointer/reference projections (separate from `_boxes` so
 // `_put`/`swap`/`dealloc`/`tail_rec`/`offset_from` semantics stay untouched).
 globalThis.__rt._homes = new WeakMap();
+globalThis.__rt._elem_stride = new WeakMap();
 globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
   const rt = globalThis.__rt;
   const val = buf?.[off];
+  if (fo === undefined && fs > 0 && buf !== null && typeof buf === "object") rt._elem_stride.set(buf, fs);
   if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
     rt._homes.set(val, fo === undefined ? { buf, off, es: fs, fs, fl } : { buf, off, fo, fs, fl });
   }
@@ -170,7 +172,7 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // Canonical backing `{ buf, key, at }` for a struct-view field pointer or its matching object field.
 const fieldPlace = (p) => {
   const rt = globalThis.__rt;
-  const { _boxed, _boxes, _dangling_of, _homes, _is_view, _place, _stride, _strided_of, box } = rt;
+  const { _boxed, _boxes, _dangling_of, _elem_stride, _homes, _is_view, _place, _stride, _strided_of, box } = rt;
   const validHome = (obj) => {
     if (obj === null || typeof obj !== "object") return undefined;
     const h = _homes.get(obj);
@@ -193,8 +195,15 @@ const fieldPlace = (p) => {
       if (innerHome !== undefined) { p = innerHome; continue; }
     }
     if (p.buf !== undefined && typeof p.off === "number" && p.fo === undefined) {
-      const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? rt._unit_of?.(p.buf) ?? 0;
-      return p.off === 0 || s > 0 ? { buf: p.buf, key: undefined, at: p.off * s + at } : undefined;
+      const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? _elem_stride.get(p.buf) ?? rt._unit_of?.(p.buf) ?? 0;
+      if (p.off !== 0 && s <= 0) return undefined;
+      const bufHome = validHome(p.buf);
+      if (bufHome !== undefined) {
+        at += p.off * s;
+        p = bufHome;
+        continue;
+      }
+      return { buf: p.buf, key: undefined, at: p.off * s + at };
     }
     const target = p.buf === undefined ? p : (at += p.fo ?? 0, p.buf);
     const owner = validHome(target) ?? _boxes.get(target);
@@ -207,11 +216,11 @@ const fieldPlace = (p) => {
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const { _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
+    const { _boxed, _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
     if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined) return a.off === b.off;
-    if (_struct_views.has(a.buf) || _struct_views.has(b.buf)) {
+    if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)) {
       const x = fieldPlace(a), y = fieldPlace(b);
-      if (x !== undefined && y !== undefined) return x.buf === y.buf && x.key === y.key && x.at === y.at;
+      if (x !== undefined && y !== undefined && x.buf === y.buf && x.key === y.key) return x.at === y.at;
     }
     const pa = a.buf === undefined && _struct_views.has(a) ? (_boxes.get(a) ?? a) : a;
     const pb = b.buf === undefined && _struct_views.has(b) ? (_boxes.get(b) ?? b) : b;
@@ -232,6 +241,10 @@ globalThis.__rt.ptr_eq = (a, b) => {
   const db = globalThis.__rt._dangling_of.get(b?.buf);
   if (x >= 0 && db !== undefined) return db + (b.off | 0) === x;
   if (y >= 0 && da !== undefined) return da + (a.off | 0) === y;
+  if ((x >= 0 && y < 0 && b !== null && typeof b === "object" && globalThis.__rt._has_lin_alias?.(x))
+      || (y >= 0 && x < 0 && a !== null && typeof a === "object" && globalThis.__rt._has_lin_alias?.(y))) {
+    return globalThis.__rt.addr(a, 1) === globalThis.__rt.addr(b, 1);
+  }
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   globalThis.__rt._named(a, "ptr_eq");
   globalThis.__rt._named(b, "ptr_eq");
@@ -451,7 +464,11 @@ globalThis.__rt.erase = (p, size, kind) => {
   if (p === null || typeof p !== "object") return p;
   if (globalThis.__rt._isBuf(p)) globalThis.__rt._erased.set(p, kind);
   if (globalThis.__rt._is_recast(p) || p.es !== undefined || p.buf === undefined) return p;
-  return { buf: p.buf, off: p.off, es: size, k: kind };
+  const out = { buf: p.buf, off: p.off, es: size, k: kind };
+  if (p.fo !== undefined) out.fo = p.fo;
+  if (p.fs !== undefined) out.fs = p.fs;
+  if (p.fl !== undefined) out.fl = p.fl;
+  return out;
 };
 
 // _unerase(p, to): the first of the values that the pointer to nothing `p` was taken from, and
