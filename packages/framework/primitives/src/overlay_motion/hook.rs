@@ -166,12 +166,12 @@ impl<I, M, G, H> OverlayMotionOptions<I, M, G, H> {
         self
     }
 
-    /// Sets the stable surface identifier for [`VisitDecayContext`] motion decay (empty strings
-    /// are ignored so anonymous overlays never pollute persistent stores).
+    /// Sets the stable surface identifier for [`VisitDecayContext`] motion decay (empty or
+    /// whitespace-only strings are ignored so anonymous overlays never pollute persistent stores).
     #[inline]
     pub fn visit_surface(mut self, surface: impl Into<Cow<'static, str>>) -> Self {
         let s = surface.into();
-        self.visit_surface = (!s.is_empty()).then_some(s);
+        self.visit_surface = (!s.trim().is_empty()).then_some(s);
         self
     }
 
@@ -328,11 +328,12 @@ where
     }));
     let mounted = Signal::new(init_open);
     let measured = StoredValue::new(MeasuredGeometryCache::default());
-    let anim_task = StoredValue::new(Option::<Task>::None);
+    let anim_task = StoredValue::new(Option::<(u64, Task)>::None);
+    let task_gen = StoredValue::new(0u64);
     let visit_armed = StoredValue::new(false);
 
     on_cleanup(move || {
-        if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
+        if let Some((_, t)) = anim_task.try_write(Option::take).ok().flatten() {
             t.cancel();
         }
     });
@@ -427,10 +428,16 @@ where
             let _ = mounted.try_set(now_mounted);
         }
         if !needs_loop {
-            if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
+            if let Some((_, t)) = anim_task.try_write(Option::take).ok().flatten() {
                 t.cancel();
             }
         } else if !anim_task.try_with(|t| t.is_some()).unwrap_or(false) {
+            let my_gen = task_gen
+                .try_write(|g| {
+                    *g = g.wrapping_add(1);
+                    *g
+                })
+                .unwrap_or(0);
             let task = nativeview_reactive::spawn(async move {
                 let mut last_ms = nativeview_timer::now_ms();
                 loop {
@@ -438,26 +445,50 @@ where
                     let now = nativeview_timer::now_ms();
                     let dt = (now - last_ms).clamp(1.0, 100.0) as f32;
                     last_ms = now;
-                    let (mut more, mut still_mounted) = (false, true);
-                    if state
-                        .try_write(|s| {
-                            more = s.step(dt);
-                            still_mounted = s.is_mounted();
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                    if !still_mounted && mounted.try_peek() == Ok(true) {
-                        let _ = mounted.try_set(false);
-                    }
-                    if !more {
+                    let mut more = false;
+                    let mut disposed = false;
+                    // Batch `state` + `mounted` + generation-checked handle release so `FlushMode::Auto`
+                    // observers reacting to settlement (`phase()` / `is_mounted()`) see `anim_task == None`
+                    // and can synchronously reopen without deadlocking or losing their new task handle.
+                    nativeview_reactive::batch(|| {
+                        let mut still_mounted = true;
+                        if state
+                            .try_write(|s| {
+                                more = s.step(dt);
+                                still_mounted = s.is_mounted();
+                            })
+                            .is_err()
+                        {
+                            disposed = true;
+                            return;
+                        }
+                        if !still_mounted && mounted.try_peek() == Ok(true) {
+                            let _ = mounted.try_set(false);
+                        }
+                        if !more {
+                            let _ = anim_task.try_write(|slot| {
+                                if slot.as_ref().is_some_and(|(g, _)| *g == my_gen) {
+                                    slot.take();
+                                }
+                            });
+                        }
+                    });
+                    let still_owner = anim_task
+                        .try_with(|slot| slot.as_ref().is_some_and(|(g, _)| *g == my_gen))
+                        .unwrap_or(false);
+                    if disposed || !more || !still_owner {
                         break;
                     }
                 }
-                let _ = anim_task.try_write(|slot| slot.take());
+                let _ = anim_task.try_write(|slot| {
+                    if slot.as_ref().is_some_and(|(g, _)| *g == my_gen) {
+                        slot.take();
+                    }
+                });
             });
-            let _ = anim_task.try_write(|slot| *slot = task);
+            if let Some(t) = task {
+                let _ = anim_task.try_write(|slot| *slot = Some((my_gen, t)));
+            }
         }
     });
 

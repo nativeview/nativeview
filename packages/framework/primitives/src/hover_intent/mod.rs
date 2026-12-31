@@ -140,6 +140,7 @@ pub fn use_hover_intent_with_kind(
 
     let peer_close = Callback::new(move |()| {
         cancel(pending);
+        let _ = morph_delta.try_set(None);
         let _ = state.try_write(|st| {
             let _ = st.on_peer_handoff_close();
         });

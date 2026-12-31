@@ -71,6 +71,7 @@ pub fn CollectionView(
     let look = look.into_copy();
     let nv_style = nv_style.into_copy();
     let id = untrack(|| test_id.get());
+    let explicit_id = id.as_deref().filter(|s| !s.trim().is_empty());
     let frame = CollectionFrame::new(table, CollectionParts {
         columns,
         look: Memo::new(move || look.get()),
@@ -79,7 +80,8 @@ pub fn CollectionView(
         empty,
         phrases,
         label: accessibility_label.into_copy(),
-        id: use_instance_id("nv-collection", id.as_deref()).into(),
+        id: use_instance_id("nv-collection", explicit_id).into(),
+        has_explicit_id: explicit_id.is_some(),
     });
     let layouts = StoredValue::new(layouts);
     let width = Width::new();

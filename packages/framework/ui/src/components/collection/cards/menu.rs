@@ -171,8 +171,8 @@ pub(in crate::components::collection) fn panel(
             (count > 0).then(|| OverlayGeometry::from_size(200.0, count as f32 * 36.0 + 16.0))
         })
         .fallback_geometry(OverlayGeometry::from_size(200.0, 160.0));
-    if !id.starts_with("nv-collection-") {
-        motion_opts = motion_opts.visit_surface(id.clone());
+    if let Some(surface) = frame.visit_surface(format_args!("menu")) {
+        motion_opts = motion_opts.visit_surface(surface);
     }
     build_menu_panel(MenuPanelConfig {
         open,

@@ -139,10 +139,9 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                         .map(|r| Rect::new(r.x, r.y, r.width, r.height))
                 })
         });
-        motion.record_geometry(OverlayGeometry::from_measured_or_size(
+        motion.record_geometry(OverlayGeometry::from_measured_rect(
             anchor,
             content_rect.get(),
-            None,
         ));
     });
     if let Some(opened) = opened {

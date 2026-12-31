@@ -14,6 +14,8 @@
 mod adaptive;
 #[cfg(test)]
 mod adaptive_tests;
+#[cfg(test)]
+mod edge_case_tests;
 mod frame;
 mod hook;
 #[cfg(test)]
@@ -36,10 +38,6 @@ pub use hook::{
 };
 
 use adaptive::{burst_scaled_duration, resolve_morph_duration, resolve_resume_morph_duration};
-use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Interaction, PointerEvents, Transform, Visual};
-
-use crate::positioning::Placement;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum OffsetBlend {
@@ -131,9 +129,11 @@ impl OverlayMotionState {
         (self.resolved_enter_ms, self.resolved_exit_ms)
     }
 
-    /// Updates reduced-motion preference; settles any in-flight motion immediately when enabled.
+    /// Updates reduced-motion preference; settles any in-flight motion immediately when enabled
+    /// and restores baseline resolved durations when disabled.
     #[inline]
     pub fn set_reduced_motion(&mut self, reduced: bool) {
+        let was_reduced = self.reduced_motion;
         self.reduced_motion = reduced;
         if reduced {
             self.resolved_enter_ms = 0.0;
@@ -151,6 +151,12 @@ impl OverlayMotionState {
             } else {
                 self.duration_ms = 0.0;
             }
+        } else if was_reduced {
+            let geom = OverlayGeometry::from_size(self.last_size.0, self.last_size.1);
+            let (enter_ms, exit_ms) =
+                resolve_overlay_durations(&self.config, geom, None, None, false);
+            self.resolved_enter_ms = enter_ms;
+            self.resolved_exit_ms = exit_ms;
         }
     }
 
@@ -251,23 +257,21 @@ impl OverlayMotionState {
             },
         };
         let next_target = if open { 1.0 } else { 0.0 };
+        let (in_place_enter_ms, exit_ms) = resolve_overlay_durations(
+            &effective_config,
+            effective_geometry,
+            None,
+            visit,
+            self.reduced_motion,
+        );
         if (self.target - next_target).abs() < 1e-4
             && ((open && self.phase == OverlayMotionPhase::Open)
                 || (!open && self.phase == OverlayMotionPhase::Closed))
         {
+            self.resolved_enter_ms = in_place_enter_ms;
+            self.resolved_exit_ms = exit_ms;
             return false;
         }
-        let active_morph = (open && instant).then_some(morph_delta).flatten();
-        let (enter_ms, exit_ms) = resolve_overlay_durations(
-            &effective_config,
-            effective_geometry,
-            active_morph,
-            visit,
-            self.reduced_motion,
-        );
-        self.resolved_enter_ms = enter_ms;
-        self.resolved_exit_ms = exit_ms;
-        let target_base_ms = if open { enter_ms } else { exit_ms };
 
         // Same-direction in-flight call (e.g. reactive `motion_config` or trait update while
         // already `Entering` / `Exiting`): snap only on hard skip conditions; otherwise preserve
@@ -276,6 +280,21 @@ impl OverlayMotionState {
             && ((open && self.phase == OverlayMotionPhase::Entering)
                 || (!open && self.phase == OverlayMotionPhase::Exiting))
         {
+            let enter_ms = if open && self.morph_active {
+                resolve_overlay_durations(
+                    &effective_config,
+                    effective_geometry,
+                    Some(self.morph_from),
+                    visit,
+                    self.reduced_motion,
+                )
+                .0
+            } else {
+                in_place_enter_ms
+            };
+            self.resolved_enter_ms = enter_ms;
+            self.resolved_exit_ms = exit_ms;
+            let target_base_ms = if open { enter_ms } else { exit_ms };
             if !animate || self.reduced_motion || target_base_ms <= 0.0 {
                 let phase = if open {
                     OverlayMotionPhase::Open
@@ -302,17 +321,6 @@ impl OverlayMotionState {
         }
         self.target = next_target;
 
-        // Hard skip conditions (reduced motion, non-animated host, visit 0 ms cutoff, or burst >= 4).
-        if !animate || self.reduced_motion || self.burst_count >= 4 || target_base_ms <= 0.0 {
-            let phase = if open {
-                OverlayMotionPhase::Open
-            } else {
-                OverlayMotionPhase::Closed
-            };
-            self.snap_to(next_target, phase, 0.0);
-            return false;
-        }
-
         // Preserve C0 visual continuity when reversing mid-flight BEFORE applying fresh-open
         // `instant = true` snap (so warm re-entry during an in-flight exit reverses smoothly).
         let p = self.progress.clamp(0.0, 1.0);
@@ -326,14 +334,31 @@ impl OverlayMotionState {
         let in_flight_reversal = (open && self.phase == OverlayMotionPhase::Exiting)
             || (!open && self.phase == OverlayMotionPhase::Entering);
 
-        if open
-            && !in_flight_reversal
-            && instant
-            && let Some((dx, dy)) = morph_delta.or(interrupted_morph_offset)
-            && dx.is_finite()
-            && dy.is_finite()
-            && (dx.abs() + dy.abs()) >= 1.0
-        {
+        // Only apply `morph_delta` to `resolved_enter_ms` when actually executing a fresh morph
+        // glide (`>= 1 px` finite vector from settled `Closed`); `resolved_exit_ms` is always
+        // strictly in-place.
+        let fresh_morph = if open && !in_flight_reversal && instant {
+            morph_delta
+                .or(interrupted_morph_offset)
+                .filter(|&(dx, dy)| dx.is_finite() && dy.is_finite() && (dx.abs() + dy.abs()) >= 1.0)
+        } else {
+            None
+        };
+        if let Some((dx, dy)) = fresh_morph {
+            let morph_enter_ms = resolve_overlay_durations(
+                &effective_config,
+                effective_geometry,
+                Some((dx, dy)),
+                visit,
+                self.reduced_motion,
+            )
+            .0;
+            self.resolved_enter_ms = morph_enter_ms;
+            self.resolved_exit_ms = exit_ms;
+            if !animate || self.reduced_motion || self.burst_count >= 4 || morph_enter_ms <= 0.0 {
+                self.snap_to(1.0, OverlayMotionPhase::Open, 0.0);
+                return false;
+            }
             let morph_ms = resolve_morph_duration(
                 &effective_config,
                 effective_geometry,
@@ -349,10 +374,26 @@ impl OverlayMotionState {
             self.morph_active = true;
             self.morph_from = (dx, dy);
             self.offset_blend = OffsetBlend::None;
+            self.exit_elapsed = false;
             self.progress = 0.0;
             self.duration_ms = morph_ms.max(1.0);
             self.phase = OverlayMotionPhase::Entering;
             return true;
+        }
+
+        self.resolved_enter_ms = in_place_enter_ms;
+        self.resolved_exit_ms = exit_ms;
+        let target_base_ms = if open { in_place_enter_ms } else { exit_ms };
+
+        // Hard skip conditions (reduced motion, non-animated host, visit 0 ms cutoff, or burst >= 4).
+        if !animate || self.reduced_motion || self.burst_count >= 4 || target_base_ms <= 0.0 {
+            let phase = if open {
+                OverlayMotionPhase::Open
+            } else {
+                OverlayMotionPhase::Closed
+            };
+            self.snap_to(next_target, phase, 0.0);
+            return false;
         }
 
         if open && instant && !in_flight_reversal && interrupted_morph_offset.is_none() {
@@ -392,6 +433,16 @@ impl OverlayMotionState {
                 if !self.exit_elapsed && p >= 1.0 - 1e-6 {
                     // Exact zero exit elapsed at `(opacity=1, scale=1, offset=(ox0, oy0))`:
                     // glide smoothly `(ox0, oy0) -> (0, 0)` with zero visual snap.
+                    if matches!(effective_config.adaptive, AdaptiveDurationMode::Spec(_)) {
+                        self.resolved_enter_ms = resolve_overlay_durations(
+                            &effective_config,
+                            effective_geometry,
+                            Some((ox0, oy0)),
+                            visit,
+                            self.reduced_motion,
+                        )
+                        .0;
+                    }
                     let resume_ms = resolve_resume_morph_duration(
                         &effective_config,
                         effective_geometry,
@@ -484,114 +535,5 @@ impl OverlayMotionState {
             }
             true
         }
-    }
-
-    /// Evaluates the visual [`OverlayMotionFrame`] for `placement` and `rtl`.
-    pub fn frame(&self, placement: Placement, rtl: bool) -> OverlayMotionFrame {
-        let (ox, oy) = overlay_transform_origin(placement, rtl);
-        let p = self.progress.clamp(0.0, 1.0);
-        let eased = match self.phase {
-            OverlayMotionPhase::Exiting => p * p,
-            _ => {
-                let inv = 1.0 - p;
-                1.0 - inv * inv * inv
-            }
-        };
-        if self.morph_active && !self.reduced_motion {
-            let rem = 1.0 - eased;
-            return OverlayMotionFrame {
-                progress: p,
-                opacity: 1.0,
-                scale: 1.0,
-                translate_x: self.morph_from.0 * rem,
-                translate_y: self.morph_from.1 * rem,
-                origin_x: ox,
-                origin_y: oy,
-                mounted: self.is_mounted(),
-                phase: self.phase,
-            };
-        }
-        let (scale, tx, ty) = if self.reduced_motion {
-            (1.0, 0.0, 0.0)
-        } else {
-            let s0 = self.config.initial_scale.clamp(0.8, 1.0);
-            let scale = s0 + (1.0 - s0) * eased;
-            let (dx, dy) = overlay_entry_offset(placement, rtl, self.config.offset_px.max(0.0));
-            let rem = 1.0 - eased;
-            match self.offset_blend {
-                OffsetBlend::Exiting { x, y } => {
-                    (scale, x * eased + dx * rem, y * eased + dy * rem)
-                }
-                OffsetBlend::Reopening { x, y, denom } => {
-                    let frac = (rem / denom).clamp(0.0, 1.0);
-                    (scale, x * frac + dx * rem, y * frac + dy * rem)
-                }
-                OffsetBlend::None => (scale, dx * rem, dy * rem),
-            }
-        };
-        OverlayMotionFrame {
-            progress: p,
-            opacity: eased,
-            scale,
-            translate_x: tx,
-            translate_y: ty,
-            origin_x: ox,
-            origin_y: oy,
-            mounted: self.is_mounted(),
-            phase: self.phase,
-        }
-    }
-
-    /// Writes `frame` directly into the `Transform`, `Visual`, and `Interaction` typed word tables
-    /// with **zero heap allocations** (preferred over [`Self::apply_to_style`] on hot animation
-    /// frames).
-    #[inline]
-    pub fn write_frame_tables(
-        tx: &mut nativeview_store::Transaction<'_>,
-        node: nativeview_store::NodeId,
-        f: &OverlayMotionFrame,
-    ) {
-        tx.edit::<Transform>(node)
-            .origin_x(f.origin_x)
-            .origin_y(f.origin_y)
-            .scale_x(f.scale)
-            .scale_y(f.scale)
-            .translate_x(f.translate_x)
-            .translate_y(f.translate_y);
-        tx.set(node, Visual::OPACITY, f.opacity);
-        let pe = if f.phase == OverlayMotionPhase::Exiting {
-            PointerEvents::None
-        } else {
-            PointerEvents::Auto
-        };
-        tx.set(node, Interaction::POINTER_EVENTS, Some(pe));
-    }
-
-    /// Applies the evaluated transform-origin, scale, translation, opacity, and exit pointer-events
-    /// guard onto `style` (convenience fallback when a `Modifier` cannot be attached).
-    pub fn apply_to_style(
-        &self,
-        mut style: TypedStyle,
-        placement: Placement,
-        rtl: bool,
-    ) -> TypedStyle {
-        let f = self.frame(placement, rtl);
-        style = style.transform_origin(f.origin_x, f.origin_y);
-        if (f.scale - 1.0).abs() > 1e-4 {
-            style = style.scale(f.scale);
-        }
-        if f.translate_x.abs() > 1e-3 {
-            style = style.translate_x(f.translate_x);
-        }
-        if f.translate_y.abs() > 1e-3 {
-            style = style.translate_y(f.translate_y);
-        }
-        if (f.opacity - 1.0).abs() > 1e-4 {
-            style = style.opacity(f.opacity);
-        }
-        if f.phase == OverlayMotionPhase::Exiting {
-            style = style.pointer_events(PointerEvents::None);
-        }
-        style
     }
 }

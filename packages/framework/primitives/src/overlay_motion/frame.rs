@@ -1,9 +1,10 @@
 //! Lifecycle phases, motion configuration presets, evaluated transform/opacity frames, and
 //! RTL-aware placement/origin math for [`super::OverlayMotionState`].
 
-use nativeview_tables::tables::Side;
+use nativeview_style::TypedStyle;
+use nativeview_tables::tables::{Interaction, PointerEvents, Side, Transform, Visual};
 
-use super::AdaptiveDurationSpec;
+use super::{AdaptiveDurationSpec, OffsetBlend, OverlayMotionState};
 use crate::positioning::{Alignment, Placement};
 
 /// Lifecycle phase of an animated floating overlay.
@@ -200,4 +201,115 @@ pub const fn overlay_transform_origin(placement: Placement, rtl: bool) -> (f32, 
 pub const fn overlay_entry_offset(placement: Placement, rtl: bool, distance_px: f32) -> (f32, f32) {
     let (side, _) = resolve_physical_placement(placement, rtl);
     crate::overlay::side_inward_offset(side, distance_px)
+}
+
+impl OverlayMotionState {
+    /// Evaluates the visual [`OverlayMotionFrame`] for `placement` and `rtl`.
+    pub fn frame(&self, placement: Placement, rtl: bool) -> OverlayMotionFrame {
+        let (ox, oy) = overlay_transform_origin(placement, rtl);
+        let p = self.progress.clamp(0.0, 1.0);
+        let eased = match self.phase {
+            OverlayMotionPhase::Exiting => p * p,
+            _ => {
+                let inv = 1.0 - p;
+                1.0 - inv * inv * inv
+            }
+        };
+        if self.morph_active && !self.reduced_motion {
+            let rem = 1.0 - eased;
+            return OverlayMotionFrame {
+                progress: p,
+                opacity: 1.0,
+                scale: 1.0,
+                translate_x: self.morph_from.0 * rem,
+                translate_y: self.morph_from.1 * rem,
+                origin_x: ox,
+                origin_y: oy,
+                mounted: self.is_mounted(),
+                phase: self.phase,
+            };
+        }
+        let (scale, tx, ty) = if self.reduced_motion {
+            (1.0, 0.0, 0.0)
+        } else {
+            let s0 = self.config.initial_scale.clamp(0.8, 1.0);
+            let scale = s0 + (1.0 - s0) * eased;
+            let (dx, dy) = overlay_entry_offset(placement, rtl, self.config.offset_px.max(0.0));
+            let rem = 1.0 - eased;
+            match self.offset_blend {
+                OffsetBlend::Exiting { x, y } => {
+                    (scale, x * eased + dx * rem, y * eased + dy * rem)
+                }
+                OffsetBlend::Reopening { x, y, denom } => {
+                    let frac = (rem / denom).clamp(0.0, 1.0);
+                    (scale, x * frac + dx * rem, y * frac + dy * rem)
+                }
+                OffsetBlend::None => (scale, dx * rem, dy * rem),
+            }
+        };
+        OverlayMotionFrame {
+            progress: p,
+            opacity: eased,
+            scale,
+            translate_x: tx,
+            translate_y: ty,
+            origin_x: ox,
+            origin_y: oy,
+            mounted: self.is_mounted(),
+            phase: self.phase,
+        }
+    }
+
+    /// Writes `frame` directly into the `Transform`, `Visual`, and `Interaction` typed word tables
+    /// with **zero heap allocations** (preferred over [`Self::apply_to_style`] on hot animation
+    /// frames).
+    #[inline]
+    pub fn write_frame_tables(
+        tx: &mut nativeview_store::Transaction<'_>,
+        node: nativeview_store::NodeId,
+        f: &OverlayMotionFrame,
+    ) {
+        tx.edit::<Transform>(node)
+            .origin_x(f.origin_x)
+            .origin_y(f.origin_y)
+            .scale_x(f.scale)
+            .scale_y(f.scale)
+            .translate_x(f.translate_x)
+            .translate_y(f.translate_y);
+        tx.set(node, Visual::OPACITY, f.opacity);
+        let pe = if f.phase == OverlayMotionPhase::Exiting {
+            PointerEvents::None
+        } else {
+            PointerEvents::Auto
+        };
+        tx.set(node, Interaction::POINTER_EVENTS, Some(pe));
+    }
+
+    /// Applies the evaluated transform-origin, scale, translation, opacity, and exit pointer-events
+    /// guard onto `style` (convenience fallback when a `Modifier` cannot be attached).
+    pub fn apply_to_style(
+        &self,
+        mut style: TypedStyle,
+        placement: Placement,
+        rtl: bool,
+    ) -> TypedStyle {
+        let f = self.frame(placement, rtl);
+        style = style.transform_origin(f.origin_x, f.origin_y);
+        if (f.scale - 1.0).abs() > 1e-4 {
+            style = style.scale(f.scale);
+        }
+        if f.translate_x.abs() > 1e-3 {
+            style = style.translate_x(f.translate_x);
+        }
+        if f.translate_y.abs() > 1e-3 {
+            style = style.translate_y(f.translate_y);
+        }
+        if (f.opacity - 1.0).abs() > 1e-4 {
+            style = style.opacity(f.opacity);
+        }
+        if f.phase == OverlayMotionPhase::Exiting {
+            style = style.pointer_events(PointerEvents::None);
+        }
+        style
+    }
 }

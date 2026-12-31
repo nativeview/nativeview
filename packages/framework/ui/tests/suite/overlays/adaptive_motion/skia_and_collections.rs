@@ -366,6 +366,84 @@ fn collection_table_and_board_menus_wire_ambient_adaptive_and_visit_decay() {
         let vis2 = surface.store().try_row::<Visual>(menu_n2).unwrap();
         assert_eq!(vis2.opacity(), 1.0, "{kind} menu past drop_after_visits must snap to 1.0");
     }
+
+    // P2-1: Explicit `test_id: "nv-collection-orders"` preserves visit decay (no prefix false
+    // negative), while anonymous and whitespace-only `test_id: "   "` record ZERO keys!
+    #[derive(Clone, Default)]
+    struct TrackingStore {
+        inner: MemoryVisitStore,
+        keys: Rc<RefCell<Vec<String>>>,
+    }
+    impl VisitCounterStore for TrackingStore {
+        fn load(&self, surface: &str) -> Option<u32> {
+            self.inner.load(surface)
+        }
+        fn save(&self, surface: &str, count: u32) -> bool {
+            self.keys.borrow_mut().push(surface.to_owned());
+            self.inner.save(surface, count)
+        }
+    }
+    for (explicit_tid, expected_key) in [
+        (Some("nv-collection-orders"), Some("nv-collection-orders-menu")),
+        (Some("   "), None),
+        (None, None),
+    ] {
+        let tracker = TrackingStore::default();
+        let entity_store = EntityStore::with_outbox(
+            Shared::new(ManualClock::new(1_000)),
+            MutationQueue::with_client_id(1),
+        );
+        entity_store.apply_table_snapshot("deals", rows.clone(), SnapshotStamp::new(1, 1), true);
+        let tr_in = tracker.clone();
+        let sch_in = schema.clone();
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            provide_overlay_motion_adaptive(AdaptiveDurationSpec::OVERLAY);
+            provide_visit_decay(VisitDecayContext::new(tr_in.clone(), VisitDecayPolicy::new(1, 4)));
+            let mut spec = ViewSpec { fields: vec!["title".into()], ..ViewSpec::default() };
+            spec.layout.kind = "table".to_owned();
+            let spec_sig = LocalSignal::new(spec);
+            let rules_sig = LocalSignal::new(Rules::default());
+            let env_sig = LocalSignal::new(Environment::default());
+            let table = use_collection(&entity_store, sch_in.clone(), move || env_sig.get())
+                .use_table(spec_sig, move || rules_sig.get());
+            let view_node = match explicit_tid {
+                Some(tid) => AnyView::new(CollectionView::builder().table(table).test_id(tid).build()),
+                None => AnyView::new(CollectionView::builder().table(table).build()),
+            };
+            view! { ThemeProvider(theme: Theme::LIGHT) { {view_node} } }
+        });
+        let mut headless = HeadlessBackend::new();
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+        let grid_n = surface
+            .store()
+            .live_nodes()
+            .into_iter()
+            .find(|&n| {
+                surface
+                    .store()
+                    .try_row::<nativeview_tables::tables::DebugId>(n)
+                    .is_some_and(|d| d.test_id().ends_with("-grid"))
+            })
+            .expect("table grid node");
+        let mut ev = EventBatchBuf::new();
+        ev.push_key_down(KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: grid_n,
+            timestamp: TimestampUs(20),
+            key: "ArrowDown",
+            code: "ArrowDown",
+            flags: EventFlags::MOD_ALT,
+            key_code: 0,
+        });
+        surface.dispatch_events(ev.as_validated());
+        surface.commit_to(FrameId(2), &mut headless).unwrap();
+        let expected: Vec<String> = expected_key.into_iter().map(str::to_owned).collect();
+        assert_eq!(
+            *tracker.keys.borrow(),
+            expected,
+            "CollectionView test_id={explicit_tid:?} visit keys mismatch"
+        );
+    }
 }
 
 #[test]
@@ -376,9 +454,16 @@ fn hover_intent_clears_morph_delta_on_close() {
     };
     use nativeview_reactive::Callback;
 
+    type MorphDeltaCell = Rc<Cell<Option<Option<(f32, f32)>>>>;
+
     let open_b_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
     let hi_b_slot: Rc<Cell<Option<HoverIntentController>>> = Rc::new(Cell::new(None));
-    let (obc, hbc) = (Rc::clone(&open_b_slot), Rc::clone(&hi_b_slot));
+    let delta_seen_during_peer_close: MorphDeltaCell = Rc::new(Cell::new(None));
+    let (obc, hbc, pcc) = (
+        Rc::clone(&open_b_slot),
+        Rc::clone(&hi_b_slot),
+        Rc::clone(&delta_seen_during_peer_close),
+    );
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
         let _ = provide_hover_intent_group_for(
             HoverIntentKind::Tooltip,
@@ -390,6 +475,7 @@ fn hover_intent_clears_morph_delta_on_close() {
         );
         let open_a = Signal::new(false);
         let open_b = Signal::new(false);
+        let open_c = Signal::new(false);
         obc.set(Some(open_b));
         let hi_a = use_hover_intent_with_kind(
             HoverIntentKind::Tooltip,
@@ -397,11 +483,26 @@ fn hover_intent_clears_morph_delta_on_close() {
             || (0, 0),
             Callback::new(move |v| open_a.set(v)),
         );
+        let hbc_cb = Rc::clone(&hbc);
+        let pcc_cb = Rc::clone(&pcc);
         let hi_b = use_hover_intent_with_kind(
             HoverIntentKind::Tooltip,
             move || open_b.get(),
             || (0, 0),
-            Callback::new(move |v| open_b.set(v)),
+            Callback::new(move |v| {
+                if !v && let Some(hb) = hbc_cb.get() {
+                    // P3-1: Under FlushMode::Manual, `peer_close` must clear `morph_delta` BEFORE
+                    // invoking `on_open_change(false)` so synchronous listeners see `None`!
+                    pcc_cb.set(Some(hb.morph_delta()));
+                }
+                open_b.set(v);
+            }),
+        );
+        let hi_c = use_hover_intent_with_kind(
+            HoverIntentKind::Tooltip,
+            move || open_c.get(),
+            || (0, 0),
+            Callback::new(move |v| open_c.set(v)),
         );
         hbc.set(Some(hi_b));
         let trig_a = hi_a
@@ -418,11 +519,19 @@ fn hover_intent_clears_morph_delta_on_close() {
                     .style(TypedStyle::new().width_px(80.0).height_px(32.0)),
             )
             .child(Text("B"));
+        let trig_c = hi_c
+            .bind_trigger(
+                nativeview_view::Node::new()
+                    .test_id("morph-trig-c")
+                    .style(TypedStyle::new().width_px(80.0).height_px(32.0)),
+            )
+            .child(Text("C"));
         AnyView::new(
             nativeview_view::Node::new()
-                .style(TypedStyle::row().gap(140.0).width_px(400.0).height_px(60.0))
+                .style(TypedStyle::row().gap(100.0).width_px(500.0).height_px(60.0))
                 .child(trig_a)
-                .child(trig_b),
+                .child(trig_b)
+                .child(trig_c),
         )
     });
     let mut skia = SkiaBackend::with_layout_and_text_engine(
@@ -432,14 +541,14 @@ fn hover_intent_clears_morph_delta_on_close() {
     skia.set_viewport(
         SurfaceId::ROOT,
         EngineViewport {
-            width: 400.0,
+            width: 500.0,
             height: 60.0,
             scale_factor: 1.0,
         },
     );
     let mut frame = 1u64;
     surface.commit_to(FrameId(frame), &mut skia).unwrap();
-    // Deliver layout rects so both HoverIntentControllers know their trigger rects (dx = -220).
+    // Deliver layout rects so HoverIntentControllers know their trigger rects (dx = -180).
     let mut layout_ev = EventBatchBuf::new();
     skia.push_changed_layout_events(
         surface.store(),
@@ -454,6 +563,7 @@ fn hover_intent_clears_morph_delta_on_close() {
 
     let trig_a = surface.store().find_by_test_id("morph-trig-a").unwrap();
     let trig_b = surface.store().find_by_test_id("morph-trig-b").unwrap();
+    let trig_c = surface.store().find_by_test_id("morph-trig-c").unwrap();
     let mut ev_a = EventBatchBuf::new();
     ev_a.push_pointer(PointerEventInput::at(
         SurfaceId::ROOT,
@@ -467,14 +577,14 @@ fn hover_intent_clears_morph_delta_on_close() {
     frame += 1;
     surface.commit_to(FrameId(frame), &mut skia).unwrap();
 
-    // Warm handoff A -> B produces non-zero morph_delta (-220, 0) on B!
+    // Warm handoff A -> B produces non-zero morph_delta (-180, 0) on B!
     let mut ev_b = EventBatchBuf::new();
     ev_b.push_pointer(PointerEventInput::at(
         SurfaceId::ROOT,
         trig_b,
         TimestampUs(150),
         InteractionEvent::PointerEnter,
-        240.0,
+        200.0,
         16.0,
     ));
     surface.dispatch_events(ev_b.as_validated());
@@ -486,13 +596,29 @@ fn hover_intent_clears_morph_delta_on_close() {
     assert!(surface.run_in_runtime(|| hi_b.is_instant()));
     let delta = surface.run_in_runtime(|| hi_b.morph_delta());
     assert!(
-        delta.is_some_and(|(dx, dy)| (dx + 220.0).abs() < 1.0 && dy.abs() < 1.0),
-        "warm handoff A -> B must compute (-220, 0) morph_delta, got {delta:?}"
+        delta.is_some_and(|(dx, dy)| (dx + 180.0).abs() < 1.0 && dy.abs() < 1.0),
+        "warm handoff A -> B must compute (-180, 0) morph_delta, got {delta:?}"
     );
 
-    // P1-4: Closing B clears morph_delta so exit never inherits stale 220dp morph travel!
-    surface.run_in_runtime(|| open_b.set(false));
+    // P3-1: Warm handoff B -> C fires B's `peer_close` -> `on_open_change(false)` MUST observe
+    // `hi_b.morph_delta() == None` eagerly BEFORE the reactive FlushMode::Manual commit!
+    let mut ev_c = EventBatchBuf::new();
+    ev_c.push_pointer(PointerEventInput::at(
+        SurfaceId::ROOT,
+        trig_c,
+        TimestampUs(200),
+        InteractionEvent::PointerEnter,
+        380.0,
+        16.0,
+    ));
+    surface.dispatch_events(ev_c.as_validated());
+    assert_eq!(
+        delta_seen_during_peer_close.get(),
+        Some(None),
+        "peer_close must clear morph_delta BEFORE invoking set_open(false)"
+    );
     frame += 1;
     surface.commit_to(FrameId(frame), &mut skia).unwrap();
+    assert!(!surface.run_in_runtime(|| open_b.get()));
     assert_eq!(surface.run_in_runtime(|| hi_b.morph_delta()), None);
 }

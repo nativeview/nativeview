@@ -152,17 +152,18 @@ impl From<Size> for OverlayGeometry {
     }
 }
 
-/// Resolves a stable non-empty `visit_surface` identifier from an explicit `visit_surface`
-/// override and an optional explicit `test_id` (filtering empty strings and never synthesizing
-/// ephemeral instance counters that would pollute persistent [`VisitCounterStore`] backends).
+/// Resolves a stable non-blank `visit_surface` identifier from an explicit `visit_surface`
+/// override and an optional explicit `test_id` (filtering empty/whitespace-only strings and never
+/// synthesizing ephemeral instance counters that would pollute persistent [`VisitCounterStore`]
+/// backends).
 #[inline]
 pub fn resolve_visit_surface(
     visit_surface: Option<Cow<'static, str>>,
     test_id: Option<Cow<'static, str>>,
 ) -> Option<Cow<'static, str>> {
     match visit_surface {
-        Some(s) => (!s.is_empty()).then_some(s),
-        None => test_id.filter(|s| !s.is_empty()),
+        Some(s) => (!s.trim().is_empty()).then_some(s),
+        None => test_id.filter(|s| !s.trim().is_empty()),
     }
 }
 
@@ -314,6 +315,8 @@ pub(super) fn resolve_resume_morph_duration(
 
 /// Strictly prioritizes real measured geometry (`live` -> `measured` -> `last`) over explicit
 /// `hint` (`overlay_size` / dynamic item estimate) and static `fallback`.
+///
+/// Genuine zero-gap `live` or `measured` geometry never borrows `hint.travel`.
 #[inline]
 pub(super) fn resolve_cached_geometry(
     live: Option<OverlayGeometry>,
@@ -322,14 +325,15 @@ pub(super) fn resolve_cached_geometry(
     hint: Option<OverlayGeometry>,
     fallback: Option<OverlayGeometry>,
 ) -> OverlayGeometry {
-    let sized = live
-        .filter(|g| g.has_size())
-        .or_else(|| measured.filter(|g| g.has_size()))
+    let live_sized = live.filter(|g| g.has_size());
+    let measured_sized = measured.filter(|g| g.has_size());
+    let sized = live_sized
+        .or(measured_sized)
         .or_else(|| last.filter(|g| g.has_size()))
         .or_else(|| hint.filter(|g| g.has_size()))
         .or_else(|| fallback.filter(|g| g.has_size()))
         .unwrap_or(OverlayGeometry::ZERO);
-    if sized.has_travel() {
+    if sized.has_travel() || live_sized.is_some() || measured_sized.is_some() {
         return sized;
     }
     if let Some(m) = measured.filter(|g| g.has_travel()) {

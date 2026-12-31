@@ -93,6 +93,8 @@ pub struct CollectionParts {
     pub label: CopyProp<Option<Cow<'static, str>>>,
     /// What the ids of its nodes begin with.
     pub id: Rc<str>,
+    /// Whether `id` came from an explicit non-blank caller `test_id` (for stable visit-decay keys).
+    pub has_explicit_id: bool,
 }
 
 /// What every layout gets: the table with all that people do in it, and what the app says about it. It is `Copy`.
@@ -135,6 +137,7 @@ struct Parts {
     phrases: Option<Phrases>,
     label: CopyProp<Option<Cow<'static, str>>>,
     id: Rc<str>,
+    has_explicit_id: bool,
     host: DirectHostHandle,
 }
 
@@ -142,7 +145,17 @@ impl CollectionFrame {
     /// Puts a table and what the app says about it together, for the component that calls this.
     #[must_use]
     pub fn new(table: UseTable, parts: CollectionParts) -> Self {
-        let CollectionParts { columns, look, on_open, on_follow, empty, phrases, label, id } = parts;
+        let CollectionParts {
+            columns,
+            look,
+            on_open,
+            on_follow,
+            empty,
+            phrases,
+            label,
+            id,
+            has_explicit_id,
+        } = parts;
         let frame = Self {
             table,
             look,
@@ -153,7 +166,14 @@ impl CollectionFrame {
             texts: Texts::Cells,
             focus: LocalSignal::new(0),
             page: StoredValue::new(10),
-            parts: StoredValue::new(Parts { columns, phrases, label, id, host: use_direct_host() }),
+            parts: StoredValue::new(Parts {
+                columns,
+                phrases,
+                label,
+                id,
+                has_explicit_id,
+                host: use_direct_host(),
+            }),
         };
         // An edit that others end takes its editor away, and with it the focus.
         let known = untrack(|| table.interruptions());
@@ -328,6 +348,13 @@ impl CollectionFrame {
     #[must_use]
     pub fn id(self, part: fmt::Arguments<'_>) -> String {
         self.parts.with(|parts| format!("{}-{part}", parts.id))
+    }
+
+    /// Stable visit-decay surface id when the collection has an explicit non-blank `test_id`.
+    #[must_use]
+    pub(crate) fn visit_surface(self, part: fmt::Arguments<'_>) -> Option<String> {
+        self.parts
+            .with(|parts| parts.has_explicit_id.then(|| format!("{}-{part}", parts.id)))
     }
 
     /// The text for a phrase, in the language of the app. The caller runs again when that changes.

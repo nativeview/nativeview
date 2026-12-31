@@ -2,6 +2,7 @@
 //! distance-aware adaptive durations (`AdaptiveDurationMode`) and `VisitDecayContext` wired
 //! across `Popover`, `DropdownMenu`, `HoverCard`, `Tooltip`, `ContextMenu`, and `CollectionView`.
 
+mod dynamic_and_alloc;
 #[cfg(not(target_arch = "wasm32"))]
 mod skia_and_collections;
 
@@ -14,10 +15,8 @@ use nativeview_interop::traits::{
     HostToolkit, ReactiveTraitStore, ReducedMotion, TraitOverrides, TraitStore,
 };
 use nativeview_reactive::{CopyProp, LocalSignal, Signal};
-use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Transform, Visual};
-use nativeview_test_support::measure_allocs;
 use nativeview_ui::prelude::*;
 use nativeview_view::{AnyView, ReactiveSurface, Text, TraitProvider, TraitScope, view};
 
@@ -401,6 +400,13 @@ fn anonymous_overlays_never_pollute_visit_store_and_visit_surface_prop_overrides
                 ContextMenu(items: vec![MenuItem::new("a", "A")], presentation: PresentationPolicy::CUSTOM) {
                     Text("Anon CM")
                 }
+                // Whitespace-only visit_surface / test_id must NEVER pollute the VisitCounterStore!
+                Popover(open: open, trigger_label: "Blank VS", test_id: "blank-pop-tid", visit_surface: "   ") {
+                    Text("Blank VS")
+                }
+                Tooltip(content: "Blank TID", open: open, test_id: "\t ") {
+                    Text("Blank TID")
+                }
                 // Explicit visit_surface overrides test_id; empty visit_surface disables tracking!
                 Popover(open: open, trigger_label: "Named", test_id: "pop-tid", visit_surface: "prefs.pop") {
                     Text("Named")
@@ -457,76 +463,6 @@ fn anonymous_overlays_never_pollute_visit_store_and_visit_surface_prop_overrides
     assert_eq!(
         recorded,
         vec!["prefs.pop".to_owned(), "row.cm".to_owned()],
-        "only explicit non-empty visit_surface keys must be recorded (zero ephemeral nv-* pollution!)"
-    );
-}
-
-#[test]
-fn adaptive_set_open_with_timing_and_steady_state_ticks_are_zero_alloc() {
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let node = {
-        let mut tx = store.tx();
-        let n = tx.create();
-        let init = OverlayMotionState::new(true, OverlayMotionConfig::ADAPTIVE_STANDARD)
-            .frame(Placement::BottomStart, false);
-        OverlayMotionState::write_frame_tables(&mut tx, n, &init);
-        tx.commit_into(&mut changes);
-        n
-    };
-
-    let policy = VisitDecayPolicy::new(1, 8);
-    let geoms = [
-        OverlayGeometry::from_size(80.0, 28.0),
-        OverlayGeometry::from_size(220.0, 180.0).with_travel(0.0, 24.0),
-        OverlayGeometry::from_size(460.0, 340.0).with_travel(40.0, 120.0),
-    ];
-    let mut st = OverlayMotionState::new(false, OverlayMotionConfig::ADAPTIVE_STANDARD);
-
-    let ((), stats) = measure_allocs(|| {
-        for cycle in 0..24u32 {
-            let visit = policy.resolve((cycle % 6) + 1, MotionPreference::Full);
-            let geom = geoms[(cycle as usize) % geoms.len()];
-            let morph = (cycle % 3 == 0).then_some((-96.0, 0.0));
-            let t0 = f64::from(cycle) * 1_000.0;
-            let _ = st.set_open_with_timing(
-                true,
-                morph.is_some(),
-                morph,
-                geom,
-                Some(visit),
-                Some(AdaptiveDurationSpec::OVERLAY),
-                true,
-                t0,
-            );
-            for step_i in 0..8 {
-                let mut tx = store.tx();
-                let _ = st.step(16.0);
-                let f = st.frame(Placement::BottomStart, step_i % 2 == 1);
-                OverlayMotionState::write_frame_tables(&mut tx, node, &f);
-                tx.commit_into(&mut changes);
-            }
-            let _ = st.set_open_with_timing(
-                false,
-                false,
-                None,
-                OverlayGeometry::ZERO,
-                Some(visit),
-                Some(AdaptiveDurationSpec::OVERLAY),
-                true,
-                t0 + 130.0,
-            );
-            for _ in 0..10 {
-                let mut tx = store.tx();
-                let _ = st.step(16.0);
-                let f = st.frame(Placement::BottomStart, false);
-                OverlayMotionState::write_frame_tables(&mut tx, node, &f);
-                tx.commit_into(&mut changes);
-            }
-        }
-    });
-    assert_eq!(
-        stats.allocs, 0,
-        "set_open_with_timing, step, frame, and write_frame_tables under adaptive + VisitDecay must be strictly 0-alloc"
+        "only explicit non-blank visit_surface keys must be recorded (zero ephemeral/whitespace pollution!)"
     );
 }
