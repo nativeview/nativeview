@@ -457,9 +457,11 @@ fn menu_disabled_leaf_keeps_submenu_open_and_same_batch_leaf_hover_blocks_closed
 /// `open_sub` signal is disposed while the child `Sub` effect is queued to run.
 #[test]
 fn menu_sub_effect_survives_disposed_parent_open_sub() {
+    use std::borrow::Cow;
     use nativeview_reactive::{
         FlushMode, ReactiveRuntime, create_child_scope, current_scope_id, dispose_scope, in_scope,
     };
+    use nativeview_view::OptTextProp;
 
     let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
     rt.run(|| {
@@ -469,10 +471,10 @@ fn menu_sub_effect_survives_disposed_parent_open_sub() {
         let child_scope = create_child_scope(root_scope).expect("child scope");
         in_scope(child_scope, || {
             nativeview_reactive::provide_context(parent_lvl.clone());
-            let _ = Sub::builder()
-                .id("orphan-sub")
-                .children(AnyView::new(Node::new()))
-                .build();
+            let _ = super::Sub::__nv_render(
+                OptTextProp::Static(Some(Cow::Borrowed("orphan-sub"))),
+                AnyView::new(Node::new()),
+            );
         });
         rt.flush();
         // Queue the child Sub effect by changing `parent.open_sub`, then dispose `parent_scope`
@@ -482,5 +484,146 @@ fn menu_sub_effect_survives_disposed_parent_open_sub() {
         rt.flush();
         dispose_scope(child_scope);
         rt.flush();
+    });
+}
+
+/// P2-1 + P2-2: programmatic sibling switch keeps `expect_focus_return` armed (`Manual` & `Auto`),
+/// and same-batch `sub-a -> sub-b -> sub-a` bounce never swallows a later deliberate `Focus(trig-b)`.
+#[test]
+fn programmatic_sibling_switch_and_same_batch_bounce_focus_return_manual_and_auto() {
+    use std::cell::RefCell;
+    use nativeview_reactive::{FlushMode, ReactiveRuntime};
+    use crate::menu::MenuLevelHandle;
+    use crate::menu::sub::MenuLevel;
+
+    let root_lvl_slot: Rc<RefCell<Option<MenuLevel>>> = Rc::default();
+    let root_cap = Rc::clone(&root_lvl_slot);
+    let mut s = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let rcap = Rc::clone(&root_cap);
+        Root::builder()
+            .default_open(true)
+            .children(AnyView::new((
+                Trigger::builder().test_id("m-trig").children(AnyView::new(Text("O"))).build(),
+                Content::builder()
+                    .test_id("m-root")
+                    .children(ChildrenFn::new(move || {
+                        *rcap.borrow_mut() = nativeview_reactive::try_use_context::<MenuLevel>();
+                        let mk = |sid: &'static str, tid: &'static str, cid: &'static str| {
+                            Sub::builder()
+                                .id(sid)
+                                .children(AnyView::new((
+                                    SubTrigger::builder().test_id(tid).children(AnyView::new(Text(sid))).build(),
+                                    SubContent::builder()
+                                        .test_id(cid)
+                                        .children(ChildrenFn::new(|| {
+                                            AnyView::new(Item::builder().children(AnyView::new(Text("X"))).build())
+                                        }))
+                                        .build(),
+                                )))
+                                .build()
+                        };
+                        AnyView::new((mk("sub-a", "trig-a", "cont-a"), mk("sub-b", "trig-b", "cont-b")))
+                    }))
+                    .build(),
+            )))
+            .build()
+    });
+    let mut h = HeadlessBackend::new();
+    let mut f = 1u64;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    let trig_a = s.store().get_by_test_id("trig-a").unwrap();
+    let trig_b = s.store().get_by_test_id("trig-b").unwrap();
+    let root_lvl = root_lvl_slot.borrow().clone().unwrap();
+
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(mouse_ev(trig_a, InteractionEvent::PointerEnter, 10));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-a").is_some());
+
+    // P2-1 (Manual): programmatic open_submenu("sub-b") + Focus(trig-a) keeps cont-b open.
+    s.run_in_runtime(|| { let _ = root_lvl.open_sub.try_set(Some("sub-b".to_owned())); });
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-b").is_some() && s.store().find_by_test_id("cont-a").is_none());
+
+    let mut b = EventBatchBuf::new();
+    b.push_focus(SurfaceId::ROOT, trig_a, TimestampUs(20));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-b").is_some(), "P2-1 (Manual): Focus(trig-a) must keep cont-b open");
+
+    // Deliberate Focus(trig-a) closes cont-b; re-open sub-a for P2-2 bounce test.
+    let mut b = EventBatchBuf::new();
+    b.push_focus(SurfaceId::ROOT, trig_a, TimestampUs(21));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-b").is_none());
+
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(mouse_ev(trig_a, InteractionEvent::PointerEnter, 25));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+
+    // P2-2: same-batch sub-a -> sub-b -> sub-a (cont-b never mounts) -> deliberate Focus(trig-b) closes cont-a!
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(mouse_ev(trig_b, InteractionEvent::PointerEnter, 30));
+    b.push_pointer(mouse_ev(trig_a, InteractionEvent::PointerEnter, 31));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-a").is_some() && s.store().find_by_test_id("cont-b").is_none());
+
+    let mut b = EventBatchBuf::new();
+    b.push_focus(SurfaceId::ROOT, trig_b, TimestampUs(40));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-a").is_none(), "P2-2: deliberate Focus(trig-b) must close cont-a");
+
+    // P2-1 (FlushMode::Auto): real `Sub::__nv_render` + `on_sub_content_cleanup` run synchronously
+    // when `sub-a` closes BEFORE `sub-b`'s effect sets `active_child` -> `Focus(trig-a)` keeps `sub-b` open!
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        use std::borrow::Cow;
+        use nativeview_reactive::{create_child_scope, create_effect, current_scope_id, in_scope};
+        use nativeview_view::OptTextProp;
+        let handle = MenuLevelHandle::new();
+        crate::menu::provide_existing_menu_level(handle.clone());
+        let root_auto = nativeview_reactive::try_use_context::<MenuLevel>().unwrap();
+        let root_scope = current_scope_id();
+        let mount_sub = |sid: &'static str| {
+            let sc = create_child_scope(root_scope).unwrap();
+            in_scope(sc, || {
+                let _ = super::Sub::__nv_render(OptTextProp::Static(Some(Cow::Borrowed(sid))), AnyView::new(()));
+                nativeview_reactive::try_use_context::<super::MenuSubContext>().unwrap()
+            })
+        };
+        let (sub_a, _sub_b) = (mount_sub("sub-a"), mount_sub("sub-b"));
+        let (ra, sa_open, sa_lvl) = (root_auto.clone(), sub_a.open, sub_a.level.clone());
+        create_effect(move || {
+            if sa_open.get() {
+                sa_lvl.kbd.set_mounted(true);
+            } else if sa_lvl.kbd.is_mounted() {
+                super::on_sub_content_cleanup(&ra, "sub-a", sa_open, &sa_lvl);
+            }
+        });
+        handle.open_submenu("sub-a");
+        assert!(sub_a.level.kbd.is_mounted());
+        handle.open_submenu("sub-b");
+        assert!(!sub_a.level.kbd.is_mounted());
+        root_auto.kbd.focus_trigger(sub_a.open, "trig-a");
+        assert_eq!(
+            root_auto.open_sub.try_with_untracked(Clone::clone).ok().flatten().as_deref(),
+            Some("sub-b"),
+            "P2-1 (Auto): programmatic open_submenu('sub-b') + Focus(trig-a) must keep sub-b open"
+        );
+        // Second deliberate Focus(trig-a) must close sub-b.
+        root_auto.kbd.focus_trigger(sub_a.open, "trig-a");
+        assert_eq!(root_auto.open_sub.try_with_untracked(Clone::clone).ok().flatten(), None);
     });
 }

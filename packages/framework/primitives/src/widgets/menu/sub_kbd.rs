@@ -47,6 +47,7 @@ pub(super) struct MenuLevelKbd {
     pub(super) active_child: Rc<RefCell<Option<ActiveChildSub>>>,
     auto_focus_pending: Rc<Cell<bool>>,
     returning_to: Rc<Cell<Option<LocalSignal<bool>>>>,
+    mounted: Rc<Cell<bool>>,
 }
 
 impl MenuLevelKbd {
@@ -72,7 +73,20 @@ impl MenuLevelKbd {
             active_child: Rc::new(RefCell::new(None)),
             auto_focus_pending: Rc::new(Cell::new(false)),
             returning_to: Rc::new(Cell::new(None)),
+            mounted: Rc::new(Cell::new(false)),
         }
+    }
+
+    /// Marks whether this submenu level's content panel is currently mounted in the tree.
+    #[inline]
+    pub fn set_mounted(&self, mounted: bool) {
+        self.mounted.set(mounted);
+    }
+
+    /// Returns `true` when this submenu level's content panel is currently mounted.
+    #[inline]
+    pub fn is_mounted(&self) -> bool {
+        self.mounted.get()
     }
 
     /// Cancels pending hover / dwell timers on this level and all open descendants.
@@ -438,6 +452,7 @@ impl MenuLevelKbd {
     /// (preserving `expect_focus_return` so unmounting the old panel never clobbers the new
     /// sibling) so same-batch keys never route to the previous submenu.
     pub fn activate_child(&self, next: ActiveChildSub) {
+        let next_open = next.open;
         let prev = {
             let mut slot = self.active_child.borrow_mut();
             let same = slot.as_ref().is_some_and(|c| c.id == next.id);
@@ -448,8 +463,13 @@ impl MenuLevelKbd {
                 slot.replace(next)
             }
         };
+        if self.returning_to.get() == Some(next_open) {
+            self.returning_to.set(None);
+        }
         if let Some(old) = prev {
-            self.expect_focus_return(old.open);
+            if old.level.kbd.is_mounted() {
+                self.expect_focus_return(old.open);
+            }
             old.level.kbd.close_active_child_inner();
             let _ = old.open.try_set(false);
         }

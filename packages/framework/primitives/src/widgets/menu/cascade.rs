@@ -83,11 +83,12 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
             };
             let is_this = active.as_deref() == Some(watch_id.as_str());
             if !is_this && open.try_with_untracked(|v| *v).unwrap_or(false) {
-                if active.is_some() {
+                let was_mounted = child_lvl.kbd.is_mounted();
+                parent.kbd.clear_active_child_if(&watch_id);
+                if active.is_some() && was_mounted {
                     parent.kbd.expect_focus_return(open);
                 }
                 let _ = open.try_set(false);
-                parent.kbd.clear_active_child_if(&watch_id);
             } else if is_this {
                 if open.try_with_untracked(|v| !*v).unwrap_or(false) {
                     let _ = open.try_set(true);
@@ -421,6 +422,7 @@ pub fn SubContent(
                 s.id.clone(),
             );
             let trig_restore = s.trigger_id.borrow().clone();
+            s.level.kbd.set_mounted(true);
             if let Some(p) = s.parent_level.as_ref() {
                 p.kbd.set_active_child(Some(ActiveChildSub {
                     id: s.id.clone(),
@@ -428,13 +430,14 @@ pub fn SubContent(
                     level: s.level.clone(),
                     parent_trigger_id: trig_restore.clone(),
                 }));
-                let (p_clean, sid_clean, s_open_clean) = (p.clone(), s.id.clone(), s.open);
+                let (p_clean, sid_clean, s_open_clean, s_lvl_clean) =
+                    (p.clone(), s.id.clone(), s.open, s.level.clone());
                 on_cleanup(move || {
-                    p_clean.kbd.clear_active_child_if(&sid_clean);
-                    if p_clean.kbd.has_other_active_child_id(&sid_clean) {
-                        p_clean.kbd.expect_focus_return(s_open_clean);
-                    }
+                    on_sub_content_cleanup(&p_clean, &sid_clean, s_open_clean, &s_lvl_clean);
                 });
+            } else {
+                let s_lvl_clean = s.level.clone();
+                on_cleanup(move || s_lvl_clean.kbd.set_mounted(false));
             }
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,
@@ -495,6 +498,24 @@ pub fn SubContent(
         }
         node.child(rendered)
     })
+}
+
+fn on_sub_content_cleanup(
+    parent: &MenuLevel,
+    sub_id: &str,
+    sub_open: LocalSignal<bool>,
+    sub_level: &MenuLevel,
+) {
+    sub_level.kbd.set_mounted(false);
+    parent.kbd.clear_active_child_if(sub_id);
+    let another_open = parent.kbd.has_other_active_child_id(sub_id)
+        || parent
+            .open_sub
+            .try_with_untracked(|v| v.as_deref().is_some_and(|id| id != sub_id))
+            .unwrap_or(false);
+    if another_open {
+        parent.kbd.expect_focus_return(sub_open);
+    }
 }
 
 #[cfg(test)]

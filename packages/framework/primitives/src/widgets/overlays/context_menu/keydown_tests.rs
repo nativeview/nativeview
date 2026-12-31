@@ -37,6 +37,44 @@ fn mouse_enter(node: nativeview_abi::NodeId, ts: u64) -> PointerEventInput {
     }
 }
 
+fn open_cm(s: &mut ReactiveSurface, h: &mut HeadlessBackend, f: &mut u64) {
+    let trig = s.store().get_by_test_id("cm-trig").unwrap();
+    let mut b = EventBatchBuf::new();
+    b.push_context_menu(SurfaceId::ROOT, trig, TimestampUs(*f), 10.0, 10.0);
+    s.dispatch_events(b.as_validated());
+    *f += 1;
+    s.commit_to(FrameId(*f), h).unwrap();
+}
+
+fn send_key(
+    s: &mut ReactiveSurface,
+    h: &mut HeadlessBackend,
+    f: &mut u64,
+    node: nativeview_abi::NodeId,
+    key: &'static str,
+) -> KeyOutcome {
+    let mut b = EventBatchBuf::new();
+    b.push_key(InteractionEvent::KeyDown, key_ev(node, key, *f + 1));
+    s.dispatch_events(b.as_validated());
+    let outcome = s.take_key_outcome();
+    *f += 1;
+    s.commit_to(FrameId(*f), h).unwrap();
+    outcome
+}
+
+fn hover_node(
+    s: &mut ReactiveSurface,
+    h: &mut HeadlessBackend,
+    f: &mut u64,
+    node: nativeview_abi::NodeId,
+) {
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(mouse_enter(node, *f + 1));
+    s.dispatch_events(b.as_validated());
+    *f += 1;
+    s.commit_to(FrameId(*f), h).unwrap();
+}
+
 /// P2-3 + P3-2 regression:
 /// 1. Same-batch un-flushed `share_dis.try_set(true)` before `KeyDown("ArrowRight" | "Enter" | " ", share)`
 ///    must NOT close an open sibling `export`, corrupt `open_sub`, move roving focus onto `share`,
@@ -124,14 +162,7 @@ fn context_menu_unflushed_disable_keydown_and_open_key_roving_sync() {
     let mut headless = HeadlessBackend::new();
     let mut frame = 1u64;
     surface.commit_to(FrameId(frame), &mut headless).unwrap();
-
-    // Open menu.
-    let trig = surface.store().get_by_test_id("cm-trig").unwrap();
-    let mut b = EventBatchBuf::new();
-    b.push_context_menu(SurfaceId::ROOT, trig, TimestampUs(1), 10.0, 10.0);
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    open_cm(&mut surface, &mut headless, &mut frame);
 
     let share_dis = share_dis_slot.borrow().unwrap();
     let one = surface.store().get_by_test_id("one").unwrap();
@@ -140,26 +171,15 @@ fn context_menu_unflushed_disable_keydown_and_open_key_roving_sync() {
 
     // P3-2: hover `one` (roving = `one`), then press ArrowRight on explicit `export` -> opens
     // `export-sub` AND syncs root roving to `export` so ArrowLeft restores focus to `export`!
-    let mut b = EventBatchBuf::new();
-    b.push_pointer(mouse_enter(one, 2));
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
-
-    let mut b = EventBatchBuf::new();
-    b.push_key(InteractionEvent::KeyDown, key_ev(export, "ArrowRight", 3));
-    surface.dispatch_events(b.as_validated());
-    assert_eq!(surface.take_key_outcome(), KeyOutcome::DefaultPrevented);
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    hover_node(&mut surface, &mut headless, &mut frame, one);
+    assert_eq!(
+        send_key(&mut surface, &mut headless, &mut frame, export, "ArrowRight"),
+        KeyOutcome::DefaultPrevented
+    );
     assert!(surface.store().find_by_test_id("export-sub").is_some());
 
     let export_pdf = surface.store().get_by_test_id("export-pdf").unwrap();
-    let mut b = EventBatchBuf::new();
-    b.push_key(InteractionEvent::KeyDown, key_ev(export_pdf, "ArrowLeft", 4));
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    send_key(&mut surface, &mut headless, &mut frame, export_pdf, "ArrowLeft");
     assert!(surface.store().find_by_test_id("export-sub").is_none());
     assert!(
         surface.store().try_row::<Interaction>(export).unwrap().autofocus(),
@@ -176,22 +196,15 @@ fn context_menu_unflushed_disable_keydown_and_open_key_roving_sync() {
         surface.run_in_runtime(|| { let _ = share_dis.try_set(false); });
         frame += 1;
         surface.commit_to(FrameId(frame), &mut headless).unwrap();
-
-        let mut b = EventBatchBuf::new();
-        b.push_pointer(mouse_enter(export, frame + 10));
-        surface.dispatch_events(b.as_validated());
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        hover_node(&mut surface, &mut headless, &mut frame, export);
         assert!(surface.store().find_by_test_id("export-sub").is_some());
 
         // Disable `share` WITHOUT flushing, then send key to `share`.
         surface.run_in_runtime(|| { let _ = share_dis.try_set(true); });
-        let mut b = EventBatchBuf::new();
-        b.push_key(InteractionEvent::KeyDown, key_ev(share, key, frame + 20));
-        surface.dispatch_events(b.as_validated());
-        assert_eq!(surface.take_key_outcome(), KeyOutcome::DefaultPrevented);
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        assert_eq!(
+            send_key(&mut surface, &mut headless, &mut frame, share, key),
+            KeyOutcome::DefaultPrevented
+        );
         assert!(
             surface.store().find_by_test_id("export-sub").is_some(),
             "P2-3: un-flushed disabled `share` on {key:?} must NOT close open sibling `export`"
@@ -207,11 +220,7 @@ fn context_menu_unflushed_disable_keydown_and_open_key_roving_sync() {
     surface.run_in_runtime(|| { let _ = share_dis.try_set(false); });
     frame += 1;
     surface.commit_to(FrameId(frame), &mut headless).unwrap();
-    let mut b = EventBatchBuf::new();
-    b.push_pointer(mouse_enter(share, frame + 30));
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    hover_node(&mut surface, &mut headless, &mut frame, share);
     let share_lvl = share_lvl_slot.borrow().clone().unwrap();
     surface.run_in_runtime(|| assert!(!share_lvl.is_highlighted()));
 
@@ -273,33 +282,18 @@ fn context_menu_arrow_keys_respect_unflushed_live_inactive_items() {
         let mut headless = HeadlessBackend::new();
         let mut frame = 1u64;
         surface.commit_to(FrameId(frame), &mut headless).unwrap();
-
-        let trig = surface.store().get_by_test_id("cm-trig").unwrap();
-        let mut b = EventBatchBuf::new();
-        b.push_context_menu(SurfaceId::ROOT, trig, TimestampUs(1), 10.0, 10.0);
-        surface.dispatch_events(b.as_validated());
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        open_cm(&mut surface, &mut headless, &mut frame);
 
         let content = surface.store().get_by_test_id("cm-content").unwrap();
         let one = surface.store().get_by_test_id("one").unwrap();
         let three = surface.store().get_by_test_id("three").unwrap();
-        // Highlight `one`.
-        let mut b = EventBatchBuf::new();
-        b.push_key(InteractionEvent::KeyDown, key_ev(content, "ArrowDown", 2));
-        surface.dispatch_events(b.as_validated());
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        send_key(&mut surface, &mut headless, &mut frame, content, "ArrowDown");
         assert!(surface.store().try_row::<Interaction>(one).unwrap().autofocus());
 
         // Mark `two` disabled/hidden WITHOUT flushing, then press ArrowDown.
         let two_attr = two_attr_slot.borrow().unwrap();
         surface.run_in_runtime(|| { let _ = two_attr.try_set(next_attr); });
-        let mut b = EventBatchBuf::new();
-        b.push_key(InteractionEvent::KeyDown, key_ev(one, "ArrowDown", 3));
-        surface.dispatch_events(b.as_validated());
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        send_key(&mut surface, &mut headless, &mut frame, one, "ArrowDown");
         assert!(
             surface.store().try_row::<Interaction>(three).unwrap().autofocus(),
             "P2-1 ({next_attr:?}): ArrowDown must skip un-flushed inactive `two` and land on `three`"
@@ -357,29 +351,15 @@ fn context_menu_arrow_keys_respect_unflushed_live_inactive_items() {
     let mut headless = HeadlessBackend::new();
     let mut frame = 1u64;
     surface.commit_to(FrameId(frame), &mut headless).unwrap();
-
-    let trig = surface.store().get_by_test_id("cm-trig").unwrap();
-    let mut b = EventBatchBuf::new();
-    b.push_context_menu(SurfaceId::ROOT, trig, TimestampUs(1), 10.0, 10.0);
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    open_cm(&mut surface, &mut headless, &mut frame);
 
     let export = surface.store().get_by_test_id("export").unwrap();
-    let mut b = EventBatchBuf::new();
-    b.push_pointer(mouse_enter(export, 2));
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    hover_node(&mut surface, &mut headless, &mut frame, export);
     assert!(surface.store().find_by_test_id("export-sub").is_some());
 
     let share_dis = share_dis_slot.borrow().unwrap();
     surface.run_in_runtime(|| { let _ = share_dis.try_set(true); });
-    let mut b = EventBatchBuf::new();
-    b.push_key(InteractionEvent::KeyDown, key_ev(export, "ArrowDown", 3));
-    surface.dispatch_events(b.as_validated());
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    send_key(&mut surface, &mut headless, &mut frame, export, "ArrowDown");
     assert!(
         surface.store().find_by_test_id("export-sub").is_some(),
         "P2-1: ArrowDown with only other sibling un-flushed disabled must NOT close open `export`"
@@ -496,4 +476,159 @@ fn flush_mode_auto_reentrant_active_sub_level_never_double_borrows() {
 
         assert!(reenter_hits.get() >= 2, "synchronous re-entrant effect must have fired");
     });
+}
+
+/// P1-1 + P3-1: same-batch revert never poisons roving, live re-enable/unhide works before flush,
+/// and `is_inactive == None` never spuriously writes `roving`.
+#[test]
+fn context_menu_live_revert_reenable_unhide_and_zero_spurious_roving_writes() {
+    use std::cell::Cell;
+    use nativeview_context_menu::MenuActionAttributes;
+    use nativeview_reactive::{Callback, FlushMode, LocalSignal, ReactiveRuntime, create_effect};
+    use super::MenuEntry;
+
+    // (c) P3-1: zero spurious roving writes when `is_inactive == None` on disabled/hidden entries.
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+    rt.run(|| {
+        let root = MenuLevelContext::new(None, None);
+        for (id, disabled, hidden) in [("a", false, false), ("b", true, false), ("c", false, true)] {
+            root.register_item(MenuEntry {
+                id: id.to_owned(), disabled, hidden, is_inactive: None,
+                on_activate: Callback::new(|()| {}), submenu_id: None, open_submenu: None,
+            });
+        }
+        let writes = Rc::new(Cell::new(0u32));
+        let (w_eff, r_eff) = (Rc::clone(&writes), root.clone());
+        create_effect(move || {
+            let _ = r_eff.roving.try_with(|r| r.items().len());
+            w_eff.set(w_eff.get() + 1);
+        });
+        assert_eq!(writes.get(), 1);
+        root.sync_roving_live();
+        root.sync_roving_live();
+        assert_eq!(writes.get(), 1, "P3-1: sync_roving_live must not spuriously write roving");
+    });
+
+    // (a) & (b): test both DISABLED and HIDDEN transitions in Manual mode.
+    for inactive_attr in [MenuActionAttributes::DISABLED, MenuActionAttributes::HIDDEN] {
+        let two_hits = Rc::new(Cell::new(0u32));
+        let two_hits_view = Rc::clone(&two_hits);
+        let two_attr_slot: Rc<RefCell<Option<LocalSignal<MenuActionAttributes>>>> = Rc::default();
+        let two_slot_view = Rc::clone(&two_attr_slot);
+        let share_dis_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::default();
+        let share_slot_view = Rc::clone(&share_dis_slot);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let two_attr = LocalSignal::new(MenuActionAttributes::default());
+            *two_slot_view.borrow_mut() = Some(two_attr);
+            let share_dis = Signal::new(true);
+            *share_slot_view.borrow_mut() = Some(share_dis);
+            let th = Rc::clone(&two_hits_view);
+            Root::builder()
+                .presentation(PresentationPolicy::custom())
+                .children(AnyView::new((
+                    Trigger::builder().test_id("cm-trig").children(AnyView::new(Text("T"))).build(),
+                    Content::builder()
+                        .test_id("cm-content")
+                        .children(ChildrenFn::new(move || {
+                            let th2 = Rc::clone(&th);
+                            AnyView::new((
+                                Item::builder().test_id("one").children(AnyView::new(Text("1"))).build(),
+                                Item::builder()
+                                    .test_id("two")
+                                    .attributes(Prop::Derived(Box::new(move || two_attr.get())))
+                                    .on_select(move |()| th2.set(th2.get() + 1))
+                                    .children(AnyView::new(Text("2")))
+                                    .build(),
+                                Item::builder().test_id("three").children(AnyView::new(Text("3"))).build(),
+                                Sub::builder()
+                                    .id("share")
+                                    .children(AnyView::new((
+                                        SubTrigger::builder()
+                                            .test_id("share")
+                                            .disabled(Prop::Derived(Box::new(move || share_dis.get())))
+                                            .children(AnyView::new(Text("Share")))
+                                            .build(),
+                                        SubContent::builder()
+                                            .test_id("share-sub")
+                                            .children(ChildrenFn::new(|| {
+                                                AnyView::new(Item::builder().test_id("link").children(AnyView::new(Text("L"))).build())
+                                            }))
+                                            .build(),
+                                    )))
+                                    .build(),
+                            ))
+                        }))
+                        .build(),
+                )))
+                .build()
+        });
+        let mut h = HeadlessBackend::new();
+        let mut f = 1u64;
+        surface.commit_to(FrameId(f), &mut h).unwrap();
+        open_cm(&mut surface, &mut h, &mut f);
+
+        let content = surface.store().get_by_test_id("cm-content").unwrap();
+        let one = surface.store().get_by_test_id("one").unwrap();
+        let two = surface.store().get_by_test_id("two").unwrap();
+        let three = surface.store().get_by_test_id("three").unwrap();
+        let two_attr = two_attr_slot.borrow().unwrap();
+        let share_dis = share_dis_slot.borrow().unwrap();
+        send_key(&mut surface, &mut h, &mut f, content, "ArrowDown");
+
+        // (a1) Same-batch revert BEFORE flush: enabled -> inactive -> ArrowDown -> revert -> ArrowUp lands on `two`.
+        surface.run_in_runtime(|| { let _ = two_attr.try_set(inactive_attr); });
+        let mut b = EventBatchBuf::new();
+        b.push_key(InteractionEvent::KeyDown, key_ev(one, "ArrowDown", 3));
+        surface.dispatch_events(b.as_validated());
+        surface.run_in_runtime(|| { let _ = two_attr.try_set(MenuActionAttributes::default()); });
+        send_key(&mut surface, &mut h, &mut f, three, "ArrowUp");
+        assert!(surface.store().try_row::<Interaction>(two).unwrap().autofocus(), "P1-1a: pre-flush ArrowUp lands on reverted `two`");
+
+        // (a2) Same-batch revert followed directly by flush: hover + ArrowUp work AFTER flush too!
+        send_key(&mut surface, &mut h, &mut f, two, "ArrowUp");
+        surface.run_in_runtime(|| { let _ = two_attr.try_set(inactive_attr); });
+        let mut b = EventBatchBuf::new();
+        b.push_key(InteractionEvent::KeyDown, key_ev(one, "ArrowDown", 4));
+        surface.dispatch_events(b.as_validated());
+        surface.run_in_runtime(|| { let _ = two_attr.try_set(MenuActionAttributes::default()); });
+        f += 1;
+        surface.commit_to(FrameId(f), &mut h).unwrap();
+        assert!(surface.store().try_row::<Interaction>(three).unwrap().autofocus());
+
+        hover_node(&mut surface, &mut h, &mut f, two);
+        assert!(surface.store().try_row::<Interaction>(two).unwrap().autofocus(), "P1-1a: hover `two` works after revert+flush");
+        send_key(&mut surface, &mut h, &mut f, two, "ArrowDown");
+        send_key(&mut surface, &mut h, &mut f, three, "ArrowUp");
+        assert!(surface.store().try_row::<Interaction>(two).unwrap().autofocus(), "P1-1a: ArrowUp lands on reverted `two` after flush");
+
+        // (b) Flushed inactive `two` & disabled `share` -> same-batch live re-enable/unhide before flush!
+        surface.run_in_runtime(|| { let _ = two_attr.try_set(inactive_attr); });
+        f += 1;
+        surface.commit_to(FrameId(f), &mut h).unwrap();
+        hover_node(&mut surface, &mut h, &mut f, one);
+
+        surface.run_in_runtime(|| {
+            let _ = two_attr.try_set(MenuActionAttributes::default());
+            let _ = share_dis.try_set(false);
+        });
+        let mut b = EventBatchBuf::new();
+        b.push_key(InteractionEvent::KeyDown, key_ev(one, "ArrowDown", 8));
+        b.push_key(InteractionEvent::KeyDown, key_ev(content, "Enter", 9));
+        surface.dispatch_events(b.as_validated());
+        assert_eq!(two_hits.get(), 1, "P1-1b ({inactive_attr:?}): same-batch live re-enabled `two` must navigate & activate");
+
+        f += 1;
+        surface.commit_to(FrameId(f), &mut h).unwrap();
+        surface.run_in_runtime(|| { let _ = share_dis.try_set(true); });
+        open_cm(&mut surface, &mut h, &mut f);
+        let content = surface.store().get_by_test_id("cm-content").unwrap();
+        surface.run_in_runtime(|| { let _ = share_dis.try_set(false); });
+        let mut b = EventBatchBuf::new();
+        b.push_key(InteractionEvent::KeyDown, key_ev(content, "End", 11));
+        b.push_key(InteractionEvent::KeyDown, key_ev(content, "ArrowRight", 12));
+        surface.dispatch_events(b.as_validated());
+        f += 1;
+        surface.commit_to(FrameId(f), &mut h).unwrap();
+        assert!(surface.store().find_by_test_id("share-sub").is_some(), "P1-1b: same-batch re-enabled `share` opens via End+ArrowRight");
+    }
 }

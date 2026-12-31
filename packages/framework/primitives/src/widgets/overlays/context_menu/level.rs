@@ -52,6 +52,33 @@ pub(super) struct MenuLevelContext {
     pub active_sub_level: Rc<RefCell<Option<(String, MenuLevelContext)>>>,
 }
 
+#[inline]
+fn eval_live_inactive(disabled: bool, hidden: bool, live_cb: Option<Callback<(), bool>>) -> bool {
+    live_cb.map_or(disabled || hidden, |cb| cb.try_call(()).unwrap_or(true))
+}
+
+fn sync_roving_live_parts(items: &RefCell<Vec<MenuEntry>>, roving: LocalSignal<RovingFocus>) {
+    let snap: Vec<_> = items
+        .borrow()
+        .iter()
+        .map(|e| (e.id.clone(), e.disabled, e.hidden, e.is_inactive))
+        .collect();
+    let mut entries = Vec::with_capacity(snap.len());
+    for (id, disabled, hidden, live_cb) in snap {
+        let inactive = eval_live_inactive(disabled, hidden, live_cb);
+        if hidden && inactive {
+            continue;
+        }
+        entries.push(FocusableEntry::disabled(id, inactive));
+    }
+    let drifted = roving
+        .try_with_untracked(|r| r.items() != entries.as_slice())
+        .unwrap_or(false);
+    if drifted {
+        let _ = roving.try_write(|r| r.set_items(entries));
+    }
+}
+
 impl MenuLevelContext {
     pub fn new(parent: Option<&Self>, parent_close_sub: Option<Callback<()>>) -> Self {
         // Opens without a highlighted row, like a system menu; the first arrow key picks one.
@@ -82,19 +109,19 @@ impl MenuLevelContext {
                     if h.is_inactive() {
                         return;
                     }
-                    let entry_inactive = {
+                    let entry = {
                         let list = items_cb.borrow();
-                        let Some(e) = list
-                            .iter()
-                            .find(|e| e.id == h.item_id && !e.disabled && !e.hidden)
-                        else {
-                            return;
-                        };
-                        e.is_inactive
+                        list.iter()
+                            .find(|e| e.id == h.item_id)
+                            .map(|e| (e.disabled, e.hidden, e.is_inactive))
                     };
-                    if entry_inactive.is_some_and(|cb| cb.try_call(()).unwrap_or(true)) {
+                    let Some((d, hid, live_cb)) = entry else {
+                        return;
+                    };
+                    if eval_live_inactive(d, hid, live_cb) {
                         return;
                     }
+                    sync_roving_live_parts(&items_cb, roving);
                     let _ = roving.try_write(|r| {
                         let _ = r.set_active_id(&h.item_id);
                     });
@@ -152,32 +179,19 @@ impl MenuLevelContext {
             .filter(|e| !e.hidden)
             .map(|e| FocusableEntry::disabled(e.id.clone(), e.disabled))
             .collect();
-        let _ = self.roving.try_write(|r| r.set_items(entries));
+        let drifted = self
+            .roving
+            .try_with_untracked(|r| r.items() != entries.as_slice())
+            .unwrap_or(false);
+        if drifted {
+            let _ = self.roving.try_write(|r| r.set_items(entries));
+        }
     }
 
     /// Refreshes `self.roving` against live `is_inactive` callbacks (outside any `RefCell`
-    /// borrow) whenever same-batch un-flushed reactive state differs from cached flags.
+    /// borrow) whenever same-batch un-flushed reactive state differs from `self.roving`.
     pub fn sync_roving_live(&self) {
-        let snap: Vec<_> = self
-            .items
-            .borrow()
-            .iter()
-            .map(|e| (e.id.clone(), e.disabled, e.hidden, e.is_inactive))
-            .collect();
-        let mut needs_sync = false;
-        let mut entries = Vec::with_capacity(snap.len());
-        for (id, disabled, hidden, live_cb) in snap {
-            let live_inactive = live_cb.is_some_and(|cb| cb.try_call(()).unwrap_or(true));
-            if live_inactive != (disabled || hidden) {
-                needs_sync = true;
-            }
-            if !hidden {
-                entries.push(FocusableEntry::disabled(id, disabled || live_inactive));
-            }
-        }
-        if needs_sync {
-            let _ = self.roving.try_write(|r| r.set_items(entries));
-        }
+        sync_roving_live_parts(&self.items, self.roving);
     }
 
     pub fn register_item(&self, entry: MenuEntry) {
@@ -239,9 +253,8 @@ impl MenuLevelContext {
         {
             self.close_open_sub();
         }
-        if changed {
-            self.sync_roving();
-        }
+        let _ = changed;
+        self.sync_roving();
     }
 
     pub fn unregister_item(&self, id: &str) {
@@ -272,6 +285,7 @@ impl MenuLevelContext {
     }
 
     pub fn set_active(&self, id: &str) {
+        self.sync_roving_live();
         let _ = self.roving.try_write(|r| {
             let _ = r.set_active_id(id);
         });
@@ -326,28 +340,27 @@ impl MenuLevelContext {
         self.roving.try_with(|r| r.active_id().is_some()).unwrap_or(false)
     }
 
-    /// Returns `true` when `id` is registered, enabled, visible, and live-interactive (even
-    /// before same-batch reactive flag effects flush).
+    /// Returns `true` when `id` is registered and live-interactive (even before same-batch
+    /// reactive flag effects flush).
     pub fn is_item_interactive(&self, id: &str) -> bool {
-        let live_cb = {
+        let entry = {
             let list = self.items.borrow();
-            let Some(e) = list.iter().find(|e| e.id == id && !e.disabled && !e.hidden) else {
-                return false;
-            };
-            e.is_inactive
+            list.iter()
+                .find(|e| e.id == id)
+                .map(|e| (e.disabled, e.hidden, e.is_inactive))
         };
-        !live_cb.is_some_and(|cb| cb.try_call(()).unwrap_or(true))
+        entry.is_some_and(|(d, h, cb)| !eval_live_inactive(d, h, cb))
     }
 
     pub fn activate_id(&self, id: &str) -> bool {
         let found = {
             let list = self.items.borrow();
             list.iter()
-                .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .map(|e| (e.is_inactive, e.on_activate))
+                .find(|e| e.id == id)
+                .map(|e| (e.disabled, e.hidden, e.is_inactive, e.on_activate))
         };
-        if let Some((live_cb, cb)) = found
-            && !live_cb.is_some_and(|c| c.try_call(()).unwrap_or(true))
+        if let Some((d, h, live_cb, cb)) = found
+            && !eval_live_inactive(d, h, live_cb)
         {
             let _ = cb.try_call(());
             true
@@ -376,14 +389,14 @@ impl MenuLevelContext {
         let target = {
             let list = self.items.borrow();
             list.iter()
-                .find(|e| e.id == id && !e.disabled && !e.hidden)
+                .find(|e| e.id == id)
                 .and_then(|e| {
                     e.open_submenu
-                        .map(|cb| (e.is_inactive, e.submenu_id.clone(), cb))
+                        .map(|cb| (e.disabled, e.hidden, e.is_inactive, e.submenu_id.clone(), cb))
                 })
         };
-        if let Some((live_cb, sub_id, cb)) = target
-            && !live_cb.is_some_and(|c| c.try_call(()).unwrap_or(true))
+        if let Some((d, h, live_cb, sub_id, cb)) = target
+            && !eval_live_inactive(d, h, live_cb)
         {
             let key = sub_id.unwrap_or_else(|| id.to_owned());
             let switching = self
