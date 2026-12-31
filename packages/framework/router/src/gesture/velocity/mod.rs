@@ -83,6 +83,7 @@ impl DragVelocity {
         work: &[Bucket],
         cl: ClusterResult,
         prev: Mark,
+        slice_motion: RingSlice<'_>,
         raw_fn: &mut impl FnMut() -> f64,
     ) -> f64 {
         let m = work.len();
@@ -91,12 +92,34 @@ impl DragVelocity {
             let b0 = work[0];
             let w_burst = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
             if w_burst <= 0.0 { return raw_fn(); }
-            let v_first = speed_between(prev.pos, prev.us, b0.first_pos, b0.first_us);
-            let v_last = speed_between(prev.pos, prev.us, b0.last_pos, b0.last_us);
-            let d0 = (f64::from(b0.first_pos) - f64::from(prev.pos)).abs();
-            let base_abs = (f64::from(b0.last_pos) - f64::from(prev.pos)).abs();
-            let d0_w = if base_abs > 0.0 { 1.0 - smooth_drop(d0, 0.0, 0.05 * base_abs) } else { 0.0 };
-            let v_single = (1.0 - d0_w) * v_last + d0_w * v_first;
+            let t0_span = b0.first_us.saturating_sub(prev.us);
+            let last_span = b0.last_us.saturating_sub(prev.us);
+            let v_single = if t0_span == 0 || last_span == 0 {
+                0.0
+            } else {
+                let count = b0.count() as usize;
+                let div = if count >= 3 {
+                    let (mut sum_d, mut sum_d2, mut p_prev) = (0.0f64, 0.0f64, f64::from(prev.pos));
+                    for i in 0..count.min(slice_motion.len()) {
+                        let p = f64::from(slice_motion.pos(i));
+                        let d = (p - p_prev).abs();
+                        sum_d += d;
+                        sum_d2 += d * d;
+                        p_prev = p;
+                    }
+                    let n_eff = if sum_d2 > 0.0 { (sum_d * sum_d) / sum_d2 } else { 1.0 };
+                    1.0 + (n_eff - 1.0) * (1.0 - smooth_drop(n_eff, 2.0, 2.8))
+                } else { 1.0 };
+                let d_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)).abs();
+                let base_abs = (f64::from(b0.last_pos) - f64::from(prev.pos)).abs();
+                let sub_w = if base_abs > 0.0 { 1.0 - smooth_drop(d_sub, 0.0, 0.05 * base_abs) } else { 0.0 };
+                let eff_span = (t0_span as f64) + sub_w * (b0.last_us.saturating_sub(b0.first_us) as f64);
+                let taper = 1.0 - smooth_drop(t0_span as f64, 0.0, 500.0);
+                ((f64::from(b0.last_pos) - f64::from(prev.pos)) * 1_000_000.0
+                    / eff_span.max(MIN_US as f64)
+                    / div)
+                    * taper
+            };
             return if w_burst >= 1.0 { v_single } else { (1.0 - w_burst) * raw_fn() + w_burst * v_single };
         }
 
@@ -242,7 +265,7 @@ impl DragVelocity {
             peel_end += 1;
         }
         let v_ef = if peel_end == 0 {
-            Self::eval_clustered(&buckets[..m], cl, prev0, raw_fn)
+            Self::eval_clustered(&buckets[..m], cl, prev0, motion, raw_fn)
         } else {
             let mut b_idx = 0usize;
             let advance_head = |j: usize, b_idx: &mut usize, buckets: &mut [Bucket]| {
@@ -279,7 +302,7 @@ impl DragVelocity {
                     let slice = &buckets[b_idx..m];
                     let cl_j = if j == 0 { cl } else { ClusterResult::from_buckets(slice) };
                     let prev = if j == 0 { prev0 } else { motion.mark(j - 1) };
-                    acc += dw * Self::eval_clustered(slice, cl_j, prev, raw_fn);
+                    acc += dw * Self::eval_clustered(slice, cl_j, prev, motion.slice_from(j), raw_fn);
                     prev_w = wj;
                 }
             }
@@ -288,7 +311,7 @@ impl DragVelocity {
                 advance_head(peel_end, &mut b_idx, buckets);
                 let slice = &buckets[b_idx..m];
                 let cl_end = ClusterResult::from_buckets(slice);
-                acc += rem_w * Self::eval_clustered(slice, cl_end, motion.mark(peel_end - 1), raw_fn);
+                acc += rem_w * Self::eval_clustered(slice, cl_end, motion.mark(peel_end - 1), motion.slice_from(peel_end), raw_fn);
             }
             acc
         };
@@ -414,19 +437,18 @@ impl DragVelocity {
                         let base_dx = f64::from(tail.pos) - f64::from(origin.pos);
                         let base_abs = base_dx.abs();
                         let b_span = b0.last_us.saturating_sub(b0.first_us);
-                        let dt0 = b0.first_us.saturating_sub(origin.us);
                         let d0 = (f64::from(b0.first_pos) - f64::from(origin.pos)).abs();
                         let d_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)).abs();
-                        let cont_w = if b_span > 200 && base_abs > 0.0 {
-                            (1.0 - smooth_drop(b_span as f64, 200.0, 450.0))
-                                * smooth_drop(d_sub * (dt0 as f64), 1.5 * d0 * (b_span as f64), 3.0 * d0 * (b_span as f64))
+                        let t1 = b0.last_us.saturating_sub(origin.us) as f64;
+                        let cont_w = if b_span > 150 && base_abs > 0.0 {
+                            (1.0 - smooth_drop(b_span as f64, 150.0, 500.0))
+                                * (1.0 - smooth_drop(t1, 6_500.0, 7_900.0))
                                 * (1.0 - smooth_drop(d_sub, 0.0, 0.02 * base_abs))
                                 * (1.0 - smooth_drop(d0, 0.0, 0.02 * base_abs))
                         } else { 0.0 };
                         let single_frame_w = 1.0 - cont_w;
                         let d0_w = if base_abs > 0.0 { 1.0 - smooth_drop(d0, 0.0, 0.05 * base_abs) } else { 0.0 };
-                        let first_dt = (b0.last_us.saturating_sub(origin.us) as f64 - d0_w * (b_span as f64))
-                            .min(RECENT_US as f64);
+                        let first_dt = (t1 - d0_w * (b_span as f64)).min(RECENT_US as f64);
                         let hold_cap = RECENT_US as f64 - single_frame_w * (RECENT_US as f64 - first_dt);
                         let hold = (hold_cap - (dt_lift as f64)).max(0.0);
                         let end_span = end.us.saturating_sub(origin.us);

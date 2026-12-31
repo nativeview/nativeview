@@ -402,13 +402,26 @@ fn single_frame_lift_is_continuous_at_d0_zero_and_monotonic_across_d1() {
         );
 
         // P2-2 Repro C: `d1` sweep `0 -> 4.0` on `[(4.0, 8_333), (4.0 + d1, 8_363)]` is continuous
-        // across `d1 = 0 -> 0.002` (`<= 2.0 dp/s`) and strictly non-increasing across `d1 = 0.002..4.0` (no valley).
+        // across `d1 = 0 -> 0.002` (`<= 2.0 dp/s`), strictly non-increasing while `v_lift >= v_move`
+        // (`d1 <= 2.0`), and unimodal across `d1 = 0.002..4.0` matching `len == 1` `[(4 + d1, 8_363)]`.
         let (_, v_d0) = release_speed(rtl, &[(4.0, 8_333)], (12.0, 16_667));
         let mut prev_v: Option<f32> = None;
+        let mut rising = false;
         for &d1 in &[0.002f32, 0.01, 0.04, 0.2, 0.5, 1.0, 2.0, 4.0] {
             let (_, lv) = release_speed(rtl, &[(4.0, 8_333), (4.0 + d1, 8_363)], (12.0, 16_667));
+            let (_, lv_single) = release_speed(rtl, &[(4.0 + d1, 8_363)], (12.0, 16_667));
+            assert!(
+                (lv - lv_single).abs() <= 5.0,
+                "P2-2 len=2 vs len=1 parity at d1={d1} (rtl={rtl}): {lv} vs {lv_single}"
+            );
             if let Some(p) = prev_v {
-                assert!(lv <= p + 0.5, "P2-2 non-monotonic d1={d1} (rtl={rtl}): {p} -> {lv}");
+                if d1 <= 2.0 {
+                    assert!(lv <= p + 0.5, "P2-2 non-monotonic d1={d1} (rtl={rtl}): {p} -> {lv}");
+                } else if lv > p + 0.5 {
+                    rising = true;
+                } else if rising {
+                    assert!(lv >= p - 0.5, "P2-2 double-zigzag d1={d1} (rtl={rtl}): {p} -> {lv}");
+                }
             } else {
                 assert!((lv - v_d0).abs() <= 2.0, "P2-2 d1=0->0.002 cliff (rtl={rtl}): {v_d0} -> {lv}");
             }

@@ -525,6 +525,23 @@ pub(super) fn fit_causal_period(
                 if conf <= 0.0 { return None; }
             }
         }
+        let avg_intra_dp = |b: Bucket| -> f64 {
+            let steps = b.last_idx.saturating_sub(b.first_idx);
+            if steps > 0 { (f64::from(b.last_pos) - f64::from(b.first_pos)).abs() / (steps as f64) } else { 0.0 }
+        };
+        for k in 1..m {
+            let (b0, b1) = (buckets[k - 1], buckets[k]);
+            let max_s = b0.last_us.saturating_sub(b0.first_us).max(b1.last_us.saturating_sub(b1.first_us));
+            if max_s > 450 {
+                let w_drop = 1.0 - smooth_drop(max_s as f64, 450.0, 900.0);
+                let dp_ref = avg_intra_dp(b0).max(avg_intra_dp(b1));
+                let dp_inter = (f64::from(b1.first_pos) - f64::from(b0.last_pos)).abs();
+                if dp_ref > 0.0 {
+                    conf = conf.min(1.0 - w_drop * (1.0 - smooth_drop(dp_inter / dp_ref, 1.75, 2.50)));
+                    if conf <= 0.0 { return None; }
+                }
+            }
+        }
     }
     Some((ts, conf))
 }

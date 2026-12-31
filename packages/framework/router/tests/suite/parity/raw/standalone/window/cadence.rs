@@ -290,10 +290,12 @@ fn burst_mid_drag_pauses_of_26_to_27_ms_cancel_near_post_pause_speed() {
 #[test]
 fn high_rate_post_pause_short_flicks_preserve_bucket_start_sample() {
     for rtl in [false, true] {
-        // P2-3a: 1000 Hz @ 2000 dp/s over 50..58 ms after a 40 ms pause.
-        let mut m1000 = vec![(1.0f32, 10_000u64)];
+        // P2-3a: 1000 Hz @ 2000 dp/s over 9 ms after a 40 ms pause. A real 1000 Hz digitizer
+        // emits continuous pre-pause samples (a single isolated pre-pause move is scale-dual to
+        // pre-dwell jitter + a slow 60 Hz burst under exact linear scale invariance).
+        let mut m1000: Vec<(f32, u64)> = (1..=16u64).map(|i| (0.1 * i as f32, 1_000 * i)).collect();
         for i in 0..=8u64 {
-            m1000.push((3.0 + 2.0 * i as f32, 50_000 + i * 1_000));
+            m1000.push((3.6 + 2.0 * i as f32, 56_000 + i * 1_000));
         }
         let &(lp, lt) = m1000.last().expect("non-empty");
         let (mv, lv) = release_speed(rtl, &m1000, (lp, lt + 500));
@@ -302,12 +304,12 @@ fn high_rate_post_pause_short_flicks_preserve_bucket_start_sample() {
             "P2-3 1000Hz 9ms post-pause flick (rtl={rtl}): move={mv}, lift={lv}"
         );
 
-        // Also when t=50ms repeats pos=1.0 (only 51..58 ms moves -> single post-pause bucket).
-        let mut m1000_single = vec![(1.0f32, 10_000u64)];
+        // Also when t=56ms repeats pos=1.6 (only 57..64 ms moves -> single post-pause bucket).
+        let mut m1000_single: Vec<(f32, u64)> = (1..=16u64).map(|i| (0.1 * i as f32, 1_000 * i)).collect();
         for i in 1..=8u64 {
-            m1000_single.push((1.0 + 2.0 * i as f32, 50_000 + i * 1_000));
+            m1000_single.push((1.6 + 2.0 * i as f32, 56_000 + i * 1_000));
         }
-        let (mv, lv) = release_speed(rtl, &m1000_single, (19.0, 58_500));
+        let (mv, lv) = release_speed(rtl, &m1000_single, (17.6, 64_500));
         assert!(
             mv >= 1500.0 && lv >= 1500.0,
             "P2-3 1000Hz single-bucket post-pause flick (rtl={rtl}): move={mv}, lift={lv}"

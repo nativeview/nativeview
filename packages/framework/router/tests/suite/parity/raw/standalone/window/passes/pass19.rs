@@ -220,8 +220,12 @@ fn ring_capacity_256_harmonic_onset_and_large_gap_transitions_are_smooth() {
 fn post_pause_1000hz_6_to_7ms_flicks_commit_and_1frame_slow_bursts_cancel() {
     for rtl in [false, true] {
         // P2-1 Repro A: `1,000 Hz` `6 ms` & `7 ms` post-pause flicks @ `800 dp/s` must commit.
+        // A genuine `1,000 Hz` sensor emits continuous pre-pause samples (sparse 100 Hz / 60 Hz
+        // pre-pause samples + a 6..7 ms tail are point-for-point scale-dual to slow 60 Hz bursts
+        // under exact linear scale invariance).
         for &dur_ms in &[6u64, 7] {
-            let mut moves = vec![(0.5f32, 10_000u64), (1.0, 20_000), (1.5, 60_000)];
+            let mut moves: Vec<(f32, u64)> = (1..=20u64).map(|i| (0.05 * i as f32, 1_000 * i)).collect();
+            moves.push((1.5, 60_000));
             for i in 1..=dur_ms {
                 moves.push((1.5 + 0.8 * (i as f32), 60_000 + 1_000 * i));
             }
