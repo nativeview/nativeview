@@ -142,17 +142,6 @@ final class NvBoxScrollViews {
         }
     }
 
-    private interface SmoothScroll { void by(int dx, int dy); }
-
-    /**
-     * Ends the motion of a scroll view. Android has no call for that: a smooth scroll takes the place of a fling, and one that
-     * comes right after another smooth scroll ends that at once. Neither of them goes anywhere.
-     */
-    private static void endMotion(SmoothScroll scroll) {
-        scroll.by(0, 0);
-        scroll.by(0, 0);
-    }
-
     private static boolean interceptScrollTouch(
             NvScrollSettleHelper settle, MotionEvent ev,
             Predicate<MotionEvent> superIntercept, Runnable onIntercepted) {
@@ -189,7 +178,7 @@ final class NvBoxScrollViews {
         private final Predicate<MotionEvent> superIntercept = super::onInterceptTouchEvent;
         private final ScrollMaskState maskState = new ScrollMaskState();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
-        private final NvFlingSpeed speed = new NvFlingSpeed();
+        private final NvFling fling = new NvFling(this, settle, this::smoothScrollBy, this::coast);
         private boolean pointerEventsNone;
         private final NvBoxContour paddingBox = new NvBoxContour();
         private NvBoxPainter box;
@@ -225,31 +214,17 @@ final class NvBoxScrollViews {
         }
         private void coast(int velocity) {
             super.fling(velocity);
-            if (getChildCount() > 0) speed.start(getContext(), getScrollY(), velocity, Math.max(0, getChildAt(0).getHeight() - (getHeight() - getPaddingTop() - getPaddingBottom())));
+            if (getChildCount() > 0) fling.start(getScrollY(), velocity, getChildAt(0).getHeight() - (getHeight() - getPaddingTop() - getPaddingBottom()));
         }
-        @Override public void moveTo(int x, int y) {
-            if (x == getScrollX() && y == getScrollY()) return;
-            final int left = speed.now();
-            // What Android has planned leads from the old place to one that nobody wants any more.
-            if (left != 0 || settle.isUserActive()) stopFling();
-            scrollTo(x, y);
-            if (left != 0) coast(left);
-        }
-        @Override public void stopFling() {
-            speed.stop();
-            endMotion(this::smoothScrollBy);
-        }
+        @Override public void moveTo(int x, int y) { fling.moveTo(x, y); }
+        @Override public void stopFling() { fling.stop(); }
         @Override protected void onDetachedFromWindow() {
             NvBoxViews.clearPointerNoneTarget(this);
             settle.cancel();
             super.onDetachedFromWindow();
         }
         @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return interceptScrollTouch(settle, ev, superIntercept, onNativeScrollIntercepted); }
-        @Override public boolean onTouchEvent(MotionEvent ev) {
-            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) speed.stop();
-            settle.onTouchEvent(ev);
-            return super.onTouchEvent(ev);
-        }
+        @Override public boolean onTouchEvent(MotionEvent ev) { fling.onTouch(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             final int act = ev.getActionMasked();
             if (getParent() != null) {
@@ -291,7 +266,7 @@ final class NvBoxScrollViews {
         private final Predicate<MotionEvent> superIntercept = super::onInterceptTouchEvent;
         private final ScrollMaskState maskState = new ScrollMaskState();
         private final NvScrollSettleHelper settle = new NvScrollSettleHelper(this);
-        private final NvFlingSpeed speed = new NvFlingSpeed();
+        private final NvFling fling = new NvFling(this, settle, this::smoothScrollBy, this::coast);
         private boolean pointerEventsNone;
         private final NvBoxContour paddingBox = new NvBoxContour();
         private NvBoxPainter box;
@@ -329,31 +304,17 @@ final class NvBoxScrollViews {
         }
         private void coast(int velocity) {
             super.fling(velocity);
-            if (getChildCount() > 0) speed.start(getContext(), getScrollX(), velocity, Math.max(0, getChildAt(0).getWidth() - (getWidth() - getPaddingLeft() - getPaddingRight())));
+            if (getChildCount() > 0) fling.start(getScrollX(), velocity, getChildAt(0).getWidth() - (getWidth() - getPaddingLeft() - getPaddingRight()));
         }
-        @Override public void moveTo(int x, int y) {
-            if (x == getScrollX() && y == getScrollY()) return;
-            final int left = speed.now();
-            // What Android has planned leads from the old place to one that nobody wants any more.
-            if (left != 0 || settle.isUserActive()) stopFling();
-            scrollTo(x, y);
-            if (left != 0) coast(left);
-        }
-        @Override public void stopFling() {
-            speed.stop();
-            endMotion(this::smoothScrollBy);
-        }
+        @Override public void moveTo(int x, int y) { fling.moveTo(x, y); }
+        @Override public void stopFling() { fling.stop(); }
         @Override protected void onDetachedFromWindow() {
             NvBoxViews.clearPointerNoneTarget(this);
             settle.cancel();
             super.onDetachedFromWindow();
         }
         @Override public boolean onInterceptTouchEvent(MotionEvent ev) { return interceptScrollTouch(settle, ev, superIntercept, onNativeScrollIntercepted); }
-        @Override public boolean onTouchEvent(MotionEvent ev) {
-            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN) speed.stop();
-            settle.onTouchEvent(ev);
-            return super.onTouchEvent(ev);
-        }
+        @Override public boolean onTouchEvent(MotionEvent ev) { fling.onTouch(ev); return super.onTouchEvent(ev); }
         @Override public boolean dispatchTouchEvent(MotionEvent ev) {
             final int act = ev.getActionMasked();
             if (getParent() != null) {
