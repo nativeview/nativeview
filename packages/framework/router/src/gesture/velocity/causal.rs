@@ -130,7 +130,7 @@ fn beat_period(frame: f64, skip_count: usize, first_skip: usize, last_skip: usiz
         let run = first_skip.max(full_gaps.saturating_sub(1).saturating_sub(first_skip));
         let eff = full_gaps.min(run.saturating_add(2)).max(2);
         let r_max = (1.0 / (eff as f64)).min(0.5);
-        frame * (1.0 + r_max.powf(1.32))
+        frame * (1.0 + r_max.powf(1.38))
     } else {
         frame
     }
@@ -202,6 +202,37 @@ pub(super) fn fit_causal_period(
 
     let (lo_c, hi_c) = (ts_min.min(ts_max), ts_min.max(ts_max));
     let mid = 0.5 * (ts_min + ts_max);
+    let cont_w = if !start_stamped && has_burst {
+        let max_duty = (0..(m - 1))
+            .filter_map(|k| {
+                let df = buckets[k + 1].first_us.saturating_sub(buckets[k].first_us) as f64;
+                (df > 0.0).then(|| buckets[k].last_us.saturating_sub(buckets[k].first_us) as f64 / df)
+            })
+            .fold(0.0f64, f64::max);
+        1.0 - smooth_drop(max_duty, 0.35, 0.50)
+    } else {
+        0.0
+    };
+    let end_ols = |buckets: &[Bucket]| -> f64 {
+        let ols_last = ols_slope(buckets, base_idx, base_us, true);
+        if cont_w > 0.0 {
+            let first_slice = if buckets.len() >= 3
+                && buckets[0].last_idx == buckets[0].first_idx
+                && buckets[1].last_idx > buckets[1].first_idx
+            {
+                &buckets[1..]
+            } else {
+                buckets
+            };
+            if let (Some(ol), Some(of)) = (ols_last, ols_slope(first_slice, base_idx, base_us, false)) {
+                return ol + cont_w * (of - ol);
+            }
+        }
+        ols_last
+            .or_else(|| ols_slope(buckets, base_idx, base_us, false))
+            .unwrap_or(mid)
+    };
+
     let ols = if !has_burst {
         if let Some(b) = beat {
             let t0 = beat_period(b.frame_us, b.skip_count, b.first_skip, b.last_skip, b.full_gaps);
@@ -214,7 +245,7 @@ pub(super) fn fit_causal_period(
         let (b0, b1) = (buckets[0], buckets[1]);
         let burst_w = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, (MIN_US / 2) as f64)
             .min(smooth_drop(b1.last_us.saturating_sub(b1.first_us) as f64, 500.0, (MIN_US / 2) as f64));
-        let base_ols = ols_slope(buckets, base_idx, base_us, true).unwrap_or(mid);
+        let base_ols = end_ols(buckets);
         let n0 = b0.last_idx.saturating_sub(b0.first_idx).saturating_add(1);
         let n1 = b1.last_idx.saturating_sub(b1.first_idx).saturating_add(1);
         let df = b1.first_us.saturating_sub(b0.first_us) as f64;
@@ -233,9 +264,20 @@ pub(super) fn fit_causal_period(
         } else {
             base_ols
         }
+    } else if start_stamped && m >= 3
+        && buckets[0].last_idx.saturating_sub(buckets[0].first_idx)
+            <= buckets[1].last_idx.saturating_sub(buckets[1].first_idx)
+    {
+        // Bucket 0 can begin arbitrarily late inside its first tick; buckets[1..] all
+        // start within [0, T_s) after a tick boundary, making OLS on [1..] unbiased.
+        ols_slope(&buckets[1..], base_idx, base_us, false)
+            .or_else(|| ols_slope(buckets, base_idx, base_us, false))
+            .unwrap_or(mid)
+    } else if !start_stamped {
+        end_ols(buckets)
     } else {
-        ols_slope(buckets, base_idx, base_us, !start_stamped)
-            .or_else(|| ols_slope(buckets, base_idx, base_us, start_stamped))
+        ols_slope(buckets, base_idx, base_us, false)
+            .or_else(|| ols_slope(buckets, base_idx, base_us, true))
             .unwrap_or(mid)
     };
     let ts = ols.clamp(lo_c, hi_c);
@@ -252,7 +294,8 @@ pub(super) fn fit_causal_period(
             let edge = |b: &Bucket| if start_stamped { (b.first_us, b.first_idx) } else { (b.last_us, b.last_idx) };
             for k in 1..m {
                 let gap = buckets[k].first_us.saturating_sub(buckets[k - 1].last_us) as f64;
-                if gap <= 1.15 * (ref_gap as f64) { continue; }
+                let check_w = 1.0 - smooth_drop(gap / (ref_gap as f64), 1.08, 1.22);
+                if check_w <= 0.0 { continue; }
                 let mut ts_check = ts;
                 if k >= 2 {
                     let ((t0, i0), (t1, i1)) = (edge(&buckets[0]), edge(&buckets[k - 1]));
@@ -265,7 +308,8 @@ pub(super) fn fit_causal_period(
                     if dt > 0.0 && dn > (m - 2 - k) as u64 { ts_check = ts_check.min(dt / (dn as f64)); }
                 }
                 let nk = buckets[k].last_idx.saturating_sub(buckets[k].first_idx).saturating_add(1) as f64;
-                conf = conf.min(smooth_drop(gap / ts_check, nk + 0.50, nk + 0.80));
+                let silence_conf = smooth_drop(gap / ts_check, nk + 0.50, nk + 0.80);
+                conf = conf.min(1.0 - check_w * (1.0 - silence_conf));
                 if conf <= 0.0 { return None; }
             }
         }
@@ -289,7 +333,7 @@ pub(super) fn fit_causal_period(
 /// drags with timestamp jitter or 1x DPR rounding stay small while monotonic ramps,
 /// S-curve inflection points (`c2 == 0, c3 != 0`), and cosine bells yield `O(1)` signal
 /// independent of refresh rate.
-fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64]) -> f64 {
+fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64], dof_pts: f64) -> f64 {
     let n = xs.len();
     if n < 3 { return 0.0; }
     let sw: f64 = cw.iter().sum();
@@ -343,8 +387,11 @@ fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64]) -> f64 {
         if d3 > 1e-12 * sw && max_w > 0.0 {
             let c3 = c3_num / d3;
             let neff = sw / max_w;
-            let w3 = 0.65 * (1.0 - smooth_drop(neff, 2.0, 2.65))
-                + 0.35 * (1.0 - smooth_drop(neff, 3.0, 4.2));
+            // Require >= 5 geometric points (non-zero residual DOF for a 4-parameter cubic),
+            // tapering smoothly across `dof_pts in 4..5` so `b_span = 500 -> 501` stays C1.
+            let dof_w = 1.0 - smooth_drop(dof_pts, 4.0, 5.0);
+            let w3 = dof_w * (0.65 * (1.0 - smooth_drop(neff, 2.0, 2.65))
+                + 0.35 * (1.0 - smooth_drop(neff, 3.0, 4.2)));
             e_curv += w3 * c3 * c3 * d3;
         }
     }
@@ -369,17 +416,18 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
     }
 
     let (mut ps, mut ts, mut idxs, mut cw) = ([0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS]);
-    let (mut full_idx, mut nf) = ([0usize; MAX_PTS], 0usize);
+    let (mut full_idx, mut nf, mut dof_pts) = ([0usize; MAX_PTS], 0usize, 0.0f64);
     for (i, pt) in pts.iter().enumerate() {
         ps[i] = f64::from(pt.pos);
         ts[i] = pt.t;
         idxs[i] = pt.idx;
         let a = (t_ref - pt.t) / TAU_CURV_US;
         cw[i] = pt.weight * (-(a * a)).exp();
+        dof_pts += pt.weight;
         if pt.full { full_idx[nf] = i; nf += 1; }
     }
-    let sig = poly23_signal(&ts[..n], &ps[..n], &cw[..n])
-        .min(poly23_signal(&idxs[..n], &ps[..n], &cw[..n]));
+    let sig = poly23_signal(&ts[..n], &ps[..n], &cw[..n], dof_pts)
+        .min(poly23_signal(&idxs[..n], &ps[..n], &cw[..n], dof_pts));
 
     let mut pause_stay = 1.0f64;
     if nf >= 3 {
@@ -396,7 +444,14 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
                 let two_step = (ts[f2] - ts[full_idx[nf - 3]]) / (2.0 * avg_prev);
                 let stretch_w = 1.0 - smooth_drop(two_step, 1.25, 1.45);
                 let avg_v = (ps[f1] - ps[f0]).abs() / (ts[f1] - ts[f0]);
-                let v_last = (ps[f2] - ps[f1]).abs() / dt_last;
+                let mut v_last = (ps[f2] - ps[f1]).abs() / dt_last;
+                if f2 > 0 && !pts[f2 - 1].full && pts[f2 - 1].weight > 0.0 {
+                    let dt_sub = ts[f2] - ts[f2 - 1];
+                    if dt_sub > 0.0 {
+                        let v_sub = (ps[f2] - ps[f2 - 1]).abs() / dt_sub;
+                        v_last += pts[f2 - 1].weight * (v_sub - v_last).max(0.0);
+                    }
+                }
                 let v_drop = if avg_v > 0.0 { smooth_drop(v_last / avg_v, 0.55, 0.80) } else { 1.0 };
                 decel_w = decel_w.max(stretch_w * v_drop);
             }
