@@ -422,3 +422,217 @@ fn menu_sibling_switch_same_batch_and_press_preempts_active_corridor() {
         );
     }
 }
+
+/// P1-1 regression: switching from `sub-a` to sibling `sub-b` must survive host focus return
+/// (`Focus(trig-a)`) across ALL 4 interleaved sequences:
+/// 1. `PointerDown(trig-b)` inside `sub-a`'s corridor + `Press(trig-b)` -> commit -> `Focus(trig-a)`
+/// 2. `PointerEnter(trig-b)` + `Focus(trig-b)` -> commit -> `Focus(trig-a)`
+/// 3. `PointerEnter(trig-b)` + `KeyDown("ArrowDown", m-root)` -> commit -> `Focus(trig-a)`
+/// 4. `PointerEnter(trig-b)` -> commit -> `Focus(b-1)` -> `Focus(trig-a)`
+///
+/// Followed by verifying a subsequent deliberate `Focus(trig-a)` DOES close `sub-b`.
+#[test]
+fn menu_sibling_switch_focus_return_survives_all_interleaved_sequences() {
+    let build = || {
+        let mut s = ReactiveSurface::new(SurfaceId::ROOT, || {
+            Root::builder()
+                .default_open(true)
+                .children(AnyView::new((
+                    Trigger::builder().test_id("m-trig").children(AnyView::new(Text("Open"))).build(),
+                    Content::builder()
+                        .test_id("m-root")
+                        .children(ChildrenFn::new(|| {
+                            AnyView::new((
+                                Sub::builder()
+                                    .id("sub-a")
+                                    .children(AnyView::new((
+                                        SubTrigger::builder().test_id("trig-a").children(AnyView::new(Text("A"))).build(),
+                                        SubContent::builder()
+                                            .test_id("cont-a")
+                                            .children(ChildrenFn::new(|| {
+                                                AnyView::new(Item::builder().test_id("a-1").children(AnyView::new(Text("A1"))).build())
+                                            }))
+                                            .build(),
+                                    )))
+                                    .build(),
+                                Sub::builder()
+                                    .id("sub-b")
+                                    .children(AnyView::new((
+                                        SubTrigger::builder().test_id("trig-b").children(AnyView::new(Text("B"))).build(),
+                                        SubContent::builder()
+                                            .test_id("cont-b")
+                                            .children(ChildrenFn::new(|| {
+                                                AnyView::new(Item::builder().test_id("b-1").children(AnyView::new(Text("B1"))).build())
+                                            }))
+                                            .build(),
+                                    )))
+                                    .build(),
+                            ))
+                        }))
+                        .build(),
+                )))
+                .build()
+        });
+        let mut h = HeadlessBackend::new();
+        s.commit_to(FrameId(1), &mut h).unwrap();
+        let trig_a = s.store().get_by_test_id("trig-a").unwrap();
+        let mut b = EventBatchBuf::new();
+        b.push_pointer(mouse_at(trig_a, InteractionEvent::PointerEnter, 100.0, 116.0, 10));
+        s.dispatch_events(b.as_validated());
+        s.commit_to(FrameId(2), &mut h).unwrap();
+        assert!(s.store().find_by_test_id("cont-a").is_some());
+        (s, h)
+    };
+
+    for seq in ["down_press", "enter_focus_b", "enter_keydown", "enter_focus_b1"] {
+        let (mut s, mut h) = build();
+        let mut f = 2u64;
+        let trig_a = s.store().get_by_test_id("trig-a").unwrap();
+        let trig_b = s.store().get_by_test_id("trig-b").unwrap();
+        let m_root = s.store().get_by_test_id("m-root").unwrap();
+
+        match seq {
+            "down_press" => {
+                #[cfg(feature = "overlays")]
+                {
+                    use nativeview_abi::LayoutEventInput;
+                    let cont_a = s.store().get_by_test_id("cont-a").unwrap();
+                    let mut b = EventBatchBuf::new();
+                    for (node, x, w, ht) in [(trig_a, 40.0, 160.0, 32.0), (cont_a, 204.0, 160.0, 160.0)] {
+                        b.push_layout(LayoutEventInput {
+                            surface: SurfaceId::ROOT, node, timestamp: TimestampUs(20), x, y: 100.0, width: w, height: ht,
+                        });
+                    }
+                    s.dispatch_events(b.as_validated());
+                    f += 1;
+                    s.commit_to(FrameId(f), &mut h).unwrap();
+                    let mut b = EventBatchBuf::new();
+                    b.push_pointer(mouse_at(trig_a, InteractionEvent::PointerLeave, 140.0, 132.0, 30));
+                    b.push_pointer(mouse_at(trig_b, InteractionEvent::PointerEnter, 152.0, 142.0, 40));
+                    s.dispatch_events(b.as_validated());
+                }
+                let mut b = EventBatchBuf::new();
+                b.push_pointer(mouse_at(trig_b, InteractionEvent::PointerDown, 152.0, 142.0, 50));
+                b.push_pointer(mouse_at(trig_b, InteractionEvent::PointerUp, 152.0, 142.0, 51));
+                b.push_press(SurfaceId::ROOT, trig_b, TimestampUs(51), 152.0, 142.0);
+                s.dispatch_events(b.as_validated());
+                let _ = s.poll_work(std::task::Waker::noop());
+                f += 1;
+                s.commit_to(FrameId(f), &mut h).unwrap();
+            }
+            "enter_focus_b" => {
+                let mut b = EventBatchBuf::new();
+                b.push_pointer(mouse_at(trig_b, InteractionEvent::PointerEnter, 80.0, 150.0, 30));
+                b.push_focus(SurfaceId::ROOT, trig_b, TimestampUs(31));
+                s.dispatch_events(b.as_validated());
+                f += 1;
+                s.commit_to(FrameId(f), &mut h).unwrap();
+            }
+            "enter_keydown" => {
+                let mut b = EventBatchBuf::new();
+                b.push_pointer(mouse_at(trig_b, InteractionEvent::PointerEnter, 80.0, 150.0, 30));
+                b.push_key(InteractionEvent::KeyDown, key_ev(m_root, "ArrowDown", EventFlags::EMPTY, 31));
+                s.dispatch_events(b.as_validated());
+                f += 1;
+                s.commit_to(FrameId(f), &mut h).unwrap();
+            }
+            "enter_focus_b1" => {
+                let mut b = EventBatchBuf::new();
+                b.push_pointer(mouse_at(trig_b, InteractionEvent::PointerEnter, 80.0, 150.0, 30));
+                s.dispatch_events(b.as_validated());
+                f += 1;
+                s.commit_to(FrameId(f), &mut h).unwrap();
+                let b1 = s.store().get_by_test_id("b-1").unwrap();
+                let mut b = EventBatchBuf::new();
+                b.push_focus(SurfaceId::ROOT, b1, TimestampUs(35));
+                s.dispatch_events(b.as_validated());
+                f += 1;
+                s.commit_to(FrameId(f), &mut h).unwrap();
+            }
+            _ => unreachable!(),
+        }
+        assert!(s.store().find_by_test_id("cont-b").is_some(), "{seq}: cont-b opened");
+
+        // Simulated panel-teardown Focus(trig-a): must be ignored ONCE so cont-b stays open!
+        let mut b = EventBatchBuf::new();
+        b.push_focus(SurfaceId::ROOT, trig_a, TimestampUs(60));
+        s.dispatch_events(b.as_validated());
+        f += 1;
+        s.commit_to(FrameId(f), &mut h).unwrap();
+        assert!(
+            s.store().find_by_test_id("cont-b").is_some(),
+            "P1-1 ({seq}): Focus(trig-a) from unmounted cont-a must NOT close cont-b"
+        );
+
+        // A second deliberate Focus(trig-a) IS real navigation and closes cont-b.
+        let mut b = EventBatchBuf::new();
+        b.push_focus(SurfaceId::ROOT, trig_a, TimestampUs(70));
+        s.dispatch_events(b.as_validated());
+        f += 1;
+        s.commit_to(FrameId(f), &mut h).unwrap();
+        assert!(
+            s.store().find_by_test_id("cont-b").is_none(),
+            "P1-1 ({seq}): subsequent deliberate Focus(trig-a) must close cont-b"
+        );
+    }
+}
+
+/// P3-1 + P3-2 regressions:
+/// - P3-1: `close_active_child_descendants` clears `auto_focus_pending` so async-mounted items
+///   never steal focus back into a hover-back-cleared submenu.
+/// - P3-2: `Enter`/`Space`/`open_key` on a cleared submenu whose items are all disabled notifies
+///   `"{sid}-content"` matching `open_submenu_now`.
+#[test]
+fn hover_back_clears_auto_focus_pending_and_all_disabled_cleared_child_focuses_content() {
+    use nativeview_reactive::{Callback, LocalSignal, ReactiveRuntime, provide_context};
+    use crate::focus::{FocusScope, current_focused_id};
+    use crate::menu::sub_kbd::ActiveChildSub;
+
+    let rt = ReactiveRuntime::new();
+    rt.run(|| {
+        provide_context(LocalSignal::new(FocusScope::new()));
+
+        // P3-1: empty async submenu -> focus_first arms auto_focus_pending -> hover-back clears it ->
+        // late async item registration must NOT steal focus away from `trig-b`.
+        let root = MenuLevel::new();
+        let child = MenuLevel::with_parent(Some(&root));
+        let child_open = LocalSignal::new(true);
+        root.kbd.register_item("trig-b".to_owned(), false, true, Callback::new(|()| {}));
+        root.kbd.set_active_child(Some(ActiveChildSub {
+            id: "sub-b".to_owned(),
+            open: child_open,
+            level: child.clone(),
+            parent_trigger_id: Some("trig-b".to_owned()),
+        }));
+        assert!(child.kbd.focus_first().is_none());
+        root.kbd.close_active_child_descendants("sub-b");
+        assert_eq!(current_focused_id().as_deref(), Some("trig-b"));
+        child.kbd.register_item("async-1".to_owned(), false, false, Callback::new(|()| {}));
+        assert_eq!(
+            current_focused_id().as_deref(),
+            Some("trig-b"),
+            "P3-1: async item must NOT steal focus after hover-back cleared child"
+        );
+
+        // P3-2: all-disabled cleared child -> Enter / " " / "Space" / open_key focuses `sub-d-content`.
+        let child_dis = MenuLevel::with_parent(Some(&root));
+        let child_dis_open = LocalSignal::new(true);
+        child_dis.kbd.register_item("d-1".to_owned(), true, false, Callback::new(|()| {}));
+        root.kbd.set_active_child(Some(ActiveChildSub {
+            id: "sub-d".to_owned(),
+            open: child_dis_open,
+            level: child_dis.clone(),
+            parent_trigger_id: Some("trig-b".to_owned()),
+        }));
+        for key in ["Enter", " ", "Space", "ArrowRight"] {
+            root.kbd.close_active_child_descendants("sub-d");
+            assert_eq!(current_focused_id().as_deref(), Some("trig-b"));
+            assert!(root.kbd.dispatch_root_content_key(key, false, false, false));
+            assert_eq!(
+                current_focused_id().as_deref(),
+                Some("sub-d-content"),
+                "P3-2: {key:?} on cleared all-disabled child must notify sub-d-content"
+            );
+        }
+    });
+}

@@ -29,7 +29,7 @@ impl MenuLevelKbd {
         shift: bool,
         is_rtl: bool,
     ) -> bool {
-        let child_level = {
+        let (child_id, child_level) = {
             let mut slot = self.active_child.borrow_mut();
             let Some(ref child) = *slot else {
                 return false;
@@ -38,7 +38,7 @@ impl MenuLevelKbd {
                 *slot = None;
                 return false;
             }
-            child.level.clone()
+            (child.id.clone(), child.level.clone())
         };
         if child_level
             .kbd
@@ -48,6 +48,7 @@ impl MenuLevelKbd {
         }
         let (open_key, _) = panel::submenu_arrow_keys(is_rtl);
         if panel::is_submenu_close_key(key, repeat, is_rtl) {
+            self.clear_focus_return();
             let taken = self.active_child.borrow_mut().take();
             if let Some(child) = taken {
                 let _ = child.open.try_set(false);
@@ -69,7 +70,7 @@ impl MenuLevelKbd {
         }
         child_level
             .kbd
-            .handle_local_key_inner(key, repeat, shift, open_key)
+            .handle_local_key_inner(key, repeat, shift, open_key, Some(&child_id))
     }
 
     /// Dispatches a `KeyDown` inside root [`super::Content`] or styled `DropdownMenu`.
@@ -88,7 +89,7 @@ impl MenuLevelKbd {
             return true;
         }
         let (open_key, _) = panel::submenu_arrow_keys(is_rtl);
-        self.handle_local_key_inner(key, repeat, shift, open_key)
+        self.handle_local_key_inner(key, repeat, shift, open_key, None)
     }
 
     /// Dispatches a `KeyDown` inside `SubContent` (preempting hover across the full ancestry ONCE
@@ -131,7 +132,7 @@ impl MenuLevelKbd {
         if panel::is_submenu_close_repeat(key, repeat, is_rtl) {
             return true;
         }
-        self.handle_local_key_inner(key, repeat, shift, open_key)
+        self.handle_local_key_inner(key, repeat, shift, open_key, Some(sub_id))
     }
 
     fn handle_local_key_inner(
@@ -140,6 +141,7 @@ impl MenuLevelKbd {
         repeat: bool,
         shift: bool,
         open_sub_key: &str,
+        sub_id: Option<&str>,
     ) -> bool {
         self.ensure_roving_synced();
         match key {
@@ -172,9 +174,13 @@ impl MenuLevelKbd {
                     })
                     .unwrap_or_default();
                 // Explicitly cleared by hover-back: enter and highlight the first enabled row
-                // without activating it.
+                // without activating it (falling back to the panel scope when all rows are disabled).
                 if is_cleared && active_id.is_none() {
-                    let _ = self.focus_first();
+                    if self.focus_first().is_none()
+                        && let Some(sid) = sub_id
+                    {
+                        notify_focus_scope(&format!("{sid}-content"));
+                    }
                     return true;
                 }
                 // An item that was disabled just now still has its place. Then no other one is meant.
@@ -215,7 +221,11 @@ impl MenuLevelKbd {
                         })
                         .unwrap_or_default();
                     if is_cleared && active_id.is_none() {
-                        let _ = self.focus_first();
+                        if self.focus_first().is_none()
+                            && let Some(sid) = sub_id
+                        {
+                            notify_focus_scope(&format!("{sid}-content"));
+                        }
                         return true;
                     }
                     let cb = active_id.and_then(|aid| {

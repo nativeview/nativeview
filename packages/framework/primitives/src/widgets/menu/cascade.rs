@@ -428,8 +428,13 @@ pub fn SubContent(
                     level: s.level.clone(),
                     parent_trigger_id: trig_restore.clone(),
                 }));
-                let (p_clean, sid_clean) = (p.clone(), s.id.clone());
-                on_cleanup(move || p_clean.kbd.clear_active_child_if(&sid_clean));
+                let (p_clean, sid_clean, s_open_clean) = (p.clone(), s.id.clone(), s.open);
+                on_cleanup(move || {
+                    p_clean.kbd.clear_active_child_if(&sid_clean);
+                    if p_clean.kbd.has_other_active_child_id(&sid_clean) {
+                        p_clean.kbd.expect_focus_return(s_open_clean);
+                    }
+                });
             }
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,

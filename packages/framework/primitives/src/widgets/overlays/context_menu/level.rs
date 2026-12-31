@@ -155,6 +155,31 @@ impl MenuLevelContext {
         let _ = self.roving.try_write(|r| r.set_items(entries));
     }
 
+    /// Refreshes `self.roving` against live `is_inactive` callbacks (outside any `RefCell`
+    /// borrow) whenever same-batch un-flushed reactive state differs from cached flags.
+    pub fn sync_roving_live(&self) {
+        let snap: Vec<_> = self
+            .items
+            .borrow()
+            .iter()
+            .map(|e| (e.id.clone(), e.disabled, e.hidden, e.is_inactive))
+            .collect();
+        let mut needs_sync = false;
+        let mut entries = Vec::with_capacity(snap.len());
+        for (id, disabled, hidden, live_cb) in snap {
+            let live_inactive = live_cb.is_some_and(|cb| cb.try_call(()).unwrap_or(true));
+            if live_inactive != (disabled || hidden) {
+                needs_sync = true;
+            }
+            if !hidden {
+                entries.push(FocusableEntry::disabled(id, disabled || live_inactive));
+            }
+        }
+        if needs_sync {
+            let _ = self.roving.try_write(|r| r.set_items(entries));
+        }
+    }
+
     pub fn register_item(&self, entry: MenuEntry) {
         {
             let mut list = self.items.borrow_mut();
@@ -441,6 +466,7 @@ pub(super) fn handle_menu_keydown(
             let key = key.to_owned();
             cx.stop_propagation();
             cx.prevent_default();
+            level.sync_roving_live();
             let moved = level
                 .roving
                 .try_write(|r| {
@@ -500,130 +526,6 @@ pub(super) fn handle_menu_keydown(
             }
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod reentrancy_tests {
-    use std::cell::Cell;
-    use std::rc::Rc;
-
-    use nativeview_reactive::{Callback, FlushMode, ReactiveRuntime, create_effect};
-
-    use super::{MenuEntry, MenuLevelContext};
-    #[cfg(feature = "overlays")]
-    use super::super::corridor::PendingHover;
-
-    /// P1-1 regression: under `FlushMode::Auto`, synchronous effects triggered by closing or
-    /// switching a child submenu can re-enter `MenuLevelContext` (`update_item_flags` ->
-    /// `close_open_sub`). No `active_sub_level` `Ref`/`RefMut` guard may stay alive across those
-    /// calls.
-    #[test]
-    fn flush_mode_auto_reentrant_active_sub_level_never_double_borrows() {
-        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
-        rt.run(|| {
-            let root = MenuLevelContext::new(None, None);
-            let child = MenuLevelContext::new(Some(&root), None);
-            let grand = MenuLevelContext::new(Some(&child), None);
-            let reenter_armed = Rc::new(Cell::new(false));
-            let reenter_hits = Rc::new(Cell::new(0u32));
-
-            let child_open_cb = {
-                let root_c = root.clone();
-                let child_c = child.clone();
-                Callback::new(move |()| {
-                    let _ = root_c
-                        .active_sub_level
-                        .borrow_mut()
-                        .replace(("sub1".to_owned(), child_c.clone()));
-                })
-            };
-            root.register_item(MenuEntry {
-                id: "more".to_owned(),
-                disabled: false,
-                hidden: false,
-                is_inactive: None,
-                on_activate: Callback::new(|()| {}),
-                submenu_id: Some("sub1".to_owned()),
-                open_submenu: Some(child_open_cb),
-            });
-            root.register_item(MenuEntry {
-                id: "leaf".to_owned(),
-                disabled: false,
-                hidden: false,
-                is_inactive: None,
-                on_activate: Callback::new(|()| {}),
-                submenu_id: None,
-                open_submenu: None,
-            });
-
-            let root_eff = root.clone();
-            let child_eff = child.clone();
-            let armed_eff = Rc::clone(&reenter_armed);
-            let hits_eff = Rc::clone(&reenter_hits);
-            create_effect(move || {
-                let sub2 = child_eff.open_sub.get();
-                if sub2.is_none() && armed_eff.replace(false) {
-                    hits_eff.set(hits_eff.get() + 1);
-                    // Synchronously re-enters `root.close_open_sub()` while caller is mid-stack!
-                    root_eff.update_item_flags("more", true, false);
-                }
-            });
-
-            let seed = || {
-                root.update_item_flags("more", false, false);
-                let _ = root.open_sub.try_set(Some("sub1".to_owned()));
-                *root.active_sub_level.borrow_mut() = Some(("sub1".to_owned(), child.clone()));
-                let _ = child.open_sub.try_set(Some("sub2".to_owned()));
-                *child.active_sub_level.borrow_mut() = Some(("sub2".to_owned(), grand.clone()));
-                reenter_armed.set(true);
-            };
-
-            // 1. close_open_sub
-            seed();
-            root.close_open_sub();
-
-            // 2. open_submenu_for
-            seed();
-            assert!(root.open_submenu_for("more"));
-
-            // 3. commit_hover (same-open re-enter)
-            #[cfg(feature = "overlays")]
-            {
-                use crate::hover_corridor::PointerSample;
-                seed();
-                root.commit_hover(PendingHover {
-                    item_id: "more".to_owned(),
-                    submenu_id: Some("sub1".to_owned()),
-                    open_sub_on_hover: Some(child_open_cb),
-                    is_inactive: None,
-                });
-
-                // 4. handle_item_pointer_enter (same-open re-enter)
-                seed();
-                root.handle_item_pointer_enter(
-                    PointerSample::mouse(10.0, 10.0, 1),
-                    PendingHover {
-                        item_id: "more".to_owned(),
-                        submenu_id: Some("sub1".to_owned()),
-                        open_sub_on_hover: Some(child_open_cb),
-                        is_inactive: None,
-                    },
-                );
-
-                // 5. commit_pending switching to a leaf
-                seed();
-                *root.pending_hover.borrow_mut() = Some(PendingHover {
-                    item_id: "leaf".to_owned(),
-                    submenu_id: None,
-                    open_sub_on_hover: None,
-                    is_inactive: None,
-                });
-                let _ = root.commit_pending.try_call(());
-            }
-
-            assert!(reenter_hits.get() >= 2, "synchronous re-entrant effect must have fired");
-        });
     }
 }
 

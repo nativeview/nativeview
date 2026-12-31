@@ -77,7 +77,6 @@ impl MenuLevelKbd {
 
     /// Cancels pending hover / dwell timers on this level and all open descendants.
     pub fn preempt_hover_tree(&self) {
-        self.returning_to.set(None);
         if let Some(cb) = self.cancel_hover {
             let _ = cb.try_call(());
         }
@@ -344,6 +343,7 @@ impl MenuLevelKbd {
         };
         if let Some((child_lvl, trig_id)) = child {
             child_lvl.kbd.close_active_child();
+            child_lvl.kbd.auto_focus_pending.set(false);
             child_lvl.kbd.ensure_roving_synced();
             let _ = child_lvl.kbd.roving.try_write(RovingFocus::clear_active);
             if let Some(ref trig) = trig_id {
@@ -354,6 +354,7 @@ impl MenuLevelKbd {
     }
 
     fn close_active_child_inner(&self) {
+        self.returning_to.set(None);
         let taken = self.active_child.borrow_mut().take();
         let Some(child) = taken else {
             return;
@@ -386,8 +387,13 @@ impl MenuLevelKbd {
         self.returning_to.set(Some(panel));
     }
 
+    pub(super) fn clear_focus_return(&self) {
+        self.returning_to.set(None);
+    }
+
     pub fn focus_trigger(&self, panel: LocalSignal<bool>, id: &str) {
-        if self.returning_to.take() == Some(panel) && self.has_other_child(id) {
+        if self.returning_to.get() == Some(panel) && self.has_other_child(id) {
+            self.returning_to.set(None);
             return;
         }
         self.set_active_id(id);
@@ -398,6 +404,14 @@ impl MenuLevelKbd {
             .borrow()
             .as_ref()
             .is_some_and(|c| c.parent_trigger_id.as_deref() != Some(id))
+    }
+
+    /// Returns `true` when this level has an active child whose submenu ID differs from `sub_id`.
+    pub fn has_other_active_child_id(&self, sub_id: &str) -> bool {
+        self.active_child
+            .borrow()
+            .as_ref()
+            .is_some_and(|c| c.id != sub_id)
     }
 
     pub fn is_active_id(&self, id: &str) -> bool {
@@ -442,9 +456,17 @@ impl MenuLevelKbd {
     }
 
     pub fn clear_active_child_if(&self, sub_id: &str) {
-        let mut slot = self.active_child.borrow_mut();
-        if slot.as_ref().is_some_and(|c| c.id == sub_id) {
-            *slot = None;
+        let cleared = {
+            let mut slot = self.active_child.borrow_mut();
+            if slot.as_ref().is_some_and(|c| c.id == sub_id) {
+                *slot = None;
+                true
+            } else {
+                false
+            }
+        };
+        if cleared {
+            self.returning_to.set(None);
         }
     }
 }
