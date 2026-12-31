@@ -1,4 +1,5 @@
 //! A clock tick, a digitizer sample and a delivered pointer event need not coincide.
+mod cadence;
 mod invariants;
 mod monotonic;
 mod release;
