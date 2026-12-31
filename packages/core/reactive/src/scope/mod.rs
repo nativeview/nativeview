@@ -260,6 +260,9 @@ impl ScopeTree {
                 continue;
             }
             let node = &mut self.records[sid.index as usize];
+            if sid != root && node.has_error_boundary {
+                continue;
+            }
             node.faulted = false;
             for &eid in &node.owned_effects {
                 owned_effects.push(eid);

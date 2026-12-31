@@ -1,10 +1,10 @@
-//! Post-mount terminal and pre-edit delivery pumps with RAII flag guards, wave-yield budgeting,
-//! single-owner `schedule_deliver`, and payload-less `flush()` bridging for
-//! [`crate::components::inputs::mask::InputMask`].
+//! Post-mount terminal, change-flush, and pre-edit delivery pumps with RAII flag and unwind
+//! guards, wave-yield budgeting, single-owner `schedule_deliver`, and payload-less `flush()`
+//! bridging for [`crate::components::inputs::mask::InputMask`].
 
 use nativeview_reactive::{
     StoredValue, Trigger, create_effect_with_payload_in_scope, has_pending_wave_effects,
-    is_payloadless_flush, on_post_mount,
+    is_payloadless_flush, is_scope_faulted, on_post_mount,
 };
 
 use crate::components::inputs::mask::lifecycle::{
@@ -18,28 +18,64 @@ use crate::components::inputs::mask::validation::{DeferredTerminal, Validation};
 /// without tripping cycle detection while multi-hop sibling effects still settle first).
 const MAX_WAVE_YIELDS: u8 = 8;
 
-/// RAII guard ensuring `terminal_pump_scheduled` or `pre_edit_pump_active` can never wedge even
-/// if `flush_inner` clears `post_mount_hooks` (e.g. on `MAX_FLUSH_ROUNDS`) or a callback panics.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PumpFlag {
+    Terminal,
+    PreEdit,
+    ChangeFlush,
+}
+
+fn clear_aborted_batch(v: &mut Validation) {
+    v.deferred_terminals.clear();
+    v.blur_pending = false;
+    v.accepted = false;
+    v.ready.clear();
+    v.pump_deliver_ime = false;
+    v.finish_change_flush();
+}
+
+/// RAII guard clearing aborted Frame-1 queues if `deliver()` unwinds under an `ErrorContext`.
+struct UnwindAbortGuard(StoredValue<Validation>);
+
+impl Drop for UnwindAbortGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            let _ = self.0.try_write(clear_aborted_batch);
+        }
+    }
+}
+
+/// RAII guard ensuring `terminal_pump_scheduled`, `pre_edit_pump_active`, and `in_change_flush`
+/// can never wedge even if `flush_inner` drops `post_mount_hooks` (e.g. on `MAX_FLUSH_ROUNDS` or
+/// a faulted scope) or a callback panics, and clearing aborted Frame-1 queues on panic/fault.
 struct PumpFlagGuard {
     validation: StoredValue<Validation>,
-    is_pre_edit: bool,
+    flag: PumpFlag,
+    is_hook: bool,
     armed: bool,
 }
 
 impl PumpFlagGuard {
-    fn arm(validation: StoredValue<Validation>, is_pre_edit: bool) -> Self {
-        let _ = validation.try_write(|v| {
-            if is_pre_edit {
-                v.pre_edit_pump_active = true;
-            } else {
-                v.terminal_pump_scheduled = true;
-            }
+    fn arm(validation: StoredValue<Validation>, flag: PumpFlag, is_hook: bool) -> Self {
+        let _ = validation.try_write(|v| match flag {
+            PumpFlag::Terminal => v.terminal_pump_scheduled = true,
+            PumpFlag::PreEdit => v.pre_edit_pump_active = true,
+            PumpFlag::ChangeFlush => v.in_change_flush = true,
         });
         Self {
             validation,
-            is_pre_edit,
+            flag,
+            is_hook,
             armed: true,
         }
+    }
+
+    fn arm_hook(validation: StoredValue<Validation>, flag: PumpFlag) -> Self {
+        Self::arm(validation, flag, true)
+    }
+
+    fn arm_active(validation: StoredValue<Validation>, flag: PumpFlag) -> Self {
+        Self::arm(validation, flag, false)
     }
 
     fn disarm(mut self) {
@@ -50,11 +86,17 @@ impl PumpFlagGuard {
 impl Drop for PumpFlagGuard {
     fn drop(&mut self) {
         if self.armed {
+            let unwinding = std::thread::panicking();
+            let scope = self.validation.try_with(|v| v.mask_scope).ok();
+            let faulted = scope.is_some_and(is_scope_faulted);
             let _ = self.validation.try_write(|v| {
-                if self.is_pre_edit {
-                    v.pre_edit_pump_active = false;
-                } else {
-                    v.terminal_pump_scheduled = false;
+                match self.flag {
+                    PumpFlag::Terminal => v.terminal_pump_scheduled = false,
+                    PumpFlag::PreEdit => v.pre_edit_pump_active = false,
+                    PumpFlag::ChangeFlush => v.finish_change_flush(),
+                }
+                if unwinding || faulted || self.is_hook {
+                    clear_aborted_batch(v);
                 }
                 if !v.pre_edit_pump_active && !v.terminal_pump_scheduled {
                     v.wave_yields = 0;
@@ -115,7 +157,7 @@ fn deliver_now_or_defer_payload(
 ) {
     if !validation.is_alive()
         || validation
-            .try_with(|v| v.pre_edit_pump_active)
+            .try_with(|v| v.in_change_flush || v.pre_edit_pump_active)
             .unwrap_or(true)
     {
         return;
@@ -126,6 +168,18 @@ fn deliver_now_or_defer_payload(
         });
         return;
     }
+    if should_yield_pump(validation, has_pending_causal_effects(validation)) {
+        on_post_mount(move || {
+            deliver_now_or_defer_payload(validation, deliver);
+        });
+        return;
+    }
+    let _ = validation.try_write(|v| {
+        if !v.pre_edit_pump_active && !v.terminal_pump_scheduled {
+            v.wave_yields = 0;
+        }
+    });
+    let _abort = UnwindAbortGuard(validation);
     deliver();
 }
 
@@ -150,8 +204,25 @@ pub fn schedule_deliver(validation: StoredValue<Validation>, deliver: impl Fn() 
     }
 }
 
+/// Arms `in_change_flush` with an RAII guard and schedules post-mount completion so a faulted
+/// scope or `MAX_FLUSH_ROUNDS` drop can never leave `in_change_flush` wedged.
+pub fn schedule_change_flush(
+    validation: StoredValue<Validation>,
+    deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
+    deliver: impl Fn() + Copy + 'static,
+) {
+    if validation.try_with(|v| v.in_change_flush).unwrap_or(true) {
+        return;
+    }
+    let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::ChangeFlush);
+    on_post_mount(move || {
+        guard.disarm();
+        finish_change_flush_and_deliver(validation, deliver_ready_up_to, deliver);
+    });
+}
+
 fn schedule_terminal_pump(validation: StoredValue<Validation>) {
-    let guard = PumpFlagGuard::arm(validation, false);
+    let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::Terminal);
     on_post_mount(move || {
         guard.disarm();
         pump_deferred_terminal(validation);
@@ -159,7 +230,7 @@ fn schedule_terminal_pump(validation: StoredValue<Validation>) {
 }
 
 fn pump_deferred_terminal(validation: StoredValue<Validation>) {
-    let active_guard = PumpFlagGuard::arm(validation, false);
+    let active_guard = PumpFlagGuard::arm_active(validation, PumpFlag::Terminal);
     loop {
         if !validation.is_alive() {
             return;
@@ -172,17 +243,17 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
         }
         if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
             active_guard.disarm();
-            let guard = PumpFlagGuard::arm(validation, false);
+            let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::Terminal);
             defer_until_payload_flush(validation, move || {
                 guard.disarm();
                 pump_deferred_terminal(validation);
             });
             return;
         }
-        let pre_edit_active = validation
-            .try_with(|v| v.pre_edit_pump_active)
+        let busy_pre = validation
+            .try_with(|v| v.in_change_flush || v.pre_edit_pump_active)
             .unwrap_or(false);
-        if should_yield_pump(validation, pre_edit_active || has_pending_causal_work(validation)) {
+        if should_yield_pump(validation, busy_pre || has_pending_causal_work(validation)) {
             active_guard.disarm();
             schedule_terminal_pump(validation);
             return;
@@ -213,27 +284,42 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
 }
 
 fn run_terminal_round1(validation: StoredValue<Validation>, deliver: impl Fn() + Copy + 'static) {
-    let active_guard = PumpFlagGuard::arm(validation, false);
+    let active_guard = PumpFlagGuard::arm_active(validation, PumpFlag::Terminal);
     if !validation.is_alive() {
         return;
     }
     if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
         active_guard.disarm();
-        let guard = PumpFlagGuard::arm(validation, false);
+        let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::Terminal);
         defer_until_payload_flush(validation, move || {
             guard.disarm();
             run_terminal_round1(validation, deliver);
         });
         return;
     }
+    let busy_with_change = validation
+        .try_with(|v| v.in_change_flush || v.pre_edit_pump_active)
+        .unwrap_or(false);
+    if busy_with_change {
+        let _ = validation.try_write(|v| v.pump_deliver_ime = false);
+        active_guard.disarm();
+        schedule_terminal_pump(validation);
+        return;
+    }
     let deliver_ime = validation
         .try_write(|v| std::mem::take(&mut v.pump_deliver_ime))
         .unwrap_or(false);
-    if deliver_ime
-        && validation
-            .try_with(|v| !v.pre_edit_pump_active)
-            .unwrap_or(false)
-    {
+    if deliver_ime {
+        if should_yield_pump(validation, has_pending_causal_effects(validation)) {
+            let _ = validation.try_write(|v| v.pump_deliver_ime = true);
+            active_guard.disarm();
+            let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::Terminal);
+            on_post_mount(move || {
+                guard.disarm();
+                run_terminal_round1(validation, deliver);
+            });
+            return;
+        }
         deliver();
         if !validation.is_alive() {
             return;
@@ -277,7 +363,7 @@ pub fn defer_after_deliver(
         })
         .unwrap_or(false);
     if schedule_pump {
-        let guard = PumpFlagGuard::arm(validation, false);
+        let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::Terminal);
         on_post_mount(move || {
             guard.disarm();
             run_terminal_round1(validation, deliver);
@@ -291,7 +377,7 @@ fn schedule_pre_edit_pump(
     deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
     deliver: impl Fn() + Copy + 'static,
 ) {
-    let guard = PumpFlagGuard::arm(validation, true);
+    let guard = PumpFlagGuard::arm_hook(validation, PumpFlag::PreEdit);
     if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
         defer_until_payload_flush(validation, move || {
             guard.disarm();
@@ -317,7 +403,7 @@ fn pump_pre_edit_and_deliver(
     {
         return;
     }
-    let active_guard = PumpFlagGuard::arm(validation, true);
+    let active_guard = PumpFlagGuard::arm_active(validation, PumpFlag::PreEdit);
     loop {
         if !validation.is_alive() {
             return;

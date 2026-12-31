@@ -500,4 +500,92 @@ mod tests {
             "F6: clear_errors must re-enqueue effects dirtied while faulted"
         );
     }
+
+    #[test]
+    fn f2_clear_subtree_faults_does_not_cross_nested_error_boundary() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let runs = Rc::new(Cell::new(0usize));
+        let last = Rc::new(Cell::new(0i32));
+        let runs_c = Rc::clone(&runs);
+        let last_c = Rc::clone(&last);
+        let (sig, outer_ctx, inner_ctx, inner_child) = rt.run(|| {
+            let outer_scope = create_child_scope(current_scope_id()).expect("outer");
+            let outer_ctx = ErrorContext::new_in_scope(outer_scope);
+            provide_context_in_scope(outer_scope, outer_ctx.clone());
+            let inner_scope = create_child_scope(outer_scope).expect("inner");
+            let inner_ctx = ErrorContext::new_in_scope(inner_scope);
+            provide_context_in_scope(inner_scope, inner_ctx.clone());
+            let inner_child = create_child_scope(inner_scope).expect("inner_child");
+            let sig = Signal::new(0i32);
+            in_scope(inner_child, || {
+                create_effect(move || {
+                    last_c.set(sig.get());
+                    runs_c.set(runs_c.get() + 1);
+                });
+            });
+            (sig, outer_ctx, inner_ctx, inner_child)
+        });
+        rt.flush();
+        assert_eq!((runs.get(), last.get()), (1, 0));
+
+        rt.run(|| {
+            in_scope(inner_child, || throw_ui_error("inner-boom"));
+            sig.set(1);
+            outer_ctx.clear_errors();
+        });
+        rt.flush();
+        assert_eq!(
+            (runs.get(), last.get()),
+            (1, 0),
+            "F2: outer clear_errors must not un-fault or run effects inside nested inner ErrorContext"
+        );
+
+        rt.run(|| inner_ctx.clear_errors());
+        rt.flush();
+        assert_eq!(
+            (runs.get(), last.get()),
+            (2, 1),
+            "F2: inner clear_errors must un-fault and run inner_child effect"
+        );
+    }
+
+    #[test]
+    fn f5a_flush_preserves_dirty_on_faulted_effect_until_clear_errors() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let runs = Rc::new(Cell::new(0usize));
+        let last = Rc::new(Cell::new(0i32));
+        let runs_c = Rc::clone(&runs);
+        let last_c = Rc::clone(&last);
+        let (sig, err_ctx, child) = rt.run(|| {
+            let bscope = create_child_scope(current_scope_id()).expect("bscope");
+            let err_ctx = ErrorContext::new_in_scope(bscope);
+            provide_context_in_scope(bscope, err_ctx.clone());
+            let child = create_child_scope(bscope).expect("child");
+            let sig = Signal::new(0i32);
+            in_scope(child, || {
+                create_effect(move || {
+                    last_c.set(sig.get());
+                    runs_c.set(runs_c.get() + 1);
+                });
+            });
+            (sig, err_ctx, child)
+        });
+        rt.flush();
+        assert_eq!((runs.get(), last.get()), (1, 0));
+
+        rt.run(|| {
+            sig.set(1);
+            in_scope(child, || throw_ui_error("boom"));
+        });
+        rt.flush();
+        assert_eq!((runs.get(), last.get()), (1, 0));
+
+        rt.run(|| err_ctx.clear_errors());
+        rt.flush();
+        assert_eq!(
+            (runs.get(), last.get()),
+            (2, 1),
+            "F5a: flush must preserve dirty=true on faulted effects until clear_errors"
+        );
+    }
 }

@@ -6,8 +6,8 @@ use nativeview_primitives::input_mask::{
     InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskValidationState,
 };
 use nativeview_reactive::{
-    CopyProp, StoredValue, ancestor_owner_will_run, effect_direct_dep_version_sum,
-    effect_dirty_count, effect_will_run, has_pending_payload_ancestor_owner, untrack,
+    CopyProp, StoredValue, ancestor_owner_will_run, effect_dirty_count, effect_will_run,
+    has_pending_payload_ancestor_owner, untrack,
 };
 
 use crate::components::inputs::mask::pump::schedule_deliver;
@@ -35,18 +35,6 @@ pub fn reconcile_dirty_count(validation: StoredValue<Validation>) -> u64 {
     sync_shared_bridge(validation);
     validation
         .try_with(|v| v.reconcile_effect.map(effect_dirty_count))
-        .ok()
-        .flatten()
-        .unwrap_or(0)
-}
-
-/// Returns the wrapping sum of current versions for all direct (non-`Memo`) dependencies of
-/// `reconcile_effect` (syncing any dirty shared bridge first), distinguishing explicit direct
-/// parent reassertions from unchanged `Memo` upstream mutations even after eager `settle_effects`.
-pub fn reconcile_direct_dep_version_sum(validation: StoredValue<Validation>) -> u64 {
-    sync_shared_bridge(validation);
-    validation
-        .try_with(|v| v.reconcile_effect.map(effect_direct_dep_version_sum))
         .ok()
         .flatten()
         .unwrap_or(0)

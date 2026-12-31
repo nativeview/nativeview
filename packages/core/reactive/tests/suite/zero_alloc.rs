@@ -15,11 +15,12 @@ use std::task::Waker;
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
     ancestor_owner_will_run, create_child_scope, create_effect, create_effect_in_scope,
-    dispose_scope, effect_direct_dep_version_sum, effect_dirty_count, effect_will_run, flush,
-    has_pending_ancestor_owner, has_pending_payload_ancestor_owner, has_pending_wave_effects,
-    is_effect_pending, is_payloadless_flush, register_drain_hook, use_shared_signal, ChildPlace,
-    CopyProp, FlushMode, Memo, ReactiveRuntime, ScopeId, SharedAtomBridge, SharedSignal, Signal,
-    Trigger,
+    create_effect_with_payload, dispose_scope, effect_direct_dep_version_sum, effect_dirty_count,
+    effect_will_run, flush, flush_with_payload, has_pending_ancestor_owner,
+    has_pending_payload_ancestor_owner, has_pending_wave_effects, in_scope, is_effect_pending,
+    is_payloadless_flush, provide_context_in_scope, register_drain_hook, throw_ui_error,
+    use_shared_signal, ChildPlace, CopyProp, ErrorContext, FieldSignal, FlushMode, LocalSignal,
+    Memo, ReactiveRuntime, ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -463,5 +464,149 @@ fn causal_pending_queries_are_zero_alloc() {
     assert_eq!(
         stats.allocs, 0,
         "causal pending queries + Memo early-cutoff check must perform 0 allocs, got {stats:?}"
+    );
+}
+
+#[test]
+fn pass26_payload_queries_direct_deps_fault_clear_and_payloadless_flush_are_zero_alloc() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let payload_leaf_slot = Rc::new(Cell::new(None::<ScopeId>));
+    let pl_cb = Rc::clone(&payload_leaf_slot);
+    let (sig, local, trig, store_data, store_trig, direct_eff, err_ctx, fault_child, fault_sig) =
+        rt.run(|| {
+            let sig = Signal::new(1i32);
+            let local = LocalSignal::new(1i32);
+            let trig = Trigger::new();
+            let store_data = LocalSignal::new((1i32, 2i32));
+            let store_trig = Trigger::new();
+            let field = FieldSignal::project_local(store_data, store_trig, |s| &s.0);
+            let memo = Memo::new(move || sig.get() > 0);
+
+            // (b) Effect with real non-empty direct deps across Signal, LocalSignal, FieldSignal, Trigger.
+            let direct_eff = create_effect(move || {
+                let _ = sig.get();
+                let _ = local.get();
+                let _ = field.get();
+                trig.track();
+            });
+
+            // (a) Real create_effect_with_payload ancestor owning a child scope.
+            let parent = ScopeId::ROOT;
+            create_effect_with_payload(move |_| {
+                let _ = memo.get();
+                if pl_cb.get().is_none() {
+                    let b = create_child_scope(parent).expect("payload branch");
+                    pl_cb.set(Some(b));
+                }
+            });
+
+            // (c) ErrorContext subtree with <= 16 effects for clear_subtree_faults zero-alloc check.
+            let bscope = create_child_scope(ScopeId::ROOT).expect("bscope");
+            let err_ctx = ErrorContext::new_in_scope(bscope);
+            provide_context_in_scope(bscope, err_ctx.clone());
+            let fault_child = create_child_scope(bscope).expect("fault_child");
+            let fault_sig = Signal::new(0i32);
+            in_scope(fault_child, || {
+                for _ in 0..4 {
+                    create_effect(move || {
+                        let _ = fault_sig.get();
+                    });
+                }
+            });
+
+            (
+                sig,
+                local,
+                trig,
+                store_data,
+                store_trig,
+                direct_eff,
+                err_ctx,
+                fault_child,
+                fault_sig,
+            )
+        });
+    let mut dummy_payload = ();
+    rt.run(|| {
+        let _ = flush_with_payload(&mut dummy_payload);
+    });
+    let payload_leaf = payload_leaf_slot.get().expect("payload_leaf");
+
+    // Warm steady state for all queues/slabs before measuring.
+    rt.run(|| {
+        sig.set(2);
+        local.set(2);
+        store_data.with_mut(|s| s.0 = 2);
+        store_trig.notify();
+        trig.notify();
+        let _ = flush();
+        let _ = flush_with_payload(&mut dummy_payload);
+        in_scope(fault_child, || throw_ui_error("warm"));
+        fault_sig.set(1);
+        err_ctx.clear_errors();
+        let _ = flush();
+    });
+
+    // (a)+(b)+(d): has_pending_payload_ancestor_owner (false + true), effect_direct_dep_version_sum,
+    // and payload-less flush() with pending WithPayload effect must perform 0 heap allocations.
+    let (_, stats_queries) = measure_allocs(|| {
+        rt.run(|| {
+            let mut prev_sum = effect_direct_dep_version_sum(direct_eff);
+            assert!(prev_sum > 0);
+            for v in 3..23i32 {
+                // Early-cutoff false branch (sig > 0 unchanged)
+                sig.set(v);
+                assert!(!has_pending_payload_ancestor_owner(payload_leaf));
+                let s1 = effect_direct_dep_version_sum(direct_eff);
+                assert_ne!(s1, prev_sum);
+                prev_sum = s1;
+
+                local.set(v);
+                let s2 = effect_direct_dep_version_sum(direct_eff);
+                assert_ne!(s2, prev_sum);
+                prev_sum = s2;
+
+                store_data.with_mut(|d| d.0 = v);
+                store_trig.notify();
+                let s3 = effect_direct_dep_version_sum(direct_eff);
+                assert_ne!(s3, prev_sum);
+                prev_sum = s3;
+
+                trig.notify();
+                let s4 = effect_direct_dep_version_sum(direct_eff);
+                assert_ne!(s4, prev_sum);
+
+                // True branch (memo flips sign -> WithPayload ancestor will run) + payload-less flush()
+                sig.set(-v);
+                assert!(has_pending_payload_ancestor_owner(payload_leaf));
+                let _ = flush();
+                assert!(has_pending_payload_ancestor_owner(payload_leaf));
+                let _ = flush_with_payload(&mut dummy_payload);
+                // Restore positive polarity so the next iteration's `sig.set(v)` hits Memo early cutoff.
+                sig.set(v);
+                let _ = flush_with_payload(&mut dummy_payload);
+                prev_sum = effect_direct_dep_version_sum(direct_eff);
+            }
+        })
+    });
+    assert_eq!(
+        stats_queries.allocs, 0,
+        "F9+F10 payload ancestor query, direct dep version sum, and payload-less flush must perform 0 allocs, got {stats_queries:?}"
+    );
+
+    // (c): clear_subtree_faults (<= 16 effects, warm wave capacity) must perform 0 heap allocations.
+    rt.run(|| {
+        in_scope(fault_child, || throw_ui_error("fault"));
+        fault_sig.set(99);
+    });
+    let (_, stats_clear) = measure_allocs(|| {
+        rt.run(|| {
+            err_ctx.clear_errors();
+            let _ = flush();
+        })
+    });
+    assert_eq!(
+        stats_clear.allocs, 0,
+        "F10 clear_subtree_faults (<= 16 effects) must perform 0 allocs, got {stats_clear:?}"
     );
 }

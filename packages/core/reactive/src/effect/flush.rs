@@ -4,6 +4,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
+use crate::ids::InlineVec;
 use crate::runtime::{RuntimeCore, RuntimeInner, ScopeRefGuard};
 
 use super::{
@@ -37,7 +38,7 @@ impl Drop for DeferredScopedSnapshotDrainGuard<'_> {
 /// so the subsequent [`super::flush_with_payload`] runs them with the real transaction payload.
 struct DeferredPayloadEffectsGuard<'a> {
     rt: &'a RuntimeInner,
-    keys: Vec<WaveKey>,
+    keys: InlineVec<WaveKey, 16>,
 }
 
 impl DeferredPayloadEffectsGuard<'_> {
@@ -47,27 +48,27 @@ impl DeferredPayloadEffectsGuard<'_> {
         }
         let mut core_guard = self.rt.core.borrow_mut();
         let core = &mut *core_guard;
-        for key in self.keys.drain(..) {
+        self.keys.drain_fifo(|key| {
             let eid = key.effect_id;
             let Some(e) = core.effects.get_mut(eid.index as usize) else {
-                continue;
+                return;
             };
             if !e.live || e.generation != eid.generation {
-                continue;
+                return;
             }
             let owner = e.owner_scope;
-            if core.scopes.is_disposing_or_dead(owner) || core.scopes.is_faulted(owner) {
+            if core.scopes.is_disposing_or_dead(owner) {
                 e.dirty = false;
                 e.queued = false;
-                continue;
+                return;
             }
-            if !e.dirty || !core.scopes.is_active(owner) {
+            if !e.dirty || !core.scopes.is_active(owner) || core.scopes.is_faulted(owner) {
                 e.queued = false;
-                continue;
+                return;
             }
             e.queued = true;
             core.current_wave.push(key);
-        }
+        });
     }
 }
 
@@ -81,7 +82,7 @@ impl Drop for DeferredPayloadEffectsGuard<'_> {
 fn flush_waves(
     rt: &Rc<RuntimeInner>,
     payload: &mut Option<&mut dyn Any>,
-    deferred_payload: &mut Vec<WaveKey>,
+    deferred_payload: &mut InlineVec<WaveKey, 16>,
     result: &mut FlushResult,
 ) {
     {
@@ -138,12 +139,12 @@ fn flush_waves(
                     continue;
                 }
                 let owner = e.owner_scope;
-                if core.scopes.is_disposing_or_dead(owner) || core.scopes.is_faulted(owner) {
+                if core.scopes.is_disposing_or_dead(owner) {
                     e.dirty = false;
                     e.queued = false;
                     continue;
                 }
-                if !core.scopes.is_active(owner) {
+                if !core.scopes.is_active(owner) || core.scopes.is_faulted(owner) {
                     e.queued = false;
                     continue;
                 }
@@ -206,12 +207,11 @@ fn flush_waves(
                 if !e.live
                     || e.generation != eid.generation
                     || core.scopes.is_disposing_or_dead(owner_scope)
-                    || core.scopes.is_faulted(owner_scope)
                 {
                     e.dirty = false;
                     continue;
                 }
-                if !core.scopes.is_active(owner_scope) {
+                if !core.scopes.is_active(owner_scope) || core.scopes.is_faulted(owner_scope) {
                     continue;
                 }
                 e.dirty = false;
@@ -325,7 +325,7 @@ pub(crate) fn flush_inner(
     let _deferred_snap_guard = DeferredScopedSnapshotDrainGuard { rt };
     let mut deferred_payload = DeferredPayloadEffectsGuard {
         rt,
-        keys: Vec::new(),
+        keys: InlineVec::new(),
     };
 
     let mut result = FlushResult::default();
@@ -370,11 +370,16 @@ pub(crate) fn flush_inner(
 
         hook_rounds += 1;
         if hook_rounds >= MAX_FLUSH_ROUNDS {
-            let mut core = rt.core.borrow_mut();
-            if !core.post_mount_hooks.is_empty() {
-                result.cycle_detected = true;
-                core.post_mount_hooks.clear();
-            }
+            let dropped_hooks = {
+                let mut core = rt.core.borrow_mut();
+                if !core.post_mount_hooks.is_empty() {
+                    result.cycle_detected = true;
+                    core::mem::take(&mut core.post_mount_hooks)
+                } else {
+                    Vec::new()
+                }
+            };
+            drop(dropped_hooks);
             break;
         }
     }

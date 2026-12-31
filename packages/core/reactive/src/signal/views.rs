@@ -6,10 +6,10 @@ use core::panic::Location;
 use std::any::TypeId;
 
 use crate::ids::{
-    pack_tagged, unpack_tagged, MemoId, ReactiveError, RuntimeId, SlotId,
+    pack_tagged, unpack_tagged, DepId, LocalId, MemoId, ReactiveError, RuntimeId, SlotId, TriggerId,
 };
 use crate::memo::{memo_is_alive, read_memo_erased, Memo};
-use crate::runtime::try_with_pinned_owned_runtime;
+use crate::runtime::{try_with_owned_runtime, try_with_pinned_owned_runtime};
 use crate::state_slab::FlatStateOwned;
 use crate::store::{field_is_alive, read_field_erased, FieldSignal};
 
@@ -44,6 +44,36 @@ fn read_signal_is_alive(
         READ_KIND_FIELD => field_is_alive(runtime_id, idx, generation),
         _ => false,
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn read_signal_direct_version(
+    runtime_id: RuntimeId,
+    tagged_index: TaggedSlotIndex,
+    generation: u32,
+) -> u64 {
+    let (kind, idx) = unpack_tagged(tagged_index.0);
+    if kind == READ_KIND_MEMO {
+        return 0;
+    }
+    try_with_owned_runtime(runtime_id, |rt| {
+        rt.core.try_borrow().map_or(0, |core| match kind {
+            READ_KIND_FLAT => core.dep_version(DepId::Flat(SlotId::new(idx, generation))),
+            READ_KIND_LOCAL => core.dep_version(DepId::Local(LocalId::new(idx, generation))),
+            READ_KIND_FIELD => core
+                .fields
+                .get(idx as usize)
+                .filter(|e| e.live && e.generation == generation)
+                .map_or(0, |e| {
+                    core.dep_version(DepId::Trigger(TriggerId::new(
+                        e.trigger.index,
+                        e.trigger.generation,
+                    )))
+                }),
+            _ => 0,
+        })
+    })
+    .unwrap_or(0)
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
@@ -291,6 +321,14 @@ impl<T: 'static> ReadSignal<T> {
     #[must_use]
     pub fn is_memo(self) -> bool {
         unpack_tagged(self.tagged_index.0).0 == READ_KIND_MEMO
+    }
+
+    /// Returns the monotonic write version of the underlying direct dependency (`Signal`,
+    /// `LocalSignal`, `FieldSignal`), or `0` for [`Memo`]-backed reads or disposed slots.
+    #[inline]
+    #[must_use]
+    pub fn direct_version(self) -> u64 {
+        read_signal_direct_version(self.runtime_id, self.tagged_index, self.generation)
     }
 
     /// Tracks the underlying dependency and borrows `&T` inside `f`.

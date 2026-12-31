@@ -33,7 +33,7 @@ use std::borrow::Cow;
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
     Callback, LocalSignal, SharedAtomBridge, StoredValue, create_effect, current_scope_id,
-    on_post_mount, try_use_context, untrack,
+    try_use_context, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -50,16 +50,15 @@ use crate::components::inputs::text::{AutofillHint, InputMode, TextSelection};
 use crate::recipes::InputSlots;
 
 #[cfg(feature = "text-input")]
-use binding::{is_memo_prop, read_parent_value};
+use binding::MountedBindings;
 #[cfg(feature = "text-input")]
 use lifecycle::{
     consume_pre_blur_pattern, is_unchanged_memo_parent, pending_pattern_dirty_count,
-    pending_reconcile_dirty_count, reconcile_direct_dep_version_sum, reconcile_dirty_count,
-    run_replay, settle_before_input, should_defer_terminal, skip_already_reconciled,
-    sync_external_value, write_mask,
+    pending_reconcile_dirty_count, reconcile_dirty_count, run_replay, settle_before_input,
+    should_defer_terminal, skip_already_reconciled, sync_external_value, write_mask,
 };
 #[cfg(feature = "text-input")]
-use pump::{defer_after_deliver, finish_change_flush_and_deliver, schedule_deliver};
+use pump::{defer_after_deliver, schedule_change_flush, schedule_deliver};
 #[cfg(feature = "text-input")]
 use replay::Replay;
 #[cfg(feature = "text-input")]
@@ -266,18 +265,15 @@ pub fn InputMask(
             raw,
         ));
     };
-    let reconcile = is_controlled.then(|| {
-        let raw_prop = raw_value.mount();
-        let val_prop = value.mount();
-        let raw_is_memo = is_memo_prop(&raw_prop);
-        let val_is_memo = is_memo_prop(&val_prop);
-        let bindings = StoredValue::new((raw_prop, val_prop));
+    let bindings = is_controlled.then(|| StoredValue::new(MountedBindings::mount(raw_value, value)));
+    let direct_versions = move || -> (u64, u64) {
+        bindings
+            .and_then(|b| b.try_with(MountedBindings::direct_versions).ok())
+            .unwrap_or((0, 0))
+    };
+    let reconcile = bindings.map(|bindings| {
         move |literal: bool, sync: bool| -> Option<(Option<ParentValue>, bool)> {
-            let (parent, active_is_memo) = bindings
-                .try_with(|(raw_value, value)| {
-                    read_parent_value(raw_value, value, raw_is_memo, val_is_memo)
-                })
-                .ok()?;
+            let (parent, active_is_memo) = bindings.try_with(MountedBindings::read_parent).ok()?;
             if sync {
                 if pattern_copy.is_reactive() {
                     let _ = apply_pattern(untrack(|| pattern_copy.get()));
@@ -337,7 +333,7 @@ pub fn InputMask(
         let res_pattern = (res.raw_changed || from_replay)
             .then(|| mask_handle.with_untracked(|s| s.pattern().clone()))
             .flatten();
-        let direct_ver_before = reconcile_direct_dep_version_sum(validation);
+        let versions_before = direct_versions();
         if res.raw_changed {
             let _ = validation.try_write(|v| {
                 if let Some(stash) = v.replay.as_mut() {
@@ -366,18 +362,16 @@ pub fn InputMask(
         };
         let (next_parent, active_is_memo) = next_binding.unwrap_or((None, false));
         let dirty_after = reconcile_dirty_count(validation);
-        let direct_ver_after = reconcile_direct_dep_version_sum(validation);
-        let parent_reasserted = !active_is_memo && direct_ver_after != direct_ver_before;
-        let _ = validation.try_write(|v| {
-            if !v.in_change_flush {
-                v.in_change_flush = true;
-                // The owner can unmount in response to on_change (including literal-only edits).
-                // Run after all sibling effects and before Submit or Blur.
-                on_post_mount(move || {
-                    finish_change_flush_and_deliver(validation, deliver_ready_up_to, deliver);
-                });
-            }
-        });
+        let versions_after = direct_versions();
+        let parent_reasserted = !active_is_memo
+            && next_parent.as_ref().is_some_and(|p| {
+                if p.is_raw {
+                    versions_after.0 != versions_before.0
+                } else {
+                    versions_after.1 != versions_before.1
+                }
+            });
+        schedule_change_flush(validation, deliver_ready_up_to, deliver);
         if !res.raw_changed && !from_replay {
             return;
         }

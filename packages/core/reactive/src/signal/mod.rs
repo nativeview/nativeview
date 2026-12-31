@@ -311,6 +311,19 @@ impl<T: FlatState> Signal<T> {
         })
     }
 
+    /// Returns the monotonic write version of this signal (incrementing on every write), or `0`
+    /// if disposed or unreachable.
+    #[inline]
+    #[must_use]
+    pub fn version(self) -> u64 {
+        try_with_owned_runtime(self.runtime_id, |rt| {
+            rt.core.try_borrow().map_or(0, |core| {
+                core.dep_version(DepId::Flat(self.slot_id()))
+            })
+        })
+        .unwrap_or(0)
+    }
+
     /// Key under which snapshots keep this signal: the same for the same call site at the same place
     /// of the scope tree, also in another run of the program.
     #[inline]

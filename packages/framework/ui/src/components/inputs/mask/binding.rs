@@ -11,13 +11,16 @@ use nativeview_view::{
 
 use crate::components::inputs::mask::validation::ParentValue;
 
+/// Optional zero-alloc version reader for shared-handle controlled bindings.
+pub type SharedVersionFn = Box<dyn Fn() -> u64>;
+
 // The standard optional-text conversion erases both shared handles and
 // field projections into Derived. Preserve direct writes at the prop boundary.
 #[doc(hidden)]
 #[derive(Default)]
 pub struct MaskBinding {
     pub(super) text: OptTextProp,
-    shared: bool,
+    shared_gen: Option<SharedVersionFn>,
 }
 
 impl MaskBinding {
@@ -25,11 +28,82 @@ impl MaskBinding {
     /// never invalidate pending edits or `user_owned`; direct signal handles (`LocalSignal`,
     /// `SharedSignal`, `FieldSignal`, `Signal<FlatStr>`) stay unwrapped so explicit same-value
     /// reassertions propagate to reconciliation.
-    pub fn mount(self) -> OptTextProp {
-        match self.text {
-            OptTextProp::Derived(read) if !self.shared => OptTextProp::MemoOptCow(Memo::new(read)),
+    pub fn mount(self) -> (OptTextProp, Option<SharedVersionFn>) {
+        let prop = match self.text {
+            OptTextProp::Derived(read) if self.shared_gen.is_none() => {
+                OptTextProp::MemoOptCow(Memo::new(read))
+            }
             other => other,
+        };
+        (prop, self.shared_gen)
+    }
+}
+
+/// Mounted controlled prop pair holding both `raw_value` and `value`, their `Memo` flags, and
+/// optional shared-handle version probes so direct-write checks stay O(1) and independent of
+/// `reconcile_effect.deps`.
+pub struct MountedBindings {
+    raw_prop: OptTextProp,
+    raw_gen: Option<SharedVersionFn>,
+    raw_is_memo: bool,
+    val_prop: OptTextProp,
+    val_gen: Option<SharedVersionFn>,
+    val_is_memo: bool,
+}
+
+impl MountedBindings {
+    /// Mounts `raw_value` and `value` into a single tracked binding store.
+    pub fn mount(raw_value: MaskBinding, value: MaskBinding) -> Self {
+        let (raw_prop, raw_gen) = raw_value.mount();
+        let (val_prop, val_gen) = value.mount();
+        let raw_is_memo = is_memo_prop(&raw_prop);
+        let val_is_memo = is_memo_prop(&val_prop);
+        Self {
+            raw_prop,
+            raw_gen,
+            raw_is_memo,
+            val_prop,
+            val_gen,
+            val_is_memo,
         }
+    }
+
+    /// Reads the active controlled parent value and whether that binding is `Memo`-backed.
+    pub fn read_parent(&self) -> (Option<ParentValue>, bool) {
+        read_parent_value(
+            &self.raw_prop,
+            &self.val_prop,
+            self.raw_is_memo,
+            self.val_is_memo,
+        )
+    }
+
+    /// Returns `(raw_version, value_version)` directly from both props without depending on
+    /// `reconcile_effect.deps`.
+    pub fn direct_versions(&self) -> (u64, u64) {
+        (
+            direct_prop_version(&self.raw_prop, self.raw_gen.as_ref()),
+            direct_prop_version(&self.val_prop, self.val_gen.as_ref()),
+        )
+    }
+}
+
+/// Reads the monotonic write version of a direct (non-`Memo`) controlled prop without depending
+/// on whether `reconcile_effect` has already subscribed to it. Returns `0` for static or
+/// `Memo`-backed props.
+pub fn direct_prop_version(prop: &OptTextProp, shared_gen: Option<&SharedVersionFn>) -> u64 {
+    if let Some(read_gen) = shared_gen {
+        return read_gen();
+    }
+    match prop {
+        OptTextProp::SignalFlat(s) => s.version(),
+        OptTextProp::SignalString(s) => s.direct_version(),
+        OptTextProp::SignalOptString(s) => s.direct_version(),
+        OptTextProp::SignalCow(s) => s.direct_version(),
+        OptTextProp::SignalOptCow(s) => s.direct_version(),
+        OptTextProp::SignalStaticStr(s) => s.direct_version(),
+        OptTextProp::SignalOptStaticStr(s) => s.direct_version(),
+        _ => 0,
     }
 }
 
@@ -93,26 +167,40 @@ pub fn is_memo_prop(prop: &OptTextProp) -> bool {
 
 // Keep conversion, subscription and ownership in IntoOptTextProp.
 macro_rules! bindings {
-    ($shared:literal; $($ty:ty),+ $(,)?) => {$(
+    ($($ty:ty),+ $(,)?) => {$(
         impl From<$ty> for MaskBinding {
             fn from(input: $ty) -> Self {
-                Self { text: input.into_opt_text_prop(), shared: $shared }
+                Self { text: input.into_opt_text_prop(), shared_gen: None }
+            }
+        }
+    )+};
+}
+
+macro_rules! shared_bindings {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl From<$ty> for MaskBinding {
+            fn from(input: $ty) -> Self {
+                let probe = input.clone();
+                Self {
+                    text: input.into_opt_text_prop(),
+                    shared_gen: Some(Box::new(move || probe.generation())),
+                }
             }
         }
     )+};
 }
 
 type Text = std::borrow::Cow<'static, str>;
-bindings!(false; TextProp, OptTextProp, String, Option<String>, &'static str, Text, Signal<FlatStr>);
+bindings!(TextProp, OptTextProp, String, Option<String>, &'static str, Text, Signal<FlatStr>);
 macro_rules! handles {
     ($($handle:ident),+) => {$(
-        bindings!(false; $handle<String>, $handle<Option<String>>, $handle<Text>,
+        bindings!($handle<String>, $handle<Option<String>>, $handle<Text>,
             $handle<Option<Text>>, $handle<&'static str>, $handle<Option<&'static str>>);
     )+};
 }
 handles!(LocalSignal, ReadSignal, Memo, CopyProp);
-bindings!(false; FieldSignal<String>, FieldSignal<Option<String>>, FieldSignal<Text>, FieldSignal<Option<Text>>);
-bindings!(true; SharedSignal<String>, SharedSignal<Option<String>>,
+bindings!(FieldSignal<String>, FieldSignal<Option<String>>, FieldSignal<Text>, FieldSignal<Option<Text>>);
+shared_bindings!(SharedSignal<String>, SharedSignal<Option<String>>,
     SharedSignalHandle<String>, SharedSignalHandle<Option<String>>,
     SharedAtomHandle<String>, SharedAtomHandle<Option<String>>);
 
