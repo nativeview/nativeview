@@ -11,7 +11,7 @@ pub mod trigger;
 
 use nativeview_primitives::ScrollAffordance;
 use nativeview_primitives::glide::{self as prim_glide, GlideFit, GlideMotion, GlideSource};
-use nativeview_reactive::{Callback, LocalSignal, create_effect, untrack};
+use nativeview_reactive::{Callback, create_effect, untrack};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::tables::{
     AriaOrientation, AriaRole, OverscrollBehavior, Scroll, ScrollAxes, Scrollbars,
@@ -24,27 +24,13 @@ use nativeview_view::{
 use crate::components::interactive::{InteractionProps, use_instance_id};
 use crate::focus::Orientation;
 use crate::recipes::{
-    TabsRecipe, TabsRecipeProps, TabsSlots, merge_slot_and_class, try_use_recipe_theme,
+    TabsRecipeProps, TabsSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::use_theme;
 
-pub use crate::parts::{TabListVariant, TabsContext};
+pub use crate::parts::{TabListVariant, TabsContext, resolve_tabs_slots};
 pub use panel::TabPanel;
 pub use trigger::TabTrigger;
-
-/// Resolves [`TabsSlots`] against the active ambient [`crate::recipes::RecipeTheme`] (or the
-/// default [`TabsRecipe`] when no theme provider is mounted).
-#[must_use]
-pub fn resolve_tabs_slots(
-    recipe_theme: Option<LocalSignal<crate::recipes::RecipeTheme>>,
-    props: &TabsRecipeProps,
-) -> TabsSlots {
-    use nativeview_style::SlotRecipe as _;
-    match recipe_theme {
-        Some(sig) => sig.with(|rt| rt.resolve_tabs(props)),
-        None => TabsRecipe.resolve_slots(props),
-    }
-}
 
 /// Root provider for a tabbed interface.
 #[component]

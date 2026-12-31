@@ -153,11 +153,7 @@ pub fn Content(
                 if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
                     return;
                 }
-                let is_rtl = untrack(|| {
-                    nativeview_interop::traits::try_use_trait::<nativeview_interop::traits::Locale>(
-                    )
-                    .is_some_and(|l| l.is_rtl())
-                });
+                let is_rtl = untrack(panel::is_rtl_locale);
                 if lvl_key
                     .kbd
                     .dispatch_root_content_key(ev.key(), ev.repeat(), ev.shift(), is_rtl)

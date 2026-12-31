@@ -1,13 +1,37 @@
 //! Shared anchored surface for the two cascading menu primitives.
 
+use nativeview_interop::traits::{Locale, try_use_trait};
 use nativeview_reactive::{Callback, CopyProp, LocalSignal};
 use nativeview_tables::tables::{
     AriaRole, Interaction, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
 };
 use nativeview_view::{AriaProps, Node, Prop, table_effect};
 
-use super::sub::is_rtl_locale;
 use crate::overlay::with_overlay_close;
+
+/// Returns `true` when the ambient [`Locale`] trait is right-to-left.
+#[inline]
+pub(crate) fn is_rtl_locale() -> bool {
+    try_use_trait::<Locale>().is_some_and(|l| l.is_rtl())
+}
+
+/// Returns `(open_key, close_key)` for cascading submenu keyboard navigation in LTR or RTL.
+#[inline]
+pub(crate) const fn submenu_arrow_keys(is_rtl: bool) -> (&'static str, &'static str) {
+    if is_rtl {
+        ("ArrowLeft", "ArrowRight")
+    } else {
+        ("ArrowRight", "ArrowLeft")
+    }
+}
+
+/// Returns `true` for a non-repeat key that closes one submenu level (`ArrowLeft` in LTR,
+/// `ArrowRight` in RTL, or a platform close-request key such as `Escape` / `GoBack`).
+#[inline]
+pub(crate) fn is_submenu_close_key(key: &str, repeat: bool, is_rtl: bool) -> bool {
+    let (_, close_key) = submenu_arrow_keys(is_rtl);
+    !repeat && (key == close_key || nativeview_abi::is_close_request_key(key))
+}
 
 #[cfg(feature = "overlays")]
 pub(crate) use crate::hover_intent::is_hover_pointer;

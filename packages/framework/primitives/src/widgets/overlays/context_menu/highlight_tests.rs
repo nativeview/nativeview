@@ -6,11 +6,14 @@ use std::rc::Rc;
 
 use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, InteractionEvent, KeyEventInput, NodeId, PointerEventInput, SurfaceId, TimestampUs};
 use nativeview_backend_headless::HeadlessBackend;
+use nativeview_interop::traits::{Locale, TraitOverrides};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::TestIdExt;
-use nativeview_view::{AnyView, ChildrenFn, ReactiveSurface, Text};
+use nativeview_view::{AnyView, ChildrenFn, LazyChildren, Node, ReactiveSurface, Text, TraitScope};
 
+#[cfg(feature = "overlays")]
+use super::state::MenuLevelContext;
 use super::{Accessory, Content, Item, Root, Sub, SubContent, SubTrigger, Trigger};
 use crate::focus::FocusScope;
 use crate::presentation::PresentationPolicy;
@@ -19,19 +22,31 @@ struct Menu {
     surface: ReactiveSurface,
     headless: HeadlessBackend,
     focus: Rc<RefCell<Option<LocalSignal<FocusScope>>>>,
+    #[cfg(feature = "overlays")]
+    root_level: Rc<RefCell<Option<MenuLevelContext>>>,
     frame: u64,
 }
 
 impl Menu {
     fn open() -> Self {
+        Self::open_with_locale(None)
+    }
+
+    fn open_with_locale(lang: Option<&'static str>) -> Self {
         let focus: Rc<RefCell<Option<LocalSignal<FocusScope>>>> = Rc::default();
         let provided = Rc::clone(&focus);
+        #[cfg(feature = "overlays")]
+        let root_level: Rc<RefCell<Option<MenuLevelContext>>> = Rc::default();
+        #[cfg(feature = "overlays")]
+        let level_cap = Rc::clone(&root_level);
         let row = |id: &'static str| Item::builder().test_id(id).children(AnyView::new(Text(id))).build();
         let surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
             let scope = LocalSignal::new(FocusScope::new());
             nativeview_reactive::provide_context(scope);
             *provided.borrow_mut() = Some(scope);
-            Root::builder()
+            #[cfg(feature = "overlays")]
+            let level_cap = Rc::clone(&level_cap);
+            let root = Root::builder()
                 .presentation(PresentationPolicy::CUSTOM)
                 .children(AnyView::new((
                     Trigger::builder().test_id("trigger").children(AnyView::new(Text("Hold"))).build(),
@@ -42,21 +57,60 @@ impl Menu {
                         .id("content")
                         .test_id("content")
                         .children(ChildrenFn::new(move || {
-                            let sub = Sub::builder()
+                            #[cfg(feature = "overlays")]
+                            let probe = {
+                                let cap = Rc::clone(&level_cap);
+                                Node::new().child(LazyChildren(move || {
+                                    *cap.borrow_mut() =
+                                        nativeview_reactive::try_use_context::<MenuLevelContext>();
+                                }))
+                            };
+                            #[cfg(not(feature = "overlays"))]
+                            let probe = Node::new();
+                            let sub1 = Sub::builder()
+                                .id("sub1")
                                 .children(AnyView::new((
                                     SubTrigger::builder().test_id("more").children(AnyView::new(Text("More"))).build(),
                                     SubContent::builder()
-                                        .children(ChildrenFn::new(move || AnyView::new(row("sub-one"))))
+                                        .test_id("sub1-content")
+                                        .children(ChildrenFn::new(move || {
+                                            let sub2 = Sub::builder()
+                                                .id("sub2")
+                                                .children(AnyView::new((
+                                                    SubTrigger::builder().test_id("deeper").children(AnyView::new(Text("Deeper"))).build(),
+                                                    SubContent::builder()
+                                                        .test_id("sub2-content")
+                                                        .children(ChildrenFn::new(move || AnyView::new(row("sub-two"))))
+                                                        .build(),
+                                                )))
+                                                .build();
+                                            AnyView::new((row("sub-one"), sub2))
+                                        }))
                                         .build(),
                                 )))
                                 .build();
-                            AnyView::new((row("one"), row("two"), sub))
+                            AnyView::new((probe, row("one"), row("two"), sub1))
                         }))
                         .build(),
                 )))
-                .build()
+                .build();
+            if let Some(code) = lang {
+                AnyView::new(TraitScope::new(
+                    TraitOverrides::new().with::<Locale>(Locale::new(code)),
+                    root,
+                ))
+            } else {
+                AnyView::new(root)
+            }
         });
-        let mut m = Self { surface, headless: HeadlessBackend::new(), focus, frame: 0 };
+        let mut m = Self {
+            surface,
+            headless: HeadlessBackend::new(),
+            focus,
+            #[cfg(feature = "overlays")]
+            root_level,
+            frame: 0,
+        };
         m.commit();
         let trigger = m.node("trigger");
         m.dispatch(|b| b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(1), 5.0, 5.0));
@@ -65,11 +119,16 @@ impl Menu {
 
     fn commit(&mut self) {
         self.frame += 1;
+        let _ = self.surface.poll_work(std::task::Waker::noop());
         self.surface.commit_to(FrameId(self.frame), &mut self.headless).unwrap();
     }
 
     fn node(&self, test_id: &str) -> NodeId {
         self.surface.store().find_by_test_id(test_id).expect("mounted")
+    }
+
+    fn has(&self, test_id: &str) -> bool {
+        self.surface.store().find_by_test_id(test_id).is_some()
     }
 
     fn dispatch(&mut self, push: impl FnOnce(&mut EventBatchBuf)) {
@@ -86,7 +145,7 @@ impl Menu {
     /// The one node that asks the host for its real focus.
     fn focused(&self) -> Vec<String> {
         let store = self.surface.store();
-        ["content", "one", "two", "more", "sub-one"]
+        ["content", "one", "two", "more", "sub-one", "deeper", "sub-two"]
             .into_iter()
             .filter(|id| {
                 let node = store.find_by_test_id(id);
@@ -97,6 +156,14 @@ impl Menu {
     }
 
     fn key(&mut self, node: NodeId, key: &str) {
+        self.key_with_flags(node, key, EventFlags::EMPTY);
+    }
+
+    fn key_repeat(&mut self, node: NodeId, key: &str) {
+        self.key_with_flags(node, key, EventFlags::MOD_REPEAT);
+    }
+
+    fn key_with_flags(&mut self, node: NodeId, key: &str, flags: EventFlags) {
         self.dispatch(|b| {
             b.push_key_down(KeyEventInput {
                 surface: SurfaceId::ROOT,
@@ -104,7 +171,7 @@ impl Menu {
                 timestamp: TimestampUs(3),
                 key,
                 code: key,
-                flags: EventFlags::EMPTY,
+                flags,
                 key_code: 0,
             });
         });
@@ -201,4 +268,191 @@ fn the_keyboard_enters_and_leaves_a_submenu_with_the_focus() {
     m.key(inner, "ArrowLeft");
     assert_eq!(m.focused(), ["more"]);
     assert!(m.surface.store().find_by_test_id("sub-one").is_none());
+}
+
+#[test]
+fn arrow_left_closes_hover_opened_submenu_and_keeps_focus_on_root_trigger() {
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content") && m.has("sub-one"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // ArrowLeft closes the hover-opened submenu while keeping root open and focus on `more`.
+    m.key(more, "ArrowLeft");
+    assert!(!m.has("sub1-content") && !m.has("sub-one"));
+    assert!(m.has("content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // Root with no open submenu: ArrowLeft is a no-op (root stays open).
+    m.key(more, "ArrowLeft");
+    assert!(m.has("content"));
+    assert_eq!(m.focused(), ["more"]);
+}
+
+#[test]
+fn arrow_left_closes_nested_hover_submenus_one_level_at_a_time_and_ignores_repeat() {
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+    let deeper = m.node("deeper");
+    m.pointer(InteractionEvent::PointerEnter, deeper);
+    assert!(m.has("sub2-content") && m.has("sub-two"));
+    assert_eq!(m.focused(), ["deeper"]);
+
+    // First ArrowLeft closes ONLY sub2; sub1 remains open and focus stays on `deeper`.
+    m.key(deeper, "ArrowLeft");
+    assert!(!m.has("sub2-content") && !m.has("sub-two"));
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["deeper"]);
+
+    // Held repeat ArrowLeft must NOT close sub1 as well.
+    m.key_repeat(deeper, "ArrowLeft");
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["deeper"]);
+
+    // Second fresh ArrowLeft closes sub1 and restores focus to `more`; root stays open.
+    m.key(deeper, "ArrowLeft");
+    assert!(!m.has("sub1-content"));
+    assert!(m.has("content"));
+    assert_eq!(m.focused(), ["more"]);
+}
+
+#[test]
+fn rtl_arrow_right_closes_hover_submenu_and_arrow_left_enters_it() {
+    let mut m = Menu::open_with_locale(Some("ar"));
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // RTL open key (ArrowLeft) enters the already-open submenu and focuses its first item.
+    m.key(more, "ArrowLeft");
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["sub-one"]);
+
+    // RTL close key (ArrowRight) from inside sub1 closes it and returns focus to `more`.
+    let inner = m.node("sub-one");
+    m.key(inner, "ArrowRight");
+    assert!(!m.has("sub1-content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // Hover-open sub1 again; RTL ArrowRight on `more` closes sub1 directly, keeping root open.
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+    m.key(more, "ArrowRight");
+    assert!(!m.has("sub1-content"));
+    assert!(m.has("content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // RTL ArrowRight on root without an open submenu is a no-op.
+    m.key(more, "ArrowRight");
+    assert!(m.has("content"));
+    assert_eq!(m.focused(), ["more"]);
+}
+
+#[test]
+fn arrow_right_enters_hover_submenu_and_vertical_arrows_close_it() {
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // ArrowRight on hover-opened SubTrigger enters and focuses its first item.
+    m.key(more, "ArrowRight");
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["sub-one"]);
+
+    // ArrowLeft leaves sub1 back to `more`.
+    let inner = m.node("sub-one");
+    m.key(inner, "ArrowLeft");
+    assert!(!m.has("sub1-content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // Hover-open sub1 again, then ArrowUp moves highlight to `two` and closes the stale submenu.
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+    m.key(more, "ArrowUp");
+    assert!(!m.has("sub1-content"));
+    assert_eq!(m.focused(), ["two"]);
+}
+
+#[cfg(feature = "overlays")]
+#[test]
+fn arrow_left_preempts_active_hover_corridor_without_reopening_submenu() {
+    use std::cell::Cell;
+
+    use nativeview_reactive::Callback;
+
+    use super::corridor::PendingHover;
+    use crate::hover_corridor::PointerSample;
+    use crate::positioning::Rect;
+
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+
+    let root_level = m
+        .root_level
+        .borrow()
+        .clone()
+        .expect("root MenuLevelContext captured");
+    let reopen_hits = Rc::new(Cell::new(0u32));
+    let hits_cb = Rc::clone(&reopen_hits);
+    m.surface.run_in_runtime(|| {
+        root_level.corridor.arm(
+            PointerSample::mouse(50.0, 20.0, 10),
+            Some(Rect::new(0.0, 0.0, 100.0, 32.0)),
+            Some(Rect::new(100.0, 0.0, 140.0, 96.0)),
+            root_level.commit_pending,
+        );
+        *root_level.pending_hover.borrow_mut() = Some(PendingHover {
+            item_id: "more".to_owned(),
+            submenu_id: Some("sub1".to_owned()),
+            open_sub_on_hover: Some(Callback::new(move |()| hits_cb.set(hits_cb.get() + 1))),
+        });
+        assert!(root_level.corridor.is_active());
+    });
+
+    // ArrowLeft must preempt the corridor, close sub1, and prevent any timer commit from reopening it.
+    m.key(more, "ArrowLeft");
+    assert!(!m.has("sub1-content"));
+    assert_eq!(m.focused(), ["more"]);
+    m.surface.run_in_runtime(|| {
+        assert!(!root_level.corridor.is_active());
+        assert!(root_level.pending_hover.borrow().is_none());
+        let _ = root_level.commit_pending.try_call(());
+    });
+    m.commit();
+    assert_eq!(reopen_hits.get(), 0);
+    assert!(!m.has("sub1-content"));
+}
+
+#[test]
+fn enter_enters_hover_opened_submenu_and_modified_or_composing_close_keys_are_ignored() {
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["more"]);
+
+    // Composing and Ctrl/Alt/Meta modified ArrowLeft must not close the submenu.
+    for flags in [
+        EventFlags::COMPOSING,
+        EventFlags::MOD_CTRL,
+        EventFlags::MOD_ALT,
+        EventFlags::MOD_META,
+    ] {
+        m.key_with_flags(more, "ArrowLeft", flags);
+        assert!(m.has("sub1-content"));
+        assert_eq!(m.focused(), ["more"]);
+    }
+
+    // Enter on an already hover-opened SubTrigger enters and focuses its first child item.
+    m.key(more, "Enter");
+    assert!(m.has("sub1-content"));
+    assert_eq!(m.focused(), ["sub-one"]);
 }

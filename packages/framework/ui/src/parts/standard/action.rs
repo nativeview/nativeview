@@ -9,8 +9,10 @@ use nativeview_style::StyleSpec;
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{AnyView, ModifierList, OptTextProp, Prop, TypedEventModifier, View};
 
+/// Builds an accessible button for one-shot actions that must never auto-repeat when `Enter` or
+/// `Space` is held down or modified with `Shift`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn action_button(
+pub fn action_button(
     test_id: String,
     slot: &'static str,
     label: OptTextProp,

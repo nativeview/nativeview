@@ -94,10 +94,20 @@ impl MenuLevelContext {
     }
 
     #[cfg(feature = "overlays")]
-    pub fn handle_key_preempt(&self) {
+    pub fn preempt_hover_tree(&self) {
         if self.corridor.is_active() {
             let _ = self.corridor.on_key_down();
-            self.pending_hover.borrow_mut().take();
+        }
+        self.pending_hover.borrow_mut().take();
+        if let Some(child) = self.active_sub_level.borrow().clone() {
+            child.preempt_hover_tree();
+        }
+    }
+
+    #[cfg(feature = "overlays")]
+    pub fn preempt_hover_ancestry(&self) {
+        if self.parent_preempt.and_then(|p| p.try_call(())).is_none() {
+            self.preempt_hover_tree();
         }
     }
 }
@@ -115,8 +125,6 @@ pub(super) fn attach_item_interactions(
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::KeyDown,
             listener: Rc::new(move |cx| {
-                #[cfg(feature = "overlays")]
-                lvl.handle_key_preempt();
                 handle_menu_keydown(cx, &lvl, Some(&id_key));
             }),
         }));

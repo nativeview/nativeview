@@ -44,7 +44,12 @@ impl InputInterceptor<ViewInputCtx<'_>> for Observer {
     }
 }
 
-pub(crate) struct FocusWithin(pub Callback<bool>);
+/// Modifier that observes focus entering or leaving a subtree boundary without relying on
+/// `Focus` or `Blur` event bubbling.
+pub struct FocusWithin(
+    /// Callback invoked with `true` when focus enters the subtree and `false` when it leaves.
+    pub Callback<bool>,
+);
 
 impl Modifier for FocusWithin {
     fn apply(self, cx: &mut MountCx<'_>, root: NodeId) {

@@ -330,13 +330,14 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     let sub_id_close = sub_id.clone();
     #[cfg(feature = "overlays")]
     let parent_for_ctx = parent_level.clone();
+    let parent_for_close = parent_level.clone();
     let close_cb = Callback::new(move |()| {
         let _ = open.try_set(false);
-        if let Some(parent) = parent_level.as_ref() {
+        if let Some(parent) = parent_for_close.as_ref() {
             parent.remove_sub(&sub_id_close);
         }
     });
-    let level = MenuLevelContext::new(Some(close_cb));
+    let level = MenuLevelContext::new(parent_level.as_ref(), Some(close_cb));
     *closed_level.borrow_mut() = Some(level.clone());
     #[cfg(feature = "overlays")]
     let (trigger_ref, content_ref) = (use_node_ref(), use_node_ref());
@@ -555,8 +556,6 @@ pub fn SubContent(
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::KeyDown,
                 listener: Rc::new(move |cx| {
-                    #[cfg(feature = "overlays")]
-                    lvl_key.handle_key_preempt();
                     handle_menu_keydown(cx, &lvl_key, None);
                 }),
             }));

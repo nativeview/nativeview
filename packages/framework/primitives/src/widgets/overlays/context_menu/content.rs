@@ -44,7 +44,7 @@ fn build_menu_surface(
     mounted_copy: CopyProp<bool>,
     #[cfg(feature = "overlays")] motion: Option<(OverlayMotionHandle, CopyProp<Placement>)>,
 ) -> AnyView {
-    let level = MenuLevelContext::new(None);
+    let level = MenuLevelContext::new(None, None);
     provide_context(level.clone());
 
     let mut mods = ModifierList::new();
@@ -83,8 +83,6 @@ fn build_menu_surface(
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::KeyDown,
             listener: Rc::new(move |cx| {
-                #[cfg(feature = "overlays")]
-                lvl_key.handle_key_preempt();
                 handle_menu_keydown(cx, &lvl_key, None);
             }),
         }));
@@ -160,10 +158,7 @@ fn build_menu_surface(
     if let Some((mh, pl_copy)) = motion {
         mods.push(AnyModifier::new(mh.modifier(
             move || pl_copy.get(),
-            || {
-                nativeview_interop::traits::try_use_trait::<nativeview_interop::traits::Locale>()
-                    .is_some_and(|l| l.is_rtl())
-            },
+            crate::menu::panel::is_rtl_locale,
         )));
     }
 

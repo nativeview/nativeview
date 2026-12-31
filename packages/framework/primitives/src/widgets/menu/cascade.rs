@@ -23,7 +23,7 @@ use nativeview_view::{
 #[cfg(feature = "overlays")]
 use nativeview_view::{NodeRef, use_node_rect, use_node_ref};
 
-use super::sub::{MenuLevel, PendingSubHover, is_rtl_locale};
+use super::sub::{MenuLevel, PendingSubHover};
 use super::sub_kbd::ActiveChildSub;
 use crate::focus::notify_focus_scope;
 #[cfg(feature = "overlays")]
@@ -248,11 +248,7 @@ pub fn SubTrigger(
                 if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
                     return;
                 }
-                let open_key = if untrack(is_rtl_locale) {
-                    "ArrowLeft"
-                } else {
-                    "ArrowRight"
-                };
+                let (open_key, _) = panel::submenu_arrow_keys(untrack(panel::is_rtl_locale));
                 if ev.key() == open_key && !untrack(|| dis_copy.get()) {
                     if let Some(pl) = p_key.as_ref() {
                         pl.kbd.preempt_hover_ancestry();
@@ -381,7 +377,7 @@ pub fn SubContent(
                         ev.key(),
                         ev.repeat(),
                         ev.shift(),
-                        untrack(is_rtl_locale),
+                        untrack(panel::is_rtl_locale),
                     ) {
                         cx.stop_propagation();
                     }

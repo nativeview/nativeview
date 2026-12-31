@@ -17,9 +17,22 @@ use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::AriaRole;
 use nativeview_view::{ControlledSignal, NodeRef};
 
-pub use crate::components::layout::tabs::resolve_tabs_slots;
 use crate::focus::{FocusableEntry, Orientation};
-use crate::recipes::TabsSlots;
+use crate::recipes::{TabsRecipe, TabsRecipeProps, TabsSlots};
+
+/// Resolves [`TabsSlots`] against the active ambient [`crate::recipes::RecipeTheme`] (or the
+/// default [`TabsRecipe`] when no theme provider is mounted).
+#[must_use]
+pub fn resolve_tabs_slots(
+    recipe_theme: Option<LocalSignal<crate::recipes::RecipeTheme>>,
+    props: &TabsRecipeProps,
+) -> TabsSlots {
+    use nativeview_style::SlotRecipe as _;
+    match recipe_theme {
+        Some(sig) => sig.with(|rt| rt.resolve_tabs(props)),
+        None => TabsRecipe.resolve_slots(props),
+    }
+}
 
 /// Visual surface style for [`crate::TabList`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

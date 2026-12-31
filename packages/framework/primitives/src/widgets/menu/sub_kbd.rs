@@ -418,9 +418,8 @@ impl MenuLevelKbd {
         {
             return true;
         }
-        let close_key = if is_rtl { "ArrowRight" } else { "ArrowLeft" };
-        let open_key = if is_rtl { "ArrowLeft" } else { "ArrowRight" };
-        if !repeat && (key == close_key || nativeview_abi::is_close_request_key(key)) {
+        let (open_key, close_key) = super::panel::submenu_arrow_keys(is_rtl);
+        if super::panel::is_submenu_close_key(key, repeat, is_rtl) {
             let taken = self.active_child.borrow_mut().take();
             if let Some(child) = taken {
                 let _ = child.open.try_set(false);
@@ -431,6 +430,9 @@ impl MenuLevelKbd {
                     notify_focus_scope(trig);
                 }
             }
+            return true;
+        }
+        if repeat && key == close_key {
             return true;
         }
         child_level
@@ -450,7 +452,7 @@ impl MenuLevelKbd {
         if self.handle_active_child_key_inner(key, repeat, shift, is_rtl) {
             return true;
         }
-        let open_key = if is_rtl { "ArrowLeft" } else { "ArrowRight" };
+        let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
         self.handle_local_key_inner(key, repeat, shift, open_key)
     }
 
@@ -473,9 +475,8 @@ impl MenuLevelKbd {
         if self.handle_active_child_key_inner(key, repeat, shift, is_rtl) {
             return true;
         }
-        let close_key = if is_rtl { "ArrowRight" } else { "ArrowLeft" };
-        let open_key = if is_rtl { "ArrowLeft" } else { "ArrowRight" };
-        if !repeat && (key == close_key || nativeview_abi::is_close_request_key(key)) {
+        let (open_key, close_key) = super::panel::submenu_arrow_keys(is_rtl);
+        if super::panel::is_submenu_close_key(key, repeat, is_rtl) {
             let _ = sub_open.try_set(false);
             if let Some(pl) = parent {
                 pl.kbd.clear_active_child_if(sub_id);
@@ -486,6 +487,9 @@ impl MenuLevelKbd {
             if let Some(trig) = trig_restore {
                 notify_focus_scope(trig);
             }
+            return true;
+        }
+        if repeat && key == close_key {
             return true;
         }
         self.handle_local_key_inner(key, repeat, shift, open_key)

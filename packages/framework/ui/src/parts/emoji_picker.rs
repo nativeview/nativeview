@@ -19,8 +19,10 @@ use crate::parts::{InteractionProps, RovingFocusRequest, use_is_rtl};
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle};
 use crate::theme::use_theme;
 
-/// Leave platform shortcuts to the host. Shift alone still navigates the picker.
-pub(crate) fn has_shortcut_modifier(event: &ValidatedEvent<'_>) -> bool {
+/// Returns `true` when `event` carries a primary platform shortcut modifier (`Ctrl`/`Cmd`) or
+/// `Alt`, so navigation handlers leave platform shortcuts to the host (`Shift` alone still
+/// navigates the picker).
+pub fn has_shortcut_modifier(event: &ValidatedEvent<'_>) -> bool {
     event.has_primary_modifier() || event.alt()
 }
 

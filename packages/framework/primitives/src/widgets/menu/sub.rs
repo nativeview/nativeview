@@ -8,7 +8,6 @@ use std::rc::Rc;
 use nativeview_abi::InteractionEvent;
 #[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
-use nativeview_interop::traits::{Locale, try_use_trait};
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
 use nativeview_reactive::{Callback, LocalSignal, provide_context, try_use_context, untrack};
@@ -22,11 +21,6 @@ use crate::hover_corridor::{
 };
 #[cfg(feature = "overlays")]
 use super::hover::Branch;
-
-#[inline]
-pub(super) fn is_rtl_locale() -> bool {
-    try_use_trait::<Locale>().is_some_and(|l| l.is_rtl())
-}
 
 #[derive(Clone)]
 pub(super) struct PendingSubHover {

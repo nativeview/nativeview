@@ -12,10 +12,10 @@ use nativeview_view::{
     WhenModifier, component, table_fn,
 };
 
-use super::{TabsContext, TabsRecipeProps, resolve_tabs_slots};
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::focus::Orientation;
-use crate::recipes::{merge_slot_and_class, try_use_recipe_theme};
+use crate::parts::{TabsContext, resolve_tabs_slots};
+use crate::recipes::{TabsRecipeProps, merge_slot_and_class, try_use_recipe_theme};
 use crate::theme::use_theme;
 
 /// Individual tab button (`accessibilityRole="tab"`, `aria-selected`, `aria-controls`,
