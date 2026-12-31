@@ -340,6 +340,20 @@ fn a_new_task_belongs_to_the_deal_on_the_page() {
     assert!(desk.has("tasks-line-1"), "{}", desk.text("crm-tasks"));
 }
 
+/// People go from part to part, and nothing at the top of the page moves.
+#[test]
+fn the_top_of_every_part_is_equally_high() {
+    for size in [PHONE, COMPUTER] {
+        let mut desk = Desk::new(size);
+        let tops = Part::ALL.map(|part| {
+            desk.go(part);
+            let (switch, records) = (desk.rect("crm-layout"), desk.rect(&format!("{}-root", part.table())));
+            (switch.y, switch.height, records.y)
+        });
+        assert_eq!(tops, [tops[0]; 4], "{size:?}");
+    }
+}
+
 #[test]
 fn on_a_phone_a_page_is_over_the_list() {
     let mut desk = Desk::new(PHONE);

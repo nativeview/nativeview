@@ -16,6 +16,8 @@ use super::{Crm, Part, Place, columns, follow};
 
 /// All switches beside the name of the part need this much room, before the scale of the text.
 const SWITCHES_FROM: f32 = 520.0;
+/// The line with the name of a part has room for a switch, also where there is none: the tops of all parts look the same.
+const LINE: f32 = 36.0;
 
 /// How people see a part when they come there for the first time.
 pub(super) fn first_view(part: Part) -> ViewSpec {
@@ -76,9 +78,16 @@ pub(super) fn page(crm: Crm, part: Part) -> impl View {
     let table = crm.table(part.table(), spec, Rules::default());
     let width = LocalSignal::new(0.0_f32);
     let has_room = Memo::new(move || width.get() >= use_theme().scaled_control_px(SWITCHES_FROM));
-    let title = Text(part.name())
-        .aria(AriaProps::new().role(AriaRole::Heading).level(1_u8))
-        .style(|| TypedStyle::new().font_size(use_theme().scaled_control_px(22.0)).font_weight(650).flex_grow(1.0).flex_shrink(0.0));
+    let title = Node::new()
+        .style(|| {
+            let line = use_theme().scaled_control_px(LINE);
+            TypedStyle::new().flex_row().align_items(FlexAlign::Center).min_height_px(line).flex_grow(1.0).flex_shrink(0.0)
+        })
+        .child(
+            Text(part.name())
+                .aria(AriaProps::new().role(AriaRole::Heading).level(1_u8))
+                .style(|| TypedStyle::new().font_size(use_theme().scaled_control_px(22.0)).font_weight(650)),
+        );
     let show_done = (part == Part::Tasks).then(|| {
         SegmentedControl::builder()
             .options([("open", "Open"), ("done", "Done")].map(|(id, name)| ListOption::new(id, name)).to_vec())
@@ -111,8 +120,7 @@ pub(super) fn page(crm: Crm, part: Part) -> impl View {
                 .align_items(FlexAlign::Center)
                 .gap(10.0)
                 .flex_shrink(0.0)
-                .padding_xy(18.0, 12.0)
-                .min_height_px(56.0)
+                .padding_xy(18.0, 10.0)
         })
         .child(title)
         .child(show_done)
