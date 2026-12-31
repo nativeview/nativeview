@@ -52,7 +52,7 @@ class PackConformanceTest {
         override fun send(writer: FrameHost.EventWriter): Int = NvRuntimeAbi.STATUS_OK
         override fun dispatchesSynchronously(): Boolean = true
         override fun pressHit(x: Float, y: Float): Long = FrameHost.PRESS_HIT_UNKNOWN
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
+        override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = NvRuntimeAbi.STATUS_OK
 
         override fun resource(id: Int): ByteBuffer? {
             val entry = resources[id] ?: run {

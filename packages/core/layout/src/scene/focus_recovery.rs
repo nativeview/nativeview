@@ -244,7 +244,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                         |_, tf| tf,
                         |_, r| r,
                         |scene, sid, tx, ty| {
-                            let (cx, cy, _) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
+                            let (cx, cy, changed) = scene.set_scroll_offset_clamped(store, sid, tx, ty);
+                            if changed {
+                                scene.scroll.tell(sid);
+                            }
                             (cx, cy)
                         },
                         None,

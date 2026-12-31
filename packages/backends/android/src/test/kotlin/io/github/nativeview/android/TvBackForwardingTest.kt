@@ -113,7 +113,7 @@ class TvBackForwardingTest {
         override fun runtimeSurface(): RuntimeSurface? = null
         override fun dispatchesSynchronously(): Boolean = true
         override fun pressHit(x: Float, y: Float): Long = FrameHost.PRESS_HIT_UNKNOWN
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
+        override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = NvRuntimeAbi.STATUS_OK
         override fun send(writer: FrameHost.EventWriter): Int = sendEx(writer, null)
         override fun sendEx(writer: FrameHost.EventWriter, outDisposition: IntArray?): Int {
             val ring = EventRingWriter(ByteBuffer.allocate(1024), 1)

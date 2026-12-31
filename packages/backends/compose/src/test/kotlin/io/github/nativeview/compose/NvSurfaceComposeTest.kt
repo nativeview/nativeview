@@ -292,12 +292,12 @@ class NvSurfaceComposeTest {
         compose.onNodeWithTag("content").performTouchInput { swipeUp() }
         compose.waitForIdle()
         assertTrue("the vertical gesture reached the runtime", host.scrolls.isNotEmpty())
-        assertTrue("no horizontal delta: ${host.scrolls}", host.scrolls.all { it.second == 0f })
         val scroll = host.rings.last { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SCROLL) }
         assertEquals("the untouched axis keeps its position (not 0)", 30f, scroll.payloadF32(0, 0), 0.5f)
         assertTrue("vertical position advanced: ${scroll.payloadF32(0, 1)}", scroll.payloadF32(0, 1) > 45f)
-        val dySum = host.scrolls.sumOf { it.third.toDouble() }.toFloat()
-        assertEquals("deltas add up to the absolute position", scroll.payloadF32(0, 1) - 45f, dySum, 0.5f)
+        val told = host.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SCROLL) }
+            .map { Triple(s.id(3), it.payloadF32(0, 0), it.payloadF32(0, 1)) }
+        assertEquals("the runtime is where the app was told", told, host.scrolls)
     }
 
     @Test

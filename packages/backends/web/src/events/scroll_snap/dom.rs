@@ -224,6 +224,9 @@ pub(crate) fn attach_scroll_listener(
     let cb = Closure::<dyn Fn(web_sys::Event)>::new(move |ev: web_sys::Event| {
         let Some(el) = target_to_element(ev.target()) else { return };
         let chain = collect_ancestors(&el, &r);
+        if let Some(&(id, _)) = chain.first() {
+            sinks.let_go_if_taken_over(id);
+        }
         let Some(id) = resolve_scroll_dispatch(
             &sinks.state.borrow(),
             chain.iter().map(|&(cid, _)| cid),

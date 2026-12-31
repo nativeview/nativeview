@@ -67,7 +67,7 @@ impl ScrollPlace for VirtualGrid2DController {
     }
 
     fn is_scrolled(&self) -> bool {
-        self.user_scroll_state() != UserScrollState::Idle
+        self.is_scrolling()
     }
 }
 
@@ -93,6 +93,6 @@ impl ScrollPlace for SliverPlace {
     }
 
     fn is_scrolled(&self) -> bool {
-        self.list.user_scroll_state() != UserScrollState::Idle
+        self.list.is_scrolling()
     }
 }

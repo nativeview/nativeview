@@ -81,7 +81,7 @@ class HostConformanceTest {
         override fun close() {}
         override fun send(writer: FrameHost.EventWriter): Int = host.send(writer)
         override fun dispatchesSynchronously(): Boolean = host.dispatchesSynchronously()
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = host.scrollBy(nodeId, dx, dy)
+        override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = host.scrollTo(nodeId, x, y)
         override fun pressHit(x: Float, y: Float): Long = pressHitOverride?.invoke(x, y) ?: host.pressHit(x, y)
         override fun focusTraverse(
             currentFocused: Int, direction: Int, flags: Int, outTarget: IntArray, outFlags: IntArray,

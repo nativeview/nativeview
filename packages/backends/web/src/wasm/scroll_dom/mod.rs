@@ -421,6 +421,7 @@ impl WebBackend {
             if self.last_requested_scroll_seq.get(idx).is_some_and(|&(nid, _)| nid == id) {
                 self.last_requested_scroll_seq[idx] = (NodeId::NULL, 0);
             }
+            self.held_scrolls.release(id);
             return;
         }
         let prev = self.last_requested_scroll_seq.get(idx).copied().filter(|&(nid, _)| nid == id).map_or(0, |(_, s)| s);
@@ -431,6 +432,8 @@ impl WebBackend {
             }
             return;
         }
+        // What it waited for is not wanted any more.
+        self.held_scrolls.release(id);
         if defer_to_step6 || !el.is_connected() {
             if !self.pending_scroll_sync.contains(&id) { self.pending_scroll_sync.push(id); }
             return;
@@ -449,9 +452,10 @@ impl WebBackend {
         let (changed, after_x, after_y) = self.apply_scroll_f64_after(id, el, nx, ny);
         let sinks = self.event_sinks();
         if is_to_hold {
-            self.held_scrolls.hold(id, el, (nx, ny), &self.programmatic_scroll_guard, &sinks);
-        } else {
-            self.held_scrolls.release(id);
+            // It never gets anywhere on an axis that does not scroll.
+            let (allow_x, allow_y) = sc.axes().allow();
+            let target = (if allow_x { nx } else { after_x }, if allow_y { ny } else { after_y });
+            self.held_scrolls.hold(id, el, target, &self.programmatic_scroll_guard, &sinks);
         }
         if changed || (after_x - nx).abs() > 1e-4 || (after_y - ny).abs() > 1e-4 {
             self.held_scrolls.queue_committed_scroll(id, el, &self.event_state.borrow(), &sinks);

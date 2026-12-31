@@ -130,6 +130,13 @@ using nv::apple::NodeView;
 - (void)nvResetLastPreparedRect;
 @end
 
+/// Scrolls to `origin`, and tells nobody.
+static void scroll_by_host(NSScrollView *scroll, NSPoint origin) {
+  const nv::apple::HostScroll by_host;
+  [scroll.contentView scrollToPoint:origin];
+  [scroll reflectScrolledClipView:scroll.contentView];
+}
+
 @implementation NvMacScrollDocumentView {
   BOOL _hasLastPreparedRect;
   NSRect _lastPreparedRect;
@@ -152,7 +159,7 @@ using nv::apple::NodeView;
     scroll = (NvMacScrollView *)self.enclosingScrollView;
   }
   NvAppKitSurfaceView *surface = self.nvSurfaceView;
-  if (scroll == nil || !scroll.nvWantsScrollPrepare || surface == nil || surface->_updatingScrollFrame) return;
+  if (scroll == nil || !scroll.nvWantsScrollPrepare || surface == nil || nv::apple::HostScroll::is_active()) return;
   if (!std::isfinite(rect.origin.x) || !std::isfinite(rect.origin.y) ||
       !std::isfinite(rect.size.width) || !std::isfinite(rect.size.height) ||
       !(rect.size.width > 0.0) || !(rect.size.height > 0.0)) {
@@ -489,9 +496,8 @@ using nv::apple::NodeView;
   NSScrollView *scroll = (NSScrollView *)scrollView;
   const NSRect next = NSMakeRect(0.0, 0.0, contentSize.width, contentSize.height);
   if (scroll.documentView != nil && !NSEqualRects(scroll.documentView.frame, next)) {
-    _updatingScrollFrame = YES;
+    const nv::apple::HostScroll by_host;
     scroll.documentView.frame = next;
-    _updatingScrollFrame = NO;
     if ([scroll.documentView isKindOfClass:[NvMacScrollDocumentView class]]) {
       [(NvMacScrollDocumentView *)scroll.documentView nvResetLastPreparedRect];
     }
@@ -524,7 +530,7 @@ using nv::apple::NodeView;
       static_cast<CGFloat>(nv::host::core_scroll_x_to_native(static_cast<float>(contentOffset.x), static_cast<float>(maxX), isRtl == YES)),
       std::clamp(contentOffset.y, static_cast<CGFloat>(0.0), maxY));
   if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) return YES;
-  _updatingScrollFrame = YES; [scroll.contentView scrollToPoint:target]; [scroll reflectScrolledClipView:scroll.contentView]; _updatingScrollFrame = NO;
+  scroll_by_host(scroll, target);
   if ([scroll isKindOfClass:[NvMacScrollView class]] && ((NvMacScrollView *)scroll).nvFadingEdgeLength > 0.0f) {
     [(NvMacScrollView *)scroll nvSyncFadingEdgeMask];
   }
@@ -534,7 +540,7 @@ using nv::apple::NodeView;
 #pragma mark - Input
 
 - (void)_handleScrollViewBoundsChanged:(NSNotification *)note {
-  if (_updatingScrollFrame || ![note.object isKindOfClass:[NSClipView class]]) return;
+  if (nv::apple::HostScroll::is_active() || ![note.object isKindOfClass:[NSClipView class]]) return;
   NSClipView *clip = (NSClipView *)note.object;
   if (![clip.superview isKindOfClass:[NSScrollView class]]) return;
   NSScrollView *scroll = (NSScrollView *)clip.superview;
@@ -564,7 +570,7 @@ using nv::apple::NodeView;
 }
 
 - (void)_handleScrollViewDidEndLiveScroll:(NSNotification *)note {
-  if (_updatingScrollFrame || ![note.object isKindOfClass:[NvMacScrollView class]]) return;
+  if (nv::apple::HostScroll::is_active() || ![note.object isKindOfClass:[NvMacScrollView class]]) return;
   NvMacScrollView *scroll = (NvMacScrollView *)note.object;
   if (scroll.nvSuppressLiveScrollEnd) { scroll.nvSuppressLiveScrollEnd = NO; return; }
   const BOOL hasItemSnap = scroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE;
@@ -585,10 +591,7 @@ using nv::apple::NodeView;
   if (std::abs(snap.x - curX) > 0.5f || std::abs(snap.y - curY) > 0.5f) {
     const float physX = nv::host::core_scroll_x_to_native(snap.x, maxX, isRtl);
     if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion || scroll.window == nil || !scroll.window.isVisible) {
-      _updatingScrollFrame = YES;
-      [scroll.contentView scrollToPoint:NSMakePoint(physX, snap.y)];
-      [scroll reflectScrolledClipView:scroll.contentView];
-      _updatingScrollFrame = NO;
+      scroll_by_host(scroll, NSMakePoint(physX, snap.y));
       [scroll nvSyncFadingEdgeMask];
     } else {
       [NSAnimationContext runAnimationGroup:^(NSAnimationContext *ctx) {

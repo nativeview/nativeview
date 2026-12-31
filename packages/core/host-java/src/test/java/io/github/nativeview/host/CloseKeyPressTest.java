@@ -62,7 +62,7 @@ final class CloseKeyPressTest {
         final FrameHost stub = new FrameHost() {
             @Override public boolean dispatchesSynchronously() { return true; }
             @Override public long pressHit(float x, float y) { return PRESS_HIT_UNKNOWN; }
-            @Override public int scrollBy(int nodeId, float dx, float dy) { return 0; }
+            @Override public int scrollTo(int nodeId, float x, float y) { return 0; }
             @Override public java.nio.ByteBuffer resource(int id) { return null; }
             @Override public Key64 resourceKind() { return Key64.ZERO; }
             @Override public int send(EventWriter writer) {

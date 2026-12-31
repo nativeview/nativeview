@@ -24,7 +24,7 @@ public final class NvViewNode {
     public boolean hostedElsewhere;
     /** The engine said that this can have the focus ({@code focusable}) when it was last drawn. */
     public boolean takesFocus;
-    /** Runtime scroll offset (dp) last applied to a scroll view. */
+    /** Where the runtime has this scroll view (dp): the place that it was given, or that the view told last. */
     public float scrollX;
     public float scrollY;
     public boolean isRtl;
@@ -47,6 +47,18 @@ public final class NvViewNode {
     public boolean wantsScrollSnap;
     public boolean wantsScrollPrepare;
     public int lastRequestedSeq;
+
+    /** People have scrolled to {@code (x, y)}, and an answer to a step on the way there comes too late. */
+    public void scrolledTo(float x, float y) {
+        final boolean isFirst = !hasUserScrollRange;
+        hasUserScrollRange = true;
+        userScrollMinX = Math.min(isFirst ? scrollX : userScrollMinX, x);
+        userScrollMaxX = Math.max(isFirst ? scrollX : userScrollMaxX, x);
+        userScrollMinY = Math.min(isFirst ? scrollY : userScrollMinY, y);
+        userScrollMaxY = Math.max(isFirst ? scrollY : userScrollMaxY, y);
+        scrollX = x;
+        scrollY = y;
+    }
 
     public boolean hasScrollSnap() {
         return scrollPaging || scrollSnapAxis != NvTables.Values.ScrollSnapAxis.NONE;

@@ -341,18 +341,31 @@ struct SceneTables {
   return resolve_inherited_text_style(scene, t.typography, idx);
 }
 
+/// What `decide(index, row)` says about node `index` or, as long as it has no answer, about the nodes around it, from the
+/// inside out.
+template <class Decide>
+[[nodiscard]] inline auto nearest_answer(const SceneReader& s, uint32_t index, Decide&& decide) noexcept
+    -> decltype(decide(index, *s.row(index))) {
+  for (uint32_t hops = 0u, cap = s.node_capacity(); hops < cap && s.is_live(index); ++hops) {
+    const NvNodeRow* row = s.row(index);
+    if (row == nullptr) break;
+    if (auto answer = decide(index, *row)) return answer;
+    if (row->parent == 0u || node_index(row->parent) == index) break;
+    index = node_index(row->parent);
+  }
+  return std::nullopt;
+}
+
+/// What an inherited field says: `yes`, `no`, or nothing.
+[[nodiscard]] constexpr std::optional<bool> either(uint32_t value, uint32_t yes, uint32_t no) noexcept {
+  return value == yes ? std::optional<bool>(true) : value == no ? std::optional<bool>(false) : std::nullopt;
+}
+
 /// CSS-inherited `direction: rtl` for `index`: walks ancestors while `NV_DIRECTION_INHERIT`.
 [[nodiscard]] inline bool effective_is_rtl(const SceneReader& scene, const BoundTable& layout, uint32_t index) noexcept {
-  for (uint32_t cur = index, steps = 0u, cap = scene.node_capacity(); steps < cap && scene.is_live(cur); ++steps) {
-    const NvNodeRow* row = scene.row(cur);
-    if (row == nullptr) return false;
-    const uint32_t dir = layout.at(cur, *row).bits(NV_TABLE_LAYOUT_DIRECTION);
-    if (dir == NV_DIRECTION_RTL) return true;
-    if (dir == NV_DIRECTION_LTR) return false;
-    if (row->parent == 0u || node_index(row->parent) == cur) return false;
-    cur = node_index(row->parent);
-  }
-  return false;
+  return nearest_answer(scene, index, [&](uint32_t i, const NvNodeRow& row) {
+    return either(layout.at(i, row).bits(NV_TABLE_LAYOUT_DIRECTION), NV_DIRECTION_RTL, NV_DIRECTION_LTR);
+  }).value_or(false);
 }
 
 /// Node `index` is effectively `display: none` (`box_kinds` fact `NONE`) under the runtime's
@@ -362,50 +375,37 @@ struct SceneTables {
   return scene.box_kind(index) == NV_BOX_KIND_NONE;
 }
 
+/// Whether node `index` or something around it is `display: none`.
+[[nodiscard]] inline bool is_subtree_display_none(const SceneReader& scene, uint32_t index) noexcept {
+  return nearest_answer(scene, index, [&](uint32_t i, const NvNodeRow&) {
+    return is_display_none(scene, i) ? std::optional<bool>(true) : std::nullopt;
+  }).value_or(false);
+}
+
 /// CSS-inherited `visibility: hidden` (honoring explicit `visibility: visible` descendant overrides).
-[[nodiscard]] inline bool effective_visibility_hidden(const SceneReader& s, const BoundTable& vis, uint32_t i) noexcept {
-  for (uint32_t cur = i, hops = 0u, cap = s.node_capacity(); hops < cap && s.is_live(cur); ++hops) {
-    const NvNodeRow* row = s.row(cur);
-    if (row == nullptr) break;
-    if (const RowRef r = vis.at(cur, *row); r.present()) {
-      const uint32_t v = r.bits(NV_TABLE_VISUAL_VISIBILITY);
-      if (v == NV_VISIBILITY_HIDDEN) return true; else if (v == NV_VISIBILITY_VISIBLE) return false;
-    }
-    if (row->parent == 0u || node_index(row->parent) == cur) break;
-    cur = node_index(row->parent);
-  }
-  return false;
+[[nodiscard]] inline bool effective_visibility_hidden(const SceneReader& s, const BoundTable& vis, uint32_t index) noexcept {
+  return nearest_answer(s, index, [&](uint32_t i, const NvNodeRow& row) {
+    const RowRef r = vis.at(i, row);
+    return r.present() ? either(r.bits(NV_TABLE_VISUAL_VISIBILITY), NV_VISIBILITY_HIDDEN, NV_VISIBILITY_VISIBLE) : std::nullopt;
+  }).value_or(false);
 }
 
 /// CSS-inherited `pointer-events: none` (honoring explicit `pointer-events: auto` descendant overrides).
-[[nodiscard]] inline bool effective_pointer_events_none(const SceneReader& s, const BoundTable& inter, uint32_t i) noexcept {
-  for (uint32_t cur = i, hops = 0u, cap = s.node_capacity(); hops < cap && s.is_live(cur); ++hops) {
-    const NvNodeRow* row = s.row(cur);
-    if (row == nullptr) break;
-    if (const RowRef r = inter.at(cur, *row); r.present()) { if (const auto pe = r.opt_bits(NV_TABLE_INTERACTION_POINTER_EVENTS)) return *pe == NV_POINTER_EVENTS_NONE; }
-    if (row->parent == 0u || node_index(row->parent) == cur) break;
-    cur = node_index(row->parent);
-  }
-  return false;
+[[nodiscard]] inline bool effective_pointer_events_none(const SceneReader& s, const BoundTable& inter, uint32_t index) noexcept {
+  return nearest_answer(s, index, [&](uint32_t i, const NvNodeRow& row) -> std::optional<bool> {
+    const RowRef r = inter.at(i, row);
+    const auto events = r.present() ? r.opt_bits(NV_TABLE_INTERACTION_POINTER_EVENTS) : std::nullopt;
+    return events ? std::optional<bool>(*events == NV_POINTER_EVENTS_NONE) : std::nullopt;
+  }).value_or(false);
 }
 
 /// True when `index` or any live ancestor carries `Interaction::disabled == true`.
 [[nodiscard]] inline bool is_subtree_disabled(const SceneReader& scene, const BoundTable& interaction,
                                               uint32_t index) noexcept {
-  const uint32_t cap = scene.node_capacity();
-  uint32_t cur = index;
-  for (uint32_t hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
-    const NvNodeRow* row = scene.row(cur);
-    if (row == nullptr) break;
-    if (const RowRef r = interaction.at(cur, *row); r.present() && r.boolean(NV_TABLE_INTERACTION_DISABLED)) {
-      return true;
-    }
-    if (row->parent == 0u) break;
-    const uint32_t parent = node_index(row->parent);
-    if (parent == cur) break;
-    cur = parent;
-  }
-  return false;
+  return nearest_answer(scene, index, [&](uint32_t i, const NvNodeRow& row) {
+    const RowRef r = interaction.at(i, row);
+    return r.present() && r.boolean(NV_TABLE_INTERACTION_DISABLED) ? std::optional<bool>(true) : std::nullopt;
+  }).value_or(false);
 }
 
 /// Convenience overload binding only `NV_TABLE_INTERACTION_DESC` on the stack.

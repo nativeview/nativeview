@@ -138,7 +138,7 @@ internal class FakeRuntimeHost(private val rawHandle: Long) : NvRuntimeHost {
     }
 
     override fun send(write: FrameHost.EventWriter): Int = NvRuntimeAbi.STATUS_OK
-    override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = NvRuntimeAbi.STATUS_OK
+    override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = NvRuntimeAbi.STATUS_OK
     override fun pressHit(xDp: Float, yDp: Float): Long = FrameHost.PRESS_HIT_UNKNOWN
     override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = NvRuntimeAbi.STATUS_OK
     override fun drainEmittedEvents(): ByteArray? = null

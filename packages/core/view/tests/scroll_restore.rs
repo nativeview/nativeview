@@ -208,7 +208,40 @@ fn a_page_stops_waiting_for_a_place_of_another_entry() {
     surface.in_root_scope(|| memory.restore(&[ScrollPosition { container, x: 0.0, y: 800.0 }]));
     let _ = surface.reconcile(FrameId(3));
     assert_eq!(held(&surface), (1, 1));
+    tell(&mut surface, sid, node, (0.0, 120.0), true);
     surface.in_root_scope(|| memory.restore(&[]));
     let _ = surface.reconcile(FrameId(4));
     assert_eq!(held(&surface), (1, 0), "and it does not go anywhere either");
+    // This entry is where the page has got to, also if it is built again, and not where the other one was.
+    let here = [ScrollPosition { container, x: 0.0, y: 120.0 }];
+    assert_eq!(memory.capture(), here);
+    let snap = surface.dump_persisted_state();
+    let mut again = ReactiveSurface::with_state_snapshot(sid, &snap, || Node::new().with(ScrollProps::new().axes(ScrollAxes::Vertical)))
+        .expect("valid snapshot");
+    let _ = again.reconcile(FrameId(1));
+    assert_eq!(again.store().try_row::<Scroll>(find_scroll_node(&again)).unwrap().requested_scroll_y(), Some(120.0));
+    // And back again: the page goes on to where the other one was.
+    surface.in_root_scope(|| memory.restore(&[ScrollPosition { container, x: 0.0, y: 800.0 }]));
+    let _ = surface.reconcile(FrameId(5));
+    assert_eq!(held(&surface), (2, 2));
+    tell(&mut surface, sid, node, (0.0, 800.0), false);
+    surface.in_root_scope(|| memory.restore(&here));
+    let _ = surface.reconcile(FrameId(6));
+    assert_eq!(held(&surface), (3, 3));
+}
+
+/// From right to left, a container starts at 0 and goes down from there.
+#[test]
+fn a_container_from_right_to_left_is_where_people_left_it() {
+    let sid = SurfaceId::new(1, 0);
+    let page = || Node::new().with(ScrollProps::new().axes(ScrollAxes::Horizontal));
+    let mut surface = ReactiveSurface::new(sid, page);
+    let _ = surface.reconcile(FrameId(1));
+    let node = find_scroll_node(&surface);
+    dispatch_scroll(&mut surface, sid, node, -400.0, 0.0);
+    let snap = surface.dump_persisted_state();
+    let mut again = ReactiveSurface::with_state_snapshot(sid, &snap, page).expect("valid snapshot");
+    let _ = again.reconcile(FrameId(1));
+    let row = again.store().try_row::<Scroll>(find_scroll_node(&again)).unwrap();
+    assert_eq!((row.requested_scroll_x(), row.requested_scroll_seq()), (Some(-400.0), 1));
 }

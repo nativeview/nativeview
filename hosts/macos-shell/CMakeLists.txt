@@ -146,6 +146,7 @@ foreach(_entry
   raw_pointer:input/raw_pointer
   scroll_snap:input/scroll_snap
   scroll_prepare:input/scroll_prepare
+  scroll_viewport:input/scroll_viewport
   external_drag:input/external_drag
   text_fit:rendering/text_fit
   text_selection:rendering/text_selection

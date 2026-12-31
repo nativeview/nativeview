@@ -393,9 +393,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         )
     }
 
-    /// Emits the offset of every container in `resized`, of those that a commit moved without being asked to, because
-    /// their content got shorter or grew above what people see, and of those newly subscribed in `changes`. Each once,
-    /// and never as an echo of a `requested_scroll_seq`. Returns the number of events.
+    /// Emits the offset of every container in `resized`, of those that a commit moved to a place that nobody asked for just
+    /// then, because their content got shorter or grew, and of those newly subscribed in `changes`. Each once, and never as
+    /// an echo of a `requested_scroll_seq` that is not held. Returns the number of events.
     pub fn push_commit_scroll_events(
         &mut self, store: &NodeStore, changes: &ChangeSet, resized: &[NodeId],
         surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf,

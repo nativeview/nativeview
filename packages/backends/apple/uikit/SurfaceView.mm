@@ -3,6 +3,7 @@
 #import <nv/apple/uikit_surface_view.h>
 #import "../component/HostInternal.h"
 #import <nv/apple/component_host.h>
+#import <nv/apple/host_scroll.h>
 #import <nv/apple/keyboard_observer.h>
 #import <nv/apple/node_press.h>
 #import <nv/apple/scroll_sync.h>
@@ -95,7 +96,6 @@ using nv::apple::NodeView;
 @end
 
 @implementation NvUiKitSurfaceView {
-  BOOL _updatingScrollFrame;
   BOOL _hasSeededInitialSafeArea;
   BOOL _viewportRenderedInPass;
   NvAppleKeyboardObserver *_windowInsetsObserver;
@@ -376,9 +376,8 @@ using nv::apple::NodeView;
   if (![scrollView isKindOfClass:[UIScrollView class]]) return;
   UIScrollView *scroll = (UIScrollView *)scrollView;
   if (!CGSizeEqualToSize(scroll.contentSize, contentSize)) {
-    _updatingScrollFrame = YES;
+    const nv::apple::HostScroll by_host;
     scroll.contentSize = contentSize;
-    _updatingScrollFrame = NO;
   }
   if ([scroll isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scroll nvSyncFadingEdgeMask];
 }
@@ -402,9 +401,10 @@ using nv::apple::NodeView;
   if (std::abs(cur.x - target.x) <= 0.5 && std::abs(cur.y - target.y) <= 0.5) {
     return YES;
   }
-  _updatingScrollFrame = YES;
-  scroll.contentOffset = target;
-  _updatingScrollFrame = NO;
+  {
+    const nv::apple::HostScroll by_host;
+    scroll.contentOffset = target;
+  }
   if ([scroll isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scroll nvSyncFadingEdgeMask];
   return YES;
 }
@@ -413,7 +413,7 @@ using nv::apple::NodeView;
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
   if ([scrollView isKindOfClass:[NvIosScrollView class]]) [(NvIosScrollView *)scrollView nvSyncFadingEdgeMask];
-  if (_updatingScrollFrame || [scrollView isKindOfClass:[NvIosSelectableTextView class]]) return;
+  if (nv::apple::HostScroll::is_active() || [scrollView isKindOfClass:[NvIosSelectableTextView class]]) return;
   const auto nodeId = static_cast<uint32_t>(scrollView.tag);
   if (nodeId == 0u) return;
   const BOOL isRtl = [scrollView isKindOfClass:[NvIosScrollView class]] && ((NvIosScrollView *)scrollView).nvIsRtl;
@@ -427,7 +427,7 @@ using nv::apple::NodeView;
 }
 
 - (void)_emitScrollSnapIfNeeded:(UIScrollView *)scrollView {
-  if (_updatingScrollFrame || ![scrollView isKindOfClass:[NvIosScrollView class]]) return;
+  if (nv::apple::HostScroll::is_active() || ![scrollView isKindOfClass:[NvIosScrollView class]]) return;
   NvIosScrollView *nvScroll = (NvIosScrollView *)scrollView;
   const BOOL hasItemSnap = nvScroll.nvScrollSnapAxis != NV_SCROLL_SNAP_AXIS_NONE;
   if ((!nvScroll.nvScrollPaging && !hasItemSnap) || !nvScroll.nvWantsScrollSnap || nvScroll.nvScrollDisabled) return;
@@ -455,7 +455,7 @@ using nv::apple::NodeView;
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView
                      withVelocity:(CGPoint)velocity
               targetContentOffset:(inout CGPoint *)targetContentOffset {
-  if (_updatingScrollFrame || targetContentOffset == nullptr || ![scrollView isKindOfClass:[NvIosScrollView class]]) {
+  if (nv::apple::HostScroll::is_active() || targetContentOffset == nullptr || ![scrollView isKindOfClass:[NvIosScrollView class]]) {
     return;
   }
   NvIosScrollView *nvScroll = (NvIosScrollView *)scrollView;

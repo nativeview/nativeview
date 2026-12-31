@@ -193,20 +193,11 @@ namespace {
 uint8_t resolved_user_select(const nv::host::SceneReader &scene,
                              const nv::host::SceneTables &tables,
                              uint32_t index) noexcept {
-  uint32_t cur = index;
-  const uint32_t cap = scene.node_capacity();
-  for (uint32_t hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
-    const nv::host::RowRef r = tables.typography.at(cur);
-    if (r.present() && r.is_explicit(NV_TABLE_TYPOGRAPHY_USER_SELECT)) {
-      return static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_USER_SELECT));
-    }
-    const NvNodeRow *row = scene.row(cur);
-    if (row == nullptr || cur == nv::host::kRootIndex) break;
-    const uint32_t parent = nv::host::node_index(row->parent);
-    if (parent == cur) break;
-    cur = parent;
-  }
-  return NV_USER_SELECT_AUTO;
+  return nv::host::nearest_answer(scene, index, [&](uint32_t i, const NvNodeRow &) -> std::optional<uint8_t> {
+    const nv::host::RowRef r = tables.typography.at(i);
+    if (!r.present() || !r.is_explicit(NV_TABLE_TYPOGRAPHY_USER_SELECT)) return std::nullopt;
+    return static_cast<uint8_t>(r.bits(NV_TABLE_TYPOGRAPHY_USER_SELECT));
+  }).value_or(static_cast<uint8_t>(NV_USER_SELECT_AUTO));
 }
 #endif
 
@@ -215,23 +206,13 @@ bool has_hidden_a11y_ancestor(const nv::host::SceneReader &scene,
                               uint32_t index) noexcept {
   const NvNodeRow *row = scene.row(index);
   if (row == nullptr || index == nv::host::kRootIndex) return false;
-  uint32_t cur = nv::host::node_index(row->parent);
-  const uint32_t cap = scene.node_capacity();
-  for (uint32_t hops = 0u; hops < cap && cur != index && scene.is_live(cur); ++hops) {
-    const nv::host::RowRef ar = tables.accessibility.at(cur);
-    if (ar.present() && (ar.bits(NV_TABLE_ACCESSIBILITY_HIDDEN) != 0u ||
-                         ar.bits(NV_TABLE_ACCESSIBILITY_UNTIL_FOUND) != 0u)) {
-      return true;
-    }
-    const nv::host::RowRef ir = tables.interaction.at(cur);
-    if (ir.present() && ir.bits(NV_TABLE_INTERACTION_INERT) != 0u) return true;
-    const NvNodeRow *pr = scene.row(cur);
-    if (pr == nullptr || cur == nv::host::kRootIndex) break;
-    const uint32_t parent = nv::host::node_index(pr->parent);
-    if (parent == cur) break;
-    cur = parent;
-  }
-  return false;
+  return nv::host::nearest_answer(scene, nv::host::node_index(row->parent), [&](uint32_t i, const NvNodeRow &) {
+    const nv::host::RowRef a11y = tables.accessibility.at(i), inter = tables.interaction.at(i);
+    const bool is_hidden = (a11y.present() && (a11y.bits(NV_TABLE_ACCESSIBILITY_HIDDEN) != 0u ||
+                                               a11y.bits(NV_TABLE_ACCESSIBILITY_UNTIL_FOUND) != 0u)) ||
+                           (inter.present() && inter.bits(NV_TABLE_INTERACTION_INERT) != 0u);
+    return is_hidden ? std::optional<bool>(true) : std::nullopt;
+  }).value_or(false);
 }
 
 }  // namespace

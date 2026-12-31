@@ -157,7 +157,8 @@ interface NvRuntimeHost : AutoCloseable, EventSink {
 
     fun setReducedMotion(reduced: Boolean): Int = NvRuntimeAbi.STATUS_OK
 
-    fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int
+    /** A native scroll has brought [nodeId] to `(xDp, yDp)` ([FrameHost.scrollTo]). */
+    fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int
 
     /** What [read] finds in the scene that is on the screen, between two frames ([FrameHost.readScene]). */
     fun <T : Any> readScene(read: (SceneReader) -> T?): T? = null
@@ -314,7 +315,7 @@ class NativeRuntimeHost(
 
     override fun setReducedMotion(reduced: Boolean): Int = surface.setReducedMotion(reduced)
 
-    override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = surface.scrollBy(nodeId, dxDp, dyDp)
+    override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = surface.scrollTo(nodeId, xDp, yDp)
 
     override fun <T : Any> readScene(read: (SceneReader) -> T?): T? = surface.readScene { read(it) }
 

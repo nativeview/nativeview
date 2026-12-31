@@ -1,6 +1,6 @@
 use super::*;
 use nativeview_abi::{InteractionEvent, ScrollEvent};
-use nativeview_tables::tables::{Interaction, Transform};
+use nativeview_tables::tables::{Direction, Interaction, Transform};
 
 fn drain_scroll_ys(backend: &mut WebBackend, scroller: NodeId) -> Vec<f32> {
     drain_scrolls(backend, scroller).into_iter().map(|(y, _)| y).collect()
@@ -151,39 +151,158 @@ async fn held_scroll_request_emits_attained_offset_on_content_growth() {
     container.remove();
 }
 
+/// A container of 200 × 100 whose request waits for content, in a page of its own.
+struct Waiting {
+    container: web_sys::Element,
+    store: NodeStore,
+    backend: WebBackend,
+    scroller: NodeId,
+    content: NodeId,
+}
+
+impl Waiting {
+    fn new(id: &str, content: (f32, f32), ask: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId)) -> Self {
+        let container = make_mount_container(id);
+        let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+        let mut backend = WebBackend::mount_into(container.clone());
+        let mut tx = store.tx();
+        let (scroller, inside) = (tx.create(), tx.create());
+        tx.set_children(NodeId::ROOT, &[scroller]);
+        tx.set_children(scroller, &[inside]);
+        tx.edit::<Layout>(scroller).width(Length::points(200.0)).height(Length::points(100.0));
+        tx.edit::<Scroll>(scroller)
+            .listeners(EventSet::one(ScrollEvent::Scroll))
+            .requested_scroll_seq(1)
+            .requested_scroll_held_seq(1);
+        tx.edit::<Layout>(inside).width(Length::points(content.0)).height(Length::points(content.1)).flex_shrink(0.0);
+        ask(&mut tx, scroller);
+        tx.commit_into(&mut changes);
+        backend.commit(&store, &changes).expect("mount");
+        Self { container, store, backend, scroller, content: inside }
+    }
+
+    fn down(id: &str) -> Self {
+        Self::new(id, (180.0, 160.0), |tx, scroller| {
+            tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical).requested_scroll_y(Some(180.0));
+        })
+    }
+
+    fn change(&mut self, edit: impl FnOnce(&mut nativeview_store::Transaction<'_>, NodeId, NodeId)) {
+        let mut changes = ChangeSet::default();
+        let mut tx = self.store.tx();
+        edit(&mut tx, self.scroller, self.content);
+        tx.commit_into(&mut changes);
+        self.backend.commit(&self.store, &changes).expect("commit");
+    }
+
+    fn fill(&mut self, width: f32, height: f32) {
+        self.change(|tx, _, content| {
+            tx.edit::<Layout>(content).width(Length::points(width)).height(Length::points(height));
+        });
+    }
+
+    fn element(&self) -> web_sys::Element {
+        self.container
+            .query_selector(&format!("[data-nv-id=\"{}\"]", self.scroller.raw()))
+            .expect("query")
+            .expect("scroller")
+    }
+
+    /// Where it is.
+    fn at(&self) -> (i32, i32) {
+        let el = self.element();
+        (el.scroll_left(), el.scroll_top())
+    }
+
+    fn told(&mut self) -> Vec<(f32, bool)> {
+        drain_scrolls(&mut self.backend, self.scroller)
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        self.container.remove();
+    }
+}
+
 /// The app does not want to go there any more, so the content that comes later scrolls nothing.
 #[wasm_bindgen_test]
 async fn a_held_scroll_request_that_is_let_go_stays_where_it_is() {
-    let container = make_mount_container("nv-wasm-lo-held-let-go");
-    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
-    let mut backend = WebBackend::mount_into(container.clone());
-    let mut tx = store.tx();
-    let (scroller, content) = (tx.create(), tx.create());
-    tx.set_children(NodeId::ROOT, &[scroller]);
-    tx.set_children(scroller, &[content]);
-    tx.edit::<Layout>(scroller).width(Length::points(200.0)).height(Length::points(100.0));
-    tx.edit::<Scroll>(scroller)
-        .axes(ScrollAxes::Vertical)
-        .listeners(EventSet::one(ScrollEvent::Scroll))
-        .requested_scroll_y(Some(180.0))
-        .requested_scroll_seq(1)
-        .requested_scroll_held_seq(1);
-    tx.edit::<Layout>(content).width(Length::points(180.0)).height(Length::points(160.0)).flex_shrink(0.0);
-    tx.commit_into(&mut changes);
-    backend.commit(&store, &changes).expect("mount held");
-    let _ = drain_scroll_ys(&mut backend, scroller);
-    let mut tx = store.tx();
-    tx.edit::<Scroll>(scroller).requested_scroll_held_seq(0);
-    tx.commit_into(&mut changes);
-    backend.commit(&store, &changes).expect("let go");
-    let mut tx = store.tx();
-    tx.edit::<Layout>(content).height(Length::points(400.0));
-    tx.commit_into(&mut changes);
-    backend.commit(&store, &changes).expect("grow");
+    type Edit = fn(&mut nativeview_store::Transaction<'_>, NodeId, NodeId);
+    let ways: [(&str, Edit, i32); 4] = [
+        ("not held", |tx, scroller, _| { tx.edit::<Scroll>(scroller).requested_scroll_held_seq(0); }, 60),
+        ("no request", |tx, scroller, _| { tx.edit::<Scroll>(scroller).requested_scroll_seq(0); }, 60),
+        ("another place", |tx, scroller, _| {
+            tx.edit::<Scroll>(scroller).requested_scroll_y(Some(20.0)).requested_scroll_seq(2);
+        }, 20),
+        ("another place it cannot reach", |tx, scroller, _| {
+            tx.edit::<Scroll>(scroller).requested_scroll_y(Some(90.0)).requested_scroll_seq(2);
+        }, 60),
+    ];
+    for (name, let_go, stays_at) in ways {
+        let mut page = Waiting::down("nv-wasm-lo-held-let-go");
+        assert_eq!(page.at(), (0, 60), "{name}");
+        page.change(let_go);
+        wait_frames(3).await;
+        let _ = page.told();
+        page.fill(180.0, 400.0);
+        wait_frames(3).await;
+        assert_eq!(page.at(), (0, stays_at), "{name}");
+        assert_eq!(page.told(), [], "{name}: nothing scrolls");
+    }
+}
+
+/// People who scroll are not pulled away by content that comes later, not even when they are back where it waited.
+#[wasm_bindgen_test]
+async fn a_held_scroll_request_ends_when_people_scroll() {
+    let mut page = Waiting::down("nv-wasm-lo-held-user");
+    assert_eq!(page.told(), [(60.0, true)]);
     wait_frames(3).await;
-    assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "nothing scrolls");
-    drop(backend);
-    container.remove();
+    for y in [20, 60] {
+        page.element().set_scroll_top(y);
+        wait_frames(3).await;
+        assert_eq!(page.told(), [(y as f32, false)], "it waits for nothing any more");
+    }
+    page.fill(180.0, 400.0);
+    wait_frames(3).await;
+    assert_eq!(page.at(), (0, 60));
+    assert_eq!(page.told(), []);
+}
+
+/// From right to left, offsets are below 0. Content that shrinks pulls them back, and nobody did that.
+#[wasm_bindgen_test]
+async fn a_held_scroll_request_waits_while_content_shrinks_in_both_directions() {
+    for (direction, sign) in [(Direction::Ltr, 1), (Direction::Rtl, -1)] {
+        let mut page = Waiting::new("nv-wasm-lo-held-shrink", (400.0, 80.0), |tx, scroller| {
+            tx.edit::<Layout>(scroller).direction(direction);
+            tx.edit::<Scroll>(scroller).axes(ScrollAxes::Horizontal).requested_scroll_x(Some(300.0 * sign as f32));
+        });
+        assert_eq!(page.at(), (200 * sign, 0), "{direction:?}: as far as it goes");
+        for (width, reached, is_waiting) in [(300.0, 100, true), (450.0, 250, true), (600.0, 300, false)] {
+            wait_frames(3).await;
+            let _ = page.told();
+            page.fill(width, 80.0);
+            assert_eq!(page.at(), (reached * sign, 0), "{direction:?}, {width} wide");
+            let told = page.told();
+            assert!(told.iter().all(|&(_, is_held)| is_held == is_waiting), "{direction:?}, {width} wide: {told:?}");
+        }
+        // It got there: what comes now moves nothing.
+        page.fill(900.0, 80.0);
+        assert_eq!(page.at(), (300 * sign, 0));
+    }
+}
+
+/// Nothing ever scrolls along an axis that does not scroll, so there is nothing to wait for.
+#[wasm_bindgen_test]
+async fn a_held_scroll_request_does_not_wait_for_an_axis_that_does_not_scroll() {
+    let mut page = Waiting::new("nv-wasm-lo-held-axis", (180.0, 400.0), |tx, scroller| {
+        tx.edit::<Scroll>(scroller)
+            .axes(ScrollAxes::Vertical)
+            .requested_scroll_x(Some(50.0))
+            .requested_scroll_y(Some(180.0));
+    });
+    assert_eq!(page.at(), (0, 180));
+    assert_eq!(page.told(), [(180.0, false)]);
 }
 
 #[wasm_bindgen_test]

@@ -78,7 +78,7 @@ class NvSurfaceTextInputKeyDedupTest {
             return st
         }
         override fun dispatchesSynchronously(): Boolean = false
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
+        override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = NvRuntimeAbi.STATUS_OK
         override fun pressHit(x: Float, y: Float): Long = 0L
         override fun resource(id: Int): ByteBuffer? = null
         override fun resourceKind(): Key64 = Key64.ZERO

@@ -71,7 +71,7 @@ impl RuntimeInner {
                 state.hit_overrides_epoch,
             );
             for ev in events.iter() {
-                if state.is_hidden_scroll(store, &ev) {
+                if scrolls_hidden && state.is_hidden_scroll(store, &ev) {
                     continue;
                 }
                 if ev.is_raw_trackpad() {

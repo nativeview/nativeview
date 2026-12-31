@@ -67,7 +67,7 @@ class NvImageComposeComponentTest {
         override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int = 0
         override fun render(): Boolean = false
         override fun send(write: FrameHost.EventWriter): Int = 0
-        override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = 0
+        override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = 0
         override fun pressHit(xDp: Float, yDp: Float): Long = 0L
         override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = 0
         override fun drainEmittedEvents(): ByteArray? = null

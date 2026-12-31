@@ -1,6 +1,7 @@
 #pragma once
 
 #import <nv/apple/appkit_surface_view.h>
+#import <nv/apple/host_scroll.h>
 #import <nv/apple/keyboard_observer.h>
 
 #include <cstdint>
@@ -19,7 +20,6 @@ struct MacDropTargetInfo {
 
 @interface NvAppKitSurfaceView () {
  @package
-  BOOL _updatingScrollFrame;
   std::unordered_map<uint32_t, nv::apple::MacDropTargetInfo> _dropTargets;
   std::unordered_set<uint32_t> _disabledNodes;
   std::unordered_set<uint32_t> _opaqueBlockers;

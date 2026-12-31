@@ -53,7 +53,7 @@ class NvNativeComponentAndroidComponentTest {
         }
 
         override fun dispatchesSynchronously(): Boolean = false
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
+        override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = 0
         override fun pressHit(x: Float, y: Float): Long = 0L
         override fun resourceKind(): Key64 = lastKind
         override fun resource(id: Int): ByteBuffer? {

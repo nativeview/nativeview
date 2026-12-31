@@ -316,7 +316,7 @@ public final class NvLottieViewTest {
             @Override public int send(FrameHost.EventWriter writer) { return 0; }
             @Override public boolean dispatchesSynchronously() { return false; }
             @Override public long pressHit(float x, float y) { return 0L; }
-            @Override public int scrollBy(int nodeId, float dx, float dy) { return 0; }
+            @Override public int scrollTo(int nodeId, float x, float y) { return 0; }
             @Override public ByteBuffer resource(int id) {
                 if (id == 10) { lastKind[0] = NvLottieTables.Lottie.ASSET_RESOURCE_KIND; return ByteBuffer.wrap(asset); }
                 if (id == 20) { lastKind[0] = NvLottieTables.Lottie.SLOTS_RESOURCE_KIND; return ByteBuffer.wrap(slots); }
@@ -360,7 +360,7 @@ public final class NvLottieViewTest {
             @Override public int send(FrameHost.EventWriter writer) { hostEvents.incrementAndGet(); return 0; }
             @Override public boolean dispatchesSynchronously() { return false; }
             @Override public long pressHit(float x, float y) { return 0L; }
-            @Override public int scrollBy(int nodeId, float dx, float dy) { return 0; }
+            @Override public int scrollTo(int nodeId, float x, float y) { return 0; }
             @Override public ByteBuffer resource(int id) { return null; }
             @Override public Key64 resourceKind() { return NvLottieTables.Lottie.ASSET_RESOURCE_KIND; }
         };

@@ -218,9 +218,10 @@ class NvPressRippleTest : RendererTestBase() {
         RuntimeEnvironment.setQualifiers("+night")
         // Android does this to the theme of an activity that is not built again.
         themed.theme.applyStyle(android.R.style.Theme_Material, true)
+        r.invalidateAppearance()
         r.apply(TestScene(capacity = 4, frameId = 2L).node(1, 0, 0f, 0f, 200f, 100f).node(2, 1, 0f, 0f, 120f, 44f).also {
             it.setEvents(it.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS), 2, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
-            it.dirty = intArrayOf(2)
+            it.dirty = intArrayOf()  // nothing in the box depends on the colors
         }.reader(), host)
         assertSame(ripple, r.viewOf(s.id(2))!!.foreground)
         val dark = color(ripple)

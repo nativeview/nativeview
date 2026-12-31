@@ -83,7 +83,7 @@ class NvNativeComponentComposeComponentTest {
             return 0
         }
 
-        override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = 0
+        override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = 0
         override fun pressHit(xDp: Float, yDp: Float): Long = 0L
         override fun setProps(binMap: ByteArray, outChanged: BooleanArray?): Int = 0
         override fun drainEmittedEvents(): ByteArray? = null

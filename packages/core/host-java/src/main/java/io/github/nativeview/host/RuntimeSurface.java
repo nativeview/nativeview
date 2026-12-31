@@ -25,7 +25,7 @@ import java.util.function.Function;
  * <p>Frames &amp; re-entrancy: each new frame reaches the {@link FrameConsumer} while the scene is
  * acquired. Inside {@code onFrame} the reader and {@link #resource} bytes are valid; nothing may
  * touch the native scene afterwards (the reader and every pooled table reader are
- * {@link SceneReader#detach detached} before release). {@link #send} and {@link #scrollBy} made
+ * {@link SceneReader#detach detached} before release). {@link #send} and {@link #scrollTo} made
  * inside {@code onFrame} (e.g. by listeners that fire while the consumer mutates its UI) are
  * deferred until right after the scene is released, and the frames they cause are delivered by the
  * same {@link #render} loop (bounded; the rest is posted), never by recursion. Structural calls
@@ -452,9 +452,9 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
 
     /** Syncs the runtime's scroll offset of {@code nodeId} (hit testing, app scroll state); deferred inside {@code onFrame} / {@code render}. */
     @Override
-    public int scrollBy(int nodeId, float dx, float dy) {
+    public int scrollTo(int nodeId, float x, float y) {
         if (handle == 0L) return NvRuntimeAbi.STATUS_INVALID_ARG;
-        return buffers.scrollBy(handle, inFrame || rendering, nodeId, dx, dy);
+        return buffers.scrollTo(handle, inFrame || rendering, nodeId, x, y);
     }
 
     /**

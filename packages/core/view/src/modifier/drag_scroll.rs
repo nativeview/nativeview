@@ -415,20 +415,20 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
     let saved_offset = Signal::new((0.0f32, 0.0f32));
     let returned = Trigger::new_in_scope(scope);
     let asked = Rc::new(Cell::new(Asked::Nothing));
+    // Where it is, also on its way to `saved_offset`.
+    let place = Rc::new(Cell::new((0.0f32, 0.0f32)));
 
     let memory = saved_offset
         .persistent_key()
         .and_then(|key| Some((key, try_use_context::<ScrollMemory>()?)));
     let memory = memory.map(|(container, memory)| {
-        let asked = Rc::clone(&asked);
+        let (asked, here) = (Rc::clone(&asked), Rc::clone(&place));
         let seek: Seek = Rc::new(move |place| {
             asked.set(if place.is_some() { Asked::Place } else { Asked::Stay });
-            if let Some(place) = place {
-                saved_offset.set(place);
-            }
+            saved_offset.set(place.unwrap_or(here.get()));
             returned.notify();
         });
-        let (id, awaited) = memory.enter(container, Some(saved_offset.peek()), seek);
+        let (id, awaited) = memory.enter(container, Some(place.get()), Some(saved_offset.peek()), seek);
         if let Some(awaited) = awaited {
             saved_offset.set(awaited);
         }
@@ -481,13 +481,15 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
             let (x, y) = (ev.x(), ev.y());
             // As long as its content is too small, it is not where people left it.
             let is_held = ev.flags().contains(EventFlags::SCROLL_HELD);
-            if x.is_finite() && y.is_finite() && !is_held {
-                let next = (x.max(0.0), y.max(0.0));
-                if saved_offset.peek() != next {
+            if x.is_finite() && y.is_finite() {
+                // From right to left, `x` goes from 0 down.
+                let next = (x, y.max(0.0));
+                place.set(next);
+                if !is_held && saved_offset.peek() != next {
                     saved_offset.set(next);
                 }
                 if let Some((id, memory)) = &memory {
-                    memory.moved(*id, next);
+                    memory.moved(*id, next, !is_held);
                 }
             }
         }),
@@ -496,7 +498,7 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
 }
 
 fn is_scrolled(x: f32, y: f32) -> bool {
-    x.is_finite() && y.is_finite() && (x > 0.0 || y > 0.0)
+    x.is_finite() && y.is_finite() && (x != 0.0 || y > 0.0)
 }
 
 /// Requests an offset the content may still have to grow to.
@@ -506,8 +508,8 @@ fn request_offset(tx: &mut Transaction<'_>, node: NodeId, x: f32, y: f32) {
         .try_row::<Scroll>(node)
         .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
     tx.edit::<Scroll>(node)
-        .requested_scroll_x(Some(x.max(0.0)))
-        .requested_scroll_y(Some(y.max(0.0)))
+        .requested_scroll_x(Some(x))
+        .requested_scroll_y(Some(y))
         .requested_scroll_seq(seq)
         .requested_scroll_held_seq(seq);
 }

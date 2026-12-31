@@ -69,17 +69,6 @@ struct ScrollPrepareRect {
   return ScrollPrepareRect{prep_x0, prep_y0, w, h};
 }
 
-/// Whether node `index` or something around it is `display: none`.
-[[nodiscard]] inline bool is_hidden(const nv::host::SceneReader &scene, uint32_t index) noexcept {
-  for (uint32_t hops = 0u, cap = scene.node_capacity(); hops < cap && scene.is_live(index); ++hops) {
-    if (nv::host::is_display_none(scene, index)) return true;
-    const NvNodeRow *row = scene.row(index);
-    if (row == nullptr || row->parent == 0u || nv::host::node_index(row->parent) == index) return false;
-    index = nv::host::node_index(row->parent);
-  }
-  return false;
-}
-
 template <class Handle, class ContainerFn, class ShiftChildFn>
 inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, Handle &h,
                                        const nv::host::SceneReader *scene,
@@ -95,7 +84,7 @@ inline void update_scroll_content_size(id<NvAppleComponentViewAdapter> adapter, 
   if (scene != nullptr) {
     const uint32_t s_idx = nv::host::node_index(h.node_id);
     // What is hidden has no size, with all that is in it. The system would scroll it to its start.
-    if (is_hidden(*scene, s_idx)) return;
+    if (nv::host::is_subtree_display_none(*scene, s_idx)) return;
     if (const NvLayoutRect *raw_s = scene->rect(s_idx); raw_s != nullptr && scene->is_live(s_idx)) {
       const NvLayoutRect sr = nv::host::sealed_rect(*raw_s);
       const bool is_rtl = scene->is_rtl(s_idx);

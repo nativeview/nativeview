@@ -150,13 +150,11 @@ internal fun NvScrollContainer(
                     if (programmaticDepth.intValue == 0 && !latestDisabled && (consumed.x != 0f || consumed.y != 0f)) {
                         val x = if (cur.scrollsHorizontally) liveScroll.xPx() / density else reported[0]
                         val y = if (cur.scrollsVertically) liveScroll.yPx() / density else reported[1]
-                        val dx = x - reported[0]
-                        val dy = y - reported[1]
-                        if (dx != 0f || dy != 0f) {
+                        if (x != reported[0] || y != reported[1]) {
                             reported[0] = x
                             reported[1] = y
                             val (w, h) = content
-                            controller.scrolled(cur.id, dx, dy, x, y, w, h)
+                            controller.scrolled(cur.id, x, y, w, h)
                         }
                     }
                     return Offset(
@@ -365,13 +363,12 @@ private suspend fun trackScroll(
             settleJob = null
             wasUserScrolling = true
         }
-        val dx = x - reported[0]
-        val dy = y - reported[1]
+        val moved = x != reported[0] || y != reported[1]
         reported[0] = x
         reported[1] = y
         val (w, h) = content()
-        if (user && (dx != 0f || dy != 0f)) {
-            controller.scrolled(node.id, dx, dy, x, y, w, h)
+        if (user && moved) {
+            controller.scrolled(node.id, x, y, w, h)
         }
         if (settled) {
             val genAtStart = lastProgGen
@@ -398,10 +395,8 @@ private suspend fun trackScroll(
                 )
                 val snapX = snap.x
                 val snapY = snap.y
-                val sdx = snapX - reported[0]
-                val sdy = snapY - reported[1]
                 var expectedGen = genAtStart
-                if (abs(sdx) > 0.5f || abs(sdy) > 0.5f) {
+                if (abs(snapX - reported[0]) > 0.5f || abs(snapY - reported[1]) > 0.5f) {
                     val nextSelf = programmaticGen.intValue + 1
                     selfSnapGen = nextSelf
                     expectedGen = nextSelf
@@ -415,7 +410,7 @@ private suspend fun trackScroll(
                     } finally {
                         programmaticDepth.intValue--
                     }
-                    controller.scrolled(cur.id, sdx, sdy, snapX, snapY, cw, ch)
+                    controller.scrolled(cur.id, snapX, snapY, cw, ch)
                 }
                 val after = latestNode()
                 val activeSnap = after.scrollPaging || (cfg != null && snap.snapped())

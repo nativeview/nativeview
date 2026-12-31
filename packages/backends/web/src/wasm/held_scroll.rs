@@ -22,6 +22,18 @@ pub(crate) struct HeldScroll {
 }
 
 impl HeldScroll {
+    /// Whether people have scrolled away from where it got to.
+    fn is_taken_over(&self) -> bool {
+        let is_moved = |now: f64, reached: f64, max: i32| {
+            // Content that shrank pulls the offset back to its end by itself. From right to left, that is below 0.
+            let is_at_end = now.abs() < reached.abs() && now.abs() >= f64::from(max) - 1.0;
+            (now - reached).abs() > 1.0 && !is_at_end
+        };
+        let (now, el) = (read_scroll_xy_f64(&self.el), &self.el);
+        is_moved(now.0, self.reached.0, el.scroll_width() - el.client_width())
+            || is_moved(now.1, self.reached.1, el.scroll_height() - el.client_height())
+    }
+
     /// Moves on towards the target. `false` once it is reached or the user took over.
     /// Always queues events without invoking the host callback so callers drop `held.borrow_mut()`
     /// before notifying a potentially re-entrant `on_event` handler.
@@ -32,15 +44,7 @@ impl HeldScroll {
         emitted: &mut bool,
     ) -> bool {
         let now = read_scroll_xy_f64(&self.el);
-        let taken_over = |now: f64, reached: f64, max: i32| {
-            // Content that shrank pulls the offset back to its end by itself.
-            let clamped = now < reached && now >= f64::from(max) - 1.0;
-            (now - reached).abs() > 1.0 && !clamped
-        };
-        if !self.el.is_connected()
-            || taken_over(now.0, self.reached.0, self.el.scroll_width() - self.el.client_width())
-            || taken_over(now.1, self.reached.1, self.el.scroll_height() - self.el.client_height())
-        {
+        if !self.el.is_connected() || self.is_taken_over() {
             return false;
         }
         self.el.scroll_to_with_x_and_y(self.target.0, self.target.1);
@@ -75,6 +79,13 @@ impl ScrollMetrics {
 }
 
 impl EventSinks {
+    /// The browser says that `node` was scrolled. If people did that, it waits for nothing any more.
+    pub(crate) fn let_go_if_taken_over(&self, node: NodeId) {
+        if let Ok(mut held) = self.held_scrolls.try_borrow_mut() {
+            held.retain(|h| h.node != node || !h.is_taken_over());
+        }
+    }
+
     /// Queues where `node` is, for the next host dispatch to deliver.
     pub(crate) fn queue_scroll(&self, node: NodeId, metrics: ScrollMetrics) {
         let is_held = self.held_scrolls.borrow().iter().any(|h| h.node == node);
@@ -91,7 +102,7 @@ impl EventSinks {
 
 struct GrowthObserver {
     observer: web_sys::ResizeObserver,
-    _callback: Closure<dyn FnMut()>,
+    _callback: Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
 }
 
 impl Drop for GrowthObserver {
@@ -222,11 +233,14 @@ impl HeldScrolls {
                 let held = Rc::clone(&self.held);
                 let guard = Rc::clone(guard);
                 let sinks = sinks.clone();
-                let callback = Closure::<dyn FnMut()>::new(move || {
+                let callback = Closure::<dyn FnMut(_, _)>::new(move |_: js_sys::Array, observer: web_sys::ResizeObserver| {
                     let mut any_queued = false;
                     {
                         let Ok(mut list) = held.try_borrow_mut() else { return; };
                         list.retain_mut(|h| h.follow(&guard, &sinks, &mut any_queued));
+                        if list.is_empty() {
+                            observer.disconnect();
+                        }
                     }
                     if any_queued {
                         sinks.emit(|_, _, _| {});

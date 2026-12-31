@@ -32,11 +32,15 @@ struct Content {
     /// So many items are new above those that were there before, or so many are gone.
     above: i64,
     starts: InitialAnchor,
+    /// It stays at its end when items come there.
+    sticks: bool,
+    /// The list knows how long its items are only when they are there.
+    measures: bool,
 }
 
 impl From<usize> for Content {
     fn from(count: usize) -> Self {
-        Self { count, above: 0, starts: InitialAnchor::Start }
+        Self { count, above: 0, starts: InitialAnchor::Start, sticks: false, measures: false }
     }
 }
 
@@ -82,7 +86,11 @@ fn list(kind: Kind, content: Content, count: LocalSignal<usize>, place: &RefCell
                 item_count: content.count,
                 axis,
                 direction,
-                anchor: AnchorConfig { initial_anchor: content.starts, ..AnchorConfig::default() },
+                anchor: AnchorConfig {
+                    initial_anchor: content.starts,
+                    stick_to_end: StickToEndConfig { enabled: content.sticks, ..StickToEndConfig::default() },
+                    ..AnchorConfig::default()
+                },
                 ..VirtualListControllerConfig::default()
             });
             place.replace(Some(Rc::new(move || {
@@ -93,9 +101,12 @@ fn list(kind: Kind, content: Content, count: LocalSignal<usize>, place: &RefCell
                 .controller(control)
                 .item_count(move || Some(count.get()))
                 .get_key(move |at: usize| ItemKey((1_000 + at as i64 - content.above) as u64))
-                .fixed_item_size(ITEM)
+                .fixed_item_size(move || (!content.measures).then_some(ITEM))
                 .test_id("list")
-                .render_item(text)
+                .render_item(move |at: usize| match content.measures {
+                    true => Node::new().style(TypedStyle::new().height_px(ITEM)).child(Text(at.to_string())).into_any_view(),
+                    false => text(at),
+                })
                 .build()
                 .into_any_view()
         }
@@ -248,10 +259,8 @@ fn a_place_is_not_lost_on_the_way() {
         for has_state in [false, true] {
             let positions = Visit::begin(kind, 500.into(), Some(&left), has_state).leave().positions;
             assert_eq!(positions, left.positions, "{kind:?} without a size");
-            if kind != Kind::Slivers {
-                let positions = Visit::new(kind, 0.into(), Some(&left), has_state).leave().positions;
-                assert_eq!(positions, left.positions, "{kind:?} without an item");
-            }
+            let positions = Visit::new(kind, 0.into(), Some(&left), has_state).leave().positions;
+            assert_eq!(positions, left.positions, "{kind:?} without an item");
         }
     }
 }
@@ -321,74 +330,160 @@ fn a_list_with_nothing_but_its_state_waits_as_well() {
     }
 }
 
+/// A page with lists below a header.
+struct Headed {
+    h: Harness,
+    memory: ScrollMemory,
+    counts: LocalSignal<[usize; 2]>,
+    control: SliverController,
+}
+
+impl Headed {
+    /// The header is so high, and the lists have so many items.
+    fn new(head: f32, counts: [usize; 2], left: &[ScrollPosition], state: Option<&[u8]>) -> Self {
+        let memory = ScrollMemory::new();
+        memory.restore(left);
+        let (context, made) = (memory.clone(), Rc::new(Cell::new(None)));
+        let out = Rc::clone(&made);
+        let page = move || {
+            nativeview_reactive::provide_context(context);
+            let counts = LocalSignal::new(counts);
+            let control = SliverController::new(SliverControllerConfig::default());
+            out.set(Some((counts, control)));
+            let view = move |counts: &[usize; 2]| {
+                let list = |key: u64, count: usize| {
+                    let text = |at: usize| Text(at.to_string()).into_any_view();
+                    Sliver::list(ItemKey(key), count).fixed_item_size(ITEM).render_item(text)
+                };
+                let head = Sliver::box_view(ItemKey(1), head, || Text("Deals").into_any_view()).fixed_extent(true);
+                let slivers = vec![head, list(2, counts[0]), list(3, counts[1])];
+                SliverScrollView::builder().controller(control).test_id("list").slivers(slivers).build()
+            };
+            let style = TypedStyle::new().width_px(VIEWPORT.0).height_px(VIEWPORT.1);
+            Node::new().style(style).child(KeyedRemount::new(move || counts.get(), view))
+        };
+        let surface = match state {
+            Some(state) => ReactiveSurface::with_state_snapshot(SurfaceId::ROOT, state, page).expect("the state"),
+            None => ReactiveSurface::new(SurfaceId::ROOT, page),
+        };
+        let h = Harness::of(VIEWPORT.0, VIEWPORT.1, surface);
+        let (counts, control) = made.take().expect("a page");
+        let mut page = Self { h, memory, counts, control };
+        page.settle();
+        page
+    }
+
+    fn settle(&mut self) {
+        self.h.pump_layout(4);
+        for _ in 0..30 {
+            self.h.ts_us += 16_000;
+            self.h.surface.tick(self.h.ts_us / 1_000);
+            self.h.render();
+            self.h.pump_layout(4);
+        }
+    }
+
+    fn fill(&mut self, counts: [usize; 2]) {
+        let signal = self.counts;
+        self.h.surface.in_root_scope(|| signal.set(counts));
+        self.settle();
+    }
+
+    fn scroll(&mut self, y: f32) {
+        let list = self.h.find("list");
+        self.h.backend.scene_mut().set_scroll_offset_clamped(self.h.surface.store(), list, 0.0, y);
+        self.h.dispatch_scroll(list, 0.0, y, 16);
+        self.settle();
+    }
+
+    fn at(&self) -> f64 {
+        self.h.surface.in_root_scope(|| self.control.scroll_offset().peek())
+    }
+
+    fn leave(self) -> Left {
+        let state = self.h.surface.in_root_scope(|| self.h.surface.runtime().dump_all_state());
+        Left { positions: self.memory.capture(), state }
+    }
+}
+
 /// A list below something else is there as soon as that is, but without its items.
 #[test]
 fn a_list_below_a_header_waits_for_its_items() {
-    let page = |memory: ScrollMemory, count: usize| {
-        let made = Rc::new(Cell::new(None));
-        let out = Rc::clone(&made);
-        let h = Harness::new(VIEWPORT.0, VIEWPORT.1, move || {
-            nativeview_reactive::provide_context(memory);
-            let count = LocalSignal::new(count);
-            let control = SliverController::new(SliverControllerConfig::default());
-            out.set(Some((count, control)));
-            let list = move |count: &usize| {
-                let head = Sliver::box_view(ItemKey(1), 200.0, || Text("Deals").into_any_view()).fixed_extent(true);
-                let list = Sliver::list(ItemKey(2), *count).fixed_item_size(ITEM).render_item(|at| Text(at.to_string()).into_any_view());
-                SliverScrollView::builder().controller(control).test_id("list").slivers(vec![head, list]).build()
-            };
-            let style = TypedStyle::new().width_px(VIEWPORT.0).height_px(VIEWPORT.1);
-            Node::new().style(style).child(KeyedRemount::new(move || count.get(), list))
-        });
-        let (count, control) = made.take().expect("a page");
-        (h, count, control)
-    };
-    let settle = |h: &mut Harness| {
-        h.pump_layout(4);
-        for _ in 0..30 {
-            h.ts_us += 16_000;
-            h.surface.tick(h.ts_us / 1_000);
-            h.render();
-            h.pump_layout(4);
-        }
-    };
-    let memory = ScrollMemory::new();
-    let (mut h, _, control) = page(memory.clone(), 500);
-    settle(&mut h);
-    let list = h.find("list");
-    h.backend.scene_mut().set_scroll_offset_clamped(h.surface.store(), list, 0.0, 2_010.0);
-    h.dispatch_scroll(list, 0.0, 2_010.0, 16);
-    settle(&mut h);
-    assert_eq!(h.surface.in_root_scope(|| control.scroll_offset().peek()), 2_010.0);
-    let left = memory.capture();
-    assert_eq!(left.iter().map(|place| (place.x, place.y)).collect::<Vec<_>>(), [(0.0, 2_010.0)]);
+    for head in [200.0, 600.0] {
+        let mut first = Headed::new(head, [500, 3], &[], None);
+        first.scroll(2_010.0);
+        assert_eq!(first.at(), 2_010.0);
+        let left = first.leave();
+        let near = f64::from(head - VIEWPORT.1).max(0.0);
+        for state in [None, Some(&left.state[..])] {
+            let mut second = Headed::new(head, [0, 0], &left.positions, state);
+            assert_eq!(second.at(), near, "as near as it can");
+            assert_eq!(second.memory.capture(), left.positions, "it is still on its way");
+            // A part of the items is there. The other list still loads, or has nothing in it.
+            second.fill([20, 0]);
+            assert_eq!(second.at(), f64::from(head + 20.0 * ITEM - VIEWPORT.1), "as near as it can");
+            assert_eq!(second.memory.capture(), left.positions, "it is still on its way");
+            second.fill([500, 3]);
+            assert_eq!(second.at(), 2_010.0);
+            assert_eq!(second.memory.capture(), left.positions);
 
-    for people_scroll in [false, true] {
-        let memory = ScrollMemory::new();
-        memory.restore(&left);
-        let (mut h, count, control) = page(memory.clone(), 0);
-        settle(&mut h);
-        assert_eq!(memory.capture(), left, "it is still on its way");
-        h.surface.in_root_scope(|| count.set(20));
-        settle(&mut h);
-        let mut expected = f64::from(200.0 + 20.0 * ITEM - VIEWPORT.1);
-        if people_scroll {
-            let list = h.find("list");
-            h.backend.scene_mut().set_scroll_offset_clamped(h.surface.store(), list, 0.0, 120.0);
-            h.dispatch_scroll(list, 0.0, 120.0, 16);
-            expected = 120.0;
+            // All of them are there, but fewer than before. It does not go on when there are more some time later.
+            let mut shorter = Headed::new(head, [0, 0], &left.positions, state);
+            shorter.fill([20, 1]);
+            let end = f64::from(head + 21.0 * ITEM - VIEWPORT.1);
+            assert_eq!(shorter.at(), end);
+            shorter.fill([500, 3]);
+            assert_eq!(shorter.at(), end);
+
+            // People scroll while it waits.
+            let mut taken = Headed::new(head, [20, 0], &left.positions, state);
+            taken.scroll(120.0);
+            taken.fill([500, 3]);
+            assert_eq!(taken.at(), 120.0);
         }
-        assert_eq!(h.surface.in_root_scope(|| control.scroll_offset().peek()), expected, "as far as it can go");
     }
+}
 
-    // All of its items come at once.
-    let memory = ScrollMemory::new();
-    memory.restore(&left);
-    let (mut h, count, control) = page(memory, 0);
-    settle(&mut h);
-    h.surface.in_root_scope(|| count.set(500));
-    settle(&mut h);
-    assert_eq!(h.surface.in_root_scope(|| control.scroll_offset().peek()), 2_010.0);
+/// Without a router there is only the state. People leave twice before the items are there.
+#[test]
+fn the_state_of_lists_below_a_header_waits_as_well() {
+    for head in [200.0, 600.0] {
+        let mut first = Headed::new(head, [500, 3], &[], None);
+        first.scroll(2_010.0);
+        let mut left = first.leave();
+        for _ in 0..2 {
+            left = Headed::new(head, [0, 0], &[], Some(&left.state)).leave();
+        }
+        let mut last = Headed::new(head, [0, 0], &[], Some(&left.state));
+        last.fill([500, 3]);
+        assert_eq!(last.at(), 2_010.0);
+        // At the end of what is there, while one list never gets an item.
+        last.fill([20, 0]);
+        last.scroll(40.0);
+        let left = last.leave();
+        assert_eq!(Headed::new(head, [500, 3], &[], Some(&left.state)).at(), 40.0);
+    }
+}
+
+/// A chat stays at its end while messages come. Its way back to what people read is not over with that.
+#[test]
+fn a_list_that_sticks_to_its_end_still_goes_back() {
+    let content = Content { starts: InitialAnchor::End, sticks: true, ..500.into() };
+    let mut first = Visit::new(Kind::Down, content, None, false);
+    first.scroll(2_010.0);
+    let left = first.leave();
+    for count in [10, 30, 45] {
+        let mut second = Visit::begin(Kind::Down, Content { count, ..content }, Some(&left), false);
+        second.h.pump_layout(1);
+        let signal = second.count;
+        for count in [count + 2, 500] {
+            second.h.surface.in_root_scope(|| signal.set(count));
+            second.h.render();
+            second.h.pump_layout(1);
+        }
+        second.wait(20);
+        assert_eq!(second.at(), (0.0, 2_010.0), "{count}");
+    }
 }
 
 /// People leave a chat before it knows how long it is. Nobody has been anywhere yet.
@@ -497,10 +592,11 @@ fn nothing_moves_a_list_that_people_scroll_before_it_is_there() {
     let mut first = Visit::new(Kind::Down, 500.into(), None, false);
     first.scroll(2_010.0);
     let left = first.leave();
-    let content = Content { starts: InitialAnchor::End, ..500.into() };
+    let content = Content { starts: InitialAnchor::End, measures: true, ..500.into() };
     for has_state in [false, true] {
         let mut second = Visit::begin(Kind::Down, content, Some(&left), has_state);
         second.h.pump_layout(1);
+        assert_eq!(second.memory.capture(), left.positions, "it is not there yet");
         let list = second.h.find("list");
         second.h.backend.scene_mut().set_scroll_offset_clamped(second.h.surface.store(), list, 0.0, 120.0);
         second.h.dispatch_scroll(list, 0.0, 120.0, 16);

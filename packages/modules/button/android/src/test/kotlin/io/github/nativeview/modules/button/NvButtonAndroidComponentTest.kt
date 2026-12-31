@@ -71,7 +71,7 @@ class NvButtonAndroidComponentTest {
         }
 
         override fun dispatchesSynchronously(): Boolean = true
-        override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = 0
+        override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = 0
         override fun pressHit(x: Float, y: Float): Long = 0L
         override fun resource(id: Int): ByteBuffer? = null
         override fun resourceKind(): Key64 = Key64.ZERO

@@ -296,6 +296,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
                 if res.clamped_changed {
                     self.scroll.set_raw(id, res.next_offset.0, res.next_offset.1);
+                    self.scroll.let_go(id);
                     push_unique_node(&mut self.scroll.chain_clamped_scratch, id);
                 }
                 if res.visual_changed {

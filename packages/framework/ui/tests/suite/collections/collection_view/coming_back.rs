@@ -22,18 +22,21 @@ impl Page {
         let (context, slot) = (memory.clone(), Rc::clone(&made));
         let sheet = Sheet::on(Some(screen(390.0, 640.0)), deals(), spec, move |table| {
             provide_context(context.clone());
-            let is_here = LocalSignal::new(true);
+            let is_here = LocalSignal::new(false);
             slot.set(Some(is_here));
             let view = move || CollectionView::builder().table(table).test_id("deals").build();
             Show::new(move || is_here.get(), view).into_any_view()
         });
-        let mut page = Self { sheet, memory, is_here: made.get().expect("a page") };
+        let is_here = made.get().expect("a page");
+        let mut page = Self { sheet, memory, is_here };
         let more = (0..200).map(|at| {
             let stage = if at % 2 == 0 { "lead" } else { "won" };
             let fields = [("title", text(&format!("Deal {at}"))), ("stage", text(stage))];
             EntityRow::new(format!("z{at:03}"), FieldMap::from(fields.map(|(id, value)| (id.to_owned(), value))), 1)
         });
         page.sheet.store.apply_table_snapshot("deals", records().into_iter().chain(more), SnapshotStamp::new(2, 2), true);
+        // The deals are there before the page, so a stage is called after the line that it begins in.
+        page.sheet.act(|_| is_here.set(true));
         page.sheet.wait(10);
         page
     }
@@ -116,6 +119,23 @@ fn a_collection_is_where_people_left_it() {
     }
 }
 
+/// The board has gone to a stage, and people have scrolled in it. Each of the two keeps its own place.
+#[test]
+fn a_board_and_its_stage_are_both_where_people_left_them() {
+    let spec = ViewSpec { groups: vec![Group::new("stage")], ..seeing(&["title", "stage"]) };
+    let mut page = Page::new("board", spec);
+    page.scroll("deals-grid-0", 0.0, 2_000.0);
+    page.scroll("deals-lanes", 390.0, 0.0);
+    // The second stage begins in the line after the heading and the 103 cards of the first one.
+    let won = "deals-grid-104";
+    page.scroll(won, 0.0, 640.0);
+    for _ in 0..2 {
+        page.leave_and_come_back();
+        assert_eq!(page.at("deals-lanes"), (390.0, 0.0));
+        assert_eq!(page.at(won), (0.0, 640.0));
+    }
+}
+
 /// A view that is built again begins with the width that it had, unless the window has got another one meanwhile.
 #[test]
 fn a_width_is_that_of_the_view_or_of_its_window() {
@@ -145,7 +165,7 @@ fn a_width_is_that_of_the_view_or_of_its_window() {
     assert_eq!(of(&first, width), 1_200.0, "nobody knows better yet");
     first.in_root_scope(|| width.set(350.0));
     // While it is hidden, a view has no width. It is no other view then.
-    for hidden in [0.0, -1.0, f32::NAN] {
+    for hidden in [0.0, -1.0, f32::NAN, f32::INFINITY] {
         first.in_root_scope(|| width.set(hidden));
         assert_eq!(of(&first, width), 350.0);
     }

@@ -573,7 +573,11 @@ impl SliverEngine {
             if (untrack(|| signals.scroll_offset.get()) - scroll_f64).abs() > 1e-6 {
                 signals.scroll_offset.set(scroll_f64);
             }
-            if signals.persisted_scroll.peek() != scroll_f64 {
+            // At the end of what is there while a list has no item yet, the place farther down is still the right one.
+            let is_cut_off = signals.persisted_scroll.peek() > scroll_f64
+                && self.scroll_px16 == max_scroll
+                && self.coordinator.has_empty_list();
+            if signals.persisted_scroll.peek() != scroll_f64 && !is_cut_off {
                 signals.persisted_scroll.set(scroll_f64);
             }
             if (untrack(|| signals.total_extent.get()) - total_f64).abs() > 1e-6 {

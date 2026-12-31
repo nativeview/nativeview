@@ -49,7 +49,7 @@ class NvScrollSyncComposeTest {
         override fun setTextMeasurer(measurer: io.github.nativeview.host.NativeRuntime.TextMeasurer?): Int =
             delegate.setTextMeasurer(measurer)
         override fun render(): Boolean = delegate.render()
-        override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = delegate.scrollBy(nodeId, dxDp, dyDp)
+        override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = delegate.scrollTo(nodeId, xDp, yDp)
         override fun pressHit(xDp: Float, yDp: Float): Long = delegate.pressHit(xDp, yDp)
         override fun send(write: FrameHost.EventWriter): Int {
             val st = delegate.send(write)
@@ -110,8 +110,8 @@ class NvScrollSyncComposeTest {
 
             val afterScrollEvents = host.delegate.rings.filter { it.isEvent(NvAbi.TABLE_SCROLL, NvAbi.SCROLL_EVENT_SCROLL) }
             val lastYAfterIdle = afterScrollEvents.last().payloadF32(0, 1)
-            val dySum = host.delegate.scrolls.sumOf { it.third.toDouble() }.toFloat()
-            assertEquals("zero double-dispatch: sum of deltas equals final offset", lastYAfterIdle, dySum, 0.5f)
+            assertEquals("the runtime is where the app was told", lastYAfterIdle, host.delegate.scrolls.last().third)
+            assertEquals("no place is told twice", host.delegate.scrolls.distinct(), host.delegate.scrolls)
             if (lastYAfterIdle == lastYBeforeIdle) {
                 assertEquals("snapshotFlow emitted zero duplicate scroll events", countBeforeIdle, afterScrollEvents.size)
             }

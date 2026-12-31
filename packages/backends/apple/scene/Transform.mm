@@ -1,6 +1,7 @@
 // `nv.transform` on UIKit / AppKit views: the node's paint matrix (`nv::host::Transform2D`)
 // becomes its layer's `transform`, expressed around the layer's anchor point, while the view's
 // frame stays its untransformed layout box.
+#import <nv/apple/host_scroll.h>
 #import <nv/apple/support.h>
 #import "LayerStyle.h"
 
@@ -153,6 +154,8 @@ NvPlatformView *sublayer_transform_host(NvPlatformView *view) {
 
 bool set_view_frame(NvPlatformView *view, CGRect frame) {
   if (view == nil || CGRectEqualToRect(untransformed_frame(view), frame)) return false;
+  // The system pulls a scroll view that grew at its end back to its new end.
+  const HostScroll by_host;
 #if TARGET_OS_OSX
   // `NSView.frame` ignores the layer transform (the owned subclass re-applies the node's matrix
   // when AppKit rewrites it from the new geometry).

@@ -45,7 +45,7 @@ open class LocalFrameHost : FrameHost {
 
     override fun pressHit(x: Float, y: Float): Long = FrameHost.PRESS_HIT_UNKNOWN
 
-    override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
+    override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = NvRuntimeAbi.STATUS_OK
 
     override fun send(writer: FrameHost.EventWriter): Int {
         val ring = encodeRing(writer)

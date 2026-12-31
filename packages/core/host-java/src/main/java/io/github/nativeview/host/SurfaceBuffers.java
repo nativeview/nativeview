@@ -32,7 +32,7 @@ final class SurfaceBuffers {
     private boolean hasLastTick;
     private EventRingWriter ring;
     private int[] deferredScrollIds = new int[4];
-    private float[] deferredScrollDeltas = new float[8];
+    private float[] deferredScrollPlaces = new float[8];
     private int deferredScrolls;
 
     SurfaceBuffers(int surfaceId) {
@@ -182,21 +182,30 @@ final class SurfaceBuffers {
         return st;
     }
 
-    int scrollBy(long handle, boolean inFrame, int nodeId, float dx, float dy) {
-        if (!inFrame) return NativeRuntime.scrollBy(handle, nodeId, dx, dy, scrollOut);
-        if (deferredScrolls == deferredScrollIds.length) {
-            deferredScrollIds = Arrays.copyOf(deferredScrollIds, deferredScrolls * 2);
-            deferredScrollDeltas = Arrays.copyOf(deferredScrollDeltas, deferredScrolls * 4);
+    /** Moves the runtime's {@code nodeId} to {@code (x, y)}, right after the frame if there is one: its last place counts. */
+    int scrollTo(long handle, boolean inFrame, int nodeId, float x, float y) {
+        if (!inFrame) return scrollTo(handle, nodeId, x, y);
+        int at = 0;
+        while (at < deferredScrolls && deferredScrollIds[at] != nodeId) at++;
+        if (at == deferredScrollIds.length) {
+            deferredScrollIds = Arrays.copyOf(deferredScrollIds, at * 2);
+            deferredScrollPlaces = Arrays.copyOf(deferredScrollPlaces, at * 4);
         }
-        deferredScrollIds[deferredScrolls] = nodeId;
-        deferredScrollDeltas[deferredScrolls * 2] = dx; deferredScrollDeltas[deferredScrolls * 2 + 1] = dy;
-        deferredScrolls++;
+        deferredScrollIds[at] = nodeId;
+        deferredScrollPlaces[at * 2] = x; deferredScrollPlaces[at * 2 + 1] = y;
+        deferredScrolls = Math.max(deferredScrolls, at + 1);
         return NvRuntimeAbi.STATUS_OK;
+    }
+
+    private int scrollTo(long handle, int nodeId, float x, float y) {
+        final int status = NativeRuntime.scrollBy(handle, nodeId, 0f, 0f, scrollOut);
+        if (status != NvRuntimeAbi.STATUS_OK) return status;
+        return NativeRuntime.scrollBy(handle, nodeId, x - scrollOut[0], y - scrollOut[1], scrollOut);
     }
 
     boolean replayDeferredScrolls(long handle) {
         final boolean scrolled = deferredScrolls > 0;
-        for (int i = 0; i < deferredScrolls; i++) NativeRuntime.scrollBy(handle, deferredScrollIds[i], deferredScrollDeltas[i * 2], deferredScrollDeltas[i * 2 + 1], scrollOut);
+        for (int i = 0; i < deferredScrolls; i++) scrollTo(handle, deferredScrollIds[i], deferredScrollPlaces[i * 2], deferredScrollPlaces[i * 2 + 1]);
         deferredScrolls = 0;
         return scrolled;
     }

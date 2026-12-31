@@ -38,8 +38,8 @@ public interface FrameHost extends EventSink {
      */
     long pressHit(float x, float y);
 
-    /** Syncs the runtime scroll offset of {@code nodeId} after a native scroll; a {@code STATUS_*} code. */
-    int scrollBy(int nodeId, float dx, float dy);
+    /** Tells the runtime that a native scroll has brought {@code nodeId} to {@code (x, y)}; a {@code STATUS_*} code. */
+    int scrollTo(int nodeId, float x, float y);
 
     /** {@code true} when {@link #sendEx} runs core raw-pointer resolution (native runtime). */
     default boolean handlesRawPointer() {

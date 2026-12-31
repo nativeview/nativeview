@@ -262,6 +262,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     /** Only what changed since the previous frame. */
     private void applyDelta(SceneReader s, FrameHost surface, boolean schemeChanged) {
         for (int k = 0; k < s.removedCount() && !prealloc.isClosed(); k++) drop(s.removedId(k));
+        if (schemeChanged) NvBoxViews.recolorPressRipples(nodes.values());
         relinkCount = 0;
         for (int d = 0; d < s.dirtyCount() && !prealloc.isClosed(); d++) {
             final int i = s.dirtyIndex(d);

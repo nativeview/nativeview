@@ -582,6 +582,18 @@ int main() {
       vt2.bind(*vs2);
       CHECK(effective_visibility_hidden(*vs2, vt2.visual, 4u));
     }
+
+    // `display: none` takes everything inside with it, whatever that says about itself.
+    for (uint32_t i = 1u; i <= 9u; ++i) CHECK(vs2.has_value() && !is_subtree_display_none(*vs2, i));
+    vf.facts.box_kinds[2u] = NV_BOX_KIND_NONE;
+    const NvSceneView vv3 = vf.view();
+    const auto vs3 = SceneReader::open(&vv3);
+    CHECK(vs3.has_value());
+    if (vs3.has_value()) {
+      for (const uint32_t i : {2u, 3u, 4u, 5u, 6u}) CHECK(is_subtree_display_none(*vs3, i));
+      for (const uint32_t i : {1u, 7u, 8u, 9u}) CHECK(!is_subtree_display_none(*vs3, i));
+      CHECK(!is_subtree_display_none(*vs3, 99u));  // no such node
+    }
   }
 
   if (g_failures != 0) {

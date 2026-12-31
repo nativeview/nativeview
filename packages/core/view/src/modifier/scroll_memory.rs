@@ -32,8 +32,8 @@ pub trait ScrollPlace: 'static {
         false
     }
 
-    /// Whether a part of the list is empty, for example because its items still load. A place that is too far away may be
-    /// there later.
+    /// Whether a part of the list is empty, for example because its items still load. Then the list goes as near to the place
+    /// as it can, and on when there is more, until people scroll it.
     fn is_loading(&self) -> bool {
         false
     }
@@ -50,13 +50,13 @@ pub(crate) type Seek = Rc<dyn Fn(Option<(f32, f32)>)>;
 struct LiveContainer {
     id: u64,
     container: u64,
-    /// Where it is, or goes to. `None` as long as nobody knows.
+    /// Where it is. `None` as long as nobody knows.
     place: Option<(f32, f32)>,
+    /// Where it goes to, until it has said that it is there.
+    target: Option<(f32, f32)>,
     /// It says itself where it is, as soon as it knows.
     has_word: bool,
     seek: Seek,
-    /// It has not said yet that it is at `place`.
-    is_on_its_way: bool,
 }
 
 /// A way back that a list has not gone yet.
@@ -98,7 +98,7 @@ impl ScrollMemory {
     pub fn capture(&self) -> Vec<ScrollPosition> {
         let inner = self.0.borrow();
         let live = inner.live.iter().filter_map(|c| {
-            let (x, y) = c.place?;
+            let (x, y) = c.target.or(c.place)?;
             Some(ScrollPosition { container: c.container, x, y })
         });
         live.chain(inner.awaited.iter().copied()).collect()
@@ -112,13 +112,16 @@ impl ScrollMemory {
             let mut inner = self.0.borrow_mut();
             for live in &mut inner.live {
                 let wanted = positions.iter().find(|p| p.container == live.container).map(|p| (p.x, p.y));
-                let is_right = if wanted.is_some() { wanted == live.place } else { !live.is_on_its_way };
+                let is_right = match wanted {
+                    Some(_) => wanted == live.target.or(live.place),
+                    None => live.target.is_none(),
+                };
                 if is_right {
                     continue;
                 }
-                live.is_on_its_way = wanted.is_some();
-                if wanted.is_some() || live.has_word {
-                    live.place = wanted;
+                live.target = wanted.filter(|_| wanted != live.place);
+                if wanted.is_none() && live.has_word {
+                    live.place = None;
                 }
                 seeks.push((Rc::clone(&live.seek), wanted));
             }
@@ -149,7 +152,7 @@ impl ScrollMemory {
             })
         };
         let entered = memory.map(|memory| {
-            let (id, awaited) = memory.enter(container, None, seek);
+            let (id, awaited) = memory.enter(container, None, None, seek);
             let gone = memory.clone();
             on_cleanup(move || gone.leave(id));
             (memory, id, awaited)
@@ -163,7 +166,7 @@ impl ScrollMemory {
                 && x.is_finite()
                 && y.is_finite()
             {
-                memory.moved(*id, (x as f32, y as f32));
+                memory.moved(*id, (x as f32, y as f32), true);
             }
         };
 
@@ -208,10 +211,13 @@ impl ScrollMemory {
                 return;
             };
             let is_there = tx <= lim_x && ty <= lim_y;
+            let is_at_same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() <= 0.5 && (a.1 - b.1).abs() <= 0.5;
+            // A list that sticks to its end goes there with every item that comes.
+            let is_carried = last_lim.is_some_and(|end| is_at_same(origin, end)) && is_at_same(now, (lim_x, lim_y));
             // Dataset shrinks on a same-view route switch can clamp `now` down to `lim`
             // before the new route's items load; treat clamping as non-user movement.
-            let expected = (origin.0.min(lim_x), origin.1.min(lim_y));
-            let moved_by_user = (now.0 - expected.0).abs() > 0.5 || (now.1 - expected.1).abs() > 0.5;
+            let expected = if is_carried { now } else { (origin.0.min(lim_x), origin.1.min(lim_y)) };
+            let moved_by_user = !is_at_same(now, expected);
             let at_target = (now.0 - tx).abs() <= 0.5 && (now.1 - ty).abs() <= 0.5;
             let limit_just_crossed = is_there && last_lim.is_some_and(|(px, py)| px < tx || py < ty);
             if moved_by_user && !(at_target && limit_just_crossed) {
@@ -223,19 +229,29 @@ impl ScrollMemory {
                 pending.set(None);
                 untrack(|| list.seek(tx, ty));
             } else {
-                if expected != origin {
-                    pending.set(Some(Return { origin: Some(expected), ..wanted }));
+                let is_loading = untrack(|| list.is_loading());
+                let near = if is_loading { (tx.min(lim_x), ty.min(lim_y)) } else { expected };
+                if near != origin {
+                    pending.set(Some(Return { origin: Some(near), ..wanted }));
                 }
-                if !untrack(|| list.is_loading()) {
+                if !is_loading {
                     settle.start();
+                } else if !is_at_same(now, near) {
+                    untrack(|| list.seek(near.0, near.1));
                 }
             }
         });
     }
 
-    /// Adds a container at `place`, or without one if it says where it is itself, as soon as it knows. Returns its number
-    /// and the offset that it was waited for with.
-    pub(crate) fn enter(&self, container: u64, place: Option<(f32, f32)>, seek: Seek) -> (u64, Option<(f32, f32)>) {
+    /// Adds a container that is at `place` and goes to `target` by itself. One without a place says where it is as soon as it
+    /// knows. Returns its number and the offset that it was waited for with, which comes before `target`.
+    pub(crate) fn enter(
+        &self,
+        container: u64,
+        place: Option<(f32, f32)>,
+        target: Option<(f32, f32)>,
+        seek: Seek,
+    ) -> (u64, Option<(f32, f32)>) {
         let mut inner = self.0.borrow_mut();
         // The one before may still be there while the next one is built.
         let before = inner.live.iter().position(|c| c.container == container).map(|at| inner.live.swap_remove(at));
@@ -244,20 +260,21 @@ impl ScrollMemory {
                 let position = inner.awaited.swap_remove(at);
                 Some((position.x, position.y))
             }
-            None => before.filter(|c| c.is_on_its_way).and_then(|c| c.place),
+            None => before.and_then(|c| c.target),
         };
         inner.last_id += 1;
         let id = inner.last_id;
-        let (has_word, is_on_its_way) = (place.is_none(), awaited.is_some());
-        inner.live.push(LiveContainer { id, container, place: awaited.or(place), has_word, seek, is_on_its_way });
+        let target = awaited.or(target).filter(|target| Some(*target) != place);
+        inner.live.push(LiveContainer { id, container, place, target, has_word: place.is_none(), seek });
         (id, awaited)
     }
 
-    /// Notes that a container is there now: it is back, or the user scrolled it.
-    pub(crate) fn moved(&self, id: u64, place: (f32, f32)) {
+    /// Notes where a container is. If that `is_final`, it is back, or people scrolled it. If not, it still waits for the
+    /// content that it needs to go on.
+    pub(crate) fn moved(&self, id: u64, place: (f32, f32), is_final: bool) {
         if let Some(live) = self.0.borrow_mut().live.iter_mut().find(|c| c.id == id) {
             live.place = Some(place);
-            live.is_on_its_way = false;
+            live.target = live.target.filter(|_| !is_final);
         }
     }
 
@@ -266,7 +283,7 @@ impl ScrollMemory {
         let mut inner = self.0.borrow_mut();
         let Some(at) = inner.live.iter().position(|c| c.id == id) else { return };
         let gone = inner.live.swap_remove(at);
-        if let (true, Some((x, y))) = (gone.is_on_its_way, gone.place) {
+        if let Some((x, y)) = gone.target {
             inner.awaited.push(ScrollPosition { container: gone.container, x, y });
         }
     }
@@ -286,17 +303,49 @@ mod tests {
         let memory = ScrollMemory::new();
         let wanted = ScrollPosition { container: 7, x: 0.0, y: 40.0 };
         memory.restore(&[wanted]);
-        let (first, place) = memory.enter(7, None, nothing());
+        let (first, place) = memory.enter(7, None, None, nothing());
         assert_eq!(place, Some((0.0, 40.0)));
-        let (second, place) = memory.enter(7, None, nothing());
+        let (second, place) = memory.enter(7, None, None, nothing());
         assert_eq!(place, Some((0.0, 40.0)), "the first one was not there yet");
         memory.leave(first);
-        memory.moved(first, (0.0, 1.0));
+        memory.moved(first, (0.0, 1.0), true);
         assert_eq!(memory.capture(), [wanted]);
-        memory.moved(second, (0.0, 90.0));
+        memory.moved(second, (0.0, 20.0), false);
+        assert_eq!(memory.capture(), [wanted], "it waits for the rest");
+        memory.moved(second, (0.0, 90.0), true);
         assert_eq!(memory.capture(), [ScrollPosition { y: 90.0, ..wanted }]);
         // This one was there, so the next one starts where it wants to.
-        assert_eq!(memory.enter(7, Some((0.0, 5.0)), nothing()).1, None);
+        assert_eq!(memory.enter(7, Some((0.0, 0.0)), Some((0.0, 5.0)), nothing()).1, None);
         assert_eq!(memory.capture(), [ScrollPosition { y: 5.0, ..wanted }]);
+    }
+
+    /// What a container was asked for, and what it does when another entry of the history comes.
+    #[test]
+    fn a_container_goes_only_where_it_is_not() {
+        let memory = ScrollMemory::new();
+        let asked = Rc::new(RefCell::new(Vec::<Option<(f32, f32)>>::new()));
+        let log = Rc::clone(&asked);
+        let start = Some((0.0, 0.0));
+        let (id, _) = memory.enter(7, start, None, Rc::new(move |place| log.borrow_mut().push(place)));
+        let at = |y: f32| [ScrollPosition { container: 7, x: 0.0, y }];
+        let went = || std::mem::take(&mut *asked.borrow_mut());
+        memory.restore(&[]);
+        memory.restore(&at(0.0));
+        assert_eq!(went(), [], "it is there");
+        memory.restore(&at(800.0));
+        memory.restore(&at(800.0));
+        assert_eq!(went(), [Some((0.0, 800.0))], "it is on its way there");
+        // An entry without a place stays where the container has come to.
+        memory.moved(id, (0.0, 100.0), false);
+        memory.restore(&[]);
+        assert_eq!((went(), memory.capture()), (vec![None], at(100.0).to_vec()));
+        // Back again, although it was asked for the same before.
+        memory.restore(&at(800.0));
+        assert_eq!((went(), memory.capture()), (vec![Some((0.0, 800.0))], at(800.0).to_vec()));
+        // The way to one place ends where it is now, which it has nothing to say about.
+        memory.restore(&at(100.0));
+        assert_eq!((went(), memory.capture()), (vec![Some((0.0, 100.0))], at(100.0).to_vec()));
+        memory.leave(id);
+        assert_eq!(memory.capture(), [], "it was there");
     }
 }

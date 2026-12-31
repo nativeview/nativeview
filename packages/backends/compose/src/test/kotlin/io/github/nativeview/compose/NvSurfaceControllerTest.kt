@@ -157,8 +157,8 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         return 0
     }
 
-    override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int {
-        scrolls.add(Triple(nodeId, dxDp, dyDp))
+    override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int {
+        scrolls.add(Triple(nodeId, xDp, yDp))
         return NvRuntimeAbi.STATUS_OK
     }
 
@@ -372,8 +372,8 @@ class NvSurfaceControllerTest {
         c.sendTableEventText(testTable, testEventB, 0x1000003, "done")
         c.focusChanged(0x1000003, true)
         c.focusChanged(0x1000003, false)
-        c.scrolled(0x1000004, 0f, 12f, 0f, 30f, 100f, 300f)
-        c.scrolled(0xFF000005.toInt(), 0f, 1f, 0f, 1f, 100f, 300f)
+        c.scrolled(0x1000004, 0f, 30f, 100f, 300f)
+        c.scrolled(0xFF000005.toInt(), 0f, 1f, 100f, 300f)
         assertEquals(1, host.rings[0].count())
         assertTrue(host.rings[0].isEvent(NvAbi.TABLE_INTERACTION, NvAbi.INTERACTION_EVENT_PRESS))
         assertEquals(0x1000002, host.rings[0].node(0))
@@ -397,7 +397,7 @@ class NvSurfaceControllerTest {
             List(4) { host.rings[5].payloadF32(0, it) },
         )
         assertEquals(
-            listOf(Triple(0x1000004, 0f, 12f), Triple(0xFF000005.toInt(), 0f, 1f)), host.scrolls,
+            listOf(Triple(0x1000004, 0f, 30f), Triple(0xFF000005.toInt(), 0f, 1f)), host.scrolls,
             "native scroll syncs runtime offsets with exact raw u32 ids (no float truncation)",
         )
     }

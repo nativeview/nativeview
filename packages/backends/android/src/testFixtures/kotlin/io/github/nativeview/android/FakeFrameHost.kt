@@ -18,7 +18,7 @@ class FakeFrameHost : FrameHost {
     val resourceCalls = ArrayList<Int>()
     /** What [readScene] reads: the scene on the screen. */
     var scene: TestScene? = null
-    /** Where the runtime has every container that [scrollBy] moved. */
+    /** Where the runtime has every container that told its place with [scrollTo]. */
     val offsets = HashMap<Int, Pair<Float, Float>>()
     private var kind = Key64.ZERO
     var synchronous = false
@@ -44,9 +44,8 @@ class FakeFrameHost : FrameHost {
 
     override fun dispatchesSynchronously(): Boolean = synchronous
 
-    override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int {
-        val (x, y) = offsets[nodeId] ?: (0f to 0f)
-        offsets[nodeId] = x + dx to y + dy
+    override fun scrollTo(nodeId: Int, x: Float, y: Float): Int {
+        offsets[nodeId] = x to y
         return 0
     }
 

@@ -536,6 +536,11 @@ impl VirtualGrid2DController {
         self.engine.try_with(|eng| eng.user_state).unwrap_or(UserScrollState::Idle)
     }
 
+    /// Whether people scroll the grid right now, with a finger or without.
+    pub(crate) fn is_scrolling(self) -> bool {
+        self.engine.try_with(|eng| eng.scrolling || eng.user_state != UserScrollState::Idle).unwrap_or(false)
+    }
+
     /// Advances idle TTL expiration for speculative `ScrollEvent::Prepare` windows.
     pub fn tick(self, now_ms: u64) {
         self.engine.with_mut(|eng| eng.tick(self.signals, now_ms));

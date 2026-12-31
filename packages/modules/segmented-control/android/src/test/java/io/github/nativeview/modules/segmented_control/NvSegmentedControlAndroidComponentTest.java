@@ -94,7 +94,7 @@ public final class NvSegmentedControlAndroidComponentTest {
         }
 
         @Override
-        public int scrollBy(int nodeId, float dx, float dy) {
+        public int scrollTo(int nodeId, float x, float y) {
             return 0;
         }
 

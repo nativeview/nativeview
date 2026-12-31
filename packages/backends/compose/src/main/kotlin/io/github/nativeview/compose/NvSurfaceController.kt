@@ -501,8 +501,8 @@ class NvSurfaceController(
         return dispatchCustom(name, scratchWriter.toByteArray(), nodeId)
     }
 
-    /** Native scroll moved by `(dx, dy)` to `(x, y)`: syncs runtime hit testing and tells the app. */
-    fun scrolled(nodeId: Int, dxDp: Float, dyDp: Float, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float) { sticky.onScroll(nodeId, xDp, yDp); host.scrollBy(nodeId, dxDp, dyDp); host.send { it.scroll(nodeId, now(), xDp, yDp, contentWDp, contentHDp) } }
+    /** A native scroll is at `(x, y)`: syncs runtime hit testing and tells the app. */
+    fun scrolled(nodeId: Int, xDp: Float, yDp: Float, contentWDp: Float, contentHDp: Float) { sticky.onScroll(nodeId, xDp, yDp); host.scrollTo(nodeId, xDp, yDp); host.send { it.scroll(nodeId, now(), xDp, yDp, contentWDp, contentHDp) } }
 
     /** What scroll container [node] snaps to now (`null` without a snap axis), for when a gesture ends. */
     internal fun snapConfig(node: NvNode): ScrollSnap.Config? =

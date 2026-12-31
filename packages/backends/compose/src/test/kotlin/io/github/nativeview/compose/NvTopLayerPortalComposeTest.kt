@@ -450,7 +450,7 @@ class NvTopLayerPortalComposeTest {
                 sent.add(w.buffer().array().copyOf(w.length()))
                 return NvRuntimeAbi.STATUS_OK
             }
-            override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int = NvRuntimeAbi.STATUS_OK
+            override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int = NvRuntimeAbi.STATUS_OK
             override fun pressHit(xDp: Float, yDp: Float): Long = hit()
             override fun focusTraverse(
                 currentNodeId: Int, direction: Int, flags: Int, outTarget: IntArray, outFlags: IntArray,

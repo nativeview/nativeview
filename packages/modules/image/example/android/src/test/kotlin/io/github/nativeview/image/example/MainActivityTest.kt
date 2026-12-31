@@ -3,8 +3,8 @@ package io.github.nativeview.image.example
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.GradientDrawable
 import android.view.View
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -21,6 +21,9 @@ import org.robolectric.annotation.GraphicsMode
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MainActivityTest {
+    /** The corners that the view is clipped to. */
+    private fun outlineRadius(view: View): Float = Outline().also { view.outlineProvider.getOutline(view, it) }.radius
+
     private fun renderPrimary(activity: MainActivity): Bitmap {
         val iv = checkNotNull(activity.stageHost.primaryImageView())
         val w = iv.layoutParams?.width?.takeIf { it > 0 } ?: 180
@@ -147,13 +150,11 @@ class MainActivityTest {
         assertEquals("Rounded: On", activity.roundedButton.text.toString())
         val ivRounded = checkNotNull(activity.stageHost.primaryImageView())
         assertTrue("rounded image enables clipToOutline", ivRounded.clipToOutline)
-        val roundedBg = ivRounded.background as? GradientDrawable
-        assertNotNull("rounded image installs GradientDrawable outline", roundedBg)
-        assertEquals(18f * activity.stageHost.density, roundedBg!!.cornerRadius, 0.01f)
+        assertEquals(18f * activity.stageHost.density, outlineRadius(ivRounded), 0.01f)
         activity.roundedButton.performClick()
         assertFalse(activity.config.rounded)
         assertFalse("clearing rounded disables clipToOutline", ivRounded.clipToOutline)
-        assertEquals(0f, (ivRounded.background as GradientDrawable).cornerRadius, 0.01f)
+        assertEquals(0f, outlineRadius(ivRounded), 0.01f)
 
         // 6. Sampling Nearest vs Linear on upscaled 8x8 PixelSprite toggles BitmapDrawable filter flag and rendered pixels.
         activity.updateConfig(

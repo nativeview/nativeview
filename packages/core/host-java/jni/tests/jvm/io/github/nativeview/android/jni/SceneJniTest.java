@@ -758,7 +758,7 @@ public final class SceneJniTest {
         surface.setFrameConsumer((s, sf) -> {
             seen[0] = s;
             statuses[0] = sf.send(r -> r.focus(fx.id("input"), 2L));
-            statuses[1] = sf.scrollBy(fx.id("scroll"), 0f, 10f);
+            statuses[1] = sf.scrollTo(fx.id("scroll"), 0f, 10f) + sf.scrollTo(fx.id("scroll"), 0f, 25f);
             statuses[2] = sf.pressHit(1f, 1f);
             try {
                 sf.setViewport(10f, 10f, 1f);
@@ -773,6 +773,14 @@ public final class SceneJniTest {
         c.that(statuses[2] == io.github.nativeview.host.FrameHost.PRESS_HIT_UNKNOWN, "in-frame press hit is unknown, not 'nothing hit'");
         c.that(threw[0], "structural call inside onFrame throws");
         c.eq(seen[0].nodeCapacity(), 0, "reader detached after the frame");
+        final float[] at = new float[2];
+        c.eq(NativeRuntime.scrollBy(surface.handle(), fx.id("scroll"), 0f, 0f, at), 0, "query the offset");
+        c.eq(Math.round(at[1]), 25, "the last place told inside a frame counts");
+        surface.setFrameConsumer(null);
+        c.eq(surface.scrollTo(fx.id("scroll"), 0f, 12f) + surface.scrollTo(fx.id("scroll"), 0f, 12f), 0, "told twice");
+        c.eq(NativeRuntime.scrollBy(surface.handle(), fx.id("scroll"), 0f, 0f, at), 0, "query the offset again");
+        c.eq(Math.round(at[1]), 12, "a place that is told twice is the same place");
+        c.eq(surface.scrollTo(fx.id("title"), 0f, 10f), NvRuntimeAbi.STATUS_NOT_FOUND, "non-scroll node");
         c.throwsAny(() -> seen[0].x(1), "detached reader refuses reads");
         final RuntimeSurface closing = new RuntimeSurface(10, 100f, 100f, 1f, Runnable::run);
         final ByteBuffer f1 = fx.frame("showcase_1.nv02");

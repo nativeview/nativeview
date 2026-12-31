@@ -70,7 +70,7 @@ class NvSurfaceInstrumentedTest {
     private class RecordingRuntimeHost(var builder: PackedSceneBuilder) : NvRuntimeHost {
         private var listener: ((SceneReader, NvResourceLookup) -> Unit)? = null
         val rings = ArrayList<EventRingReader>()
-        val scrollDeltas = ArrayList<Triple<Int, Float, Float>>()
+        val scrolls = ArrayList<Triple<Int, Float, Float>>()
         val topLayerPresses = ArrayList<Pair<Float, Float>>()
         var measurer: NativeRuntime.TextMeasurer? = null
         var nextFrame = 1L
@@ -109,8 +109,8 @@ class NvSurfaceInstrumentedTest {
             return if (tabTarget == 0) NvRuntimeAbi.STATUS_UNSUPPORTED else NvRuntimeAbi.STATUS_OK
         }
 
-        override fun scrollBy(nodeId: Int, dxDp: Float, dyDp: Float): Int {
-            scrollDeltas.add(Triple(nodeId, dxDp, dyDp))
+        override fun scrollTo(nodeId: Int, xDp: Float, yDp: Float): Int {
+            scrolls.add(Triple(nodeId, xDp, yDp))
             return 0
         }
 
@@ -313,10 +313,10 @@ class NvSurfaceInstrumentedTest {
         val initialShift = scrollBoxBounds.top.value - scrollChildBounds.top.value
         assertTrue("expected initial scroll offset ~24dp, got $initialShift", abs(initialShift - 24f) <= 2f)
 
-        // Swipe up on the live Compose scroll container -> dispatches scroll delta + SCROLL event.
+        // Swipe up on the live Compose scroll container -> tells its place + SCROLL event.
         compose.onNodeWithTag("scroll-box").performTouchInput { swipeUp() }
         compose.waitForIdle()
-        assertTrue("expected live scrollBy delta", host.scrollDeltas.any { it.first == b1.nodeId(2) && it.third > 0f })
+        assertTrue("the runtime is told where it is", host.scrolls.any { it.first == b1.nodeId(2) && it.third > 24f })
 
         // Open top-layer modal overlay -> verifies hoisted display, inert background, scrim light-dismiss & Back close.
         val b2 = PackedSceneBuilder(10, 2L, 1)

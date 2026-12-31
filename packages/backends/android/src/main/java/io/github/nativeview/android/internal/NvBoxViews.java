@@ -273,6 +273,11 @@ public final class NvBoxViews {
         }
     }
 
+    /** The system has other colors now. That changes the ripple of every box, also of one that the frame does not mention. */
+    public static void recolorPressRipples(Iterable<NvViewNode> nodes) {
+        for (final NvViewNode n : nodes) if (n.style.hasRipple) ensurePressRipple(n.view, n.style);
+    }
+
     /** Attaches or updates a reused foreground {@link NvPressRipple} clipped to uniform {@code radiusPx} (RN #58945). */
     public static void syncPressRipple(View view, NvViewStyle.ViewState st, float radiusPx) {
         final float r = Float.isFinite(radiusPx) && radiusPx > 0f ? radiusPx : 0f;

@@ -194,7 +194,7 @@ internal class FakeSurfaceBackend : SurfaceBackend {
     override fun lastError(): String = error
     override fun runtimeSurface(): RuntimeSurface? = null
     override fun dispatchesSynchronously(): Boolean = !paired
-    override fun scrollBy(nodeId: Int, dx: Float, dy: Float): Int = NvRuntimeAbi.STATUS_OK
+    override fun scrollTo(nodeId: Int, x: Float, y: Float): Int = NvRuntimeAbi.STATUS_OK
     override fun pressHit(x: Float, y: Float): Long = Integer.toUnsignedLong(nextScene?.hitTest(x, y) ?: 0)
     override fun <T : Any?> readScene(read: Function<SceneReader, T>): T? = if (inFrame) null else nextScene?.let { read.apply(it.reader()) }
     override fun focusTraverse(

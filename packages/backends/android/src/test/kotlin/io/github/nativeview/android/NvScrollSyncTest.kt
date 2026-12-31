@@ -6,6 +6,7 @@ import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
@@ -194,6 +195,129 @@ class NvScrollSyncTest : RendererTestBase() {
             assertEquals(0f to view.scrollY.toFloat(), host.offsets[id])
             renderer.apply(scene(3L, 3000f).scroll(2, 0f, 0f).also { it.dirty = intArrayOf(2, 3) }.reader(), host)
         }
+    }
+
+    /** Android moves a view to the end of its content by itself. The runtime was there before, and has told the app. */
+    @Test
+    fun aViewThatIsPulledBackToItsEndTellsNobody() {
+        val vertical = NvTables.Values.ScrollAxes.VERTICAL
+        val horizontal = NvTables.Values.ScrollAxes.HORIZONTAL
+        for (axes in listOf(vertical, horizontal)) for ((length, room) in listOf(500f to 200f, 500f to 240f, 2000f to 1700f, 100f to 240f)) {
+            fun scene(frame: Long, length: Float, room: Float) = TestScene(capacity = 6, frameId = frame).also {
+                if (axes == vertical) it.node(2, 1, 0f, 0f, 200f, room).node(3, 2, 0f, 0f, 200f, length)
+                else it.node(2, 1, 0f, 0f, room, 200f).node(3, 2, 0f, 0f, length, 200f)
+                it.set(it.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, axes)
+            }
+            fun TestScene.at(offset: Float) = if (axes == vertical) scroll(2, 0f, offset) else scroll(2, offset, 0f)
+            fun lay(view: View, room: Float) = if (axes == vertical) layout(view, 200, room.toInt()) else layout(view, room.toInt(), 200)
+            val s = scene(1L, 2000f, 200f)
+            apply(s)
+            val view = view(s, 2)
+            lay(view, 200f)
+            if (axes == vertical) view.scrollTo(0, 700) else view.scrollTo(700, 0)
+            host.offsets.clear()
+            host.rings.clear()
+            // The runtime is at the new end already.
+            val end = minOf(700f, maxOf(0f, length - room))
+            apply(scene(2L, length, room).at(end).also { it.dirty = intArrayOf(2, 3) })
+            lay(view, room)
+            val what = "axes $axes, $length in $room"
+            assertEquals(what, end.toInt(), view.scrollX + view.scrollY)
+            assertEquals(what, emptyMap<Int, Pair<Float, Float>>(), host.offsets)
+            assertEquals(what, emptyList<Any>(), host.scrolls())
+            // And people go on from there.
+            view.scrollTo(0, 0)
+            assertEquals(what, if (end > 0f) 1 else 0, host.scrolls().size)
+            renderer.clear()
+        }
+    }
+
+    /** The runtime cut a step off, because its content was still shorter. The next step puts that right. */
+    @Test
+    fun aStepThatTheRuntimeDidNotTakeIsMadeUpByTheNextOne() {
+        val s = TestScene(capacity = 12, frameId = 1L)
+            .node(2, 1, 0f, 0f, 200f, 100f).node(3, 2, 0f, 0f, 200f, 3000f)
+            .node(4, 1, 0f, 100f, 200f, 100f).node(5, 4, 0f, 100f, 3000f, 100f)
+        val scroll = s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS)
+        s.set(scroll, 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        s.set(scroll, 4, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.HORIZONTAL)
+        apply(s)
+        val down = view(s, 2)
+        val across = view(s, 4)
+        for (view in listOf(down, across)) {
+            layout(view, 200, 100)
+            val id = s.id(if (view === down) 2 else 4)
+            fun go(to: Int) = if (view === down) view.scrollTo(0, to) else view.scrollTo(to, 0)
+            fun at(offset: Float) = if (view === down) 0f to offset else offset to 0f
+            go(150)
+            assertEquals(at(150f), host.offsets[id])
+            host.offsets[id] = at(40f)
+            go(180)
+            assertEquals(at(180f), host.offsets[id])
+        }
+    }
+
+    /** A frame that asks for another place is on the screen after the next layout. What Android does in between is no step. */
+    @Test
+    fun aPlaceThatTheAppAskedForIsNotLostInTheLayoutBeforeIt() {
+        fun scene(frame: Long, length: Float, room: Float) = TestScene(capacity = 6, frameId = frame)
+            .node(2, 1, 0f, 0f, 200f, room).node(3, 2, 0f, 0f, 200f, length)
+            .also { it.set(it.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL) }
+        val s = scene(1L, 2000f, 200f)
+        apply(s)
+        val view = view(s, 2) as ScrollView
+        layout(view, 200, 200)
+        view.scrollTo(0, 900)
+        host.offsets.clear()
+        host.rings.clear()
+        apply(scene(2L, 1000f, 300f).scroll(2, 0f, 400f).also { it.dirty = intArrayOf(2, 3) })
+        layout(view, 200, 300)
+        assertEquals(400, view.scrollY)
+        assertEquals(emptyMap<Int, Pair<Float, Float>>(), host.offsets)
+        assertEquals(emptyList<Any>(), host.scrolls())
+    }
+
+    /** From right to left, an offset counts from the right end, also when the view gets wider. */
+    @Test
+    fun aViewFromRightToLeftTellsItsPlaceFromTheRight() {
+        fun scene(frame: Long, room: Float, at: Float) = TestScene(capacity = 6, frameId = frame)
+            .node(2, 1, 0f, 0f, room, 100f).node(3, 2, room - 2000f, 0f, 2000f, 100f).scroll(2, at, 0f)
+            .also {
+                it.set(it.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.HORIZONTAL)
+                it.set(it.table(NvTables.Layout.KEY, NvTables.Layout.WORDS), 2, NvTables.Layout.DIRECTION, NvTables.Values.Direction.RTL)
+                it.layoutDirection(2, NvRuntimeAbi.LAYOUT_DIR_RTL)
+            }
+        val s = scene(1L, 200f, 0f)
+        apply(s)
+        val view = view(s, 2) as HorizontalScrollView
+        layout(view, 200, 100)
+        assertEquals(1800, view.scrollX)
+        host.offsets.clear()
+        // The window grows. The view is at its start before and after that.
+        apply(scene(2L, 500f, 0f).also { it.dirty = intArrayOf(2, 3) })
+        layout(view, 500, 100)
+        assertEquals(1500, view.scrollX)
+        assertEquals(emptyMap<Int, Pair<Float, Float>>(), host.offsets)
+        view.scrollTo(1300, 0)
+        assertEquals(-200f to 0f, host.offsets[s.id(2)])
+        assertEquals(listOf(-200f to 0f), host.scrolls())
+    }
+
+    /** The keyboard comes, and Android scrolls so that the focused field stays in sight. That is a step like any other. */
+    @Test
+    fun aViewThatBringsTheFocusIntoSightTells() {
+        val s = TestScene(capacity = 6, frameId = 1L).node(2, 1, 0f, 0f, 200f, 400f).node(3, 2, 0f, 300f, 200f, 60f).node(4, 2, 0f, 1940f, 200f, 60f)
+        s.set(s.table(NvTables.Scroll.KEY, NvTables.Scroll.WORDS), 2, NvTables.Scroll.AXES, NvTables.Values.ScrollAxes.VERTICAL)
+        apply(s)
+        val view = view(s, 2) as ScrollView
+        layout(view, 200, 400)
+        val field = view(s, 3)
+        field.isFocusableInTouchMode = true
+        assertTrue(field.requestFocus())
+        host.offsets.clear()
+        layout(view, 200, 200)
+        assertTrue("${view.scrollY}", view.scrollY >= 160)
+        assertEquals(0f to view.scrollY.toFloat(), host.offsets[s.id(2)])
     }
 
     @Test

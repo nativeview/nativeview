@@ -83,7 +83,7 @@ final class NvScrollSync {
 
     /**
      * Runtime / app scroll positions (`scroll_offsets`, O(scrolled containers)): scroll-to and
-     * restore reach the views; a user scroll already synced through `scrollBy` is a no-op here.
+     * restore reach the views; a user scroll that the view has told is a no-op here.
      */
     void applyScrollOffsets(NvSceneRenderer r, SceneReader s) {
         for (int k = scrolled.size() - 1; k >= 0; k--) {
@@ -119,14 +119,12 @@ final class NvScrollSync {
         final float density = r.density();
         final boolean changed = NvViewStyle.scrollPositionDiffers(n, x, y, density);
         if (changed && NvBoxViews.isUserScrollActive(n.view) && n.hasUserScrollRange) {
-            // Rust echoes our own in-flight `surface.scrollBy` deltas asynchronously; never let a
-            // stale echo inside the active gesture range cancel `NvScrollSettleHelper` or abort an
-            // in-flight `smoothScrollTo` / `OverScroller` animation.
+            // Rust echoes the steps of our own scroll asynchronously; never let a stale echo inside
+            // the active gesture range cancel `NvScrollSettleHelper` or abort an in-flight
+            // `smoothScrollTo` / `OverScroller` animation.
             final float eps = 2.0f;
             if (x >= n.userScrollMinX - eps && x <= n.userScrollMaxX + eps
                     && y >= n.userScrollMinY - eps && y <= n.userScrollMaxY + eps) {
-                n.scrollX = x;
-                n.scrollY = y;
                 return;
             }
         }
@@ -193,27 +191,19 @@ final class NvScrollSync {
             NvSceneRenderer r, View scroller, NvViewNode node, FrameLayout content,
             View across, View down, FrameHost surface, boolean vertical) {
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
-            if (r.reconciling() || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
+            final float density = r.density();
+            // The renderer moves it, or does so at the end of this layout.
+            if (r.reconciling() || node.pendingScrollListener != null) return;
+            // The runtime has it there already. Android tells every step of an animation twice, and pulls a view back to its
+            // end when its content gets shorter or the view larger, which the runtime has done before.
+            if (!NvViewStyle.scrollPositionDiffers(node, node.scrollX, node.scrollY, density)) return;
             r.markNativeScrollClaimed();
             if (scroller instanceof NvBoxViews.ScrollSettleTarget) ((NvBoxViews.ScrollSettleTarget) scroller).notifyUserScrollChanged();
-            final float density = r.density();
-            final float cx = across != null ? NvViewStyle.nativeToCoreXDp(node, across, across.getScrollX(), density) : 0f;
-            final float cy = down != null ? down.getScrollY() / density : 0f;
+            final float cx = across != null ? NvViewStyle.nativeToCoreXDp(node, across, across.getScrollX(), density) : node.scrollX;
+            final float cy = down != null ? down.getScrollY() / density : node.scrollY;
+            node.scrolledTo(cx, cy);
             sticky.onScroll(r, node.id, cx, cy);
-            final float prevX = cx - (x - oldX) / density, prevY = cy - (y - oldY) / density;
-            if (!node.hasUserScrollRange) {
-                node.hasUserScrollRange = true;
-                node.userScrollMinX = Math.min(prevX, cx);
-                node.userScrollMaxX = Math.max(prevX, cx);
-                node.userScrollMinY = Math.min(prevY, cy);
-                node.userScrollMaxY = Math.max(prevY, cy);
-            } else {
-                node.userScrollMinX = Math.min(node.userScrollMinX, Math.min(prevX, cx));
-                node.userScrollMaxX = Math.max(node.userScrollMaxX, Math.max(prevX, cx));
-                node.userScrollMinY = Math.min(node.userScrollMinY, Math.min(prevY, cy));
-                node.userScrollMaxY = Math.max(node.userScrollMaxY, Math.max(prevY, cy));
-            }
-            surface.scrollBy(node.id, (x - oldX) / density, (y - oldY) / density);
+            surface.scrollTo(node.id, cx, cy);
             surface.send(ev -> ev.scroll(node.id, NvSceneRenderer.now(), cx, cy,
                     content.getWidth() / density, content.getHeight() / density));
         });
@@ -329,7 +319,7 @@ final class NvScrollSync {
         final float sx = snap.x, sy = snap.y;
         if (Math.abs(sx - cx) > 0.5f || Math.abs(sy - cy) > 0.5f) {
             r.quietly(() -> { n.scrollX = sx; n.scrollY = sy; showScroll(r, n); });
-            surface.scrollBy(n.id, sx - cx, sy - cy);
+            surface.scrollTo(n.id, sx, sy);
             surface.send(ev -> ev.scroll(n.id, NvSceneRenderer.now(), sx, sy, cw, ch));
         }
         final boolean activeSnap = n.scrollPaging || (cfg != null && snap.snapped());

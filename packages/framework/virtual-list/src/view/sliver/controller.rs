@@ -296,6 +296,11 @@ impl SliverController {
         self.engine.try_with(|eng| eng.user_state).unwrap_or(UserScrollState::Idle)
     }
 
+    /// Whether people scroll right now, with a finger or without.
+    pub(crate) fn is_scrolling(self) -> bool {
+        self.engine.try_with(|eng| eng.scrolling || eng.user_state != UserScrollState::Idle).unwrap_or(false)
+    }
+
     pub(crate) fn config(self) -> SliverControllerConfig {
         self.engine.with(|eng| eng.config)
     }
@@ -321,7 +326,10 @@ impl SliverController {
                 }
                 eng.specs.push(render);
             }
-            eng.sync(self.signals, false, false);
+            // The view is another one now, and starts at 0.
+            let is_somewhere = eng.scroll_px16.raw() > 0 || eng.req_seq != 0;
+            let is_shown_again = is_somewhere && eng.viewport_main_px16.raw() > 0;
+            eng.sync(self.signals, is_shown_again, false);
         });
     }
 

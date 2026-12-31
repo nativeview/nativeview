@@ -87,8 +87,9 @@ pub struct ScrollOffsets {
     pub(crate) step_snapped_scratch: Vec<NodeId>,
     /// Requests the content is still too small for (`Scroll::requested_scroll_held_seq`).
     pub(super) held: Vec<HeldRequest>,
-    /// Containers that a commit moved without being asked to. Whoever listens to them has not heard of it yet.
-    pub(crate) untold: Vec<NodeId>,
+    /// Containers that a commit moved to a place that nobody asked for just then. Whoever listens to them has not heard of
+    /// it yet.
+    pub(super) untold: Vec<NodeId>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
     /// top-layer geometry follows scrolling exactly once per frame.
     moved: bool,
@@ -165,6 +166,16 @@ impl ScrollOffsets {
         }
     }
 
+    /// Notes that a commit has moved `id`, and that whoever listens to it does not know.
+    pub(crate) fn tell(&mut self, id: NodeId) {
+        push_unique_node(&mut self.untold, id);
+    }
+
+    /// Forgets the request that `id` waits for content with: it was scrolled.
+    pub(super) fn let_go(&mut self, id: NodeId) {
+        self.held.retain(|h| h.node != id);
+    }
+
     /// Whether `id` still waits for the content that it needs to reach a requested offset.
     pub(crate) fn is_held(&self, id: NodeId) -> bool {
         self.held.iter().any(|h| h.node == id)
@@ -180,7 +191,8 @@ impl ScrollOffsets {
     #[inline]
     pub fn remove(&mut self, id: NodeId) {
         self.offsets.remove(&id);
-        self.held.retain(|h| h.node != id);
+        self.let_go(id);
+        self.untold.retain(|&n| n != id);
         self.remove_snapped(id);
         self.remove_maintain_node(id);
         if let Some(slot) = self.last_requested_seq.get_mut(id.index())
@@ -195,6 +207,7 @@ impl ScrollOffsets {
     pub fn clear(&mut self) {
         self.offsets.clear();
         self.held.clear();
+        self.untold.clear();
         self.last_requested_seq.fill(EMPTY_SEQ_SLOT);
         self.reconcile_scratch.clear();
         self.changed_scratch.clear();
@@ -243,6 +256,8 @@ pub(super) struct ScrollReconcileEntry {
     pub(super) anchor_dy: f32,
     pub(super) seq: u32,
     pub(super) explicit_seek: bool,
+    /// Whoever asked for this place just now knows that it is there.
+    pub(super) is_where_asked: bool,
     /// The request was not reached and is kept.
     pub(super) held: bool,
     pub(super) changed: bool,
@@ -467,6 +482,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let changed = had_overscroll
             || (prev.0 - clamped_x).abs() > 1e-4
             || (prev.1 - clamped_y).abs() > 1e-4;
+        if changed {
+            self.scroll.let_go(node_id);
+        }
         (clamped_x, clamped_y, changed)
     }
 

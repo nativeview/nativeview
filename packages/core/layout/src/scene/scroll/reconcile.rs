@@ -6,7 +6,7 @@ use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::Scroll;
 
-use crate::StoreLayoutEngine;
+use crate::{LayoutRect, StoreLayoutEngine};
 
 use super::super::LaidOutScene;
 use super::{EMPTY_SEQ_SLOT, HeldRequest, ScrollReconcileEntry};
@@ -60,7 +60,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
             for &id in &drop_ids {
-                self.scroll.offsets.remove(&id);
+                // It does not scroll any more, so it is at its start.
+                if self.scroll.offsets.remove(&id).is_some_and(|at| at != (0.0, 0.0)) && store.is_live(id) {
+                    self.scroll.tell(id);
+                }
                 self.scroll.remove_snapped(id);
                 self.scroll_physics.cancel_node(id);
                 if let Some(slot) = self.scroll.last_requested_seq.get_mut(id.index())
@@ -136,8 +139,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             );
             if entry.changed {
                 self.scroll.changed_scratch.push(entry.id);
-                if !entry.explicit_seek && !self.scroll.untold.contains(&entry.id) {
-                    self.scroll.untold.push(entry.id);
+                if entry.is_where_asked {
+                    self.scroll.untold.retain(|&id| id != entry.id);
+                } else {
+                    self.scroll.tell(entry.id);
                 }
             }
         }
@@ -165,7 +170,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         };
         let (prev_x, prev_y) = self.scroll.get(id);
         // Browsers keep the place of what is hidden, too. Its size would say that there is nowhere to go.
-        if self.is_hidden(store, id) {
+        if self.is_hidden_at(store, id, Some(rect)) {
             out.push(ScrollReconcileEntry {
                 id,
                 x: prev_x,
@@ -176,6 +181,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 anchor_dy: 0.0,
                 seq: 0,
                 explicit_seek: false,
+                is_where_asked: false,
                 held: false,
                 changed: false,
                 is_hidden: true,
@@ -195,7 +201,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let is_to_hold = scroll.as_ref().is_some_and(|s| s.requested_scroll_held_seq() == seq);
         let follows = is_to_hold
             && self.scroll.held.iter().any(|h| h.node == id && h.seq == seq && h.reached == (prev_x, prev_y));
-        let explicit_seek = seq != 0 && (seq != prev_seq || follows);
+        let is_new = seq != 0 && seq != prev_seq;
+        let explicit_seek = is_new || (seq != 0 && follows);
         let mut anchor_dx = 0.0f32;
         let mut anchor_dy = 0.0f32;
 
@@ -226,16 +233,15 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             }
         }
 
-        let (lo_x, hi_x) = if self.style_cascade().is_rtl(store, id) {
-            (-max_x, 0.0)
-        } else {
-            (0.0, max_x)
-        };
+        let is_rtl = self.style_cascade().is_rtl(store, id);
+        let (lo_x, hi_x) = if is_rtl { (-max_x, 0.0) } else { (0.0, max_x) };
         let nx = sx.clamp(lo_x, hi_x);
         let ny = sy.clamp(0.0, max_y);
+        // Content grows at its end. What lies before its start is never there.
+        let is_beyond = |wanted: f32, end: f32| wanted > end + 0.5;
         let held = explicit_seek
             && is_to_hold
-            && ((allow_x && (nx - sx).abs() > 0.5) || (allow_y && (ny - sy).abs() > 0.5));
+            && ((allow_x && is_beyond(if is_rtl { -sx } else { sx }, max_x)) || (allow_y && is_beyond(sy, max_y)));
         let (ox, oy) = self.scroll_physics.overscroll(id);
         let had_overscroll = ox.abs() > 1e-4 || oy.abs() > 1e-4;
         let changed = (nx - prev_x).abs() > 1e-4
@@ -251,6 +257,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             anchor_dy,
             seq,
             explicit_seek,
+            // One that is held gets there some time later. Whoever asks for that hears how far it got, and when it is there.
+            is_where_asked: is_new && !is_to_hold,
             held,
             changed,
             is_hidden: false,
@@ -259,8 +267,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
 
     /// Whether `id` has no place on the screen because it, or something around it, has `display: none`.
     pub fn is_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
+        self.is_hidden_at(store, id, self.layout.layout_of(id))
+    }
+
+    fn is_hidden_at(&self, store: &NodeStore, id: NodeId, rect: Option<LayoutRect>) -> bool {
         // What is hidden has no size, so most calls end here.
-        self.layout.layout_of(id).is_none_or(|rect| rect.width <= 0.0 && rect.height <= 0.0)
+        rect.is_none_or(|rect| rect.width <= 0.0 && rect.height <= 0.0)
             && self.style_cascade().is_subtree_display_none(store, id)
     }
 }
