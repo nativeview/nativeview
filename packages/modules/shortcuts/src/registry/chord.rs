@@ -371,23 +371,6 @@ impl ChordState {
     }
 
     #[inline]
-    pub(crate) fn is_standalone_modifier(input: &ShortcutInput<'_>) -> bool {
-        matches!(
-            input.key,
-            "Meta"
-                | "Control"
-                | "Shift"
-                | "Alt"
-                | "AltGraph"
-                | "Super"
-                | "OS"
-                | "CapsLock"
-                | "NumLock"
-                | "ScrollLock"
-        )
-    }
-
-    #[inline]
     pub(crate) fn is_ignored_repeat(
         &self,
         input: &ShortcutInput<'_>,

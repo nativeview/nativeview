@@ -126,6 +126,19 @@ pub fn winit_physical_key_code(physical: PhysicalKey) -> &'static str {
         KeyCode::NumpadEnter => "NumpadEnter",
         KeyCode::NumpadAdd => "NumpadAdd",
         KeyCode::NumpadSubtract => "NumpadSubtract",
+        KeyCode::ShiftLeft => "ShiftLeft",
+        KeyCode::ShiftRight => "ShiftRight",
+        KeyCode::ControlLeft => "ControlLeft",
+        KeyCode::ControlRight => "ControlRight",
+        KeyCode::AltLeft => "AltLeft",
+        KeyCode::AltRight => "AltRight",
+        KeyCode::SuperLeft => "MetaLeft",
+        KeyCode::SuperRight => "MetaRight",
+        KeyCode::CapsLock => "CapsLock",
+        KeyCode::NumLock => "NumLock",
+        KeyCode::ScrollLock => "ScrollLock",
+        KeyCode::Fn => "Fn",
+        KeyCode::FnLock => "FnLock",
         _ => "",
     }
 }
@@ -163,10 +176,68 @@ pub fn winit_key_str(key: &Key) -> Option<&str> {
             NamedKey::F11 => Some("F11"),
             NamedKey::F12 => Some("F12"),
             NamedKey::ContextMenu => Some("ContextMenu"),
+            NamedKey::Shift => Some("Shift"),
+            NamedKey::Control => Some("Control"),
+            NamedKey::Alt => Some("Alt"),
+            NamedKey::AltGraph => Some("AltGraph"),
+            // Command on a Mac, the logo key elsewhere.
+            NamedKey::Super | NamedKey::Meta => Some("Meta"),
+            NamedKey::Hyper => Some("Hyper"),
+            NamedKey::CapsLock => Some("CapsLock"),
+            NamedKey::NumLock => Some("NumLock"),
+            NamedKey::ScrollLock => Some("ScrollLock"),
+            NamedKey::Fn => Some("Fn"),
+            NamedKey::FnLock => Some("FnLock"),
+            NamedKey::Symbol => Some("Symbol"),
+            NamedKey::SymbolLock => Some("SymbolLock"),
             NamedKey::Process => Some("Process"),
             _ => None,
         },
         Key::Dead(_) => Some("Dead"),
         Key::Unidentified(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use nativeview_abi::key_names::is_modifier_key;
+    use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
+
+    use super::{winit_key_str, winit_physical_key_code};
+
+    #[test]
+    fn a_modifier_has_the_name_that_browsers_give_it() {
+        for (key, name) in [
+            (NamedKey::Shift, "Shift"),
+            (NamedKey::Control, "Control"),
+            (NamedKey::Alt, "Alt"),
+            (NamedKey::AltGraph, "AltGraph"),
+            (NamedKey::Super, "Meta"),
+            (NamedKey::Meta, "Meta"),
+            (NamedKey::Hyper, "Hyper"),
+            (NamedKey::CapsLock, "CapsLock"),
+            (NamedKey::NumLock, "NumLock"),
+            (NamedKey::ScrollLock, "ScrollLock"),
+            (NamedKey::Fn, "Fn"),
+            (NamedKey::FnLock, "FnLock"),
+            (NamedKey::Symbol, "Symbol"),
+            (NamedKey::SymbolLock, "SymbolLock"),
+        ] {
+            assert_eq!(winit_key_str(&Key::Named(key)), Some(name));
+            assert!(is_modifier_key(name), "{name}");
+        }
+        for (key, name) in [(KeyCode::ShiftRight, "ShiftRight"), (KeyCode::SuperLeft, "MetaLeft")] {
+            assert_eq!(winit_physical_key_code(PhysicalKey::Code(key)), name);
+        }
+    }
+
+    #[test]
+    fn a_key_that_does_something_is_no_modifier() {
+        for key in [NamedKey::Tab, NamedKey::Enter, NamedKey::Space, NamedKey::ArrowUp, NamedKey::F1, NamedKey::Escape] {
+            assert!(!is_modifier_key(winit_key_str(&Key::Named(key)).expect("a name")), "{key:?}");
+        }
+        for key in ["a", "A", "", "shift", "Dead"] {
+            assert!(!is_modifier_key(key), "{key:?}");
+        }
     }
 }

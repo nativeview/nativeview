@@ -4,32 +4,9 @@
 //!
 //! [`EventFlags::FOCUS_VISIBLE`]: nativeview_abi::EventFlags::FOCUS_VISIBLE
 
+use nativeview_abi::key_names::is_modifier_key;
 use nativeview_abi::{EventBatchBuf, InteractionEvent, ValidatedEvent, ValidatedEvents};
 use nativeview_tables::interaction::FocusModality;
-
-/// Whether `key` (W3C `KeyboardEvent.key`) only changes what other keys or the pointer do. Nobody
-/// gets anywhere with it alone.
-#[must_use]
-pub fn is_modifier_key(key: &str) -> bool {
-    matches!(
-        key,
-        "Alt"
-            | "AltGraph"
-            | "CapsLock"
-            | "Control"
-            | "Fn"
-            | "FnLock"
-            | "Hyper"
-            | "Meta"
-            | "NumLock"
-            | "OS"
-            | "ScrollLock"
-            | "Shift"
-            | "Super"
-            | "Symbol"
-            | "SymbolLock"
-    )
-}
 
 /// What people use after `event` if it was `before` until then.
 #[inline]

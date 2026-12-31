@@ -34,3 +34,27 @@ pub const INSERT: &str = "Insert";
 pub const GO_BACK: &str = "GoBack";
 /// W3C `KeyboardEvent.key` sentinel when the OS could not identify the key (`"Unidentified"`).
 pub const UNIDENTIFIED: &str = "Unidentified";
+
+/// Whether `key` only changes what other keys or the pointer do. Nobody gets anywhere with it alone:
+/// it shows no focus ring, closes no menu and ends no chord of shortcuts.
+#[must_use]
+pub fn is_modifier_key(key: &str) -> bool {
+    matches!(
+        key,
+        "Alt"
+            | "AltGraph"
+            | "CapsLock"
+            | "Control"
+            | "Fn"
+            | "FnLock"
+            | "Hyper"
+            | "Meta"
+            | "NumLock"
+            | "OS"
+            | "ScrollLock"
+            | "Shift"
+            | "Super"
+            | "Symbol"
+            | "SymbolLock"
+    )
+}

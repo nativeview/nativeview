@@ -2,13 +2,14 @@
 //! focused-control editing delegation ([`nativeview_backend_skia::EditHandler`]) for
 //! [`DesktopSession`].
 
+use nativeview_abi::key_names::is_modifier_key;
 use nativeview_abi::{
     EventBatchBuf, EventFlags, InteractionEvent, KeyOutcome, NodeId, PasteEventInput,
     PasteFileInput, TimestampUs, ROOT_NODE_ID,
 };
 use nativeview_backend_skia::{EditKeyInput, EditKeyOutcome, FocusModality, RetainedEditHost};
 use nativeview_tables::tables::Interaction;
-use winit::keyboard::{Key, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
+use winit::keyboard::{Key, ModifiersState, NativeKeyCode, PhysicalKey};
 
 use nativeview_layout::{FocusMove, FocusTraversalPolicy, FocusTraverseFlags};
 
@@ -246,24 +247,8 @@ impl<A: DesktopApp> DesktopSession<A> {
         is_repeat: bool,
     ) -> Result<bool, DesktopHostError> {
         self.reset_multi_click();
-        let is_modifier_only = matches!(
-            key,
-            Key::Named(
-                NamedKey::Shift
-                    | NamedKey::Control
-                    | NamedKey::Alt
-                    | NamedKey::AltGraph
-                    | NamedKey::Super
-                    | NamedKey::Meta
-                    | NamedKey::CapsLock
-                    | NamedKey::NumLock
-                    | NamedKey::ScrollLock
-                    | NamedKey::Fn
-                    | NamedKey::FnLock
-                    | NamedKey::Symbol
-                    | NamedKey::SymbolLock
-            )
-        );
+        let key_str = winit_key_str(key).unwrap_or("");
+        let is_modifier_only = is_modifier_key(key_str);
         if !is_modifier_only {
             self.replica
                 .backend_mut()
@@ -274,7 +259,6 @@ impl<A: DesktopApp> DesktopSession<A> {
         let shift = modifiers.shift_key();
         let alt = modifiers.alt_key();
         let code = winit_physical_key_code(physical);
-        let key_str = winit_key_str(key).unwrap_or("");
         let ime_composing = self.replica.backend().is_composing();
 
         let focused_id = self.replica.backend().focused_node();

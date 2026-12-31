@@ -87,7 +87,7 @@ impl ShortcutRegistry {
             }
         }
         if self.chord_state.is_pending() {
-            if ChordState::is_standalone_modifier(input)
+            if nativeview_abi::key_names::is_modifier_key(input.key)
                 || self.chord_state.is_ignored_repeat(input, platform)
             {
                 return ShortcutResolution::None;

@@ -24,7 +24,7 @@ use nativeview_abi::{EventSet, InteractionEvent, NodeId, ScrollEvent, ValidatedE
 use crate::LayoutRect;
 
 pub use chain::{InputChain, InputHookId, InputPriority};
-pub use focus::{annotate_focus_visible, is_modifier_key, modality_after, needs_focus_visible};
+pub use focus::{annotate_focus_visible, modality_after, needs_focus_visible};
 pub use pointer::{
     annotate_pointer_norms, capture_owner, has_ancestor_listener, has_direct_listener,
     local_norm, nearest_listener, needs_pointer_norms, pointer_norm_owner,
