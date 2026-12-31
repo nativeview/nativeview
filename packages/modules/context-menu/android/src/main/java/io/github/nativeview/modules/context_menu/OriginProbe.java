@@ -25,9 +25,9 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
     int x = Integer.MIN_VALUE, y, rootSX = Integer.MIN_VALUE, rootSY;
     private View appWindow, fbHost;
     private IBinder token;
-    private int type;
+    private int type, fbGravity;
     private long key, fbLoc, fbLp, fbSize;
-    private boolean failed, detached, hadParent;
+    private boolean failed, detached, hadParent, fbSelfMove;
 
     OriginProbe(PopupLists owner, WindowManager manager) {
         this.owner = owner;
@@ -38,7 +38,6 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
     @Override public void onViewDetachedFromWindow(View v) { if (v == view) detached = true; }
     boolean isDead() { return view != null && (detached || (hadParent && view.getParent() == null)); }
     boolean isReady() { return view != null && !isDead() && view.isAttachedToWindow() && view.isLaidOut(); }
-    void clearFallbackHost() { fbHost = null; }
 
     void recordRoot(int[] loc) {
         rootSX = loc[0];
@@ -57,19 +56,19 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
 
     void reset() {
         x = rootSX = Integer.MIN_VALUE;
-        fromApp = false;
+        fromApp = fbSelfMove = false;
         appWindow = fbHost = null;
         remove();
     }
 
-    boolean pollHostMove(View anchor, View rootList, boolean atCap, int[] loc, int[] aux) {
+    boolean pollHostMove(View anchor, View rootList, boolean rootPending, int[] loc, int[] aux) {
         if (isDead()) return true;
         View ref = fromApp ? (appWindow != null && appWindow.isAttachedToWindow() ? appWindow : null) : (isReady() ? view : null);
         if (ref != null) return moved(ref, loc, x, y);
         if (fromApp || view != null || rootList == null || !rootList.isAttachedToWindow()) return false;
         View rw = rootList.getRootView();
         if (syncFallbackHost(anchor, rw, aux, true)) return true;
-        return atCap && rootSX != Integer.MIN_VALUE && moved(rw, loc, rootSX, rootSY);
+        return fbHost == null && !rootPending && rootSX != Integer.MIN_VALUE && moved(rw, loc, rootSX, rootSY);
     }
 
     boolean pollAfterApply(int[] loc) {
@@ -89,15 +88,18 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         View ref = app != null ? app : isReady() ? view : null;
         if (ref != null) {
             fbHost = null;
+            fbSelfMove = false;
             ref.getLocationOnScreen(loc);
             setOrigin(loc[0], loc[1]);
         } else {
             boolean fb = x != Integer.MIN_VALUE && !wasFromApp && view == null;
-            boolean hostMoved = fb && syncFallbackHost(anchor, rootWindow, aux, true);
+            if (fb) syncFallbackHost(anchor, rootWindow, aux, true);
             rootWindow.getLocationOnScreen(loc);
             if (fb) {
-                owner.settlePending(rt, loc[0] - x, loc[1] - y, true, !hostMoved);
-                if (rt.pendingCount == 0) setOrigin(loc[0] - rt.sentX, loc[1] - rt.sentY);
+                boolean hadPending = rt.pendingCount > 0;
+                PopupLists.settlePending(rt, loc[0] - x, loc[1] - y);
+                if (fbHost == null && !hadPending && (rootSX == Integer.MIN_VALUE || loc[0] != rootSX || loc[1] != rootSY))
+                    setOrigin(loc[0] - rt.sentX, loc[1] - rt.sentY);
             } else {
                 boolean init = x == Integer.MIN_VALUE && !wasFromApp;
                 if (init || wasFromApp) setOrigin(loc[0] - (init ? rt.initX : rt.sentX), loc[1] - (init ? rt.initY : rt.sentY));
@@ -174,18 +176,27 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         ViewGroup.LayoutParams raw = hr != null && hr != rootWindow ? hr.getLayoutParams() : null;
         if (!(raw instanceof WindowManager.LayoutParams)) {
             fbHost = null;
+            fbSelfMove = false;
             return false;
         }
         WindowManager.LayoutParams hlp = (WindowManager.LayoutParams) raw;
         hr.getLocationOnScreen(loc);
         long lp = PopupLists.pack(hlp.x, hlp.y), sz = PopupLists.pack(hr.getWidth(), hr.getHeight());
         int dx = loc[0] - (int) (fbLoc >> 32), dy = loc[1] - (int) fbLoc;
-        boolean moved = apply && hr == fbHost && lp == fbLp && sz == fbSize && (dx != 0 || dy != 0);
-        if (moved) setOrigin(x + dx, y + dy);
+        boolean locChanged = dx != 0 || dy != 0, moved = false;
+        if (hr != fbHost) fbSelfMove = false;
+        else if (lp != fbLp || sz != fbSize || hlp.gravity != fbGravity) fbSelfMove = !locChanged;
+        else if (fbSelfMove) {
+            if (locChanged) fbSelfMove = false;
+        } else if (apply && locChanged) {
+            setOrigin(x + dx, y + dy);
+            moved = true;
+        }
         fbHost = hr;
         fbLoc = PopupLists.pack(loc[0], loc[1]);
         fbLp = lp;
         fbSize = sz;
+        fbGravity = hlp.gravity;
         return moved;
     }
 

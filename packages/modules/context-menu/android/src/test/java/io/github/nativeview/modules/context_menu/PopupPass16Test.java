@@ -185,14 +185,18 @@ public final class PopupPass16Test {
                 assertEquals("initial clamp", -60, lp0.x);
                 h2.hostOrigin[0] = 150; // Before Commit 1 (-60) lands; screenX moves 200 -> 250.
                 l0.getViewTreeObserver().dispatchOnPreDraw();
-                assertEquals("P1-3 Repro 2 bindAnchor=" + bindAnchor + " clamps to -110", -110, lp0.x);
+                assertEquals("P1-3 Repro 2 bindAnchor=" + bindAnchor + " frame 1 lp0.x",
+                        bindAnchor ? -110 : -60, lp0.x);
                 h2.commitOne(l0); // Commit 1 (-60) lands at 150 - 60 = 90.
                 l0.getViewTreeObserver().dispatchOnPreDraw();
-                assertEquals("P1-3 Repro 2 bindAnchor=" + bindAnchor + " Commit 1 keeps -110", -110, lp0.x);
-                h2.commitOne(l0); // Commit 2 (-110) lands at 150 - 110 = 40.
-                l0.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals("P1-3 Repro 2 bindAnchor=" + bindAnchor + " Commit 1 clamps to -110", -110, lp0.x);
+                while (h2.queued.containsKey(l0) && !h2.queued.get(l0).isEmpty()) {
+                    h2.commitOne(l0);
+                    l0.getViewTreeObserver().dispatchOnPreDraw();
+                }
                 int[] pos = new int[2];
                 l0.getLocationOnScreen(pos);
+                assertEquals("P1-3 Repro 2 final lp0.x", -110, lp0.x);
                 assertEquals("P1-3 Repro 2 final screen right", 360, pos[0] + lp0.width);
             } finally {
                 h2.close();
