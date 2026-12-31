@@ -8,7 +8,7 @@
 //! and `compute_flexbox_layout`.
 
 use taffy::geometry::{Line, Size};
-use taffy::style::{AlignSelf, AvailableSpace, BoxSizing, Overflow, Position as TaffyPosition};
+use taffy::style::{AlignSelf, AvailableSpace, BoxSizing, Overflow};
 use taffy::tree::{LayoutInput, RequestedAxis, RunMode, SizingMode};
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, FlexboxContainerStyle, FlexboxItemStyle, LayoutPartialTree};
@@ -27,7 +27,7 @@ pub(super) fn clamped_column_definite_main_height(
         let cid = tree.box_children(n)[i];
         let cs = tree.style(tid_from_nv(cid));
         if !cs.is_hidden()
-            && cs.position() != TaffyPosition::Absolute
+            && !cs.position().is_out_of_flow()
             && !cs.max_size().height.is_auto()
         {
             any_max_h = true;
@@ -37,7 +37,7 @@ pub(super) fn clamped_column_definite_main_height(
     if !any_max_h {
         return None;
     }
-    let (col_pb, col_min_h, col_max_h, row_gap, col_align, col_ar, col_content_box) = {
+    let (col_pb, col_min_h, col_max_h, row_gap, col_align, col_ar, col_content_box, col_ov_vis) = {
         let calc = |val, basis| tree.resolve_calc_value(val, basis);
         let ps = tree.style(n);
         let pb = (ps.padding().resolve_or_zero(inputs.parent_size.width, calc)
@@ -56,7 +56,16 @@ pub(super) fn clamped_column_definite_main_height(
             .maybe_resolve(inputs.parent_size.height, calc)
             .map(|v| v + cb_adj);
         let gap = ps.gap().height.maybe_resolve(None, calc).unwrap_or(0.0);
-        (pb, min_h, max_h, gap, ps.align_items(), ps.aspect_ratio(), cb)
+        (
+            pb,
+            min_h,
+            max_h,
+            gap,
+            ps.align_items(),
+            ps.aspect_ratio(),
+            cb,
+            ps.overflow().y == Overflow::Visible,
+        )
     };
     let col_inner_w = inputs
         .known_dimensions
@@ -69,10 +78,20 @@ pub(super) fn clamped_column_definite_main_height(
     for i in 0..count {
         let cid = tree.box_children(n)[i];
         let ct = tid_from_nv(cid);
-        let (pb_h, m_v, raw_fb, sz_h, min_h, max_h, auto_min_eligible, child_known_w, child_avail_w) = {
+        let (
+            pb_h,
+            m_v,
+            fb_or_sz_h,
+            specified_h,
+            min_h,
+            max_h,
+            auto_min_eligible,
+            child_known_w,
+            child_avail_w,
+        ) = {
             let calc = |val, basis| tree.resolve_calc_value(val, basis);
             let cs = tree.style(ct);
-            if cs.is_hidden() || cs.position() == TaffyPosition::Absolute {
+            if cs.is_hidden() || cs.position().is_out_of_flow() {
                 continue;
             }
             let pb = (cs.padding().resolve_or_zero(col_inner_w, calc)
@@ -84,13 +103,19 @@ pub(super) fn clamped_column_definite_main_height(
             let m_v = margin.top + margin.bottom;
             let adj = if cs.box_sizing() == BoxSizing::ContentBox { pb } else { Size::ZERO };
             let ar = cs.aspect_ratio();
-            let min_sz = cs.min_size().maybe_resolve(child_parent, calc).maybe_add(adj);
-            let max_sz = cs.max_size().maybe_resolve(child_parent, calc).maybe_add(adj);
-            let sz = cs
-                .size()
-                .maybe_resolve(child_parent, calc)
-                .maybe_apply_aspect_ratio(ar)
-                .maybe_add(adj);
+            let raw_min = cs.min_size().maybe_resolve(child_parent, calc);
+            let raw_max = cs.max_size().maybe_resolve(child_parent, calc);
+            let min_sz = raw_min.maybe_add(adj);
+            let max_sz = raw_max.maybe_add(adj);
+            let raw_sz = cs.size().maybe_resolve(child_parent, calc);
+            // Clamp resolved width against `(min_width, max_width)` BEFORE transferring through
+            // `aspect-ratio` (CSS Sizing 4 §5.1).
+            let mut sz_for_ratio = raw_sz;
+            if let Some(w) = sz_for_ratio.width {
+                sz_for_ratio.width = Some(w.maybe_clamp(raw_min.width, raw_max.width));
+            }
+            let sz = sz_for_ratio.maybe_apply_aspect_ratio(ar).maybe_add(adj);
+            let specified_h = raw_sz.height.map(|v| v + adj.height);
             let fb_style = cs.flex_basis();
             let fb = fb_style.maybe_resolve(None, calc).map(|v| v + adj.height);
             let align = cs.align_self().unwrap_or(col_align);
@@ -105,14 +130,17 @@ pub(super) fn clamped_column_definite_main_height(
                 .width
                 .maybe_clamp(min_sz.width, max_sz.width)
                 .or_else(|| if stretched { avail_w.into_option() } else { None });
-            let auto_min_eligible = fb.is_some()
+            let has_ratio_only_h =
+                fb.is_none() && fb_style.is_auto() && raw_sz.height.is_none() && sz.height.is_some();
+            let auto_min_eligible = (fb.is_some() || has_ratio_only_h)
                 && cs.min_size().height.is_auto()
                 && cs.overflow().y == Overflow::Visible;
+            let fb_or_sz = fb.or_else(|| fb_style.is_auto().then_some(sz.height).flatten());
             (
                 pb.height,
                 m_v,
-                fb,
-                if fb_style.is_auto() { sz.height } else { None },
+                fb_or_sz,
+                specified_h,
                 min_sz.height,
                 max_sz.height,
                 auto_min_eligible,
@@ -143,11 +171,11 @@ pub(super) fn clamped_column_definite_main_height(
                 )
                 .size
                 .height;
-            Some(content_min.maybe_min(sz_h).maybe_min(max_h))
+            Some(content_min.maybe_min(specified_h).maybe_min(max_h))
         } else {
             min_h
         };
-        let flex_basis = match raw_fb.or(sz_h) {
+        let flex_basis = match fb_or_sz_h {
             Some(v) => v,
             None => tree
                 .compute_child_layout(
@@ -190,7 +218,14 @@ pub(super) fn clamped_column_definite_main_height(
             ow / ar
         };
         if ratio_h.is_finite() {
-            raw_total = raw_total.max(ratio_h);
+            // CSS Sizing 4 §5.1: automatic content-based minimum height only applies when
+            // `overflow.y == Visible` and `min-height` is `auto`; clipped/explicitly-min'd
+            // containers honor the ratio height directly (before `(col_min_h, col_max_h)` clamp).
+            raw_total = if col_ov_vis && col_min_h.is_none() {
+                raw_total.max(ratio_h)
+            } else {
+                ratio_h
+            };
         }
     }
     let total = raw_total.maybe_clamp(col_min_h, col_max_h).max(col_pb.height);

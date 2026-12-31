@@ -415,6 +415,16 @@ impl TraversePartialTree for LayoutView<'_> {
 impl TraverseTree for LayoutView<'_> {}
 
 impl LayoutView<'_> {
+    /// Bypass `CacheTree` when an indefinite-height row measures a child with `known_dimensions.height = None`,
+    /// because Taffy 0.17 `CacheKey::from` re-normalizes `is_definite || kd.is_none()` to `true` and
+    /// ignores `parent_size.height` for horizontal-only queries. Column subtrees stay 100% cached.
+    #[inline]
+    fn bypass_cache_for_indef_height(&self, input: &LayoutInput) -> bool {
+        input.run_mode == RunMode::ComputeSize
+            && self.parent_cross_indefinite.height
+            && input.known_dimensions.height.is_none()
+    }
+
     /// Normalizes a `ComputeSize` cache key when `parent_cross_indefinite` is active so entries
     /// measured under an indefinite cross axis carry `(parent_size = None, known_dimensions_are_definite = false)`
     /// and never collide with definite-cross entries while remaining fully O(1)-cached across
@@ -439,6 +449,9 @@ impl LayoutView<'_> {
 impl CacheTree for LayoutView<'_> {
     #[inline]
     fn cache_get(&self, n: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
+        if self.bypass_cache_for_indef_height(input) {
+            return None;
+        }
         let i = ix(n);
         if let Some((gens, cur)) = self.cache_gen.as_ref()
             && gens[i] != *cur
@@ -459,6 +472,9 @@ impl CacheTree for LayoutView<'_> {
 
     #[inline]
     fn cache_store(&mut self, n: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
+        if self.bypass_cache_for_indef_height(input) {
+            return;
+        }
         let i = ix(n);
         if let Some((gens, cur)) = self.cache_gen.as_mut()
             && gens[i] != *cur

@@ -8,19 +8,23 @@ use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nativeview_engine::InteractionTracker;
 use nativeview_engine::ext::slot_registry::SlotRegistry;
+use nativeview_layout::responsive::scope::committed_container_scope;
+use nativeview_layout::responsive::style::resolve_responsive_style;
 use nativeview_layout::{
     AvailableSpace, LeafMeasureContext, LeafMeasureHook, MAX_TREE_DEPTH, ParagraphStore,
     ResolvedTextStyle, Size, TextMeasurer,
 };
 use nativeview_store::{NodeId, NodeStore};
-use nativeview_tables::tables::Layout;
+use nativeview_tables::tables::{Layout, Responsive};
 
 use crate::ffi::{
     NvYogaMeasureHook, YGNodeRef, nv_yg_node_detach_and_clear, nv_yg_node_free,
     nv_yg_node_mark_dirty, nv_yg_node_set_measure_hook,
 };
 use crate::real::YogaLayoutEngine;
+use crate::responsive::YogaResponsiveState;
 
 /// Retained scratch buffers for inline embedded widget (`PLACEHOLDER`) prelayout, rect
 /// collection, deferred width/height passes, and ellipsis reconciliation (zero steady-state
@@ -63,6 +67,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) deferred_stretch_host: Option<NodeId>,
     pub(crate) pct_width_deferred: bool,
     pub(crate) has_pct_calc_width: bool,
+    pub(crate) definite_pct_calc: bool,
     pub(crate) deferred_width_host: Option<NodeId>,
     pub(crate) active_deferred_h: bool,
     pub(crate) active_deferred_w: bool,
@@ -102,6 +107,7 @@ impl YogaNodeEntry {
             deferred_stretch_host: None,
             pct_width_deferred: false,
             has_pct_calc_width: false,
+            definite_pct_calc: false,
             deferred_width_host: None,
             active_deferred_h: false,
             active_deferred_w: false,
@@ -208,8 +214,12 @@ struct ActiveMeasureCtx {
     measure_hooks: *const SlotRegistry<Arc<dyn LeafMeasureHook>>,
     resolved_text_ptr: *const ResolvedTextStyle,
     resolved_text_len: usize,
+    resolved_rtl_ptr: *const bool,
+    resolved_rtl_len: usize,
     indef_row_leaves_ptr: *const u8,
     indef_row_leaves_len: usize,
+    resp: *const YogaResponsiveState,
+    interaction: *const InteractionTracker,
     panicked: *const AtomicBool,
 }
 
@@ -233,7 +243,10 @@ impl<'a> ActiveYogaMeasureScope<'a> {
         measurer: &'a dyn TextMeasurer,
         measure_hooks: &'a SlotRegistry<Arc<dyn LeafMeasureHook>>,
         resolved_text: &'a [ResolvedTextStyle],
+        resolved_rtl: &'a [bool],
         indef_row_leaves: &'a [u8],
+        resp: &'a YogaResponsiveState,
+        interaction: Option<&'a InteractionTracker>,
         panicked: &'a AtomicBool,
     ) -> Self {
         // Transmute trait object lifetime to `'static` strictly for the duration of this guard;
@@ -249,8 +262,12 @@ impl<'a> ActiveYogaMeasureScope<'a> {
             measure_hooks: measure_hooks as *const SlotRegistry<Arc<dyn LeafMeasureHook>>,
             resolved_text_ptr: resolved_text.as_ptr(),
             resolved_text_len: resolved_text.len(),
+            resolved_rtl_ptr: resolved_rtl.as_ptr(),
+            resolved_rtl_len: resolved_rtl.len(),
             indef_row_leaves_ptr: indef_row_leaves.as_ptr(),
             indef_row_leaves_len: indef_row_leaves.len(),
+            resp: resp as *const YogaResponsiveState,
+            interaction: interaction.map_or(std::ptr::null(), |i| i as *const InteractionTracker),
             panicked: panicked as *const AtomicBool,
         };
         let prev = ACTIVE_MEASURE_CTX.with(|cell| cell.replace(Some(ctx)));
@@ -289,20 +306,33 @@ extern "C" fn rust_measure_callback(
     };
     let id = NodeId::from_raw_or_null(user_data as usize as u32);
     // SAFETY: `ActiveYogaMeasureScope` holds shared borrows of `store`, `paragraphs`, `measurer`,
-    // `measure_hooks`, `resolved_text`, and `panicked` for the entire synchronous Yoga layout call
-    // on this thread.
-    let (store, paragraphs, measurer, measure_hooks, resolved_text, indef_row_leaves, panicked) =
-        unsafe {
-            (
-                &*ctx.store,
-                &*ctx.paragraphs,
-                &*ctx.measurer,
-                &*ctx.measure_hooks,
-                core::slice::from_raw_parts(ctx.resolved_text_ptr, ctx.resolved_text_len),
-                core::slice::from_raw_parts(ctx.indef_row_leaves_ptr, ctx.indef_row_leaves_len),
-                &*ctx.panicked,
-            )
-        };
+    // `measure_hooks`, `resolved_text`, `resolved_rtl`, `indef_row_leaves`, `resp`, `interaction`,
+    // and `panicked` for the entire synchronous Yoga layout call on this thread.
+    let (
+        store,
+        paragraphs,
+        measurer,
+        measure_hooks,
+        resolved_text,
+        resolved_rtl,
+        indef_row_leaves,
+        resp,
+        interaction,
+        panicked,
+    ) = unsafe {
+        (
+            &*ctx.store,
+            &*ctx.paragraphs,
+            &*ctx.measurer,
+            &*ctx.measure_hooks,
+            core::slice::from_raw_parts(ctx.resolved_text_ptr, ctx.resolved_text_len),
+            core::slice::from_raw_parts(ctx.resolved_rtl_ptr, ctx.resolved_rtl_len),
+            core::slice::from_raw_parts(ctx.indef_row_leaves_ptr, ctx.indef_row_leaves_len),
+            &*ctx.resp,
+            (!ctx.interaction.is_null()).then(|| &*ctx.interaction),
+            &*ctx.panicked,
+        )
+    };
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         if let Some(para_view) = paragraphs.layout_paragraph_view(store, id)
@@ -362,12 +392,24 @@ extern "C" fn rust_measure_callback(
                         _ => AvailableSpace::MaxContent,
                     },
                 };
-                let aspect_ratio = store
-                    .try_row::<Layout>(id)
-                    .and_then(|l| l.aspect_ratio())
-                    .filter(|r| r.is_finite() && *r > 0.0);
+                let aspect_ratio = if resp.active() || store.has::<Responsive>(id) {
+                    resolve_responsive_style(
+                        store,
+                        id,
+                        &resp.media_env,
+                        committed_container_scope(&resp.container_scopes, id),
+                        Some(&resp.container_records),
+                        interaction,
+                    )
+                    .map(|r| store.row_from_words::<Layout>(&r.layout_words).aspect_ratio())
+                    .unwrap_or_else(|| store.try_row::<Layout>(id).and_then(|l| l.aspect_ratio()))
+                } else {
+                    store.try_row::<Layout>(id).and_then(|l| l.aspect_ratio())
+                }
+                .filter(|r| r.is_finite() && *r > 0.0);
                 let default_text = ResolvedTextStyle::default();
                 let resolved = resolved_text.get(id.index()).unwrap_or(&default_text);
+                let rtl = resolved_rtl.get(id.index()).copied().unwrap_or(false);
                 let ctx = LeafMeasureContext {
                     store,
                     node: id,
@@ -406,7 +448,7 @@ extern "C" fn rust_measure_callback(
                         }
                     }
                     let (w, h) = crate::sizing_ratio::apply_min_ratio_to_replaced(
-                        store, id, w, h, known, aspect_ratio,
+                        store, resp, interaction, rtl, id, w, h, known, aspect_ratio,
                     );
                     let final_w = known.width.unwrap_or(w);
                     let final_h = exact_h.unwrap_or(h);
@@ -434,7 +476,11 @@ extern "C" fn rust_measure_callback(
 impl YogaLayoutEngine {
     /// Re-attaches, dirties, or detaches Yoga measure hooks on existing childless leaf nodes after
     /// `register_measure_hook` or `unregister_measure_hook` mutates `self.measure_hooks`.
-    pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
+    pub(crate) fn reconcile_leaf_measure_hooks(
+        &mut self,
+        store: &NodeStore,
+        interaction: Option<&InteractionTracker>,
+    ) {
         let mask = self.measure_hooks.registered_mask();
         let mut to_resync: Vec<NodeId> = Vec::new();
         for (&id, entry) in &mut self.nodes {
@@ -464,7 +510,7 @@ impl YogaLayoutEngine {
             }
         }
         for id in to_resync {
-            self.sync_node_props(store, id, 0);
+            self.sync_node_props_with_interaction(store, id, 0, interaction);
         }
     }
 }

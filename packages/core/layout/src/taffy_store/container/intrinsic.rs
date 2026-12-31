@@ -322,6 +322,7 @@ pub(super) fn dispatch_flexbox_with_style(
         if inputs.run_mode == RunMode::PerformLayout && (clamped_h - res.0.size.height).abs() > 1e-4 {
             let mut clamped_in = inputs;
             clamped_in.known_dimensions.height = Some(clamped_h);
+            clamped_in.known_dimensions_are_definite.height = false;
             res = (compute_flexbox_layout(tree, n, clamped_in), false);
         } else {
             res.0.size.height = clamped_h;
@@ -347,7 +348,7 @@ pub(super) fn compute_column_with_settled_width(
     tree: &mut LayoutView<'_>,
     n: taffy::NodeId,
     inputs: LayoutInput,
-) -> LayoutOutput {
+) -> (LayoutOutput, bool) {
     let pass1 = LayoutInput {
         run_mode: RunMode::ComputeSize,
         axis: RequestedAxis::Horizontal,
@@ -366,14 +367,14 @@ pub(super) fn compute_column_with_settled_width(
         let prev_w_indef = tree.parent_cross_indefinite.width;
         tree.parent_cross_indefinite.width = false;
         let p_style = tree.style(n);
-        let (pass2_out, _) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
+        let (pass2_out, pass2_markers) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
         tree.parent_cross_indefinite.width = prev_w_indef;
         if inputs.run_mode == RunMode::PerformLayout {
-            return pass2_out;
+            return (pass2_out, pass2_markers);
         }
         out.size.height = pass2_out.size.height;
     }
-    out
+    (out, false)
 }
 
 #[cfg(test)]

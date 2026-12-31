@@ -389,7 +389,8 @@ impl YogaLayoutEngine {
             {
                 let _scope = ActiveYogaMeasureScope::enter(
                     store, &self.paragraphs, &*self.text_measurer,
-                    &self.measure_hooks, &self.resolved_text, &self.indef_row_leaves, &self.measurer_panicked,
+                    &self.measure_hooks, &self.resolved_text, &self.resolved_rtl,
+                    &self.indef_row_leaves, &self.resp, interaction, &self.measurer_panicked,
                 );
                 for &wid in &wids {
                     if !store.is_live(wid) { continue; }

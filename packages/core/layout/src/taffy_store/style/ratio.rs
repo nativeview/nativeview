@@ -257,6 +257,8 @@ pub(in crate::taffy_store) fn apply_min_ratio_to_replaced(
     let calc = |val, basis| view.resolve_calc_value(val, basis);
     let eff_pw = if view.parent_cross_indefinite.width { None } else { parent_size.width };
     let eff_ph = if view.parent_cross_indefinite.height { None } else { parent_size.height };
+    let border_box_explicit = explicit_ratio.is_some_and(|r| r.is_finite() && r > 0.0)
+        && style.box_sizing() == BoxSizing::BorderBox;
     let pb = if style.box_sizing() == BoxSizing::BorderBox {
         (style.padding().resolve_or_zero(parent_size.width, calc)
             + style.border().resolve_or_zero(parent_size.width, calc))
@@ -264,23 +266,47 @@ pub(in crate::taffy_store) fn apply_min_ratio_to_replaced(
     } else {
         Size::ZERO
     };
-    let to_content = |v: Option<f32>, inset: f32| v.map(|x| (x - inset).max(0.0));
-    let min_w = to_content(style.min_size().width.maybe_resolve(eff_pw, calc), pb.width);
-    let max_w = to_content(style.max_size().width.maybe_resolve(eff_pw, calc), pb.width);
-    let min_h = to_content(style.min_size().height.maybe_resolve(eff_ph, calc), pb.height);
-    let max_h = to_content(style.max_size().height.maybe_resolve(eff_ph, calc), pb.height);
-    if let Some(mh) = min_h.filter(|v| v.is_finite() && *v > 0.0) {
-        height = height.max(mh);
-        let tw = (mh * ratio).maybe_clamp(None, max_w);
-        if tw.is_finite() {
-            width = width.max(tw);
+    let min_w_raw = style.min_size().width.maybe_resolve(eff_pw, calc);
+    let max_w_raw = style.max_size().width.maybe_resolve(eff_pw, calc);
+    let min_h_raw = style.min_size().height.maybe_resolve(eff_ph, calc);
+    let max_h_raw = style.max_size().height.maybe_resolve(eff_ph, calc);
+    if border_box_explicit {
+        // Explicit `aspect-ratio` under `box-sizing: border-box` relates border-box sizes
+        // (CSS Sizing 4 §5.1): transfer border-box `min_*` through `ratio`, clamp against
+        // border-box `max_*`, then subtract padding + border for the content-box floor.
+        if let Some(mh) = min_h_raw.filter(|v| v.is_finite() && *v > 0.0) {
+            height = height.max((mh - pb.height).max(0.0));
+            let tw = (mh * ratio).maybe_clamp(None, max_w_raw);
+            if tw.is_finite() {
+                width = width.max((tw - pb.width).max(0.0));
+            }
         }
-    }
-    if let Some(mw) = min_w.filter(|v| v.is_finite() && *v > 0.0) {
-        width = width.max(mw);
-        let th = (mw / ratio).maybe_clamp(None, max_h);
-        if th.is_finite() {
-            height = height.max(th);
+        if let Some(mw) = min_w_raw.filter(|v| v.is_finite() && *v > 0.0) {
+            width = width.max((mw - pb.width).max(0.0));
+            let th = (mw / ratio).maybe_clamp(None, max_h_raw);
+            if th.is_finite() {
+                height = height.max((th - pb.height).max(0.0));
+            }
+        }
+    } else {
+        let to_content = |v: Option<f32>, inset: f32| v.map(|x| (x - inset).max(0.0));
+        let min_w = to_content(min_w_raw, pb.width);
+        let max_w = to_content(max_w_raw, pb.width);
+        let min_h = to_content(min_h_raw, pb.height);
+        let max_h = to_content(max_h_raw, pb.height);
+        if let Some(mh) = min_h.filter(|v| v.is_finite() && *v > 0.0) {
+            height = height.max(mh);
+            let tw = (mh * ratio).maybe_clamp(None, max_w);
+            if tw.is_finite() {
+                width = width.max(tw);
+            }
+        }
+        if let Some(mw) = min_w.filter(|v| v.is_finite() && *v > 0.0) {
+            width = width.max(mw);
+            let th = (mw / ratio).maybe_clamp(None, max_h);
+            if th.is_finite() {
+                height = height.max(th);
+            }
         }
     }
     (width, height)

@@ -235,6 +235,7 @@ impl YogaLayoutEngine {
 
         let any_box_layout_touch = scroll_axes_changed
             || overlay_changed
+            || responsive_touched
             || changes
                 .touched
                 .iter()
@@ -295,6 +296,9 @@ impl YogaLayoutEngine {
                 if entry.deferred_width_host.is_some() {
                     self.deferred_width_count = self.deferred_width_count.saturating_sub(1);
                 }
+                if entry.definite_pct_calc {
+                    self.definite_pct_calc_count = self.definite_pct_calc_count.saturating_sub(1);
+                }
                 entry.detach_and_free_node();
                 self.layout_dirty = true;
             }
@@ -313,6 +317,9 @@ impl YogaLayoutEngine {
                 }
                 if entry.deferred_width_host.is_some() {
                     self.deferred_width_count = self.deferred_width_count.saturating_sub(1);
+                }
+                if entry.definite_pct_calc {
+                    self.definite_pct_calc_count = self.definite_pct_calc_count.saturating_sub(1);
                 }
                 entry.detach_and_free_node();
                 self.layout_dirty = true;
@@ -400,6 +407,25 @@ impl YogaLayoutEngine {
                     && node_depth_within_limit(store, id).is_some()
                 {
                     let _ = self.ensure_node_with_state(store, id, epoch, interaction, fallback_w);
+                }
+            }
+        }
+        if let Some(td) = changes.table(Responsive::slot()) {
+            for &id in &td.detached {
+                if store.is_live(id)
+                    && !store.is_inline(id)
+                    && node_depth_within_limit(store, id).is_some()
+                {
+                    let _ = self.ensure_node_with_state(store, id, epoch, interaction, fallback_w);
+                }
+            }
+            for &id in td.nodes.iter().chain(&td.detached) {
+                if store.is_live(id)
+                    && !store.is_inline(id)
+                    && !store.is_inline_context_root(id)
+                    && !store.children(id).is_empty()
+                {
+                    self.resync_children_if_shrink_changed(store, id, epoch, interaction);
                 }
             }
         }

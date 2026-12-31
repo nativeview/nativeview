@@ -106,29 +106,18 @@ pub(crate) fn parent_width_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> 
                 WidthDefiniteness::DeferredFitContent(node)
             };
         }
-        let (
-            w,
-            min_max_def,
-            pos,
-            oof_stretched,
-            self_align,
-            auto_margin,
-            basis,
-            grow_pos,
-            shrink_pos,
-        ) = ctx.with_layout(node, |l| {
-            (
-                l.map_or(Length::AUTO, |l| l.width()),
-                l.is_some_and(has_min_max_definite_width),
-                l.map_or(Position::Static, |l| l.position()),
-                l.is_some_and(|l| !l.inset_left().is_auto() && !l.inset_right().is_auto()),
-                l.map_or(AlignSelf::Auto, |l| l.align_self()),
-                l.is_some_and(|l| l.margin_left().is_auto() || l.margin_right().is_auto()),
-                l.map_or(Length::AUTO, |l| l.flex_basis()),
-                l.is_some_and(|l| l.flex_grow() > 0.0),
-                l.is_none_or(|l| l.flex_shrink() > 0.0),
-            )
-        });
+        let (w, min_max_def, pos, oof_stretched, self_align, auto_margin, basis) =
+            ctx.with_layout(node, |l| {
+                (
+                    l.map_or(Length::AUTO, |l| l.width()),
+                    l.is_some_and(has_min_max_definite_width),
+                    l.map_or(Position::Static, |l| l.position()),
+                    l.is_some_and(|l| !l.inset_left().is_auto() && !l.inset_right().is_auto()),
+                    l.map_or(AlignSelf::Auto, |l| l.align_self()),
+                    l.is_some_and(|l| l.margin_left().is_auto() || l.margin_right().is_auto()),
+                    l.map_or(Length::AUTO, |l| l.flex_basis()),
+                )
+            });
         if is_definite_non_pct_len(w) || min_max_def {
             return WidthDefiniteness::Definite;
         }
@@ -168,7 +157,7 @@ pub(crate) fn parent_width_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> 
         if is_definite_non_pct_len(basis) {
             return WidthDefiniteness::Definite;
         }
-        if basis.is_percent() || (grow_pos && shrink_pos) {
+        if basis.is_percent() {
             node = p;
             continue;
         }
@@ -178,7 +167,7 @@ pub(crate) fn parent_width_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> 
 }
 
 #[inline]
-fn has_calc_pct_horizontal(
+pub(crate) fn has_calc_pct_horizontal(
     store: &NodeStore,
     l: &LayoutRef<'_>,
     resolved: Option<&ResolvedResponsiveStyle>,

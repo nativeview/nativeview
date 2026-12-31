@@ -2,6 +2,7 @@
 //! matches one side of its anchor keeps its own size on the other one.
 
 mod pass2;
+mod pass3;
 mod width_share;
 
 use nativeview_engine::Viewport;

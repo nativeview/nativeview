@@ -62,6 +62,8 @@ pub struct YogaLayoutEngine {
     pub(crate) in_deferred_stretch_pass: bool,
     /// Count of live nodes awaiting Pass-2 settled-width relayout under a fit-content container.
     pub(crate) deferred_width_count: usize,
+    /// Count of live nodes with `%`-bearing horizontal `calc(...)` under a definite-width parent.
+    pub(crate) definite_pct_calc_count: usize,
     /// `true` during `measure_root` when the active root itself has loose/ideal (fit-content)
     /// width rather than a fixed viewport width.
     pub(crate) root_width_is_fit_content: bool,
@@ -144,6 +146,7 @@ impl YogaLayoutEngine {
             deferred_stretch_count: 0,
             in_deferred_stretch_pass: false,
             deferred_width_count: 0,
+            definite_pct_calc_count: 0,
             root_width_is_fit_content: false,
             sync_epoch: 0,
             tree_seeded: false,
@@ -246,6 +249,7 @@ impl YogaLayoutEngine {
         self.computed_rects.clear();
         self.deferred_stretch_count = 0;
         self.deferred_width_count = 0;
+        self.definite_pct_calc_count = 0;
     }
 }
 
@@ -402,7 +406,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.propagate_typography(store, root, interaction);
         self.sync_responsive_paragraphs(store, interaction);
         if self.hooks_dirty {
-            self.reconcile_leaf_measure_hooks(store);
+            self.reconcile_leaf_measure_hooks(store, interaction);
             self.hooks_dirty = false;
         }
         if !self.layout_dirty && self.last_pass == Some(pass_key) {

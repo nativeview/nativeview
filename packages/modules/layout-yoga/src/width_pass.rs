@@ -26,7 +26,12 @@ impl YogaLayoutEngine {
         scale: f32,
         interaction: Option<&InteractionTracker>,
     ) {
-        self.invoke_yoga_root_pass(store, root_yg, viewport, scale);
+        self.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction);
+        if self.definite_pct_calc_count > 0 {
+            self.run_definite_pct_calc_pass(store, interaction, |eng| {
+                eng.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction);
+            });
+        }
         if self.deferred_width_count > 0 {
             self.run_deferred_width_pass(store, root_yg, viewport, scale, interaction);
         }
@@ -39,6 +44,7 @@ impl YogaLayoutEngine {
         root_yg: YGNodeRef,
         viewport: Viewport,
         scale: f32,
+        interaction: Option<&InteractionTracker>,
     ) {
         let _scope = ActiveYogaMeasureScope::enter(
             store,
@@ -46,7 +52,10 @@ impl YogaLayoutEngine {
             &*self.text_measurer,
             &self.measure_hooks,
             &self.resolved_text,
+            &self.resolved_rtl,
             &self.indef_row_leaves,
+            &self.resp,
+            interaction,
             &self.measurer_panicked,
         );
         // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
@@ -71,7 +80,10 @@ impl YogaLayoutEngine {
             &*self.text_measurer,
             &self.measure_hooks,
             &self.resolved_text,
+            &self.resolved_rtl,
             &self.indef_row_leaves,
+            &self.resp,
+            None,
             &self.measurer_panicked,
         );
         // SAFETY: `root_yg` and all descendants live inside `self` for the duration of this call;
@@ -96,6 +108,7 @@ impl YogaLayoutEngine {
         width: f32,
         height: Option<f32>,
         viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
     ) {
         let _scope = ActiveYogaMeasureScope::enter(
             store,
@@ -103,7 +116,10 @@ impl YogaLayoutEngine {
             &*self.text_measurer,
             &self.measure_hooks,
             &self.resolved_text,
+            &self.resolved_rtl,
             &self.indef_row_leaves,
+            &self.resp,
+            interaction,
             &self.measurer_panicked,
         );
         let scale = sanitize_scale_factor(viewport.scale_factor);
@@ -112,6 +128,39 @@ impl YogaLayoutEngine {
             nv_yg_config_set_point_scale_factor(self.config, scale);
             nv_yg_node_calculate_layout(yg, width, height.unwrap_or(f32::NAN));
         }
+    }
+
+    /// Re-syncs `%`-bearing horizontal `calc(...)` nodes under definite-width parents grouped by
+    /// node depth against their laid-out containing-block widths (zero allocations via scratch).
+    fn run_definite_pct_calc_pass(
+        &mut self,
+        store: &NodeStore,
+        interaction: Option<&InteractionTracker>,
+        mut run_pass: impl FnMut(&mut Self),
+    ) {
+        let mut calc_nodes = core::mem::take(&mut self.ph_scratch.dw_calc_deferred);
+        calc_nodes.clear();
+        for (&cid, entry) in &self.nodes {
+            if entry.definite_pct_calc && !entry.is_display_none && store.is_live(cid) {
+                calc_nodes.push((node_depth(store, cid), cid));
+            }
+        }
+        if !calc_nodes.is_empty() {
+            calc_nodes.sort_unstable_by_key(|&(d, cid)| (d, cid.index()));
+            let mut ci = 0;
+            while ci < calc_nodes.len() {
+                let cd = calc_nodes[ci].0;
+                let mut cj = ci;
+                while cj < calc_nodes.len() && calc_nodes[cj].0 == cd {
+                    let cid = calc_nodes[cj].1;
+                    self.sync_node_props_with_interaction(store, cid, 0, interaction);
+                    cj += 1;
+                }
+                run_pass(self);
+                ci = cj;
+            }
+        }
+        self.ph_scratch.dw_calc_deferred = calc_nodes;
     }
 
     /// Resolves deferred nested `calc(%)` children grouped by node depth, running `run_pass`
@@ -255,7 +304,7 @@ impl YogaLayoutEngine {
                 &mut touched_hosts,
                 &mut calc_deferred,
                 interaction,
-                |eng| eng.invoke_yoga_root_pass(store, root_yg, viewport, scale),
+                |eng| eng.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction),
             );
             for &(_, _, cid) in &pending {
                 let _ = self.sync_node_props_with_deferred(
@@ -283,6 +332,13 @@ impl YogaLayoutEngine {
         ideal: bool,
     ) -> NvYogaRect {
         let mut raw = self.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
+        if self.definite_pct_calc_count > 0 {
+            self.run_definite_pct_calc_pass(store, None, |eng| {
+                let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
+            });
+            // SAFETY: `root_yg` is a live owned Yoga node laid out in the pass above.
+            raw = unsafe { nv_yg_node_get_layout_rect(root_yg) };
+        }
         if self.deferred_width_count == 0 {
             return raw;
         }
@@ -398,9 +454,9 @@ impl YogaLayoutEngine {
                 );
             }
         }
-        self.invoke_yoga_subtree_pass(store, yg, width, height, viewport);
+        self.invoke_yoga_subtree_pass(store, yg, width, height, viewport, interaction);
         self.resolve_nested_calc_levels(store, &mut calc_deferred, interaction, &mut |eng| {
-            eng.invoke_yoga_subtree_pass(store, yg, width, height, viewport);
+            eng.invoke_yoga_subtree_pass(store, yg, width, height, viewport, interaction);
         });
 
         if !nested_pending.is_empty() {
@@ -412,7 +468,7 @@ impl YogaLayoutEngine {
                 &mut touched_hosts,
                 &mut calc_deferred,
                 interaction,
-                |eng| eng.invoke_yoga_subtree_pass(store, yg, width, height, viewport),
+                |eng| eng.invoke_yoga_subtree_pass(store, yg, width, height, viewport, interaction),
             );
         }
 

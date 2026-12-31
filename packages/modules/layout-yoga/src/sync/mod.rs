@@ -122,7 +122,33 @@ impl YogaLayoutEngine {
             if let Some(v) = allow_w_opt { entry.active_deferred_w = v; }
             (entry.active_deferred_h, entry.active_deferred_w)
         };
-        let calc_cb_w = if allow_deferred_w {
+        let (layout, visual, scroll) = (
+            store.try_row::<Layout>(id),
+            store.try_row::<Visual>(id),
+            store.try_row::<Scroll>(id),
+        );
+        let resolved_layout = resolved_resp
+            .as_ref()
+            .map(|r| store.row_from_words::<Layout>(&r.layout_words));
+        let eff_layout = resolved_layout.as_ref().or(layout.as_ref());
+        let is_row_child_for_calc = {
+            let ctx = self.layout_ctx(store, interaction);
+            !crate::sizing::layout_parent_is_column(&ctx, id)
+        };
+        let node_has_pct_calc = eff_layout.is_some_and(|l| {
+            crate::width_sizing::has_calc_pct_horizontal(
+                store, l, resolved_resp.as_ref(), is_row_child_for_calc,
+            )
+        });
+        let needs_cb_w = allow_deferred_w
+            || node_has_pct_calc
+            || eff_layout.is_some_and(|l| {
+                l.width().is_percent()
+                    && l.height().is_auto()
+                    && l.min_height().is_points()
+                    && l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0)
+            });
+        let calc_cb_w = if needs_cb_w {
             let fb = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
             Some(self.containing_block_width_laid_out(store, id, fb, interaction))
         } else {
@@ -140,7 +166,6 @@ impl YogaLayoutEngine {
         let (hidden_node, is_contents) = (eff_display == Display::None, eff_display == Display::Contents);
         let hoisted_overlay = !self.dry_run && self.top_layer.is_hoisted(id);
         (entry.is_hoisted_overlay, entry.is_display_contents, entry.is_display_none) = (hoisted_overlay, is_contents, hidden_node);
-        let (layout, visual, scroll) = (store.try_row::<Layout>(id), store.try_row::<Visual>(id), store.try_row::<Scroll>(id));
         let (mut props, mut ext, resp_borders) = if let Some(ref r) = resolved_resp {
             let (p, e, b) = crate::responsive::yoga_props_from_resolved(store, r, &media_env, cq_basis, rtl);
             (p, e, Some(b))
@@ -160,10 +185,6 @@ impl YogaLayoutEngine {
         let preserve = !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
         entry.shrink_preserved = preserve;
         if props.flex_shrink > 0.0 && preserve { props.flex_shrink = 0.0; }
-        let resolved_layout = resolved_resp
-            .as_ref()
-            .map(|r| store.row_from_words::<Layout>(&r.layout_words));
-        let eff_layout = resolved_layout.as_ref().or(layout.as_ref());
         let ctx = YogaLayoutCtx {
             store,
             top_layer: &self.top_layer,
@@ -179,14 +200,18 @@ impl YogaLayoutEngine {
             &ctx, id, eff_layout, resolved_resp.as_ref(),
             hoisted_overlay, allow_deferred_w, hook_mask, &mut props, &mut ext,
         );
-        if allow_deferred_w && has_pct_calc && let Some(cb_w) = calc_cb_w {
-            let is_row_child = !crate::sizing::layout_parent_is_column(&ctx, id);
-            if let Some(l) = eff_layout {
-                crate::responsive::apply_pct_calc_horizontal(
-                    store, l, resolved_resp.as_ref(), &media_env, cq_basis, cb_w, is_row_child, &mut props, &mut ext,
-                );
-            }
+        let is_definite_pct_calc =
+            !hoisted_overlay && ext.position_mode != 1 && node_has_pct_calc && deferred_w_host.is_none();
+        if ((allow_deferred_w && has_pct_calc) || is_definite_pct_calc)
+            && let Some(cb_w) = calc_cb_w
+            && let Some(l) = eff_layout
+        {
+            crate::responsive::apply_pct_calc_horizontal(
+                store, l, resolved_resp.as_ref(), &media_env, cq_basis, cb_w, is_row_child_for_calc, &mut props, &mut ext,
+            );
         }
+        crate::sizing_ratio::apply_dual_min_aspect_ratio(&mut props, &ext);
+        crate::sizing_ratio::suppress_yoga_min_height_width_backprop(&props, &mut ext, calc_cb_w);
         if clipped_container_needs_scroll_overflow(
             &ctx,
             id,
@@ -214,6 +239,12 @@ impl YogaLayoutEngine {
             entry.deferred_stretch_host = deferred_host;
             entry.pct_width_deferred = cleared_w;
             entry.has_pct_calc_width = has_pct_calc;
+            match (entry.definite_pct_calc, is_definite_pct_calc) {
+                (false, true) => self.definite_pct_calc_count += 1,
+                (true, false) => self.definite_pct_calc_count = self.definite_pct_calc_count.saturating_sub(1),
+                _ => {}
+            }
+            entry.definite_pct_calc = is_definite_pct_calc;
             match (entry.deferred_width_host.is_some(), deferred_w_host.is_some()) {
                 (false, true) => self.deferred_width_count += 1,
                 (true, false) => self.deferred_width_count = self.deferred_width_count.saturating_sub(1),

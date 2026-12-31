@@ -337,7 +337,9 @@ impl<'s> LayoutView<'s> {
                     if style_needs {
                         drop(p_style);
                         if super::intrinsic::subtree_has_width_dependent_height(tree, n) {
-                            compute_column_with_settled_width(tree, n, inputs)
+                            let (flex_out, direct) = compute_column_with_settled_width(tree, n, inputs);
+                            direct_oof_markers = direct;
+                            flex_out
                         } else {
                             let p_style = tree.style(n);
                             let (flex_out, direct) = dispatch_flexbox_with_style(tree, n, p_style, inputs);
