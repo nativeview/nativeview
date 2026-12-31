@@ -4,7 +4,7 @@ use core::time::Duration;
 use crate::links::split_rfc8288_link_entries;
 
 use http::StatusCode;
-use nativeview_backend_web::{SsrPartitionMode, WebBackend};
+use nativeview_backend_web::{SsrPartitionMode, WebBackend, sanitize::is_safe_resource_url};
 use nativeview_web_delivery::client_hints::ClientHintsSnapshot;
 use nativeview_web_delivery::boot_plan::{
     AdaptiveBootPolicy, DeviceTier, EarlyFetchSpec, EarlySyncSpec, PreconnectOrigin,
@@ -282,16 +282,15 @@ impl SsrPageOptions {
         self
     }
 
-    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
-    /// containing ASCII control characters are ignored.
+    /// Sets an optional `<link rel="icon" ...>` URL (relative, `http(s)://`, or raster
+    /// `data:image/*`). Blank, unsafe, or malformed URLs are ignored.
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
         self.generated = None;
         let raw = href.into();
-        self.favicon = nativeview_backend_web::sanitize::is_safe_resource_url(&raw, true)
-            .then(|| raw.trim().to_owned());
+        self.favicon = is_safe_resource_url(&raw, true).then(|| raw.trim_matches(' ').to_owned());
         if let Some(ref mut plan) = self.boot_plan {
             plan.favicon = self.favicon.clone();
-            self.favicon = plan.resolved_favicon_href();
+            self.favicon = plan.resolved_favicon_href().filter(|u| is_safe_resource_url(u, true));
         }
         self
     }
@@ -443,10 +442,11 @@ impl SsrPageOptions {
         if let Some(policy) = self.adaptive_boot {
             plan.adaptive_boot = policy;
         }
-        if let Some(resolved_favicon) = plan.resolved_favicon_href() {
-            self.favicon = Some(resolved_favicon);
+        if let Some(resolved) = plan.resolved_favicon_href().filter(|u| is_safe_resource_url(u, true)) {
+            self.favicon = Some(resolved);
         } else if self.favicon.is_some() {
             plan.favicon = self.favicon.clone();
+            self.favicon = plan.resolved_favicon_href().filter(|u| is_safe_resource_url(u, true));
         }
         self.boot_plan = Some(plan);
         self.sync_manifest_preloads();

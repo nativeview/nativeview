@@ -220,13 +220,13 @@ impl WebBootPlan {
         self
     }
 
-    /// Builder: sets an optional `<link rel="icon" ...>` URL. Blank or control-character URLs are ignored.
+    /// Builder: sets an optional `<link rel="icon" ...>` URL (relative, `http(s)://`, or raster
+    /// `data:image/*`). Blank, unsafe, or malformed URLs are ignored.
     #[must_use]
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
         let raw = href.into();
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() && !contains_header_control_chars(trimmed) {
-            self.favicon = Some(trimmed.to_owned());
+        if nativeview_codec::web_url::is_safe_resource_url(&raw, true) {
+            self.favicon = Some(raw.trim_matches(' ').to_owned());
         }
         self
     }
@@ -351,18 +351,29 @@ impl WebBootPlan {
         entries.join(", ")
     }
 
-    /// Resolves `self.favicon` against `self.base_path` (preserving absolute, `./`, `//`, `data:`).
+    /// Resolves `self.favicon` against `self.base_path` (preserving root-relative, `./`, `../`,
+    /// `http(s)://`, and raster `data:image/*` URLs) and validates the resolved URL.
     #[must_use]
     pub fn resolved_favicon_href(&self) -> Option<String> {
-        let trimmed = self.favicon.as_deref()?.trim();
-        if trimmed.is_empty() || contains_header_control_chars(trimmed) {
+        let raw = self.favicon.as_deref()?;
+        if !nativeview_codec::web_url::is_safe_resource_url(raw, true) {
             return None;
         }
+        let trimmed = raw.trim_matches(' ');
         let passthrough = trimmed.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("http://"))
             || trimmed.get(..8).is_some_and(|p| p.eq_ignore_ascii_case("https://"))
-            || trimmed.starts_with("//") || trimmed.starts_with('/') || trimmed.starts_with("./")
+            || trimmed.starts_with('/') || trimmed.starts_with("./") || trimmed.starts_with("../")
             || trimmed.get(..5).is_some_and(|p| p.eq_ignore_ascii_case("data:"));
-        Some(if passthrough { trimmed.to_owned() } else { resolve_asset_url(&self.base_path, trimmed) })
+        let resolved = if passthrough {
+            trimmed.to_owned()
+        } else {
+            let base = self.base_path.trim_matches(' ');
+            if !base.is_empty() && !nativeview_codec::web_url::is_safe_resource_url(&self.base_path, false) {
+                return None;
+            }
+            resolve_asset_url(&self.base_path, trimmed)
+        };
+        nativeview_codec::web_url::is_safe_resource_url(&resolved, true).then_some(resolved)
     }
 
     /// Returns `(raw_href, escaped_href, link_tag_html)` entries for registered islands when

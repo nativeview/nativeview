@@ -270,8 +270,8 @@ impl StreamingDocumentOptions {
         }
     }
 
-    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
-    /// containing ASCII control characters are ignored.
+    /// Sets an optional `<link rel="icon" ...>` URL (relative, `http(s)://`, or raster
+    /// `data:image/*`). Blank, unsafe, or malformed URLs are ignored.
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
         self.favicon = sanitize_favicon_href(href);
         self

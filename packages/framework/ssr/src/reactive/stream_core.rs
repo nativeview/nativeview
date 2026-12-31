@@ -86,8 +86,7 @@ fn push_page_preloads(page: &SsrPageOptions, out: &mut String) {
         }
     }
     for font in &page.font_preloads {
-        if font.href.trim().is_empty()
-            || font.href.chars().any(char::is_control)
+        if !nativeview_backend_web::sanitize::is_safe_resource_url(&font.href, false)
             || font.mime.chars().any(char::is_control)
         {
             continue;

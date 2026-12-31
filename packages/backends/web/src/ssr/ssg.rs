@@ -60,8 +60,8 @@ pub struct WebSsgDocumentOptions {
 }
 
 impl WebSsgDocumentOptions {
-    /// Sets an optional `<link rel="icon" ...>` URL (e.g. `"/favicon.svg"`). Blank URLs and values
-    /// containing ASCII control characters are ignored.
+    /// Sets an optional `<link rel="icon" ...>` URL (relative, `http(s)://`, or raster
+    /// `data:image/*`). Blank, unsafe, or malformed URLs are ignored.
     pub fn with_favicon(mut self, href: impl Into<String>) -> Self {
         self.favicon = sanitize_favicon_href(href);
         self
@@ -167,7 +167,11 @@ impl WebBackend {
         push_text_escaped(&opts.title, &mut out);
         out.push_str("</title>\n");
         let description = opts.description.as_deref();
-        let canonical = opts.canonical_url.as_deref();
+        let canonical = opts
+            .canonical_url
+            .as_deref()
+            .filter(|s| crate::sanitize::is_safe_resource_url(s, false))
+            .map(|s| s.trim_matches(' '));
         push_head_meta(
             &[
                 ("<meta name=\"description\"", "content", description),

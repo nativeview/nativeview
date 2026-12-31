@@ -104,3 +104,56 @@ fn early_start_and_speculation_script_tags_forward_and_escape_optional_nonce() {
         .expect("spec ctrl stripped");
     assert!(spec_ctrl.starts_with(r#"<script type="speculationrules">"#), "{spec_ctrl}");
 }
+
+#[test]
+fn boot_plan_favicon_rejects_unsafe_base_path_and_unsafe_hrefs() {
+    for bad_base in ["//evil.example", "https://", "javascript:alert(1)", "https://user:pass@evil.example"] {
+        let plan = WebBootPlan::new(bad_base).with_favicon("icon.png");
+        assert_eq!(
+            plan.resolved_favicon_href(),
+            None,
+            "unsafe base_path {bad_base:?} must not produce a resolved favicon"
+        );
+        assert!(
+            !plan.head_link_entries().iter().any(|(_, _, tag)| tag.contains("rel=\"icon\"")),
+            "unsafe base_path {bad_base:?} leaked favicon into head_link_entries"
+        );
+    }
+
+    for bad_icon in [
+        "javascript:alert(1)",
+        "//evil.example/icon.ico",
+        "data:image/svg+xml,<svg/>",
+        "data:image/png;",
+        "\u{00A0}/icon.png",
+        "https://user:pass@evil.example/icon.png",
+    ] {
+        let plan = WebBootPlan::new("/").with_favicon(bad_icon);
+        assert_eq!(plan.favicon, None, "with_favicon accepted {bad_icon:?}");
+        assert_eq!(plan.resolved_favicon_href(), None);
+
+        let mut direct = WebBootPlan::new("/");
+        direct.favicon = Some(bad_icon.to_owned());
+        assert_eq!(direct.resolved_favicon_href(), None, "direct favicon accepted {bad_icon:?}");
+    }
+
+    let ok = WebBootPlan::new("/docs").with_favicon("  favicon.svg  ");
+    assert_eq!(ok.resolved_favicon_href().as_deref(), Some("/docs/favicon.svg"));
+    let ok_data = WebBootPlan::new("/docs").with_favicon("data:image/png;base64,AAAA");
+    assert_eq!(ok_data.resolved_favicon_href().as_deref(), Some("data:image/png;base64,AAAA"));
+}
+
+#[test]
+fn font_preload_link_tag_trims_ascii_spaces() {
+    use nativeview_web_delivery::font::FontPreload;
+
+    let tag = FontPreload {
+        href: "  /fonts/inter.woff2  ".to_owned(),
+        mime: "  font/woff2  ".to_owned(),
+    }
+    .to_link_tag();
+    assert_eq!(
+        tag,
+        r#"<link rel="preload" href="/fonts/inter.woff2" as="font" type="font/woff2" crossorigin fetchpriority="high">"#
+    );
+}

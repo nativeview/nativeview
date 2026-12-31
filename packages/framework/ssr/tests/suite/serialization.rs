@@ -319,6 +319,58 @@ fn boot_plan_islands_and_font_preloads_reject_unsafe_urls_and_control_chars() {
             Err(SsrError::Render(_))
         ));
     }
+
+    // 3. Non-ASCII whitespace (NBSP, U+2000, U+3000, U+2028) must be rejected in font preloads
+    //    and optional URLs, while ASCII-space-padded font hrefs emit trimmed.
+    for bad_href in [
+        "\u{00A0}https://cdn.example/f.woff2",
+        "\u{2000}/fonts/a.woff2",
+        "\u{3000}/fonts/a.woff2",
+        "/fonts/a.woff2\u{2028}",
+    ] {
+        let mut page = SsrPageOptions::new("BadWsFont", WebBackend::new);
+        page.font_preloads.push(FontPreload {
+            href: bad_href.to_owned(),
+            mime: "font/woff2".to_owned(),
+        });
+        assert!(
+            matches!(
+                ReactiveSsr::render_to_string(&page, || Text("ok")),
+                Err(SsrError::Render(_))
+            ),
+            "font href={bad_href:?} must be rejected"
+        );
+    }
+    let mut padded_font_page = SsrPageOptions::new("TrimFont", WebBackend::new);
+    padded_font_page.font_preloads.push(FontPreload {
+        href: "  /fonts/inter.woff2  ".to_owned(),
+        mime: "font/woff2".to_owned(),
+    });
+    let padded_html = ReactiveSsr::render_to_string(&padded_font_page, || Text("ok")).expect("render");
+    assert!(padded_html.contains(r#"href="/fonts/inter.woff2""#), "{padded_html}");
+
+    // 4. Boot plan with unsafe base_path + favicon clears page.favicon and fails validation.
+    for bad_base in ["//evil.example", "https://"] {
+        let page_after = SsrPageOptions::new("BadBaseAfter", WebBackend::new)
+            .with_boot_plan(WebBootPlan::new(bad_base))
+            .with_favicon("icon.png");
+        assert_eq!(page_after.favicon, None, "unsafe base_path {bad_base:?} leaked into page.favicon");
+        assert!(
+            matches!(
+                ReactiveSsr::render_to_string(&page_after, || Text("ok")),
+                Err(SsrError::Render(_))
+            ),
+            "unsafe base_path {bad_base:?} with favicon must fail validate_resources"
+        );
+
+        let page_in_plan = SsrPageOptions::new("BadBaseInPlan", WebBackend::new)
+            .with_boot_plan(WebBootPlan::new(bad_base).with_favicon("icon.png"));
+        assert_eq!(page_in_plan.favicon, None);
+        assert!(matches!(
+            ReactiveSsr::render_to_string(&page_in_plan, || Text("ok")),
+            Err(SsrError::Render(_))
+        ));
+    }
 }
 
 #[test]

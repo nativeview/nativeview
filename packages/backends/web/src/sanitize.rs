@@ -1,81 +1,10 @@
 //! Security sanitizers for web URLs, custom HTML tags, and HTML attribute name/value pairs.
 
 use nativeview_abi::starts_with_ignore_ascii_case;
-
-const RASTER_IMAGE_DATA_PREFIXES: &[&str] = &[
-    "data:image/png;", "data:image/jpeg;", "data:image/jpg;",
-    "data:image/webp;", "data:image/gif;", "data:image/avif;",
-];
-
-#[inline]
-fn is_safe_raster_image_data_url(url: &str) -> bool {
-    RASTER_IMAGE_DATA_PREFIXES.iter().any(|p| starts_with_ignore_ascii_case(url, p))
-}
-
-#[inline]
-fn is_valid_port(port: &str) -> bool {
-    port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
-}
-
-fn is_valid_http_authority(authority: &str) -> bool {
-    if authority.is_empty() || authority.chars().any(char::is_whitespace) {
-        return false;
-    }
-    let hostport = authority.rsplit_once('@').map_or(authority, |(_, hp)| hp);
-    if let Some(rest) = hostport.strip_prefix('[') {
-        let Some((ipv6, after)) = rest.split_once(']') else {
-            return false;
-        };
-        if ipv6.is_empty()
-            || !ipv6.contains(':')
-            || !ipv6.bytes().all(|b| b.is_ascii_hexdigit() || matches!(b, b':' | b'.'))
-        {
-            return false;
-        }
-        after.is_empty() || after.strip_prefix(':').is_some_and(is_valid_port)
-    } else {
-        if hostport.contains(['[', ']']) {
-            return false;
-        }
-        let (host, port) = hostport.split_once(':').map_or((hostport, None), |(h, p)| (h, Some(p)));
-        !host.is_empty() && port.is_none_or(is_valid_port)
-    }
-}
-
-/// Security helper for document `<head>` and asset resource URLs (`canonical`, `manifest`,
-/// `apple-touch-icon`, `icon`, stylesheets, scripts, and preloads).
-///
-/// Permits only safe relative URLs, well-formed `http://` / `https://` URLs with a non-empty
-/// whitespace-free host, and (when `allow_image_data` is `true`) raster-only
-/// `data:image/{png,jpeg,jpg,webp,gif,avif};` URIs. Rejects control characters anywhere in the
-/// raw input (before trimming), backslashes, protocol-relative `//` URLs, non-HTTP(S) schemes,
-/// and empty or malformed authorities. Always performs zero heap allocations.
-pub fn is_safe_resource_url(raw: &str, allow_image_data: bool) -> bool {
-    if raw.chars().any(char::is_control) {
-        return false;
-    }
-    let url = raw.trim();
-    if url.is_empty() || url.contains('\\') || url.starts_with("//") {
-        return false;
-    }
-    let first = url.split(['/', '?', '#']).next().unwrap_or("");
-    let Some((scheme, _)) = first.split_once(':') else {
-        return true;
-    };
-    if allow_image_data && scheme.eq_ignore_ascii_case("data") {
-        return is_safe_raster_image_data_url(url);
-    }
-    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-        return false;
-    }
-    let Some(rest) = url.get(scheme.len()..).and_then(|s| s.strip_prefix("://")) else {
-        return false;
-    };
-    is_valid_http_authority(rest.split(['/', '?', '#']).next().unwrap_or(""))
-}
+pub use nativeview_codec::web_url::is_safe_resource_url;
 
 /// Security helper: allows only safe URL schemes (`https:`, `http:`, `mailto:`, `tel:`, `blob:`,
-/// raster-only `data:image/{png,jpeg,jpg,webp,gif,avif};`, or safe relative/fragment URLs).
+/// raster-only `data:image/{png,jpeg,jpg,webp,gif,avif};...,...`, or safe relative/fragment URLs).
 ///
 /// Strips WHATWG ASCII tab/LF/CR and trims leading/trailing C0 controls & space before checking,
 /// and rejects protocol-relative `//` and `/\` URLs as well as `data:image/svg+xml`.
@@ -111,7 +40,7 @@ pub fn is_safe_web_url(url: &str) -> bool {
     }
     const SAFE_SCHEMES: &[&str] = &["https://", "http://", "mailto:", "tel:", "blob:"];
     SAFE_SCHEMES.iter().any(|p| starts_with_ignore_ascii_case(&cleaned, p))
-        || is_safe_raster_image_data_url(&cleaned)
+        || nativeview_codec::web_url::is_safe_raster_image_data_url(&cleaned)
 }
 
 /// Security helper: validates an HTML element tag name (strict untrimmed ASCII alphabetic start,

@@ -24,7 +24,7 @@ impl DocumentHead {
     fn link(mut self, rel: &'static str, url: impl Into<String>) -> Self {
         let url = url.into();
         if is_safe_resource_url(&url, false) {
-            let trimmed = url.trim();
+            let trimmed = url.trim_matches(' ');
             let value = if trimmed.len() == url.len() { url } else { trimmed.to_owned() };
             self.items.push(Item::Link(rel, value));
         }
@@ -159,14 +159,14 @@ pub(crate) fn sanitize_favicon_href(href: impl Into<String>) -> Option<String> {
     if !is_safe_resource_url(&raw, true) {
         return None;
     }
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_matches(' ');
     Some(if trimmed.len() == raw.len() { raw } else { trimmed.to_owned() })
 }
 
 pub(crate) fn push_favicon_link_tag(favicon: Option<&str>, out: &mut String) -> bool {
     let Some(href) = favicon
         .filter(|s| is_safe_resource_url(s, true))
-        .map(str::trim)
+        .map(|s| s.trim_matches(' '))
     else {
         return false;
     };

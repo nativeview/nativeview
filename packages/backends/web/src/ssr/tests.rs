@@ -355,9 +355,35 @@ fn document_head_link_directly_rejects_protocol_relative_empty_authority_and_uns
         "https://user@",
         "https://user@/path",
         "https://user@:8080/path",
+        "https://user:pass@evil.example/a.js",
+        "https://trusted.example@evil.example/manifest.json",
+        "https://a@b@evil.example/a.js",
+        "https://@evil.example/a.js",
+        "https://user:p@ss@host/",
         "https://:8080/path",
         "https://[]/path",
+        "https://[:]/",
+        "https://[::::]/",
+        "https://[1234567890::]/",
+        "https://[2001::db8::1]/",
+        "https://[::ffff:999.999.999.999]/",
+        "https://[1:2:3:4:5:6:7:8:9]/",
+        "https://[...:...]/",
         "https://[::1]junk/path",
+        "https://<script>/x",
+        "https://a|b/x",
+        "https://a^b/x",
+        "https://a%2fb/x",
+        "https://a\"b/x",
+        "https://a'b/x",
+        "https://a`b/x",
+        "https://\u{200B}/a",
+        "https://\u{00AD}/a",
+        "https://\u{FEFF}/a",
+        "https://a\u{200B}b.example/a",
+        "https://\u{2060}/a",
+        "https://./a",
+        "https://../a",
         "https://example.com:+80/path",
         "https://example.com:99999/path",
         "https://example.com:/path",
@@ -368,6 +394,7 @@ fn document_head_link_directly_rejects_protocol_relative_empty_authority_and_uns
         "vbscript:msgbox(1)",
         "data:text/html,<script>",
         "data:image/png;base64,AAAA",
+        "data:image/png;",
         "data:image/svg+xml,<svg/>",
         "file:///etc/passwd",
         "mailto:hi@example.com",
@@ -378,6 +405,11 @@ fn document_head_link_directly_rejects_protocol_relative_empty_authority_and_uns
         "/ok\r\n",
         "\t/ok",
         "/ok\t",
+        "\u{00A0}/ok",
+        "\u{00A0}https://cdn.example/a",
+        "\u{2000}/ok",
+        "\u{3000}/ok",
+        "/ok\u{2028}",
         "/bad\x00path",
         "/bad\u{0085}path",
         "/bad\u{009F}path",
@@ -405,11 +437,11 @@ fn document_head_link_directly_rejects_protocol_relative_empty_authority_and_uns
     let ok_head = DocumentHead::default()
         .canonical("  https://docs.example.com:8443/guide?a=1&b=2  ")
         .apple_touch_icon("http://[::1]:8080/icons/touch.png")
-        .manifest("/a/b:c?q=foo:bar#top");
+        .manifest("https://bücher.example/a/b:c?q=foo:bar#top");
     let doc = web.render_ssr_document(&store, &SsrDocumentOptions::default().with_head(ok_head));
     assert!(doc.contains(r#"<link rel="canonical" href="https://docs.example.com:8443/guide?a=1&amp;b=2">"#), "{doc}");
     assert!(doc.contains(r#"<link rel="apple-touch-icon" href="http://[::1]:8080/icons/touch.png">"#), "{doc}");
-    assert!(doc.contains(r#"<link rel="manifest" href="/a/b:c?q=foo:bar#top">"#), "{doc}");
+    assert!(doc.contains(r#"<link rel="manifest" href="https://bücher.example/a/b:c?q=foo:bar#top">"#), "{doc}");
 }
 
 #[test]
@@ -429,9 +461,12 @@ fn document_and_streaming_favicon_helpers_enforce_resource_url_policy() {
         "https://user@",
         "https://exa mple.com/icon.ico",
         "data:text/html,<script>",
+        "data:image/png;",
+        "data:image/png;base64",
         "data:image/svg+xml,<svg onload=alert(1)>",
         "file:///etc/passwd",
         "mailto:a@b.com",
+        "\u{00A0}/icon.png",
         "\r\n/icon.png",
         "/icon.png\r\n",
         "/icon\u{0085}.png",
@@ -476,4 +511,57 @@ fn document_and_streaming_favicon_helpers_enforce_resource_url_policy() {
         let needle = format!(r#"href="{expected_href}""#);
         assert!(doc.contains("rel=\"icon\"") && doc.contains(&needle), "valid favicon {raw:?} rejected: {doc}");
     }
+
+    assert!(!crate::is_safe_web_url("data:image/png;"));
+    assert!(!crate::is_safe_web_url("data:image/png;base64"));
+}
+
+#[test]
+fn direct_canonical_url_struct_fields_are_sanitized_in_ssr_and_ssg() {
+    let store = NodeStore::new();
+    let web = WebBackend::new();
+
+    for bad in [
+        "javascript:alert(1)",
+        "//evil.example/x",
+        "https://user:pass@evil.example/x",
+        "https://[:]/",
+        "\u{00A0}https://example.com/x",
+        "https://<script>/x",
+    ] {
+        let ssr = web.render_ssr_document(
+            &store,
+            &SsrDocumentOptions {
+                canonical_url: Some(bad.to_owned()),
+                ..Default::default()
+            },
+        );
+        let ssg = web.render_ssg_app_document(
+            &store,
+            &WebSsgDocumentOptions {
+                canonical_url: Some(bad.to_owned()),
+                ..Default::default()
+            },
+        );
+        assert!(!ssr.contains("rel=\"canonical\""), "SsrDocumentOptions accepted {bad:?}: {ssr}");
+        assert!(!ssg.contains("rel=\"canonical\""), "WebSsgDocumentOptions accepted {bad:?}: {ssg}");
+        assert!(!ssg.contains("property=\"og:url\""), "WebSsgDocumentOptions og:url accepted {bad:?}: {ssg}");
+    }
+
+    let ok_ssr = web.render_ssr_document(
+        &store,
+        &SsrDocumentOptions {
+            canonical_url: Some("  https://bücher.example/docs  ".to_owned()),
+            ..Default::default()
+        },
+    );
+    assert!(ok_ssr.contains(r#"<link rel="canonical" href="https://bücher.example/docs">"#), "{ok_ssr}");
+    let ok_ssg = web.render_ssg_app_document(
+        &store,
+        &WebSsgDocumentOptions {
+            canonical_url: Some("  https://bücher.example/docs  ".to_owned()),
+            ..Default::default()
+        },
+    );
+    assert!(ok_ssg.contains(r#"<link rel="canonical" href="https://bücher.example/docs">"#), "{ok_ssg}");
 }

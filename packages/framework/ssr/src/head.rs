@@ -5,10 +5,10 @@ use crate::{DocumentHead, SsrError, SsrPageOptions};
 use nativeview_backend_web::sanitize::is_safe_resource_url;
 
 fn optional_resource_url(raw: &str) -> bool {
-    if raw.chars().any(char::is_control) {
+    if raw.chars().any(|c| c.is_control() || (c.is_whitespace() && c != ' ')) {
         return false;
     }
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_matches(' ');
     trimmed.is_empty() || is_safe_resource_url(trimmed, false)
 }
 
@@ -44,7 +44,7 @@ impl SsrPageOptions {
             .chain(
                 self.boot_plan
                     .iter()
-                    .filter(|plan| !plan.islands.is_empty())
+                    .filter(|plan| !plan.islands.is_empty() || plan.favicon.is_some())
                     .map(|plan| &plan.base_path),
             );
         if optional_urls.any(|url| !optional_resource_url(url)) {

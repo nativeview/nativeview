@@ -216,8 +216,8 @@ impl FontPreload {
     /// Formats `<link rel="preload" href="..." as="font" type="..." crossorigin fetchpriority="high">`.
     #[must_use]
     pub fn to_link_tag(&self) -> String {
-        let escaped_href = escape_attr(&self.href);
-        let escaped_mime = escape_attr(&self.mime);
+        let escaped_href = escape_attr(self.href.trim_matches(' '));
+        let escaped_mime = escape_attr(self.mime.trim_matches(' '));
         format!(
             "<link rel=\"preload\" href=\"{escaped_href}\" as=\"font\" type=\"{escaped_mime}\" crossorigin fetchpriority=\"high\">"
         )
