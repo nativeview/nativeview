@@ -74,15 +74,20 @@ final class OriginProbe implements View.OnAttachStateChangeListener {
         remove();
     }
 
+    boolean hasPendingGrav() { return fbGravPend != 0; }
     void tickGrav() { if (fbGravPend != 0) fbGravPend -= Integer.signum(fbGravPend); }
 
     boolean pollHostMove(View anchor, View rootList, PopupLists.Track rt, int[] loc, int[] aux, boolean isRoot) {
         if (isDead()) return true;
         View ref = fromApp ? (appWindow != null && appWindow.isAttachedToWindow() ? appWindow : null) : (isReady() ? view : null);
-        if (ref != null) return moved(ref, loc, x, y);
+        if (ref != null) {
+            if (rt != null) rt.recheck = 0;
+            return moved(ref, loc, x, y);
+        }
         if (fromApp || view != null || rootList == null || !rootList.isAttachedToWindow()) return false;
         View rw = rootList.getRootView();
         if (syncFallbackHost(anchor, rw, aux, true)) return true;
+        if (fbHost != null && rt != null) rt.recheck = 0;
         return fbHost == null && (rt == null || rt.pendingCount == 0) && rootSX != Integer.MIN_VALUE && (rt != null && rt.recheck > 0 ? isRoot && rt.recheck >= 4 : moved(rw, loc, rootSX, rootSY));
     }
 

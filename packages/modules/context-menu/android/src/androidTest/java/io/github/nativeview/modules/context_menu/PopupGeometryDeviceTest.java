@@ -20,6 +20,7 @@ import org.junit.runner.RunWith;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Real framework windows, including FLAG_LAYOUT_NO_LIMITS and cascading tablet menus. */
 @RunWith(AndroidJUnit4.class)
@@ -158,7 +159,7 @@ public final class PopupGeometryDeviceTest extends PopupDeviceHarness {
         answer(LONG_LABEL);
         Rect parent = bounds(0), child = bounds(1);
         CountDownLatch done = new CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicBoolean cancelled = new AtomicBoolean();
         int[] jumps = {0};
         try {
             instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
@@ -205,7 +206,7 @@ public final class PopupGeometryDeviceTest extends PopupDeviceHarness {
         assertTrue(message, frame.contains(parent) && frame.contains(child));
         assertTrue(message, child.height() > parent.height() / 2);
         CountDownLatch done = new CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        AtomicBoolean cancelled = new AtomicBoolean();
         int[] jumps = {0};
         try {
             instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {

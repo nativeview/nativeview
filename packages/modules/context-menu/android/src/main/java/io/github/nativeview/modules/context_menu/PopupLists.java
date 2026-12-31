@@ -68,21 +68,26 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     @Override public WindowMetrics getMaximumWindowMetrics() { return manager.getMaximumWindowMetrics(); }
     @Override public WindowMetrics getCurrentWindowMetrics() { return manager.getCurrentWindowMetrics(); }
 
-    @Override public void removeView(View view) {
-        manager.removeView(view);
-        dropTrack(listForWindow(view));
-    }
+    @Override public void removeView(View view) { removeWindow(view, false); }
+    @Override public void removeViewImmediate(View view) { removeWindow(view, true); }
 
-    @Override public void removeViewImmediate(View view) {
-        manager.removeViewImmediate(view);
-        dropTrack(listForWindow(view));
+    private void removeWindow(View view, boolean immediate) {
+        ListView list = listForWindow(view);
+        if (immediate) manager.removeViewImmediate(view);
+        else manager.removeView(view);
+        if (list == null) return;
+        list.removeOnAttachStateChangeListener(this);
+        if (tracks.containsKey(list)) {
+            dropTrack(list);
+            if (!lists.isEmpty()) onGlobalLayout();
+        }
     }
 
     @Override public boolean onPreDraw() { return onWindowPreDraw(null); }
 
     private boolean onWindowPreDraw(View sender) {
         if (probe.x == Integer.MIN_VALUE) return true;
-        boolean isRoot = sender == rootList;
+        boolean isRoot = sender != null && sender == rootList && !isExiting(rootList);
         Track rt = rootList != null ? tracks.get(rootList) : null;
         if (probe.pollHostMove(anchor, rootList, rt, tmpLoc, rowLoc, isRoot)) {
             if (rt != null && rt.recheck >= 4) rt.recheck = 5;
@@ -111,11 +116,19 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
                 parentShift = (probe.y + lp.y) - tmpLoc[1];
             }
         }
-        if (isRoot) {
+        boolean rootActive = rootList != null && !isExiting(rootList);
+        Track curRt = rootActive ? tracks.get(rootList) : null;
+        if (rootActive && sender != null && sender == rootList) {
             probe.tickGrav();
-            if (rt != null && (rt.recheck == 2 || rt.recheck == 3)) rt.recheck++;
+            if (curRt != null && (curRt.recheck == 2 || curRt.recheck == 3)) curRt.recheck++;
         }
+        scheduleRootTick(curRt);
         return true;
+    }
+
+    private void scheduleRootTick(Track rt) {
+        if (rootList != null && !isExiting(rootList) && (probe.hasPendingGrav() || (rt != null && rt.recheck >= 2 && rt.recheck <= 4)))
+            rootList.postInvalidateOnAnimation();
     }
 
     @Override public void addView(View view, ViewGroup.LayoutParams lp) {
@@ -123,9 +136,11 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         WindowManager.LayoutParams wlp = lp instanceof WindowManager.LayoutParams ? (WindowManager.LayoutParams) lp : null;
         boolean isNewRoot = false;
         if (list != null) {
+            list.removeOnAttachStateChangeListener(this);
             list.addOnAttachStateChangeListener(this);
             isSubMenu(list);
             if (wlp != null) {
+                detachPreDraw(list, tracks.get(list));
                 isNewRoot = !hasLiveTrack();
                 if (isNewRoot) resetSessionOrigin();
                 tracks.put(list, new Track(wlp));
@@ -184,16 +199,22 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     @Override public void onViewAttachedToWindow(View view) {
         ListView list = (ListView) view;
         measured = null;
-        lists.add(list);
-        list.getViewTreeObserver().addOnGlobalLayoutListener(this);
+        if (!lists.contains(list)) lists.add(list);
+        ViewTreeObserver lvto = list.getViewTreeObserver();
+        lvto.removeOnGlobalLayoutListener(this);
+        lvto.addOnGlobalLayoutListener(this);
         Track t = tracks.get(list);
-        list.getRootView().getViewTreeObserver().addOnPreDrawListener(t != null ? (t.preDraw = () -> onWindowPreDraw(list)) : this);
+        if (t == null && list.getRootView().getLayoutParams() instanceof WindowManager.LayoutParams)
+            tracks.put(list, t = new Track(params(list)));
+        if (t != null) {
+            detachPreDraw(list, t);
+            t.preDraw = () -> onWindowPreDraw(list);
+            list.getRootView().getViewTreeObserver().addOnPreDrawListener(t.preDraw);
+        }
     }
 
     @Override public void onViewDetachedFromWindow(View view) {
         dropTrack((ListView) view);
-        view.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-        view.getRootView().getViewTreeObserver().removeOnPreDrawListener(this);
         onGlobalLayout();
     }
 
@@ -212,6 +233,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         if (host == null || measuring || !host.isAttachedToWindow()) return;
         measuring = true;
         try { layoutCascade(updating, host, 0); } finally { measuring = false; }
+        scheduleRootTick(rootList != null ? tracks.get(rootList) : null);
     }
 
     private void layoutCascade(View updating, View host, int depth) {
@@ -413,12 +435,19 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         probe.reset();
     }
 
+    private static void detachPreDraw(ListView list, Track t) {
+        if (t == null || t.preDraw == null) return;
+        ViewTreeObserver vto = list.getRootView().getViewTreeObserver();
+        if (vto.isAlive()) vto.removeOnPreDrawListener(t.preDraw);
+        t.preDraw = null;
+    }
+
     private void dropTrack(ListView list) {
         if (list != null) {
             lists.remove(list);
-            Track t = tracks.remove(list);
-            ViewTreeObserver vto = t != null && t.preDraw != null ? list.getRootView().getViewTreeObserver() : null;
-            if (vto != null && vto.isAlive()) vto.removeOnPreDrawListener(t.preDraw);
+            detachPreDraw(list, tracks.remove(list));
+            ViewTreeObserver vto = list.getViewTreeObserver();
+            if (vto.isAlive()) vto.removeOnGlobalLayoutListener(this);
             if (list == rootList) rootList = null;
         }
         if (!hasLiveTrack()) resetSessionOrigin();
