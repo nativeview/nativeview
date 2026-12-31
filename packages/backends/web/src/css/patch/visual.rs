@@ -33,15 +33,20 @@ pub(super) fn emit_border_decls(
     vm: &[u32],
     border_sem: Option<SemanticColorSlot>,
     var_color: bool,
+    suppress_color: bool,
     out: &mut String,
 ) {
     let width = prop_written(vm, Visual::BORDER_WIDTH)
         .then(|| canonical_f32(Visual::BORDER_WIDTH.get(vw)).max(0.0));
     let style = prop_written(vm, Visual::BORDER_STYLE).then(|| Visual::BORDER_STYLE.get(vw));
-    let color = border_sem.map(PatchColor::Semantic).or_else(|| {
-        prop_written(vm, Visual::BORDER_COLOR)
-            .then(|| PatchColor::Concrete(ColorRgba::from(Visual::BORDER_COLOR.get(vw))))
-    });
+    let color = if suppress_color {
+        None
+    } else {
+        border_sem.map(PatchColor::Semantic).or_else(|| {
+            prop_written(vm, Visual::BORDER_COLOR)
+                .then(|| PatchColor::Concrete(ColorRgba::from(Visual::BORDER_COLOR.get(vw))))
+        })
+    };
     let st_kw = border_style_keyword(style.unwrap_or(BorderStyle::Solid));
     if var_color {
         if let Some(w) = width {
@@ -103,6 +108,7 @@ pub(super) fn emit_border_decls(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn emit_visual_decls(
     vw: &[Word],
     vm: &[u32],
@@ -110,9 +116,13 @@ pub(super) fn emit_visual_decls(
     outline_sem: Option<SemanticColorSlot>,
     shape_owns_radius: bool,
     custom_border_shape: bool,
+    clear_layered_bg_img: bool,
     out: &mut String,
 ) {
     if let Some(slot) = bg_sem {
+        if clear_layered_bg_img {
+            out.push_str("--nv-bg-img:none;");
+        }
         out.push_str("background-color:");
         let _ = write_semantic_color_var(slot, out);
         out.push(';');
@@ -123,6 +133,9 @@ pub(super) fn emit_visual_decls(
             out.push(';');
         }
     } else if prop_written(vm, Visual::BACKGROUND) {
+        if clear_layered_bg_img {
+            out.push_str("--nv-bg-img:none;");
+        }
         let color = ColorRgba::from(Visual::BACKGROUND.get(vw));
         out.push_str("background-color:");
         color.write_css(out);

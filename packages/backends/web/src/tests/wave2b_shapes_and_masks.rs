@@ -416,13 +416,14 @@ fn custom_dash_pattern_routes_through_svg_border_var_and_preserves_patched_radiu
         plain_resolved.style_rules
     );
 
-    // Continuous corner + custom dash must NOT emit `border-color:var(--nv-bs-bc)` inside `@supports`,
-    // otherwise Chrome 139+ would double-paint CSS dashed border over the SVG stroke.
+    // Continuous corner + custom dash must NOT emit `--nv-bs-eff-bc:var(--nv-bs-bc)` or
+    // `border-color:var(--nv-bs-bc)` inside `@supports`, otherwise Chrome 139+ would double-paint
+    // CSS dashed border over the SVG stroke.
     let sq_resolved = resolve_store_node_style(&store, squircle_id, &reg, true, |_| false);
     for (_, css) in &sq_resolved.class_rules {
         if css.contains("@supports (corner-shape:scoop)") {
             assert!(
-                !css.contains("border-color:var(--nv-bs-bc)"),
+                !css.contains("border-color:var(--nv-bs-bc)") && !css.contains("--nv-bs-eff-bc:var(--nv-bs-bc)"),
                 "unexpected native border restore: {css}"
             );
         }

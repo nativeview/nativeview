@@ -95,14 +95,14 @@ fn supports_upgrade_doubles_its_class_on_every_shaped_node() {
     assert_eq!(upgrades, 2, "one upgrade and one fallback per distinct condition/decls pair:\n{css}");
     assert!(css.contains("@supports not (corner-shape:scoop){") && css.contains("{border-radius:0px;}"), "{css}");
     // The structural `.n*` rules (single class) appear before and after; specificity decides.
-    assert!(css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"), "{css}");
+    assert!(css.contains("{--nv-bs-eff-bc:var(--nv-bs-bc);--nv-bs-eff-clip:none;}"), "{css}");
 }
 
 #[test]
 fn borderless_custom_shape_drops_fallback_clip_under_supports() {
     let css = ssr_css(|tx| vec![shaped(tx, BoxShape::scoop(16.0), None)]);
-    assert!(css.contains("clip-path:shape(from 16px 0px"), "fallback clip-path:\n{css}");
-    assert_eq!(rule_after(&css, "@supports (corner-shape:scoop)"), "border-color:var(--nv-bs-bc);clip-path:none;", "{css}");
+    assert!(css.contains("clip-path:var(--nv-bs-eff-clip,shape(from 16px 0px"), "fallback clip-path:\n{css}");
+    assert_eq!(rule_after(&css, "@supports (corner-shape:scoop)"), "--nv-bs-eff-bc:var(--nv-bs-bc);--nv-bs-eff-clip:none;", "{css}");
     assert!(!css.contains("position:relative"), "borderless shapes need no overlay anchor:\n{css}");
 
     // An explicit clip_path is never cleared by the upgrade.
@@ -111,7 +111,7 @@ fn borderless_custom_shape_drops_fallback_clip_under_supports() {
         let _ = tx.edit::<Visual>(n).clip_path(Some(&BoxShapeRes(BoxShape::circle(pct(50.0), pct(50.0), pct(50.0)))));
         vec![n]
     });
-    assert_eq!(rule_after(&css, "@supports (corner-shape:scoop)"), "border-color:var(--nv-bs-bc);", "{css}");
+    assert_eq!(rule_after(&css, "@supports (corner-shape:scoop)"), "--nv-bs-eff-bc:var(--nv-bs-bc);", "{css}");
 }
 
 #[test]
@@ -192,8 +192,8 @@ fn base_border_color_travels_through_the_custom_property() {
         let _ = tx.edit::<Layout>(absolute).position(Position::Absolute);
         vec![static_node, absolute]
     });
-    assert!(css.contains("border:2px solid transparent;--nv-bs-bc:#dc2626;position:relative;"), "{css}");
-    assert!(css.contains("border:2px solid transparent;--nv-bs-bc:#0f172a;"), "{css}");
+    assert!(css.contains("border:2px solid var(--nv-bs-eff-bc,transparent);--nv-bs-bc:#dc2626;position:relative;"), "{css}");
+    assert!(css.contains("border:2px solid var(--nv-bs-eff-bc,transparent);--nv-bs-bc:#0f172a;"), "{css}");
     assert_eq!(css.matches("position:relative").count(), 1, "absolute nodes keep their position:\n{css}");
 }
 

@@ -35,6 +35,12 @@ pub(crate) use super::borders::push_border_shape_supports_rule;
 pub const SHAPE_CHROME_ATTR: &str = "data-nv-shape-chrome";
 /// Custom property carrying a `CustomHybrid` node's border color for native/SVG recoloring.
 pub const BORDER_COLOR_VAR: &str = "--nv-bs-bc";
+/// Non-inheriting custom property carrying a `CustomHybrid` node's effective border color under
+/// `@supports` (`var(--nv-bs-bc)` when native shape borders are supported, else `transparent`).
+pub const BORDER_COLOR_EFF_VAR: &str = "--nv-bs-eff-bc";
+/// Non-inheriting custom property carrying a `CustomHybrid` node's effective clip-path under
+/// `@supports` (`none` when native shape borders are supported, else fallback `clip-path`).
+pub const CLIP_PATH_EFF_VAR: &str = "--nv-bs-eff-clip";
 /// Custom property carrying a `CustomHybrid` node's background color/fill for `<svg>` chrome.
 pub const BG_COLOR_VAR: &str = "--nv-bs-bg";
 
@@ -525,15 +531,18 @@ pub(crate) fn write_css_border_shape_opts(shape: BoxShapeView<'_>, corners_logic
     }
 }
 
-pub(crate) fn write_border_shape_node_decls(shape: BoxShapeView<'_>, emit_clip_path: bool, corners_logical: bool, out: &mut String) {
+pub(crate) fn write_border_shape_node_decls(shape: BoxShapeView<'_>, emit_clip_path: bool, corners_logical: bool, use_eff_clip_var: bool, out: &mut String) {
     match classify_box_shape_web(shape) {
         BoxShapeWebTier::None => {}
         BoxShapeWebTier::NativeCssOnly => write_css_border_shape_opts(shape, corners_logical, out),
         BoxShapeWebTier::CustomHybrid => {
             if emit_clip_path {
                 let mark = out.len();
-                out.push_str("clip-path:");
-                if write_css_clip_shape(shape, out) { out.push(';'); } else { out.truncate(mark); }
+                out.push_str(if use_eff_clip_var { "clip-path:var(--nv-bs-eff-clip," } else { "clip-path:" });
+                if write_css_clip_shape(shape, out) {
+                    if use_eff_clip_var { out.push(')'); }
+                    out.push(';');
+                } else { out.truncate(mark); }
             }
             write_css_border_shape_opts(shape, corners_logical, out);
         }

@@ -208,13 +208,13 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
     // Cutout card uses transparent border in base structural rule, Baseline polygon clip-path,
     // progressive `border-shape`, and `@supports` native border re-enablement.
     assert!(
-        ssr.style_css.contains("border:2px solid transparent;"),
-        "custom border_shape with border_width must keep base border transparent:\n{}",
+        ssr.style_css.contains("border:2px solid var(--nv-bs-eff-bc,transparent);"),
+        "custom border_shape with native @supports must route base border color through --nv-bs-eff-bc:\n{}",
         ssr.style_css
     );
     assert!(
-        ssr.style_css.contains("clip-path:polygon(evenodd, 0px 22.627px,"),
-        "expected Baseline polygon clip-path for cutout card:\n{}",
+        ssr.style_css.contains("clip-path:var(--nv-bs-eff-clip,polygon(evenodd, 0px 22.627px,"),
+        "expected Baseline polygon clip-path wrapped in --nv-bs-eff-clip for cutout card:\n{}",
         ssr.style_css
     );
     assert!(
@@ -226,14 +226,14 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
         ssr.style_css.contains(
             "@supports (border-shape:polygon(round 1px, 0 0, 100% 0, 0 100%))"
         ) && ssr.style_css.contains("--nv-bs-bc:#0f172a;")
-            && ssr.style_css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"),
+            && ssr.style_css.contains("{--nv-bs-eff-bc:var(--nv-bs-bc);--nv-bs-eff-clip:none;}"),
         "expected @supports native border-shape upgrade rule:\n{}",
         ssr.style_css
     );
     assert!(
         ssr.style_css.contains("@supports (corner-shape:scoop)")
             && ssr.style_css.contains("--nv-bs-bc:#dc2626;")
-            && ssr.style_css.contains("{border-color:var(--nv-bs-bc);}"),
+            && ssr.style_css.contains("{--nv-bs-eff-bc:var(--nv-bs-bc);}"),
         "expected @supports corner-shape upgrade rule for scoop:\n{}",
         ssr.style_css
     );
@@ -247,9 +247,9 @@ fn ssr_emits_progressive_hybrid_border_shape_and_fast_paths() {
     // A uniform squircle paints natively under `@supports (corner-shape:squircle)` and falls back
     // to the `superellipse(2)` `shape()` clip (two cubics per corner) everywhere else.
     assert!(
-        ssr.style_css.contains("border:2px solid transparent;--nv-bs-bc:#10b981;position:relative;clip-path:shape(from 18px 0px, line to calc(100% - 18px) 0px, curve to calc(100% - 2.864px) 2.864px with")
+        ssr.style_css.contains("border:2px solid var(--nv-bs-eff-bc,transparent);--nv-bs-bc:#10b981;position:relative;clip-path:var(--nv-bs-eff-clip,shape(from 18px 0px, line to calc(100% - 18px) 0px, curve to calc(100% - 2.864px) 2.864px with")
             && ssr.style_css.contains("border-radius:18px;corner-shape:squircle;}@supports (corner-shape:squircle){")
-            && ssr.style_css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"),
+            && ssr.style_css.contains("{--nv-bs-eff-bc:var(--nv-bs-bc);--nv-bs-eff-clip:none;}"),
         "expected uniform squircle hybrid CSS with clip-path fallback:\n{}",
         ssr.style_css
     );

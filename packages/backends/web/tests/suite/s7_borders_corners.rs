@@ -258,11 +258,11 @@ fn s7_squircle_with_per_side_box_borders_preserves_side_colors() {
         "per-side border-top-color missing:\n{css}"
     );
     assert!(
-        !css.contains("border-color:var(--nv-bs-bc);"),
+        !css.contains("border-color:var(--nv-bs-bc);") && !css.contains("--nv-bs-eff-bc:var(--nv-bs-bc);"),
         "squircle @supports upgrade must not overwrite per-side border colors with transparent --nv-bs-bc:\n{css}"
     );
     assert!(
-        css.contains("clip-path:none;"),
+        css.contains("--nv-bs-eff-clip:none;"),
         "squircle @supports upgrade should still clear fallback clip-path:\n{css}"
     );
 }

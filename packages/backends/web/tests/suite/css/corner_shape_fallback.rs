@@ -119,9 +119,9 @@ fn scalar_continuous_radius_takes_the_squircle_fallback() {
     // Transparent rectangular border + color var, Apple G2-matched `superellipse(1.7)` clip &
     // scaled `border-radius`, and the `@supports (corner-shape:scoop)` upgrade restoring the
     // border and dropping the clip.
-    assert!(css.contains("border:2px solid transparent;--nv-bs-bc:#0a141e;position:relative;clip-path:shape(from 36.688px 0px"), "{css}");
+    assert!(css.contains("border:2px solid var(--nv-bs-eff-bc,transparent);--nv-bs-bc:#0a141e;position:relative;clip-path:var(--nv-bs-eff-clip,shape(from 36.688px 0px"), "{css}");
     assert!(css.contains("border-radius:36.688px;corner-shape:superellipse(1.7);}"), "{css}");
-    assert!(css.contains("@supports (corner-shape:scoop){") && css.contains("{border-color:var(--nv-bs-bc);clip-path:none;}"), "{css}");
+    assert!(css.contains("@supports (corner-shape:scoop){") && css.contains("{--nv-bs-eff-bc:var(--nv-bs-bc);--nv-bs-eff-clip:none;}"), "{css}");
     // Without `corner-shape` the clip is the shape: the background must not be rounded inside the
     // continuous corner.
     assert!(css.contains("@supports not (corner-shape:scoop){") && css.contains("{border-radius:0px;}"), "{css}");

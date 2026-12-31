@@ -20,7 +20,8 @@ use crate::css::box_shape::{
 };
 
 use super::chrome::{
-    compute_pad_path, ensure_chrome_bg_fo, measure_padding_box, render_solid_chrome_borders,
+    compute_pad_path, ensure_chrome_bg_fo, measure_padding_box, remove_flat_rects,
+    remove_stripe_chrome, render_edge_stripe_chrome, render_solid_chrome_borders,
 };
 use super::cutout::render_cutout_at_size;
 use super::shadow::render_inset_shadows;
@@ -108,7 +109,7 @@ fn centerline_perimeter(shape: &BoxShape, w: f32, h: f32, bw: f32) -> f32 {
 }
 
 fn measure_emitted_length(shape: &BoxShape, w: f32, h: f32, inset_px: f32) -> f32 {
-    const NODES: [f32; 5] = [0.046_910_08, 0.230_765_34, 0.5, 0.769_234_66, 0.953_089_92];
+    const NODES: [f32; 5] = [0.046_910_08, 0.230_765_34, 0.5, 0.769_234_66, 0.953_089_9];
     const WEIGHTS: [f32; 5] = [0.118_463_44, 0.239_314_34, 0.284_444_44, 0.239_314_34, 0.118_463_44];
     let mut start = (0.0f32, 0.0f32);
     let mut cur = (0.0f32, 0.0f32);
@@ -223,8 +224,9 @@ pub(super) fn render_entry_at_size(
     }
 
     let has_border = entry.has_border();
+    let has_stripe = entry.edge_stripe.is_some();
     let wants_shadow = entry.border.is_some() && !entry.inset_shadows.is_empty();
-    let need_chrome = !path_scratch.is_empty() && (uses_chrome || has_border || wants_shadow);
+    let need_chrome = !path_scratch.is_empty() && (uses_chrome || has_border || wants_shadow || has_stripe);
     if !need_chrome {
         remove_chrome(entry);
         return;
@@ -248,6 +250,7 @@ pub(super) fn render_entry_at_size(
             path_scratch, pad_path_scratch, ring_scratch, style_scratch,
         );
     } else {
+        remove_flat_rects(entry);
         if uses_chrome {
             ensure_chrome_bg_fo(doc, &chrome, entry);
         } else if let Some(fo) = entry.chrome_bg_fo.take() {
@@ -271,13 +274,17 @@ pub(super) fn render_entry_at_size(
     }
 
     // 5. Curved SVG `<filter>` inset shadows (inserted behind border paths, above `<foreignObject>`).
+    let border_front: Option<web_sys::Node> = entry
+        .path_el
+        .as_deref()
+        .or(entry.flat_rect_els[0].as_deref())
+        .cloned();
     if wants_shadow && let Some(border) = entry.border.as_ref() {
         let shape = border.shape.clone();
-        let before: Option<&web_sys::Node> = entry.path_el.as_deref().map(AsRef::as_ref);
         render_inset_shadows(
             doc,
             &chrome,
-            before,
+            border_front.as_ref(),
             id,
             id_scope,
             &shape,
@@ -291,6 +298,33 @@ pub(super) fn render_entry_at_size(
         );
     } else {
         entry.shadow_dom.remove();
+    }
+
+    // 6. Accent EdgeStripe clipped to the padding-box contour (above `<foreignObject>`, behind shadows & borders).
+    if has_stripe && let Some(border) = entry.border.as_ref() {
+        let shape = border.shape.clone();
+        let stripe_before: Option<web_sys::Node> = entry
+            .shadow_dom
+            .defs_el
+            .as_deref()
+            .cloned()
+            .or(border_front);
+        render_edge_stripe_chrome(
+            doc,
+            &chrome,
+            stripe_before.as_ref(),
+            id,
+            id_scope,
+            &shape,
+            w,
+            h,
+            pad,
+            entry,
+            ring_scratch,
+            style_scratch,
+        );
+    } else {
+        remove_stripe_chrome(entry);
     }
 }
 
@@ -486,10 +520,12 @@ fn remove_border_paths(entry: &mut ShapeEntry) {
     if let Some(p) = entry.path_el.take() { p.remove(); }
     if let Some(p2) = entry.path_el_2.take() { p2.remove(); }
     if let Some(pp) = entry.pad_path_el.take() { pp.remove(); }
+    remove_flat_rects(entry);
 }
 
 pub(super) fn remove_chrome(entry: &mut ShapeEntry) {
     entry.shadow_dom.remove();
+    remove_stripe_chrome(entry);
     remove_border_paths(entry);
     if let Some(fo) = entry.chrome_bg_fo.take() { fo.remove(); }
     if let Some(c) = entry.chrome_el.take() { c.remove(); }

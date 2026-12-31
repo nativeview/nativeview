@@ -38,3 +38,5 @@ fn query_node(root: &web_sys::Element, id: NodeId) -> Option<web_sys::Element> {
 
 #[path = "wasm_dom/box_shape_overflow.rs"]
 mod box_shape_overflow;
+#[path = "wasm_dom/flat_clip_stripe.rs"]
+mod flat_clip_stripe;

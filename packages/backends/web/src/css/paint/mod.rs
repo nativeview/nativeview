@@ -21,22 +21,21 @@ use nativeview_abi::ColorRgba;
 use nativeview_tables::BoxShapeRes;
 use nativeview_tables::font_settings::{Axes, Features};
 use nativeview_tables::tables::{
-    BackgroundFillRes, BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode,
-    CornerShapeKind, GridAutoFlow, GridItem, GridLayout, GridLine, GridTracks, Interaction,
-    Overflow, OverflowWrap, Scroll, TextContent, Transform, Typography, Visibility, Visual,
-    WhiteSpace, WordBreak, resolve_inherited_text_overflow,
+    BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode, CornerShapeKind, GridAutoFlow,
+    GridItem, GridLayout, GridLine, GridTracks, Interaction, Overflow, OverflowWrap, Scroll,
+    TextContent, Transform, Typography, Visibility, Visual, WhiteSpace, WordBreak,
+    resolve_inherited_text_overflow,
 };
-use nativeview_store::{NodeId, NodeStore, Rgba};
+use nativeview_store::{NodeId, NodeStore};
 
 use crate::css::borders::{
-    border_style_keyword, corner_shape_keyword, has_custom_dash_border, load_box_borders,
-    write_border_shape_patch_decls, write_box_borders_sides_css, write_combined_box_shadow_css,
-    write_custom_border_decls, ShapePatchCtx,
+    border_style_keyword, corner_shape_keyword, load_box_borders, write_border_shape_patch_decls,
+    write_combined_box_shadow_css, write_visual_bg_and_borders_css, ShapePatchCtx,
 };
 use crate::css::box_shape::{
     BoxShapeWebTier, active_box_shape, apple_continuous_css_corner, classify_box_shape_web,
-    fixed_layout_dims, node_border_shape_for, push_num, write_border_color,
-    write_border_shape_node_decls, write_clip_path_decl, write_custom_bg_and_state_var_decls,
+    fixed_layout_dims, node_border_shape_for, push_num, write_border_shape_node_decls,
+    write_clip_path_decl,
 };
 use crate::css::tokens::write_semantic_color_var;
 use super::write_compact_num;
@@ -280,24 +279,6 @@ pub(super) fn write_visual_and_typography_css(
         None
     };
     if let Some(v) = store.try_row::<Visual>(id) {
-        if nativeview_tables::usage::background_fill_used()
-            && !v.background_fill().is_none()
-            && let Some(fill) = store.resource::<BackgroundFillRes>(v.background_fill())
-        {
-            out.push_str("background:");
-            fill.write_css(out);
-            out.push(';');
-        } else if nativeview_tables::usage::token_palette_used()
-            && let Some(bg_slot) = sem.map(|b| b.background).filter(|s| s.is_some())
-        {
-            out.push_str("background:");
-            write_semantic_color_var(bg_slot, out);
-            out.push(';');
-        } else if v.background() != Rgba::TRANSPARENT {
-            out.push_str("background:");
-            ColorRgba::from(v.background()).write_css(out);
-            out.push(';');
-        }
         let (bs, tier, has_clip) = if nativeview_tables::usage::box_shape_used() {
             let bs = node_border_shape_for(store, Some(id), v);
             let tier = bs.map_or(BoxShapeWebTier::None, classify_box_shape_web);
@@ -311,68 +292,13 @@ pub(super) fn write_visual_and_typography_css(
         } else {
             None
         };
-        if nativeview_tables::usage::box_shape_used() && tier == BoxShapeWebTier::CustomHybrid {
-            write_custom_bg_and_state_var_decls(store, id, v, out);
-        }
-        let b_style = v.border_style();
-        let has_custom_dash = has_custom_dash_border(v, bb.as_ref());
-        let use_svg_border = tier == BoxShapeWebTier::CustomHybrid || has_custom_dash;
         let concentric_chrome = nativeview_tables::usage::concentric_corners_used()
             && concentric::concentric_needs_shape_chrome(v);
-        if v.border_width() > 0.0 && b_style != BorderStyle::None {
-            out.push_str("border:");
-            crate::css::write_px(v.border_width(), out);
-            out.push(' ');
-            out.push_str(border_style_keyword(b_style));
-            if use_svg_border {
-                out.push_str(" transparent;");
-            } else if concentric_chrome {
-                out.push_str(" var(--nv-bs-bc);");
-            } else {
-                out.push(' ');
-                write_border_color(store, id, v, out);
-                out.push(';');
-            }
-        } else if b_style != BorderStyle::Solid {
-            out.push_str("border-style:");
-            out.push_str(border_style_keyword(b_style));
-            out.push(';');
-        }
-        let border_shorthand_emitted = v.border_width() > 0.0
-            && b_style != BorderStyle::None
-            && !use_svg_border
-            && !concentric_chrome;
-        if !border_shorthand_emitted {
-            // Also without a width: a side or a state rule may bring one.
-            let colored = v.border_color() != Rgba::TRANSPARENT || sem.is_some_and(|b| b.border_color.is_some());
-            if use_svg_border {
-                if bb.as_ref().is_some_and(|b| b.has_sides()) {
-                    out.push_str("border-color:transparent;");
-                }
-            } else if colored {
-                out.push_str("border-color:");
-                if concentric_chrome {
-                    out.push_str("var(--nv-bs-bc)");
-                } else {
-                    write_border_color(store, id, v, out);
-                }
-                out.push(';');
-            }
-        }
-        if nativeview_tables::usage::box_borders_used() && let Some(ref borders) = bb {
-            write_box_borders_sides_css(
-                borders,
-                b_style,
-                store.tokens().has_any_palette(),
-                has_custom_dash,
-                out,
-            );
-        }
-        if use_svg_border || concentric_chrome {
-            write_custom_border_decls(store, id, v, bb.as_ref(), has_custom_dash, out);
-        }
+        let has_native_supports = write_visual_bg_and_borders_css(
+            store, id, v, sem, bs, tier, bb.as_ref(), concentric_chrome, out,
+        );
         if nativeview_tables::usage::box_shape_used() && let Some(shape) = bs && tier != BoxShapeWebTier::None {
-            write_border_shape_node_decls(shape, !has_clip, v.corners_logical(), out);
+            write_border_shape_node_decls(shape, !has_clip, v.corners_logical(), has_native_supports, out);
         } else if v.corner_shape() == CornerShapeKind::Square {
             out.push_str("border-radius:0px;corner-shape:square;");
         } else {

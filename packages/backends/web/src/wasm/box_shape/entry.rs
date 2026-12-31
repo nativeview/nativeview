@@ -2,11 +2,13 @@
 
 use nativeview_store::{NodeId, NodeStore, ResourceId};
 use nativeview_tables::tables::{
-    BorderStyle, BoxShadow, CornerShapeKind, DashPattern, ScrollAxes, Visual, VisualRef,
+    BorderCornerJoin, BorderStyle, BoxBorders, BoxShadow, CornerShapeKind, DashPattern,
+    ResolvedEdgeStripe, ScrollAxes, Visual, VisualRef,
 };
 use nativeview_tables::{BoxShape, BoxShapeView, CornerSpec};
 use wasm_bindgen::JsCast;
 
+use crate::css::borders::{has_rounded_or_shaped_corners, resolve_node_borders_for_css};
 use crate::css::box_shape::{
     active_box_shape, needs_wasm_box_shape_overlay, needs_wasm_clip_path_overlay,
     node_border_shape_for, scalar_squircle_for, web_corner_curves,
@@ -31,6 +33,12 @@ pub(super) struct ShapeEntry {
     pub(super) border_width: f32,
     /// Active per-side border widths `[top, right, bottom, left]` (`0.0` for `0px` / `BorderStyle::None`).
     pub(super) border_widths: [f32; 4],
+    /// Physical bitmask (`[Top=0, Right=1, Bottom=2, Left=3]`) of flat-clipped solid border sides.
+    pub(super) flat_clip_mask: u8,
+    /// Maps physical edge `phys` -> CSS slot `0..4` (`--nv-fb-c<slot>`), swapping 1<->3 in RTL.
+    pub(super) flat_clip_slots: [u8; 4],
+    /// Resolved physical accent edge stripe painted inside the padding-box contour, if visible.
+    pub(super) edge_stripe: Option<ResolvedEdgeStripe>,
     pub(super) box_borders_res: ResourceId,
     pub(super) is_rtl: bool,
     pub(super) border_style: BorderStyle,
@@ -41,12 +49,17 @@ pub(super) struct ShapeEntry {
     pub(super) is_static_pos: bool,
     pub(super) host_chrome_active: bool,
     pub(super) set_relative_pos: bool,
+    pub(super) suppress_host_bc: bool,
     pub(super) inset_shadows: Vec<BoxShadow>,
     pub(super) chrome_el: Option<web_sys::Element>,
     pub(super) chrome_bg_fo: Option<web_sys::Element>,
+    pub(super) stripe_defs_el: Option<web_sys::Element>,
+    pub(super) stripe_group_el: Option<web_sys::Element>,
     pub(super) path_el: Option<web_sys::Element>,
     pub(super) path_el_2: Option<web_sys::Element>,
     pub(super) pad_path_el: Option<web_sys::Element>,
+    pub(super) flat_rect_els: [Option<web_sys::Element>; 2],
+    pub(super) flat_pad_rect_els: [Option<web_sys::Element>; 2],
     pub(super) shadow_dom: ShadowChromeDom,
     pub(super) last_w: f32,
     pub(super) last_h: f32,
@@ -90,10 +103,57 @@ impl ShapeEntry {
     }
 
     #[inline]
+    pub(super) fn has_non_flat_border(&self) -> bool {
+        (0..4).any(|i| self.border_widths[i] > 0.0 && (self.flat_clip_mask & (1u8 << i)) == 0)
+    }
+
+    #[inline]
+    pub(super) fn wants_suppress_host_bc(&self) -> bool {
+        self.flat_clip_mask != 0 && !self.has_non_flat_border()
+    }
+
+    #[inline]
     pub(super) fn uniform_border_width(&self) -> Option<f32> {
+        if self.flat_clip_mask != 0 {
+            return None;
+        }
         let w0 = self.border_widths[0];
         (w0 > 0.0 && self.border_widths.iter().all(|&w| (w - w0).abs() <= 1e-4)).then_some(w0)
     }
+}
+
+/// Resolves physical flat-clipped border mask, CSS variable slot mapping, and visible physical
+/// `EdgeStripe` for `id` using the shared `ResolvedBoxBorders` predicate.
+pub(super) fn resolve_entry_flat_and_stripe(
+    store: &NodeStore,
+    id: NodeId,
+    vis: VisualRef<'_>,
+    bb: Option<&BoxBorders>,
+    is_rtl: bool,
+    border_view: Option<BoxShapeView<'_>>,
+) -> (u8, [u8; 4], Option<ResolvedEdgeStripe>) {
+    let resolved_phys = resolve_node_borders_for_css(store, id, vis, bb, is_rtl);
+    let logical_inline = bb.is_some_and(|b| b.logical_inline);
+    let mut flat_mask = 0u8;
+    let mut flat_slots = [0u8, 1, 2, 3];
+    if vis.border_corner_join() == BorderCornerJoin::FlatClip
+        && has_rounded_or_shaped_corners(
+            vis,
+            border_view.or_else(|| node_border_shape_for(store, Some(id), vis)),
+        )
+        && resolved_phys.has_any_flat_clipped_side()
+    {
+        for phys in 0..4 {
+            if resolved_phys.is_flat_clipped_side(phys) {
+                flat_mask |= 1u8 << phys;
+            }
+        }
+        if logical_inline && is_rtl {
+            flat_slots = [0, 3, 2, 1];
+        }
+    }
+    let stripe = resolved_phys.stripe.filter(|s| s.is_visible());
+    (flat_mask, flat_slots, stripe)
 }
 
 pub(super) fn overlay_shape(view: Option<BoxShapeView<'_>>, clip: bool) -> Option<BoxShapeView<'_>> {

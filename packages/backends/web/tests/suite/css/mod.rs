@@ -13,7 +13,10 @@ mod clip_squircle_fading;
 mod corner_shape_fallback;
 #[cfg(feature = "ssr")]
 mod decoration;
+#[cfg(feature = "ssr")]
 mod filters;
+#[cfg(feature = "ssr")]
+mod flat_clip_and_stripe;
 #[cfg(feature = "ssr")]
 mod flex_basis_layout_ext;
 mod memo;

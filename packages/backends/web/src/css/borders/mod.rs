@@ -1,6 +1,21 @@
 //! Web CSS emission for [`BorderStyle`], [`CornerShapeKind`], per-side [`BoxBorders`] (including
-//! RTL-aware logical `border-inline-start/end-*` and semantic `var(--nv-*)` colors), and
-//! decoupled focus rings via multi-layer CSS `box-shadow` (never colliding with `outline`).
+//! RTL-aware logical `border-inline-start/end-*` and semantic `var(--nv-*)` colors), flat-clipped
+//! isolated rounded borders, layout-neutral [`EdgeStripe`]s, and decoupled focus rings via
+//! multi-layer CSS `box-shadow` (never colliding with `outline`).
+
+mod flat_clip;
+mod patch;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use flat_clip::has_rounded_or_shaped_corners;
+pub(crate) use flat_clip::{
+    FlatClipPlan, active_base_stripe, compute_flat_clip_plan, has_non_flat_border_side,
+    is_stripe_clear_or_invisible, node_uses_layered_bg, resolve_node_borders_for_css,
+    write_visual_bg_and_borders_css,
+};
+pub(crate) use patch::{
+    evaluate_patch_border_plan, write_layered_bg_fill_patch, write_patch_borders_and_stripe,
+};
 
 use nativeview_abi::ColorRgba;
 use nativeview_store::{NodeId, NodeStore, ResourceId, Rgba, SemanticColorSlot};
@@ -43,7 +58,7 @@ pub(crate) const fn corner_shape_keyword(kind: CornerShapeKind) -> &'static str 
 }
 
 #[inline]
-fn write_slot_or_rgba(
+pub(crate) fn write_slot_or_rgba(
     slot: SemanticColorSlot,
     rgba: nativeview_store::Rgba,
     has_palette: bool,
@@ -57,14 +72,16 @@ fn write_slot_or_rgba(
 }
 
 /// Emits per-side `border-{top,right,bottom,left,inline-start,inline-end}-{width,style,color}`
-/// declarations for a [`BoxBorders`] payload. When `suppress_colors` is `true` (custom SVG
-/// `DashPattern` border), concrete `border-*-color:` declarations are omitted so native CSS dashes
-/// never double-stroke under the SVG overlay.
+/// declarations for a [`BoxBorders`] payload. Sides set in `skip_sides_mask` are omitted (owned by
+/// flat-clipped border emission). When `suppress_colors` is `true` (custom SVG `DashPattern`
+/// border), concrete `border-*-color:` declarations are omitted so native CSS dashes never
+/// double-stroke under the SVG overlay.
 pub(crate) fn write_box_borders_sides_css(
     bb: &BoxBorders,
     inherited_style: BorderStyle,
     has_palette: bool,
     suppress_colors: bool,
+    skip_sides_mask: u8,
     out: &mut String,
 ) {
     if !bb.has_sides() {
@@ -76,6 +93,9 @@ pub(crate) fn write_box_borders_sides_css(
         ["border-top", "border-right", "border-bottom", "border-left"]
     };
     for (idx, prop) in names.iter().enumerate() {
+        if (skip_sides_mask & (1u8 << idx)) != 0 {
+            continue;
+        }
         let has_w = bb.side_width_mask.has_side(idx);
         let has_c = bb.side_color_mask.has_side(idx);
         let has_s = bb.side_style_mask.has_side(idx);
@@ -329,6 +349,7 @@ impl ShapePatchCtx {
             corners_logical,
             restore_border_color: node.var_border_color
                 && !node.custom_dash
+                && !node.flat_clip.is_active()
                 && !written(|m| nativeview_store::prop_written(m, Visual::BORDER_COLOR)),
         }
     }
@@ -346,7 +367,7 @@ pub(crate) fn write_border_shape_patch_decls(
     let tier = shape.map_or(BoxShapeWebTier::None, classify_box_shape_web);
     match (shape, tier) {
         (Some(s), BoxShapeWebTier::CustomHybrid) => {
-            write_border_shape_node_decls(s, ctx.owns_clip_path, ctx.corners_logical, out);
+            write_border_shape_node_decls(s, ctx.owns_clip_path, ctx.corners_logical, false, out);
             return;
         }
         (Some(s), BoxShapeWebTier::NativeCssOnly) => {
@@ -379,6 +400,11 @@ const FALLBACK_DECLS: &str = "border-radius:0px;";
 
 /// Pushes the `@supports` native upgrade rule (and its `@supports not` fallback rule) in
 /// `@layer nv-s` for a [`crate::css::box_shape::BoxShapeWebTier::CustomHybrid`] node.
+///
+/// Uses non-inheriting custom properties (`--nv-bs-eff-bc` and `--nv-bs-eff-clip`) so native
+/// border and clip-path upgrades continue to win even when a churning node's structural CSS falls
+/// back to inline `style="..."` in WASM. Never enables `--nv-bs-eff-bc` when every visible border
+/// side is flat-clipped (so native Chrome squircle paints only the flat gradient).
 pub(crate) fn push_border_shape_supports_rule(
     store: &NodeStore,
     id: NodeId,
@@ -388,7 +414,8 @@ pub(crate) fn push_border_shape_supports_rule(
     out: &mut ResolvedNodeStyle,
 ) {
     let Some(vis) = store.try_row::<Visual>(id) else { return };
-    let Some(cond) = node_border_shape_for(store, Some(id), vis)
+    let bs = node_border_shape_for(store, Some(id), vis);
+    let Some(cond) = bs
         .and_then(native_border_supports_condition)
         .and_then(WebCap::css_condition)
     else {
@@ -397,27 +424,25 @@ pub(crate) fn push_border_shape_supports_rule(
     let bb = load_box_borders(store, vis.box_borders());
     let has_custom_dash = has_custom_dash_border(vis, bb.as_ref());
     let has_inset_shadow = has_inset_box_shadow(store, vis.box_shadows());
+    let resolved_ltr = resolve_node_borders_for_css(store, id, vis, bb.as_ref(), false);
+    let flat_clip = compute_flat_clip_plan(vis, bs, bb.as_ref(), &resolved_ltr);
+    let has_non_flat = has_non_flat_border_side(&resolved_ltr, flat_clip);
     let side_color_mask = bb.as_ref().map_or(0, |b| b.side_color_mask.bits());
+    let has_sem_bc = store.tokens().has_any_palette()
+        && store
+            .semantic_color_bindings(id)
+            .is_some_and(|b| b.border_color.is_some());
+    let has_base_bc = vis.border_color() != Rgba::TRANSPARENT || has_sem_bc;
+
     let mut decls = String::new();
-    if !has_custom_dash {
-        if side_color_mask == 0 {
-            decls.push_str("border-color:var(--nv-bs-bc);");
-        } else if vis.border_width() > 0.0 {
-            let names = if bb.as_ref().is_some_and(|b| b.logical_inline) {
-                ["border-top", "border-inline-end", "border-bottom", "border-inline-start"]
-            } else {
-                ["border-top", "border-right", "border-bottom", "border-left"]
-            };
-            for (idx, prop) in names.iter().enumerate() {
-                if (side_color_mask & (1u8 << idx)) == 0 {
-                    decls.push_str(prop);
-                    decls.push_str("-color:var(--nv-bs-bc);");
-                }
-            }
-        }
+    if !has_custom_dash
+        && (!flat_clip.is_active() || has_non_flat)
+        && (side_color_mask == 0 || vis.border_width() > 0.0 || has_base_bc)
+    {
+        decls.push_str("--nv-bs-eff-bc:var(--nv-bs-bc);");
     }
     if vis.clip_path().is_none() {
-        decls.push_str("clip-path:none;");
+        decls.push_str("--nv-bs-eff-clip:none;");
     }
     if !decls.is_empty() {
         let cls = format_plugin_class(naming, "nv-bs-", &[cond.as_bytes(), b"\0", decls.as_bytes()]);
@@ -443,7 +468,7 @@ pub(crate) fn push_border_shape_supports_rule(
 }
 
 /// Writes `--nv-bs-bc:<color>;` and, for a `position: static` node needing an SVG chrome overlay
-/// (border, custom dash, or inset shadow), the `position:relative;` the overlay anchors to.
+/// (border, custom dash, edge stripe, or inset shadow), the `position:relative;` it anchors to.
 pub(crate) fn write_custom_border_decls(
     store: &NodeStore,
     id: NodeId,
@@ -477,10 +502,15 @@ pub(crate) fn write_custom_border_decls(
         .try_row::<Layout>(id)
         .is_none_or(|l| l.position() == Position::Static);
     let has_side_width = bb.is_some_and(|b| (0..4).any(|i| b.side_width_mask.has_side(i) && b.widths[i] > 0.0));
+    let has_stripe = bb.is_some_and(|b| {
+        b.stripe
+            .is_some_and(|s| !is_stripe_clear_or_invisible(s, store.tokens().has_any_palette()))
+    });
     if is_static
         && (v.border_width() > 0.0
             || has_custom_dash
             || has_side_width
+            || has_stripe
             || has_inset_box_shadow(store, v.box_shadows()))
     {
         out.push_str("position:relative;");

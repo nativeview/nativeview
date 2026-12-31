@@ -2,11 +2,14 @@
 //! solid / per-side even-odd ring border rendering for custom [`BoxShape`] nodes.
 
 use nativeview_abi::num::write_f32;
+use nativeview_store::NodeId;
+use nativeview_tables::BoxShape;
 use wasm_bindgen::JsCast;
 
 use crate::css::box_shape::{
-    BG_COLOR_VAR, BORDER_COLOR_VAR, write_path_data_mapped, write_ring_path_data,
+    BG_COLOR_VAR, BORDER_COLOR_VAR, write_path_data, write_path_data_mapped, write_ring_path_data,
 };
+use crate::document_host::scope::scope_dom_id;
 
 use super::{ShapeEntry, VECTOR_NS};
 
@@ -49,6 +52,7 @@ const _: () = {
 pub(super) fn apply_border_chrome_host_style(
     html_el: &web_sys::HtmlElement,
     set_relative_pos: bool,
+    suppress_host_bc: bool,
 ) {
     let style = html_el.style();
     let _ = style.set_property("isolation", "isolate");
@@ -57,7 +61,12 @@ pub(super) fn apply_border_chrome_host_style(
     }
     let _ = style.set_property("clip-path", "var(--nv-bs-ov-clip, var(--nv-bs-path, none))");
     let _ = style.set_property("background", "var(--nv-bs-ov-bg, var(--nv-bs-bg, transparent))");
-    let _ = style.set_property("border-color", "var(--nv-bs-ov-bc, var(--nv-bs-bc, transparent))");
+    let bc = if suppress_host_bc {
+        "transparent"
+    } else {
+        "var(--nv-bs-ov-bc, var(--nv-bs-bc, transparent))"
+    };
+    let _ = style.set_property("border-color", bc);
 }
 
 pub(super) fn clear_border_chrome_host_style(
@@ -79,6 +88,7 @@ pub(super) fn clear_border_chrome_host_style(
 pub(super) fn sync_host_inline_state(entry: &mut ShapeEntry) -> (bool, bool) {
     let want_chrome = entry.uses_border_chrome();
     let want_rel = want_chrome && entry.is_static_pos;
+    let want_suppress_bc = entry.wants_suppress_host_bc();
     let mut dirty = false;
     let mut cleared = false;
     if want_chrome {
@@ -86,15 +96,19 @@ pub(super) fn sync_host_inline_state(entry: &mut ShapeEntry) -> (bool, bool) {
             entry.last_clip_path.clear();
             dirty = true;
         }
-        if !entry.host_chrome_active || entry.set_relative_pos != want_rel {
+        if !entry.host_chrome_active
+            || entry.set_relative_pos != want_rel
+            || entry.suppress_host_bc != want_suppress_bc
+        {
             if let Some(html_el) = entry.el.dyn_ref::<web_sys::HtmlElement>() {
                 if entry.set_relative_pos && !want_rel {
                     let _ = html_el.style().remove_property("position");
                 }
-                apply_border_chrome_host_style(html_el, want_rel);
+                apply_border_chrome_host_style(html_el, want_rel, want_suppress_bc);
             }
             entry.host_chrome_active = true;
             entry.set_relative_pos = want_rel;
+            entry.suppress_host_bc = want_suppress_bc;
             dirty = true;
         }
     } else {
@@ -104,6 +118,7 @@ pub(super) fn sync_host_inline_state(entry: &mut ShapeEntry) -> (bool, bool) {
             }
             entry.host_chrome_active = false;
             entry.set_relative_pos = false;
+            entry.suppress_host_bc = false;
             entry.last_shape_path.clear();
             dirty = true;
             cleared = true;
@@ -190,8 +205,178 @@ fn ensure_outer_path(
     Some(p)
 }
 
+/// Axis-aligned strip rectangle `(x, y, width, height)` for physical edge `phys` (`0=Top,
+/// 1=Right, 2=Bottom, 3=Left`) of thickness `bw` flush inside `(ox, oy, ow, oh)`.
+#[inline]
+fn strip_rect_geom(phys: usize, ox: f32, oy: f32, ow: f32, oh: f32, bw: f32) -> (f32, f32, f32, f32) {
+    let t = bw.max(0.0);
+    match phys {
+        0 => (ox, oy, ow.max(0.0), t.min(oh.max(0.0))),
+        1 => (ox + (ow - t).max(0.0), oy, t.min(ow.max(0.0)), oh.max(0.0)),
+        2 => (ox, oy + (oh - t).max(0.0), ow.max(0.0), t.min(oh.max(0.0))),
+        _ => (ox, oy, t.min(ow.max(0.0)), oh.max(0.0)),
+    }
+}
+
+fn set_rect_geom(rect: &web_sys::Element, x: f32, y: f32, w: f32, h: f32, buf: &mut String) {
+    for (attr, val) in [("x", x), ("y", y), ("width", w), ("height", h)] {
+        buf.clear();
+        write_f32(buf, val);
+        let _ = rect.set_attribute(attr, buf);
+    }
+}
+
+pub(super) fn remove_flat_rects(entry: &mut ShapeEntry) {
+    for slot in entry.flat_rect_els.iter_mut().chain(entry.flat_pad_rect_els.iter_mut()) {
+        if let Some(el) = slot.take() {
+            el.remove();
+        }
+    }
+}
+
+pub(super) fn remove_stripe_chrome(entry: &mut ShapeEntry) {
+    if let Some(d) = entry.stripe_defs_el.take() {
+        d.remove();
+    }
+    if let Some(g) = entry.stripe_group_el.take() {
+        g.remove();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_flat_clip_rects(
+    doc: &web_sys::Document,
+    chrome: &web_sys::Element,
+    entry: &mut ShapeEntry,
+    w: f32,
+    h: f32,
+    pad: (f32, f32, f32, f32),
+    uses_chrome: bool,
+    buf: &mut String,
+) {
+    let mut count = 0usize;
+    for phys in 0..4 {
+        if (entry.flat_clip_mask & (1u8 << phys)) == 0 || entry.border_widths[phys] <= 0.0 || count >= 2 {
+            continue;
+        }
+        let css_slot = entry.flat_clip_slots[phys];
+        let bw = entry.border_widths[phys];
+        let (x, y, rw, rh) = strip_rect_geom(phys, 0.0, 0.0, w, h, bw);
+        let rect = match &entry.flat_rect_els[count] {
+            Some(el) => el.clone(),
+            None => {
+                let Ok(el) = doc.create_element_ns(Some(VECTOR_NS), "rect") else { break };
+                let _ = el.set_attribute("data-nv-shape-flat", "1");
+                let _ = chrome.append_child(&el);
+                entry.flat_rect_els[count] = Some(el.clone());
+                el
+            }
+        };
+        set_rect_geom(&rect, x, y, rw, rh, buf);
+        buf.clear();
+        buf.push_str("fill:var(--nv-fb-c");
+        buf.push((b'0' + (css_slot & 3)) as char);
+        buf.push_str(",transparent);stroke:none");
+        if !uses_chrome {
+            buf.push_str(";display:var(--nv-bs-ov-fo,none)");
+        }
+        crate::events::wasm_helpers::set_style_text(&rect, buf);
+
+        if !uses_chrome {
+            let (px, py, prw, prh) = strip_rect_geom(phys, pad.0, pad.1, pad.2, pad.3, bw);
+            let prect = match &entry.flat_pad_rect_els[count] {
+                Some(el) => el.clone(),
+                None => {
+                    let Ok(el) = doc.create_element_ns(Some(VECTOR_NS), "rect") else { break };
+                    let _ = el.set_attribute("data-nv-shape-flat-pad", "1");
+                    let _ = chrome.append_child(&el);
+                    entry.flat_pad_rect_els[count] = Some(el.clone());
+                    el
+                }
+            };
+            set_rect_geom(&prect, px, py, prw, prh, buf);
+            buf.clear();
+            buf.push_str("fill:var(--nv-fb-c");
+            buf.push((b'0' + (css_slot & 3)) as char);
+            buf.push_str(",transparent);stroke:none;display:var(--nv-bs-ov-pad,block)");
+            crate::events::wasm_helpers::set_style_text(&prect, buf);
+        }
+        count += 1;
+    }
+    for idx in count..2 {
+        if let Some(el) = entry.flat_rect_els[idx].take() { el.remove(); }
+        if let Some(el) = entry.flat_pad_rect_els[idx].take() { el.remove(); }
+    }
+    if uses_chrome {
+        for slot in &mut entry.flat_pad_rect_els {
+            if let Some(el) = slot.take() { el.remove(); }
+        }
+    }
+}
+
+/// Renders an [`EdgeStripe`] inside `chrome` clipped to the exact padding-box shape contour,
+/// inserted before `before_node` (above `<foreignObject>` fill, behind inset shadows and borders).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_edge_stripe_chrome(
+    doc: &web_sys::Document,
+    chrome: &web_sys::Element,
+    before_node: Option<&web_sys::Node>,
+    id: NodeId,
+    id_scope: Option<&str>,
+    shape: &BoxShape,
+    w: f32,
+    h: f32,
+    pad: (f32, f32, f32, f32),
+    entry: &mut ShapeEntry,
+    path_scratch: &mut String,
+    buf: &mut String,
+) {
+    remove_stripe_chrome(entry);
+    let Some(st) = entry.edge_stripe.filter(|s| s.is_visible()) else { return };
+    path_scratch.clear();
+    let w0 = entry.border_widths[0];
+    let uniform = entry.border_widths.iter().all(|&bw| (bw - w0).abs() <= 1e-4);
+    if uniform {
+        write_path_data(shape, 0.0, 0.0, w, h, w0, path_scratch);
+    } else {
+        write_path_data_mapped(shape, w, h, pad.0, pad.1, pad.2, pad.3, path_scratch);
+    }
+    if path_scratch.is_empty() { return; }
+    let (Ok(defs), Ok(cp), Ok(cp_path), Ok(group), Ok(rect)) = (
+        doc.create_element_ns(Some(VECTOR_NS), "defs"),
+        doc.create_element_ns(Some(VECTOR_NS), "clipPath"),
+        doc.create_element_ns(Some(VECTOR_NS), "path"),
+        doc.create_element_ns(Some(VECTOR_NS), "g"),
+        doc.create_element_ns(Some(VECTOR_NS), "rect"),
+    ) else { return };
+    let raw_clip_id = format!("nv-bs-es-{}", id.raw());
+    let clip_id = scope_dom_id(id_scope, &raw_clip_id);
+    let _ = cp.set_attribute("id", &clip_id);
+    let _ = cp_path.set_attribute("clip-rule", "evenodd");
+    let _ = cp_path.set_attribute("d", path_scratch);
+    let _ = cp.append_child(&cp_path);
+    let _ = defs.append_child(&cp);
+
+    let _ = group.set_attribute("data-nv-shape-stripe", "1");
+    buf.clear();
+    buf.push_str("url(#");
+    buf.push_str(&clip_id);
+    buf.push(')');
+    let _ = group.set_attribute("clip-path", buf);
+    let (rx, ry, rw, rh) = strip_rect_geom(st.side as usize, pad.0, pad.1, pad.2, pad.3, st.width);
+    set_rect_geom(&rect, rx, ry, rw, rh, buf);
+    crate::events::wasm_helpers::set_style_text(&rect, "fill:var(--nv-es-c,transparent);stroke:none");
+    let _ = group.append_child(&rect);
+
+    let _ = chrome.insert_before(&defs, before_node);
+    let _ = chrome.insert_before(&group, before_node);
+    entry.stripe_defs_el = Some(defs);
+    entry.stripe_group_el = Some(group);
+}
+
 /// Renders W1's solid / per-side even-odd ring border paths (both `uses_border_chrome` and
-/// `explicit_clip` outer+padding-box modes).
+/// `explicit_clip` outer+padding-box modes), and axis-aligned outer-clipped `<rect>` strips for
+/// flat-clipped isolated solid sides.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_solid_chrome_borders(
     doc: &web_sys::Document,
@@ -209,12 +394,31 @@ pub(super) fn render_solid_chrome_borders(
     if let Some(p2) = entry.path_el_2.take() {
         p2.remove();
     }
+    if entry.flat_clip_mask != 0 {
+        render_flat_clip_rects(doc, chrome, entry, w, h, pad, uses_chrome, style_scratch);
+        if !entry.has_non_flat_border() {
+            if let Some(p) = entry.path_el.take() { p.remove(); }
+            if let Some(pp) = entry.pad_path_el.take() { pp.remove(); }
+            if uses_chrome {
+                ensure_chrome_bg_fo(doc, chrome, entry);
+            } else if let Some(fo) = entry.chrome_bg_fo.take() {
+                fo.remove();
+            }
+            return;
+        }
+    } else {
+        remove_flat_rects(entry);
+    }
+
     let Some(path) = ensure_outer_path(doc, chrome, entry) else { return };
     let _ = path.remove_attribute("fill");
     let _ = path.remove_attribute("stroke-dasharray");
     let _ = path.remove_attribute("stroke-linecap");
 
-    let has_border = entry.has_border();
+    let ring_widths = core::array::from_fn(|i| {
+        if (entry.flat_clip_mask & (1u8 << i)) != 0 { 0.0 } else { entry.border_widths[i] }
+    });
+    let has_border = ring_widths.iter().any(|&bw| bw > 0.0);
     let uniform_bw = entry.uniform_border_width();
     style_scratch.clear();
     if let Some(u) = uniform_bw {
@@ -232,7 +436,7 @@ pub(super) fn render_solid_chrome_borders(
             let _ = path.set_attribute("d", path_scratch);
             let _ = path.set_attribute("stroke-width", style_scratch);
         } else if has_border && let Some(border) = &entry.border {
-            write_ring_path_data(&border.shape, w, h, 0.0, 0.0, w, h, entry.border_widths, ring_scratch);
+            write_ring_path_data(&border.shape, w, h, 0.0, 0.0, w, h, ring_widths, ring_scratch);
             crate::events::wasm_helpers::set_style_text(&path, RING_FILL_STYLE);
             let _ = path.set_attribute("d", ring_scratch);
             let _ = path.set_attribute("stroke-width", "0");
@@ -267,11 +471,11 @@ pub(super) fn render_solid_chrome_borders(
             let _ = pad_path.set_attribute("d", pad_path_scratch);
             let _ = pad_path.set_attribute("stroke-width", style_scratch);
         } else if let Some(border) = &entry.border {
-            write_ring_path_data(&border.shape, w, h, 0.0, 0.0, w, h, entry.border_widths, ring_scratch);
+            write_ring_path_data(&border.shape, w, h, 0.0, 0.0, w, h, ring_widths, ring_scratch);
             crate::events::wasm_helpers::set_style_text(&path, OUTER_EXPLICIT_RING_STYLE);
             let _ = path.set_attribute("d", ring_scratch);
             let _ = path.set_attribute("stroke-width", "0");
-            write_ring_path_data(&border.shape, w, h, pad_l, pad_t, pad_w, pad_h, entry.border_widths, ring_scratch);
+            write_ring_path_data(&border.shape, w, h, pad_l, pad_t, pad_w, pad_h, ring_widths, ring_scratch);
             crate::events::wasm_helpers::set_style_text(&pad_path, PAD_EXPLICIT_RING_STYLE);
             let _ = pad_path.set_attribute("d", ring_scratch);
             let _ = pad_path.set_attribute("stroke-width", "0");

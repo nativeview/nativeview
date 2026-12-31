@@ -8,14 +8,15 @@ use nativeview_store::{
     prop_written, GridLine, NodeStore, NvTable, ResourceId, RowPatchView, SemanticColorSlot, Word,
 };
 use nativeview_tables::tables::{
-    BackgroundFillRes, BorderStyle, GridItem, GridLayout, GridTracks, Interaction, Layout, Scroll,
-    Transform, Typography, Visual,
+    BackgroundFillRes, BackgroundFillView, BorderStyle, GridItem, GridLayout, GridTracks,
+    Interaction, Layout, Scroll, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
 use crate::css::borders::{
-    has_custom_dash_border, load_box_borders, write_box_borders_sides_css,
-    write_combined_box_shadow_css,
+    FlatClipPlan, active_base_stripe, compute_flat_clip_plan, evaluate_patch_border_plan,
+    has_custom_dash_border, load_box_borders, node_uses_layered_bg, resolve_node_borders_for_css,
+    write_combined_box_shadow_css, write_layered_bg_fill_patch, write_patch_borders_and_stripe,
 };
 use crate::css::box_shape::{
     BoxShapeWebTier, classify_box_shape_web, node_border_shape_for, scalar_squircle_for,
@@ -49,26 +50,41 @@ pub(crate) struct PatchNodeCtx<'a> {
     pub(crate) clip_path: bool,
     /// The rule applies while the node itself has focus: a ring it draws replaces the browser's.
     pub(crate) focused: bool,
+    /// Base flat-clipped isolated solid border plan (`mask == 0` when inactive).
+    pub(crate) flat_clip: FlatClipPlan,
+    /// `true` when base emits an active layout-neutral `EdgeStripe`.
+    pub(crate) has_edge_stripe: bool,
+    /// `true` when base uses layered `--nv-bg-img` (flat-clip, edge stripe, or rule introduces one).
+    pub(crate) bg_layered: bool,
 }
 
 impl<'a> PatchNodeCtx<'a> {
     pub(crate) fn of(store: &NodeStore, id: nativeview_store::NodeId, composed_hpad: bool, naming: crate::css::CssClassNaming, systems: &'a crate::WebTableRegistry) -> Self {
         let vis = store.try_row::<Visual>(id);
         let box_shape_used = nativeview_tables::usage::box_shape_used();
+        let bs = vis.and_then(|v| {
+            box_shape_used.then(|| node_border_shape_for(store, Some(id), v)).flatten()
+        });
         let authored_custom = box_shape_used
             && vis.is_some_and(|v| {
                 !v.border_shape().is_none()
-                    && node_border_shape_for(store, Some(id), v)
-                        .is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid)
+                    && bs.is_some_and(|s| classify_box_shape_web(s) == BoxShapeWebTier::CustomHybrid)
             });
         let scalar_custom =
             box_shape_used && vis.and_then(|v| scalar_squircle_for(store, Some(id), v)).is_some();
         let concentric_custom = nativeview_tables::usage::concentric_corners_used()
             && vis.is_some_and(concentric_needs_shape_chrome);
-        let custom_dash = nativeview_tables::usage::box_borders_used()
-            && vis.is_some_and(|v| {
-                has_custom_dash_border(v, load_box_borders(store, v.box_borders()).as_ref())
-            });
+        let bb = nativeview_tables::usage::box_borders_used()
+            .then(|| vis.and_then(|v| load_box_borders(store, v.box_borders())))
+            .flatten();
+        let custom_dash = vis.is_some_and(|v| has_custom_dash_border(v, bb.as_ref()));
+        let flat_clip = vis.map_or(FlatClipPlan::default(), |v| {
+            let resolved_ltr = resolve_node_borders_for_css(store, id, v, bb.as_ref(), false);
+            compute_flat_clip_plan(v, bs, bb.as_ref(), &resolved_ltr)
+        });
+        let has_edge_stripe =
+            active_base_stripe(bb.as_ref(), store.tokens().has_any_palette()).is_some();
+        let bg_layered = node_uses_layered_bg(store, id, flat_clip, has_edge_stripe);
         Self {
             systems: Some(systems),
             node_id: Some(id),
@@ -80,6 +96,9 @@ impl<'a> PatchNodeCtx<'a> {
             custom_dash,
             clip_path: box_shape_used && vis.is_some_and(|v| !v.clip_path().is_none()),
             focused: false,
+            flat_clip,
+            has_edge_stripe,
+            bg_layered,
         }
     }
 }
@@ -178,8 +197,43 @@ fn emit_row_patch_decls(
     } else {
         (false, false, false)
     };
+    let patch_bb = if nativeview_tables::usage::box_borders_used() {
+        store
+            .zip(t.box_borders_id)
+            .and_then(|(s, rid)| load_box_borders(s, rid))
+    } else {
+        None
+    };
+    let border_plan = evaluate_patch_border_plan(
+        t.vw,
+        t.vm,
+        t.has_v,
+        t.border_sem,
+        t.border_shape_id,
+        patch_bb.as_ref(),
+        store,
+        node,
+    );
+    let patch_bg_fill = if nativeview_tables::usage::background_fill_used()
+        && let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)
+        && !bg_id.is_none()
+    {
+        store.resource::<BackgroundFillRes>(bg_id)
+    } else {
+        None
+    };
+    let patch_has_gradient_fill = patch_bg_fill.as_ref().is_some_and(|f| {
+        !matches!(f, BackgroundFillView::Solid(_) | BackgroundFillView::WideSolid(_))
+    });
     if t.has_v || t.bg_sem.is_some() || t.border_sem.is_some() || t.outline_sem.is_some() {
-        emit_border_decls(t.vw, t.vm, t.border_sem, var_color, out);
+        emit_border_decls(
+            t.vw,
+            t.vm,
+            t.border_sem,
+            var_color,
+            border_plan.next_flat.is_active(),
+            out,
+        );
         let defer_radius = t.has_v
             && super::paint::patch_owns_continuous_radius(
                 t.vw,
@@ -196,16 +250,17 @@ fn emit_row_patch_decls(
             t.outline_sem,
             shape_owns_radius || defer_radius,
             custom_border_shape,
+            node.bg_layered && !patch_has_gradient_fill,
             out,
         );
     }
 
-    if nativeview_tables::usage::background_fill_used()
-        && let (Some(store), Some(bg_id)) = (store, t.bg_fill_id)
-        && !bg_id.is_none()
-        && let Some(fill) = store.resource::<BackgroundFillRes>(bg_id)
-    {
-        crate::css::write_background_decl(&fill, true, out);
+    if let Some(ref fill) = patch_bg_fill {
+        if node.bg_layered {
+            write_layered_bg_fill_patch(fill, out);
+        } else {
+            crate::css::write_background_decl(fill, true, out);
+        }
         if custom_border_shape {
             out.push_str(crate::css::box_shape::BG_COLOR_VAR);
             out.push(':');
@@ -331,29 +386,19 @@ fn emit_row_patch_decls(
         crate::css::write_transform_patch_decls(&tf, t.tfm, out);
     }
 
-    let patch_bb = if nativeview_tables::usage::box_borders_used() {
-        store
-            .zip(t.box_borders_id)
-            .and_then(|(s, rid)| load_box_borders(s, rid))
-    } else {
-        None
-    };
-    if nativeview_tables::usage::box_borders_used()
-        && let Some(ref bb) = patch_bb
+    if patch_bb.is_some()
+        || border_plan.prev_flat.is_active()
+        || border_plan.next_flat.is_active()
     {
-        let base_style = if prop_written(t.vm, Visual::BORDER_STYLE) {
-            Visual::BORDER_STYLE.get(t.vw)
-        } else {
-            store
-                .zip(node.node_id)
-                .and_then(|(s, nid)| s.try_row::<Visual>(nid))
-                .map_or(BorderStyle::Solid, |v| v.border_style())
-        };
-        write_box_borders_sides_css(
-            bb,
-            base_style,
-            store.is_some_and(|s| s.tokens().has_any_palette()),
-            node.custom_dash || bb.dash.is_some(),
+        write_patch_borders_and_stripe(
+            &border_plan,
+            t.vw,
+            t.vm,
+            t.has_v,
+            t.border_sem,
+            patch_bb.as_ref(),
+            store,
+            node,
             out,
         );
     }

@@ -288,17 +288,22 @@ pub(super) fn emit_layout_decls(
             out.push(';');
         }
     }
-    for (prop_name, prop) in [
-        ("width:", Layout::WIDTH),
-        ("height:", Layout::HEIGHT),
-        ("min-width:", Layout::MIN_WIDTH),
-        ("max-width:", Layout::MAX_WIDTH),
-        ("min-height:", Layout::MIN_HEIGHT),
-        ("max-height:", Layout::MAX_HEIGHT),
+    for (prop_name, prop, auto_is_none) in [
+        ("width:", Layout::WIDTH, false),
+        ("height:", Layout::HEIGHT, false),
+        ("min-width:", Layout::MIN_WIDTH, false),
+        ("max-width:", Layout::MAX_WIDTH, true),
+        ("min-height:", Layout::MIN_HEIGHT, false),
+        ("max-height:", Layout::MAX_HEIGHT, true),
     ] {
         if prop_written(lm, prop) {
             out.push_str(prop_name);
-            write_compact_length_with_calc(prop.get(lw), calc_table, out);
+            let len = prop.get(lw);
+            if auto_is_none && len.is_auto() {
+                out.push_str("none");
+            } else {
+                write_compact_length_with_calc(len, calc_table, out);
+            }
             out.push(';');
         }
     }

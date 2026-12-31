@@ -36,8 +36,8 @@ use crate::wasm::layout_observer::extract_entry_size;
 use chrome::{apply_border_chrome_host_style, measure_padding_box, sync_host_inline_state};
 use cutout::{CachedCutoutMask, apply_cutout_inline, clear_cutout_inline, track_cutout};
 use entry::{
-    ShapeEntry, dash_border_shape, has_overlay_row, overlay_shape, teardown_entry_dom,
-    track_owned_shape, track_shape,
+    ShapeEntry, dash_border_shape, has_overlay_row, overlay_shape, resolve_entry_flat_and_stripe,
+    teardown_entry_dom, track_owned_shape, track_shape,
 };
 use render::{remove_chrome, render_entry_at_size};
 use shadow::{ShadowChromeDom, collect_inset_shadows};
@@ -142,12 +142,17 @@ impl BoxShapeCore {
             observe_element(&self.observer, element_to_id, id, el);
             ShapeEntry {
                 el: el.clone(), border: None, clip: None, cutout: None,
-                border_width: bw, border_widths: bws, box_borders_res: ResourceId::NONE,
+                border_width: bw, border_widths: bws, flat_clip_mask: 0,
+                flat_clip_slots: [0, 1, 2, 3], edge_stripe: None,
+                box_borders_res: ResourceId::NONE,
                 is_rtl: false, border_style: bs, dash_pattern: dp,
                 border_needs_clip: true, concentric_owned: true, explicit_clip: false,
                 is_static_pos: true, host_chrome_active: false, set_relative_pos: false,
+                suppress_host_bc: false,
                 inset_shadows: shadows.clone(), chrome_el: None, chrome_bg_fo: None,
+                stripe_defs_el: None, stripe_group_el: None,
                 path_el: None, path_el_2: None, pad_path_el: None,
+                flat_rect_els: [None, None], flat_pad_rect_els: [None, None],
                 shadow_dom: ShadowChromeDom::default(), last_w: 0.0, last_h: 0.0,
                 last_pad: (0.0, 0.0, 0.0, 0.0), last_shape_path: String::new(),
                 last_clip_path: String::new(), scroll_fade: None,
@@ -303,6 +308,8 @@ impl BoxShapeCore {
         let bws = resolved_border_widths(store, id, vis);
         let bb_res = vis.box_borders();
         let is_rtl = is_node_rtl(store, id);
+        let (flat_clip_mask, flat_clip_slots, edge_stripe) =
+            resolve_entry_flat_and_stripe(store, id, vis, bb.as_ref(), is_rtl, border_view);
         let is_static_pos = store.try_row::<Layout>(id).is_none_or(|l| l.position() == Position::Static);
         let scalar_bw = if vis.border_width().is_finite() && vis.border_width() > 0.0 { vis.border_width() } else { 0.0 };
         let (bw, border_style) = match dash_border {
@@ -349,6 +356,9 @@ impl BoxShapeCore {
             }
             let mut changed = (entry.border_width - bw).abs() > 1e-4
                 || entry.border_widths.iter().zip(bws).any(|(&a, b)| (a - b).abs() > 1e-4)
+                || entry.flat_clip_mask != flat_clip_mask
+                || entry.flat_clip_slots != flat_clip_slots
+                || entry.edge_stripe != edge_stripe
                 || entry.box_borders_res != bb_res
                 || entry.is_rtl != is_rtl
                 || entry.border_style != border_style
@@ -370,6 +380,9 @@ impl BoxShapeCore {
             entry.cutout = track_cutout(mask_res, mask_view, entry.cutout.take(), &mut changed);
             entry.border_width = bw;
             entry.border_widths = bws;
+            entry.flat_clip_mask = flat_clip_mask;
+            entry.flat_clip_slots = flat_clip_slots;
+            entry.edge_stripe = edge_stripe;
             entry.box_borders_res = bb_res;
             entry.is_rtl = is_rtl;
             entry.border_style = border_style;
@@ -405,12 +418,16 @@ impl BoxShapeCore {
             observe_element(&self.observer, element_to_id, id, el);
             let mut entry = ShapeEntry {
                 el: el.clone(), border, clip, cutout,
-                border_width: bw, border_widths: bws, box_borders_res: bb_res,
+                border_width: bw, border_widths: bws, flat_clip_mask,
+                flat_clip_slots, edge_stripe, box_borders_res: bb_res,
                 is_rtl, border_style, dash_pattern,
                 border_needs_clip, concentric_owned: false, explicit_clip, is_static_pos,
-                host_chrome_active: false, set_relative_pos: false, inset_shadows,
-                chrome_el: None, chrome_bg_fo: None, path_el: None, path_el_2: None,
-                pad_path_el: None, shadow_dom: ShadowChromeDom::default(),
+                host_chrome_active: false, set_relative_pos: false, suppress_host_bc: false,
+                inset_shadows,
+                chrome_el: None, chrome_bg_fo: None, stripe_defs_el: None,
+                stripe_group_el: None, path_el: None, path_el_2: None,
+                pad_path_el: None, flat_rect_els: [None, None],
+                flat_pad_rect_els: [None, None], shadow_dom: ShadowChromeDom::default(),
                 last_w: 0.0, last_h: 0.0, last_pad: (0.0, 0.0, 0.0, 0.0),
                 last_shape_path: String::new(), last_clip_path: String::new(),
                 scroll_fade, cached_cutout: CachedCutoutMask::default(),
@@ -491,7 +508,7 @@ impl BoxShapeOverlayManager {
                 if !entry.last_shape_path.is_empty() {
                     let _ = html_el.style().set_property("--nv-bs-path", &entry.last_shape_path);
                 }
-                apply_border_chrome_host_style(html_el, entry.set_relative_pos);
+                apply_border_chrome_host_style(html_el, entry.set_relative_pos, entry.suppress_host_bc);
             } else if !entry.last_clip_path.is_empty() {
                 let _ = html_el.style().set_property("clip-path", &entry.last_clip_path);
             }

@@ -601,7 +601,13 @@ pub(crate) fn compile_node_style_rules_view_opts(
         let omit_display = node_is_contents && pred.has_containers();
         let mut decls = String::new();
         let focused = pred.self_mask.intersects(InteractionState::FOCUS | InteractionState::FOCUS_VISIBLE);
-        write_patch_decls_opts(rv.patch, store, omit_display, PatchNodeCtx { focused, ..node }, &mut decls);
+        let is_child_divide = pred.structural.contains(StructuralFlags::CHILDREN_NOT_FIRST);
+        let ctx = if is_child_divide {
+            PatchNodeCtx { systems: node.systems, naming: node.naming, ..PatchNodeCtx::default() }
+        } else {
+            PatchNodeCtx { focused, ..node }
+        };
+        write_patch_decls_opts(rv.patch, store, omit_display, ctx, &mut decls);
         if decls.is_empty() {
             continue;
         }
