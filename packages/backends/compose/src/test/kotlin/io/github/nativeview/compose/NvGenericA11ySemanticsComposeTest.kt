@@ -589,4 +589,47 @@ class NvGenericA11ySemanticsComposeTest {
             .assert(SemanticsMatcher.expectValue(NvKeyShortcutsSemanticsKey, "Shift+?"))
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Shortcut: Shift+?"))
     }
+
+    @Test
+    fun labeledPressableRowDoesNotDuplicateChildTextAndExposesUnifiedClickRole() {
+        val s = TestScene(frameId = 1L)
+            .node(2, 1, 0f, 0f, 320f, 200f)
+            .node(3, 2, 0f, 0f, 300f, 60f)   // labeled pressable row
+            .node(4, 3, 8f, 4f, 280f, 24f)   // child title text
+            .node(5, 3, 8f, 30f, 280f, 20f)  // child subtitle text
+            .node(6, 2, 0f, 80f, 300f, 48f)  // unlabeled pressable button
+            .node(7, 6, 8f, 88f, 200f, 24f)  // child text
+        val dbg = s.table(NvTables.DebugId.KEY, NvTables.DebugId.WORDS)
+        s.set(dbg, 3, NvTables.DebugId.TEST_ID, "labeled-row")
+        s.set(dbg, 6, NvTables.DebugId.TEST_ID, "unlabeled-btn")
+
+        val txt = s.table(NvTables.Text.KEY, NvTables.Text.WORDS)
+        s.set(txt, 4, NvTables.Text.TEXT, "Title")
+        s.set(txt, 5, NvTables.Text.TEXT, "Subtitle")
+        s.set(txt, 7, NvTables.Text.TEXT, "Continue")
+
+        val a11y = s.table(NvTables.Accessibility.KEY, NvTables.Accessibility.WORDS)
+        s.set(a11y, 3, NvTables.Accessibility.LABEL, "Title, Subtitle")
+
+        val inter = s.table(NvTables.Interaction.KEY, NvTables.Interaction.WORDS)
+        s.setEvents(inter, 3, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+        s.setEvents(inter, 6, NvTables.Interaction.EVENTS_WORD, NvTables.Values.InteractionEventSet.PRESS)
+
+        val host = FakeRuntimeHost(s)
+        val ctrl = NvSurfaceController(host)
+        ctrl.start(NvSource.App("/libnv_app.so"))
+        compose.setContent { NvSurface(ctrl, Modifier.size(320.dp, 200.dp)) }
+        compose.waitForIdle()
+
+        val rowNode = compose.onNodeWithTag("labeled-row").fetchSemanticsNode()
+        assertEquals(listOf("Title, Subtitle"), rowNode.config.getOrNull(SemanticsProperties.ContentDescription))
+        assertEquals(null, rowNode.config.getOrNull(SemanticsProperties.Text))
+        assertEquals(androidx.compose.ui.semantics.Role.Button, rowNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(true, rowNode.config.getOrNull(SemanticsActions.OnClick) != null)
+
+        val btnNode = compose.onNodeWithTag("unlabeled-btn").fetchSemanticsNode()
+        assertEquals(listOf("Continue"), btnNode.config.getOrNull(SemanticsProperties.Text)?.map { it.text })
+        assertEquals(androidx.compose.ui.semantics.Role.Button, btnNode.config.getOrNull(SemanticsProperties.Role))
+        assertEquals(true, btnNode.config.getOrNull(SemanticsActions.OnClick) != null)
+    }
 }

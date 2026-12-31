@@ -89,9 +89,15 @@ struct RawAppSection {
     splash: Option<splash::RawSplashSection>,
     keyboard_mode: Option<String>,
     frame0_cache: Option<bool>,
-    #[serde(default)]
-    privacy_screen: bool,
+    privacy_screen: Option<RawPrivacyScreen>,
     exclude_from_backup: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawPrivacyScreen {
+    Bool(bool),
+    Str(String),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -593,6 +599,22 @@ impl NvManifest {
         let linux_section = linux::parse_linux_section(raw.linux, &app_url_schemes)?;
         let web_section = web::parse_web_section(raw.web)?;
 
+        let privacy_screen = match raw.app.privacy_screen {
+            None => PrivacyScreenMode::Off,
+            Some(RawPrivacyScreen::Bool(false)) => PrivacyScreenMode::Off,
+            Some(RawPrivacyScreen::Bool(true)) => PrivacyScreenMode::Secure,
+            Some(RawPrivacyScreen::Str(s)) => match s.trim().to_ascii_lowercase().as_str() {
+                "off" | "false" => PrivacyScreenMode::Off,
+                "true" | "secure" => PrivacyScreenMode::Secure,
+                "recents" => PrivacyScreenMode::Recents,
+                other => {
+                    return Err(ManifestError::InvalidField {
+                        field: "app.privacy_screen",
+                        reason: format!("unsupported value {other:?}; expected bool, \"secure\", \"recents\", or \"off\""),
+                    });
+                }
+            },
+        };
         let storage_exclude = raw.storage.and_then(|s| s.exclude_from_backup);
         let exclude_from_backup = match (raw.app.exclude_from_backup, storage_exclude) {
             (Some(a), Some(b)) if a != b => {
@@ -631,7 +653,7 @@ impl NvManifest {
                 multi_scene: raw.app.multi_scene, pip: raw.app.pip,
                 shell, icon, url_schemes: app_url_schemes, splash, keyboard_mode,
                 frame0_cache: raw.app.frame0_cache.unwrap_or(true),
-                privacy_screen: raw.app.privacy_screen,
+                privacy_screen,
                 exclude_from_backup,
             },
             storage: StorageSection { exclude_from_backup: storage_exclude.unwrap_or(false) },

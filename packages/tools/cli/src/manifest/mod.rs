@@ -70,8 +70,8 @@ pub use linux::LinuxSection;
 pub use types::{
     AndroidAppLink, AndroidFeature, AndroidPermission, AndroidSection, AndroidShell,
     AppPresenceConfig, AppSection, AppShellSection, AppleAppClipSection, AppleDmgSection,
-    AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, StorageSection,
-    ANDROID_META_PRIVACY_SCREEN, APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
+    AppleSection, EntitlementValue, ManifestAppInfo, ManifestError, NvManifest, PrivacyScreenMode,
+    StorageSection, ANDROID_META_PRIVACY_SCREEN, APPLE_PLIST_KEY_AUTO_INSTALL_FROM_DMG,
     APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE, APPLE_PLIST_KEY_PRIVACY_SCREEN,
     APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP, MAX_ANDROID_VERSION_CODE,
 };

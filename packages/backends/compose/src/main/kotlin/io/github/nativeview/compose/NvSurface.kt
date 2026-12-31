@@ -152,6 +152,9 @@ fun NvSurface(
     val hasModal = scene.topmostModal != 0
     val zoomScrubState = remember { NvZoomScrubState() }
     val rawPointerTrace = remember { NvRawPointerTrace() }
+    val pressFocus = remember(controller, viewConfig, densityValue) {
+        NvPressFocus(controller, viewConfig.touchSlop / densityValue, viewConfig.longPressTimeoutMillis.toInt())
+    }
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
     CompositionLocalProvider(LocalNvShadowMaskCache provides shadowMaskCache) {
     Box(
@@ -167,7 +170,7 @@ fun NvSurface(
             }
             // Forward raw pointer samples (or top-layer press fallback for fake-host tests) before
             // child composables see them; consume when core returns MODAL_BARRIER | CLAIMED | CONSUMED.
-            .pointerInput(controller, densityValue) {
+            .pointerInput(controller, densityValue, pressFocus) {
                 awaitPointerEventScope {
                     var prevButtons = 0
                     try {
@@ -228,17 +231,12 @@ fun NvSurface(
                                 val buttons = if (rawButtons == 0 && ptype != NvAbi.POINTER_TYPE_MOUSE &&
                                     (kind == NvAbi.INTERACTION_EVENT_POINTER_DOWN || kind == NvAbi.INTERACTION_EVENT_POINTER_MOVE)
                                 ) 1 else rawButtons
-                                val outcome = controller.dispatchPointerRaw(
-                                    kind = kind,
-                                    timestampUs = change.uptimeMillis * 1000L,
-                                    xDp = change.position.x / densityValue,
-                                    yDp = change.position.y / densityValue,
-                                    pointerId = change.id.value.toInt(),
-                                    pointerType = ptype,
-                                    button = button,
-                                    buttons = buttons,
-                                    pressure = change.pressure,
-                                )
+                                val (x, y) = change.position / densityValue
+                                val timestampUs = change.uptimeMillis * 1000L
+                                val contact = change.id.value.toInt()
+                                val outcome = pressFocus.dispatch(kind, contact, ptype, button, x, y, timestampUs) {
+                                    controller.dispatchPointerRaw(kind, timestampUs, x, y, contact, ptype, button, buttons, change.pressure)
+                                }
                                 NvScrubHaptics.perform(hostView, outcome)
                                 val consumedByRaw = (outcome and consumeMask) != 0
                                 rawPointerTrace.record(change.id.value, kind, consumedByRaw)
@@ -255,6 +253,7 @@ fun NvSurface(
                         }
                     } finally {
                         rawPointerTrace.markCancelled()
+                        pressFocus.clear()
                         controller.clearRawPointerRelease()
                         if (controller.handlesRawPointer) {
                             controller.dispatchPointerRaw(
@@ -399,6 +398,8 @@ internal fun NvNodeContent(
             base = base.nvNodeFocus(node, controller, if (snapshot != null) comp as? NvComposeNativeViewComponent else null)
         }
         val onPress: () -> Unit = { controller.clickFromNative(id, node.width / 2f, node.height / 2f) }
+        val isAtomicPressable = node.pressable && !hasInteractiveDescendant(scene, node)
+        val childA11yHidden = a11yHidden || (isAtomicPressable && node.semantics.label.isNotEmpty())
         if (comp is NvComposePaintComponent && snapshot != null) {
             val painter = remember(comp) { comp.createPainter() }
             val reduced = LocalNvReducedMotion.current
@@ -408,12 +409,12 @@ internal fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBackdropFilter(node.box, density.density)
                 .nvBox(node.box, density.density, component)
-                .nvSemantics(node, visible, disabled, a11yHidden, onPress)
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = isAtomicPressable)
                 .nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             Box(mod) {
                 NvBackdropAwareChildren(scene, node.children) { child ->
-                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden, parentInCanvasMatrix = inCanvasMatrix)
+                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = childA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                 }
             }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
@@ -422,7 +423,7 @@ internal fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBackdropFilter(node.box, density.density)
                 .then(if (ownChrome) Modifier.nvOutline(node.box, density.density) else Modifier.nvBox(node.box, density.density))
-                .nvSemantics(node, visible, disabled, a11yHidden, onPress)
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = false)
                 .then(if (!ownChrome && !comp.ownsFocusAndClick) Modifier.nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress) else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
@@ -435,7 +436,7 @@ internal fun NvNodeContent(
                 .nvLayer(node.box)
                 .nvBackdropFilter(node.box, density.density)
                 .nvBox(node.box, density.density)
-                .nvSemantics(node, visible, disabled, a11yHidden, onPress)
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = isAtomicPressable)
                 .nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
@@ -445,7 +446,7 @@ internal fun NvNodeContent(
                     Box(base) {
                         NvLeafText(node, Modifier.fillMaxSize(), visible, density, controller.fontScale)
                         NvBackdropAwareChildren(scene, node.children) { child ->
-                            NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden, parentInCanvasMatrix = inCanvasMatrix)
+                            NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = childA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                         }
                     }
                 }
@@ -453,7 +454,7 @@ internal fun NvNodeContent(
                 else -> Box(base) {
                     NvOwnText(node, visible, density, controller.fontScale)
                     NvBackdropAwareChildren(scene, node.children) { child ->
-                        NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden, parentInCanvasMatrix = inCanvasMatrix)
+                        NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = childA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                     }
                 }
             }
@@ -491,12 +492,22 @@ val NvRequiredSemanticsKey: SemanticsPropertyKey<Boolean> = SemanticsPropertyKey
 /** Compose semantics key exposing `aria-keyshortcuts` (`Accessibility.KEY_SHORTCUTS`). */
 val NvKeyShortcutsSemanticsKey: SemanticsPropertyKey<String> = SemanticsPropertyKey("KeyShortcuts")
 
+private fun hasInteractiveDescendant(scene: NvSceneState, node: NvNode): Boolean {
+    for (childId in node.children) {
+        val child = scene[childId] ?: continue
+        if (child.pressable || child.focusable || child.componentSlot >= 0) return true
+        if (child.children.isNotEmpty() && hasInteractiveDescendant(scene, child)) return true
+    }
+    return false
+}
+
 private fun Modifier.nvSemantics(
     node: NvNode,
     visible: Boolean,
     disabled: Boolean,
     a11yHidden: Boolean,
     onPress: () -> Unit,
+    atomicPressable: Boolean = false,
 ): Modifier {
     val s = node.semantics
     if (a11yHidden || !visible) return clearAndSetSemantics {}
@@ -505,12 +516,12 @@ private fun Modifier.nvSemantics(
     val max = s.valueMax
     val now = s.valueNow
     val hasRange = min != null && max != null && now != null && max >= min
-    if (s.label.isEmpty() && s.testId.isEmpty() && !disabled && s.role == null &&
+    if (!atomicPressable && s.label.isEmpty() && s.testId.isEmpty() && !disabled && s.role == null &&
         s.current == null && s.selected == null && s.valueText.isEmpty() && s.keyShortcuts.isEmpty() &&
         !hasLive && s.expanded == null && s.checked == null && !hasRange && !s.required &&
         s.posInSet == 0 && s.listItemCount == 0
     ) return this
-    return semantics {
+    return semantics(mergeDescendants = atomicPressable) {
         if (s.label.isNotEmpty()) contentDescription = s.label
         if (s.testId.isNotEmpty()) testTag = s.testId
         if (disabled) disabled()
@@ -551,6 +562,7 @@ private fun Modifier.nvSemantics(
             NvTables.Values.AriaRole.IMAGE -> role = Role.Image
             NvTables.Values.AriaRole.TAB -> role = Role.Tab
             NvTables.Values.AriaRole.HEADING -> heading()
+            null -> if (atomicPressable) role = Role.Button
         }
         if (s.role == NvTables.Values.AriaRole.LIST && s.listItemCount > 0) {
             collectionInfo = CollectionInfo(rowCount = s.listItemCount, columnCount = 1)

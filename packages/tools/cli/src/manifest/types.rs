@@ -173,8 +173,13 @@ pub struct AppSection {
     pub keyboard_mode: nativeview_abi::KeyboardMode,
     /// Enables persisted Frame-0 fast-launch cache (default `true`; `false` emits `NvDisableFrame0Cache`).
     pub frame0_cache: bool,
-    /// Enables OS app-switcher privacy veil / `FLAG_SECURE` screenshot protection (default `false`).
-    pub privacy_screen: bool,
+    /// Enables OS app-switcher privacy protection (default `Off`).
+    ///
+    /// - `false` / `"off"`: disabled.
+    /// - `true` / `"secure"`: iOS app-switcher privacy veil; Android `FLAG_SECURE` (hides Recents and blocks screen capture).
+    /// - `"recents"`: iOS app-switcher privacy veil; Android 13+ (API 33+) `Activity.setRecentsScreenshotEnabled(false)`
+    ///   with `FLAG_SECURE` fallback on API < 33 (hides Recents snapshots while keeping foreground screenshots working).
+    pub privacy_screen: PrivacyScreenMode,
     /// Excludes Apple file-backed `NativeStorage` from iCloud/iTunes backups (default `false`).
     pub exclude_from_backup: bool,
 }
@@ -196,8 +201,39 @@ impl Default for AppSection {
             splash: None,
             keyboard_mode: nativeview_abi::KeyboardMode::Auto,
             frame0_cache: true,
-            privacy_screen: false,
+            privacy_screen: PrivacyScreenMode::Off,
             exclude_from_backup: false,
+        }
+    }
+}
+
+/// Cross-platform app-switcher / screen-capture privacy mode (`[app].privacy_screen`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum PrivacyScreenMode {
+    /// No privacy veil or recents screenshot restriction.
+    #[default]
+    Off,
+    /// Full privacy protection: iOS app-switcher veil, Android `FLAG_SECURE` on all API levels.
+    Secure,
+    /// App-switcher / task-snapshot privacy: iOS app-switcher veil, Android 13+
+    /// `Activity.setRecentsScreenshotEnabled(false)` (`FLAG_SECURE` fallback on API < 33).
+    Recents,
+}
+
+impl PrivacyScreenMode {
+    /// Returns `true` when any privacy mode (`Secure` or `Recents`) is enabled.
+    #[must_use]
+    pub const fn is_enabled(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Returns the Android `<meta-data>` value for [`ANDROID_META_PRIVACY_SCREEN`], if enabled.
+    #[must_use]
+    pub const fn android_meta_value(self) -> Option<&'static str> {
+        match self {
+            Self::Off => None,
+            Self::Secure => Some("true"),
+            Self::Recents => Some("recents"),
         }
     }
 }
