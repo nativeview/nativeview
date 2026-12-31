@@ -606,8 +606,7 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(mod);
     await tester.pump();
-    final vDowns = c.dispatched.where((e) =>
-        e.table == 0 && e.event == NvInteractionEvent.keyDown && e.key.toLowerCase() == 'v');
-    expect(vDowns.length, lessThanOrEqualTo(1), reason: 'paste shortcut must never double-dispatch KeyDown');
+    final vDowns = c.dispatched.where((e) => e.interaction == NvInteractionEvent.keyDown && e.key.toLowerCase() == 'v');
+    expect(vDowns.length, 1, reason: 'paste shortcut must never double-dispatch KeyDown');
   });
 }

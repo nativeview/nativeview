@@ -1,10 +1,12 @@
-part of 'canvas_view.dart';
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 
 /// Keeps the keyboard on the screen from when a press ends an edit until the app has answered it. Flutter takes the keyboard
 /// away as soon as no field has the focus. The app draws its answer in the next frame and may open a field in it, so the
 /// keyboard would go down and come up.
-final class _KeyboardHolder with TextInputClient {
-  const _KeyboardHolder();
+final class KeyboardHolder with TextInputClient {
+  const KeyboardHolder();
 
   /// The app's answer is on the screen after one frame, and the field in it has the focus after the next.
   static const int _frames = 2;

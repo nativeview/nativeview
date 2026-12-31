@@ -92,6 +92,10 @@ abstract class NvTableOverlay<S extends NvOverlayNodeSnapshot> implements NvTabl
   /// primary focus onto the canvas [FocusNode].
   bool get ownsKeyboardFocus => false;
 
+  /// A press ends the edit of a field, and the app may open another one in answer. Called before the focus moves, so that an
+  /// overlay for text can keep the keyboard on the screen until then.
+  void beforePressMovesFocus() {}
+
   /// Captures a frame-independent snapshot for node [index] while [tree] is borrowed.
   /// [resources] exposes published resource payloads (valid only during this call: copy what the
   /// snapshot keeps). Return `null` to omit an overlay widget for this node on this frame.

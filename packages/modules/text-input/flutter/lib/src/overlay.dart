@@ -12,6 +12,7 @@ import 'package:nativeview_text_input_dart/nativeview_text_input_dart.dart';
 
 import 'caret_rect.dart';
 import 'hints.dart';
+import 'keyboard_holder.dart';
 import 'spans_controller.dart';
 
 /// Frame-independent snapshot of one live `nv.text_input` node captured by
@@ -112,6 +113,9 @@ final class NvTextInputFlutterOverlay extends NvTableOverlay<NvTextInputOverlayS
 
   @override
   bool get ownsKeyboardFocus => true;
+
+  @override
+  void beforePressMovesFocus() => const KeyboardHolder().hold();
 
   @override
   NvTextInputOverlaySnapshot? capture(
