@@ -104,7 +104,17 @@ globalThis.__rt._run = (p, count, op) => {
         at++;
         continue;
       }
-      if (value.kind === "") throw new Error("rustc_codegen_js: `" + op + "` over byte " + (start + at) + " of " + size + "-byte aggregates, which has no value of its own");
+      if (value.kind === "") {
+        const lin = of.key === undefined ? rt._promoted_linear?.(of.buf) : undefined;
+        if (lin !== undefined && rt.lin_is_live(lin)) {
+          const byteAddr = (lin + start + at) >>> 0;
+          const endOff = Math.min(n - at, value.start + (value.span ?? value.size) - (start + at));
+          visit(rt.U8.subarray(byteAddr, byteAddr + endOff), 0, endOff, at, () => {});
+          at += endOff;
+          continue;
+        }
+        throw new Error("rustc_codegen_js: `" + op + "` over byte " + (start + at) + " of " + size + "-byte aggregates, which has no value of its own");
+      }
       const codec = rt.elem_codec(value.kind);
       const tmp = rt.sp_alloc(codec.size, 16);
       const from = start + at - value.start;
@@ -285,10 +295,25 @@ globalThis.__rt._run = (p, count, op) => {
         return;
       }
     }
+    const copyOne = (dIdx, sIdx) => {
+      if (sLin !== undefined) {
+        const sd = Object.getOwnPropertyDescriptor(s.buf, sIdx);
+        if (sd?.get?._peek !== undefined && sd.get._peek() === undefined) {
+          if (dLin === undefined) {
+            rt._addr_state.copyPromotedSlot(s.buf, sIdx, d.buf, dIdx, false);
+          } else {
+            const es = rt._range_layout?.(s.buf)?.unit ?? sizeOf(kind);
+            if (es > 0) rt.lin_copy((dLin + dIdx * es) >>> 0, (sLin + sIdx * es) >>> 0, es);
+          }
+          return;
+        }
+      }
+      put(d.buf, dIdx, each(s.buf[sIdx]));
+    };
     if (d.buf === s.buf && d.off > s.off) {
-      for (let i = s.n - 1; i >= 0; i--) put(d.buf, d.off + i, each(s.buf[s.off + i]));
+      for (let i = s.n - 1; i >= 0; i--) copyOne(d.off + i, s.off + i);
     } else {
-      for (let i = 0; i < s.n; i++) put(d.buf, d.off + i, each(s.buf[s.off + i]));
+      for (let i = 0; i < s.n; i++) copyOne(d.off + i, s.off + i);
     }
   };
   rt.copy = move("copy");
@@ -444,6 +469,24 @@ globalThis.__rt.swap = (x, y, clone) => {
   rebox(y);
 };
 
+// Resolves the `i`-th element slot of an offset field `ByteSlot` (`to === null`) or multi-element
+// struct-field window (`(&raw mut h.x) as *mut [u32; 2]`) across sibling fields (`P0-5`).
+const fieldWindowSlot = (p, i, elemSz, kind) => {
+  const rt = globalThis.__rt;
+  const isBs = rt._is_byte_slot(p);
+  const of = isBs ? rt._place(p) : rt._storage(p, elemSz ?? p.es ?? 1, kind ?? p.k);
+  const k = kind ?? of.kind ?? p.k;
+  const step = elemSz ?? (k !== undefined ? rt.elem_codec(k).size : of.size) ?? 1;
+  if (i === 0 && of.at === 0 && of.key !== undefined && (k === undefined || of.kind === undefined || rt._same_kind(of.kind, k))) {
+    return { buf: of.buf, off: of.key };
+  }
+  const base = (of.key !== undefined ? rt._lift_field_of?.(of, (i + 1) * step) : undefined) ?? of;
+  const byteAt = base.at + i * step;
+  if (k !== undefined) return rt._typed_slot({ ...base, at: byteAt }, k);
+  const found = base.leaves !== undefined ? rt._value_at(base, byteAt) : undefined;
+  return found !== undefined ? { buf: found.buf, off: found.off } : { buf: base.buf, off: base.key ?? Math.floor(byteAt / base.size) };
+};
+
 // read_array(p, n): the `n` elements at `p` as a JavaScript array, which is
 // what a read through a window slot (`*const [E; N]`) produces.
 //
@@ -456,15 +499,10 @@ globalThis.__rt.read_array = (p, n) => {
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: cannot read through this pointer");
   }
-  if (globalThis.__rt._is_byte_slot(p)) {
-    const rt = globalThis.__rt;
-    const of = rt._place(p);
-    const base = (of.key !== undefined ? rt._lift_field_of?.(of, n * of.size) : undefined) ?? of;
+  if (globalThis.__rt._is_byte_slot(p) || (p.w !== undefined && typeof p.off !== "number" && n > 1)) {
     const out = new Array(n);
     for (let i = 0; i < n; i++) {
-      const s = of.kind !== undefined
-        ? rt._typed_slot({ ...base, at: base.at + i * of.size }, of.kind)
-        : { buf: base.buf, off: base.key ?? Math.floor((base.at + i * of.size) / base.size) };
+      const s = fieldWindowSlot(p, i);
       out[i] = s.buf[s.off];
     }
     return out;
@@ -484,24 +522,6 @@ globalThis.__rt.read_array = (p, n) => {
 
 // array_ref(p, n): the array object a `&[E; N]` or `&mut [E; N]` is, where the
 // pointer it is taken from may name the array or may name its elements.
-//
-// A reference to an aggregate is the aggregate's own JavaScript object, so this
-// has to hand back something that IS an array and that ALIASES what the pointer
-// names. Which of those two the record is cannot be read off the type, so it is
-// asked here, the same way `unwindow` asks it:
-//
-//   * a plain slot holds the whole array as its one element, so that element is
-//     the answer. Where nothing has been written yet, an array of nothing is made,
-//     whose elements can be written one by one.
-//   * a window slot (`as *const [E; N]` over a longer buffer) and a slice record
-//     that a `try_into` left its `len` on both name `n` consecutive elements of
-//     somebody else's buffer. There is no array object there to hand back, so one
-//     is made whose `n` elements are accessors onto those places: it is a real
-//     array (`Array.isArray`, `length`, indexing, spreading), and a write through
-//     it is seen by every alias of the buffer, which a copy would not be.
-//
-// `kind` is what the elements are when the pointer may be to linear memory. An array of
-// objects that sits there is kept beside it (`lin_obj_get`).
 globalThis.__rt.array_ref = (p, n, kind) => {
   const rt = globalThis.__rt;
   let es;
@@ -511,6 +531,10 @@ globalThis.__rt.array_ref = (p, n, kind) => {
   else if (typeof p === "number") return rt.lin_obj_get(p);
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: this pointer does not name an array");
+  }
+  if (rt._is_byte_slot(p)) {
+    const of = rt._place(p);
+    return rt._element_view(of.buf, of.key ?? 0, n, of.fo, of.fs, of.fl, es ?? of.size, kind ?? of.kind, of.at);
   }
   if (p.w === undefined) {
     if (rt._isBuf(p)) { if (es > 0 && !rt._elem_stride.has(p)) rt._elem_stride.set(p, es); return p; }
@@ -525,7 +549,7 @@ globalThis.__rt.array_ref = (p, n, kind) => {
       return held;
     }
   }
-  return rt._element_view(p.buf, p.off, n, p.fo, p.fs, p.fl);
+  return rt._element_view(p.buf, p.off, n, p.fo, p.fs, p.fl, es ?? p.es, kind ?? p.k, 0);
 };
 
 // lin_window(p, n, kind): the window over the `n` elements at `p` if that is in linear memory.
@@ -537,22 +561,40 @@ globalThis.__rt.lin_window = (p, n, kind) => {
 
 globalThis.__rt._view_home = new WeakMap();
 
-// _element_view(buf, off, n): an array of `n` accessors onto `buf[off .. off + n]`.
-globalThis.__rt._element_view = (buf, off, n, fo, fs, fl) => {
+// _element_view(buf, off, n): an array of `n` accessors onto `buf[off .. off + n]` (or across
+// sibling fields for offset/multi-element struct-field windows, `P0-5`).
+globalThis.__rt._element_view = (buf, off, n, fo, fs, fl, es, kind, byteAt = 0) => {
   if (buf === null || typeof buf !== "object") {
     throw new Error("rustc_codegen_js: this pointer names no buffer to take an array out of");
   }
-  if ((Array.isArray(buf) || buf instanceof Uint8Array) && off === 0 && buf.length === n) return buf;
-  const view = globalThis.__rt._known(buf, `elements:${typeof off}:${off}:${n}`, () => {
+  if ((Array.isArray(buf) || buf instanceof Uint8Array) && off === 0 && byteAt === 0 && buf.length === n) return buf;
+  const isFieldSpan = typeof off !== "number" && (n > 1 || byteAt !== 0);
+  const key = isFieldSpan ? `elements-fw:${typeof off}:${off}:${n}:${byteAt}:${es ?? 0}:${kind ?? ""}` : `elements:${typeof off}:${off}:${n}`;
+  const view = globalThis.__rt._known(buf, key, () => {
     const v = new Array(n);
-    for (let i = 0; i < n; i++) {
-      const slotKey = typeof off === "number" ? off + i : off;
-      Object.defineProperty(v, i, {
-        get: () => buf[slotKey], set: (value) => { buf[slotKey] = value; },
-        enumerable: true, configurable: true,
-      });
+    if (isFieldSpan) {
+      const baseP = byteAt !== 0
+        ? globalThis.__rt._byte_slot({ buf, key: off, fo, fs, fl, kind, size: es ?? 1, at: byteAt }, null)
+        : { buf, off, fo, fs, fl, es, k: kind };
+      for (let i = 0; i < n; i++) {
+        Object.defineProperty(v, i, {
+          get: () => { const s = fieldWindowSlot(baseP, i, es, kind); return s.buf[s.off]; },
+          set: (value) => { const s = fieldWindowSlot(baseP, i, es, kind); s.buf[s.off] = value; },
+          enumerable: true, configurable: true,
+        });
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        const slotKey = typeof off === "number" ? off + i : off;
+        Object.defineProperty(v, i, {
+          get: () => buf[slotKey], set: (value) => { buf[slotKey] = value; },
+          enumerable: true, configurable: true,
+        });
+      }
     }
-    globalThis.__rt._view_home.set(v, fo !== undefined ? { buf, off, fo, fs, fl } : { buf, off });
+    const vh = fo !== undefined ? { buf, off, fo, fs, fl } : { buf, off };
+    if (byteAt !== 0) vh.at = byteAt;
+    globalThis.__rt._view_home.set(v, vh);
     return v;
   });
   if (fo !== undefined) {
@@ -568,6 +610,13 @@ globalThis.__rt._element_view = (buf, off, n, fo, fs, fl) => {
 globalThis.__rt.write_array = (p, values) => {
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: cannot write through this pointer");
+  }
+  if (globalThis.__rt._is_byte_slot(p) || (p.w !== undefined && typeof p.off !== "number" && values.length > 1)) {
+    for (let i = 0; i < values.length; i++) {
+      const s = fieldWindowSlot(p, i);
+      s.buf[s.off] = values[i];
+    }
+    return;
   }
   if (p.w === undefined) {
     // `_put` rather than `overwrite`: the one place a plain slot names may hold

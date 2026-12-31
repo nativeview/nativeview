@@ -51,7 +51,7 @@ pub(crate) fn reachable_blocks(blocks: &[IrBlock]) -> Vec<bool> {
 }
 
 /// Whether each block can run more than once in one call of the function.
-pub(super) fn repeated_blocks(blocks: &[IrBlock]) -> Vec<bool> {
+pub(in crate::lower) fn repeated_blocks(blocks: &[IrBlock]) -> Vec<bool> {
     let graph = Blocks(blocks);
     let cycles = Sccs::<usize, usize>::new(&graph);
     let mut sizes = vec![0_usize; cycles.num_sccs()];

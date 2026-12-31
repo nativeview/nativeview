@@ -393,9 +393,11 @@
   // Full typed-layout check for `unscale` (supports direct & prefix-descended `_fit` matches and `leaves::bytes` opaque holes).
   const leavesCompatible = (ofLeaves, ofSize, dstLeaves, dstSize, here, found) => {
     const prefix = [];
-    if (found !== here) {
-      let cur = here.buf[here.off];
+    if (found !== here && rt._peek(here.buf, here.off) !== rt._peek(found.buf, found.off)) {
+      const target = rt._peek(found.buf, found.off);
+      let cur = rt._peek(here.buf, here.off);
       for (const seg of (ofLeaves[0]?.[1] ?? [])) {
+        if (cur === target) break;
         if (cur === found.buf) { prefix.push(found.off); break; }
         prefix.push(seg);
         cur = cur?.[seg];
@@ -409,10 +411,10 @@
       const live = ofLeaves.filter(([s, p, k]) => k !== "" && s < dstSize && matchPrefix(p));
       if (live.length === 0) return false;
       const span = (k, c, st) => (k === "" ? (c ?? 1) : (k === "#" ? (st ?? 1) : rt.elem_codec(k).size) * (c ?? 1));
-      const isNonPlain = (k) => k === "" || k === "str" || k === "dyn" || k === "ptr" || Array.isArray(k) || (typeof k === "string" && (k[0] === "*" || k[0] === "["));
+      const isNonPlain = (k) => k === "" || rt._is_pointer_kind(k);
       const hits = ([ds, , dk, dc, dst]) => { const de = ds + span(dk, dc, dst); return opaque.some(([os, , , oc]) => ds < os + (oc ?? 1) && de > os); };
-      // Reject ANY plain destination leaf overlapping an opaque hole (`P0-11`), and reject non-plain overlap unless sizes match.
-      if (dstLeaves.some((l) => hits(l) && (ofSize !== dstSize || !isNonPlain(l[2])))) return false;
+      // Reject ANY plain destination leaf overlapping an opaque hole (`P0-11`), and reject non-plain overlap on flat size mismatch.
+      if (dstLeaves.some((l) => hits(l) && ((prefix.length === 0 && ofSize !== dstSize) || !isNonPlain(l[2])))) return false;
       // Every plain leaf in `live` must match an identical leaf in `dstLeaves`, and every non-opaque plain leaf in `dstLeaves` must match `live`.
       const matchesOne = (list, [s, sub, k, c, st]) => list.some(([ds, dp, dk, dc, dst]) => ds === s && dc === c && dst === st && samePath(dp, sub) && sameLeafKind(dk, k));
       if (!live.every(([s, p, k, c, st]) => matchesOne(dstLeaves, [s, p.slice(prefix.length), k, c, st]))) return false;

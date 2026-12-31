@@ -55,6 +55,7 @@ mod graph;
 mod icf;
 mod inline;
 mod lazy;
+mod pin_fl;
 mod print;
 
 use chunks::*;
@@ -286,38 +287,66 @@ fn read_archive_into(
 // Pin-leaf stripping
 // -------------------------------------------------------------------------------------------
 
-/// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl[, aes])` calls
-/// (preserving any trailing numeric array element stride `aes` used by `ptr::eq` / `fieldPlace`)
-/// and `{ ..., fl: leaves$... }` field slots unless reachable items either call `__rt.to_linear`
-/// or both expose addresses (`__rt.expose`) and recover them (`__rt.from_addr` / `__rt.lin_from_addr`).
-pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
-    let has_to_linear = reachable
-        .iter()
-        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.to_linear")));
-    if has_to_linear {
-        return false;
-    }
-    let has_expose = reachable
-        .iter()
-        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.expose")));
-    let has_from_addr = reachable.iter().any(|n| {
-        table
-            .get(n)
-            .is_some_and(|it| it.js.contains("__rt.from_addr") || it.js.contains("__rt.lin_from_addr"))
+/// Drops unused `fl` (parent-leaves) metadata from `__rt._pin` / `__rt._pin_made` calls
+/// (preserving any trailing numeric array element stride `aes` used by `ptr::eq` / `fieldPlace`),
+/// `{ ..., fl: leaves$... }` field slots, and `__rt.erase(..., leaves$...)` layout metadata unless
+/// reachable items require them (`P0-4`, `P0-7`).
+pub(super) fn strip_unused_pin_leaves(
+    types: &crate::ir::TypeTable,
+    table: &mut BTreeMap<JsName, LinkItem>,
+    reachable: &[JsName],
+) -> bool {
+    let any_has = |needle: &str| {
+        reachable.iter().any(|n| table.get(n).is_some_and(|it| it.js.contains(needle)))
+    };
+    let has_thin = any_has("__rt.thin");
+    let has_to_linear = any_has("__rt.to_linear");
+    let has_expose = any_has("__rt.expose");
+    let has_from_addr = any_has("__rt.from_addr") || any_has("__rt.lin_from_addr");
+    let has_scale = any_has("__rt.scale");
+    let has_unscale = any_has("__rt.unscale");
+    let has_offset = any_has("__rt.offset");
+    let has_wrap = any_has("__rt.wrap");
+    let has_typed_recast = reachable.iter().any(|n| {
+        table.get(n).is_some_and(|it| has_typed_recast_call(&it.js))
     });
-    if has_expose && has_from_addr {
+    let has_field_window = reachable.iter().any(|n| {
+        table.get(n).is_some_and(|it| has_field_window_call(&it.js))
+    });
+    let keep_all_fl = has_to_linear || (has_expose && has_from_addr);
+    let keep_field_fl = keep_all_fl
+        || (has_unscale && (has_scale || has_offset))
+        || (has_offset && (has_typed_recast || has_wrap || has_field_window))
+        || has_field_window;
+    let opaque_leaves: std::collections::HashSet<String> = reachable
+        .iter()
+        .filter(|n| n.as_str().starts_with("leaves$"))
+        .filter(|n| {
+            table.get(*n).is_some_and(|it| {
+                it.kind == ItemKind::Const
+                    && it.js.split_once('=').is_some_and(|(_, rhs)| {
+                        let r = rhs.trim();
+                        r.starts_with("[[0, [], \"\",") || r.starts_with("[[0,[],\"\",")
+                    })
+            })
+        })
+        .map(|n| n.as_str().to_owned())
+        .collect();
+    if keep_all_fl && has_thin && opaque_leaves.is_empty() {
         return false;
     }
-    let keep_field_fl = reachable
-        .iter()
-        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.scale")))
-        && reachable
-            .iter()
-            .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.unscale")));
+    let keep_pin_leaves = (!keep_all_fl && keep_field_fl && !types.types.is_empty())
+        .then(|| pin_fl::collect_lift_parent_leaves(types, table, reachable));
+    let cfg = StripCfg {
+        keep_all_fl, keep_field_fl, keep_erase_leaves: has_thin,
+        strip_opaque_thin: !has_expose && !opaque_leaves.is_empty(),
+        strip_small_fs: !keep_field_fl && !has_expose,
+        opaque_leaves: &opaque_leaves, keep_leaves: keep_pin_leaves.as_ref(),
+    };
     let mut changed = false;
     for name in reachable {
         let Some(item) = table.get_mut(name) else { continue };
-        let Some(rewritten) = strip_pin_fl_in_js(&item.js, keep_field_fl) else { continue };
+        let Some(rewritten) = strip_pin_fl_in_js(&item.js, &cfg) else { continue };
         let mut live = std::collections::HashSet::new();
         crate::minify::for_each_ident_kind(&rewritten, |_, ident, kind| {
             if kind == crate::minify::IdentKind::Code { live.insert(ident.to_owned()); }
@@ -329,8 +358,64 @@ pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, re
     changed
 }
 
-fn strip_pin_fl_in_js(js: &str, keep_field_fl: bool) -> Option<String> {
-    if !js.contains("__rt._pin") && !js.contains("fl:") {
+fn has_typed_recast_call(js: &str) -> bool {
+    let mut pos = 0;
+    while let Some(i) = js[pos..].find("__rt.recast(") {
+        let open = pos + i + 11;
+        if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
+            && let Some(c1) = nth_top_level_comma(&js[open + 1..close], 1)
+        {
+            let a2_start = open + 1 + c1 + 1;
+            let a2_end = nth_top_level_comma(&js[a2_start..close], 1)
+                .map_or(close, |n| a2_start + n);
+            if !matches!(js[a2_start..a2_end].trim(), "undefined" | "void 0") {
+                return true;
+            }
+        }
+        pos = open + 1;
+    }
+    false
+}
+
+fn has_field_window_call(js: &str) -> bool {
+    let mut pos = 0;
+    while let Some(i) = js[pos..].find("__rt.window(") {
+        let open = pos + i + 11;
+        if let Some(close) = inline::find_matching_delim(js, open, b'(', b')') {
+            let a1_end = nth_top_level_comma(&js[open + 1..close], 1)
+                .map_or(close, |n| open + 1 + n);
+            let a1 = js[open + 1..a1_end].trim();
+            let is_box_uninit = a1.contains("box_new_uninit");
+            let is_unerase_recast = a1.starts_with("__rt.recast(") && !has_typed_recast_call(a1);
+            if !is_box_uninit && !is_unerase_recast {
+                return true;
+            }
+        }
+        pos = open + 1;
+    }
+    false
+}
+
+struct StripCfg<'a> {
+    keep_all_fl: bool,
+    keep_field_fl: bool,
+    keep_erase_leaves: bool,
+    strip_opaque_thin: bool,
+    strip_small_fs: bool,
+    opaque_leaves: &'a std::collections::HashSet<String>,
+    keep_leaves: Option<&'a pin_fl::KeepLiftLeaves>,
+}
+
+fn strip_pin_fl_in_js(js: &str, cfg: &StripCfg<'_>) -> Option<String> {
+    let StripCfg {
+        keep_all_fl, keep_field_fl, keep_erase_leaves, strip_opaque_thin, strip_small_fs,
+        opaque_leaves, keep_leaves,
+    } = *cfg;
+    if (keep_all_fl || (!js.contains("__rt._pin") && !js.contains("fl:")))
+        && ((keep_erase_leaves && opaque_leaves.is_empty() && !js.contains("__rt.addr(__rt.erase("))
+            || !js.contains("__rt.erase("))
+        && (!strip_opaque_thin || !js.contains("__rt.thin("))
+    {
         return None;
     }
     let bytes = js.as_bytes();
@@ -338,30 +423,103 @@ fn strip_pin_fl_in_js(js: &str, keep_field_fl: bool) -> Option<String> {
     crate::minify::for_each_ident_kind(js, |at, ident, kind| {
         let rest = at + ident.len();
         if kind == crate::minify::IdentKind::Code && ident == "__rt" {
+            if strip_opaque_thin && bytes[rest..].starts_with(b".thin(") {
+                let open = rest + 5;
+                if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
+                    && let Some(c4) = nth_top_level_comma(&js[open + 1..close], 4)
+                {
+                    let arg5 = open + 1 + c4;
+                    let leaf_ident = js[arg5 + 1..close].trim().trim_end_matches("()");
+                    if leaf_ident.starts_with("leaves$") && opaque_leaves.contains(leaf_ident) {
+                        let cut = if let Some(c3) = nth_top_level_comma(&js[open + 1..close], 3)
+                            && matches!(js[open + 1 + c3 + 1..arg5].trim(), "void 0" | "undefined")
+                        {
+                            if let Some(c2) = nth_top_level_comma(&js[open + 1..close], 2)
+                                && matches!(js[open + 1 + c2 + 1..open + 1 + c3].trim(), "void 0" | "undefined")
+                            {
+                                open + 1 + c2
+                            } else {
+                                open + 1 + c3
+                            }
+                        } else {
+                            arg5
+                        };
+                        removals.push((cut, close));
+                    }
+                }
+                return;
+            }
+            if bytes[rest..].starts_with(b".erase(") {
+                let open = rest + 6;
+                if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
+                    && let Some(c3) = nth_top_level_comma(&js[open + 1..close], 3)
+                {
+                    let arg4 = open + 1 + c3;
+                    let leaf_ident = js[arg4 + 1..close].trim().trim_end_matches("()");
+                    let in_addr = js[..at].trim_end().ends_with("__rt.addr(");
+                    if leaf_ident.starts_with("leaves$")
+                        && (!keep_erase_leaves || in_addr || opaque_leaves.contains(leaf_ident))
+                    {
+                        if let Some(c2) = nth_top_level_comma(&js[open + 1..close], 2)
+                            && matches!(js[open + 1 + c2 + 1..arg4].trim(), "void 0" | "undefined")
+                            && let Some(c1) = nth_top_level_comma(&js[open + 1..close], 1)
+                        {
+                            // Bare-struct `__rt.erase(ref, sz, undefined, leaves$N)` -> `ref`
+                            // when `!has_thin`, inside `__rt.addr(...)`, or pure opaque (`[[0,[],"",N]]`).
+                            removals.push((at, open + 1));
+                            removals.push((open + 1 + c1, close + 1));
+                        } else {
+                            removals.push((arg4, close));
+                        }
+                    }
+                }
+                return;
+            }
+            if keep_all_fl { return; }
             let spec = if bytes[rest..].starts_with(b"._pin(") {
-                Some((5, 4))
+                Some((5, 2, 4))
             } else if bytes[rest..].starts_with(b"._pin_made(") {
-                Some((10, 5))
+                Some((10, 3, 5))
             } else {
                 None
             };
-            if let Some((open_off, arg_commas)) = spec {
+            if let Some((open_off, fo_commas, arg_commas)) = spec {
                 let open = rest + open_off;
-                if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
-                    && let Some(comma) = nth_top_level_comma(&js[open + 1..close], arg_commas)
-                {
-                    let arg_start = open + 1 + comma;
-                    if js[arg_start + 1..close].trim_start().starts_with("leaves$") {
-                        let end = nth_top_level_comma(&js[arg_start + 1..close], 1)
-                            .map_or(close, |next| arg_start + 1 + next);
-                        removals.push((arg_start, end));
+                if let Some(close) = inline::find_matching_delim(js, open, b'(', b')') {
+                    let inner = &js[open + 1..close];
+                    let fo_c = nth_top_level_comma(inner, fo_commas);
+                    let fs_c = nth_top_level_comma(inner, fo_commas + 1);
+                    let numeric_fo = fo_c.is_some_and(|fc| {
+                        let fo_end = fs_c.unwrap_or(inner.len());
+                        !matches!(inner[fc + 1..fo_end].trim(), "void 0" | "undefined")
+                    });
+                    if let Some(comma) = nth_top_level_comma(inner, arg_commas) {
+                        let arg_start = open + 1 + comma;
+                        if js[arg_start + 1..close].trim_start().starts_with("leaves$") {
+                            let end = nth_top_level_comma(&js[arg_start + 1..close], 1)
+                                .map_or(close, |next| arg_start + 1 + next);
+                            let leaf_ident = js[arg_start + 1..end].trim().trim_end_matches("()");
+                            let keep_this = keep_field_fl && numeric_fo
+                                && keep_leaves.is_none_or(|k| k.pin.contains(leaf_ident));
+                            if !keep_this {
+                                let small_fs = strip_small_fs && numeric_fo && end == close
+                                    && fs_c.is_some_and(|fsc| {
+                                        inner[fsc + 1..comma].trim().parse::<u64>().is_ok_and(|n| n <= 256)
+                                    });
+                                removals.push((if small_fs { open + 1 + fs_c.unwrap_or(comma) } else { arg_start }, end));
+                            }
+                        }
+                    } else if strip_small_fs && numeric_fo && let Some(fsc) = fs_c
+                        && inner[fsc + 1..].trim().parse::<u64>().is_ok_and(|n| n <= 256)
+                    {
+                        removals.push((open + 1 + fsc, close));
                     }
                 }
                 return;
             }
         }
         if kind == crate::minify::IdentKind::Property && ident == "fl" {
-            if keep_field_fl { return; }
+            if keep_all_fl || (keep_field_fl && keep_leaves.is_none()) { return; }
             let mut comma = at;
             while comma > 0 && bytes[comma - 1].is_ascii_whitespace() { comma -= 1; }
             if comma == 0 || bytes[comma - 1] != b',' { return; }
@@ -377,15 +535,15 @@ fn strip_pin_fl_in_js(js: &str, keep_field_fl: bool) -> Option<String> {
             {
                 end += 1;
             }
-            if bytes[end..].starts_with(b"()") {
-                end += 2;
+            let leaf_ident = &js[val..end];
+            if keep_field_fl && keep_leaves.is_some_and(|k| k.field.contains(leaf_ident)) {
+                return;
             }
+            if bytes[end..].starts_with(b"()") { end += 2; }
             removals.push((comma - 1, end));
         }
     });
-    if removals.is_empty() {
-        return None;
-    }
+    if removals.is_empty() { return None; }
     removals.sort_unstable_by_key(|&(start, _)| start);
     let mut out = String::with_capacity(js.len());
     let mut cursor = 0usize;
@@ -425,27 +583,35 @@ fn nth_top_level_comma(s: &str, target: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_unused_pin_leaves;
-    use crate::item::{ItemKind, JsName, LinkItem, Linkage};
     use std::collections::BTreeMap;
 
+    use super::strip_unused_pin_leaves;
+    use crate::ir::TypeTable;
+    use crate::item::{ItemKind, JsName, Linkage, LinkItem};
+
     fn item(name: &str, js: &str, refs: &[&str]) -> (JsName, LinkItem) {
-        let li = LinkItem::for_test(name, ItemKind::Fn, js, refs, Linkage::internal());
+        let kind = if name.starts_with("leaves$") { ItemKind::Const } else { ItemKind::Fn };
+        let li = LinkItem::for_test(name, kind, js, refs, Linkage::internal());
         (li.name.clone(), li)
     }
 
     #[test]
     fn strip_unused_pin_leaves_keeps_fl_for_to_linear_without_expose_and_strips_unused() {
-        let f = JsName::new("f".to_owned());
-        let g = JsName::new("g".to_owned());
-        let h = JsName::new("h".to_owned());
+        let empty = TypeTable::default();
+        let (f, g, h, q) = (
+            JsName::new("f".to_owned()),
+            JsName::new("g".to_owned()),
+            JsName::new("h".to_owned()),
+            JsName::new("q".to_owned()),
+        );
         let l0 = JsName::new("leaves$0".to_owned());
+
         let to_lin_only = "function g(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.to_linear(q,8,\"u64\");}";
         let mut with_to_lin = BTreeMap::from([
             item("g", to_lin_only, &["leaves$0"]),
             item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
         ]);
-        assert!(!strip_unused_pin_leaves(&mut with_to_lin, &[g.clone(), l0.clone()]));
+        assert!(!strip_unused_pin_leaves(&empty, &mut with_to_lin, &[g.clone(), l0.clone()]));
         assert!(with_to_lin[&g].js.contains("leaves$0"));
 
         let expose_and_from = "function f(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);return __rt.from_addr(__rt.expose(p,16),8);}";
@@ -453,15 +619,14 @@ mod tests {
             item("f", expose_and_from, &["leaves$0"]),
             item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
         ]);
-        assert!(!strip_unused_pin_leaves(&mut with_expose_from, &[f.clone(), l0.clone()]));
+        assert!(!strip_unused_pin_leaves(&empty, &mut with_expose_from, &[f.clone(), l0.clone()]));
 
         let ptr_eq_only = "function q(b){let p=__rt._pin(b,\"arr\",4,12,leaves$0,4);return __rt.ptr_eq(p,b);}";
-        let q = JsName::new("q".to_owned());
         let mut with_ptr_eq = BTreeMap::from([
             item("q", ptr_eq_only, &["leaves$0"]),
             item("leaves$0", "const leaves$0=[[4,[\"arr\"],\"u32\",2]];", &[]),
         ]);
-        assert!(strip_unused_pin_leaves(&mut with_ptr_eq, &[q.clone(), l0.clone()]));
+        assert!(strip_unused_pin_leaves(&empty, &mut with_ptr_eq, &[q.clone(), l0.clone()]));
         assert!(!with_ptr_eq[&q].js.contains("leaves$0"));
         assert!(with_ptr_eq[&q].js.contains("__rt._pin(b,\"arr\",4,12,4)"));
 
@@ -470,7 +635,7 @@ mod tests {
             item("h", unused, &["leaves$0"]),
             item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
         ]);
-        assert!(strip_unused_pin_leaves(&mut stripped, &[h.clone(), l0.clone()]));
+        assert!(strip_unused_pin_leaves(&empty, &mut stripped, &[h.clone(), l0.clone()]));
         assert!(!stripped[&h].js.contains("leaves$0"));
         assert!(!stripped[&h].refs.contains(&l0));
     }

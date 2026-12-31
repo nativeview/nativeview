@@ -112,11 +112,26 @@
     }
   };
 
+  const isTaggedEnum = (o) => o !== null && typeof o === "object" && ("TAG" in o || "$" in o);
+  // Binds every non-enum enclosing struct/array container hop between `obj` and `rangeBuf` so
+  // direct field/struct overwrites (`arr[0].inner = ...`) sync into linear memory (`P0-2`).
+  const bindEnclosingHops = (obj, rangeBuf) => {
+    let cur = obj;
+    for (let d = 0; d < 12 && cur !== null && typeof cur === "object" && cur !== rangeBuf; d++) {
+      if (isTaggedEnum(cur)) break;
+      const h = rt._homes?.get(cur);
+      if (h === undefined || h.buf === null || typeof h.buf !== "object" || rt._peek(h.buf, h.off) !== cur) break;
+      if (!isTaggedEnum(h.buf)) bindContainer(h.buf, h.off, cur);
+      cur = h.buf;
+    }
+  };
+
   // Resolves or promotes the best covering `range.others` entry for `at`, preferring covering
   // aggregates over scalars and never re-promoting an already-allocated opaque entry.
   const promoteOthers = (range, at, align) => {
     pruneStaleOthers(range);
     if (range.others === undefined) return undefined;
+    const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
     for (const entry of range.others) {
       const span = entry.linSize ?? entry.size;
       if (entry.linear !== undefined && at >= entry.at && at < entry.at + span
@@ -151,6 +166,7 @@
       } else {
         rt.lin_init();
         const lin = rt._move_field(of.buf, of.key, rt.lin_alloc_guarded(ksz, align), k);
+        bindEnclosingHops(of.buf, rangeBuf);
         chosen.linear = chosen.allocBase = lin;
         chosen.linSize = ksz;
         recordLinAlias(lin, ksz, range.base + chosen.at, range);
@@ -165,6 +181,7 @@
         chosen.boundObj = of.buf[of.key];
         bindContainer(of.buf, of.key, chosen.boundObj);
       }
+      bindEnclosingHops(of.buf, rangeBuf);
       const span = Math.max(chosen.size ?? 0, of.size ?? 0, lsz);
       chosen.allocBase = lin;
       chosen.linear = (lin + (of.key === undefined ? of.at : 0)) >>> 0;
@@ -274,7 +291,10 @@
       ebuf, false, info.bestSize, undefined, info.bestLeaves, Math.max(align, 8), undefined,
     );
     const h = info.bestHome;
-    if (h !== undefined) bindContainer(h.buf, h.off, info.bestObj);
+    if (h !== undefined) {
+      bindContainer(h.buf, h.off, info.bestObj);
+      bindEnclosingHops(h.buf, info.rootBuf);
+    }
     const of = h !== undefined
       ? { buf: h.buf, key: h.off, fo: h.fo, fs: h.fs, fl: h.fl, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 }
       : { buf: ebuf, key: undefined, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 };
@@ -373,6 +393,7 @@
       const range = ensureRange(info.rootBuf, info.rootSize ?? p.fs, undefined);
       const of = { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind, size: ksz, leaves: undefined, at: 0 };
       const lin = rt._move_field(p.buf, p.off, rt.lin_alloc_guarded(ksz, align), kind);
+      bindEnclosingHops(p.buf, info.rootBuf);
       const ep = resolveElemPath(info.rootBuf, p.buf, p.off);
       const ent = { at: info.totalOff, size: ksz, p, kind, leaves: undefined, of, linear: lin, allocBase: lin, linSize: ksz, elemIdx: ep?.elemIdx, elemPath: ep?.elemPath };
       if (p.buf !== null && typeof p.buf === "object") {

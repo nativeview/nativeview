@@ -11,7 +11,25 @@ globalThis.__rt._exposed = new Map();
   const END = 0x80000000, SMALLEST = 256;
   let space;
 
-  // Address range allocation, exposure lifecycle, and GC reclamation (`P1-1`).
+  // Distinguishes heap allocations (`Box`/`Vec`/`alloc`/`realloc`, reclaimed explicitly via `dealloc`)
+  // from stack-owned buffers so GC finalizers never UAF/double-free live `Box::into_raw` / `Box::leak` (`P0-1`).
+  const isHeapOwned = (buf) => {
+    let cur = buf;
+    for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
+      if (rt._heap_owned?.has(cur)) return true;
+      const blk = rt._blocks.get(cur);
+      if (blk !== undefined) return !blk.stack;
+      const b = rt._valid_box(cur);
+      if (b !== undefined && !rt._boxed.has(b.buf)) return true;
+      const h = rt._homes?.get(cur);
+      if (h === undefined || rt._peek(h.buf, h.off) !== cur) break;
+      cur = h.buf;
+    }
+    return false;
+  };
+  rt._is_heap_owned = isHeapOwned;
+
+  // Address range allocation, exposure lifecycle, and stack-only GC reclamation (`P0-1`, `P1-1`).
   const hide = (range) => {
     _exposed.delete(range.base);
     clearLinAliases(range);
@@ -27,7 +45,9 @@ globalThis.__rt._exposed = new Map();
     space.give(range.base, range.size);
     range.size = 0;
   };
-  const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry((r) => vacate(r, true)) : undefined;
+  const gone = typeof FinalizationRegistry === "function"
+    ? new FinalizationRegistry((r) => vacate(r, Boolean(r.stackOwned)))
+    : undefined;
 
   const rangeFor = (buf, size) => {
     const block = rt._blocks.get(buf);
@@ -36,8 +56,8 @@ globalThis.__rt._exposed = new Map();
     space ??= rt._ranges(_ADDR_BASE, () => END, "addresses");
     const range = {
       base: space.take(room, room), size: room, stride: size, uses: 0, buf: undefined, whole: false,
-      linear: undefined, others: undefined, subBufs: undefined, fieldOffs: undefined,
-      unit: undefined, kind: undefined, leaves: undefined,
+      stackOwned: !isHeapOwned(buf), linear: undefined, others: undefined, subBufs: undefined,
+      fieldOffs: undefined, unit: undefined, kind: undefined, leaves: undefined,
     };
     _addrs.set(buf, range);
     gone?.register(buf, range);
@@ -244,28 +264,33 @@ globalThis.__rt._exposed = new Map();
     return root;
   };
 
-  // Lazily decodes individual fields from a detached `snap.raw` byte snapshot on first field read,
-  // so partial writes (`(*p1).tag = 88; (*p1).text = "ok"`) never decode uninitialized sibling fields (`P0-3`).
+  // Lazily decodes individual fields & array elements from a detached `snap.raw` byte snapshot on
+  // first read, so partial writes never decode uninitialized sibling fields or array elements (`P0-3`, `P0-10`).
   const buildLazySnapObj = (snap) => {
     const { leaves, raw } = snap;
     const isRootArr = leaves.some(([, p, k, c]) => k !== "" && k !== "#" && p.length === 0 && c !== undefined);
     const firstKey = leaves.find(([, p, k]) => k !== "" && k !== "#" && p.length > 0)?.[1][0];
     const root = isRootArr || typeof firstKey === "number" ? [] : {};
-    const decodeSlice = (start, lkind, cnt) => {
+    const decodeOne = (start, lkind) => {
       const codec = rt.elem_codec(lkind);
-      const total = codec.size * (cnt ?? 1);
       rt.lin_init();
-      const sp = rt.sp, tmp = rt.sp_alloc(total, 8);
-      rt.U8.set(raw.subarray(start, start + total), tmp);
-      let val;
-      if (cnt !== undefined) {
-        val = new Array(cnt);
-        for (let k = 0; k < cnt; k++) val[k] = codec.load((tmp + k * codec.size) >>> 0);
-      } else {
-        val = codec.load(tmp);
-      }
+      const sp = rt.sp, tmp = rt.sp_alloc(codec.size, 8);
+      rt.U8.set(raw.subarray(start, start + codec.size), tmp);
+      const val = codec.load(tmp);
       rt.sp_restore(sp);
       return val;
+    };
+    const installLazyProp = (target, prop, byteOff, lkind) => {
+      const get = () => {
+        const v = decodeOne(byteOff, lkind);
+        Object.defineProperty(target, prop, { value: v, writable: true, enumerable: true, configurable: true });
+        return v;
+      };
+      get._peek = () => undefined;
+      Object.defineProperty(target, prop, {
+        enumerable: true, configurable: true, get,
+        set: (v) => { Object.defineProperty(target, prop, { value: v, writable: true, enumerable: true, configurable: true }); },
+      });
     };
     for (const [start, path, lkind, cnt] of leaves) {
       if (lkind === "" || lkind === "#") continue;
@@ -275,23 +300,13 @@ globalThis.__rt._exposed = new Map();
         if (obj[prop] === undefined) obj[prop] = typeof path[j + 1] === "number" ? [] : {};
         obj = obj[prop];
       }
-      if (cnt !== undefined && path.length === 0) {
-        const arr = decodeSlice(start, lkind, cnt);
-        root.length = cnt;
-        for (let k = 0; k < cnt; k++) root[k] = arr[k];
+      if (cnt !== undefined) {
+        const step = rt.elem_codec(lkind).size;
+        const arr = path.length === 0 ? root : (obj[path[path.length - 1]] = new Array(cnt));
+        arr.length = cnt;
+        for (let k = 0; k < cnt; k++) installLazyProp(arr, k, start + k * step, lkind);
       } else if (path.length > 0) {
-        const key = path[path.length - 1];
-        Object.defineProperty(obj, key, {
-          enumerable: true, configurable: true,
-          get: () => {
-            const v = decodeSlice(start, lkind, cnt);
-            Object.defineProperty(obj, key, { value: v, writable: true, enumerable: true, configurable: true });
-            return v;
-          },
-          set: (v) => {
-            Object.defineProperty(obj, key, { value: v, writable: true, enumerable: true, configurable: true });
-          },
-        });
+        installLazyProp(obj, path[path.length - 1], start, lkind);
       }
     }
     return root;
@@ -424,35 +439,55 @@ globalThis.__rt._exposed = new Map();
     return true;
   };
 
-  // Removes stale `range.others` entries (refreshing `elemPath` slots across array swaps) and frees unshared linear blocks.
+  // Removes stale `range.others` entries and refreshes swapped `range.subBufs` / `elemPath` slots.
   const pruneStaleOthers = (range) => {
-    if (range?.others === undefined || range.others.length === 0) return;
+    if (range === undefined) return;
     const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
     const staleBases = [];
-    for (let i = range.others.length - 1; i >= 0; i--) {
-      const ent = range.others[i];
-      if (isOtherLive(ent, rangeBuf)) continue;
-      const base = ent.allocBase ?? ent.linear;
-      if (base !== undefined) staleBases.push(base);
-      if (ent.elemPath !== undefined && ent.elemIdx !== undefined && Array.isArray(rangeBuf)) {
-        let obj = rt._peek(rangeBuf, ent.elemIdx);
-        for (let k = 0; k < ent.elemPath.length - 1 && obj != null; k++) obj = obj[ent.elemPath[k]];
-        const tagOk = obj !== null && typeof obj === "object"
-          && (ent.tag === undefined || ("TAG" in obj ? obj.TAG : obj.$) === ent.tag);
-        if (tagOk && obj !== ent.of.buf) {
-          const key = ent.elemPath[ent.elemPath.length - 1];
-          ent.of = { ...ent.of, buf: obj, key };
-          ent.p = { ...ent.p, buf: obj, off: key };
-          ent.linear = ent.allocBase = ent.linSize = ent.boundObj = undefined;
-          continue;
+    if (range.subBufs !== undefined && Array.isArray(rangeBuf)) {
+      for (const sub of range.subBufs) {
+        if (sub.elemPath === undefined || sub.elemIdx === undefined) continue;
+        let obj = rt._peek(rangeBuf, sub.elemIdx);
+        for (let k = 0; k < sub.elemPath.length && obj != null; k++) obj = obj[sub.elemPath[k]];
+        if (obj !== null && typeof obj === "object" && obj !== sub.buf) {
+          if (sub.linear !== undefined) { staleBases.push(sub.linear); sub.linear = undefined; }
+          sub.buf = obj;
         }
       }
-      range.others.splice(i, 1);
+    }
+    if (range.others !== undefined && range.others.length > 0) {
+      for (let i = range.others.length - 1; i >= 0; i--) {
+        const ent = range.others[i];
+        if (isOtherLive(ent, rangeBuf)) continue;
+        const base = ent.allocBase ?? ent.linear;
+        if (base !== undefined) staleBases.push(base);
+        if (ent.elemPath !== undefined && ent.elemIdx !== undefined && Array.isArray(rangeBuf)) {
+          const isField = ent.of?.key !== undefined;
+          const limit = isField ? ent.elemPath.length - 1 : ent.elemPath.length;
+          let obj = rt._peek(rangeBuf, ent.elemIdx);
+          for (let k = 0; k < limit && obj != null; k++) obj = obj[ent.elemPath[k]];
+          const tagOk = obj !== null && typeof obj === "object"
+            && (!isField || ent.tag === undefined || ("TAG" in obj ? obj.TAG : obj.$) === ent.tag);
+          if (tagOk && obj !== ent.of.buf) {
+            if (isField) {
+              const key = ent.elemPath[ent.elemPath.length - 1];
+              ent.of = { ...ent.of, buf: obj, key };
+              ent.p = rt._is_byte_slot(ent.p) ? rt._byte_slot({ ...ent.p.of, buf: obj, key, at: ent.p.off }, ent.p.to) : { ...ent.p, buf: obj, off: key };
+            } else {
+              ent.of = { ...ent.of, buf: obj };
+              ent.p = rt._is_byte_slot(ent.p) ? rt._byte_slot({ ...ent.p.of, buf: obj, at: ent.p.off }, ent.p.to) : { ...ent.p, buf: obj };
+            }
+            ent.linear = ent.allocBase = ent.linSize = ent.boundObj = undefined;
+            continue;
+          }
+        }
+        range.others.splice(i, 1);
+      }
     }
     for (const base of staleBases) {
       if (base === range.linear) continue;
       if (range.subBufs?.some((s) => s.linear === base)) continue;
-      if (range.others.some((e) => e.linear === base || e.allocBase === base)) continue;
+      if (range.others?.some((e) => e.linear === base || e.allocBase === base)) continue;
       if (rt.lin_is_live(base)) rt.lin_dealloc(base, 1, 1);
     }
   };
@@ -492,7 +527,7 @@ globalThis.__rt._exposed = new Map();
     let set = ownedLin.get(root);
     if (set === undefined) {
       ownedLin.set(root, (set = new Set()));
-      ownedGone?.register(root, set);
+      if (!isHeapOwned(root)) ownedGone?.register(root, set);
     }
     set.add(lin >>> 0);
   };
@@ -538,6 +573,7 @@ globalThis.__rt._exposed = new Map();
       if (b !== undefined && rt._boxed.has(b.buf)) {
         freePromotedBuf(b.buf);
         rt._vacate(b.buf);
+        freePromotedBuf(v);
       } else if (b === undefined && !Array.isArray(v)) {
         freePromotedBuf(v);
       }

@@ -333,8 +333,15 @@ pub(super) fn convert_ptr_rep(
             };
             let kind = cx.elem_kind(unit);
             let is_marked = !is_indirect || is_array;
-            let size = if is_marked { u64::from(size) } else { 0 };
-            (Vec::new(), crate::ptr::erase(reference, size, kind))
+            let leaves = if is_indirect && !is_array { cx.address_layout(fp).1 } else { None };
+            let erase_size = if leaves.is_some() {
+                u64::from(from_size)
+            } else if is_marked {
+                u64::from(size)
+            } else {
+                0
+            };
+            (Vec::new(), crate::ptr::erase(reference, erase_size, kind, leaves))
         }
         (Some(fp), Some(tp)) if cx.is_zst(fp) => {
             if let Some(kind) = cx.elem_kind(tp) {

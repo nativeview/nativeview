@@ -266,7 +266,7 @@ const unwrapViewHome = (p) => {
   const rt = globalThis.__rt;
   while (p !== null && typeof p === "object" && p.buf !== undefined) {
     const vh = rt._view_home?.get(p.buf);
-    if (vh === undefined || (typeof vh.off !== "number" && (p.off | 0) !== 0)) break;
+    if (vh === undefined || (typeof vh.off !== "number" && ((p.off | 0) !== 0 || (vh.at | 0) !== 0))) break;
     const off = typeof vh.off === "number" ? vh.off + (p.off | 0) : vh.off;
     p = vh.fo !== undefined
       ? { buf: vh.buf, off, fo: vh.fo, fs: vh.fs, fl: vh.fl, es: p.es }
@@ -421,8 +421,10 @@ globalThis.__rt.ptr_cmp = (a, b, size) => {
 
 // Fast JS-native Box::new and Rc/Arc::from_raw (`rcgjs.box.*` / `rcgjs.rc.*`)
 globalThis.__rt._rc_of = new WeakMap();
+globalThis.__rt._heap_owned = new WeakSet();
 globalThis.__rt.box_new = (x) => {
   const slot = { buf: [x], off: 0 };
+  globalThis.__rt._heap_owned.add(slot.buf);
   if (x !== null && typeof x === "object") {
     globalThis.__rt._boxes.set(x, slot);
     if ("strong" in x && "weak" in x) {

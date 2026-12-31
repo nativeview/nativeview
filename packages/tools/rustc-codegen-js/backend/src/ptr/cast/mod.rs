@@ -178,7 +178,19 @@ pub(super) fn cast_pointer_at<'tcx>(
         // the size on the record, where it is inert to every other operation.
         let kind = fx.cgu.elem_kind(unit);
         let is_marked = !is_indirect(tcx, from) || unit != from;
-        erase(reference, if is_marked { size } else { 0 }, kind)
+        let leaves = if is_indirect(tcx, from) && unit == from {
+            fx.cgu.address_layout(from).1
+        } else {
+            None
+        };
+        let erase_size = if leaves.is_some() {
+            from_size
+        } else if is_marked {
+            size
+        } else {
+            0
+        };
+        erase(reference, erase_size, kind, leaves)
     } else if is_zst(tcx, from) {
         let target = match to.kind() {
             ty::Array(elem, len) => fx.cgu.elem_kind(elem).zip(len.try_to_target_usize(tcx)),
@@ -437,9 +449,22 @@ fn scalar_cast<'tcx>(
     Some(recast(value, (from_kind, from_size), (to_kind, to_size), zero))
 }
 
-/// A pointer to nothing that remembers the `size` and the kind of what it pointed at, where a
-/// reader could need either: the address of an element, and a cast to another type.
-pub(crate) fn erase(reference: Expr, size: u64, kind: Option<Expr>) -> Expr {
+/// A pointer to nothing that remembers the `size`, `kind`, and (for bare aggregates) `leaves`
+/// of what it pointed at, so `addr`, `recast`, and `thin` recover the exact source layout (`P0-4`).
+pub(crate) fn erase(
+    reference: Expr,
+    size: u64,
+    kind: Option<Expr>,
+    leaves: Option<Expr>,
+) -> Expr {
+    if let Some(leaves) = leaves
+        && size > 0
+    {
+        return jsast::rt_call(
+            "erase",
+            vec![reference, jsast::num(size as f64), kind.unwrap_or_else(jsast::undefined), leaves],
+        );
+    }
     if size == 0 || kind == Some(jsast::string("u8")) {
         return reference;
     }

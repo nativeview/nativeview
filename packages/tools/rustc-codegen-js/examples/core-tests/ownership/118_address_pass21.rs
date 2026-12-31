@@ -388,6 +388,7 @@ fn group_p0_5_to_12_and_p1() {
         print_u32(*(((&raw const pf.a) as *const u8).wrapping_add(4) as *const u32));
         print_u32(*(((&raw const pf.b) as *const u8).wrapping_sub(4) as *const u32));
         print_u32(*(((&raw const hf.a).wrapping_add(1) as *const f32).wrapping_sub(1)) as u32);
+        print_u32(*((&raw const hf.a).wrapping_add(1) as *const f32) as u32);
         print_u32((*(((&raw const hf.a).wrapping_add(1) as *const Wf32).wrapping_sub(1))).0 as u32);
     }
 
@@ -442,6 +443,7 @@ fn group_p0_5_to_12_and_p1() {
     unsafe {
         let dm = ((&raw const sm) as *const u8) as *const DstMid;
         print_u32((*dm).a as u32);
+        print_usize((&(*dm).mid).len());
         print_u32((*dm).x as u32);
     }
 

@@ -402,6 +402,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     if (es > 0 && new_size % es !== 0) throw new Error("rustc_codegen_js: a heap block of " + new_size + " bytes is not a whole number of " + es + "-byte elements");
     const newLen = es > 0 ? new_size / es : new_size;
     const nextBuf = new Array(newLen);
+    rt._heap_owned.add(nextBuf);
     const keep = Math.min(buf.length, newLen);
     for (let i = 0; i < keep; i++) rt._addr_state.copyPromotedSlot(buf, i, nextBuf, i, true);
     rt._free_promoted?.(buf);
@@ -489,10 +490,15 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
 globalThis.__rt.vec_ptr = (p) =>
   typeof p === "number" && p > 0 && p < 4096 ? globalThis.__rt._dangling(p) : p;
 
-globalThis.__rt.vec_alloc = (cap) => ({ buf: new Array(cap), off: 0 });
+globalThis.__rt.vec_alloc = (cap) => {
+  const a = new Array(cap);
+  globalThis.__rt._heap_owned.add(a);
+  return { buf: a, off: 0 };
+};
 
 globalThis.__rt.vec_alloc_zeroed = (cap, mk) => {
   const a = new Array(cap);
+  globalThis.__rt._heap_owned.add(a);
   if (typeof mk === "function") {
     for (let i = 0; i < cap; i++) a[i] = mk();
   } else if (mk === null || mk === undefined) {
@@ -517,10 +523,13 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
   }
   if (old_cap === 0 || p === null || typeof p !== "object" || p.buf === undefined
       || globalThis.__rt._dangling_of.has(p.buf)) {
-    return { buf: new Array(new_cap), off: 0 };
+    const a = new Array(new_cap);
+    globalThis.__rt._heap_owned.add(a);
+    return { buf: a, off: 0 };
   }
   if (globalThis.__rt._has_promoted_linear?.(p.buf)) {
     const fresh = new Array(new_cap);
+    globalThis.__rt._heap_owned.add(fresh);
     const keep = Math.min(old_cap, new_cap);
     for (let i = 0; i < keep; i++) globalThis.__rt._addr_state.copyPromotedSlot(p.buf, p.off + i, fresh, i, false);
     globalThis.__rt._free_promoted?.(p.buf);
@@ -565,6 +574,7 @@ globalThis.__rt.vec_from_raw = (p, cap, elem_size, kind) => {
     const { buf, off, w } = p;
     const row = (i) => rt.read_array({ buf, off: off + i * w, w }, w);
     const a = Array.from({ length: cap }, (_, i) => (w === undefined ? rt._own(buf[off + i]) : row(i)));
+    rt._heap_owned.add(a);
     const from = rt._place(p).buf;
     if (rt._blocks.has(from)) rt._retire(from);
     return { buf: a, off: 0 };
@@ -578,6 +588,7 @@ globalThis.__rt.vec_from_raw = (p, cap, elem_size, kind) => {
   }
   const { load } = rt.elem_codec(kind ?? "u8");
   const a = new Array(cap);
+  rt._heap_owned.add(a);
   for (let i = 0; i < cap; i++) a[i] = load(addr + i * elem_size);
   if (rt.lin_is_live(addr)) rt.lin_dealloc(addr, cap * elem_size, 1);
   return { buf: a, off: 0 };

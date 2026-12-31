@@ -1,5 +1,5 @@
 // Addresses of object-model pointers: a range per buffer, expose, and the way back.
-// Loaded after `casts.js` and `addr_views.js`.
+// Loaded after `casts.js`, `addr_views.js`, `addr_state.js`, and `addr_linear.js`.
 //
 // The four properties this scheme exists for: a base is never zero, so `is_null()` is false for every
 // real pointer and true only for `null()`; a base is at least 4096, so `NonNull::dangling()` (an
@@ -300,10 +300,14 @@
     const bytes = block?.bytes ?? pBuf.byteLength ?? (Array.isArray(pBuf) ? pBuf.length * unit : size);
     const unwritten = block === undefined && Array.isArray(pBuf) && pBuf.length > 0 && pBuf.every((v) => v === undefined);
     const list = (range.subBufs ??= []), idx = list.findIndex((e) => e.buf === pBuf);
+    const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
+    const ep = resolveElemPath(rangeBuf, pBuf, undefined);
     subUnits.set(pBuf, unit);
     const entry = {
       start, buf: pBuf, bytes, unit: unwritten ? undefined : unit, kind: unwritten ? undefined : (p.k ?? kind),
       leaves: unwritten ? undefined : leaves, linear: idx >= 0 ? list[idx].linear : undefined,
+      elemIdx: ep?.elemIdx ?? (idx >= 0 ? list[idx].elemIdx : undefined),
+      elemPath: ep?.elemPath ?? (idx >= 0 ? list[idx].elemPath : undefined),
     };
     if (idx >= 0) list[idx] = entry; else list.push(entry);
   };
@@ -508,6 +512,7 @@
       }
     }
     if (range.subBufs !== undefined) {
+      pruneStaleOthers(range);
       for (const sub of range.subBufs) {
         if (at >= sub.start && at < sub.start + sub.bytes) {
           const subAt = at - sub.start;
@@ -527,6 +532,14 @@
     }
     if (range.linear !== undefined && kind !== undefined) {
       return rt.lin_slot((range.linear + at) >>> 0, kind);
+    }
+    if (range.linear !== undefined && !rootCovers && kind === undefined && targetLeaves !== undefined
+        && rt.U8 !== undefined && rt._addr_views?.aggregateView !== undefined) {
+      return rt._addr_views.aggregateView(
+        { buf: rt.U8, key: undefined, kind: "u8", size: 1, at: (range.linear + at) >>> 0 },
+        size,
+        targetLeaves,
+      );
     }
     if (unit === undefined) {
       if (block?.fresh && (kind !== undefined || targetLeaves !== undefined)) {

@@ -42,10 +42,13 @@
     return p;
   };
 
-  // erase(p, size, kind): `p as *const ()`, recording `es`/`k` inertly on slots and `_erased` on arrays.
+  // erase(p, size, kind, leaves): `p as *const ()`, recording `es`/`k` inertly on slots, `_erased`
+  // on arrays, and `_erased_layout` on bare/slot aggregates so `thin` keeps source layout (`P0-4`).
   rt._erased = new WeakMap();
-  rt.erase = (p, size, kind) => {
+  rt._erased_layout = new WeakMap();
+  rt.erase = (p, size, kind, leaves) => {
     if (p === null || typeof p !== "object") return p;
+    if (size > 0 && leaves !== undefined) rt._erased_layout.set(p, { size, kind, leaves });
     if (rt._isBuf(p)) rt._erased.set(p, kind);
     if (rt._is_recast(p) || p.es !== undefined || p.buf === undefined) return p;
     const out = { buf: p.buf, off: p.off, es: size, k: kind };
@@ -53,6 +56,7 @@
     if (p.fo !== undefined) out.fo = p.fo;
     if (p.fs !== undefined) out.fs = p.fs;
     if (p.fl !== undefined) out.fl = p.fl;
+    if (size > 0 && leaves !== undefined) rt._erased_layout.set(out, { size, kind, leaves });
     return out;
   };
 
@@ -123,7 +127,7 @@
   const thinNumeric = (n, size, kind, leaves) => {
     const a = n >>> 0;
     if (a >= rt._ADDR_BASE) return rt.from_addr(a, size, kind, leaves);
-    if (a >= 4096 && kind === undefined && leaves !== undefined && rt._addr_views?.aggregateView !== undefined) {
+    if (a >= 4096 && rt.U8 !== undefined && kind === undefined && leaves !== undefined && rt._addr_views?.aggregateView !== undefined) {
       return rt._addr_views.aggregateView({ buf: rt.U8, key: undefined, kind: "u8", size: 1, at: a }, size, leaves);
     }
     return n;
@@ -131,6 +135,7 @@
 
   // thin(p, size, shape, kind, leaves): rebuilds a typed pointer from an erased `*const ()`.
   rt.thin = (p, size, shape, kind, leaves) => {
+    const rawP = p;
     if (kind !== undefined) p = rt.lin_slot(p, kind);
     if (size === 0 || p === null || p === undefined) return p;
     if (typeof p === "number") return thinNumeric(p, size, kind, leaves);
@@ -147,11 +152,9 @@
       const fresh = "buf" in p && rt._heap_block(p.buf)?.fresh;
       if (!fresh) {
         if (size === 1 && kind !== undefined && oSize > 1) return rt.scale(p, oSize, oKind, kind, oLeaves);
-        const aggCast = kind === undefined && leaves !== undefined && (oKind !== undefined || oLeaves !== undefined) && oSize > 0;
-        if (aggCast && size === oSize && oKind === undefined && oLeaves !== undefined && rt._addr_views?.leavesMatch(oLeaves, leaves)) {
-          return "buf" in p ? p : rt.box(p);
-        }
-        if (aggCast || (size !== oSize && oSize > 0)) {
+        const aggCast = kind === undefined && leaves !== undefined && (oKind !== undefined || rt._is_byte_slot(p)) && oSize > 0;
+        if (aggCast || (kind !== undefined && oSize > 0 && (size !== oSize || oLeaves !== undefined))
+            || (size !== oSize && oSize > 0 && oLeaves === undefined)) {
           if (aggCast || kind !== undefined || leaves !== undefined) {
             const bs = rt._is_byte_slot(p) ? p : rt.scale(p, oSize, oKind, undefined, oLeaves);
             return rt.unscale(bs, size, shape ?? null, kind, leaves);
@@ -177,8 +180,9 @@
     }
     const { _fit, box } = rt;
     const at = "buf" in p ? p : box(p);
-    const found = like === null ? at : _fit(at, like) ?? _fit(at, like, true) ?? _fit(rt._underlying(at), like);
-    const srcLayout = (slot) => {
+    const directFound = like === null ? at : _fit(at, like);
+    const found = directFound ?? _fit(at, like, true) ?? _fit(rt._underlying(at), like);
+    const srcLayout = (slot, allowErased) => {
       if (slot === undefined || slot.buf === undefined) return undefined;
       const isField = typeof slot.off === "string" || slot.fo !== undefined;
       const ownerBuf = isField ? box(slot.buf).buf : slot.buf;
@@ -190,9 +194,26 @@
         const atByte = isField ? (slot.fo ?? l?.find(([, path]) => path[0] === slot.off)?.[0] ?? 0) : (slot.off | 0) * u;
         return { buf: ownerBuf, key: undefined, kind: k, size: u, leaves: l, at: atByte };
       }
+      if (!allowErased) return undefined;
+      const el = rt._erased_layout?.get(rawP) ?? rt._erased_layout?.get(slot)
+        ?? (typeof slot.off === "number" ? rt._erased_layout?.get(rt._peek(slot.buf, slot.off)) : undefined)
+        ?? origMeta;
+      if (el !== undefined && el.size > 0 && (el.leaves !== undefined || el.kind !== undefined)) {
+        if (typeof at.off === "string") {
+          const val = rt._peek(at.buf, at.off);
+          if (val && typeof val === "object") {
+            return { buf: [val], key: undefined, kind: el.kind, size: el.size, leaves: el.leaves, at: 0 };
+          }
+        }
+        return { buf: at.buf, key: undefined, kind: el.kind, size: el.size, leaves: el.leaves, at: (at.off | 0) * el.size };
+      }
       return undefined;
     };
-    const srcOf = kind === undefined && leaves !== undefined ? (srcLayout(found) ?? srcLayout(at)) : undefined;
+    const srcOf = kind === undefined && leaves !== undefined
+      ? (found === undefined ? srcLayout(at, true)
+        : directFound !== undefined ? (srcLayout(found, true) ?? srcLayout(at, true))
+        : srcLayout(found, false))
+      : undefined;
     const compat = found !== undefined && (srcOf === undefined || srcOf.leaves === undefined || srcOf.at % srcOf.size !== 0
       || rt._addr_views?.leavesCompatible(srcOf.leaves, srcOf.size, leaves, size, { buf: srcOf.buf, off: srcOf.at / srcOf.size }, found));
     if (found !== undefined && compat) return found;
@@ -229,12 +250,17 @@
     if (typeof p === "number" && p > 0 && p < 4096) p = rt._dangling(p);
     else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
     if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-    // Preserve offset struct-field `ByteSlot` (`to === null`) with `w: width` instead of stripping `key`/`fo` (`P1-4`).
+    // Preserve offset struct-field `ByteSlot` (`to === null`) with `w: width` instead of stripping `key`/`fo` (`P1-4`, `P0-5`).
     if (rt._is_byte_slot(p) && p.to === null) {
-      return rt._byte_slot({ ...p.of, w: width, kind: p.of.kind ?? kind, at: p.off }, null);
+      return rt._byte_slot({ ...p.of, w: width, kind: p.of.kind ?? kind, size: elemSz ?? p.of.size, at: p.off }, null);
     }
     const out = { buf: p.buf, off: typeof p.off === "number" ? (p.off | 0) : p.off, w: width };
     if (p.fo !== undefined) { out.fo = p.fo; if (p.fs !== undefined) out.fs = p.fs; if (p.fl !== undefined) out.fl = p.fl; }
+    if (typeof p.off !== "number" || p.fo !== undefined) {
+      const sz = elemSz ?? p.es ?? (kind !== undefined ? rt.elem_codec(kind).size : undefined);
+      if (sz !== undefined) out.es = sz;
+      if (kind !== undefined || p.k !== undefined) out.k = kind ?? p.k;
+    }
     if (rt._dangling_of.has(p.buf)) out.es = p.es ?? 1;
     if (width === 0) {
       const es = out.es ?? p.es ?? elemSz ?? (kind !== undefined ? rt.elem_codec(kind).size : undefined)
@@ -292,9 +318,25 @@
       throw new Error("rustc_codegen_js: this pointer does not name an array");
     }
     if (rt._isBuf(p)) return { buf: p, off: 0 };
+    if (rt._is_byte_slot(p)) {
+      const of = rt._place(p);
+      const base = (of.key !== undefined ? rt._lift_field_of?.(of, n * size) : undefined) ?? of;
+      return kind !== undefined ? rt._typed_slot(base, kind) : rt.unscale(p, size, null, kind);
+    }
     if (rt._strided_of.get(p.buf)?.w !== undefined) return rt._below(p);
     if (kind !== undefined && rt.lin_addr(p) >= 0) return rt.lin_slot(p, kind);
-    if (p.w !== undefined) return p.fo !== undefined ? { buf: p.buf, off: p.off, fo: p.fo, fs: p.fs, fl: p.fl } : { buf: p.buf, off: p.off };
+    if (p.w !== undefined) {
+      if (typeof p.off !== "number" && n > 1) {
+        const of = rt._storage(p, size, kind ?? p.k);
+        const lifted = rt._lift_field_of?.(of, n * size);
+        if (lifted !== undefined) {
+          return (kind ?? p.k) !== undefined
+            ? rt._typed_slot(lifted, kind ?? p.k)
+            : { buf: rt._element_view(p.buf, p.off, n, p.fo, p.fs, p.fl, size, kind ?? p.k), off: 0 };
+        }
+      }
+      return p.fo !== undefined ? { buf: p.buf, off: p.off, fo: p.fo, fs: p.fs, fl: p.fl } : { buf: p.buf, off: p.off };
+    }
     return rt.run(p, n * size, kind ?? "#", size, [[0, [], kind ?? "#", n]]);
   };
 

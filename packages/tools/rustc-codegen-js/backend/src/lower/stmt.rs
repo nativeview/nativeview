@@ -148,6 +148,33 @@ pub(super) fn collect_proj_written_locals(ir_fn: &IrFn) -> Vec<bool> {
     flags
 }
 
+pub(super) fn collect_may_overwrite_locals(ir_fn: &IrFn) -> Vec<bool> {
+    let repeats = super::cfg::frame::repeated_blocks(&ir_fn.blocks);
+    let n = ir_fn.locals.len();
+    let mut writes: Vec<usize> = ir_fn.locals.iter().map(|l| usize::from(l.is_param)).collect();
+    let mut in_loop = vec![false; n];
+    for (blk_idx, blk) in ir_fn.blocks.iter().enumerate() {
+        let rep = repeats.get(blk_idx).copied().unwrap_or(false);
+        for stmt in &blk.stmts {
+            if let IrStmt::Assign { place, .. } = stmt
+                && place.projections.is_empty()
+                && let Some(w) = writes.get_mut(place.local as usize)
+            {
+                *w += 1;
+                if rep { in_loop[place.local as usize] = true; }
+            }
+        }
+        if let IrTerm::Call { dest, .. } = &blk.term
+            && dest.projections.is_empty()
+            && let Some(w) = writes.get_mut(dest.local as usize)
+        {
+            *w += 1;
+            if rep { in_loop[dest.local as usize] = true; }
+        }
+    }
+    writes.into_iter().zip(in_loop).map(|(w, lp)| lp || w > 1).collect()
+}
+
 pub(super) fn js_local_init(cx: &LowerCx<'_>, idx: u32, proj_written: bool) -> Option<Expr> {
     if cx.is_js_boxed(idx) {
         return Some(jsast::array(Vec::new()));

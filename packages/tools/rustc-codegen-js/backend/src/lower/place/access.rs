@@ -165,6 +165,27 @@ fn read_resolved(cx: &LowerCx<'_>, resolved: ResolvedPlace) -> Expr {
 
 pub(in crate::lower) fn write_place(cx: &LowerCx<'_>, place: &IrPlace, value: Expr) -> Vec<Stmt> {
     let (mut out, resolved, is_direct_ref, _) = resolve_target(cx, place);
+    let free_prev = place.projections.is_empty()
+        && !is_direct_ref
+        && cx.reclaim_locals
+        && !cx.byte_set.is_empty()
+        && cx.is_borrowed(place.local)
+        && cx.may_overwrite(place.local)
+        && !cx.is_linear_local(place.local)
+        && !cx.is_js_boxed(place.local);
+    if free_prev
+        && let ResolvedPlace::JsVar { ref expr, ty } = resolved
+        && !cx.is_zst(ty)
+        && super::super::cfg::emit::is_owned_stack_agg(cx.types, ty)
+        && value != *expr
+    {
+        let target = expr.clone();
+        let (bind, tmp) = cx.temp(value);
+        out.push(bind);
+        out.push(jsast::expr_stmt(jsast::rt_call("_free_locals", vec![target.clone()])));
+        out.push(jsast::assign_stmt(target, tmp));
+        return out;
+    }
     write_resolved(cx, resolved, is_direct_ref, value, &mut out);
     out
 }

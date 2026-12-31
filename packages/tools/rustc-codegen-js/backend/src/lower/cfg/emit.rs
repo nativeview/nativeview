@@ -13,42 +13,46 @@ use crate::jsast::{self, Expr, Stmt};
 use super::super::LowerCx;
 use super::{IrFlow, IrScrutinee};
 
-/// Collects owned object-model stack locals that were borrowed in a hybrid function so
-/// `emit_return` can reclaim any promoted linear memory deterministically (`P1-1`).
+/// Whether `ty` is an owned object-model aggregate (struct/tuple/array/enum/closure/union)
+/// whose stack local may be promoted to linear memory and reclaimed via `__rt._free_locals`.
+pub(in crate::lower) fn is_owned_stack_agg(types: &crate::ir::TypeTable, ty: crate::ir::TypeId) -> bool {
+    let peeled = peel_transparent_id(types, ty);
+    types.get(peeled).is_some_and(|info| {
+        !info.is_zst
+            && info.is_indirect_js
+            && matches!(
+                info.kind,
+                TypeKind::Struct { .. }
+                    | TypeKind::Tuple { .. }
+                    | TypeKind::Array { .. }
+                    | TypeKind::Enum { .. }
+                    | TypeKind::Closure { .. }
+                    | TypeKind::Union { .. }
+            )
+    })
+}
+
+/// Collects owned object-model stack locals (including by-value parameters) that were borrowed in
+/// a hybrid function so `emit_return` can reclaim any promoted linear memory deterministically (`P1-1`).
 pub(super) fn promoted_stack_locals(
     cx: &LowerCx<'_>,
     total_writes: &HashMap<String, usize>,
 ) -> (Vec<String>, bool) {
-    if cx.byte_set.is_empty() {
+    if cx.byte_set.is_empty() || !cx.reclaim_locals {
         return (Vec::new(), false);
     }
-    let is_owned_agg = |ty| {
-        let peeled = peel_transparent_id(cx.types, ty);
-        cx.types.get(peeled).is_some_and(|info| {
-            !info.is_zst
-                && info.is_indirect_js
-                && matches!(
-                    info.kind,
-                    TypeKind::Struct { .. }
-                        | TypeKind::Tuple { .. }
-                        | TypeKind::Array { .. }
-                        | TypeKind::Enum { .. }
-                        | TypeKind::Closure { .. }
-                        | TypeKind::Union { .. }
-                )
-        })
-    };
     let mut locals = Vec::new();
     let mut free_ret = false;
     for (idx, local) in cx.ir_fn.locals.iter().enumerate() {
         let idx = idx as u32;
-        if local.is_param || cx.is_linear_local(idx) || !cx.is_borrowed(idx) {
+        if cx.is_linear_local(idx) || !cx.is_borrowed(idx) {
             continue;
         }
-        if total_writes.get(&local.name).copied().unwrap_or(0) == 0 {
+        let writes = total_writes.get(&local.name).copied().unwrap_or(0);
+        if writes == 0 && (!local.is_param || local.spread_arity.is_some()) {
             continue;
         }
-        if !(cx.is_js_boxed(idx) || is_owned_agg(local.ty)) {
+        if !(cx.is_js_boxed(idx) || is_owned_stack_agg(cx.types, local.ty)) {
             continue;
         }
         if idx == 0 {
@@ -384,6 +388,8 @@ mod tests {
             ir_fn: &ir_fn,
             borrowed: Vec::new(),
             proj_written: Vec::new(),
+            may_overwrite: Vec::new(),
+            reclaim_locals: true,
             lin_statics: std::cell::RefCell::new(&mut pool),
             zombies: std::cell::RefCell::new(Vec::new()),
             temps: std::cell::RefCell::new(Vec::new()),

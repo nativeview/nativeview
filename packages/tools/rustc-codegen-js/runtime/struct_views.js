@@ -9,6 +9,7 @@
   const isRecastTo = (to) => typeof to === "string" || isMaybe(to);
   const isSubMap = (how, to) => how !== undefined && typeof how === "object" && !Array.isArray(how) && !isRecastTo(to);
   const isOffMeta = (to) => typeof to === "number" || (Array.isArray(to) && typeof to[0] === "number");
+  const entrySegOffs = (entry) => (Array.isArray(entry[3]) ? entry[3] : isOffMeta(entry[2]) ? entry[2] : undefined);
   const offMetaTotal = (to) => (typeof to === "number" ? to : Array.isArray(to) && typeof to[0] === "number" ? to.reduce((a, b) => a + b, 0) : undefined);
 
   // The place of the pointer in the enum that `find` returns the place of.
@@ -174,33 +175,50 @@
     });
   };
 
-  // Composes two stacked `restruct` field maps (`below` beneath `above`), preserving nested sub-maps
-  // and offset metadata when `above` keeps a nested struct's type (`aHow === undefined && cur !== undefined`).
+  // Composes two stacked `restruct` field maps (`below` beneath `above`), keeping per-segment
+  // offset arrays (`segOffs`) in exact 1:1 lockstep with composed path segments (`P0-3`, `P1-2`).
   const composeFields = (below, above) => {
     if (above === undefined) return below;
     if (below === undefined) return above;
     const out = {};
-    for (const [name, [aPath, aHow, aTo]] of Object.entries(above)) {
-      let cur = below, mapped = [], bHow, bTo, i = 0;
+    for (const [name, aEntry] of Object.entries(above)) {
+      const [aPath, aHow, aTo] = aEntry;
+      const aMeta = entrySegOffs(aEntry);
+      const aOffs = Array.isArray(aMeta) ? aMeta : (typeof aMeta === "number" && aPath.length === 1 ? [aMeta] : undefined);
+      let cur = below, mapped = [], mappedOffs = [], offsOk = true, bHow, bTo, i = 0;
       while (cur !== undefined && i < aPath.length) {
         const entry = cur[aPath[i]];
         if (entry === undefined) break;
         const [srcPath, how, to] = entry;
-        mapped.push(...srcPath); i++;
-        if (isSubMap(how, to)) { cur = how; bTo = isOffMeta(to) ? to : undefined; }
+        const bMeta = entrySegOffs(entry);
+        mapped.push(...srcPath);
+        if (Array.isArray(bMeta) && bMeta.length === srcPath.length) mappedOffs.push(...bMeta);
+        else if (typeof bMeta === "number" && srcPath.length === 1) mappedOffs.push(bMeta);
+        else if (aOffs !== undefined && srcPath.length === 1 && aOffs[i] !== undefined) mappedOffs.push(aOffs[i]);
+        else offsOk = false;
+        i++;
+        if (isSubMap(how, to)) cur = how;
         else { bHow = how; bTo = to; cur = undefined; }
       }
-      while (i < aPath.length) mapped.push(aPath[i++]);
-      const meta = isOffMeta(aTo) ? aTo : (isOffMeta(bTo) ? bTo : undefined);
+      while (i < aPath.length) {
+        mapped.push(aPath[i]);
+        if (aOffs !== undefined && aOffs[i] !== undefined) mappedOffs.push(aOffs[i]);
+        else offsOk = false;
+        i++;
+      }
+      const hasOffs = offsOk && mappedOffs.length === mapped.length && mappedOffs.length > 0;
+      const meta = hasOffs ? (mappedOffs.length > 1 ? mappedOffs : mappedOffs[0]) : undefined;
       if (isSubMap(aHow, aTo) && cur !== undefined) {
         const merged = composeFields(cur, aHow);
         out[name] = meta !== undefined ? [mapped, merged, meta] : [mapped, merged];
       } else if (bHow !== undefined && isRecastTo(aTo)) {
-        out[name] = [mapped, bHow, aTo];
+        out[name] = Array.isArray(meta) ? [mapped, bHow, aTo, meta] : [mapped, bHow, aTo];
       } else if (aHow !== undefined) {
-        out[name] = aTo !== undefined ? [mapped, aHow, aTo] : [mapped, aHow];
+        if (isRecastTo(aTo)) out[name] = Array.isArray(meta) ? [mapped, aHow, aTo, meta] : [mapped, aHow, aTo];
+        else out[name] = meta !== undefined ? [mapped, aHow, meta] : (aTo !== undefined ? [mapped, aHow, aTo] : [mapped, aHow]);
       } else if (bHow !== undefined) {
-        out[name] = bTo !== undefined ? [mapped, bHow, bTo] : [mapped, bHow];
+        if (isRecastTo(bTo)) out[name] = Array.isArray(meta) ? [mapped, bHow, bTo, meta] : [mapped, bHow, bTo];
+        else out[name] = meta !== undefined ? [mapped, bHow, meta] : (bTo !== undefined ? [mapped, bHow, bTo] : [mapped, bHow]);
       } else if (cur !== undefined) {
         out[name] = meta !== undefined ? [mapped, cur, meta] : [mapped, cur];
       } else {
@@ -222,7 +240,8 @@
       const entry = fields?.[path[k].key];
       if (entry === undefined) return undefined;
       const [srcPath, subHow, subTo] = entry;
-      const segOffs = Array.isArray(subTo) && typeof subTo[0] === "number" ? subTo : undefined;
+      const rawOffs = entrySegOffs(entry);
+      const segOffs = Array.isArray(rawOffs) ? rawOffs : undefined;
       const stepTotalFo = path[k].fo;
       for (let i = 0; i < srcPath.length - 1 && obj != null; i++) {
         const next = obj[srcPath[i]];
@@ -451,6 +470,60 @@
     return rt._known(p.buf, `wrap-slot:${p.off}:${key}`, () => ({ buf: wrapBuf, off: p.off }));
   };
 
+  // Lifts an offset or widened struct-field `of` (`of.key !== undefined`) to its enclosing
+  // container layout via `fo`/`fs`/`fl`, checking any enclosing array `_homes` / `_boxes`
+  // before falling back to a 1-element `rt.box(obj)` (`P0-6`, `P0-7`).
+  const liftFieldOf = (of, wantSize = 0) => {
+    if (of.key === undefined || of.fo === undefined) return undefined;
+    const arrayHome = (obj) => {
+      const h = rt._homes?.get(obj);
+      if (h !== undefined && h.fo === undefined && typeof h.off === "number" && Array.isArray(h.buf)
+          && rt._peek(h.buf, h.off) === obj) return h;
+      const b = rt._valid_box?.(obj);
+      if (b !== undefined && !rt._boxed.has(b.buf) && typeof b.off === "number" && Array.isArray(b.buf)
+          && rt._peek(b.buf, b.off) === obj) return b;
+      return undefined;
+    };
+    let obj = of.buf, at = of.fo + of.at, fs = of.fs, fl = of.fl;
+    for (let d = 0; d < 8; d++) {
+      if (fs !== undefined && fl !== undefined && at >= 0 && at + wantSize <= fs) {
+        const ah = arrayHome(obj);
+        if (ah !== undefined) {
+          const es = ah.es ?? ah.fs ?? fs;
+          const bufLeaves = ah.fl ?? rt._blocks.get(ah.buf)?.leaves ?? rt._addrs.get(ah.buf)?.leaves ?? fl;
+          return { buf: ah.buf, key: undefined, kind: undefined, size: es, leaves: bufLeaves, at: ah.off * es + at };
+        }
+        return { buf: rt.box(obj).buf, key: undefined, kind: undefined, size: fs, leaves: fl, at };
+      }
+      const h = rt._homes?.get(obj);
+      if (h === undefined || rt._peek(h.buf, h.off) !== obj) break;
+      if (h.fo !== undefined) {
+        at += h.fo; obj = h.buf; fs = h.fs; fl = h.fl;
+      } else if (typeof h.off === "number" && Array.isArray(h.buf) && fs > 0) {
+        const es = h.es ?? h.fs ?? fs;
+        at += h.off * es;
+        const bufLeaves = h.fl ?? rt._blocks.get(h.buf)?.leaves ?? rt._addrs.get(h.buf)?.leaves ?? fl;
+        if (bufLeaves !== undefined && at >= 0 && at + wantSize <= h.buf.length * es) {
+          return { buf: h.buf, key: undefined, kind: undefined, size: es, leaves: bufLeaves, at };
+        }
+        break;
+      } else {
+        break;
+      }
+    }
+    if (fs !== undefined && fl !== undefined) {
+      const ah = arrayHome(obj);
+      if (ah !== undefined) {
+        const es = ah.es ?? ah.fs ?? fs;
+        const bufLeaves = ah.fl ?? rt._blocks.get(ah.buf)?.leaves ?? rt._addrs.get(ah.buf)?.leaves ?? fl;
+        return { buf: ah.buf, key: undefined, kind: undefined, size: es, leaves: bufLeaves, at: ah.off * es + at };
+      }
+      return { buf: rt.box(obj).buf, key: undefined, kind: undefined, size: fs, leaves: fl, at };
+    }
+    return undefined;
+  };
+
+  rt._lift_field_of = liftFieldOf;
   rt._compose_fields = composeFields;
   rt._map_restruct_leaves = mapRestructLeaves;
 })();

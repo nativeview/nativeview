@@ -112,7 +112,7 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
   const addr = moved === undefined ? globalThis.__rt.lin_addr(p) : moved + p.off;
   if (addr >= 0) {
     if (kind !== undefined) return globalThis.__rt.lin_slot(addr, kind);
-    if (leaves !== undefined && addr >= 4096 && addr < globalThis.__rt._ADDR_BASE
+    if (leaves !== undefined && globalThis.__rt.U8 !== undefined && addr >= 4096 && addr < globalThis.__rt._ADDR_BASE
         && globalThis.__rt._addr_views?.aggregateView !== undefined) {
       return globalThis.__rt._addr_views.aggregateView(
         { buf: globalThis.__rt.U8, key: undefined, kind: "u8", size: 1, at: addr >>> 0 }, size, leaves,
@@ -158,9 +158,9 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
           && of.kind !== undefined && rt._same_kind(of.kind, leaves[0][2])) {
         return rt.wrap(here, leaves[0][1], undefined, leaves[0][2]);
       }
-      if (lifted !== undefined && lifted.leaves !== undefined && lifted.at === 0 && lifted.size === size
+      if (lifted !== undefined && lifted.leaves !== undefined && lifted.at % lifted.size === 0 && lifted.size === size
           && rt._addr_views?.leavesMatch(lifted.leaves, leaves)) {
-        return { buf: lifted.buf, off: 0 };
+        return { buf: lifted.buf, off: lifted.at / lifted.size };
       }
       if (rt._addr_views?.aggregateView !== undefined) {
         return rt._addr_views.aggregateView(eff, size, leaves);
@@ -187,7 +187,7 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
     if (unwritten) {
       const bytes = p.buf.length;
       p.buf.length = Math.floor(bytes / size);
-      rt._blocks.set(p.buf, { bytes, es: size, kind, leaves, fresh: false, zeroed: false });
+      rt._blocks.set(p.buf, { bytes, es: size, kind, leaves, fresh: false, zeroed: false, stack: !rt._is_heap_owned?.(p.buf) });
       rt._retyped?.(p.buf, size, kind, leaves);
       return { buf: p.buf, off: 0 };
     }
@@ -393,39 +393,17 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       };
       for (const name of path) into(name, typeof name === "number" ? 0 : undefined);
       if (count !== undefined && kind !== "") into(i, count);
-      return { ...slot, kind, size: width, start: n * size + first + i * width };
+      return { ...slot, kind, size: width, span: kind === "" ? (count ?? 1) : width, start: n * size + first + i * width };
     }
     return undefined;
   };
 
-  // Lifts an offset or widened struct-field `of` (`of.key !== undefined`) to its enclosing
-  // container layout via `fo`/`fs`/`fl` (walking `_homes` upward when spanning outer fields) (`P0-6`, `P0-7`).
-  const liftFieldOf = (of, wantSize = 0) => {
-    if (of.key === undefined || of.fo === undefined) return undefined;
-    let obj = of.buf, at = of.fo + of.at, fs = of.fs, fl = of.fl;
-    for (let d = 0; d < 8; d++) {
-      if (fs !== undefined && fl !== undefined && at >= 0 && at + wantSize <= fs) {
-        return { buf: rt.box(obj).buf, key: undefined, kind: undefined, size: fs, leaves: fl, at };
-      }
-      const h = rt._homes?.get(obj);
-      if (h === undefined || rt._peek(h.buf, h.off) !== obj) break;
-      if (h.fo !== undefined) {
-        at += h.fo; obj = h.buf; fs = h.fs; fl = h.fl;
-      } else if (typeof h.off === "number" && Array.isArray(h.buf) && fs > 0) {
-        const es = h.es ?? h.fs ?? fs;
-        at += h.off * es;
-        const bufLeaves = h.fl ?? rt._blocks.get(h.buf)?.leaves ?? rt._addrs.get(h.buf)?.leaves ?? fl;
-        if (bufLeaves !== undefined && at >= 0 && at + wantSize <= h.buf.length * es) {
-          return { buf: h.buf, key: undefined, kind: undefined, size: es, leaves: bufLeaves, at };
-        }
-        break;
-      } else {
-        break;
-      }
-    }
-    return fs !== undefined && fl !== undefined
-      ? { buf: rt.box(obj).buf, key: undefined, kind: undefined, size: fs, leaves: fl, at }
-      : undefined;
+  // Mirrors `ptr/kind.rs::is_pointer_kind` so `access` & `leavesCompatible` recognize non-plain
+  // pointer/reference/str/dyn fields uniformly (`P0-11`).
+  const isPointerKind = (k) => {
+    const h = Array.isArray(k) ? k[0] : k;
+    return h === "ptr" || h === "str" || h === "dyn"
+      || (typeof h === "string" && (h[0] === "*" || h[0] === "&" || h[0] === "["));
   };
 
   // Reads or writes the `to` at byte `at`: the value that is there, or else one with the bytes of those
@@ -434,8 +412,11 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     const { buf, key, kind, size, leaves } = of;
     if (leaves !== undefined) {
       const found = valueAt(of, at, store);
-      if (found?.start === at && (sameKind(found.kind, to)
-          || (found.kind === "" && to === "str" && (store || typeof found.buf?.[found.off] === "string")))) {
+      const opaquePtr = found?.kind === "" && isPointerKind(to)
+        && (to === "str"
+          ? (store || typeof found.buf?.[found.off] === "string")
+          : (found.span === rt.elem_codec(to).size && (store || found.buf?.[found.off] !== undefined)));
+      if (found?.start === at && (sameKind(found.kind, to) || opaquePtr)) {
         if (store) found.buf[found.off] = value;
         return store ? value : found.buf?.[found.off];
       }
@@ -496,7 +477,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   // The pointer to a `to` at byte `at` of the values in `of`.
   const typedSlot = (of, to, step = rt.elem_codec(to).size) => {
     if (of.key !== undefined && (of.at < 0 || of.at + step > of.size)) {
-      const lifted = liftFieldOf(of, step);
+      const lifted = rt._lift_field_of?.(of, step);
       if (lifted !== undefined) of = lifted;
     }
     if (of.leaves === undefined && sameKind(of.kind, to) && of.at % of.size === 0 && (of.key === undefined || of.at === 0)) {
@@ -631,9 +612,9 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     return { buf: bytes, off: 0, len };
   };
 
-  // `_peel_origin` / `_recast_origin` live in `erasure.js`; `rt.wrap` lives in `struct_views.js`.
+  // `_peel_origin` / `_recast_origin` live in `erasure.js`; `rt.wrap` & `_lift_field_of` live in `struct_views.js`.
   Object.assign(rt, {
-    _is_recast: isRecast, _is_view: isView, _place: place, _lift_field_of: liftFieldOf,
+    _is_recast: isRecast, _is_view: isView, _place: place, _is_pointer_kind: isPointerKind,
     _is_byte_slot: (p) => p instanceof ByteSlot, _storage: storage,
     _aggregate: (p, size, leaves) => (p instanceof ByteSlot ? storage(p) : direct(p, size, undefined, leaves)),
     _byte_slot: ({ at, ...of }, to = "u8") => new ByteSlot(of, at, to), _typed_slot: typedSlot, _slot_of: slotOf,

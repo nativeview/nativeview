@@ -17,8 +17,8 @@ use super::operand::{elem_type, lower_operand, peel_scalar_kind, ptr_pointee};
 use super::place::{addr_of_place, read_place};
 use super::{LowerCx, call, lower_block_stmts};
 
-mod emit;
-mod frame;
+pub(in crate::lower) mod emit;
+pub(in crate::lower) mod frame;
 
 pub(super) use frame::TOP;
 pub(crate) use frame::reachable_blocks;

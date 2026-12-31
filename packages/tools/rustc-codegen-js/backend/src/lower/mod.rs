@@ -38,7 +38,32 @@ pub(crate) use touch::{
     collect_hybrid_callees, linear_unsized_targets, touches_byte_set,
 };
 use mem::is_linear_aggregate;
-use stmt::{collect_borrowed_locals, collect_proj_written_locals, js_local_init, lower_block_stmts};
+use stmt::{
+    collect_borrowed_locals, collect_may_overwrite_locals, collect_proj_written_locals,
+    js_local_init, lower_block_stmts,
+};
+
+/// Whether `ir_fn` has any borrowed owned stack aggregate or boxed scalar local that could be
+/// promoted to linear memory by a callee and therefore needs `__rt._free_locals` cleanup (`P1-1`).
+pub(crate) fn has_reclaimable_locals(ir_fn: &IrFn, types: &TypeTable, byte_set: &ByteSet) -> bool {
+    if byte_set.is_empty() {
+        return false;
+    }
+    let borrowed = collect_borrowed_locals(ir_fn);
+    ir_fn.locals.iter().enumerate().any(|(idx, local)| {
+        if !borrowed.get(idx).copied().unwrap_or(false) {
+            return false;
+        }
+        let is_lin = is_linear_aggregate(types, byte_set, local.ty)
+            || (local.bare_borrowed && byte_set.contains(local.ty));
+        if is_lin {
+            return false;
+        }
+        let is_boxed =
+            local.bare_borrowed && types.get(local.ty).is_some_and(|i| !i.is_indirect_js);
+        is_boxed || cfg::emit::is_owned_stack_agg(types, local.ty)
+    })
+}
 
 /// Re-lowers `item` at link time with hybrid Object + Linear Memory codegen.
 pub(crate) fn lower_item(
@@ -46,12 +71,13 @@ pub(crate) fn lower_item(
     types: &TypeTable,
     byte_set: &ByteSet,
     lin_statics: &mut LinStaticPool,
+    reclaim_locals: bool,
 ) {
     let Some(ir) = item.ir.clone() else { return };
     let mut zombies = Vec::new();
     let mut decl = match ir {
         IrItem::Fn(ref ir_fn) => {
-            lower_fn(item.name.as_str(), ir_fn, types, byte_set, lin_statics, &mut zombies)
+            lower_fn_with(item.name.as_str(), ir_fn, types, byte_set, lin_statics, reclaim_locals, &mut zombies)
         }
         IrItem::Static(ref ir_static) => {
             let value = static_value(ir_static, &[], types, byte_set, &mut zombies);
@@ -152,6 +178,8 @@ pub(super) struct LowerCx<'a> {
     pub(super) ir_fn: &'a IrFn,
     pub(super) borrowed: Vec<bool>,
     pub(super) proj_written: Vec<bool>,
+    pub(super) may_overwrite: Vec<bool>,
+    pub(super) reclaim_locals: bool,
     pub(super) lin_statics: RefCell<&'a mut LinStaticPool>,
     pub(super) zombies: RefCell<Vec<FlatZombie>>,
     pub(super) temps: RefCell<Vec<String>>,
@@ -211,6 +239,10 @@ impl<'a> LowerCx<'a> {
 
     pub(super) fn is_proj_written(&self, idx: u32) -> bool {
         self.proj_written.get(idx as usize).copied().unwrap_or(false)
+    }
+
+    pub(super) fn may_overwrite(&self, idx: u32) -> bool {
+        self.may_overwrite.get(idx as usize).copied().unwrap_or(false)
     }
 
     pub(super) fn type_size(&self, ty: TypeId) -> u32 {
@@ -278,12 +310,25 @@ fn mentioned_names(body: &[Stmt]) -> HashSet<String> {
     names
 }
 
+#[cfg(test)]
 fn lower_fn(
     name: &str,
     ir_fn: &IrFn,
     types: &TypeTable,
     byte_set: &ByteSet,
     lin_statics: &mut LinStaticPool,
+    zombies_out: &mut Vec<FlatZombie>,
+) -> Stmt {
+    lower_fn_with(name, ir_fn, types, byte_set, lin_statics, true, zombies_out)
+}
+
+fn lower_fn_with(
+    name: &str,
+    ir_fn: &IrFn,
+    types: &TypeTable,
+    byte_set: &ByteSet,
+    lin_statics: &mut LinStaticPool,
+    reclaim_locals: bool,
     zombies_out: &mut Vec<FlatZombie>,
 ) -> Stmt {
     let ret_is_lin_agg = ir_fn
@@ -293,6 +338,11 @@ fn lower_fn(
 
     let borrowed = collect_borrowed_locals(ir_fn);
     let proj_written = collect_proj_written_locals(ir_fn);
+    let may_overwrite = if reclaim_locals {
+        collect_may_overwrite_locals(ir_fn)
+    } else {
+        vec![false; ir_fn.locals.len()]
+    };
 
     let cx = LowerCx {
         types,
@@ -300,6 +350,8 @@ fn lower_fn(
         ir_fn,
         borrowed,
         proj_written,
+        may_overwrite,
+        reclaim_locals,
         lin_statics: RefCell::new(lin_statics),
         zombies: RefCell::new(Vec::new()),
         temps: RefCell::new(Vec::new()),
