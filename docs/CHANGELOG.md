@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 12C-2 — Android Native Context Menu Cascade Geometry, Origin Tracking & Pre-Draw Stabilization
+
+- **Window-origin tracking & cascade positioning (`packages/modules/context-menu/android/src/main/java/io/github/nativeview/modules/context_menu/{OriginProbe,PopupLists,NvContextMenuAndroidComponent,ContextMenuModel}.java`)**: extracted dedicated `OriginProbe` for `appWindow` / `originProbe` / anchorless & `Dialog` fallback origin tracking with normalized positional gravity, bounded traversal-paced `fbGravPend`, 64-slot `fbPend` FIFO self-move matching, unified exact-FIFO `settlePending`, and session-origin reset on new roots; added per-window `OnPreDrawListener` with root-only traversal pacing, bounded `scheduleRootTick` wakeups, post-`addView` attach-listener registration (eliminating AOSP `mDyingViews` `doDie()` teardown races), exiting `rootList` promotion inside `onWindowPreDraw`, and zero-drift submenu cascade clamping across LTR/RTL, multi-window, `Dialog`, and app relayouts (`329/329` Android Robolectric + `10/10` Compose = `339/339` unit tests with `-Xlint:all -Werror` `0` warnings, `51/51` live Android 15 `Scheit_Pixel_35` instrumentation tests + `3/3` `cascadeStaysStillDuringAppRelayouts` repeats, `1,724 / 1,724` Java SLOC, 23-pass Neon `# READY` with `0 P0 / 0 P1 / 0 P2 / 0 P3`).
+
+## A Key Before the Focus Shows a Ring on Every Host
+
+- **Runtime** (`packages/core/runtime/src/input/focus.rs`, `packages/core/engine/src/ext/input/focus.rs`): the runtime knows from the keys, the pointers and the `focus_traverse` calls it saw whether people came to an element with keys. Only browsers said so before, so `:focus-visible` showed nothing when people used Tab or the arrows of a remote control on Android, iOS, macOS, GTK, Qt, Windows or Flutter. The `Focus` event that the app gets carries `FOCUS_VISIBLE` as well. A modifier key alone does not count.
+- **A mark that always shows**: a style replaces the mark of Android only with a rule that holds whenever the element has the focus, and that changes how it looks. With `hover:focus-visible:` or `md:focus-visible:` alone, people saw no mark at all where the rest did not hold.
+- **Scene fact `focusable`**: a node is listed in `dirty_indices` when its answer changes, also if the reason is a `display: none` page, an overlay or a modal elsewhere. A button on a page that had been hidden could not take the focus on Android. An edit of the role or of `until_found` alone reaches the fact too.
+- **Inherited state**: a value that comes from another ancestor in the same frame is no news, and another order of siblings with `:not(:first-child)` reaches what is in them.
+- **Compose**: the focus tint follows the style of an element also while it has the focus.
+- **Android**: the keyboard stays open for a window that takes over while a text field gives up the focus.
+
 ## Android Shows the Focus Once
 
 - **Views and Compose**: an element whose style has a rule for `:focus` or `:focus-visible` shows only that. Android put a gray veil on top as soon as people used a keyboard: on the whole table of a `CollectionView` after Enter, and on every button next to its ring. Elements without such a rule keep Android's mark. In Compose, a pointer over a box no longer tints it either; that is up to `:hover`, as with Views.
