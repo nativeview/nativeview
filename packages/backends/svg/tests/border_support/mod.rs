@@ -6,7 +6,10 @@ use nativeview_backend_svg::SvgBackend;
 use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
 use nativeview_tables::shape::{BoxShape, BoxShapeRes, DimCoord, PolyVertex, ShapeCmd, ShapeFillRule};
-use nativeview_tables::tables::{BorderStyle, BoxBorders, CornerCurve, Layout, Position, Transform, Visual};
+use nativeview_tables::tables::{
+    BorderCornerJoin, BorderStyle, BoxBorders, CornerCurve, Direction, EdgeStripe, Layout,
+    Position, Transform, Visual,
+};
 
 use crate::parity_support::rasterize_svg_rgba;
 
@@ -28,6 +31,9 @@ pub(crate) struct Case {
     pub(crate) origin: (f32, f32),
     /// Scroll the box back into view without changing its layout coordinates.
     pub(crate) scroll: (f32, f32),
+    pub(crate) join: BorderCornerJoin,
+    pub(crate) stripe: Option<EdgeStripe>,
+    pub(crate) is_rtl: bool,
 }
 
 pub(crate) struct Shot {
@@ -64,7 +70,22 @@ impl Case {
             shift: 0.,
             origin: (PAD as f32, PAD as f32),
             scroll: (0., 0.),
+            join: BorderCornerJoin::FlatClip,
+            stripe: None,
+            is_rtl: false,
         }
+    }
+
+    pub(crate) fn follow_curve(self) -> Self {
+        Self { join: BorderCornerJoin::FollowCurve, ..self }
+    }
+
+    pub(crate) fn stripe(self, stripe: EdgeStripe) -> Self {
+        Self { stripe: Some(stripe), ..self }
+    }
+
+    pub(crate) fn rtl(self) -> Self {
+        Self { is_rtl: true, ..self }
     }
 
     pub(crate) fn colors(self, colors: [Rgba; 4]) -> Self {
@@ -87,17 +108,22 @@ impl Case {
             .inset_left(Length::points(self.origin.0 + self.scroll.0))
             .inset_top(Length::points(self.origin.1 + self.scroll.1))
             .width(Length::points(self.size.0))
-            .height(Length::points(self.size.1));
+            .height(Length::points(self.size.1))
+            .direction(if self.is_rtl { Direction::Rtl } else { Direction::Ltr });
         let mut sides = BoxBorders::EMPTY;
         for i in 0..4 {
             sides.set_side_width(i, self.widths[i]);
             sides.set_side_color(i, self.colors[i]);
             sides.set_side_style(i, self.style);
         }
+        if let Some(st) = self.stripe {
+            sides.set_stripe(st);
+        }
         let shape = self.shape.clone().map(BoxShapeRes);
         tx.edit::<Visual>(node)
             .border_radius(self.radius)
             .corner_curve(self.curve)
+            .border_corner_join(self.join)
             .border_shape(shape.as_ref())
             .box_borders(Some(&sides));
         if self.shift != 0. || self.scroll != (0., 0.) {

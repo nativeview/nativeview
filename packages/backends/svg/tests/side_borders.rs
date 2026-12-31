@@ -8,7 +8,7 @@ mod parity_support;
 use border_support::{Case, DISTINCT, PAD, Shot, WHITE, difference, l_shape};
 use nativeview_store::Rgba;
 use nativeview_tables::shape::{BoxShape, CornerSpec, DimCoord};
-use nativeview_tables::tables::{BorderStyle, CornerCurve};
+use nativeview_tables::tables::{BorderCornerJoin, BorderStyle, CornerCurve, EdgeStripe, EdgeStripeSide};
 use parity_support::rasterize_skia_rgba;
 
 /// A rounded box with elliptical corners `[TL, TR, BR, BL]`.
@@ -84,9 +84,10 @@ fn coverage(outer: &Rounded, inner: Option<&Rounded>, l: f32, t: f32) -> (f32, b
     (ring as f32 / (STEPS * STEPS) as f32, inside == 0 && !touches(outer, l, t))
 }
 
-/// Compares every pixel with the exact coverage of `outer` minus `outer` inset by the widths, for
-/// sides of one color and of four.
+/// Compares every pixel with the exact coverage of `outer` minus `outer` inset by the widths
+/// (under `BorderCornerJoin::FollowCurve`), for sides of one color and of four.
 fn assert_ring(name: &str, mut case: Case, outer: Rounded) {
+    case.join = BorderCornerJoin::FollowCurve;
     let outer = outer.fitted();
     let inner = outer.inset(case.widths);
     let pad = PAD as i32;
@@ -138,6 +139,71 @@ const WIDTHS: [[f32; 4]; 9] = [
     [8., 1., 2., 3.],
 ];
 
+const FLAT_WIDTHS: [[f32; 4]; 4] = [
+    [6., 0., 0., 0.],
+    [0., 0., 3., 0.],
+    [0., 5., 0., 0.],
+    [3., 0., 3., 0.],
+];
+
+/// Exact coverage of pixel `(l, t)` by `outer` intersected with straight flat-clipped side strips.
+fn flat_coverage(outer: &Rounded, [wt, wr, wb, wl]: [f32; 4], l: f32, t: f32) -> (f32, bool) {
+    const STEPS: usize = 8;
+    let (w, h) = (outer.r - outer.l, outer.b - outer.t);
+    let sx = if wl + wr > w && wl + wr > 0. { w / (wl + wr) } else { 1. };
+    let sy = if wt + wb > h && wt + wb > 0. { h / (wt + wb) } else { 1. };
+    let (bt, br, bb, bl) = (outer.t + wt * sy, outer.r - wr * sx, outer.b - wb * sy, outer.l + wl * sx);
+    let in_strip = |x: f32, y: f32| {
+        (wt > 0. && y <= bt) || (wr > 0. && x >= br) || (wb > 0. && y >= bb) || (wl > 0. && x <= bl)
+    };
+    let (r, b) = (l + 1., t + 1.);
+    if r <= outer.l || l >= outer.r || b <= outer.t || t >= outer.b {
+        return (0., true);
+    }
+    let (mut inside, mut hit) = (0, 0);
+    for s in 0..STEPS * STEPS {
+        let x = l + ((s % STEPS) as f32 + 0.5) / STEPS as f32;
+        let y = t + ((s / STEPS) as f32 + 0.5) / STEPS as f32;
+        if outer.contains(x, y) {
+            inside += 1;
+            hit += u32::from(in_strip(x, y));
+        }
+    }
+    let certain = (inside == 0 && !touches(outer, l, t))
+        || (hit == 0 && !in_strip(l, t) && !in_strip(r, t) && !in_strip(l, b) && !in_strip(r, b));
+    (hit as f32 / (STEPS * STEPS) as f32, certain)
+}
+
+/// Compares every pixel under default `BorderCornerJoin::FlatClip` against exact flat-clipped strips.
+fn assert_flat_clipped(name: &str, mut case: Case, outer: Rounded) {
+    case.join = BorderCornerJoin::FlatClip;
+    let outer = outer.fitted();
+    let pad = PAD as i32;
+    let (right, bottom) = (case.size.0.ceil() as i32 + pad, case.size.1.ceil() as i32 + pad);
+    let pixels: Vec<_> = (-pad..bottom)
+        .flat_map(|y| (-pad..right).map(move |x| (x, y)))
+        .map(|(x, y)| (x, y, flat_coverage(&outer, case.widths, x as f32 - case.shift, y as f32 - case.shift)))
+        .collect();
+    for (colors, lost, share) in [(WHITE, 0.27, 0.03), (DISTINCT, 0.35, 0.06)] {
+        case.colors = colors;
+        let shot = case.shoot();
+        let (mut total, mut wrong) = (0f32, 0f32);
+        for &(x, y, (want, certain)) in &pixels {
+            let got = f32::from(shot.alpha(x, y)) / 255.;
+            let more = if certain { 0.02 } else { 0.27 };
+            assert!(
+                got - want <= more && want - got <= lost,
+                "flat-clip {name} {:?} at ({x},{y}): want {want:.2}, got {got:.2}\n{}",
+                case.widths,
+                shot.svg
+            );
+            total += want;
+            wrong += got - want;
+        }
+        assert!(wrong.abs() <= total * share + 1.5, "flat-clip {name} {:?}: {wrong:.1} of {total:.1}\n{}", case.widths, shot.svg);
+    }
+}
+
 #[test]
 fn elongated_ellipse_shows_its_thin_bottom_border_without_gaps() {
     let shape = BoxShape::ellipse(100., 20., 100., 20.);
@@ -160,6 +226,10 @@ fn ellipses(w: f32, h: f32) {
     for widths in WIDTHS {
         let shape = BoxShape::ellipse(w / 2., h / 2., w / 2., h / 2.);
         assert_ring("ellipse", Case::shape(w, h, shape, widths), outer);
+    }
+    for widths in FLAT_WIDTHS {
+        let shape = BoxShape::ellipse(w / 2., h / 2., w / 2., h / 2.);
+        assert_flat_clipped("ellipse", Case::shape(w, h, shape, widths), outer);
     }
 }
 
@@ -185,6 +255,9 @@ fn corner_shapes(w: f32, h: f32) {
         for widths in WIDTHS {
             assert_ring(name, Case::shape(w, h, shape.clone(), widths), outer);
         }
+        for widths in FLAT_WIDTHS {
+            assert_flat_clipped(name, Case::shape(w, h, shape.clone(), widths), outer);
+        }
     }
 }
 
@@ -195,6 +268,9 @@ fn rounded_boxes(w: f32, h: f32) {
         let outer = Rounded { l: 0., t: 0., r: w, b: h, radii: [(r, r); 4] };
         for widths in WIDTHS {
             assert_ring(&format!("radius {radius}"), Case::rounded(w, h, radius, widths), outer);
+        }
+        for widths in FLAT_WIDTHS {
+            assert_flat_clipped(&format!("radius {radius}"), Case::rounded(w, h, radius, widths), outer);
         }
     }
 }
@@ -222,9 +298,12 @@ at_every_aspect! {
 
 #[test]
 fn a_circle_beside_its_box_carries_the_exact_ring() {
+    let outer = Rounded { l: 50., t: 10., r: 90., b: 50., radii: [(20., 20.); 4] };
     for widths in WIDTHS {
-        let case = Case::shape(120., 80., BoxShape::circle(70., 30., 20.), widths);
-        assert_ring("circle", case, Rounded { l: 50., t: 10., r: 90., b: 50., radii: [(20., 20.); 4] });
+        assert_ring("circle", Case::shape(120., 80., BoxShape::circle(70., 30., 20.), widths), outer);
+    }
+    for widths in FLAT_WIDTHS {
+        assert_flat_clipped("circle", Case::shape(120., 80., BoxShape::circle(70., 30., 20.), widths), outer);
     }
 }
 
@@ -243,6 +322,7 @@ fn borders_between_pixels_keep_the_coverage_of_a_single_edge() {
     for widths in [[4., 4., 1., 4.], [3., 0., 3., 0.]] {
         assert_ring("half pixel", Case { shift: 0.5, ..Case::rounded(100., 60., 12., widths) }, outer);
     }
+    assert_flat_clipped("half pixel", Case { shift: 0.5, ..Case::rounded(100., 60., 12., [3., 0., 3., 0.]) }, outer);
 }
 
 #[test]
@@ -446,5 +526,65 @@ fn a_zero_width_neighbor_leaves_one_antialiased_edge() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn edge_stripe_bordered_borderless_rtl_and_inset_exact_pixels() {
+    let blue = Rgba::rgb(0x25, 0x63, 0xeb);
+    let border = [Rgba::rgb(0x40, 0x40, 0x40); 4];
+    let is_blue = |px: [u8; 4]| px[3] > 200 && px[2] > 180 && px[0] < 90;
+    let is_border = |px: [u8; 4]| px[3] > 200 && px[0] > 35 && px[0] < 110 && px[0].abs_diff(px[2]) < 25;
+
+    // 1. Bordered `border-1 stripe-s-4` (LTR -> Left, RTL -> Right) on r=12 card.
+    let stripe = EdgeStripe::new(EdgeStripeSide::Start, 4., blue);
+    for rtl in [false, true] {
+        let mut case = Case::rounded(100., 60., 12., [1.; 4]).colors(border).stripe(stripe);
+        if rtl { case = case.rtl(); }
+        let shot = case.shoot();
+        let (b_x, s_x, in_x, opp_x) = if rtl { (99, 96, 93, 3) } else { (0, 2, 6, 96) };
+        assert!(is_border(shot.at(b_x, 30)), "1px outer border intact rtl={rtl}\n{}", shot.svg);
+        assert!(is_blue(shot.at(s_x, 30)), "4px padding-box stripe painted rtl={rtl}\n{}", shot.svg);
+        assert_eq!(shot.alpha(in_x, 30), 0, "interior clean past stripe rtl={rtl}\n{}", shot.svg);
+        assert_eq!(shot.alpha(opp_x, 30), 0, "opposite edge unstriped rtl={rtl}\n{}", shot.svg);
+        // Inner corner (center (12,12), r=11): pixel (4,4) center (4.5,4.5) dist 10.61 < 11 -> blue;
+        // pixel (4,3) / (3,4) dist 11.34 in [11,12] -> on 1px outer border -> NOT blue; (8,3) -> zero horn!
+        let (in_corner_x, bleed_x, horn_x) = if rtl { (95, 95, 91) } else { (4, 4, 8) };
+        assert!(is_blue(shot.at(in_corner_x, 4)), "stripe tucks inside inner r=11 corner rtl={rtl}\n{}", shot.svg);
+        assert!(!is_blue(shot.at(bleed_x, 3)), "zero corner bleed into outer 1px border rtl={rtl}\n{}", shot.svg);
+        assert!(!is_blue(shot.at(horn_x, 3)), "zero corner horn past stripe rtl={rtl}\n{}", shot.svg);
+    }
+
+    // 2. Borderless `stripe-s-4` (LTR & RTL) on r=12 card: flush to outer contour, clipped cleanly.
+    for rtl in [false, true] {
+        let mut case = Case::rounded(100., 60., 12., [0.; 4]).stripe(stripe);
+        if rtl { case = case.rtl(); }
+        let shot = case.shoot();
+        let (corner_x, s_x, in_x) = if rtl { (99, 98, 94) } else { (0, 1, 5) };
+        assert_eq!(shot.alpha(corner_x, 0), 0, "borderless outer corner clipped rtl={rtl}\n{}", shot.svg);
+        assert!(is_blue(shot.at(s_x, 30)), "borderless flush stripe painted rtl={rtl}\n{}", shot.svg);
+        assert_eq!(shot.alpha(in_x, 30), 0, "borderless interior clean rtl={rtl}\n{}", shot.svg);
+    }
+
+    // 3. BoxShape::Inset + border-2 + stripe-s-4: anchors to inset padding box.
+    let inset_case = Case::shape(100., 80., BoxShape::inset(10., 10., 10., 10., 12.), [2.; 4])
+        .colors(border).stripe(stripe);
+    let shot = inset_case.shoot();
+    assert_eq!(shot.alpha(4, 40), 0, "outside inset margin empty\n{}", shot.svg);
+    assert!(is_border(shot.at(10, 40)), "inset 2px border intact\n{}", shot.svg);
+    assert!(is_blue(shot.at(13, 40)), "inset stripe anchored inside border\n{}", shot.svg);
+    assert_eq!(shot.alpha(17, 40), 0, "inset interior clean past stripe\n{}", shot.svg);
+
+    // 4. SpinnerRecipe (4-sided + transparent-track) keeps smooth curved top arc in SVG.
+    let gray = Rgba::rgb(0x80, 0x80, 0x80);
+    for track in [gray, Rgba::TRANSPARENT] {
+        let spin = Case::rounded(60., 60., 9999., [2.; 4]).colors([blue, track, track, track]).shoot();
+        for deg in (-36..=36).step_by(6) {
+            let rad = (deg as f32).to_radians();
+            let x = (30. + 29. * rad.sin()).floor() as i32;
+            let y = (30. - 29. * rad.cos()).floor() as i32;
+            assert!(is_blue(spin.at(x, y)), "SVG spinner arc gap at deg={deg} ({x},{y})\n{}", spin.svg);
+        }
+        assert_eq!(spin.alpha(30, 58) > 200, track.a() > 0, "SVG spinner bottom track\n{}", spin.svg);
     }
 }

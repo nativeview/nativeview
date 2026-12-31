@@ -193,33 +193,59 @@ fn repeated_siblings_resolve_every_scoped_reference_exactly_once() {
 
 #[test]
 fn mixed_borders_are_clipped_to_the_continuous_outer_curve() {
-    use nativeview_tables::tables::{BorderStyle, BoxBorders};
-    let mut store = NodeStore::new();
-    let mut changes = ChangeSet::default();
-    let mut tx = store.tx();
-    tx.edit::<Layout>(NodeId::ROOT).width(Length::points(80.)).height(Length::points(80.));
-    let mut sides = BoxBorders::EMPTY;
-    sides.set_side_width(0, 6.);
-    sides.set_side_color(0, Rgba::WHITE);
-    sides.set_side_style(0, BorderStyle::Solid);
-    tx.edit::<Visual>(NodeId::ROOT)
-        .border_radius(32.)
-        .corner_curve(CornerCurve::Continuous)
-        .box_borders(Some(&sides));
-    tx.commit_into(&mut changes);
-    let mut backend = SvgBackend::new();
-    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 80., height: 80., scale_factor: 1. });
-    backend.commit(&store, &changes).unwrap();
-    let svg = backend.export_svg(&store);
-    Document::parse(&svg).unwrap();
+    use nativeview_tables::tables::{BorderCornerJoin, BorderStyle, BoxBorders};
+
+    let render = |join: BorderCornerJoin| {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).width(Length::points(80.)).height(Length::points(80.));
+        let mut sides = BoxBorders::EMPTY;
+        sides.set_side_width(0, 6.);
+        sides.set_side_color(0, Rgba::WHITE);
+        sides.set_side_style(0, BorderStyle::Solid);
+        tx.edit::<Visual>(NodeId::ROOT)
+            .border_radius(32.)
+            .corner_curve(CornerCurve::Continuous)
+            .border_corner_join(join)
+            .box_borders(Some(&sides));
+        tx.commit_into(&mut changes);
+        let mut backend = SvgBackend::new();
+        backend.set_viewport(SurfaceId::ROOT, Viewport { width: 80., height: 80., scale_factor: 1. });
+        backend.commit(&store, &changes).unwrap();
+        let svg = backend.export_svg(&store);
+        Document::parse(&svg).unwrap();
+        svg
+    };
+    let flat_svg = render(BorderCornerJoin::FlatClip);
+    let curve_svg = render(BorderCornerJoin::FollowCurve);
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let tree =
-            usvg::Tree::from_str(&svg, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap();
-        let mut pixmap = tiny_skia::Pixmap::new(80, 80).unwrap();
-        resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
-        assert_eq!(pixmap.pixel(0, 0).unwrap().alpha(), 0);
-        assert_eq!(pixmap.pixel(40, 2).unwrap().alpha(), 255);
+        let raster = |svg: &str| {
+            let tree =
+                usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap();
+            let mut pixmap = tiny_skia::Pixmap::new(80, 80).unwrap();
+            resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
+            pixmap
+        };
+        let flat = raster(&flat_svg);
+        let curved = raster(&curve_svg);
+        for pix in [&flat, &curved] {
+            assert_eq!(pix.pixel(0, 0).unwrap().alpha(), 0);
+            assert_eq!(pix.pixel(40, 2).unwrap().alpha(), 255);
+        }
+        // Default FlatClip has ZERO corner-horn pixels below the straight 6px top band,
+        // whereas FollowCurve paints curved corner-arc ink down along the continuous corner.
+        let flat_horns = (7..32u32)
+            .flat_map(|y| (0..80u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| flat.pixel(x, y).unwrap().alpha() > 0)
+            .count();
+        let curved_horns = (7..32u32)
+            .flat_map(|y| (0..80u32).map(move |x| (x, y)))
+            .filter(|&(x, y)| curved.pixel(x, y).unwrap().alpha() > 0)
+            .count();
+        assert_eq!(flat_horns, 0, "FlatClip must paint zero corner horns below y=6: {flat_svg}");
+        assert!(curved_horns > 20, "FollowCurve must paint curved corner arcs below y=6 (got {curved_horns}): {curve_svg}");
     }
 }
 

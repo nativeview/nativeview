@@ -230,7 +230,7 @@ fn warm_masks_and_directional_groups_reuse_storage_for_long_prefixes() {
 #[test]
 fn warm_side_borders_and_perspective_clips_reuse_storage() {
     use nativeview_tables::shape::{BoxShape, BoxShapeRes, CornerSpec, DimCoord};
-    use nativeview_tables::tables::{BorderStyle, BoxBorders, Transform};
+    use nativeview_tables::tables::{BorderStyle, BoxBorders, EdgeStripe, EdgeStripeSide, Transform};
 
     let at = |x: f32, y: f32| (DimCoord::pct(x), DimCoord::pct(y));
     let ell = [at(0., 0.), at(50., 0.), at(50., 50.), at(100., 50.), at(100., 100.), at(0., 100.)];
@@ -270,6 +270,25 @@ fn warm_side_borders_and_perspective_clips_reuse_storage() {
             tx.set_children(node, &[inner]);
             children.push(node);
         }
+    }
+    // Also exercise warm 0-alloc re-export for flat-clipped isolated sides and bordered/borderless EdgeStripe.
+    for (bw, with_flat, with_stripe) in [(0.0, true, false), (1.0, false, true), (0.0, false, true)] {
+        let mut bb = BoxBorders::EMPTY;
+        if with_flat {
+            bb.set_side_width(3, 4.0);
+            bb.set_side_color(3, Rgba::rgb(0xef, 0x44, 0x44));
+        }
+        if with_stripe {
+            bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Start, 4.0, Rgba::rgb(0x25, 0x63, 0xeb)));
+        }
+        let n = tx.create();
+        tx.edit::<Layout>(n).width(Length::points(60.0)).height(Length::points(40.0));
+        tx.edit::<Visual>(n)
+            .border_radius(12.0)
+            .border_width(bw)
+            .border_color(Rgba::rgb(0x40, 0x40, 0x40))
+            .box_borders(Some(&bb));
+        children.push(n);
     }
     tx.set_children(NodeId::ROOT, &children);
     tx.commit_into(&mut changes);

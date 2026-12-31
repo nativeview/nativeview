@@ -206,7 +206,9 @@ impl ReplaySink for SvgReplaySink<'_> {
             LocalPaintOp::StrokeBoxBorders { local_rect, radius, borders_idx, shape_idx, corner_curve } => {
                 if let Some(b) = scene.arenas().box_borders(borders_idx) {
                     let rect = translate_rect(local_rect, wx, wy);
-                    if !rect.is_finite_non_empty() || !b.has_visible_border() { return; }
+                    if !rect.is_finite_non_empty() || (!b.has_visible_border() && !b.has_visible_stripe()) {
+                        return;
+                    }
                     let shape = (shape_idx != u32::MAX)
                         .then(|| scene.arenas().shape(shape_idx))
                         .flatten()

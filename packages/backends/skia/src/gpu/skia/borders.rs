@@ -4,15 +4,17 @@
 
 use nativeview_abi::ColorRgba;
 use nativeview_engine::{rrect_perimeter, LayoutRect};
-use nativeview_tables::shape::BoxShape;
+use nativeview_tables::shape::{BoxShape, CornerKind};
 use nativeview_tables::tables::{
     BorderStyle, CornerCurve, DashPattern, OutlineOuterBox, ResolvedBoxBorders, ResolvedRing,
 };
-use skia_safe::{
-    Canvas, ClipOp, Paint, Path, PathBuilder, PathFillType, Point, RRect, Rect, Vector,
-};
+use skia_safe::{Canvas, ClipOp, Paint, Path, PathBuilder, RRect, Rect};
 
 use super::borders_dash::{path_perimeter, stroke_paint_for_dash};
+use super::borders_stripe::{
+    build_per_side_band_paths, draw_edge_stripe, draw_flat_clipped_sides, path_tight_bounds,
+    side_wedge_path,
+};
 use super::primitives::{draw_border_rrect, rect_is_valid, safe_radius};
 use super::renderer::to_skia_color;
 use super::shapes::{
@@ -20,7 +22,7 @@ use super::shapes::{
 };
 
 #[inline]
-fn build_rrect_path(rect: LayoutRect, radius: f32, curve: CornerCurve) -> Path {
+pub(super) fn build_rrect_path(rect: LayoutRect, radius: f32, curve: CornerCurve) -> Path {
     let clamped_r = safe_radius(radius)
         .min(rect.width * 0.5)
         .min(rect.height * 0.5);
@@ -171,138 +173,8 @@ pub(crate) fn draw_border_shape_styled(
     }
 }
 
-/// Builds the outer and inner Skia paths for per-side border clipping.
-fn build_per_side_band_paths(
-    rect: LayoutRect,
-    radius: f32,
-    widths: [f32; 4],
-    shape: Option<&BoxShape>,
-    curve: CornerCurve,
-) -> (Path, Path) {
-    let [wt, wr, wb, wl] = widths;
-    let outer = if let Some(sh) = shape.filter(|s| !s.is_none()) {
-        build_box_shape_path(rect, sh, 0.0)
-    } else {
-        build_rrect_path(rect, radius, curve)
-    };
-    let iw = (rect.width - wl - wr).max(0.0);
-    let ih = (rect.height - wt - wb).max(0.0);
-    if iw <= 0.0 || ih <= 0.0 {
-        return (outer, Path::new());
-    }
-    let inner_rect = Rect::from_xywh(rect.x + wl, rect.y + wt, iw, ih);
-    let r_clamped = safe_radius(radius)
-        .min(rect.width * 0.5)
-        .min(rect.height * 0.5);
-    let inner = if let Some(BoxShape::Rect { corners }) = shape {
-        let radii = [
-            Vector::new((corners[0].radius.resolve(rect.width) - wl).max(0.0), (corners[0].radius.resolve(rect.height) - wt).max(0.0)),
-            Vector::new((corners[1].radius.resolve(rect.width) - wr).max(0.0), (corners[1].radius.resolve(rect.height) - wt).max(0.0)),
-            Vector::new((corners[2].radius.resolve(rect.width) - wr).max(0.0), (corners[2].radius.resolve(rect.height) - wb).max(0.0)),
-            Vector::new((corners[3].radius.resolve(rect.width) - wl).max(0.0), (corners[3].radius.resolve(rect.height) - wb).max(0.0)),
-        ];
-        let mut pb = PathBuilder::new();
-        pb.add_rrect(RRect::new_rect_radii(inner_rect, &radii), None, None);
-        pb.detach()
-    } else if let Some(sh) = shape.filter(|s| !s.is_none()) {
-        let min_w = wt.max(wr).max(wb).max(wl);
-        build_box_shape_path(rect, sh, min_w)
-    } else {
-        let radii = [
-            Vector::new((r_clamped - wl).max(0.0), (r_clamped - wt).max(0.0)),
-            Vector::new((r_clamped - wr).max(0.0), (r_clamped - wt).max(0.0)),
-            Vector::new((r_clamped - wr).max(0.0), (r_clamped - wb).max(0.0)),
-            Vector::new((r_clamped - wl).max(0.0), (r_clamped - wb).max(0.0)),
-        ];
-        let mut pb = PathBuilder::new();
-        pb.add_rrect(RRect::new_rect_radii(inner_rect, &radii), None, None);
-        pb.detach()
-    };
-    (outer, inner)
-}
-
-/// Builds a mitered clipping wedge for side `side_idx` (`0=Top, 1=Right, 2=Bottom, 3=Left`).
-fn side_wedge_path(rect: LayoutRect, widths: [f32; 4], corner_ext: f32, side_idx: usize) -> Path {
-    let x0 = rect.x;
-    let y0 = rect.y;
-    let x1 = rect.x + rect.width;
-    let y1 = rect.y + rect.height;
-    let [wt, wr, wb, wl] = widths;
-    let sx = if wl + wr > rect.width && wl + wr > 0.0 {
-        rect.width / (wl + wr)
-    } else {
-        1.0
-    };
-    let sy = if wt + wb > rect.height && wt + wb > 0.0 {
-        rect.height / (wt + wb)
-    } else {
-        1.0
-    };
-
-    // Scale corner miter point so rounded corners taller than `w` stay cleanly inside the side wedge.
-    let corner_pt = |wx: f32, wy: f32| -> (f32, f32) {
-        let dx = wx * sx;
-        let dy = wy * sy;
-        if corner_ext <= 0.0 {
-            return (dx, dy);
-        }
-        if dx == 0.0 && dy == 0.0 {
-            return (0.0, 0.0);
-        }
-        if dx == 0.0 {
-            return (0.0, dy.max(corner_ext).min(rect.height));
-        }
-        if dy == 0.0 {
-            return (dx.max(corner_ext).min(rect.width), 0.0);
-        }
-        let max_d = dx.max(dy);
-        let scale = (corner_ext / max_d).max(1.0);
-        ((dx * scale).min(rect.width * 0.5), (dy * scale).min(rect.height * 0.5))
-    };
-
-    let (tl_x, tl_y) = corner_pt(wl, wt);
-    let (tr_x, tr_y) = corner_pt(wr, wt);
-    let (br_x, br_y) = corner_pt(wr, wb);
-    let (bl_x, bl_y) = corner_pt(wl, wb);
-
-    let pts = match side_idx {
-        0 => [
-            Point::new(x0, y0),
-            Point::new(x1, y0),
-            Point::new(x1 - tr_x, y0 + tr_y),
-            Point::new(x0 + tl_x, y0 + tl_y),
-        ],
-        1 => [
-            Point::new(x1, y0),
-            Point::new(x1, y1),
-            Point::new(x1 - br_x, y1 - br_y),
-            Point::new(x1 - tr_x, y0 + tr_y),
-        ],
-        2 => [
-            Point::new(x1, y1),
-            Point::new(x0, y1),
-            Point::new(x0 + bl_x, y1 - bl_y),
-            Point::new(x1 - br_x, y1 - br_y),
-        ],
-        _ => [
-            Point::new(x0, y1),
-            Point::new(x0, y0),
-            Point::new(x0 + tl_x, y0 + tl_y),
-            Point::new(x0 + bl_x, y1 - bl_y),
-        ],
-    };
-
-    let mut pb = PathBuilder::new();
-    pb.move_to(pts[0]);
-    pb.line_to(pts[1]);
-    pb.line_to(pts[2]);
-    pb.line_to(pts[3]);
-    pb.close();
-    pb.detach()
-}
-
-/// Draws per-side borders (`Top`, `Right`, `Bottom`, `Left`) with independent widths, colors,
-/// and [`BorderStyle`]s.
+/// Draws an optional accent edge stripe (first, clipped to the padding box) and uniform,
+/// flat-clipped, or curved per-side borders (`Top`, `Right`, `Bottom`, `Left`).
 pub(crate) fn draw_box_borders(
     canvas: &Canvas,
     fill_paint: &mut Paint,
@@ -312,13 +184,38 @@ pub(crate) fn draw_box_borders(
     shape: Option<&BoxShape>,
     curve: CornerCurve,
 ) {
-    if !rect_is_valid(rect) || !borders.has_visible_border() {
+    if !rect_is_valid(rect) || (!borders.has_visible_border() && !borders.has_visible_stripe()) {
         return;
     }
-    let s0 = borders.sides[0];
-    if borders.sides[1] == s0 && borders.sides[2] == s0 && borders.sides[3] == s0 {
+    let shape = shape.filter(|s| !s.is_none());
+    let outer_path = shape.map(|sh| build_box_shape_path(rect, sh, 0.0));
+    if outer_path.as_ref().is_some_and(Path::is_empty) {
+        return;
+    }
+    let ob = outer_path
+        .as_ref()
+        .map_or(rect, |p| path_tight_bounds(p, rect));
+
+    if borders.has_visible_stripe() {
+        draw_edge_stripe(
+            canvas,
+            fill_paint,
+            rect,
+            radius,
+            borders,
+            shape,
+            outer_path.as_ref(),
+            ob,
+            curve,
+        );
+    }
+    if !borders.has_visible_border() {
+        return;
+    }
+    if borders.is_uniform_border() {
+        let s0 = borders.sides[0];
         let col = ColorRgba::from(s0.color);
-        if let Some(sh) = shape.filter(|s| !s.is_none()) {
+        if let Some(sh) = shape {
             draw_border_shape_styled(
                 canvas, fill_paint, rect, sh, s0.width, 0.0, col, s0.style, borders.dash,
             );
@@ -330,34 +227,98 @@ pub(crate) fn draw_box_borders(
         return;
     }
 
-    let widths = [
-        if borders.sides[0].style == BorderStyle::None { 0.0 } else { borders.sides[0].width },
-        if borders.sides[1].style == BorderStyle::None { 0.0 } else { borders.sides[1].width },
-        if borders.sides[2].style == BorderStyle::None { 0.0 } else { borders.sides[2].width },
-        if borders.sides[3].style == BorderStyle::None { 0.0 } else { borders.sides[3].width },
-    ];
-    let (outer, inner) = build_per_side_band_paths(rect, radius, widths, shape, curve);
-    let mut ring_pb = PathBuilder::new_with_fill_type(PathFillType::EvenOdd);
-    ring_pb.add_path(&outer, None);
-    ring_pb.add_path(&inner, None);
-    let band_path = ring_pb.detach();
-
-    let corner_ext = match shape {
-        Some(BoxShape::Rect { corners }) => corners
-            .iter()
-            .map(|c| c.radius.resolve(rect.width.min(rect.height)))
-            .fold(0.0f32, f32::max),
-        _ => safe_radius(radius),
+    if borders.has_any_flat_clipped_side() {
+        draw_flat_clipped_sides(
+            canvas,
+            fill_paint,
+            rect,
+            radius,
+            borders,
+            shape,
+            outer_path.as_ref(),
+            ob,
+            curve,
+        );
     }
-    .min(rect.width.min(rect.height) * 0.5);
+    let has_curved = (0..4).any(|i| {
+        borders.side_present(i)
+            && borders.sides[i].color.a() > 0
+            && !borders.is_flat_clipped_side(i)
+    });
+    if !has_curved {
+        return;
+    }
+
+    let widths = core::array::from_fn(|i| {
+        if borders.side_present(i) { safe_radius(borders.sides[i].width) } else { 0.0 }
+    });
+    let (outer, band_path, clip_outer, exact_inner) =
+        build_per_side_band_paths(rect, radius, widths, shape, outer_path.as_ref(), ob, curve);
+
+    // Single-draw fast path when all present sides are solid with the exact same visible color
+    // and `inner` is an exact per-side inset (zero miter seams, single blend).
+    if exact_inner && !borders.has_any_flat_clipped_side() {
+        let lead = (0..4).find(|&i| widths[i] > 0.0 && borders.sides[i].color.a() > 0);
+        if let Some(lead_i) = lead {
+            let lead_col = borders.sides[lead_i].color;
+            let one_solid_color = (0..4).all(|i| {
+                widths[i] == 0.0
+                    || (borders.sides[i].color == lead_col
+                        && (borders.sides[i].style == BorderStyle::Solid
+                            || (borders.sides[i].style == BorderStyle::Double && widths[i] < 1.5)))
+            });
+            if one_solid_color {
+                fill_paint.set_color(to_skia_color(ColorRgba::from(lead_col)));
+                if clip_outer {
+                    canvas.save();
+                    canvas.clip_path(&outer, ClipOp::Intersect, true);
+                    canvas.draw_path(&band_path, fill_paint);
+                    canvas.restore();
+                } else {
+                    canvas.draw_path(&band_path, fill_paint);
+                }
+                return;
+            }
+        }
+    }
+
+    let half_min = ob.width.min(ob.height) * 0.5;
+    let corner_ext = match shape {
+        Some(BoxShape::Rect { corners } | BoxShape::Inset { corners, .. }) => {
+            let min_dim = ob.width.min(ob.height);
+            let mut max_ext = 0.0f32;
+            for c in corners {
+                let r = safe_radius(c.radius.resolve(min_dim));
+                let factor = if matches!(
+                    c.kind.canonical(),
+                    CornerKind::Squircle | CornerKind::Smooth(_)
+                ) {
+                    1.53
+                } else {
+                    1.0
+                };
+                max_ext = max_ext.max(r * factor);
+            }
+            max_ext
+        }
+        Some(_) => half_min,
+        None => {
+            let factor = if curve == CornerCurve::Continuous { 1.53 } else { 1.0 };
+            safe_radius(radius) * factor
+        }
+    }
+    .min(half_min);
 
     for (idx, side) in borders.sides.iter().enumerate() {
-        if side.width <= 0.0 || side.color.a() == 0 || side.style == BorderStyle::None {
+        if !borders.side_present(idx) || side.color.a() == 0 || borders.is_flat_clipped_side(idx) {
             continue;
         }
         let col = ColorRgba::from(side.color);
-        let wedge = side_wedge_path(rect, widths, corner_ext, idx);
+        let wedge = side_wedge_path(ob, widths, corner_ext, idx);
         canvas.save();
+        if clip_outer {
+            canvas.clip_path(&outer, ClipOp::Intersect, true);
+        }
         canvas.clip_path(&wedge, ClipOp::Intersect, true);
         match side.style {
             BorderStyle::Solid => {

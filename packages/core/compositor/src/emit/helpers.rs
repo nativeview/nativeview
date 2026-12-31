@@ -133,8 +133,9 @@ pub(crate) fn push_shadow_op(
     }
 }
 
-/// Emits uniform or per-side border paint op (`StrokeBoxBorders`, `StrokeShape`, or
-/// `StrokeRoundedRect`). Returns the shared `borders_idx` arena slot if `resolved` was pushed.
+/// Emits uniform, per-side, flat-clipped, or accent edge-stripe border paint ops
+/// (`StrokeBoxBorders`, `StrokeShape`, or `StrokeRoundedRect`). Returns the shared `borders_idx`
+/// arena slot if `resolved` was pushed.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn push_border_op(
@@ -148,14 +149,14 @@ pub(crate) fn push_border_op(
     shared_borders_idx: &mut Option<u32>,
 ) {
     if let Some(rb) = resolved {
-        if !rb.has_visible_border() {
+        if !rb.has_visible_border() && !rb.has_visible_stripe() {
             return;
         }
         let s0 = rb.sides[0];
-        let uniform = rb.dash.is_none()
-            && rb.sides[1] == s0
-            && rb.sides[2] == s0
-            && rb.sides[3] == s0;
+        let uniform = !rb.has_visible_stripe()
+            && !rb.has_any_flat_clipped_side()
+            && rb.dash.is_none()
+            && rb.is_uniform_border();
         if uniform {
             if s0.width > 0.0 && s0.color.a() > 0 && s0.style != BorderStyle::None {
                 let col = ColorRgba::from(s0.color);

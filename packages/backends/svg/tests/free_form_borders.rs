@@ -26,7 +26,7 @@ fn concave_edges_are_as_thick_as_the_side_they_face() {
     for shape in l_shapes() {
         for widths in [[4., 4., 3., 4.], [5., 2., 3., 1.], [6., 6., 2., 2.], [4., 0., 0., 0.], [0., 6., 0., 0.], [0., 0., 0., 3.]] {
             for colors in [WHITE, DISTINCT] {
-                let shot = Case::shape(100., 100., shape.clone(), widths).colors(colors).shoot();
+                let shot = Case::shape(100., 100., shape.clone(), widths).colors(colors).follow_curve().shoot();
                 let [wt, wr, wb, wl] = widths;
                 for y in 0..100 {
                     for x in 0..100 {
@@ -105,7 +105,7 @@ fn overlapping_nonzero_subpaths_stay_hollow() {
 fn the_rim_of_a_hole_carries_the_side_it_faces() {
     // Both rings run clockwise: only the fill rule says that the inner square is a hole.
     let cmds: Vec<_> = [square(0., 0., 100.), square(30., 30., 40.)].iter().flat_map(|s| contour(s)).collect();
-    let shot = Case::shape(100., 100., BoxShape::path(cmds), [6., 0., 2., 0.]).shoot();
+    let shot = Case::shape(100., 100., BoxShape::path(cmds), [6., 0., 2., 0.]).follow_curve().shoot();
     // The upper rim faces down (bottom, 2px above the hole), the lower rim up (top, 6px below it).
     for (y, want) in [(29, 255), (28, 255), (27, 0), (70, 255), (75, 255), (76, 0), (50, 0)] {
         assert_eq!(shot.alpha(50, y), want, "y={y}\n{}", shot.svg);
@@ -130,7 +130,7 @@ fn a_single_bottom_pen_follows_curves_instead_of_their_chords() {
     ];
     let mut failures = Vec::new();
     for (name, shape) in shapes {
-        let shot = Case::shape(160., 160., shape.clone(), [0., 0., 5., 0.]).shoot();
+        let shot = Case::shape(160., 160., shape.clone(), [0., 0., 5., 0.]).follow_curve().shoot();
         // On each vertical scanline the pen must reach five pixels up from the actual contour.
         let mut tested = 0;
         for x in 3..157 {
@@ -230,7 +230,7 @@ fn thin_and_uneven_pens_follow_large_arcs() {
             ("superellipse", BoxShape::corners(corner, corner, corner, corner), [1., 1., 12., 1.]),
         ];
         for (name, shape, widths) in shapes {
-            let shot = Case::shape(size, size, shape, widths).shoot();
+            let shot = Case::shape(size, size, shape, widths).follow_curve().shoot();
             // The central half of the lower arc is shallow enough that the 1px horizontal
             // radius of the 12px pen adds under 0.02px to its vertical footprint.
             let mut worst = (0., 0);
@@ -264,7 +264,7 @@ fn opposite_winding_lobes_face_opposite_sides() {
     let eight = BoxShape::from_svg_path("M0 0H100L50 50L0 100H100L50 50Z");
     let mut coverage = Vec::new();
     for widths in [[0., 0., 6., 0.], [6., 0., 0., 0.]] {
-        let shot = Case::shape(100., 100., eight.clone(), widths).shoot();
+        let shot = Case::shape(100., 100., eight.clone(), widths).follow_curve().shoot();
         coverage.push((shot.column(50, 0..15), shot.column(50, 85..100)));
     }
     assert_eq!(coverage, [(0., 6.), (6., 0.)]);
@@ -276,7 +276,7 @@ fn crossing_edges_do_not_reverse_the_left_wall() {
     let bow = BoxShape::from_svg_path("M0 0L100 100V0L0 100Z");
     let polygon = BoxShape::polygon(points.map(|(x, y)| (DimCoord::px(x), DimCoord::px(y))));
     for shape in [bow, polygon] {
-        let shot = Case::shape(100., 100., shape, [0., 10., 0., 0.]).shoot();
+        let shot = Case::shape(100., 100., shape, [0., 10., 0., 0.]).follow_curve().shoot();
         for x in 0..100 {
             if (30..70).contains(&x) { continue; }
             assert_eq!(shot.alpha(x, 50), if x >= 90 { 255 } else { 0 }, "x={x}\n{}", shot.svg);
@@ -287,7 +287,7 @@ fn crossing_edges_do_not_reverse_the_left_wall() {
 #[test]
 fn a_hole_sharing_its_first_edge_with_the_box_keeps_its_top_rim() {
     let notch = BoxShape::from_svg_path("evenodd,M0 0H100V100H0Z M0 30V70H60V30Z");
-    let shot = Case::shape(100., 100., notch, [0., 0., 8., 0.]).shoot();
+    let shot = Case::shape(100., 100., notch, [0., 0., 8., 0.]).follow_curve().shoot();
     for y in 0..100 {
         let ink = (22..30).contains(&y) || y >= 92;
         assert_eq!(shot.alpha(30, y), if ink { 255 } else { 0 }, "y={y}\n{}", shot.svg);
@@ -299,7 +299,7 @@ fn one_rounded_vertex_cannot_widen_a_distant_concave_joint() {
     let vertices = [(0., 0.), (50., 0.), (50., 50.), (100., 50.), (100., 100.), (0., 100.)];
     let mut vertices = vertices.map(|(x, y)| PolyVertex::new(DimCoord::px(x), DimCoord::px(y)));
     vertices[0] = vertices[0].with_radius(12.);
-    let shot = Case::shape(100., 100., BoxShape::polygon(vertices), [20., 0., 0., 0.]).shoot();
+    let shot = Case::shape(100., 100., BoxShape::polygon(vertices), [20., 0., 0., 0.]).follow_curve().shoot();
     for y in 50..70 {
         assert_eq!(shot.alpha(49, y), 0, "leak at y={y}\n{}", shot.svg);
         assert_eq!(shot.alpha(50, y), 255, "gap at y={y}");

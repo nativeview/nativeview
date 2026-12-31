@@ -80,7 +80,7 @@ fn polygon(points: &[(f32, f32)], radius: f32) -> BoxShape {
 /// the fill and the inward normal. For a convex outline this is exactly the outer shape
 /// minus the same shape shifted inward by the side width.
 fn verify(name: &str, size: f32, shape: &BoxShape, widths: [f32; 4]) {
-    let shot = Case::shape(size, size, shape.clone(), widths).shoot();
+    let shot = Case::shape(size, size, shape.clone(), widths).follow_curve().shoot();
     let horizontal = widths[1].max(widths[3]) > widths[0].max(widths[2]);
     let edges = outline(shape, size, horizontal, 1024);
     let filled = |w: i32| match shape.fill_rule() {
@@ -285,7 +285,7 @@ fn implicit_closures_classify_authored_edges_without_stroking_the_gap() {
         ("M20 140V20H60V140 M100 140V20H140V140", 140, 160),
     ] {
         for widths in [[24., 2., 2., 2.], [24., 0., 0., 0.], [2., 24., 2., 2.]] {
-            let shoot = |path| Case::shape(160., 160., BoxShape::from_svg_path(path), widths).shoot();
+            let shoot = |path| Case::shape(160., 160., BoxShape::from_svg_path(path), widths).follow_curve().shoot();
             let open = shoot(d);
             let closed = shoot(&format!("{}Z", d.replace(" M", "Z M")));
             // Only the explicit closing stroke may differ.
@@ -319,7 +319,7 @@ fn implicit_closures_classify_authored_edges_without_stroking_the_gap() {
 fn bottom_strips_cannot_reach_another_bar_or_lobe() {
     let mut failures = Vec::new();
     for (path, start) in [("M0 0H160V70H0Z M0 76H160V160H0Z", 76), ("M0 0H160L0 160H160Z", 80)] {
-        let shot = Case::shape(160., 160., BoxShape::from_svg_path(path), BOTTOM).shoot();
+        let shot = Case::shape(160., 160., BoxShape::from_svg_path(path), BOTTOM).follow_curve().shoot();
         let wrong = (start..136)
             .flat_map(|y| (0..160).map(move |x| (x, y)))
             .filter(|&(x, y)| shot.alpha(x, y) != 0)
@@ -340,7 +340,7 @@ fn bottom_strips_cannot_reach_another_bar_or_lobe() {
 fn an_implicit_diagonal_can_split_an_authored_edge_but_cannot_leave_ink() {
     for rule in [ShapeFillRule::EvenOdd, ShapeFillRule::NonZero] {
         let path = BoxShape::from_svg_path_with_rule("M0 0H160L0 160H160", rule);
-        let shot = Case::shape(160., 160., path, BOTTOM).shoot();
+        let shot = Case::shape(160., 160., path, BOTTOM).follow_curve().shoot();
         // The visible diagonal faces down only above the crossing.
         assert_eq!(shot.alpha(120, 32), 255);
         assert_eq!(shot.alpha(40, 128), 0);

@@ -6,8 +6,8 @@
 use core::array::from_fn;
 
 use nativeview_abi::ColorRgba;
-use nativeview_engine::{LayoutRect, PathVerb, emit_box_shape};
-use nativeview_tables::shape::{BoxShape, CornerKind, ShapeFillRule};
+use nativeview_engine::{LayoutRect, PathVerb};
+use nativeview_tables::shape::{BoxShape, ShapeFillRule};
 use nativeview_tables::tables::{BorderStyle, CornerCurve, ResolvedBoxBorders};
 
 use super::borders::{paint_border_rrect_styled, paint_border_shape_styled, write_styled_stroke};
@@ -16,121 +16,11 @@ use super::filter::expanded;
 use super::primitives::{intern_path_clip, intern_shape_clip};
 use super::writer::{
     Contour, Point, open_ref_group, roundoff, rrect_shape, safe_radius, sanitize_coord, write_pair,
-    write_box_shape_subpath, write_fill_attrs, write_path_verb, write_rect_attrs,
-    write_rect_subpath, write_rrect_element_open, write_values,
+    write_fill_attrs, write_path_verb, write_rect_attrs, write_rrect_element_open, write_values,
 };
 
-/// CSS Backgrounds 3 §5.5: the factor (`<= 1`) that keeps the extents of the corners
-/// `[TL, TR, BR, BL]` from overlapping on any edge of a `w` × `h` box.
-fn corner_fit(e: [Point; 4], w: f32, h: f32) -> f32 {
-    [(e[0].0 + e[1].0, w), (e[1].1 + e[2].1, h), (e[2].0 + e[3].0, w), (e[3].1 + e[0].1, h)]
-        .into_iter()
-        .fold(1.0, |fit, (sum, len)| if sum > len { fit.min(len / sum) } else { fit })
-}
-
-/// Emits `sh` with the corner (`[TL, TR, BR, BL]`) each verb belongs to. A line leads into the next
-/// corner and curves stay in it. An oval, whose corners touch, gets lines without a length.
-fn emit_corners(rect: LayoutRect, sh: &BoxShape, mut emit: impl FnMut(usize, PathVerb)) {
-    let oval = matches!(sh, BoxShape::Circle { .. } | BoxShape::Ellipse { .. });
-    let (mut corner, mut at) = (0, (0.0, 0.0));
-    emit_box_shape(sh, rect.x, rect.y, rect.width, rect.height, 0.0, |verb| {
-        if oval && matches!(verb, PathVerb::CubicTo { .. }) {
-            corner = (corner + 1) % 4;
-            emit(corner, PathVerb::LineTo(at.0, at.1));
-        }
-        match verb {
-            PathVerb::LineTo(..) => corner = (corner + 1) % 4,
-            PathVerb::MoveTo(x, y) | PathVerb::CubicTo { x, y, .. } => at = (x, y),
-            PathVerb::Close => {}
-        }
-        emit(corner, verb);
-    });
-}
-
-/// The inner border edge of a contour made of four round corners. Each corner keeps its curve and
-/// shrinks from `(r, r)` to `(r - wx, r - wy)`.
-struct InnerEdge {
-    /// Outer corner points, and the way from there to the corner of the padding box.
-    corners: [(Point, Point); 4],
-    /// How far each corner reaches along its edges: a continuous one further than its radius.
-    reach: [Point; 4],
-    scale: [Point; 4],
-    /// The border covers the whole box.
-    solid: bool,
-    /// Overlapping inner corners were made smaller, so the edge can leave the outer contour.
-    protrudes: bool,
-}
-
-impl InnerEdge {
-    /// `None` for contours whose corners are not round: polygons, paths, bevels, scoops, notches.
-    fn new(rect: LayoutRect, sh: &BoxShape, b: LayoutRect, [wt, wr, wb, wl]: [f32; 4]) -> Option<Self> {
-        let min = b.width.min(b.height);
-        let radii = match sh {
-            BoxShape::Capsule => [(min * 0.5, min * 0.5); 4],
-            BoxShape::Circle { .. } | BoxShape::Ellipse { .. } => [(b.width * 0.5, b.height * 0.5); 4],
-            BoxShape::Rect { corners } | BoxShape::Inset { corners, .. } => {
-                let radii = corners.map(|c| c.radius.resolve(min).max(0.0));
-                let round = |k: CornerKind| matches!(k.canonical(), CornerKind::Round | CornerKind::Squircle | CornerKind::Smooth(_));
-                if (0..4).any(|i| radii[i] > 0.0 && !round(corners[i].kind)) { return None; }
-                radii.map(|r| (r, r))
-            }
-            _ => return None,
-        };
-        let (x1, y1, iw, ih) = (b.x + b.width, b.y + b.height, b.width - wl - wr, b.height - wt - wb);
-        let corners = [((b.x, b.y), (wl, wt)), ((x1, b.y), (-wr, wt)), ((x1, y1), (-wr, -wb)), ((b.x, y1), (wl, -wb))];
-        let fit = corner_fit(radii, b.width, b.height);
-        let mut scale = from_fn(|i| {
-            let ((rx, ry), (_, (wx, wy))) = (radii[i], corners[i]);
-            if rx <= 0.0 || ry <= 0.0 { return (0.0, 0.0); }
-            let (sx, sy) = (1.0 - wx.abs() / (rx * fit), 1.0 - wy.abs() / (ry * fit));
-            if sx > 0.0 && sy > 0.0 { (sx, sy) } else { (0.0, 0.0) }
-        });
-        let mut reach = radii;
-        emit_corners(rect, sh, |i, verb| {
-            let (((cx, cy), _), (rx, ry)) = (corners[i], radii[i]);
-            if let PathVerb::LineTo(x, y) = verb && rx > 0.0 && ry > 0.0 {
-                let factor = ((x - cx).abs() / rx).max((y - cy).abs() / ry);
-                reach[i] = (rx * factor, ry * factor);
-            }
-        });
-        let fit = corner_fit(from_fn(|i| (reach[i].0 * scale[i].0, reach[i].1 * scale[i].1)), iw, ih);
-        scale = scale.map(|(x, y)| (x * fit, y * fit));
-        let solid = iw <= 0.0 || ih <= 0.0;
-        Some(Self { corners, reach, scale, solid, protrudes: !solid && fit < 0.999 })
-    }
-
-    /// Writes `<path d="…"`, the outer contour and the inner edge for an even-odd fill. Inside a
-    /// clip to the outer contour, which has to antialias it alone, a box around it takes its place.
-    fn write_ring(&self, out: &mut String, rect: LayoutRect, sh: &BoxShape) {
-        out.push_str("<path d=\"");
-        let mut first = true;
-        if self.protrudes {
-            let [((l, t), _), _, ((r, b), _), _] = self.corners;
-            write_rect_subpath(out, l - 1.0, t - 1.0, r + 1.0, b + 1.0, &mut first);
-        } else {
-            write_box_shape_subpath(out, rect, sh, 0.0, &mut first);
-        }
-        if !self.solid {
-            emit_corners(rect, sh, |i, verb| {
-                let ((cx, cy), (wx, wy)) = self.corners[i];
-                let (sx, sy) = self.scale[i];
-                let map = |x: f32, y: f32| (cx + wx + (x - cx) * sx, cy + wy + (y - cy) * sy);
-                let verb = match verb {
-                    PathVerb::MoveTo(x, y) => { let p = map(x, y); PathVerb::MoveTo(p.0, p.1) }
-                    PathVerb::LineTo(x, y) => { let p = map(x, y); PathVerb::LineTo(p.0, p.1) }
-                    PathVerb::CubicTo { .. } if sx == 0.0 => return,
-                    PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y } => {
-                        let ((c1x, c1y), (c2x, c2y), (x, y)) = (map(c1x, c1y), map(c2x, c2y), map(x, y));
-                        PathVerb::CubicTo { c1x, c1y, c2x, c2y, x, y }
-                    }
-                    PathVerb::Close => verb,
-                };
-                write_path_verb(out, verb, &mut first);
-            });
-        }
-        out.push('"');
-    }
-}
+mod stripe;
+use stripe::InnerEdge;
 
 /// A crossing-free chord of the clip. Store normals, so widths can change
 /// without invalidating the geometry or replaying the winding calculation.
@@ -511,35 +401,46 @@ pub(crate) fn paint_box_borders(
     rect: LayoutRect, radius: f32, borders: &ResolvedBoxBorders,
     shape: Option<&BoxShape>, curve: CornerCurve,
 ) {
-    if !rect.is_finite_non_empty() || !borders.has_visible_border() { return; }
+    if !rect.is_finite_non_empty() || (!borders.has_visible_border() && !borders.has_visible_stripe()) { return; }
     let shape = shape.filter(|s| !s.is_none());
-    let (defs, out) = (&mut buffers.defs, &mut buffers.body);
     let sides = &borders.sides;
-    let widths = sides.map(|s| if s.style == BorderStyle::None { 0.0 } else { safe_radius(s.width) });
+    let widths = from_fn(|i| if borders.side_present(i) { safe_radius(sides[i].width) } else { 0.0 });
     let r = safe_radius(radius).min(rect.width * 0.5).min(rect.height * 0.5);
     let sharp = shape.is_none() && r <= 0.01;
     let rounded = rrect_shape(r, curve);
     let sh = shape.unwrap_or(&rounded);
-    let path = buffers.contours.contour(rect, sh, 0.0);
-    let Some(b) = path.bounds().filter(|b| b.is_finite_non_empty()) else { return };
-    let pad = if matches!(sh, BoxShape::Path(_)) { widths.into_iter().fold(0.0, f32::max) * 0.5 } else { 0.0 };
+    let Some(b) = buffers.contours.contour(rect, sh, 0.0).bounds().filter(|b| b.is_finite_non_empty()) else { return };
+    let pad = if matches!(sh, BoxShape::Path(_)) && borders.has_visible_border() {
+        widths.into_iter().fold(0.0, f32::max) * 0.5
+    } else { 0.0 };
     buffers.scopes.filters.include(expanded(super::writer::sanitize_rect(b), pad));
+    if let Some(st) = borders.stripe.filter(|s| s.is_visible()) {
+        stripe::paint_edge_stripe(buffers, rect, r, curve, shape, sh, b, widths, sharp, st);
+    }
+    if !borders.has_visible_border() { return; }
     if borders.is_uniform_border() {
         let (width, color, style) = (widths[0], ColorRgba::from(sides[0].color), sides[0].style);
         if let Some(sh) = shape {
             paint_border_shape_styled(buffers, rect, sh, width, 0.0, color, style, borders.dash);
         } else {
-            paint_border_rrect_styled(out, rect, radius, width, color, curve, style, borders.dash);
+            paint_border_rrect_styled(&mut buffers.body, rect, radius, width, color, curve, style, borders.dash);
         }
         return;
     }
-    let solid = |i: usize| widths[i] > 0.0 && (sides[i].style == BorderStyle::Solid || (sides[i].style == BorderStyle::Double && widths[i] < 1.5));
-    let Some(lead) = (0..4).find(|&i| widths[i] > 0.0) else { return };
-    let one_color = (0..4).all(|i| widths[i] == 0.0 || (solid(i) && sides[i].color == sides[lead].color));
+    if borders.has_any_flat_clipped_side() {
+        stripe::paint_flat_clipped_sides(buffers, rect, r, curve, shape, sh, b, borders, widths, sharp);
+    }
+    let flat = |i: usize| borders.is_flat_clipped_side(i);
+    let ring_widths = from_fn(|i| if flat(i) { 0.0 } else { widths[i] });
+    let Some(lead) = (0..4).find(|&i| ring_widths[i] > 0.0 && sides[i].color.a() > 0) else { return };
+    let solid = |i: usize| ring_widths[i] > 0.0 && (sides[i].style == BorderStyle::Solid || (sides[i].style == BorderStyle::Double && ring_widths[i] < 1.5));
+    let one_color = (0..4).all(|i| ring_widths[i] == 0.0 || (solid(i) && sides[i].color == sides[lead].color));
 
     let (mut groups, mut reach) = (0, None);
     if !sharp {
-        let inner = InnerEdge::new(rect, sh, b, widths);
+        let path = buffers.contours.contour(rect, sh, 0.0);
+        let (defs, out) = (&mut buffers.defs, &mut buffers.body);
+        let inner = InnerEdge::new(rect, sh, b, ring_widths);
         reach = inner.as_ref().map(|edge| edge.reach);
         if inner.as_ref().is_none_or(|edge| edge.protrudes) {
             let outer = if inner.is_some() {
@@ -568,7 +469,7 @@ pub(crate) fn paint_box_borders(
                 groups += 1;
             }
             None => {
-                let ring = intern_pen_mask(defs, &mut buffers.edges, path, b, widths);
+                let ring = intern_pen_mask(defs, &mut buffers.edges, path, b, ring_widths);
                 open_ref_group(out, defs.id_prefix(), "mask", ring);
                 groups += 1;
                 if one_color { write_rrect_element_open(out, expanded(b, 1.0), 0.0, curve); }
@@ -594,7 +495,7 @@ pub(crate) fn paint_box_borders(
     let bleed = 1.0 / widths.into_iter().filter(|&w| w > 0.0).fold(f32::MAX, f32::min).max(0.05);
     for (i, side) in sides.iter().enumerate() {
         let (defs, out) = (&mut buffers.defs, &mut buffers.body);
-        let (width, color) = (widths[i], ColorRgba::from(side.color));
+        let (width, color) = (ring_widths[i], ColorRgba::from(side.color));
         if width == 0.0 || color.a == 0 { continue; }
         if solid(i) {
             // Sides of one color share a path, which leaves no seam between them.

@@ -427,3 +427,121 @@ fn uniform_borders_with_custom_dash_pattern_emit_stroke_box_borders() {
         .expect("resolved box borders in arena");
     assert_eq!(resolved.dash, Some(pat));
 }
+
+#[test]
+fn edge_stripe_and_flat_clip_emit_stroke_box_borders_in_order_with_rtl_and_opt_out() {
+    use nativeview_tables::tables::{BorderCornerJoin, Direction, EdgeStripe, EdgeStripeSide};
+
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let stripe_col = Rgba::rgb(0x25, 0x63, 0xeb);
+    let (borderless_rtl, bordered_stripe, flat_default, follow_curve) = {
+        let mut tx = store.tx();
+        // 1. Borderless RTL node with only `stripe-s-4` + focus ring + text.
+        let n1 = tx.create();
+        tx.edit::<Layout>(n1)
+            .width(Length::points(120.0))
+            .height(Length::points(60.0))
+            .direction(Direction::Rtl);
+        let mut bb1 = BoxBorders::EMPTY;
+        bb1.set_stripe(EdgeStripe::new(EdgeStripeSide::Start, 4.0, stripe_col));
+        bb1.set_ring_width(2.0);
+        bb1.set_ring_color(Rgba::rgb(0x00, 0xaa, 0xff));
+        tx.edit::<Visual>(n1)
+            .background(Rgba::WHITE)
+            .border_radius(12.0)
+            .box_borders(Some(&bb1));
+
+        // 2. Uniform 1px border + `stripe-s-4` (must NOT collapse into StrokeRoundedRect).
+        let n2 = tx.create();
+        tx.edit::<Layout>(n2)
+            .width(Length::points(120.0))
+            .height(Length::points(60.0));
+        let mut bb2 = BoxBorders::EMPTY;
+        bb2.set_stripe(EdgeStripe::new(EdgeStripeSide::Start, 4.0, stripe_col));
+        tx.edit::<Visual>(n2)
+            .background(Rgba::WHITE)
+            .border_radius(12.0)
+            .border_width(1.0)
+            .border_color(Rgba::rgb(0x40, 0x40, 0x40))
+            .box_borders(Some(&bb2));
+
+        // 3. 1-sided solid border under default `FlatClip`.
+        let n3 = tx.create();
+        tx.edit::<Layout>(n3).width(Length::points(80.0)).height(Length::points(60.0));
+        let mut bb3 = BoxBorders::EMPTY;
+        bb3.set_side_width(3, 4.0);
+        bb3.set_side_color(3, stripe_col);
+        tx.edit::<Visual>(n3).border_radius(16.0).box_borders(Some(&bb3));
+
+        // 4. Same 1-sided border with explicit `FollowCurve` opt-out.
+        let n4 = tx.create();
+        tx.edit::<Layout>(n4).width(Length::points(80.0)).height(Length::points(60.0));
+        tx.edit::<Visual>(n4)
+            .border_radius(16.0)
+            .border_corner_join(BorderCornerJoin::FollowCurve)
+            .box_borders(Some(&bb3));
+
+        tx.set_children(NodeId::ROOT, &[n1, n2, n3, n4]);
+        tx.commit_into(&mut changes);
+        (n1, n2, n3, n4)
+    };
+
+    let mut layout = LaidOutScene::new(TaffyStoreLayout::new());
+    layout.set_viewport(VP);
+    layout.commit_frame(&store, &changes);
+    let mut comp = CompositorScene::new();
+    let env = SceneSyncEnv::minimal(&store, &layout, None);
+    comp.sync_commit(
+        &env,
+        SyncCommitParams {
+            changes: &changes,
+            viewport: VP,
+            viewport_dirty: true,
+            layout_ran: true,
+            plugin_dirty_nodes: &[],
+            plugin_base_epoch_changed: false,
+        },
+        None,
+    );
+
+    // 1. Borderless RTL stripe emits StrokeBoxBorders after bg fill, before fg_op_offset & ring.
+    let m1 = comp.chunk_for_node(borderless_rtl).expect("n1 chunk");
+    let ops1 = &comp.arenas().ops[m1.op_start as usize..(m1.op_start as usize + m1.op_len.get() as usize)];
+    let bg_pos = ops1.iter().position(|op| matches!(op, LocalPaintOp::FillRoundedRect { .. })).expect("bg fill");
+    let border_pos = ops1.iter().position(|op| matches!(op, LocalPaintOp::StrokeBoxBorders { .. })).expect("borderless stripe op");
+    let ring_pos = ops1.iter().position(|op| matches!(op, LocalPaintOp::DrawFocusRing { .. })).expect("focus ring");
+    assert!(bg_pos < border_pos, "EdgeStripe must paint AFTER background fill");
+    assert!(border_pos < m1.fg_op_offset as usize, "EdgeStripe/borders must paint BEFORE children");
+    assert!(border_pos < ring_pos, "EdgeStripe/borders must paint BEFORE focus ring");
+    let LocalPaintOp::StrokeBoxBorders { borders_idx, .. } = ops1[border_pos] else { unreachable!() };
+    let r1 = comp.arenas().box_borders_arena[borders_idx as usize].expect("resolved n1");
+    assert!(r1.has_visible_stripe() && !r1.has_visible_border());
+    assert_eq!(r1.stripe.expect("stripe").side, 1, "RTL Start resolves to physical Right (1)");
+
+    // 2. Uniform 1px border + stripe must NOT collapse into StrokeRoundedRect.
+    let m2 = comp.chunk_for_node(bordered_stripe).expect("n2 chunk");
+    let ops2 = &comp.arenas().ops[m2.op_start as usize..(m2.op_start as usize + m2.op_len.get() as usize)];
+    assert!(!ops2.iter().any(|op| matches!(op, LocalPaintOp::StrokeRoundedRect { .. })));
+    let idx2 = ops2.iter().find_map(|op| match *op {
+        LocalPaintOp::StrokeBoxBorders { borders_idx, .. } => Some(borders_idx),
+        _ => None,
+    }).expect("StrokeBoxBorders for uniform border + stripe");
+    let r2 = comp.arenas().box_borders_arena[idx2 as usize].expect("resolved n2");
+    assert!(r2.has_visible_border() && r2.has_visible_stripe() && r2.is_uniform_border());
+    assert_eq!(r2.stripe.expect("stripe").side, 3, "LTR Start resolves to physical Left (3)");
+
+    // 3 & 4. Default FlatClip vs FollowCurve opt-out.
+    for (node, expect_flat) in [(flat_default, true), (follow_curve, false)] {
+        let meta = comp.chunk_for_node(node).expect("chunk");
+        let ops = &comp.arenas().ops[meta.op_start as usize..(meta.op_start as usize + meta.op_len.get() as usize)];
+        let idx = ops.iter().find_map(|op| match *op {
+            LocalPaintOp::StrokeBoxBorders { borders_idx, .. } => Some(borders_idx),
+            _ => None,
+        }).expect("StrokeBoxBorders");
+        let r = comp.arenas().box_borders_arena[idx as usize].expect("resolved");
+        assert_eq!(r.has_any_flat_clipped_side(), expect_flat);
+        assert_eq!(r.follow_curve, !expect_flat);
+    }
+}

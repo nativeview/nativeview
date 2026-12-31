@@ -397,3 +397,218 @@ fn inset_ring_paints_inside_padding_box_past_border_width_with_zero_layout_shift
     assert_eq!(buf.get_rgb(rb.x as u32 + 1, mid_yb), Some((0x25, 0x63, 0xeb)));
     assert_eq!(buf.get_rgb(rb.x as u32 + 2, mid_yb), Some((0x11, 0x18, 0x27)));
 }
+
+#[test]
+fn flat_clip_default_vs_follow_curve_and_inset_shape_zero_corner_horns() {
+    use nativeview_tables::shape::DimCoord;
+    use nativeview_tables::tables::{BorderCornerJoin, CornerCurve};
+
+    register_core_tables();
+    let (red, blue, bg) = (Rgba::rgb(0xef, 0x44, 0x44), Rgba::rgb(0x25, 0x63, 0xeb), Rgba::rgb(0xe6, 0xe6, 0xe6));
+    let is_red = |px: Option<(u8, u8, u8)>| px.is_some_and(|(r, g, b)| r > 180 && g < 90 && b < 90);
+    let is_blue = |px: Option<(u8, u8, u8)>| px.is_some_and(|(r, g, b)| b > 180 && r < 90 && g < 120);
+
+    // 1. Default FlatClip across T/R/B/L + RTL Start/End on Circular r=16, Continuous squircle, & BoxShape::Inset.
+    for (curve, inset_sh) in [(CornerCurve::Circular, false), (CornerCurve::Continuous, false), (CornerCurve::Circular, true)] {
+        for (side_idx, rtl, logical) in [(0, false, false), (1, false, false), (2, false, false), (3, false, false), (3, true, true), (1, true, true)] {
+            let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+            let node = {
+                let mut tx = store.tx();
+                tx.edit::<Layout>(NodeId::ROOT).width(Length::points(120.0)).height(Length::points(80.0))
+                    .padding_left(Length::points(10.0)).padding_top(Length::points(10.0));
+                tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+                let n = tx.create();
+                tx.set_children(NodeId::ROOT, &[n]);
+                tx.edit::<Layout>(n).width(Length::points(100.0)).height(Length::points(60.0))
+                    .direction(if rtl { Direction::Rtl } else { Direction::Ltr });
+                let mut bb = BoxBorders::EMPTY;
+                bb.logical_inline = logical;
+                bb.set_side_width(side_idx, 4.0);
+                bb.set_side_color(side_idx, red);
+                let sh = inset_sh.then(|| BoxShapeRes(BoxShape::inset(DimCoord::px(10.0), DimCoord::px(10.0), DimCoord::px(10.0), DimCoord::px(10.0), 12.0)));
+                tx.edit::<Visual>(n)
+                    .background(bg)
+                    .corner_curve(curve)
+                    .border_radius(if inset_sh { 0.0 } else { 16.0 })
+                    .border_shape(sh.as_ref())
+                    .box_borders(Some(&bb));
+                tx.commit_into(&mut changes);
+                n
+            };
+            let mut skia = new_skia(120.0, 80.0);
+            skia.commit(&store, &changes).expect("commit");
+            let mut buf = PixelBuffer::new(120, 80);
+            skia.rasterize(&mut buf, ColorRgba::WHITE);
+            let r = skia.layout_of(node).expect("rect");
+            let pad = if inset_sh { 10u32 } else { 0u32 };
+            let (x0, y0, w, h) = (r.x as u32 + pad, r.y as u32 + pad, r.width as u32 - 2 * pad, r.height as u32 - 2 * pad);
+            let phys = if logical && rtl { match side_idx { 1 => 3, 3 => 1, _ => side_idx } } else { side_idx };
+            let sample = match phys { 0 => (x0 + w / 2, y0 + 2), 1 => (x0 + w - 2, y0 + h / 2), 2 => (x0 + w / 2, y0 + h - 2), _ => (x0 + 2, y0 + h / 2) };
+            assert!(is_red(buf.get_rgb(sample.0, sample.1)), "flat band missing phys={phys} curve={curve:?} inset={inset_sh}");
+            let horns = (0..h).flat_map(|dy| (0..w).map(move |dx| (dx, dy))).filter(|&(dx, dy)| {
+                let in_strip = match phys { 0 => dy < 4, 1 => dx >= w - 4, 2 => dy >= h - 4, _ => dx < 4 };
+                !in_strip && is_red(buf.get_rgb(x0 + dx, y0 + dy))
+            }).count();
+            assert_eq!(horns, 0, "FlatClip must paint ZERO corner horns (phys={phys}, curve={curve:?}, inset={inset_sh})");
+        }
+    }
+
+    // 2. Opposite-sided FlatClip (top red + bottom blue on r=16) vs FollowCurve opt-out (left red on r=16).
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let (opp, follow) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Row)
+            .width(Length::points(240.0)).height(Length::points(80.0))
+            .padding_left(Length::points(10.0)).padding_top(Length::points(10.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+        let (a, b) = (tx.create(), tx.create());
+        tx.edit::<Layout>(a).width(Length::points(100.0)).height(Length::points(60.0));
+        let mut opp_bb = BoxBorders::EMPTY;
+        opp_bb.set_side_width(0, 4.0); opp_bb.set_side_color(0, red);
+        opp_bb.set_side_width(2, 4.0); opp_bb.set_side_color(2, blue);
+        tx.edit::<Visual>(a).background(bg).border_radius(16.0).box_borders(Some(&opp_bb));
+        tx.edit::<Layout>(b).width(Length::points(100.0)).height(Length::points(60.0)).margin_left(Length::points(20.0));
+        let mut left_bb = BoxBorders::EMPTY;
+        left_bb.set_side_width(3, 4.0); left_bb.set_side_color(3, red);
+        tx.edit::<Visual>(b).background(bg).border_radius(16.0)
+            .border_corner_join(BorderCornerJoin::FollowCurve).box_borders(Some(&left_bb));
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    let mut skia = new_skia(240.0, 80.0);
+    skia.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(240, 80);
+    skia.rasterize(&mut buf, ColorRgba::WHITE);
+    let (ra, rb) = (skia.layout_of(opp).expect("opp"), skia.layout_of(follow).expect("follow"));
+    assert!(is_red(buf.get_rgb(ra.x as u32 + 50, ra.y as u32 + 2)));
+    assert!(is_blue(buf.get_rgb(ra.x as u32 + 50, ra.y as u32 + 58)));
+    assert!((4..56u32).all(|y| (0..100u32).all(|x| {
+        let px = buf.get_rgb(ra.x as u32 + x, ra.y as u32 + y);
+        !is_red(px) && !is_blue(px)
+    })), "opposite FlatClip must have zero horns");
+    assert!(is_red(buf.get_rgb(rb.x as u32 + 6, rb.y as u32 + 5)), "FollowCurve top-left arc missing");
+    assert!(is_red(buf.get_rgb(rb.x as u32 + 6, rb.y as u32 + 54)), "FollowCurve bottom-left arc missing");
+}
+
+#[test]
+fn spinner_recipe_and_transparent_track_render_smooth_curved_top_arc() {
+    register_core_tables();
+    let (blue, gray) = (Rgba::rgb(0x25, 0x63, 0xeb), Rgba::rgb(0x80, 0x80, 0x80));
+    let is_blue = |px: Option<(u8, u8, u8)>| px.is_some_and(|(r, g, b)| b > 180 && r < 90 && g < 130);
+    let is_gray = |px: Option<(u8, u8, u8)>| px.is_some_and(|(r, _, b)| r > 90 && r < 170 && r.abs_diff(b) < 25);
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let (solid_spin, trans_spin, circle_spin) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Row)
+            .width(Length::points(240.0)).height(Length::points(80.0))
+            .padding_left(Length::points(10.0)).padding_top(Length::points(10.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+        let mut top_blue = BoxBorders::EMPTY;
+        top_blue.set_side_color(0, blue);
+        let (a, b, c) = (tx.create(), tx.create(), tx.create());
+        tx.edit::<Layout>(a).width(Length::points(60.0)).height(Length::points(60.0));
+        tx.edit::<Visual>(a).background(Rgba::WHITE).border_radius(9999.0).border_width(2.0).border_color(gray).box_borders(Some(&top_blue));
+        tx.edit::<Layout>(b).width(Length::points(60.0)).height(Length::points(60.0)).margin_left(Length::points(20.0));
+        tx.edit::<Visual>(b).background(Rgba::WHITE).border_radius(9999.0).border_width(2.0).border_color(Rgba::TRANSPARENT).box_borders(Some(&top_blue));
+        tx.edit::<Layout>(c).width(Length::points(60.0)).height(Length::points(60.0)).margin_left(Length::points(20.0));
+        let circle = BoxShapeRes(BoxShape::circle(30.0, 30.0, 30.0));
+        tx.edit::<Visual>(c).background(Rgba::WHITE).border_shape(Some(&circle)).border_width(4.0).border_color(gray).box_borders(Some(&top_blue));
+        tx.set_children(NodeId::ROOT, &[a, b, c]);
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+    let mut skia = new_skia(240.0, 80.0);
+    skia.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(240, 80);
+    skia.rasterize(&mut buf, ColorRgba::WHITE);
+    for (node, mid_r, has_track) in [(solid_spin, 29.0f32, true), (trans_spin, 29.0, false), (circle_spin, 28.0, true)] {
+        let r = skia.layout_of(node).expect("rect");
+        let (cx, cy) = (r.x + 30.0, r.y + 30.0);
+        for deg in (-36..=36).step_by(6) {
+            let rad = (deg as f32).to_radians();
+            let (px, py) = ((cx + mid_r * rad.sin()).floor() as u32, (cy - mid_r * rad.cos()).floor() as u32);
+            assert!(is_blue(buf.get_rgb(px, py)), "spinner curved arc gap at deg={deg} ({px},{py})");
+        }
+        let bot = buf.get_rgb(cx.floor() as u32, (cy + mid_r).floor() as u32);
+        assert!(if has_track { is_gray(bot) } else { bot == Some((255, 255, 255)) }, "spinner track mismatch: {bot:?}");
+    }
+}
+
+#[test]
+fn edge_stripe_bordered_borderless_rtl_and_zero_alloc_steady_state() {
+    use nativeview_tables::shape::DimCoord;
+    use nativeview_tables::tables::{EdgeStripe, EdgeStripeSide};
+
+    register_core_tables();
+    let (blue, border_col, card_bg) = (Rgba::rgb(0x25, 0x63, 0xeb), Rgba::rgb(0x40, 0x40, 0x40), Rgba::rgb(0xf5, 0xf5, 0xf5));
+    let is_blue = |px: Option<(u8, u8, u8)>| px.is_some_and(|(r, g, b)| b > 180 && r < 90 && g < 130);
+    let is_border = |px: Option<(u8, u8, u8)>| px.is_some_and(|(r, _, b)| r > 35 && r < 110 && r.abs_diff(b) < 25);
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let (ltr_card, rtl_card, borderless, inset_card) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Row)
+            .width(Length::points(580.0)).height(Length::points(100.0))
+            .padding_left(Length::points(10.0)).padding_top(Length::points(10.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+        let mut stripe_bb = BoxBorders::EMPTY;
+        stripe_bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Start, 4.0, blue));
+        let mut flat_bb = BoxBorders::EMPTY;
+        flat_bb.set_side_width(3, 4.0);
+        flat_bb.set_side_color(3, blue);
+        let (a, b, c, d, e) = (tx.create(), tx.create(), tx.create(), tx.create(), tx.create());
+        tx.edit::<Layout>(a).width(Length::points(100.0)).height(Length::points(60.0));
+        tx.edit::<Visual>(a).background(card_bg).border_radius(12.0).border_width(1.0).border_color(border_col).box_borders(Some(&stripe_bb));
+        tx.edit::<Layout>(b).width(Length::points(100.0)).height(Length::points(60.0)).margin_left(Length::points(10.0)).direction(Direction::Rtl);
+        tx.edit::<Visual>(b).background(card_bg).border_radius(12.0).border_width(1.0).border_color(border_col).box_borders(Some(&stripe_bb));
+        tx.edit::<Layout>(c).width(Length::points(100.0)).height(Length::points(60.0)).margin_left(Length::points(10.0));
+        tx.edit::<Visual>(c).background(card_bg).border_radius(12.0).box_borders(Some(&stripe_bb));
+        tx.edit::<Layout>(d).width(Length::points(100.0)).height(Length::points(80.0)).margin_left(Length::points(10.0));
+        let inset_sh = BoxShapeRes(BoxShape::inset(DimCoord::px(10.0), DimCoord::px(10.0), DimCoord::px(10.0), DimCoord::px(10.0), 12.0));
+        tx.edit::<Visual>(d).background(card_bg).border_shape(Some(&inset_sh)).border_width(2.0).border_color(border_col).box_borders(Some(&stripe_bb));
+        tx.edit::<Layout>(e).width(Length::points(100.0)).height(Length::points(60.0)).margin_left(Length::points(10.0));
+        tx.edit::<Visual>(e).background(card_bg).border_radius(16.0).box_borders(Some(&flat_bb));
+        tx.set_children(NodeId::ROOT, &[a, b, c, d, e]);
+        tx.commit_into(&mut changes);
+        (a, b, c, d)
+    };
+    let mut skia = new_skia(580.0, 100.0);
+    skia.commit(&store, &changes).expect("commit");
+    let mut buf = PixelBuffer::new(580, 100);
+    skia.rasterize(&mut buf, ColorRgba::WHITE);
+
+    let (ra, rb, rc, rd) = (
+        skia.layout_of(ltr_card).expect("ra"), skia.layout_of(rtl_card).expect("rb"),
+        skia.layout_of(borderless).expect("rc"), skia.layout_of(inset_card).expect("rd"),
+    );
+    assert!(is_border(buf.get_rgb(ra.x as u32, ra.y as u32 + 30)), "LTR 1px outer border intact");
+    assert!(is_blue(buf.get_rgb(ra.x as u32 + 2, ra.y as u32 + 30)), "LTR 4px stripe painted");
+    assert!(is_blue(buf.get_rgb(ra.x as u32 + 4, ra.y as u32 + 4)), "LTR stripe tucks inside inner r=11 corner");
+    assert_eq!(buf.get_rgb(ra.x as u32 + 6, ra.y as u32 + 30), Some((0xf5, 0xf5, 0xf5)), "LTR interior clean");
+    assert!(!is_blue(buf.get_rgb(ra.x as u32 + 4, ra.y as u32 + 3)), "LTR zero bleed into 1px outer corner border");
+    assert!(!is_blue(buf.get_rgb(ra.x as u32 + 3, ra.y as u32 + 4)), "LTR zero bleed into left outer corner border");
+    assert!(!is_blue(buf.get_rgb(ra.x as u32 + 8, ra.y as u32 + 3)), "LTR zero corner horn past stripe");
+
+    assert!(is_border(buf.get_rgb(rb.x as u32 + 99, rb.y as u32 + 30)), "RTL 1px outer right border intact");
+    assert!(is_blue(buf.get_rgb(rb.x as u32 + 96, rb.y as u32 + 30)), "RTL 4px right stripe painted");
+    assert_eq!(buf.get_rgb(rb.x as u32 + 3, rb.y as u32 + 30), Some((0xf5, 0xf5, 0xf5)), "RTL left unstriped");
+
+    assert_eq!(buf.get_rgb(rc.x as u32, rc.y as u32), Some((255, 255, 255)), "borderless outer corner clipped");
+    assert!(is_blue(buf.get_rgb(rc.x as u32 + 1, rc.y as u32 + 30)), "borderless flush stripe painted");
+    assert_eq!(buf.get_rgb(rc.x as u32 + 5, rc.y as u32 + 30), Some((0xf5, 0xf5, 0xf5)), "borderless interior clean");
+
+    assert_eq!(buf.get_rgb(rd.x as u32 + 4, rd.y as u32 + 40), Some((255, 255, 255)), "outside inset margin white");
+    assert!(is_border(buf.get_rgb(rd.x as u32 + 10, rd.y as u32 + 40)), "inset 2px border intact");
+    assert!(is_blue(buf.get_rgb(rd.x as u32 + 13, rd.y as u32 + 40)), "inset stripe flush inside border");
+
+    // Warm steady-state zero-Rust-alloc guard across all 5 cards (bordered/borderless/inset stripe + FlatClip).
+    let mut surface = nativeview_backend_skia::CpuSkiaSurface::new(580, 100).expect("cpu skia surface");
+    let (scene, _) = skia.scene_paint_parts();
+    surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::WHITE, None).expect("warm render");
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..8 {
+            surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::WHITE, None).expect("steady render");
+        }
+    });
+    assert_eq!(allocs, 0, "steady-state draw_box_borders with FlatClip + EdgeStripe must incur 0 Rust allocs");
+}

@@ -146,7 +146,7 @@ const CIRCLE: &str = "m423.45 26.58c151.01 68.18 218.15 245.87 149.97 396.87\
 const BOTTOM: [f32; 4] = [1., 1., 24., 1.];
 
 fn at_x(size: f32, x: f32, shape: BoxShape, widths: [f32; 4]) -> Case {
-    Case { scroll: (x - PAD as f32, 0.), ..Case::shape(size, size, shape, widths) }
+    Case { scroll: (x - PAD as f32, 0.), ..Case::shape(size, size, shape, widths).follow_curve() }
 }
 
 fn lobes() -> [[Shot; 2]; 3] {
