@@ -20,6 +20,37 @@ pub enum OverlayMotionPhase {
     Exiting,
 }
 
+/// Controls how [`OverlayMotionConfig`] resolves size- and distance-aware adaptive durations.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum AdaptiveDurationMode {
+    /// Inherits the nearest enclosing [`super::provide_overlay_motion_adaptive`] ambient spec
+    /// (default for [`OverlayMotionConfig::STANDARD`] and [`OverlayMotionConfig::TOOLTIP`]);
+    /// uses fixed `enter_ms` / `exit_ms` when no ambient spec is provided.
+    #[default]
+    Inherit,
+    /// Explicitly pins this overlay to its fixed `enter_ms` / `exit_ms`, ignoring any ambient
+    /// [`super::provide_overlay_motion_adaptive`] provider.
+    Fixed,
+    /// Explicitly applies `spec`, overriding any ambient [`super::provide_overlay_motion_adaptive`]
+    /// provider.
+    Spec(AdaptiveDurationSpec),
+}
+
+impl AdaptiveDurationMode {
+    /// Resolves the effective [`AdaptiveDurationSpec`] given an optional `ambient` spec.
+    #[inline]
+    pub const fn resolve(
+        self,
+        ambient: Option<AdaptiveDurationSpec>,
+    ) -> Option<AdaptiveDurationSpec> {
+        match self {
+            Self::Inherit => ambient,
+            Self::Fixed => None,
+            Self::Spec(spec) => Some(spec),
+        }
+    }
+}
+
 /// Tuning parameters for [`super::OverlayMotionState`] enter/exit transitions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OverlayMotionConfig {
@@ -33,9 +64,9 @@ pub struct OverlayMotionConfig {
     pub offset_px: f32,
     /// Burst window in ms: repeated transitions inside this window shorten or skip motion.
     pub rapid_window_ms: f64,
-    /// Optional size- and distance-aware adaptive duration specification (`None` = fixed `enter_ms`
-    /// / `exit_ms`, or inherits [`super::provide_overlay_motion_adaptive`] in reactive hooks).
-    pub adaptive: Option<AdaptiveDurationSpec>,
+    /// Controls whether this overlay inherits ambient adaptive durations, pins to fixed
+    /// `enter_ms` / `exit_ms`, or uses an explicit [`AdaptiveDurationSpec`].
+    pub adaptive: AdaptiveDurationMode,
 }
 
 impl Default for OverlayMotionConfig {
@@ -53,7 +84,7 @@ impl OverlayMotionConfig {
         initial_scale: 0.96,
         offset_px: 4.0,
         rapid_window_ms: 260.0,
-        adaptive: None,
+        adaptive: AdaptiveDurationMode::Inherit,
     };
 
     /// Snappier tooltip motion (`120ms` enter, `90ms` exit, `0.97` scale, `3px` offset).
@@ -63,7 +94,7 @@ impl OverlayMotionConfig {
         initial_scale: 0.97,
         offset_px: 3.0,
         rapid_window_ms: 260.0,
-        adaptive: None,
+        adaptive: AdaptiveDurationMode::Inherit,
     };
 
     /// Standard overlay motion with size- and distance-aware adaptive durations
@@ -74,18 +105,36 @@ impl OverlayMotionConfig {
     /// ([`AdaptiveDurationSpec::OVERLAY`]).
     pub const ADAPTIVE_TOOLTIP: Self = Self::TOOLTIP.with_adaptive(AdaptiveDurationSpec::OVERLAY);
 
-    /// Opts into size- and distance-aware adaptive durations with `spec`.
+    /// Opts into size- and distance-aware adaptive durations with `spec`, overriding any ambient
+    /// provider.
     #[inline]
     pub const fn with_adaptive(mut self, spec: AdaptiveDurationSpec) -> Self {
-        self.adaptive = Some(spec);
+        self.adaptive = AdaptiveDurationMode::Spec(spec);
         self
     }
 
-    /// Clears any per-config adaptive duration specification.
+    /// Explicitly pins this overlay to fixed `enter_ms` / `exit_ms`, overriding any ambient
+    /// [`super::provide_overlay_motion_adaptive`] provider.
     #[inline]
     pub const fn without_adaptive(mut self) -> Self {
-        self.adaptive = None;
+        self.adaptive = AdaptiveDurationMode::Fixed;
         self
+    }
+
+    /// Restores ambient inheritance (`AdaptiveDurationMode::Inherit`).
+    #[inline]
+    pub const fn inherit_adaptive(mut self) -> Self {
+        self.adaptive = AdaptiveDurationMode::Inherit;
+        self
+    }
+
+    /// Resolves the effective [`AdaptiveDurationSpec`] against an optional `ambient` spec.
+    #[inline]
+    pub const fn adaptive_spec(
+        self,
+        ambient: Option<AdaptiveDurationSpec>,
+    ) -> Option<AdaptiveDurationSpec> {
+        self.adaptive.resolve(ambient)
     }
 }
 

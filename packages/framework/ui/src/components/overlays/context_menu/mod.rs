@@ -23,7 +23,7 @@ use self::spec::StableActionIds;
 use crate::components::interactive::use_instance_id;
 use crate::parts::{
     MenuItem, MenuItemKind, OverlayMotionConfig, menu_item_kind_mod, render_menu_heading,
-    render_menu_item_body_reactive, render_menu_separator,
+    render_menu_item_body_reactive, render_menu_separator, resolve_visit_surface,
 };
 use crate::positioning::{Placement, PositionOptions, Size, Viewport};
 use crate::recipes::{
@@ -219,6 +219,7 @@ pub fn ContextMenu(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: ContextMenuSlots,
@@ -256,6 +257,10 @@ pub fn ContextMenu(
     };
 
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let resolved_visit = resolve_visit_surface(
+        untrack(|| visit_surface.get()),
+        tid_init.clone().map(Cow::Owned),
+    );
     let base_id = use_instance_id("nv-context-menu", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let menu_id = format!("{base_id}-menu");
@@ -315,7 +320,7 @@ pub fn ContextMenu(
         .viewport(OptProp::Derived(Box::new(move || viewport.get())))
         .position_options(pos_opts)
         .motion_config(motion_config)
-        .visit_surface(base_id.clone())
+        .visit_surface(resolved_visit.unwrap_or(Cow::Borrowed("")))
         .class(Prop::Derived(Box::new(move || {
             resolve_cm(false, false, false)
                 .content

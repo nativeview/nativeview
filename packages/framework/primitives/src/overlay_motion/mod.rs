@@ -23,11 +23,11 @@ pub use adaptive::{
     AdaptiveDurationSpec, MemoryVisitStore, MotionPreference, OverlayDurations, OverlayGeometry,
     VisitCounterStore, VisitDecay, VisitDecayContext, VisitDecayPolicy, VisitDecaySpec,
     provide_overlay_motion_adaptive, provide_overlay_motion_fixed, provide_visit_decay,
-    resolve_overlay_durations, use_overlay_motion_adaptive, use_visit_decay,
+    resolve_overlay_durations, resolve_visit_surface, use_overlay_motion_adaptive, use_visit_decay,
 };
 pub use frame::{
-    OverlayMotionConfig, OverlayMotionFrame, OverlayMotionPhase, overlay_entry_offset,
-    overlay_transform_origin, resolve_physical_placement,
+    AdaptiveDurationMode, OverlayMotionConfig, OverlayMotionFrame, OverlayMotionPhase,
+    overlay_entry_offset, overlay_transform_origin, resolve_physical_placement,
 };
 pub use hook::{
     OverlayMotionHandle, OverlayMotionOptions, OverlayPlacementContext, provide_overlay_placement,
@@ -88,7 +88,7 @@ impl OverlayMotionState {
             config,
             progress: p,
             target: p,
-            duration_ms: config.enter_ms,
+            duration_ms: 0.0,
             resolved_enter_ms: config.enter_ms,
             resolved_exit_ms: config.exit_ms,
             last_size: (0.0, 0.0),
@@ -135,21 +135,22 @@ impl OverlayMotionState {
     #[inline]
     pub fn set_reduced_motion(&mut self, reduced: bool) {
         self.reduced_motion = reduced;
-        if reduced
-            && matches!(
+        if reduced {
+            self.resolved_enter_ms = 0.0;
+            self.resolved_exit_ms = 0.0;
+            if matches!(
                 self.phase,
                 OverlayMotionPhase::Entering | OverlayMotionPhase::Exiting
-            )
-        {
-            self.progress = self.target;
-            self.morph_active = false;
-            self.morph_from = (0.0, 0.0);
-            self.offset_blend = OffsetBlend::None;
-            self.phase = if self.target >= 0.5 {
-                OverlayMotionPhase::Open
+            ) {
+                let settled = if self.target >= 0.5 {
+                    OverlayMotionPhase::Open
+                } else {
+                    OverlayMotionPhase::Closed
+                };
+                self.snap_to(self.target, settled, 0.0);
             } else {
-                OverlayMotionPhase::Closed
-            };
+                self.duration_ms = 0.0;
+            }
         }
     }
 
@@ -242,10 +243,12 @@ impl OverlayMotionState {
         } else {
             geometry
         };
-        let effective_config = match (self.config.adaptive, adaptive_override) {
-            (Some(_), _) => self.config,
-            (None, Some(spec)) => self.config.with_adaptive(spec),
-            (None, None) => self.config,
+        let effective_config = match self.config.adaptive {
+            AdaptiveDurationMode::Spec(_) | AdaptiveDurationMode::Fixed => self.config,
+            AdaptiveDurationMode::Inherit => match adaptive_override {
+                Some(spec) => self.config.with_adaptive(spec),
+                None => self.config,
+            },
         };
         let next_target = if open { 1.0 } else { 0.0 };
         if (self.target - next_target).abs() < 1e-4
@@ -254,6 +257,37 @@ impl OverlayMotionState {
         {
             return false;
         }
+        let active_morph = (open && instant).then_some(morph_delta).flatten();
+        let (enter_ms, exit_ms) = resolve_overlay_durations(
+            &effective_config,
+            effective_geometry,
+            active_morph,
+            visit,
+            self.reduced_motion,
+        );
+        self.resolved_enter_ms = enter_ms;
+        self.resolved_exit_ms = exit_ms;
+        let target_base_ms = if open { enter_ms } else { exit_ms };
+
+        // Same-direction in-flight call (e.g. reactive `motion_config` or trait update while
+        // already `Entering` / `Exiting`): snap only on hard skip conditions; otherwise preserve
+        // `burst_count`, `progress`, `morph_active`, `offset_blend`, and `exit_elapsed`.
+        if (self.target - next_target).abs() < 1e-4
+            && ((open && self.phase == OverlayMotionPhase::Entering)
+                || (!open && self.phase == OverlayMotionPhase::Exiting))
+        {
+            if !animate || self.reduced_motion || target_base_ms <= 0.0 {
+                let phase = if open {
+                    OverlayMotionPhase::Open
+                } else {
+                    OverlayMotionPhase::Closed
+                };
+                self.snap_to(next_target, phase, 0.0);
+                return false;
+            }
+            return true;
+        }
+
         let within_burst = self.last_toggle_ms.is_some_and(|prev| {
             let dt = now_ms - prev;
             dt.is_finite() && dt >= 0.0 && dt <= effective_config.rapid_window_ms
@@ -268,30 +302,14 @@ impl OverlayMotionState {
         }
         self.target = next_target;
 
-        let (enter_ms, exit_ms) = resolve_overlay_durations(
-            &effective_config,
-            effective_geometry,
-            morph_delta,
-            visit,
-            self.reduced_motion,
-        );
-        self.resolved_enter_ms = enter_ms;
-        self.resolved_exit_ms = exit_ms;
-        let target_base_ms = if open { enter_ms } else { exit_ms };
-
         // Hard skip conditions (reduced motion, non-animated host, visit 0 ms cutoff, or burst >= 4).
         if !animate || self.reduced_motion || self.burst_count >= 4 || target_base_ms <= 0.0 {
-            let dur = if self.reduced_motion || self.burst_count >= 4 || target_base_ms <= 0.0 {
-                0.0
-            } else {
-                burst_scaled_duration(target_base_ms, self.burst_count)
-            };
             let phase = if open {
                 OverlayMotionPhase::Open
             } else {
                 OverlayMotionPhase::Closed
             };
-            self.snap_to(next_target, phase, dur);
+            self.snap_to(next_target, phase, 0.0);
             return false;
         }
 
@@ -382,6 +400,10 @@ impl OverlayMotionState {
                         self.reduced_motion,
                         self.burst_count,
                     );
+                    if resume_ms <= 0.0 {
+                        self.snap_to(1.0, OverlayMotionPhase::Open, 0.0);
+                        return false;
+                    }
                     self.morph_active = true;
                     self.morph_from = (ox0, oy0);
                     self.offset_blend = OffsetBlend::None;

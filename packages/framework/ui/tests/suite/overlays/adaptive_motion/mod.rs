@@ -1,6 +1,9 @@
-//! Integration, zero-allocation, and live Skia visual tests for Wave 12E-2 — size- and
-//! distance-aware adaptive durations and `VisitDecayContext` wired across `Popover`,
-//! `DropdownMenu`, `HoverCard`, `Tooltip`, and `ContextMenu`.
+//! Integration, zero-allocation, and regression tests for Wave 12E-2 — size- and
+//! distance-aware adaptive durations (`AdaptiveDurationMode`) and `VisitDecayContext` wired
+//! across `Popover`, `DropdownMenu`, `HoverCard`, `Tooltip`, `ContextMenu`, and `CollectionView`.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod skia_and_collections;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -10,7 +13,7 @@ use nativeview_backend_headless::HeadlessBackend;
 use nativeview_interop::traits::{
     HostToolkit, ReactiveTraitStore, ReducedMotion, TraitOverrides, TraitStore,
 };
-use nativeview_reactive::{CopyProp, Signal};
+use nativeview_reactive::{CopyProp, LocalSignal, Signal};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{Transform, Visual};
@@ -172,87 +175,54 @@ fn all_overlay_components_wire_ambient_adaptive_durations_and_visit_decay_end_to
         ("adapt-tip", "adapt-tip-bubble"),
         ("adapt-cm", "adapt-cm-menu"),
     ] {
-        assert_eq!(store.load(surface_key), Some(1), "visit 1 must be recorded for {surface_key}");
-        let node = surface
-            .store()
-            .find_by_test_id(content_tid)
-            .unwrap_or_else(|| panic!("expected mounted overlay {content_tid}"));
-        let vis = surface.store().try_row::<Visual>(node).unwrap();
-        let tr = surface.store().try_row::<Transform>(node).unwrap();
-        assert!(
-            vis.opacity() < 0.05 && tr.scale_x() < 0.99,
-            "{content_tid} visit 1 under Skia must start entering animation, got opacity={} scale={}",
-            vis.opacity(),
-            tr.scale_x()
-        );
-    }
-
-    // Close Visit 1 cleanly (snapped via ReducedMotion for synchronous unmount in test).
-    surface.run_in_runtime(|| {
-        traits.set::<ReducedMotion>(true);
-        pop_open.set(false);
-        dd_open.set(false);
-        hc_open.set(false);
-        tip_open.set(false);
-    });
-    close_cm(&mut surface, &mut headless, &mut frame, &mut ts);
-    surface.run_in_runtime(|| traits.set::<ReducedMotion>(false));
-
-    // Visit 2: still within drop_after_visits = 2.
-    surface.run_in_runtime(|| {
-        pop_open.set(true);
-        dd_open.set(true);
-        hc_open.set(true);
-        tip_open.set(true);
-    });
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
-    open_cm(&mut surface, &mut headless, &mut frame, &mut ts);
-    for id in ["adapt-pop", "adapt-dd", "adapt-hc", "adapt-tip", "adapt-cm"] {
-        assert_eq!(store.load(id), Some(2));
-    }
-
-    surface.run_in_runtime(|| {
-        traits.set::<ReducedMotion>(true);
-        pop_open.set(false);
-        dd_open.set(false);
-        hc_open.set(false);
-        tip_open.set(false);
-    });
-    close_cm(&mut surface, &mut headless, &mut frame, &mut ts);
-    surface.run_in_runtime(|| traits.set::<ReducedMotion>(false));
-
-    // Visit 3 (> drop_after_visits = 2): MUST snap open immediately (opacity == 1.0, scale == 1.0)
-    // across ALL 5 overlays while HostToolkit::Skia and ReducedMotion == false!
-    surface.run_in_runtime(|| {
-        pop_open.set(true);
-        dd_open.set(true);
-        hc_open.set(true);
-        tip_open.set(true);
-    });
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut headless).unwrap();
-    open_cm(&mut surface, &mut headless, &mut frame, &mut ts);
-
-    for (surface_key, content_tid) in [
-        ("adapt-pop", "adapt-pop-content"),
-        ("adapt-dd", "adapt-dd-menu"),
-        ("adapt-hc", "adapt-hc-content"),
-        ("adapt-tip", "adapt-tip-bubble"),
-        ("adapt-cm", "adapt-cm-menu"),
-    ] {
-        assert_eq!(store.load(surface_key), Some(3));
+        assert_eq!(store.load(surface_key), Some(1));
         let node = surface.store().find_by_test_id(content_tid).unwrap();
         let vis = surface.store().try_row::<Visual>(node).unwrap();
         let tr = surface.store().try_row::<Transform>(node).unwrap();
-        assert_eq!(
-            (vis.opacity(), tr.scale_x(), tr.translate_x(), tr.translate_y()),
-            (1.0, 1.0, 0.0, 0.0),
-            "{content_tid} past drop_after_visits must snap instantaneously with zero min_ms revival"
-        );
+        assert!(vis.opacity() < 0.05 && tr.scale_x() < 0.99);
     }
 
-    // Closing past drop_after_visits must ALSO unmount immediately on frame 1!
+    // Close Visit 1 cleanly via ReducedMotion snap, then open Visit 2 and Visit 3 (> drop_after_visits = 2).
+    for expected_visit in [2u32, 3u32] {
+        surface.run_in_runtime(|| {
+            traits.set::<ReducedMotion>(true);
+            pop_open.set(false);
+            dd_open.set(false);
+            hc_open.set(false);
+            tip_open.set(false);
+        });
+        close_cm(&mut surface, &mut headless, &mut frame, &mut ts);
+        surface.run_in_runtime(|| traits.set::<ReducedMotion>(false));
+
+        surface.run_in_runtime(|| {
+            pop_open.set(true);
+            dd_open.set(true);
+            hc_open.set(true);
+            tip_open.set(true);
+        });
+        frame += 1;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        open_cm(&mut surface, &mut headless, &mut frame, &mut ts);
+        for id in ["adapt-pop", "adapt-dd", "adapt-hc", "adapt-tip", "adapt-cm"] {
+            assert_eq!(store.load(id), Some(expected_visit));
+        }
+    }
+
+    // Visit 3 (> drop_after_visits = 2): ALL 5 overlays snap instantaneously to opacity 1.0, scale 1.0!
+    for content_tid in [
+        "adapt-pop-content",
+        "adapt-dd-menu",
+        "adapt-hc-content",
+        "adapt-tip-bubble",
+        "adapt-cm-menu",
+    ] {
+        let node = surface.store().find_by_test_id(content_tid).unwrap();
+        let vis = surface.store().try_row::<Visual>(node).unwrap();
+        let tr = surface.store().try_row::<Transform>(node).unwrap();
+        assert_eq!((vis.opacity(), tr.scale_x(), tr.translate_x(), tr.translate_y()), (1.0, 1.0, 0.0, 0.0));
+    }
+
+    // Closing past drop_after_visits unmounts ALL 5 immediately on frame 1!
     surface.run_in_runtime(|| {
         pop_open.set(false);
         dd_open.set(false);
@@ -267,28 +237,38 @@ fn all_overlay_components_wire_ambient_adaptive_durations_and_visit_decay_end_to
         "adapt-tip-bubble",
         "adapt-cm-menu",
     ] {
-        assert!(
-            surface.store().find_by_test_id(content_tid).is_none(),
-            "{content_tid} past drop_after_visits must unmount immediately on close"
-        );
+        assert!(surface.store().find_by_test_id(content_tid).is_none());
     }
 }
 
 #[test]
-fn per_overlay_motion_config_prop_overrides_ambient_and_hook_reports_distinct_sizes() {
+fn per_overlay_motion_config_with_adaptive_and_without_adaptive_override_ambient() {
+    let zero_spec = AdaptiveDurationSpec {
+        min_ms: 0,
+        max_ms: 0,
+        ..AdaptiveDurationSpec::OVERLAY
+    };
     let custom_spec = AdaptiveDurationSpec {
         min_ms: 140,
         max_ms: 340,
         ..AdaptiveDurationSpec::OVERLAY
     };
+    let fixed_instant = OverlayMotionConfig {
+        enter_ms: 0.0,
+        exit_ms: 0.0,
+        ..OverlayMotionConfig::STANDARD.without_adaptive()
+    };
+
     let open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
     let tip_slot: Rc<Cell<Option<OverlayMotionHandle>>> = Rc::new(Cell::new(None));
     let pop_slot: Rc<Cell<Option<OverlayMotionHandle>>> = Rc::new(Cell::new(None));
+    let fixed_slot: Rc<Cell<Option<OverlayMotionHandle>>> = Rc::new(Cell::new(None));
     let custom_slot: Rc<Cell<Option<OverlayMotionHandle>>> = Rc::new(Cell::new(None));
-    let (oc, tc, pc, cc) = (
+    let (oc, tc, pc, fc, cc) = (
         Rc::clone(&open_slot),
         Rc::clone(&tip_slot),
         Rc::clone(&pop_slot),
+        Rc::clone(&fixed_slot),
         Rc::clone(&custom_slot),
     );
     let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
@@ -296,36 +276,49 @@ fn per_overlay_motion_config_prop_overrides_ambient_and_hook_reports_distinct_si
         let open = Signal::new(false);
         oc.set(Some(open));
         let open_prop = CopyProp::from_derived(move || open.get());
-        let tip = use_overlay_motion_with(
+        tc.set(Some(use_overlay_motion_with(
             open_prop,
             OverlayMotionOptions::new(OverlayMotionConfig::TOOLTIP)
                 .geometry(|| Some(OverlayGeometry::from_size(80.0, 28.0))),
-        );
-        let pop = use_overlay_motion_with(
+        )));
+        pc.set(Some(use_overlay_motion_with(
             open_prop,
             OverlayMotionOptions::new(OverlayMotionConfig::STANDARD)
                 .geometry(|| Some(OverlayGeometry::from_size(460.0, 360.0).with_travel(0.0, 80.0))),
-        );
-        let custom = use_overlay_motion_with(
+        )));
+        fc.set(Some(use_overlay_motion_with(
+            open_prop,
+            OverlayMotionOptions::new(OverlayMotionConfig::STANDARD.without_adaptive())
+                .geometry(|| Some(OverlayGeometry::from_size(600.0, 500.0).with_travel(300.0, 0.0))),
+        )));
+        cc.set(Some(use_overlay_motion_with(
             open_prop,
             OverlayMotionOptions::new(OverlayMotionConfig::STANDARD.with_adaptive(custom_spec))
                 .geometry(|| Some(OverlayGeometry::from_size(600.0, 500.0).with_travel(300.0, 0.0))),
-        );
-        tc.set(Some(tip));
-        pc.set(Some(pop));
-        cc.set(Some(custom));
+        )));
         TraitScope::new(
             TraitOverrides::new()
-                .with::<HostToolkit>(HostToolkit::Headless)
+                .with::<HostToolkit>(HostToolkit::Skia)
                 .with::<ReducedMotion>(false),
             view! {
                 ThemeProvider(theme: Theme::LIGHT) {
                     Popover(
                         open: open,
-                        trigger_label: "Custom",
-                        motion_config: OverlayMotionConfig::STANDARD.with_adaptive(custom_spec),
+                        trigger_label: "Inherit",
+                        test_id: "inherit-pop",
+                    ) { Text("Inherits OVERLAY (120..300ms)") }
+                    Popover(
+                        open: open,
+                        trigger_label: "Fixed Instant",
+                        motion_config: fixed_instant,
+                        test_id: "fixed-pop",
+                    ) { Text("Pins Fixed 0ms despite ambient OVERLAY") }
+                    Popover(
+                        open: open,
+                        trigger_label: "Custom Spec",
+                        motion_config: OverlayMotionConfig::STANDARD.with_adaptive(zero_spec),
                         test_id: "custom-pop",
-                    ) { Text("Body") }
+                    ) { Text("Overrides ambient OVERLAY with 0ms spec") }
                 }
             },
         )
@@ -336,13 +329,136 @@ fn per_overlay_motion_config_prop_overrides_ambient_and_hook_reports_distinct_si
     surface.run_in_runtime(|| open.set(true));
     surface.commit_to(FrameId(2), &mut headless).unwrap();
 
+    // Hook duration checks: Inherit scales by size, Fixed pins to 150/110, Spec overrides to 340.
     let (tip_enter, tip_exit) = surface.run_in_runtime(|| tip_slot.get().unwrap().resolved_durations());
     let (pop_enter, pop_exit) = surface.run_in_runtime(|| pop_slot.get().unwrap().resolved_durations());
+    let fixed_durs = surface.run_in_runtime(|| fixed_slot.get().unwrap().resolved_durations());
     let (custom_enter, _) = surface.run_in_runtime(|| custom_slot.get().unwrap().resolved_durations());
-
     assert!(tip_enter >= 120.0 && tip_enter < pop_enter && pop_enter <= 300.0);
     assert!(tip_exit <= pop_exit && pop_exit < pop_enter);
-    assert_eq!(custom_enter, 340.0, "per-config adaptive spec must override ambient spec");
+    assert_eq!(fixed_durs, (150.0, 110.0), "without_adaptive() must ignore ambient OVERLAY");
+    assert_eq!(custom_enter, 340.0, "with_adaptive() must override ambient OVERLAY");
+
+    // Real Popover component checks under HostToolkit::Skia:
+    // - inherit-pop enters animated (opacity < 0.05) via ambient OVERLAY.
+    // - fixed-pop (`without_adaptive()` + 0ms) snaps to opacity 1.0 (proving Fixed overrides ambient!).
+    // - custom-pop (`with_adaptive(zero_spec)`) snaps to opacity 1.0 (proving per-component prop!).
+    let inherit_vis = surface
+        .store()
+        .try_row::<Visual>(surface.store().find_by_test_id("inherit-pop-content").unwrap())
+        .unwrap();
+    let fixed_vis = surface
+        .store()
+        .try_row::<Visual>(surface.store().find_by_test_id("fixed-pop-content").unwrap())
+        .unwrap();
+    let custom_vis = surface
+        .store()
+        .try_row::<Visual>(surface.store().find_by_test_id("custom-pop-content").unwrap())
+        .unwrap();
+    assert!(inherit_vis.opacity() < 0.05, "ambient Inherit popover must enter animated");
+    assert_eq!(fixed_vis.opacity(), 1.0, "without_adaptive() Popover must ignore ambient OVERLAY");
+    assert_eq!(custom_vis.opacity(), 1.0, "with_adaptive(zero_spec) Popover must override ambient");
+}
+
+#[test]
+fn anonymous_overlays_never_pollute_visit_store_and_visit_surface_prop_overrides_test_id() {
+    #[derive(Clone, Default)]
+    struct TrackingStore {
+        keys: Rc<RefCell<Vec<String>>>,
+        inner: MemoryVisitStore,
+    }
+    impl VisitCounterStore for TrackingStore {
+        fn load(&self, surface: &str) -> Option<u32> {
+            self.inner.load(surface)
+        }
+        fn save(&self, surface: &str, count: u32) -> bool {
+            self.keys.borrow_mut().push(surface.to_owned());
+            self.inner.save(surface, count)
+        }
+    }
+
+    let tracker = TrackingStore::default();
+    let open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let items_slot: Rc<Cell<Option<LocalSignal<Vec<MenuItem>>>>> = Rc::new(Cell::new(None));
+    let (oc, ic) = (Rc::clone(&open_slot), Rc::clone(&items_slot));
+    let tracker_in = tracker.clone();
+
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        provide_overlay_motion_adaptive(AdaptiveDurationSpec::OVERLAY);
+        provide_visit_decay(VisitDecayContext::new(tracker_in.clone(), VisitDecayPolicy::new(1, 5)));
+        let open = Signal::new(false);
+        let async_items = LocalSignal::new(Vec::<MenuItem>::new());
+        oc.set(Some(open));
+        ic.set(Some(async_items));
+
+        view! {
+            ThemeProvider(theme: Theme::LIGHT) {
+                // Anonymous overlays (no test_id, no visit_surface) -> MUST record ZERO keys!
+                Popover(open: open, trigger_label: "Anon Pop") { Text("Anon") }
+                DropdownMenu(open: open, trigger_label: "Anon DD", items: move || async_items.get())
+                HoverCard(trigger: AnyView::new(Text("Anon HC")), open: open) { Text("Anon") }
+                Tooltip(content: "Anon Tip", open: open) { Text("Anon") }
+                ContextMenu(items: vec![MenuItem::new("a", "A")], presentation: PresentationPolicy::CUSTOM) {
+                    Text("Anon CM")
+                }
+                // Explicit visit_surface overrides test_id; empty visit_surface disables tracking!
+                Popover(open: open, trigger_label: "Named", test_id: "pop-tid", visit_surface: "prefs.pop") {
+                    Text("Named")
+                }
+                Tooltip(content: "Muted", open: open, test_id: "muted-tip", visit_surface: "") {
+                    Text("Muted")
+                }
+                ContextMenu(
+                    items: vec![MenuItem::new("b", "B")],
+                    presentation: PresentationPolicy::CUSTOM,
+                    test_id: "cm-tid",
+                    visit_surface: "row.cm",
+                ) {
+                    Text("Named CM")
+                }
+            }
+        }
+    });
+
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    // Populate DropdownMenu items asynchronously BEFORE cold open (P3-3 dynamic size_hint check)
+    // and open all overlays + both ContextMenus.
+    let open = open_slot.get().unwrap();
+    let async_items = items_slot.get().unwrap();
+    surface.run_in_runtime(|| {
+        async_items.set((0..10).map(|i| MenuItem::new(format!("k{i}"), format!("Item {i}"))).collect());
+        open.set(true);
+    });
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    // Trigger both anonymous and named ContextMenus.
+    let mut cm_triggers = Vec::new();
+    for node in surface.store().live_nodes() {
+        if surface
+            .store()
+            .try_row::<nativeview_tables::tables::DebugId>(node)
+            .is_some_and(|d| d.slot() == "context-menu-trigger")
+        {
+            cm_triggers.push(node);
+        }
+    }
+    assert_eq!(cm_triggers.len(), 2);
+    let mut ev = EventBatchBuf::new();
+    for (idx, trig) in cm_triggers.into_iter().enumerate() {
+        ev.push_context_menu(SurfaceId::ROOT, trig, TimestampUs(20 + idx as u64), 40.0, 40.0);
+    }
+    surface.dispatch_events(ev.as_validated());
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+
+    let mut recorded = tracker.keys.borrow().clone();
+    recorded.sort();
+    assert_eq!(
+        recorded,
+        vec!["prefs.pop".to_owned(), "row.cm".to_owned()],
+        "only explicit non-empty visit_surface keys must be recorded (zero ephemeral nv-* pollution!)"
+    );
 }
 
 #[test]
@@ -413,175 +529,4 @@ fn adaptive_set_open_with_timing_and_steady_state_ticks_are_zero_alloc() {
         stats.allocs, 0,
         "set_open_with_timing, step, frame, and write_frame_tables under adaptive + VisitDecay must be strictly 0-alloc"
     );
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-#[test]
-fn skia_live_adaptive_overlay_motion_renders_distinct_curves_reversal_and_reduced_motion() {
-    use std::sync::Arc;
-    use std::task::Waker;
-    use std::time::Duration;
-
-    use nativeview_abi::ColorRgba;
-    use nativeview_backend_skia::text::CosmicTextEngine;
-    use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
-    use nativeview_engine::{StoreBackend, Viewport as EngineViewport};
-
-    let open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
-    let pop_open_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
-    let traits_slot: Rc<RefCell<Option<ReactiveTraitStore>>> = Rc::new(RefCell::new(None));
-    let (oc, pc, tc) = (
-        Rc::clone(&open_slot),
-        Rc::clone(&pop_open_slot),
-        Rc::clone(&traits_slot),
-    );
-
-    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
-        provide_overlay_motion_adaptive(AdaptiveDurationSpec::OVERLAY);
-        let traits = ReactiveTraitStore::new(TraitStore::default());
-        traits.set::<HostToolkit>(HostToolkit::Skia);
-        traits.set::<ReducedMotion>(false);
-        *tc.borrow_mut() = Some(traits.clone());
-        let tip_open = Signal::new(false);
-        let pop_open = Signal::new(false);
-        oc.set(Some(tip_open));
-        pc.set(Some(pop_open));
-        TraitProvider::new(
-            traits,
-            view! {
-                ThemeProvider(theme: Theme::LIGHT) {
-                    Node(style: TypedStyle::row().padding(40.0).gap(140.0).width_px(760.0).height_px(440.0).bg(ColorRgba::rgb(246, 247, 250))) {
-                        Tooltip(
-                            content: "Copy",
-                            open: tip_open,
-                            overlay_size: Size::new(72.0, 28.0),
-                            position_options: PositionOptions::new(Placement::BottomStart).with_offset(8.0),
-                            test_id: "vis-tip",
-                        ) {
-                            Button(label: "Copy")
-                        }
-                        Popover(
-                            open: pop_open,
-                            trigger_label: "Workspace Settings",
-                            overlay_size: Size::new(360.0, 250.0),
-                            placement: Placement::BottomStart,
-                            test_id: "vis-pop",
-                        ) {
-                            Node(style: TypedStyle::col().width_px(360.0).height_px(250.0).padding(16.0).gap(8.0)) {
-                                Text("Workspace Preferences")
-                                Text("Size- and distance-aware adaptive overlay motion.")
-                            }
-                        }
-                    }
-                }
-            },
-        )
-    });
-
-    let mut skia = SkiaBackend::with_layout_and_text_engine(
-        nativeview_layout::TaffyStoreLayout::new(),
-        Arc::new(CosmicTextEngine::new()),
-    );
-    skia.set_viewport(
-        SurfaceId::ROOT,
-        EngineViewport {
-            width: 760.0,
-            height: 440.0,
-            scale_factor: 1.0,
-        },
-    );
-    let mut pixels = PixelBuffer::new(760, 440);
-    let mut frame = 1u64;
-    let waker = Waker::noop();
-    let vis_dir = std::env::var("NV_WRITE_W12E2_VIS").ok().filter(|v| v == "1").map(|_| {
-        let dir = std::path::PathBuf::from("/tmp/w12e2_vis");
-        let _ = std::fs::create_dir_all(&dir);
-        dir
-    });
-    let capture = |name: &str, skia: &mut SkiaBackend, pixels: &mut PixelBuffer| {
-        skia.rasterize(pixels, ColorRgba::rgb(246, 247, 250));
-        if let Some(dir) = &vis_dir {
-            let png = nativeview_test_support::golden::encode_rgba_png(
-                pixels.width(),
-                pixels.height(),
-                &pixels.to_rgba8(),
-            );
-            let _ = std::fs::write(dir.join(format!("{name}.png")), png);
-        }
-    };
-
-    surface.commit_to(FrameId(frame), &mut skia).unwrap();
-    capture("01_closed", &mut skia, &mut pixels);
-
-    let traits = traits_slot.borrow().clone().unwrap();
-    let tip_open = open_slot.get().unwrap();
-    let pop_open = pop_open_slot.get().unwrap();
-    surface.run_in_runtime(|| {
-        tip_open.set(true);
-        pop_open.set(true);
-    });
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut skia).unwrap();
-
-    // Advance ~80ms in real 16ms frames: compact Tooltip (~142ms) must be visibly further along
-    // than large Popover (~236ms)!
-    for _ in 0..5 {
-        std::thread::sleep(Duration::from_millis(16));
-        surface.poll_work(waker);
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut skia).unwrap();
-    }
-    capture("02_mid_enter_tooltip_ahead_of_popover", &mut skia, &mut pixels);
-
-    let tip_node = surface.store().find_by_test_id("vis-tip-bubble").unwrap();
-    let pop_node = surface.store().find_by_test_id("vis-pop-content").unwrap();
-    let tip_op_mid = surface.store().try_row::<Visual>(tip_node).unwrap().opacity();
-    let pop_op_mid = surface.store().try_row::<Visual>(pop_node).unwrap().opacity();
-    assert!(
-        tip_op_mid > pop_op_mid,
-        "compact tooltip must enter faster than large popover under AdaptiveDurationSpec::OVERLAY: tip={tip_op_mid} pop={pop_op_mid}"
-    );
-    // Verify rendered rects stay cleanly inside the 760x440 viewport (zero clipping).
-    for (label, node) in [("tooltip", tip_node), ("popover", pop_node)] {
-        let r = skia.layout_of(node).expect("overlay layout rect");
-        assert!(
-            r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= 760.5 && r.y + r.height <= 440.5,
-            "{label} clipped outside viewport: {r:?}"
-        );
-    }
-
-    // Mid-flight reversal of large Popover: must preserve C0 opacity continuity without jumping!
-    surface.run_in_runtime(|| pop_open.set(false));
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut skia).unwrap();
-    let pop_op_rev = surface.store().try_row::<Visual>(pop_node).unwrap().opacity();
-    assert!(
-        (pop_op_rev - pop_op_mid).abs() < 0.05,
-        "mid-flight reversal must be C0-continuous: before={pop_op_mid} after={pop_op_rev}"
-    );
-    capture("03_popover_mid_flight_reversal", &mut skia, &mut pixels);
-
-    // Let tooltip finish settling and popover finish exiting.
-    for _ in 0..22 {
-        std::thread::sleep(Duration::from_millis(16));
-        surface.poll_work(waker);
-        frame += 1;
-        surface.commit_to(FrameId(frame), &mut skia).unwrap();
-    }
-    assert!(surface.store().find_by_test_id("vis-pop-content").is_none());
-    assert_eq!(surface.store().try_row::<Visual>(tip_node).unwrap().opacity(), 1.0);
-    capture("04_tooltip_settled_popover_closed", &mut skia, &mut pixels);
-
-    // ReducedMotion(true): opening Popover snaps instantaneously to opacity 1.0 on frame 1!
-    surface.run_in_runtime(|| {
-        traits.set::<ReducedMotion>(true);
-        pop_open.set(true);
-    });
-    frame += 1;
-    surface.commit_to(FrameId(frame), &mut skia).unwrap();
-    let pop_rm = surface.store().find_by_test_id("vis-pop-content").unwrap();
-    let vis_rm = surface.store().try_row::<Visual>(pop_rm).unwrap();
-    let tr_rm = surface.store().try_row::<Transform>(pop_rm).unwrap();
-    assert_eq!((vis_rm.opacity(), tr_rm.scale_x(), tr_rm.translate_y()), (1.0, 1.0, 0.0));
-    capture("05_reduced_motion_instant_open", &mut skia, &mut pixels);
 }

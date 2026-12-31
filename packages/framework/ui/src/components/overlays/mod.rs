@@ -48,7 +48,8 @@ pub use crate::components::tooltip::Tooltip;
 pub use crate::parts::MenuItemKind;
 use crate::parts::{
     OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
-    provide_overlay_placement, use_close_latch, use_is_rtl, use_overlay_motion_with,
+    provide_overlay_placement, resolve_visit_surface, use_close_latch, use_is_rtl,
+    use_overlay_motion_with,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -79,6 +80,7 @@ pub fn Popover(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: PopoverSlots,
@@ -118,6 +120,10 @@ pub fn Popover(
     };
 
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let resolved_visit = resolve_visit_surface(
+        untrack(|| visit_surface.get()),
+        tid_init.clone().map(Cow::Owned),
+    );
     let base_id = use_instance_id("nv-popover", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let content_id = format!("{base_id}-content");
@@ -126,13 +132,17 @@ pub fn Popover(
     let motion_cfg = CopyProp::from_derived(move || {
         motion_config.get().unwrap_or(OverlayMotionConfig::STANDARD)
     });
-    let motion = use_overlay_motion_with(
-        open_copy,
-        OverlayMotionOptions::reactive(motion_cfg)
-            .geometry(move || OverlayGeometry::from_measured_or_size(None, None, overlay_size.get()))
-            .fallback_geometry(OverlayGeometry::from_size(240.0, 140.0))
-            .visit_surface(base_id.clone()),
-    );
+    let mut motion_opts = OverlayMotionOptions::reactive(motion_cfg)
+        .size_hint(move || {
+            overlay_size
+                .get()
+                .map(OverlayGeometry::from_positioning_size)
+        })
+        .fallback_geometry(OverlayGeometry::from_size(240.0, 140.0));
+    if let Some(surface) = resolved_visit {
+        motion_opts = motion_opts.visit_surface(surface);
+    }
+    let motion = use_overlay_motion_with(open_copy, motion_opts);
     let trigger_ref = use_node_ref();
     let trigger_rect =
         use_node_rect_when(trigger_ref, move || open_copy.get() || motion.is_mounted());
@@ -152,10 +162,9 @@ pub fn Popover(
                         .map(|r| Rect::new(r.x, r.y, r.width, r.height))
                 })
         });
-        motion.record_geometry(OverlayGeometry::from_measured_or_size(
+        motion.record_geometry(OverlayGeometry::from_measured_rect(
             anchor,
             content_rect.get(),
-            None,
         ));
     });
 

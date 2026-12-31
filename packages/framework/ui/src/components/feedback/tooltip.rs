@@ -39,7 +39,7 @@ use crate::components::overlays::resolve_anchored_position;
 #[cfg(feature = "overlays")]
 use crate::parts::{
     OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
-    provide_overlay_placement, use_is_rtl, use_overlay_motion_with,
+    provide_overlay_placement, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
 };
 #[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
@@ -109,6 +109,7 @@ pub fn Tooltip(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: TooltipSlots,
@@ -117,6 +118,10 @@ pub fn Tooltip(
     children: AnyView,
 ) -> impl View {
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
+    let resolved_visit = resolve_visit_surface(
+        untrack(|| visit_surface.get()),
+        tid_str.clone().map(std::borrow::Cow::Owned),
+    );
     let base_id = use_instance_id("nv-tooltip", tid_str.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let bubble_id = format!("{base_id}-bubble");
@@ -224,27 +229,28 @@ pub fn Tooltip(
     let motion_cfg = CopyProp::from_derived(move || {
         motion_config.get().unwrap_or(OverlayMotionConfig::TOOLTIP)
     });
-    let motion = use_overlay_motion_with(
-        open_signal_copy,
-        OverlayMotionOptions::reactive(motion_cfg)
-            .instant(move || intent.is_instant())
-            .morph_delta(move || intent.morph_delta())
-            .geometry(move || {
-                let anchor = anchor_rect.get().or_else(|| {
-                    intent
-                        .trigger_layout_rect()
-                        .filter(|r| r.width > 0.0 || r.height > 0.0)
-                        .map(|r| Rect::new(r.x, r.y, r.width, r.height))
-                });
-                OverlayGeometry::from_measured_or_size(
-                    anchor,
-                    intent.content_layout_rect(),
-                    overlay_size.get(),
-                )
-            })
-            .fallback_geometry(OverlayGeometry::from_size(160.0, 32.0))
-            .visit_surface(base_id.clone()),
-    );
+    let mut motion_opts = OverlayMotionOptions::reactive(motion_cfg)
+        .instant(move || intent.is_instant())
+        .morph_delta(move || intent.morph_delta())
+        .geometry(move || {
+            let anchor = anchor_rect.get().or_else(|| {
+                intent
+                    .trigger_layout_rect()
+                    .filter(|r| r.width > 0.0 || r.height > 0.0)
+                    .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+            });
+            OverlayGeometry::from_measured_rect(anchor, intent.content_layout_rect())
+        })
+        .size_hint(move || {
+            overlay_size
+                .get()
+                .map(OverlayGeometry::from_positioning_size)
+        })
+        .fallback_geometry(OverlayGeometry::from_size(160.0, 32.0));
+    if let Some(surface) = resolved_visit {
+        motion_opts = motion_opts.visit_surface(surface);
+    }
+    let motion = use_overlay_motion_with(open_signal_copy, motion_opts);
 
     let bubble_id_show = bubble_id.clone();
     let trigger_id_show = trigger_id.clone();

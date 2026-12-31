@@ -19,7 +19,7 @@ use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::interactive::use_instance_id;
 use crate::parts::{
     MenuPanelConfig, OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, build_menu_panel,
-    dispatch_menu_key, use_close_latch_with, use_overlay_motion_with,
+    dispatch_menu_key, resolve_visit_surface, use_close_latch_with, use_overlay_motion_with,
 };
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -48,6 +48,7 @@ pub fn DropdownMenu(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: DropdownMenuSlots,
@@ -68,21 +69,32 @@ pub fn DropdownMenu(
         motion_config.into_copy(),
     );
     let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let resolved_visit = resolve_visit_surface(
+        untrack(|| visit_surface.get()),
+        tid_init.clone().map(Cow::Owned),
+    );
     let base_id = use_instance_id("nv-dropdown", tid_init.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let menu_id = format!("{base_id}-menu");
 
-    let init_items = untrack(|| items_copy.with(Vec::len)).max(1) as f32;
     let motion_cfg = CopyProp::from_derived(move || {
         motion_config.get().unwrap_or(OverlayMotionConfig::STANDARD)
     });
-    let motion = use_overlay_motion_with(
-        open_copy,
-        OverlayMotionOptions::reactive(motion_cfg)
-            .geometry(move || OverlayGeometry::from_measured_or_size(None, None, overlay_size.get()))
-            .fallback_geometry(OverlayGeometry::from_size(200.0, init_items * 36.0 + 16.0))
-            .visit_surface(base_id.clone()),
-    );
+    let mut motion_opts = OverlayMotionOptions::reactive(motion_cfg)
+        .size_hint(move || {
+            overlay_size
+                .get()
+                .map(OverlayGeometry::from_positioning_size)
+                .or_else(|| {
+                    let count = items_copy.with(Vec::len);
+                    (count > 0).then(|| OverlayGeometry::from_size(200.0, count as f32 * 36.0 + 16.0))
+                })
+        })
+        .fallback_geometry(OverlayGeometry::from_size(200.0, 160.0));
+    if let Some(surface) = resolved_visit {
+        motion_opts = motion_opts.visit_surface(surface);
+    }
+    let motion = use_overlay_motion_with(open_copy, motion_opts);
     let trigger_ref = use_node_ref();
     let trigger_rect =
         use_node_rect_when(trigger_ref, move || open_copy.get() || motion.is_mounted());

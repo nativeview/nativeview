@@ -1,6 +1,8 @@
 //! Size- and distance-aware adaptive duration resolution, ambient opt-in context, and
 //! [`VisitDecay`] integration for [`super::OverlayMotionState`] and [`super::use_overlay_motion_with`].
 
+use std::borrow::Cow;
+
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{provide_context, try_use_context};
 
@@ -10,7 +12,7 @@ pub use nativeview_motion::{
     use_visit_decay,
 };
 
-use super::OverlayMotionConfig;
+use super::{AdaptiveDurationMode, OverlayMotionConfig};
 use crate::positioning::{Rect, Size};
 
 /// Measured or estimated overlay surface dimensions and displacement vector in logical pixels.
@@ -20,8 +22,8 @@ pub struct OverlayGeometry {
     pub width: f32,
     /// Overlay surface height in logical pixels.
     pub height: f32,
-    /// Signed travel displacement `(dx, dy)` in logical pixels (e.g. trigger-to-overlay or warm
-    /// morph vector).
+    /// Signed travel displacement `(dx, dy)` in logical pixels (edge-to-edge gap between anchor
+    /// and overlay, or explicit displacement).
     pub travel: (f32, f32),
 }
 
@@ -79,27 +81,17 @@ impl OverlayGeometry {
         dx != 0.0 || dy != 0.0
     }
 
-    /// Computes overlay dimensions and center-to-center travel vector from `anchor` to `overlay`.
+    /// Computes overlay dimensions and signed **edge-to-edge separation (AABB gap)** from `anchor`
+    /// to `overlay` along each axis (zero when overlapping or touching so wide triggers and large
+    /// overlays never double-count their own half-extents as travel).
     #[inline]
     pub fn from_rects(anchor: Rect, overlay: Rect) -> Self {
         let aw = sanitize_extent(anchor.width);
         let ah = sanitize_extent(anchor.height);
         let ow = sanitize_extent(overlay.width);
         let oh = sanitize_extent(overlay.height);
-        let dx = if anchor.x.is_finite() && overlay.x.is_finite() {
-            let delta = (f64::from(overlay.x) - f64::from(anchor.x))
-                + 0.5 * (f64::from(ow) - f64::from(aw));
-            sanitize_f64_to_f32(delta)
-        } else {
-            0.0
-        };
-        let dy = if anchor.y.is_finite() && overlay.y.is_finite() {
-            let delta = (f64::from(overlay.y) - f64::from(anchor.y))
-                + 0.5 * (f64::from(oh) - f64::from(ah));
-            sanitize_f64_to_f32(delta)
-        } else {
-            0.0
-        };
+        let dx = axis_edge_gap(anchor.x, aw, overlay.x, ow);
+        let dy = axis_edge_gap(anchor.y, ah, overlay.y, oh);
         Self {
             width: ow,
             height: oh,
@@ -118,32 +110,38 @@ impl OverlayGeometry {
         }
     }
 
-    /// Resolves geometry from a live measured `content_rect` (preferred, with travel from
-    /// `anchor` when available) or an explicit `overlay_size`. Returns `None` when neither has
-    /// positive finite area.
+    /// Builds an [`OverlayGeometry`] strictly from a live measured `content_rect` (with
+    /// edge-to-edge gap from `anchor` when available). Returns `None` when `content_rect` is
+    /// absent or has non-positive/degenerate bounds.
+    #[inline]
+    pub fn from_measured_rect(anchor: Option<Rect>, content_rect: Option<LayoutRect>) -> Option<Self> {
+        let cr = content_rect?;
+        if !cr.width.is_finite() || !cr.height.is_finite() || cr.width <= 1.0 || cr.height <= 1.0 {
+            return None;
+        }
+        let ov = Rect::new(cr.x, cr.y, cr.width, cr.height);
+        Some(match anchor {
+            Some(a) => Self::from_rects(a, ov),
+            None => Self::from_size(ov.width, ov.height),
+        })
+    }
+
+    /// Resolves geometry from a live measured `content_rect` (preferred, with edge-to-edge gap
+    /// from `anchor` when available) or an explicit `overlay_size`. Returns `None` when neither
+    /// has positive finite area.
     #[inline]
     pub fn from_measured_or_size(
         anchor: Option<Rect>,
         content_rect: Option<LayoutRect>,
         overlay_size: Option<Size>,
     ) -> Option<Self> {
-        if let Some(cr) = content_rect
-            && cr.width.is_finite()
-            && cr.height.is_finite()
-            && cr.width > 1.0
-            && cr.height > 1.0
-        {
-            let ov = Rect::new(cr.x, cr.y, cr.width, cr.height);
-            return Some(match anchor {
-                Some(a) => Self::from_rects(a, ov),
-                None => Self::from_size(ov.width, ov.height),
-            });
-        }
-        overlay_size
-            .filter(|s| {
-                s.width.is_finite() && s.height.is_finite() && s.width > 0.0 && s.height > 0.0
-            })
-            .map(Self::from_positioning_size)
+        Self::from_measured_rect(anchor, content_rect).or_else(|| {
+            overlay_size
+                .filter(|s| {
+                    s.width.is_finite() && s.height.is_finite() && s.width > 0.0 && s.height > 0.0
+                })
+                .map(Self::from_positioning_size)
+        })
     }
 }
 
@@ -154,13 +152,28 @@ impl From<Size> for OverlayGeometry {
     }
 }
 
+/// Resolves a stable non-empty `visit_surface` identifier from an explicit `visit_surface`
+/// override and an optional explicit `test_id` (filtering empty strings and never synthesizing
+/// ephemeral instance counters that would pollute persistent [`VisitCounterStore`] backends).
+#[inline]
+pub fn resolve_visit_surface(
+    visit_surface: Option<Cow<'static, str>>,
+    test_id: Option<Cow<'static, str>>,
+) -> Option<Cow<'static, str>> {
+    match visit_surface {
+        Some(s) => (!s.is_empty()).then_some(s),
+        None => test_id.filter(|s| !s.is_empty()),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct AmbientOverlayAdaptive(Option<AdaptiveDurationSpec>);
 
 /// Installs an ambient [`AdaptiveDurationSpec`] for all descendant `overlay_motion` hooks
 /// (`Popover`, `DropdownMenu`, `HoverCard`, `Tooltip`, `ContextMenu`, collection menus).
 ///
-/// Per-overlay `OverlayMotionConfig::adaptive` (`Some(spec)`) takes precedence over the ambient
+/// Per-overlay [`AdaptiveDurationMode::Spec`] and [`AdaptiveDurationMode::Fixed`] (via
+/// `OverlayMotionConfig::with_adaptive` / `without_adaptive`) take precedence over the ambient
 /// spec. Descendant subtrees can explicitly revert to fixed durations via
 /// [`provide_overlay_motion_fixed`].
 #[inline]
@@ -169,7 +182,8 @@ pub fn provide_overlay_motion_adaptive(spec: AdaptiveDurationSpec) {
 }
 
 /// Explicitly disables ambient adaptive overlay durations for this scope and its descendants,
-/// restoring fixed `enter_ms` / `exit_ms` unless an overlay passes `config.adaptive = Some(...)`.
+/// restoring fixed `enter_ms` / `exit_ms` unless an overlay passes
+/// `OverlayMotionConfig::with_adaptive(...)`.
 #[inline]
 pub fn provide_overlay_motion_fixed() {
     provide_context(AmbientOverlayAdaptive(None));
@@ -184,13 +198,14 @@ pub fn use_overlay_motion_adaptive() -> Option<AdaptiveDurationSpec> {
 /// Resolves effective `(enter_ms, exit_ms)` durations in milliseconds with zero heap allocations.
 ///
 /// - Under `reduced == true`, always returns `(0.0, 0.0)` (instant snap).
-/// - When `config.adaptive` is `Some(spec)`, computes size- and distance-aware durations via
-///   [`AdaptiveDurationSpec::overlay_durations`] (preferring finite non-zero `morph_delta`, then
-///   `geometry.travel`, then `(0.0, config.offset_px)`), then applies
+/// - When `config.adaptive` is [`AdaptiveDurationMode::Spec`], computes size- and distance-aware
+///   durations via [`AdaptiveDurationSpec::overlay_durations`] (preferring finite non-zero
+///   `morph_delta`, then `geometry.travel`, then `(0.0, config.offset_px)`), then applies
 ///   [`OverlayDurations::for_visit`] **after** geometry so `drop_after_visits` (`0 ms`) is never
 ///   revived by `spec.min_ms`.
-/// - When `config.adaptive` is `None`, uses sanitized `config.enter_ms` / `config.exit_ms`,
-///   scaled by `visit.duration_ms(...)` when `visit` is `Some`.
+/// - When `config.adaptive` is [`AdaptiveDurationMode::Fixed`] or [`AdaptiveDurationMode::Inherit`],
+///   uses sanitized `config.enter_ms` / `config.exit_ms`, scaled by `visit.duration_ms(...)` when
+///   `visit` is `Some`.
 #[inline]
 pub fn resolve_overlay_durations(
     config: &OverlayMotionConfig,
@@ -202,7 +217,7 @@ pub fn resolve_overlay_durations(
     if reduced {
         return (0.0, 0.0);
     }
-    if let Some(spec) = config.adaptive {
+    if let AdaptiveDurationMode::Spec(spec) = config.adaptive {
         let w = sanitize_extent(geometry.width);
         let h = sanitize_extent(geometry.height);
         let morph = morph_delta
@@ -246,7 +261,7 @@ pub(super) fn resolve_morph_duration(
     reduced: bool,
     burst_count: u8,
 ) -> f32 {
-    if effective_config.adaptive.is_some() {
+    if matches!(effective_config.adaptive, AdaptiveDurationMode::Spec(_)) {
         let base = resolve_overlay_durations(
             effective_config,
             effective_geometry,
@@ -276,7 +291,7 @@ pub(super) fn resolve_resume_morph_duration(
     reduced: bool,
     burst_count: u8,
 ) -> f32 {
-    if effective_config.adaptive.is_some() {
+    if matches!(effective_config.adaptive, AdaptiveDurationMode::Spec(_)) {
         let base = resolve_overlay_durations(
             effective_config,
             effective_geometry,
@@ -297,29 +312,58 @@ pub(super) fn resolve_resume_morph_duration(
     }
 }
 
+/// Strictly prioritizes real measured geometry (`live` -> `measured` -> `last`) over explicit
+/// `hint` (`overlay_size` / dynamic item estimate) and static `fallback`.
 #[inline]
 pub(super) fn resolve_cached_geometry(
     live: Option<OverlayGeometry>,
-    sampled: Option<OverlayGeometry>,
+    measured: Option<OverlayGeometry>,
     last: Option<OverlayGeometry>,
+    hint: Option<OverlayGeometry>,
     fallback: Option<OverlayGeometry>,
 ) -> OverlayGeometry {
     let sized = live
         .filter(|g| g.has_size())
-        .or_else(|| sampled.filter(|g| g.has_size()))
+        .or_else(|| measured.filter(|g| g.has_size()))
         .or_else(|| last.filter(|g| g.has_size()))
+        .or_else(|| hint.filter(|g| g.has_size()))
         .or_else(|| fallback.filter(|g| g.has_size()))
         .unwrap_or(OverlayGeometry::ZERO);
     if sized.has_travel() {
         return sized;
     }
-    if let Some(s) = sampled.filter(|g| g.has_travel()) {
+    if let Some(m) = measured.filter(|g| g.has_travel()) {
         return OverlayGeometry {
-            travel: sanitize_travel(s.travel),
+            travel: sanitize_travel(m.travel),
+            ..sized
+        };
+    }
+    if let Some(h) = hint.filter(|g| g.has_travel()) {
+        return OverlayGeometry {
+            travel: sanitize_travel(h.travel),
             ..sized
         };
     }
     sized
+}
+
+#[inline]
+fn axis_edge_gap(a0: f32, a_len: f32, o0: f32, o_len: f32) -> f32 {
+    if !a0.is_finite() || !o0.is_finite() {
+        return 0.0;
+    }
+    let a0 = f64::from(a0);
+    let a1 = a0 + f64::from(a_len);
+    let o0 = f64::from(o0);
+    let o1 = o0 + f64::from(o_len);
+    let gap = if o0 > a1 {
+        o0 - a1
+    } else if a0 > o1 {
+        -(a0 - o1)
+    } else {
+        0.0
+    };
+    sanitize_f64_to_f32(gap)
 }
 
 #[inline]

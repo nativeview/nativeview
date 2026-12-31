@@ -123,6 +123,7 @@ pub fn use_hover_intent_with_kind(
         if !open {
             cancel(pending);
             group_eff.unregister(member_id);
+            let _ = morph_delta.try_set(None);
             let _ = state.try_write(|st| st.sync_open(false));
         } else {
             let was_open = state.try_with(|st| st.is_open).unwrap_or(false);

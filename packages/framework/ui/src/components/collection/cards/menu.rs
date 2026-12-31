@@ -165,14 +165,18 @@ pub(in crate::components::collection) fn panel(
     let is_open = Memo::new(move || menus.is_open() && !items.with(Vec::is_empty));
     let open = Prop::Derived(Box::new(move || is_open.get())).into_copy();
     let opened = move || menus.opened.with(|menu| menu.as_ref().map_or(0, |menu| menu.times));
+    let mut motion_opts = OverlayMotionOptions::new(OverlayMotionConfig::STANDARD)
+        .size_hint(move || {
+            let count = items.with(Vec::len);
+            (count > 0).then(|| OverlayGeometry::from_size(200.0, count as f32 * 36.0 + 16.0))
+        })
+        .fallback_geometry(OverlayGeometry::from_size(200.0, 160.0));
+    if !id.starts_with("nv-collection-") {
+        motion_opts = motion_opts.visit_surface(id.clone());
+    }
     build_menu_panel(MenuPanelConfig {
         open,
-        motion: use_overlay_motion_with(
-            open,
-            OverlayMotionOptions::new(OverlayMotionConfig::STANDARD)
-                .fallback_geometry(OverlayGeometry::from_size(200.0, 160.0))
-                .visit_surface(id.clone()),
-        ),
+        motion: use_overlay_motion_with(open, motion_opts),
         items: Prop::Derived(Box::new(move || items.get())).into_copy(),
         menu_level: nativeview_primitives::menu::MenuLevelHandle::new(),
         latch: use_close_latch(open),

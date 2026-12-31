@@ -20,7 +20,7 @@ use crate::overlay::with_overlay_close;
 #[cfg(feature = "overlays")]
 use crate::overlay_motion::{
     OverlayGeometry, OverlayMotionConfig, OverlayMotionHandle, OverlayMotionOptions,
-    use_overlay_motion_with,
+    resolve_visit_surface, use_overlay_motion_with,
 };
 #[cfg(feature = "overlays")]
 use crate::positioning::{
@@ -225,11 +225,8 @@ fn build_content(
                 .unwrap_or(OverlayMotionConfig::STANDARD)
         });
         let ctx_geom = nativeview_reactive::StoredValue::new(ctx.clone());
-        let resolved_surface = untrack(|| visit_surface.get())
-            .or_else(|| untrack(|| id_copy.get()))
-            .or_else(|| untrack(|| tid_copy.get()))
-            .map(Cow::into_owned)
-            .or_else(|| ctx.as_ref().map(|c| c.content_id.clone()));
+        let resolved_surface =
+            resolve_visit_surface(untrack(|| visit_surface.get()), untrack(|| tid_copy.get()));
         let mut opts = OverlayMotionOptions::reactive(motion_cfg)
             .geometry(move || {
                 ctx_geom
@@ -245,15 +242,18 @@ fn build_content(
                                     .or_else(|| c.trigger_rect.get())
                                     .map(|r| Rect::new(r.x, r.y, r.width, r.height))
                             });
-                        let explicit_size = c
-                            .content_overlay_size
+                        OverlayGeometry::from_measured_rect(anchor, c.content_rect.get())
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .size_hint(move || {
+                ctx_geom
+                    .try_with(|opt| {
+                        let c = opt.as_ref()?;
+                        c.content_overlay_size
                             .get()
-                            .map(|(w, h)| Size::new(w, h));
-                        OverlayGeometry::from_measured_or_size(
-                            anchor,
-                            c.content_rect.get(),
-                            explicit_size,
-                        )
+                            .map(|(w, h)| OverlayGeometry::from_size(w, h))
                     })
                     .ok()
                     .flatten()

@@ -24,7 +24,7 @@ use crate::components::overlays::{
 };
 use crate::parts::{
     OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
-    provide_overlay_placement, use_is_rtl, use_overlay_motion_with,
+    provide_overlay_placement, resolve_visit_surface, use_is_rtl, use_overlay_motion_with,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -93,6 +93,7 @@ pub fn HoverCard(
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
     #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: HoverCardSlots,
@@ -101,6 +102,10 @@ pub fn HoverCard(
     children: ChildrenFn,
 ) -> impl View {
     let tid_str = untrack(|| test_id.get()).map(std::borrow::Cow::into_owned);
+    let resolved_visit = resolve_visit_surface(
+        untrack(|| visit_surface.get()),
+        tid_str.clone().map(std::borrow::Cow::Owned),
+    );
     let base_id = use_instance_id("nv-hover-card", tid_str.as_deref());
     let trigger_id = format!("{base_id}-trigger");
     let content_id = format!("{base_id}-content");
@@ -173,32 +178,33 @@ pub fn HoverCard(
     let motion_cfg = CopyProp::from_derived(move || {
         motion_config.get().unwrap_or(OverlayMotionConfig::STANDARD)
     });
-    let motion = use_overlay_motion_with(
-        open_signal_copy,
-        OverlayMotionOptions::reactive(motion_cfg)
-            .instant(move || intent.is_instant())
-            .geometry(move || {
-                let anchor = anchor_rect.get().or_else(|| {
-                    anchor_id_copy
-                        .get()
-                        .filter(|s| !s.is_empty())
-                        .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
-                        .or_else(|| {
-                            intent
-                                .trigger_layout_rect()
-                                .filter(|r| r.width > 0.0 || r.height > 0.0)
-                                .map(|r| Rect::new(r.x, r.y, r.width, r.height))
-                        })
-                });
-                OverlayGeometry::from_measured_or_size(
-                    anchor,
-                    intent.content_layout_rect(),
-                    overlay_size.get(),
-                )
-            })
-            .fallback_geometry(OverlayGeometry::from_size(280.0, 160.0))
-            .visit_surface(base_id.clone()),
-    );
+    let mut motion_opts = OverlayMotionOptions::reactive(motion_cfg)
+        .instant(move || intent.is_instant())
+        .geometry(move || {
+            let anchor = anchor_rect.get().or_else(|| {
+                anchor_id_copy
+                    .get()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
+                    .or_else(|| {
+                        intent
+                            .trigger_layout_rect()
+                            .filter(|r| r.width > 0.0 || r.height > 0.0)
+                            .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                    })
+            });
+            OverlayGeometry::from_measured_rect(anchor, intent.content_layout_rect())
+        })
+        .size_hint(move || {
+            overlay_size
+                .get()
+                .map(OverlayGeometry::from_positioning_size)
+        })
+        .fallback_geometry(OverlayGeometry::from_size(280.0, 160.0));
+    if let Some(surface) = resolved_visit {
+        motion_opts = motion_opts.visit_surface(surface);
+    }
+    let motion = use_overlay_motion_with(open_signal_copy, motion_opts);
 
     let trigger_id_panel = trigger_id.clone();
     let content_id_panel = content_id.clone();

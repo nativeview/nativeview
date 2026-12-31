@@ -30,21 +30,26 @@ pub struct OverlayMotionOptions<
     I = fn() -> bool,
     M = fn() -> Option<(f32, f32)>,
     G = fn() -> Option<OverlayGeometry>,
+    H = fn() -> Option<OverlayGeometry>,
 > {
     /// Motion configuration (static or reactive via [`CopyProp`]).
     pub config: CopyProp<OverlayMotionConfig>,
-    /// Whether `config.adaptive == None` inherits [`super::provide_overlay_motion_adaptive`]
-    /// (default `true`). Set `false` to pin a single overlay to fixed durations inside an
-    /// adaptive subtree.
+    /// Whether `AdaptiveDurationMode::Inherit` reads [`super::provide_overlay_motion_adaptive`]
+    /// (default `true`). Set `false` to disable ambient inheritance for this hook instance.
     pub inherit_ambient_adaptive: bool,
     /// Supplier returning `true` when the current open is a warm-group handoff.
     pub instant: I,
     /// Optional warm-group FLIP morph delta `(dx, dy)` in logical pixels.
     pub morph_delta: M,
-    /// Optional live geometry supplier (measured `content_rect` or explicit `overlay_size`).
+    /// Optional live **measured** geometry supplier (real layout `content_rect` + anchor gap);
+    /// updates the cached last non-zero measured size.
     pub geometry: G,
-    /// Fallback surface geometry used on frame-1 cold opens before layout measurement or explicit
-    /// `overlay_size` is available.
+    /// Optional non-measured size hint supplier (e.g. explicit `overlay_size` prop or dynamic
+    /// item-count estimate). Used when no live or cached real measurement exists; never
+    /// overwrites real measured geometry.
+    pub size_hint: H,
+    /// Fallback surface geometry used on frame-1 cold opens before layout measurement or a size
+    /// hint is available.
     pub fallback_geometry: Option<OverlayGeometry>,
     /// Optional stable surface identifier for [`VisitDecayContext`] motion decay.
     pub visit_surface: Option<Cow<'static, str>>,
@@ -66,6 +71,7 @@ impl OverlayMotionOptions {
             instant: || false,
             morph_delta: || None,
             geometry: || None,
+            size_hint: || None,
             fallback_geometry: None,
             visit_surface: None,
         }
@@ -79,10 +85,10 @@ impl Default for OverlayMotionOptions {
     }
 }
 
-impl<I, M, G> OverlayMotionOptions<I, M, G> {
+impl<I, M, G, H> OverlayMotionOptions<I, M, G, H> {
     /// Sets the warm-group instant handoff supplier.
     #[inline]
-    pub fn instant<I2>(self, instant: I2) -> OverlayMotionOptions<I2, M, G>
+    pub fn instant<I2>(self, instant: I2) -> OverlayMotionOptions<I2, M, G, H>
     where
         I2: Fn() -> bool + Copy + 'static,
     {
@@ -92,6 +98,7 @@ impl<I, M, G> OverlayMotionOptions<I, M, G> {
             instant,
             morph_delta: self.morph_delta,
             geometry: self.geometry,
+            size_hint: self.size_hint,
             fallback_geometry: self.fallback_geometry,
             visit_surface: self.visit_surface,
         }
@@ -99,7 +106,7 @@ impl<I, M, G> OverlayMotionOptions<I, M, G> {
 
     /// Sets the warm-group shared-geometry FLIP morph delta supplier.
     #[inline]
-    pub fn morph_delta<M2>(self, morph_delta: M2) -> OverlayMotionOptions<I, M2, G>
+    pub fn morph_delta<M2>(self, morph_delta: M2) -> OverlayMotionOptions<I, M2, G, H>
     where
         M2: Fn() -> Option<(f32, f32)> + Copy + 'static,
     {
@@ -109,14 +116,15 @@ impl<I, M, G> OverlayMotionOptions<I, M, G> {
             instant: self.instant,
             morph_delta,
             geometry: self.geometry,
+            size_hint: self.size_hint,
             fallback_geometry: self.fallback_geometry,
             visit_surface: self.visit_surface,
         }
     }
 
-    /// Sets the live overlay geometry supplier sampled untracked on open/close edges.
+    /// Sets the live measured overlay geometry supplier sampled untracked on open/close edges.
     #[inline]
-    pub fn geometry<G2>(self, geometry: G2) -> OverlayMotionOptions<I, M, G2>
+    pub fn geometry<G2>(self, geometry: G2) -> OverlayMotionOptions<I, M, G2, H>
     where
         G2: Fn() -> Option<OverlayGeometry> + Copy + 'static,
     {
@@ -126,26 +134,48 @@ impl<I, M, G> OverlayMotionOptions<I, M, G> {
             instant: self.instant,
             morph_delta: self.morph_delta,
             geometry,
+            size_hint: self.size_hint,
             fallback_geometry: self.fallback_geometry,
             visit_surface: self.visit_surface,
         }
     }
 
-    /// Sets fallback surface dimensions used before first layout measurement.
+    /// Sets a non-measured size hint supplier (explicit `overlay_size` prop or dynamic estimate)
+    /// that never clobbers real measured geometry.
+    #[inline]
+    pub fn size_hint<H2>(self, size_hint: H2) -> OverlayMotionOptions<I, M, G, H2>
+    where
+        H2: Fn() -> Option<OverlayGeometry> + Copy + 'static,
+    {
+        OverlayMotionOptions {
+            config: self.config,
+            inherit_ambient_adaptive: self.inherit_ambient_adaptive,
+            instant: self.instant,
+            morph_delta: self.morph_delta,
+            geometry: self.geometry,
+            size_hint,
+            fallback_geometry: self.fallback_geometry,
+            visit_surface: self.visit_surface,
+        }
+    }
+
+    /// Sets fallback surface dimensions used before first layout measurement or size hint.
     #[inline]
     pub const fn fallback_geometry(mut self, fallback: OverlayGeometry) -> Self {
         self.fallback_geometry = Some(fallback);
         self
     }
 
-    /// Sets the stable surface identifier for [`VisitDecayContext`] motion decay.
+    /// Sets the stable surface identifier for [`VisitDecayContext`] motion decay (empty strings
+    /// are ignored so anonymous overlays never pollute persistent stores).
     #[inline]
     pub fn visit_surface(mut self, surface: impl Into<Cow<'static, str>>) -> Self {
-        self.visit_surface = Some(surface.into());
+        let s = surface.into();
+        self.visit_surface = (!s.is_empty()).then_some(s);
         self
     }
 
-    /// Controls whether `config.adaptive == None` inherits ambient adaptive durations.
+    /// Controls whether `AdaptiveDurationMode::Inherit` reads ambient adaptive durations.
     #[inline]
     pub const fn inherit_ambient_adaptive(mut self, inherit: bool) -> Self {
         self.inherit_ambient_adaptive = inherit;
@@ -178,7 +208,8 @@ impl OverlayMotionHandle {
         self.state.with(|s| s.phase())
     }
 
-    /// Returns the active transition duration in milliseconds (after burst scaling).
+    /// Returns the active transition duration in milliseconds (after burst scaling; `0.0` when
+    /// settled or snapped).
     #[inline]
     pub fn duration_ms(self) -> f32 {
         self.state.with(|s| s.duration_ms())
@@ -268,14 +299,15 @@ pub fn use_overlay_motion_with_morph(
 
 /// Single universal reactive overlay motion hook supporting live geometry measurement, ambient and
 /// per-overlay adaptive durations, warm-group FLIP morph glides, and [`VisitDecayContext`].
-pub fn use_overlay_motion_with<I, M, G>(
+pub fn use_overlay_motion_with<I, M, G, H>(
     open: CopyProp<bool>,
-    opts: OverlayMotionOptions<I, M, G>,
+    opts: OverlayMotionOptions<I, M, G, H>,
 ) -> OverlayMotionHandle
 where
     I: Fn() -> bool + Copy + 'static,
     M: Fn() -> Option<(f32, f32)> + Copy + 'static,
     G: Fn() -> Option<OverlayGeometry> + Copy + 'static,
+    H: Fn() -> Option<OverlayGeometry> + Copy + 'static,
 {
     let OverlayMotionOptions {
         config,
@@ -283,6 +315,7 @@ where
         instant,
         morph_delta,
         geometry,
+        size_hint,
         fallback_geometry,
         visit_surface,
     } = opts;
@@ -296,12 +329,28 @@ where
     let mounted = Signal::new(init_open);
     let measured = StoredValue::new(MeasuredGeometryCache::default());
     let anim_task = StoredValue::new(Option::<Task>::None);
+    let visit_armed = StoredValue::new(false);
 
     on_cleanup(move || {
         if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
             t.cancel();
         }
     });
+
+    // Release the active visit edge strictly when the overlay finishes unmounting (`Closed`),
+    // keeping mid-flight `Exiting -> Entering` reversals on the same visit (matching `Presence`).
+    if let Some(surface_unmount) = visit_surface.clone() {
+        create_effect(move || {
+            if !mounted.get()
+                && visit_armed.try_with(|a| *a).unwrap_or(false)
+                && try_use_context::<VisitDecayContext>().is_some()
+            {
+                let pref = MotionPreference::from_reduced_motion(untrack(use_trait::<ReducedMotion>));
+                let _ = use_visit_decay(&surface_unmount, false, pref);
+                let _ = visit_armed.try_write(|a| *a = false);
+            }
+        });
+    }
 
     create_effect(move || {
         let is_open = open.get();
@@ -312,20 +361,42 @@ where
             .then(use_overlay_motion_adaptive)
             .flatten();
         let pref = MotionPreference::from_reduced_motion(reduced);
-        let visit = visit_surface.as_deref().and_then(|surface| {
-            try_use_context::<VisitDecayContext>()
-                .is_some()
-                .then(|| use_visit_decay(surface, is_open, pref))
-        });
+        let was_mounted = state.with_untracked(OverlayMotionState::is_mounted);
+        let has_visit_ctx = visit_surface.is_some() && try_use_context::<VisitDecayContext>().is_some();
+        let visit = if has_visit_ctx
+            && let Some(surface) = visit_surface.as_deref()
+        {
+            if !was_mounted && visit_armed.try_with(|a| *a).unwrap_or(false) {
+                // Async exit settled to `Closed` before the unmount effect flushed (e.g.
+                // `FlushMode::Manual`): close the previous visit before sampling the new edge.
+                let _ = use_visit_decay(surface, false, pref);
+                let _ = visit_armed.try_write(|a| *a = false);
+            }
+            let active = is_open || was_mounted;
+            let v = use_visit_decay(surface, active, pref);
+            if active {
+                let _ = visit_armed.try_write(|a| *a = true);
+            }
+            Some(v)
+        } else {
+            None
+        };
         let skip_instant = untrack(instant);
         let delta = untrack(morph_delta);
         let geom = untrack(|| {
-            let sampled = (geometry)();
+            let measured_sample = (geometry)();
+            let hint_sample = (size_hint)();
             let cache = measured.try_with(|c| *c).unwrap_or_default();
-            if let Some(g) = sampled.filter(|g| g.has_size()) {
+            if let Some(g) = measured_sample.filter(|g| g.has_size()) {
                 let _ = measured.try_write(|c| c.last = Some(g));
             }
-            resolve_cached_geometry(cache.live, sampled, cache.last, fallback_geometry)
+            resolve_cached_geometry(
+                cache.live,
+                measured_sample,
+                cache.last,
+                hint_sample,
+                fallback_geometry,
+            )
         });
         let now = nativeview_timer::now_ms();
         let (needs_loop, now_mounted) = state.with_mut(|s| {
@@ -343,6 +414,15 @@ where
             );
             (nl, s.is_mounted())
         });
+        if !now_mounted
+            && has_visit_ctx
+            && visit_armed.try_with(|a| *a).unwrap_or(false)
+            && let Some(surface) = visit_surface.as_deref()
+        {
+            // Synchronous close settled immediately to `Closed` -> release the visit edge now.
+            let _ = use_visit_decay(surface, false, pref);
+            let _ = visit_armed.try_write(|a| *a = false);
+        }
         if mounted.peek() != now_mounted {
             let _ = mounted.try_set(now_mounted);
         }
