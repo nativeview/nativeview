@@ -272,7 +272,7 @@ final class NvScenePainter {
         ? (_effects.shapes.resolve(_boxShapes, clipShapeBytes, rect) ?? Path()) : null;
     final style = inherited.resolve(s, _typo, index, resources: _resources);
 
-    final rb = vr >= 0 ? nvResolveBoxBorders(s, s.findTable(LayoutTable.key), _resources, v!, vr, index) : null;
+    final rb = vr >= 0 ? nvResolveBoxBorders(s, t.layout, _resources, v!, vr, index) : null;
     final insetBorderW = rb?.uniformWidth ?? (vr >= 0 ? v!.f32(vr, VisualTable.borderWidth) : 0.0);
 
     // Padding-box path. With a border_shape, `null` means the border (>= min(w, h) / 2) collapsed
@@ -299,6 +299,11 @@ final class NvScenePainter {
         final skipBoxChrome = _nodeOwnsBoxChrome(s, index);
         if (vr >= 0) nvPaintBackdropFilter(_paintingContext, _resources, v!, vr, rrect, shapePath: shapePath);
         if (vr >= 0 && !skipBoxChrome) _paintBackground(v!, vr, rect, rrect, shapePath);
+        if (rb != null && rb.hasVisibleStripe && !skipBoxChrome) {
+          nvPaintEdgeStripe(_canvas, rect, radius, continuous, _fill, rb,
+              borderShapePath: borderShapePath, borderShapeBytes: borderShapeBytes,
+              boxShapes: _boxShapes, effects: _effects);
+        }
         if (shadows != null && !innerCollapsed) {
           _effects.paintInsetShadows(_canvas, rect, radius, insetBorderW, shadows,
               continuous: continuous, innerShapePath: borderShapePath != null ? resolveInnerShapePath() : null,
@@ -306,11 +311,9 @@ final class NvScenePainter {
         }
         _leaf(index, rect, rrect, radius, style);
         if (rb != null && !skipBoxChrome) {
-          nvPaintResolvedBorders(
-            _canvas, rect, radius, continuous, _border, rb,
-            borderShapePath: borderShapePath, borderShapeBytes: borderShapeBytes,
-            boxShapes: _boxShapes, effects: _effects,
-          );
+          nvPaintResolvedBorders(_canvas, rect, radius, continuous, _border, rb,
+              borderShapePath: borderShapePath, borderShapeBytes: borderShapeBytes,
+              boxShapes: _boxShapes, effects: _effects);
         }
       }
       final kids = t.paintOrder(index);
