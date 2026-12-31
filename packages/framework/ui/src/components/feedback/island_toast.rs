@@ -22,7 +22,7 @@ use nativeview_interop::traits::{ContainerSize, HostToolkit, ReducedMotion, use_
 use nativeview_primitives::toast as prim_toast;
 use nativeview_primitives::toast::island::{
     IslandToastAnchor, IslandToastGeometry, IslandToastPhase, IslandToastPhysics,
-    SWIPE_DISMISS_DISTANCE_PT, SWIPE_DISMISS_VELOCITY_PT_S, resolve_island_geometry,
+    resolve_island_geometry,
 };
 use nativeview_reactive::{LocalSignal, StoredValue, Task, create_effect, on_cleanup, untrack};
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -246,7 +246,7 @@ pub fn IslandToastViewport(
                 } else {
                     p.sync_geometry(geom);
                 }
-            } else if p.is_mounted() && p.phase() != IslandToastPhase::Collapsing {
+            } else if p.is_mounted() && (!is_live || p.phase() != IslandToastPhase::Collapsing) {
                 p.dismiss(0.0, is_live);
             }
         });
@@ -394,11 +394,9 @@ pub fn IslandToastViewport(
                         ensure_anim_loop();
                         return;
                     }
-                    let dismissed = physics.with_mut(|p| {
-                        let by_pan = ev.total_dy <= -SWIPE_DISMISS_DISTANCE_PT
-                            || ev.vy <= -SWIPE_DISMISS_VELOCITY_PT_S;
-                        if by_pan { p.dismiss(ev.vy, true); true } else { p.end_drag() }
-                    });
+                    let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+                    let dismissed = physics
+                        .with_mut(|p| p.end_drag_with_velocity(ev.total_dy, ev.vy, is_live));
                     if dismissed && let Some((id, rev)) = started {
                         let _ = ctrl.dismiss_if_revision(id, rev);
                     }

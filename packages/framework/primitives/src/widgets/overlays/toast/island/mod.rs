@@ -18,6 +18,21 @@ use nativeview_physics::{
     RubberBandSpec, SpringSpec, SpringState, VelocityTracker, VelocityTrackerConfig,
 };
 
+/// Returns `true` when releasing an island toast at cumulative vertical displacement `dy`
+/// (`< 0` = upward toward the top edge, `> 0` = downward rubber-band pull) and vertical velocity
+/// `vy_pt_s` commits swipe-up dismissal.
+///
+/// Velocity-based dismissal requires `dy < 0.0` so snapping back upward from a downward
+/// rubber-band pull never falsely dismisses the toast.
+#[inline]
+#[must_use]
+pub fn should_dismiss_island_swipe(dy: f32, vy_pt_s: f32) -> bool {
+    if !dy.is_finite() || !vy_pt_s.is_finite() {
+        return false;
+    }
+    dy <= -SWIPE_DISMISS_DISTANCE_PT || (dy < 0.0 && vy_pt_s <= -SWIPE_DISMISS_VELOCITY_PT_S)
+}
+
 /// Zero-allocation spring-morphing physics controller for Island Toasts.
 #[derive(Debug, Clone, Copy)]
 pub struct IslandToastPhysics {
@@ -275,41 +290,58 @@ impl IslandToastPhysics {
         self.drag_y = SpringState::settled(visual);
     }
 
-    /// Ends an active vertical swipe gesture. Returns `true` when the gesture commits swipe-up
-    /// dismissal (launching collapse with release velocity); otherwise springs back to `Open`.
-    pub fn end_drag(&mut self) -> bool {
+    /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
+    /// release velocity `vy_pt_s` (e.g. OS event-clock velocity from `PanEvent`). Returns `true`
+    /// when swipe-up dismissal commits; otherwise springs back to `Open` (or snaps immediately
+    /// when `!animated` or `reduced_motion`).
+    pub fn end_drag_with_velocity(&mut self, dy: f32, vy_pt_s: f32, animated: bool) -> bool {
         if !matches!(self.phase, IslandToastPhase::Dragging) {
             return false;
         }
-        let vy_pt_s = self.velocity_tracker.velocity();
-        let should_dismiss = self.raw_drag_y <= -SWIPE_DISMISS_DISTANCE_PT
-            || vy_pt_s <= -SWIPE_DISMISS_VELOCITY_PT_S;
-        if should_dismiss {
-            self.dismiss(vy_pt_s, true);
+        if !dy.is_finite() {
+            self.finish_drag_return(0.0, animated);
+            return false;
+        }
+        self.raw_drag_y = dy;
+        let visual = if dy <= 0.0 {
+            dy
+        } else {
+            RubberBandSpec::APPLE.forward(dy, 120.0)
+        };
+        self.drag_y = SpringState::settled(visual);
+        let vy = if vy_pt_s.is_finite() { vy_pt_s } else { 0.0 };
+        if should_dismiss_island_swipe(self.raw_drag_y, vy) {
+            self.dismiss(vy, animated);
             true
         } else {
-            self.finish_drag_return(vy_pt_s.clamp(-1200.0, 1200.0));
+            self.finish_drag_return(vy.clamp(-1200.0, 1200.0), animated);
             false
         }
+    }
+
+    /// Ends an active vertical swipe gesture. Returns `true` when the gesture commits swipe-up
+    /// dismissal (launching collapse with release velocity); otherwise springs back to `Open`.
+    pub fn end_drag(&mut self) -> bool {
+        self.end_drag_with_velocity(self.raw_drag_y, self.velocity_tracker.velocity(), true)
     }
 
     /// Cancels an active vertical swipe gesture, always returning to `Open` without evaluating
     /// dismissal thresholds (e.g. pointer cancel or mid-drag keyed toast replacement).
     pub fn cancel_drag(&mut self) {
         if matches!(self.phase, IslandToastPhase::Dragging) {
-            self.finish_drag_return(0.0);
+            self.finish_drag_return(0.0, true);
         }
     }
 
-    fn finish_drag_return(&mut self, velocity_y: f32) {
+    fn finish_drag_return(&mut self, velocity_y: f32, animated: bool) {
         self.raw_drag_y = 0.0;
-        if self.reduced_motion {
+        if !animated || self.reduced_motion {
             self.drag_y = SpringState::settled(0.0);
             let settled = self.opacity.value == self.opacity.target
                 && self.opacity.velocity == 0.0
                 && self.content_opacity.value == self.content_opacity.target
                 && self.content_opacity.velocity == 0.0;
-            self.phase = if settled {
+            self.phase = if !animated || settled {
                 IslandToastPhase::Open
             } else {
                 IslandToastPhase::Expanding

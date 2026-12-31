@@ -8,7 +8,9 @@ use std::rc::Rc;
 use nativeview_abi::{Dimension, InteractionEvent};
 use nativeview_interop::traits::{HostToolkit, ReducedMotion, SizeClass, use_trait};
 use nativeview_primitives::toast::{self as prim_toast, CornerToastSwipePhysics};
-use nativeview_reactive::{LocalSignal, ReadSignal, StoredValue, Task, on_cleanup, untrack};
+use nativeview_reactive::{
+    LocalSignal, ReadSignal, StoredValue, Task, create_effect, on_cleanup, untrack,
+};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::media::MediaQuery;
 use nativeview_tables::tables::{Interaction, UserSelect};
@@ -25,6 +27,15 @@ use crate::recipes::{
     ToastRecipe, ToastRecipeProps, ToastSlots, merge_slot_and_class, try_use_recipe_theme,
 };
 use crate::theme::{Layer, use_theme};
+
+/// Snapshot of the toast revision, reading direction, and size class when a swipe began so any
+/// mid-drag change cancels cleanly instead of teleporting or misinterpreting axes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SwipeSession {
+    rev: u64,
+    is_rtl: bool,
+    is_compact: bool,
+}
 
 /// Keeps a press on a button inside the toast from starting a swipe.
 fn stop_pointer_down_bubble() -> ModifierList {
@@ -92,14 +103,15 @@ pub fn ToastViewport(
                     let action_tid = format!("{base_id_items}-action-{id}");
                     let cancel_tid = format!("{base_id_items}-cancel-{id}");
                     let swipe = LocalSignal::new(CornerToastSwipePhysics::new());
-                    let swipe_rev = StoredValue::new(Option::<u64>::None);
+                    let swipe_session = StoredValue::new(Option::<SwipeSession>::None);
                     let spring_task = StoredValue::new(Option::<Task>::None);
                     on_cleanup(move || {
                         if let Some(t) = spring_task.try_write(Option::take).ok().flatten() {
                             t.cancel();
                         }
-                        if let Some(rev) = swipe_rev.try_write(Option::take).ok().flatten() {
-                            ctrl.end_drag_pause(id, rev);
+                        if let Some(session) = swipe_session.try_write(Option::take).ok().flatten()
+                        {
+                            ctrl.end_drag_pause(id, session.rev);
                         }
                     });
 
@@ -143,6 +155,39 @@ pub fn ToastViewport(
                         });
                         let _ = spring_task.try_write(|slot| *slot = task);
                     };
+
+                    // Synchronously settle any in-flight return spring when `ReducedMotion` turns
+                    // on, and cancel an active drag cleanly if `Locale` or `SizeClass` flips
+                    // mid-gesture so subsequent pointer samples never teleport or falsely dismiss.
+                    create_effect(move || {
+                        let reduced = use_trait::<ReducedMotion>();
+                        let is_rtl = use_is_rtl(None);
+                        let is_compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
+                        if reduced {
+                            let needs_reset = swipe
+                                .try_with_untracked(|s| {
+                                    !s.is_dragging() && (s.is_animating() || s.offset_x() != 0.0)
+                                })
+                                .unwrap_or(false);
+                            if needs_reset {
+                                cancel_spring();
+                                let _ = swipe.try_write(CornerToastSwipePhysics::reset);
+                            }
+                        }
+                        if let Some(started) = swipe_session.try_with(|s| *s).ok().flatten()
+                            && (started.is_rtl != is_rtl || started.is_compact != is_compact)
+                        {
+                            if let Some(taken) =
+                                swipe_session.try_write(Option::take).ok().flatten()
+                            {
+                                ctrl.end_drag_pause(id, taken.rev);
+                            }
+                            let is_live =
+                                untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+                            let _ = swipe.try_write(|s| s.cancel_drag(is_live, reduced));
+                            start_spring_loop();
+                        }
+                    });
 
                     let si_row = si.clone();
                     let sb_row = sb.clone();
@@ -343,12 +388,17 @@ pub fn ToastViewport(
                         let is_live =
                             untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
                         let reduced = untrack(use_trait::<ReducedMotion>);
-                        // Lets the timer go on and returns the revision the swipe began with, or
+                        let current = SwipeSession {
+                            rev,
+                            is_rtl,
+                            is_compact,
+                        };
+                        // Lets the timer go on and returns the session the swipe began with, or
                         // `None` once the swipe is over.
                         let release = move || {
-                            let started = swipe_rev.try_write(Option::take).ok().flatten();
+                            let started = swipe_session.try_write(Option::take).ok().flatten();
                             if let Some(started) = started {
-                                ctrl.end_drag_pause(id, started);
+                                ctrl.end_drag_pause(id, started.rev);
                             }
                             started
                         };
@@ -360,22 +410,28 @@ pub fn ToastViewport(
                             PanPhase::Start => {
                                 cancel_spring();
                                 let _ = release();
-                                let _ = swipe_rev.try_set(Some(rev));
+                                if reduced {
+                                    let _ = swipe.try_write(CornerToastSwipePhysics::reset);
+                                }
+                                let _ = swipe_session.try_set(Some(current));
                                 ctrl.begin_drag_pause(id, rev);
                                 let _ = swipe.try_write(|s| s.begin_drag(is_rtl, is_compact));
                             }
                             PanPhase::Move => {
-                                if swipe_rev.try_with(|s| *s == Some(rev)).unwrap_or(false) {
+                                if swipe_session
+                                    .try_with(|s| *s == Some(current))
+                                    .unwrap_or(false)
+                                {
                                     let _ = swipe.try_write(|s| {
                                         s.update_drag(pan.total_dx, is_rtl, is_compact)
                                     });
                                 } else if release().is_some() {
-                                    // The toast got other content under the finger.
+                                    // The toast's content, direction, or size class changed under the finger.
                                     spring_back();
                                 }
                             }
                             PanPhase::End => match release() {
-                                Some(started) if started == rev => {
+                                Some(started) if started == current => {
                                     let is_dismissed = swipe
                                         .try_write(|s| {
                                             s.end_drag(

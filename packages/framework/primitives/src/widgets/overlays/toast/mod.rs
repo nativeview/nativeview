@@ -22,6 +22,7 @@ pub use island::{
     CUTOUT_AVOIDANCE_MARGIN_PT, IslandToastAnchor, IslandToastFrame, IslandToastGeometry,
     IslandToastPhase, IslandToastPhysics, IslandToastRect, SWIPE_DISMISS_DISTANCE_PT,
     SWIPE_DISMISS_VELOCITY_PT_S, VIEWPORT_SIDE_MARGIN_PT, resolve_island_geometry,
+    should_dismiss_island_swipe,
 };
 pub use managed::{ManagedToastController, provide_managed_toast, use_managed_toast};
 pub use options::{

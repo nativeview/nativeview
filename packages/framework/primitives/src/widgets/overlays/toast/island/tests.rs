@@ -214,3 +214,55 @@ fn reduced_motion_sub_threshold_or_cancelled_drag_snaps_back_to_rest() {
     assert_eq!(phys.phase(), IslandToastPhase::Open);
     assert_eq!(phys.frame().y, rest_y);
 }
+
+#[test]
+fn downward_pull_with_sharp_upward_snap_back_never_dismisses_island_toast() {
+    // Pure single-source predicate boundary and non-finite checks.
+    assert!(!should_dismiss_island_swipe(20.0, -800.0));
+    assert!(!should_dismiss_island_swipe(0.0, -800.0));
+    assert!(!should_dismiss_island_swipe(f32::NAN, -800.0));
+    assert!(!should_dismiss_island_swipe(-40.0, f32::NEG_INFINITY));
+    assert!(should_dismiss_island_swipe(-1.0, -SWIPE_DISMISS_VELOCITY_PT_S));
+    assert!(should_dismiss_island_swipe(-SWIPE_DISMISS_DISTANCE_PT, 0.0));
+
+    let di = DisplayCutout::dynamic_island(393.0);
+    let geom = resolve_island_geometry(
+        di,
+        SafeAreaInsets::new(59.0, 0.0, 34.0, 0.0),
+        393.0,
+        340.0,
+        60.0,
+    );
+    let mut phys = IslandToastPhysics::new();
+    phys.present(1, geom, false);
+
+    // Pull downward (+80 pt rubber-band), then flick sharply upward while still below rest
+    // (dy = +20 pt > 0, vy << -420 pt/s): must NOT dismiss!
+    phys.begin_drag(80.0, 0);
+    phys.update_drag(80.0, 160.0, 16);
+    phys.update_drag(50.0, 130.0, 32);
+    phys.update_drag(20.0, 100.0, 48);
+    assert!(
+        !phys.end_drag(),
+        "upward snap-back flick while still on downward rubber-band side must not dismiss"
+    );
+    assert_ne!(phys.phase(), IslandToastPhase::Collapsing);
+    assert_ne!(phys.phase(), IslandToastPhase::Hidden);
+
+    // Settle back to Open, then confirm true upward pull + flick DOES still dismiss.
+    for _ in 0..180 {
+        if !phys.step(1.0 / 60.0) {
+            break;
+        }
+    }
+    assert_eq!(phys.phase(), IslandToastPhase::Open);
+
+    phys.begin_drag(80.0, 1000);
+    phys.update_drag(-10.0, 70.0, 1016);
+    phys.update_drag(-20.0, 60.0, 1032);
+    assert!(
+        phys.end_drag(),
+        "upward flick past rest (dy < 0, vy <= -420 pt/s) must dismiss"
+    );
+    assert_eq!(phys.phase(), IslandToastPhase::Collapsing);
+}
