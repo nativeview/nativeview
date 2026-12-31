@@ -333,4 +333,35 @@ class NvViewsParityTest {
             assertTrue("the shadow falls outside", Color.red(p.at(49f, 40f)) < 200)
         }
     }
+
+    @Test
+    fun flatClipFollowCurveSpinnerAndEdgeStripeMatchBetweenViewsAndCompose() {
+        val s = Scene()
+        val leftRed = borders(
+            sideBorders(listOf(0f, 0f, 0f, 6f), listOf(0, 0, 0, RED), listOf(BorderStyle.NONE, BorderStyle.NONE, BorderStyle.NONE, BorderStyle.SOLID)),
+        )
+        val spinner = borders(sideBorders(listOf(4f, 4f, 4f, 4f), listOf(BLUE, BLACK, BLACK, BLACK), List(4) { BorderStyle.SOLID }))
+        val stripeMeta = (NvRuntimeAbi.EDGE_STRIPE_SIDE_START shl NvRuntimeAbi.BOX_BORDERS_STRIPE_SIDE_SHIFT) or
+            (NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_NONE shl NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT) or
+            (400 shl NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT)
+        val stripeStart = borders(recordOf(0, BLUE, stripeMeta))
+        s.box(3, 2, 8f, 8f, 44f, 44f, Visual.BACKGROUND to WHITE, Visual.BORDER_RADIUS to 14f, Visual.BOX_BORDERS to leftRed)
+        s.box(
+            4, 2, 60f, 8f, 44f, 44f, Visual.BACKGROUND to WHITE, Visual.BORDER_RADIUS to 14f, Visual.BOX_BORDERS to leftRed,
+            Visual.BORDER_CORNER_JOIN to io.github.nativeview.host.generated.NvTables.Values.BorderCornerJoin.FOLLOW_CURVE,
+        )
+        s.box(5, 2, 112f, 8f, 40f, 40f, Visual.BACKGROUND to WHITE, Visual.BORDER_RADIUS to 20f, Visual.BOX_BORDERS to spinner)
+        s.box(6, 2, 8f, 64f, 44f, 44f, Visual.BACKGROUND to WHITE, Visual.BORDER_RADIUS to 10f, Visual.BORDER_WIDTH to 1f, Visual.BORDER_COLOR to BLACK, Visual.BOX_BORDERS to stripeStart)
+        s.box(7, 2, 60f, 64f, 44f, 44f, Visual.BACKGROUND to WHITE, Visual.BORDER_RADIUS to 10f, Visual.BORDER_WIDTH to 1f, Visual.BORDER_COLOR to BLACK, Visual.BOX_BORDERS to stripeStart)
+        s.box(8, 2, 112f, 64f, 40f, 44f, Visual.BACKGROUND to WHITE, Visual.BORDER_RADIUS to 10f, Visual.BOX_BORDERS to stripeStart)
+        s.nodes.layoutDirection(7, NvRuntimeAbi.LAYOUT_DIR_RTL)
+        assertSamePixels(s) { p ->
+            assertEquals("FlatClip has zero TL horn", Color.WHITE, p.at(16f, 10f))
+            assertEquals("FollowCurve paints TL horn", Color.RED, p.at(68f, 10f))
+            assertEquals("Spinner top arc blue", Color.BLUE, p.at(132f, 10f))
+            assertEquals("LTR padding-box stripe blue", Color.BLUE, p.at(11f, 86f))
+            assertEquals("RTL Start stripe paints right", Color.BLUE, p.at(101f, 86f))
+            assertEquals("Borderless stripe flushes left", Color.BLUE, p.at(114f, 86f))
+        }
+    }
 }

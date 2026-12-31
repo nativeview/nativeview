@@ -166,7 +166,9 @@ public final class NvViewStyle {
             st.lastBoxBordersRes = boxBordersRes;
         }
         final boolean isRtl = s.facts().layoutDirectionAt(index) == NvRuntimeAbi.LAYOUT_DIR_RTL;
-        BoxBorders.resolve(borderWidth, border, borderStyle, st.boxBorders, isRtl, st.resolvedBorders);
+        final boolean followCurve = v.u32(row, NvTables.Visual.BORDER_CORNER_JOIN)
+                == NvTables.Values.BorderCornerJoin.FOLLOW_CURVE;
+        BoxBorders.resolve(borderWidth, border, borderStyle, st.boxBorders, isRtl, followCurve, st.resolvedBorders);
         NvViewFilters.apply(view, st.filters, v, row, s, surface, density, radiusPx);
         NvViewBlendMask.apply(view, st.blendMask, st.filters, v, row, s, surface, density);
         final boolean clipsOverflow = v.u32(row, NvTables.Visual.OVERFLOW_X) != NvTables.Values.Overflow.VISIBLE
@@ -178,7 +180,8 @@ public final class NvViewStyle {
         final BoxBorders.Resolved rb = st.resolvedBorders;
         st.boxOutline = NvBoxOutline.of(st.borderShapeBytes, radius, continuous, density, st.boxOutline);
         if (st.box == null && (Rgba.a(bg) != 0 || st.bgFill != null || st.borderShapeBytes != null
-                || st.boxShadows != null || rb.hasVisibleBorder() || radius > 0f || clipsOverflow)) {
+                || st.boxShadows != null || rb.hasVisibleBorder() || rb.hasVisibleStripe()
+                || radius > 0f || clipsOverflow)) {
             st.box = new NvBoxDrawable(!paintView);
         }
         if (st.box != null && shadowMaskCache != null) st.box.setShadowMaskCache(shadowMaskCache);

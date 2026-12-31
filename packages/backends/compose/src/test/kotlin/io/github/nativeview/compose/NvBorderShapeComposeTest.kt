@@ -429,4 +429,158 @@ class NvBorderShapeComposeTest {
             assertEquals("mark $mark", if (tinted) focused[1] else plain[1], colors(null)[1])
         }
     }
+
+    private fun stripeResource(side: Int, widthDp: Float, rgba: Int): NvResource {
+        val wh = Math.round(widthDp * 100f).coerceIn(1, 65535)
+        val meta = (side shl NvRuntimeAbi.BOX_BORDERS_STRIPE_SIDE_SHIFT) or
+            (NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_NONE shl NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT) or
+            (wh shl NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT)
+        return NvResource(io.github.nativeview.host.BoxBorders.KIND, recordOf(0, rgba, meta))
+    }
+
+    @Test
+    fun flatClipDefaultFollowCurveOptOutAndSpinnerArcRenderInCompose() {
+        val red = 0xFF0000FF.toInt() // ABGR
+        val blue = 0xFFFF0000.toInt()
+        val gray = 0xFF808080.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val leftOnly = NvResource(
+            io.github.nativeview.host.BoxBorders.KIND,
+            sideBorders(
+                listOf(0f, 0f, 0f, 8f),
+                listOf(0, 0, 0, red),
+                listOf(NvTables.Values.BorderStyle.NONE, NvTables.Values.BorderStyle.NONE, NvTables.Values.BorderStyle.NONE, NvTables.Values.BorderStyle.SOLID),
+            ),
+        )
+        val spinnerRes = NvResource(
+            io.github.nativeview.host.BoxBorders.KIND,
+            sideBorders(
+                listOf(4f, 4f, 4f, 4f),
+                listOf(blue, gray, gray, gray),
+                List(4) { NvTables.Values.BorderStyle.SOLID },
+            ),
+        )
+        fun buildScene(frameId: Long, join: Int): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 180f, 80f)
+                .node(3, 2, 0f, 0f, 100f, 60f)
+                .node(4, 2, 110f, 10f, 60f, 60f)
+            val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            s.set(vis, 2, NvTables.Visual.BACKGROUND, white).set(vis, 2, NvTables.Visual.OPACITY, 1f)
+                .set(vis, 3, NvTables.Visual.BACKGROUND, white).set(vis, 3, NvTables.Visual.OPACITY, 1f)
+                .set(vis, 3, NvTables.Visual.BORDER_RADIUS, 16f)
+                .set(vis, 3, NvTables.Visual.BOX_BORDERS, 401)
+                .set(vis, 3, NvTables.Visual.BORDER_CORNER_JOIN, join)
+                .set(vis, 4, NvTables.Visual.BACKGROUND, white).set(vis, 4, NvTables.Visual.OPACITY, 1f)
+                .set(vis, 4, NvTables.Visual.BORDER_RADIUS, 30f)
+                .set(vis, 4, NvTables.Visual.BOX_BORDERS, 402)
+            return s
+        }
+        val host = FakeRuntimeHost(buildScene(1L, NvTables.Values.BorderCornerJoin.FLAT_CLIP))
+        host.resources[401] = leftOnly
+        host.resources[402] = spinnerRes
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(180.dp, 80.dp))
+        }
+        compose.waitForIdle()
+        val d = hostView!!.resources.displayMetrics.density
+        fun snap(): android.graphics.Bitmap =
+            android.graphics.Bitmap.createBitmap((180 * d).toInt(), (80 * d).toInt(), android.graphics.Bitmap.Config.ARGB_8888).also {
+                compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(it)) }
+            }
+        fun px(bmp: android.graphics.Bitmap, x: Float, y: Float): Int = bmp.getPixel((x * d).toInt(), (y * d).toInt())
+
+        val b1 = snap()
+        assertEquals(NvTables.Values.BorderCornerJoin.FLAT_CLIP, controller.scene[host.scene.id(3)]!!.box.borderCornerJoin)
+        assertTrue("FlatClip left edge red", android.graphics.Color.red(px(b1, 4f, 30f)) > 200 && android.graphics.Color.blue(px(b1, 4f, 30f)) < 40)
+        assertTrue("FlatClip has zero TL corner horn", android.graphics.Color.green(px(b1, 10f, 2f)) > 240)
+        assertTrue("FlatClip has zero BL corner horn", android.graphics.Color.green(px(b1, 10f, 57f)) > 240)
+        // SpinnerRecipe at (110, 10) 60x60 r=30: smooth curved top blue arc, no flat chord.
+        assertTrue("spinner 12 o'clock blue", android.graphics.Color.blue(px(b1, 140f, 12f)) > 200 && android.graphics.Color.red(px(b1, 140f, 12f)) < 40)
+        assertTrue("spinner curved top-left arc blue", android.graphics.Color.blue(px(b1, 126f, 15f)) > 200 && android.graphics.Color.red(px(b1, 126f, 15f)) < 40)
+        assertTrue("spinner curved top-right arc blue", android.graphics.Color.blue(px(b1, 154f, 15f)) > 200 && android.graphics.Color.red(px(b1, 154f, 15f)) < 40)
+        assertTrue("spinner interior stays white (no flat chord)", android.graphics.Color.red(px(b1, 140f, 17f)) > 240)
+        assertTrue("spinner 6 o'clock track gray", android.graphics.Color.red(px(b1, 140f, 67f)) in 110..150)
+
+        // Dynamically switch to FollowCurve -> Compose redraws curved corner arc pixels.
+        host.scene = buildScene(2L, NvTables.Values.BorderCornerJoin.FOLLOW_CURVE).apply { dirty = intArrayOf(3) }
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+        assertEquals(NvTables.Values.BorderCornerJoin.FOLLOW_CURVE, controller.scene[host.scene.id(3)]!!.box.borderCornerJoin)
+        val b2 = snap()
+        assertTrue("FollowCurve paints TL corner arc", android.graphics.Color.red(px(b2, 10f, 2f)) > 200 && android.graphics.Color.green(px(b2, 10f, 2f)) < 50)
+        assertTrue("FollowCurve paints BL corner arc", android.graphics.Color.red(px(b2, 10f, 57f)) > 200 && android.graphics.Color.green(px(b2, 10f, 57f)) < 50)
+    }
+
+    @Test
+    fun edgeStripeLtrRtlBorderlessAndDynamicClearRenderInCompose() {
+        val blue = 0xFFFF0000.toInt() // ABGR
+        val gray = 0xFF808080.toInt()
+        val white = 0xFFFFFFFF.toInt()
+        val stripeStart = stripeResource(NvRuntimeAbi.EDGE_STRIPE_SIDE_START, 4f, blue)
+        fun buildScene(frameId: Long, stripeRes: Int): TestScene {
+            val s = TestScene(frameId = frameId)
+                .node(2, 1, 0f, 0f, 220f, 140f)
+                .node(3, 2, 0f, 0f, 100f, 60f) // LTR 1px border + 4px Start stripe
+                .node(4, 2, 110f, 0f, 100f, 60f) // RTL 1px border + 4px Start stripe
+                .node(5, 2, 0f, 70f, 100f, 60f) // Borderless Start stripe
+            val vis = s.table(NvTables.Visual.KEY, NvTables.Visual.WORDS)
+            s.set(vis, 2, NvTables.Visual.BACKGROUND, white).set(vis, 2, NvTables.Visual.OPACITY, 1f)
+            for (idx in listOf(3, 4)) {
+                s.set(vis, idx, NvTables.Visual.BACKGROUND, white).set(vis, idx, NvTables.Visual.OPACITY, 1f)
+                    .set(vis, idx, NvTables.Visual.BORDER_RADIUS, 12f)
+                    .set(vis, idx, NvTables.Visual.BORDER_WIDTH, 1f)
+                    .set(vis, idx, NvTables.Visual.BORDER_COLOR, gray)
+                    .set(vis, idx, NvTables.Visual.BOX_BORDERS, stripeRes)
+            }
+            s.set(vis, 5, NvTables.Visual.BACKGROUND, white).set(vis, 5, NvTables.Visual.OPACITY, 1f)
+                .set(vis, 5, NvTables.Visual.BORDER_RADIUS, 12f)
+                .set(vis, 5, NvTables.Visual.BOX_BORDERS, stripeRes)
+            s.layoutDirection(4, NvRuntimeAbi.LAYOUT_DIR_RTL)
+            return s
+        }
+        val host = FakeRuntimeHost(buildScene(1L, 501))
+        host.resources[501] = stripeStart
+        val controller = NvSurfaceController(host)
+        controller.start(NvSource.App("/libnv_app.so"))
+        var hostView: android.view.View? = null
+        compose.setContent {
+            hostView = LocalView.current
+            NvSurface(controller, Modifier.size(220.dp, 140.dp))
+        }
+        compose.waitForIdle()
+        val d = hostView!!.resources.displayMetrics.density
+        fun snap(): android.graphics.Bitmap =
+            android.graphics.Bitmap.createBitmap((220 * d).toInt(), (140 * d).toInt(), android.graphics.Bitmap.Config.ARGB_8888).also {
+                compose.runOnIdle { hostView!!.draw(android.graphics.Canvas(it)) }
+            }
+        fun px(bmp: android.graphics.Bitmap, x: Float, y: Float): Int = bmp.getPixel((x * d).toInt(), (y * d).toInt())
+        fun isBlue(c: Int) = android.graphics.Color.blue(c) > 200 && android.graphics.Color.red(c) < 40
+        fun isGray(c: Int) = android.graphics.Color.red(c) in 110..150 && android.graphics.Color.blue(c) in 110..150
+        fun isWhite(c: Int) = android.graphics.Color.red(c) > 240 && android.graphics.Color.green(c) > 240 && android.graphics.Color.blue(c) > 240
+
+        val b1 = snap()
+        assertTrue("LTR preserves 1px outer left border", isGray(px(b1, 0f, 30f)))
+        assertTrue("LTR paints 4px padding-box blue stripe", isBlue(px(b1, 2.5f, 30f)))
+        assertTrue("LTR card interior past stripe stays white", isWhite(px(b1, 7f, 30f)))
+        assertFalse("LTR corner outside inner curve has zero blue bleed", isBlue(px(b1, 2.5f, 2.5f)))
+        assertTrue("RTL preserves 1px outer right border", isGray(px(b1, 209f, 30f)))
+        assertTrue("RTL Start stripe paints on right side", isBlue(px(b1, 207f, 30f)))
+        assertTrue("RTL left interior stays white", isWhite(px(b1, 113f, 30f)))
+        assertTrue("borderless stripe flushes to outer left edge", isBlue(px(b1, 1.5f, 100f)))
+        assertTrue("borderless interior past stripe stays white", isWhite(px(b1, 6f, 100f)))
+
+        // Dynamic stripe-none clears stripes across all 3 boxes and triggers Compose redraw.
+        host.scene = buildScene(2L, 0).apply { dirty = intArrayOf(3, 4, 5) }
+        compose.runOnIdle { host.render() }
+        compose.waitForIdle()
+        val b2 = snap()
+        assertTrue("LTR stripe cleared", isWhite(px(b2, 2.5f, 30f)))
+        assertTrue("RTL stripe cleared", isWhite(px(b2, 207f, 30f)))
+        assertTrue("borderless stripe cleared", isWhite(px(b2, 1.5f, 100f)))
+    }
 }

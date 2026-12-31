@@ -17,6 +17,7 @@ import io.github.nativeview.host.BoxBorders
 import io.github.nativeview.host.BoxShapeNative
 import io.github.nativeview.host.Transform2D
 import io.github.nativeview.host.generated.NvAbi
+import io.github.nativeview.host.generated.NvTables
 
 internal fun NvNode.usesCanvasMatrix(): Boolean = transform?.usesCanvasMatrix(width, height) == true
 
@@ -305,7 +306,10 @@ internal object NvMatrixHitTest {
         if (mask != null && !NvMaskPainter.containsPoint(mask, x, y, w, h, density)) return false
         val rPx = if (box.radius.isFinite() && box.radius > 0f) box.radius * density else 0f
         if (forChildren && box.clipsOverflow) {
-            BoxBorders.resolve(box.borderWidth, box.borderColor, box.borderStyle, box.boxBorders, box.isRtl, scratch.borders)
+            BoxBorders.resolve(
+                box.borderWidth, box.borderColor, box.borderStyle, box.boxBorders, box.isRtl,
+                box.borderCornerJoin == NvTables.Values.BorderCornerJoin.FOLLOW_CURVE, scratch.borders,
+            )
             val b = scratch.borders.widths
             val bt = NvBoxPainter.borderPx(b[0], density)
             val br = NvBoxPainter.borderPx(b[1], density)

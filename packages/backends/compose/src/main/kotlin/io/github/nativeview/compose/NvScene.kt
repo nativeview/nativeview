@@ -43,6 +43,7 @@ data class NvBox(
     val borderColor: Int = 0,
     val borderWidth: Float = 0f,
     val borderStyle: Int = NvTables.Values.BorderStyle.SOLID,
+    val borderCornerJoin: Int = NvTables.Values.BorderCornerJoin.FLAT_CLIP,
     val boxBorders: BoxBorders? = null,
     val boxBordersResId: Int = 0,
     val isRtl: Boolean = false,

@@ -83,7 +83,10 @@ private class NvBoxNode : Modifier.Node(), DrawModifierNode, CompositionLocalCon
         clipsContent = box.clipsOverflow
         ownsChrome = e.ownsChrome
         component = e.component
-        BoxBorders.resolve(box.borderWidth, box.borderColor, box.borderStyle, box.boxBorders, box.isRtl, borders)
+        val followCurve = box.borderCornerJoin == NvTables.Values.BorderCornerJoin.FOLLOW_CURVE
+        BoxBorders.resolve(
+            box.borderWidth, box.borderColor, box.borderStyle, box.boxBorders, box.isRtl, followCurve, borders,
+        )
         painter.update(shape, box.backgroundFill, box.background, borders, box.boxShadows)
         outlinePainter.update(shape, box.outlineColor, box.outlineWidth, box.outlineOffset, box.outlineStyle, borders)
         return this
