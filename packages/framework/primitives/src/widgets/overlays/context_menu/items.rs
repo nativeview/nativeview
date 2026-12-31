@@ -32,11 +32,13 @@ use super::state::{
 };
 use super::view::data_attrs_modifier;
 
+#[allow(clippy::too_many_arguments)]
 fn register_level_entry(
     level: &MenuLevelContext,
     item_id: String,
     disabled: bool,
     hidden: bool,
+    is_inactive: Option<Callback<(), bool>>,
     on_activate: Callback<()>,
     submenu_id: Option<String>,
     open_submenu: Option<Callback<()>>,
@@ -45,6 +47,7 @@ fn register_level_entry(
         id: item_id.clone(),
         disabled,
         hidden,
+        is_inactive,
         on_activate,
         submenu_id,
         open_submenu,
@@ -83,7 +86,9 @@ fn build_action_item(
 
     let ctx_press = ctx.clone();
     let on_press = Callback::new(move |()| {
-        let cur = untrack(|| attrs_copy.get());
+        let Ok(cur) = untrack(|| attrs_copy.try_with(Clone::clone)) else {
+            return;
+        };
         if cur.is_disabled() || cur.is_hidden() {
             return;
         }
@@ -97,12 +102,20 @@ fn build_action_item(
         }
     });
 
+    let is_inactive = Callback::new(move |()| {
+        untrack(|| {
+            attrs_copy
+                .try_with(|a| a.is_disabled() || a.is_hidden())
+                .unwrap_or(true)
+        })
+    });
     if let Some(lvl) = level.as_ref() {
         register_level_entry(
             lvl,
             item_id.clone(),
             initial_attrs.is_disabled(),
             initial_attrs.is_hidden(),
+            Some(is_inactive),
             on_press,
             None,
             None,
@@ -132,13 +145,6 @@ fn build_action_item(
     }
 
     let enabled_prop = Prop::Derived(Box::new(move || !attrs_copy.get().is_disabled()));
-    let is_inactive = Callback::new(move |()| {
-        untrack(|| {
-            attrs_copy
-                .try_with(|a| a.is_disabled() || a.is_hidden())
-                .unwrap_or(true)
-        })
-    });
     let lvl_mod = level.clone();
     let id_mod = item_id.clone();
     mods.push(WhenModifier::new(enabled_prop, move || {
@@ -452,6 +458,9 @@ pub fn SubTrigger(
         })
     });
 
+    let is_inactive = Callback::new(move |()| {
+        untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
+    });
     if let Some(lvl) = parent_level.as_ref() {
         let activate_cb = press_cb.unwrap_or_else(|| Callback::new(|()| {}));
         register_level_entry(
@@ -459,6 +468,7 @@ pub fn SubTrigger(
             item_id.clone(),
             initial_disabled,
             false,
+            Some(is_inactive),
             activate_cb,
             submenu_id.clone(),
             open_sub_cb,
@@ -478,9 +488,6 @@ pub fn SubTrigger(
         }));
     }
     let enabled_prop = Prop::Derived(Box::new(move || !dis_copy.get()));
-    let is_inactive = Callback::new(move |()| {
-        untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
-    });
     let lvl_mod = parent_level.clone();
     let id_mod = item_id.clone();
     let sub_mod = submenu_id.clone();

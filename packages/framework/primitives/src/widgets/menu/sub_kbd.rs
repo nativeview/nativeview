@@ -28,23 +28,23 @@ pub(super) struct ActiveChildSub {
 /// Roving keyboard focus & active-child stack owned by one [`super::sub::MenuLevel`].
 #[derive(Clone)]
 pub(super) struct MenuLevelKbd {
-    own_open_sub: LocalSignal<Option<String>>,
+    pub(super) own_open_sub: LocalSignal<Option<String>>,
     cancel_hover: Option<Callback<()>>,
     evict_pending: Option<Callback<String>>,
     parent_preempt: Option<Callback<()>>,
     /// Slot-based item list (`None` = O(1) tombstone compacted lazily on sync so bulk teardown
     /// never pays O(N^2) shifts or ID cloning).
-    items: Rc<RefCell<Vec<Option<SubItemEntry>>>>,
+    pub(super) items: Rc<RefCell<Vec<Option<SubItemEntry>>>>,
     live_count: Rc<Cell<usize>>,
-    id_positions: Rc<RefCell<HashMap<String, usize>>>,
+    pub(super) id_positions: Rc<RefCell<HashMap<String, usize>>>,
     order_index: Rc<RefCell<Option<HashMap<String, usize>>>>,
-    roving: LocalSignal<RovingFocus>,
+    pub(super) roving: LocalSignal<RovingFocus>,
     /// Bumped on post-mount mutations so reactive `tab_index` / active-style effects re-run
     /// lazily without rebuilding `RovingFocus` on every row of a bulk teardown.
     version: Signal<u64>,
     roving_dirty: Rc<Cell<bool>>,
     has_synced: Rc<Cell<bool>>,
-    active_child: Rc<RefCell<Option<ActiveChildSub>>>,
+    pub(super) active_child: Rc<RefCell<Option<ActiveChildSub>>>,
     auto_focus_pending: Rc<Cell<bool>>,
     returning_to: Rc<Cell<Option<LocalSignal<bool>>>>,
 }
@@ -116,7 +116,7 @@ impl MenuLevelKbd {
         }
     }
 
-    fn ensure_roving_synced(&self) {
+    pub(super) fn ensure_roving_synced(&self) {
         if !self.roving_dirty.replace(false) {
             return;
         }
@@ -156,7 +156,7 @@ impl MenuLevelKbd {
             .roving
             .try_write(|r| {
                 r.set_items(entries);
-                if r.active_index().is_none() {
+                if r.active_index().is_none() && !r.is_cleared() {
                     r.activate_first();
                 }
                 r.active_id().map(str::to_owned)
@@ -420,222 +420,31 @@ impl MenuLevelKbd {
         *self.active_child.borrow_mut() = child;
     }
 
+    /// Synchronously switches `self.active_child` to `next`, closing any different open child
+    /// (preserving `expect_focus_return` so unmounting the old panel never clobbers the new
+    /// sibling) so same-batch keys never route to the previous submenu.
+    pub fn activate_child(&self, next: ActiveChildSub) {
+        let prev = {
+            let mut slot = self.active_child.borrow_mut();
+            let same = slot.as_ref().is_some_and(|c| c.id == next.id);
+            if same {
+                *slot = Some(next);
+                None
+            } else {
+                slot.replace(next)
+            }
+        };
+        if let Some(old) = prev {
+            self.expect_focus_return(old.open);
+            old.level.kbd.close_active_child_inner();
+            let _ = old.open.try_set(false);
+        }
+    }
+
     pub fn clear_active_child_if(&self, sub_id: &str) {
         let mut slot = self.active_child.borrow_mut();
         if slot.as_ref().is_some_and(|c| c.id == sub_id) {
             *slot = None;
-        }
-    }
-
-    /// Dispatches a keyboard key to the deepest active submenu below this level.
-    pub fn handle_active_child_key(
-        &self,
-        key: &str,
-        repeat: bool,
-        shift: bool,
-        is_rtl: bool,
-    ) -> bool {
-        self.preempt_hover_ancestry();
-        self.handle_active_child_key_inner(key, repeat, shift, is_rtl)
-    }
-
-    fn handle_active_child_key_inner(
-        &self,
-        key: &str,
-        repeat: bool,
-        shift: bool,
-        is_rtl: bool,
-    ) -> bool {
-        let child_level = {
-            let mut slot = self.active_child.borrow_mut();
-            let Some(ref child) = *slot else {
-                return false;
-            };
-            if !child.open.try_with_untracked(|v| *v).unwrap_or(false) {
-                *slot = None;
-                return false;
-            }
-            child.level.clone()
-        };
-        if child_level
-            .kbd
-            .handle_active_child_key_inner(key, repeat, shift, is_rtl)
-        {
-            return true;
-        }
-        let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
-        if super::panel::is_submenu_close_key(key, repeat, is_rtl) {
-            let taken = self.active_child.borrow_mut().take();
-            if let Some(child) = taken {
-                let _ = child.open.try_set(false);
-                if self
-                    .own_open_sub
-                    .try_with_untracked(|v| v.as_deref() == Some(child.id.as_str()))
-                    .unwrap_or(false)
-                {
-                    let _ = self.own_open_sub.try_set(None);
-                }
-                if let Some(ref trig) = child.parent_trigger_id {
-                    notify_focus_scope(trig);
-                }
-            }
-            return true;
-        }
-        if super::panel::is_submenu_close_repeat(key, repeat, is_rtl) {
-            return true;
-        }
-        child_level
-            .kbd
-            .handle_local_key_inner(key, repeat, shift, open_key)
-    }
-
-    /// Dispatches a `KeyDown` inside root [`super::Content`] or styled `DropdownMenu`.
-    pub fn dispatch_root_content_key(
-        &self,
-        key: &str,
-        repeat: bool,
-        shift: bool,
-        is_rtl: bool,
-    ) -> bool {
-        self.preempt_hover_ancestry();
-        if self.handle_active_child_key_inner(key, repeat, shift, is_rtl) {
-            return true;
-        }
-        if super::panel::is_submenu_close_repeat(key, repeat, is_rtl) {
-            return true;
-        }
-        let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
-        self.handle_local_key_inner(key, repeat, shift, open_key)
-    }
-
-    /// Dispatches a `KeyDown` inside `SubContent` (preempting hover across the full ancestry ONCE
-    /// at the outer boundary, delegating to deeper open submenus first, closing & restoring parent
-    /// trigger on `ArrowLeft`/`Escape`, else roving locally).
-    #[allow(clippy::too_many_arguments)]
-    pub fn dispatch_sub_content_key(
-        &self,
-        sub_open: LocalSignal<bool>,
-        parent: Option<&super::sub::MenuLevel>,
-        sub_id: &str,
-        trig_restore: Option<&str>,
-        key: &str,
-        repeat: bool,
-        shift: bool,
-        is_rtl: bool,
-    ) -> bool {
-        self.preempt_hover_ancestry();
-        if self.handle_active_child_key_inner(key, repeat, shift, is_rtl) {
-            return true;
-        }
-        let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
-        if super::panel::is_submenu_close_key(key, repeat, is_rtl) {
-            let _ = sub_open.try_set(false);
-            if let Some(pl) = parent {
-                pl.kbd.clear_active_child_if(sub_id);
-                if pl
-                    .open_sub
-                    .try_with_untracked(|v| v.as_deref() == Some(sub_id))
-                    .unwrap_or(false)
-                {
-                    let _ = pl.open_sub.try_set(None);
-                }
-            }
-            if let Some(trig) = trig_restore {
-                notify_focus_scope(trig);
-            }
-            return true;
-        }
-        if super::panel::is_submenu_close_repeat(key, repeat, is_rtl) {
-            return true;
-        }
-        self.handle_local_key_inner(key, repeat, shift, open_key)
-    }
-
-    fn handle_local_key_inner(
-        &self,
-        key: &str,
-        repeat: bool,
-        shift: bool,
-        open_sub_key: &str,
-    ) -> bool {
-        self.ensure_roving_synced();
-        match key {
-            "ArrowDown" | "ArrowUp" | "Home" | "End" => {
-                let next_id = self
-                    .roving
-                    .try_write(|r| {
-                        r.handle_key(key);
-                        r.active_id().map(str::to_owned)
-                    })
-                    .ok()
-                    .flatten();
-                if let Some(ref fid) = next_id {
-                    notify_focus_scope(fid);
-                }
-                true
-            }
-            k @ ("Enter" | " " | "Space") => {
-                if repeat || (k != "Enter" && shift) {
-                    return true;
-                }
-                let (active_id, has_place) = self
-                    .roving
-                    .try_with_untracked(|r| {
-                        (r.active_id().map(str::to_owned), r.active_index().is_some())
-                    })
-                    .unwrap_or_default();
-                // An item that was disabled just now still has its place. Then no other one is meant.
-                let active_id = active_id.or_else(|| {
-                    if has_place {
-                        return None;
-                    }
-                    self.items
-                        .borrow()
-                        .iter()
-                        .filter_map(|s| s.as_ref())
-                        .find(|e| !e.disabled)
-                        .map(|e| e.id.clone())
-                });
-                let cb = active_id.and_then(|aid| {
-                    let idx = *self.id_positions.borrow().get(&aid)?;
-                    let items = self.items.borrow();
-                    items
-                        .get(idx)
-                        .and_then(|s| s.as_ref())
-                        .filter(|e| !e.disabled)
-                        .map(|e| e.on_activate)
-                });
-                if let Some(cb) = cb {
-                    let _ = cb.try_call(());
-                }
-                true
-            }
-            k if k == open_sub_key => {
-                // Consume `open_sub_key` at the active menu level even on a leaf or disabled
-                // trigger so it never falls through to a parent level or leaks to ancestors, and
-                // suppress auto-repeat so holding `open_sub_key` never cascades nested submenus.
-                if !repeat {
-                    let active_id = self
-                        .roving
-                        .try_with_untracked(|r| r.active_id().map(str::to_owned))
-                        .ok()
-                        .flatten();
-                    let cb = active_id.and_then(|aid| {
-                        let idx = *self.id_positions.borrow().get(&aid)?;
-                        let items = self.items.borrow();
-                        items
-                            .get(idx)
-                            .and_then(|s| s.as_ref())
-                            .filter(|e| !e.disabled && e.is_submenu)
-                            .map(|e| e.on_activate)
-                    });
-                    if let Some(cb) = cb {
-                        let _ = cb.try_call(());
-                    }
-                }
-                true
-            }
-            _ => false,
         }
     }
 }

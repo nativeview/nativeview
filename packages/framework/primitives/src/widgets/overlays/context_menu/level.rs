@@ -27,6 +27,7 @@ pub(super) struct MenuEntry {
     pub id: String,
     pub disabled: bool,
     pub hidden: bool,
+    pub is_inactive: Option<Callback<(), bool>>,
     pub on_activate: Callback<()>,
     pub submenu_id: Option<String>,
     pub open_submenu: Option<Callback<()>>,
@@ -81,12 +82,17 @@ impl MenuLevelContext {
                     if h.is_inactive() {
                         return;
                     }
-                    let still_interactive = {
+                    let entry_inactive = {
                         let list = items_cb.borrow();
-                        list.iter()
-                            .any(|e| e.id == h.item_id && !e.disabled && !e.hidden)
+                        let Some(e) = list
+                            .iter()
+                            .find(|e| e.id == h.item_id && !e.disabled && !e.hidden)
+                        else {
+                            return;
+                        };
+                        e.is_inactive
                     };
-                    if !still_interactive {
+                    if entry_inactive.is_some_and(|cb| cb.try_call(()).unwrap_or(true)) {
                         return;
                     }
                     let _ = roving.try_write(|r| {
@@ -295,14 +301,29 @@ impl MenuLevelContext {
         self.roving.try_with(|r| r.active_id().is_some()).unwrap_or(false)
     }
 
+    /// Returns `true` when `id` is registered, enabled, visible, and live-interactive (even
+    /// before same-batch reactive flag effects flush).
+    pub fn is_item_interactive(&self, id: &str) -> bool {
+        let live_cb = {
+            let list = self.items.borrow();
+            let Some(e) = list.iter().find(|e| e.id == id && !e.disabled && !e.hidden) else {
+                return false;
+            };
+            e.is_inactive
+        };
+        !live_cb.is_some_and(|cb| cb.try_call(()).unwrap_or(true))
+    }
+
     pub fn activate_id(&self, id: &str) -> bool {
-        let cb = {
+        let found = {
             let list = self.items.borrow();
             list.iter()
                 .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .map(|e| e.on_activate)
+                .map(|e| (e.is_inactive, e.on_activate))
         };
-        if let Some(cb) = cb {
+        if let Some((live_cb, cb)) = found
+            && !live_cb.is_some_and(|c| c.try_call(()).unwrap_or(true))
+        {
             let _ = cb.try_call(());
             true
         } else {
@@ -331,9 +352,14 @@ impl MenuLevelContext {
             let list = self.items.borrow();
             list.iter()
                 .find(|e| e.id == id && !e.disabled && !e.hidden)
-                .and_then(|e| e.open_submenu.map(|cb| (e.submenu_id.clone(), cb)))
+                .and_then(|e| {
+                    e.open_submenu
+                        .map(|cb| (e.is_inactive, e.submenu_id.clone(), cb))
+                })
         };
-        if let Some((sub_id, cb)) = target {
+        if let Some((live_cb, sub_id, cb)) = target
+            && !live_cb.is_some_and(|c| c.try_call(()).unwrap_or(true))
+        {
             let key = sub_id.unwrap_or_else(|| id.to_owned());
             let switching = self
                 .active_sub_level
@@ -441,8 +467,11 @@ pub(super) fn handle_menu_keydown(
                         .ok()
                         .flatten()
                 });
-                if let Some(id) = target {
-                    let _ = level.open_submenu_for(&id);
+                if let Some(id) = target
+                    && level.open_submenu_for(&id)
+                    && explicit_item_id.is_some()
+                {
+                    level.set_active(&id);
                 }
             }
         }
@@ -458,7 +487,9 @@ pub(super) fn handle_menu_keydown(
                         .ok()
                         .flatten()
                 });
-                if let Some(id) = target {
+                if let Some(id) = target
+                    && level.is_item_interactive(&id)
+                {
                     if explicit_item_id.is_some() {
                         level.set_active(&id);
                     }
@@ -511,6 +542,7 @@ mod reentrancy_tests {
                 id: "more".to_owned(),
                 disabled: false,
                 hidden: false,
+                is_inactive: None,
                 on_activate: Callback::new(|()| {}),
                 submenu_id: Some("sub1".to_owned()),
                 open_submenu: Some(child_open_cb),
@@ -519,6 +551,7 @@ mod reentrancy_tests {
                 id: "leaf".to_owned(),
                 disabled: false,
                 hidden: false,
+                is_inactive: None,
                 on_activate: Callback::new(|()| {}),
                 submenu_id: None,
                 open_submenu: None,
@@ -593,3 +626,7 @@ mod reentrancy_tests {
         });
     }
 }
+
+#[cfg(test)]
+#[path = "keydown_tests.rs"]
+mod keydown_tests;

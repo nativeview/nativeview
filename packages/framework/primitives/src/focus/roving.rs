@@ -116,6 +116,12 @@ impl RovingFocus {
         self.cleared = true;
     }
 
+    /// Returns `true` when active focus was explicitly cleared via [`Self::clear_active`] and has
+    /// not yet been re-activated by navigation or focus.
+    pub fn is_cleared(&self) -> bool {
+        self.cleared
+    }
+
     /// Activates the first enabled entry, now or when the first items arrive.
     pub fn activate_first(&mut self) {
         self.cleared = false;

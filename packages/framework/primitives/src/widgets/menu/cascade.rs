@@ -126,6 +126,44 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     Node::new().data_slot("menu-sub").child(children)
 }
 
+/// Synchronously opens or enters a submenu, preempting parent hover corridors, closing any
+/// different sibling submenu on the parent level, closing stale grandchildren, and focusing the
+/// first enabled child row when already open or explicitly entered via keyboard.
+fn open_submenu_now(
+    s_open: LocalSignal<bool>,
+    s_lvl: &MenuLevel,
+    p_lvl: Option<&MenuLevel>,
+    sid: &str,
+    trig_id: &str,
+    #[cfg(feature = "overlays")] rects: (ReadSignal<Option<LayoutRect>>, ReadSignal<Option<LayoutRect>>),
+    force_focus: bool,
+) {
+    let already_open = s_open.try_with_untracked(|v| *v).unwrap_or(false);
+    s_lvl.kbd.close_active_child();
+    if let Some(p) = p_lvl {
+        #[cfg(feature = "overlays")]
+        p.clear_corridor();
+        p.kbd.preempt_hover_ancestry();
+        p.kbd.activate_child(ActiveChildSub {
+            id: sid.to_owned(),
+            open: s_open,
+            level: s_lvl.clone(),
+            parent_trigger_id: Some(trig_id.to_owned()),
+        });
+    }
+    #[cfg(feature = "overlays")]
+    if let Some(p) = p_lvl {
+        p.set_active_sub_geometry(sid.to_owned(), rects.0, rects.1, s_lvl.clone());
+    }
+    let _ = s_open.try_set(true);
+    if let Some(p) = p_lvl {
+        let _ = p.open_sub.try_set(Some(sid.to_owned()));
+    }
+    if (already_open || force_focus) && s_lvl.kbd.focus_first().is_none() {
+        notify_focus_scope(&format!("{sid}-content"));
+    }
+}
+
 /// Opens the submenu on hover, a held drag, a press, or the arrow toward the submenu.
 #[component]
 pub fn SubTrigger(
@@ -151,27 +189,29 @@ pub fn SubTrigger(
     }
 
     let open_cb = sub.as_ref().map(|s| {
-        let (s_open, s_lvl, p_lvl, sid) =
-            (s.open, s.level.clone(), parent_level.clone(), s.id.clone());
+        let (s_open, s_lvl, p_lvl, sid, trig_id) = (
+            s.open,
+            s.level.clone(),
+            parent_level.clone(),
+            s.id.clone(),
+            trig_focus_id.clone(),
+        );
         #[cfg(feature = "overlays")]
         let (tr, cr) = (s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
             if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true)) {
                 return;
             }
-            let already_open = s_open.try_with_untracked(|v| *v).unwrap_or(false);
-            s_lvl.kbd.close_active_child();
-            #[cfg(feature = "overlays")]
-            if let Some(p) = p_lvl.as_ref() {
-                p.set_active_sub_geometry(sid.clone(), tr, cr, s_lvl.clone());
-            }
-            let _ = s_open.try_set(true);
-            if let Some(p) = p_lvl.as_ref() {
-                let _ = p.open_sub.try_set(Some(sid.clone()));
-            }
-            if already_open && s_lvl.kbd.focus_first().is_none() {
-                notify_focus_scope(&format!("{sid}-content"));
-            }
+            open_submenu_now(
+                s_open,
+                &s_lvl,
+                p_lvl.as_ref(),
+                &sid,
+                &trig_id,
+                #[cfg(feature = "overlays")]
+                (tr, cr),
+                false,
+            );
         })
     });
     let mut mods = ModifierList::new();
@@ -252,8 +292,13 @@ pub fn SubTrigger(
                 }),
             }));
         }
-        let (s_open_key, cl_key, sid_key, p_key) =
-            (s.open, s.level.clone(), s.id.clone(), parent_level.clone());
+        let (s_open_key, cl_key, sid_key, p_key, trig_key) = (
+            s.open,
+            s.level.clone(),
+            s.id.clone(),
+            parent_level.clone(),
+            trig_focus_id.clone(),
+        );
         #[cfg(feature = "overlays")]
         let (tr_key, cr_key) = (s.trigger_rect, s.content_rect);
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
@@ -276,26 +321,16 @@ pub fn SubTrigger(
                         && !repeat
                         && !untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
                     {
-                        if let Some(pl) = p_key.as_ref() {
-                            pl.kbd.preempt_hover_ancestry();
-                        }
-                        cl_key.kbd.close_active_child();
-                        #[cfg(feature = "overlays")]
-                        if let Some(pl) = p_key.as_ref() {
-                            pl.set_active_sub_geometry(
-                                sid_key.clone(),
-                                tr_key,
-                                cr_key,
-                                cl_key.clone(),
-                            );
-                        }
-                        let _ = s_open_key.try_set(true);
-                        if let Some(pl) = p_key.as_ref() {
-                            let _ = pl.open_sub.try_set(Some(sid_key.clone()));
-                        }
-                        if cl_key.kbd.focus_first().is_none() {
-                            notify_focus_scope(&format!("{sid_key}-content"));
-                        }
+                        open_submenu_now(
+                            s_open_key,
+                            &cl_key,
+                            p_key.as_ref(),
+                            &sid_key,
+                            &trig_key,
+                            #[cfg(feature = "overlays")]
+                            (tr_key, cr_key),
+                            true,
+                        );
                     }
                 }
             }),

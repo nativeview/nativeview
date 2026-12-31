@@ -3,6 +3,7 @@
 //! [`crate::hover_corridor::HoverCorridor`] support for cascading submenus.
 
 mod cascade;
+mod dispatch;
 #[cfg(feature = "overlays")]
 pub(crate) mod hover;
 pub(crate) mod panel;

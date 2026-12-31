@@ -164,6 +164,7 @@ fn menu_submenu_corridor_holds_diagonal_and_switches_on_straight_down_or_click()
 /// `ArrowRight` RTL) on `ContextMenu` must be consumed (DefaultPrevented, never leaking to
 /// ancestor listeners) both while a submenu is open and immediately post-close on root, while a
 /// fresh `Escape` on root without an open submenu still bubbles for host close-request.
+#[cfg(feature = "context-menu")]
 #[test]
 fn context_menu_held_repeat_close_keys_never_leak_to_ancestors_ltr_and_rtl() {
     use std::cell::Cell;
@@ -344,6 +345,7 @@ fn context_menu_held_repeat_close_keys_never_leak_to_ancestors_ltr_and_rtl() {
 ///    prevent default and stop propagation so the page behind never scrolls.
 /// 2. Held auto-repeat `open_key` (`ArrowRight` LTR / `ArrowLeft` RTL) must be consumed without
 ///    cascading open multiple nested submenus.
+#[cfg(feature = "context-menu")]
 #[test]
 fn context_menu_space_unhighlighted_prevents_default_and_repeat_open_key_never_cascades() {
     use std::cell::Cell;
