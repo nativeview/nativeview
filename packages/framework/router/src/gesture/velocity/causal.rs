@@ -11,9 +11,9 @@ pub(super) const RECENT_US: u64 = 16_667;
 const TAU_SHORT_US: f64 = 12_000.0;
 /// Gaussian recency scale (us) during stationary steady drags (averages out jitter and 1x DPR rounding).
 const TAU_STEADY_US: f64 = 38_000.0;
-/// Gaussian support (us) for refresh-rate-invariant macro quadratic curvature estimation.
+/// Gaussian support (us) for refresh-rate-invariant macro degree-2+3 curvature estimation.
 const TAU_CURV_US: f64 = 42_000.0;
-/// Curvature F-statistic scale separating steady jitter/rounding from real ramps and steps.
+/// Curvature F-statistic scale separating steady jitter/rounding from real ramps, steps, and S-curves.
 const CURV_SCALE: f64 = 0.015;
 /// Microsecond rounding tolerance for integer-truncated host timestamps.
 const CAUSAL_EPS_US: f64 = 2.0;
@@ -51,13 +51,24 @@ impl Bucket {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Pt {
+    pub(super) pos: f32,
+    pub(super) t: f64,
+    pub(super) idx: f64,
+    pub(super) weight: f64,
+    pub(super) full: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FrameBeat {
-    pub(super) frame_us: u64,
+    pub(super) frame_us: f64,
     pub(super) skip_count: usize,
     pub(super) first_skip: usize,
     pub(super) last_skip: usize,
     pub(super) full_gaps: usize,
+    pub(super) lead_1x_w: f64,
+    pub(super) lead_2x_w: f64,
     pub(super) confidence: f64,
 }
 
@@ -111,6 +122,20 @@ fn ols_slope(buckets: &[Bucket], base_idx: u64, base_us: u64, use_last: bool) ->
     if den <= 0.0 || num <= 0.0 { None } else { Some(num / den) }
 }
 
+/// Estimated digitizer period for a single-sample quantized frame beat.
+fn beat_period(frame: f64, skip_count: usize, first_skip: usize, last_skip: usize, full_gaps: usize) -> f64 {
+    if skip_count >= 2 && last_skip > first_skip {
+        frame * (1.0 + ((skip_count - 1) as f64) / ((last_skip - first_skip) as f64))
+    } else if skip_count == 1 {
+        let run = first_skip.max(full_gaps.saturating_sub(1).saturating_sub(first_skip));
+        let eff = full_gaps.min(run.saturating_add(2)).max(2);
+        let r_max = (1.0 / (eff as f64)).min(0.5);
+        frame * (1.0 + r_max.powf(1.32))
+    } else {
+        frame
+    }
+}
+
 /// Reconstructs a constant-rate digitizer period `T_s` and its C1 feasibility
 /// confidence `(T_s, confidence)` from causal bucket timestamp/count bounds.
 pub(super) fn fit_causal_period(
@@ -143,12 +168,14 @@ pub(super) fn fit_causal_period(
         let (a, c) = (b.first_idx.saturating_sub(base_idx), b.last_idx.saturating_sub(base_idx));
         if !start_stamped {
             let prev = if k == 0 { prev_first_us } else { buckets[k - 1].first_us };
-            let continuous = b.last_us.saturating_sub(b.first_us) >= MIN_US / 2;
-            let lo_a = if continuous { prev.max(b.first_us.saturating_sub(RECENT_US)) } else { prev };
-            push(&mut lowers, &mut n_low, a, lo_a.saturating_sub(base_us) as f64 - CAUSAL_EPS_US);
+            let b_span = b.last_us.saturating_sub(b.first_us);
+            let w_c = 1.0 - smooth_drop(b_span as f64, 500.0, (MIN_US / 2) as f64);
+            let lo_cont = prev.max(b.first_us.saturating_sub(RECENT_US));
+            let lo_a = prev.saturating_sub(base_us) as f64 + w_c * (lo_cont.saturating_sub(prev) as f64);
+            push(&mut lowers, &mut n_low, a, lo_a - CAUSAL_EPS_US);
             push(&mut uppers, &mut n_up, a, fu + CAUSAL_EPS_US);
             if c > a { push(&mut uppers, &mut n_up, c, lu + CAUSAL_EPS_US); }
-            let done = if continuous { lu } else { fu };
+            let done = fu + w_c * (lu - fu);
             push(&mut lowers, &mut n_low, c.saturating_add(1), done - CAUSAL_EPS_US);
         } else {
             push(&mut lowers, &mut n_low, a, fu - CAUSAL_EPS_US);
@@ -169,44 +196,40 @@ pub(super) fn fit_causal_period(
     }
     if !ts_max.is_finite() || ts_max <= 0.0 { return None; }
 
-    // Taper smoothly across minor m == 2 LP infeasibility instead of creating a 1 us cliff.
-    let lp_conf = if ts_min <= ts_max {
-        1.0
-    } else if !start_stamped && m == 2 {
-        smooth_drop(ts_min / ts_max, 1.00, 1.20)
-    } else {
-        0.0
-    };
+    // Taper smoothly across minor LP infeasibility to avoid 1 us cliffs at boundary transitions.
+    let lp_conf = if ts_min <= ts_max { 1.0 } else { smooth_drop(ts_min / ts_max, 1.00, 1.20) };
     if lp_conf <= 0.0 { return None; }
 
     let (lo_c, hi_c) = (ts_min.min(ts_max), ts_min.max(ts_max));
     let mid = 0.5 * (ts_min + ts_max);
     let ols = if !has_burst {
         if let Some(b) = beat {
-            let f = b.frame_us as f64;
-            if b.skip_count >= 2 && b.last_skip > b.first_skip {
-                f * (1.0 + ((b.skip_count - 1) as f64) / ((b.last_skip - b.first_skip) as f64))
-            } else if b.skip_count == 1 {
-                let r_max = (1.0 / (b.full_gaps.saturating_sub(1).max(1) as f64)).min(0.5);
-                f * (1.0 + r_max).sqrt()
-            } else { f }
+            let t0 = beat_period(b.frame_us, b.skip_count, b.first_skip, b.last_skip, b.full_gaps);
+            let off = usize::from(b.skip_count > 0);
+            let t1 = beat_period(b.frame_us, b.skip_count, b.first_skip + off, b.last_skip + off, b.full_gaps + 1);
+            let t2 = beat_period(b.frame_us, b.skip_count + 1, 0, if b.skip_count > 0 { b.last_skip + 1 } else { 0 }, b.full_gaps + 1);
+            t0 + b.lead_1x_w * (t1 - t0) + b.lead_2x_w * (t2 - t0)
         } else { mid }
     } else if !start_stamped && m == 2 {
         let (b0, b1) = (buckets[0], buckets[1]);
-        let both_burst = b0.last_us.saturating_sub(b0.first_us) < MIN_US / 2
-            && b1.last_us.saturating_sub(b1.first_us) < MIN_US / 2;
+        let burst_w = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, (MIN_US / 2) as f64)
+            .min(smooth_drop(b1.last_us.saturating_sub(b1.first_us) as f64, 500.0, (MIN_US / 2) as f64));
         let base_ols = ols_slope(buckets, base_idx, base_us, true).unwrap_or(mid);
         let n0 = b0.last_idx.saturating_sub(b0.first_idx).saturating_add(1);
         let n1 = b1.last_idx.saturating_sub(b1.first_idx).saturating_add(1);
         let df = b1.first_us.saturating_sub(b0.first_us) as f64;
         let f0 = b0.first_us.saturating_sub(prev_first_us) as f64;
-        if both_burst && n0.abs_diff(n1) == 1 && df > 0.0 && f0 > 0.0 {
-            // Proportional frames (`f0/n0 ~ df/n1`, e.g. mid-frame 1+2 or early flush 2+1)
-            // use `df / n1`; fractional beats (90/60, 120/90, 180/120) use `df / (0.5*(n0+n1))`.
+        if burst_w > 0.0 && n0.abs_diff(n1) == 1 && df > 0.0 && f0 > 0.0 {
+            // Proportional frames (mid-frame 1+2, or early flush 2+1 with f0 <= RECENT_US)
+            // blend toward `df / n1`; fractional beats and multi-frame dwells use `df / (0.5*(n0+n1))`.
             let (r0, r1) = (f0 / (n0 as f64), df / (n1 as f64));
-            let prop_blend = smooth_drop((r0 / r1).max(r1 / r0), 1.02, 1.24);
+            let mut pb = smooth_drop((r0 / r1).max(r1 / r0), 1.02, 1.24);
+            if n0 > n1 {
+                pb *= 0.56 * smooth_drop(f0, RECENT_US as f64, 22_000.0);
+            }
             let avg_ols = df / (0.5 * (n0.saturating_add(n1) as f64));
-            prop_blend * base_ols + (1.0 - prop_blend) * avg_ols
+            let burst_ols = pb * base_ols + (1.0 - pb) * avg_ols;
+            base_ols + burst_w * (burst_ols - base_ols)
         } else {
             base_ols
         }
@@ -246,12 +269,13 @@ pub(super) fn fit_causal_period(
                 if conf <= 0.0 { return None; }
             }
         }
-        // Reject a long silence pause directly preceding a continuous-timestamp bucket.
+        // Smoothly reject a long silence pause directly preceding a continuous-timestamp bucket.
         for k in 1..m {
             let b_span = buckets[k].last_us.saturating_sub(buckets[k].first_us);
-            if b_span >= MIN_US / 2 {
+            if b_span > 500 {
+                let w_c = 1.0 - smooth_drop(b_span as f64, 500.0, (MIN_US / 2) as f64);
                 let gap = buckets[k].first_us.saturating_sub(buckets[k - 1].last_us) as f64;
-                conf = conf.min(smooth_drop(gap / (b_span as f64), 4.5, 6.0));
+                conf = conf.min(1.0 - w_c * (1.0 - smooth_drop(gap / (b_span as f64), 4.5, 6.0)));
                 if conf <= 0.0 { return None; }
             }
         }
@@ -259,13 +283,13 @@ pub(super) fn fit_causal_period(
     Some((ts, conf))
 }
 
-/// Degree-0 scale-invariant weighted quadratic curvature signal `kappa * R^2_quad^2`.
+/// Degree-0 scale-invariant weighted orthogonal degree-(2,3) curvature signal `kappa * R^2^2`.
 ///
-/// Using an orthogonal quadratic basis `(1, u, u^2 - 1 - m3*u)` normalized by both
-/// time/index RMS and position spread, steady drags with timestamp jitter or 1x DPR
-/// rounding keep small `R^2_quad`, while smooth ramps and steps yield `O(1)` signal
+/// Orthogonalizes `(e2, e3)` against `(1, u)` under Gaussian recency weights so steady
+/// drags with timestamp jitter or 1x DPR rounding stay small while monotonic ramps,
+/// S-curve inflection points (`c2 == 0, c3 != 0`), and cosine bells yield `O(1)` signal
 /// independent of refresh rate.
-fn quad_signal(xs: &[f64], ps: &[f64], cw: &[f64]) -> f64 {
+fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64]) -> f64 {
     let n = xs.len();
     if n < 3 { return 0.0; }
     let sw: f64 = cw.iter().sum();
@@ -292,67 +316,122 @@ fn quad_signal(xs: &[f64], ps: &[f64], cw: &[f64]) -> f64 {
     let p_scale = ps.iter().map(|&p| (p - p_bar).abs()).fold(0.0f64, f64::max);
     if p_scale <= 0.0 { return 0.0; }
 
+    let mut dps = [0.0f64; MAX_PTS];
     let (mut c1, mut c2_num) = (0.0, 0.0);
     for i in 0..n {
         let dp = (ps[i] - p_bar) / p_scale;
+        dps[i] = dp;
         c1 += cw[i] * us[i] * dp;
         c2_num += cw[i] * e2[i] * dp;
     }
     c1 /= sw;
     let c2 = c2_num / d2;
-    let rss1: f64 = (0..n).map(|i| {
-        let r = (ps[i] - p_bar) / p_scale - c1 * us[i];
-        cw[i] * r * r
-    }).sum();
-    let e_quad = c2 * c2 * d2;
-    let r2 = if rss1 > 0.0 { (e_quad / rss1).min(1.0) } else { 0.0 };
-    let denom = c1.abs() + c2.abs();
-    let kappa = if denom > 0.0 { c2.abs() / denom } else { 0.0 };
+    let rss1: f64 = (0..n).map(|i| { let r = dps[i] - c1 * us[i]; cw[i] * r * r }).sum();
+    let mut e_curv = c2 * c2 * d2;
+
+    if n >= 4 {
+        let a1 = (0..n).map(|i| cw[i] * us[i].powi(4)).sum::<f64>() / sw;
+        let a2 = (0..n).map(|i| cw[i] * us[i].powi(3) * e2[i]).sum::<f64>() / d2;
+        let (mut d3, mut c3_num, mut max_w) = (0.0, 0.0, 0.0f64);
+        for i in 0..n {
+            let u = us[i];
+            let q3 = u * u * u - m3 - a1 * u - a2 * e2[i];
+            d3 += cw[i] * q3 * q3;
+            c3_num += cw[i] * q3 * dps[i];
+            max_w = max_w.max(cw[i]);
+        }
+        if d3 > 1e-12 * sw && max_w > 0.0 {
+            let c3 = c3_num / d3;
+            let w3 = 1.0 - smooth_drop(sw / max_w, 3.0, 4.2);
+            e_curv += w3 * c3 * c3 * d3;
+        }
+    }
+
+    let r2 = if rss1 > 0.0 { (e_curv / rss1).min(1.0) } else { 0.0 };
+    let amp23 = (e_curv / sw).sqrt();
+    let denom = c1.abs() + amp23;
+    let kappa = if denom > 0.0 { amp23 / denom } else { 0.0 };
     kappa * r2 * r2
 }
 
 /// Evaluates release velocity using smooth Gaussian recency-weighted pairwise
 /// linear least squares (LSQ1): `sum(w_i * w_j * dt * dp) / sum(w_i * w_j * dt^2)`.
-pub(super) fn solve_lsq1(pts: &[(f32, f64, f64)]) -> f64 {
+pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
     let n = pts.len();
     if n < 2 { return 0.0; }
-    let (p_ref, t_ref, _) = pts[n - 1];
-    let span = t_ref - pts[0].1;
+    let (p_ref, t_ref) = (pts[n - 1].pos, pts[n - 1].t);
+    let span = t_ref - pts[0].t;
     if span <= 0.0 { return 0.0; }
     if n == 2 {
-        return (f64::from(p_ref) - f64::from(pts[0].0)) * 1_000_000.0 / span.max(MIN_US as f64);
+        return (f64::from(p_ref) - f64::from(pts[0].pos)) * 1_000_000.0 / span.max(MIN_US as f64);
     }
 
     let (mut ps, mut ts, mut idxs, mut cw) = ([0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS]);
-    for (i, &(p, t, idx)) in pts.iter().enumerate() {
-        ps[i] = f64::from(p);
-        ts[i] = t;
-        idxs[i] = idx;
-        let a = (t_ref - t) / TAU_CURV_US;
-        cw[i] = (-(a * a)).exp();
+    let (mut full_idx, mut nf) = ([0usize; MAX_PTS], 0usize);
+    for (i, pt) in pts.iter().enumerate() {
+        ps[i] = f64::from(pt.pos);
+        ts[i] = pt.t;
+        idxs[i] = pt.idx;
+        let a = (t_ref - pt.t) / TAU_CURV_US;
+        cw[i] = pt.weight * (-(a * a)).exp();
+        if pt.full { full_idx[nf] = i; nf += 1; }
     }
-    let sig = quad_signal(&ts[..n], &ps[..n], &cw[..n])
-        .min(quad_signal(&idxs[..n], &ps[..n], &cw[..n]));
-    let dt_last = ts[n - 1] - ts[n - 2];
-    let avg_prev = if n >= 3 { (ts[n - 2] - ts[0]) / ((n - 2) as f64) } else { dt_last };
-    let mut pause_stay = if avg_prev > 0.0 { smooth_drop(dt_last / avg_prev, 1.55, 1.95) } else { 1.0 };
+    let sig = poly23_signal(&ts[..n], &ps[..n], &cw[..n])
+        .min(poly23_signal(&idxs[..n], &ps[..n], &cw[..n]));
+
+    let mut pause_stay = 1.0f64;
+    if nf >= 3 {
+        let (f0, f1, f2) = (full_idx[0], full_idx[nf - 2], full_idx[nf - 1]);
+        let dt_last = ts[f2] - ts[f1];
+        let avg_prev = (ts[f1] - ts[f0]) / ((nf - 2) as f64);
+        let mut dp_min = (ps[f2] - ps[f1]).abs();
+        if nf >= 4 { dp_min = dp_min.min((ps[f1] - ps[full_idx[nf - 3]]).abs()); }
+        let avg_dp = (ps[f1] - ps[f0]).abs() / ((nf - 2) as f64);
+        if avg_prev > 0.0 {
+            let ratio = dt_last / avg_prev;
+            let decel_w = if avg_dp > 0.0 { smooth_drop(dp_min / avg_dp, 0.55, 0.85) } else { 1.0 };
+            let soft = 1.0 - decel_w * (1.0 - smooth_drop(ratio, 1.55, 1.95));
+            pause_stay = pause_stay.min(soft).min(smooth_drop(ratio, 2.30, 2.80));
+        }
+    }
+
     for i in 0..(n - 2) {
+        let w_end = pts[i].weight.min(pts[i + 1].weight);
+        if w_end <= 0.0 { continue; }
         let gap_rate = (ts[i + 1] - ts[i]) / (idxs[i + 1] - idxs[i]).max(1.0);
         let after_dt = ts[n - 1] - ts[i + 1];
         let after_di = (idxs[n - 1] - idxs[i + 1]).max(1.0);
         if after_dt > 0.0 {
-            let valid = 1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0);
+            let valid = (1.0 - smooth_drop(after_dt, 3_000.0, 5_000.0)) * w_end;
             let jump = gap_rate / (after_dt / after_di);
-            pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
+            if i == 0 && has_origin {
+                // Only shorten tau on a clean initial dwell (uniform post-dwell intervals).
+                let (mut min_p, mut max_p) = (f64::INFINITY, 0.0f64);
+                for k in 1..(n - 1) {
+                    if pts[k].full && pts[k + 1].full {
+                        let r = (ts[k + 1] - ts[k]) / (idxs[k + 1] - idxs[k]).max(1.0);
+                        min_p = min_p.min(r);
+                        max_p = max_p.max(r);
+                    }
+                }
+                let unif_w = if min_p.is_finite() && min_p > 0.0 && max_p > 0.0 {
+                    smooth_drop(max_p / min_p, 1.25, 1.55)
+                } else { 1.0 };
+                let short_w = smooth_drop(after_dt, 22_000.0, 32_000.0);
+                pause_stay = pause_stay.min(1.0 - valid * unif_w * short_w * (1.0 - smooth_drop(jump, 1.50, 1.95)));
+            } else {
+                pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
+            }
         }
     }
+
     let steady = (-((sig / CURV_SCALE).powi(2))).exp() * pause_stay;
     let tau = TAU_SHORT_US + (TAU_STEADY_US - TAU_SHORT_US) * steady;
 
     let mut ws = [0.0f64; MAX_PTS];
-    for (w, &t) in ws[..n].iter_mut().zip(&ts[..n]) {
-        let a = (t_ref - t) / tau;
-        *w = (-(a * a)).exp();
+    for (i, w) in ws[..n].iter_mut().enumerate() {
+        let a = (t_ref - ts[i]) / tau;
+        *w = pts[i].weight * (-(a * a)).exp();
     }
     let (mut num, mut den) = (0.0, 0.0);
     for i in 0..n {

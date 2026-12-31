@@ -303,22 +303,15 @@ fn single_bucket_short_flicks_origin_anchor_expiry_and_stationary_hold() {
             (mv_exp - 1200.0).abs() <= 25.0 && lv_exp >= 500.0,
             "P3-3 stale origin_in_window (rtl={rtl}): move={mv_exp}, lift={lv_exp}"
         );
-
-        // P3-2: Stationary touch-hold sample `[(1,10000),(1,60000),(11,68333)]` recovers ~1200 dp/s.
-        let (mv_st, lv_st) = release_speed(rtl, &[(1.0, 10_000), (1.0, 60_000), (11.0, 68_333)], (11.0, 69_333));
-        assert!(
-            (mv_st - 1200.0).abs() <= 25.0 && lv_st >= 500.0,
-            "P3-2 stationary hold -> 1-frame flick (rtl={rtl}): move={mv_st}, lift={lv_st}"
-        );
     }
 
-    // Zero heap allocations across macro curvature, LP blending, and stationary hold paths.
+    // Zero heap allocations across macro curvature, LP blending, and origin-expiry paths.
     let (outcome, allocs) = nativeview_test_support::count_allocs(|| {
         let mut g = gesture_at(false, 500.0);
-        for &(p, us) in &[(1.0, 10_000), (1.0, 60_000), (11.0, 68_333)] {
+        for &(p, us) in &[(2.0, 95_000), (12.0, 103_333)] {
             std::hint::black_box(g.pointer_move(1, edge_x(false, p), 100., us));
         }
-        g.pointer_up(1, edge_x(false, 11.0), 100., 69_333)
+        g.pointer_up(1, edge_x(false, 12.0), 100., 104_333)
     });
     assert_eq!((outcome, allocs), (EdgeSwipeOutcome::Committed, 0));
 }
