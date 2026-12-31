@@ -262,6 +262,7 @@ pub fn settle_before_input(
     capture: impl Fn(),
     deliver: impl Fn() + Copy + 'static,
 ) {
+    let start_epoch = mask_fault_epoch(validation);
     if pending.try_with(|p| *p) == Ok(true)
         || mask_is_faulted(validation)
         || validation
@@ -269,21 +270,28 @@ pub fn settle_before_input(
             .unwrap_or(false)
         || ancestor_unmount_pending(validation)
     {
+        if mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+        }
         return;
     }
-    let start_epoch = mask_fault_epoch(validation);
     let _abort = UnwindAbortGuard::new(validation, start_epoch);
     let has_terminals = validation
         .try_with(|v| !v.deferred_terminals.is_empty())
         .unwrap_or(false);
     if !has_terminals {
-        if pending_reconcile_dirty_count(validation).is_some()
-            || pending_pattern_dirty_count(validation).is_some()
-        {
+        let has_pending = pending_reconcile_dirty_count(validation).is_some()
+            || pending_pattern_dirty_count(validation).is_some();
+        if mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return;
+        }
+        if has_pending {
             for _ in 0..MAX_SETTLE_ITERS {
                 if !validation.is_alive()
                     || mask_faulted_since(validation, start_epoch)
                     || ancestor_unmount_pending(validation)
+                    || mask_faulted_since(validation, start_epoch)
                     || !settle_effects()
                 {
                     break;
@@ -303,7 +311,7 @@ pub fn settle_before_input(
                 })
                 .unwrap_or(false);
             if need_deliver {
-                schedule_deliver(validation, deliver);
+                schedule_deliver(validation, start_epoch, deliver);
             }
         }
         return;
@@ -404,7 +412,12 @@ pub fn run_replay(
     else {
         return;
     };
+    let start_epoch = mask_fault_epoch(validation);
     let next_pat = untrack(|| pattern_copy.get());
+    if mask_faulted_since(validation, start_epoch) {
+        abort_batch(validation);
+        return;
+    }
     if next_pat == stash.prev_pattern {
         return;
     }
@@ -449,22 +462,40 @@ pub fn run_replay(
     }
 }
 
-/// Returns `true` when an out-of-flush `Memo`/`Static` parent equals `last_reconciled_parent`
-/// (true early cutoff after transient mid-batch `A -> B -> A` probes or inactive `raw_value(None)`).
-pub fn is_unchanged_no_refusal_parent(
+fn same_reconciled_parent(
+    last: &(Option<ParentValue>, BindingKind),
+    parent: &Option<ParentValue>,
+    active_kind: BindingKind,
+) -> bool {
+    &last.0 == parent
+        && match (last.1, active_kind) {
+            (BindingKind::NoSameValueRefusal, BindingKind::NoSameValueRefusal) => true,
+            (BindingKind::Direct(lv), BindingKind::Direct(cv)) if lv != 0 && cv != 0 => lv == cv,
+            _ => false,
+        }
+}
+
+/// Returns `true` when an out-of-flush parent matches `last_reconciled_parent` with either
+/// `NoSameValueRefusal` (`Memo`/`Static`) or an unchanged direct signal version (ignoring
+/// incidental inactive `raw_value(None)` writes while still accepting explicit `value` refusals).
+pub fn is_unchanged_reconciled_parent(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
     active_kind: BindingKind,
 ) -> bool {
-    active_kind.no_same_value_refusal()
-        && validation
-            .try_with(|v| !v.in_edit_flush && v.last_reconciled_parent.as_ref() == Some(parent))
-            .unwrap_or(false)
+    validation
+        .try_with(|v| {
+            !v.in_edit_flush
+                && v.last_reconciled_parent
+                    .as_ref()
+                    .is_some_and(|last| same_reconciled_parent(last, parent, active_kind))
+        })
+        .unwrap_or(false)
 }
 
 /// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` matches the parent (and active
 /// binding kind/version) already settled eagerly before a same-batch edit, OR returns `true` on
-/// an unchanged out-of-flush `Memo`/`Static` parent.
+/// an unchanged out-of-flush `Memo`/`Static` or same-version direct parent.
 pub fn skip_already_reconciled(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
@@ -486,11 +517,80 @@ pub fn skip_already_reconciled(
             {
                 return true;
             }
-            active_kind.no_same_value_refusal()
-                && !v.in_edit_flush
-                && v.last_reconciled_parent.as_ref() == Some(parent)
+            !v.in_edit_flush
+                && v.last_reconciled_parent
+                    .as_ref()
+                    .is_some_and(|last| same_reconciled_parent(last, parent, active_kind))
         })
         .unwrap_or(false)
+}
+
+/// Callback reading the active controlled parent value and binding kind.
+pub type ParentReader<'a> = &'a dyn Fn(bool, bool) -> Option<(Option<ParentValue>, BindingKind)>;
+
+/// Eagerly settles pending `reconcile_effect` / `pattern_effect` work before a same-batch input,
+/// aborting immediately without mutating or recording `pre_blur_*settled` if any derived prop
+/// read or causal probe faults.
+#[allow(clippy::too_many_arguments)]
+pub fn settle_mask_effects(
+    validation: StoredValue<Validation>,
+    pending: StoredValue<bool>,
+    pattern_copy: CopyProp<MaskPattern>,
+    read_parent: Option<ParentReader<'_>>,
+    apply_parent: impl Fn(&Option<ParentValue>, u64, BindingKind) -> bool,
+    sync_pattern_now: impl Fn(MaskPattern) -> bool,
+) -> bool {
+    let start_epoch = mask_fault_epoch(validation);
+    let mut did_work = false;
+    if let Some(read_parent) = read_parent {
+        let dc = pending_reconcile_dirty_count(validation);
+        if mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
+        if let Some(dc) = dc {
+            let read = untrack(|| read_parent(false, false));
+            if mask_faulted_since(validation, start_epoch) {
+                abort_batch(validation);
+                return false;
+            }
+            if let Some((parent, active_kind)) = read {
+                did_work = true;
+                if pending.try_with(|p| *p) == Ok(true)
+                    || !is_unchanged_reconciled_parent(validation, &parent, active_kind)
+                {
+                    let _ = apply_parent(&parent, dc, active_kind);
+                }
+                if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+                    abort_batch(validation);
+                    return false;
+                }
+                let _ = validation.try_write(|v| {
+                    v.pre_blur_settled = Some((dc, active_kind, parent.clone()));
+                });
+            }
+        }
+    }
+    let pat_dc = pending_pattern_dirty_count(validation);
+    if mask_faulted_since(validation, start_epoch) {
+        abort_batch(validation);
+        return false;
+    }
+    if let Some(dc) = pat_dc {
+        let next_pat = untrack(|| pattern_copy.get());
+        if mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
+        did_work = true;
+        let _ = sync_pattern_now(next_pat);
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
+        let _ = validation.try_write(|v| v.pre_blur_pattern_settled = Some(dc));
+    }
+    did_work
 }
 
 /// Consumes `pre_blur_pattern_settled` if Wave 1's `pattern_effect` still has the exact

@@ -13,6 +13,9 @@ pub use nativeview_primitives::input_mask::{
 pub mod binding;
 #[cfg(feature = "text-input")]
 #[doc(hidden)]
+pub mod dispatch;
+#[cfg(feature = "text-input")]
+#[doc(hidden)]
 pub mod guard;
 #[cfg(feature = "text-input")]
 #[doc(hidden)]
@@ -55,19 +58,20 @@ use crate::recipes::InputSlots;
 #[cfg(feature = "text-input")]
 use binding::{BindingKind, MountedBindings};
 #[cfg(feature = "text-input")]
+use dispatch::{
+    dispatch_mask_blur, dispatch_mask_submit, run_pattern_effect, run_reconcile_effect,
+};
+#[cfg(feature = "text-input")]
 use guard::{
     UnwindAbortGuard, abort_batch, enter_mask_operation, mask_fault_epoch, mask_faulted_since,
-    purge_if_fault_epoch_changed,
 };
 #[cfg(feature = "text-input")]
 use lifecycle::{
-    consume_pre_blur_pattern, deliver_ready, finish_mask_composition,
-    is_unchanged_no_refusal_parent, pending_pattern_dirty_count, pending_reconcile_dirty_count,
-    reconcile_dirty_count, run_replay, settle_before_input, should_defer_terminal,
-    skip_already_reconciled, sync_external_value, write_mask,
+    deliver_ready, finish_mask_composition, reconcile_dirty_count, run_replay, settle_before_input,
+    settle_mask_effects, sync_external_value, write_mask,
 };
 #[cfg(feature = "text-input")]
-use pump::{defer_after_deliver, schedule_change_flush, schedule_deliver};
+use pump::schedule_change_flush;
 #[cfg(feature = "text-input")]
 use replay::Replay;
 #[cfg(feature = "text-input")]
@@ -273,10 +277,20 @@ pub fn InputMask(
     };
     let reconcile = bindings.map(|bindings| {
         move |literal: bool, sync: bool| -> Option<(Option<ParentValue>, BindingKind)> {
+            let start_epoch = mask_fault_epoch(validation);
             let (parent, active_kind) = bindings.try_with(MountedBindings::read_parent).ok()?;
+            if mask_faulted_since(validation, start_epoch) {
+                abort_batch(validation);
+                return None;
+            }
             if sync {
                 if pattern_copy.is_reactive() {
-                    let _ = apply_pattern(untrack(|| pattern_copy.get()));
+                    let next_pat = untrack(|| pattern_copy.get());
+                    if mask_faulted_since(validation, start_epoch) {
+                        abort_batch(validation);
+                        return None;
+                    }
+                    let _ = apply_pattern(next_pat);
                 }
                 match &parent {
                     Some(p) if p.is_raw && !literal => sync_external(&p.text, true),
@@ -332,6 +346,10 @@ pub fn InputMask(
         } else {
             None
         };
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return;
+        }
         let res_pattern = (res.raw_changed || from_replay)
             .then(|| mask_handle.with_untracked(|s| s.pattern().clone()))
             .flatten();
@@ -366,6 +384,10 @@ pub fn InputMask(
         } else {
             None
         };
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return;
+        }
         let (next_parent, active_kind) = next_binding.unwrap_or((None, BindingKind::Closure));
         let dirty_after = reconcile_dirty_count(validation);
         let versions_after = direct_versions();
@@ -377,7 +399,7 @@ pub fn InputMask(
                     versions_after.1 != versions_before.1
                 }
             });
-        schedule_change_flush(validation, deliver_ready_up_to, deliver);
+        schedule_change_flush(validation, start_epoch, deliver_ready_up_to, deliver);
         if !res.raw_changed && !from_replay {
             return;
         }
@@ -402,8 +424,14 @@ pub fn InputMask(
         try_replay(&|prev, result, next, from_replay| emit_result(prev, result, next, from_replay));
     };
     let apply_parent = move |parent: &Option<ParentValue>, dc: u64, active_kind: BindingKind| -> bool {
+        let start_epoch = mask_fault_epoch(validation);
         if pattern_copy.is_reactive() {
-            let _ = apply_pattern(untrack(|| pattern_copy.get()));
+            let next_pat = untrack(|| pattern_copy.get());
+            if mask_faulted_since(validation, start_epoch) {
+                abort_batch(validation);
+                return false;
+            }
+            let _ = apply_pattern(next_pat);
         }
         match parent {
             Some(p) => sync_external(&p.text, p.is_raw),
@@ -415,17 +443,22 @@ pub fn InputMask(
         let (matched, need_deliver) = mask_handle
             .with_untracked(|state| {
                 validation.with_mut(|v| {
-                    v.last_reconciled_parent = Some(parent.clone());
+                    v.last_reconciled_parent = Some((parent.clone(), active_kind));
                     v.reconcile_parent(state, parent.as_ref(), dc, active_kind)
                 })
             })
             .unwrap_or((false, false));
         if matched {
             replay_now();
+            if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+                abort_batch(validation);
+                return false;
+            }
         }
         need_deliver
     };
     let sync_pattern_now = move |next_pat: MaskPattern| -> bool {
+        let start_epoch = mask_fault_epoch(validation);
         let need_deliver = if apply_pattern(next_pat) {
             let composing = mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
             let held = pending.try_with(|p| *p) == Ok(true);
@@ -438,67 +471,35 @@ pub fn InputMask(
             false
         };
         replay_now();
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
         need_deliver
     };
     if let Some(read_parent) = reconcile {
         // Created BEFORE the pattern effect so same-tick `model.set(...) + pattern.set(...)`
         // classifies the parent write (`forget_user()` on Miss) before pattern sync runs.
-        // Subscribes to the parent, never to keystrokes; an unchanged direct write is still an answer.
         let eff = create_effect(move || {
-            purge_if_fault_epoch_changed(validation);
-            let Some((parent, active_kind)) = read_parent(false, false) else {
-                return;
-            };
-            if !pending.get() && skip_already_reconciled(validation, &parent, active_kind) {
-                return;
-            }
-            let dc = reconcile_dirty_count(validation);
-            if apply_parent(&parent, dc, active_kind) {
-                schedule_deliver(validation, deliver);
-            }
+            run_reconcile_effect(validation, pending, read_parent, apply_parent, deliver);
         });
         let _ = validation.try_write(|v| v.reconcile_effect = Some(eff));
     }
     // Sync standalone external pattern changes without subscribing to `mask_handle.state`.
     let pat_eff = create_effect(move || {
-        purge_if_fault_epoch_changed(validation);
-        let next_pat = pattern_copy.get();
-        if consume_pre_blur_pattern(validation) {
-            return;
-        }
-        if sync_pattern_now(next_pat) {
-            schedule_deliver(validation, deliver);
-        }
+        run_pattern_effect(validation, pattern_copy, sync_pattern_now, deliver);
     });
     let _ = validation.try_write(|v| v.pattern_effect = Some(pat_eff));
 
     let settle_effects = move || -> bool {
-        let mut did_work = false;
-        if let Some(read_parent) = reconcile
-            && let Some(dc) = pending_reconcile_dirty_count(validation)
-            && let Some((parent, active_kind)) = untrack(|| read_parent(false, false))
-        {
-            let start_epoch = mask_fault_epoch(validation);
-            did_work = true;
-            if pending.get() || !is_unchanged_no_refusal_parent(validation, &parent, active_kind) {
-                let _ = apply_parent(&parent, dc, active_kind);
-            }
-            if validation.is_alive() && !mask_faulted_since(validation, start_epoch) {
-                let _ = validation.try_write(|v| {
-                    v.pre_blur_settled = Some((dc, active_kind, parent.clone()));
-                });
-            }
-        }
-        if let Some(dc) = pending_pattern_dirty_count(validation) {
-            let start_epoch = mask_fault_epoch(validation);
-            did_work = true;
-            let next_pat = untrack(|| pattern_copy.get());
-            let _ = sync_pattern_now(next_pat);
-            if validation.is_alive() && !mask_faulted_since(validation, start_epoch) {
-                let _ = validation.try_write(|v| v.pre_blur_pattern_settled = Some(dc));
-            }
-        }
-        did_work
+        settle_mask_effects(
+            validation,
+            pending,
+            pattern_copy,
+            reconcile.as_ref().map(|r| r as &dyn Fn(bool, bool) -> Option<(Option<ParentValue>, BindingKind)>),
+            apply_parent,
+            sync_pattern_now,
+        )
     };
 
     let finish = move || {
@@ -617,29 +618,11 @@ pub fn InputMask(
                 }
             }
         })
-        .on_blur(move |()| {
-            let Some(start_epoch) = enter_mask_operation(validation) else {
-                return;
-            };
-            finish();
-            if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
-                return;
-            }
-            let blur_epoch = validation.try_with(|v| v.edit_epoch).unwrap_or(0);
-            if should_defer_terminal(validation, pending) {
-                let _ = validation.try_write(|v| v.blur_pending = true);
-            }
-            defer_after_deliver(validation, pending, deliver, move || run_blur(blur_epoch));
-        });
+        .on_blur(move |()| dispatch_mask_blur(validation, pending, finish, deliver, run_blur));
 
     if let Some(cb) = on_submit {
         input_b = input_b.on_submit(move |text: String| {
-            if enter_mask_operation(validation).is_none() {
-                return;
-            }
-            defer_after_deliver(validation, pending, deliver, move || {
-                let _ = cb.try_call(text);
-            });
+            dispatch_mask_submit(validation, pending, deliver, cb, text);
         });
     }
 

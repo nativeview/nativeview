@@ -119,10 +119,10 @@ pub struct Validation {
     pub in_edit_flush: bool,
     /// True when the current value is an accepted user edit.
     pub accepted: bool,
-    /// Last parent value reconciled by `reconcile_effect` or `settle_effects`, enabling true
-    /// early-cutoff deduplication for `Memo`-backed bindings even after transient `A -> B -> A`
-    /// mid-batch probes.
-    pub last_reconciled_parent: Option<Option<ParentValue>>,
+    /// Last parent value and active binding kind reconciled by `reconcile_effect` or
+    /// `settle_effects`, enabling out-of-flush early cutoff for unchanged `Memo`/`Static` and
+    /// same-version direct `value` bindings across incidental `raw_value(None)` writes.
+    pub last_reconciled_parent: Option<(Option<ParentValue>, BindingKind)>,
     /// Validation transitions waiting to be delivered.
     pub ready: VecDeque<ReadyTransition>,
     /// Last `InputMaskState::write_epoch` produced by `InputMask` itself (or observed in the

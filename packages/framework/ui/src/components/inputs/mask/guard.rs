@@ -3,9 +3,17 @@
 
 use std::collections::VecDeque;
 
-use nativeview_reactive::{StoredValue, is_scope_faulted, scope_fault_epoch};
+use nativeview_reactive::{
+    StoredValue, Trigger, create_effect_with_payload_in_scope, has_pending_wave_effects, in_scope,
+    is_scope_faulted, on_post_mount, scope_fault_epoch,
+};
 
-use crate::components::inputs::mask::validation::Validation;
+use crate::components::inputs::mask::validation::{ParkedResume, Validation};
+
+/// Cap on consecutive non-causal `has_pending_wave_effects()` yields in one terminal pump cycle
+/// (strictly below `MAX_FLUSH_ROUNDS = 16` so high-volume unrelated signal updates drain cleanly
+/// without tripping cycle detection while multi-hop sibling effects still settle first).
+const MAX_WAVE_YIELDS: u8 = 8;
 
 /// Identifies which post-mount pump/hook owns a [`PumpFlagGuard`] and its generation token.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -135,6 +143,94 @@ pub fn enter_hook(validation: StoredValue<Validation>, flag: PumpFlag, expected_
     true
 }
 
+/// Posts a hook closure onto `on_post_mount` inside this mask's owning scope.
+pub fn on_mask_post_mount(validation: StoredValue<Validation>, f: impl FnOnce() + 'static) {
+    if let Ok(scope) = validation.try_with(|v| v.mask_scope) {
+        in_scope(scope, || on_post_mount(f));
+    }
+}
+
+/// Evaluates `probe` and returns `None` if the mask was disposed or faulted (including
+/// own-boundary or same-batch `fault + clear_errors()`) during the probe.
+pub fn probe_causal(
+    validation: StoredValue<Validation>,
+    expected_epoch: u64,
+    probe: impl FnOnce() -> bool,
+) -> Option<bool> {
+    let val = probe();
+    (validation.is_alive() && !mask_faulted_since(validation, expected_epoch)).then_some(val)
+}
+
+/// Reports whether a pump should yield another post-mount round for causal or budgeted wave work.
+pub fn should_yield_pump(validation: StoredValue<Validation>, causal: bool) -> bool {
+    if causal {
+        return true;
+    }
+    if has_pending_wave_effects()
+        && validation
+            .try_with(|v| v.wave_yields < MAX_WAVE_YIELDS)
+            .unwrap_or(false)
+    {
+        let _ = validation.try_write(|v| v.wave_yields = v.wave_yields.saturating_add(1));
+        return true;
+    }
+    false
+}
+
+/// Bridges a post-mount resume closure across a payload-less `flush()` when an enclosing
+/// `WithPayload` owner (`Show` / `ErrorBoundary`) is pending, stamping `expected_epoch` so any
+/// fault occurring before or while parked discards the stale closure on recovery.
+pub fn defer_until_payload_flush(
+    validation: StoredValue<Validation>,
+    expected_epoch: u64,
+    resume: impl FnOnce() + 'static,
+) {
+    let trigger = validation
+        .try_write(|v| {
+            v.payload_resume_callbacks.push_back(ParkedResume {
+                fault_epoch: expected_epoch,
+                cb: Box::new(resume),
+            });
+            if let Some(trig) = v.payload_resume_trigger {
+                Some(trig)
+            } else {
+                let trig = Trigger::new_in_scope(v.mask_scope);
+                let mask_scope = v.mask_scope;
+                v.payload_resume_trigger = Some(trig);
+                create_effect_with_payload_in_scope(mask_scope, move |_| {
+                    trig.track();
+                    let Some(cur_epoch) = enter_mask_operation(validation) else {
+                        return;
+                    };
+                    let Ok((live, stale)) = validation.try_write(|v| {
+                        let mut live = VecDeque::new();
+                        let mut stale = VecDeque::new();
+                        while let Some(entry) = v.payload_resume_callbacks.pop_front() {
+                            if entry.fault_epoch != cur_epoch {
+                                stale.push_back(entry.cb);
+                            } else {
+                                live.push_back(entry.cb);
+                            }
+                        }
+                        (live, stale)
+                    }) else {
+                        return;
+                    };
+                    drop(stale);
+                    for cb in live {
+                        on_post_mount(cb);
+                    }
+                });
+                Some(trig)
+            }
+        })
+        .ok()
+        .flatten();
+    if let Some(trig) = trigger {
+        trig.notify();
+    }
+}
+
 /// RAII guard clearing aborted batch queues if a callback panics or advances `scope_fault_epoch`
 /// (including own-boundary faults and same-batch `fault + clear_errors()`).
 pub struct UnwindAbortGuard {
@@ -172,18 +268,18 @@ pub struct PumpFlagGuard {
 }
 
 impl PumpFlagGuard {
-    fn arm(validation: StoredValue<Validation>, flag: PumpFlag, is_hook: bool) -> Self {
-        let fault_epoch = validation
-            .try_write(|v| {
-                match flag {
-                    PumpFlag::Terminal(_) => v.terminal_pump_scheduled = true,
-                    PumpFlag::PreEdit(_) => v.pre_edit_pump_active = true,
-                    PumpFlag::ChangeFlush(_) => v.in_change_flush = true,
-                    PumpFlag::Deliver(_) => {}
-                }
-                scope_fault_epoch(v.mask_scope)
-            })
-            .unwrap_or(0);
+    fn arm_with_epoch(
+        validation: StoredValue<Validation>,
+        flag: PumpFlag,
+        fault_epoch: u64,
+        is_hook: bool,
+    ) -> Self {
+        let _ = validation.try_write(|v| match flag {
+            PumpFlag::Terminal(_) => v.terminal_pump_scheduled = true,
+            PumpFlag::PreEdit(_) => v.pre_edit_pump_active = true,
+            PumpFlag::ChangeFlush(_) => v.in_change_flush = true,
+            PumpFlag::Deliver(_) => {}
+        });
         Self {
             validation,
             flag,
@@ -193,19 +289,23 @@ impl PumpFlagGuard {
         }
     }
 
-    /// Arms a guard for a scheduled post-mount hook closure (aborts batch if dropped unexecuted).
-    pub fn arm_hook(validation: StoredValue<Validation>, flag: PumpFlag) -> Self {
-        Self::arm(validation, flag, true)
+    /// Arms a guard for a scheduled post-mount hook closure at `expected_epoch` (aborts batch if
+    /// dropped unexecuted).
+    pub fn arm_hook_with_epoch(
+        validation: StoredValue<Validation>,
+        flag: PumpFlag,
+        expected_epoch: u64,
+    ) -> Self {
+        Self::arm_with_epoch(validation, flag, expected_epoch, true)
     }
 
-    /// Arms a guard for an actively executing pump body.
-    pub fn arm_active(validation: StoredValue<Validation>, flag: PumpFlag) -> Self {
-        Self::arm(validation, flag, false)
-    }
-
-    /// Returns the `scope_fault_epoch` captured when this guard was armed.
-    pub fn fault_epoch(&self) -> u64 {
-        self.fault_epoch
+    /// Arms a guard for an actively executing pump body at `expected_epoch`.
+    pub fn arm_active_with_epoch(
+        validation: StoredValue<Validation>,
+        flag: PumpFlag,
+        expected_epoch: u64,
+    ) -> Self {
+        Self::arm_with_epoch(validation, flag, expected_epoch, false)
     }
 
     /// Disarms the guard upon normal handoff or hook execution start.
@@ -222,17 +322,16 @@ impl Drop for PumpFlagGuard {
             let dropped_resume = self
                 .validation
                 .try_write(|v| {
-                    let stale_gen = v.last_fault_epoch != self.fault_epoch
-                        || match self.flag {
-                            PumpFlag::ChangeFlush(expected) => v.change_flush_gen != expected,
-                            PumpFlag::Deliver(expected) => {
-                                v.deliver_hook_gen != expected
-                                    || v.in_change_flush
-                                    || v.pre_edit_pump_active
-                            }
-                            PumpFlag::Terminal(expected) => v.terminal_pump_gen != expected,
-                            PumpFlag::PreEdit(expected) => v.pre_edit_pump_gen != expected,
-                        };
+                    let stale_gen = match self.flag {
+                        PumpFlag::ChangeFlush(expected) => v.change_flush_gen != expected,
+                        PumpFlag::Deliver(expected) => {
+                            v.deliver_hook_gen != expected
+                                || v.in_change_flush
+                                || v.pre_edit_pump_active
+                        }
+                        PumpFlag::Terminal(expected) => v.terminal_pump_gen != expected,
+                        PumpFlag::PreEdit(expected) => v.pre_edit_pump_gen != expected,
+                    };
                     if stale_gen {
                         return VecDeque::new();
                     }
