@@ -4,6 +4,11 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Wave 12F-2 — Toast Reverse-Swipe Rubber-Band & Non-Reentrant `IslandToast` Physics
+
+- **Shared toast swipe & non-overshooting return spring (`packages/framework/primitives/src/widgets/overlays/toast/{swipe/,island/}`)**: replaced the rigid `18 px` reverse clamp on corner toasts with `RubberBandSpec::TOAST_REVERSE` (`max_pull = 28.0`) rubber-band friction and a shared critically-damped `TOAST_RETURN_SPRING` (`k = 420, c = 41, m = 1`, `bounded_toast_return_velocity`) across both `CornerToastSwipePhysics` and `IslandToastPhysics`; required strict dismiss-side crossing / matching velocity direction for flick dismissal so fast snap-back releases never dismiss; handled mid-flight re-grab, velocity reversal, RTL polarity, `ReducedMotion` snap/freeze (including mid-collapse), and zero-delta settlement (`CountingAlloc == 0`).
+- **Non-reentrant `IslandToastViewport` & `ToastViewport` swipe sessions (`packages/framework/ui/src/components/feedback/{toast/viewport.rs,island_toast/}`)**: split `island_toast.rs` into `island_toast/{mod,parts}.rs`, eliminated `LocalSignal::with_mut` `BorrowConflict` under `FlushMode::Auto` and flushing `on_remove` hooks via pure `would_dismiss_drag` + `batch()` + `finish_drag_with_velocity`, fixed multi-toast queue swipe-up promotion without fling or `ReducedMotion` opacity blink, and guarded stale-revision rejection (`28/28` primitives toast + `30/30` UI toast + `1/1` public-imports + Clippy `0` warnings + `wasm32` + live Chrome CDP visual screenshots, 5-pass Neon `# READY`).
+
 ## Wave 8A-1 — `InputMask` Control, Causal Reactive Fault-Epoch Guards & Fallback-Only `ErrorBoundary`
 
 - **Reactive fault-epoch & panic-safe causal queries (`packages/core/reactive/src/{boundary.rs,effect/flush.rs,runtime/query.rs,scope/mod.rs}`, `packages/core/view/src/control/error_boundary.rs`)**: added `CountingAlloc == 0` per-scope `fault_epoch` tracking bumped across `ErrorContext::record_error` and scoped `clear_subtree_faults` (preserving nested `ErrorBoundary` isolation), panic-safe `probe_effect_deps_changed` and borrow-safe `drop_post_mount_hook` teardown outside runtime borrows, and fallback-only `ErrorBoundary::reset_key` subscription so healthy `reset_key` updates never dirty or wake child effects.
