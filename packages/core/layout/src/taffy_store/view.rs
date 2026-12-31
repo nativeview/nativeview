@@ -85,9 +85,10 @@ pub(super) struct LayoutView<'s> {
     pub(super) overlay_fits: Option<&'s mut Vec<OverlayFit>>,
     /// The overlay that is computed with its final size, whatever its style says of it.
     pub(super) sized_overlay: Option<taffy::NodeId>,
-    /// True while laying out direct children of a flex row whose cross height is indefinite, so
-    /// speculative cross-height stretch is never transferred through `aspect_ratio`.
-    pub(super) parent_cross_height_indefinite: bool,
+    /// Per-axis flags set while laying out direct children of a flex container whose cross size
+    /// is indefinite (`width` for auto-width columns, `height` for auto-height rows), so
+    /// speculative cross-axis stretch is never transferred through `aspect_ratio` or replaced hooks.
+    pub(super) parent_cross_indefinite: Size<bool>,
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
@@ -251,6 +252,7 @@ impl<'s> LayoutView<'s> {
         if (mask & self.measure_hooks.registered_mask()) == 0 {
             return None;
         }
+        let known = super::style::ratio::sanitize_known_dimensions(self, n, known, parent_size);
         let default_text = ResolvedTextStyle::default();
         let resolved_text = self.resolved_text.get(id.index()).unwrap_or(&default_text);
         let aspect_ratio = self.resolved_aspect_ratio(n, id);

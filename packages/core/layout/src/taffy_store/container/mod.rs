@@ -1,4 +1,4 @@
 pub(crate) mod anchor;
-mod intrinsic;
+pub(in crate::taffy_store) mod intrinsic;
 mod layout;
 pub(crate) use crate::responsive::scope;

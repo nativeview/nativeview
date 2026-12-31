@@ -21,6 +21,33 @@ use crate::ffi::{
     nv_yg_node_set_measure_hook,
 };
 
+/// Retained scratch buffers for inline embedded widget (`PLACEHOLDER`) prelayout, rect
+/// collection, deferred width/height passes, and ellipsis reconciliation (zero steady-state
+/// Rust heap allocations).
+#[derive(Default)]
+pub(crate) struct PlaceholderYogaScratch {
+    pub(crate) prelayout_roots: Vec<(usize, NodeId)>,
+    pub(crate) avail_chain: Vec<NodeId>,
+    pub(crate) wids: Vec<NodeId>,
+    pub(crate) sizes: Vec<(NodeId, f32, f32)>,
+    pub(crate) places: Vec<nativeview_layout::PlaceholderLayout>,
+    pub(crate) nested_places: Vec<nativeview_layout::PlaceholderLayout>,
+    pub(crate) ordered_spans: Vec<(u16, usize)>,
+    pub(crate) vis_ids: Vec<NodeId>,
+    pub(crate) trans_stack: Vec<NodeId>,
+    pub(crate) contents_wrappers: Vec<NodeId>,
+    pub(crate) contents_stack: Vec<NodeId>,
+    pub(crate) flattened_ids: Vec<NodeId>,
+    pub(crate) sort_scratch: Vec<(i32, u32, NodeId)>,
+    pub(crate) contents_restore: Vec<NodeId>,
+    pub(crate) dw_pending: Vec<(usize, NodeId, NodeId)>,
+    pub(crate) dw_hosts: Vec<(NodeId, f32)>,
+    pub(crate) dw_touched_hosts: Vec<NodeId>,
+    pub(crate) dw_direct_children: Vec<NodeId>,
+    pub(crate) dw_subtree_stack: Vec<NodeId>,
+    pub(crate) ds_pending: Vec<(usize, NodeId, NodeId)>,
+}
+
 pub(crate) struct YogaNodeEntry {
     pub(crate) yg_node: YGNodeRef,
     pub(crate) yoga_parent: Option<NodeId>,
@@ -34,6 +61,8 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) deferred_stretch_host: Option<NodeId>,
     pub(crate) pct_width_deferred: bool,
     pub(crate) deferred_width_host: Option<NodeId>,
+    pub(crate) active_deferred_h: bool,
+    pub(crate) active_deferred_w: bool,
     pub(crate) is_paragraph: bool,
     pub(crate) measure_attached: bool,
     pub(crate) shrink_preserved: bool,
@@ -70,6 +99,8 @@ impl YogaNodeEntry {
             deferred_stretch_host: None,
             pct_width_deferred: false,
             deferred_width_host: None,
+            active_deferred_h: false,
+            active_deferred_w: false,
             is_paragraph: false,
             measure_attached: false,
             shrink_preserved: false,
@@ -173,6 +204,8 @@ struct ActiveMeasureCtx {
     measure_hooks: *const SlotRegistry<Arc<dyn LeafMeasureHook>>,
     resolved_text_ptr: *const ResolvedTextStyle,
     resolved_text_len: usize,
+    indef_row_leaves_ptr: *const u8,
+    indef_row_leaves_len: usize,
     panicked: *const AtomicBool,
 }
 
@@ -189,12 +222,14 @@ pub(crate) struct ActiveYogaMeasureScope<'a> {
 
 impl<'a> ActiveYogaMeasureScope<'a> {
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn enter(
         store: &'a NodeStore,
         paragraphs: &'a ParagraphStore,
         measurer: &'a dyn TextMeasurer,
         measure_hooks: &'a SlotRegistry<Arc<dyn LeafMeasureHook>>,
         resolved_text: &'a [ResolvedTextStyle],
+        indef_row_leaves: &'a [u8],
         panicked: &'a AtomicBool,
     ) -> Self {
         // Transmute trait object lifetime to `'static` strictly for the duration of this guard;
@@ -210,6 +245,8 @@ impl<'a> ActiveYogaMeasureScope<'a> {
             measure_hooks: measure_hooks as *const SlotRegistry<Arc<dyn LeafMeasureHook>>,
             resolved_text_ptr: resolved_text.as_ptr(),
             resolved_text_len: resolved_text.len(),
+            indef_row_leaves_ptr: indef_row_leaves.as_ptr(),
+            indef_row_leaves_len: indef_row_leaves.len(),
             panicked: panicked as *const AtomicBool,
         };
         let prev = ACTIVE_MEASURE_CTX.with(|cell| cell.replace(Some(ctx)));
@@ -250,16 +287,18 @@ extern "C" fn rust_measure_callback(
     // SAFETY: `ActiveYogaMeasureScope` holds shared borrows of `store`, `paragraphs`, `measurer`,
     // `measure_hooks`, `resolved_text`, and `panicked` for the entire synchronous Yoga layout call
     // on this thread.
-    let (store, paragraphs, measurer, measure_hooks, resolved_text, panicked) = unsafe {
-        (
-            &*ctx.store,
-            &*ctx.paragraphs,
-            &*ctx.measurer,
-            &*ctx.measure_hooks,
-            core::slice::from_raw_parts(ctx.resolved_text_ptr, ctx.resolved_text_len),
-            &*ctx.panicked,
-        )
-    };
+    let (store, paragraphs, measurer, measure_hooks, resolved_text, indef_row_leaves, panicked) =
+        unsafe {
+            (
+                &*ctx.store,
+                &*ctx.paragraphs,
+                &*ctx.measurer,
+                &*ctx.measure_hooks,
+                core::slice::from_raw_parts(ctx.resolved_text_ptr, ctx.resolved_text_len),
+                core::slice::from_raw_parts(ctx.indef_row_leaves_ptr, ctx.indef_row_leaves_len),
+                &*ctx.panicked,
+            )
+        };
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         if let Some(para_view) = paragraphs.layout_paragraph_view(store, id)
@@ -297,11 +336,13 @@ extern "C" fn rust_measure_callback(
         if !measure_hooks.is_empty() {
             let mask = store.node_tables(id).raw();
             if (mask & measure_hooks.registered_mask()) != 0 {
+                let strip_h = indef_row_leaves.get(id.index()).copied().unwrap_or(0) != 0;
+                let exact_h = (height_mode == MEASURE_MODE_EXACTLY && height.is_finite())
+                    .then(|| height.max(0.0));
                 let known = Size {
                     width: (width_mode == MEASURE_MODE_EXACTLY && width.is_finite())
                         .then(|| width.max(0.0)),
-                    height: (height_mode == MEASURE_MODE_EXACTLY && height.is_finite())
-                        .then(|| height.max(0.0)),
+                    height: if strip_h { None } else { exact_h },
                 };
                 let available = Size {
                     width: match width_mode {
@@ -361,7 +402,7 @@ extern "C" fn rust_measure_callback(
                         }
                     }
                     let final_w = known.width.unwrap_or(w);
-                    let final_h = known.height.unwrap_or(h);
+                    let final_h = exact_h.unwrap_or(h);
                     return (final_w, final_h);
                 }
             }

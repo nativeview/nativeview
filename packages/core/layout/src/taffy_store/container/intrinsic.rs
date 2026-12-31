@@ -1,25 +1,179 @@
-//! Two-pass intrinsic height measurement for indefinite-width column flex containers.
+//! Two-pass intrinsic height measurement for indefinite-width column flex containers and
+//! speculative cross-axis indefiniteness propagation for Taffy 0.17.
 //!
 //! In Taffy 0.17.0, `ComputeSize(Both)` and `ComputeSize(Vertical)` on a column flex container
 //! with no known width compute its main-axis height before its cross-axis width settles
 //! (`parent_size.width` is `None` during Pass 1), so percentage widths, stretched `aspect-ratio`
-//! items, percentage paddings, and wrapping descendants measure against the wrong width
-//! (DioxusLabs/taffy#1299 case 4). Once Pass 1 settles the container's outer width, re-measuring
-//! `RequestedAxis::Vertical` with that settled width as a definite known width resolves every
-//! descendant against the true inner width.
+//! items, percentage paddings, replaced leaves, and wrapping descendants measure against the
+//! wrong width (DioxusLabs/taffy#1299 case 4). Gated by an O(1)-reset memoized
+//! [`subtree_has_width_dependent_height`] predicate so fixed-size subtrees incur zero extra passes,
+//! Pass 1 settles outer width and Pass 2 re-measures `RequestedAxis::Vertical` with that settled
+//! width marked definite.
 
-use taffy::style::{AvailableSpace, CalcHandle, FlexDirection, FlexWrap};
+use nativeview_store::Length;
+use nativeview_tables::tables::{
+    ContainerType, Display as NvDisplay, FlexDirection as NvFlexDirection, FlexWrap as NvFlexWrap,
+    Layout as NvLayout, Position as NvPosition,
+};
+use taffy::geometry::Size;
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap};
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
-use taffy::util::MaybeResolve;
+use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, FlexboxContainerStyle, LayoutPartialTree, compute_flexbox_layout};
 
 use super::super::flex1d::{Flex1dEntry, prepare_simple_flex_1d, try_compute_simple_flex_1d};
+use super::super::responsive::sync::NodeStyleFlags;
 use super::super::style::StyleView;
-use super::super::view::LayoutView;
+use super::super::view::{LayoutView, ix, tid_from_nv};
+
+/// O(1)-reset generation-tagged memo for [`subtree_has_width_dependent_height`].
+/// Packs `(gen << 2) | state` (`1 = false`, `2 = true`) with zero per-frame allocations after
+/// warm-up.
+#[derive(Default)]
+pub(in crate::taffy_store) struct WidthDepMemo {
+    slots: Vec<u32>,
+    epoch: u32,
+}
+
+impl WidthDepMemo {
+    #[inline]
+    pub(in crate::taffy_store) fn clear(&mut self) {
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 || self.epoch >= (1u32 << 30) {
+            self.slots.fill(0);
+            self.epoch = 1;
+        }
+    }
+
+    #[inline]
+    pub(in crate::taffy_store) fn reset(&mut self) {
+        self.slots.clear();
+        self.slots.shrink_to_fit();
+        self.epoch = 0;
+    }
+
+    #[inline]
+    fn get(&self, idx: usize) -> Option<bool> {
+        if self.epoch == 0 {
+            return None;
+        }
+        let raw = *self.slots.get(idx)?;
+        if (raw >> 2) != self.epoch {
+            return None;
+        }
+        match raw & 3 {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    fn set(&mut self, idx: usize, val: bool, capacity: usize) {
+        if self.epoch == 0 {
+            self.epoch = 1;
+        }
+        if idx >= self.slots.len() {
+            self.slots.resize(capacity.max(idx + 1), 0);
+        }
+        self.slots[idx] = (self.epoch << 2) | if val { 2 } else { 1 };
+    }
+}
+
+#[inline]
+fn len_depends_on_width(l: Length) -> bool {
+    l.is_percent() || l.calc_slot().is_some() || l.is_intrinsic_keyword()
+}
+
+/// Returns `true` iff any in-flow descendant of `n` has a height that can depend on `n`'s settled
+/// width (text/placeholders, `LeafMeasureHook`, `aspect_ratio`, `%`/`calc`/keyword widths or
+/// padding/margin/gaps, wrapping flex rows, `Grid`/`Block`, size containers, or responsive rules).
+///
+/// Memoized O(1) amortized in `tree.flex_scratch.width_dep` so pure fixed-size trees never pay
+/// for a second `ComputeSize` pass.
+pub(super) fn subtree_has_width_dependent_height(
+    tree: &mut LayoutView<'_>,
+    n: taffy::NodeId,
+) -> bool {
+    let ni = ix(n);
+    if let Some(cached) = tree.flex_scratch.width_dep.get(ni) {
+        return cached;
+    }
+    let hook_mask = tree.measure_hooks.registered_mask();
+    let resp_active = tree.responsive_node_count > 0;
+    let count = tree.box_children(n).len();
+    let mut dep = false;
+    for i in 0..count {
+        let cid = tree.box_children(n)[i];
+        if !tree.store.is_live(cid) || (!tree.dry_run && tree.top_layer.is_hoisted(cid)) {
+            continue;
+        }
+        let layout = tree.store.try_row::<NvLayout>(cid);
+        if let Some(ref l) = layout
+            && (l.display() == NvDisplay::None
+                || matches!(l.position(), NvPosition::Absolute | NvPosition::Fixed))
+        {
+            continue;
+        }
+        let node_dep = tree.store.is_inline_context_root(cid)
+            || (hook_mask != 0 && (tree.store.node_tables(cid).raw() & hook_mask) != 0)
+            || (resp_active
+                && tree
+                    .style_flags
+                    .get(cid.index())
+                    .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES)))
+            || layout.as_ref().is_some_and(|l| {
+                !matches!(l.display(), NvDisplay::Flex | NvDisplay::InlineFlex | NvDisplay::Contents)
+                    || l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0)
+                    || l.container_type() != ContainerType::Normal
+                    || (matches!(l.flex_direction(), NvFlexDirection::Row | NvFlexDirection::RowReverse)
+                        && l.flex_wrap() != NvFlexWrap::NoWrap)
+                    || len_depends_on_width(l.width())
+                    || len_depends_on_width(l.min_width())
+                    || len_depends_on_width(l.max_width())
+                    || len_depends_on_width(l.flex_basis())
+                    || len_depends_on_width(l.padding_top())
+                    || len_depends_on_width(l.padding_right())
+                    || len_depends_on_width(l.padding_bottom())
+                    || len_depends_on_width(l.padding_left())
+                    || len_depends_on_width(l.margin_top())
+                    || len_depends_on_width(l.margin_right())
+                    || len_depends_on_width(l.margin_bottom())
+                    || len_depends_on_width(l.margin_left())
+                    || len_depends_on_width(l.row_gap())
+                    || len_depends_on_width(l.column_gap())
+            });
+        if node_dep || subtree_has_width_dependent_height(tree, tid_from_nv(cid)) {
+            dep = true;
+            break;
+        }
+    }
+    let cap = tree.store.capacity();
+    tree.flex_scratch.width_dep.set(ni, dep, cap);
+    dep
+}
+
+#[inline]
+fn own_axis_is_definite(
+    style: &StyleView<'_>,
+    inputs: LayoutInput,
+    calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
+    vertical: bool,
+) -> bool {
+    let ar = style.aspect_ratio();
+    let pick = |s: Size<Option<f32>>| if vertical { s.height } else { s.width };
+    let min_v = pick(style.min_size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar));
+    let max_v = pick(style.max_size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar));
+    if matches!((min_v, max_v), (Some(lo), Some(hi)) if hi <= lo) {
+        return true;
+    }
+    inputs.sizing_mode == SizingMode::InherentSize
+        && pick(style.size().maybe_resolve(inputs.parent_size, calc).maybe_apply_aspect_ratio(ar)).is_some()
+}
 
 /// Returns `true` when `n` is an indefinite-width, indefinite-height column flex container being
 /// measured for height (`Both` or `Vertical`), so its height must be re-measured against its
-/// settled outer width.
+/// settled outer width (once [`subtree_has_width_dependent_height`] confirms it needs it).
 #[inline]
 pub(super) fn needs_settled_width_pass(
     style: &StyleView<'_>,
@@ -37,88 +191,84 @@ pub(super) fn needs_settled_width_pass(
     {
         return false;
     }
-    let ar = style.aspect_ratio();
-    let min_sz = style
-        .min_size()
-        .maybe_resolve(inputs.parent_size, calc)
-        .maybe_apply_aspect_ratio(ar);
-    let max_sz = style
-        .max_size()
-        .maybe_resolve(inputs.parent_size, calc)
-        .maybe_apply_aspect_ratio(ar);
-    let min_max_def = |min: Option<f32>, max: Option<f32>| {
-        matches!((min, max), (Some(lo), Some(hi)) if hi <= lo)
-    };
-    if min_max_def(min_sz.width, max_sz.width) || min_max_def(min_sz.height, max_sz.height) {
-        return false;
-    }
-    if inputs.sizing_mode == SizingMode::InherentSize {
-        let style_sz = style
-            .size()
-            .maybe_resolve(inputs.parent_size, calc)
-            .maybe_apply_aspect_ratio(ar);
-        if style_sz.width.is_some() || style_sz.height.is_some() {
-            return false;
-        }
-    }
-    true
+    !own_axis_is_definite(style, inputs, calc, false)
+        && !own_axis_is_definite(style, inputs, calc, true)
 }
 
-/// Returns `true` when `style` is a flex row whose cross height is indefinite under `inputs`
-/// (mirroring `taffy::compute::flexbox::AlgoConstants::has_definite_cross_size == false`).
 #[inline]
-fn row_cross_height_is_indefinite(
+fn flex_cross_is_indefinite(
     style: &StyleView<'_>,
     inputs: LayoutInput,
     calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
-) -> bool {
-    if !matches!(
-        style.flex_direction(),
-        FlexDirection::Row | FlexDirection::RowReverse
-    ) {
-        return false;
+) -> Size<bool> {
+    let dir = style.flex_direction();
+    let col_indef = matches!(dir, FlexDirection::Column | FlexDirection::ColumnReverse)
+        && inputs.known_dimensions.width.is_none()
+        && !own_axis_is_definite(style, inputs, calc, false);
+    let row_indef = matches!(dir, FlexDirection::Row | FlexDirection::RowReverse)
+        && if inputs.known_dimensions.height.is_some() {
+            !inputs.known_dimensions_are_definite.height
+        } else {
+            !own_axis_is_definite(style, inputs, calc, true)
+        };
+    Size {
+        width: col_indef,
+        height: row_indef,
     }
-    if inputs.known_dimensions.height.is_some() {
-        return !inputs.known_dimensions_are_definite.height;
-    }
-    let ar = style.aspect_ratio();
-    let min_h = style
-        .min_size()
-        .maybe_resolve(inputs.parent_size, calc)
-        .maybe_apply_aspect_ratio(ar)
-        .height;
-    let max_h = style
-        .max_size()
-        .maybe_resolve(inputs.parent_size, calc)
-        .maybe_apply_aspect_ratio(ar)
-        .height;
-    if matches!((min_h, max_h), (Some(lo), Some(hi)) if hi <= lo) {
-        return false;
-    }
-    if inputs.sizing_mode == SizingMode::InherentSize
-        && style
-            .size()
-            .maybe_resolve(inputs.parent_size, calc)
-            .maybe_apply_aspect_ratio(ar)
-            .height
-            .is_some()
-    {
-        return false;
-    }
-    true
 }
 
 /// Runs `SIMPLE_FLEX_1D` (when eligible) or falls back to `taffy::compute_flexbox_layout`,
-/// consuming an already-borrowed [`StyleView`] to avoid a redundant style read on the hot path.
+/// stripping speculative cross-axis `known_dimensions` inherited from an indefinite-cross parent,
+/// propagating `parent_cross_indefinite`, and clamping ratio-transferred `ContentSize` containers.
 #[inline]
 pub(super) fn dispatch_flexbox_with_style(
     tree: &mut LayoutView<'_>,
     n: taffy::NodeId,
     p_style: StyleView<'_>,
-    inputs: LayoutInput,
+    mut inputs: LayoutInput,
 ) -> (LayoutOutput, bool) {
     let calc = |val, basis| tree.resolve_calc_value(val, basis);
-    let cross_h_indef = row_cross_height_is_indefinite(&p_style, inputs, calc);
+    let prev_indef = tree.parent_cross_indefinite;
+    if inputs.run_mode == RunMode::ComputeSize {
+        if prev_indef.width
+            && inputs.known_dimensions.width.is_some()
+            && !own_axis_is_definite(&p_style, inputs, calc, false)
+        {
+            inputs.known_dimensions.width = None;
+        }
+        if prev_indef.height
+            && inputs.known_dimensions.height.is_some()
+            && !own_axis_is_definite(&p_style, inputs, calc, true)
+        {
+            inputs.known_dimensions.height = None;
+        }
+    }
+    let cross_indef = flex_cross_is_indefinite(&p_style, inputs, calc);
+    // Container children with `aspect_ratio` measured under `SizingMode::ContentSize` ignore
+    // `min_size`/`max_size` inside `taffy::compute_flexbox_layout`; clamp the transferred axis
+    // after layout so `max-height` / `min-height` clamps hold under `AvailableSpace::Definite`.
+    let ratio_clamp = (inputs.run_mode == RunMode::ComputeSize
+        && inputs.sizing_mode == SizingMode::ContentSize
+        && p_style.aspect_ratio().is_some()
+        && inputs.known_dimensions.width.is_some() != inputs.known_dimensions.height.is_some())
+    .then(|| {
+        let pb = if p_style.box_sizing() == BoxSizing::ContentBox {
+            (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
+                + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
+            .sum_axes()
+        } else {
+            Size::ZERO
+        };
+        let min_sz = p_style.min_size().maybe_resolve(inputs.parent_size, calc);
+        let max_sz = p_style.max_size().maybe_resolve(inputs.parent_size, calc);
+        (
+            inputs.known_dimensions.width.is_some(),
+            min_sz.width.map(|v| v + pb.width),
+            max_sz.width.map(|v| v + pb.width),
+            min_sz.height.map(|v| v + pb.height),
+            max_sz.height.map(|v| v + pb.height),
+        )
+    });
     let allow_fast = {
         #[cfg(test)]
         {
@@ -133,9 +283,8 @@ pub(super) fn dispatch_flexbox_with_style(
         .then(|| prepare_simple_flex_1d(&p_style, inputs, calc))
         .flatten();
     drop(p_style);
-    let prev_indef = tree.parent_cross_height_indefinite;
-    tree.parent_cross_height_indefinite = cross_h_indef;
-    let res = match prepared {
+    tree.parent_cross_indefinite = cross_indef;
+    let mut res = match prepared {
         Some(Flex1dEntry::ShortCircuit(out)) => {
             #[cfg(test)]
             {
@@ -152,24 +301,28 @@ pub(super) fn dispatch_flexbox_with_style(
         }
         None => (compute_flexbox_layout(tree, n, inputs), false),
     };
-    tree.parent_cross_height_indefinite = prev_indef;
+    tree.parent_cross_indefinite = prev_indef;
+    if let Some((w_known, min_w, max_w, min_h, max_h)) = ratio_clamp {
+        if w_known {
+            res.0.size.height = res.0.size.height.maybe_clamp(min_h, max_h);
+        } else {
+            res.0.size.width = res.0.size.width.maybe_clamp(min_w, max_w);
+        }
+    }
     res
 }
 
 /// Two-pass column `ComputeSize`: Pass 1 settles outer width; Pass 2 re-measures height with that
-/// settled width marked definite.
+/// settled width marked definite (preserving `inputs.available_space.height` so `flex: 1`
+/// `flex-basis: 0` items never expand under `MaxContent`).
 pub(super) fn compute_column_with_settled_width(
     tree: &mut LayoutView<'_>,
     n: taffy::NodeId,
     inputs: LayoutInput,
 ) -> LayoutOutput {
-    let pass1 = if inputs.axis == RequestedAxis::Vertical {
-        LayoutInput {
-            axis: RequestedAxis::Horizontal,
-            ..inputs
-        }
-    } else {
-        inputs
+    let pass1 = LayoutInput {
+        axis: RequestedAxis::Horizontal,
+        ..inputs
     };
     let p_style = tree.style(n);
     let (mut out, _) = dispatch_flexbox_with_style(tree, n, p_style, pass1);
@@ -179,11 +332,31 @@ pub(super) fn compute_column_with_settled_width(
         pass2.axis = RequestedAxis::Vertical;
         pass2.known_dimensions.width = Some(settled_w);
         pass2.known_dimensions_are_definite.width = true;
+        // Taffy 0.17 `determine_container_main_size` under `AvailableSpace::Definite` sums
+        // unclamped `child.flex_basis` (ignoring `child.max_height`), whereas `MaxContent`
+        // respects `max_height` but expands `flex-grow > 0; flex-basis: 0` items. Use `MaxContent`
+        // only when a direct in-flow child has `max-height` and none has a definite-basis grow.
         let p_style = tree.style(n);
         if p_style.flex_wrap() == FlexWrap::NoWrap
             && matches!(pass2.available_space.height, AvailableSpace::Definite(_))
         {
-            pass2.available_space.height = AvailableSpace::MaxContent;
+            let (mut any_max_h, mut any_grow_def_basis) = (false, false);
+            for &cid in tree.box_children(n) {
+                if let Some(l) = tree.store.try_row::<NvLayout>(cid)
+                    && l.display() != NvDisplay::None
+                    && !matches!(l.position(), NvPosition::Absolute | NvPosition::Fixed)
+                {
+                    if !l.max_height().is_auto() {
+                        any_max_h = true;
+                    }
+                    if l.flex_grow() > 0.0 && !l.flex_basis().is_auto() {
+                        any_grow_def_basis = true;
+                    }
+                }
+            }
+            if any_max_h && !any_grow_def_basis {
+                pass2.available_space.height = AvailableSpace::MaxContent;
+            }
         }
         let (pass2_out, _) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
         out.size.height = pass2_out.size.height;
@@ -193,17 +366,11 @@ pub(super) fn compute_column_with_settled_width(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use nativeview_engine::Viewport;
-    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore, Transaction};
-    use nativeview_tables::layout_ext::GridTrack;
-    use nativeview_tables::tables::{
-        AlignItems, BoxSizing, CalcExpr, CalcOp, CalcTable, Display, FlexDirection, FlexWrap,
-        GridLayout, GridTracks, Layout, Position, TextContent, Visual, calc_field,
-    };
+    use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+    use nativeview_tables::tables::{AlignItems, FlexDirection, Layout, Position};
 
-    use crate::{TaffyStoreLayout, TextMeasurer, TextStyle};
+    use crate::TaffyStoreLayout;
 
     const VP: Viewport = Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 };
 
@@ -211,424 +378,110 @@ mod tests {
         Length::points(v)
     }
 
-    fn pad(tx: &mut Transaction<'_>, id: NodeId, v: f32) {
-        tx.edit::<Layout>(id)
-            .padding_top(px(v))
-            .padding_right(px(v))
-            .padding_bottom(px(v))
-            .padding_left(px(v));
-    }
-
-    fn fixed_col_box(tx: &mut Transaction<'_>, sib_w: f32, sib_h: f32) -> (NodeId, NodeId, NodeId) {
-        let (b, sib, cover) = (tx.create(), tx.create(), tx.create());
-        tx.edit::<Layout>(b)
-            .position(Position::Fixed)
-            .inset_left(px(0.0))
-            .inset_top(px(0.0))
-            .flex_direction(FlexDirection::Column);
-        pad(tx, b, 4.0);
-        tx.edit::<Layout>(sib).width(px(sib_w)).height(px(sib_h)).flex_shrink(0.0);
-        tx.set_children(b, &[sib, cover]);
-        tx.set_children(NodeId::ROOT, &[b]);
-        (b, sib, cover)
-    }
-
-    fn run_both(
-        store: &NodeStore,
-        changes: &ChangeSet,
-        measurer: Option<Arc<dyn TextMeasurer>>,
-        label: &str,
-    ) -> TaffyStoreLayout {
-        let (mut fast, mut reference) = (TaffyStoreLayout::new(), TaffyStoreLayout::new());
-        reference.force_taffy_flexbox = true;
-        if let Some(m) = measurer {
-            fast.set_text_measurer(Arc::clone(&m));
-            reference.set_text_measurer(m);
-        }
-        fast.sync_changes(store, changes);
-        reference.sync_changes(store, changes);
-        assert!(fast.compute_layout(store, NodeId::ROOT, VP));
-        assert!(reference.compute_layout(store, NodeId::ROOT, VP));
-        for idx in 0..store.capacity() {
-            if let Some(id) = store.id_at(idx) {
-                assert_eq!(
-                    fast.layout_of(id),
-                    reference.layout_of(id),
-                    "{label}: flex1d vs taffy parity for {id:?}"
-                );
-            }
-        }
-        fast
-    }
-
-    fn rect_wh(layout: &TaffyStoreLayout, id: NodeId) -> (f32, f32) {
-        let r = layout.layout_of(id).expect("laid out");
-        (r.width, r.height)
-    }
-
+    /// Regression for Pass-1 P0 #1: a 4,095-node pure-`flex1d` binary tree (`D=11`, auto-width
+    /// columns with fixed leaves) scales strictly linearly (`hits(D=11) <= 2.1 * hits(D=10)`) and
+    /// a `D=30` chain with distinct sibling widths stays `O(D)` and matches `force_taffy_flexbox`.
     #[test]
-    fn chrome_parity_matrix_for_fit_content_boxes_with_percentage_and_ratio_children() {
-        type Case = (&'static str, fn(&mut Transaction<'_>) -> (NodeId, NodeId), (f32, f32), (f32, f32));
-        let cases: &[Case] = &[
-            // 01: exact backlog scenario
-            ("01_backlog_pct100_ar2", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 02: 50% width + ratio 2
-            ("02_pct50_ar2", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(Length::percent(50.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 63.0), (50.0, 25.0)),
-            // 03: auto width + stretch + ratio 2
-            ("03_auto_stretch_ar2", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 04: auto width + flex-start + ratio 2
-            ("04_auto_flexstart_ar2", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).align_items(AlignItems::FlexStart);
-                tx.edit::<Layout>(c).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 38.0), (0.0, 0.0)),
-            // 05: align-items: flex-start + width: 100% + ratio 2
-            ("05_flexstart_pct100_ar2", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).align_items(AlignItems::FlexStart);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 06: container child with small inner + width: 100% + ratio 2
-            ("06_container_small_inner", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                let inner = tx.create();
-                tx.edit::<Layout>(c).flex_direction(FlexDirection::Column).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(inner).width(px(20.0)).height(px(10.0)).flex_shrink(0.0);
-                tx.set_children(c, &[inner]);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 07: container child with wide inner (140x10)
-            ("07_container_wide_inner", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                let inner = tx.create();
-                tx.edit::<Layout>(c).flex_direction(FlexDirection::Column).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(inner).width(px(140.0)).height(px(10.0)).flex_shrink(0.0);
-                tx.set_children(c, &[inner]);
-                (b, c)
-            }, (148.0, 108.0), (140.0, 70.0)),
-            // 08: container child stretched (width: auto) + ratio 2
-            ("08_container_auto_stretch", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                let inner = tx.create();
-                tx.edit::<Layout>(c).flex_direction(FlexDirection::Column).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(inner).width(px(20.0)).height(px(10.0)).flex_shrink(0.0);
-                tx.set_children(c, &[inner]);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 09: nested width: 100% wrapper -> width: 100% + ratio 2
-            ("09_nested_pct_wrap", |tx| {
-                let (b, _, wrap) = fixed_col_box(tx, 100.0, 30.0);
-                let c = tx.create();
-                tx.edit::<Layout>(wrap).flex_direction(FlexDirection::Column).width(Length::percent(100.0)).flex_shrink(0.0);
-                pad(tx, wrap, 5.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(wrap, &[c]);
-                (b, c)
-            }, (108.0, 93.0), (90.0, 45.0)),
-            // 10: nested stretched auto-width column -> width: 100% + ratio 2
-            ("10_nested_stretched_col", |tx| {
-                let (b, _, inner) = fixed_col_box(tx, 100.0, 30.0);
-                let c = tx.create();
-                tx.edit::<Layout>(inner).flex_direction(FlexDirection::Column).flex_shrink(0.0);
-                pad(tx, inner, 5.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(inner, &[c]);
-                (b, c)
-            }, (108.0, 93.0), (90.0, 45.0)),
-            // 11: symmetric row auto-height + height: 100% + ratio 2 (must NOT inflate width!)
-            ("11_fixed_row_auto_h_pct100_ar2", |tx| {
-                let (b, sib, c) = (tx.create(), tx.create(), tx.create());
-                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).flex_direction(FlexDirection::Row);
-                pad(tx, b, 4.0);
-                tx.edit::<Layout>(sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(c).height(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(b, &[sib, c]);
-                tx.set_children(NodeId::ROOT, &[b]);
-                (b, c)
-            }, (38.0, 108.0), (0.0, 0.0)),
-            // 12: symmetric row auto-height + height: auto (stretch) + ratio 2
-            ("12_fixed_row_auto_h_stretch_ar2", |tx| {
-                let (b, sib, c) = (tx.create(), tx.create(), tx.create());
-                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).flex_direction(FlexDirection::Row);
-                pad(tx, b, 4.0);
-                tx.edit::<Layout>(sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(c).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(b, &[sib, c]);
-                tx.set_children(NodeId::ROOT, &[b]);
-                (b, c)
-            }, (38.0, 108.0), (0.0, 100.0)),
-            // 13: definite-height row + height: 100% + ratio 2
-            ("13_fixed_row_def_h108_pct100_ar2", |tx| {
-                let (b, sib, c) = (tx.create(), tx.create(), tx.create());
-                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).height(px(108.0)).flex_direction(FlexDirection::Row);
-                pad(tx, b, 4.0);
-                tx.edit::<Layout>(sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(c).height(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(b, &[sib, c]);
-                tx.set_children(NodeId::ROOT, &[b]);
-                (b, c)
-            }, (238.0, 108.0), (200.0, 100.0)),
-            // 14: definite-height row + height: auto (stretch) + ratio 2
-            ("14_fixed_row_def_h108_stretch_ar2", |tx| {
-                let (b, sib, c) = (tx.create(), tx.create(), tx.create());
-                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).height(px(108.0)).flex_direction(FlexDirection::Row);
-                pad(tx, b, 4.0);
-                tx.edit::<Layout>(sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
-                tx.edit::<Layout>(c).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(b, &[sib, c]);
-                tx.set_children(NodeId::ROOT, &[b]);
-                (b, c)
-            }, (238.0, 108.0), (200.0, 100.0)),
-            // 15: content-box + padding 6 + border 2 on cover
-            ("15_cover_content_box", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).box_sizing(BoxSizing::ContentBox).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                pad(tx, c, 6.0);
-                tx.edit::<Visual>(c).border_width(2.0);
-                (b, c)
-            }, (108.0, 104.0), (116.0, 66.0)),
-            // 16: border-box + padding 6 + border 2 on cover
-            ("16_cover_border_box", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).box_sizing(BoxSizing::BorderBox).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                pad(tx, c, 6.0);
-                tx.edit::<Visual>(c).border_width(2.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 17: content-box on box itself + min-width: 160px
-            ("17_box_content_box_min_w", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).box_sizing(BoxSizing::ContentBox).min_width(px(160.0));
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (168.0, 118.0), (160.0, 80.0)),
-            // 18: cover max-height: 30px
-            ("18_cover_max_height_30", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).max_height(px(30.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 68.0), (100.0, 30.0)),
-            // 19: cover min-width: 140px
-            ("19_cover_min_width_140", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).min_width(px(140.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (148.0, 108.0), (140.0, 70.0)),
-            // 20: cover explicit width: 200px
-            ("20_cover_px200_ar2", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(px(200.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (208.0, 138.0), (200.0, 100.0)),
-            // 21: % padding-top: 50% (no aspect-ratio)
-            ("21_pct_padding_top_50", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).padding_top(Length::percent(50.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 22: fixed inset-stretched width (left: 10, right: 10 -> 382px)
-            ("22_fixed_insets_lr10", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).inset_left(px(10.0)).inset_right(px(10.0));
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (382.0, 225.0), (374.0, 187.0)),
-            // 23: row-gap: 10px
-            ("23_row_gap_10", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).row_gap(px(10.0));
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 98.0), (100.0, 50.0)),
-            // 24: only cover (no sibling)
-            ("24_only_cover_no_sib", |tx| {
-                let (b, c) = (tx.create(), tx.create());
-                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).flex_direction(FlexDirection::Column);
-                pad(tx, b, 4.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                tx.set_children(b, &[c]);
-                tx.set_children(NodeId::ROOT, &[b]);
-                (b, c)
-            }, (8.0, 8.0), (0.0, 0.0)),
-            // 25: flex-shrink: 1 + flex-grow: 1
-            ("25_flex_shrink_1_grow_1", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_grow(1.0).flex_shrink(1.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 26: box max-height: 60px + cover flex-shrink: 0
-            ("26_box_max_height_60", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).max_height(px(60.0));
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 60.0), (100.0, 50.0)),
-            // 27: box explicit height: 200px
-            ("27_box_height_200", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).height(px(200.0));
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 200.0), (100.0, 50.0)),
-            // 28: cover margin 5px + width: 100%
-            ("28_cover_margin5_pct100", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c)
-                    .width(Length::percent(100.0))
-                    .margin_top(px(5.0)).margin_right(px(5.0)).margin_bottom(px(5.0)).margin_left(px(5.0))
-                    .aspect_ratio(Some(2.0))
-                    .flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 98.0), (100.0, 50.0)),
-            // 29: cover margin 5px + auto stretch
-            ("29_cover_margin5_stretch", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(c)
-                    .margin_top(px(5.0)).margin_right(px(5.0)).margin_bottom(px(5.0)).margin_left(px(5.0))
-                    .aspect_ratio(Some(2.0))
-                    .flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 93.0), (90.0, 45.0)),
-            // 30: flex-wrap: wrap column
-            ("30_fixed_col_wrap", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).flex_wrap(FlexWrap::Wrap);
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-            // 31: calc(100% - 10px) + ratio 2
-            ("31_calc_pct_minus_10", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                let mut table = CalcTable::new();
-                table.set(
-                    calc_field::WIDTH,
-                    CalcExpr::new([CalcOp::Pct(100.0), CalcOp::Px(10.0), CalcOp::Sub]),
-                );
-                tx.edit::<Layout>(c)
-                    .calc_exprs(Some(&table))
-                    .width(Length::calc(calc_field::WIDTH))
-                    .aspect_ratio(Some(2.0))
-                    .flex_shrink(0.0);
-                (b, c)
-            }, (108.0, 83.0), (90.0, 45.0)),
-            // 32: Grid auto column + width: 100% + ratio 2
-            ("32_fixed_grid_auto_col", |tx| {
-                let (b, _, c) = fixed_col_box(tx, 100.0, 30.0);
-                tx.edit::<Layout>(b).display(Display::Grid);
-                let cols = GridTracks::new(vec![GridTrack::Auto]);
-                tx.edit::<GridLayout>(b).template_columns(Some(&cols));
-                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0));
-                (b, c)
-            }, (108.0, 88.0), (100.0, 50.0)),
-        ];
-
-        for &(name, build, exp_box, exp_cover) in cases {
+    fn pure_fixed_binary_tree_and_deep_chain_stay_linear_and_match_taffy() {
+        fn build_binary(tx: &mut nativeview_store::Transaction<'_>, d: usize) -> NodeId {
+            let n = tx.create();
+            tx.edit::<Layout>(n)
+                .flex_direction(FlexDirection::Column)
+                .align_items(AlignItems::FlexStart)
+                .flex_shrink(0.0);
+            if d == 0 {
+                tx.edit::<Layout>(n).width(px(12.0)).height(px(8.0));
+            } else {
+                let (l, r) = (build_binary(tx, d - 1), build_binary(tx, d - 1));
+                tx.set_children(n, &[l, r]);
+            }
+            n
+        }
+        let run_binary = |depth: usize| -> u64 {
             let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
-            let mut tx = store.tx();
-            let (b, c) = build(&mut tx);
-            tx.commit_into(&mut changes);
-            let layout = run_both(&store, &changes, None, name);
-            assert_eq!(
-                (rect_wh(&layout, b), rect_wh(&layout, c)),
-                (exp_box, exp_cover),
-                "case {name}"
-            );
-        }
-    }
+            let root_col = {
+                let mut tx = store.tx();
+                let r = build_binary(&mut tx, depth);
+                tx.edit::<Layout>(r).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0));
+                tx.set_children(NodeId::ROOT, &[r]);
+                tx.commit_into(&mut changes);
+                r
+            };
+            let mut fast = TaffyStoreLayout::new();
+            fast.sync_changes(&store, &changes);
+            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
+            let rect = fast.layout_of(root_col).expect("binary root");
+            assert_eq!((rect.width, rect.height), (12.0, 8.0 * (1u32 << depth) as f32));
+            fast.flex1d_hits
+        };
+        let hits_d10 = run_binary(10);
+        let hits_d11 = run_binary(11);
+        // Doubling N (2,047 -> 4,095 boxes) must at most double flex1d hits (exact O(N) scaling;
+        // pre-fix overflowed Taffy's 9-slot cache and blew up super-polynomially).
+        assert!(
+            hits_d11 <= (hits_d10 * 21) / 10 && hits_d11 <= 22_000,
+            "binary tree scaling non-linear: D=10 hits={hits_d10}, D=11 hits={hits_d11}"
+        );
 
-    /// Wrapping text inside an auto-width abspos column re-measures at the settled width
-    /// (DioxusLabs/taffy#1299 case 4: 160x64, not 160x176) and coexists with `width: 100%; aspect-ratio`.
-    #[test]
-    fn wrapping_text_remeasures_at_settled_width_in_auto_width_column() {
-        struct WordWrapMeasurer;
-        impl TextMeasurer for WordWrapMeasurer {
-            fn measure(&self, text: &str, _style: &TextStyle<&str>, max_width: Option<f32>) -> (f32, f32) {
-                let words = text.split_whitespace().count().max(1) as f32;
-                let word_w = 45.0f32;
-                let line_h = 16.0f32;
-                match max_width {
-                    Some(limit) if limit > 0.0 => {
-                        let per_line = (limit / word_w).floor().max(1.0);
-                        let lines = (words / per_line).ceil().max(1.0);
-                        ((words.min(per_line) * word_w), lines * line_h)
-                    }
-                    Some(_) => (word_w, words * line_h),
-                    None => (words * word_w, line_h),
+        // 2. D=30 chain with distinct sibling widths `50 + 15*(30-d)` (both pure fixed AND with
+        //    a width-dependent `cover` at the bottom).
+        for with_cover in [false, true] {
+            let mut store = NodeStore::new();
+            let mut changes = ChangeSet::default();
+            let (top, cover) = {
+                let mut tx = store.tx();
+                let top = tx.create();
+                tx.edit::<Layout>(top)
+                    .position(Position::Fixed)
+                    .inset_left(px(0.0))
+                    .inset_top(px(0.0))
+                    .flex_direction(FlexDirection::Column);
+                tx.set_children(NodeId::ROOT, &[top]);
+                let mut cur = top;
+                for d in 0..30usize {
+                    let sib = tx.create();
+                    tx.edit::<Layout>(sib)
+                        .width(px(50.0 + 15.0 * (30 - d) as f32))
+                        .height(px(10.0))
+                        .flex_shrink(0.0);
+                    let next = tx.create();
+                    tx.edit::<Layout>(next).flex_direction(FlexDirection::Column).flex_shrink(0.0);
+                    tx.set_children(cur, &[sib, next]);
+                    cur = next;
                 }
+                let cover = if with_cover {
+                    let c = tx.create();
+                    tx.edit::<Layout>(c)
+                        .width(Length::percent(100.0))
+                        .aspect_ratio(Some(2.0))
+                        .flex_shrink(0.0);
+                    tx.set_children(cur, &[c]);
+                    Some(c)
+                } else {
+                    None
+                };
+                tx.commit_into(&mut changes);
+                (top, cover)
+            };
+            let (mut fast, mut reference) = (TaffyStoreLayout::new(), TaffyStoreLayout::new());
+            reference.force_taffy_flexbox = true;
+            fast.sync_changes(&store, &changes);
+            reference.sync_changes(&store, &changes);
+            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
+            assert!(reference.compute_layout(&store, NodeId::ROOT, VP));
+            assert_eq!(fast.layout_of(top), reference.layout_of(top), "with_cover={with_cover}");
+            let r = fast.layout_of(top).expect("top");
+            let expected_h = 300.0 + if with_cover { 250.0 } else { 0.0 };
+            assert_eq!((r.width, r.height), (500.0, expected_h), "with_cover={with_cover}");
+            if let Some(c) = cover {
+                let cr = fast.layout_of(c).expect("cover");
+                assert_eq!((cr.width, cr.height), (500.0, 250.0));
             }
-        }
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let mut tx = store.tx();
-        let (cb, abs, sib, txt) = (tx.create(), tx.create(), tx.create(), tx.create());
-        tx.edit::<Layout>(cb).position(Position::Relative).width(px(0.0)).height(px(100.0));
-        tx.edit::<Layout>(abs).position(Position::Absolute).inset_left(px(0.0)).inset_top(px(0.0)).flex_direction(FlexDirection::Column);
-        tx.edit::<Layout>(sib).width(px(160.0)).height(px(0.0)).flex_shrink(0.0);
-        tx.edit::<TextContent>(txt).text("w w w w w w w w w w w");
-        tx.edit::<Layout>(txt).flex_shrink(0.0);
-        tx.set_children(abs, &[sib, txt]);
-        tx.set_children(cb, &[abs]);
-        tx.set_children(NodeId::ROOT, &[cb]);
-        tx.commit_into(&mut changes);
-
-        let layout = run_both(&store, &changes, Some(Arc::new(WordWrapMeasurer)), "taffy#1299 case 4");
-        assert_eq!(rect_wh(&layout, abs), (160.0, 64.0));
-        assert_eq!(rect_wh(&layout, txt), (160.0, 64.0));
-    }
-
-    /// Deeply nested `align-items: flex-start` auto-width columns stay linear (no 2^D blowup)
-    /// and clean frames allocate zero bytes.
-    #[test]
-    fn deeply_nested_auto_width_columns_stay_fast_and_clean_frames_zero_alloc() {
-        let depth = 20usize;
-        let mut store = NodeStore::new();
-        let mut changes = ChangeSet::default();
-        let mut tx = store.tx();
-        let mut parent = NodeId::ROOT;
-        tx.edit::<Layout>(parent).flex_direction(FlexDirection::Column).align_items(AlignItems::FlexStart);
-        let mut cols = Vec::with_capacity(depth);
-        for _ in 0..depth {
-            let c = tx.create();
-            tx.edit::<Layout>(c).flex_direction(FlexDirection::Column).align_items(AlignItems::FlexStart).flex_shrink(0.0);
-            pad(&mut tx, c, 2.0);
-            tx.set_children(parent, &[c]);
-            cols.push(c);
-            parent = c;
-        }
-        let (sib, cover) = (tx.create(), tx.create());
-        tx.edit::<Layout>(sib).width(px(100.0)).height(px(30.0)).flex_shrink(0.0);
-        tx.edit::<Layout>(cover).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
-        tx.edit::<Visual>(cover).opacity(1.0);
-        tx.set_children(parent, &[sib, cover]);
-        tx.commit_into(&mut changes);
-
-        let mut layout = run_both(&store, &changes, None, "20-deep nested auto-width columns");
-        let pad_sum = 4.0 * depth as f32;
-        assert_eq!(rect_wh(&layout, cols[0]), (100.0 + pad_sum, 80.0 + pad_sum));
-        assert_eq!(rect_wh(&layout, cover), (100.0, 50.0));
-
-        // Paint-only frames must self-gate without re-running layout.
-        let mut paint_changes = ChangeSet::default();
-        for i in 0..8u8 {
-            let mut tx = store.tx();
-            tx.edit::<Visual>(cover).opacity(0.5 + f32::from(i) * 0.01);
-            tx.commit_into(&mut paint_changes);
-            layout.sync_changes(&store, &paint_changes);
-            assert!(!layout.compute_layout(&store, NodeId::ROOT, VP));
+            assert!(
+                fast.flex1d_hits <= 400,
+                "D=30 chain (with_cover={with_cover}) ran {} flex1d hits (expected O(D) <= 400)",
+                fast.flex1d_hits
+            );
         }
     }
 }

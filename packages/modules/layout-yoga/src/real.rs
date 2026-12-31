@@ -34,6 +34,12 @@ pub struct YogaLayoutEngine {
     /// `@media` and `@container` query state shared with `nativeview_layout::responsive`.
     pub(crate) resp: YogaResponsiveState,
     pub(crate) resolved_rtl: Vec<bool>,
+    /// Per-node `1` flag for `LeafMeasureHook` leaves in indefinite-height rows (strips speculative
+    /// `known.height` inside `rust_measure_callback` with zero allocations).
+    pub(crate) indef_row_leaves: Vec<u8>,
+    /// Temporary `(host_id, border_box_width)` override during localized subtree relayout so
+    /// percentage-bearing `calc(...)` children evaluate against the host's new width.
+    pub(crate) calc_override_width: Option<(NodeId, f32)>,
     pub(crate) text_measurer: Arc<dyn TextMeasurer>,
     pub(crate) measure_hooks: SlotRegistry<Arc<dyn LeafMeasureHook>>,
     pub(crate) hooks_dirty: bool,
@@ -77,33 +83,13 @@ pub struct YogaLayoutEngine {
     pub(crate) overlay_hoist_scratch: Vec<NodeId>,
     pub(crate) overlay_resync_scratch: Vec<NodeId>,
     pub(crate) attach_scratch: Vec<NodeId>,
-    pub(crate) ph_scratch: PlaceholderYogaScratch,
+    pub(crate) ph_scratch: crate::measure::PlaceholderYogaScratch,
     /// Layout root for hoisting (`NodeId::ROOT` unless overridden).
     pub(crate) active_root: NodeId,
     /// When `true` (`measure_root` scratch), exclude open overlays everywhere (do not hoist to root).
     pub(crate) dry_run: bool,
     /// `(root, width, height, scale)` of the last completed pass.
     pub(crate) last_pass: Option<(NodeId, f32, f32, f32)>,
-}
-
-/// Retained scratch buffers for inline embedded widget (`PLACEHOLDER`) prelayout, rect
-/// collection, and ellipsis reconciliation (zero steady-state Rust heap allocations).
-#[derive(Default)]
-pub(crate) struct PlaceholderYogaScratch {
-    pub(crate) prelayout_roots: Vec<(usize, NodeId)>,
-    pub(crate) avail_chain: Vec<NodeId>,
-    pub(crate) wids: Vec<NodeId>,
-    pub(crate) sizes: Vec<(NodeId, f32, f32)>,
-    pub(crate) places: Vec<nativeview_layout::PlaceholderLayout>,
-    pub(crate) nested_places: Vec<nativeview_layout::PlaceholderLayout>,
-    pub(crate) ordered_spans: Vec<(u16, usize)>,
-    pub(crate) vis_ids: Vec<NodeId>,
-    pub(crate) trans_stack: Vec<NodeId>,
-    pub(crate) contents_wrappers: Vec<NodeId>,
-    pub(crate) contents_stack: Vec<NodeId>,
-    pub(crate) flattened_ids: Vec<NodeId>,
-    pub(crate) sort_scratch: Vec<(i32, u32, NodeId)>,
-    pub(crate) contents_restore: Vec<NodeId>,
 }
 
 // SAFETY: `YogaLayoutEngine` exclusively owns its `YGConfigRef`, all `YGNodeRef`s, and every
@@ -138,6 +124,8 @@ impl YogaLayoutEngine {
             resolved_text: Vec::new(),
             resp: YogaResponsiveState::new(),
             resolved_rtl: Vec::new(),
+            indef_row_leaves: Vec::new(),
+            calc_override_width: None,
             text_measurer,
             measure_hooks: SlotRegistry::new(),
             hooks_dirty: false,
@@ -162,7 +150,7 @@ impl YogaLayoutEngine {
             overlay_hoist_scratch: Vec::new(),
             overlay_resync_scratch: Vec::new(),
             attach_scratch: Vec::new(),
-            ph_scratch: PlaceholderYogaScratch::default(),
+            ph_scratch: crate::measure::PlaceholderYogaScratch::default(),
             active_root: NodeId::ROOT,
             dry_run: false,
             last_pass: None,
@@ -198,6 +186,9 @@ impl YogaLayoutEngine {
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
             self.resolved_rtl.resize(cap, false);
         }
+        if self.indef_row_leaves.len() < cap {
+            self.indef_row_leaves.resize(cap, 0);
+        }
     }
 
     pub(crate) fn next_sync_epoch(&mut self) -> u32 {
@@ -217,6 +208,7 @@ impl YogaLayoutEngine {
     /// mutates `self.measure_hooks`.
     pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
         let mask = self.measure_hooks.registered_mask();
+        let mut to_resync: Vec<NodeId> = Vec::new();
         for (&id, entry) in &mut self.nodes {
             if entry.is_paragraph || !store.is_live(id) || store.is_inline(id) {
                 continue;
@@ -235,11 +227,16 @@ impl YogaLayoutEngine {
                 if !entry.measure_attached {
                     entry.attach_measure_hook(id);
                 }
+                to_resync.push(id);
                 // SAFETY: `entry.yg_node` is a live owned Yoga node.
                 unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
             } else if entry.measure_attached || entry.measure_hook.is_some() {
                 entry.detach_and_free_measure_state();
+                to_resync.push(id);
             }
+        }
+        for id in to_resync {
+            self.sync_node_props(store, id, 0);
         }
     }
 
@@ -520,6 +517,8 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.paragraphs.reset();
         self.resolved_text.clear();
         self.resolved_rtl.clear();
+        self.indef_row_leaves.clear();
+        self.calc_override_width = None;
         self.resp.reset();
         self.top_layer.clear();
         self.hoisted_overlays.clear();
@@ -596,9 +595,9 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         store: &NodeStore,
         id: NodeId,
         limits: &OverlayLimits,
-        _interaction: Option<&InteractionTracker>,
+        interaction: Option<&InteractionTracker>,
     ) -> Option<Size> {
-        self.measure_overlay_within(store, id, limits)
+        self.measure_overlay_within(store, id, limits, interaction)
     }
 
     fn fit_overlay(

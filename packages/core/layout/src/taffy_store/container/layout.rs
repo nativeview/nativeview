@@ -320,22 +320,30 @@ impl<'s> LayoutView<'s> {
                 }
                 (NvDisplay::Grid, true) => {
                     drop(p_style);
-                    let prev_indef = tree.parent_cross_height_indefinite;
-                    tree.parent_cross_height_indefinite = false;
+                    let prev_indef = tree.parent_cross_indefinite;
+                    tree.parent_cross_indefinite = Size { width: false, height: false };
                     let grid_out = if super::super::subgrid::has_subgrid_child(tree, n) {
                         super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
                     } else {
                         compute_grid_layout(tree, n, inputs)
                     };
-                    tree.parent_cross_height_indefinite = prev_indef;
+                    tree.parent_cross_indefinite = prev_indef;
                     grid_out
                 }
                 (_, true) => {
-                    if needs_settled_width_pass(&p_style, inputs, |val, basis| {
+                    let style_needs = needs_settled_width_pass(&p_style, inputs, |val, basis| {
                         tree.resolve_calc_value(val, basis)
-                    }) {
+                    });
+                    if style_needs {
                         drop(p_style);
-                        compute_column_with_settled_width(tree, n, inputs)
+                        if super::intrinsic::subtree_has_width_dependent_height(tree, n) {
+                            compute_column_with_settled_width(tree, n, inputs)
+                        } else {
+                            let p_style = tree.style(n);
+                            let (flex_out, direct) = dispatch_flexbox_with_style(tree, n, p_style, inputs);
+                            direct_oof_markers = direct;
+                            flex_out
+                        }
                     } else {
                         let (flex_out, direct) = dispatch_flexbox_with_style(tree, n, p_style, inputs);
                         direct_oof_markers = direct;
@@ -354,7 +362,11 @@ impl<'s> LayoutView<'s> {
                     tree.clear_hoisted_children(n);
                     if tree.paragraphs.has_placeholders(id) {
                         drop(p_style);
-                        compute_placeholder_paragraph_layout(tree, n, id, inputs)
+                        let prev_indef = tree.parent_cross_indefinite;
+                        tree.parent_cross_indefinite = Size { width: false, height: false };
+                        let ph_out = compute_placeholder_paragraph_layout(tree, n, id, inputs);
+                        tree.parent_cross_indefinite = prev_indef;
+                        ph_out
                     } else {
                         super::super::style::compute_leaf_with_baseline(tree, n, &p_style, inputs)
                     }
@@ -370,7 +382,10 @@ impl<'s> LayoutView<'s> {
                 }
             }
             if inputs.run_mode == RunMode::PerformLayout && !tree.dry_run {
+                let prev_indef = tree.parent_cross_indefinite;
+                tree.parent_cross_indefinite = Size { width: false, height: false };
                 compute_oof_layout(tree, n, &mut out);
+                tree.parent_cross_indefinite = prev_indef;
                 if direct_oof_markers { super::super::flex1d::marker::layout_direct_outside_markers(tree, n, &mut out); }
                 let flags = tree.style_flags.get(id.index()).copied().unwrap_or(NodeStyleFlags::empty());
                 if flags.contains(NodeStyleFlags::LIST_MARKER) { tree.flex_scratch.last_marker_baseline = out.baselines.first.map(|b| (id, b)); }

@@ -31,12 +31,13 @@ impl YogaLayoutEngine {
         }
     }
 
-    fn resync_children_if_shrink_changed(&mut self, store: &NodeStore, parent: NodeId, epoch: u32) {
+    pub(crate) fn resync_children_if_shrink_changed(&mut self, store: &NodeStore, parent: NodeId, epoch: u32) {
         let mut stack = core::mem::take(&mut self.sync_stack);
         stack.clear();
         for &cid in store.children(parent) {
             stack.push((cid, 1, true));
         }
+        let hook_mask = self.measure_hooks.registered_mask();
         while let Some((cid, depth, is_direct)) = stack.pop() {
             if depth > MAX_TREE_DEPTH || !store.is_live(cid) || store.is_inline(cid) { continue; }
             let Some(entry) = self.nodes.get(&cid) else { continue };
@@ -47,10 +48,10 @@ impl YogaLayoutEngine {
             let shrink_flip = is_direct
                 && preserve_scroll_child_intrinsic_size(store, &self.top_layer, cid) != entry.shrink_preserved;
             let (next_indef, next_host) = child_pct_height_state(
-                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay,
+                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay, hook_mask,
             );
             let (next_w_def, next_w_host) = child_pct_width_state(
-                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay,
+                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay, hook_mask,
             );
             let pct_h_flip = entry.pct_height_indefinite != next_indef
                 || entry.deferred_stretch_host != next_host
@@ -396,7 +397,8 @@ impl YogaLayoutEngine {
             store,
             changes,
             Layout::slot(),
-            (1u32 << Layout::FLEX_DIRECTION.word())
+            (1u32 << Layout::DISPLAY.word())
+                | (1u32 << Layout::FLEX_DIRECTION.word())
                 | (1u32 << Layout::WIDTH.word())
                 | (1u32 << Layout::MIN_WIDTH.word())
                 | (1u32 << Layout::MAX_WIDTH.word())

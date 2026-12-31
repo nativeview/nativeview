@@ -403,7 +403,7 @@ impl TaffyStoreLayout {
                     .then_some(&mut self.boundary_records),
                 overlay_fits: None,
                 sized_overlay: None,
-                parent_cross_height_indefinite: false,
+                parent_cross_indefinite: taffy::geometry::Size { width: false, height: false },
                 active_container: ActiveContainer::detached(enclosing),
                 measure_paragraphs: std::cell::RefCell::new(&mut self.measure_paragraphs),
                 resp_memo_slot: &self.resp_memo_slot,

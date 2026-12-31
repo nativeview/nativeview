@@ -3,7 +3,7 @@
 use nativeview_tables::tables::Layout as NvLayout;
 use taffy::geometry::Size;
 use taffy::style::{BoxSizing, Dimension, LengthPercentageAuto};
-use taffy::util::{MaybeResolve, ResolveOrZero};
+use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, LayoutPartialTree};
 
 use super::super::responsive::sync::NodeStyleFlags;
@@ -49,9 +49,44 @@ fn definite_from_style(dim: Dimension, min: LengthPercentageAuto, max: LengthPer
         )
 }
 
+/// Strips speculative cross-axis `known_dimensions` populated by Taffy's
+/// `determine_flex_base_size` when the enclosing flex container's own cross axis is indefinite
+/// (`view.parent_cross_indefinite`), leaving genuine definite style sizes untouched.
+///
+/// Shared by [`content_size`] and [`LayoutView::measure_leaf_hook`] so replaced elements
+/// (`Image`, `Svg`, `Video`) and ratio-sized empty leaves obey the exact same definiteness rules.
+#[inline]
+pub(in crate::taffy_store) fn sanitize_known_dimensions(
+    view: &LayoutView<'_>,
+    n: taffy::NodeId,
+    known: Size<Option<f32>>,
+    _parent_size: Size<Option<f32>>,
+) -> Size<Option<f32>> {
+    let strip_w = known.width.is_some() && view.parent_cross_indefinite.width;
+    let strip_h = known.height.is_some() && view.parent_cross_indefinite.height;
+    if !strip_w && !strip_h {
+        return known;
+    }
+    let style = view.style(n);
+    let (sz, min_sz, max_sz) = (style.size(), style.min_size(), style.max_size());
+    Size {
+        width: if strip_w && !definite_from_style(sz.width, min_sz.width, max_sz.width) {
+            None
+        } else {
+            known.width
+        },
+        height: if strip_h && !definite_from_style(sz.height, min_sz.height, max_sz.height) {
+            None
+        } else {
+            known.height
+        },
+    }
+}
+
 /// Taffy 0.17 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
 /// item hypothetical cross size from `flex-basis` / `flex-grow`, DioxusLabs/taffy#804), so an
-/// empty leaf collapses to 0. Transfer the single known axis through the ratio and report the
+/// empty leaf collapses to 0. Transfer the single known (or definite `min_size`) axis through the
+/// ratio, clamp the transferred axis against resolved `(min_size, max_size)`, and report the
 /// content box Taffy adds padding + border back onto.
 ///
 /// `known` is a border-box size. Like Taffy's own `InherentSize` path (`compute/leaf.rs`:
@@ -59,22 +94,16 @@ fn definite_from_style(dim: Dimension, min: LengthPercentageAuto, max: LengthPer
 /// the `box-sizing` box: border-box transfers first and subtracts padding + border after;
 /// content-box subtracts first and transfers the content size.
 ///
-/// Guards against Taffy's speculative cross-axis stretch (`determine_flex_base_size` populates
-/// `known.cross` from available space even when `parent_size.cross` is `None`): when the known
-/// axis has neither a known parent size on that axis nor a definite non-percentage style size on
-/// the node itself, return `None` so an indefinite container does not expand to the viewport.
-///
-/// `None` when nothing transfers (no ratio, not exactly one known axis, speculative cross size,
-/// or a transfer that overflows `f32`), as opposed to a transferred content size clamped to 0 by
-/// padding + border.
+/// Guards against Taffy's speculative cross-axis stretch (`view.parent_cross_indefinite`) so an
+/// indefinite flex container never expands to the viewport, while still honoring definite
+/// `min_size` transfers (CSS Sizing 4 §5.1).
 pub(in crate::taffy_store) fn content_size(
     view: &LayoutView<'_>,
     n: taffy::NodeId,
     known: Size<Option<f32>>,
     parent_size: Size<Option<f32>>,
 ) -> Option<Size<f32>> {
-    // Aspect-ratio transfer applies only when exactly one axis is known.
-    if known.width.is_some() == known.height.is_some() {
+    if known.width.is_some() && known.height.is_some() {
         return None;
     }
     let i = ix(n);
@@ -97,42 +126,57 @@ pub(in crate::taffy_store) fn content_size(
     let style = view.style(n);
     let ratio = style.aspect_ratio()?;
     let (sz, min_sz, max_sz) = (style.size(), style.min_size(), style.max_size());
-    match (known.width, known.height) {
-        (Some(_), None)
-            if parent_size.width.is_none()
-                && !definite_from_style(sz.width, min_sz.width, max_sz.width) =>
-        {
-            return None;
-        }
-        (None, Some(_))
-            if (parent_size.height.is_none() || view.parent_cross_height_indefinite)
-                && !definite_from_style(sz.height, min_sz.height, max_sz.height) =>
-        {
-            return None;
-        }
-        _ => {}
+    let calc = |val, basis| view.resolve_calc_value(val, basis);
+    let eff_parent_w = if view.parent_cross_indefinite.width { None } else { parent_size.width };
+    let eff_parent_h = if view.parent_cross_indefinite.height { None } else { parent_size.height };
+    let min_w = min_sz.width.maybe_resolve(eff_parent_w, calc);
+    let max_w = max_sz.width.maybe_resolve(eff_parent_w, calc);
+    let min_h = min_sz.height.maybe_resolve(eff_parent_h, calc);
+    let max_h = max_sz.height.maybe_resolve(eff_parent_h, calc);
+    let known_w = if known.width.is_some()
+        && view.parent_cross_indefinite.width
+        && !definite_from_style(sz.width, min_sz.width, max_sz.width)
+    {
+        None
+    } else {
+        known.width
+    };
+    let known_h = if known.height.is_some()
+        && view.parent_cross_indefinite.height
+        && !definite_from_style(sz.height, min_sz.height, max_sz.height)
+    {
+        None
+    } else {
+        known.height
+    };
+    let (eff_w, eff_h) = (known_w.or(min_w), known_h.or(min_h));
+    if eff_w.is_some() == eff_h.is_some() {
+        return None;
     }
     let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-    let calc = |val, basis| view.resolve_calc_value(val, basis);
     let pb = (style.padding().resolve_or_zero(parent_size.width, calc)
         + style.border().resolve_or_zero(parent_size.width, calc))
     .sum_axes();
-    let (width, height) = match (style.box_sizing(), known.width, known.height) {
+    let (width, height) = match (style.box_sizing(), eff_w, eff_h) {
         (BoxSizing::BorderBox, Some(w), None) => {
             let w = finite(w);
-            (w - pb.width, w / ratio - pb.height)
+            let h = (w / ratio).maybe_clamp(min_h, max_h);
+            (w - pb.width, h - pb.height)
         }
         (BoxSizing::BorderBox, None, Some(h)) => {
             let h = finite(h);
-            (h * ratio - pb.width, h - pb.height)
+            let w = (h * ratio).maybe_clamp(min_w, max_w);
+            (w - pb.width, h - pb.height)
         }
         (BoxSizing::ContentBox, Some(w), None) => {
-            let cw = (finite(w) - pb.width).max(0.0);
-            (cw, cw / ratio)
+            let cw = if known_w.is_some() { (finite(w) - pb.width).max(0.0) } else { finite(w) };
+            let ch = (cw / ratio).maybe_clamp(min_h, max_h);
+            (cw, ch)
         }
         (BoxSizing::ContentBox, None, Some(h)) => {
-            let ch = (finite(h) - pb.height).max(0.0);
-            (ch * ratio, ch)
+            let ch = if known_h.is_some() { (finite(h) - pb.height).max(0.0) } else { finite(h) };
+            let cw = (ch * ratio).maybe_clamp(min_w, max_w);
+            (cw, ch)
         }
         _ => return None,
     };

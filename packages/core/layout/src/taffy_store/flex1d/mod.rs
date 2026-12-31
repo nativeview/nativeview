@@ -42,6 +42,8 @@ pub(in crate::taffy_store) struct FlexScratch {
     pub(super) items: Vec<FlexItem1D>,
     /// Most recently laid-out `ListMarker`'s first-line baseline (border-box top -> baseline).
     pub(in crate::taffy_store) last_marker_baseline: Option<(nativeview_store::NodeId, f32)>,
+    /// Generation-tagged memo for `subtree_has_width_dependent_height` (O(1) clear per pass).
+    pub(in crate::taffy_store) width_dep: super::container::intrinsic::WidthDepMemo,
 }
 
 impl FlexScratch {
@@ -50,6 +52,7 @@ impl FlexScratch {
     pub(in crate::taffy_store) fn clear(&mut self) {
         self.items.clear();
         self.last_marker_baseline = None;
+        self.width_dep.clear();
     }
 
     /// Empties the slab and releases heap capacity (called by `TaffyStoreLayout::reset`).
@@ -58,6 +61,7 @@ impl FlexScratch {
         self.items.clear();
         self.items.shrink_to_fit();
         self.last_marker_baseline = None;
+        self.width_dep.reset();
     }
 }
 

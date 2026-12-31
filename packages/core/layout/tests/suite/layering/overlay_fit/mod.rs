@@ -15,6 +15,7 @@ mod frames;
 mod limits;
 mod room;
 mod width;
+mod width_share;
 
 /// The room that the menu keeps to the edges of the window, and to its anchor.
 const EDGE: f32 = 8.0;

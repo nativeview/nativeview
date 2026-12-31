@@ -12,12 +12,11 @@ use nativeview_tables::tables::list_marker::{is_list_marker, resolve_inherited_l
 use nativeview_tables::tables::{BoxBorders, Direction, Display, Layout, ListStylePosition, Scroll, Visual};
 
 use crate::ffi::{
-    encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_config_set_point_scale_factor,
-    nv_yg_node_apply_layout, nv_yg_node_apply_layout_ext, nv_yg_node_calculate_layout,
-    nv_yg_node_get_layout_rect, nv_yg_node_mark_dirty, nv_yg_node_new_with_config,
+    encode_display, NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_apply_layout,
+    nv_yg_node_apply_layout_ext, nv_yg_node_mark_dirty, nv_yg_node_new_with_config,
     nv_yg_node_set_children,
 };
-use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
+use crate::measure::YogaNodeEntry;
 use crate::overlay_fit::outside_lengths;
 use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
@@ -57,44 +56,36 @@ impl YogaLayoutEngine {
     pub(crate) fn sync_node_props(
         &mut self, store: &NodeStore, id: NodeId, epoch: u32,
     ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
-        self.sync_node_props_impl(store, id, epoch, (false, false), None, None)
+        self.sync_node_props_impl(store, id, epoch, (Some(false), Some(false)), None, None)
     }
 
     pub(crate) fn sync_node_props_with_interaction(
         &mut self, store: &NodeStore, id: NodeId, epoch: u32, interaction: Option<&InteractionTracker>,
     ) {
-        let _ = self.sync_node_props_impl(store, id, epoch, (false, false), None, interaction);
+        let _ = self.sync_node_props_impl(store, id, epoch, (Some(false), Some(false)), None, interaction);
     }
 
-    /// Re-applies Yoga layout props for a deferred stretched-row `%`-height descendant.
-    pub(crate) fn sync_node_props_deferred(&mut self, store: &NodeStore, id: NodeId, allow_deferred: bool) {
-        let _ = self.sync_node_props_impl(store, id, 0, (allow_deferred, false), None, None);
-    }
-
-    /// Re-applies Yoga layout props for a deferred fit-content `%`-width descendant.
-    pub(crate) fn sync_node_props_deferred_width(
-        &mut self, store: &NodeStore, id: NodeId, allow_deferred_w: bool, interaction: Option<&InteractionTracker>,
-    ) {
-        let _ = self.sync_node_props_impl(store, id, 0, (false, allow_deferred_w), None, interaction);
-    }
-
-    /// Applies full synced Yoga props (preserving folded padding/border/state insets) with
-    /// temporary width/height overrides of the border box for localized subtree relayout.
-    pub(crate) fn sync_node_props_with_size_override(
-        &mut self, store: &NodeStore, id: NodeId, known_w: Option<f32>, known_h: Option<f32>, clear_min_max: bool,
-    ) {
-        self.sync_node_props_with_size_override_interaction(store, id, known_w, known_h, clear_min_max, None);
-    }
-
-    pub(crate) fn sync_node_props_with_size_override_interaction(
-        &mut self, store: &NodeStore, id: NodeId, known_w: Option<f32>, known_h: Option<f32>,
-        clear_min_max: bool, interaction: Option<&InteractionTracker>,
-    ) {
-        let _ = self.sync_node_props_impl(store, id, 0, (false, false), Some((known_w, known_h, clear_min_max)), interaction);
+    /// Unified deferred-height / deferred-width / size-override prop sync. Passing `None` for
+    /// either deferred flag preserves that axis's active state on the node entry so height and
+    /// width restoration passes never clobber each other.
+    pub(crate) fn sync_node_props_with_deferred(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        allow_deferred_h: Option<bool>,
+        allow_deferred_w: Option<bool>,
+        size_override: Option<(Option<f32>, Option<f32>, bool)>,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
+        self.sync_node_props_impl(store, id, 0, (allow_deferred_h, allow_deferred_w), size_override, interaction)
     }
 
     fn sync_node_props_impl(
-        &mut self, store: &NodeStore, id: NodeId, epoch: u32, (allow_deferred, allow_deferred_w): (bool, bool),
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        epoch: u32,
+        (allow_h_opt, allow_w_opt): (Option<bool>, Option<bool>),
         size_override: Option<(Option<f32>, Option<f32>, bool)>,
         interaction: Option<&InteractionTracker>,
     ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
@@ -123,6 +114,19 @@ impl YogaLayoutEngine {
         });
         let eff_display_env = crate::responsive::display_env_of(&self.resp, interaction).display(store, id);
         let rtl = self.resolved_rtl.get(id.index()).copied().unwrap_or(false);
+        let hook_mask = self.measure_hooks.registered_mask();
+        let (allow_deferred, allow_deferred_w) = {
+            let entry = self.nodes.get_mut(&id)?;
+            if let Some(v) = allow_h_opt { entry.active_deferred_h = v; }
+            if let Some(v) = allow_w_opt { entry.active_deferred_w = v; }
+            (entry.active_deferred_h, entry.active_deferred_w)
+        };
+        let calc_cb_w = if allow_deferred_w {
+            let fb = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
+            Some(self.containing_block_width_laid_out(store, id, fb, interaction))
+        } else {
+            None
+        };
         let entry = self.nodes.get_mut(&id)?;
         if !has_base_pct { entry.resolved_pct_insets = None; }
         let mut eff_display = if let Some(ref r) = resolved_resp {
@@ -155,12 +159,26 @@ impl YogaLayoutEngine {
         let preserve = !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
         entry.shrink_preserved = preserve;
         if props.flex_shrink > 0.0 && preserve { props.flex_shrink = 0.0; }
-        let (cleared, deferred_host) = apply_indefinite_pct_height(
-            store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred, &mut props, &mut ext,
+        let (cleared, deferred_host, indef_row_replaced) = apply_indefinite_pct_height(
+            store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred, hook_mask, &mut props, &mut ext,
         );
-        let (cleared_w, deferred_w_host) = apply_deferred_fit_content_width(
-            store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred_w, &mut props, &mut ext,
+        let (cleared_w, deferred_w_host, has_pct_calc) = apply_deferred_fit_content_width(
+            store, &self.top_layer, self.active_root, id, layout.as_ref(), resolved_resp.as_ref(),
+            hoisted_overlay, allow_deferred_w, hook_mask, &mut props, &mut ext,
         );
+        if allow_deferred_w && has_pct_calc && let Some(cb_w) = calc_cb_w {
+            let is_row_child = !crate::sizing::layout_parent_is_column(store, &self.top_layer, self.active_root, id);
+            if let Some(ref r) = resolved_resp {
+                let l = store.row_from_words::<Layout>(&r.layout_words);
+                crate::responsive::apply_pct_calc_horizontal(
+                    store, &l, Some(r), &media_env, cq_basis, cb_w, is_row_child, &mut props, &mut ext,
+                );
+            } else if let Some(ref l) = layout {
+                crate::responsive::apply_pct_calc_horizontal(
+                    store, l, None, &media_env, cq_basis, cb_w, is_row_child, &mut props, &mut ext,
+                );
+            }
+        }
         if clipped_container_needs_scroll_overflow(
             store,
             &self.top_layer,
@@ -173,6 +191,9 @@ impl YogaLayoutEngine {
             &ext,
         ) {
             ext.overflow = 2;
+        }
+        if id.index() < self.indef_row_leaves.len() {
+            self.indef_row_leaves[id.index()] = u8::from(indef_row_replaced);
         }
         entry.pct_height_indefinite = cleared;
         if !allow_deferred && !allow_deferred_w && size_override.is_none() {
@@ -518,129 +539,4 @@ impl YogaLayoutEngine {
             unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
         }
     }
-
-    pub(crate) fn prelayout_placeholder_widgets(&mut self, store: &NodeStore, root_avail_w: f32, scale: f32, use_laid_out_para_width: bool) -> bool {
-        self.prelayout_placeholder_widgets_with_interaction(store, root_avail_w, scale, use_laid_out_para_width, None)
-    }
-
-    pub(crate) fn prelayout_placeholder_widgets_with_interaction(
-        &mut self, store: &NodeStore, root_avail_w: f32, scale: f32, use_laid_out_para_width: bool, interaction: Option<&InteractionTracker>,
-    ) -> bool {
-        use nativeview_abi::{TextRunFlags, NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS};
-        let mut roots = core::mem::take(&mut self.ph_scratch.prelayout_roots);
-        roots.clear();
-        for s in self.paragraphs.spans() {
-            if (s.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) == 0 { continue; }
-            let (mut d, mut cur) = (0usize, store.parent(s.owner_node_id));
-            while let Some(p) = cur { d += 1; if d >= MAX_TREE_DEPTH { break; } cur = store.parent(p).filter(|&gp| gp != p); }
-            roots.push((d, s.owner_node_id));
-        }
-        if roots.is_empty() { self.ph_scratch.prelayout_roots = roots; return false; }
-        roots.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
-        let (mut avail_chain, mut wids, mut sizes) = (
-            core::mem::take(&mut self.ph_scratch.avail_chain),
-            core::mem::take(&mut self.ph_scratch.wids),
-            core::mem::take(&mut self.ph_scratch.sizes),
-        );
-        let mut any_changed = false;
-        for &(_, pid) in &roots {
-            let avail_w = if use_laid_out_para_width && let Some(p_yg) = self.nodes.get(&pid).map(|e| e.yg_node) {
-                // SAFETY: `p_yg` is a live owned Yoga node already laid out in the initial pass.
-                let pr = unsafe { nv_yg_node_get_layout_rect(p_yg) };
-                if pr.width.is_finite() && pr.width > 0.0 {
-                    let cb_w = self.containing_block_width_laid_out(store, pid, root_avail_w, interaction);
-                    let (pl, _, pr_in, _) = paragraph_content_insets_yoga(&self.resp, store, pid, cb_w, interaction);
-                    (pr.width - pl - pr_in).max(0.0)
-                } else { paragraph_avail_width_yoga(&self.resp, store, pid, self.active_root, root_avail_w, interaction, &mut avail_chain) }
-            } else { paragraph_avail_width_yoga(&self.resp, store, pid, self.active_root, root_avail_w, interaction, &mut avail_chain) };
-            wids.clear();
-            if let Some(v) = self.paragraphs.layout_paragraph_view(store, pid) {
-                for r in nativeview_layout::paragraph_runs(&v) {
-                    if r.run_flags.contains(TextRunFlags::PLACEHOLDER) { wids.push(r.node_id); }
-                }
-            }
-            sizes.clear();
-            {
-                let _scope = ActiveYogaMeasureScope::enter(
-                    store, &self.paragraphs, &*self.text_measurer,
-                    &self.measure_hooks, &self.resolved_text, &self.measurer_panicked,
-                );
-                for &wid in &wids {
-                    if !store.is_live(wid) { continue; }
-                    let Some(&yg) = self.nodes.get(&wid).map(|e| &e.yg_node) else { continue };
-                    // SAFETY: `self.config` and `yg` are live owned Yoga handles; `_scope` stays active.
-                    let raw = unsafe {
-                        nv_yg_config_set_point_scale_factor(self.config, scale);
-                        nv_yg_node_calculate_layout(yg, avail_w, f32::NAN);
-                        nv_yg_node_get_layout_rect(yg)
-                    };
-                    let (ml, mr, mt, mb) = widget_margins_yoga(store, wid, avail_w);
-                    sizes.push((wid, (raw.width.max(0.0) + ml + mr).max(0.0), (raw.height.max(0.0) + mt + mb).max(0.0)));
-                }
-            }
-            if self.paragraphs.update_placeholder_sizes(pid, &sizes) {
-                self.mark_paragraph_dirty(pid);
-                any_changed = true;
-            }
-        }
-        (self.ph_scratch.prelayout_roots, self.ph_scratch.avail_chain, self.ph_scratch.wids, self.ph_scratch.sizes) = (roots, avail_chain, wids, sizes);
-        any_changed
-    }
-}
-
-#[inline]
-fn yoga_len_px(len: nativeview_store::Length, basis: f32) -> f32 {
-    if len.is_points() && len.value().is_finite() { len.value() }
-    else if len.is_percent() && len.value().is_finite() && basis.is_finite() { len.value() * 0.01 * basis }
-    else { 0.0 }
-}
-
-pub(crate) fn widget_margins_yoga(store: &NodeStore, wid: NodeId, basis: f32) -> (f32, f32, f32, f32) {
-    store.try_row::<Layout>(wid).map_or((0.0, 0.0, 0.0, 0.0), |l| {
-        (yoga_len_px(l.margin_left(), basis), yoga_len_px(l.margin_right(), basis),
-         yoga_len_px(l.margin_top(), basis), yoga_len_px(l.margin_bottom(), basis))
-    })
-}
-
-pub(crate) fn paragraph_content_insets_yoga(
-    resp: &crate::responsive::YogaResponsiveState,
-    store: &NodeStore,
-    pid: NodeId,
-    basis: f32,
-    interaction: Option<&InteractionTracker>,
-) -> (f32, f32, f32, f32) {
-    let env = crate::responsive::display_env_of(resp, interaction);
-    nativeview_layout::StyleCascade { responsive: &env, interaction, inert: None }
-        .paragraph_content_insets(store, pid, basis)
-}
-
-fn paragraph_avail_width_yoga(
-    resp: &crate::responsive::YogaResponsiveState,
-    store: &NodeStore,
-    pid: NodeId,
-    root: NodeId,
-    root_w: f32,
-    interaction: Option<&InteractionTracker>,
-    chain: &mut Vec<NodeId>,
-) -> f32 {
-    chain.clear();
-    let mut cur = Some(pid);
-    for _ in 0..=MAX_TREE_DEPTH {
-        let Some(n) = cur else { break };
-        chain.push(n);
-        if n == root { break; }
-        cur = store.parent(n).filter(|&p| p != n);
-    }
-    let mut w = root_w;
-    for &n in chain.iter().rev() {
-        let cb_w = w;
-        if let Some(l) = store.try_row::<Layout>(n) {
-            let (lw, mw) = (yoga_len_px(l.width(), cb_w), yoga_len_px(l.max_width(), cb_w));
-            if lw > 0.0 { w = if w.is_finite() { w.min(lw) } else { lw }; }
-            if mw > 0.0 { w = if w.is_finite() { w.min(mw) } else { mw }; }
-        }
-        let (pl, _, pr, _) = paragraph_content_insets_yoga(resp, store, n, cb_w, interaction);
-        if w.is_finite() { w = (w - pl - pr).max(0.0); }
-    }
-    w
 }

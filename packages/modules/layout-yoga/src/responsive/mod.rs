@@ -319,6 +319,54 @@ fn resolve_len_px_env(
     if tag == 1 { val } else { 0.0 }
 }
 
+/// Returns `true` when `len` references a `CalcExpr` whose formula depends on `%`.
+#[inline]
+pub(crate) fn calc_len_uses_percent(
+    store: &NodeStore,
+    l: &nativeview_tables::tables::LayoutRef<'_>,
+    resolved: Option<&ResolvedResponsiveStyle>,
+    len: Length,
+) -> bool {
+    len.calc_slot()
+        .and_then(|slot| lookup_calc_expr(store, l, resolved, slot))
+        .is_some_and(|expr| expr.uses_percent())
+}
+
+/// Resolves percentage-bearing horizontal `calc(...)` lengths (`width`, `min_width`, `max_width`,
+/// and `flex_basis` in a flex row) against `cb_width` into pixel lengths on `props`/`ext`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn apply_pct_calc_horizontal(
+    store: &NodeStore,
+    l: &nativeview_tables::tables::LayoutRef<'_>,
+    resolved: Option<&ResolvedResponsiveStyle>,
+    media: &MediaEnv,
+    cq: (f32, f32),
+    cb_width: f32,
+    is_row_child: bool,
+    props: &mut NvYogaLayoutProps,
+    ext: &mut NvYogaLayoutExt,
+) {
+    if !cb_width.is_finite() || cb_width < 0.0 {
+        return;
+    }
+    let env = calc_eval_env(media, cq);
+    let eval = |len: Length| -> Option<f32> {
+        let slot = len.calc_slot()?;
+        let expr = lookup_calc_expr(store, l, resolved, slot)?;
+        if !expr.uses_percent() {
+            return None;
+        }
+        let px = expr.eval(cb_width, &env);
+        (px.is_finite() && px >= 0.0).then_some(px)
+    };
+    if let Some(px) = eval(l.width()) { (props.width_tag, props.width_val) = (1, px); }
+    if let Some(px) = eval(l.min_width()) { (props.min_width_tag, props.min_width_val) = (1, px); }
+    if let Some(px) = eval(l.max_width()) { (props.max_width_tag, props.max_width_val) = (1, px); }
+    if is_row_child && let Some(px) = eval(l.flex_basis()) {
+        (ext.flex_basis_tag, ext.flex_basis_val) = (1, px);
+    }
+}
+
 /// Applies responsive/viewport/container/calc length resolution onto `props` and `ext` using `l`.
 pub(crate) fn apply_env_lengths(
     store: &NodeStore,

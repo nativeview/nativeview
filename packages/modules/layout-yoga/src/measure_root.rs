@@ -78,6 +78,7 @@ pub(crate) fn measure_root_dry_run(
             &*sc.text_measurer,
             &sc.measure_hooks,
             &sc.resolved_text,
+            &sc.indef_row_leaves,
             &sc.measurer_panicked,
         );
         // SAFETY: `root_yg` and all descendants live inside `sc` for the duration of this call;

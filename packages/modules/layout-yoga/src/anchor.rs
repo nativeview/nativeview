@@ -14,10 +14,6 @@ use nativeview_tables::tables::{
     AnchorFlags, Display, Layout as NvLayout, Position as NvPosition, Responsive, TopLayerState,
 };
 
-use crate::ffi::{
-    nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect,
-};
-use crate::measure::ActiveYogaMeasureScope;
 use crate::real::YogaLayoutEngine;
 
 const MAX_ANCHOR_CHAIN_DEPTH: usize = 8;
@@ -111,7 +107,9 @@ impl YogaLayoutEngine {
             viewport,
             clear_min_max,
         } = req;
-        let (out_w, out_h) = self.calculate_subtree(store, id, (known_w, known_h), clear_min_max, viewport)?;
+        let (out_w, out_h) = self.calculate_subtree(
+            store, id, (known_w, known_h), clear_min_max, viewport, interaction,
+        )?;
         self.collect_rects_from(
             store,
             id,
@@ -125,7 +123,7 @@ impl YogaLayoutEngine {
             interaction,
         );
         // Restore author layout props so subsequent full passes do not keep matched overrides.
-        let _ = self.sync_node_props(store, id, 0);
+        let _ = self.sync_node_props_with_deferred(store, id, None, None, None, interaction);
         Some((out_w, out_h))
     }
 
@@ -138,42 +136,18 @@ impl YogaLayoutEngine {
         known: (Option<f32>, Option<f32>),
         clear_min_max: bool,
         viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
     ) -> Option<(f32, f32)> {
         let yg = self.nodes.get(&id)?.yg_node;
         let committed = self.computed_rects.get(&id).copied()?;
-        let (own, _) = self.sync_node_props(store, id, 0)?;
+        let (own, _) = self.sync_node_props_with_deferred(store, id, None, None, None, interaction)?;
         // Yoga makes a root as large as the space for it. So a side that is not known is the committed one if it does not
         // follow from the other one, and otherwise there is no such space.
         let width = known.0.unwrap_or(committed.width);
         let height = known.1.or((own.height_tag != 0).then_some(committed.height));
-        let deferred_w = self.deferred_width_children_of(store, id);
-        for &cid in &deferred_w {
-            self.sync_node_props_deferred_width(store, cid, true, None);
-        }
-        self.sync_node_props_with_size_override(store, id, Some(width), height, clear_min_max);
-        {
-            let _scope = ActiveYogaMeasureScope::enter(
-                store,
-                &self.paragraphs,
-                &*self.text_measurer,
-                &self.measure_hooks,
-                &self.resolved_text,
-                &self.measurer_panicked,
-            );
-            let scale = sanitize_scale_factor(viewport.scale_factor);
-            // SAFETY: `self.config` and `yg` are live owned Yoga handles; `_scope` stays live
-            // across `nv_yg_node_calculate_layout`.
-            unsafe {
-                nv_yg_config_set_point_scale_factor(self.config, scale);
-                nv_yg_node_calculate_layout(yg, width, height.unwrap_or(f32::NAN));
-            }
-        }
-        // SAFETY: `yg` is a live owned Yoga node after `calculate_layout`.
-        let raw = unsafe { nv_yg_node_get_layout_rect(yg) };
-        for &cid in &deferred_w {
-            self.sync_node_props_deferred_width(store, cid, false, None);
-        }
-        Some((raw.width, raw.height))
+        Some(self.calculate_subtree_with_deferred_widths(
+            store, id, yg, width, height, clear_min_max, viewport, interaction,
+        ))
     }
 
     fn translate_subtree_rects(&mut self, store: &NodeStore, root: NodeId, dx: f32, dy: f32) {

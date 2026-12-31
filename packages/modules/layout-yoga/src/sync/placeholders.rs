@@ -6,10 +6,12 @@ use nativeview_layout::MAX_TREE_DEPTH;
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::tables::Layout;
 
-use crate::ffi::nv_yg_node_get_layout_rect;
+use crate::ffi::{
+    nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout, nv_yg_node_get_layout_rect,
+};
+use crate::measure::ActiveYogaMeasureScope;
 use crate::real::YogaLayoutEngine;
 use crate::responsive::display_env_of;
-use super::{paragraph_content_insets_yoga, widget_margins_yoga};
 
 impl YogaLayoutEngine {
     pub(crate) fn collect_rects(
@@ -329,4 +331,142 @@ impl YogaLayoutEngine {
         (self.ph_scratch.avail_chain, self.ph_scratch.wids) = (cands, dirty);
         changed
     }
+
+    pub(crate) fn prelayout_placeholder_widgets(
+        &mut self,
+        store: &NodeStore,
+        root_avail_w: f32,
+        scale: f32,
+        use_laid_out_para_width: bool,
+    ) -> bool {
+        self.prelayout_placeholder_widgets_with_interaction(
+            store, root_avail_w, scale, use_laid_out_para_width, None,
+        )
+    }
+
+    pub(crate) fn prelayout_placeholder_widgets_with_interaction(
+        &mut self,
+        store: &NodeStore,
+        root_avail_w: f32,
+        scale: f32,
+        use_laid_out_para_width: bool,
+        interaction: Option<&InteractionTracker>,
+    ) -> bool {
+        use nativeview_abi::{NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS, TextRunFlags};
+        let mut roots = core::mem::take(&mut self.ph_scratch.prelayout_roots);
+        roots.clear();
+        for s in self.paragraphs.spans() {
+            if (s.flags & NV_PARAGRAPH_FLAG_HAS_PLACEHOLDERS) == 0 { continue; }
+            let (mut d, mut cur) = (0usize, store.parent(s.owner_node_id));
+            while let Some(p) = cur { d += 1; if d >= MAX_TREE_DEPTH { break; } cur = store.parent(p).filter(|&gp| gp != p); }
+            roots.push((d, s.owner_node_id));
+        }
+        if roots.is_empty() { self.ph_scratch.prelayout_roots = roots; return false; }
+        roots.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        let (mut avail_chain, mut wids, mut sizes) = (
+            core::mem::take(&mut self.ph_scratch.avail_chain),
+            core::mem::take(&mut self.ph_scratch.wids),
+            core::mem::take(&mut self.ph_scratch.sizes),
+        );
+        let mut any_changed = false;
+        for &(_, pid) in &roots {
+            let avail_w = if use_laid_out_para_width && let Some(p_yg) = self.nodes.get(&pid).map(|e| e.yg_node) {
+                // SAFETY: `p_yg` is a live owned Yoga node already laid out in the initial pass.
+                let pr = unsafe { nv_yg_node_get_layout_rect(p_yg) };
+                if pr.width.is_finite() && pr.width > 0.0 {
+                    let cb_w = self.containing_block_width_laid_out(store, pid, root_avail_w, interaction);
+                    let (pl, _, pr_in, _) = paragraph_content_insets_yoga(&self.resp, store, pid, cb_w, interaction);
+                    (pr.width - pl - pr_in).max(0.0)
+                } else { paragraph_avail_width_yoga(&self.resp, store, pid, self.active_root, root_avail_w, interaction, &mut avail_chain) }
+            } else { paragraph_avail_width_yoga(&self.resp, store, pid, self.active_root, root_avail_w, interaction, &mut avail_chain) };
+            wids.clear();
+            if let Some(v) = self.paragraphs.layout_paragraph_view(store, pid) {
+                for r in nativeview_layout::paragraph_runs(&v) {
+                    if r.run_flags.contains(TextRunFlags::PLACEHOLDER) { wids.push(r.node_id); }
+                }
+            }
+            sizes.clear();
+            {
+                let _scope = ActiveYogaMeasureScope::enter(
+                    store, &self.paragraphs, &*self.text_measurer,
+                    &self.measure_hooks, &self.resolved_text, &self.indef_row_leaves, &self.measurer_panicked,
+                );
+                for &wid in &wids {
+                    if !store.is_live(wid) { continue; }
+                    let Some(&yg) = self.nodes.get(&wid).map(|e| &e.yg_node) else { continue };
+                    // SAFETY: `self.config` and `yg` are live owned Yoga handles; `_scope` stays active.
+                    let raw = unsafe {
+                        nv_yg_config_set_point_scale_factor(self.config, scale);
+                        nv_yg_node_calculate_layout(yg, avail_w, f32::NAN);
+                        nv_yg_node_get_layout_rect(yg)
+                    };
+                    let (ml, mr, mt, mb) = widget_margins_yoga(store, wid, avail_w);
+                    sizes.push((wid, (raw.width.max(0.0) + ml + mr).max(0.0), (raw.height.max(0.0) + mt + mb).max(0.0)));
+                }
+            }
+            if self.paragraphs.update_placeholder_sizes(pid, &sizes) {
+                self.mark_paragraph_dirty(pid);
+                any_changed = true;
+            }
+        }
+        (self.ph_scratch.prelayout_roots, self.ph_scratch.avail_chain, self.ph_scratch.wids, self.ph_scratch.sizes) = (roots, avail_chain, wids, sizes);
+        any_changed
+    }
+}
+
+#[inline]
+fn yoga_len_px(len: nativeview_store::Length, basis: f32) -> f32 {
+    if len.is_points() && len.value().is_finite() { len.value() }
+    else if len.is_percent() && len.value().is_finite() && basis.is_finite() { len.value() * 0.01 * basis }
+    else { 0.0 }
+}
+
+pub(crate) fn widget_margins_yoga(store: &NodeStore, wid: NodeId, basis: f32) -> (f32, f32, f32, f32) {
+    store.try_row::<Layout>(wid).map_or((0.0, 0.0, 0.0, 0.0), |l| {
+        (yoga_len_px(l.margin_left(), basis), yoga_len_px(l.margin_right(), basis),
+         yoga_len_px(l.margin_top(), basis), yoga_len_px(l.margin_bottom(), basis))
+    })
+}
+
+pub(crate) fn paragraph_content_insets_yoga(
+    resp: &crate::responsive::YogaResponsiveState,
+    store: &NodeStore,
+    pid: NodeId,
+    basis: f32,
+    interaction: Option<&InteractionTracker>,
+) -> (f32, f32, f32, f32) {
+    let env = display_env_of(resp, interaction);
+    nativeview_layout::StyleCascade { responsive: &env, interaction, inert: None }
+        .paragraph_content_insets(store, pid, basis)
+}
+
+fn paragraph_avail_width_yoga(
+    resp: &crate::responsive::YogaResponsiveState,
+    store: &NodeStore,
+    pid: NodeId,
+    root: NodeId,
+    root_w: f32,
+    interaction: Option<&InteractionTracker>,
+    chain: &mut Vec<NodeId>,
+) -> f32 {
+    chain.clear();
+    let mut cur = Some(pid);
+    for _ in 0..=MAX_TREE_DEPTH {
+        let Some(n) = cur else { break };
+        chain.push(n);
+        if n == root { break; }
+        cur = store.parent(n).filter(|&p| p != n);
+    }
+    let mut w = root_w;
+    for &n in chain.iter().rev() {
+        let cb_w = w;
+        if let Some(l) = store.try_row::<Layout>(n) {
+            let (lw, mw) = (yoga_len_px(l.width(), cb_w), yoga_len_px(l.max_width(), cb_w));
+            if lw > 0.0 { w = if w.is_finite() { w.min(lw) } else { lw }; }
+            if mw > 0.0 { w = if w.is_finite() { w.min(mw) } else { mw }; }
+        }
+        let (pl, _, pr, _) = paragraph_content_insets_yoga(resp, store, n, cb_w, interaction);
+        if w.is_finite() { w = (w - pl - pr).max(0.0); }
+    }
+    w
 }

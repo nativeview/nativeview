@@ -445,7 +445,7 @@ impl DryRunScratch {
             boundary_records: None,
             overlay_fits: None,
             sized_overlay: None,
-            parent_cross_height_indefinite: false,
+            parent_cross_indefinite: taffy::geometry::Size { width: false, height: false },
             active_container: ActiveContainer::ROOT,
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: inherit.resp_memo_slot,

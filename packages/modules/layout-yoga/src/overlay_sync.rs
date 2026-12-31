@@ -78,7 +78,8 @@ impl YogaLayoutEngine {
                     e.yoga_parent = None;
                 }
                 if store.is_live(ov) {
-                    self.sync_node_props(store, ov, 0);
+                    self.sync_node_props_with_interaction(store, ov, 0, interaction);
+                    self.resync_children_if_shrink_changed(store, ov, 0);
                     if let Some(dp) = store.parent(ov) {
                         push_unique(&mut parents_to_resync, dp);
                     }
@@ -97,7 +98,10 @@ impl YogaLayoutEngine {
             {
                 push_unique(&mut parents_to_resync, dp);
             }
-            self.sync_node_props(store, ov, 0);
+            self.sync_node_props_with_interaction(store, ov, 0, interaction);
+            if !prev_hoisted.contains(&ov) || props_stale {
+                self.resync_children_if_shrink_changed(store, ov, 0);
+            }
         }
         // Step 2: Resync old non-root DOM parents first (removes newly-hoisted overlays from them).
         for &p in &parents_to_resync {
