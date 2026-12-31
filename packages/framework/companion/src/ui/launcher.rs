@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::{Dimension, FlexAlign, FlexJustify};
+use nativeview_abi::{Dimension, EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_reactive::{use_shared_signal, LocalSignal};
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, ScrollAxes};
@@ -11,7 +11,7 @@ use nativeview_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Col,
     Input, Row,
 };
-use nativeview_view::{component, view, For, ScrollProps, Show, View};
+use nativeview_view::{component, use_safe_area_insets, view, For, ScrollProps, Show, View};
 
 use crate::controller::{CompanionCommand, CompanionController};
 use crate::storage::format_byte_size;
@@ -145,11 +145,17 @@ pub fn CompanionLauncherApp(controller: Arc<CompanionController>) -> impl View {
             with: ScrollProps::new().axes(ScrollAxes::Vertical),
             style: move || {
                 let theme = use_theme();
+                let safe = use_safe_area_insets();
                 TypedStyle::col()
                     .width_pct(100.0)
                     .height_pct(100.0)
                     .bg(theme.surface.canvas)
-                    .padding(20.0)
+                    .padding_insets(EdgeInsets {
+                        top: 20.0 + safe.top,
+                        right: 20.0 + safe.right,
+                        bottom: 20.0 + safe.bottom,
+                        left: 20.0 + safe.left,
+                    })
                     .gap(20.0)
             },
         ) {

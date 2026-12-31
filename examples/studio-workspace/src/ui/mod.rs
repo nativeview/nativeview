@@ -25,11 +25,11 @@ pub mod workbench;
 
 use std::sync::{Arc, Mutex};
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{EdgeInsets, InteractionEvent};
 use nativeview_app::use_direct_host;
 use nativeview_interop::ContrastLevel;
 use nativeview_interop::traits::{
-    ColorScheme, HighContrast, SizeClass, use_environment, use_trait,
+    ColorScheme, HighContrast, SafeAreaInsets, SizeClass, use_environment, use_trait,
 };
 use nativeview_reactive::{
     CopyProp, Memo, ScopeId, on_cleanup, provide_context_in_scope, try_use_context,
@@ -45,7 +45,7 @@ use nativeview_ui::{
 };
 use nativeview_view::{
     define_split_view, AnyView, AriaProps, LazyView, Match, Node, Prop, Show, TraitProvider, View,
-    component, view,
+    component, use_safe_area_insets, view,
 };
 
 use crate::collab::{StudioPeerMeta, StudioSyncController};
@@ -227,6 +227,19 @@ fn StudioShell(local_meta: StudioPeerMeta, live_sync: bool) -> impl View {
         .aria(AriaProps::new().label("Aether Studio Workspace"))
         .with(root_attrs)
         .class(root_class)
+        .style(move || {
+            let safe = use_safe_area_insets();
+            if safe == SafeAreaInsets::ZERO {
+                TypedStyle::new()
+            } else {
+                TypedStyle::new().padding_insets(EdgeInsets {
+                    top: safe.top,
+                    right: safe.right,
+                    bottom: safe.bottom,
+                    left: safe.left,
+                })
+            }
+        })
         .child(
             Show::new(
                 move || resolved.with(|r| r.is_mobile),

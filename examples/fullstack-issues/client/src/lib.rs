@@ -29,7 +29,7 @@ pub mod browser;
 #[cfg(all(target_arch = "wasm32", feature = "browser-probes"))]
 pub mod wasm_probe;
 
-use nativeview_abi::{FlexAlign, FlexJustify};
+use nativeview_abi::{EdgeInsets, FlexAlign, FlexJustify};
 use nativeview_example_issues_api::{
     CloseIssue, CloseIssueInput, CreateIssue, Issue, IssueFilter, IssueId, IssueState, ListIssues,
 };
@@ -40,7 +40,9 @@ use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{FlexWrap, Overflow};
 use nativeview_ui::prelude::*;
 pub(crate) use nativeview_ui::with_alpha;
-use nativeview_view::{component, define_split_view, view, LazyView, ScrollProps, View};
+use nativeview_view::{
+    component, define_split_view, use_safe_area_insets, view, LazyView, ScrollProps, View,
+};
 
 use crate::action_form_ui::UiActionForm;
 use crate::detail::IssueDetailPanel;
@@ -208,13 +210,19 @@ pub fn IssuesWorkspace(#[prop(default = IssueId(1))] featured_issue_id: IssueId)
             with: ScrollProps::new(),
             style: move || {
                 let theme = use_theme();
+                let safe = use_safe_area_insets();
                 TypedStyle::new()
                     .flex_1()
                     .width_pct(100.0)
                     .height_pct(100.0)
                     .overflow_y(Overflow::Auto)
                     .bg(theme.surface.subtle)
-                    .padding(16.0)
+                    .padding_insets(EdgeInsets {
+                        top: 16.0 + safe.top,
+                        right: 16.0 + safe.right,
+                        bottom: 16.0 + safe.bottom,
+                        left: 16.0 + safe.left,
+                    })
                     .align_items(FlexAlign::Center)
             },
         ) {
