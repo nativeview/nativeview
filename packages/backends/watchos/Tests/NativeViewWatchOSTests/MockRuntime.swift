@@ -258,6 +258,13 @@ final class MockRuntime: @unchecked Sendable {
             oy?.pointee = next.1
             return 0
         }
+        a.scroll_to = { _, node, x, y, ox, oy in
+            let next = (max(0, x), max(0, y))
+            MockRuntime.shared.scroll[node] = next
+            ox?.pointee = next.0
+            oy?.pointee = next.1
+            return 0
+        }
         a.scene_acquire = { h, out in
             let m = MockRuntime.shared
             m.acquires += 1

@@ -263,7 +263,7 @@ extension NvSurfaceController {
         var finalX = info.snap.x, finalY = info.snap.y
         var acted = false
         if abs(info.snap.x - curX) > 0.5 || abs(info.snap.y - curY) > 0.5 {
-            if let moved = store.scroll(node, by: CGVector(dx: CGFloat(info.snap.x - curX), dy: CGFloat(info.snap.y - curY))) {
+            if let moved = store.scroll(node, to: CGPoint(x: CGFloat(info.snap.x), y: CGFloat(info.snap.y))) {
                 finalX = Float(moved.x)
                 finalY = Float(moved.y)
             }

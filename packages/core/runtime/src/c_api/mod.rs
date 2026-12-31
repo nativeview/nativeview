@@ -14,6 +14,7 @@ pub use host::{
 };
 pub mod url_queue;
 mod module;
+mod scroll;
 pub mod scrollbar;
 mod tick_hook;
 pub mod wm;
@@ -427,27 +428,6 @@ unsafe extern "C" fn rt_focus_traverse(
     })
 }
 
-unsafe extern "C" fn rt_scroll_by(
-    handle: NvRuntimeHandle,
-    node_id: NodeId,
-    dx: f32,
-    dy: f32,
-    out_x: *mut f32,
-    out_y: *mut f32,
-) -> i32 {
-    with_runtime("nv_runtime::scroll_by", handle, |rt| {
-        let node_id = NodeId::from_raw(node_id.raw())
-            .ok_or(RuntimeError::InvalidArg("scroll target node id is null"))?;
-        let (x, y) = rt.scroll_by_shared(node_id, dx, dy)?;
-        // SAFETY: Both out pointers are null or valid caller out slots.
-        unsafe {
-            write_opt(out_x, x);
-            write_opt(out_y, y);
-        }
-        Ok(())
-    })
-}
-
 unsafe extern "C" fn rt_scene_acquire(
     handle: NvRuntimeHandle,
     out_view: *mut NvSceneView,
@@ -568,7 +548,8 @@ static RUNTIME_API: NvRuntimeApi = NvRuntimeApi {
     tick: rt_tick,
     dispatch_events: rt_dispatch_events,
     hit_test: rt_hit_test,
-    scroll_by: rt_scroll_by,
+    scroll_by: scroll::rt_scroll_by,
+    scroll_to: scroll::rt_scroll_to,
     scene_acquire: rt_scene_acquire,
     scene_release: rt_scene_release,
     resource_payload: hooks::rt_resource_payload,

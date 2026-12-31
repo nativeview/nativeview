@@ -1,12 +1,16 @@
 //! `NvSceneView::scroll_offsets`: per-container visual shifts (minus
 //! `Scroll::virtual_top_spacer`), sorted by node, republished on the tick after `scroll_by`.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use nativeview_abi::NvScrollOffset;
 use nativeview_tables::tables::{Layout, Scroll};
 use nativeview_engine::Viewport;
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
+use nativeview_test_support::count_allocs;
 
 /// Two 200x100 scroll containers (`plain = 2`, `spaced = 3` with a 30pt virtual top spacer),
 /// each with six 50pt rows (max scroll 200).
@@ -179,4 +183,38 @@ fn maintain_visible_content_position_publishes_compensated_scroll_offset_pre_pai
     rt.submit_nv02(&wire).expect("submit prepend frame");
     let (_, offsets) = published(&rt);
     assert_eq!(shift(&offsets, scroller.raw()), (0.0, 200.0));
+}
+
+/// A native scroll view says where it is after each step. That costs one call, and nothing at all if the runtime has it there.
+#[test]
+fn a_native_scroller_says_where_it_is_in_one_call() {
+    let mut rt = RuntimeBuilder::new().viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 }).build();
+    let (frame, plain, _) = scroll_frame();
+    rt.submit_nv02(&frame).expect("submit");
+    rt.tick(0.016).expect("tick");
+    let wakes = Arc::new(AtomicU32::new(0));
+    let woken = Arc::clone(&wakes);
+    rt.set_wake_callback(Arc::new(move || {
+        woken.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    let (first, _) = published(&rt);
+    assert_eq!(rt.scroll_to(plain, 0.0, 0.0).unwrap(), (0.0, 0.0));
+    assert_eq!(wakes.load(Ordering::Relaxed), 0, "it is there already");
+    rt.tick(0.016).expect("tick");
+    assert_eq!(published(&rt).0, first, "so there is no frame");
+
+    for (y, is_at) in [(40.0, 40.0), (40.0, 40.0), (10.5, 10.5), (1_000.0, 200.0), (-5.0, 0.0), (60.0, 60.0)] {
+        assert_eq!(rt.scroll_to(plain, 0.0, y).unwrap(), (0.0, is_at));
+        rt.tick(0.016).expect("tick");
+        assert_eq!(shift(&published(&rt).1, plain.raw()), (0.0, is_at));
+    }
+    assert!(wakes.load(Ordering::Relaxed) > 0, "a new place is worth a frame");
+
+    let (_, allocs) = count_allocs(|| {
+        for step in 0..100 {
+            rt.scroll_to(plain, 0.0, step as f32).unwrap();
+        }
+    });
+    assert_eq!(allocs, 0);
 }

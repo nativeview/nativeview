@@ -302,18 +302,18 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NvRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 65);
-    assert_eq!(rt.vtables[0].methods[54].name, "set_gesture_settings");
-    assert_eq!(rt.vtables[0].methods[55].name, "set_reduced_motion");
-    assert_eq!(rt.vtables[0].methods[56].name, "add_tick_hook");
-    assert_eq!(rt.vtables[0].methods[57].name, "remove_tick_hook");
-    assert_eq!(rt.vtables[0].methods[58].name, "set_leaf_measurer");
-    assert_eq!(rt.vtables[0].methods[59].name, "set_compositor_anim_caps");
-    assert_eq!(rt.vtables[0].methods[60].name, "invoke_host_service");
-    assert_eq!(rt.vtables[0].methods[61].name, "cancel_host_request");
-    assert_eq!(rt.vtables[0].methods[62].name, "set_host_event_callback");
-    assert_eq!(rt.vtables[0].methods[63].name, "frame0_key");
-    assert_eq!(rt.vtables[0].methods[64].name, "set_paragraph_placeholder_measurer");
+    assert_eq!(rt.vtables[0].methods.len(), 66);
+    assert_eq!(rt.vtables[0].methods[55].name, "set_gesture_settings");
+    assert_eq!(rt.vtables[0].methods[56].name, "set_reduced_motion");
+    assert_eq!(rt.vtables[0].methods[57].name, "add_tick_hook");
+    assert_eq!(rt.vtables[0].methods[58].name, "remove_tick_hook");
+    assert_eq!(rt.vtables[0].methods[59].name, "set_leaf_measurer");
+    assert_eq!(rt.vtables[0].methods[60].name, "set_compositor_anim_caps");
+    assert_eq!(rt.vtables[0].methods[61].name, "invoke_host_service");
+    assert_eq!(rt.vtables[0].methods[62].name, "cancel_host_request");
+    assert_eq!(rt.vtables[0].methods[63].name, "set_host_event_callback");
+    assert_eq!(rt.vtables[0].methods[64].name, "frame0_key");
+    assert_eq!(rt.vtables[0].methods[65].name, "set_paragraph_placeholder_measurer");
 
     assert_eq!(
         <NodeId as NvSchema>::ITEM,

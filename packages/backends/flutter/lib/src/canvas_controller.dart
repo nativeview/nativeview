@@ -105,11 +105,11 @@ class NvCanvasController extends ChangeNotifier {
   final NvTreeWalk _walk = NvTreeWalk();
   late final NvScrollPagingCoordinator _scrollPaging = NvScrollPagingCoordinator(NvScrollPagingHost(
     isDisposed: () => isDisposed, isAbsorbingFrame: () => isAbsorbingFrame, hasScheduledTick: () => _tickScheduled,
-    withTree: withTree, scrollBy: _scrollByForPaging, dispatch: dispatch, tick: tick, nowUs: _nowUs,
+    withTree: withTree, scrollTo: _scrollTo, dispatch: dispatch, tick: tick, nowUs: _nowUs,
   ));
 
-  (double, double)? _scrollByForPaging(int id, double dx, double dy) {
-    try { return session.scrollBy(id, dx, dy); } on RuntimeException catch (e, st) { _report(e, st); return null; }
+  (double, double)? _scrollTo(int id, double x, double y) {
+    try { return session.scrollTo(id, x, y); } on RuntimeException catch (e, st) { _report(e, st); return null; }
   }
 
   bool _tickScheduled = false;

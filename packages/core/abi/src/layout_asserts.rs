@@ -471,6 +471,6 @@ const _: () = {
     assert!(offset_of!(crate::runtime::NvFrame0Environment, reserved) == 78);
     assert!(size_of::<crate::runtime::NvPlaceholderLayout>() == 20);
     assert!(align_of::<crate::runtime::NvPlaceholderLayout>() == 4);
-    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 65 * 8);
+    assert!(size_of::<crate::runtime::NvRuntimeApi>() == 16 + 66 * 8);
     assert!(align_of::<crate::runtime::NvRuntimeApi>() == 8);
 };

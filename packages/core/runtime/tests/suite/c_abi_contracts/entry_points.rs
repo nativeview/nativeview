@@ -126,6 +126,10 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
             NvRuntimeStatus::InvalidArg.as_i32()
         );
         assert_eq!(
+            (api.scroll_to)(null_h, NodeId::ROOT, 0.0, 10.0, &mut f32_out, &mut f32_out),
+            NvRuntimeStatus::InvalidArg.as_i32()
+        );
+        assert_eq!(
             (api.scene_acquire)(null_h, &mut view),
             NvRuntimeStatus::InvalidArg.as_i32()
         );
@@ -309,7 +313,24 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
             (api.scroll_by)(h, NodeId::new(2, 0), f32::NAN, 0.0, &mut sx, &mut sy),
             NvRuntimeStatus::InvalidArg.as_i32()
         );
-        // Non-mutating `scroll_by` errors (`NotFound`, `InvalidArg`) MUST preserve `published_view`!
+        // `scroll_to` is absolute, and answers with the place that the content allows.
+        for (y, is_at) in [(75.0, 75.0), (75.0, 75.0), (900.0, 200.0), (-20.0, 0.0), (75.0, 75.0)] {
+            assert_eq!((api.scroll_to)(h, NodeId::new(2, 0), 0.0, y, &mut sx, &mut sy), NvRuntimeStatus::Ok.as_i32());
+            assert_eq!((sx, sy), (0.0, is_at));
+        }
+        let no_out = std::ptr::null_mut();
+        assert_eq!((api.scroll_to)(h, NodeId::new(2, 0), 0.0, 75.0, no_out, no_out), NvRuntimeStatus::Ok.as_i32());
+        for (node, x, y, status) in [
+            (NodeId::new(3, 0), 0.0, 10.0, NvRuntimeStatus::NotFound),
+            (NodeId::new(999, 0), 0.0, 10.0, NvRuntimeStatus::NotFound),
+            (NodeId::NULL, 0.0, 10.0, NvRuntimeStatus::InvalidArg),
+            (NodeId::new(2, 0), f32::NAN, 0.0, NvRuntimeStatus::InvalidArg),
+            (NodeId::new(2, 0), 0.0, f32::INFINITY, NvRuntimeStatus::InvalidArg),
+        ] {
+            assert_eq!((api.scroll_to)(h, node, x, y, &mut sx, &mut sy), status.as_i32());
+            assert_eq!((sx, sy), (0.0, 75.0), "an error writes nothing");
+        }
+        // Non-mutating scroll errors (`NotFound`, `InvalidArg`) MUST preserve `published_view`!
         let mut after_scroll_err = NvSceneView::default();
         assert_eq!(
             (api.scene_acquire)(h, &mut after_scroll_err),
@@ -317,7 +338,7 @@ fn c_abi_all_entry_points_null_handles_validation_scroll_viewport_and_threading(
         );
         assert!(
             !after_scroll_err.rows.is_null() && after_scroll_err.node_capacity >= 8,
-            "scroll_by validation errors must not blank published_view"
+            "scroll validation errors must not blank published_view"
         );
         // Owner-thread `hit_test` MUST succeed even while `scene_acquire` reader lock is held.
         let mut hit_out = NodeId::NULL;

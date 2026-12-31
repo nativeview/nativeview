@@ -537,6 +537,12 @@ final class RuntimeSession {
     return (_outF32[0], _outF32[1]);
   }
 
+  /// A native scroller has brought container [nodeId] to `(x, y)`; returns where the runtime has it now.
+  (double x, double y) scrollTo(int nodeId, double x, double y) {
+    api.check(api.scrollTo(_live, nodeId, x, y, _outF32, _outF32 + 1), 'scroll_to');
+    return (_outF32[0], _outF32[1]);
+  }
+
   /// UTF-8 copies of [a] and [b] in the reusable byte block, as the two scratch `NvStrSlice`s
   /// (valid until the next call that reuses the block).
   (NvStrSlice, NvStrSlice) _utf8Args(String a, [String b = '']) {

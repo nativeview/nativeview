@@ -106,6 +106,7 @@ public final class SceneRuntime: @unchecked Sendable {
         }
         a.hit_test = { _, _, _, out in out?.pointee = 0; return 0 }
         a.scroll_by = { _, _, _, _, ox, oy in ox?.pointee = 0; oy?.pointee = 0; return 0 }
+        a.scroll_to = { _, _, x, y, ox, oy in ox?.pointee = x; oy?.pointee = y; return 0 }
         a.scene_acquire = { handle, out in
             guard let surface = SceneRuntime.surface(handle) else { return Int32(NV_RUNTIME_NOT_FOUND.rawValue) }
             guard let out else { return Int32(NV_RUNTIME_INVALID_ARG.rawValue) }

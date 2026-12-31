@@ -227,7 +227,14 @@ public final class NvRuntimeSession {
         return NvFocusTraverseOutcome(target: NodeId(raw: target), flags: outFlags)
     }
 
-    /// Scrolls `node` by a delta (zero queries) and returns the clamped absolute offset.
+    /// A native scroller has brought `node` to `place`. Returns where the runtime has it now, which is as far as its content goes.
+    @discardableResult public func scroll(_ node: NodeId, to place: CGPoint) throws -> CGPoint {
+        var x: Float = 0, y: Float = 0
+        try check(api.pointee.scroll_to(handle, node.raw, Float(place.x), Float(place.y), &x, &y))
+        return CGPoint(x: CGFloat(x), y: CGFloat(y))
+    }
+
+    /// Scrolls `node` by a delta and returns the clamped absolute offset.
     @discardableResult public func scroll(_ node: NodeId, dx: CGFloat, dy: CGFloat) throws -> CGPoint {
         var x: Float = 0, y: Float = 0
         try check(api.pointee.scroll_by(handle, node.raw, Float(dx), Float(dy), &x, &y))

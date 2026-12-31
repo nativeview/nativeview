@@ -351,17 +351,13 @@ JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_focusTravers
   return status_of(*s, st);
 }
 
-JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_scrollBy(JNIEnv* env, jclass, jlong handle, jint node_id,
-                                                               jfloat dx, jfloat dy, jfloatArray out_xy) {
+JNIEXPORT jint JNICALL Java_io_github_nativeview_host_NativeRuntime_scrollTo(JNIEnv* env, jclass, jlong handle, jint node_id,
+                                                               jfloat x, jfloat y, jfloatArray out_xy) {
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr) return NV_RUNTIME_INVALID_ARG;
   release_scene(*s);
   float xy[2] = {0.0f, 0.0f};
-  if (!std::isfinite(dx) || !std::isfinite(dy)) {
-    s->last_error = "scrollBy needs finite deltas";
-    return NV_RUNTIME_INVALID_ARG;
-  }
-  const NvRuntimeStatus st = s->session.scroll_by(static_cast<uint32_t>(node_id), dx, dy, &xy[0], &xy[1]);
+  const NvRuntimeStatus st = s->session.scroll_to(static_cast<uint32_t>(node_id), x, y, &xy[0], &xy[1]);
   if (st == NV_RUNTIME_OK && out_xy != nullptr && env->GetArrayLength(out_xy) >= 2) {
     env->SetFloatArrayRegion(out_xy, 0, 2, xy);
   }

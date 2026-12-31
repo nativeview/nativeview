@@ -293,8 +293,11 @@ public final class NativeRuntime {
     public static native int focusTraverse(
             long handle, int currentFocused, int direction, int flags, int[] outTarget, int[] outFlags);
 
-    /** Scrolls {@code nodeId} by {@code (dx, dy)}; writes the clamped offset to {@code outXY} when non-null. */
-    public static native int scrollBy(long handle, int nodeId, float dx, float dy, float[] outXY);
+    /**
+     * A native scroller has brought {@code nodeId} to {@code (x, y)}; writes where the runtime has it now, which is as far as
+     * its content goes, to {@code outXY} when non-null.
+     */
+    public static native int scrollTo(long handle, int nodeId, float x, float y, float[] outXY);
 
     /**
      * Acquires the published scene into {@code header} (length {@code >= NvJniFrame.headerLen(tableCount)},

@@ -73,11 +73,7 @@ public final class EventsJniTest {
         c.eq(NativeRuntime.dispatchEvents(h, ring.buffer(), ring.length(), out), 0, "dispatch status");
         c.eq(out[0], 1, "dispatch reports the app's change");
         // Runtime scroll-chain consumes wheel events on scroll containers when no ancestor subscribes
-        // to InteractionEvent::Wheel; verify the container scrolled and the 10 remaining events reached the app.
-        final float[] wheelScroll = new float[] {-1f, -1f};
-        c.eq(NativeRuntime.scrollBy(h, fx.id("scroll"), 0f, 0f, wheelScroll), 0, "query wheel scroll offset");
-        c.that(wheelScroll[0] == 0f && wheelScroll[1] == 12f,
-                "wheel event advanced scroll offset to (0, 12): (" + wheelScroll[0] + ", " + wheelScroll[1] + ")");
+        // to InteractionEvent::Wheel; verify the 10 remaining events reached the app, and below that the container scrolled.
         final List<String> lines = Files.readAllLines(log, java.nio.charset.StandardCharsets.UTF_8);
         c.eq(lines.size(), 10, "non-wheel events reached the app (wheel consumed by runtime scroll chain)");
         if (lines.size() == 10) {
@@ -114,6 +110,10 @@ public final class EventsJniTest {
         }
         c.eq(NativeRuntime.tick(h, 0f, out), 0, "render after events");
         c.eq(title(scene, fx), "Hello again", "app re-rendered after the batch");
+        final SceneReader wheeled = scene.acquire();
+        final float wheelX = wheeled.scrollX(fx.id("scroll")), wheelY = wheeled.scrollY(fx.id("scroll"));
+        scene.release();
+        c.that(wheelX == 0f && wheelY == 12f, "wheel event advanced scroll offset to (0, 12): (" + wheelX + ", " + wheelY + ")");
 
         // Malformed NV0V v2 rings are rejected before anything reaches the app.
         final long before = Files.size(log);

@@ -153,6 +153,10 @@ public final class NvSceneStore: ObservableObject {
     @discardableResult
     public func scroll(_ id: NodeId, by delta: CGVector) -> CGPoint? { try? session.scroll(id, dx: delta.dx, dy: delta.dy) }
 
+    /// Brings `id` to `place`, as ``scroll(_:by:)`` does for a delta.
+    @discardableResult
+    public func scroll(_ id: NodeId, to place: CGPoint) -> CGPoint? { try? session.scroll(id, to: place) }
+
     /// Innermost scroll container under `point` (honors hoisted top-layer overlays and modal
     /// blocking): the target of wheel-like input (the watchOS Digital Crown).
     public func scrollTarget(at point: CGPoint) -> NodeId? {

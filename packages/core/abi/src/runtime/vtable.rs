@@ -135,6 +135,16 @@ pub struct NvRuntimeApi {
         out_x: *mut f32,
         out_y: *mut f32,
     ) -> i32,
+    /// Owner thread; a native scroller has brought `node_id` to `(x, y)`. Writes where the runtime has it now, which is as far
+    /// as its content goes.
+    pub scroll_to: unsafe extern "C" fn(
+        handle: NvRuntimeHandle,
+        node_id: NodeId,
+        x: f32,
+        y: f32,
+        out_x: *mut f32,
+        out_y: *mut f32,
+    ) -> i32,
     /// Any thread; BUSY while a write is in progress.
     pub scene_acquire:
         unsafe extern "C" fn(handle: NvRuntimeHandle, out_view: *mut NvSceneView) -> i32,

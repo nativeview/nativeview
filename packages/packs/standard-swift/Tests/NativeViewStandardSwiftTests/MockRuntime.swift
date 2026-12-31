@@ -32,6 +32,7 @@ final class PackMockRuntime: @unchecked Sendable {
         a.dispatch_events = { _, _, changed in changed?.pointee = 0; return 0 }
         a.hit_test = { _, _, _, out in out?.pointee = 0; return 0 }
         a.scroll_by = { _, _, _, _, ox, oy in ox?.pointee = 0; oy?.pointee = 0; return 0 }
+        a.scroll_to = { _, _, x, y, ox, oy in ox?.pointee = x; oy?.pointee = y; return 0 }
         a.scene_acquire = { _, _ in 0 }
         a.scene_release = { _ in 0 }
         a.get_metrics = { _, _ in 0 }

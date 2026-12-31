@@ -8,9 +8,9 @@ use nativeview_abi::{Key64, MemoryPressureLevel, NvRuntimeMetrics, NvSceneView, 
 use nativeview_engine::Viewport;
 use nativeview_resources::{MemoryPressureHub, MemoryTrimReport};
 use nativeview_layout::{
-    DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags,
+    DynLayoutEngine, FocusMove, FocusTraversalOutcome, FocusTraversalPolicy, FocusTraverseFlags, LaidOutScene,
 };
-use nativeview_store::{ChangeSet, NodeId, ResourceId};
+use nativeview_store::{ChangeSet, NodeId, NodeStore, ResourceId};
 use nativeview_tables::interaction::FocusModality;
 use nativeview_tables::tables::Scroll;
 
@@ -71,7 +71,7 @@ impl Drop for SceneReadGuard<'_> {
 ///   `detach_app`, `pair_connect`, `pair_disconnect`, `add_tick_hook`, `set_viewport`,
 ///   `swap_layout_engine`, `set_paragraph_measurer`, `set_props`, `drain_emitted_events`,
 ///   `snapshot_state`, `restore_state`, `submit_nv02`, `tick`, `dispatch_events`, `apply_hot_patch`,
-///   `hit_test`, `hit_test_interaction`, `scroll_by`, and FFI `destroy`) MUST execute on the
+///   `hit_test`, `hit_test_interaction`, `scroll_by`, `scroll_to`, and FFI `destroy`) MUST execute on the
 ///   thread that created the runtime. Cross-thread calls fail with [`RuntimeError::InvalidArg`].
 /// - **Cross-thread safe**: `acquire_scene` / `scene_acquire` (+ `resource_payload` while it is
 ///   held), `scene_release`, `metrics`, `notify_memory_pressure`, `memory_pressure_hub`,
@@ -94,6 +94,9 @@ impl Drop for SurfaceRuntime {
         self.core.teardown_on_owner_thread();
     }
 }
+
+/// One of the ways in which a scene scrolls a container. Returns the new place and whether it differs.
+type SceneScroll = fn(&mut LaidOutScene, &NodeStore, NodeId, f32, f32) -> (f32, f32, bool);
 
 impl SurfaceRuntime {
     /// Creates a default [`SurfaceRuntime`] for `surface_id` and initial `viewport`.
@@ -348,14 +351,30 @@ impl SurfaceRuntime {
         self.scroll_by_shared(node_id, dx, dy)
     }
 
-    pub(crate) fn scroll_by_shared(
+    pub(crate) fn scroll_by_shared(&self, node_id: NodeId, dx: f32, dy: f32) -> Result<(f32, f32), RuntimeError> {
+        self.scroll(node_id, dx, dy, LaidOutScene::apply_scroll_delta)
+    }
+
+    /// A native scroller has brought `node_id` to `(x, y)`. Returns where the runtime has it now, which is as far as its
+    /// content goes. Nothing is published or woken for a place that it has already.
+    pub fn scroll_to(&mut self, node_id: NodeId, x: f32, y: f32) -> Result<(f32, f32), RuntimeError> {
+        self.scroll_to_shared(node_id, x, y)
+    }
+
+    pub(crate) fn scroll_to_shared(&self, node_id: NodeId, x: f32, y: f32) -> Result<(f32, f32), RuntimeError> {
+        self.scroll(node_id, x, y, LaidOutScene::set_scroll_offset_clamped)
+    }
+
+    /// Runs `scroll` with `(x, y)`.
+    fn scroll(
         &self,
         node_id: NodeId,
-        dx: f32,
-        dy: f32,
+        x: f32,
+        y: f32,
+        scroll: SceneScroll,
     ) -> Result<(f32, f32), RuntimeError> {
-        if !dx.is_finite() || !dy.is_finite() {
-            return Err(RuntimeError::InvalidArg("scroll deltas must be finite"));
+        if !x.is_finite() || !y.is_finite() {
+            return Err(RuntimeError::InvalidArg("scroll offsets must be finite"));
         }
         self.with_write(|inner| {
             let (store, _, state) = inner.split_store_and_state();
@@ -378,7 +397,7 @@ impl SurfaceRuntime {
                     "target node is not a scroll container",
                 ));
             }
-            let (x, y, changed) = scene.apply_scroll_delta(store, id, dx, dy);
+            let (x, y, changed) = scroll(scene, store, id, x, y);
             let active_physics = scene.has_active_scroll_physics();
             state.needs_publish |= changed;
             Ok((x, y, changed || active_physics))

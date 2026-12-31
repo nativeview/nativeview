@@ -158,10 +158,10 @@ void runRuntimeIngress(Check c) {
   c.eq(measureOffset((m) => m.lastBaseline = 1), 12, 'measure.last_baseline @12');
   c.eq(apiOffset((a) => a.create = p.cast()), 16, 'api.create is slot 0');
   c.eq(apiOffset((a) => a.setParagraphMeasurer = p.cast()), 16 + 4 * _ptr, 'api.set_paragraph_measurer is slot 4');
-  c.eq(apiOffset((a) => a.lastError = p.cast()), 16 + 27 * _ptr, 'api.last_error is slot 27');
-  c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 28 * _ptr, 'api.measure_surface is slot 28');
-  c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + 36 * _ptr, 'api.publish_host_channel is slot 36');
-  c.eq(apiOffset((a) => a.registerHostOps = p.cast()), 16 + 37 * _ptr, 'api.register_host_ops is slot 37');
+  c.eq(apiOffset((a) => a.lastError = p.cast()), 16 + 28 * _ptr, 'api.last_error is slot 28');
+  c.eq(apiOffset((a) => a.measureSurface = p.cast()), 16 + 29 * _ptr, 'api.measure_surface is slot 29');
+  c.eq(apiOffset((a) => a.publishHostChannel = p.cast()), 16 + 37 * _ptr, 'api.publish_host_channel is slot 37');
+  c.eq(apiOffset((a) => a.registerHostOps = p.cast()), 16 + 38 * _ptr, 'api.register_host_ops is slot 38');
   c.eq(ffi.sizeOf<NvTickOutcome>(), 16, 'sizeof(NvTickOutcome) == 16');
   c.eq(ffi.sizeOf<NvMemoryTrimReport>(), 24, 'sizeof(NvMemoryTrimReport) == 24');
   int reportOffset(void Function(NvMemoryTrimReport r) write, [int width = 8]) =>

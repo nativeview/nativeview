@@ -395,6 +395,7 @@ void test_selection_rect_query_and_double_emit_guard() {
   api.hit_test = [](NvRuntimeHandle, float, float, uint32_t* o) -> int32_t { *o = 0u; return NV_RUNTIME_OK; };
   api.hit_test_painted = [](NvRuntimeHandle, float, float, uint32_t* o) -> int32_t { *o = 0u; return NV_RUNTIME_OK; };
   api.scroll_by = [](NvRuntimeHandle, uint32_t, float, float, float*, float*) -> int32_t { return NV_RUNTIME_OK; };
+  api.scroll_to = api.scroll_by;
   api.scene_acquire = [](NvRuntimeHandle, NvSceneView*) -> int32_t { return NV_RUNTIME_NOT_FOUND; };
   api.scene_release = [](NvRuntimeHandle) -> int32_t { return NV_RUNTIME_OK; };
   api.get_metrics = [](NvRuntimeHandle, NvRuntimeMetrics* m) -> int32_t { *m = NvRuntimeMetrics{}; return NV_RUNTIME_OK; };

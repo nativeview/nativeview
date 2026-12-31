@@ -456,6 +456,8 @@ Future<void> main() async {
       'garbage NV02 frame is a wire decode error');
   _expectStatus(c, NvRuntimeStatus.notFound, () => session.scrollBy(rootNodeId, 0, 10), 'root is no scroll container');
   _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.scrollBy(rootNodeId, double.nan, 0), 'non-finite scroll');
+  _expectStatus(c, NvRuntimeStatus.notFound, () => session.scrollTo(rootNodeId, 0, 10), 'root goes nowhere');
+  _expectStatus(c, NvRuntimeStatus.invalidArg, () => session.scrollTo(rootNodeId, 0, double.infinity), 'non-finite place');
   c.eq(session.hitTest(10, 10), null, 'empty scene hit-test misses');
   c.throwsA<Object>(() => session.dispatchEvents([RuntimeEvent.tableText(Key64.of('nv.test.sample'), 0, '\uD800', nodeId: 1)]), 'lone surrogate rejected');
   c.eq(session.dispatchEvents(const []), false, 'empty batch');
@@ -545,7 +547,11 @@ Future<void> main() async {
     c.eq(session.withScene((s) => s.scrollShift(s.indexOf(scroller))), (0.0, 0.0), 'not published before tick');
     c.eq(session.tick(0), true, 'scroll republishes');
     c.eq(session.withScene((s) => s.scrollShift(s.indexOf(scroller))), (sx, sy), 'published shift = scroll offset');
-    session.scrollBy(scroller, 0, -1e6);
+    c.eq(session.scrollTo(scroller, sx, sy), (sx, sy), 'it is there already');
+    c.eq(session.tick(0), false, 'which is no news');
+    c.eq(session.scrollTo(scroller, 0, sy / 2), (0.0, sy / 2), 'a place, not a distance');
+    c.eq(session.scrollTo(scroller, 0, 1e6).$2 >= sy, true, 'as far as the content goes');
+    c.eq(session.scrollTo(scroller, 0, -1e6), (0.0, 0.0), 'not before the start');
     session.tick(0);
     c.eq(session.withScene((s) => s.scrollShift(s.indexOf(scroller))), (0.0, 0.0), 'scrolled back: zero shift');
   } else {

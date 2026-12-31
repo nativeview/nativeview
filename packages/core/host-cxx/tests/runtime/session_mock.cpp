@@ -29,6 +29,7 @@ void test_scene_reader_and_session_mock() {
     int acquires = 0;
     int releases = 0;
     int destroys = 0;
+    int scrolls = 0;
     int wake_fires = 0;
     int intrinsic_fires = 0;
     int measures = 0;
@@ -92,6 +93,13 @@ void test_scene_reader_and_session_mock() {
     return NV_RUNTIME_OK;
   };
   mock_api.scroll_by = [](NvRuntimeHandle, uint32_t, float, float, float*, float*) -> int32_t {
+    ++g_mock->scrolls;
+    return NV_RUNTIME_OK;
+  };
+  mock_api.scroll_to = [](NvRuntimeHandle, uint32_t, float x, float y, float* out_x, float* out_y) -> int32_t {
+    ++g_mock->scrolls;
+    if (out_x != nullptr) *out_x = x;
+    if (out_y != nullptr) *out_y = y > 200.0f ? 200.0f : y;
     return NV_RUNTIME_OK;
   };
   mock_api.scene_acquire = [](NvRuntimeHandle, NvSceneView* out) -> int32_t {
@@ -291,6 +299,12 @@ void test_scene_reader_and_session_mock() {
     CHECK(sess->set_wake_callback(wake_cb, &state) == NV_RUNTIME_OK);
     CHECK(state.wake_fires == 1);
     CHECK(sess->clear_wake_callback() == NV_RUNTIME_OK);
+    // A native scroller says where it is in one call, and hears where the runtime has it.
+    float at_x = -1.0f, at_y = -1.0f;
+    CHECK(sess->scroll_to(1u, 12.0f, 900.0f, &at_x, &at_y) == NV_RUNTIME_OK);
+    CHECK(at_x == 12.0f && at_y == 200.0f);
+    CHECK(sess->scroll_to(1u, 12.0f, 900.0f) == NV_RUNTIME_OK);
+    CHECK(state.scrolls == 2);
     {
       auto guard = sess->acquire_scene();
       CHECK(guard.has_value());

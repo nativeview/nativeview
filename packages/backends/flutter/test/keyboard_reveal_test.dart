@@ -53,10 +53,10 @@ void main() {
       final ctrl = FakeNvCanvasController(buildScene());
       ctrl.attachHostEventSinkForTesting(
         (_, __, ___) {},
-        scrollBy: (id, dx, dy) {
+        scrollTo: (id, x, y) {
           expect(id, scrollerId);
-          expect(dx, 0.0);
-          scrollY = (scrollY + dy).clamp(0.0, 400.0);
+          expect(x, 0.0);
+          scrollY = y.clamp(0.0, 400.0);
           ctrl.publish(buildScene(), notify: false);
           return (0.0, scrollY);
         },
@@ -139,9 +139,9 @@ void main() {
       final ctrl = FakeNvCanvasController(buildScene());
       ctrl.attachHostEventSinkForTesting(
         (_, __, ___) {},
-        scrollBy: (id, dx, dy) {
+        scrollTo: (id, x, y) {
           expect(id, scrollerId);
-          scrollY = (scrollY + dy).clamp(0.0, 700.0);
+          scrollY = y.clamp(0.0, 700.0);
           ctrl.publish(buildScene(), notify: false);
           return (0.0, scrollY);
         },

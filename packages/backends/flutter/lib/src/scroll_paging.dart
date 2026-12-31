@@ -18,7 +18,7 @@ final class NvScrollPagingHost {
     required this.isAbsorbingFrame,
     required this.hasScheduledTick,
     required this.withTree,
-    required this.scrollBy,
+    required this.scrollTo,
     required this.dispatch,
     required this.tick,
     required this.nowUs,
@@ -28,7 +28,7 @@ final class NvScrollPagingHost {
   final bool Function() isAbsorbingFrame;
   final bool Function() hasScheduledTick;
   final T Function<T>(T Function(NvSceneTree tree) read) withTree;
-  final (double x, double y)? Function(int nodeId, double dx, double dy) scrollBy;
+  final (double x, double y)? Function(int nodeId, double x, double y) scrollTo;
   final void Function(List<RuntimeEvent> events) dispatch;
   final void Function() tick;
   final int Function() nowUs;
@@ -319,7 +319,7 @@ final class NvScrollPagingCoordinator {
     var finalX = snap.x, finalY = snap.y;
     var acted = false;
     if ((snap.x - info.cur.dx).abs() > 0.5 || (snap.y - info.cur.dy).abs() > 0.5) {
-      final moved = _host.scrollBy(nodeId, snap.x - info.cur.dx, snap.y - info.cur.dy);
+      final moved = _host.scrollTo(nodeId, snap.x, snap.y);
       if (moved == null) return false;
       finalX = moved.$1;
       finalY = moved.$2;

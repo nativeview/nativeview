@@ -24,7 +24,7 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
       isAbsorbingFrame: () => _absorbing,
       hasScheduledTick: () => _tickPending,
       withTree: withTree,
-      scrollBy: _scrollBy,
+      scrollTo: _scrollTo,
       dispatch: dispatch,
       tick: tick,
       nowUs: () => 1_000,
@@ -98,8 +98,8 @@ final class _PagingTestController extends ChangeNotifier implements NvCanvasCont
     );
   }
 
-  (double, double) _scrollBy(int nodeId, double dx, double dy) {
-    final (nx, ny) = _clampScroll(scrollOffset.dx + dx, scrollOffset.dy + dy);
+  (double, double) _scrollTo(int nodeId, double x, double y) {
+    final (nx, ny) = _clampScroll(x, y);
     scrollOffset = Offset(nx, ny);
     _rebuildScene();
     return (nx, ny);

@@ -231,6 +231,7 @@ NvRuntimeApi make_binder_mock_api() {
   api.dispatch_events = [](NvRuntimeHandle, NvEventBatch, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
   api.hit_test = [](NvRuntimeHandle, float, float, uint32_t*) -> int32_t { return NV_RUNTIME_OK; };
   api.scroll_by = [](NvRuntimeHandle, uint32_t, float, float, float*, float*) -> int32_t { return NV_RUNTIME_OK; };
+  api.scroll_to = api.scroll_by;
   api.scene_acquire = [](NvRuntimeHandle, NvSceneView*) -> int32_t { return NV_RUNTIME_UNSUPPORTED; };
   api.scene_release = ok;
   api.get_metrics = [](NvRuntimeHandle, NvRuntimeMetrics*) -> int32_t { return NV_RUNTIME_OK; };
