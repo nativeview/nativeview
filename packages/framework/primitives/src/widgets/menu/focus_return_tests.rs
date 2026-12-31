@@ -148,4 +148,94 @@ fn stale_returning_to_cleared_on_no_other_child_focus_and_fresh_activate_child()
         s.store().find_by_test_id("cont-b").is_none(),
         "P3-1 (Path 2): fresh activate_child (prev == None, !same) must clear stale returning_to"
     );
+
+    // Path 3a (Pass 8 P3-1): programmatic `open_menu_submenu` while `active_child == None`
+    // (after closing `sub-a` via `open_menu_submenu("nonexistent")` with no intervening
+    // `Focus(trig-a)`) must clear stale `returning_to` so deliberate `Focus(trig-a)` closes `cont-b`.
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(mouse_ev(trig_a, InteractionEvent::PointerEnter, f + 70));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-a").is_some());
+
+    s.run_in_runtime(|| {
+        nativeview_reactive::provide_context(root_lvl.clone());
+        assert!(crate::menu::open_menu_submenu("nonexistent"));
+    });
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-a").is_none());
+
+    s.run_in_runtime(|| {
+        nativeview_reactive::provide_context(root_lvl.clone());
+        assert!(crate::menu::open_menu_submenu("sub-b"));
+    });
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(s.store().find_by_test_id("cont-b").is_some());
+
+    let mut b = EventBatchBuf::new();
+    b.push_focus(SurfaceId::ROOT, trig_a, TimestampUs(f + 80));
+    s.dispatch_events(b.as_validated());
+    f += 1;
+    s.commit_to(FrameId(f), &mut h).unwrap();
+    assert!(
+        s.store().find_by_test_id("cont-b").is_none(),
+        "Pass 8 P3-1 (open_menu_submenu): must clear stale returning_to when active_child is None"
+    );
+
+    // Path 3b (Pass 8 P3-1): same sequence via `MenuLevelHandle::open_submenu` + `provide_existing_menu_level`.
+    let handle_slot: Rc<RefCell<Option<crate::menu::MenuLevelHandle>>> = Rc::default();
+    let h_cap = Rc::clone(&handle_slot);
+    let mut s2 = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let handle = crate::menu::MenuLevelHandle::new();
+        *h_cap.borrow_mut() = Some(handle.clone());
+        crate::menu::provide_existing_menu_level(handle);
+        let mk = |sid: &'static str, tid: &'static str, cid: &'static str| {
+            Sub::builder()
+                .id(sid)
+                .children(AnyView::new((
+                    SubTrigger::builder().test_id(tid).children(AnyView::new(Text(sid))).build(),
+                    SubContent::builder()
+                        .test_id(cid)
+                        .children(ChildrenFn::new(|| {
+                            AnyView::new(Item::builder().children(AnyView::new(Text("X"))).build())
+                        }))
+                        .build(),
+                )))
+                .build()
+        };
+        AnyView::new((mk("sub-a", "trig-a", "cont-a"), mk("sub-b", "trig-b", "cont-b")))
+    });
+    let mut h2 = HeadlessBackend::new();
+    let mut f2 = 1u64;
+    s2.commit_to(FrameId(f2), &mut h2).unwrap();
+    let handle = handle_slot.borrow().clone().unwrap();
+    let trig_a2 = s2.store().get_by_test_id("trig-a").unwrap();
+
+    s2.run_in_runtime(|| handle.open_submenu("sub-a"));
+    f2 += 1;
+    s2.commit_to(FrameId(f2), &mut h2).unwrap();
+    assert!(s2.store().find_by_test_id("cont-a").is_some());
+
+    s2.run_in_runtime(|| handle.open_submenu("nonexistent"));
+    f2 += 1;
+    s2.commit_to(FrameId(f2), &mut h2).unwrap();
+    assert!(s2.store().find_by_test_id("cont-a").is_none());
+
+    s2.run_in_runtime(|| handle.open_submenu("sub-b"));
+    f2 += 1;
+    s2.commit_to(FrameId(f2), &mut h2).unwrap();
+    assert!(s2.store().find_by_test_id("cont-b").is_some());
+
+    let mut b = EventBatchBuf::new();
+    b.push_focus(SurfaceId::ROOT, trig_a2, TimestampUs(10));
+    s2.dispatch_events(b.as_validated());
+    f2 += 1;
+    s2.commit_to(FrameId(f2), &mut h2).unwrap();
+    assert!(
+        s2.store().find_by_test_id("cont-b").is_none(),
+        "Pass 8 P3-1 (MenuLevelHandle::open_submenu): must clear stale returning_to when active_child is None"
+    );
 }

@@ -241,6 +241,18 @@ impl MenuLevel {
     pub fn on_key_preempt(&self) {
         self.kbd.preempt_hover_ancestry();
     }
+
+    /// Programmatically opens the submenu with `sub_id` on this level, clearing any stale
+    /// `returning_to` token when no active child is currently mounted/tracked.
+    pub(super) fn open_submenu(&self, sub_id: &str) {
+        #[cfg(feature = "overlays")]
+        self.on_key_preempt();
+        let no_active_child = self.kbd.active_child.borrow().is_none();
+        if no_active_child {
+            self.kbd.clear_focus_return();
+        }
+        let _ = self.open_sub.try_set(Some(sub_id.to_owned()));
+    }
 }
 
 /// Opaque handle to one menu level's cascading submenu state, shareable between an external
@@ -257,9 +269,7 @@ impl MenuLevelHandle {
     }
     /// Programmatically opens the submenu with `sub_id` on this level.
     pub fn open_submenu(&self, sub_id: &str) {
-        #[cfg(feature = "overlays")]
-        self.0.on_key_preempt();
-        let _ = self.0.open_sub.try_set(Some(sub_id.to_owned()));
+        self.0.open_submenu(sub_id);
     }
     /// Closes any open submenu on this level (recursively).
     pub fn close_submenus(&self) {
@@ -380,9 +390,7 @@ pub fn open_menu_submenu(sub_id: &str) -> bool {
     let Some(lvl) = try_use_context::<MenuLevel>() else {
         return false;
     };
-    #[cfg(feature = "overlays")]
-    lvl.on_key_preempt();
-    let _ = lvl.open_sub.try_set(Some(sub_id.to_owned()));
+    lvl.open_submenu(sub_id);
     true
 }
 

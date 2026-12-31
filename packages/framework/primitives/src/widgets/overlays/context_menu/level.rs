@@ -271,14 +271,26 @@ impl MenuLevelContext {
 
     /// The pointer left row `id`: no row is highlighted (unless the highlight moved on already).
     pub fn clear_active_of(&self, id: &str) {
-        if self.roving.try_with_untracked(|r| r.active_id() == Some(id)).unwrap_or(false) {
+        let matches = self
+            .roving
+            .try_with_untracked(|r| {
+                r.active_index()
+                    .and_then(|i| r.items().get(i))
+                    .is_some_and(|e| e.id == id)
+            })
+            .unwrap_or(false);
+        if matches {
             self.clear_active();
         }
     }
 
     /// Highlights no row, whichever was.
     pub fn clear_active(&self) {
-        if self.roving.try_with_untracked(|r| r.active_id().is_some()).unwrap_or(false) {
+        let needs_clear = self
+            .roving
+            .try_with_untracked(|r| r.active_index().is_some() || !r.is_cleared())
+            .unwrap_or(false);
+        if needs_clear {
             let _ = self.roving.try_write(RovingFocus::clear_active);
         }
     }
