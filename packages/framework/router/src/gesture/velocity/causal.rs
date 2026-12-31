@@ -1,7 +1,8 @@
 //! Evaluation-time C1 burst clustering, isolated display-frame beat detection,
 //! and causal digitizer-period reconstruction.
 
-use super::lsq::{MIN_US, Mark, RAW_MASK, RECENT_US, RingSlice, smooth_drop, solve_lsq1};
+use super::kernel::{MIN_US, Mark, RAW_MASK, RECENT_US, RingSlice, smooth_drop};
+use super::lsq::solve_lsq1;
 
 /// Maximum inter-bucket gap (us) eligible as an isolated 2x display-frame skip.
 pub(super) const FRAME_BEAT_MAX_US: u64 = 36_000;
@@ -525,21 +526,49 @@ pub(super) fn fit_causal_period(
                 if conf <= 0.0 { return None; }
             }
         }
-        let avg_intra_dp = |b: Bucket| -> f64 {
+        let avg_intra = |b: Bucket| -> (f64, f64) {
             let steps = b.last_idx.saturating_sub(b.first_idx);
-            if steps > 0 { (f64::from(b.last_pos) - f64::from(b.first_pos)).abs() / (steps as f64) } else { 0.0 }
+            if steps > 0 {
+                let dp = (f64::from(b.last_pos) - f64::from(b.first_pos)).abs() / (steps as f64);
+                let dt = b.last_us.saturating_sub(b.first_us) as f64 / (steps as f64);
+                (dp, dt)
+            } else { (0.0, 0.0) }
         };
+        let (mut all_dp, mut all_dt, mut all_v) = (0.0f64, 0.0f64, 0.0f64);
+        for &b in buckets {
+            let (dp, dt) = avg_intra(b);
+            if dp > all_dp { all_dp = dp; }
+            if dt > all_dt { all_dt = dt; }
+            if dt > 0.0 {
+                let v = dp / dt;
+                if v > all_v { all_v = v; }
+            }
+        }
         for k in 1..m {
             let (b0, b1) = (buckets[k - 1], buckets[k]);
-            let max_s = b0.last_us.saturating_sub(b0.first_us).max(b1.last_us.saturating_sub(b1.first_us));
-            if max_s > 450 {
-                let w_drop = 1.0 - smooth_drop(max_s as f64, 450.0, 900.0);
-                let dp_ref = avg_intra_dp(b0).max(avg_intra_dp(b1));
-                let dp_inter = (f64::from(b1.first_pos) - f64::from(b0.last_pos)).abs();
-                if dp_ref > 0.0 {
+            let gap = b1.first_us.saturating_sub(b0.last_us) as f64;
+            let dp_inter = (f64::from(b1.first_pos) - f64::from(b0.last_pos)).abs();
+            let ((dp0, dt0), (dp1, dt1)) = (avg_intra(b0), avg_intra(b1));
+            let pair_dp = dp0.max(dp1);
+            let (dp_ref, dt_ref, v_ref) = if pair_dp > 0.0 {
+                let v0 = if dt0 > 0.0 { dp0 / dt0 } else { 0.0 };
+                let v1 = if dt1 > 0.0 { dp1 / dt1 } else { 0.0 };
+                (pair_dp, dt0.max(dt1), v0.max(v1))
+            } else {
+                (all_dp, all_dt, all_v)
+            };
+            if dp_ref > 0.0 && dt_ref > 125.0 && gap > 0.0 {
+                let w_dt = 1.0 - smooth_drop(dt_ref, 125.0, 240.0);
+                let v_inter = dp_inter / gap;
+                let w_cont = if v_ref > 0.0 { 1.0 - smooth_drop(v_inter / v_ref, 0.35, 0.60) } else { 0.0 };
+                let drop_pen = 1.0 - smooth_drop(dp_inter / dp_ref, 1.45, 1.90);
+                conf = conf.min(1.0 - w_dt * w_cont * drop_pen);
+                let max_s = b0.last_us.saturating_sub(b0.first_us).max(b1.last_us.saturating_sub(b1.first_us));
+                if max_s > 450 {
+                    let w_drop = 1.0 - smooth_drop(max_s as f64, 450.0, 900.0);
                     conf = conf.min(1.0 - w_drop * (1.0 - smooth_drop(dp_inter / dp_ref, 1.75, 2.50)));
-                    if conf <= 0.0 { return None; }
                 }
+                if conf <= 0.0 { return None; }
             }
         }
     }
@@ -573,13 +602,13 @@ fn eval_causal_with_bufs(work: &[Bucket], period: f64, ps: &mut [f64], ts: &mut 
             n += 1;
         }
     }
-    solve_lsq1(&ps[..n], &ts[..n], None, false, false, false)
+    solve_lsq1(&ps[..n], &ts[..n], None, false, false, false, 0.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::super::lsq::{RAW_CAP, RawSample};
+    use super::super::kernel::{RAW_CAP, RawSample};
     #[test]
     fn cluster_samples_handles_sixty_six_buckets_inside_evict_window() {
         let mut ring = [RawSample::ZERO; RAW_CAP];

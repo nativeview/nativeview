@@ -390,7 +390,7 @@ fn single_frame_120hz_burst_flicks_commit_continuously() {
 
         // Continuity across `b0.first_us = 7_500..8_400` (including `7_999 -> 8_000`) while
         // preserving the `robustness.rs` held 60 Hz slow-lift cancellation (`< 450 dp/s`).
-        let (_, lv_held) = release_speed(rtl, &[(3.0, 7_500), (3.2, 8_000)], (9.87, 8_001));
+        let (_, lv_held) = release_speed(rtl, &[(6.47, 16_167), (6.67, 16_667)], (13.33, 16_668));
         assert!(lv_held < 450.0, "P2-2 held 60Hz slow lift stays cancelled (rtl={rtl}): {lv_held}");
 
         let mut prev = release_speed(rtl, &[(2.5, 7_500), (5.0, 7_530)], (7.5, 11_700)).1;

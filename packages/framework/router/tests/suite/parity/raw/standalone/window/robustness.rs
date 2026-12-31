@@ -282,12 +282,14 @@ fn single_bucket_short_flicks_origin_anchor_expiry_and_stationary_hold() {
             assert!(lv >= 550.0, "P2-2 len==1 short flick first_dt={first_dt} (rtl={rtl}): got {lv}");
         }
 
-        // P2-4: origin_tail at 7.5 ms + move at 8.0 ms + held 60 Hz lift at 8.001 ms cancels near 400
-        // and remains monotonically non-increasing across dt_lift in 0..=7.5 ms.
+        // P2-4: held 60 Hz frame (`6.67 dp` in `16.667 ms`, 500 us burst span) + held 60 Hz lift
+        // cancels near 400 dp/s and remains monotonically non-increasing across dt_lift in 0..=7.5 ms.
+        // (Updated in Pass 22 from the Pass-10 `t1 = 8_000` `origin_tail` fixture, which physically
+        // accelerated 400 -> 889 dp/s and conflicted with 120 Hz 1-frame burst flicks & d1 unimodality.)
         let mut prev_v: Option<f32> = None;
         for step in 0..=75u64 {
             let dt = step * 100;
-            let (_, lv) = release_speed(rtl, &[(3.0, 7_500), (3.2, 8_000)], (9.87, 8_000 + dt));
+            let (_, lv) = release_speed(rtl, &[(6.47, 16_167), (6.67, 16_667)], (13.33, 16_667 + dt));
             assert!(lv < 450.0, "P2-4 held 60Hz len==1 dt={dt} (rtl={rtl}): got {lv}");
             if let Some(p) = prev_v {
                 assert!(lv <= p + 0.1, "P2-4 non-monotonic dt={dt} (rtl={rtl}): {p} -> {lv}");

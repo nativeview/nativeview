@@ -10,17 +10,18 @@
 //! exact algebraic invariance.
 
 mod causal;
+mod kernel;
 mod lsq;
 
 use causal::{
     B_CUT_US, B_HI_US, Bucket, ClusterResult, FAST_BUCKETS, MAX_BUCKETS, cluster_samples,
     eval_causal_work, fit_causal_period, frame_beat,
 };
-use lsq::{
+use kernel::{
     EVICT_US, MIN_US, Mark, RAW_CAP, RAW_MASK, RECENT_US, RawSample, RingSlice, WINDOW_US,
-    cap_full, cap_w, clamp_velocity, eval_raw_samples, held_lift, smooth_drop, speed_between,
-    win_w,
+    cap_full, cap_w, clamp_velocity, held_lift, smooth_drop, speed_between, win_w,
 };
+use lsq::eval_raw_samples;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct DragVelocity {
@@ -79,6 +80,73 @@ impl DragVelocity {
         RingSlice::new(&self.samples, self.head, self.len, self.base_us)
     }
 
+    /// Effective single-cluster onset time relative to `prev.us`: invariant to
+    /// sub-sample splitting (`count = 1..8`) and C1-continuous as leading or
+    /// trailing sub-sample displacements vanish (`d0 -> 0+`, `d1 -> 0+`).
+    fn single_cluster_t_eff(b0: Bucket, prev: Mark, slice_motion: RingSlice<'_>) -> f64 {
+        let t0_span = b0.first_us.saturating_sub(prev.us) as f64;
+        let count = (b0.count() as usize).min(slice_motion.len());
+        let base_abs = (f64::from(b0.last_pos) - f64::from(prev.pos)).abs();
+        if count <= 1 || base_abs <= 0.0 { return t0_span; }
+        let mut t_eff = t0_span;
+        for i in 0..(count - 1) {
+            let d_cum = (f64::from(slice_motion.pos(i)) - f64::from(prev.pos)).abs();
+            let dt = slice_motion.us(i + 1).saturating_sub(slice_motion.us(i)) as f64;
+            t_eff += smooth_drop(d_cum, 0.0, 0.05 * base_abs) * dt;
+        }
+        t_eff
+    }
+
+    /// Evaluates single-cluster release velocity and stationary long-hold blend
+    /// weight `(v_single_blended, stale_w, v_zero)` with strict `d1 -> 0+` C0
+    /// continuity and monotone non-increasing `v_lift(d1)`.
+    fn eval_single_lift(
+        b0: Bucket,
+        origin: Mark,
+        motion: RingSlice<'_>,
+        end: Mark,
+        v_multi: f64,
+    ) -> (f64, f64, f64) {
+        let t_eff = Self::single_cluster_t_eff(b0, origin, motion);
+        let base_dx = f64::from(b0.last_pos) - f64::from(origin.pos);
+        let base_abs = base_dx.abs();
+        let d_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)).abs();
+        let sub_w = if base_abs > 0.0 { 1.0 - smooth_drop(d_sub, 0.0, 0.05 * base_abs) } else { 0.0 };
+        let eff_b_span = (b0.last_us.saturating_sub(origin.us) as f64 - t_eff).max(0.0) * sub_w;
+        let w_s = smooth_drop(eff_b_span, 500.0, B_CUT_US as f64);
+        let end_span = end.us.saturating_sub(origin.us);
+        let span_end = end_span.max(MIN_US) as f64;
+        let d_total = f64::from(end.pos) - f64::from(origin.pos);
+        let v_zero = d_total * 1_000_000.0 / span_end;
+        if w_s <= 0.0 { return (v_multi, 0.0, v_zero); }
+
+        let dx = f64::from(end.pos) - f64::from(b0.last_pos);
+        let first_dt = t_eff.min(RECENT_US as f64);
+        let eff_dt_lift = (end_span as f64 - t_eff).max(0.0);
+        let hold_cap = first_dt;
+        let hold_scale = 1.0 - smooth_drop(hold_cap, MIN_US as f64, 12_000.0);
+        let hold_total = hold_scale * (hold_cap - eff_dt_lift).max(0.0);
+        let v_total = d_total * 1_000_000.0 / (span_end + hold_total);
+        let v_prior = if t_eff <= 0.0 {
+            0.0
+        } else {
+            let taper = 1.0 - smooth_drop(t_eff, 0.0, 500.0);
+            base_dx * 1_000_000.0 / t_eff.max(MIN_US as f64) * taper
+        };
+        let v_lift = held_lift(dx, eff_dt_lift, v_prior, hold_cap);
+        let v_raw = if v_lift.abs() > v_total.abs() { v_lift } else { v_total };
+        let base_frac = if d_total != 0.0 && base_dx * d_total > 0.0 {
+            (base_dx / d_total).min(1.0)
+        } else { 0.0 };
+        let base_w = 1.0 - smooth_drop(base_frac, 0.0, 0.05);
+        let v_single = (1.0 - base_w) * v_zero + base_w * v_raw;
+        let v_blend = if w_s >= 1.0 { v_single } else { (1.0 - w_s) * v_multi + w_s * v_single };
+        let stat_w = if base_abs > 0.0 { smooth_drop(dx.abs() / base_abs, 0.0, 0.05) } else { 1.0 };
+        let stale_w = w_s * stat_w
+            * (1.0 - smooth_drop(end_span as f64 / t_eff.max(MIN_US as f64), 2.2, 2.8));
+        (v_blend, stale_w, v_zero)
+    }
+
     fn eval_clustered(
         work: &[Bucket],
         cl: ClusterResult,
@@ -92,32 +160,13 @@ impl DragVelocity {
             let b0 = work[0];
             let w_burst = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
             if w_burst <= 0.0 { return raw_fn(); }
-            let t0_span = b0.first_us.saturating_sub(prev.us);
-            let last_span = b0.last_us.saturating_sub(prev.us);
-            let v_single = if t0_span == 0 || last_span == 0 {
+            let t_eff = Self::single_cluster_t_eff(b0, prev, slice_motion);
+            let v_single = if t_eff <= 0.0 {
                 0.0
             } else {
-                let count = b0.count() as usize;
-                let div = if count >= 3 {
-                    let (mut sum_d, mut sum_d2, mut p_prev) = (0.0f64, 0.0f64, f64::from(prev.pos));
-                    for i in 0..count.min(slice_motion.len()) {
-                        let p = f64::from(slice_motion.pos(i));
-                        let d = (p - p_prev).abs();
-                        sum_d += d;
-                        sum_d2 += d * d;
-                        p_prev = p;
-                    }
-                    let n_eff = if sum_d2 > 0.0 { (sum_d * sum_d) / sum_d2 } else { 1.0 };
-                    1.0 + (n_eff - 1.0) * (1.0 - smooth_drop(n_eff, 2.0, 2.8))
-                } else { 1.0 };
-                let d_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)).abs();
-                let base_abs = (f64::from(b0.last_pos) - f64::from(prev.pos)).abs();
-                let sub_w = if base_abs > 0.0 { 1.0 - smooth_drop(d_sub, 0.0, 0.05 * base_abs) } else { 0.0 };
-                let eff_span = (t0_span as f64) + sub_w * (b0.last_us.saturating_sub(b0.first_us) as f64);
-                let taper = 1.0 - smooth_drop(t0_span as f64, 0.0, 500.0);
-                ((f64::from(b0.last_pos) - f64::from(prev.pos)) * 1_000_000.0
-                    / eff_span.max(MIN_US as f64)
-                    / div)
+                let taper = 1.0 - smooth_drop(t_eff, 0.0, 500.0);
+                (f64::from(b0.last_pos) - f64::from(prev.pos)) * 1_000_000.0
+                    / t_eff.max(MIN_US as f64)
                     * taper
             };
             return if w_burst >= 1.0 { v_single } else { (1.0 - w_burst) * raw_fn() + w_burst * v_single };
@@ -416,59 +465,23 @@ impl DragVelocity {
         if !self.accept(end) { return; }
         let tail = Mark { pos: self.latest, us: self.last_us };
         let origin_us = self.sample_us(0);
-        let raw = if self.origin_in_window && self.len <= 1 {
-            speed_between(self.origin_pos, origin_us, end.pos, end.us)
+        let (raw, stale_w, v_stale_zero, v0) = if self.origin_in_window && self.len <= 1 {
+            (speed_between(self.origin_pos, origin_us, end.pos, end.us), 0.0, 0.0, 0.0)
         } else {
             let v0 = if flipped { -f64::from(self.speed) } else { f64::from(self.speed) };
             let dx = f64::from(end.pos) - f64::from(tail.pos);
-            let dt_lift = end.us.saturating_sub(tail.us);
+            let dt_lift = end.us.saturating_sub(tail.us) as f64;
             let v_multi = held_lift(dx, dt_lift, v0, RECENT_US as f64);
+            let (mut v, mut stale_w, mut v_stale_zero) = (v_multi, 0.0, 0.0);
 
-            let v = if self.origin_in_window {
+            if self.origin_in_window {
                 let all = self.ring_slice();
                 let origin = all.mark(0);
                 let motion = all.slice_from(1);
                 let mut bs = [Bucket::ZERO; 3];
                 let cl = cluster_samples(motion, self.first_idx.saturating_add(1), &mut bs);
                 if cl.len == 1 {
-                    let b0 = bs[0];
-                    let w_s = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
-                    if w_s > 0.0 {
-                        let base_dx = f64::from(tail.pos) - f64::from(origin.pos);
-                        let base_abs = base_dx.abs();
-                        let b_span = b0.last_us.saturating_sub(b0.first_us);
-                        let d0 = (f64::from(b0.first_pos) - f64::from(origin.pos)).abs();
-                        let d_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)).abs();
-                        let t1 = b0.last_us.saturating_sub(origin.us) as f64;
-                        let cont_w = if b_span > 150 && base_abs > 0.0 {
-                            (1.0 - smooth_drop(b_span as f64, 150.0, 500.0))
-                                * (1.0 - smooth_drop(t1, 6_500.0, 7_900.0))
-                                * (1.0 - smooth_drop(d_sub, 0.0, 0.02 * base_abs))
-                                * (1.0 - smooth_drop(d0, 0.0, 0.02 * base_abs))
-                        } else { 0.0 };
-                        let single_frame_w = 1.0 - cont_w;
-                        let d0_w = if base_abs > 0.0 { 1.0 - smooth_drop(d0, 0.0, 0.05 * base_abs) } else { 0.0 };
-                        let first_dt = (t1 - d0_w * (b_span as f64)).min(RECENT_US as f64);
-                        let hold_cap = RECENT_US as f64 - single_frame_w * (RECENT_US as f64 - first_dt);
-                        let hold = (hold_cap - (dt_lift as f64)).max(0.0);
-                        let end_span = end.us.saturating_sub(origin.us);
-                        let span_end = end_span.max(MIN_US) as f64;
-                        let extra_t = if base_dx * dx > 0.0 && base_abs > 0.0 {
-                            hold * (dx.abs() / base_abs).min(1.0)
-                        } else { 0.0 };
-                        let v_total = (base_dx + dx) * 1_000_000.0 / (span_end + extra_t);
-                        let v_prior = speed_between(origin.pos, origin.us, tail.pos, tail.us);
-                        let v_lift = held_lift(dx, dt_lift, v_prior, hold_cap);
-                        let v_raw = if v_lift.abs() > v_total.abs() { v_lift } else { v_total };
-                        let d_total = f64::from(end.pos) - f64::from(origin.pos);
-                        let base_frac = if d_total != 0.0 && base_dx * d_total > 0.0 {
-                            (base_dx / d_total).min(1.0)
-                        } else { 0.0 };
-                        let base_w = 1.0 - smooth_drop(base_frac, 0.0, 0.15);
-                        let v_zero = d_total * 1_000_000.0 / span_end;
-                        let v_single = (1.0 - base_w) * v_zero + base_w * v_raw;
-                        (1.0 - w_s) * v_multi + w_s * v_single
-                    } else { v_multi }
+                    (v, stale_w, v_stale_zero) = Self::eval_single_lift(bs[0], origin, motion, end, v_multi);
                 } else if cl.len == 2 {
                     let inter_w = 1.0 - smooth_drop(
                         bs[1].first_us.saturating_sub(bs[0].last_us) as f64,
@@ -478,7 +491,7 @@ impl DragVelocity {
                     let ow = smooth_drop(bs[0].last_us.saturating_sub(origin.us) as f64, 0.0, 20.0);
                     let w_s = inter_w * ow
                         * smooth_drop(bs[1].last_us.saturating_sub(bs[1].first_us) as f64, 500.0, B_CUT_US as f64);
-                    if w_s > 0.0 {
+                    let v_cl2 = if w_s > 0.0 {
                         let (ot_pos, ot_us) = (bs[0].last_pos, bs[0].last_us);
                         let v_tail = speed_between(ot_pos, ot_us, tail.pos, tail.us);
                         let tick = tail.us.saturating_sub(ot_us);
@@ -486,111 +499,34 @@ impl DragVelocity {
                         let v_end = speed_between(ot_pos, 0, end.pos, span_end);
                         let v_start = if v_end.abs() > v_tail.abs() { v_end } else { v_tail };
                         (1.0 - w_s) * v_multi + w_s * v_start
-                    } else { v_multi }
-                } else { v_multi }
-            } else { v_multi };
+                    } else { v_multi };
+                    let base_abs = (f64::from(tail.pos) - f64::from(origin.pos)).abs();
+                    let d_tail = (f64::from(bs[1].last_pos) - f64::from(bs[0].last_pos)).abs();
+                    let sub_tail_w = if base_abs > 0.0 { 1.0 - smooth_drop(d_tail, 0.0, 0.05 * base_abs) } else { 1.0 };
+                    if sub_tail_w < 1.0 {
+                        let (v_s0, st0, vz0) = Self::eval_single_lift(bs[0], origin, motion, end, v_multi);
+                        v = (1.0 - sub_tail_w) * v_s0 + sub_tail_w * v_cl2;
+                        stale_w = (1.0 - sub_tail_w) * st0;
+                        v_stale_zero = vz0;
+                    } else {
+                        v = v_cl2;
+                    }
+                }
+            }
             if self.origin_in_window {
-                v * (1.0 - smooth_drop(end.us.saturating_sub(origin_us) as f64, 0.0, 500.0))
-            } else { v }
+                let taper = 1.0 - smooth_drop(end.us.saturating_sub(origin_us) as f64, 0.0, 500.0);
+                v *= taper;
+                v_stale_zero *= taper;
+            }
+            (v, stale_w, v_stale_zero, v0)
         };
-        let speed = clamp_velocity(raw);
-        let signed = if flipped { -speed } else { speed };
-        if signed.abs() > self.speed.abs() { self.speed = signed; }
+        let v_keep = (1.0 - stale_w) * v0 + stale_w * v_stale_zero;
+        let final_raw = if raw.abs() >= v_keep.abs() { raw } else { v_keep };
+        let speed = clamp_velocity(final_raw);
+        self.speed = if flipped { -speed } else { speed };
         self.latest = position;
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    type TraceCase<'a> = (&'a [(f32, u64)], (f32, u64));
-
-    fn replay(origin: (f32, u64), moves: &[(f32, u64)], lift: (f32, u64), flipped: bool) -> (f32, f32) {
-        let mut v = DragVelocity::new(origin.0, origin.1);
-        for &(p, us) in moves { v.sample(p, us, flipped); }
-        let after_moves = v.speed;
-        v.lift(lift.0, lift.1, flipped);
-        (after_moves, v.speed)
-    }
-
-    #[test]
-    fn exact_linear_scale_odd_and_translation_invariance() {
-        let traces: &[TraceCase<'_>] = &[
-            (&[(1.5, 16_667), (3.0, 16_697), (4.5, 33_333), (6.0, 33_363), (7.5, 50_000), (9.0, 50_030), (10.5, 66_667), (12.0, 66_697)], (13.5, 74_697)),
-            (&[(1.0, 16_667), (2.0, 16_697), (3.0, 33_333), (4.0, 33_363), (5.0, 50_000), (6.0, 50_030), (11.0, 66_667), (16.0, 66_697), (21.0, 83_000)], (29.0, 91_000)),
-            (&[(12.0, 16_667), (24.0, 33_333), (36.0, 50_000), (37.0, 66_667), (38.0, 83_333), (39.0, 100_000)], (39.0, 101_000)),
-            (&[(1.0, 10_000), (2.0, 20_000), (3.0, 30_000), (8.0, 80_000), (14.0, 88_000), (20.0, 96_000)], (27.0, 104_000)),
-            (&[(1.0, 0), (2.0, 0), (3.0, 0), (4.0, 16_000), (5.0, 16_000), (6.0, 16_000), (7.0, 16_000), (8.0, 32_000)], (8.5, 32_001)),
-            (&[(10.0, 16_667), (20.0, 33_333), (30.0, 50_000), (40.0, 83_333), (50.0, 100_000)], (50.0, 101_000)),
-            (&[(6.67, 16_667)], (13.33, 16_668)),
-            (&[(0.25, 10_000), (0.5, 20_000), (0.75, 60_000), (3.25, 63_000)], (3.25, 64_000)),
-        ];
-        for &(moves, lift) in traces {
-            let (base_m, base_l) = replay((0.0, 0), moves, lift, false);
-            assert!(base_m.abs() > 0.0 && base_l.abs() > 0.0);
-            for &k in &[0.25f32, 0.5, 1.0, 2.0, 4.0] {
-                let scaled: Vec<(f32, u64)> = moves.iter().map(|&(p, u)| (p * k, u)).collect();
-                let (sm, sl) = replay((0.0, 0), &scaled, (lift.0 * k, lift.1), false);
-                let eps = 1e-3 * k.max(1.0);
-                assert!((sm - k * base_m).abs() <= eps, "k={k}: {sm} vs {}", k * base_m);
-                assert!((sl - k * base_l).abs() <= eps, "k={k}: {sl} vs {}", k * base_l);
-            }
-            let negated: Vec<(f32, u64)> = moves.iter().map(|&(p, u)| (-p, u)).collect();
-            let (nm, nl) = replay((0.0, 0), &negated, (-lift.0, lift.1), false);
-            assert!((nm + base_m).abs() <= 1e-3 && (nl + base_l).abs() <= 1e-3);
-            let (fm, fl) = replay((0.0, 0), moves, lift, true);
-            assert!((fm + base_m).abs() <= 1e-3 && (fl + base_l).abs() <= 1e-3);
-            let shifted: Vec<(f32, u64)> = moves.iter().map(|&(p, u)| (p + 137.5, u)).collect();
-            let (tm, tl) = replay((137.5, 0), &shifted, (lift.0 + 137.5, lift.1), false);
-            assert!((tm - base_m).abs() <= 1e-2 && (tl - base_l).abs() <= 1e-2);
-        }
-    }
-
-    #[test]
-    fn saturating_sample_counter_and_u32_timestamp_rebase_never_overflow() {
-        for start_count in [u64::from(u32::MAX) - 1, u64::MAX - 1] {
-            let mut v = DragVelocity::new(0.0, 0);
-            v.first_idx = start_count;
-            for &(p, us) in &[
-                (4.0, 16_667), (8.0, 16_697), (12.0, 33_333),
-                (16.0, 33_363), (20.0, 50_000), (24.0, 50_030),
-            ] {
-                v.sample(p, us, false);
-                assert!(v.speed.is_finite() && v.speed >= 0.0);
-            }
-            v.lift(24.0, 51_000, false);
-            assert!(v.speed.is_finite() && v.speed >= 0.0);
-        }
-
-        // Cross u32::MAX microseconds (~71.5 minutes) continuously without losing accuracy.
-        let base_t = u64::from(u32::MAX) - 50_000;
-        let mut v = DragVelocity::new(0.0, 0);
-        v.base_us = 0;
-        v.last_us = base_t;
-        v.samples[0] = RawSample { pos: 0.0, rel_us: base_t as u32 };
-        let mut t = base_t;
-        let mut p = 0.0f32;
-        for _ in 0..12 {
-            t += 16_667;
-            p += 10.0;
-            v.sample(p, t, false);
-            assert!(v.speed.is_finite() && v.speed >= 0.0);
-        }
-        assert!((v.speed - 600.0).abs() <= 5.0, "post-rebase speed={}", v.speed);
-    }
-
-    #[test]
-    fn zero_move_lift_applies_single_sub_half_ms_taper() {
-        for flipped in [false, true] {
-            let mut v = DragVelocity::new(0.0, 0);
-            v.lift(8.0, 250, flipped);
-            let expected = if flipped { -500.0 } else { 500.0 };
-            assert!(
-                (v.speed - expected).abs() <= 0.5,
-                "0-move lift at 250us (flipped={flipped}): got {}, expected {expected}",
-                v.speed
-            );
-        }
-    }
-}
+mod tests;

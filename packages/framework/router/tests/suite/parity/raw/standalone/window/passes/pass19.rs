@@ -316,7 +316,7 @@ fn single_frame_lift_infinitesimal_subsample_continuity_and_zero_move_single_tap
         );
 
         // Held 60 Hz slow-lift cancellation (`robustness.rs:277`) must remain `< 450 dp/s`.
-        let (_, v_held) = release_speed(rtl, &[(3.0, 7_500), (3.2, 8_000)], (9.87, 12_000));
+        let (_, v_held) = release_speed(rtl, &[(6.47, 16_167), (6.67, 16_667)], (13.33, 20_667));
         assert!(v_held < 450.0, "P3-1 held 60Hz slow lift (rtl={rtl}): {v_held}");
 
         // P3-1 Repro B: after a `> 100 ms` hold resets `DragVelocity` to `len == 1` while staying

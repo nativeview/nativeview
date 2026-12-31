@@ -1,4 +1,4 @@
-//! Adversarial review regression suites (passes 11–21).
+//! Adversarial review regression suites (passes 11–22).
 use super::*;
 
 mod pass11;
@@ -12,3 +12,4 @@ mod pass18;
 mod pass19;
 mod pass20;
 mod pass21;
+mod pass22;

@@ -393,7 +393,7 @@ fn high_refresh_single_frame_two_sample_bursts_commit_without_breaking_held_slow
 
         // Held 60 Hz slow-lift cancellation (`robustness.rs:277`) must remain `< 450 dp/s`.
         for dt in (0..=7_500u64).step_by(500) {
-            let (_, lv_held) = release_speed(rtl, &[(3.0, 7_500), (3.2, 8_000)], (9.87, 8_000 + dt));
+            let (_, lv_held) = release_speed(rtl, &[(6.47, 16_167), (6.67, 16_667)], (13.33, 16_667 + dt));
             assert!(lv_held < 450.0, "P2-3 held 60Hz slow lift dt={dt} (rtl={rtl}): {lv_held}");
         }
 
