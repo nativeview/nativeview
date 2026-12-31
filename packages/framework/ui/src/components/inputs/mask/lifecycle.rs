@@ -11,90 +11,15 @@ use nativeview_reactive::{
     untrack,
 };
 
+use crate::components::inputs::mask::binding::BindingKind;
+use crate::components::inputs::mask::guard::{
+    UnwindAbortGuard, abort_batch, enter_mask_operation, mask_fault_epoch, mask_faulted_since,
+    mask_is_faulted,
+};
 use crate::components::inputs::mask::pump::schedule_deliver;
 use crate::components::inputs::mask::validation::{ParentValue, Validation};
 
 const MAX_SETTLE_ITERS: usize = 16;
-
-/// Returns `true` when this mask's owning scope (or an ancestor inside its boundary) is faulted.
-pub fn mask_is_faulted(validation: StoredValue<Validation>) -> bool {
-    validation
-        .try_with(|v| v.mask_scope)
-        .ok()
-        .is_some_and(is_scope_faulted)
-}
-
-/// Resets aborted batch queues, flags, and pending proposals in-place on `Validation`.
-pub fn clear_aborted_batch_fields(v: &mut Validation) {
-    v.deferred_terminals.clear();
-    v.blur_pending = false;
-    v.accepted = false;
-    v.ready.clear();
-    v.pump_deliver_ime = false;
-    v.terminal_pump_scheduled = false;
-    v.pre_edit_pump_active = false;
-    v.wave_yields = 0;
-    v.deliver_hook_gen = v.deliver_hook_gen.wrapping_add(1);
-    v.last_fault_epoch = scope_fault_epoch(v.mask_scope);
-    v.forget_user();
-    v.finish_change_flush();
-}
-
-/// Clears aborted batch queues, pending proposals, and parked resume closures (dropping any
-/// parked `PumpFlagGuard`s outside `validation`'s borrow so flags always reset cleanly).
-pub fn abort_batch(validation: StoredValue<Validation>) {
-    let dropped_resume = validation
-        .try_write(|v| {
-            let parked = std::mem::take(&mut v.payload_resume_callbacks);
-            clear_aborted_batch_fields(v);
-            parked
-        })
-        .ok();
-    drop(dropped_resume);
-    let _ = validation.try_write(clear_aborted_batch_fields);
-}
-
-/// Purges stale pre-fault queues, proposals, flags, and parked resume closures if the mask's
-/// scope (or an ancestor in its boundary) faulted since this mask last observed it.
-pub fn purge_if_fault_epoch_changed(validation: StoredValue<Validation>) {
-    let Ok((mask_scope, seen_epoch)) =
-        validation.try_with(|v| (v.mask_scope, v.last_fault_epoch))
-    else {
-        return;
-    };
-    if scope_fault_epoch(mask_scope) != seen_epoch {
-        abort_batch(validation);
-    }
-}
-
-/// Returns `false` if the mask is disposed or currently faulted; otherwise purges any stale
-/// pre-fault state if a fault occurred and was cleared since the last mask operation.
-pub fn enter_mask_operation(validation: StoredValue<Validation>) -> bool {
-    if !validation.is_alive() || mask_is_faulted(validation) {
-        return false;
-    }
-    purge_if_fault_epoch_changed(validation);
-    true
-}
-
-/// RAII guard clearing aborted Frame-1 queues if a delivery or settlement callback panics or
-/// faults its `ErrorContext` via non-unwinding `throw_ui_error()`.
-pub struct UnwindAbortGuard(StoredValue<Validation>);
-
-impl UnwindAbortGuard {
-    /// Creates an abort guard scoped to `validation`.
-    pub fn new(validation: StoredValue<Validation>) -> Self {
-        Self(validation)
-    }
-}
-
-impl Drop for UnwindAbortGuard {
-    fn drop(&mut self) {
-        if std::thread::panicking() || mask_is_faulted(self.0) {
-            abort_batch(self.0);
-        }
-    }
-}
 
 /// Syncs the surface's [`nativeview_reactive::SharedAtomBridge`] if dirty so UI-thread
 /// `SharedSignal::set` / `SharedAtom::set` writes immediately mark downstream reactive effects.
@@ -303,8 +228,9 @@ pub fn deliver_ready(
     on_validation_change: Option<Callback<MaskValidationState>>,
     on_complete: Option<Callback<String>>,
 ) {
+    let start_epoch = scope_fault_epoch(mask_scope);
     while let Ok(Some(item)) = validation.try_write(|v| {
-        if is_scope_faulted(mask_scope) {
+        if is_scope_faulted(mask_scope) || scope_fault_epoch(mask_scope) != start_epoch {
             return None;
         }
         v.ready
@@ -319,6 +245,7 @@ pub fn deliver_ready(
         if let (Some(text), Some(cb)) = (item.complete, on_complete)
             && validation.is_alive()
             && !is_scope_faulted(mask_scope)
+            && scope_fault_epoch(mask_scope) == start_epoch
         {
             let _ = cb.try_call(text);
         }
@@ -344,7 +271,8 @@ pub fn settle_before_input(
     {
         return;
     }
-    let _abort = UnwindAbortGuard::new(validation);
+    let start_epoch = mask_fault_epoch(validation);
+    let _abort = UnwindAbortGuard::new(validation, start_epoch);
     let has_terminals = validation
         .try_with(|v| !v.deferred_terminals.is_empty())
         .unwrap_or(false);
@@ -354,14 +282,14 @@ pub fn settle_before_input(
         {
             for _ in 0..MAX_SETTLE_ITERS {
                 if !validation.is_alive()
-                    || mask_is_faulted(validation)
+                    || mask_faulted_since(validation, start_epoch)
                     || ancestor_unmount_pending(validation)
                     || !settle_effects()
                 {
                     break;
                 }
             }
-            if mask_is_faulted(validation) {
+            if mask_faulted_since(validation, start_epoch) {
                 abort_batch(validation);
                 return;
             }
@@ -385,12 +313,12 @@ pub fn settle_before_input(
             if !validation.is_alive() || ancestor_unmount_pending(validation) {
                 return;
             }
-            if mask_is_faulted(validation) {
+            if mask_faulted_since(validation, start_epoch) {
                 abort_batch(validation);
                 return;
             }
             let did_effects = settle_effects();
-            if !validation.is_alive() || mask_is_faulted(validation) {
+            if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
                 abort_batch(validation);
                 return;
             }
@@ -402,7 +330,7 @@ pub fn settle_before_input(
                 .unwrap_or(false);
             if had_delivery {
                 deliver();
-                if !validation.is_alive() || mask_is_faulted(validation) {
+                if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
                     abort_batch(validation);
                     return;
                 }
@@ -414,7 +342,7 @@ pub fn settle_before_input(
     };
     settle_fixpoint();
     while validation.is_alive()
-        && !mask_is_faulted(validation)
+        && !mask_faulted_since(validation, start_epoch)
         && !ancestor_unmount_pending(validation)
     {
         let next = validation
@@ -425,7 +353,7 @@ pub fn settle_before_input(
             break;
         };
         (term.action)();
-        if !validation.is_alive() || mask_is_faulted(validation) {
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
             abort_batch(validation);
             return;
         }
@@ -521,43 +449,46 @@ pub fn run_replay(
     }
 }
 
-/// Returns `true` when an out-of-flush `Memo`-backed parent equals `last_reconciled_parent`
-/// (true early cutoff after transient mid-batch `A -> B -> A` probes).
-pub fn is_unchanged_memo_parent(
+/// Returns `true` when an out-of-flush `Memo`/`Static` parent equals `last_reconciled_parent`
+/// (true early cutoff after transient mid-batch `A -> B -> A` probes or inactive `raw_value(None)`).
+pub fn is_unchanged_no_refusal_parent(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
-    active_is_memo: bool,
+    active_kind: BindingKind,
 ) -> bool {
-    active_is_memo
+    active_kind.no_same_value_refusal()
         && validation
             .try_with(|v| !v.in_edit_flush && v.last_reconciled_parent.as_ref() == Some(parent))
             .unwrap_or(false)
 }
 
 /// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` matches the parent (and active
-/// direct write version for non-`Memo` bindings) already settled eagerly before a same-batch edit,
-/// OR returns `true` on an unchanged out-of-flush `Memo` parent.
+/// binding kind/version) already settled eagerly before a same-batch edit, OR returns `true` on
+/// an unchanged out-of-flush `Memo`/`Static` parent.
 pub fn skip_already_reconciled(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
-    active_is_memo: bool,
-    active_direct_ver: u64,
+    active_kind: BindingKind,
 ) -> bool {
     validation
         .try_write(|v| {
-            if let Some((dc, settled_ver, settled_parent)) = v.pre_blur_settled.take()
+            if let Some((dc, settled_kind, settled_parent)) = v.pre_blur_settled.take()
                 && &settled_parent == parent
-                && (active_is_memo
-                    || if settled_ver != 0 && active_direct_ver != 0 {
-                        settled_ver == active_direct_ver
-                    } else {
-                        v.reconcile_effect
-                            .is_some_and(|e| effect_dirty_count(e) == dc)
-                    })
+                && match (settled_kind, active_kind) {
+                    (BindingKind::NoSameValueRefusal, BindingKind::NoSameValueRefusal) => true,
+                    (BindingKind::Direct(sv), BindingKind::Direct(cv)) if sv != 0 && cv != 0 => {
+                        sv == cv
+                    }
+                    _ => v
+                        .reconcile_effect
+                        .is_some_and(|e| effect_dirty_count(e) == dc),
+                }
             {
                 return true;
             }
-            active_is_memo && !v.in_edit_flush && v.last_reconciled_parent.as_ref() == Some(parent)
+            active_kind.no_same_value_refusal()
+                && !v.in_edit_flush
+                && v.last_reconciled_parent.as_ref() == Some(parent)
         })
         .unwrap_or(false)
 }
@@ -585,7 +516,7 @@ pub fn finish_mask_composition(
     pending: StoredValue<bool>,
     emit_result: impl FnOnce(MaskValidationState, MaskEditResult, &str, bool),
 ) {
-    if !enter_mask_operation(validation)
+    if enter_mask_operation(validation).is_none()
         || mask_handle.with_untracked(InputMaskState::is_composing) != Some(true)
     {
         return;

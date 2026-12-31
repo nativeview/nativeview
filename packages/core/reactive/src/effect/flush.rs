@@ -319,11 +319,24 @@ fn drop_post_mount_hook(
     hook: Box<dyn FnOnce()>,
     report_on_panic: bool,
 ) {
+    let epoch_before = if report_on_panic {
+        rt.core.borrow().scopes.fault_epoch(owner_scope)
+    } else {
+        0
+    };
     let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
     if let Err(captured) = catch_boundary_panic(move || drop(hook))
         && report_on_panic
     {
-        report_error_in_scope(rt, owner_scope, captured);
+        let still_reportable = {
+            let core = rt.core.borrow();
+            core.scopes.is_alive(owner_scope)
+                && !core.scopes.is_faulted(owner_scope)
+                && core.scopes.fault_epoch(owner_scope) == epoch_before
+        };
+        if still_reportable {
+            report_error_in_scope(rt, owner_scope, captured);
+        }
     }
 }
 

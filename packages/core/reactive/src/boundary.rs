@@ -280,15 +280,20 @@ impl ErrorContext {
     /// child component faulting in the same reactive flush), the first error is preserved without
     /// triggering a redundant notification.
     pub fn record_error(&self, error: CapturedError) {
-        let notify = {
+        let (boundary_scope, notify) = {
             let mut g = self.inner.borrow_mut();
             let first = !g.tripped;
             if g.pending_error.is_none() {
                 g.pending_error = Some(error);
             }
             g.tripped = true;
-            first.then_some(g.trigger)
+            (g.boundary_scope, first.then_some(g.trigger))
         };
+        let _ = try_with_runtime(|rt| {
+            if let Ok(mut core) = rt.core.try_borrow_mut() {
+                core.bump_scope_fault_epoch(boundary_scope);
+            }
+        });
         if let Some(trigger) = notify {
             trigger.notify();
         }

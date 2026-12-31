@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use nativeview_reactive::{
     create_child_scope, create_effect, dispose_scope, flush, in_scope, is_scope_alive,
-    on_post_mount, provide_context_in_scope, register_drain_hook, spawn, throw_ui_error, Callback,
-    CopyProp, ErrorContext, FieldSignal, FlushMode, LocalSignal, Memo, ReactiveError,
-    ReactiveRuntime, ReadSignal, ScopeId, Signal, StoredValue, Trigger, MAX_FLUSH_ROUNDS,
+    on_post_mount, provide_context_in_scope, register_drain_hook, scope_fault_epoch, spawn,
+    throw_ui_error, ui_error, Callback, CapturedError, CopyProp, ErrorContext, FieldSignal,
+    FlushMode, LocalSignal, Memo, ReactiveError, ReactiveRuntime, ReadSignal, ScopeId, Signal,
+    StoredValue, Trigger, MAX_FLUSH_ROUNDS,
 };
 
 #[test]
@@ -483,5 +484,160 @@ fn f4_drop_post_mount_hook_does_not_escalate_or_pollute_unhandled_error() {
             rt.take_unhandled_error().is_none(),
             "F4-C: MAX_FLUSH_ROUNDS drop of already-faulted hook must not pollute unhandled_error"
         );
+    }
+}
+
+#[test]
+fn p2_3_error_context_record_error_bumps_boundary_fault_epoch() {
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    rt.run(|| {
+        let bscope = create_child_scope(ScopeId::ROOT).expect("bscope");
+        let ctx = ErrorContext::new_in_scope(bscope);
+        provide_context_in_scope(bscope, ctx.clone());
+        let child = create_child_scope(bscope).expect("child");
+        let e0_bscope = scope_fault_epoch(bscope);
+        let e0_child = scope_fault_epoch(child);
+        ctx.record_error(CapturedError::from_error(ui_error("direct-record")));
+        assert_ne!(
+            scope_fault_epoch(bscope),
+            e0_bscope,
+            "P2-3: ErrorContext::record_error must bump boundary_scope.fault_epoch"
+        );
+        assert_ne!(
+            scope_fault_epoch(child),
+            e0_child,
+            "P2-3: ErrorContext::record_error must advance scope_fault_epoch for descendants"
+        );
+        let e1 = scope_fault_epoch(child);
+        ctx.clear_errors();
+        assert_eq!(
+            scope_fault_epoch(child),
+            e1,
+            "P2-3: scope_fault_epoch must remain advanced after clear_errors()"
+        );
+    });
+}
+
+#[test]
+fn p2_1_drop_post_mount_hook_rechecks_alive_and_faulted_after_drop_panics() {
+    struct ActionPanicDrop(Option<Box<dyn FnOnce()>>);
+    impl Drop for ActionPanicDrop {
+        fn drop(&mut self) {
+            if let Some(f) = self.0.take() {
+                f();
+            }
+            panic!("drop-secondary");
+        }
+    }
+
+    fn push_chain(root: ScopeId, remaining: usize, leaf: Box<dyn FnOnce()>) {
+        in_scope(root, || {
+            on_post_mount(move || {
+                if remaining > 0 {
+                    push_chain(root, remaining - 1, leaf);
+                } else {
+                    leaf();
+                }
+            });
+        });
+    }
+
+    // Case A: At MAX_FLUSH_ROUNDS, live unfaulted child hook's Drop disposes child then panics.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        rt.run(|| {
+            let child = create_child_scope(ScopeId::ROOT).expect("child");
+            push_chain(
+                ScopeId::ROOT,
+                MAX_FLUSH_ROUNDS - 1,
+                Box::new(move || {
+                    in_scope(child, || {
+                        let g = ActionPanicDrop(Some(Box::new(move || dispose_scope(child))));
+                        on_post_mount(move || {
+                            let _ = &g;
+                        });
+                    });
+                }),
+            );
+        });
+        let res = rt.run(flush);
+        assert!(res.cycle_detected);
+        assert!(
+            rt.take_unhandled_error().is_none(),
+            "P2-1A: hook Drop disposing its owner before panicking must not pollute unhandled_error"
+        );
+    }
+
+    // Case B: At MAX_FLUSH_ROUNDS, child hook's Drop faults child + consumes inner_ctx then panics.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let outer_ctx = rt.run(|| {
+            let outer_scope = create_child_scope(ScopeId::ROOT).expect("outer");
+            let outer_ctx = ErrorContext::new_in_scope(outer_scope);
+            provide_context_in_scope(outer_scope, outer_ctx.clone());
+            let inner_scope = create_child_scope(outer_scope).expect("inner");
+            let inner_ctx = ErrorContext::new_in_scope(inner_scope);
+            provide_context_in_scope(inner_scope, inner_ctx.clone());
+            let child = create_child_scope(inner_scope).expect("child");
+            push_chain(
+                ScopeId::ROOT,
+                MAX_FLUSH_ROUNDS - 1,
+                Box::new(move || {
+                    in_scope(child, || {
+                        let g = ActionPanicDrop(Some(Box::new(move || {
+                            throw_ui_error("primary");
+                            let _ = inner_ctx.take_pending_error();
+                        })));
+                        on_post_mount(move || {
+                            let _ = &g;
+                        });
+                    });
+                }),
+            );
+            outer_ctx
+        });
+        let res = rt.run(flush);
+        assert!(res.cycle_detected);
+        assert!(
+            !outer_ctx.is_tripped_untracked(),
+            "P2-1B: hook Drop faulting child + consuming inner_ctx before panicking must not trip outer_ctx"
+        );
+        assert!(rt.take_unhandled_error().is_none());
+    }
+
+    // Case C: Own-boundary (`inner_scope`) hook Drop faults inner_scope + consumes inner_ctx then panics.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let outer_ctx = rt.run(|| {
+            let outer_scope = create_child_scope(ScopeId::ROOT).expect("outer");
+            let outer_ctx = ErrorContext::new_in_scope(outer_scope);
+            provide_context_in_scope(outer_scope, outer_ctx.clone());
+            let inner_scope = create_child_scope(outer_scope).expect("inner");
+            let inner_ctx = ErrorContext::new_in_scope(inner_scope);
+            provide_context_in_scope(inner_scope, inner_ctx.clone());
+            push_chain(
+                ScopeId::ROOT,
+                MAX_FLUSH_ROUNDS - 1,
+                Box::new(move || {
+                    in_scope(inner_scope, || {
+                        let g = ActionPanicDrop(Some(Box::new(move || {
+                            throw_ui_error("own-primary");
+                            let _ = inner_ctx.take_pending_error();
+                        })));
+                        on_post_mount(move || {
+                            let _ = &g;
+                        });
+                    });
+                }),
+            );
+            outer_ctx
+        });
+        let res = rt.run(flush);
+        assert!(res.cycle_detected);
+        assert!(
+            !outer_ctx.is_tripped_untracked(),
+            "P2-1C: own-boundary hook Drop faulting + consuming inner_ctx before panicking must not trip outer_ctx"
+        );
+        assert!(rt.take_unhandled_error().is_none());
     }
 }

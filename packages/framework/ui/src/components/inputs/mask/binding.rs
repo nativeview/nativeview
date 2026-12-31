@@ -14,6 +14,29 @@ use crate::components::inputs::mask::validation::ParentValue;
 /// Optional zero-alloc version reader for shared-handle controlled bindings.
 pub type SharedVersionFn = Box<dyn Fn() -> u64>;
 
+/// Classification of the active controlled prop (`raw_value` or `value`) for distinguishing
+/// explicit same-value refusals from incidental wakes (e.g. inactive `raw_value.set(None)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BindingKind {
+    /// Direct reactive handle (`Signal<FlatStr>`, `LocalSignal`, `ReadSignal` over signal,
+    /// `SharedSignal`, `SharedSignalHandle`, `SharedAtomHandle`) with an authoritative monotonic
+    /// write version (`!= 0` while live).
+    Direct(u64),
+    /// `Memo` or `Static` prop: can never produce an explicit same-value refusal (immutable or
+    /// equal-output deduplicated).
+    NoSameValueRefusal,
+    /// Fallback closure/other prop whose writes can only be observed via `reconcile_effect`'s
+    /// `dirty_count`.
+    Closure,
+}
+
+impl BindingKind {
+    /// Returns `true` when this binding (`Memo` or `Static`) can never emit a same-value refusal.
+    pub fn no_same_value_refusal(self) -> bool {
+        matches!(self, Self::NoSameValueRefusal)
+    }
+}
+
 // The standard optional-text conversion erases both shared handles and
 // field projections into Derived. Preserve direct writes at the prop boundary.
 #[doc(hidden)]
@@ -39,16 +62,16 @@ impl MaskBinding {
     }
 }
 
-/// Mounted controlled prop pair holding both `raw_value` and `value`, their `Memo` flags, and
+/// Mounted controlled prop pair holding both `raw_value` and `value`, their refusal kinds, and
 /// optional shared-handle version probes so direct-write checks stay O(1) and independent of
 /// `reconcile_effect.deps`.
 pub struct MountedBindings {
     raw_prop: OptTextProp,
     raw_gen: Option<SharedVersionFn>,
-    raw_is_memo: bool,
+    raw_no_refusal: bool,
     val_prop: OptTextProp,
     val_gen: Option<SharedVersionFn>,
-    val_is_memo: bool,
+    val_no_refusal: bool,
 }
 
 impl MountedBindings {
@@ -56,26 +79,53 @@ impl MountedBindings {
     pub fn mount(raw_value: MaskBinding, value: MaskBinding) -> Self {
         let (raw_prop, raw_gen) = raw_value.mount();
         let (val_prop, val_gen) = value.mount();
-        let raw_is_memo = is_memo_prop(&raw_prop);
-        let val_is_memo = is_memo_prop(&val_prop);
+        let raw_no_refusal = raw_gen.is_none() && is_no_same_value_refusal_prop(&raw_prop);
+        let val_no_refusal = val_gen.is_none() && is_no_same_value_refusal_prop(&val_prop);
         Self {
             raw_prop,
             raw_gen,
-            raw_is_memo,
+            raw_no_refusal,
             val_prop,
             val_gen,
-            val_is_memo,
+            val_no_refusal,
         }
     }
 
-    /// Reads the active controlled parent value and whether that binding is `Memo`-backed.
-    pub fn read_parent(&self) -> (Option<ParentValue>, bool) {
-        read_parent_value(
-            &self.raw_prop,
-            &self.val_prop,
-            self.raw_is_memo,
-            self.val_is_memo,
-        )
+    /// Reads the active controlled parent value and its [`BindingKind`].
+    pub fn read_parent(&self) -> (Option<ParentValue>, BindingKind) {
+        let mut active_kind = BindingKind::Closure;
+        let parent = self.raw_prop.with_str(|raw| match raw {
+            Some(text) => {
+                active_kind = prop_binding_kind(&self.raw_prop, self.raw_gen.as_ref());
+                Some(ParentValue {
+                    text: text.to_owned(),
+                    is_raw: true,
+                })
+            }
+            None => self.val_prop.with_str(|formatted| match formatted {
+                Some(text) => {
+                    active_kind = prop_binding_kind(&self.val_prop, self.val_gen.as_ref());
+                    Some(ParentValue {
+                        text: text.to_owned(),
+                        is_raw: false,
+                    })
+                }
+                None => {
+                    let has_raw = !matches!(self.raw_prop, OptTextProp::Static(None));
+                    let has_val = !matches!(self.val_prop, OptTextProp::Static(None));
+                    active_kind = if (has_raw || has_val)
+                        && (!has_raw || self.raw_no_refusal)
+                        && (!has_val || self.val_no_refusal)
+                    {
+                        BindingKind::NoSameValueRefusal
+                    } else {
+                        BindingKind::Closure
+                    };
+                    None
+                }
+            }),
+        });
+        (parent, active_kind)
     }
 
     /// Returns `(raw_version, value_version)` directly from both props untracked and without
@@ -88,14 +138,38 @@ impl MountedBindings {
             )
         })
     }
+}
 
-    /// Returns the untracked direct write version of the binding currently represented by `parent`.
-    pub fn active_direct_version(&self, parent: Option<&ParentValue>) -> u64 {
-        let Some(p) = parent else {
-            return 0;
-        };
-        let (raw_ver, val_ver) = self.direct_versions();
-        if p.is_raw { raw_ver } else { val_ver }
+/// Classifies `prop` untracked into `Direct(version)`, `NoSameValueRefusal` (`Memo`/`Static`), or
+/// `Closure`.
+pub fn prop_binding_kind(prop: &OptTextProp, shared_gen: Option<&SharedVersionFn>) -> BindingKind {
+    if let Some(read_gen) = shared_gen {
+        return BindingKind::Direct(untrack(read_gen));
+    }
+    untrack(|| match prop {
+        OptTextProp::Static(_)
+        | OptTextProp::MemoString(_)
+        | OptTextProp::MemoOptString(_)
+        | OptTextProp::MemoCow(_)
+        | OptTextProp::MemoOptCow(_)
+        | OptTextProp::MemoStaticStr(_)
+        | OptTextProp::MemoOptStaticStr(_) => BindingKind::NoSameValueRefusal,
+        OptTextProp::SignalFlat(s) => BindingKind::Direct(s.version()),
+        OptTextProp::SignalString(s) => signal_binding_kind(s.is_memo(), s.direct_version()),
+        OptTextProp::SignalOptString(s) => signal_binding_kind(s.is_memo(), s.direct_version()),
+        OptTextProp::SignalCow(s) => signal_binding_kind(s.is_memo(), s.direct_version()),
+        OptTextProp::SignalOptCow(s) => signal_binding_kind(s.is_memo(), s.direct_version()),
+        OptTextProp::SignalStaticStr(s) => signal_binding_kind(s.is_memo(), s.direct_version()),
+        OptTextProp::SignalOptStaticStr(s) => signal_binding_kind(s.is_memo(), s.direct_version()),
+        OptTextProp::Derived(_) => BindingKind::Closure,
+    })
+}
+
+fn signal_binding_kind(is_memo: bool, ver: u64) -> BindingKind {
+    if is_memo {
+        BindingKind::NoSameValueRefusal
+    } else {
+        BindingKind::Direct(ver)
     }
 }
 
@@ -103,64 +177,18 @@ impl MountedBindings {
 /// without depending on whether `reconcile_effect` has already subscribed to it. Returns `0` for
 /// static or `Memo`-backed props.
 pub fn direct_prop_version(prop: &OptTextProp, shared_gen: Option<&SharedVersionFn>) -> u64 {
-    if let Some(read_gen) = shared_gen {
-        return untrack(read_gen);
-    }
-    match prop {
-        OptTextProp::SignalFlat(s) => s.version(),
-        OptTextProp::SignalString(s) => s.direct_version(),
-        OptTextProp::SignalOptString(s) => s.direct_version(),
-        OptTextProp::SignalCow(s) => s.direct_version(),
-        OptTextProp::SignalOptCow(s) => s.direct_version(),
-        OptTextProp::SignalStaticStr(s) => s.direct_version(),
-        OptTextProp::SignalOptStaticStr(s) => s.direct_version(),
-        _ => 0,
+    match prop_binding_kind(prop, shared_gen) {
+        BindingKind::Direct(v) => v,
+        BindingKind::NoSameValueRefusal | BindingKind::Closure => 0,
     }
 }
 
-/// Reads the active controlled parent value (`raw_value` takes priority over `value`) along with
-/// whether that active binding is `Memo`-backed. When both bindings evaluate to `None`, reports
-/// `true` iff at least one binding is present and every bound prop is `Memo`-backed.
-pub fn read_parent_value(
-    raw_value: &OptTextProp,
-    value: &OptTextProp,
-    raw_is_memo: bool,
-    val_is_memo: bool,
-) -> (Option<ParentValue>, bool) {
-    let mut active_is_memo = false;
-    let parent = raw_value.with_str(|raw| match raw {
-        Some(text) => {
-            active_is_memo = raw_is_memo;
-            Some(ParentValue {
-                text: text.to_owned(),
-                is_raw: true,
-            })
-        }
-        None => value.with_str(|formatted| match formatted {
-            Some(text) => {
-                active_is_memo = val_is_memo;
-                Some(ParentValue {
-                    text: text.to_owned(),
-                    is_raw: false,
-                })
-            }
-            None => {
-                let has_raw = !matches!(raw_value, OptTextProp::Static(None));
-                let has_val = !matches!(value, OptTextProp::Static(None));
-                active_is_memo =
-                    (has_raw || has_val) && (!has_raw || raw_is_memo) && (!has_val || val_is_memo);
-                None
-            }
-        }),
-    });
-    (parent, active_is_memo)
-}
-
-/// Returns `true` when `prop` is backed by a [`Memo`] (directly or via [`ReadSignal`]) whose
-/// equal outputs are deduplicated across unrelated upstream mutations.
-pub fn is_memo_prop(prop: &OptTextProp) -> bool {
+/// Returns `true` when `prop` is `Static` or backed by a [`Memo`] (directly or via
+/// [`ReadSignal`]) and therefore can never emit an explicit same-value refusal.
+pub fn is_no_same_value_refusal_prop(prop: &OptTextProp) -> bool {
     match prop {
-        OptTextProp::MemoString(_)
+        OptTextProp::Static(_)
+        | OptTextProp::MemoString(_)
         | OptTextProp::MemoOptString(_)
         | OptTextProp::MemoCow(_)
         | OptTextProp::MemoOptCow(_)

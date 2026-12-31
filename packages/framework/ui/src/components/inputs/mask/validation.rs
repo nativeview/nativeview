@@ -7,9 +7,23 @@ use nativeview_abi::xxh64;
 use nativeview_primitives::input_mask::{InputMaskState, MaskPattern, MaskValidationState};
 use nativeview_reactive::{EffectId, ScopeId, SharedAtomBridge, Trigger, scope_fault_epoch};
 
+use crate::components::inputs::mask::binding::BindingKind;
 use crate::components::inputs::mask::replay::Replay;
 
 const MAX_OUTSTANDING: usize = 16;
+
+fn same_parent_unchanged(
+    ref_dc: u64,
+    ref_kind: BindingKind,
+    cur_dc: u64,
+    cur_kind: BindingKind,
+) -> bool {
+    match (ref_kind, cur_kind) {
+        (BindingKind::NoSameValueRefusal, BindingKind::NoSameValueRefusal) => true,
+        (BindingKind::Direct(rv), BindingKind::Direct(cv)) if rv != 0 && cv != 0 => cv == rv,
+        _ => cur_dc <= ref_dc,
+    }
+}
 
 /// Pre-sanitized value currently held by the active controlled prop (`raw_value` or `value`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +49,8 @@ pub struct PendingProposal {
 /// Validation transition captured at a specific `edit_epoch` so pre-change terminals only flush
 /// transitions captured before them.
 pub struct ReadyTransition {
+    /// `last_reported` value prior to capturing this transition, restored if aborted undelivered.
+    pub prev_reported: Option<MaskValidationState>,
     /// Captured validation state.
     pub status: MaskValidationState,
     /// Optional formatted completion string when `on_complete` is bound.
@@ -86,9 +102,9 @@ pub struct Validation {
     pub reconcile_effect: Option<EffectId>,
     /// Reactive pattern synchronization effect.
     pub pattern_effect: Option<EffectId>,
-    /// Dirty count, active direct prop version, and parent snapshot already settled eagerly before
+    /// Dirty count, active binding kind, and parent snapshot already settled eagerly before
     /// a same-batch edit.
-    pub pre_blur_settled: Option<(u64, u64, Option<ParentValue>)>,
+    pub pre_blur_settled: Option<(u64, BindingKind, Option<ParentValue>)>,
     /// Dirty count of `pattern_effect` already settled eagerly before a same-batch edit.
     pub pre_blur_pattern_settled: Option<u64>,
     /// Last validation state already delivered to callbacks, or `None` after an
@@ -115,10 +131,9 @@ pub struct Validation {
     /// Parent value already accepted during the active `in_edit_flush`, preventing a subsequent
     /// refused replay or second edit in the same flush from misclassifying Wave 1 as a refusal.
     accepted_parent: Option<ParentValue>,
-    /// Unchanged parent text, baseline `(dirty_count, active_direct_version)`, and whether an
-    /// explicit refusal already happened synchronously during the callback, scoping Wave-1
-    /// refusals cleanly even when a newly active `value` binding was not yet in `reconcile_effect.deps`.
-    refused_parent: Option<(ParentValue, u64, u64, bool)>,
+    /// Unchanged parent text, baseline `(dirty_count, active_binding_kind)`, and whether an
+    /// explicit refusal already happened synchronously during the callback.
+    refused_parent: Option<(ParentValue, u64, BindingKind, bool)>,
     /// True when the displayed value came from an accepted user edit.
     pub user_owned: bool,
     /// One-shot replay of the original host edit after a pattern switch.
@@ -131,6 +146,8 @@ pub struct Validation {
     pub deferred_terminals: VecDeque<DeferredTerminal>,
     /// True while a post-mount terminal pump hook is scheduled.
     pub terminal_pump_scheduled: bool,
+    /// Monotonic generation token invalidating aborted/superseded terminal pump hooks.
+    pub terminal_pump_gen: u64,
     /// True if a queued terminal arrived while an IME-held write needed Round-1 delivery.
     pub pump_deliver_ime: bool,
     /// True while `pump_pre_edit_and_deliver` is yielding across post-mount rounds so
@@ -142,8 +159,9 @@ pub struct Validation {
     pub change_flush_gen: u64,
     /// Monotonic generation token identifying the active guarded `Deliver` post-mount hook.
     pub deliver_hook_gen: u64,
-    /// Last observed `scope_fault_epoch(mask_scope)`, used to purge stale pre-fault queues,
-    /// proposals, and parked resume closures immediately upon post-recovery re-entry.
+    /// True after a batch aborted while the editor may have diverged from `last_reported`.
+    pub aborted_undelivered: bool,
+    /// Last observed `scope_fault_epoch(mask_scope)`, used to purge stale pre-fault state.
     pub last_fault_epoch: u64,
     /// Number of consecutive non-causal wave-only yields spent in the active terminal pump cycle.
     pub wave_yields: u8,
@@ -185,11 +203,13 @@ impl Validation {
             blur_pending: false,
             deferred_terminals: VecDeque::new(),
             terminal_pump_scheduled: false,
+            terminal_pump_gen: 0,
             pump_deliver_ime: false,
             pre_edit_pump_active: false,
             pre_edit_pump_gen: 0,
             change_flush_gen: 0,
             deliver_hook_gen: 0,
+            aborted_undelivered: false,
             last_fault_epoch: scope_fault_epoch(mask_scope),
             wave_yields: 0,
             payload_resume_trigger: None,
@@ -297,6 +317,7 @@ impl Validation {
         if epoch != self.last_internal_epoch {
             self.forget_user();
             self.last_reported = Some(state.validation());
+            self.aborted_undelivered = false;
             self.last_internal_epoch = epoch;
         }
     }
@@ -313,9 +334,7 @@ impl Validation {
     }
 
     /// Records acceptance or pending-proposal state right after an edit reconciles with the parent,
-    /// classifying refusal from the pre-sanitized parent value and scoping explicit reassertions
-    /// (`parent_reasserted`) by `current_dirty_count`. `Memo`-backed bindings never record
-    /// `refused_parent` because equal-output upstream mutations cannot explicitly reassert refusal.
+    /// classifying refusal from the pre-sanitized parent value and `active_kind`.
     #[allow(clippy::too_many_arguments)]
     pub fn on_edit_reconciled(
         &mut self,
@@ -326,11 +345,14 @@ impl Validation {
         prev_parent: Option<&ParentValue>,
         next_parent: Option<&ParentValue>,
         parent_reasserted: bool,
-        active_is_memo: bool,
+        active_kind: BindingKind,
         current_dirty_count: u64,
-        current_direct_ver: u64,
     ) {
-        if !self.in_edit_flush && self.pending_edits.is_empty() && !self.accepted {
+        if !self.in_edit_flush
+            && self.pending_edits.is_empty()
+            && !self.accepted
+            && !self.aborted_undelivered
+        {
             self.last_reported = Some(prev_val);
         }
         self.in_edit_flush = true;
@@ -344,24 +366,15 @@ impl Validation {
                 if self.accepted_parent.is_none()
                     && let Some(parent) = next_parent
                 {
-                    self.refused_parent = Some((
-                        parent.clone(),
-                        current_dirty_count,
-                        current_direct_ver,
-                        true,
-                    ));
+                    self.refused_parent =
+                        Some((parent.clone(), current_dirty_count, active_kind, true));
                 }
             } else {
-                if !active_is_memo
-                    && self.accepted_parent.is_none()
+                if self.accepted_parent.is_none()
                     && let Some(parent) = next_parent
                 {
-                    self.refused_parent = Some((
-                        parent.clone(),
-                        current_dirty_count,
-                        current_direct_ver,
-                        false,
-                    ));
+                    self.refused_parent =
+                        Some((parent.clone(), current_dirty_count, active_kind, false));
                 }
                 self.propose(res_raw.to_owned(), res_formatted.to_owned(), pattern.clone());
             }
@@ -387,6 +400,7 @@ impl Validation {
         } else {
             if !self.user_owned {
                 self.last_reported = Some(state.validation());
+                self.aborted_undelivered = false;
             }
             false
         }
@@ -420,23 +434,16 @@ impl Validation {
         raw: &str,
         parent: Option<&ParentValue>,
         current_dirty_count: u64,
-        current_direct_ver: u64,
+        active_kind: BindingKind,
     ) -> Answer {
         if self.in_edit_flush {
-            if let Some((ref refused, ref_dc, ref_ver, immediate)) = self.refused_parent
+            if let Some((ref refused, ref_dc, ref_kind, immediate)) = self.refused_parent
                 && parent == Some(refused)
+                && (immediate
+                    || !same_parent_unchanged(ref_dc, ref_kind, current_dirty_count, active_kind))
             {
-                let written = if immediate {
-                    true
-                } else if ref_ver != 0 && current_direct_ver != 0 {
-                    current_direct_ver != ref_ver
-                } else {
-                    current_dirty_count > ref_dc
-                };
-                if written {
-                    self.forget_user();
-                    return Answer::Miss;
-                }
+                self.forget_user();
+                return Answer::Miss;
             }
             let echoed_prior_accept = self.accepted_parent.is_some()
                 && self.accepted_parent.as_ref() == parent
@@ -553,21 +560,15 @@ impl Validation {
         state: &InputMaskState,
         parent: Option<&ParentValue>,
         current_dirty_count: u64,
-        current_direct_ver: u64,
+        active_kind: BindingKind,
     ) -> (bool, bool) {
         if self.in_edit_flush
-            && let Some((ref refused, ref_dc, ref_ver, immediate)) = self.refused_parent
+            && let Some((ref refused, ref_dc, ref_kind, immediate)) = self.refused_parent
             && parent == Some(refused)
             && !immediate
+            && same_parent_unchanged(ref_dc, ref_kind, current_dirty_count, active_kind)
         {
-            let unchanged = if ref_ver != 0 && current_direct_ver != 0 {
-                current_direct_ver == ref_ver
-            } else {
-                current_dirty_count <= ref_dc
-            };
-            if unchanged {
-                return (false, false);
-            }
+            return (false, false);
         }
         let pre = self
             .pre_sanitized_raw(state.pattern(), parent)
@@ -577,7 +578,7 @@ impl Validation {
             state.raw(),
             parent,
             current_dirty_count,
-            current_direct_ver,
+            active_kind,
         ) {
             Answer::Match => {
                 self.accepted = true;
@@ -611,6 +612,7 @@ impl Validation {
             }
             Answer::Miss if !self.in_edit_flush && !self.accepted => {
                 self.last_reported = Some(state.validation());
+                self.aborted_undelivered = false;
                 (false, false)
             }
             Answer::Miss => (false, false),
@@ -622,11 +624,14 @@ impl Validation {
         if !std::mem::take(&mut self.accepted) {
             return;
         }
+        self.aborted_undelivered = false;
         let current = state.validation();
         if self.last_reported != Some(current) {
+            let prev_reported = self.last_reported;
             self.last_reported = Some(current);
             let text = (complete && current.is_complete()).then(|| state.formatted().to_owned());
             self.ready.push_back(ReadyTransition {
+                prev_reported,
                 status: current,
                 complete: text,
                 epoch: self.edit_epoch,
