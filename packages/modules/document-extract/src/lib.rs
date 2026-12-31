@@ -19,9 +19,9 @@
 //! # Platforms & Features
 //!
 //! - **Default (pure Rust, all targets including `wasm32`)**: plain text, Markdown, HTML, RTF,
-//!   DOCX (bounded ZIP + XML), and embedded-text PDFs.
+//!   DOCX (bounded ZIP + XML), and embedded-text PDFs (single reader shared across all platforms).
 //! - **Feature `native` (macOS 10.15+ / iOS 13.0+)**: adds `NativeDocumentOcr` backed by Apple
-//!   `PDFKit` and `Vision` (`VNRecognizeTextRequest`) for scanned PDFs and raster images. Leave
+//!   `Vision` (`VNRecognizeTextRequest`) for scanned/unreadable PDF pages and raster images. Leave
 //!   disabled on `wasm32` and hot-reloadable app dylibs.
 //! - **Custom & headless OCR**: implement [`DocumentOcrBackend`] or use [`MemoryOcrBackend`] and
 //!   [`NoopOcrBackend`] with [`extract_bytes_with_ocr`].
@@ -239,24 +239,47 @@ fn extract_pdf_with_fallback(
     used_ocr: &mut bool,
     warnings: &mut Vec<String>,
 ) -> Result<String, ExtractError> {
-    if ocr.is_available() {
-        match ocr.extract_pdf(bytes, opts) {
-            Ok(res) => {
-                *page_count = res.page_count;
-                *used_ocr = res.used_ocr;
-                warnings.extend(res.warnings);
-                return Ok(text::normalize_whitespace(&res.text));
+    // Always extract embedded PDF text with the single cross-platform Rust reader first.
+    let mut doc = pdf::extract_pdf_pages(bytes, warnings)?;
+    *page_count = doc.page_count;
+
+    let ocr_targets: Vec<u32> = doc
+        .pages
+        .iter()
+        .filter(|p| p.needs_ocr())
+        .map(|p| p.page_index)
+        .collect();
+
+    if !ocr_targets.is_empty() && opts.enable_ocr && ocr.is_available() {
+        match ocr.ocr_pdf_pages(bytes, &ocr_targets, opts) {
+            Ok(recognized) => {
+                for (page_idx, ocr_text) in recognized {
+                    let trimmed = ocr_text.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let ocr_non_ws = trimmed.chars().filter(|c| !c.is_whitespace()).count();
+                    if let Some(page) = doc.pages.iter_mut().find(|p| p.page_index == page_idx)
+                        && (page.unmapped_unreliable || ocr_non_ws > page.non_ws_chars)
+                    {
+                        page.text = trimmed.to_owned();
+                        page.non_ws_chars = ocr_non_ws;
+                        page.unmapped_unreliable = false;
+                        // Resolved via raster OCR: clear unmapped glyph counts on this page.
+                        page.stats.unmapped_glyphs = 0;
+                        *used_ocr = true;
+                    }
+                }
             }
             Err(ExtractError::UnsupportedFormat(_)) => {
-                // Fall back to pure-Rust embedded PDF text extraction below.
+                // Backend does not support PDF OCR; proceed with pure-Rust result.
             }
             Err(err) => return Err(err),
         }
     }
 
-    let pure = pdf::extract_pdf_pure_rust(bytes, warnings)?;
-    *page_count = pure.page_count;
-    if pure.text.is_empty() {
+    let text = pdf::finalize_pdf_pages(&doc.pages, warnings)?;
+    if text.is_empty() {
         if opts.enable_ocr && !ocr.is_available() {
             warnings.push(
                 "PDF has no extractable embedded text and no native OCR backend is available"
@@ -268,7 +291,7 @@ fn extract_pdf_with_fallback(
             );
         }
     }
-    Ok(pure.text)
+    Ok(text)
 }
 
 #[cfg(doctest)]

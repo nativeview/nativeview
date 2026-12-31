@@ -333,7 +333,7 @@ pub mod prelude {
         AnyView, ChildrenFn, IntoAnyView, IntoChildrenFn, LazyChildren, StaticWitness, View,
         WithStatic,
     };
-    pub use crate::{define_split_view, lazy_split_view};
+    pub use crate::{define_split_fn, define_split_view, lazy_split_view};
     pub use nativeview_reactive::with_component_mount;
     pub use nativeview_tables::tables::{AriaRole, MaintainVisibleContentPosition};
 }

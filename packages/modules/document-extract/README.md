@@ -31,9 +31,9 @@ fn main() -> Result<(), ExtractError> {
 # Platforms & Features
 
 - **Default (pure Rust, all targets including `wasm32`)**: plain text, Markdown, HTML, RTF,
-  DOCX (bounded ZIP + XML), and embedded-text PDFs.
+  DOCX (bounded ZIP + XML), and embedded-text PDFs (single reader shared across all platforms).
 - **Feature `native` (macOS 10.15+ / iOS 13.0+)**: adds `NativeDocumentOcr` backed by Apple
-  `PDFKit` and `Vision` (`VNRecognizeTextRequest`) for scanned PDFs and raster images. Leave
+  `Vision` (`VNRecognizeTextRequest`) for scanned/unreadable PDF pages and raster images. Leave
   disabled on `wasm32` and hot-reloadable app dylibs.
 - **Custom & headless OCR**: implement [`DocumentOcrBackend`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=DocumentOcrBackend) or use [`MemoryOcrBackend`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=MemoryOcrBackend) and
   [`NoopOcrBackend`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=NoopOcrBackend) with [`extract_bytes_with_ocr`](https://docs.rs/nativeview-document-extract/latest/nativeview_document_extract/?search=extract_bytes_with_ocr).

@@ -35,16 +35,6 @@ pub(crate) struct PageStats {
     pub(crate) unmapped_glyphs: usize,
 }
 
-impl PageStats {
-    pub(crate) fn merge(&mut self, other: Self) {
-        self.total_glyphs = self.total_glyphs.saturating_add(other.total_glyphs);
-        self.mapped_non_ws_glyphs = self
-            .mapped_non_ws_glyphs
-            .saturating_add(other.mapped_non_ws_glyphs);
-        self.unmapped_glyphs = self.unmapped_glyphs.saturating_add(other.unmapped_glyphs);
-    }
-}
-
 #[derive(Clone)]
 struct GraphicsState<'a> {
     ctm: Affine,

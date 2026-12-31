@@ -1,10 +1,11 @@
 //! Pure-Rust embedded PDF text extractor backed by `hayro-syntax` and `hayro-font`.
 //!
-//! Resolves cross-reference tables, object streams, stream filters (`FlateDecode` with PNG/TIFF
-//! predictors, `ASCII85Decode`, `ASCIIHexDecode`, `LZWDecode`, `RunLengthDecode`), Form XObjects,
-//! per-page font resources, `ToUnicode` CMaps, standard/custom encodings (`WinAnsi`, `MacRoman`,
-//! `/Differences`), Type0/CIDFont/Type1/TrueType/Type3 fonts, `/ActualText` marked content,
-//! multi-column reading order, and line-end hyphenation — without native C libraries or
+//! Used as the single PDF text reader on every platform (Web, Android, macOS, iOS, Windows,
+//! Linux). Resolves cross-reference tables, object streams, stream filters (`FlateDecode` with
+//! PNG/TIFF predictors, `ASCII85Decode`, `ASCIIHexDecode`, `LZWDecode`, `RunLengthDecode`), Form
+//! XObjects, per-page font resources, `ToUnicode` CMaps, standard/custom encodings (`WinAnsi`,
+//! `MacRoman`, `/Differences`), Type0/CIDFont/Type1/TrueType/Type3 fonts, `/ActualText` marked
+//! content, multi-column reading order, and line-end hyphenation — without native C libraries or
 //! `wasm-bindgen` JS glue.
 
 mod interpreter;
@@ -28,17 +29,38 @@ const MAX_STREAM_RATIO: u64 = 100;
 const RATIO_MIN_BYTES: u64 = 64 * 1024;
 const MAX_PAGES: usize = 2_000;
 const MAX_TOTAL_GLYPHS: usize = 2_000_000;
+/// Minimum non-whitespace characters before a page is considered to have usable embedded text
+/// rather than needing raster OCR fallback.
+const MIN_EMBEDDED_CHARS_PER_PAGE: usize = 16;
 
-pub(crate) struct PurePdfOutput {
+/// Extracted text and reliability metadata for a single PDF page.
+pub(crate) struct PurePdfPage {
+    pub(crate) page_index: u32,
     pub(crate) text: String,
-    pub(crate) page_count: Option<u32>,
+    pub(crate) non_ws_chars: usize,
+    pub(crate) stats: PageStats,
+    pub(crate) unmapped_unreliable: bool,
 }
 
-/// Extracts embedded UTF-8 text from a PDF buffer using `hayro-syntax` and `hayro-font`.
-pub(crate) fn extract_pdf_pure_rust(
+impl PurePdfPage {
+    /// Returns `true` when this page lacks reliable embedded text (scanned image page or custom
+    /// font without Unicode mappings) and should be handed to raster OCR if available.
+    pub(crate) fn needs_ocr(&self) -> bool {
+        self.unmapped_unreliable || self.non_ws_chars < MIN_EMBEDDED_CHARS_PER_PAGE
+    }
+}
+
+/// Per-page extraction output of the pure-Rust PDF reader before optional per-page OCR fallback.
+pub(crate) struct PurePdfDocument {
+    pub(crate) page_count: Option<u32>,
+    pub(crate) pages: Vec<PurePdfPage>,
+}
+
+/// Extracts per-page embedded UTF-8 text from a PDF buffer using `hayro-syntax` and `hayro-font`.
+pub(crate) fn extract_pdf_pages(
     bytes: &[u8],
     warnings: &mut Vec<String>,
-) -> Result<PurePdfOutput, ExtractError> {
+) -> Result<PurePdfDocument, ExtractError> {
     if bytes.is_empty() || !bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
         return Err(ExtractError::MalformedDocument(
             "input does not contain a %PDF- header".into(),
@@ -62,8 +84,8 @@ pub(crate) fn extract_pdf_pure_rust(
         }
     };
 
-    let pages = pdf.pages();
-    let total_pages = pages.len();
+    let pdf_pages = pdf.pages();
+    let total_pages = pdf_pages.len();
     let page_count = (total_pages > 0).then_some(u32::try_from(total_pages).unwrap_or(u32::MAX));
 
     let font_cache = FontCache::new();
@@ -73,11 +95,10 @@ pub(crate) fn extract_pdf_pure_rust(
     });
     let cmap_resolver: CMapResolverFn = Arc::new(|_| None);
 
-    let mut out = String::new();
-    let mut total_stats = PageStats::default();
+    let mut pages = Vec::with_capacity(total_pages.min(MAX_PAGES));
     let mut glyph_budget = MAX_TOTAL_GLYPHS;
 
-    for (idx, page) in pages.iter().enumerate() {
+    for (idx, page) in pdf_pages.iter().enumerate() {
         if idx >= MAX_PAGES {
             warnings.push(format!("PDF extraction stopped at {MAX_PAGES} page limit"));
             break;
@@ -95,55 +116,96 @@ pub(crate) fn extract_pdf_pure_rust(
             glyph_budget,
         );
         glyph_budget = glyph_budget.saturating_sub(stats.total_glyphs);
-        total_stats.merge(stats);
 
-        let page_text = assemble_page_text(glyphs);
-        if !page_text.is_empty() {
+        let text = assemble_page_text(glyphs);
+        let non_ws_chars = text.chars().filter(|c| !c.is_whitespace()).count();
+        let unmapped_unreliable = is_page_unmapped(&stats, non_ws_chars);
+
+        pages.push(PurePdfPage {
+            page_index: u32::try_from(idx).unwrap_or(u32::MAX),
+            text: if unmapped_unreliable {
+                String::new()
+            } else {
+                text
+            },
+            non_ws_chars: if unmapped_unreliable { 0 } else { non_ws_chars },
+            stats,
+            unmapped_unreliable,
+        });
+    }
+
+    Ok(PurePdfDocument { page_count, pages })
+}
+
+/// Validates remaining unmapped-font pages (after any OCR pass) and joins all pages into one
+/// normalized UTF-8 string.
+pub(crate) fn finalize_pdf_pages(
+    pages: &[PurePdfPage],
+    warnings: &mut Vec<String>,
+) -> Result<String, ExtractError> {
+    let mut unresolved_total_glyphs = 0usize;
+    let mut unresolved_unmapped_glyphs = 0usize;
+    let mut unresolved_mapped_non_ws = 0usize;
+    let mut unresolved_unmapped_pages = 0usize;
+
+    let mut out = String::new();
+    for page in pages {
+        if page.unmapped_unreliable {
+            unresolved_unmapped_pages += 1;
+            unresolved_total_glyphs = unresolved_total_glyphs.saturating_add(page.stats.total_glyphs);
+            unresolved_unmapped_glyphs =
+                unresolved_unmapped_glyphs.saturating_add(page.stats.unmapped_glyphs);
+            unresolved_mapped_non_ws =
+                unresolved_mapped_non_ws.saturating_add(page.stats.mapped_non_ws_glyphs);
+            continue;
+        }
+        unresolved_total_glyphs = unresolved_total_glyphs.saturating_add(page.stats.total_glyphs);
+        unresolved_unmapped_glyphs =
+            unresolved_unmapped_glyphs.saturating_add(page.stats.unmapped_glyphs);
+        unresolved_mapped_non_ws =
+            unresolved_mapped_non_ws.saturating_add(page.stats.mapped_non_ws_glyphs);
+
+        if !page.text.is_empty() {
             if !out.is_empty() {
                 out.push_str("\n\n");
             }
-            out.push_str(&page_text);
+            out.push_str(&page.text);
         }
     }
 
     let normalized = normalize_whitespace(&out);
-    validate_unicode_reliability(&total_stats, &normalized, warnings)?;
 
-    Ok(PurePdfOutput {
-        text: normalized,
-        page_count,
-    })
-}
-
-fn validate_unicode_reliability(
-    stats: &PageStats,
-    extracted: &str,
-    warnings: &mut Vec<String>,
-) -> Result<(), ExtractError> {
-    if stats.total_glyphs == 0 || stats.unmapped_glyphs == 0 {
-        return Ok(());
-    }
-
-    let unmapped = stats.unmapped_glyphs;
-    let total = stats.total_glyphs;
-
-    // Reject documents whose fonts predominantly lack Unicode mappings rather than returning
-    // silently broken or partial gibberish.
-    let mostly_unmapped = (stats.mapped_non_ws_glyphs == 0 && unmapped >= 5)
-        || (total >= 20 && unmapped.saturating_mul(2) > total)
-        || (extracted.is_empty() && unmapped >= 10);
-    if mostly_unmapped {
-        return Err(ExtractError::MalformedDocument(format!(
-            "PDF uses fonts without valid Unicode character mappings ({unmapped} of {total} glyphs unmapped); text cannot be reliably extracted"
-        )));
-    }
-
-    if unmapped >= 20 && unmapped.saturating_mul(20) >= total {
+    if unresolved_unmapped_pages > 0 {
+        let predominantly_unmapped = (unresolved_mapped_non_ws == 0 && unresolved_unmapped_glyphs >= 5)
+            || (unresolved_total_glyphs >= 20
+                && unresolved_unmapped_glyphs.saturating_mul(2) > unresolved_total_glyphs)
+            || (normalized.is_empty() && unresolved_unmapped_glyphs >= 5);
+        if predominantly_unmapped {
+            return Err(ExtractError::MalformedDocument(format!(
+                "PDF uses fonts without valid Unicode character mappings ({unresolved_unmapped_glyphs} of {unresolved_total_glyphs} glyphs unmapped); text cannot be reliably extracted"
+            )));
+        }
         warnings.push(format!(
-            "PDF contained {unmapped} of {total} glyphs without Unicode mappings that were omitted"
+            "PDF had {unresolved_unmapped_pages} page(s) with fonts lacking Unicode mappings that could not be extracted without OCR"
+        ));
+    } else if unresolved_unmapped_glyphs >= 20
+        && unresolved_unmapped_glyphs.saturating_mul(20) >= unresolved_total_glyphs
+    {
+        warnings.push(format!(
+            "PDF contained {unresolved_unmapped_glyphs} of {unresolved_total_glyphs} glyphs without Unicode mappings that were omitted"
         ));
     }
-    Ok(())
+
+    Ok(normalized)
+}
+
+fn is_page_unmapped(stats: &PageStats, non_ws_chars: usize) -> bool {
+    if stats.total_glyphs == 0 || stats.unmapped_glyphs == 0 {
+        return false;
+    }
+    (stats.mapped_non_ws_glyphs == 0 && stats.unmapped_glyphs >= 5)
+        || (stats.total_glyphs >= 20 && stats.unmapped_glyphs.saturating_mul(2) > stats.total_glyphs)
+        || (non_ws_chars == 0 && stats.unmapped_glyphs >= 5)
 }
 
 /// Pre-checks raw `/FlateDecode` streams with bounded inflation before `hayro-syntax` decodes

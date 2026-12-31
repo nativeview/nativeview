@@ -220,20 +220,183 @@ fn build_scanned_image_pdf(width: usize, height: usize, pixels: &[u8]) -> Vec<u8
 }
 
 #[test]
-fn apple_pdfkit_extracts_embedded_pdf_text_without_ocr() {
+fn apple_native_uses_pure_rust_for_embedded_text_without_ocr() {
     let native = NativeDocumentOcr::new();
     assert!(native.is_available());
 
     let pdf = build_text_pdf("CONTRACT BGB 433 BUYER SELLER 2026");
     let opts = ExtractOptions::default();
-    let doc = extract_bytes("contract.pdf", &pdf, &opts).expect("apple pdfkit");
+    let doc = extract_bytes("contract.pdf", &pdf, &opts).expect("apple embedded pdf");
 
     assert_eq!(doc.kind, DocumentKind::Pdf);
     assert_eq!(doc.page_count, Some(1));
-    assert!(!doc.used_ocr, "embedded text page should not require OCR");
+    assert!(!doc.used_ocr, "embedded text page must use Rust reader, not OCR");
     assert!(
         doc.text.contains("CONTRACT") && doc.text.contains("433"),
-        "unexpected PDFKit output: {:?}",
+        "unexpected extracted text: {:?}",
+        doc.text
+    );
+}
+
+#[test]
+fn apple_native_decodes_macroman_embedded_text_via_rust_reader() {
+    // MacRoman bytes for "Aufsätze für Straßenblockaden": ä=0x8A, ü=0x9F, ß=0xA7
+    let content = b"BT /F1 12 Tf 72 720 Td <417566738A747A6520669F722053747261A7656E626C6F636B6164656E> Tj ET";
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    let mut push_obj = |num: usize, body: &[u8]| {
+        offsets.push(pdf.len());
+        pdf.extend_from_slice(format!("{num} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+    };
+    push_obj(1, b"<< /Type /Catalog /Pages 2 0 R >>");
+    push_obj(2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
+    push_obj(
+        3,
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+    );
+    let mut st = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+    st.extend_from_slice(content);
+    st.extend_from_slice(b"\nendstream");
+    push_obj(4, &st);
+    push_obj(
+        5,
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /MacRomanEncoding >>",
+    );
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for off in &offsets {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len() + 1
+        )
+        .as_bytes(),
+    );
+
+    let doc = extract_bytes("macroman.pdf", &pdf, &ExtractOptions::default()).expect("macroman");
+    assert!(!doc.used_ocr);
+    assert_eq!(doc.text, "Aufsätze für Straßenblockaden");
+}
+
+/// Builds a valid PDF whose glyphs use unmapped Type3 names (`/g0`..`/gN`) with real vector
+/// strokes drawing `text` so the pure-Rust reader detects unmapped fonts and Apple Vision OCR
+/// can still read the rendered page when `enable_ocr = true`.
+fn build_unmapped_type3_pdf(text: &str) -> Vec<u8> {
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    let mut add_obj = |body: &[u8]| -> usize {
+        offsets.push(pdf.len());
+        let id = offsets.len();
+        pdf.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        pdf.extend_from_slice(body);
+        pdf.extend_from_slice(b"\nendobj\n");
+        id
+    };
+
+    // Build one Type3 CharProc stream per unique character using crisp filled rectangles from our
+    // 5x7 bitmap font (scaled into 1000-unit glyph space).
+    let mut char_procs = String::new();
+    let mut diffs = String::from("1");
+    let mut widths = String::new();
+    let mut encoded = String::new();
+
+    for (idx, ch) in text.chars().enumerate() {
+        let code = idx + 1;
+        let gname = format!("g{code}");
+        let rows = glyph_5x7(ch);
+        let mut proc = String::from("700 0 d0\n0 g\n");
+        for (ry, &bits) in rows.iter().enumerate() {
+            for rx in 0..5usize {
+                if (bits & (1 << (4 - rx))) != 0 {
+                    let x = rx * 100;
+                    let y = (6 - ry) * 100;
+                    proc.push_str(&format!("{x} {y} 100 100 re f\n"));
+                }
+            }
+        }
+        let mut st = format!("<< /Length {} >>\nstream\n", proc.len()).into_bytes();
+        st.extend_from_slice(proc.as_bytes());
+        st.extend_from_slice(b"\nendstream");
+        let proc_id = add_obj(&st);
+        char_procs.push_str(&format!("/{gname} {proc_id} 0 R "));
+        diffs.push_str(&format!(" /{gname}"));
+        widths.push_str("700 ");
+        encoded.push_str(&format!("{code:02X}"));
+    }
+
+    let font_body = format!(
+        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 700 700] /FontMatrix [0.001 0 0 0.001 0 0] \
+         /CharProcs << {char_procs} >> \
+         /Encoding << /Type /Encoding /Differences [{diffs}] >> \
+         /FirstChar 1 /LastChar {} /Widths [{widths}] >>",
+        text.chars().count()
+    );
+    let font_id = add_obj(font_body.as_bytes());
+
+    let content = format!("BT /F1 36 Tf 48 400 Td <{encoded}> Tj ET");
+    let mut content_st = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+    content_st.extend_from_slice(content.as_bytes());
+    content_st.extend_from_slice(b"\nendstream");
+    let content_id = add_obj(&content_st);
+
+    let page_id = content_id + 1;
+    let pages_id = page_id + 1;
+    let page_body = format!(
+        "<< /Type /Page /Parent {pages_id} 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 {font_id} 0 R >> >> /Contents {content_id} 0 R >>"
+    );
+    let _ = add_obj(page_body.as_bytes());
+    let pages_body = format!("<< /Type /Pages /Kids [{page_id} 0 R] /Count 1 >>");
+    let _ = add_obj(pages_body.as_bytes());
+    let catalog_id = add_obj(format!("<< /Type /Catalog /Pages {pages_id} 0 R >>").as_bytes());
+
+    let xref = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
+    for off in &offsets {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root {catalog_id} 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            offsets.len() + 1
+        )
+        .as_bytes(),
+    );
+    pdf
+}
+
+#[test]
+fn apple_vision_ocrs_unmapped_font_pdf_when_ocr_enabled_and_rejects_when_disabled() {
+    let pdf = build_unmapped_type3_pdf("CONTRACT 2026");
+
+    // Without OCR, unmapped custom fonts are rejected cleanly rather than emitting garbage.
+    let no_ocr = ExtractOptions {
+        enable_ocr: false,
+        ..ExtractOptions::default()
+    };
+    let err = extract_bytes("unmapped.pdf", &pdf, &no_ocr).expect_err("unmapped without ocr");
+    assert!(
+        matches!(err, ExtractError::MalformedDocument(_)),
+        "expected MalformedDocument when OCR disabled, got {err:?}"
+    );
+
+    // With OCR enabled on macOS, Vision reads the rasterized unmapped-font page cleanly.
+    let with_ocr = ExtractOptions {
+        ocr_languages: vec!["en-US".into()],
+        enable_ocr: true,
+        ..ExtractOptions::default()
+    };
+    let doc = extract_bytes("unmapped.pdf", &pdf, &with_ocr).expect("vision ocr on unmapped font");
+    assert!(doc.used_ocr, "unmapped-font PDF must fall back to Vision OCR");
+    let upper = doc.text.to_ascii_uppercase();
+    assert!(
+        upper.contains("CONTRACT") && upper.contains("2026"),
+        "Vision OCR missed unmapped-font text, got: {:?}",
         doc.text
     );
 }
