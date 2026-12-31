@@ -70,7 +70,11 @@ globalThis.__rt._fit = (slot, like, outward) => {
   const model = typeof like === "function" ? like() : like;
   if (model === null || model === undefined) return _isBuf(start) ? undefined : slot;
   const found = _seek(slot, like, outward);
-  if (found !== undefined || start === null || typeof start !== "object") return found ?? slot;
+  if (found !== undefined) return found;
+  if (start === undefined) return slot;
+  if (start === null || typeof start !== "object") {
+    return typeof model === "object" ? undefined : slot;
+  }
   const names = typeof model === "object" && !_isBuf(model) ? Object.keys(model) : [];
   return Object.keys(start).length > 0 && !names.some((name) => name in start) ? undefined : slot;
 };
@@ -131,34 +135,35 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
     if (block?.hetero) return rt._retype(bytes, block, size, mk, kind, leaves);
     if (kind !== undefined && (of.kind !== undefined || of.leaves !== undefined)) return rt._typed_slot(of, kind);
     if (size !== of.size && rt._is_behind_header(bytes, block)) return rt._retype(bytes, block, size, mk, kind, leaves);
-    const here = of.at % of.size === 0 ? rt._slot_of(of) : undefined;
-    // The first field of an aggregate is at its first byte.
-    const isField = of.at === 0 && of.key !== undefined && !rt._isBuf(of.buf);
+    const here = of.at % of.size === 0 && (of.key === undefined || of.at === 0) ? rt._slot_of(of) : undefined;
+    const isField = of.key !== undefined && !rt._isBuf(of.buf);
+    const isFirstField = isField && of.at === 0 && (of.fo === undefined || of.fo === 0);
+    const lifted = isField && (of.at !== 0 || size > of.size) ? rt._lift_field_of(of, size) : undefined;
     const found = here === undefined ? undefined
       : size < of.size ? rt._fit(here, mk)
-      : size > of.size ? (isField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
-      : rt._same_size(here, mk, isField);
-    const containerLeaves = size > of.size && isField ? (of.fl ?? rt._homes?.get(of.buf)?.fl) : undefined;
-    const containerSize = size > of.size && isField ? (of.fs ?? rt._homes?.get(of.buf)?.fs) : undefined;
+      : size > of.size ? (isFirstField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
+      : rt._same_size(here, mk, isFirstField);
+    const eff = lifted ?? of;
     const incompatibleAgg = kind === undefined && leaves !== undefined
-      && (of.kind !== undefined
+      && (of.kind !== undefined || (isField && of.at !== 0)
         || (found !== undefined && (
           size > of.size
-            ? (containerLeaves !== undefined && !rt._addr_views?.leavesCompatible(containerLeaves, containerSize ?? size, leaves, size, rt.box(of.buf), found))
+            ? (lifted !== undefined && !rt._addr_views?.leavesCompatible(lifted.leaves, lifted.size, leaves, size, rt.box(of.buf), found))
             : (of.leaves !== undefined && !rt._addr_views?.leavesCompatible(of.leaves, of.size, leaves, size, here, found))
         )));
     if (found !== undefined && !incompatibleAgg) return found;
-    if (kind === undefined && leaves !== undefined && (of.kind !== undefined || of.leaves !== undefined || containerLeaves !== undefined)) {
-      if (here !== undefined && size === of.size && leaves.length === 1 && leaves[0][0] === 0
+    if (kind === undefined && leaves !== undefined && (eff.kind !== undefined || eff.leaves !== undefined)) {
+      if (lifted === undefined && here !== undefined && size === of.size && leaves.length === 1 && leaves[0][0] === 0
           && leaves[0][3] === undefined && leaves[0][1].length > 0
           && of.kind !== undefined && rt._same_kind(of.kind, leaves[0][2])) {
         return rt.wrap(here, leaves[0][1], undefined, leaves[0][2]);
       }
+      if (lifted !== undefined && lifted.leaves !== undefined && lifted.at === 0 && lifted.size === size
+          && rt._addr_views?.leavesMatch(lifted.leaves, leaves)) {
+        return { buf: lifted.buf, off: 0 };
+      }
       if (rt._addr_views?.aggregateView !== undefined) {
-        const viewOf = size > of.size && isField && containerLeaves !== undefined
-          ? { buf: rt.box(of.buf).buf, key: undefined, kind: undefined, size: containerSize ?? size, leaves: containerLeaves, at: 0 }
-          : of;
-        return rt._addr_views.aggregateView(viewOf, size, leaves);
+        return rt._addr_views.aggregateView(eff, size, leaves);
       }
     }
     throw new Error(
@@ -316,9 +321,19 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   const isRecast = (p) =>
     p instanceof ByteSlot || (p !== null && typeof p === "object" && recasts.has(p.buf));
 
-  // The values `p` points into, however it reads them: the buffer, the key when they are one place
-  // rather than a run (a field), the kind, the size and the leaves of each, and the byte `p` is at.
+  // The values `p` points into, however it reads them: unwraps `_view_home` (`P1-6`) so element
+  // views inherit their underlying field/array container and `fo`/`fs`/`fl`.
   const direct = ({ buf, off, fo, fs, fl, es, w }, size, kind, leaves) => {
+    const vh = buf !== null && typeof buf === "object" ? rt._view_home?.get(buf) : undefined;
+    if (vh !== undefined) {
+      const step = es ?? size;
+      const isField = typeof vh.off === "string" || vh.fo !== undefined;
+      const elemAt = typeof off === "number" ? off * step : 0;
+      return {
+        buf: vh.buf, key: isField ? vh.off : undefined, fo: vh.fo, fs: vh.fs, fl: vh.fl, w, kind, size, leaves,
+        at: isField ? elemAt : (vh.off + (typeof off === "number" ? off : 0)) * step,
+      };
+    }
     const isField = typeof off === "string" || fo !== undefined;
     return { buf, key: isField ? off : undefined, fo, fs, fl, w, kind, size, leaves, at: isField ? 0 : off * (es ?? (rt._dangling_of.has(buf) ? 1 : size)) };
   };
@@ -343,7 +358,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       const { of: below, phase: base, step } = recasts.get(of.buf) ?? { of: units, phase: units?.base, step: units?.step };
       if (below === undefined) break;
       const nextLeaves = below.leaves ?? (units?.fields !== undefined && of.leaves !== undefined
-        ? rt._addr_views?.mapRestructLeaves(units.fields, of.leaves) : undefined);
+        ? rt._map_restruct_leaves?.(units.fields, of.leaves) : undefined);
       const nextFields = nextLeaves === undefined ? rt._compose_fields?.(units?.fields, of.fields) : undefined;
       of = {
         buf: below.buf, key: below.key, fo: below.fo, fs: below.fs, fl: below.fl, kind: below.kind,
@@ -383,13 +398,44 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     return undefined;
   };
 
+  // Lifts an offset or widened struct-field `of` (`of.key !== undefined`) to its enclosing
+  // container layout via `fo`/`fs`/`fl` (walking `_homes` upward when spanning outer fields) (`P0-6`, `P0-7`).
+  const liftFieldOf = (of, wantSize = 0) => {
+    if (of.key === undefined || of.fo === undefined) return undefined;
+    let obj = of.buf, at = of.fo + of.at, fs = of.fs, fl = of.fl;
+    for (let d = 0; d < 8; d++) {
+      if (fs !== undefined && fl !== undefined && at >= 0 && at + wantSize <= fs) {
+        return { buf: rt.box(obj).buf, key: undefined, kind: undefined, size: fs, leaves: fl, at };
+      }
+      const h = rt._homes?.get(obj);
+      if (h === undefined || rt._peek(h.buf, h.off) !== obj) break;
+      if (h.fo !== undefined) {
+        at += h.fo; obj = h.buf; fs = h.fs; fl = h.fl;
+      } else if (typeof h.off === "number" && Array.isArray(h.buf) && fs > 0) {
+        const es = h.es ?? h.fs ?? fs;
+        at += h.off * es;
+        const bufLeaves = h.fl ?? rt._blocks.get(h.buf)?.leaves ?? rt._addrs.get(h.buf)?.leaves ?? fl;
+        if (bufLeaves !== undefined && at >= 0 && at + wantSize <= h.buf.length * es) {
+          return { buf: h.buf, key: undefined, kind: undefined, size: es, leaves: bufLeaves, at };
+        }
+        break;
+      } else {
+        break;
+      }
+    }
+    return fs !== undefined && fl !== undefined
+      ? { buf: rt.box(obj).buf, key: undefined, kind: undefined, size: fs, leaves: fl, at }
+      : undefined;
+  };
+
   // Reads or writes the `to` at byte `at`: the value that is there, or else one with the bytes of those
   // that are.
   const access = (of, to, at, store, value) => {
     const { buf, key, kind, size, leaves } = of;
     if (leaves !== undefined) {
       const found = valueAt(of, at, store);
-      if (found?.start === at && sameKind(found.kind, to)) {
+      if (found?.start === at && (sameKind(found.kind, to)
+          || (found.kind === "" && to === "str" && (store || typeof found.buf?.[found.off] === "string")))) {
         if (store) found.buf[found.off] = value;
         return store ? value : found.buf?.[found.off];
       }
@@ -449,7 +495,13 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
 
   // The pointer to a `to` at byte `at` of the values in `of`.
   const typedSlot = (of, to, step = rt.elem_codec(to).size) => {
-    if (of.leaves === undefined && sameKind(of.kind, to) && of.at % of.size === 0) return slotOf(of);
+    if (of.key !== undefined && (of.at < 0 || of.at + step > of.size)) {
+      const lifted = liftFieldOf(of, step);
+      if (lifted !== undefined) of = lifted;
+    }
+    if (of.leaves === undefined && sameKind(of.kind, to) && of.at % of.size === 0 && (of.key === undefined || of.at === 0)) {
+      return slotOf(of);
+    }
     const phase = ((of.at % step) + step) % step;
     return { buf: viewOf(of, to, phase, step), off: (of.at - phase) / step };
   };
@@ -559,6 +611,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       if (from === undefined ? p.es === undefined : sameKind(from, to)) return p;
     }
     const of = storage(p, from === undefined ? 1 : rt.elem_codec(from).size, from);
+    if (of.kind === undefined && of.leaves === undefined && from !== undefined) of.kind = from;
     rt._heap_block(of.buf);
     if (of.kind !== undefined || of.leaves !== undefined) return cast(typedSlot(of, to));
     // An aggregate, or what was behind a `*const dyn`. Only the value there knows what is in it.
@@ -578,57 +631,10 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     return { buf: bytes, off: 0, len };
   };
 
-  const shiftOrigin = (orig, bytes, sz, oKind, oLeaves) => {
-    if (orig !== null && typeof orig === "object") {
-      if (orig.buf === undefined && !(orig instanceof ByteSlot)) {
-        const h = rt._homes.get(orig);
-        orig = rt._valid_box(orig) ?? (h !== undefined && h.buf?.[h.off] === orig ? h : undefined) ?? rt.box(orig);
-      }
-      if (bytes === 0) return orig;
-      if (sz > 1 && !(orig instanceof ByteSlot)) {
-        if (bytes % sz === 0 && typeof orig.off === "number" && orig.fo === undefined) return rt.offset(orig, bytes / sz, sz);
-        orig = rt.scale(orig, sz, oKind, undefined, oLeaves);
-      }
-    }
-    return bytes === 0 ? orig : rt.offset(orig, bytes, 1);
-  };
-  const peelOrigin = (p) => {
-    const tagSize = (orig, sz) => (sz > 1 && orig !== null && typeof orig === "object" && orig.buf !== undefined
-      && orig.es === undefined && !(orig instanceof ByteSlot) ? { ...orig, es: sz } : orig);
-    let size, kind, leaves;
-    for (let d = 0; d < 8 && p !== null && typeof p === "object"; d++) {
-      if (isView(p)) {
-        const pl = place(p);
-        if (pl.buf?._origin !== undefined && (pl.at === 0 || pl.buf._origin_size !== undefined)) {
-          ({ _origin_size: size = 1, _origin_kind: kind, _origin_leaves: leaves } = pl.buf);
-          p = tagSize(shiftOrigin(pl.buf._origin, pl.at, size, kind, leaves), size);
-          continue;
-        }
-        break;
-      }
-      if (p.buf?._origin !== undefined && (p.off === 0 || p.buf._origin_size !== undefined)) {
-        ({ _origin_size: size = 1, _origin_kind: kind, _origin_leaves: leaves } = p.buf);
-        p = tagSize(shiftOrigin(p.buf._origin, (p.off | 0) * (p.es ?? 1), size, kind, leaves), size);
-        continue;
-      }
-      break;
-    }
-    return { p, size, kind, leaves };
-  };
-  const recastOrigin = (p, from, to, mk) => {
-    const uw = peelOrigin(p), q = uw.p;
-    if (q === null || typeof q !== "object" || rt.lin_addr(q) >= 0) return rt.lin_slot(q, to);
-    if (uw.leaves !== undefined && uw.kind === undefined) {
-      const bs = q instanceof ByteSlot ? q : rt.scale(q, uw.size, undefined, undefined, uw.leaves);
-      return to === "u8" ? bs : rt.unscale(bs, rt.elem_codec(to).size, mk ?? rt._like(to), to);
-    }
-    return rt.recast(q, from ?? uw.kind, to, mk);
-  };
-
-  // `rt.wrap` is installed in `linear_views.js` (uses exported `rt._*` primitives).
+  // `_peel_origin` / `_recast_origin` live in `erasure.js`; `rt.wrap` lives in `struct_views.js`.
   Object.assign(rt, {
-    _peel_origin: peelOrigin, _recast_origin: recastOrigin,
-    _is_recast: isRecast, _is_view: isView, _place: place, _is_byte_slot: (p) => p instanceof ByteSlot, _storage: storage,
+    _is_recast: isRecast, _is_view: isView, _place: place, _lift_field_of: liftFieldOf,
+    _is_byte_slot: (p) => p instanceof ByteSlot, _storage: storage,
     _aggregate: (p, size, leaves) => (p instanceof ByteSlot ? storage(p) : direct(p, size, undefined, leaves)),
     _byte_slot: ({ at, ...of }, to = "u8") => new ByteSlot(of, at, to), _typed_slot: typedSlot, _slot_of: slotOf,
     _moved: (p, n) => new ByteSlot(p.of, p.off + n, p.to, p.shared), _value_at: valueAt, _home: home, _leaf: leaf,

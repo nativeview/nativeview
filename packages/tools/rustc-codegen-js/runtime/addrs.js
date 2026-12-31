@@ -6,72 +6,29 @@
 // alignment, always smaller) never collides with one; an address is a multiple of the element size,
 // so alignment predicates answer correctly; and the low bits are therefore determined by the element
 // size, which is what `fmt::Arguments` tests when it looks at `bits & 1`.
-globalThis.__rt._ADDR_BASE = 0x40000000;
-globalThis.__rt._addrs = new WeakMap();
-globalThis.__rt._exposed = new Map();
 (() => {
   const rt = globalThis.__rt;
-  const { _ADDR_BASE, _addrs, _exposed } = rt;
+  const { _ADDR_BASE, _addrs } = rt;
   const {
-    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom, mapRestructLeaves,
+    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
     leafCovers, covers,
   } = rt._addr_views;
   const {
-    recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
-    pruneStaleOthers, onEnumSwitch, linFromAddr,
-    recordOwnedLin, freePromotedBuf, hasPromotedBuf, hasExposedAddr, rangeMeta,
-    rootCoversAt, preSettleLinear, preSettleField, onSettleLinear, promoteAggregate,
+    END, rangeFor, rangeAt, vacate, markExposed, ensureRange, flushLent,
+    canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
+    pruneStaleOthers, onEnumSwitch, resolveElemPath, recordOwnedLin,
+    freePromotedBuf, hasPromotedBuf, rangeMeta, rootCoversAt,
+  } = rt._addr_state;
+  const {
+    linFromAddr, hasExposedAddr, preSettleLinear, preSettleField, onSettleLinear, promoteAggregate,
   } = rt._addr_linear;
-  const END = 0x80000000, SMALLEST = 256;
+  const mapRestructLeaves = rt._map_restruct_leaves;
   const subUnits = new WeakMap();
-  let space;
-
-  // A range is `{ base, size, stride, uses, buf, whole, linear, others, fieldOffs, unit, kind, leaves }`.
-  const hide = (range) => {
-    _exposed.delete(range.base);
-    clearLinAliases(range);
-    range.uses = 0;
-    range.buf = range.others = range.subBufs = range.unit = range.kind = range.leaves = range.linear = undefined;
-    range.whole = false;
-  };
-  const vacate = (range) => {
-    if (range === undefined || range.size === 0) return;
-    hide(range);
-    range.fieldOffs = undefined;
-    space.give(range.base, range.size);
-    range.size = 0;
-  };
-  const gone = typeof FinalizationRegistry === "function" ? new FinalizationRegistry(vacate) : undefined;
-
-  const rangeFor = (buf, size) => {
-    const block = rt._blocks.get(buf);
-    const bytes = block?.bytes ?? buf.byteLength ?? (Array.isArray(buf) ? buf.length * size : size);
-    const room = 2 ** (32 - Math.clz32(Math.max(bytes, (block?.align ?? 1) - 1, SMALLEST - 1)));
-    space ??= rt._ranges(_ADDR_BASE, () => END, "addresses");
-    const range = {
-      base: space.take(room, room), size: room, stride: size, uses: 0, buf: undefined, whole: false,
-      linear: undefined, others: undefined, subBufs: undefined, fieldOffs: undefined,
-      unit: undefined, kind: undefined, leaves: undefined,
-    };
-    _addrs.set(buf, range);
-    gone?.register(buf, range);
-    return range;
-  };
-
-  const rangeAt = (a) => {
-    const range = _exposed.get(a);
-    if (range !== undefined || _exposed.size === 0) return range;
-    for (let size = SMALLEST; size < _ADDR_BASE; size *= 2) {
-      const range = _exposed.get(a - (a % size));
-      if (range !== undefined && a < range.base + range.size) return range;
-    }
-    return undefined;
-  };
 
   const validHome = (obj) => {
     if (obj === null || typeof obj !== "object") return undefined;
     const h = rt._homes?.get(obj);
-    return h !== undefined && h.buf?.[h.off] === obj ? h : undefined;
+    return h !== undefined && rt._peek(h.buf, h.off) === obj ? h : undefined;
   };
 
   const fieldOffset = (range, p, size) => {
@@ -104,21 +61,6 @@ globalThis.__rt._exposed = new Map();
     }
     range.unit = fs;
     range.leaves = fl;
-  };
-
-  const markExposed = (range, buf) => {
-    if (range === undefined || range.size === 0 || range.uses++ !== 0) return;
-    const live = buf ?? (range.buf instanceof WeakRef ? range.buf.deref() : range.buf);
-    if (live === undefined) { range.uses = 0; return; }
-    range.buf = live;
-    _exposed.set(range.base, range);
-    if (live._strShared === true) keepString(range);
-  };
-  const ensureRange = (buf, unit, leaves) => {
-    const range = _addrs.get(buf) ?? rangeFor(buf, unit);
-    if (range.buf === undefined) range.buf = typeof WeakRef === "function" ? new WeakRef(buf) : buf;
-    if (range.unit === undefined && unit > 0) { range.unit = unit; range.leaves = leaves; }
-    return range;
   };
 
   const locate = (p, size, isExposed, depth = 0) => {
@@ -234,22 +176,6 @@ globalThis.__rt._exposed = new Map();
     return range.base + at;
   };
 
-  const strings = [];
-  const keepString = (range) => {
-    if (gone === undefined || strings.push(range) < 64) return;
-    for (const range of strings) if (range.uses > 0) range.buf = new WeakRef(range.buf);
-    strings.length = 0;
-  };
-  const conceal = (a) => {
-    const range = rangeAt(a);
-    if (range !== undefined && --range.uses === 0) hide(range);
-  };
-  const lent = [];
-  rt._lend = (a) => {
-    if (a >= _ADDR_BASE && a < END) lent.push(a);
-    return a;
-  };
-
   // Underlying element layout of `p`. Recast/strided views unwrap BEFORE `p.w` so a window over a
   // recast byte view (`((&raw const x) as *const [u8; 4]) as usize`) keeps `x`'s true element layout.
   const layoutOf = (p, size, kind, leaves) => {
@@ -327,6 +253,11 @@ globalThis.__rt._exposed = new Map();
     const prev = idx >= 0 ? list[idx] : undefined;
     const tag = of?.buf !== null && typeof of?.buf === "object" && ("TAG" in of.buf || "$" in of.buf)
       ? ("TAG" in of.buf ? of.buf.TAG : of.buf.$) : undefined;
+    if (elemIdx === undefined && prev?.elemIdx === undefined && of?.buf !== undefined) {
+      const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
+      const ep = resolveElemPath(rangeBuf, of.buf, of.key);
+      if (ep !== undefined) { elemIdx = ep.elemIdx; elemPath = ep.elemPath; }
+    }
     const entry = {
       at, size, p, kind, leaves, of, tag, elemIdx: elemIdx ?? prev?.elemIdx, elemPath: elemPath ?? prev?.elemPath,
       linear: prev?.linear, allocBase: prev?.allocBase, linSize: prev?.linSize, boundObj: prev?.boundObj,
@@ -399,7 +330,7 @@ globalThis.__rt._exposed = new Map();
 
   rt.addr = (p, size) => locate(p, size, false);
   rt.expose = (p, size, kind, leaves) => {
-    while (lent.length > 0) conceal(lent.pop());
+    flushLent();
     const a = locate(p, size, true);
     if (a < _ADDR_BASE || a >= END || p == null || typeof p !== "object" || p.buf === undefined) return a;
     if (rt.lin_addr(p) >= 0) return a;
@@ -418,10 +349,11 @@ globalThis.__rt._exposed = new Map();
         if (uof !== undefined) {
           if (uof.kind !== undefined || uof.leaves !== undefined) recordUnderlyingBuf(range, rangeBuf, at, uof);
           else if (uw.directSlot !== undefined) {
+            rt._pin_direct_hops(uw);
             const ds = uw.directSlot;
             const eIdx = uw.slot?.buf === rangeBuf && typeof uw.slot.off === "number" ? uw.slot.off : undefined;
             recordOther(range, at, size, ds, ds.k ?? kind, undefined,
-              { buf: ds.buf, key: ds.off, fo: ds.fo, kind: ds.k ?? kind, size, at: 0 }, eIdx, eIdx !== undefined ? ds.elemPath : undefined);
+              { buf: ds.buf, key: ds.off, fo: ds.fo, fs: ds.fs, fl: ds.fl, kind: ds.k ?? kind, size, at: 0 }, eIdx, eIdx !== undefined ? ds.elemPath : undefined);
           }
           return a;
         }

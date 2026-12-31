@@ -70,13 +70,22 @@ pub(super) fn lower_body(cx: &LowerCx<'_>) -> (Vec<Stmt>, Vec<String>, bool) {
     let mut region = structured.region;
     let (reads, bare_assigns, total_writes) = analyze_flow_uses(&region);
     let has_sp_frame = frame::has_frame(cx, &reachable, &region, &reads, &total_writes);
+    let (free_locals, free_ret) = emit::promoted_stack_locals(cx, &total_writes);
 
     if opts.queue {
-        let config = build_queue_config(cx, has_sp_frame, &reads, &bare_assigns, &total_writes);
+        let config = build_queue_config(
+            cx,
+            has_sp_frame,
+            &free_locals,
+            free_ret,
+            &reads,
+            &bare_assigns,
+            &total_writes,
+        );
         region = run_ir(config, region);
     }
 
-    let (mut body, struct_temps) = emit::emit_flow(cx, has_sp_frame, region);
+    let (mut body, struct_temps) = emit::emit_flow(cx, has_sp_frame, free_locals, free_ret, region);
     let mut local_names: HashSet<String> = cx
         .ir_fn
         .locals
@@ -218,6 +227,8 @@ pub(in crate::lower) fn place_ty(cx: &LowerCx<'_>, place: &IrPlace) -> TypeId {
 fn build_queue_config(
     cx: &LowerCx<'_>,
     has_sp_frame: bool,
+    free_locals: &[String],
+    free_ret: bool,
     reads: &HashMap<String, usize>,
     bare_assigns: &HashMap<String, usize>,
     total_writes: &HashMap<String, usize>,
@@ -228,6 +239,7 @@ fn build_queue_config(
     protected.insert("$sp".to_owned());
     protected.insert(TOP.to_owned());
     protected.insert("$caller".to_owned());
+    protected.extend(free_locals.iter().cloned());
 
     let unit_return = cx.ir_fn.locals.is_empty() || cx.is_zst(cx.ir_fn.locals[0].ty);
     let ret_name = cx.ir_fn.locals.first().map_or_else(|| "_0".to_owned(), |l| l.name.clone());
@@ -282,6 +294,6 @@ fn build_queue_config(
         ret_read,
         ret_boxed,
         unit_return,
-        rewrite_return: !has_sp_frame && !ret_linear,
+        rewrite_return: !has_sp_frame && !ret_linear && free_locals.is_empty() && !free_ret,
     }
 }

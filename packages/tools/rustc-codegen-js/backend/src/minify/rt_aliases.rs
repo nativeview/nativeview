@@ -48,6 +48,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "shallow_copy",
     "clone_val",
     "_own",
+    "_free_locals",
     "u",
     "box",
     "box_new",

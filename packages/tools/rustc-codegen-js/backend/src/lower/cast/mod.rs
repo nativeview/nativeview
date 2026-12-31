@@ -318,6 +318,7 @@ pub(super) fn convert_ptr_rep(
         // A pointer to nothing is what a reference to the pointee it had is, so that it can be handed
         // to code that expects one; see `ptr::cast`.
         (Some(fp), Some(tp)) if cx.is_zst(tp) && !cx.is_zst(fp) && cx.type_size(to_ty) == 4 => {
+            let from_size = cx.type_size(fp);
             let mut unit = peel_transparent(cx.types, fp);
             let mut is_array = false;
             while let Some(elem) = elem_type(cx.types, unit) {
@@ -326,12 +327,12 @@ pub(super) fn convert_ptr_rep(
             let size = cx.type_size(unit);
             let is_indirect = cx.types.get(fp).is_some_and(|i| i.is_indirect_js);
             let reference = if is_indirect {
-                jsast::rt_call("tail_rec", vec![val, jsast::num(f64::from(size))])
+                jsast::rt_call("tail_rec", vec![val, jsast::num(f64::from(from_size))])
             } else {
                 val
             };
             let kind = cx.elem_kind(unit);
-            let is_marked = !is_indirect || (is_array && kind.is_some());
+            let is_marked = !is_indirect || is_array;
             let size = if is_marked { u64::from(size) } else { 0 };
             (Vec::new(), crate::ptr::erase(reference, size, kind))
         }

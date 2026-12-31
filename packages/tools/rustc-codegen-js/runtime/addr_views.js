@@ -390,219 +390,7 @@
   };
   const covers = (leaves, unit, relAt) => leaves === undefined || leafCovers(leaves, unit, relAt);
 
-  // Sorted, deduplicated table mapping promoted linear byte intervals `[lin, end)` back to their
-  // stable synthetic base `synth`, with O(log N) binary search and lifecycle hooks for free/realloc.
-  const linAliases = [];
-  const aliasIndex = (lin) => {
-    let lo = 0, hi = linAliases.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (linAliases[mid].lin < lin) lo = mid + 1;
-      else hi = mid;
-    }
-    return lo;
-  };
-  const recordLinAlias = (lin, size, synth, range) => {
-    const start = lin >>> 0;
-    const end = (start + size) >>> 0;
-    if (start < 4096 || start >= rt._ADDR_BASE || size <= 0) return;
-    const s = synth >>> 0;
-    for (let i = linAliases.length - 1; i >= 0; i--) {
-      const e = linAliases[i];
-      if (e.lin === start && e.end === end && e.synth === s && e.range === range) return;
-      if (e.lin < end && e.end > start) linAliases.splice(i, 1);
-    }
-    linAliases.splice(aliasIndex(start), 0, { lin: start, end, synth: s, range });
-    range.hasAlias = true;
-  };
-  const clearLinAliases = (range) => {
-    if (!range.hasAlias) return;
-    for (let i = linAliases.length - 1; i >= 0; i--) {
-      if (linAliases[i].range === range) linAliases.splice(i, 1);
-    }
-    range.hasAlias = false;
-  };
-  const aliasEntry = (lin) => {
-    if (lin < 4096 || lin >= rt._ADDR_BASE || linAliases.length === 0) return undefined;
-    const idx = aliasIndex(lin);
-    if (idx < linAliases.length && linAliases[idx].lin === lin) return linAliases[idx];
-    const prev = idx > 0 ? linAliases[idx - 1] : undefined;
-    if (prev !== undefined && (lin < prev.end || (lin === prev.end && !rt.lin_is_live(lin)))) return prev;
-    return undefined;
-  };
-  const canonicalAddr = (lin) => {
-    const e = aliasEntry(lin);
-    return e === undefined ? lin : (e.synth + (lin - e.lin)) >>> 0;
-  };
-  const aliasRangeOf = (lin) => aliasEntry(lin)?.range;
-  const hasLinAlias = (lin) => linAliases.length > 0 && aliasEntry(lin) !== undefined;
-  const hasAnyAlias = () => linAliases.length > 0;
-  const dropLinAliases = (ptr, held, vacateRange) => {
-    if (linAliases.length === 0) return;
-    const start = ptr >>> 0, end = (start + held) >>> 0;
-    const toVacate = [];
-    for (let i = linAliases.length - 1; i >= 0; i--) {
-      const e = linAliases[i];
-      if (e.lin >= end || e.end <= start) continue;
-      linAliases.splice(i, 1);
-      const r = e.range;
-      if (r.linear === e.lin) {
-        r.linear = undefined;
-        toVacate.push(r);
-      } else {
-        if (r.subBufs !== undefined) {
-          for (const sub of r.subBufs) if (sub.linear === e.lin) sub.linear = undefined;
-        }
-        if (r.others !== undefined) {
-          for (const ent of r.others) {
-            if (ent.linear === e.lin || ent.allocBase === e.lin) ent.linear = ent.allocBase = undefined;
-          }
-        }
-      }
-    }
-    for (const r of toVacate) vacateRange(r);
-  };
-
-  // Walks `_homes` upward from `obj`, marking every enclosing container in `_has_bound_descendant`
-  // so `_own`, `shallow_copy`, and `swap` stay O(1) for ordinary objects while detaching bound trees.
-  const markBoundAncestors = (obj) => {
-    let cur = obj;
-    for (let d = 0; d < 16 && cur !== null && typeof cur === "object"; d++) {
-      const h = rt._homes?.get(cur);
-      if (h === undefined || h.buf === null || typeof h.buf !== "object" || h.buf?.[h.off] !== cur) break;
-      rt._has_bound_descendant.add(h.buf);
-      cur = h.buf;
-    }
-  };
-  rt._mark_bound_ancestors = markBoundAncestors;
-
-  // Intercepts whole-field assignments (`o.inner = ...`, `w.a = [...]`, `big.s = ...`) on promoted
-  // containers so writes flow into the bound child's linear backing without detaching it.
-  const bindContainer = (parent, prop, child) => {
-    if (parent === null || typeof parent !== "object" || child === null || typeof child !== "object") return;
-    rt._bound_containers.add(child);
-    rt._has_bound_descendant.add(parent);
-    markBoundAncestors(parent);
-    Object.defineProperty(parent, prop, {
-      enumerable: true,
-      configurable: true,
-      get: () => child,
-      set: (next) => {
-        if (next === child || next === null || typeof next !== "object") return;
-        if (Array.isArray(child)) {
-          for (let i = 0; i < child.length && i < next.length; i++) child[i] = next[i];
-        } else {
-          for (const k of Object.keys(next)) child[k] = next[k];
-        }
-      },
-    });
-  };
-
-  // Lazily materializes a live JS object/array tree from linear bytes at `elemBase` for spare
-  // uninitialized slots (e.g. `Vec<S>` or `Vec<[T; N]>` written via raw linear pointer + `set_len`).
-  const materializeElem = (leaves, elemBase, bindElem) => {
-    const isRootArr = leaves.some(([, p, k, c]) => k !== "" && k !== "#" && p.length === 0 && c !== undefined);
-    const firstKey = leaves.find(([, p, k]) => k !== "" && k !== "#" && p.length > 0)?.[1][0];
-    const root = isRootArr || typeof firstKey === "number" ? [] : {};
-    for (const [start, path, lkind, cnt] of leaves) {
-      if (lkind === "" || lkind === "#") continue;
-      const codec = rt.elem_codec(lkind);
-      let obj = root;
-      for (let j = 0; j + 1 < path.length; j++) {
-        const prop = path[j];
-        if (obj[prop] === undefined) obj[prop] = typeof path[j + 1] === "number" ? [] : {};
-        obj = obj[prop];
-      }
-      const leafAddr = (elemBase + start) >>> 0;
-      if (cnt !== undefined) {
-        const arr = new Array(cnt);
-        for (let k = 0; k < cnt; k++) arr[k] = codec.load((leafAddr + k * codec.size) >>> 0);
-        if (path.length === 0) {
-          root.length = cnt;
-          for (let k = 0; k < cnt; k++) root[k] = arr[k];
-        } else {
-          obj[path[path.length - 1]] = arr;
-        }
-      } else if (path.length > 0) {
-        obj[path[path.length - 1]] = codec.load(leafAddr);
-      }
-    }
-    bindElem(root, elemBase);
-    return root;
-  };
-
-  const liftArrayLeaves = (elemLeaves, elemSize, len) => {
-    if (elemLeaves === undefined || elemSize <= 0 || len <= 0 || elemLeaves.length * len > 256) return undefined;
-    const out = [];
-    for (let i = 0; i < len; i++) {
-      for (const [st, path, lk, cnt, stride] of elemLeaves) {
-        out.push([i * elemSize + st, [i, ...path], lk, cnt, stride]);
-      }
-    }
-    return out;
-  };
-
-  const rangeMeta = (range, block) => {
-    const unit = range.unit ?? (block && !block.fresh && block.es > 0 ? block.es : undefined);
-    const leaves = range.unit !== undefined
-      ? (range.leaves ?? (block && !block.fresh && block.es === range.unit ? block.leaves : undefined))
-      : block?.leaves;
-    let kind = range.unit !== undefined
-      ? (range.kind ?? (block && !block.fresh && block.es === range.unit ? block.kind : undefined))
-      : block?.kind;
-    if (unit === 1 && kind === undefined && leaves === undefined) kind = "u8";
-    return { unit, leaves, kind };
-  };
-  const rootCoversAt = (meta, at) => meta.unit !== undefined
-    && (meta.leaves !== undefined ? covers(meta.leaves, meta.unit, at) : meta.kind !== undefined);
-
-  // Translates target leaves through a `restruct` field map back to the underlying source leaves.
-  const mapRestructLeaves = (fields, leaves) => {
-    if (fields === undefined || leaves === undefined) return undefined;
-    return leaves.map(([start, path, lkind, count, stride]) => {
-      let cur = fields, mapped = [], kind = lkind, i = 0;
-      while (cur !== undefined && i < path.length) {
-        const entry = cur[path[i]];
-        if (entry === undefined) break;
-        const [srcPath, how, to] = entry;
-        mapped.push(...srcPath);
-        i++;
-        if (how !== undefined && to === undefined) cur = how;
-        else { if (how !== undefined) kind = Array.isArray(how) && how[0] === "?" ? "" : how; cur = undefined; }
-      }
-      while (i < path.length) mapped.push(path[i++]);
-      return stride === undefined ? [start, mapped, kind, count] : [start, mapped, kind, count, stride];
-    });
-  };
-
-  // Composes two stacked `restruct` field maps (`below` beneath `above`), preserving nested sub-maps
-  // even when `above` keeps the nested struct's type (`aHow === undefined && cur !== undefined`).
-  const composeFields = (below, above) => {
-    if (above === undefined) return below;
-    if (below === undefined) return above;
-    const out = {};
-    for (const [name, [aPath, aHow, aTo]] of Object.entries(above)) {
-      let cur = below, mapped = [], bHow, bTo, i = 0;
-      while (cur !== undefined && i < aPath.length) {
-        const entry = cur[aPath[i]];
-        if (entry === undefined) break;
-        const [srcPath, how, to] = entry;
-        mapped.push(...srcPath); i++;
-        if (how !== undefined && to === undefined) cur = how;
-        else { bHow = how; bTo = to; cur = undefined; }
-      }
-      while (i < aPath.length) mapped.push(aPath[i++]);
-      out[name] = aHow !== undefined && aTo === undefined && cur !== undefined ? [mapped, composeFields(cur, aHow)]
-        : bHow !== undefined && aTo !== undefined ? [mapped, bHow, aTo]
-        : aHow !== undefined ? (aTo !== undefined ? [mapped, aHow, aTo] : [mapped, aHow])
-        : bHow !== undefined ? (bTo !== undefined ? [mapped, bHow, bTo] : [mapped, bHow])
-        : cur !== undefined ? [mapped, cur] : [mapped];
-    }
-    return out;
-  };
-  rt._compose_fields = composeFields;
-
-  // Full typed-layout check for `unscale` (supports direct & prefix-descended `_fit` matches and `leaves::bytes` tails).
+  // Full typed-layout check for `unscale` (supports direct & prefix-descended `_fit` matches and `leaves::bytes` opaque holes).
   const leavesCompatible = (ofLeaves, ofSize, dstLeaves, dstSize, here, found) => {
     const prefix = [];
     if (found !== here) {
@@ -616,19 +404,20 @@
     if (prefix.length === 0 && ofSize !== dstSize) return false;
     if (prefix.length === 0 && ofSize === dstSize && leavesMatch(ofLeaves, dstLeaves)) return true;
     const matchPrefix = (path) => path.length >= prefix.length && prefix.every((k, i) => path[i] === k);
-    if (ofLeaves.some(([, p, k]) => p.length === 0 && k === "")) {
-      const opaque = ofLeaves.filter(([, p, k]) => p.length === 0 && k === "");
-      const live = ofLeaves.filter(([s, p, k]) => !(p.length === 0 && k === "") && s < dstSize && matchPrefix(p));
+    if (ofLeaves.some(([, , k]) => k === "")) {
+      const opaque = ofLeaves.filter(([, , k]) => k === "");
+      const live = ofLeaves.filter(([s, p, k]) => k !== "" && s < dstSize && matchPrefix(p));
       if (live.length === 0) return false;
       const span = (k, c, st) => (k === "" ? (c ?? 1) : (k === "#" ? (st ?? 1) : rt.elem_codec(k).size) * (c ?? 1));
       const isNonPlain = (k) => k === "" || k === "str" || k === "dyn" || k === "ptr" || Array.isArray(k) || (typeof k === "string" && (k[0] === "*" || k[0] === "["));
       const hits = ([ds, , dk, dc, dst]) => { const de = ds + span(dk, dc, dst); return opaque.some(([os, , , oc]) => ds < os + (oc ?? 1) && de > os); };
-      const sameNonPlain = ofSize === dstSize && dstLeaves.some((l) => isNonPlain(l[2]) && hits(l));
-      if (!sameNonPlain && dstLeaves.some(hits)) return false;
-      return live.every(([s, p, k, c, st]) => {
-        const sub = p.slice(prefix.length);
-        return dstLeaves.some(([ds, dp, dk, dc, dst]) => ds === s && dc === c && dst === st && samePath(dp, sub) && sameLeafKind(dk, k));
-      });
+      // Reject ANY plain destination leaf overlapping an opaque hole (`P0-11`), and reject non-plain overlap unless sizes match.
+      if (dstLeaves.some((l) => hits(l) && (ofSize !== dstSize || !isNonPlain(l[2])))) return false;
+      // Every plain leaf in `live` must match an identical leaf in `dstLeaves`, and every non-opaque plain leaf in `dstLeaves` must match `live`.
+      const matchesOne = (list, [s, sub, k, c, st]) => list.some(([ds, dp, dk, dc, dst]) => ds === s && dc === c && dst === st && samePath(dp, sub) && sameLeafKind(dk, k));
+      if (!live.every(([s, p, k, c, st]) => matchesOne(dstLeaves, [s, p.slice(prefix.length), k, c, st]))) return false;
+      const liveSub = live.map(([s, p, k, c, st]) => [s, p.slice(prefix.length), k, c, st]);
+      return dstLeaves.every((l) => hits(l) || isNonPlain(l[2]) || matchesOne(liveSub, l));
     }
     const sub = ofLeaves
       .filter(([s, p]) => s < dstSize && matchPrefix(p))
@@ -637,9 +426,7 @@
   };
 
   rt._addr_views = {
-    leavesMatch, leavesCompatible, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom, mapRestructLeaves,
-    aggregateView, leafCovers, covers, arrayFieldStride, liftArrayLeaves, rangeMeta, rootCoversAt,
-    recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
-    markBoundAncestors, bindContainer, materializeElem,
+    leavesMatch, leavesCompatible, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
+    aggregateView, leafCovers, covers, arrayFieldStride,
   };
 })();

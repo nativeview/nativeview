@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import "./core.js";
+import "./struct_views.js";
 import "./pointer.js";
+import "./erasure.js";
 import "./runs.js";
 import "./casts.js";
 import "./addr_views.js";
+import "./addr_state.js";
 import "./addr_linear.js";
 import "./addrs.js";
 import "./heap.js";

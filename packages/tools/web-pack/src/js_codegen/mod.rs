@@ -40,10 +40,13 @@ pub use self::toolchain::{
 /// Ordered runtime shim fragments concatenated into `shim.js` (single source matching `env.sh`).
 pub const RUNTIME_SHIM_PARTS: &[&str] = &[
     "core",
+    "struct_views",
     "pointer",
+    "erasure",
     "runs",
     "casts",
     "addr_views",
+    "addr_state",
     "addr_linear",
     "addrs",
     "text",

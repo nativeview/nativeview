@@ -1,22 +1,73 @@
 //! Region-tree emission for the link-time hybrid lowerer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use nativeview_structurizer::{Scrut, Test, TmpId};
 
 use crate::body::emit::{FlowEmitOps, compare, emit_flow_region, tmp_name};
+use crate::classify::peel_transparent_id;
+use crate::ir::TypeKind;
 use crate::ir::types::{Int, ScalarKind};
 use crate::jsast::{self, Expr, Stmt};
 
 use super::super::LowerCx;
 use super::{IrFlow, IrScrutinee};
 
+/// Collects owned object-model stack locals that were borrowed in a hybrid function so
+/// `emit_return` can reclaim any promoted linear memory deterministically (`P1-1`).
+pub(super) fn promoted_stack_locals(
+    cx: &LowerCx<'_>,
+    total_writes: &HashMap<String, usize>,
+) -> (Vec<String>, bool) {
+    if cx.byte_set.is_empty() {
+        return (Vec::new(), false);
+    }
+    let is_owned_agg = |ty| {
+        let peeled = peel_transparent_id(cx.types, ty);
+        cx.types.get(peeled).is_some_and(|info| {
+            !info.is_zst
+                && info.is_indirect_js
+                && matches!(
+                    info.kind,
+                    TypeKind::Struct { .. }
+                        | TypeKind::Tuple { .. }
+                        | TypeKind::Array { .. }
+                        | TypeKind::Enum { .. }
+                        | TypeKind::Closure { .. }
+                        | TypeKind::Union { .. }
+                )
+        })
+    };
+    let mut locals = Vec::new();
+    let mut free_ret = false;
+    for (idx, local) in cx.ir_fn.locals.iter().enumerate() {
+        let idx = idx as u32;
+        if local.is_param || cx.is_linear_local(idx) || !cx.is_borrowed(idx) {
+            continue;
+        }
+        if total_writes.get(&local.name).copied().unwrap_or(0) == 0 {
+            continue;
+        }
+        if !(cx.is_js_boxed(idx) || is_owned_agg(local.ty)) {
+            continue;
+        }
+        if idx == 0 {
+            free_ret = true;
+        } else {
+            locals.push(local.name.clone());
+        }
+    }
+    (locals, free_ret)
+}
+
 pub(super) fn emit_flow(
     cx: &LowerCx<'_>,
     has_sp_frame: bool,
+    free_locals: Vec<String>,
+    free_ret: bool,
     region: IrFlow,
 ) -> (Vec<Stmt>, Vec<String>) {
-    let mut emitter = IrEmitter { cx, has_sp_frame, tmps: BTreeMap::new() };
+    let mut emitter = IrEmitter { cx, has_sp_frame, free_locals, free_ret, tmps: BTreeMap::new() };
     let body = emitter.region(region);
     let temps = emitter.tmps.keys().map(|tmp| tmp_name(TmpId(*tmp))).collect();
     (body, temps)
@@ -25,6 +76,8 @@ pub(super) fn emit_flow(
 struct IrEmitter<'a, 'b> {
     cx: &'a LowerCx<'b>,
     has_sp_frame: bool,
+    free_locals: Vec<String>,
+    free_ret: bool,
     tmps: BTreeMap<u32, Option<Option<ScalarKind>>>,
 }
 
@@ -87,28 +140,37 @@ impl IrEmitter<'_, '_> {
                 Some(self.cx.load_linear(ty, jsast::id(self.cx.local_name(0))))
             } else if self.cx.is_js_boxed(0) {
                 Some(jsast::index(jsast::id(self.cx.local_name(0)), jsast::num(0)))
+            } else if self.free_ret {
+                Some(jsast::rt_call("_own", vec![jsast::id(self.cx.local_name(0))]))
             } else {
                 Some(jsast::id(self.cx.local_name(0)))
             };
-        if self.has_sp_frame {
+        let has_cleanup = self.has_sp_frame || !self.free_locals.is_empty() || self.free_ret;
+        let push_cleanup = |out: &mut Vec<Stmt>| {
+            if !self.free_locals.is_empty() || self.free_ret {
+                let mut args: Vec<Expr> = self.free_locals.iter().cloned().map(jsast::id).collect();
+                if self.free_ret {
+                    args.push(jsast::id(self.cx.local_name(0)));
+                }
+                out.push(jsast::expr_stmt(jsast::rt_call("_free_locals", args)));
+            }
+            if self.has_sp_frame {
+                out.push(jsast::expr_stmt(jsast::rt_call("sp_restore", vec![jsast::id("$sp")])));
+            }
+        };
+        if has_cleanup {
             if let Some(val) = ret_val {
-                if matches!(val, Expr::Ident(_)) {
-                    out.push(jsast::expr_stmt(jsast::rt_call(
-                        "sp_restore",
-                        vec![jsast::id("$sp")],
-                    )));
+                if matches!(val, Expr::Ident(_)) && !self.free_ret {
+                    push_cleanup(&mut out);
                     out.push(jsast::ret(val));
                 } else {
                     let (bind, tmp) = self.cx.temp(val);
                     out.push(bind);
-                    out.push(jsast::expr_stmt(jsast::rt_call(
-                        "sp_restore",
-                        vec![jsast::id("$sp")],
-                    )));
+                    push_cleanup(&mut out);
                     out.push(jsast::ret(tmp));
                 }
             } else {
-                out.push(jsast::expr_stmt(jsast::rt_call("sp_restore", vec![jsast::id("$sp")])));
+                push_cleanup(&mut out);
                 out.push(Stmt::Return(None));
             }
         } else if let Some(val) = ret_val {
@@ -332,7 +394,7 @@ mod tests {
             cases: vec![(0, Flow::Block(vec![jsast::expr_stmt(jsast::num(1))]))],
             trailing_break: true,
         };
-        let (stmts, _) = super::emit_flow(&cx, false, region);
+        let (stmts, _) = super::emit_flow(&cx, false, Vec::new(), false, region);
         let js = jsast::program_to_string_styled(&stmts, Style::Compact);
         assert!(
             js.contains("case 0:1;break;default:throw"),

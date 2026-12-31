@@ -132,6 +132,28 @@ globalThis.__rt.overwrite = (target, value) => {
   return out;
 };
 
+// Reads `buf[off]` without invoking lazy linear spare-slot getters (`get._peek`) (`P0-3`).
+globalThis.__rt._peek = (buf, off) => {
+  if (Array.isArray(buf) && typeof off === "number") {
+    const d = Object.getOwnPropertyDescriptor(buf, off);
+    if (d !== undefined && typeof d.get === "function" && d.get._peek !== undefined) return d.get._peek();
+  }
+  return buf?.[off];
+};
+globalThis.__rt._has_obj = (buf) => {
+  if (!Array.isArray(buf)) return false;
+  for (let i = 0; i < buf.length; i++) {
+    const d = Object.getOwnPropertyDescriptor(buf, i);
+    if (d === undefined) continue;
+    if ("value" in d) { if (d.value !== null && typeof d.value === "object") return true; }
+    else if (d.get?._peek !== undefined) {
+      const v = d.get._peek();
+      if ((v !== null && typeof v === "object") || d.get._snap !== undefined) return true;
+    }
+  }
+  return false;
+};
+
 // made(p, n, fs): the aggregate that `p` points to, for somebody who is about to write a part of it.
 // Nothing is there as long as nothing was written (`MaybeUninit`, fresh memory), and then it is made
 // here: an object, or an array of `n`. When `fs` is provided, also pins the element into `_homes`.
@@ -144,7 +166,9 @@ globalThis.__rt.made = (p, n, fs) => {
   }
   if (!("buf" in p)) return p;
   const { buf, off } = p;
-  if (buf[off] === undefined) {
+  const d = Array.isArray(buf) && typeof off === "number" ? Object.getOwnPropertyDescriptor(buf, off) : undefined;
+  const isLazy = d !== undefined && typeof d.get === "function" && d.get._peek !== undefined;
+  if (!isLazy && buf[off] === undefined) {
     rt._heap_block(buf);
     rt._put(buf, off, fresh());
   }
@@ -226,156 +250,7 @@ globalThis.__rt._own = (v) => {
   return own;
 };
 
-(() => {
-  const rt = globalThis.__rt;
-
-  const isMaybe = (kind) => Array.isArray(kind) && kind[0] === "?";
-  const isNull = (p) => p === 0 || p === null || p === undefined;
-
-  // The place of the pointer in the enum that `find` returns the place of.
-  const pointerIn = (find, [, tag, some, none, key]) => {
-    const held = {
-      get at() {
-        const { buf, off } = find();
-        return buf[off]?.[tag] === some ? buf[off][key] : 0;
-      },
-      set at(p) {
-        const { buf, off } = find();
-        buf[off] = isNull(p) ? { [tag]: none } : { [tag]: some, [key]: p };
-      },
-    };
-    return () => ({ buf: held, off: "at" });
-  };
-
-  // The object that shows the pointer `find` returns the place of as such an enum.
-  const maybe = (find, [, tag, some, none, key]) => {
-    const get = () => {
-      const { buf, off } = find();
-      return buf[off];
-    };
-    const set = (p) => {
-      const { buf, off } = find();
-      buf[off] = p;
-    };
-    const view = Object.defineProperties({}, {
-      [tag]: { enumerable: true, get: () => (isNull(get()) ? none : some), set: (v) => { if (v === none) set(0); } },
-      [key]: { enumerable: true, get, set },
-    });
-    rt._struct_views.add(view);
-    return view;
-  };
-
-  // Byte offset of a nested path inside `leaves`, for `show()` child `_boxes` registration.
-  const nestedOffset = (leaves, prefix) => {
-    if (leaves === undefined || prefix.length === 0) return undefined;
-    let min;
-    for (const [start, p] of leaves) {
-      if (p.length >= prefix.length && prefix.every((k, i) => p[i] === k) && (min === undefined || start < min)) {
-        min = start;
-      }
-    }
-    return min;
-  };
-
-  // The object that shows the struct `find` returns the place of.
-  const show = (find, fields, leaves, prefix = [], baseOff = 0) => {
-    const view = {};
-    for (const name of Object.keys(fields)) {
-      const [path, how, to] = fields[name];
-      const last = path[path.length - 1];
-      const found = () => {
-        const { buf, off } = find();
-        let object = buf[off];
-        for (let i = 0; i < path.length - 1; i++) object = object[path[i]];
-        return { buf: object, off: last };
-      };
-      let place = found;
-      let inner;
-      if (isMaybe(how)) place = pointerIn(found, how);
-      if (isMaybe(to)) inner = maybe(place, to);
-      else if (to === undefined && how !== undefined) {
-        const childPath = prefix.concat(path);
-        const childOff = nestedOffset(leaves, childPath);
-        inner = show(found, how, leaves, childPath, childOff ?? baseOff);
-        rt._boxes.set(inner, childOff !== undefined ? { buf: view, off: name, fo: childOff - baseOff } : { buf: view, off: name });
-      }
-      else if (to !== undefined && place === found) place = () => rt.recast(found(), how, to);
-      Object.defineProperty(view, name, {
-        enumerable: true,
-        get: () => {
-          if (inner !== undefined) return inner;
-          const { buf, off } = place();
-          return buf[off];
-        },
-        set: (v) => {
-          const { buf, off } = place();
-          if (inner !== undefined) Object.assign(inner, v);
-          else buf[off] = v;
-        },
-      });
-    }
-    rt._struct_views.add(view);
-    return view;
-  };
-
-  // Makes the structs that the paths of `fields` lead through, in one that is not written yet.
-  const fill = (object, fields) => {
-    for (const [path, how, to] of Object.values(fields)) {
-      let at = object;
-      for (const name of path.slice(0, -1)) at = at[name] ??= {};
-      if (how !== undefined && to === undefined) fill((at[path[path.length - 1]] ??= {}), how);
-    }
-    return object;
-  };
-
-  // A buffer of such objects over the structs in `buf`, or over the one at `off`.
-  const viewOf = (buf, off, spec, src) => {
-    const isRun = off === undefined;
-    const shown = new Map();
-    const at = (i) => {
-      if (!isRun && i !== 0) throw new Error("rustc_codegen_js: there is one struct at this pointer, and not one at " + i);
-      let view = shown.get(i);
-      if (view === undefined) {
-        view = show(() => ({ buf, off: isRun ? i : off }), spec.fields, spec.leaves);
-        shown.set(i, view);
-        // A reference to it is the object, and the way back to a pointer is `box`.
-        rt._boxes.set(view, { buf: views, off: i });
-      }
-      return view;
-    };
-    const views = rt._indexed(
-      () => (isRun ? buf.length : 1),
-      (i) => (isRun && buf[i] === undefined ? undefined : at(i)),
-      (i, v) => {
-        const view = at(i);
-        buf[isRun ? i : off] ??= fill({}, spec.fields);
-        Object.assign(view, v);
-      },
-      [],
-    );
-    const { size, step } = spec;
-    const isField = typeof off === "string";
-    const meta = { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from, fields: spec.fields, leaves: spec.leaves };
-    if (isField && src?.fo !== undefined) { meta.fo = src.fo; meta.fs = src.fs; meta.fl = src.fl; }
-    rt._strided_of.set(views, meta);
-    return views;
-  };
-
-  rt.restruct = (p, spec) => {
-    if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
-    const slot = (buf, off) => (p.len === undefined ? { buf, off } : { buf, off, len: p.len });
-    // The way back.
-    const of = rt._strided_of.get(p.buf);
-    if (of !== undefined && of.type === spec.to) {
-      const back = rt._below(p);
-      return slot(back.buf, back.off);
-    }
-    const isRun = typeof p.off === "number" && spec.size === spec.step;
-    const key = spec.from + ">" + spec.to + (isRun ? "" : "@" + p.off);
-    const view = rt._known(p.buf, key, () => viewOf(p.buf, isRun ? undefined : p.off, spec, isRun ? undefined : p));
-    return slot(view, isRun ? p.off : 0);
-  };
-})();
+// `rt.restruct`, `rt.wrap`, and `rt._unwrap_struct_view` live in `struct_views.js`.
 
 // Shallow-copies a JS aggregate read by value through a reference so a
 // subsequent `__rt.overwrite` on the referent does not clobber the read value.
@@ -564,79 +439,5 @@ globalThis.__rt.copysign = (x, y) => {
     const [a, ea] = parts(x), [b, eb] = parts(y), [c, ec] = parts(z);
     const at = min(ea + eb, ec);
     return nearest(((a * b) << BigInt(ea + eb - at)) + (c << BigInt(ec - at)), at);
-  };
-})();
-
-// Unwraps nested `_struct_views` (`restruct`/`wrap`/`aggregateView`) back to their underlying slot,
-// layout, and nested direct field path/hops for `_pin`, `expose`, `lin_addr`, and `to_linear`.
-(() => {
-  const stepOffset = (s) => (s.fo !== undefined ? s.fo : typeof s.off === "number" ? s.off * (globalThis.__rt._strided_of.get(s.buf)?.step ?? 0) : 0);
-  const resolveDirectSlot = (rFields, path, rootObj, rem) => {
-    if (rFields === undefined || path.length === 0 || rootObj === null || typeof rootObj !== "object") return undefined;
-    let fields = rFields, obj = rootObj, lastKey, how;
-    const hops = [], elemPath = [];
-    for (let k = 0; k < path.length; k++) {
-      const entry = fields?.[path[k].key];
-      if (entry === undefined) return undefined;
-      const [srcPath, subHow] = entry;
-      for (let i = 0; i < srcPath.length - 1 && obj != null; i++) {
-        const next = obj[srcPath[i]];
-        elemPath.push(srcPath[i]);
-        if (next !== null && typeof next === "object") hops.push({ buf: obj, off: srcPath[i], child: next, fo: i === 0 ? path[k].fo : 0 });
-        obj = next;
-      }
-      if (obj === null || typeof obj !== "object") return undefined;
-      lastKey = srcPath[srcPath.length - 1];
-      elemPath.push(lastKey);
-      how = subHow;
-      if (k < path.length - 1) {
-        const next = obj[lastKey];
-        if (next !== null && typeof next === "object") hops.push({ buf: obj, off: lastKey, child: next, fo: srcPath.length === 1 ? path[k].fo : 0 });
-        obj = next;
-        fields = typeof subHow === "object" && subHow !== null && !Array.isArray(subHow) ? subHow : undefined;
-      }
-    }
-    if (obj === null || typeof obj !== "object") return undefined;
-    const fo = path.length === 1 && hops.length === 0 ? rem : path[path.length - 1].fo;
-    return { buf: obj, off: lastKey, fo, k: typeof how === "string" ? how : undefined, hops, elemPath };
-  };
-  globalThis.__rt._unwrap_struct_view = (p, extraFl) => {
-    const rt = globalThis.__rt;
-    if (p === null || typeof p !== "object" || p.buf === undefined || !rt._struct_views.has(p.buf)) return undefined;
-    let fl = p.fl ?? extraFl, delta = stepOffset(p), cur = p.buf;
-    const path = typeof p.off === "string" ? [{ key: p.off, fo: delta }] : [];
-    for (let d = 0; d < 16 && rt._struct_views.has(cur); d++) {
-      const b = rt._valid_box(cur);
-      if (b === undefined) return undefined;
-      if (rt._struct_views.has(b.buf)) {
-        const sfo = stepOffset(b); delta += sfo;
-        if (typeof b.off === "string") path.unshift({ key: b.off, fo: sfo });
-        if (b.fl !== undefined) fl = b.fl;
-        cur = b.buf; continue;
-      }
-      if (!rt._is_view(b)) return { slot: b, delta };
-      const of = rt._place(b);
-      if (rt._struct_views.has(of.buf)) {
-        const sfo = of.at + (of.key !== undefined ? (of.fo ?? 0) : 0); delta += sfo;
-        if (typeof of.key === "string") path.unshift({ key: of.key, fo: sfo });
-        if (of.fl !== undefined) fl = of.fl;
-        cur = of.buf; continue;
-      }
-      const rFields = of.fields ?? rt._strided_of.get(b.buf)?.fields, totalAt = of.at + delta;
-      const lvs = of.leaves ?? (of.kind === undefined ? (rt._blocks.get(of.buf)?.leaves ?? rt._addrs.get(of.buf)?.leaves ?? rt._addr_views?.mapRestructLeaves(rFields, fl)) : undefined);
-      const fullOf = { ...of, leaves: lvs, fields: rFields, at: totalAt };
-      if (of.key !== undefined) {
-        const slot = of.fo !== undefined ? { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size } : { buf: of.buf, off: of.key, k: of.kind, es: of.size };
-        const directSlot = resolveDirectSlot(rFields, path, of.buf?.[of.key], totalAt);
-        return { slot, of: fullOf, delta: totalAt, isAggregate: of.kind === undefined && (lvs !== undefined || rFields !== undefined), directSlot };
-      }
-      if (of.kind === undefined && (of.size !== 1 || lvs !== undefined || rFields !== undefined)) {
-        const elemIdx = of.size > 0 ? Math.floor(totalAt / of.size) : 0, rem = of.size > 0 ? totalAt - elemIdx * of.size : totalAt;
-        const directSlot = resolveDirectSlot(rFields, path, of.buf?.[elemIdx], rem);
-        return { slot: { buf: of.buf, off: elemIdx, es: of.size }, of: fullOf, delta: rem, isAggregate: true, directSlot };
-      }
-      return of.size > 0 && totalAt % of.size === 0 ? { slot: { buf: of.buf, off: totalAt / of.size, k: of.kind, es: of.size }, of: fullOf, delta: 0 } : { slot: rt._byte_slot(fullOf, null), of: fullOf, delta: 0 };
-    }
-    return undefined;
   };
 })();

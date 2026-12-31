@@ -384,108 +384,69 @@ globalThis.__rt.dealloc = (p, size, align) => {
 // stays valid and there is nothing to copy. The new length is in elements at
 // whatever size the block currently holds, so a `Vec<i32>` that has already
 // been retyped grows by whole `i32`s. A pointer to the bytes of those stays one.
-const installLazySnap = (arr, idx, snap, rebox) => {
-  let cur;
-  const get = () => {
-    if (cur === undefined) {
-      const rt = globalThis.__rt;
-      rt.lin_init();
-      const sp = rt.sp, tmp = rt.sp_alloc(snap.unit, 8);
-      rt.U8.set(snap.raw, tmp);
-      cur = rt._addr_views.materializeElem(snap.leaves, tmp, () => {});
-      rt.sp_restore(sp);
-      Object.defineProperty(arr, idx, { value: cur, writable: true, enumerable: true, configurable: true });
-      if (rebox && cur !== null && typeof cur === "object") rt._boxes.set(cur, { buf: arr, off: idx });
-    }
-    return cur;
-  };
-  get._peek = () => cur;
-  get._snap = () => (cur === undefined ? snap : undefined);
-  Object.defineProperty(arr, idx, {
-    enumerable: true, configurable: true, get,
-    set: (v) => { cur = v; Object.defineProperty(arr, idx, { value: v, writable: true, enumerable: true, configurable: true }); },
-  });
-};
-
-const copyPromotedSlot = (src, srcIdx, dst, dstIdx, rebox) => {
-  const d = Object.getOwnPropertyDescriptor(src, srcIdx);
-  if (d === undefined) return;
-  if ("value" in d) {
-    const v = (dst[dstIdx] = globalThis.__rt._own(d.value));
-    if (rebox && v !== null && typeof v === "object") globalThis.__rt._boxes.set(v, { buf: dst, off: dstIdx });
-    return;
-  }
-  if (d.get === undefined) return;
-  if (d.get._peek !== undefined) {
-    const cur = d.get._peek();
-    if (cur !== undefined) {
-      const v = (dst[dstIdx] = globalThis.__rt._own(cur));
-      if (rebox && v !== null && typeof v === "object") globalThis.__rt._boxes.set(v, { buf: dst, off: dstIdx });
-    } else {
-      const snap = d.get._snap?.();
-      if (snap !== undefined) installLazySnap(dst, dstIdx, snap, rebox);
-    }
-    return;
-  }
-  const v = (dst[dstIdx] = globalThis.__rt._own(d.get.call(src)));
-  if (rebox && v !== null && typeof v === "object") globalThis.__rt._boxes.set(v, { buf: dst, off: dstIdx });
-};
+// `installLazySnap` and `copyPromotedSlot` live in `addr_state.js`.
 
 globalThis.__rt.realloc = (given, size, align, new_size) => {
+  const rt = globalThis.__rt;
   let p = given;
   if (p !== null && typeof p === "object" && p.ptr !== undefined && p.meta !== undefined && p.buf === undefined) {
     p = p.ptr;
   }
-  p = globalThis.__rt._resolve(p, 1);
+  p = rt._resolve(p, 1);
   const buf = p === null || typeof p !== "object" ? null : p.buf;
-  const block = buf === null ? undefined : globalThis.__rt._heap_block(buf);
-  const addr = block === undefined ? globalThis.__rt.lin_addr(p) : -1;
-  if (addr >= 0) return globalThis.__rt.lin_realloc(addr, size, align, new_size);
+  const block = buf === null ? undefined : rt._heap_block(buf);
+  const addr = block === undefined ? rt.lin_addr(p) : -1;
+  if (addr >= 0) return rt.lin_realloc(addr, size, align, new_size);
+  const cleanLeaves = (l) => (l !== undefined && !l.some((e) => e[2] === "#") ? l : undefined);
   const detachRealloc = (es, kind, leaves) => {
     if (es > 0 && new_size % es !== 0) throw new Error("rustc_codegen_js: a heap block of " + new_size + " bytes is not a whole number of " + es + "-byte elements");
     const newLen = es > 0 ? new_size / es : new_size;
     const nextBuf = new Array(newLen);
     const keep = Math.min(buf.length, newLen);
-    for (let i = 0; i < keep; i++) copyPromotedSlot(buf, i, nextBuf, i, true);
-    globalThis.__rt._free_promoted?.(buf);
-    globalThis.__rt._retire(buf);
-    globalThis.__rt._blocks.set(nextBuf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
+    for (let i = 0; i < keep; i++) rt._addr_state.copyPromotedSlot(buf, i, nextBuf, i, true);
+    rt._free_promoted?.(buf);
+    rt._retire(buf);
+    rt._blocks.set(nextBuf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
     if (es > 1 || leaves !== undefined || (kind !== undefined && kind !== "u8")) {
-      return globalThis.__rt._byte_slot({ buf: nextBuf, key: undefined, size: es, kind, leaves, at: p.off * es });
+      return rt._byte_slot({ buf: nextBuf, key: undefined, size: es, kind, leaves, at: p.off * es });
     }
     return { buf: nextBuf, off: p.off };
   };
   if (block === undefined) {
-    if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-      const isBs = globalThis.__rt._is_byte_slot(given), isRecast = globalThis.__rt._is_recast(given);
+    if (Array.isArray(buf) && !rt._freed.has(buf)) {
+      const isBs = rt._is_byte_slot(given), isRecast = rt._is_recast(given);
       const outerBuf = outerBoxBuf(buf, p.off);
-      const selfMeta = globalThis.__rt._range_layout?.(buf);
-      const rangeMeta = selfMeta ?? (outerBuf !== undefined ? globalThis.__rt._range_layout?.(outerBuf) : undefined);
-      const meta = isRecast ? globalThis.__rt._place(given) : rangeMeta;
+      const selfMeta = rt._range_layout?.(buf);
+      const outerMeta = outerBuf !== undefined ? rt._range_layout?.(outerBuf) : undefined;
+      const rangeMeta = selfMeta?.leaves !== undefined || selfMeta?.kind !== undefined ? selfMeta : (outerMeta ?? selfMeta);
+      const meta = isRecast ? rt._place(given) : rangeMeta;
       const kind = meta?.kind ?? rangeMeta?.kind;
-      const rawLeaves = meta?.leaves ?? (meta?.kind === undefined ? rangeMeta?.leaves : undefined);
+      // Ignore `#` placeholder leaves from `_unerase`/`unwindow` (`P0-8`) and fall back to real `rangeMeta.leaves`.
+      const rawLeaves = cleanLeaves(meta?.leaves) ?? (meta?.kind === undefined ? cleanLeaves(rangeMeta?.leaves) : undefined);
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
-      const leaves = rawLeaves !== undefined && outerBuf !== undefined && selfMeta === undefined && !isRecast
-        ? (globalThis.__rt._addr_views?.elementLeaves(rawLeaves, es) ?? rawLeaves) : rawLeaves;
-      const prom = globalThis.__rt._promoted_linear?.(buf) ?? (outerBuf !== undefined ? globalThis.__rt._promoted_linear?.(outerBuf) : undefined);
-      const hasObj = buf.some((v) => v !== null && typeof v === "object");
-      if (prom !== undefined && leaves === undefined && !hasObj && globalThis.__rt.lin_is_live(prom)) {
-        if (outerBuf !== undefined) globalThis.__rt._retire(outerBuf);
-        globalThis.__rt._retire(buf);
-        return globalThis.__rt.lin_realloc(prom, size, align, new_size);
+      const leaves = rawLeaves !== undefined && ((rangeMeta?.unit > es) || (outerBuf !== undefined && typeof rawLeaves[0]?.[1]?.[0] === "number" && (es * buf.length === size) && rawLeaves.some(([st]) => st >= es)))
+        ? (rt._addr_views?.elementLeaves(rawLeaves, es) ?? rawLeaves) : rawLeaves;
+      const prom = rt._promoted_linear?.(buf) ?? (outerBuf !== undefined ? rt._promoted_linear?.(outerBuf) : undefined);
+      // Use lazy-safe `_has_obj` so spare-slot getters never fire during realloc (`P0-3`).
+      const hasObj = rt._has_obj(buf);
+      if (prom !== undefined && leaves === undefined && !hasObj && rt.lin_is_live(prom)) {
+        if (outerBuf !== undefined) rt._retire(outerBuf);
+        rt._retire(buf);
+        return rt.lin_realloc(prom, size, align, new_size);
       }
-      if (prom !== undefined || globalThis.__rt._has_promoted_linear?.(buf) || (outerBuf !== undefined && globalThis.__rt._has_promoted_linear?.(outerBuf))) {
+      if (prom !== undefined || rt._has_promoted_linear?.(buf) || (outerBuf !== undefined && rt._has_promoted_linear?.(outerBuf))) {
         const res = detachRealloc(es, kind, leaves);
-        if (outerBuf !== undefined) { globalThis.__rt._free_promoted?.(outerBuf); globalThis.__rt._retire(outerBuf); }
+        if (outerBuf !== undefined) { rt._free_promoted?.(outerBuf); rt._retire(outerBuf); }
         return res;
       }
       if (es > 0 && new_size % es !== 0) throw new Error("rustc_codegen_js: a heap block of " + new_size + " bytes is not a whole number of " + es + "-byte elements");
       buf.length = es > 0 ? new_size / es : new_size;
-      globalThis.__rt._blocks.set(buf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
-      globalThis.__rt._grown(buf, new_size);
+      rt._blocks.set(buf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
+      rt._grown(buf, new_size);
+      if (outerBuf !== undefined) rt._retire(outerBuf);
       if (isBs && given.of.buf === buf && given.of.size === es && given.of.kind === kind && given.of.leaves === leaves) return given;
       if (es > 1 || leaves !== undefined || (kind !== undefined && kind !== "u8")) {
-        return globalThis.__rt._byte_slot({ buf, key: undefined, size: es, kind, leaves, at: p.off * es }, isBs ? given.to : "u8");
+        return rt._byte_slot({ buf, key: undefined, size: es, kind, leaves, at: p.off * es }, isBs ? given.to : "u8");
       }
       return { buf, off: p.off };
     }
@@ -561,7 +522,7 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
   if (globalThis.__rt._has_promoted_linear?.(p.buf)) {
     const fresh = new Array(new_cap);
     const keep = Math.min(old_cap, new_cap);
-    for (let i = 0; i < keep; i++) copyPromotedSlot(p.buf, p.off + i, fresh, i, false);
+    for (let i = 0; i < keep; i++) globalThis.__rt._addr_state.copyPromotedSlot(p.buf, p.off + i, fresh, i, false);
     globalThis.__rt._free_promoted?.(p.buf);
     if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
     else globalThis.__rt._vacate(p.buf);

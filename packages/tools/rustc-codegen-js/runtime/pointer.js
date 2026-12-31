@@ -45,6 +45,18 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl, aes) => {
           if (fs !== undefined && b.fs === undefined) b.fs = fs;
           if (fl !== undefined && b.fl === undefined) b.fl = fl;
         }
+        // Pin the underlying directSlot hops & target object into `_homes` so nested `>64`-leaf
+        // `restruct` projections stay rooted in their enclosing container (`P0-1`).
+        const uw = rt._unwrap_struct_view?.({ buf, off, fo, fs, fl });
+        if (uw?.directSlot !== undefined) {
+          rt._pin_direct_hops(uw);
+          const ds = uw.directSlot;
+          const target = ds.buf?.[ds.off];
+          if (target !== null && typeof target === "object" && !rt._homes.has(target)) {
+            rt._homes.set(target, { buf: ds.buf, off: ds.off, fo: ds.fo, fs: ds.fs ?? uw.of.size, fl: ds.fl ?? uw.of.leaves });
+            rt._has_pinned_descendant.add(ds.buf);
+          }
+        }
       }
       return val;
     }
@@ -52,25 +64,12 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl, aes) => {
       const uw = rt._unwrap_struct_view?.({ buf, off, fo, fs, fl });
       const ds = uw?.directSlot;
       if (ds !== undefined) {
+        rt._pin_direct_hops(uw);
         const uof = uw.of;
-        const rootObj = uof.key !== undefined ? uof.buf?.[uof.key] : (Array.isArray(uof.buf) ? uof.buf[uw.slot.off] : undefined);
-        if (rootObj !== null && typeof rootObj === "object" && !rt._homes.has(rootObj)) {
-          if (uof.key !== undefined && uof.fo !== undefined) {
-            rt._homes.set(rootObj, { buf: uof.buf, off: uof.key, fo: uof.fo, fs: uof.fs, fl: uof.fl });
-          } else if (uof.key === undefined && Array.isArray(uof.buf) && uof.buf[uw.slot.off] === rootObj) {
-            rt._homes.set(rootObj, { buf: uof.buf, off: uw.slot.off, es: uof.size, fs: uof.size, fl: uof.leaves });
-          }
-        }
         const hops = ds.hops ?? [];
-        for (let i = 0; i < hops.length; i++) {
-          const hop = hops[i];
-          if (!rt._homes.has(hop.child)) {
-            rt._homes.set(hop.child, i === 0 ? { buf: hop.buf, off: hop.off, fo: hop.fo, fs: uof.size, fl: uof.leaves } : { buf: hop.buf, off: hop.off, fo: hop.fo });
-          }
-        }
         buf = ds.buf; off = ds.off; fo = ds.fo;
-        fs = hops.length === 0 ? uof.size : undefined;
-        fl = hops.length === 0 ? uof.leaves : undefined;
+        fs = hops.length === 0 ? uof.size : ds.fs;
+        fl = hops.length === 0 ? uof.leaves : ds.fl;
       } else {
         return val;
       }
@@ -92,11 +91,14 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl, aes) => {
   return val;
 };
 globalThis.__rt._pin_made = (buf, off, n, fo, fs, fl, aes) => {
-  if (buf !== null && typeof buf === "object" && buf[off] === undefined) {
-    globalThis.__rt._heap_block(buf);
-    globalThis.__rt._put(buf, off, n === undefined ? {} : new Array(n));
+  const rt = globalThis.__rt;
+  const d = Array.isArray(buf) && typeof off === "number" ? Object.getOwnPropertyDescriptor(buf, off) : undefined;
+  const isLazy = d !== undefined && typeof d.get === "function" && d.get._peek !== undefined;
+  if (!isLazy && buf !== null && typeof buf === "object" && buf[off] === undefined) {
+    rt._heap_block(buf);
+    rt._put(buf, off, n === undefined ? {} : new Array(n));
   }
-  return globalThis.__rt._pin(buf, off, fo, fs, fl, aes);
+  return rt._pin(buf, off, fo, fs, fl, aes);
 };
 globalThis.__rt._pin_slot = (p, fs, fl) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
@@ -109,7 +111,7 @@ globalThis.__rt._valid_box = (obj) => {
   if (b === undefined) return undefined;
   if (rt._freed?.has(b.buf)) { rt._boxes.delete(obj); return undefined; }
   if (rt._struct_views.has(obj)) return b;
-  if (b.buf?.[b.off] !== obj) { rt._boxes.delete(obj); return undefined; }
+  if (rt._peek(b.buf, b.off) !== obj) { rt._boxes.delete(obj); return undefined; }
   return b;
 };
 globalThis.__rt.box = (value) => {
@@ -260,16 +262,30 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // `ptr::addr_eq` casts both to `*const ()` and a cast to a zero sized pointee is
 // the reference form of the source.
 // Canonical backing `{ buf, key, at }` for a struct-view field pointer or its matching object field.
+const unwrapViewHome = (p) => {
+  const rt = globalThis.__rt;
+  while (p !== null && typeof p === "object" && p.buf !== undefined) {
+    const vh = rt._view_home?.get(p.buf);
+    if (vh === undefined || (typeof vh.off !== "number" && (p.off | 0) !== 0)) break;
+    const off = typeof vh.off === "number" ? vh.off + (p.off | 0) : vh.off;
+    p = vh.fo !== undefined
+      ? { buf: vh.buf, off, fo: vh.fo, fs: vh.fs, fl: vh.fl, es: p.es }
+      : { buf: vh.buf, off, es: p.es };
+  }
+  return p;
+};
+
 const fieldPlace = (p) => {
   const rt = globalThis.__rt;
   const { _boxed, _dangling_of, _elem_stride, _homes, _is_view, _place, _stride, _strided_of, _valid_box, box } = rt;
   const validHome = (obj) => {
     if (obj === null || typeof obj !== "object") return undefined;
     const h = _homes.get(obj);
-    return h !== undefined && h.buf?.[h.off] === obj ? h : undefined;
+    return h !== undefined && rt._peek(h.buf, h.off) === obj ? h : undefined;
   };
   let at = 0;
   for (let d = 0; d < 16 && p !== null && typeof p === "object"; d++) {
+    p = unwrapViewHome(p);
     if (p.buf !== undefined && _dangling_of.has(p.buf)) return undefined;
     if (_is_view(p)) {
       const pl = _place(p);
@@ -329,6 +345,9 @@ const danglingAddr = (p) => {
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   const rt = globalThis.__rt;
+  a = unwrapViewHome(a);
+  b = unwrapViewHome(b);
+  if (a === b) return true;
   if ((a !== null && typeof a === "object" && (a.buf?._origin !== undefined || rt._is_view(a)))
       || (b !== null && typeof b === "object" && (b.buf?._origin !== undefined || rt._is_view(b)))) {
     a = unwrapOrigin(a);
@@ -471,157 +490,7 @@ globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
   return { buf: s.buf, off: (s.off | 0) + from, len: newLen };
 };
 
-// tail_rec(p, size): unwraps a `{ buf, off }` heap slot when a reference `&RcInner<dyn T>`
-// or erased `*const Aggregate -> *const ()` arrives from a raw pointer, while passing
-// plain struct objects, numeric addresses (`null()`, `Weak::new()`'s `usize::MAX`), and
-// dangling alignment slots through unchanged. The object remembers the place it was in.
-globalThis.__rt.tail_rec = (p, size) => {
-  if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
-      && !globalThis.__rt._dangling_of.has(p.buf) && p.buf._origin_size === undefined) {
-    const obj = p.buf[p.off];
-    if (obj !== null && typeof obj === "object") {
-      const { _boxes, _valid_box } = globalThis.__rt;
-      if (size !== undefined && !globalThis.__rt._isBuf(obj)) globalThis.__rt._settle_in(obj, p, size);
-      else if (_valid_box(obj) === undefined) _boxes.set(obj, p);
-      return obj;
-    }
-    if (size > 0 && p.es === undefined && typeof p.off === "number" && !globalThis.__rt._is_recast(p)) {
-      return globalThis.__rt.erase(p, size);
-    }
-  }
-  return p;
-};
-
-// Records that `obj` is at `p`, where an offset counts `size` bytes, for its address and for the
-// way back from an erased pointer. A box made for a reference makes way for a place in a buffer,
-// unless somebody has seen the address of the box.
-globalThis.__rt._settle_in = (obj, p, size) => {
-  const { _addrs, _boxed, _boxes, _rc_of, _valid_box } = globalThis.__rt;
-  const box = _valid_box(obj);
-  if (box !== undefined) {
-    const isStandIn = _boxed.has(box.buf) && !_boxed.has(p.buf) && !_addrs.has(box.buf);
-    const isUnmeasured = box.es === undefined && (box.off !== 0 || (box.buf === p.buf && p.off === 0));
-    if (_rc_of.has(box) || !(isStandIn || isUnmeasured)) return;
-  }
-  _boxes.set(obj, _rc_of.has(p) ? p : { buf: p.buf, off: p.off, es: size });
-};
-
-// erase(p, size): `p as *const ()`, where `size` is the size of the pointee
-// being erased.
-//
-// The value is the pointer itself, unchanged in everything a dereference or a
-// comparison reads -- that is what lets `core::fmt` hand the erased pointer
-// straight to a formatter expecting a `&T` (CONTRACT.md, the casts table). What
-// it gains is `es`, the element size the type no longer says: `<*const T>::addr`
-// is written `transmute(self.cast::<()>())`, so without a record of it the
-// address of `&v[1]` would come out one past the address of `&v[0]` instead of
-// four, and every alignment predicate built on it would lie.
-//
-// `kind` is what the pointee was, for the cast to something else that may follow.
-//
-// A recast view knows the values it is over, and an address is a number with no offset
-// to scale; both come back unchanged. So does an array, whose kind is kept beside it: a
-// formatter is handed the array itself.
-globalThis.__rt._erased = new WeakMap();
-globalThis.__rt.erase = (p, size, kind) => {
-  if (p === null || typeof p !== "object") return p;
-  if (globalThis.__rt._isBuf(p)) globalThis.__rt._erased.set(p, kind);
-  if (globalThis.__rt._is_recast(p) || p.es !== undefined || p.buf === undefined) return p;
-  const out = { buf: p.buf, off: p.off, es: size, k: kind };
-  if (p.w !== undefined) out.w = p.w;
-  if (p.fo !== undefined) out.fo = p.fo;
-  if (p.fs !== undefined) out.fs = p.fs;
-  if (p.fl !== undefined) out.fl = p.fl;
-  return out;
-};
-
-// _unerase(p, to): the first of the values that the pointer to nothing `p` was taken from, and
-// their kind, if it is to be taken for a pointer to a `to`. The compiler erases a pointer to
-// bytes, or to an array of them, without a mark. There is no kind for an aggregate, or for what was
-// behind a `*const dyn`.
-globalThis.__rt._unerase = (p, to) => {
-  const { _erased, _fit, _isBuf, _like, box, elem_codec, unwindow } = globalThis.__rt;
-  if (!_isBuf(p) && p.buf === undefined && p.ptr === undefined) {
-    return { p: _fit(box(p), _like(to)) ?? p, kind: undefined };
-  }
-  if (!_isBuf(p)) return { p, kind: p.k ?? (p.es === undefined && p.w === undefined ? "u8" : undefined) };
-  const kind = _erased.has(p) ? _erased.get(p) : "u8";
-  const widths = [];
-  for (let row = p[0]; _isBuf(row); row = row[0]) widths.push(row.length);
-  let size = widths.reduce((size, width) => size * width, kind === undefined ? 1 : elem_codec(kind).size);
-  const into = (first, width) => unwindow(first, width, (size /= width));
-  return { p: widths.reduce(into, { buf: p, off: 0 }), kind };
-};
-
-// thin(p, size, shape, kind): the pointer `from_raw_parts` answers with when the metadata is
-// `()`, which is to say no rebuild at all -- a thin pointer *is* its data
-// pointer, over `size`-wide elements. The same goes for a cast of a `*const ()` to a `*const T`,
-// which passes the `shape` of a struct: it may be the first field of what `p` was taken from.
-//
-// All of the work is in the erasure that data pointer arrived through.
-// `from_raw_parts` takes a `*const impl Thin`, and `with_metadata_of` -- how
-// `byte_offset`, `byte_add` and `byte_sub` are written -- hands it
-// `self as *const ()`. So the value can be the byte slot that
-// `cast::<u8>()` produced, which has to be keyed back into elements, or a plain
-// slot that is already one, or the reference form of an aggregate, or an address.
-// Only the record knows which, so it is asked rather than guessed from the type,
-// the same way `unwindow` is.
-globalThis.__rt.thin = (p, size, shape, kind, leaves) => {
-  const rt = globalThis.__rt;
-  if (kind !== undefined) p = rt.lin_slot(p, kind);
-  if (p === null || typeof p !== "object" || size === 0) return p;
-  let origMeta;
-  if (p.buf?._origin !== undefined && p.buf._origin_size !== undefined) {
-    const uw = rt._peel_origin(p);
-    p = uw.p;
-    if (kind !== undefined) p = rt.lin_slot(p, kind);
-    if (p === null || typeof p !== "object") {
-      if (typeof p === "number" && kind === undefined && leaves !== undefined) {
-        if (p >= rt._ADDR_BASE) return rt.from_addr(p, size, kind, leaves);
-        if (p >= 4096 && rt._addr_views?.aggregateView !== undefined) {
-          return rt._addr_views.aggregateView({ buf: rt.U8, key: undefined, kind: "u8", size: 1, at: p >>> 0 }, size, leaves);
-        }
-      }
-      return p;
-    }
-    const { size: oSize, kind: oKind, leaves: oLeaves } = uw;
-    origMeta = uw;
-    const fresh = "buf" in p && rt._heap_block(p.buf)?.fresh;
-    if (!fresh) {
-      if (size === 1 && kind !== undefined && oSize > 1) return rt.scale(p, oSize, oKind, kind, oLeaves);
-      const aggCast = kind === undefined && leaves !== undefined && (oKind !== undefined || oLeaves !== undefined) && oSize > 0;
-      if (aggCast && size === oSize && oKind === undefined && oLeaves !== undefined && rt._addr_views?.leavesMatch(oLeaves, leaves)) {
-        return "buf" in p ? p : rt.box(p);
-      }
-      if (aggCast || (size !== oSize && oSize > 0)) {
-        if (aggCast || kind !== undefined || leaves !== undefined) {
-          const bs = rt._is_byte_slot(p) ? p : rt.scale(p, oSize, oKind, undefined, oLeaves);
-          return rt.unscale(bs, size, shape ?? null, kind, leaves);
-        }
-        if (oSize === 1 && !rt._is_byte_slot(p) && Array.isArray(p.buf) && p.off === 0 && p.buf.every((v) => v === undefined)) {
-          return rt.unscale(p, size, shape ?? null, kind, leaves);
-        }
-      }
-    }
-  }
-  const like = shape ?? null;
-  if (rt._is_recast(p)) return rt.unscale(p, size, like, kind, leaves);
-  if ("buf" in p) {
-    const block = rt._heap_block(p.buf);
-    if (block?.fresh) return rt._retype(p, block, size, typeof shape === "function" ? shape : null, kind, leaves);
-    if (kind === undefined && leaves !== undefined && p.k !== undefined && p.es > 0) {
-      return rt.unscale(rt.scale(p, p.es, p.k), size, like, undefined, leaves);
-    }
-  }
-  const { _fit, box } = rt;
-  const at = "buf" in p ? p : box(p);
-  const found = like === null ? at : _fit(at, like) ?? _fit(at, like, true) ?? _fit(rt._underlying(at), like);
-  if (found !== undefined) return found;
-  if (origMeta !== undefined && kind === undefined && leaves !== undefined && origMeta.leaves !== undefined) {
-    return rt.unscale(rt.scale(at, origMeta.size, origMeta.kind, undefined, origMeta.leaves), size, like, undefined, leaves);
-  }
-  throw new Error("rustc_codegen_js: this pointer names no " + size + "-byte value with the fields it was cast to");
-};
+// `tail_rec`, `_settle_in`, `erase`, `_unerase`, and `thin` live in `erasure.js`.
 
 // tail_slice(p, key, meta, offset, kind): the slice tail of the struct `p` points at, by
 // reference or through a raw pointer. Where the elements are is a property of the record,

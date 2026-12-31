@@ -17,7 +17,9 @@ globalThis.__rt.offset = (p, count, size) => {
     return moved.off === 0 && p.to === null ? globalThis.__rt._slot_of(globalThis.__rt._storage(moved)) : moved;
   }
   if (typeof p.off === "string" || p.fo !== undefined) {
-    return count === 0 ? p : globalThis.__rt._byte_slot({ ...globalThis.__rt._storage(p, size), at: count * size }, null);
+    if (count === 0) return p;
+    const fk = p.k ?? (p.fo !== undefined ? p.fl?.find(([s, path, k, c]) => s === p.fo && path[path.length - 1] === p.off && k !== "" && c === undefined)?.[2] : undefined);
+    return globalThis.__rt._byte_slot({ ...globalThis.__rt._storage(p, size, fk), at: count * size }, null);
   }
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
   if (size === 0) return p;
@@ -233,12 +235,35 @@ globalThis.__rt._run = (p, count, op) => {
     const d = rt._run(dst, count, op);
     const s = rt._run(src, count, op);
     const hasView = rt._is_view(d) || rt._is_view(s);
-    if (clone === undefined && !hasView && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
+    const dLin = rt._promoted_linear?.(d.buf);
+    const sLin = rt._promoted_linear?.(s.buf);
+    if (dLin !== undefined && sLin !== undefined && !hasView && typeof d.off === "number" && typeof s.off === "number") {
+      const dm = rt._range_layout?.(d.buf), sm = rt._range_layout?.(s.buf);
+      const es = dm?.unit ?? sm?.unit;
+      const hasOpaque = (l) => l !== undefined && l.some((e) => e[2] === "" || e[2] === "#");
+      if (es > 0 && dm?.unit === sm?.unit && !hasOpaque(dm?.leaves) && !hasOpaque(sm?.leaves)) {
+        rt.lin_copy((dLin + d.off * es) >>> 0, (sLin + s.off * es) >>> 0, s.n * es);
+        return;
+      }
+    }
+    const isProm = rt._has_promoted_linear?.(d.buf) || rt._has_promoted_linear?.(s.buf);
+    const isByteCopy = rt._is_byte_slot(dst) || rt._is_byte_slot(src);
+    const needClone = clone === undefined && (isProm || isByteCopy);
+    if (clone === undefined && !hasView && !isProm && !isByteCopy && d.buf === s.buf && (Array.isArray(d.buf) || ArrayBuffer.isView(d.buf))) {
       d.buf.copyWithin(d.off, s.off, s.off + s.n);
       return;
     }
+    const copyElem = (v) => {
+      v = rt._own(v);
+      if (v === null || typeof v !== "object" || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set) return v;
+      if (("buf" in v && "off" in v) || ("ptr" in v && "meta" in v)) return v;
+      if (Array.isArray(v)) return Array.from(v, copyElem);
+      const out = {};
+      for (const k of Object.keys(v)) out[k] = copyElem(v[k]);
+      return out;
+    };
     const put = rt._put;
-    const each = clone === undefined ? (v) => v : clone;
+    const each = clone !== undefined ? clone : (needClone ? copyElem : (v) => v);
     if (typeof d.off !== "number" || typeof s.off !== "number") {
       put(d.buf, d.off, each(s.buf[s.off]));
       return;
@@ -364,8 +389,7 @@ globalThis.__rt._run = (p, count, op) => {
 // What is read out of a `restruct` view is still the view, so it is copied here at the latest.
 globalThis.__rt._put = (buf, off, value) => {
   value = globalThis.__rt._own(value);
-  const d = Array.isArray(buf) ? Object.getOwnPropertyDescriptor(buf, off) : undefined;
-  const old = d !== undefined && typeof d.get === "function" && d.get._peek !== undefined ? d.get._peek() : buf[off];
+  const old = globalThis.__rt._peek(buf, off);
   if (
     (globalThis.__rt._boxed.has(buf) || globalThis.__rt._struct_views.has(old)
       || globalThis.__rt._bound_containers.has(old) || globalThis.__rt._has_bound_descendant.has(old)) &&
@@ -431,6 +455,19 @@ globalThis.__rt.swap = (x, y, clone) => {
 globalThis.__rt.read_array = (p, n) => {
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: cannot read through this pointer");
+  }
+  if (globalThis.__rt._is_byte_slot(p)) {
+    const rt = globalThis.__rt;
+    const of = rt._place(p);
+    const base = (of.key !== undefined ? rt._lift_field_of?.(of, n * of.size) : undefined) ?? of;
+    const out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const s = of.kind !== undefined
+        ? rt._typed_slot({ ...base, at: base.at + i * of.size }, of.kind)
+        : { buf: base.buf, off: base.key ?? Math.floor((base.at + i * of.size) / base.size) };
+      out[i] = s.buf[s.off];
+    }
+    return out;
   }
   if (p.w === undefined) {
     const v = p.buf[p.off];
@@ -542,97 +579,4 @@ globalThis.__rt.write_array = (p, values) => {
   for (let i = 0; i < values.length; i++) p.buf[p.off + i] = values[i];
 };
 
-// Array window and chunk views (shared by `as *const [E; N]`, `as_chunks`, and `as_flattened`).
-globalThis.__rt.unwindow_slice = (p, len, size, kind) => {
-  const { buf, off } = globalThis.__rt.unwindow(p, len, size, kind);
-  return { buf, off, len };
-};
-
-globalThis.__rt._chunk_view = (buf, start, width, size) => {
-  const rt = globalThis.__rt;
-  return rt._known(buf, `chunks:${start}:${width}:${size}`, () => {
-    const at = (i) => start + i * width;
-    const view = rt._indexed(
-      () => Math.max(0, Math.floor((buf.length - start) / width)),
-      (i) => rt._element_view(buf, at(i), width),
-      (i, row) => { for (let j = 0; j < width; j++) buf[at(i) + j] = row[j]; },
-      [],
-    );
-    rt._strided_of.set(view, { buf, base: start * size, unit: size, step: width * size, w: width });
-    return view;
-  });
-};
-
-globalThis.__rt.window = (p, width, kind) => {
-  const rt = globalThis.__rt;
-  let elemSz;
-  if (typeof kind === "number") { elemSz = kind; kind = undefined; }
-  if (typeof p === "number" && p > 0 && p < 4096) p = rt._dangling(p);
-  else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
-  if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-  const out = { buf: p.buf, off: typeof p.off === "number" ? (p.off | 0) : p.off, w: width };
-  if (p.fo !== undefined) { out.fo = p.fo; if (p.fs !== undefined) out.fs = p.fs; if (p.fl !== undefined) out.fl = p.fl; }
-  if (rt._dangling_of.has(p.buf)) out.es = p.es ?? 1;
-  if (width === 0) {
-    const es = out.es ?? p.es ?? elemSz ?? (kind !== undefined ? rt.elem_codec(kind).size : undefined)
-      ?? rt._strided_of.get(p.buf)?.step ?? rt._elem_stride?.get(p.buf)
-      ?? rt._blocks.get(p.buf)?.es ?? rt._unit_of?.(p.buf);
-    if (es !== undefined) out.es = es;
-    if (p.k ?? kind) out.k = p.k ?? kind;
-  }
-  return out;
-};
-
-globalThis.__rt.chunk_slice = (p, len, width, size, kind, leaves) => {
-  const rt = globalThis.__rt;
-  if (width === 0) {
-    const pl = rt._is_view(p) ? rt._place(p) : undefined;
-    const align = typeof p === "number" && p > 0 && p < 4096 ? p : rt._dangling_of.get(pl !== undefined ? pl.buf : p?.buf);
-    if (align !== undefined) {
-      const byteOff = typeof p === "number" ? 0 : pl !== undefined ? pl.at : (p.off | 0) * (p.es ?? 1);
-      const view = rt._known(rt._dangling(align).buf, "zst-chunks:0", () => {
-        const v = rt._indexed(() => 0, () => [], () => {}, []);
-        rt._dangling_of.set(v, align);
-        return v;
-      });
-      return byteOff === 0 ? { buf: view, off: 0, len } : { buf: view, off: byteOff, es: 1, len };
-    }
-    const target = [];
-    target._origin = p;
-    target._origin_size = size;
-    target._origin_kind = kind;
-    target._origin_leaves = leaves;
-    return { buf: rt._indexed(() => 0, () => [], () => {}, target), off: 0, len };
-  }
-  if (rt._isBuf(p)) p = rt.box(p);
-  if (typeof p === "number" && p > 0 && p < 4096 && len === 0) p = rt._dangling(p);
-  else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
-  if (p === null || typeof p !== "object" || p.buf === undefined) {
-    throw new Error("rustc_codegen_js: `as_chunks` through a pointer that names no buffer");
-  }
-  if (rt.lin_addr(p) < 0 && p.w === undefined && (len === 0 || rt._isBuf(p.buf[p.off]))) {
-    return { buf: p.buf, off: p.off, len };
-  }
-  const rows = rt._is_recast(p) ? rt._storage(p) : undefined;
-  if (rows?.leaves?.[0][1].length === 0 && rows.leaves[0][3] === width && rows.at % rows.size === 0) {
-    return { ...rt._slot_of(rows), len };
-  }
-  if (width > 0) return { buf: rt._chunk_view(p.buf, p.off | 0, width, size), off: 0, len };
-  throw new Error(
-    "rustc_codegen_js: this buffer holds no [E; " + width +
-      "] elements, so it cannot be read at chunk granularity",
-  );
-};
-
-globalThis.__rt.unwindow = (p, n, size, kind) => {
-  const rt = globalThis.__rt;
-  if (typeof p === "number") return rt.lin_slot(p, kind ?? "u8");
-  if (p === null || typeof p !== "object") {
-    throw new Error("rustc_codegen_js: this pointer does not name an array");
-  }
-  if (rt._isBuf(p)) return { buf: p, off: 0 };
-  if (rt._strided_of.get(p.buf)?.w !== undefined) return rt._below(p);
-  if (kind !== undefined && rt.lin_addr(p) >= 0) return rt.lin_slot(p, kind);
-  if (p.w !== undefined) return p.fo !== undefined ? { buf: p.buf, off: p.off, fo: p.fo, fs: p.fs, fl: p.fl } : { buf: p.buf, off: p.off };
-  return rt.run(p, n * size, kind ?? "#", size, [[0, [], kind ?? "#", n]]);
-};
+// `unwindow_slice`, `_chunk_view`, `window`, `chunk_slice`, and `unwindow` live in `erasure.js`.

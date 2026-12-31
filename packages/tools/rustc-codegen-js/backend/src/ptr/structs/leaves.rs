@@ -191,11 +191,28 @@ pub(super) fn bytes(
         if first.size != 1 {
             return None;
         }
-        let keep = if is_all { leaves.iter().take_while(|leaf| leaf.is_plain()).count() } else { 1 };
-        leaves.truncate(keep);
-        let start = leaves[keep - 1].end();
-        let rest = Leaf { start, path: Vec::new(), kind: None, size: size - start, count: None, stride: None };
-        leaves.push(rest);
+        let has_plain_after = is_all
+            && leaves.iter().skip_while(|leaf| leaf.is_plain()).any(Leaf::is_plain);
+        if has_plain_after {
+            // Preserve plain leaves behind non-plain fields (e.g. `{ a: u8, mid: &str, x: u32 }`)
+            // and mark only each non-plain field opaque so `leavesCompatible` catches mismatched
+            // plain tails (`P0-11`).
+            for leaf in &mut leaves {
+                if !leaf.is_plain() {
+                    let span = leaf.end() - leaf.start;
+                    leaf.kind = None;
+                    leaf.size = span;
+                    leaf.count = None;
+                    leaf.stride = None;
+                }
+            }
+        } else {
+            let keep = if is_all { leaves.iter().take_while(|leaf| leaf.is_plain()).count() } else { 1 };
+            leaves.truncate(keep);
+            let start = leaves[keep - 1].end();
+            let rest = Leaf { start, path: Vec::new(), kind: None, size: size - start, count: None, stride: None };
+            leaves.push(rest);
+        }
     }
     Some(How::Bytes { size, to, leaves: specs(leaves) })
 }

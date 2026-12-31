@@ -156,7 +156,10 @@ pub(super) fn cast_pointer_at<'tcx>(
         if let ty::Slice(element) = from.kind() {
             return cast_pointer_at(fx, element, element, to, value, depth + 1);
         }
-        // A pointer to an array counts in the scalars or objects of that array.
+        // A pointer to an array counts in the element type of the outer pointer (`from_size`) for
+        // past-the-end `tail_rec` (`P1-2`), while `_erased` records the innermost element `kind`
+        // (including `None` for arrays of aggregates like `[[S; 2]; 2]`, `P0-8`).
+        let from_size = size_of(tcx, from).unwrap_or(0);
         let mut unit = from;
         while let ty::Array(elem, _) = peel_pattern(peel_transparent(tcx, unit)).kind() {
             unit = elem;
@@ -165,7 +168,7 @@ pub(super) fn cast_pointer_at<'tcx>(
         let reference = if is_slot_pointee(tcx, from) && is_indirect(tcx, from) {
             // Preserve numeric/dangling addresses (`null()`, `Weak::new()`'s `usize::MAX`,
             // `NonNull::dangling()`) while unwrapping live slots to bare aggregate references.
-            jsast::rt_call("tail_rec", vec![value, jsast::num(size as f64)])
+            jsast::rt_call("tail_rec", vec![value, jsast::num(from_size as f64)])
         } else {
             raw_to_ref(fx, from, value)
         };
@@ -174,7 +177,7 @@ pub(super) fn cast_pointer_at<'tcx>(
         // taken the pointee is `()` and the offset is still counted in `T`s. `__rt.erase` records
         // the size on the record, where it is inert to every other operation.
         let kind = fx.cgu.elem_kind(unit);
-        let is_marked = !is_indirect(tcx, from) || (unit != from && kind.is_some());
+        let is_marked = !is_indirect(tcx, from) || unit != from;
         erase(reference, if is_marked { size } else { 0 }, kind)
     } else if is_zst(tcx, from) {
         let target = match to.kind() {

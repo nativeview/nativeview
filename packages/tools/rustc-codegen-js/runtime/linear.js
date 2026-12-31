@@ -305,7 +305,10 @@
   const homeOf = (view, i) => {
     const rt = globalThis.__rt;
     const home = rt._view_home.get(view);
-    if (home !== undefined) return { buf: home.buf, off: typeof home.off === "string" ? home.off : home.off + i, rest: 0 };
+    if (home !== undefined) {
+      if (typeof home.off === "string") return i === 0 ? { buf: home.buf, off: home.off, rest: 0 } : undefined;
+      return { buf: home.buf, off: home.off + i, rest: 0 };
+    }
     const p = { buf: view, off: i };
     return rt._is_view(p) ? rt._home(p) : undefined;
   };
@@ -321,7 +324,10 @@
     if (buf === null) return -1;
     if (globalThis.__rt._is_byte_slot(p)) {
       const of = globalThis.__rt._place(p);
-      const base = linAddr({ buf: of.buf, off: of.key ?? 0 });
+      const slot = of.fo !== undefined
+        ? { buf: of.buf, off: of.key ?? 0, fo: of.fo, fs: of.fs, fl: of.fl }
+        : { buf: of.buf, off: of.key ?? 0 };
+      const base = linAddr(slot);
       return base < 0 ? -1 : (base + of.at) >>> 0;
     }
     const b = p.buf;
@@ -379,8 +385,8 @@
       const at = linAddr(home);
       return at < 0 ? at : at + home.rest;
     }
-    // `__rt.box` of an enum view: the box names the enum's own bytes.
-    const held = Array.isArray(b) ? b[off] : undefined;
+    // `__rt.box` of an enum view: the box names the enum's own bytes (lazy-safe `_peek`, `P0-3`).
+    const held = Array.isArray(b) ? globalThis.__rt._peek(b, off) : undefined;
     return held !== null && typeof held === "object" && held._enumLinAddr !== undefined ? held._enumLinAddr : -1;
   };
 
@@ -448,16 +454,19 @@
   };
 
   const movedFields = new WeakMap();
-  const moveField = (object, name, addr, kind) => {
+  const bindField = (object, name, addr, kind) => {
     const rt = globalThis.__rt;
     const { get, set } = rt.elem_codec(kind);
-    set(addr, object[name]);
     Object.defineProperty(object, name, { get: () => get(addr), set: (v) => set(addr, v), enumerable: true, configurable: true });
     if (!movedFields.has(object)) movedFields.set(object, new Map());
     movedFields.get(object).set(name, addr);
     rt._bound_containers.add(object);
     rt._mark_bound_ancestors?.(object);
     return addr;
+  };
+  const moveField = (object, name, addr, kind) => {
+    globalThis.__rt.elem_codec(kind).set(addr, object[name]);
+    return bindField(object, name, addr, kind);
   };
 
   const moveLeaves = (p, align, kind) => {
@@ -497,6 +506,7 @@
     }
     const unwrapped = rt._unwrap_struct_view?.(p);
     if (unwrapped !== undefined) {
+      if (unwrapped.directSlot !== undefined) rt._pin_direct_hops?.(unwrapped);
       if (unwrapped.isAggregate) {
         if (unwrapped.of.leaves !== undefined) {
           const res = rt._promote_aggregate?.(unwrapped.of, align, unwrapped.of.leaves);
@@ -554,7 +564,7 @@
       const addr = exposed ? linAllocGuarded(bytes, align) : linAlloc(bytes, align);
       if (exposed) rt._on_settle_linear?.(from, addr, bytes, size, kind);
       else rt._record_owned_lin?.(from, addr);
-      settle(from, addr, kind);
+      settle(from, addr, kind, true);
     } else {
       return rt.handle_of(p);
     }
@@ -562,11 +572,11 @@
   };
 
   // Moves an array that is no heap block to `addr`, and remembers where it is.
-  const settle = (from, addr, kind) => {
+  const settle = (from, addr, kind, stack = false) => {
     const { size } = globalThis.__rt.elem_codec(kind);
     if (from instanceof Uint8Array) globalThis.__rt.U8.set(from, addr);
     else moveIn(from, addr, kind);
-    globalThis.__rt._blocks.set(from, { bytes: from.length * size, es: size, kind, fresh: false, zeroed: false, linear: addr });
+    globalThis.__rt._blocks.set(from, { bytes: from.length * size, es: size, kind, fresh: false, zeroed: false, linear: addr, stack });
   };
 
   const linObjs = new Map();
@@ -609,7 +619,7 @@
     lin_is_live: (addr) => live.has(addr >>> 0), lin_static: linStatic, lin_link: linLink, _ls: [],
     lin_addr: linAddr, _view_shapes: viewShapes, lin_copy: linCopy, lin_write_bytes: linWriteBytes,
     lin_compare_bytes: linCompareBytes, lin_eq: linEq, ptr_off: ptrOff, sp_alloc: spAlloc,
-    sp_restore: spRestore, to_linear: toLinear, _move_field: moveField,
+    sp_restore: spRestore, to_linear: toLinear, _move_field: moveField, _bind_field: bindField,
     _unmove_fields: (obj) => { movedFields.delete(obj); }, _settle: settle, _on_views: onViews,
   });
 })();

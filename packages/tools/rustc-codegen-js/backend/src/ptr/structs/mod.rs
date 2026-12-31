@@ -212,7 +212,7 @@ pub(crate) fn reproject(
     }
     let (mut at, mut path) = (from, Vec::new());
     for _ in 0..MAX_DEPTH {
-        if let Some(None) = fields_of(types, at, to, kinds) {
+        if let Some(None) = fields_of(types, at, to, kinds, false) {
             return Some(Reprojected { alias: Some((at, to)), ..How::Field(path).into() });
         }
         let Some((key, first)) = live_fields(types, at).and_then(|fields| field_at(types, fields, 0))
@@ -232,7 +232,8 @@ pub(crate) fn reproject(
         let recast = (there.0 != kind).then_some([there, (kind, to_size)]);
         return Some(Reprojected { recast, ..leaves::to_sole(sole)?.into() });
     }
-    let fields = fields_of(types, from, to, kinds)??;
+    let (_, from_leaves) = leaves::of_type(types, from, kinds);
+    let fields = fields_of(types, from, to, kinds, from_leaves.is_none())??;
     let id = |ty: TypeId| jsast::string(format!("{:x}", ty.0));
     let mut entries = vec![
         ("from", id(from)),
@@ -240,7 +241,7 @@ pub(crate) fn reproject(
         ("size", jsast::num(from_size)),
         ("step", jsast::num(to_size)),
     ];
-    if let (_, Some(from_leaves)) = leaves::of_type(types, from, kinds) {
+    if let Some(from_leaves) = from_leaves {
         entries.push(("leaves", from_leaves));
     }
     entries.push(("fields", fields));
@@ -289,7 +290,7 @@ pub(crate) fn behind_pointers(
                 pairs.push((from, to));
             }
             if is_struct(from) && is_struct(to) {
-                let is_same = matches!(fields_of(types, from, to, kinds), Some(None));
+                let is_same = matches!(fields_of(types, from, to, kinds, false), Some(None));
                 let seed = match is_same {
                     true => ByteSeed::Alias { from, to },
                     false => ByteSeed::PtrCast { from, to },
@@ -368,6 +369,7 @@ fn fields_of(
     from: TypeId,
     to: TypeId,
     kinds: &mut Kinds<'_>,
+    emit_off: bool,
 ) -> Option<Option<Expr>> {
     let size = |ty| types.get(ty).map(|info| info.size);
     if size(from)? < size(to)? {
@@ -376,11 +378,28 @@ fn fields_of(
     let mut is_same = true;
     let mut entries = Vec::new();
     for (key, field) in live_fields(types, to)? {
-        let (path, shown) = find(types, from, field, kinds)?;
+        let (path, seg_offs, shown) = find(types, from, field, kinds, emit_off)?;
         is_same &= matches!(shown, Shown::AsItIs) && path == [key];
         let mut entry = vec![jsast::array(path)];
-        if let Shown::By(how) = shown {
-            entry.extend(how);
+        match shown {
+            Shown::By(how) => {
+                let is_sub_map = how.len() == 1;
+                entry.extend(how);
+                if emit_off && is_sub_map {
+                    let meta = if seg_offs.len() > 1 {
+                        jsast::array(seg_offs.into_iter().map(jsast::num).collect())
+                    } else {
+                        jsast::num(field.offset)
+                    };
+                    entry.push(meta);
+                }
+            }
+            Shown::AsItIs => {
+                if emit_off && seg_offs.len() > 1 {
+                    entry.push(jsast::undefined());
+                    entry.push(jsast::array(seg_offs.into_iter().map(jsast::num).collect()));
+                }
+            }
         }
         entries.push((field.name.clone(), jsast::array(entry)));
     }
@@ -391,30 +410,39 @@ fn fields_of(
     matches!(types.get(to)?.kind, TypeKind::Struct { .. }).then(|| Some(jsast::object(entries)))
 }
 
-/// The place in a `from` where the field `wanted` of another type is, and how it is shown as one.
+/// The place in a `from` where the field `wanted` of another type is, its per-segment offsets,
+/// and how it is shown as one.
 fn find(
     types: &TypeTable,
     from: TypeId,
     wanted: &FieldLayout,
     kinds: &mut Kinds<'_>,
-) -> Option<(Vec<Expr>, Shown)> {
-    let (mut at, mut offset, mut path) = (from, wanted.offset, Vec::new());
+    emit_off: bool,
+) -> Option<(Vec<Expr>, Vec<u32>, Shown)> {
+    let (mut at, mut offset, mut path, mut seg_offs) = (from, wanted.offset, Vec::new(), Vec::new());
     for _ in 0..MAX_DEPTH {
         let (key, field) = field_at(types, live_fields(types, at)?, offset)?;
         path.push(key);
+        seg_offs.push(field.offset);
         offset -= field.offset;
         at = peel_transparent_id(types, field.ty);
         if offset == 0
-            && let Some(shown) = show(types, at, peel_transparent_id(types, wanted.ty), kinds)
+            && let Some(shown) = show(types, at, peel_transparent_id(types, wanted.ty), kinds, emit_off)
         {
-            return Some((path, shown));
+            return Some((path, seg_offs, shown));
         }
     }
     None
 }
 
 /// How a `from` is shown as a `to`, if that takes no bytes.
-fn show(types: &TypeTable, from: TypeId, to: TypeId, kinds: &mut Kinds<'_>) -> Option<Shown> {
+fn show(
+    types: &TypeTable,
+    from: TypeId,
+    to: TypeId,
+    kinds: &mut Kinds<'_>,
+    emit_off: bool,
+) -> Option<Shown> {
     if from == to {
         return Some(Shown::AsItIs);
     }
@@ -422,7 +450,7 @@ fn show(types: &TypeTable, from: TypeId, to: TypeId, kinds: &mut Kinds<'_>) -> O
     if maybe.0.is_some() || maybe.1.is_some() {
         let pointer = |maybe: &Option<(TypeId, Expr)>, ty| maybe.as_ref().map_or(ty, |(ty, _)| *ty);
         let (a, b) = (pointer(&maybe.0, from), pointer(&maybe.1, to));
-        let Shown::AsItIs = show(types, a, b, kinds)? else { return None };
+        let Shown::AsItIs = show(types, a, b, kinds, emit_off)? else { return None };
         let a = maybe.0.map(|(_, kind)| kind).or_else(|| kinds(a))?;
         let b = maybe.1.map(|(_, kind)| kind).or_else(|| kinds(b))?;
         return Some(if a == b { Shown::AsItIs } else { Shown::By(vec![a, b]) });
@@ -438,7 +466,7 @@ fn show(types: &TypeTable, from: TypeId, to: TypeId, kinds: &mut Kinds<'_>) -> O
                 Some(Shown::By(vec![a, b]))
             }
         }
-        (None, None) => Some(match fields_of(types, from, to, kinds)? {
+        (None, None) => Some(match fields_of(types, from, to, kinds, emit_off)? {
             None => Shown::AsItIs,
             Some(fields) => Shown::By(vec![fields]),
         }),

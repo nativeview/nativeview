@@ -111,35 +111,35 @@ struct Outer2B {
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Big66OuterA {
-    pad: [u32; 66],
+    pad: [S; 33],
     mid: S,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Big66OuterB {
-    pad: [u32; 66],
+    pad: [S; 33],
     mid_b: AltS,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Big66OuterC {
-    pad: [u32; 66],
+    pad: [S; 33],
     mid_c: AltS,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Big66A {
-    pad: [u32; 66],
+    pad: [S; 33],
     q: u32,
 }
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Big66B {
-    pad: [u32; 66],
+    pad: [S; 33],
     bq: u32,
 }
 
@@ -222,10 +222,10 @@ fn erase_ptr<T>(p: *mut T) -> *mut () {
 
 #[inline(never)]
 fn group_p0_1_to_5() {
-    // P0-1: Vec<WithStr> garbage spare capacity -> push before and after reserve(8)
+    // P0-1: Vec<WithStr> truly promoted to linear memory + garbage spare capacity -> push before/after reserve(8)
     let mut vw: Vec<WithStr> = Vec::with_capacity(4);
     vw.push(WithStr { tag: 7, text: "hello" });
-    let vp = (vw.as_mut_ptr() as usize) as *mut u32;
+    let vp = (vw.as_mut_ptr() as usize) as *mut Pair;
     unsafe {
         let s1 = (vp as *mut u8).add(size_of::<WithStr>()) as *mut u32;
         *s1 = 0xdead_beef;
@@ -306,8 +306,9 @@ fn group_p0_1_to_5() {
     }
     drop(b3);
 
-    // P0-5: composeFields preserves nested sub-map when outer restruct keeps nested struct type
-    let big = Big66OuterA { pad: [0; 66], mid: S { x: 111, y: 222 } };
+    // P0-5: composeFields preserves nested sub-map when outer restruct keeps nested struct type (true >64 leaves)
+    let z = S { x: 0, y: 0 };
+    let big = Big66OuterA { pad: [z; 33], mid: S { x: 111, y: 222 } };
     let pc = ((&raw const big) as *const Big66OuterB) as *const Big66OuterC;
     unsafe {
         let qa = (&raw const (*pc).mid_c.q) as usize;
@@ -381,8 +382,9 @@ fn group_p0_6_to_10_and_p1() {
         print_u32(h.x);
     }
 
-    // P0-10: isOtherLive tracks element index across slice::swap on >64-leaf restruct
-    let mut a5 = [Big66A { pad: [0; 66], q: 222 }, Big66A { pad: [0; 66], q: 444 }];
+    // P0-10: isOtherLive tracks element index across slice::swap on true >64-leaf restruct
+    let z = S { x: 0, y: 0 };
+    let mut a5 = [Big66A { pad: [z; 33], q: 222 }, Big66A { pad: [z; 33], q: 444 }];
     let pb5 = a5.as_ptr() as *const Big66B;
     let addr0 = unsafe { expose_u32_ref(&(*pb5).bq) };
     a5.swap(0, 1);

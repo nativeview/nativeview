@@ -1,11 +1,12 @@
 // Linear promotion, guarded alias mapping, and bound-container tracking for `addrs.js`.
-// Loaded right after `addr_views.js` and before `addrs.js`.
+// Loaded right after `addr_state.js` and before `addrs.js`.
 (() => {
   const rt = globalThis.__rt;
+  const { covers } = rt._addr_views;
   const {
-    covers, liftArrayLeaves, rangeMeta, rootCoversAt, recordLinAlias, clearLinAliases, canonicalAddr,
-    aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases, markBoundAncestors, bindContainer, materializeElem,
-  } = rt._addr_views;
+    liftArrayLeaves, rangeMeta, rootCoversAt, recordLinAlias, markBoundAncestors,
+    bindContainer, materializeElem, pruneStaleOthers, resolveElemPath,
+  } = rt._addr_state;
 
   // Promotes an object-model buffer or aggregate into guarded linear memory, returning `{ lin, size }`
   // and binding intermediate nested struct/array properties + spare array slots so writes stay live.
@@ -78,14 +79,14 @@
     for (let i = 0; i < count; i++) {
       const desc = Array.isArray(baseBuf) ? Object.getOwnPropertyDescriptor(baseBuf, i) : undefined;
       const snap = desc?.get?._snap?.();
-      const root = snap !== undefined ? undefined : baseBuf[i];
+      const root = snap !== undefined ? undefined : rt._peek(baseBuf, i);
       const elemBase = (linBase + i * unit) >>> 0;
       if (snap !== undefined) rt.U8.set(snap.raw, elemBase);
       if (root !== null && typeof root === "object") {
         if (bindElem(root, elemBase)) bindOnce(baseBuf, i, root);
       } else if (hasLiveLeaf && Array.isArray(baseBuf)) {
         let cur = root;
-        const get = () => { if (cur === undefined) cur = materializeElem(leaves, elemBase, bindElem); return cur; };
+        const get = () => { if (cur === undefined) cur = materializeElem(leaves, elemBase, bindElem, true); return cur; };
         get._peek = () => cur;
         get._snap = () => (cur === undefined && rt.lin_is_live(linBase) ? { raw: rt.U8.slice(elemBase, elemBase + unit), leaves, unit } : undefined);
         Object.defineProperty(baseBuf, i, {
@@ -108,86 +109,6 @@
     for (const sub of range.subBufs) {
       const sblk = rt._blocks.get(sub.buf);
       if (sblk?.linear !== undefined) sub.linear = sblk.linear;
-    }
-  };
-
-  // Verifies that a `range.others` entry still points to live, unreplaced enum/field storage.
-  const isOtherLive = (entry, rangeBuf) => {
-    const of = entry.of;
-    if (of === undefined) return true;
-    let cur = of.buf;
-    for (let d = 0; d < 16 && cur !== null && typeof cur === "object" && cur !== rangeBuf; d++) {
-      const h = rt._homes?.get(cur) ?? rt._valid_box(cur);
-      if (h === undefined) {
-        if (Array.isArray(rangeBuf)) {
-          const idx = entry.elemIdx ?? (() => {
-            const step = rt._addrs.get(rangeBuf)?.unit ?? rt._blocks.get(rangeBuf)?.es ?? rt._elem_stride?.get(rangeBuf);
-            return step > 0 && entry.at >= 0 ? Math.floor(entry.at / step) : -1;
-          })();
-          if (idx < 0 || rangeBuf[idx] !== cur) return false;
-          break;
-        }
-        if (rangeBuf !== undefined && of.key !== undefined) return false;
-        break;
-      }
-      if (h.buf?.[h.off] !== cur) return false;
-      cur = h.buf;
-    }
-    if (entry.tag !== undefined && of.buf !== null && typeof of.buf === "object") {
-      if (("TAG" in of.buf ? of.buf.TAG : of.buf.$) !== entry.tag) return false;
-    }
-    if (entry.boundObj !== undefined && of.key !== undefined && of.buf?.[of.key] !== entry.boundObj) return false;
-    if (entry.linear !== undefined && of.key !== undefined && of.leaves === undefined) {
-      if (rt.lin_addr({ buf: of.buf, off: of.key }) !== entry.linear) return false;
-    }
-    return true;
-  };
-
-  // Removes stale `range.others` entries (refreshing `elemPath` slots across array swaps) and frees unshared linear blocks.
-  const pruneStaleOthers = (range) => {
-    if (range?.others === undefined || range.others.length === 0) return;
-    const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
-    const staleBases = [];
-    for (let i = range.others.length - 1; i >= 0; i--) {
-      const ent = range.others[i];
-      if (isOtherLive(ent, rangeBuf)) continue;
-      const base = ent.allocBase ?? ent.linear;
-      if (base !== undefined) staleBases.push(base);
-      if (ent.elemPath !== undefined && Array.isArray(rangeBuf)) {
-        let obj = rangeBuf[ent.elemIdx];
-        for (let k = 0; k < ent.elemPath.length - 1 && obj != null; k++) obj = obj[ent.elemPath[k]];
-        if (obj !== null && typeof obj === "object") {
-          const key = ent.elemPath[ent.elemPath.length - 1];
-          ent.of = { ...ent.of, buf: obj, key };
-          ent.p = { ...ent.p, buf: obj, off: key };
-          ent.linear = ent.allocBase = ent.linSize = ent.boundObj = undefined;
-          continue;
-        }
-      }
-      range.others.splice(i, 1);
-    }
-    for (const base of staleBases) {
-      if (base === range.linear) continue;
-      if (range.subBufs?.some((s) => s.linear === base)) continue;
-      if (range.others.some((e) => e.linear === base || e.allocBase === base)) continue;
-      if (rt.lin_is_live(base)) rt.lin_dealloc(base, 1, 1);
-    }
-  };
-
-  const onEnumSwitch = (target, validHome) => {
-    let cur = target;
-    for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
-      const r = rt._addrs.get(cur);
-      if (r !== undefined) pruneStaleOthers(r);
-      const box = rt._valid_box(cur);
-      if (box !== undefined) {
-        const br = rt._addrs.get(box.buf);
-        if (br !== undefined) pruneStaleOthers(br);
-      }
-      const h = validHome(cur);
-      if (h !== undefined) { cur = h.buf; continue; }
-      if (box !== undefined && box.buf !== cur) { cur = box.buf; continue; }
-      break;
     }
   };
 
@@ -252,23 +173,6 @@
       syncSubBufs(range);
     }
     return (chosen.linear + (at - chosen.at)) >>> 0;
-  };
-
-  // Unexposed sub-allocations (`rootBuf -> Set<lin>`) so `to_linear` BEFORE `expose` frees on drop.
-  const ownedLin = new WeakMap();
-
-  const recordOwnedLin = (obj, lin, validHome) => {
-    let cur = obj, root = obj;
-    for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
-      const h = validHome(cur) ?? rt._valid_box(cur);
-      if (h === undefined || h.buf === null || typeof h.buf !== "object" || h.buf?.[h.off] !== cur) break;
-      root = h.buf;
-      cur = h.buf;
-    }
-    if (root === null || typeof root !== "object") return;
-    let set = ownedLin.get(root);
-    if (set === undefined) ownedLin.set(root, (set = new Set()));
-    set.add(lin >>> 0);
   };
 
   // Walks enclosing `_homes` (both struct fields with `fo` and array/Vec elements without `fo`) and
@@ -374,9 +278,11 @@
     const of = h !== undefined
       ? { buf: h.buf, key: h.off, fo: h.fo, fs: h.fs, fl: h.fl, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 }
       : { buf: ebuf, key: undefined, kind: undefined, size: info.bestSize, leaves: info.bestLeaves, at: 0 };
+    const ep = h !== undefined ? resolveElemPath(info.rootBuf, h.buf, h.off) : undefined;
     const ent = {
       at: info.bestOff, size: info.bestSize, p: h ?? { buf: ebuf, off: 0 }, kind: undefined,
       leaves: info.bestLeaves, of, linear: lin, allocBase: lin, linSize: lsz, boundObj: info.bestObj,
+      elemIdx: ep?.elemIdx, elemPath: ep?.elemPath,
     };
     (range.others ??= []).push(ent);
     recordLinAlias(lin, lsz, range.base + info.bestOff, range);
@@ -392,32 +298,6 @@
     recordLinAlias(lin, size, range.base, range);
     syncSubBufs(range);
     return (lin + totalOff) >>> 0;
-  };
-
-  const freePromotedBuf = (buf) => {
-    const range = buf !== null && typeof buf === "object" ? rt._addrs.get(buf) : undefined;
-    const bases = [], seen = new Set();
-    const add = (lin) => { if (lin !== undefined && !seen.has(lin)) { seen.add(lin); bases.push(lin); } };
-    if (range !== undefined) {
-      add(range.linear);
-      if (range.subBufs !== undefined) for (const sub of range.subBufs) add(sub.linear);
-      if (range.others !== undefined) for (const ent of range.others) add(ent.allocBase ?? ent.linear);
-    }
-    if (buf !== null && typeof buf === "object") {
-      const own = ownedLin.get(buf);
-      if (own !== undefined) { for (const l of own) add(l); ownedLin.delete(buf); }
-    }
-    for (const lin of bases) if (rt.lin_is_live(lin)) rt.lin_dealloc(lin, 1, 1);
-  };
-
-  const hasPromotedBuf = (buf) => {
-    if (buf === null || typeof buf !== "object") return false;
-    const own = ownedLin.get(buf);
-    if (own !== undefined) for (const l of own) if (rt.lin_is_live(l)) return true;
-    const range = rt._addrs.get(buf);
-    return range !== undefined && (range.linear !== undefined
-      || (range.subBufs !== undefined && range.subBufs.some((s) => s.linear !== undefined))
-      || (range.others !== undefined && range.others.some((e) => e.linear !== undefined || e.allocBase !== undefined)));
   };
 
   const isExposedRange = (buf) => (rt._addrs.get(buf)?.uses ?? 0) > 0;
@@ -493,7 +373,8 @@
       const range = ensureRange(info.rootBuf, info.rootSize ?? p.fs, undefined);
       const of = { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind, size: ksz, leaves: undefined, at: 0 };
       const lin = rt._move_field(p.buf, p.off, rt.lin_alloc_guarded(ksz, align), kind);
-      const ent = { at: info.totalOff, size: ksz, p, kind, leaves: undefined, of, linear: lin, allocBase: lin, linSize: ksz };
+      const ep = resolveElemPath(info.rootBuf, p.buf, p.off);
+      const ent = { at: info.totalOff, size: ksz, p, kind, leaves: undefined, of, linear: lin, allocBase: lin, linSize: ksz, elemIdx: ep?.elemIdx, elemPath: ep?.elemPath };
       if (p.buf !== null && typeof p.buf === "object") {
         if ("TAG" in p.buf) ent.tag = p.buf.TAG;
         else if ("$" in p.buf) ent.tag = p.buf.$;
@@ -639,9 +520,7 @@
   };
 
   rt._addr_linear = {
-    recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
-    bindContainer, promoteToLinear, syncSubBufs, pruneStaleOthers, onEnumSwitch, promoteOthers, linFromAddr,
-    recordOwnedLin, freePromotedBuf, hasPromotedBuf, hasExposedAddr, rangeMeta,
-    rootCoversAt, preSettleLinear, preSettleField, onSettleLinear, promoteAggregate,
+    bindContainer, promoteToLinear, syncSubBufs, promoteOthers, linFromAddr,
+    hasExposedAddr, preSettleLinear, preSettleField, onSettleLinear, promoteAggregate,
   };
 })();
