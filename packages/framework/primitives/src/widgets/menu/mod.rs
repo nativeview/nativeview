@@ -236,7 +236,7 @@ pub fn Item(
     let reg_id = use_instance_id("nv-menu-item", item_tid.as_deref());
     let dis_copy = disabled.into_copy();
     let on_press = Callback::new(move |()| {
-        if untrack(|| dis_copy.get()) {
+        if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true)) {
             return;
         }
         if let Some(cb) = on_select {
@@ -274,13 +274,18 @@ pub fn Item(
             },
         )));
         let lvl_enter = lvl.clone();
+        let reg_id_enter = reg_id.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
             listener: Rc::new(move |cx| {
+                if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true)) {
+                    return;
+                }
                 let h = PendingSubHover {
-                    #[cfg(feature = "overlays")]
+                    item_id: Some(reg_id_enter.clone()),
                     submenu_id: None,
                     open_sub: None,
+                    is_disabled: Some(dis_copy),
                 };
                 #[cfg(feature = "overlays")]
                 lvl_enter.on_item_enter(PointerSample::from_event(cx.event()), h);
@@ -300,14 +305,20 @@ pub fn Item(
                     lvl_move.on_panel_move(PointerSample::from_event(cx.event()));
                 }),
             }));
+            let reg_id_down = reg_id.clone();
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
                 listener: Rc::new(move |cx| {
+                    if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true)) {
+                        return;
+                    }
                     lvl.on_item_down(
                         cx.event().pointer_id(),
                         PendingSubHover {
+                            item_id: Some(reg_id_down.clone()),
                             submenu_id: None,
                             open_sub: None,
+                            is_disabled: Some(dis_copy),
                         },
                     );
                 }),

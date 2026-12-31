@@ -503,3 +503,125 @@ fn context_menu_space_unhighlighted_prevents_default_and_repeat_open_key_never_c
         assert!(surface.store().find_by_test_id("sub2-content").is_some());
     }
 }
+
+/// P2-3 + P3-1 regression: same-batch un-flushed disable of a pending sibling keeps `export` open,
+/// and flushed `evict_pending_hover` clears `pending_hover` without canceling the active corridor.
+#[cfg(feature = "context-menu")]
+#[test]
+fn context_menu_same_batch_unflushed_disable_keeps_open_sub_and_flushed_evict_preserves_corridor() {
+    use nativeview_primitives::context_menu as cm;
+    use nativeview_primitives::presentation::PresentationPolicy;
+    use nativeview_reactive::Signal;
+    use nativeview_view::Prop;
+
+    let share_dis_slot: Rc<RefCell<Option<Signal<bool>>>> = Rc::new(RefCell::new(None));
+    let slot_view = Rc::clone(&share_dis_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let share_dis = Signal::new(false);
+        *slot_view.borrow_mut() = Some(share_dis);
+        cm::Root::builder()
+            .presentation(PresentationPolicy::custom())
+            .children(AnyView::new((
+                cm::Trigger::builder().test_id("cm-trig").children(AnyView::new(Text("Target"))).build(),
+                cm::Content::builder()
+                    .test_id("cm-content")
+                    .children(ChildrenFn::new(move || {
+                        let export_sub = cm::Sub::builder()
+                            .id("export")
+                            .children(AnyView::new((
+                                cm::SubTrigger::builder().test_id("cm-export").children(AnyView::new(Text("Export"))).build(),
+                                cm::SubContent::builder().test_id("cm-export-sub").children(ChildrenFn::new(|| {
+                                    AnyView::new(cm::Item::builder().test_id("cm-export-pdf").children(AnyView::new(Text("PDF"))).build())
+                                })).build(),
+                            )))
+                            .build();
+                        let share_sub = cm::Sub::builder()
+                            .id("share")
+                            .children(AnyView::new((
+                                cm::SubTrigger::builder()
+                                    .test_id("cm-share")
+                                    .disabled(Prop::Derived(Box::new(move || share_dis.get())))
+                                    .children(AnyView::new(Text("Share")))
+                                    .build(),
+                                cm::SubContent::builder().test_id("cm-share-sub").children(ChildrenFn::new(|| {
+                                    AnyView::new(cm::Item::builder().test_id("cm-share-link").children(AnyView::new(Text("Link"))).build())
+                                })).build(),
+                            )))
+                            .build();
+                        let other = cm::Item::builder().test_id("cm-other").children(AnyView::new(Text("Other"))).build();
+                        AnyView::new((export_sub, share_sub, other))
+                    }))
+                    .build(),
+            )))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    let mut frame = 1u64;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+    let trig = surface.store().get_by_test_id("cm-trig").unwrap();
+    let mut b = EventBatchBuf::new();
+    b.push_context_menu(SurfaceId::ROOT, trig, TimestampUs(1_000), 20.0, 20.0);
+    surface.dispatch_events(b.as_validated());
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+    let export = surface.store().get_by_test_id("cm-export").unwrap();
+    let share = surface.store().get_by_test_id("cm-share").unwrap();
+    let other = surface.store().get_by_test_id("cm-other").unwrap();
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(ptr(export, InteractionEvent::PointerEnter, 100.0, 116.0, 2_000));
+    surface.dispatch_events(b.as_validated());
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    let export_sub = surface.store().get_by_test_id("cm-export-sub").unwrap();
+
+    let mut b = EventBatchBuf::new();
+    for (node, x, width, height) in [(export, 40.0, 160.0, 32.0), (export_sub, 204.0, 160.0, 160.0)] {
+        b.push_layout(LayoutEventInput {
+            surface: SurfaceId::ROOT, node, timestamp: TimestampUs(3_000), x, y: 100.0, width, height,
+        });
+    }
+    surface.dispatch_events(b.as_validated());
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    let share_dis = share_dis_slot.borrow().unwrap();
+
+    // P2-3: arm corridor -> hover Share -> disable Share WITHOUT flushing -> dwell fires -> Export stays open.
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(ptr(export, InteractionEvent::PointerLeave, 140.0, 132.0, 4_000));
+    b.push_pointer(ptr(share, InteractionEvent::PointerEnter, 152.0, 142.0, 8_000));
+    surface.dispatch_events(b.as_validated());
+    surface.run_in_runtime(|| { let _ = share_dis.try_set(true); });
+    std::thread::sleep(std::time::Duration::from_millis(360));
+    let _ = surface.poll_work(std::task::Waker::noop());
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("cm-export-sub").is_some(), "P2-3: un-flushed disable must keep Export open");
+    assert!(surface.store().find_by_test_id("cm-share-sub").is_none(), "P2-3: disabled Share must never open");
+
+    // P3-1: re-enable Share -> arm corridor -> hover Share -> disable Share & flush (evict_pending_hover) ->
+    // continue diagonal across `other` inside Export's corridor -> Export stays open!
+    surface.run_in_runtime(|| { let _ = share_dis.try_set(false); });
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(ptr(export, InteractionEvent::PointerLeave, 140.0, 132.0, 50_000));
+    b.push_pointer(ptr(share, InteractionEvent::PointerEnter, 155.0, 144.0, 55_000));
+    surface.dispatch_events(b.as_validated());
+    surface.run_in_runtime(|| { let _ = share_dis.try_set(true); });
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(ptr(other, InteractionEvent::PointerEnter, 175.0, 158.0, 65_000));
+    b.push_pointer(ptr(other, InteractionEvent::PointerMove, 195.0, 170.0, 72_000));
+    surface.dispatch_events(b.as_validated());
+    frame += 1;
+    surface.commit_to(FrameId(frame), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("cm-export-sub").is_some(),
+        "P3-1: evicting disabled pending Share must NOT cancel Export's active corridor mid-diagonal"
+    );
+}

@@ -360,8 +360,10 @@ fn focus_transfer_and_keyboard_dispatch_cancel_pending_hover_corridor() {
         let pending_opens = Rc::new(Cell::new(0u32));
         let po = Rc::clone(&pending_opens);
         *lvl.pending.borrow_mut() = Some(PendingSubHover {
+            item_id: None,
             submenu_id: Some("sub-b".to_owned()),
             open_sub: Some(Callback::new(move |()| po.set(po.get() + 1))),
+            is_disabled: None,
         });
         lvl.kbd.set_active_id("item-a");
         assert!(
@@ -372,8 +374,10 @@ fn focus_transfer_and_keyboard_dispatch_cancel_pending_hover_corridor() {
         assert_eq!(pending_opens.get(), 0);
         let po2 = Rc::clone(&pending_opens);
         *lvl.pending.borrow_mut() = Some(PendingSubHover {
+            item_id: None,
             submenu_id: Some("sub-b".to_owned()),
             open_sub: Some(Callback::new(move |()| po2.set(po2.get() + 1))),
+            is_disabled: None,
         });
         let _ = lvl
             .kbd

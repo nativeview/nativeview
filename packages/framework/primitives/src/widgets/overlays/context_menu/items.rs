@@ -132,6 +132,13 @@ fn build_action_item(
     }
 
     let enabled_prop = Prop::Derived(Box::new(move || !attrs_copy.get().is_disabled()));
+    let is_inactive = Callback::new(move |()| {
+        untrack(|| {
+            attrs_copy
+                .try_with(|a| a.is_disabled() || a.is_hidden())
+                .unwrap_or(true)
+        })
+    });
     let lvl_mod = level.clone();
     let id_mod = item_id.clone();
     mods.push(WhenModifier::new(enabled_prop, move || {
@@ -142,6 +149,7 @@ fn build_action_item(
             id_mod.clone(),
             None,
             None,
+            Some(is_inactive),
         );
         inner
     }));
@@ -402,7 +410,7 @@ pub fn SubTrigger(
         #[cfg(feature = "overlays")]
         let (trig_rect, cont_rect) = (s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
-            if untrack(|| dis_copy.get()) {
+            if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true)) {
                 return;
             }
             if let Some(p) = parent_open.as_ref() {
@@ -430,7 +438,9 @@ pub fn SubTrigger(
         let parent = parent_level.clone();
         let id = item_id.clone();
         Callback::new(move |()| {
-            if untrack(|| dis_copy.get()) || open.try_with_untracked(|v| *v).unwrap_or(true) {
+            if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
+                || open.try_with_untracked(|v| *v).unwrap_or(true)
+            {
                 return;
             }
             if let Some(level) = &parent {
@@ -468,6 +478,9 @@ pub fn SubTrigger(
         }));
     }
     let enabled_prop = Prop::Derived(Box::new(move || !dis_copy.get()));
+    let is_inactive = Callback::new(move |()| {
+        untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
+    });
     let lvl_mod = parent_level.clone();
     let id_mod = item_id.clone();
     let sub_mod = submenu_id.clone();
@@ -479,6 +492,7 @@ pub fn SubTrigger(
             id_mod.clone(),
             sub_mod.clone(),
             open_sub_cb,
+            Some(is_inactive),
         );
         #[cfg(feature = "overlays")]
         if let (Some(p), Some(sid)) = (lvl_mod.clone(), sub_mod.clone()) {

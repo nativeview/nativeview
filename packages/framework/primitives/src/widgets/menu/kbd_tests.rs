@@ -104,8 +104,10 @@ fn nested_submenu_keys_and_opening_arrows_cancel_root_hover_and_guard_modifiers_
         let bo = Rc::clone(&b_opens);
         surface.run_in_runtime(|| {
             *root_lvl.pending.borrow_mut() = Some(PendingSubHover {
+                item_id: None,
                 submenu_id: Some("sub-b".to_owned()),
                 open_sub: Some(Callback::new(move |()| bo.set(bo.get() + 1))),
+                is_disabled: None,
             });
         });
         // Composing & modified opening arrows must NOT open nested child or cancel root hover!

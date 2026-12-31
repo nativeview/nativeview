@@ -9,7 +9,9 @@ use nativeview_engine::LayoutRect;
 use nativeview_reactive::ReadSignal;
 use nativeview_reactive::{Callback, LocalSignal};
 use nativeview_store::ValidatedEvent;
-use nativeview_view::{EventCx, NodeRef};
+use nativeview_view::EventCx;
+#[cfg(feature = "overlays")]
+use nativeview_view::NodeRef;
 
 use crate::focus::{FocusableEntry, Orientation, RovingFocus};
 #[cfg(feature = "overlays")]
@@ -76,6 +78,9 @@ impl MenuLevelContext {
             Callback::new(move |()| {
                 let pending = pending_cb.borrow_mut().take();
                 if let Some(h) = pending {
+                    if h.is_inactive() {
+                        return;
+                    }
                     let still_interactive = {
                         let list = items_cb.borrow();
                         list.iter()
@@ -158,21 +163,13 @@ impl MenuLevelContext {
 
     #[cfg(feature = "overlays")]
     fn evict_pending_hover(&self, item_id: &str, sub_key: Option<&str>) {
-        let evicted = {
-            let mut slot = self.pending_hover.borrow_mut();
-            let matches = slot.as_ref().is_some_and(|h| {
-                h.item_id == item_id
-                    || sub_key.is_some_and(|sk| h.submenu_id.as_deref() == Some(sk))
-            });
-            if matches {
-                slot.take();
-                true
-            } else {
-                false
-            }
-        };
-        if evicted && self.corridor.is_active() {
-            self.corridor.cancel();
+        let mut slot = self.pending_hover.borrow_mut();
+        let matches = slot.as_ref().is_some_and(|h| {
+            h.item_id == item_id
+                || sub_key.is_some_and(|sk| h.submenu_id.as_deref() == Some(sk))
+        });
+        if matches {
+            slot.take();
         }
     }
 
@@ -566,6 +563,7 @@ mod reentrancy_tests {
                     item_id: "more".to_owned(),
                     submenu_id: Some("sub1".to_owned()),
                     open_sub_on_hover: Some(child_open_cb),
+                    is_inactive: None,
                 });
 
                 // 4. handle_item_pointer_enter (same-open re-enter)
@@ -576,6 +574,7 @@ mod reentrancy_tests {
                         item_id: "more".to_owned(),
                         submenu_id: Some("sub1".to_owned()),
                         open_sub_on_hover: Some(child_open_cb),
+                        is_inactive: None,
                     },
                 );
 
@@ -585,6 +584,7 @@ mod reentrancy_tests {
                     item_id: "leaf".to_owned(),
                     submenu_id: None,
                     open_sub_on_hover: None,
+                    is_inactive: None,
                 });
                 let _ = root.commit_pending.try_call(());
             }

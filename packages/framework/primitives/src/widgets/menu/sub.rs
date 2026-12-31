@@ -5,13 +5,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::InteractionEvent;
+use nativeview_abi::{InteractionEvent, NodeId};
+use nativeview_engine::is_subtree_disabled;
 #[cfg(feature = "overlays")]
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{Callback, LocalSignal, provide_context, try_use_context};
-use nativeview_tables::tables::Interaction;
+use nativeview_reactive::{Callback, CopyProp, LocalSignal, provide_context, try_use_context, untrack};
+use nativeview_store::NodeStore;
+use nativeview_tables::tables::{DebugId, Interaction};
 use nativeview_view::{AnyModifier, ModifierList, TypedEventModifier};
 
 use super::sub_kbd::MenuLevelKbd;
@@ -24,9 +26,32 @@ use super::hover::Branch;
 
 #[derive(Clone)]
 pub(super) struct PendingSubHover {
-    #[cfg(feature = "overlays")]
+    pub item_id: Option<String>,
     pub submenu_id: Option<String>,
     pub open_sub: Option<Callback<()>>,
+    pub is_disabled: Option<CopyProp<bool>>,
+}
+
+impl PendingSubHover {
+    fn is_inactive(&self, kbd: &MenuLevelKbd) -> bool {
+        self.is_disabled
+            .is_some_and(|d| untrack(|| d.try_with(|v| *v).unwrap_or(true)))
+            || self
+                .item_id
+                .as_deref()
+                .is_some_and(|id| kbd.is_item_disabled(id))
+    }
+}
+
+fn leaf_node_item_id(store: &NodeStore, node: NodeId) -> Option<String> {
+    let dbg = store.try_row::<DebugId>(node)?;
+    if !dbg.id().is_empty() {
+        Some(dbg.id().to_owned())
+    } else if !dbg.test_id().is_empty() {
+        Some(dbg.test_id().to_owned())
+    } else {
+        None
+    }
 }
 
 #[derive(Clone)]
@@ -61,23 +86,40 @@ impl MenuLevel {
                 pend_c.borrow_mut().take();
             }))
         };
+        #[cfg(feature = "overlays")]
+        let evict_pending = {
+            let pend_c = Rc::clone(&pending);
+            Some(Callback::new(move |id: String| {
+                let mut slot = pend_c.borrow_mut();
+                if slot.as_ref().and_then(|h| h.item_id.as_deref()) == Some(id.as_str()) {
+                    slot.take();
+                }
+            }))
+        };
         #[cfg(not(feature = "overlays"))]
-        let cancel_hover = None;
+        let (cancel_hover, evict_pending) = (None, None);
         let parent_preempt = parent.map(|p| {
             let pk = p.kbd.clone();
             Callback::new(move |()| pk.preempt_hover_ancestry())
         });
-        let kbd = MenuLevelKbd::new(open_sub, cancel_hover, parent_preempt);
+        let kbd = MenuLevelKbd::new(open_sub, cancel_hover, evict_pending, parent_preempt);
         #[cfg(feature = "overlays")]
         let commit_pending = {
             let pending_cb = Rc::clone(&pending);
+            let kbd_cb = kbd.clone();
             Callback::new(move |()| {
                 let next = pending_cb.borrow_mut().take();
                 if let Some(h) = next {
+                    if h.is_inactive(&kbd_cb) {
+                        return;
+                    }
                     if let Some(cb) = h.open_sub {
                         let _ = cb.try_call(());
-                    } else if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
-                        let _ = open_sub.try_set(None);
+                    } else {
+                        kbd_cb.close_active_child();
+                        if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
+                            let _ = open_sub.try_set(None);
+                        }
                     }
                 }
             })
@@ -97,10 +139,27 @@ impl MenuLevel {
     }
 
     pub fn commit(&self, hover: PendingSubHover) {
+        if hover.is_inactive(&self.kbd) {
+            return;
+        }
+        if let Some(ref sid) = hover.submenu_id
+            && self
+                .open_sub
+                .try_with_untracked(|id| id.as_deref() == Some(sid.as_str()))
+                .unwrap_or(false)
+        {
+            #[cfg(feature = "overlays")]
+            self.clear_corridor();
+            self.kbd.close_active_child_descendants(sid);
+            return;
+        }
         if let Some(cb) = hover.open_sub {
             let _ = cb.try_call(());
-        } else if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
-            let _ = self.open_sub.try_set(None);
+        } else {
+            self.kbd.close_active_child();
+            if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
+                let _ = self.open_sub.try_set(None);
+            }
         }
     }
 
@@ -142,14 +201,15 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     pub fn on_item_enter(&self, sample: PointerSample, hover: PendingSubHover) {
-        if let Some(ref sid) = hover.submenu_id
-            && self
-                .open_sub
+        if hover.is_inactive(&self.kbd) {
+            return;
+        }
+        if hover.submenu_id.as_ref().is_some_and(|sid| {
+            self.open_sub
                 .try_with_untracked(|id| id.as_deref() == Some(sid.as_str()))
                 .unwrap_or(false)
-        {
-            self.clear_corridor();
-            self.kbd.close_active_child_descendants(sid);
+        }) {
+            self.commit(hover);
             return;
         }
         if !self.corridor.is_active() {
@@ -169,7 +229,7 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     pub fn on_item_down(&self, pointer_id: u32, hover: PendingSubHover) {
-        if !self.corridor.is_active() {
+        if hover.is_inactive(&self.kbd) || !self.corridor.is_active() {
             return;
         }
         let _ = self.corridor.on_pointer_down(pointer_id);
@@ -351,10 +411,21 @@ pub fn attach_leaf_corridor_modifiers(mods: &mut ModifierList) {
     mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
         event: InteractionEvent::PointerEnter,
         listener: Rc::new(move |cx| {
+            if is_subtree_disabled(cx.store(), cx.current_target()) {
+                return;
+            }
+            let item_id = leaf_node_item_id(cx.store(), cx.current_target());
+            if item_id
+                .as_deref()
+                .is_some_and(|id| lvl_enter.kbd.is_item_disabled(id))
+            {
+                return;
+            }
             let h = PendingSubHover {
-                #[cfg(feature = "overlays")]
+                item_id,
                 submenu_id: None,
                 open_sub: None,
+                is_disabled: None,
             };
             #[cfg(feature = "overlays")]
             lvl_enter.on_item_enter(PointerSample::from_event(cx.event()), h);
@@ -377,11 +448,23 @@ pub fn attach_leaf_corridor_modifiers(mods: &mut ModifierList) {
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerDown,
             listener: Rc::new(move |cx| {
+                if is_subtree_disabled(cx.store(), cx.current_target()) {
+                    return;
+                }
+                let item_id = leaf_node_item_id(cx.store(), cx.current_target());
+                if item_id
+                    .as_deref()
+                    .is_some_and(|id| lvl.kbd.is_item_disabled(id))
+                {
+                    return;
+                }
                 lvl.on_item_down(
                     cx.event().pointer_id(),
                     PendingSubHover {
+                        item_id,
                         submenu_id: None,
                         open_sub: None,
+                        is_disabled: None,
                     },
                 );
             }),

@@ -10,7 +10,9 @@ use nativeview_interop::traits::{Locale, TraitOverrides};
 use nativeview_reactive::LocalSignal;
 use nativeview_tables::tables::Interaction;
 use nativeview_tables::TestIdExt;
-use nativeview_view::{AnyView, ChildrenFn, LazyChildren, Node, ReactiveSurface, Text, TraitScope};
+#[cfg(feature = "overlays")]
+use nativeview_view::LazyChildren;
+use nativeview_view::{AnyView, ChildrenFn, Node, ReactiveSurface, Text, TraitScope};
 
 #[cfg(feature = "overlays")]
 use super::state::MenuLevelContext;
@@ -413,6 +415,7 @@ fn arrow_left_preempts_active_hover_corridor_without_reopening_submenu() {
             item_id: "more".to_owned(),
             submenu_id: Some("sub1".to_owned()),
             open_sub_on_hover: Some(Callback::new(move |()| hits_cb.set(hits_cb.get() + 1))),
+            is_inactive: None,
         });
         assert!(root_level.corridor.is_active());
     });

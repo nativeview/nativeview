@@ -78,7 +78,9 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
             }
         });
         create_effect(move || {
-            let active = parent.open_sub.get();
+            let Ok(active) = parent.open_sub.try_with(Clone::clone) else {
+                return;
+            };
             let is_this = active.as_deref() == Some(watch_id.as_str());
             if !is_this && open.try_with_untracked(|v| *v).unwrap_or(false) {
                 if active.is_some() {
@@ -154,7 +156,7 @@ pub fn SubTrigger(
         #[cfg(feature = "overlays")]
         let (tr, cr) = (s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
-            if untrack(|| dis_copy.get()) {
+            if untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true)) {
                 return;
             }
             let already_open = s_open.try_with_untracked(|v| *v).unwrap_or(false);
@@ -195,15 +197,18 @@ pub fn SubTrigger(
     }
     if let (Some(p), Some(s)) = (parent_level.clone(), sub.as_ref()) {
         let hover_enter = PendingSubHover {
-            #[cfg(feature = "overlays")]
+            item_id: Some(trig_focus_id.clone()),
             submenu_id: Some(s.id.clone()),
             open_sub: open_cb,
+            is_disabled: Some(dis_copy),
         };
         let p_enter = p.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
             event: InteractionEvent::PointerEnter,
             listener: Rc::new(move |cx| {
-                if !panel::opens_on_enter(cx.event()) || untrack(|| dis_copy.get()) {
+                if !panel::opens_on_enter(cx.event())
+                    || untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
+                {
                     return;
                 }
                 #[cfg(feature = "overlays")]
@@ -231,13 +236,17 @@ pub fn SubTrigger(
                 }),
             }));
             let hover_down = PendingSubHover {
+                item_id: Some(trig_focus_id.clone()),
                 submenu_id: Some(s.id.clone()),
                 open_sub: open_cb,
+                is_disabled: Some(dis_copy),
             };
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,
                 listener: Rc::new(move |cx| {
-                    if panel::is_hover_pointer(cx.event().pointer_type()) && !untrack(|| dis_copy.get()) {
+                    if panel::is_hover_pointer(cx.event().pointer_type())
+                        && !untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
+                    {
                         p.on_item_down(cx.event().pointer_id(), hover_down.clone());
                     }
                 }),
@@ -254,12 +263,19 @@ pub fn SubTrigger(
                 if ev.is_composing() || ev.meta() || ev.ctrl() || ev.alt() {
                     return;
                 }
+                let key = ev.key();
                 let (open_key, _) = panel::submenu_arrow_keys(untrack(panel::is_rtl_locale));
-                if ev.key() == open_key {
+                let is_open_key = key == open_key;
+                if is_open_key || matches!(key, "Enter" | " " | "Space") {
                     let repeat = ev.repeat();
+                    let shift = ev.shift();
+                    let allowed = is_open_key || key == "Enter" || !shift;
                     cx.prevent_default();
                     cx.stop_propagation();
-                    if !repeat && !untrack(|| dis_copy.get()) {
+                    if allowed
+                        && !repeat
+                        && !untrack(|| dis_copy.try_with(|v| *v).unwrap_or(true))
+                    {
                         if let Some(pl) = p_key.as_ref() {
                             pl.kbd.preempt_hover_ancestry();
                         }
@@ -440,3 +456,7 @@ pub fn SubContent(
         node.child(rendered)
     })
 }
+
+#[cfg(test)]
+#[path = "cascade_tests.rs"]
+mod tests;

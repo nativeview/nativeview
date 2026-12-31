@@ -18,10 +18,20 @@ pub(super) struct PendingHover {
     pub item_id: String,
     pub submenu_id: Option<String>,
     pub open_sub_on_hover: Option<Callback<()>>,
+    pub is_inactive: Option<Callback<(), bool>>,
+}
+
+impl PendingHover {
+    pub fn is_inactive(&self) -> bool {
+        self.is_inactive.is_some_and(|cb| cb.try_call(()).unwrap_or(true))
+    }
 }
 
 impl MenuLevelContext {
     pub fn commit_hover(&self, hover: PendingHover) {
+        if hover.is_inactive() {
+            return;
+        }
         self.set_active(&hover.item_id);
         if let Some(open_sub) = hover.open_sub_on_hover {
             let key = hover.submenu_id.unwrap_or(hover.item_id);
@@ -93,6 +103,9 @@ impl MenuLevelContext {
 
     #[cfg(feature = "overlays")]
     pub fn handle_item_pointer_enter(&self, sample: PointerSample, hover: PendingHover) {
+        if hover.is_inactive() {
+            return;
+        }
         if hover.submenu_id.is_some()
             && self.open_sub.try_with_untracked(|id| id == &hover.submenu_id).unwrap_or(false)
         {
@@ -122,6 +135,9 @@ impl MenuLevelContext {
     /// Click priority on a sibling item: cancels corridor and commits hover immediately.
     #[cfg(feature = "overlays")]
     pub fn handle_item_pointer_down(&self, pointer_id: u32, hover: PendingHover) {
+        if hover.is_inactive() {
+            return;
+        }
         if self.corridor.is_active() {
             let _ = self.corridor.on_pointer_down(pointer_id);
             self.pending_hover.borrow_mut().take();
@@ -156,6 +172,7 @@ pub(super) fn attach_item_interactions(
     item_id: String,
     submenu_id: Option<String>,
     open_sub_on_hover: Option<Callback<()>>,
+    is_inactive: Option<Callback<(), bool>>,
 ) {
     if let Some(lvl) = level.clone() {
         let id_key = item_id.clone();
@@ -171,6 +188,7 @@ pub(super) fn attach_item_interactions(
             item_id: item_id.clone(),
             submenu_id: submenu_id.clone(),
             open_sub_on_hover,
+            is_inactive,
         };
         let lvl_enter = lvl.clone();
         mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
@@ -212,6 +230,7 @@ pub(super) fn attach_item_interactions(
                 item_id,
                 submenu_id,
                 open_sub_on_hover,
+                is_inactive,
             };
             mods.push(AnyModifier::new(TypedEventModifier::<Interaction> {
                 event: InteractionEvent::PointerDown,

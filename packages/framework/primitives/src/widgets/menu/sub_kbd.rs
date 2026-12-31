@@ -30,6 +30,7 @@ pub(super) struct ActiveChildSub {
 pub(super) struct MenuLevelKbd {
     own_open_sub: LocalSignal<Option<String>>,
     cancel_hover: Option<Callback<()>>,
+    evict_pending: Option<Callback<String>>,
     parent_preempt: Option<Callback<()>>,
     /// Slot-based item list (`None` = O(1) tombstone compacted lazily on sync so bulk teardown
     /// never pays O(N^2) shifts or ID cloning).
@@ -52,11 +53,13 @@ impl MenuLevelKbd {
     pub fn new(
         own_open_sub: LocalSignal<Option<String>>,
         cancel_hover: Option<Callback<()>>,
+        evict_pending: Option<Callback<String>>,
         parent_preempt: Option<Callback<()>>,
     ) -> Self {
         Self {
             own_open_sub,
             cancel_hover,
+            evict_pending,
             parent_preempt,
             items: Rc::new(RefCell::new(Vec::new())),
             live_count: Rc::new(Cell::new(0)),
@@ -236,11 +239,29 @@ impl MenuLevelKbd {
             }
             existing.disabled = disabled;
         }
-        if disabled && self.active_child_matches_trigger(id) {
-            self.close_active_child();
+        if disabled {
+            if let Some(cb) = self.evict_pending {
+                let _ = cb.try_call(id.to_owned());
+            }
+            if self.active_child_matches_trigger(id) {
+                self.close_active_child();
+            }
         }
         self.roving_dirty.set(true);
         self.bump_version_if_synced();
+    }
+
+    /// Returns `true` when `id` is registered on this level and currently disabled.
+    pub fn is_item_disabled(&self, id: &str) -> bool {
+        let positions = self.id_positions.borrow();
+        let Some(&idx) = positions.get(id) else {
+            return false;
+        };
+        self.items
+            .borrow()
+            .get(idx)
+            .and_then(|s| s.as_ref())
+            .is_some_and(|e| e.disabled)
     }
 
     pub fn unregister_item(&self, id: &str) {
@@ -262,6 +283,9 @@ impl MenuLevelKbd {
             }
             empty
         };
+        if let Some(cb) = self.evict_pending {
+            let _ = cb.try_call(id.to_owned());
+        }
         if self.active_child_matches_trigger(id) {
             self.close_active_child();
         }
@@ -309,10 +333,8 @@ impl MenuLevelKbd {
         self.close_active_child_inner();
     }
 
-    /// Closes any open nested descendant submenu inside this level's currently open child
-    /// (keeping the immediate child open), clears the child's highlight, and restores trigger
-    /// focus.
-    #[cfg(feature = "overlays")]
+    /// Closes any nested descendant submenu inside `sub_id`, clears the child's highlight, and
+    /// restores focus/roving highlight to `sub_id`'s trigger.
     pub fn close_active_child_descendants(&self, sub_id: &str) {
         let child = {
             let slot = self.active_child.borrow();
