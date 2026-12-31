@@ -161,6 +161,11 @@ nativeview_abi_macros::abi_consts! {
     pub const NV_EVENT_WINDOW_PRINTING: u32 = 11;
     /// Exact byte length of an `NV_EVENT_WINDOW_PRINTING` payload (`u32`).
     pub const NV_WINDOW_PRINTING_BYTES: u32 = 4;
+    /// `NV_SERVICE_WINDOW` push event carrying the host OS dynamic text scale factor: a 4-byte
+    /// little-endian `f32` (`1.0` = default, sanitized into `[0.5, 3.5]`).
+    pub const NV_EVENT_WINDOW_TEXT_SCALE: u32 = 12;
+    /// Exact byte length of an `NV_EVENT_WINDOW_TEXT_SCALE` payload (`f32`).
+    pub const NV_WINDOW_TEXT_SCALE_BYTES: u32 = 4;
     /// Exact byte length of an `NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT` payload.
     pub const NV_DISPLAY_CUTOUT_REPORT_BYTES: u32 = 144;
     /// Byte length of the `NV_EVENT_WINDOW_DISPLAY_CUTOUT` header (`4 × f32 + u8 + u8 + u16`).

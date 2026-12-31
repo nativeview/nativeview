@@ -181,6 +181,7 @@ fn text_input_row_write_and_event_batch_roundtrip() {
         rect_query_start: 1,
         rect_query_end: 4,
         rect_query_gen: 5,
+        blur_on_submit: true,
     };
     let node = {
         let mut tx = store.tx();

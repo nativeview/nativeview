@@ -14,11 +14,49 @@ use nativeview_abi_macros::NvAbi;
 
 use crate::{const_id, ColorScheme, Key64};
 
-use super::{
-    NV_BOX_KIND_NONE, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_COLOR_SCHEME_NONE, NV_FOCUSABLE_OWN_MARK,
-    NV_LAYOUT_DIR_RTL,
-    NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN,
-};
+nativeview_abi_macros::abi_consts! {
+    pub(super) const SCENE_FACT_CONSTS;
+
+    /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
+    pub const NV_SCENE_FACT_MAX: u32 = 16;
+    /// `top_layer_states` scene fact: not a top-layer root.
+    pub const NV_TOP_LAYER_STATE_NONE: u8 = 0;
+    /// `top_layer_states` scene fact: effectively-open top-layer root (listed in `overlays`).
+    pub const NV_TOP_LAYER_STATE_HOISTED: u8 = 1;
+    /// `top_layer_states` scene fact: closed overlay root; its subtree stays alive but hidden.
+    pub const NV_TOP_LAYER_STATE_HIDDEN: u8 = 2;
+    /// `box_kinds` scene fact: the node generates a box (also every inline run of a rendered
+    /// paragraph, which the paragraph root lays out).
+    pub const NV_BOX_KIND_BOX: u8 = 0;
+    /// `box_kinds` scene fact: effective `display: contents` (no box, no native view; its
+    /// children attach to the nearest box-generating ancestor).
+    pub const NV_BOX_KIND_CONTENTS: u8 = 1;
+    /// `box_kinds` scene fact: effectively `display: none` (its native view hides its subtree).
+    pub const NV_BOX_KIND_NONE: u8 = 2;
+    /// `layout_direction` scene fact: resolved left-to-right layout direction (`Direction::Ltr`).
+    pub const NV_LAYOUT_DIR_LTR: u8 = 0;
+    /// `layout_direction` scene fact: resolved right-to-left layout direction (`Direction::Rtl`).
+    pub const NV_LAYOUT_DIR_RTL: u8 = 1;
+    /// `focusable` scene fact: the node cannot hold focus.
+    pub const NV_FOCUSABLE_NONE: u8 = 0;
+    /// `focusable` scene fact: the node can hold focus, and its style does not say how that looks.
+    /// A toolkit that marks the focus of its views does so.
+    pub const NV_FOCUSABLE_HOST_MARK: u8 = 1;
+    /// `focusable` scene fact: the node can hold focus, and its style has a rule for `:focus` or
+    /// `:focus-visible`. A mark of the toolkit would come on top of it.
+    pub const NV_FOCUSABLE_OWN_MARK: u8 = 2;
+    /// `color_scheme` scene fact: the app declares no colour scheme (system chrome follows the OS).
+    pub const NV_COLOR_SCHEME_NONE: u8 = 0;
+    /// `color_scheme` scene fact: the app is light (dark status-bar icons, `ColorScheme::Light`).
+    pub const NV_COLOR_SCHEME_LIGHT: u8 = 1;
+    /// `color_scheme` scene fact: the app is dark (light status-bar icons, `ColorScheme::Dark`).
+    pub const NV_COLOR_SCHEME_DARK: u8 = 2;
+    /// Bit 30 of the `focus_moves` scene fact: `focus_target` requested programmatic blur
+    /// (`Interaction::blur_request`) rather than focus. Hosts clear focus only when `focus_moves`
+    /// changed and their currently focused node matches `focus_target`.
+    #[nativeview_abi(hex)]
+    pub const NV_FOCUS_MOVES_BLUR: u32 = 0x4000_0000;
+}
 
 /// One entry of `NvSceneView::facts`: a borrowed slab of `count` elements of `stride` bytes
 /// valid until `scene_release`. `align(8)`: 24 bytes on every data model (i686 included).
@@ -197,22 +235,23 @@ scene_facts! {
         doc: "NV_COLOR_SCHEME_* (0 = none declared: follow the OS, 1 = light, 2 = dark): the app's outermost color-scheme declaration, for the system chrome the host owns (status / navigation bars, theme-color, title bars).",
     },
     /// The element that a commit gave the focus to, while it still has it (`LaidOutScene::focus_move`), or `0`:
-    /// one that asked for it (`focus_request`, `autofocus`), or the next one after the focused element went
-    /// away. A host with a focus of its own (native views) moves it there whenever [`Self::FocusMoves`] is
-    /// another number than after the last frame.
+    /// one that asked for it (`focus_request`, `autofocus`), the next one after the focused element went
+    /// away, or—when [`super::NV_FOCUS_MOVES_BLUR`] is set in [`Self::FocusMoves`]—the element that asked to
+    /// release focus (`blur_request`) while focus remains cleared.
     FocusTarget {
         name: "focus_target",
         shape: Scalar,
         elem: NodeId,
-        doc: "Element a commit gave the focus to, while it still has it, or 0: move the host's focus there when focus_moves changed.",
+        doc: "Element a commit gave focus to (or blurred when NV_FOCUS_MOVES_BLUR is set in focus_moves), or 0.",
     },
-    /// A number that every focus move of a commit changes; odd when the element asked for the focus, which then
-    /// wins over the opener of an overlay that closes in the same frame.
+    /// A number that every focus move (or programmatic blur) of a commit changes; bit 0 is set when
+    /// the element asked for focus, and bit 30 (`NV_FOCUS_MOVES_BLUR`) is set when `focus_target`
+    /// asked to release focus.
     FocusMoves {
         name: "focus_moves",
         shape: Scalar,
         elem: U32,
-        doc: "Changes with every focus move of a commit; odd when focus_target asked for the focus (focus_request, autofocus).",
+        doc: "Changes with every focus move or programmatic blur of a commit; bit 0 = requested focus, NV_FOCUS_MOVES_BLUR = requested blur of focus_target.",
     },
 }
 

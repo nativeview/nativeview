@@ -92,7 +92,11 @@ pub use leaf_measure::{
 pub use overlay::{NvOverlayFlags, NvOverlayItem, NvOverlayLayer};
 pub use scene_facts::{
     is_close_request_key, NvSceneFact, SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec,
-    CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
+    CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS, NV_BOX_KIND_BOX, NV_BOX_KIND_CONTENTS,
+    NV_BOX_KIND_NONE, NV_COLOR_SCHEME_DARK, NV_COLOR_SCHEME_LIGHT, NV_COLOR_SCHEME_NONE,
+    NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_NONE, NV_FOCUSABLE_OWN_MARK, NV_FOCUS_MOVES_BLUR,
+    NV_LAYOUT_DIR_LTR, NV_LAYOUT_DIR_RTL, NV_SCENE_FACT_MAX, NV_TOP_LAYER_STATE_HIDDEN,
+    NV_TOP_LAYER_STATE_HOISTED, NV_TOP_LAYER_STATE_NONE,
 };
 pub use launch::{
     NvFrame0Environment, NvFrame0Key, NvMacosFastLaunchConfig, NvMacosFastLaunchRect,
@@ -169,45 +173,11 @@ nativeview_abi_macros::abi_consts! {
     /// Largest valid `NvOverlayItem::placement` (`0..=11`, matching `OverlayPlacement`);
     /// readers reject anything above it.
     pub const NV_OVERLAY_PLACEMENT_MAX: u8 = 11;
-    /// Most entries a reader accepts in `NvSceneView::facts` (scanned once per frame).
-    pub const NV_SCENE_FACT_MAX: u32 = 16;
     /// Deepest tree that is laid out and published. A walk over a scene that stops here loses
     /// nothing, and ends in a tree that is a cycle by mistake.
     pub const NV_MAX_TREE_DEPTH: u32 = 512;
     /// Maximum UTF-8 byte length permitted in a flat `nv.res.text` (`TextRes`) resource payload (`256 KiB`).
     pub const NV_RES_TEXT_MAX_BYTES: u32 = 256 * 1024;
-    /// `top_layer_states` scene fact: not a top-layer root.
-    pub const NV_TOP_LAYER_STATE_NONE: u8 = 0;
-    /// `top_layer_states` scene fact: effectively-open top-layer root (listed in `overlays`).
-    pub const NV_TOP_LAYER_STATE_HOISTED: u8 = 1;
-    /// `top_layer_states` scene fact: closed overlay root; its subtree stays alive but hidden.
-    pub const NV_TOP_LAYER_STATE_HIDDEN: u8 = 2;
-    /// `box_kinds` scene fact: the node generates a box (also every inline run of a rendered
-    /// paragraph, which the paragraph root lays out).
-    pub const NV_BOX_KIND_BOX: u8 = 0;
-    /// `box_kinds` scene fact: effective `display: contents` (no box, no native view; its
-    /// children attach to the nearest box-generating ancestor).
-    pub const NV_BOX_KIND_CONTENTS: u8 = 1;
-    /// `box_kinds` scene fact: effectively `display: none` (its native view hides its subtree).
-    pub const NV_BOX_KIND_NONE: u8 = 2;
-    /// `layout_direction` scene fact: resolved left-to-right layout direction (`Direction::Ltr`).
-    pub const NV_LAYOUT_DIR_LTR: u8 = 0;
-    /// `layout_direction` scene fact: resolved right-to-left layout direction (`Direction::Rtl`).
-    pub const NV_LAYOUT_DIR_RTL: u8 = 1;
-    /// `focusable` scene fact: the node cannot hold focus.
-    pub const NV_FOCUSABLE_NONE: u8 = 0;
-    /// `focusable` scene fact: the node can hold focus, and its style does not say how that looks.
-    /// A toolkit that marks the focus of its views does so.
-    pub const NV_FOCUSABLE_HOST_MARK: u8 = 1;
-    /// `focusable` scene fact: the node can hold focus, and its style has a rule for `:focus` or
-    /// `:focus-visible`. A mark of the toolkit would come on top of it.
-    pub const NV_FOCUSABLE_OWN_MARK: u8 = 2;
-    /// `color_scheme` scene fact: the app declares no colour scheme (system chrome follows the OS).
-    pub const NV_COLOR_SCHEME_NONE: u8 = 0;
-    /// `color_scheme` scene fact: the app is light (dark status-bar icons, `ColorScheme::Light`).
-    pub const NV_COLOR_SCHEME_LIGHT: u8 = 1;
-    /// `color_scheme` scene fact: the app is dark (light status-bar icons, `ColorScheme::Dark`).
-    pub const NV_COLOR_SCHEME_DARK: u8 = 2;
     /// Flag bit in `NvNodeRow::flags` indicating an allocated live node slot (`nativeview_store::LIVE`).
     pub const NV_NODE_ROW_FLAG_LIVE: u8 = 1 << 0;
     /// Flag bit in `NvNodeRow::flags` indicating an inline run/container inside a paragraph root (`nativeview_store::INLINE`).
@@ -566,6 +536,7 @@ concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
     input::INPUT_CONSTS,
     leaf_measure::LEAF_MEASURE_CONSTS,
     paragraph::PARAGRAPH_CONSTS,
+    scene_facts::SCENE_FACT_CONSTS,
     tick::PARAM_OVERRIDE_CONSTS,
     tick::TICK_CONSTS,
     wm::WM_CONSTS,

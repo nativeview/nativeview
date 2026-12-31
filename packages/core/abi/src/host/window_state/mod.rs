@@ -30,11 +30,11 @@ use super::{
     NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_DISPLAY_CUTOUT_REPORT,
     NV_EVENT_WINDOW_HIGH_CONTRAST, NV_EVENT_WINDOW_HOST_ENVIRONMENT,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_PRINTING,
-    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS,
+    NV_EVENT_WINDOW_REDUCED_MOTION, NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_EVENT_WINDOW_TEXT_SCALE,
     NV_HOST_ENVIRONMENT_HEADER_BYTES, NV_HOST_ENVIRONMENT_MAX_TABLES,
     NV_WINDOW_COLOR_SCHEME_BYTES, NV_WINDOW_HIGH_CONTRAST_BYTES, NV_WINDOW_KEYBOARD_INSETS_BYTES,
     NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_PRINTING_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES,
-    NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_WINDOW_SAFE_AREA_INSETS_BYTES, NV_WINDOW_TEXT_SCALE_BYTES, SERVICE_WINDOW,
 };
 
 const KEYBOARD_LEN: usize = NV_WINDOW_KEYBOARD_INSETS_BYTES as usize;
@@ -44,6 +44,22 @@ const POINTER_KIND_LEN: usize = NV_WINDOW_POINTER_KIND_BYTES as usize;
 const COLOR_SCHEME_LEN: usize = NV_WINDOW_COLOR_SCHEME_BYTES as usize;
 const HIGH_CONTRAST_LEN: usize = NV_WINDOW_HIGH_CONTRAST_BYTES as usize;
 const PRINTING_LEN: usize = NV_WINDOW_PRINTING_BYTES as usize;
+const TEXT_SCALE_LEN: usize = NV_WINDOW_TEXT_SCALE_BYTES as usize;
+
+/// Canonicalizes a host-reported text scale multiplier into `[0.5, 3.5]`, rejecting non-finite or
+/// non-positive readings so an uninitialized host sample never overwrites a valid scale.
+#[inline]
+const fn sanitize_text_scale(scale: f32) -> Option<f32> {
+    if !scale.is_finite() || scale <= 0.0 {
+        None
+    } else if scale < 0.5 {
+        Some(0.5)
+    } else if scale > 3.5 {
+        Some(3.5)
+    } else {
+        Some(scale)
+    }
+}
 const HOST_ENV_MAX_LEN: usize =
     NV_HOST_ENVIRONMENT_HEADER_BYTES as usize + NV_HOST_ENVIRONMENT_MAX_TABLES as usize * 8;
 
@@ -112,6 +128,8 @@ struct LatchState {
     high_contrast_dirty: bool,
     printing: Option<[u8; PRINTING_LEN]>,
     printing_dirty: bool,
+    text_scale: Option<[u8; TEXT_SCALE_LEN]>,
+    text_scale_dirty: bool,
 }
 
 /// Latest-wins latch of the `SERVICE_WINDOW` state a host reported (see the module docs).
@@ -151,6 +169,8 @@ impl WindowStateLatch {
             high_contrast_dirty: false,
             printing: None,
             printing_dirty: false,
+            text_scale: None,
+            text_scale_dirty: false,
         });
         // Prime OS mutex storage eagerly so 120 Hz hot-path pushes never lazily allocate.
         drop(state.lock());
@@ -324,6 +344,23 @@ impl WindowStateLatch {
                 self.has_dirty.store(true, Ordering::Release);
                 LatchIntercept::Updated
             }
+            NV_EVENT_WINDOW_TEXT_SCALE => {
+                let Ok(raw) = <[u8; TEXT_SCALE_LEN]>::try_from(payload) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let Some(clean) = sanitize_text_scale(f32::from_le_bytes(raw)) else {
+                    return LatchIntercept::IgnoredInvalid;
+                };
+                let bytes = clean.to_le_bytes();
+                let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if g.text_scale == Some(bytes) {
+                    return LatchIntercept::Unchanged;
+                }
+                g.text_scale = Some(bytes);
+                g.text_scale_dirty = true;
+                self.has_dirty.store(true, Ordering::Release);
+                LatchIntercept::Updated
+            }
             _ => LatchIntercept::PassThrough,
         }
     }
@@ -393,6 +430,10 @@ impl WindowStateLatch {
             g.printing_dirty = true;
             any = true;
         }
+        if g.text_scale.is_some() {
+            g.text_scale_dirty = true;
+            any = true;
+        }
         if any {
             self.has_dirty.store(true, Ordering::Release);
         }
@@ -406,7 +447,7 @@ impl WindowStateLatch {
             return 0;
         }
         let mut written = 0usize;
-        let (kb, sa, rm, pk, dc, dcorners, cs, hc, pr) = {
+        let (kb, sa, rm, pk, dc, dcorners, cs, hc, pr, ts) = {
             let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
             // The environment goes first: controls mounted by the same batch's re-render must
             // already see the host's toolkit and tables.
@@ -429,8 +470,9 @@ impl WindowStateLatch {
             let cs = if g.color_scheme_dirty { g.color_scheme_dirty = false; g.color_scheme } else { None };
             let hc = if g.high_contrast_dirty { g.high_contrast_dirty = false; g.high_contrast } else { None };
             let pr = if g.printing_dirty { g.printing_dirty = false; g.printing } else { None };
+            let ts = if g.text_scale_dirty { g.text_scale_dirty = false; g.text_scale } else { None };
             self.has_dirty.store(false, Ordering::Release);
-            (kb, sa, rm, pk, dc, dcorners, cs, hc, pr)
+            (kb, sa, rm, pk, dc, dcorners, cs, hc, pr, ts)
         };
         if let Some(bytes) = rm
             && builder
@@ -463,6 +505,13 @@ impl WindowStateLatch {
         if let Some(bytes) = pr
             && builder
                 .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_PRINTING, &bytes)
+                .is_ok()
+        {
+            written += 1;
+        }
+        if let Some(bytes) = ts
+            && builder
+                .push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_TEXT_SCALE, &bytes)
                 .is_ok()
         {
             written += 1;
@@ -500,6 +549,9 @@ impl WindowStateLatch {
         if let Some(bytes) = g.printing {
             let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_PRINTING, &bytes);
         }
+        if let Some(bytes) = g.text_scale {
+            let _ = builder.push_push(SERVICE_WINDOW, NV_EVENT_WINDOW_TEXT_SCALE, &bytes);
+        }
     }
 
     /// Returns the most recently latched hardware display corner radii (`ZERO` before any report).
@@ -532,6 +584,8 @@ impl WindowStateLatch {
         g.high_contrast_dirty = false;
         g.printing = None;
         g.printing_dirty = false;
+        g.text_scale = None;
+        g.text_scale_dirty = false;
         self.has_dirty.store(false, Ordering::Release);
     }
 }

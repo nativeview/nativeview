@@ -450,3 +450,46 @@ fn appearance_preferences_are_latched_validated_deduped_and_replayed() {
     assert!(b.is_empty());
     assert!(!latch.rearm());
 }
+
+#[test]
+fn text_scale_is_latched_clamped_deduped_and_replayed() {
+    let latch = WindowStateLatch::new();
+    let push = |p: &[u8]| latch.try_intercept(SERVICE_WINDOW, NV_EVENT_WINDOW_TEXT_SCALE, p);
+
+    for bad in [
+        &[][..],
+        &[1, 0, 0][..],
+        &[1, 0, 0, 0, 0][..],
+        &0.0f32.to_le_bytes()[..],
+        &(-1.2f32).to_le_bytes()[..],
+        &f32::NAN.to_le_bytes()[..],
+        &f32::INFINITY.to_le_bytes()[..],
+        &f32::NEG_INFINITY.to_le_bytes()[..],
+    ] {
+        assert_eq!(push(bad), LatchIntercept::IgnoredInvalid);
+    }
+
+    assert_eq!(push(&0.2f32.to_le_bytes()), LatchIntercept::Updated);
+    assert_eq!(push(&0.5f32.to_le_bytes()), LatchIntercept::Unchanged);
+    assert_eq!(push(&5.0f32.to_le_bytes()), LatchIntercept::Updated);
+    assert_eq!(push(&3.5f32.to_le_bytes()), LatchIntercept::Unchanged);
+    assert_eq!(push(&1.35f32.to_le_bytes()), LatchIntercept::Updated);
+    assert_eq!(push(&1.35f32.to_le_bytes()), LatchIntercept::Unchanged);
+    // Junk never overwrites a previously latched scale.
+    assert_eq!(push(&f32::NAN.to_le_bytes()), LatchIntercept::IgnoredInvalid);
+
+    let expected = vec![(NV_EVENT_WINDOW_TEXT_SCALE, 1.35f32.to_le_bytes().to_vec())];
+    let mut b = NvHostEventBatchBuilder::new();
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), expected);
+    b.clear();
+    assert_eq!(latch.drain_into(&mut b), 0);
+    latch.write_current_into(&mut b);
+    assert_eq!(records(&b), expected);
+    b.clear();
+    assert!(latch.rearm());
+    assert_eq!(latch.drain_into(&mut b), 1);
+    assert_eq!(records(&b), expected);
+    latch.clear();
+    assert!(!latch.rearm());
+}

@@ -167,6 +167,12 @@ pub struct Interaction {
     /// Edge-triggered programmatic focus-request token (2 bits, zero word growth).
     #[effect(semantics, events)]
     pub focus_request: FocusRequestToken,
+    /// Edge-triggered programmatic blur-request token (2 bits, packed into W1
+    /// `semantics|events|paint` with zero word growth): advancing to a different non-`None` token
+    /// while this node (or a descendant) holds focus clears focus across layout, web DOM, and
+    /// native hosts without disturbing focus if the user moved it elsewhere.
+    #[effect(semantics, events, paint)]
+    pub blur_request: FocusRequestToken,
     /// A primary press inside this node keeps focus where it is (HTML `mousedown`
     /// `preventDefault`): listbox options and other popup items that must never steal focus
     /// from their combobox / trigger.
@@ -321,7 +327,7 @@ impl HitOutset {
 
 const _: () = {
     // `is_peer` (1 bit) packs into W0 (`paint`) alongside `cursor` and `is_group`;
-    // `inert` (1 bit) packs into W1 (`semantics|events|paint`) alongside `disabled` and `suppress_touch_action` (3/32 bits);
+    // `inert` (1 bit) and `blur_request` (2 bits) pack into W1 (`semantics|events|paint`) alongside `disabled` and `suppress_touch_action` (5/32 bits);
     // `capture_mode` (1 bit), `authored_touch_action` (4 bits), `autofocus` (1 bit),
     // `focus_request` (2 bits), `keep_focus_on_press` (1 bit), `pointer_events` (2 bits),
     // `captures_text_keys` (1 bit), `roving_focus_group` (1 bit), and `global_key_target` (1 bit)
@@ -473,12 +479,15 @@ mod tests {
                     .captures_text_keys(true)
                     .roving_focus_group(true)
                     .global_key_target(true)
-                    .focus_request(tok);
+                    .focus_request(tok)
+                    .blur_request(tok.next());
                 tx.commit_into(&mut changes);
 
                 let row = store.row::<Interaction>(n);
                 assert_eq!(row.focus_request(), tok);
                 assert_eq!(row.focus_request().is_some(), tok != FocusRequestToken::None);
+                assert_eq!(row.blur_request(), tok.next());
+                assert!(row.blur_request().is_some());
                 assert_eq!(row.tab_index(), tab_idx);
                 assert!(row.disabled());
                 assert!(row.inert());

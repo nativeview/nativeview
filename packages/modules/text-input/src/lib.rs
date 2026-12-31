@@ -248,6 +248,11 @@ pub struct TextInput {
     /// generation in `payload[5]`).
     #[effect(paint)]
     pub rect_query_gen: u32,
+    /// When `true` on an effective single-line field, pressing Return / IME submit blurs the field
+    /// after dispatching [`TextInputEvent::Submit`] (dismissing the on-screen keyboard on mobile),
+    /// unless the submit handler already unmounted the field or moved focus elsewhere.
+    #[effect(semantics)]
+    pub blur_on_submit: bool,
 }
 
 /// Whether a field may show formatted text: it is [`TextInput::rich`], and no password, number,
@@ -336,7 +341,7 @@ pub fn effective_conversation_context<'a>(
 const _: () = assert!(TextInput::DESC.key.0 == Key64::of("nv.text_input").0);
 const _: () = assert!(TextInput::DESC.words() == 24);
 const _: () = assert!(TextInput::DESC.events_word == 0);
-const _: () = assert!(TextInput::DESC.fields.len() == 23);
+const _: () = assert!(TextInput::DESC.fields.len() == 24);
 const _: () = assert!(
     (TextInput::DESC.flags & nativeview_abi::table::table_flags::INHERITS_TYPOGRAPHY) != 0
 );
