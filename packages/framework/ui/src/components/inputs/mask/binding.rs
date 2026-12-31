@@ -34,7 +34,8 @@ impl MaskBinding {
 }
 
 /// Reads the active controlled parent value (`raw_value` takes priority over `value`) along with
-/// whether that active binding is `Memo`-backed.
+/// whether that active binding is `Memo`-backed. When both bindings evaluate to `None`, reports
+/// `true` iff at least one binding is present and every bound prop is `Memo`-backed.
 pub fn read_parent_value(
     raw_value: &OptTextProp,
     value: &OptTextProp,
@@ -50,14 +51,21 @@ pub fn read_parent_value(
                 is_raw: true,
             })
         }
-        None => value.with_str(|formatted| {
-            formatted.map(|text| {
+        None => value.with_str(|formatted| match formatted {
+            Some(text) => {
                 active_is_memo = val_is_memo;
-                ParentValue {
+                Some(ParentValue {
                     text: text.to_owned(),
                     is_raw: false,
-                }
-            })
+                })
+            }
+            None => {
+                let has_raw = !matches!(raw_value, OptTextProp::Static(None));
+                let has_val = !matches!(value, OptTextProp::Static(None));
+                active_is_memo =
+                    (has_raw || has_val) && (!has_raw || raw_is_memo) && (!has_val || val_is_memo);
+                None
+            }
         }),
     });
     (parent, active_is_memo)

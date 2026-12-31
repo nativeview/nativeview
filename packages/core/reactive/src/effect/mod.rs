@@ -23,7 +23,24 @@ use crate::runtime::{
     with_pinned_runtime, BatchGuard, ObserverFrame, RuntimeCore, RuntimeInner, UntrackGuard,
 };
 
-pub(crate) use flush::flush_inner;
+use flush::flush_inner;
+
+struct PayloadFlushGuard<'a> {
+    rt: &'a RuntimeInner,
+    prev: Option<bool>,
+}
+
+impl Drop for PayloadFlushGuard<'_> {
+    fn drop(&mut self) {
+        self.rt.flush_has_payload.set(self.prev);
+    }
+}
+
+pub(crate) fn run_flush(rt: &Rc<RuntimeInner>, payload: Option<&mut dyn Any>) -> FlushResult {
+    let prev = rt.flush_has_payload.replace(Some(payload.is_some()));
+    let _guard = PayloadFlushGuard { rt, prev };
+    flush_inner(rt, payload)
+}
 
 /// How often something can start over in one `flush()` before it counts as a loop: the runs of one
 /// effect, and the rounds of hooks that wait for further hooks.
@@ -344,12 +361,12 @@ pub fn batch<R>(f: impl FnOnce() -> R) -> R {
 /// Payload-receiving effects stay dirty until [`flush_with_payload`] supplies their payload.
 #[inline]
 pub fn flush() -> FlushResult {
-    with_pinned_runtime(|rt| flush_inner(rt, None))
+    with_pinned_runtime(|rt| run_flush(rt, None))
 }
 
 /// Flushes pending effects on the active [`crate::ReactiveRuntime`], forwarding `payload` to
 /// [`create_effect_with_payload`] closures.
 #[inline]
 pub fn flush_with_payload(payload: &mut dyn Any) -> FlushResult {
-    with_pinned_runtime(|rt| flush_inner(rt, Some(payload)))
+    with_pinned_runtime(|rt| run_flush(rt, Some(payload)))
 }

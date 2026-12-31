@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::boundary::catch_boundary_panic;
-use crate::effect::effect_deps_changed;
+use crate::effect::{EffectFn, effect_deps_changed};
 use crate::ids::{EffectId, EffectSlotId, ScopeId};
 use crate::runtime::{RuntimeCore, RuntimeInner, try_with_pinned_runtime, try_with_runtime};
 use crate::scope::ScopeState;
@@ -32,15 +32,36 @@ fn probe_effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectSlotId) -> bool {
     catch_boundary_panic(|| effect_deps_changed(rt, eid)).unwrap_or(true)
 }
 
-/// Returns `true` if any reactive wave (`current_wave` or `next_wave`) holds a queued effect
-/// awaiting a flush (0 allocs; `false` if no runtime is entered or `core` is borrowed).
+/// Returns `true` while executing inside a payload-less [`crate::flush`] call (where
+/// [`crate::create_effect_with_payload`] effects are deferred until [`crate::flush_with_payload`]).
+#[inline]
+#[must_use]
+pub fn is_payloadless_flush() -> bool {
+    try_with_runtime(|rt| rt.flush_has_payload.get() == Some(false)).unwrap_or(false)
+}
+
+/// Returns `true` if any reactive wave (`current_wave` or `next_wave`) holds a runnable queued
+/// effect (live, active, unfaulted, and compatible with the active flush payload mode).
 #[inline]
 #[must_use]
 pub fn has_pending_wave_effects() -> bool {
     try_with_runtime(|rt| {
-        rt.core
-            .try_borrow()
-            .is_ok_and(|core| !core.current_wave.is_empty() || !core.next_wave.is_empty())
+        let payloadless = rt.flush_has_payload.get() == Some(false);
+        rt.core.try_borrow().is_ok_and(|core| {
+            let runnable = |eid: EffectSlotId| {
+                is_slot_pending(&core, eid)
+                    && !(payloadless
+                        && core
+                            .effects
+                            .get(eid.index as usize)
+                            .is_some_and(|e| matches!(e.run_fn, Some(EffectFn::WithPayload(_)))))
+            };
+            core.current_wave
+                .active_slice()
+                .iter()
+                .any(|k| runnable(k.effect_id))
+                || core.next_wave.iter().any(|k| runnable(k.effect_id))
+        })
     })
     .unwrap_or(false)
 }
@@ -275,6 +296,59 @@ mod tests {
             dispose_scope(child);
             assert!(!is_effect_pending(eff));
             assert_eq!(effect_dirty_count(eff), 0);
+        });
+    }
+
+    #[test]
+    fn f8_has_pending_wave_effects_filters_faulted_disposed_and_payloadless_entries() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let (f_scope, sig_f, d_scope, sig_d, p_sig) = rt.run(|| {
+            let b = create_child_scope(current_scope_id()).expect("b");
+            provide_context_in_scope(b, ErrorContext::new_in_scope(b));
+            let f_scope = create_child_scope(b).expect("f");
+            let sig_f = Signal::new(0i32);
+            create_effect_in_scope(f_scope, move || {
+                let _ = sig_f.get();
+            });
+            let d_scope = create_child_scope(current_scope_id()).expect("d");
+            let sig_d = Signal::new(0i32);
+            create_effect_in_scope(d_scope, move || {
+                let _ = sig_d.get();
+            });
+            let p_sig = Signal::new(0i32);
+            crate::create_effect_with_payload(move |_| {
+                let _ = p_sig.get();
+            });
+            (f_scope, sig_f, d_scope, sig_d, p_sig)
+        });
+        let mut dummy = ();
+        rt.flush_with_payload(&mut dummy);
+        rt.run(|| {
+            assert!(!has_pending_wave_effects());
+            assert!(!is_payloadless_flush());
+            in_scope(f_scope, || throw_ui_error("f"));
+            sig_f.set(1);
+            assert!(!has_pending_wave_effects());
+
+            sig_d.set(1);
+            assert!(has_pending_wave_effects());
+            dispose_scope(d_scope);
+            assert!(!has_pending_wave_effects());
+
+            // During payload-less flush, deferred WithPayload effects are not runnable in that flush.
+            p_sig.set(1);
+            assert!(has_pending_wave_effects());
+            let saw_payloadless = Rc::new(Cell::new(false));
+            let saw_runnable = Rc::new(Cell::new(true));
+            let sp = Rc::clone(&saw_payloadless);
+            let sr = Rc::clone(&saw_runnable);
+            crate::on_post_mount(move || {
+                sp.set(is_payloadless_flush());
+                sr.set(has_pending_wave_effects());
+            });
+            let _ = crate::flush();
+            assert!(saw_payloadless.get());
+            assert!(!saw_runnable.get());
         });
     }
 

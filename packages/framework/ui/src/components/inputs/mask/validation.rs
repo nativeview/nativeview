@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use nativeview_abi::xxh64;
 use nativeview_primitives::input_mask::{InputMaskState, MaskPattern, MaskValidationState};
-use nativeview_reactive::{EffectId, ScopeId, SharedAtomBridge};
+use nativeview_reactive::{EffectId, ScopeId, SharedAtomBridge, Trigger};
 
 use crate::components::inputs::mask::replay::Replay;
 
@@ -125,6 +125,13 @@ pub struct Validation {
     /// True while `pump_pre_edit_and_deliver` is yielding across post-mount rounds so
     /// `pump_deferred_terminal` waits until pre-edit delivery finishes.
     pub pre_edit_pump_active: bool,
+    /// Number of consecutive non-causal wave-only yields spent in the active terminal pump cycle.
+    pub wave_yields: u8,
+    /// Lazily created trigger bridging a payload-less `flush()` with pending `WithPayload`
+    /// ancestor unmounts (`Show`/`ErrorBoundary`) onto the next `flush_with_payload`.
+    pub payload_resume_trigger: Option<Trigger>,
+    /// Resume closures queued to run after the next `flush_with_payload` wave finishes.
+    pub payload_resume_callbacks: VecDeque<Box<dyn FnOnce()>>,
 }
 
 impl Validation {
@@ -160,6 +167,9 @@ impl Validation {
             terminal_pump_scheduled: false,
             pump_deliver_ime: false,
             pre_edit_pump_active: false,
+            wave_yields: 0,
+            payload_resume_trigger: None,
+            payload_resume_callbacks: VecDeque::new(),
         }
     }
 
@@ -337,7 +347,7 @@ impl Validation {
     ) -> bool {
         if self.user_owned && !held && !composing {
             self.accepted = true;
-            !self.in_change_flush
+            !self.in_change_flush && !self.pre_edit_pump_active
         } else {
             if !self.user_owned {
                 self.last_reported = Some(state.validation());

@@ -36,7 +36,7 @@ pub use guards::{
 pub(crate) use guards::{enter_inner, ScopeRefGuard};
 pub use query::{
     ancestor_owner_will_run, effect_dirty_count, effect_will_run, has_pending_ancestor_owner,
-    has_pending_wave_effects, is_effect_pending,
+    has_pending_wave_effects, is_effect_pending, is_payloadless_flush,
 };
 
 /// Controls whether reactive writes flush synchronously or wait for an explicit `flush()` call.
@@ -69,6 +69,7 @@ pub(crate) struct RuntimeInner {
     pub(crate) state_slab: RefCell<StateSlab>,
     pub(crate) current_scope: Cell<ScopeId>,
     pub(crate) current_effect: Cell<Option<EffectSlotId>>,
+    pub(crate) flush_has_payload: Cell<Option<bool>>,
     pub(crate) untrack_depth: Cell<u32>,
     pub(crate) batch_depth: Cell<u32>,
     pub(crate) component_mount_depth: Cell<u32>,
@@ -111,7 +112,7 @@ impl RuntimeInner {
         if self.flush_mode.get() == FlushMode::Auto && self.batch_depth.get() == 0 {
             let is_flushing = self.core.borrow().is_flushing;
             if !is_flushing {
-                let _ = crate::effect::flush_inner(self, None);
+                let _ = crate::effect::run_flush(self, None);
             }
         }
     }
@@ -227,6 +228,7 @@ impl ReactiveRuntime {
                 state_slab: RefCell::new(StateSlab::new()),
                 current_scope: Cell::new(ScopeId::ROOT),
                 current_effect: Cell::new(None),
+                flush_has_payload: Cell::new(None),
                 untrack_depth: Cell::new(0),
                 batch_depth: Cell::new(0),
                 component_mount_depth: Cell::new(0),
@@ -319,14 +321,14 @@ impl ReactiveRuntime {
     /// hooks, and clears any staged Frame-0 hot-reload state.
     pub fn flush(&self) -> FlushResult {
         let _guard = self.enter();
-        crate::effect::flush_inner(&self.inner, None)
+        crate::effect::run_flush(&self.inner, None)
     }
 
     /// Runs synchronous two-wave ping-pong effect flushing while forwarding `payload` (e.g.
     /// `&mut Transaction` from `core/view`) to payload-receiving effects without TLS `RefCell`s.
     pub fn flush_with_payload(&self, payload: &mut dyn Any) -> FlushResult {
         let _guard = self.enter();
-        crate::effect::flush_inner(&self.inner, Some(payload))
+        crate::effect::run_flush(&self.inner, Some(payload))
     }
 
     /// Captures a live `Signal -> Memo -> Effect -> Node` causality graph and recent flush

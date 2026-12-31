@@ -16,6 +16,9 @@ pub mod binding;
 pub mod lifecycle;
 #[cfg(feature = "text-input")]
 #[doc(hidden)]
+pub mod pump;
+#[cfg(feature = "text-input")]
+#[doc(hidden)]
 pub mod replay;
 #[cfg(feature = "text-input")]
 #[doc(hidden)]
@@ -50,11 +53,13 @@ use crate::recipes::InputSlots;
 use binding::{is_memo_prop, read_parent_value};
 #[cfg(feature = "text-input")]
 use lifecycle::{
-    consume_pre_blur_pattern, defer_after_deliver, finish_change_flush_and_deliver,
-    pending_pattern_dirty_count, pending_reconcile_dirty_count, reconcile_dirty_count, run_replay,
+    consume_pre_blur_pattern, is_unchanged_memo_parent, pending_pattern_dirty_count,
+    pending_reconcile_dirty_count, reconcile_dirty_count, reconcile_effect_will_run, run_replay,
     settle_before_input, should_defer_terminal, skip_already_reconciled, sync_external_value,
     write_mask,
 };
+#[cfg(feature = "text-input")]
+use pump::{defer_after_deliver, finish_change_flush_and_deliver};
 #[cfg(feature = "text-input")]
 use replay::Replay;
 #[cfg(feature = "text-input")]
@@ -361,7 +366,9 @@ pub fn InputMask(
         };
         let (next_parent, active_is_memo) = next_binding.unwrap_or((None, false));
         let dirty_after = reconcile_dirty_count(validation);
-        let parent_reasserted = !active_is_memo && dirty_after != dirty_before;
+        let parent_reasserted = !active_is_memo
+            && dirty_after != dirty_before
+            && reconcile_effect_will_run(validation);
         let _ = validation.try_write(|v| {
             if !v.in_change_flush {
                 v.in_change_flush = true;
@@ -395,6 +402,45 @@ pub fn InputMask(
     let replay_now = move || {
         try_replay(&|prev, result, next, from_replay| emit_result(prev, result, next, from_replay));
     };
+    let apply_parent = move |parent: &Option<ParentValue>, dc: u64| -> bool {
+        if pattern_copy.is_reactive() {
+            let _ = apply_pattern(untrack(|| pattern_copy.get()));
+        }
+        match parent {
+            Some(p) => sync_external(&p.text, p.is_raw),
+            None => pending.set(false),
+        }
+        if pending.get() {
+            return false;
+        }
+        let (matched, need_deliver) = mask_handle
+            .with_untracked(|state| {
+                validation.with_mut(|v| {
+                    v.last_reconciled_parent = Some(parent.clone());
+                    v.reconcile_parent(state, parent.as_ref(), dc)
+                })
+            })
+            .unwrap_or((false, false));
+        if matched {
+            replay_now();
+        }
+        need_deliver
+    };
+    let sync_pattern_now = move |next_pat: MaskPattern| -> bool {
+        let need_deliver = if apply_pattern(next_pat) {
+            let composing = mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
+            let held = pending.try_with(|p| *p) == Ok(true);
+            mask_handle
+                .with_untracked(|state| {
+                    validation.with_mut(|v| v.on_pattern_switched(state, held, composing))
+                })
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        replay_now();
+        need_deliver
+    };
     if let Some(read_parent) = reconcile {
         // Created BEFORE the pattern effect so same-tick `model.set(...) + pattern.set(...)`
         // classifies the parent write (`forget_user()` on Miss) before pattern sync runs.
@@ -403,32 +449,14 @@ pub fn InputMask(
             let Some((parent, active_is_memo)) = read_parent(false, false) else {
                 return;
             };
-            if skip_already_reconciled(validation, &parent, active_is_memo) {
-                return;
-            }
-            if pattern_copy.is_reactive() {
-                let _ = apply_pattern(untrack(|| pattern_copy.get()));
-            }
-            match &parent {
-                Some(p) => sync_external(&p.text, p.is_raw),
-                None => pending.set(false),
-            }
-            if pending.get() {
+            if !pending.get() && skip_already_reconciled(validation, &parent, active_is_memo) {
                 return;
             }
             let dc = reconcile_dirty_count(validation);
-            let (matched, need_deliver) = mask_handle
-                .with_untracked(|state| {
-                    validation.with_mut(|v| {
-                        v.last_reconciled_parent = Some(parent.clone());
-                        v.reconcile_parent(state, parent.as_ref(), dc)
-                    })
-                })
-                .unwrap_or((false, false));
-            if matched {
-                replay_now();
-            }
-            if need_deliver && validation.try_with(|v| !v.in_change_flush) == Ok(true) {
+            if apply_parent(&parent, dc)
+                && validation.try_with(|v| !v.in_change_flush && !v.pre_edit_pump_active)
+                    == Ok(true)
+            {
                 on_post_mount(deliver);
             }
         });
@@ -440,19 +468,9 @@ pub fn InputMask(
         if consume_pre_blur_pattern(validation) {
             return;
         }
-        if apply_pattern(next_pat) {
-            let composing = mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
-            let held = pending.try_with(|p| *p) == Ok(true);
-            let need_deliver = mask_handle
-                .with_untracked(|state| {
-                    validation.with_mut(|v| v.on_pattern_switched(state, held, composing))
-                })
-                .unwrap_or(false);
-            if need_deliver {
-                on_post_mount(deliver);
-            }
+        if sync_pattern_now(next_pat) {
+            on_post_mount(deliver);
         }
-        replay_now();
     });
     let _ = validation.try_write(|v| v.pattern_effect = Some(pat_eff));
 
@@ -460,36 +478,18 @@ pub fn InputMask(
         let mut did_work = false;
         if let Some(read_parent) = reconcile
             && let Some(dc) = pending_reconcile_dirty_count(validation)
-            && let Some((parent, _)) = untrack(|| read_parent(false, true))
+            && let Some((parent, active_is_memo)) = untrack(|| read_parent(false, false))
         {
             did_work = true;
             let _ = validation.try_write(|v| v.pre_blur_settled = Some((dc, parent.clone())));
-            if !pending.get() {
-                let (matched, _) = mask_handle
-                    .with_untracked(|state| {
-                        validation.with_mut(|v| {
-                            v.last_reconciled_parent = Some(parent.clone());
-                            v.reconcile_parent(state, parent.as_ref(), dc)
-                        })
-                    })
-                    .unwrap_or((false, false));
-                if matched {
-                    replay_now();
-                }
+            if pending.get() || !is_unchanged_memo_parent(validation, &parent, active_is_memo) {
+                let _ = apply_parent(&parent, dc);
             }
         }
         if let Some(dc) = pending_pattern_dirty_count(validation) {
             did_work = true;
             let _ = validation.try_write(|v| v.pre_blur_pattern_settled = Some(dc));
-            if apply_pattern(untrack(|| pattern_copy.get())) {
-                let composing =
-                    mask_handle.with_untracked(InputMaskState::is_composing) == Some(true);
-                let held = pending.try_with(|p| *p) == Ok(true);
-                let _ = mask_handle.with_untracked(|state| {
-                    validation.with_mut(|v| v.on_pattern_switched(state, held, composing))
-                });
-            }
-            replay_now();
+            let _ = sync_pattern_now(untrack(|| pattern_copy.get()));
         }
         did_work
     };

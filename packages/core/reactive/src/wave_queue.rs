@@ -46,6 +46,12 @@ impl WaveQueue {
         self.head >= self.items.len()
     }
 
+    /// Borrows the currently queued [`WaveKey`] entries without allocating.
+    #[inline]
+    pub(crate) fn active_slice(&self) -> &[WaveKey] {
+        &self.items[self.head..]
+    }
+
     /// Enqueues a [`WaveKey`]. `O(1)` in sorted/flat modes; `O(log N)` in heap mode.
     #[inline]
     pub(crate) fn push(&mut self, key: WaveKey) {

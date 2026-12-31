@@ -445,7 +445,7 @@ impl RuntimeCore {
         slot.dirty = true;
         slot.dirty_count = slot.dirty_count.wrapping_add(1);
         let owner = slot.owner_scope;
-        if !self.scopes.is_active(owner) {
+        if !self.scopes.is_active(owner) || self.scopes.is_faulted(owner) {
             return;
         }
         if slot.queued {
