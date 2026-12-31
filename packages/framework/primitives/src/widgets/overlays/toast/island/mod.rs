@@ -230,6 +230,8 @@ impl IslandToastPhysics {
         self.opacity.retarget(1.0);
         self.content_opacity.retarget(1.0);
         self.drag_y.retarget(0.0);
+        self.raw_drag_y = 0.0;
+        self.drag_origin_raw = 0.0;
 
         if was_active && id_changed {
             // Smooth spring retarget impulse so rapid toast replacement feels organic and alive.
@@ -350,12 +352,27 @@ impl IslandToastPhysics {
         self.drag_y = SpringState::settled(island_drag_visual(effective_dy));
     }
 
+    /// Returns `true` when releasing the active vertical swipe at cumulative pointer delta `dy`
+    /// and vertical velocity `vy_pt_s` satisfies swipe-up dismissal thresholds (pure read, zero
+    /// mutation). Callers with reactive effects or `on_remove` hooks should evaluate this before
+    /// mutating the toast controller so no exclusive signal borrow is held across callbacks.
+    #[inline]
+    #[must_use]
+    pub fn would_dismiss_drag(&self, dy: f32, vy_pt_s: f32) -> bool {
+        if !matches!(self.phase, IslandToastPhase::Dragging) || !dy.is_finite() {
+            return false;
+        }
+        let effective_dy = self.drag_origin_raw + dy;
+        let vy = if vy_pt_s.is_finite() { vy_pt_s } else { 0.0 };
+        should_dismiss_island_swipe(effective_dy, vy)
+    }
+
     fn end_drag_effective(
         &mut self,
         effective_dy: f32,
         vy_pt_s: f32,
         animated: bool,
-        commit: impl FnOnce() -> bool,
+        allow_collapse: bool,
     ) -> bool {
         if !matches!(self.phase, IslandToastPhase::Dragging) {
             return false;
@@ -368,7 +385,7 @@ impl IslandToastPhysics {
         self.drag_y = SpringState::settled(island_drag_visual(effective_dy));
         let vy = if vy_pt_s.is_finite() { vy_pt_s } else { 0.0 };
         if should_dismiss_island_swipe(self.raw_drag_y, vy) {
-            if commit() {
+            if allow_collapse {
                 self.dismiss(vy, animated);
                 true
             } else {
@@ -382,23 +399,26 @@ impl IslandToastPhysics {
     }
 
     /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
-    /// release velocity `vy_pt_s`, invoking `commit` only when swipe-up dismissal thresholds are
-    /// met. If `commit()` returns `false` (e.g. a stale toast revision was rejected), dismissal
-    /// is aborted without entering `Collapsing` or injecting upward fling velocity, returning
-    /// smoothly to rest instead.
-    pub fn end_drag_with_velocity_if(
+    /// release velocity `vy_pt_s`, entering `Collapsing` only when dismissal thresholds are met
+    /// and `allow_collapse` is `true`.
+    ///
+    /// Pass `allow_collapse = false` when the host already committed dismissal via
+    /// [`Self::would_dismiss_drag`] and kept the island active (a stale revision was rejected or
+    /// another queued toast is taking over): the island stays active and springs smoothly to rest
+    /// with `velocity_y = 0.0` instead of entering `Collapsing` or injecting upward fling velocity.
+    pub fn finish_drag_with_velocity(
         &mut self,
         dy: f32,
         vy_pt_s: f32,
         animated: bool,
-        commit: impl FnOnce() -> bool,
+        allow_collapse: bool,
     ) -> bool {
         let effective_dy = if dy.is_finite() {
             self.drag_origin_raw + dy
         } else {
             f32::NAN
         };
-        self.end_drag_effective(effective_dy, vy_pt_s, animated, commit)
+        self.end_drag_effective(effective_dy, vy_pt_s, animated, allow_collapse)
     }
 
     /// Ends an active vertical swipe gesture using caller-supplied cumulative delta `dy` and
@@ -406,18 +426,13 @@ impl IslandToastPhysics {
     /// when swipe-up dismissal commits; otherwise springs back to `Open` (or snaps immediately
     /// when `!animated`, `reduced_motion`, or already at rest).
     pub fn end_drag_with_velocity(&mut self, dy: f32, vy_pt_s: f32, animated: bool) -> bool {
-        self.end_drag_with_velocity_if(dy, vy_pt_s, animated, || true)
+        self.finish_drag_with_velocity(dy, vy_pt_s, animated, true)
     }
 
     /// Ends an active vertical swipe gesture. Returns `true` when the gesture commits swipe-up
     /// dismissal (launching collapse with release velocity); otherwise springs back to `Open`.
     pub fn end_drag(&mut self) -> bool {
-        self.end_drag_effective(
-            self.raw_drag_y,
-            self.velocity_tracker.velocity(),
-            true,
-            || true,
-        )
+        self.end_drag_effective(self.raw_drag_y, self.velocity_tracker.velocity(), true, true)
     }
 
     /// Cancels an active vertical swipe gesture, always returning to `Open` without evaluating

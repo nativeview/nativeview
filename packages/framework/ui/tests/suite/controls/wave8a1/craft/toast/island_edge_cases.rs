@@ -1,10 +1,18 @@
 //! Pass 3 live-Skia and `ReducedMotion` adversarial regressions for `IslandToastViewport`
 //! (`P2-2`, `P3-2`).
 
-use nativeview_abi::{DisplayCutout, InteractionEvent};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use nativeview_abi::{
+    DisplayCutout, EventBatchBuf, EventFlags, InteractionEvent, PointerEventInput, SurfaceId,
+    TimestampUs, NV_POINTER_TYPE_MOUSE,
+};
 use nativeview_interop::traits::{HostToolkit, ReducedMotion};
+use nativeview_reactive::FlushMode;
 use nativeview_tables::tables::{Layout, Visual};
 use nativeview_ui::prelude::*;
+use nativeview_view::{AnyView, Node};
 
 use super::edge_cases::{island_harness, island_ptr, island_top};
 use crate::common::UiHarness;
@@ -175,4 +183,169 @@ fn island_toast_viewport_reduced_motion_collapsing_to_hidden_unmounts_and_clears
     h.render();
     assert!(h.maybe_find("ivp-shell").is_some());
     assert_eq!(h.text_of("ivp-title"), "After Clear");
+}
+
+fn island_ptr_at(h: &mut UiHarness, ev: InteractionEvent, y: f32, buttons: u16, ts_us: u64) {
+    let pan_node = h.children_of(h.find("ivp-shell"))[0];
+    let mut batch = EventBatchBuf::new();
+    batch.push_pointer(PointerEventInput {
+        pointer_id: 1,
+        buttons,
+        pointer_type: NV_POINTER_TYPE_MOUSE,
+        flags: EventFlags::EMPTY.with_pointer_button(0),
+        ..PointerEventInput::at(SurfaceId::ROOT, pan_node, TimestampUs(ts_us), ev, 100.0, y)
+    });
+    assert!(h.dispatch_events(batch.as_validated()));
+    h.render();
+}
+
+/// P1-1 UI: Swipe-up dismissal on `IslandToastViewport` under `FlushMode::Auto` MUST NOT panic
+/// with `BorrowConflict` when `ctrl.dismiss_if_revision` synchronously triggers `create_effect`.
+#[test]
+fn island_toast_viewport_swipe_up_under_flush_mode_auto_has_no_borrow_conflict() {
+    let (mut h, ctrl) = island_harness();
+    let traits = h.traits.clone();
+    h.surface.in_root_scope(|| {
+        traits.set::<HostToolkit>(HostToolkit::Skia);
+        traits.set::<ReducedMotion>(false);
+    });
+    h.render();
+    h.surface.runtime().set_flush_mode(FlushMode::Auto);
+
+    island_ptr(&mut h, InteractionEvent::PointerDown, 100.0, 1);
+    island_ptr(&mut h, InteractionEvent::PointerMove, 60.0, 1);
+    island_ptr(&mut h, InteractionEvent::PointerUp, 60.0, 0);
+    assert!(h.surface.run_in_runtime(|| ctrl.is_empty()));
+    for _ in 0..60 {
+        if h.maybe_find("ivp-shell").is_none() {
+            break;
+        }
+        h.advance_real_time(18);
+    }
+    assert!(h.maybe_find("ivp-shell").is_none(), "toast must finish collapsing under FlushMode::Auto");
+}
+
+/// P1-1 UI: Swipe-up dismissal under `FlushMode::Manual` when `ToastOptions::on_remove` calls
+/// `nativeview_reactive::flush()` synchronously MUST NOT panic with `BorrowConflict`.
+#[test]
+fn island_toast_viewport_swipe_up_with_flushing_on_remove_has_no_borrow_conflict() {
+    let ctrl_slot: Rc<Cell<Option<ToastController>>> = Rc::default();
+    let removed = Rc::new(Cell::new(0u32));
+    let (ctrl_cb, rem_cb) = (Rc::clone(&ctrl_slot), Rc::clone(&removed));
+    let mut h = UiHarness::new(move || {
+        let (ctrl_cb, rem_cb) = (Rc::clone(&ctrl_cb), Rc::clone(&rem_cb));
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                ToastProvider::builder()
+                    .auto_dismiss(false)
+                    .children(AnyView::new((
+                        Node::new().test_id("spawn-island").on_press(move |_| {
+                            let t = use_toast();
+                            ctrl_cb.set(Some(t));
+                            let rc = Rc::clone(&rem_cb);
+                            let _ = t.push(ToastOptions::new("WithHook").with_on_remove(move |()| {
+                                rc.set(rc.get() + 1);
+                                let _ = nativeview_reactive::flush();
+                            }));
+                        }),
+                        IslandToastViewport::builder().test_id("ivp").build(),
+                    )))
+                    .build(),
+            ))
+            .build()
+    });
+    h.press("spawn-island");
+    let ctrl = ctrl_slot.get().expect("ctrl");
+    island_ptr(&mut h, InteractionEvent::PointerDown, 100.0, 1);
+    island_ptr(&mut h, InteractionEvent::PointerMove, 60.0, 1);
+    island_ptr(&mut h, InteractionEvent::PointerUp, 60.0, 0);
+    assert_eq!(removed.get(), 1);
+    assert!(h.surface.run_in_runtime(|| ctrl.is_empty()));
+    assert!(h.maybe_find("ivp-shell").is_none());
+}
+
+/// P2-1 UI: Swiping up the top toast in a 2-toast queue `[toast_1, toast_2]` MUST keep the
+/// island active and morph cleanly to `toast_1` without flinging off-screen (`-2400 pt/s`) or
+/// blinking outer shell `opacity` to `0.0` under `ReducedMotion`.
+#[test]
+fn island_toast_viewport_multi_toast_queue_swipe_up_morphs_without_fling_or_blink() {
+    // (a) Live Skia velocity flick (-3.5pt in 8ms -> vy = -437.5 pt/s): `toast_1` never flings
+    // above `rest_top - 4.0` and settles at `rest_top`.
+    let (mut h, ctrl) = island_harness();
+    let traits = h.traits.clone();
+    h.surface.in_root_scope(|| {
+        traits.set::<HostToolkit>(HostToolkit::Skia);
+        traits.set::<ReducedMotion>(false);
+    });
+    h.surface.run_in_runtime(|| {
+        let _ = ctrl.push(ToastOptions::new("Top Toast"));
+    });
+    h.render();
+    assert_eq!(h.text_of("ivp-title"), "Top Toast");
+    let rest_top = island_top(&h);
+    let base_ts = h.next_ts() + 200_000;
+    island_ptr_at(&mut h, InteractionEvent::PointerDown, 100.0, 1, base_ts);
+    island_ptr_at(&mut h, InteractionEvent::PointerMove, 96.5, 1, base_ts + 8_000);
+    island_ptr_at(&mut h, InteractionEvent::PointerUp, 96.5, 0, base_ts + 10_000);
+    assert_eq!(h.surface.run_in_runtime(|| ctrl.len()), 1);
+    assert_eq!(h.text_of("ivp-title"), "Syncing");
+    for _ in 0..30 {
+        h.advance_real_time(18);
+        let top = island_top(&h);
+        assert!(
+            top >= rest_top - 4.0,
+            "queued toast_1 must never fling above rest_top - 4pt (top={top}, rest={rest_top})"
+        );
+        assert!(island_opacity(&h) > 0.95);
+    }
+    assert!((island_top(&h) - rest_top).abs() < 0.5);
+
+    // (b) Live Skia deep high-velocity swipe (-40pt in 16ms -> vy = -2500 pt/s): `toast_1` moves
+    // monotonically back toward `rest_top` without flinging higher than release displacement.
+    let (mut hd, ctrl_d) = island_harness();
+    let td = hd.traits.clone();
+    hd.surface.in_root_scope(|| {
+        td.set::<HostToolkit>(HostToolkit::Skia);
+        td.set::<ReducedMotion>(false);
+    });
+    hd.surface.run_in_runtime(|| {
+        let _ = ctrl_d.push(ToastOptions::new("Top Deep"));
+    });
+    hd.render();
+    let rest_d = island_top(&hd);
+    island_ptr(&mut hd, InteractionEvent::PointerDown, 100.0, 1);
+    island_ptr(&mut hd, InteractionEvent::PointerMove, 60.0, 1);
+    island_ptr(&mut hd, InteractionEvent::PointerUp, 60.0, 0);
+    assert_eq!(hd.text_of("ivp-title"), "Syncing");
+    let mut prev_top = island_top(&hd);
+    for _ in 0..30 {
+        hd.advance_real_time(18);
+        let top = island_top(&hd);
+        assert!(
+            top >= prev_top - 0.1 && top >= rest_d - 41.0,
+            "queued toast_1 must glide monotonically without upward fling (top={top}, prev={prev_top}, rest={rest_d})"
+        );
+        prev_top = top;
+    }
+    assert!((island_top(&hd) - rest_d).abs() < 0.5);
+
+    // (c) Live Skia + ReducedMotion: outer shell `opacity` stays 1.0 (zero blink to 0.0).
+    let (mut hr, ctrl_r) = island_harness();
+    let tr = hr.traits.clone();
+    hr.surface.in_root_scope(|| {
+        tr.set::<HostToolkit>(HostToolkit::Skia);
+        tr.set::<ReducedMotion>(true);
+    });
+    hr.surface.run_in_runtime(|| {
+        let _ = ctrl_r.push(ToastOptions::new("Top RM"));
+    });
+    hr.render();
+    let rest_r = island_top(&hr);
+    island_ptr(&mut hr, InteractionEvent::PointerDown, 100.0, 1);
+    island_ptr(&mut hr, InteractionEvent::PointerMove, 60.0, 1);
+    island_ptr(&mut hr, InteractionEvent::PointerUp, 60.0, 0);
+    assert_eq!(hr.text_of("ivp-title"), "Syncing");
+    assert_eq!(island_opacity(&hr), 1.0, "ReducedMotion queue handoff must not blink opacity to 0.0");
+    assert!((island_top(&hr) - rest_r).abs() < 0.1);
 }

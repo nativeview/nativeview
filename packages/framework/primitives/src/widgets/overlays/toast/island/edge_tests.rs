@@ -158,7 +158,7 @@ fn island_drag_overflow_and_non_finite_stay_finite() {
     // Overflow `drag_origin_raw + dy` to -inf after mid-spring re-grab.
     phys.begin_drag(80.0, 0);
     phys.update_drag(-f32::MAX * 0.6, 0.0, 16);
-    assert!(!phys.end_drag_with_velocity_if(-f32::MAX * 0.6, 0.0, true, || false));
+    assert!(!phys.finish_drag_with_velocity(-f32::MAX * 0.6, 0.0, true, false));
     phys.begin_drag(0.0, 100);
     let before_y = phys.frame().y;
     assert!(before_y.is_finite());
@@ -180,7 +180,7 @@ fn island_drag_overflow_and_non_finite_stay_finite() {
 }
 
 #[test]
-fn island_end_drag_with_velocity_if_gates_dismissal_without_fling_or_blink() {
+fn island_would_dismiss_drag_and_finish_drag_with_velocity_gate_collapse_without_fling_or_blink() {
     let di = DisplayCutout::dynamic_island(393.0);
     let geom = resolve_island_geometry(
         di,
@@ -190,26 +190,28 @@ fn island_end_drag_with_velocity_if_gates_dismissal_without_fling_or_blink() {
         60.0,
     );
 
-    // (a) Sub-threshold release must NOT invoke commit callback.
+    // (a) Pure predicate `would_dismiss_drag` handles idle, sub-threshold, non-finite, and active.
     let mut sub = IslandToastPhysics::new();
     sub.present(1, geom, false);
+    assert!(!sub.would_dismiss_drag(-40.0, -2400.0), "idle phase must not report dismiss");
     sub.begin_drag(80.0, 0);
     sub.update_drag(-10.0, 70.0, 16);
-    let mut called = false;
-    assert!(!sub.end_drag_with_velocity_if(-10.0, 0.0, true, || {
-        called = true;
-        true
-    }));
-    assert!(!called, "sub-threshold swipe must not invoke commit callback");
+    assert!(!sub.would_dismiss_drag(-10.0, 0.0));
+    assert!(!sub.would_dismiss_drag(f32::NAN, -2400.0));
+    assert!(sub.would_dismiss_drag(-40.0, 0.0));
+    assert!(sub.would_dismiss_drag(-5.0, -600.0));
+    assert!(!sub.finish_drag_with_velocity(-10.0, 0.0, true, false));
+    assert_eq!(sub.phase(), IslandToastPhase::Expanding);
 
-    // (b) Rejected commit on fast upward fling stays active, keeps opacity 1.0, and returns
-    // monotonically to rest_y without flinging further off-screen.
+    // (b) Keeping island active (`allow_collapse = false`) on fast upward fling stays active,
+    // preserves opacity 1.0, and returns monotonically to rest_y without flinging off-screen.
     let mut rej = IslandToastPhysics::new();
     rej.present(1, geom, false);
     let rest_y = rej.frame().y;
     rej.begin_drag(80.0, 0);
     rej.update_drag(-40.0, 40.0, 16);
-    assert!(!rej.end_drag_with_velocity_if(-40.0, -2400.0, true, || false));
+    assert!(rej.would_dismiss_drag(-40.0, -2400.0));
+    assert!(!rej.finish_drag_with_velocity(-40.0, -2400.0, true, false));
     assert_eq!(rej.active_id(), Some(1));
     assert_eq!(rej.phase(), IslandToastPhase::Expanding);
     assert_eq!(rej.frame().opacity, 1.0);
@@ -219,22 +221,34 @@ fn island_end_drag_with_velocity_if_gates_dismissal_without_fling_or_blink() {
             break;
         }
         let y = rej.frame().y;
-        assert!(y >= prev_y - 1e-4, "return must move monotonically toward rest_y ({y} vs {prev_y})");
-        assert!(y <= rest_y + 1e-3, "return must not overshoot below rest_y ({y} vs {rest_y})");
+        assert!(
+            y >= prev_y - 1e-4,
+            "return must move monotonically toward rest_y ({y} vs {prev_y})"
+        );
+        assert!(
+            y <= rest_y + 1e-3,
+            "return must not overshoot below rest_y ({y} vs {rest_y})"
+        );
         assert_eq!(rej.frame().opacity, 1.0);
         prev_y = y;
     }
     assert_eq!(rej.phase(), IslandToastPhase::Open);
     assert!((rej.frame().y - rest_y).abs() < 1e-2);
 
-    // (c) Rejected commit under ReducedMotion snaps immediately at opacity == 1.0.
+    // (c) `allow_collapse = false` under ReducedMotion snaps immediately at opacity == 1.0,
+    // while `allow_collapse = true` collapses cleanly.
     let mut rm = IslandToastPhysics::new();
     rm.set_reduced_motion(true);
     rm.present(1, geom, false);
     rm.begin_drag(80.0, 0);
     rm.update_drag(-40.0, 40.0, 16);
-    assert!(!rm.end_drag_with_velocity_if(-40.0, -2400.0, true, || false));
+    assert!(!rm.finish_drag_with_velocity(-40.0, -2400.0, true, false));
     assert_eq!(rm.phase(), IslandToastPhase::Open);
     assert_eq!(rm.frame().y, rest_y);
     assert_eq!(rm.frame().opacity, 1.0);
+
+    rm.begin_drag(80.0, 100);
+    rm.update_drag(-40.0, 40.0, 116);
+    assert!(rm.finish_drag_with_velocity(-40.0, -2400.0, true, true));
+    assert_eq!(rm.phase(), IslandToastPhase::Collapsing);
 }
