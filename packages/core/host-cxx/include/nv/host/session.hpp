@@ -189,6 +189,11 @@ class HostSession {
     return runtime_.set_reduced_motion(reduced);
   }
 
+  /// Forwards live OS dynamic text scale (`NV_EVENT_WINDOW_TEXT_SCALE`).
+  [[nodiscard]] NvRuntimeStatus set_text_scale(float scale) noexcept {
+    return runtime_.set_text_scale(scale);
+  }
+
   /// Registers / removes a C-ABI `FrameTickHook` plugin vtable on this session.
   [[nodiscard]] NvRuntimeStatus add_tick_hook(const NvTickHookVtable* hook, void* ctx,
                                               uint64_t* out_hook_id = nullptr) noexcept {

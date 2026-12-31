@@ -37,6 +37,10 @@ final class _MetricsFakeController extends NvSceneCanvasController {
   List<_RecordedEvent> get safeAreaEvents => events
       .where((e) => e.serviceId == nvServiceWindow && e.eventId == nvEventWindowSafeAreaInsets)
       .toList(growable: false);
+
+  List<_RecordedEvent> get textScaleEvents => events
+      .where((e) => e.serviceId == nvServiceWindow && e.eventId == nvEventWindowTextScale)
+      .toList(growable: false);
 }
 
 SceneReader _emptyScene() {
@@ -639,6 +643,47 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+
+    testWidgets('reports live MediaQuery.textScaler via NV_EVENT_WINDOW_TEXT_SCALE with clamping and dedup',
+        (tester) async {
+      const window = Size(390, 844);
+      tester.view.physicalSize = window;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final scaler = ValueNotifier<TextScaler>(const TextScaler.linear(1.25));
+      addTearDown(scaler.dispose);
+
+      await tester.pumpWidget(
+        ValueListenableBuilder<TextScaler>(
+          valueListenable: scaler,
+          builder: (_, textScaler, __) => MediaQuery(
+            data: MediaQueryData(size: window, devicePixelRatio: 1.0, textScaler: textScaler),
+            child: Directionality(
+              textDirection: TextDirection.ltr,
+              child: SizedBox.fromSize(size: window, child: NvCanvasView(controller: controller)),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(controller.textScaleEvents.length, 1);
+      expect(ByteData.sublistView(controller.textScaleEvents.last.bytes).getFloat32(0, Endian.little),
+          closeTo(1.25, 1e-4));
+      expect(controller.reportedTextScale, closeTo(1.25, 1e-4));
+
+      // Duplicate identical scale must dedup.
+      tester.binding.handleMetricsChanged();
+      await tester.pump();
+      expect(controller.textScaleEvents.length, 1);
+
+      // Update scale above upper bound -> clamped to 3.5.
+      scaler.value = const TextScaler.linear(5.0);
+      await tester.pump();
+      expect(controller.textScaleEvents.length, 2);
+      expect(ByteData.sublistView(controller.textScaleEvents.last.bytes).getFloat32(0, Endian.little),
+          closeTo(3.5, 1e-4));
     });
   });
 }

@@ -81,6 +81,7 @@ void test_frame0_cache_and_snapshot() {
     CHECK(window.opened_as(look) && !Frame0Cache().opened_as(look));
     CHECK(!window.opened_as(with(^(Frame0Look &l) { l.size.width += 40; })));
     CHECK(!window.opened_as(with(^(Frame0Look &l) { l.scale = 1.0; })));
+    CHECK(!window.opened_as(with(^(Frame0Look &l) { l.text_scale = 1.5; })));
     CHECK(!shows(Frame0Cache(f0Path, app, props), look));
 
     RCTNvMacComponentView *mismatch = [[RCTNvMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];

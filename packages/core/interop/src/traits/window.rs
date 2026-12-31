@@ -10,12 +10,13 @@ use nativeview_abi::{
     NV_EVENT_WINDOW_DISPLAY_CORNERS, NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HIGH_CONTRAST,
     NV_EVENT_WINDOW_HOST_ENVIRONMENT, NV_EVENT_WINDOW_KEYBOARD_INSETS,
     NV_EVENT_WINDOW_POINTER_KIND, NV_EVENT_WINDOW_PRINTING, NV_EVENT_WINDOW_REDUCED_MOTION,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_WINDOW_COLOR_SCHEME_BYTES, NV_WINDOW_HIGH_CONTRAST_BYTES,
-    NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_POINTER_KIND_BYTES, NV_WINDOW_PRINTING_BYTES,
-    NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES, SERVICE_WINDOW,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_EVENT_WINDOW_TEXT_SCALE, NV_WINDOW_COLOR_SCHEME_BYTES,
+    NV_WINDOW_HIGH_CONTRAST_BYTES, NV_WINDOW_KEYBOARD_INSETS_BYTES, NV_WINDOW_POINTER_KIND_BYTES,
+    NV_WINDOW_PRINTING_BYTES, NV_WINDOW_REDUCED_MOTION_BYTES, NV_WINDOW_SAFE_AREA_INSETS_BYTES,
+    NV_WINDOW_TEXT_SCALE_BYTES, SERVICE_WINDOW,
 };
 
-use super::{HostToolkit, KeyboardInsets, PointerKind, RealizedTables, SafeAreaInsets};
+use super::{HostToolkit, KeyboardInsets, PointerKind, RealizedTables, SafeAreaInsets, TextScale};
 
 /// Decodes an 8-byte little-endian `NV_EVENT_WINDOW_KEYBOARD_INSETS` payload into a sanitized
 /// [`KeyboardInsets`] value (`None` when `payload.len() != 8`).
@@ -111,6 +112,18 @@ pub fn decode_printing_payload(payload: &[u8]) -> Option<bool> {
     Some(u32::from_le_bytes(bytes) != 0)
 }
 
+/// Decodes a 4-byte little-endian `NV_EVENT_WINDOW_TEXT_SCALE` payload into a sanitized `[0.5, 3.5]`
+/// multiplier (`None` when `payload.len() != 4` or non-finite / non-positive).
+#[inline]
+pub fn decode_text_scale_payload(payload: &[u8]) -> Option<f32> {
+    let bytes = <[u8; NV_WINDOW_TEXT_SCALE_BYTES as usize]>::try_from(payload).ok()?;
+    let raw = f32::from_le_bytes(bytes);
+    if !raw.is_finite() || raw <= 0.0 {
+        return None;
+    }
+    Some(TextScale::sanitize(raw))
+}
+
 /// Summary of scanning one canonical `NvHostEventBatch` for window trait records.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct WindowTraitDispatch {
@@ -146,6 +159,10 @@ pub trait WindowEventSink {
     }
     /// Applies whether the host is rendering for print, returning `true` if it changed.
     fn set_printing(&self, _printing: bool) -> bool {
+        false
+    }
+    /// Applies the host OS dynamic text scale factor, returning `true` if it changed.
+    fn set_text_scale(&self, _scale: f32) -> bool {
         false
     }
 }
@@ -218,6 +235,12 @@ pub fn dispatch_window_records(
                 NV_EVENT_WINDOW_PRINTING => {
                     if let Some(printing) = decode_printing_payload(rec.payload) {
                         out.any_trait_changed |= sink.set_printing(printing);
+                    }
+                    continue;
+                }
+                NV_EVENT_WINDOW_TEXT_SCALE => {
+                    if let Some(scale) = decode_text_scale_payload(rec.payload) {
+                        out.any_trait_changed |= sink.set_text_scale(scale);
                     }
                     continue;
                 }

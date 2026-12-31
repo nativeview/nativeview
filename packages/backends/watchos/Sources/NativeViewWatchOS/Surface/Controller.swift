@@ -55,6 +55,7 @@ public final class NvSurfaceController: ObservableObject {
     private var lastPropsValue: DynamicValue?
     private var lastDirectPropsEqual: ((Any) -> Bool)?
     private var lastDisplayCorners: DisplayCornerRadii?
+    private var lastTextScale: Float?
     #if os(macOS)
     internal weak var macWindowProbeView: NSView?
     #endif
@@ -194,6 +195,23 @@ public final class NvSurfaceController: ObservableObject {
     /// Forwards live OS `prefers-reduced-motion` (`true` = reduce) into the runtime session.
     public func setReducedMotion(_ reduced: Bool) {
         try? session.setReducedMotion(reduced)
+    }
+
+    /// Pushes deduplicated live OS dynamic text scale (`NV_EVENT_WINDOW_TEXT_SCALE`, clamped to `[0.5, 3.5]`).
+    @discardableResult
+    public func pushTextScale(_ scale: Float) -> Bool {
+        guard scale.isFinite, scale > 0 else { return false }
+        let clamped = min(max(scale, 0.5), 3.5)
+        if lastTextScale == clamped { return false }
+        var bits = clamped.bitPattern.littleEndian
+        let payload = withUnsafeBytes(of: &bits) { Data($0) }
+        do {
+            try session.pushHostEvent(serviceId: nvServiceWindow, eventId: nvEventWindowTextScale, payload: payload)
+            lastTextScale = clamped
+            return true
+        } catch {
+            return false
+        }
     }
 
     private func installIntrinsicSizeInvalidationCallback() throws {

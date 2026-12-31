@@ -137,7 +137,7 @@ final class SelectAdapter extends BaseAdapter {
 
     private void configureTextView(TextView tv, int position, boolean dropdown) {
         tv.setLayoutDirection(layoutDirection);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSizeSp);
         final int padY = dropdown ? Math.max(1, Math.round(10f * density)) : 0;
         final int padEnd = dropdown
                 ? paddingXPx

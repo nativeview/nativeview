@@ -22,8 +22,8 @@ use super::window::{dispatch_window_records, WindowEventSink};
 use super::{
     BrowserViewportAlignment, BuiltinTraitSlot, BuiltinTraits, ColorScheme, DisplayCornerRadii,
     DisplayCutout, HighContrast, HostToolkit, KeyboardInsets, PlatformOs, PointerKind, Printing,
-    RealizedTables, ReducedMotion, SafeAreaInsets, TraitEnvironment, TraitKey, TraitOverrides,
-    TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
+    RealizedTables, ReducedMotion, SafeAreaInsets, TextScale, TraitEnvironment, TraitKey,
+    TraitOverrides, TraitStore, ViewportChangeMask, BUILTIN_TRAIT_COUNT,
 };
 
 struct ReactiveStoreInner {
@@ -483,6 +483,11 @@ impl WindowEventSink for ReactiveTraitStore {
     #[inline]
     fn set_printing(&self, printing: bool) -> bool {
         self.set::<Printing>(printing)
+    }
+
+    #[inline]
+    fn set_text_scale(&self, scale: f32) -> bool {
+        self.set::<TextScale>(scale)
     }
 }
 

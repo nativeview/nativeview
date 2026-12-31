@@ -109,12 +109,14 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
         this.backend = supplied != null ? supplied : RuntimeSurfaceBackend.createNative(context, surfaceId, mainHandler);
         this.density = RuntimeSurfaceBackend.readDensity(context);
-        this.fontScale = RuntimeSurfaceBackend.readFontScale(context);
+        this.fontScale = NvWindowAppearance.textScale(context, getResources().getConfiguration());
         this.lastOrientation = getResources().getConfiguration().orientation;
         this.renderer = new NvSceneRenderer(context, this, density, components);
         this.textMeasurer.setDensity(density);
-        this.textMeasurer.setFontScale(fontScale);
-        this.renderer.setFontScale(fontScale);
+        // Dynamic text scaling propagates to the app via `NV_EVENT_WINDOW_TEXT_SCALE` (`TextScale`),
+        // so the backend measures and renders at 1.0x logical dp to prevent double-scaling.
+        this.textMeasurer.setFontScale(1f);
+        this.renderer.setFontScale(1f);
         this.renderer.setTextMeasurer(textMeasurer);
         this.back = new NvBackCloseRequest(context, (down, code, flags) -> sendKeyEx(down, code, 0, flags));
         this.back.setPredictiveBackListener(renderer.predictiveBackListener());
@@ -236,15 +238,16 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
     /** Resumes idle view preallocation after backgrounding or memory pressure has cleared. */
     public void resumePreallocAfterMemoryPressure() { if (!destroyed) renderer.prealloc().resumeAfterMemoryPressure(); }
 
-    /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
+    /** Flushes stale text caches and propagates live OS text-scale changes via `NV_EVENT_WINDOW_TEXT_SCALE`. */
     public void onFontScaleChanged(float nextFontScale) {
         if (destroyed || !Float.isFinite(nextFontScale) || nextFontScale <= 0f
                 || Math.abs(nextFontScale - fontScale) <= 1e-4f) {
             return;
         }
         fontScale = nextFontScale;
-        textMeasurer.setFontScale(fontScale);
-        renderer.setFontScale(fontScale);
+        appearance.syncTextScale(fontScale);
+        textMeasurer.clearCache();
+        renderer.invalidateTextMetrics();
         renderer.prealloc().onConfigChanged(this, getContext());
         backend.setTextMeasurer(textMeasurer);
         for (NvAndroidComponent comp : renderer.components().allComponents()) {
@@ -460,8 +463,7 @@ public final class NvAndroidViewSurface extends FrameLayout implements NvTapFocu
         renderer.prealloc().onConfigChanged(this, getContext());
         renderer.reapplySystemBars();
         insetsBridge.repropagate();
-        final float nextFontScale = (newConfig != null && Float.isFinite(newConfig.fontScale) && newConfig.fontScale > 0f)
-                ? newConfig.fontScale : RuntimeSurfaceBackend.readFontScale(getContext());
+        final float nextFontScale = NvWindowAppearance.textScale(getContext(), newConfig);
         if (Math.abs(nextFontScale - fontScale) > 1e-4f) onFontScaleChanged(nextFontScale);
         else if (densityChanged || traitsChanged) backend.render();
     }

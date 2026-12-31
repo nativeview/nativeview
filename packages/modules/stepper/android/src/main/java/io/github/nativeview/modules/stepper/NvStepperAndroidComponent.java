@@ -324,7 +324,7 @@ public final class NvStepperAndroidComponent extends NvStatefulViewComponent<NvS
         if (btn.isEnabled() != halfEnabled) btn.setEnabled(halfEnabled);
         if (btn.isClickable() != halfEnabled) btn.setClickable(halfEnabled);
         NvControlViews.applyFocusable(btn, halfEnabled);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSizeSp);
 
         int fgArgb = baseGlyphArgb;
         if (!halfEnabled && !controlDisabled) {

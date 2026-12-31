@@ -207,6 +207,12 @@ void NvGtkHost::report_gesture_settings() {
   components_.set_reduced_motion(enable_anim == FALSE);
   update_live_paint_timer();
   (void)session_->set_reduced_motion(enable_anim == FALSE);
+  gint xft_dpi = -1;
+  if (g_object_class_find_property(G_OBJECT_GET_CLASS(settings), "gtk-xft-dpi") != nullptr) {
+    g_object_get(settings, "gtk-xft-dpi", &xft_dpi, nullptr);
+  }
+  const float text_scale = xft_dpi > 0 ? static_cast<float>(xft_dpi) / (1024.0f * 96.0f) : 1.0f;
+  (void)session_->set_text_scale(text_scale);
 }
 
 void NvGtkHost::install_top_layer_press() {
@@ -222,6 +228,9 @@ void NvGtkHost::install_top_layer_press() {
     g_signal_connect(settings, "notify::gtk-dnd-drag-threshold", host::to_gcallback(on_changed), this);
     g_signal_connect(settings, "notify::gtk-double-click-time", host::to_gcallback(on_changed), this);
     g_signal_connect(settings, "notify::gtk-enable-animations", host::to_gcallback(on_changed), this);
+    if (g_object_class_find_property(G_OBJECT_GET_CLASS(settings), "gtk-xft-dpi") != nullptr) {
+      g_signal_connect(settings, "notify::gtk-xft-dpi", host::to_gcallback(on_changed), this);
+    }
   }
 }
 

@@ -29,6 +29,7 @@ pub(crate) fn stage_appearance(session: &mut WebAppSession, theme: ThemeSnapshot
     let app = session.app_mut();
     let mut dirty = theme.color_scheme.is_some_and(|scheme| app.set_color_scheme(scheme));
     dirty |= app.set_high_contrast(theme.contrast.is_high());
+    dirty |= app.set_text_scale(theme.font_scale());
     dirty |= app.dispatch_direct_event(
         NV_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,

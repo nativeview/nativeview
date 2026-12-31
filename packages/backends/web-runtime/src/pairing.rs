@@ -9,7 +9,7 @@ use nativeview_abi::{
     SafeAreaInsets, SurfaceId, TimestampUs, WindowStateLatch, NV_EVENT_WINDOW_DISPLAY_CORNERS,
     NV_EVENT_WINDOW_DISPLAY_CUTOUT, NV_EVENT_WINDOW_HIGH_CONTRAST,
     NV_EVENT_WINDOW_KEYBOARD_INSETS, NV_EVENT_WINDOW_PRINTING, NV_EVENT_WINDOW_REDUCED_MOTION,
-    NV_EVENT_WINDOW_SAFE_AREA_INSETS, ROOT_NODE_ID, SERVICE_WINDOW,
+    NV_EVENT_WINDOW_SAFE_AREA_INSETS, NV_EVENT_WINDOW_TEXT_SCALE, ROOT_NODE_ID, SERVICE_WINDOW,
 };
 use nativeview_abi::keyboard::KeyboardInsets;
 use nativeview_backend_web::WebBackend;
@@ -280,6 +280,11 @@ impl PairedWebSession {
             SERVICE_WINDOW,
             NV_EVENT_WINDOW_PRINTING,
             &zero_u32,
+        );
+        let _ = window_batch.push_push(
+            SERVICE_WINDOW,
+            NV_EVENT_WINDOW_TEXT_SCALE,
+            &1.0f32.to_le_bytes(),
         );
         let _ = window_state.ingest_batch(window_batch.as_bytes());
         window_batch.clear();

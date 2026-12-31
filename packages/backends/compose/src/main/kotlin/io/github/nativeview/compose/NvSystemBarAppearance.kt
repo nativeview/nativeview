@@ -1,9 +1,9 @@
 package io.github.nativeview.compose
 
 import android.app.Activity
+import android.content.res.Configuration
 import android.view.View
 import android.view.ViewTreeObserver
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -22,13 +22,14 @@ import io.github.nativeview.android.internal.NvSystemBars
 import io.github.nativeview.android.internal.NvWindowAppearance
 import io.github.nativeview.host.WindowEvents
 
-/** Seed both traits before the text measurer's first render. Configuration changes keep the observer. */
+/** Seed appearance and text-scale traits before the first render. Configuration changes keep the observer. */
 @Composable
 internal fun NvWindowAppearanceEffect(controller: NvSurfaceController) {
     val context = LocalContext.current
     val configuration = LocalConfiguration.current
     val appearance = controller.appearance
     val dark = NvWindowAppearance.isDark(configuration)
+    val textScale = NvWindowAppearance.textScale(context, configuration)
     val window = remember(appearance, LocalView.current, context) {
         object { var attachment: NvWindowAppearance.Attachment? = null }
     }
@@ -37,7 +38,10 @@ internal fun NvWindowAppearanceEffect(controller: NvSurfaceController) {
         window.attachment = attachment
         onDispose { attachment.close() }
     }
-    SideEffect { window.attachment?.onNightModeChanged(dark) }
+    SideEffect {
+        window.attachment?.onNightModeChanged(dark)
+        window.attachment?.onTextScaleChanged(textScale)
+    }
 }
 
 /**
@@ -49,7 +53,12 @@ internal fun NvWindowAppearanceEffect(controller: NvSurfaceController) {
 internal fun NvSystemBarAppearance(colorScheme: Int) {
     val view = LocalView.current
     val bars = remember(view) { NvSystemBars() }
-    LaunchedEffect(bars, colorScheme, isSystemInDarkTheme()) { bars.update(view, colorScheme) }
+    val nightMode = LocalConfiguration.current.uiMode and Configuration.UI_MODE_NIGHT_MASK
+    LaunchedEffect(bars, colorScheme, nightMode) {
+        bars.update(view, colorScheme)
+        bars.reapply(view)
+        view.post { bars.reapply(view) }
+    }
 }
 
 /** Programmatically enables or clears `WindowManager.LayoutParams.FLAG_SECURE` on [activity]. */

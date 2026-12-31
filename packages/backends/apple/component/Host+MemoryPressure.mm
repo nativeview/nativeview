@@ -7,6 +7,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstring>
 
 namespace {
 
@@ -98,6 +100,7 @@ bool is_text_stack_prewarmed() noexcept {
   [NvAppleTextLayout clearSharedCache];
   [NvAppleSingleLineLineCache clearSharedCache];
   nv_apple_text_clear_font_cache();
+  [self _syncTextScale];
   (void)_session.notify_memory_pressure(level);
   [_reconciler notifyMemoryPressure:level];
 }
@@ -198,6 +201,7 @@ bool is_text_stack_prewarmed() noexcept {
   [NvAppleTextLayout clearSharedCache];
   [NvAppleSingleLineLineCache clearSharedCache];
   nv_apple_text_clear_font_cache();
+  [self _syncTextScale];
   (void)_session.set_paragraph_measurer(&nv::apple::native_paragraph_measure,
                                         &nv::apple::native_paragraph_hit_test, nullptr);
   (void)_session.set_paragraph_placeholder_measurer(&nv::apple::native_paragraph_layout_placeholders, nullptr);
@@ -221,8 +225,11 @@ bool is_text_stack_prewarmed() noexcept {
 - (void)traitCollectionDidChange:(UITraitCollection *)previous API_DEPRECATED("Use trait registration", ios(8.0, 17.0), tvos(9.0, 17.0)) {
   [super traitCollectionDidChange:previous];
   UITraitCollection *traits = self.traitCollection;
-  if (previous.userInterfaceStyle != traits.userInterfaceStyle || previous.accessibilityContrast != traits.accessibilityContrast)
+  if (previous.userInterfaceStyle != traits.userInterfaceStyle ||
+      previous.accessibilityContrast != traits.accessibilityContrast ||
+      ![previous.preferredContentSizeCategory isEqualToString:traits.preferredContentSizeCategory]) {
     [self.host syncWindowTraits:traits];
+  }
 }
 @end
 #endif
@@ -234,6 +241,14 @@ bool is_text_stack_prewarmed() noexcept {
 - (void)_pushWindowTrait:(uint32_t)event value:(uint32_t)value {
   const uint32_t word = CFSwapInt32HostToLittle(value);
   (void)_session.push_host_event(NV_SERVICE_WINDOW, event, {reinterpret_cast<const uint8_t *>(&word), sizeof(word)});
+}
+
+- (void)_pushTextScale:(float)scale {
+  if (!std::isfinite(scale) || scale <= 0.0f) return;
+  const float clamped = std::clamp(scale, 0.5f, 3.5f);
+  uint32_t bits = 0u;
+  std::memcpy(&bits, &clamped, sizeof(bits));
+  [self _pushWindowTrait:NV_EVENT_WINDOW_TEXT_SCALE value:bits];
 }
 
 #if TARGET_OS_OSX
@@ -259,6 +274,7 @@ static char appearanceContext;
   if (_appearanceSource == source) return;
   [self _unbindWindowAppearance];
   [self _syncContrast];
+  [self _syncTextScale];
   _appearanceSource = source;
   [source addObserver:self forKeyPath:@"effectiveAppearance" options:NSKeyValueObservingOptionInitial
               context:&appearanceContext];
@@ -289,6 +305,15 @@ static char appearanceContext;
   [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST
                    value:NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast];
 }
+
+- (void)_syncTextScale {
+  float scale = 1.0f;
+  if (@available(macOS 11.0, *)) {
+    NSFont *body = [NSFont preferredFontForTextStyle:NSFontTextStyleBody options:@{}];
+    if (body != nil && body.pointSize > 0.0) scale = static_cast<float>(body.pointSize / 13.0);
+  }
+  [self _pushTextScale:scale];
+}
 #else
 - (void)syncWindowTraits:(UITraitCollection *)traits {
   if (_tornDown) return;
@@ -297,11 +322,21 @@ static char appearanceContext;
                      value:traits.userInterfaceStyle == UIUserInterfaceStyleDark ? NV_COLOR_SCHEME_DARK : NV_COLOR_SCHEME_LIGHT];
   }
   [self _pushContrastForTraits:traits];
+  [self _pushTextScaleForTraits:traits];
 }
 
 - (void)_pushContrastForTraits:(UITraitCollection *)traits {
   [self _pushWindowTrait:NV_EVENT_WINDOW_HIGH_CONTRAST
                    value:traits.accessibilityContrast == UIAccessibilityContrastHigh || UIAccessibilityDarkerSystemColorsEnabled()];
+}
+
+- (void)_pushTextScaleForTraits:(UITraitCollection *)traits {
+  const CGFloat scaled = [UIFontMetrics.defaultMetrics scaledValueForValue:1000.0 compatibleWithTraitCollection:traits];
+  [self _pushTextScale:static_cast<float>(scaled / 1000.0)];
+}
+
+- (void)_syncTextScale {
+  [self _pushTextScaleForTraits:_appearanceSource.traitCollection ?: [_adapter nvHostRootView].traitCollection];
 }
 
 - (void)_syncContrast {
@@ -339,7 +374,10 @@ static char appearanceContext;
   _appearanceSource = source;
   if (@available(iOS 17.0, tvOS 17.0, visionOS 1.0, *)) {
     __weak NvAppleComponentHost *weakSelf = self;
-    _appearanceRegistration = [source registerForTraitChanges:@[UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class]
+    _appearanceRegistration = [source registerForTraitChanges:@[
+      UITraitUserInterfaceStyle.class, UITraitAccessibilityContrast.class,
+      UITraitPreferredContentSizeCategory.class
+    ]
         withHandler:^(__kindof id<UITraitEnvironment> environment, UITraitCollection *) {
           [weakSelf syncWindowTraits:environment.traitCollection];
         }];
@@ -408,10 +446,12 @@ static char appearanceContext;
     observe(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification, ^(NvAppleComponentHost *host) {
       [host _syncContrast];
       [host _syncReducedMotion];
+      [host _syncTextScale];
     }),
 #else
     observe(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, ^(NvAppleComponentHost *host) { [host _syncContrast]; }),
     observe(UIAccessibilityReduceMotionStatusDidChangeNotification, ^(NvAppleComponentHost *host) { [host _syncReducedMotion]; }),
+    observe(UIContentSizeCategoryDidChangeNotification, ^(NvAppleComponentHost *host) { [host invalidateForDynamicTypeChange]; }),
     observe(UIApplicationDidReceiveMemoryWarningNotification, ^(NvAppleComponentHost *host) { [host notifyMemoryPressure:NV_MEMORY_PRESSURE_CRITICAL]; }),
     observe(UIApplicationDidEnterBackgroundNotification, ^(NvAppleComponentHost *host) { [host notifyMemoryPressure:NV_MEMORY_PRESSURE_BACKGROUND]; }),
     observe(UIApplicationWillEnterForegroundNotification, ^(NvAppleComponentHost *host) { [host resumePreallocAfterMemoryPressure]; }),

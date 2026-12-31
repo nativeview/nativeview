@@ -216,7 +216,7 @@ public final class NvColorPickerAndroidComponent extends NvStatefulViewComponent
             final int endPadPx = Math.round((insetDp + 4f) * density);
             btn.setPaddingRelative(startPadPx, 0, endPadPx, 0);
             btn.setTextColor(ControlStyle.resolveForegroundArgb(scene, tables.typography, nodeIndex, false, ColorPickerModel.textRgba(dark)));
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 12f));
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 12f));
             if (!hex.contentEquals(btn.getText())) btn.setText(hex);
         } else {
             btn.setPaddingRelative(0, 0, 0, 0);

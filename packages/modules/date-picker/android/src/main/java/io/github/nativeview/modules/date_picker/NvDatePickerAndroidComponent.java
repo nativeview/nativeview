@@ -277,7 +277,7 @@ public final class NvDatePickerAndroidComponent extends NvStatefulViewComponent<
         final float fontSizeSp = SceneSemantics.explicitFontSize(scene, tables.typography, nodeIndex, 14f);
         final int fontBits = Float.floatToRawIntBits(fontSizeSp);
         if (!st.textStyled || st.lastFontSizeBits != fontBits) {
-            btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+            btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSizeSp);
             st.lastFontSizeBits = fontBits;
         }
         st.textStyled = true;

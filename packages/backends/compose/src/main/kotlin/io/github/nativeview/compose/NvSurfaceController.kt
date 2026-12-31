@@ -43,7 +43,7 @@ class NvSurfaceController(
     val components: NvComposeComponentRegistry = NvComposeComponentRegistry.EMPTY,
     context: Context? = null,
 ) : AutoCloseable {
-    val scene = NvSceneState(); internal val sticky = NvStickyState()
+    val scene = NvSceneState(host); internal val sticky = NvStickyState()
 
     /**
      * `true` while a local app renders: a dispatched event's frame is applied before
@@ -61,7 +61,7 @@ class NvSurfaceController(
     var fontScaleEpoch: Int by mutableIntStateOf(0)
         private set
 
-    /** Live OS font-scale multiplier (`1.0f` = default) propagated to Compose text measurement and rendering. */
+    /** Live OS text-scale multiplier (`1.0f` = default) propagated to the app via `NV_EVENT_WINDOW_TEXT_SCALE`. */
     var fontScale: Float by mutableFloatStateOf(1f)
         private set
 
@@ -216,14 +216,16 @@ class NvSurfaceController(
         host.render()
     }
 
-    /** Flushes stale text caches and triggers live re-measure/re-render after an OS font-scale change. */
+    /** Flushes stale text caches and propagates live OS text-scale changes via `NV_EVENT_WINDOW_TEXT_SCALE`. */
     fun onFontScaleChanged(fontScale: Float) {
         if (closed || !fontScale.isFinite() || fontScale <= 0f) return
         if (kotlin.math.abs(fontScale - lastFontScale) <= 1e-4f) return
         lastFontScale = fontScale
         this.fontScale = fontScale
+        appearance.syncTextScale(fontScale)
         fontScaleEpoch++
-        (activeTextMeasurer as? NvComposeTextMeasurer)?.setFontScale(fontScale)
+        // Scene font sizes already carry the app's `TextScale`; keep measurer at 1.0x to avoid double-scaling.
+        (activeTextMeasurer as? NvComposeTextMeasurer)?.setFontScale(1f)
         host.setTextMeasurer(activeTextMeasurer)
         host.render()
     }

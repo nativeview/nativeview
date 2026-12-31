@@ -413,6 +413,21 @@ impl<A: DesktopApp> DesktopSession<A> {
             }
         }
         let mut app_handled = self.app.dispatch_host_event(event);
+        if let DesktopHostEvent::DirectEvent { font_scale_x1000: Some(fs), .. } = event {
+            // Propagate OS dynamic text scaling to the app's `TextScale` trait identically to
+            // native host shells (`NV_EVENT_WINDOW_TEXT_SCALE`).
+            let scale = if *fs == 0 { 1.0f32 } else { f32::from(*fs) / 1000.0 };
+            const LEN: usize = match nativeview_abi::single_record_batch_len(4) { Some(n) => n, None => 0 };
+            let mut buf = [0u8; LEN];
+            if let Ok(batch) = nativeview_abi::encode_single_push_into(
+                &mut buf,
+                nativeview_abi::NV_SERVICE_WINDOW,
+                nativeview_abi::NV_EVENT_WINDOW_TEXT_SCALE,
+                &scale.to_le_bytes(),
+            ) {
+                app_handled |= self.app.dispatch_host_batch(batch);
+            }
+        }
         if let DesktopHostEvent::DirectEvent { reduce_animations: Some(rm), .. } = event {
             // The OS preference also reaches the app's `ReducedMotion` trait, which declarative
             // motion (presence, content transitions) reads to swap movement for a cross-fade.

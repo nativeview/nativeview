@@ -100,7 +100,9 @@ void QtHost::create_session() {
   push_host_environment();
   session_->set_event_sink(sink_);
   std::weak_ptr<std::atomic<bool>> alive = alive_;
-  auto report_gestures = [alive, this] {
+  const double initial_pt = QGuiApplication::font().pointSizeF();
+  const double baseline_pt = initial_pt > 0.0 ? initial_pt : 13.0;
+  auto report_gestures = [alive, baseline_pt, this] {
     const auto a = alive.lock();
     if (!a || !a->load(std::memory_order_acquire) || !session_) return;
     const QStyleHints* hints = QGuiApplication::styleHints();
@@ -116,6 +118,9 @@ void QtHost::create_session() {
     paint_components_.set_reduced_motion(reduced);
     update_live_paint_timer();
     (void)session_->set_reduced_motion(reduced);
+    const double cur_pt = QGuiApplication::font().pointSizeF();
+    const float text_scale = cur_pt > 0.0 ? static_cast<float>(cur_pt / baseline_pt) : 1.0f;
+    (void)session_->set_text_scale(text_scale);
   };
   report_gestures();
   if (QStyleHints* hints = QGuiApplication::styleHints(); hints != nullptr && ui_ != nullptr) {

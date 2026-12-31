@@ -207,18 +207,27 @@ class NvMixedTextComposeTest {
         compose.onNodeWithText("Container Updated").assertIsDisplayed()
         compose.onNodeWithText("Scroll Heading Updated").assertIsDisplayed()
 
-        // Live fontScale change via controller updates NvComposeTextMeasurer metrics genuinely.
+        // Live fontScale change pushes EVENT_WINDOW_TEXT_SCALE and keeps NvComposeTextMeasurer at
+        // 1.0x logical dp so scene font sizes (already scaled by TextScale) never double-scale.
         val measurer1x = host.textMeasurer!!
         val out1x = FloatArray(2)
         measurer1x.measure("Dynamic Type Compose Sample", 16f, 400, 400f, out1x)
         compose.runOnIdle { controller.onFontScaleChanged(1.5f) }
         compose.waitForIdle()
-        val measurer15x = host.textMeasurer!!
-        val out15x = FloatArray(2)
-        measurer15x.measure("Dynamic Type Compose Sample", 16f, 400, 400f, out15x)
+        val measurerAfter = host.textMeasurer!!
+        val outAfter = FloatArray(2)
+        measurerAfter.measure("Dynamic Type Compose Sample", 16f, 400, 400f, outAfter)
+        org.junit.Assert.assertEquals(
+            "Compose NvComposeTextMeasurer stays 1.0x for fixed scene fontSize (no double-scaling)",
+            out1x[0],
+            outAfter[0],
+            0.5f,
+        )
+        val outScaledScene = FloatArray(2)
+        measurerAfter.measure("Dynamic Type Compose Sample", 24f, 400, 400f, outScaledScene)
         org.junit.Assert.assertTrue(
-            "Compose NvComposeTextMeasurer metrics must grow at fontScale=1.5 (${out1x[0]}x${out1x[1]} -> ${out15x[0]}x${out15x[1]})",
-            out15x[0] > out1x[0] || out15x[1] > out1x[1],
+            "App-scaled 24dp text measures strictly larger than 16dp (${out1x[0]}x${out1x[1]} -> ${outScaledScene[0]}x${outScaledScene[1]})",
+            outScaledScene[0] > out1x[0] || outScaledScene[1] > out1x[1],
         )
     }
 }

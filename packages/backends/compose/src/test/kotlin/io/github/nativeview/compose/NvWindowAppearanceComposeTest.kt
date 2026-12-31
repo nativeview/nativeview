@@ -8,12 +8,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.junit4.createComposeRule
+import io.github.nativeview.android.internal.NvWindowAppearance
+import io.github.nativeview.android.windowFloats
 import io.github.nativeview.android.windowWords
 import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,6 +39,7 @@ class NvWindowAppearanceComposeTest {
     })
 
     private fun FakeRuntimeHost.values(event: Int) = hostPushEvents.windowWords(event)
+    private fun FakeRuntimeHost.floats(event: Int) = hostPushEvents.windowFloats(event)
 
     @Test
     fun aControllerOnlyKeepsTheApplicationForSystemSettings() {
@@ -214,5 +218,30 @@ class NvWindowAppearanceComposeTest {
         compose.waitForIdle()
         assertEquals(listOf(1, 0), host.values(NvAbi.EVENT_WINDOW_HIGH_CONTRAST))
         assertEquals(listOf(NvRuntimeAbi.COLOR_SCHEME_DARK), host.values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))
+    }
+
+    @Test
+    fun localFontScalePublishesTextScaleAndOnlyChangesRequestFrames() {
+        config.value = Configuration(config.value).apply { fontScale = 1.25f }
+        compose.setContent {
+            CompositionLocalProvider(LocalConfiguration provides config.value) { NvSurface(controller) }
+        }
+        compose.waitForIdle()
+        val initialScales = host.floats(NvAbi.EVENT_WINDOW_TEXT_SCALE)
+        assertEquals(1, initialScales.size)
+        assertEquals(1.25f, initialScales.last(), 0.05f)
+        val before = host.renderCount
+        config.value = Configuration(config.value).apply { fontScale = 1.25f }
+        compose.waitForIdle()
+        assertEquals(before, host.renderCount)
+        config.value = Configuration(config.value).apply { fontScale = 1.75f }
+        compose.waitForIdle()
+        assertEquals(before + 1, host.renderCount)
+        val updated = host.floats(NvAbi.EVENT_WINDOW_TEXT_SCALE)
+        assertEquals(2, updated.size)
+        val expected = NvWindowAppearance.textScale(context, config.value)
+        assertTrue("scale should increase at fontScale=1.75f", updated.last() > initialScales.last())
+        assertTrue("Android 14+ non-linear scaling should stay below linear 1.75f", updated.last() < 1.75f)
+        assertEquals(expected, updated.last(), 0.001f)
     }
 }

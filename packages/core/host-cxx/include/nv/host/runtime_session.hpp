@@ -309,16 +309,12 @@ class RuntimeSession {
         api_->focus_traverse(handle_, current_focused, direction, flags, out_target, out_flags));
   }
 
-  /// Scrolls `node_id` to the absolute offset `(x, y)` (non-finite: keep that axis), clamped by the
-  /// runtime; `out_x` / `out_y` receive the applied offset. (A host-side composition of
-  /// `scroll_by`: the runtime keeps one relative scroll slot.)
+  /// A native scroller has brought `node_id` to `(x, y)`; `out_x` / `out_y` receive where the runtime has it now, which is as
+  /// far as its content goes.
   [[nodiscard]] NvRuntimeStatus scroll_to(uint32_t node_id, float x, float y, float* out_x = nullptr,
                                            float* out_y = nullptr) noexcept {
-    float cur_x = 0.0f, cur_y = 0.0f;
-    if (const NvRuntimeStatus st = scroll_by(node_id, 0.0f, 0.0f, &cur_x, &cur_y); st != NV_RUNTIME_OK) return st;
-    const float dx = std::isfinite(x) ? x - cur_x : 0.0f;
-    const float dy = std::isfinite(y) ? y - cur_y : 0.0f;
-    return scroll_by(node_id, dx, dy, out_x, out_y);
+    if (!valid()) return NV_RUNTIME_INVALID_ARG;
+    return static_cast<NvRuntimeStatus>(api_->scroll_to(handle_, node_id, x, y, out_x, out_y));
   }
 
   [[nodiscard]] std::optional<RuntimeSceneGuard> acquire_scene(
@@ -387,6 +383,21 @@ class RuntimeSession {
   [[nodiscard]] NvRuntimeStatus set_reduced_motion(bool reduced) noexcept {
     return valid() ? static_cast<NvRuntimeStatus>(api_->set_reduced_motion(handle_, reduced ? 1u : 0u))
                    : NV_RUNTIME_INVALID_ARG;
+  }
+
+  /// Owner thread; forwards live OS dynamic text scale (`NV_EVENT_WINDOW_TEXT_SCALE`, clamped to `[0.5, 3.5]`).
+  [[nodiscard]] NvRuntimeStatus set_text_scale(float scale) noexcept {
+    if (!valid() || !(scale > 0.0f) || !(scale < 1e9f)) return NV_RUNTIME_INVALID_ARG;
+    const float clamped = scale < 0.5f ? 0.5f : (scale > 3.5f ? 3.5f : scale);
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &clamped, sizeof(bits));
+    const uint8_t le[4] = {
+        static_cast<uint8_t>(bits & 0xFFu),
+        static_cast<uint8_t>((bits >> 8u) & 0xFFu),
+        static_cast<uint8_t>((bits >> 16u) & 0xFFu),
+        static_cast<uint8_t>((bits >> 24u) & 0xFFu),
+    };
+    return push_host_event(NV_SERVICE_WINDOW, NV_EVENT_WINDOW_TEXT_SCALE, le);
   }
 
   /// Owner thread; registers a C-ABI `FrameTickHook` plugin vtable (ownership of `ctx` transfers).

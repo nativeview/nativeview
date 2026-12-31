@@ -243,6 +243,7 @@ class _NvCanvasViewState extends State<NvCanvasView> with WidgetsBindingObserver
       surface: surface,
     );
     widget.controller.reportKeyboardInsets(height: kb.height, flags: kb.flags, surfaceHeight: surface.height);
+    widget.controller.reportTextScale(mq.textScaler.scale(16.0) / 16.0);
 
     final alreadyQueried = _platformQueriedThisFrame;
     _platformQueriedThisFrame = false;

@@ -139,6 +139,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
     void setTextMeasurer(NvTextMeasurer measurer) { this.textMeasurer = measurer; }
     void bindTextHandoff(NvViewNode n, int widthPx) { NvViewText.bindTextHandoff(n, textMeasurer, widthPx); }
     void invalidateTextLayouts() { for (NvViewNode n : nodes.values()) NvViewText.resetTextNode(n, false); }
+    void invalidateTextMetrics() { metricsDirty = true; for (NvViewNode n : nodes.values()) NvViewText.resetTextNode(n, true); }
     void clearShadowMaskCache() { shadowMaskCache.clear(); }
     NvShadowMaskCache shadowMaskCache() { return shadowMaskCache; }
     void setFontScale(float nextFontScale) {
@@ -226,7 +227,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             scrollSync.layoutUpdatedScrollContents(this);
             overlayLayer.reconcile(s, nodes, surface, density, focusedBefore, this, forceFull);
             systemBars.update(root, s.facts().colorScheme(), systemBars.resolveRootBackgroundArgb(s, tables, nodes, rootStyle));
-            scrollSync.applyScrollOffsets(this, s);
+            scrollSync.applyScrollOffsets(this, s, surface);
             zoomTransition.sync(s, tables.sharedTransition, this::viewOf, density);
             lastFrameId = s.frameId();
             lastEpoch = s.sceneEpoch();
@@ -321,7 +322,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
             NvViewStyle.setLogicalParent(n.view, null);
             if (n.kind == Kind.SCROLL) {
                 scrollSync.disarmPendingScroll(n);
-                NvBoxViews.cancelScrollSettle(n.view);
+                NvBoxViews.endUserScroll(n.view);
             }
             NvComponentSync.detach(n);
         }
@@ -381,7 +382,7 @@ public final class NvSceneRenderer implements RuntimeSurface.FrameConsumer {
         byView.remove(n.view);
         stackingPromotion.forget(n);
         scrollSync.remove(n);
-        if (n.kind == Kind.SCROLL) NvBoxViews.cancelScrollSettle(n.view);
+        if (n.kind == Kind.SCROLL) NvBoxViews.endUserScroll(n.view);
         if (n.style.focusBound) { n.view.setOnFocusChangeListener(null); n.style.focusBound = false; }
         NvViewStyle.clearBoxOutline(n.view, n.style);
         NvComponentSync.detach(n);

@@ -60,12 +60,12 @@ double computeKeyboardRevealDelta(double targetStart, double targetEnd, double v
 /// Host environment state of one real [NvCanvasController] (absent on `implements` test doubles
 /// unless attached via [NvCanvasHostEnvironment.attachHostEventSinkForTesting]).
 final class _HostEnvironment {
-  _HostEnvironment({this.pushSink, this.scrollBySink});
+  _HostEnvironment({this.pushSink, this.scrollToSink});
 
   /// Optional sink for unit/widget tests without a native `RuntimeSession`.
   final void Function(int serviceId, int eventId, Uint8List payload)? pushSink;
-  /// Optional scroll-by sink for widget tests without a native `RuntimeSession`.
-  final (double, double)? Function(int scrollerId, double dx, double dy)? scrollBySink;
+  /// Optional scroll sink for widget tests without a native `RuntimeSession`.
+  final (double, double)? Function(int scrollerId, double x, double y)? scrollToSink;
   /// Table keys last pushed to the runtime (`null` before the first successful push).
   List<Key64>? reported;
   /// Last pushed safe-area insets `(top, right, bottom, left)`.
@@ -77,8 +77,12 @@ final class _HostEnvironment {
   /// Reusable 8-byte little-endian `NvKeyboardInsets` buffer (0 steady-state allocs).
   final Uint8List keyboardBuf = Uint8List(nvWindowKeyboardInsetsBytes);
   late final ByteData keyboardView = ByteData.view(keyboardBuf.buffer);
+  /// Reusable 4-byte little-endian `NV_EVENT_WINDOW_TEXT_SCALE` buffer (0 steady-state allocs).
+  final Uint8List textScaleBuf = Uint8List(nvWindowTextScaleBytes);
+  late final ByteData textScaleView = ByteData.view(textScaleBuf.buffer);
   /// Last pushed keyboard insets primitives (NaN / -1 before first push; zero record boxing).
   double lastKeyboardHeight = double.nan;
+  double lastTextScale = double.nan;
   int lastKeyboardDurationMs = -1;
   int lastKeyboardFlags = -1;
   double lastSurfaceHeight = double.nan;
@@ -86,12 +90,12 @@ final class _HostEnvironment {
       <int, ({double savedY, double lastRevealedY})>{};
   /// Reusable scratch buffers for zero-allocation keyboard reveal frames.
   final Set<int> revealAncestors = <int>{};
-  final List<({int id, double curY, double dy, double nextY, double cw, double ch})> revealPlan =
-      <({int id, double curY, double dy, double nextY, double cw, double ch})>[];
+  final List<({int id, double x, double curY, double nextY, double cw, double ch})> revealPlan =
+      <({int id, double x, double curY, double nextY, double cw, double ch})>[];
   final Map<int, ({double savedY, double lastRevealedY})> revealStale =
       <int, ({double savedY, double lastRevealedY})>{};
-  final List<({int id, double dy, double cw, double ch})> restorePlan =
-      <({int id, double dy, double cw, double ch})>[];
+  final List<({int id, double x, double y, double cw, double ch})> restorePlan =
+      <({int id, double x, double y, double cw, double ch})>[];
   /// Set once a view reported its leaves through [NvCanvasHostEnvironment.reportHostLeaves].
   bool viewReported = false;
   /// Set while an attached app waits for a view's leaf report before its first scheduled tick.
@@ -106,9 +110,9 @@ extension NvCanvasHostEnvironment on NvCanvasController {
   @visibleForTesting
   void attachHostEventSinkForTesting(
     void Function(int serviceId, int eventId, Uint8List payload) sink, {
-    (double, double)? Function(int scrollerId, double dx, double dy)? scrollBy,
+    (double, double)? Function(int scrollerId, double x, double y)? scrollTo,
   }) {
-    _hostEnvironment[this] = _HostEnvironment(pushSink: sink, scrollBySink: scrollBy);
+    _hostEnvironment[this] = _HostEnvironment(pushSink: sink, scrollToSink: scrollTo);
   }
 
   void _emitWindowEvent(_HostEnvironment env, int eventId, Uint8List payload) {
@@ -177,6 +181,28 @@ extension NvCanvasHostEnvironment on NvCanvasController {
   /// Last display-cutout wire report pushed to the runtime (for diagnostics and tests).
   Uint8List? get reportedDisplayCutoutReport => _hostEnvironment[this]?.lastCutout;
 
+  /// Last OS dynamic text scale pushed to the runtime (for diagnostics and tests).
+  double? get reportedTextScale {
+    final v = _hostEnvironment[this]?.lastTextScale;
+    return (v == null || v.isNaN) ? null : v;
+  }
+
+  /// Pushes deduplicated `NV_EVENT_WINDOW_TEXT_SCALE` (4B LE float32, clamped to `[0.5, 3.5]`).
+  void reportTextScale(double scale) {
+    final env = _hostEnvironment[this];
+    if (env == null || isDisposed || !scale.isFinite || scale <= 0.0) return;
+    final clamped = scale < 0.5 ? 0.5 : (scale > 3.5 ? 3.5 : scale);
+    env.textScaleView.setFloat32(0, clamped, Endian.little);
+    final wireScale = env.textScaleView.getFloat32(0, Endian.little);
+    if (env.lastTextScale == wireScale) return;
+    try {
+      _emitWindowEvent(env, nvEventWindowTextScale, env.textScaleBuf);
+      env.lastTextScale = wireScale;
+    } on RuntimeException catch (e, st) {
+      _report(e, st);
+    }
+  }
+
   /// Pushes deduplicated `NV_EVENT_WINDOW_KEYBOARD_INSETS` (8B LE, zero steady-state allocations)
   /// and scrolls occluded focused nodes above an overlaying keyboard (restoring cleanly on dismiss).
   void reportKeyboardInsets({
@@ -221,15 +247,9 @@ extension NvCanvasHostEnvironment on NvCanvasController {
     }
   }
 
-  (double, double)? _applyKeyboardScrollBy(_HostEnvironment env, int scrollerId, double dy) {
-    if (env.scrollBySink case final sink?) return sink(scrollerId, 0.0, dy);
-    if (env.pushSink != null) return null;
-    try {
-      return session.scrollBy(scrollerId, 0.0, dy);
-    } on RuntimeException catch (e, st) {
-      _report(e, st);
-      return null;
-    }
+  (double, double)? _keyboardScrollTo(_HostEnvironment env, int scrollerId, double x, double y) {
+    if (env.scrollToSink case final sink?) return sink(scrollerId, x, y);
+    return env.pushSink != null ? null : _scrollTo(scrollerId, x, y);
   }
 
   /// Restores any scene scroll containers shifted by [revealFocusedAboveKeyboard] unless the user
@@ -254,17 +274,19 @@ extension NvCanvasHostEnvironment on NvCanvasController {
         final vp = t.rectOf(idx);
         final content = t.contentSize(idx);
         final maxY = math.max(0.0, content.height - vp.height);
-        final curY = t.scrollShift(idx).dy;
+        final cur = t.scrollShift(idx);
+        final curY = cur.dy;
         final targetY = (curY - entry.value.lastRevealedY).abs() <= 1.0
             ? entry.value.savedY.clamp(0.0, maxY).toDouble()
             : curY.clamp(0.0, maxY).toDouble();
-        final dy = targetY - curY;
-        if (dy.abs() > 0.5) plan.add((id: entry.key, dy: dy, cw: content.width, ch: content.height));
+        if ((targetY - curY).abs() > 0.5) {
+          plan.add((id: entry.key, x: cur.dx, y: targetY, cw: content.width, ch: content.height));
+        }
       }
     });
     for (final p in plan) {
       if (isDisposed) return;
-      final moved = _applyKeyboardScrollBy(env, p.id, p.dy);
+      final moved = _keyboardScrollTo(env, p.id, p.x, p.y);
       if (moved != null && env.pushSink == null) {
         dispatch([RuntimeEvent.scroll(p.id, moved.$1, moved.$2, p.cw, p.ch, timestampUs: _nowUs())]);
       }
@@ -313,7 +335,8 @@ extension NvCanvasHostEnvironment on NvCanvasController {
             final vp = t.visualRect(pIdx);
             final content = t.contentSize(pIdx);
             final maxY = math.max(0.0, content.height - vp.height);
-            final curY = t.scrollShift(pIdx).dy;
+            final shift = t.scrollShift(pIdx);
+            final curY = shift.dy;
             final effBottom = math.min(vp.bottom, limitY);
             if (effBottom > vp.top && maxY > 0.5) {
               final dy = computeKeyboardRevealDelta(targetTop, targetBottom, vp.top, effBottom);
@@ -321,7 +344,7 @@ extension NvCanvasHostEnvironment on NvCanvasController {
                 final nextY = (curY + dy).clamp(0.0, maxY).toDouble();
                 final clampedDy = nextY - curY;
                 if (clampedDy.abs() > 0.5) {
-                  plan.add((id: pid, curY: curY, dy: clampedDy, nextY: nextY, cw: content.width, ch: content.height));
+                  plan.add((id: pid, x: shift.dx, curY: curY, nextY: nextY, cw: content.width, ch: content.height));
                   targetTop -= clampedDy;
                   targetBottom -= clampedDy;
                 }
@@ -349,7 +372,7 @@ extension NvCanvasHostEnvironment on NvCanvasController {
     var scrolledAny = false;
     for (final p in plan) {
       if (isDisposed) return scrolledAny;
-      final moved = _applyKeyboardScrollBy(env, p.id, p.dy);
+      final moved = _keyboardScrollTo(env, p.id, p.x, p.nextY);
       if (moved == null) continue;
       final actualY = moved.$2;
       final existing = env.savedKeyboardScrolls[p.id];

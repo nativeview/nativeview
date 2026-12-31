@@ -156,14 +156,20 @@ public final class WindowEvents {
         private final Sink sink;
         private final Record scheme = new Record(NvAbi.EVENT_WINDOW_COLOR_SCHEME, NvAbi.WINDOW_COLOR_SCHEME_BYTES);
         private final Record contrast = new Record(NvAbi.EVENT_WINDOW_HIGH_CONTRAST, NvAbi.WINDOW_HIGH_CONTRAST_BYTES);
+        private final Record textScale = new Record(NvAbi.EVENT_WINDOW_TEXT_SCALE, NvAbi.WINDOW_TEXT_SCALE_BYTES);
 
         public AppearancePublisher(Sink sink) {
             this.sink = sink;
         }
 
-        /** Returns whether the caller needs to flush a frame. Both traits precede the same tick. */
+        /** Returns whether the caller needs to flush a frame. Traits precede the same tick. */
         public boolean sync(boolean dark, boolean highContrast) {
             return colorScheme(dark) | contrast(highContrast);
+        }
+
+        /** Syncs color scheme, high contrast, and dynamic text scale before the same tick. */
+        public boolean sync(boolean dark, boolean highContrast, float scale) {
+            return colorScheme(dark) | contrast(highContrast) | textScale(scale);
         }
 
         public boolean colorScheme(boolean dark) {
@@ -172,6 +178,13 @@ public final class WindowEvents {
 
         public boolean contrast(boolean highContrast) {
             return contrast.pushWord(sink, highContrast ? 1 : 0);
+        }
+
+        /** Publishes the sanitized OS text scale multiplier (`[0.5, 3.5]`), ignoring non-finite or non-positive values. */
+        public boolean textScale(float scale) {
+            if (!Float.isFinite(scale) || scale <= 0f) return false;
+            final float clamped = Math.max(0.5f, Math.min(3.5f, scale));
+            return textScale.pushWord(sink, Float.floatToRawIntBits(clamped));
         }
     }
 

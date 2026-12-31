@@ -67,7 +67,7 @@ final class SegmentRow {
         if (!label.contentEquals(btn.getText())) btn.setText(label);
         final int padXPx = Math.max(0, Math.round(SegmentedControlModel.segmentPaddingXDp() * 0.5f * density));
         btn.setPadding(padXPx, 0, padXPx, 0);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_DIP, fontSizeSp);
         btn.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
     }
 

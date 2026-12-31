@@ -348,19 +348,23 @@ class SurfaceFocusAndSystemTest {
 
         assertEquals("live fontScale change flushes stale text measurement cache", 0, measurer.measureCacheSize())
         assertTrue("cacheEpoch advances on live fontScale change", measurer.cacheEpoch() > epochBeforeScale)
-        assertEquals(1.5f, measurer.fontScale(), 1e-4f)
+        // OS text scale propagates to the app via `EVENT_WINDOW_TEXT_SCALE` (`TextScale`) while
+        // the backend stays at 1.0x logical dp to prevent double-scaling.
+        assertEquals(1.0f, measurer.fontScale(), 1e-4f)
+        val pushedScales = backend.hostEvents.windowFloats(NvAbi.EVENT_WINDOW_TEXT_SCALE)
+        assertTrue("EVENT_WINDOW_TEXT_SCALE pushed on config change: $pushedScales", pushedScales.size >= 2)
+        assertTrue("pushed text scale grows above 1.0: ${pushedScales.last()}", pushedScales.last() > 1.3f)
         assertTrue("backend.render() triggered on fontScale change", backend.renderCalls > rendersBefore)
         assertTrue("mounted text input re-synced on fontScale change", textInputSyncCalls > syncsBefore)
-        assertTrue(
-            "mounted TextView textSize must actually scale up after fontScale=1.5 (was $textSize1x, now ${bodyTv.textSize})",
-            bodyTv.textSize > textSize1x * 1.4f,
+        assertEquals(
+            "mounted TextView textSize stays 1.0x scene dp (no backend double-scaling)",
+            textSize1x,
+            bodyTv.textSize,
+            1e-3f,
         )
-        val metrics15x = FloatArray(2)
-        measurer.measure("Body copy", 16f, 400, 240f, metrics15x)
-        assertTrue(
-            "NvTextMeasurer width/height must actually grow at fontScale=1.5 (${metrics1x[0]}x${metrics1x[1]} -> ${metrics15x[0]}x${metrics15x[1]})",
-            metrics15x[0] > metrics1x[0] || metrics15x[1] > metrics1x[1],
-        )
+        val metricsAfter = FloatArray(2)
+        measurer.measure("Body copy", 16f, 400, 240f, metricsAfter)
+        assertEquals("measurer stays 1.0x for fixed scene fontSize", metrics1x[0], metricsAfter[0], 1e-3f)
         assertNotNull("top-layer modal remains mounted and re-placed", surface.findNativeViewForNodeId(scene.id(4)))
         assertNotNull("text inside top-layer modal remains mounted", surface.findNativeViewForNodeId(scene.id(5)))
         surface.destroy()

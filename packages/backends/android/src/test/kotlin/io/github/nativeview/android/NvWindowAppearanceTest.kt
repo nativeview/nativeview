@@ -32,6 +32,7 @@ class NvWindowAppearanceTest {
     private val context get() = RuntimeEnvironment.getApplication()
 
     private fun values(event: Int) = backend.hostEvents.windowWords(event)
+    private fun floats(event: Int) = backend.hostEvents.windowFloats(event)
 
     @Test
     @Config(qualifiers = "night")
@@ -40,6 +41,7 @@ class NvWindowAppearanceTest {
         assertEquals(0, backend.renderCalls)
         assertEquals(listOf(NvRuntimeAbi.COLOR_SCHEME_DARK), values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))
         assertEquals(listOf(0), values(NvAbi.EVENT_WINDOW_HIGH_CONTRAST))
+        assertEquals(listOf(1f), floats(NvAbi.EVENT_WINDOW_TEXT_SCALE))
         surface.attachApp("demo.so", false)
         assertEquals(1, backend.renderCalls)
         assertEquals(listOf(NvRuntimeAbi.COLOR_SCHEME_DARK), values(NvAbi.EVENT_WINDOW_COLOR_SCHEME))

@@ -42,6 +42,15 @@ void NvWinHostWindow::report_gesture_settings() {
     sync_live_paint_timer();
     (void)host_->session().set_reduced_motion(client_anim == FALSE);
   }
+  DWORD pct = 100u;
+  DWORD cb = sizeof(pct);
+  float text_scale = 1.0f;
+  if (::RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Accessibility", L"TextScaleFactor",
+                     RRF_RT_REG_DWORD, nullptr, &pct, &cb) == ERROR_SUCCESS &&
+      pct > 0u) {
+    text_scale = static_cast<float>(pct) / 100.0f;
+  }
+  (void)host_->session().set_text_scale(text_scale);
 }
 
 LRESULT NvWinHostWindow::on_mouse(UINT msg, WPARAM wparam, LPARAM lparam) {

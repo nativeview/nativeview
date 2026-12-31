@@ -4,11 +4,14 @@ import android.app.UiModeManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.accessibility.AccessibilityManager;
 
 import io.github.nativeview.host.AndroidContrast;
@@ -34,9 +37,53 @@ public final class NvWindowAppearance {
         return config != null && (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
 
-    /** Also valid before window attachment, so an app started off screen receives both traits on tick zero. */
+    /**
+     * Resolves the effective dynamic text scale multiplier for {@code config}, honoring Android 14+
+     * (API 34+) non-linear SP scaling evaluated at the 16 sp body baseline without mutating shared
+     * {@link DisplayMetrics}.
+     */
+    public static float textScale(Context context, Configuration config) {
+        final float rawScale = (config != null && Float.isFinite(config.fontScale) && config.fontScale > 0f)
+                ? config.fontScale : 0f;
+        if (context != null) {
+            final Resources res = context.getResources();
+            if (res != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && rawScale > 0f) {
+                    final Configuration resCfg = res.getConfiguration();
+                    DisplayMetrics dm = res.getDisplayMetrics();
+                    if (resCfg == null || Math.abs(resCfg.fontScale - rawScale) > 1e-4f) {
+                        final Context cfgCtx = context.createConfigurationContext(config);
+                        if (cfgCtx != null && cfgCtx.getResources() != null) {
+                            dm = cfgCtx.getResources().getDisplayMetrics();
+                        }
+                    }
+                    if (dm != null && dm.density > 0f) {
+                        final float scaledPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 16f, dm);
+                        final float ratio = scaledPx / (16f * dm.density);
+                        if (Float.isFinite(ratio) && ratio > 0f) return ratio;
+                    }
+                }
+                if (rawScale > 0f) return rawScale;
+                final Configuration resCfg = res.getConfiguration();
+                if (resCfg != null && Float.isFinite(resCfg.fontScale) && resCfg.fontScale > 0f) {
+                    return resCfg.fontScale;
+                }
+            }
+        }
+        return rawScale > 0f ? rawScale : 1f;
+    }
+
+    /** Also valid before window attachment, so an app started off screen receives all appearance traits on tick zero. */
     public boolean sync(Context context, Configuration config) {
-        return publisher.sync(isDark(config), contrast(context.getApplicationContext()).isHigh());
+        return publisher.sync(
+                isDark(config),
+                contrast(context.getApplicationContext()).isHigh(),
+                textScale(context, config));
+    }
+
+    /** Publishes a direct text-scale update (e.g. from {@code onFontScaleChanged}). */
+    public boolean syncTextScale(float scale) {
+        return publisher.textScale(scale);
     }
 
     // Only the night-mode bit comes from the window. Settings and observers outlive Activities.
@@ -49,15 +96,23 @@ public final class NvWindowAppearance {
     public final class Attachment implements AutoCloseable {
         private final Context context;
         private boolean dark;
+        private float textScale;
 
         private Attachment(Context context, Configuration config) {
             this.context = context.getApplicationContext();
             dark = isDark(config);
+            textScale = textScale(context, config);
         }
 
         public void onNightModeChanged(boolean dark) {
             this.dark = dark;
             if (active == this && publisher.colorScheme(dark)) render.run();
+        }
+
+        public void onTextScaleChanged(float scale) {
+            if (!Float.isFinite(scale) || scale <= 0f) return;
+            this.textScale = scale;
+            if (active == this && publisher.textScale(scale)) render.run();
         }
 
         @Override public void close() {
@@ -94,7 +149,7 @@ public final class NvWindowAppearance {
         unsubscribe = source.observe(() -> {
             if (active == window && publisher.contrast(source.isHigh())) render.run();
         });
-        if (publisher.sync(window.dark, source.isHigh())) render.run();
+        if (publisher.sync(window.dark, source.isHigh(), window.textScale)) render.run();
     }
 
     private static final class Contrast extends AndroidContrast {

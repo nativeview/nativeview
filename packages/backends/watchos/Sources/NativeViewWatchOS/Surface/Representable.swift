@@ -125,6 +125,7 @@ private struct NvSurfaceBody: View {
     let propsToken: NvPropsToken
     let onEvent: ((BatchEvent) -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @StateObject private var eventSink = EventHandlerBox()
 
     var body: some View {
@@ -141,6 +142,7 @@ private struct NvSurfaceBody: View {
         .onAppear {
             eventSink.isMounted = true
             attachEventForwarder()
+            controller.pushTextScale(Self.textScale(for: dynamicTypeSize))
             syncProps(propsToken)
         }
         .onDisappear {
@@ -150,6 +152,27 @@ private struct NvSurfaceBody: View {
         }
         .onChange(of: propsToken) { nextToken in
             syncProps(nextToken)
+        }
+        .onChange(of: dynamicTypeSize) { nextSize in
+            controller.pushTextScale(Self.textScale(for: nextSize))
+        }
+    }
+
+    private static func textScale(for size: DynamicTypeSize) -> Float {
+        switch size {
+        case .xSmall: return 14.0 / 17.0
+        case .small: return 15.0 / 17.0
+        case .medium: return 16.0 / 17.0
+        case .large: return 1.0
+        case .xLarge: return 19.0 / 17.0
+        case .xxLarge: return 21.0 / 17.0
+        case .xxxLarge: return 23.0 / 17.0
+        case .accessibility1: return 28.0 / 17.0
+        case .accessibility2: return 33.0 / 17.0
+        case .accessibility3: return 40.0 / 17.0
+        case .accessibility4: return 47.0 / 17.0
+        case .accessibility5: return 53.0 / 17.0
+        @unknown default: return 1.0
         }
     }
 

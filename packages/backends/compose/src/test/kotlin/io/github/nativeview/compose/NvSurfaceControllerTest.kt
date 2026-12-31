@@ -162,6 +162,9 @@ class FakeRuntimeHost(var scene: TestScene) : NvRuntimeHost {
         return NvRuntimeAbi.STATUS_OK
     }
 
+    override fun hasScrolledTo(nodeId: Int, xDp: Float, yDp: Float): Boolean =
+        scrolls.lastOrNull { it.first == nodeId } == Triple(nodeId, xDp, yDp)
+
     override fun <T : Any> readScene(read: (SceneReader) -> T?): T? = read(scene.reader())
 
     override fun pressHit(xDp: Float, yDp: Float): Long = Integer.toUnsignedLong(scene.hitTest(xDp, yDp))
@@ -689,12 +692,16 @@ class NvSurfaceControllerTest {
         controller.onFontScaleChanged(1.5f)
         assertEquals(epoch0 + 1, controller.fontScaleEpoch)
         assertEquals(1.5f, controller.fontScale, 1e-4f)
+        val textScales = host.hostPushEvents
+            .filter { it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_TEXT_SCALE }
+            .map { ByteBuffer.wrap(it.third!!).order(java.nio.ByteOrder.LITTLE_ENDIAN).float }
+        assertEquals(listOf(1.5f), textScales)
         assertTrue(host.measurer === measurer)
         assertTrue(host.renderCount > renders0)
         val style15x = NvTextStyle(fontSize = 16f).toCompose(baseDensity, controller.fontScale)
         assertTrue(
             style15x.fontSize.value > style1x.fontSize.value * 1.4f,
-            "Compose resolved fontSize must scale by 1.5x (was ${style1x.fontSize.value}, now ${style15x.fontSize.value})",
+            "Compose resolved fontSize helper still scales when passed explicitly (was ${style1x.fontSize.value}, now ${style15x.fontSize.value})",
         )
 
         val renders1 = host.renderCount

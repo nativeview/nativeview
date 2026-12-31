@@ -113,6 +113,9 @@ pub trait WebSessionApp: 'static {
     /// Updates the ambient [`nativeview_interop::traits::HighContrast`] preference.
     fn set_high_contrast(&mut self, _high_contrast: bool) -> bool { false }
 
+    /// Updates the ambient [`nativeview_interop::traits::TextScale`] multiplier reported by the host.
+    fn set_text_scale(&mut self, _scale: f32) -> bool { false }
+
     /// Updates the ambient [`nativeview_abi::BrowserViewportAlignment`] reported by the browser.
     fn set_browser_viewport_alignment(&mut self, _alignment: nativeview_abi::BrowserViewportAlignment) -> bool { false }
 
@@ -316,6 +319,7 @@ impl<T: ReactiveWebOwner> WebSessionApp for ReactiveWebApp<T> {
         let pinned = self.appearance.as_ref().and_then(|v| v.get().1);
         self.app.runtime().set_high_contrast(pinned.map_or(high_contrast, |c| c == ContrastLevel::High))
     }
+    fn set_text_scale(&mut self, scale: f32) -> bool { self.app.runtime().set_text_scale(scale) }
     fn set_browser_viewport_alignment(&mut self, alignment: nativeview_abi::BrowserViewportAlignment) -> bool {
         self.surface().run_in_runtime(|| self.traits().set_browser_viewport_alignment(alignment))
     }

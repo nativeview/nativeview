@@ -266,6 +266,19 @@ impl ReactiveRuntimeApp {
             .run_in_runtime(|| traits.set::<ScaleFactor>(clamped))
     }
 
+    /// Updates the ambient dynamic text scale ([`TextScale`], clamped to `[0.5, 3.5]`) inside this
+    /// surface's reactive runtime, ignoring non-finite or non-positive values and returning `true`
+    /// when changed.
+    pub fn set_text_scale(&self, scale: f32) -> bool {
+        if !scale.is_finite() || scale <= 0.0 {
+            return false;
+        }
+        let clamped = TextScale::sanitize(scale);
+        let traits = &self.traits;
+        self.surface
+            .run_in_runtime(|| traits.set::<TextScale>(clamped))
+    }
+
     /// Borrows the [`DirectHostHandle`] for synchronous direct host-service calls.
     #[inline]
     pub fn direct_host(&self) -> &DirectHostHandle {
@@ -472,14 +485,6 @@ impl ReactiveRuntimeApp {
             payload_bin,
         );
         self.dispatch_events(batch.as_validated())
-    }
-
-    /// Updates the root [`TextScale`] trait surgically (sanitized to `[0.5, 3.5]`).
-    pub fn set_text_scale(&mut self, scale: f32) -> bool {
-        let traits = &self.traits;
-        let sanitized = TextScale::sanitize(scale);
-        self.surface
-            .run_in_runtime(|| traits.set::<TextScale>(sanitized))
     }
 
     /// Updates the root [`ReducedMotion`] trait surgically from OS/browser appearance events.

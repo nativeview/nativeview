@@ -46,7 +46,8 @@ pub use window::{
     decode_color_scheme_payload, decode_display_corners_payload, decode_display_cutout_payload,
     decode_high_contrast_payload, decode_host_environment_payload, decode_keyboard_insets_payload,
     decode_pointer_kind_payload, decode_printing_payload, decode_reduced_motion_payload,
-    decode_safe_area_insets_payload, dispatch_window_records, WindowEventSink, WindowTraitDispatch,
+    decode_safe_area_insets_payload, decode_text_scale_payload, dispatch_window_records,
+    WindowEventSink, WindowTraitDispatch,
 };
 pub use types::{
     clear_runtime_platform_os, effective_bottom_inset, infer_browser_viewport_alignment,

@@ -9,11 +9,12 @@ struct Traits {
   unsigned changes = 0;
   unsigned contrastUpdates = 0;
   int motion = -1;
+  float textScale = 0.0f;
 
   static void receive(void *ctx, NvHostServiceId service, uint32_t event, uint32_t, NvOwnedBuf payload) {
     if (service == NV_SERVICE_WINDOW &&
         (event == NV_EVENT_WINDOW_COLOR_SCHEME || event == NV_EVENT_WINDOW_HIGH_CONTRAST ||
-         event == NV_EVENT_WINDOW_REDUCED_MOTION)) {
+         event == NV_EVENT_WINDOW_REDUCED_MOTION || event == NV_EVENT_WINDOW_TEXT_SCALE)) {
       CHECK(NSThread.isMainThread);
       uint32_t value = 0;
       CHECK(payload.len == sizeof(value));
@@ -25,6 +26,11 @@ struct Traits {
       } else if (event == NV_EVENT_WINDOW_HIGH_CONTRAST) {
         self.contrast = CFSwapInt32LittleToHost(value);
         ++self.contrastUpdates;
+      } else if (event == NV_EVENT_WINDOW_TEXT_SCALE) {
+        const uint32_t hostBits = CFSwapInt32LittleToHost(value);
+        float scale = 0.0f;
+        std::memcpy(&scale, &hostBits, sizeof(scale));
+        self.textScale = scale;
       } else {
         self.motion = CFSwapInt32LittleToHost(value);
       }
@@ -59,6 +65,7 @@ void boot(NSAppearanceName name, uint32_t expected) {
     if (ticks++ == 0) {
       CHECK(current->scheme == expected);
       CHECK(current->contrast == NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast);
+      CHECK(current->textScale >= 0.5f && current->textScale <= 3.5f);
     }
   };
   CHECK([view loadNvDylibAtPath:@NV_TEST_STATEFUL_DYLIB surfaceId:1u error:nil]);

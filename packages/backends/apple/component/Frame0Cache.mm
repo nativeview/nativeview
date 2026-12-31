@@ -69,7 +69,8 @@ bool Frame0Cache::boot(NvAppleComponentHost *host, const Frame0Look &look) noexc
 
 bool Frame0Cache::opened_as(const Frame0Look &look) const noexcept {
   return std::abs(look.size.width - opened_.size.width) < 0.5 &&
-         std::abs(look.size.height - opened_.size.height) < 0.5 && std::abs(look.scale - opened_.scale) < 0.005;
+         std::abs(look.size.height - opened_.size.height) < 0.5 && std::abs(look.scale - opened_.scale) < 0.005 &&
+         std::abs(look.text_scale - opened_.text_scale) < 0.005;
 }
 
 std::optional<NvFrame0Key> Frame0Cache::save(NvAppleComponentHost *host, const Frame0Look &look) noexcept {

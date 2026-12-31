@@ -92,13 +92,12 @@ fun NvSurface(
 ) {
     NvWindowAppearanceEffect(controller)
     val density = LocalDensity.current
-    LaunchedEffect(controller, density.fontScale) {
-        controller.onFontScaleChanged(density.fontScale)
-    }
-    val textScale = controller.fontScale
-    val measurer = key(controller.fontScaleEpoch, textScale, density.fontScale) { rememberTextMeasurer() }
-    DisposableEffect(controller, measurer, density, textScale) {
-        val detach = controller.attachTextMeasurer(NvComposeTextMeasurer(measurer, density, textScale))
+    // Dynamic text scaling propagates to the app via `NV_EVENT_WINDOW_TEXT_SCALE` (`TextScale`),
+    // so the scene tree measures and paints at `fontScale = 1f` to prevent double-scaling.
+    val surfaceDensity = remember(density.density) { androidx.compose.ui.unit.Density(density.density, fontScale = 1f) }
+    val measurer = key(controller.fontScaleEpoch, density.density) { rememberTextMeasurer() }
+    DisposableEffect(controller, measurer, surfaceDensity) {
+        val detach = controller.attachTextMeasurer(NvComposeTextMeasurer(measurer, surfaceDensity, 1f))
         onDispose { detach() }
     }
     if (onEvent != null) {
@@ -121,7 +120,6 @@ fun NvSurface(
     val densityValue = density.density
     val viewConfig = LocalViewConfiguration.current
     val hostView = LocalView.current
-    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(controller, viewConfig, densityValue) {
         if (densityValue > 0f) {
             controller.setGestureSettings(
@@ -155,8 +153,9 @@ fun NvSurface(
     val pressFocus = remember(controller, viewConfig, densityValue) {
         NvPressFocus(controller, viewConfig.touchSlop / densityValue, viewConfig.longPressTimeoutMillis.toInt())
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
     NvPredictiveBackZoomHandler(controller, scene, context, zoomScrubState)
-    CompositionLocalProvider(LocalNvShadowMaskCache provides shadowMaskCache) {
+    CompositionLocalProvider(LocalDensity provides surfaceDensity, LocalNvShadowMaskCache provides shadowMaskCache) {
     Box(
         modifier
             .onSizeChanged {
@@ -419,16 +418,19 @@ internal fun NvNodeContent(
             }
         } else if (comp is NvComposeNativeViewComponent && snapshot != null) {
             val ownChrome = comp.ownsBoxAndClick
+            val handlesClickViaSurface = !ownChrome && !comp.ownsFocusAndClick
+            val nativeAtomic = handlesClickViaSurface && isAtomicPressable
+            val nativeChildA11yHidden = if (handlesClickViaSurface) childA11yHidden else a11yHidden
             base = base
                 .nvLayer(node.box)
                 .nvBackdropFilter(node.box, density.density)
                 .then(if (ownChrome) Modifier.nvOutline(node.box, density.density) else Modifier.nvBox(node.box, density.density))
-                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = false)
-                .then(if (!ownChrome && !comp.ownsFocusAndClick) Modifier.nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress) else Modifier)
+                .nvSemantics(node, visible, disabled, a11yHidden, onPress, atomicPressable = nativeAtomic)
+                .then(if (handlesClickViaSurface) Modifier.nvClickable(node, scene, visible, density.density, inCanvasMatrix, onPress) else Modifier)
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             comp.Content(node, snapshot, base, controller, visible) {
                 NvBackdropAwareChildren(scene, node.children) { child ->
-                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = a11yHidden, parentInCanvasMatrix = inCanvasMatrix)
+                    NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = nativeChildA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                 }
             }
         } else {
@@ -441,10 +443,10 @@ internal fun NvNodeContent(
                 .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
             when (node.kind) {
                 NvNodeKind.TEXT -> if (node.children.isEmpty()) {
-                    NvLeafText(node, base, visible, density, controller.fontScale)
+                    NvLeafText(node, base, visible, density, 1f)
                 } else {
                     Box(base) {
-                        NvLeafText(node, Modifier.fillMaxSize(), visible, density, controller.fontScale)
+                        NvLeafText(node, Modifier.fillMaxSize(), visible, density, 1f)
                         NvBackdropAwareChildren(scene, node.children) { child ->
                             NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = childA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                         }
@@ -452,7 +454,7 @@ internal fun NvNodeContent(
                 }
                 NvNodeKind.SCROLL -> NvScrollContainer(scene, node, base, controller, visible, disabled, inCanvasMatrix)
                 else -> Box(base) {
-                    NvOwnText(node, visible, density, controller.fontScale)
+                    NvOwnText(node, visible, density, 1f)
                     NvBackdropAwareChildren(scene, node.children) { child ->
                         NvNodeContent(scene, child, controller, visible, parentDisabled = disabled, parentA11yHidden = childA11yHidden, parentInCanvasMatrix = inCanvasMatrix)
                     }
