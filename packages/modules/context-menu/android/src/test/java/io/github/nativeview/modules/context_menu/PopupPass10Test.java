@@ -199,6 +199,7 @@ public final class PopupPass10Test {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 160, 120, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL, 0, PixelFormat.TRANSLUCENT);
+        lp.token = subToken;
         lp.x = 100;
         lp.y = 40;
         try {

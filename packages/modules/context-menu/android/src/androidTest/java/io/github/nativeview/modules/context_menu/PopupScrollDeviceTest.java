@@ -553,4 +553,22 @@ public final class PopupScrollDeviceTest extends PopupDeviceHarness {
             assertTrue("touch-test probe removed cleanly", !globals.contains(capturedProbe[0]));
         });
     }
+
+    @Test public void nullAnchorActivityPopupNeverSpawnsOriginProbeOnApi35() throws Exception {
+        // P2-2: Null-anchor PopupLists(Context) on an Activity must resolve appWindow via wlp.token
+        // and NEVER spawn a throwaway originProbe sub-window (even before first layout).
+        mount(false, false);
+        instrumentation.runOnMainSync(() -> {
+            windows = new PopupLists(anchor.getContext()); // null anchor!
+            popup = new PopupMenu(windows, anchor);
+            popup.getMenu().add(LONG_LABEL);
+            popup.show();
+            assertTrue("originProbe must remain null immediately after popup.show()", windows.originProbe == null);
+        });
+        settle();
+        instrumentation.runOnMainSync(() -> {
+            assertTrue("originProbe must remain null after layout on API 35 Activity", windows.originProbe == null);
+        });
+        assertTrue("menu inside frame: " + bounds(0), frame.contains(bounds(0)));
+    }
 }

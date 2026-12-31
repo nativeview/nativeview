@@ -46,7 +46,7 @@ public final class PopupOriginTest {
         final int[] hostOrigin;
         final int[] panelOrigin;
         final int[] probeOrigin;
-        boolean panelLags, probeLags, delayProbeLayout, failProbeAdd;
+        boolean panelLags, probeLags, delayProbeLayout, failProbeAdd, failNextMenuAdd;
         final boolean async;
         final Map<View, int[]> committed = new IdentityHashMap<>();
         final Map<View, Deque<int[]>> queued = new IdentityHashMap<>();
@@ -55,7 +55,7 @@ public final class PopupOriginTest {
         WindowManager.LayoutParams lastProbeLp;
         int lastRootType = WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL;
         final PopupLists popupLists;
-        int updateCalls;
+        int updateCalls, probeAddAttempts;
 
         AsyncWmHarness(int frameW, int frameH, int originX, int originY, boolean async, boolean subWindowAnchor) {
             FrameLayout activityRoot = ControlAppearance.attachedRoot();
@@ -108,6 +108,7 @@ public final class PopupOriginTest {
                 @Override public void addView(View view, ViewGroup.LayoutParams params) {
                     WindowManager.LayoutParams w = (WindowManager.LayoutParams) params;
                     if (!(view instanceof FrameLayout)) {
+                        probeAddAttempts++;
                         if (failProbeAdd) throw new WindowManager.BadTokenException("simulated bad token");
                         assertEquals("originProbe x must be 0", 0, w.x);
                         assertEquals("originProbe y must be 0", 0, w.y);
@@ -123,6 +124,10 @@ public final class PopupOriginTest {
                         realWm.addView(view, params);
                         if (!delayProbeLayout) view.layout(0, 0, w.width, w.height);
                         return;
+                    }
+                    if (failNextMenuAdd) {
+                        failNextMenuAdd = false;
+                        throw new WindowManager.BadTokenException("simulated menu add failure");
                     }
                     lastRootType = w.type;
                     committed.put(view, new int[]{w.x, w.y});
@@ -198,6 +203,7 @@ public final class PopupOriginTest {
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     initW, 120, WindowManager.LayoutParams.TYPE_APPLICATION_SUB_PANEL,
                     WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+            lp.token = subToken;
             lp.x = initX;
             lp.y = initY;
             popupLists.addView(decor, lp);

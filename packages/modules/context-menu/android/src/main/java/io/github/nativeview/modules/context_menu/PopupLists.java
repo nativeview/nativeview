@@ -20,9 +20,10 @@ import java.util.*;
  * and apply width and position together before a framework realignment reaches the display. */
 class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachStateChangeListener,
         ViewTreeObserver.OnGlobalLayoutListener {
-    private static final int MAX_FRAME = 65536;
+    private static final int MAX_FRAME = 65536, MAX_PENDING = 64;
     @SuppressWarnings("deprecation")
-    private static final int PROBE_COORD_FLAGS = FLAG_LAYOUT_IN_SCREEN | FLAG_LAYOUT_ATTACHED_IN_DECOR;
+    private static final int PROBE_COORD_FLAGS = FLAG_LAYOUT_IN_SCREEN
+            | FLAG_LAYOUT_INSET_DECOR | FLAG_LAYOUT_ATTACHED_IN_DECOR;
     final ArrayList<ListView> lists = new ArrayList<>();
     private final WindowManager manager;
     private final HashMap<ListView, Track> tracks = new HashMap<>();
@@ -34,14 +35,15 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     private View anchor;
     private IBinder probeToken;
     private ListView rootList;
-    private boolean measuring, fromApp;
+    private boolean measuring, fromApp, probeAttached, probeFailed;
     private int[] measured;
     private int gravity, fixes, origin = Integer.MIN_VALUE, originY, naturalX, naturalY, naturalWidth;
-    private int lastRootScreenY = Integer.MIN_VALUE, lastFrameTop, lastFrameBottom, probeType, probeFlags;
+    private int lastRootScreenY = Integer.MIN_VALUE, lastFrameTop, lastFrameBottom, probeType;
+    private long probeKey;
 
     private static final class Track {
-        int initX, initY, sentX, sentY, sentWidth, ownerRowH, lastH, lastRowIdx = -1;
-        boolean pending;
+        long[] pending = new long[8];
+        int pendingCount, lastRelX, lastRelY, initX, initY, sentX, sentY, sentWidth, ownerRowH, lastH, lastRowIdx = -1;
         Object ownerKey;
         Boolean flipAbove;
 
@@ -69,11 +71,11 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             View window = list.getRootView();
             window.getLocationOnScreen(tmpLoc);
             Track t = tracks.get(list);
-            boolean atTarget = tmpLoc[0] == origin + lp.x && tmpLoc[1] == originY + lp.y;
+            boolean atTarget = settlePending(t, tmpLoc[0] - origin, tmpLoc[1] - originY, lp.x, lp.y, originProbe == null);
             boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut()
                     && !isExiting(lists.get(i - 1)) && !frame.isEmpty()
                     && alignedY(i, window, tmpLoc, 0, false) != lp.y;
-            if (((t == null || !t.pending) && !atTarget) || childDrift) {
+            if (((t == null || t.pendingCount == 0) && !atTarget && fixes < 8) || childDrift) {
                 reconcile(null);
                 break;
             }
@@ -129,11 +131,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         if (isNewRoot && lp instanceof WindowManager.LayoutParams) {
             WindowManager.LayoutParams wlp = (WindowManager.LayoutParams) lp;
             View host = anchor != null && anchor.isAttachedToWindow() ? anchor : view;
-            if (appWindow(host, wlp.type) == null) ensureProbe(view, wlp);
+            if (wlp.token != null && appWindow(host, wlp.type, wlp.token) == null) ensureProbe(view, wlp);
         }
         try {
             manager.addView(view, lp);
         } catch (RuntimeException e) {
+            if (list != null) list.removeOnAttachStateChangeListener(this);
             pruneProbe(view);
             throw e;
         }
@@ -149,8 +152,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             if (t == null || wlp.x != t.sentX || wlp.width != t.sentWidth) {
                 naturalX = wlp.x;
                 naturalWidth = wlp.width;
+                fixes = 0;
             }
-            if (t == null || wlp.y != t.sentY) naturalY = wlp.y;
+            if (t == null || wlp.y != t.sentY) {
+                naturalY = wlp.y;
+                fixes = 0;
+            }
         }
         reconcile(view);
         if (wlp != null) applyLayout(list, view, wlp);
@@ -182,11 +189,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         lists.remove(view);
         tracks.remove(view);
         if (view == rootList) rootList = null;
-        if (lists.isEmpty() && tracks.isEmpty()) {
-            origin = lastRootScreenY = Integer.MIN_VALUE;
-            fromApp = false;
-            removeProbe();
-        }
+        if (lists.isEmpty() && tracks.isEmpty()) resetSessionOrigin();
         view.getViewTreeObserver().removeOnGlobalLayoutListener(this);
         view.getRootView().getViewTreeObserver().removeOnPreDrawListener(followHost);
         onGlobalLayout();
@@ -195,6 +198,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     void remeasure(View anchor) {
         this.anchor = anchor;
         measured = null;
+        fixes = 0;
         for (Track tr : tracks.values()) tr.flipAbove = null;
         onGlobalLayout();
     }
@@ -213,7 +217,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         boolean hadLists = !lists.isEmpty();
         lists.removeIf(PopupLists::isExiting);
         if (lists.isEmpty()) {
-            if (hadLists) removeProbe();
+            if (hadLists) resetSessionOrigin();
             return;
         }
         int previousWidth = frame.width();
@@ -274,11 +278,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             window.getLocationOnScreen(tmpLoc);
             Track t = tracks.get(list);
             int y = i == 0 ? rootY : alignedY(i, window, tmpLoc, parentShift, true);
-            boolean atTarget = tmpLoc[0] == origin + colX && tmpLoc[1] == originY + y;
-            if (t != null && t.pending && atTarget) t.pending = false;
-            boolean off = (t == null || !t.pending) && !atTarget;
-            if (colX != lp.x || y != lp.y || widths[i] != lp.width || (off && fixes < 8)) {
-                anyOff |= off;
+            boolean atTarget = settlePending(t, tmpLoc[0] - origin, tmpLoc[1] - originY, colX, y, originProbe == null);
+            boolean off = (t == null || t.pendingCount == 0) && !atTarget;
+            anyOff |= off;
+            boolean targetChanged = colX != lp.x || y != lp.y || widths[i] != lp.width;
+            if (targetChanged) fixes = 0;
+            if (targetChanged || (off && fixes < 8)) {
                 lp.x = colX;
                 lp.y = y;
                 lp.width = widths[i];
@@ -292,7 +297,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             }
             parentShift = (originY + y) - tmpLoc[1];
         }
-        fixes = anyOff ? fixes + 1 : 0;
+        fixes = anyOff ? Math.min(fixes + 1, 8) : 0;
     }
 
     private boolean isSubMenu(ListView list) {
@@ -411,7 +416,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         if (app != null) {
             fromApp = true;
             removeProbe();
-            for (Track tr : tracks.values()) tr.pending = false;
+            for (Track tr : tracks.values()) tr.pendingCount = 0;
             app.getLocationOnScreen(tmpLoc);
             origin = tmpLoc[0];
             originY = tmpLoc[1];
@@ -421,11 +426,14 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
                 originProbe.getLocationOnScreen(tmpLoc);
                 origin = tmpLoc[0];
                 originY = tmpLoc[1];
-            } else if (origin == Integer.MIN_VALUE || fromApp
-                    || (originProbe == null && t.sentX == t.initX && t.sentY == t.initY)) {
+            } else {
                 rootWindow.getLocationOnScreen(tmpLoc);
-                origin = tmpLoc[0] - (fromApp ? t.sentX : t.initX);
-                originY = tmpLoc[1] - (fromApp ? t.sentY : t.initY);
+                if (originProbe == null && origin != Integer.MIN_VALUE)
+                    settlePending(t, tmpLoc[0] - origin, tmpLoc[1] - originY, t.sentX, t.sentY, true);
+                if (origin == Integer.MIN_VALUE || fromApp || (originProbe == null && t.pendingCount == 0)) {
+                    origin = tmpLoc[0] - (origin == Integer.MIN_VALUE && !fromApp ? t.initX : t.sentX);
+                    originY = tmpLoc[1] - (origin == Integer.MIN_VALUE && !fromApp ? t.initY : t.sentY);
+                }
             }
             fromApp = false;
         }
@@ -436,7 +444,20 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     boolean forceOriginProbe() { return false; }
 
     private boolean probeReady() {
-        return originProbe != null && originProbe.isAttachedToWindow() && originProbe.isLaidOut();
+        if (originProbe == null) return false;
+        boolean attached = originProbe.isAttachedToWindow();
+        if (attached) probeAttached = true;
+        return attached && originProbe.isLaidOut();
+    }
+
+    private static long probeLayoutKey(WindowManager.LayoutParams lp, int coordFlags) {
+        long hi = 0;
+        if ((coordFlags & FLAG_LAYOUT_IN_SCREEN) != 0) {
+            if (Build.VERSION.SDK_INT >= 28) hi |= lp.layoutInDisplayCutoutMode & 3L;
+            if (Build.VERSION.SDK_INT >= 30) hi |= ((lp.getFitInsetsTypes() & 0x7FFL) << 2)
+                    | ((lp.getFitInsetsSides() & 0xFL) << 13) | (lp.isFitInsetsIgnoringVisibility() ? 1L << 17 : 0L);
+        }
+        return (hi << 32) | (coordFlags & 0xFFFFFFFFL);
     }
 
     private void ensureProbe(View rootWindow, WindowManager.LayoutParams rootLp) {
@@ -448,7 +469,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             return;
         }
         int coordFlags = rootLp.flags & PROBE_COORD_FLAGS;
-        if (originProbe != null && token == probeToken && rootLp.type == probeType && coordFlags == probeFlags) return;
+        long key = probeLayoutKey(rootLp, coordFlags);
+        if (originProbe != null) {
+            if (originProbe.isAttachedToWindow()) probeAttached = true;
+            else if (probeAttached) removeProbe();
+        }
+        if ((originProbe != null || probeFailed) && token == probeToken && rootLp.type == probeType && key == probeKey) return;
         removeProbe();
         View probe = createOriginProbe();
         probe.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -463,15 +489,25 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         slp.gravity = Gravity.TOP | Gravity.LEFT;
         slp.x = 0;
         slp.y = 0;
+        if ((coordFlags & FLAG_LAYOUT_IN_SCREEN) != 0) {
+            if (Build.VERSION.SDK_INT >= 28) slp.layoutInDisplayCutoutMode = rootLp.layoutInDisplayCutoutMode;
+            if (Build.VERSION.SDK_INT >= 30) {
+                slp.setFitInsetsTypes(rootLp.getFitInsetsTypes());
+                slp.setFitInsetsSides(rootLp.getFitInsetsSides());
+                slp.setFitInsetsIgnoringVisibility(rootLp.isFitInsetsIgnoringVisibility());
+            }
+        }
+        probeToken = token;
+        probeType = rootLp.type;
+        probeKey = key;
         try {
             manager.addView(probe, slp);
         } catch (WindowManager.BadTokenException | IllegalArgumentException e) {
+            probeFailed = true;
             return;
         }
         originProbe = probe;
-        probeToken = token;
-        probeType = rootLp.type;
-        probeFlags = coordFlags;
+        probeAttached = probe.isAttachedToWindow();
         probe.getViewTreeObserver().addOnPreDrawListener(followHost);
     }
 
@@ -479,10 +515,17 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         View probe = originProbe;
         originProbe = null;
         probeToken = null;
+        probeAttached = probeFailed = false;
         if (probe == null) return;
         ViewTreeObserver vto = probe.getViewTreeObserver();
         if (vto.isAlive()) vto.removeOnPreDrawListener(followHost);
         try { manager.removeViewImmediate(probe); } catch (IllegalArgumentException ignored) {}
+    }
+
+    private void resetSessionOrigin() {
+        origin = lastRootScreenY = Integer.MIN_VALUE;
+        fromApp = false;
+        removeProbe();
     }
 
     private void pruneProbe(View removed) {
@@ -492,13 +535,28 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             tracks.remove(list);
             if (list == rootList) rootList = null;
         }
-        if (lists.isEmpty() && tracks.isEmpty()) {
-            origin = lastRootScreenY = Integer.MIN_VALUE;
-            fromApp = false;
-            removeProbe();
-        }
+        if (!hasActiveList() && (tracks.isEmpty() || list != null)) resetSessionOrigin();
     }
 
+    private static boolean settlePending(Track t, int relX, int relY, int targetX, int targetY, boolean fallback) {
+        boolean atTarget = relX == targetX && relY == targetY;
+        if (t != null && t.pendingCount > 0 && (relX != t.lastRelX || relY != t.lastRelY)) {
+            t.lastRelX = relX;
+            t.lastRelY = relY;
+            if (fallback) t.pendingCount = 0;
+            else {
+                long key = pack(relX, relY);
+                for (int k = 0; k < t.pendingCount; k++) if (t.pending[k] == key) {
+                    t.pendingCount -= k + 1;
+                    System.arraycopy(t.pending, k + 1, t.pending, 0, t.pendingCount);
+                    break;
+                }
+            }
+        }
+        return atTarget;
+    }
+
+    private static long pack(int x, int y) { return ((long) x << 32) | (y & 0xFFFFFFFFL); }
     private static WindowManager.LayoutParams params(View list) { return (WindowManager.LayoutParams) list.getRootView().getLayoutParams(); }
     private static boolean isExiting(ListView list) {
         return !list.isAttachedToWindow() || (params(list).flags & FLAG_NOT_TOUCHABLE) != 0;
@@ -524,11 +582,22 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             t.sentWidth = lp.width;
         }
         manager.updateViewLayout(window, lp);
-        if (t != null && movedCoords && originProbe != null && origin != Integer.MIN_VALUE) {
+        if (t != null && movedCoords && origin != Integer.MIN_VALUE && (originProbe != null || probeFailed)) {
             window.getLocationOnScreen(tmpLoc);
-            t.pending = tmpLoc[0] != origin + lp.x || tmpLoc[1] != originY + lp.y;
+            int relX = tmpLoc[0] - origin, relY = tmpLoc[1] - originY;
+            if (t.pendingCount > 0 || relX != lp.x || relY != lp.y) {
+                if (t.pendingCount == 0) {
+                    t.lastRelX = relX;
+                    t.lastRelY = relY;
+                }
+                if (t.pendingCount == t.pending.length) {
+                    if (t.pending.length < MAX_PENDING) t.pending = Arrays.copyOf(t.pending, t.pending.length * 2);
+                    else System.arraycopy(t.pending, 1, t.pending, 0, --t.pendingCount);
+                }
+                t.pending[t.pendingCount++] = pack(lp.x, lp.y);
+            }
         }
-        if (list != rootList || origin == Integer.MIN_VALUE || !probeReady()) return false;
+        if (origin == Integer.MIN_VALUE || !probeReady()) return false;
         originProbe.getLocationOnScreen(tmpLoc);
         if (tmpLoc[0] == origin && tmpLoc[1] == originY) return false;
         origin = tmpLoc[0];
@@ -543,15 +612,16 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         return false;
     }
 
-    private View appWindow(View host) { return appWindow(host, 1); }
+    private View appWindow(View host) { return appWindow(host, 1, null); }
 
-    private View appWindow(View host, int defaultType) {
+    private View appWindow(View host, int defaultType, IBinder fallbackToken) {
         if (forceOriginProbe()) return null;
         View root = host.getRootView();
         ViewGroup.LayoutParams raw = root.getLayoutParams();
         int type = raw instanceof WindowManager.LayoutParams ? ((WindowManager.LayoutParams) raw).type : defaultType;
         if (type < FIRST_SUB_WINDOW || type > LAST_SUB_WINDOW) return root;
         IBinder token = host.getApplicationWindowToken();
+        if (token == null) token = fallbackToken;
         if (token == null) return null;
         if (Build.VERSION.SDK_INT >= 29) {
             for (View window : WindowInspector.getGlobalWindowViews())
