@@ -710,6 +710,11 @@ base64 = "0.23"
 brotli = { version = "9.1.5", default-features = false, features = ["std"] }
 brotli-decompressor = "6.4.2"
 flate2 = "1"
+# Pure-Rust PDF parsing, font decoding, and CMap tables for `nativeview-document-extract` (zero C, zero wasm-bindgen).
+hayro-cmap = { version = "0.1.2", default-features = false }
+hayro-font = { version = "0.6.0", default-features = false, features = ["embed-fonts"] }
+hayro-syntax = { version = "0.10.0", default-features = false, features = ["std"] }
+kurbo = { version = "0.13.0", default-features = false, features = ["std"] }
 zstd = "0.13"
 oxc = { version = "0.162.0", default-features = false }
 # Use the code generator directly so inline JS and bundles do not enable source maps.

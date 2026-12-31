@@ -192,6 +192,9 @@ fn summarize_extraction(name: &str, bytes: &[u8]) -> String {
         Err(ExtractError::MalformedArchive(_) | ExtractError::MalformedDocument(_)) => {
             format!("{name} appears to be damaged or unreadable.")
         }
+        Err(ExtractError::EncryptedDocument(_)) => {
+            format!("{name} is password-protected.")
+        }
         Err(ExtractError::OcrFailed(msg)) => format!("OCR failed: {msg}"),
         Err(ExtractError::Io(err)) => format!("Could not read file: {err}"),
         Err(ExtractError::InvalidArgument(msg)) => format!("Invalid options: {msg}"),

@@ -61,6 +61,7 @@ pub fn extract_error_to_status(err: &ExtractError) -> NvModStatus {
         | ExtractError::InvalidArgument(_) => NvModStatus::InvalidArg,
         ExtractError::UnsupportedFormat(_) => NvModStatus::Unsupported,
         ExtractError::MalformedArchive(_) | ExtractError::MalformedDocument(_) => NvModStatus::Codec,
+        ExtractError::EncryptedDocument(_) => NvModStatus::PermissionDenied,
         ExtractError::OcrFailed(_) => NvModStatus::InternalError,
     }
 }
