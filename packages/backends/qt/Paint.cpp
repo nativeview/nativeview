@@ -47,7 +47,9 @@ BoxVisual box_visual(const host::NodeData& node, std::vector<host::BoxShadow> sh
   out.background = background_override.value_or(qcolor(v.background));
   out.background_fill = std::move(background_fill);
   out.border_color = qcolor(v.border_color); out.border_width = v.border_width; out.border_style = v.border_style;
-  out.resolved_borders = host::resolve_box_borders(v.border_width, v.border_color, v.border_style, nullptr, false);
+  out.resolved_borders = host::resolve_box_borders(
+      v.border_width, v.border_color, v.border_style, nullptr, false,
+      v.border_corner_join == NV_BORDER_CORNER_JOIN_FOLLOW_CURVE);
   out.radius = v.border_radius; out.corner_curve = v.corner_curve;
   out.clip_path_bytes = std::move(clip_path_bytes); out.border_shape_bytes = std::move(border_shape_bytes);
   out.outline_color = qcolor(v.outline_color); out.outline_width = v.outline_width;
@@ -113,6 +115,109 @@ std::optional<QBrush> background_brush(const QRectF& box, const BoxVisual& v) {
 
 QPainterPath box_outline_or_clip_path(const QRectF& box, const BoxVisual& v) {
   return v.has_border_shape() ? box_shape_path(box, v.border_shape_bytes, 0.0f) : rounded_path(box, v.radius, v.corner_curve);
+}
+
+QPainterPath elliptical_rrect_path(const QRectF& r, qreal rx[4], qreal ry[4]) {
+  QPainterPath p;
+  if (!(r.width() > 0.0) || !(r.height() > 0.0)) return p;
+  for (int k = 0; k < 4; ++k) if (!(rx[k] > 0.0 && ry[k] > 0.0)) rx[k] = ry[k] = 0.0;
+  qreal s = 1.0;
+  auto fit = [&](qreal span, qreal a, qreal b) { if (a + b > span && a + b > 0.0) s = std::min(s, span / (a + b)); };
+  fit(r.width(), rx[0], rx[1]); fit(r.width(), rx[3], rx[2]);
+  fit(r.height(), ry[0], ry[3]); fit(r.height(), ry[1], ry[2]);
+  if (s < 1.0) for (int k = 0; k < 4; ++k) { rx[k] *= s; ry[k] *= s; }
+  constexpr qreal kO = 1.0 - 0.5522847498307936;
+  const qreal x0 = r.left(), y0 = r.top(), x1 = r.right(), y1 = r.bottom();
+  p.moveTo(x0 + rx[0], y0); p.lineTo(x1 - rx[1], y0);
+  if (rx[1] > 0.0) p.cubicTo(x1 - rx[1] * kO, y0, x1, y0 + ry[1] * kO, x1, y0 + ry[1]); else p.lineTo(x1, y0);
+  p.lineTo(x1, y1 - ry[2]);
+  if (rx[2] > 0.0) p.cubicTo(x1, y1 - ry[2] * kO, x1 - rx[2] * kO, y1, x1 - rx[2], y1); else p.lineTo(x1, y1);
+  p.lineTo(x0 + rx[3], y1);
+  if (rx[3] > 0.0) p.cubicTo(x0 + rx[3] * kO, y1, x0, y1 - ry[3] * kO, x0, y1 - ry[3]); else p.lineTo(x0, y1);
+  p.lineTo(x0, y0 + ry[0]);
+  if (rx[0] > 0.0) p.cubicTo(x0, y0 + ry[0] * kO, x0 + rx[0] * kO, y0, x0 + rx[0], y0); else p.lineTo(x0, y0);
+  p.closeSubpath();
+  return p;
+}
+
+QPainterPath inner_contour_path(const QRectF& box, const BoxVisual& v, const qreal w[4], qreal fallback_inset = -1.0) {
+  const qreal iw = box.width() - w[3] - w[1], ih = box.height() - w[0] - w[2];
+  if (!(iw > 0.0) || !(ih > 0.0)) return {};
+  const QRectF in(box.left() + w[3], box.top() + w[0], iw, ih);
+  const bool uni = w[0] == w[1] && w[1] == w[2] && w[2] == w[3];
+  if (v.has_border_shape()) {
+    if (!host::box_shape_offsets_exactly(v.border_shape_bytes)) return box_shape_path(box, v.border_shape_bytes, 0.0f);
+    if (uni) return box_shape_path(box, v.border_shape_bytes, static_cast<float>(w[0]));
+    float cr4[4] = {}; bool cont = false;
+    if (host::box_shape_rect_radii(v.border_shape_bytes, static_cast<float>(box.width()),
+                                   static_cast<float>(box.height()), cr4, cont)) {
+      qreal rx[4] = {std::max<qreal>(0.0, cr4[0] - w[3]), std::max<qreal>(0.0, cr4[1] - w[1]),
+                     std::max<qreal>(0.0, cr4[2] - w[1]), std::max<qreal>(0.0, cr4[3] - w[3])};
+      qreal ry[4] = {std::max<qreal>(0.0, cr4[0] - w[0]), std::max<qreal>(0.0, cr4[1] - w[0]),
+                     std::max<qreal>(0.0, cr4[2] - w[2]), std::max<qreal>(0.0, cr4[3] - w[2])};
+      return elliptical_rrect_path(in, rx, ry);
+    }
+    const qreal ins = fallback_inset >= 0.0 ? fallback_inset : std::max({w[0], w[1], w[2], w[3]});
+    return box_shape_path(box, v.border_shape_bytes, static_cast<float>(ins));
+  }
+  const qreal br = std::clamp<qreal>(v.radius, 0.0, 0.5 * std::min(box.width(), box.height()));
+  if (!(br > 0.0)) { QPainterPath p; p.addRect(in); return p; }
+  if (uni) return rounded_path(in, std::max<qreal>(0.0, br - w[0]), v.corner_curve);
+  qreal rx[4] = {std::max<qreal>(0.0, br - w[3]), std::max<qreal>(0.0, br - w[1]),
+                 std::max<qreal>(0.0, br - w[1]), std::max<qreal>(0.0, br - w[3])};
+  qreal ry[4] = {std::max<qreal>(0.0, br - w[0]), std::max<qreal>(0.0, br - w[0]),
+                 std::max<qreal>(0.0, br - w[2]), std::max<qreal>(0.0, br - w[2])};
+  return elliptical_rrect_path(in, rx, ry);
+}
+
+QPolygonF side_wedge_polygon(const QRectF& box, const qreal w[4], qreal cext, size_t side) {
+  const qreal x0 = box.left(), y0 = box.top(), rw = box.width(), rh = box.height(), x1 = box.right(), y1 = box.bottom();
+  const qreal sx = (w[3] + w[1] > rw && w[3] + w[1] > 0.0) ? rw / (w[3] + w[1]) : 1.0;
+  const qreal sy = (w[0] + w[2] > rh && w[0] + w[2] > 0.0) ? rh / (w[0] + w[2]) : 1.0;
+  auto cp = [&](qreal wx, qreal wy) -> QPointF {
+    const qreal dx = wx * sx, dy = wy * sy;
+    if (!(cext > 0.0)) return {dx, dy};
+    if (dx == 0.0 && dy == 0.0) return {0.0, 0.0};
+    if (dx == 0.0) return {0.0, std::min(std::max(dy, cext), rh)};
+    if (dy == 0.0) return {std::min(std::max(dx, cext), rw), 0.0};
+    const qreal sc = std::max(cext / std::max(dx, dy), 1.0);
+    return {std::min(dx * sc, rw * 0.5), std::min(dy * sc, rh * 0.5)};
+  };
+  const QPointF tl = cp(w[3], w[0]), tr = cp(w[1], w[0]), br = cp(w[1], w[2]), bl = cp(w[3], w[2]);
+  if (side == 0u) return QPolygonF({{x0, y0}, {x1, y0}, {x1 - tr.x(), y0 + tr.y()}, {x0 + tl.x(), y0 + tl.y()}});
+  if (side == 1u) return QPolygonF({{x1, y0}, {x1, y1}, {x1 - br.x(), y1 - br.y()}, {x1 - tr.x(), y0 + tr.y()}});
+  if (side == 2u) return QPolygonF({{x1, y1}, {x0, y1}, {x0 + bl.x(), y1 - bl.y()}, {x1 - br.x(), y1 - br.y()}});
+  return QPolygonF({{x0, y1}, {x0, y0}, {x0 + tl.x(), y0 + tl.y()}, {x0 + bl.x(), y1 - bl.y()}});
+}
+
+void paint_edge_stripe(QPainter& p, const QRectF& box, const BoxVisual& v) {
+  const auto& rb = v.resolved_borders;
+  if (!rb.has_visible_stripe() || !(box.width() > 0.0) || !(box.height() > 0.0)) return;
+  qreal bw[4];
+  for (size_t i = 0u; i < 4u; ++i) bw[i] = rb.side_present(i) ? std::max<qreal>(0.0, rb.sides[i].width) : 0.0;
+  const QRectF pad = box.adjusted(bw[3], bw[0], -bw[1], -bw[2]);
+  if (!(pad.width() > 0.0) || !(pad.height() > 0.0)) return;
+  const qreal sw = rb.stripe.width;
+  const bool curved = v.has_border_shape() || v.radius > 0.0;
+  const qreal b = curved ? 1.0 : 0.0;
+  QRectF sr;
+  if (rb.stripe.side == 0u) { const qreal t = std::min(sw, pad.height()); sr = QRectF(pad.left() - b, pad.top() - b, pad.width() + 2.0 * b, t + b + (sw >= pad.height() ? b : 0.0)); }
+  else if (rb.stripe.side == 1u) { const qreal t = std::min(sw, pad.width()), far = sw >= pad.width() ? b : 0.0; sr = QRectF(pad.right() - t - far, pad.top() - b, t + b + far, pad.height() + 2.0 * b); }
+  else if (rb.stripe.side == 2u) { const qreal t = std::min(sw, pad.height()), far = sw >= pad.height() ? b : 0.0; sr = QRectF(pad.left() - b, pad.bottom() - t - far, pad.width() + 2.0 * b, t + b + far); }
+  else { const qreal t = std::min(sw, pad.width()); sr = QRectF(pad.left() - b, pad.top() - b, t + b + (sw >= pad.width() ? b : 0.0), pad.height() + 2.0 * b); }
+  if (!(sr.width() > 0.0) || !(sr.height() > 0.0)) return;
+  const bool has_border = bw[0] > 0.0 || bw[1] > 0.0 || bw[2] > 0.0 || bw[3] > 0.0;
+  p.save(); p.setRenderHint(QPainter::Antialiasing, true);
+  if (curved) {
+    const QPainterPath clip = has_border
+        ? inner_contour_path(box, v, bw, static_cast<qreal>(rb.uniform_width()))
+        : box_outline_or_clip_path(box, v);
+    if (clip.isEmpty()) { p.restore(); return; }
+    p.setClipPath(clip, Qt::IntersectClip);
+    if (has_border && v.has_border_shape()) p.setClipRect(pad, Qt::IntersectClip);
+  }
+  p.fillRect(sr, qcolor(rb.stripe.color));
+  p.restore();
 }
 
 QPen make_styled_pen(const QColor& color, qreal width, uint8_t style, Qt::PenJoinStyle join = Qt::MiterJoin,
@@ -254,6 +359,7 @@ void paint_box_background(QPainter& p, const QRectF& box, const BoxVisual& v) {
       p.save(); p.setRenderHint(QPainter::Antialiasing, true); p.fillPath(shape, *brush); p.restore();
     }
   }
+  if (v.has_stripe()) paint_edge_stripe(p, box, v);
   if (v.has_inset_shadow()) paint_box_inset_shadows(p, box, v);
 }
 
@@ -292,45 +398,122 @@ void paint_box_border(QPainter& p, const QRectF& box, const BoxVisual& v) {
     }
     p.restore(); return;
   }
+  const auto& rb = v.resolved_borders;
   qreal ws[4];
-  for (int i = 0; i < 4; ++i) ws[i] = v.resolved_borders.sides[static_cast<size_t>(i)].visible() ? std::min<qreal>(v.resolved_borders.sides[static_cast<size_t>(i)].width, hm) : 0.0;
-  const qreal x0 = box.left(), y0 = box.top(), x1 = box.right(), y1 = box.bottom();
-  const qreal ix0 = x0 + ws[3], iy0 = y0 + ws[0], ix1 = x1 - ws[1], iy1 = y1 - ws[2];
-  const QPolygonF traps[4] = {
-      QPolygonF({{x0,y0},{x1,y0},{ix1,iy0},{ix0,iy0}}), QPolygonF({{x1,y0},{x1,y1},{ix1,iy1},{ix1,iy0}}),
-      QPolygonF({{x0,y1},{x1,y1},{ix1,iy1},{ix0,iy1}}), QPolygonF({{x0,y0},{ix0,iy0},{ix0,iy1},{x0,y1}}),
-  };
-  p.save(); p.setRenderHint(QPainter::Antialiasing, true);
-  if (v.has_border_shape()) {
-    const QPainterPath clip = box_shape_path(box, v.border_shape_bytes, 0.0f);
-    if (clip.isEmpty()) { p.restore(); return; }
-    p.setClipPath(clip, Qt::IntersectClip);
-  } else if (v.radius > 0.0) p.setClipPath(rounded_path(box, v.radius, v.corner_curve), Qt::IntersectClip);
-  for (int i = 0; i < 4; ++i) {
-    const auto& s = v.resolved_borders.sides[static_cast<size_t>(i)];
-    const qreal w = ws[i];
-    if (!s.visible() || !(w > 0.0)) continue;
+  for (size_t i = 0u; i < 4u; ++i) ws[i] = rb.side_present(i) ? std::max<qreal>(0.0, rb.sides[i].width) : 0.0;
+  const qreal x0 = box.left(), y0 = box.top(), x1 = box.right(), y1 = box.bottom(), rw = box.width(), rh = box.height();
+  const qreal fsx = (ws[3] + ws[1] > rw && ws[3] + ws[1] > 0.0) ? rw / (ws[3] + ws[1]) : 1.0;
+  const qreal fsy = (ws[0] + ws[2] > rh && ws[0] + ws[2] > 0.0) ? rh / (ws[0] + ws[2]) : 1.0;
+  const bool curved = v.has_border_shape() || v.radius > 0.0;
+  bool any_flat = false, any_other = false;
+  for (size_t i = 0u; i < 4u; ++i) {
+    if (!rb.sides[i].visible()) continue;
+    if (rb.is_flat_clipped_side(i)) any_flat = true; else any_other = true;
+  }
+  if (any_flat) {
+    p.save(); p.setRenderHint(QPainter::Antialiasing, true);
+    bool clip_ok = true;
+    if (curved) {
+      const QPainterPath outer = box_outline_or_clip_path(box, v);
+      if (outer.isEmpty()) clip_ok = false; else p.setClipPath(outer, Qt::IntersectClip);
+    }
+    if (clip_ok) {
+      const qreal b = curved ? 1.0 : 0.0;
+      for (size_t i = 0u; i < 4u; ++i) {
+        if (!rb.is_flat_clipped_side(i)) continue;
+        const qreal wt = ws[0] * fsy, wr = ws[1] * fsx, wb = ws[2] * fsy, wl = ws[3] * fsx;
+        const QRectF strip = i == 0u ? QRectF(x0 - b, y0 - b, rw + 2.0 * b, wt + b + (wt >= rh ? b : 0.0))
+                           : i == 1u ? QRectF(x1 - wr - (wr >= rw ? b : 0.0), y0 - b, wr + b + (wr >= rw ? b : 0.0), rh + 2.0 * b)
+                           : i == 2u ? QRectF(x0 - b, y1 - wb - (wb >= rh ? b : 0.0), rw + 2.0 * b, wb + b + (wb >= rh ? b : 0.0))
+                                     : QRectF(x0 - b, y0 - b, wl + b + (wl >= rw ? b : 0.0), rh + 2.0 * b);
+        p.fillRect(strip, qcolor(rb.sides[i].color));
+      }
+    }
+    p.restore();
+  }
+  if (!any_other) return;
+  const bool exact_off = !v.has_border_shape() || host::box_shape_offsets_exactly(v.border_shape_bytes);
+  const QPainterPath outer = curved ? box_outline_or_clip_path(box, v) : QPainterPath{};
+  if (curved && outer.isEmpty()) return;
+  float cr4[4] = {}; bool cr_cont = false;
+  const bool shape_is_rect = v.has_border_shape() && host::box_shape_rect_radii(
+      v.border_shape_bytes, static_cast<float>(rw), static_cast<float>(rh), cr4, cr_cont);
+  const bool uni_w = ws[0] == ws[1] && ws[1] == ws[2] && ws[2] == ws[3];
+  const bool per_side_inner = v.has_border_shape() && exact_off && !uni_w && !shape_is_rect;
+  const qreal cext = v.has_border_shape()
+      ? (shape_is_rect ? std::clamp<qreal>(std::max({cr4[0], cr4[1], cr4[2], cr4[3]}) * (cr_cont ? 1.53 : 1.0), 0.0, hm) : hm)
+      : (curved ? std::clamp<qreal>(v.radius * (v.corner_curve == NV_CORNER_CURVE_CONTINUOUS ? 1.53 : 1.0), 0.0, hm) : 0.0);
+  QPainterPath shared_ring;
+  if (curved && exact_off && !per_side_inner) {
+    const QPainterPath inner = inner_contour_path(box, v, ws);
+    shared_ring = inner.isEmpty() ? outer : outer.subtracted(inner);
+  }
+  bool solid_done[4] = {false, false, false, false};
+  for (size_t i = 0u; i < 4u; ++i) {
+    const auto& s = rb.sides[i];
+    if (!s.visible() || rb.is_flat_clipped_side(i) || solid_done[i]) continue;
     const QColor col = qcolor(s.color);
+    const bool solid_like = s.style == NV_BORDER_STYLE_SOLID ||
+                            (s.style == NV_BORDER_STYLE_DOUBLE && s.width < host::kBorderDoubleMinWidth);
+    p.save(); p.setRenderHint(QPainter::Antialiasing, true);
+    if (solid_like && (!curved || exact_off)) {
+      QPainterPath wedge; wedge.setFillRule(Qt::WindingFill);
+      for (size_t j = i; j < 4u; ++j) {
+        const auto& sj = rb.sides[j];
+        const bool sj_solid = sj.style == NV_BORDER_STYLE_SOLID ||
+                              (sj.style == NV_BORDER_STYLE_DOUBLE && sj.width < host::kBorderDoubleMinWidth);
+        if (!sj.visible() || rb.is_flat_clipped_side(j) || !sj_solid || sj.color != s.color) continue;
+        if (per_side_inner && sj.width != s.width) continue;
+        wedge.addPolygon(side_wedge_polygon(box, ws, curved ? cext : 0.0, j));
+        solid_done[j] = true;
+      }
+      if (!curved) { p.fillPath(wedge, col); p.restore(); continue; }
+      p.setClipPath(wedge, Qt::IntersectClip);
+      if (per_side_inner) {
+        const QPainterPath in_i = box_shape_path(box, v.border_shape_bytes, s.width);
+        p.fillPath(in_i.isEmpty() ? outer : outer.subtracted(in_i), col);
+      } else {
+        p.fillPath(shared_ring, col);
+      }
+      p.restore(); continue;
+    }
+    if (curved) { QPainterPath wp; wp.addPolygon(side_wedge_polygon(box, ws, cext, i)); p.setClipPath(wp, Qt::IntersectClip); }
+    auto stroke_curved = [&](qreal ins, qreal sw, uint8_t st, bool use_dash) {
+      if (v.has_border_shape()) {
+        stroke_box_shape_band(p, box, v.border_shape_bytes, static_cast<float>(ins), sw, col, st, use_dash && rb.has_dash, rb.dash);
+        return;
+      }
+      const qreal mid = ins + 0.5 * sw;
+      if (const QRectF r = box.adjusted(mid, mid, -mid, -mid); r.width() > 0.0 && r.height() > 0.0) {
+        const qreal rr = std::max<qreal>(0.0, v.radius - mid);
+        const float perim = use_dash ? host::rrect_perimeter(static_cast<float>(r.width()), static_cast<float>(r.height()), static_cast<float>(rr), v.corner_curve) : 0.0f;
+        p.setBrush(Qt::NoBrush);
+        p.setPen(make_styled_pen(col, sw, st, Qt::MiterJoin, sw, perim, use_dash && rb.has_dash, rb.dash));
+        p.drawPath(rounded_path(r, rr, v.corner_curve));
+      }
+    };
     auto line = [&](qreal o) {
-      if (i == 0) p.drawLine(QPointF(x0, y0 + o), QPointF(x1, y0 + o));
-      else if (i == 1) p.drawLine(QPointF(x1 - o, y0), QPointF(x1 - o, y1));
-      else if (i == 2) p.drawLine(QPointF(x0, y1 - o), QPointF(x1, y1 - o));
+      if (i == 0u) p.drawLine(QPointF(x0, y0 + o), QPointF(x1, y0 + o));
+      else if (i == 1u) p.drawLine(QPointF(x1 - o, y0), QPointF(x1 - o, y1));
+      else if (i == 2u) p.drawLine(QPointF(x0, y1 - o), QPointF(x1, y1 - o));
       else p.drawLine(QPointF(x0 + o, y0), QPointF(x0 + o, y1));
     };
-    if (s.style == NV_BORDER_STYLE_SOLID || (s.style == NV_BORDER_STYLE_DOUBLE && w < static_cast<qreal>(host::kBorderDoubleMinWidth))) {
-      p.setPen(Qt::NoPen); p.setBrush(col); p.drawPolygon(traps[i]);
+    if (solid_like) {
+      stroke_curved(0.0, s.width, NV_BORDER_STYLE_SOLID, false);
     } else if (s.style == NV_BORDER_STYLE_DOUBLE) {
-      const qreal b = w / 3.0;
-      p.setBrush(Qt::NoBrush); p.setPen(make_styled_pen(col, b, NV_BORDER_STYLE_SOLID));
-      line(b * 0.5); line(w - b * 0.5);
+      const qreal b = s.width / 3.0;
+      if (curved) { stroke_curved(0.0, b, NV_BORDER_STYLE_SOLID, false); stroke_curved(s.width - b, b, NV_BORDER_STYLE_SOLID, false); }
+      else { p.setBrush(Qt::NoBrush); p.setPen(make_styled_pen(col, b, NV_BORDER_STYLE_SOLID)); line(b * 0.5); line(s.width - b * 0.5); }
+    } else if (curved) {
+      stroke_curved(0.0, s.width, s.style, true);
     } else {
-      const float edge = static_cast<float>((i == 0 || i == 2) ? box.width() : box.height());
+      const float edge = static_cast<float>((i == 0u || i == 2u) ? rw : rh);
       p.setBrush(Qt::NoBrush);
-      p.setPen(make_styled_pen(col, w, s.style, Qt::MiterJoin, w, edge, v.resolved_borders.has_dash, v.resolved_borders.dash));
-      line(w * 0.5);
+      p.setPen(make_styled_pen(col, s.width, s.style, Qt::MiterJoin, s.width, edge, rb.has_dash, rb.dash));
+      line(s.width * 0.5);
     }
+    p.restore();
   }
-  p.restore();
 }
 
 QMarginsF outer_decoration_margins(const BoxVisual& v) noexcept {

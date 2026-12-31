@@ -22,6 +22,16 @@ bool append_box_shape_cairo(cairo_t* cr, std::span<const uint8_t> bytes, const g
   return ok && verbs > 0u;
 }
 
+bool append_squircle_cairo(cairo_t* cr, float x, float y, float w, float h, float radius) {
+  if (!(w > 0.0f) || !(h > 0.0f)) return false;
+  host::emit_continuous_rrect(x, y, w, h, std::max(0.0f, radius),
+      [&](float px, float py) { cairo_move_to(cr, px, py); },
+      [&](float px, float py) { cairo_line_to(cr, px, py); },
+      [&](float a, float b, float c, float d, float px, float py) { cairo_curve_to(cr, a, b, c, d, px, py); },
+      [&]() { cairo_close_path(cr); });
+  return true;
+}
+
 namespace {
 
 void apply_cairo_dash(cairo_t* cr, uint8_t style, float sw, float perim = 0.0f,
@@ -37,18 +47,6 @@ void apply_cairo_dash(cairo_t* cr, uint8_t style, float sw, float perim = 0.0f,
   }
 }
 
-#if NV_GTK_CHECK_VERSION(4, 10, 0) && !defined(NV_GTK_FORCE_PRE_4_10_SHAPE_SHADOWS)
-bool append_squircle_cairo(cairo_t* cr, float x, float y, float w, float h, float radius) {
-  if (!(w > 0.0f) || !(h > 0.0f)) return false;
-  host::emit_continuous_rrect(x, y, w, h, std::max(0.0f, radius),
-      [&](float px, float py) { cairo_move_to(cr, px, py); },
-      [&](float px, float py) { cairo_line_to(cr, px, py); },
-      [&](float a, float b, float c, float d, float px, float py) { cairo_curve_to(cr, a, b, c, d, px, py); },
-      [&]() { cairo_close_path(cr); });
-  return true;
-}
-#endif
-
 void append_rrect_cairo(cairo_t* cr, float x, float y, float w, float h, float r) {
   const double rr = std::clamp<double>(r, 0.0, 0.5 * std::min(w, h));
   if (!(rr > 0.0)) { cairo_rectangle(cr, x, y, w, h); return; }
@@ -61,39 +59,238 @@ void append_rrect_cairo(cairo_t* cr, float x, float y, float w, float h, float r
   cairo_close_path(cr);
 }
 
-void draw_per_side_cairo(cairo_t* cr, const graphene_rect_t& box, const host::ResolvedBoxBorders& rb) {
-  const double x0 = box.origin.x, y0 = box.origin.y, x1 = x0 + box.size.width, y1 = y0 + box.size.height;
-  const float hm = 0.5f * std::min(box.size.width, box.size.height);
+void append_elliptical_rrect_cairo(cairo_t* cr, double x, double y, double w, double h, double rx[4], double ry[4]) {
+  if (!(w > 0.0) || !(h > 0.0)) return;
+  for (int k = 0; k < 4; ++k) if (!(rx[k] > 0.0 && ry[k] > 0.0)) rx[k] = ry[k] = 0.0;
+  double s = 1.0;
+  auto fit = [&](double span, double a, double b) { if (a + b > span && a + b > 0.0) s = std::min(s, span / (a + b)); };
+  fit(w, rx[0], rx[1]); fit(w, rx[3], rx[2]); fit(h, ry[0], ry[3]); fit(h, ry[1], ry[2]);
+  if (s < 1.0) for (int k = 0; k < 4; ++k) { rx[k] *= s; ry[k] *= s; }
+  constexpr double kO = 1.0 - 0.5522847498307936;
+  const double x1 = x + w, y1 = y + h;
+  cairo_new_sub_path(cr);
+  cairo_move_to(cr, x + rx[0], y); cairo_line_to(cr, x1 - rx[1], y);
+  if (rx[1] > 0.0) cairo_curve_to(cr, x1 - rx[1] * kO, y, x1, y + ry[1] * kO, x1, y + ry[1]); else cairo_line_to(cr, x1, y);
+  cairo_line_to(cr, x1, y1 - ry[2]);
+  if (rx[2] > 0.0) cairo_curve_to(cr, x1, y1 - ry[2] * kO, x1 - rx[2] * kO, y1, x1 - rx[2], y1); else cairo_line_to(cr, x1, y1);
+  cairo_line_to(cr, x + rx[3], y1);
+  if (rx[3] > 0.0) cairo_curve_to(cr, x + rx[3] * kO, y1, x, y1 - ry[3] * kO, x, y1 - ry[3]); else cairo_line_to(cr, x, y1);
+  cairo_line_to(cr, x, y + ry[0]);
+  if (rx[0] > 0.0) cairo_curve_to(cr, x, y + ry[0] * kO, x + rx[0] * kO, y, x + rx[0], y); else cairo_line_to(cr, x, y);
+  cairo_close_path(cr);
+}
+
+bool append_outer_contour_cairo(cairo_t* cr, const GtkNodeView& v, const graphene_rect_t& box, bool use_squircle) {
+  if (host::box_shape_active(v.border_shape_bytes)) return append_box_shape_cairo(cr, v.border_shape_bytes, box, 0.0f);
+  if (use_squircle && v.border_radius > 0.0f) return append_squircle_cairo(cr, box.origin.x, box.origin.y, box.size.width, box.size.height, v.border_radius);
+  append_rrect_cairo(cr, box.origin.x, box.origin.y, box.size.width, box.size.height, v.border_radius);
+  return true;
+}
+
+bool append_inner_contour_cairo(cairo_t* cr, const GtkNodeView& v, const graphene_rect_t& box,
+                                const float w[4], bool use_squircle, float fallback_inset = -1.0f) {
+  const float fw = box.size.width, fh = box.size.height, iw = fw - w[3] - w[1], ih = fh - w[0] - w[2];
+  if (!(iw > 0.0f) || !(ih > 0.0f)) return false;
+  const float ix = box.origin.x + w[3], iy = box.origin.y + w[0];
+  const bool uni = w[0] == w[1] && w[1] == w[2] && w[2] == w[3];
+  if (host::box_shape_active(v.border_shape_bytes)) {
+    if (!host::box_shape_offsets_exactly(v.border_shape_bytes)) return append_box_shape_cairo(cr, v.border_shape_bytes, box, 0.0f);
+    if (uni) return append_box_shape_cairo(cr, v.border_shape_bytes, box, w[0]);
+    float cr4[4] = {}; bool cont = false;
+    if (host::box_shape_rect_radii(v.border_shape_bytes, fw, fh, cr4, cont)) {
+      double rx[4] = {std::max(0.0, double(cr4[0]) - w[3]), std::max(0.0, double(cr4[1]) - w[1]),
+                      std::max(0.0, double(cr4[2]) - w[1]), std::max(0.0, double(cr4[3]) - w[3])};
+      double ry[4] = {std::max(0.0, double(cr4[0]) - w[0]), std::max(0.0, double(cr4[1]) - w[0]),
+                      std::max(0.0, double(cr4[2]) - w[2]), std::max(0.0, double(cr4[3]) - w[2])};
+      append_elliptical_rrect_cairo(cr, ix, iy, iw, ih, rx, ry);
+      return true;
+    }
+    const float ins = fallback_inset >= 0.0f ? fallback_inset : std::max({w[0], w[1], w[2], w[3]});
+    return append_box_shape_cairo(cr, v.border_shape_bytes, box, ins);
+  }
+  const float br = std::clamp(std::isfinite(v.border_radius) ? v.border_radius : 0.0f, 0.0f, 0.5f * std::min(fw, fh));
+  if (!(br > 0.0f)) { cairo_rectangle(cr, ix, iy, iw, ih); return true; }
+  if (uni) {
+    const float ir = std::max(0.0f, br - w[0]);
+    if (use_squircle && ir > 0.0f) return append_squircle_cairo(cr, ix, iy, iw, ih, ir);
+    append_rrect_cairo(cr, ix, iy, iw, ih, ir);
+    return true;
+  }
+  double rx[4] = {std::max(0.0, double(br) - w[3]), std::max(0.0, double(br) - w[1]),
+                  std::max(0.0, double(br) - w[1]), std::max(0.0, double(br) - w[3])};
+  double ry[4] = {std::max(0.0, double(br) - w[0]), std::max(0.0, double(br) - w[0]),
+                  std::max(0.0, double(br) - w[2]), std::max(0.0, double(br) - w[2])};
+  append_elliptical_rrect_cairo(cr, ix, iy, iw, ih, rx, ry);
+  return true;
+}
+
+void append_side_wedge_cairo(cairo_t* cr, const graphene_rect_t& box, const float w[4], double cext, size_t side) {
+  const double x0 = box.origin.x, y0 = box.origin.y, rw = box.size.width, rh = box.size.height, x1 = x0 + rw, y1 = y0 + rh;
+  const double sx = (w[3] + w[1] > rw && w[3] + w[1] > 0.0) ? rw / (w[3] + w[1]) : 1.0;
+  const double sy = (w[0] + w[2] > rh && w[0] + w[2] > 0.0) ? rh / (w[0] + w[2]) : 1.0;
+  auto cp = [&](double wx, double wy) -> std::pair<double, double> {
+    const double dx = wx * sx, dy = wy * sy;
+    if (!(cext > 0.0)) return {dx, dy};
+    if (dx == 0.0 && dy == 0.0) return {0.0, 0.0};
+    if (dx == 0.0) return {0.0, std::min(std::max(dy, cext), rh)};
+    if (dy == 0.0) return {std::min(std::max(dx, cext), rw), 0.0};
+    const double sc = std::max(cext / std::max(dx, dy), 1.0);
+    return {std::min(dx * sc, rw * 0.5), std::min(dy * sc, rh * 0.5)};
+  };
+  const auto [tlx, tly] = cp(w[3], w[0]); const auto [trx, try_] = cp(w[1], w[0]);
+  const auto [brx, bry] = cp(w[1], w[2]); const auto [blx, bly] = cp(w[3], w[2]);
+  double p[4][2];
+  if (side == 0u) { p[0][0]=x0; p[0][1]=y0; p[1][0]=x1; p[1][1]=y0; p[2][0]=x1-trx; p[2][1]=y0+try_; p[3][0]=x0+tlx; p[3][1]=y0+tly; }
+  else if (side == 1u) { p[0][0]=x1; p[0][1]=y0; p[1][0]=x1; p[1][1]=y1; p[2][0]=x1-brx; p[2][1]=y1-bry; p[3][0]=x1-trx; p[3][1]=y0+try_; }
+  else if (side == 2u) { p[0][0]=x1; p[0][1]=y1; p[1][0]=x0; p[1][1]=y1; p[2][0]=x0+blx; p[2][1]=y1-bly; p[3][0]=x1-brx; p[3][1]=y1-bry; }
+  else { p[0][0]=x0; p[0][1]=y1; p[1][0]=x0; p[1][1]=y0; p[2][0]=x0+tlx; p[2][1]=y0+tly; p[3][0]=x0+blx; p[3][1]=y1-bly; }
+  cairo_move_to(cr, p[0][0], p[0][1]);
+  for (int k = 1; k < 4; ++k) cairo_line_to(cr, p[k][0], p[k][1]);
+  cairo_close_path(cr);
+}
+
+void draw_per_side_cairo(cairo_t* cr, const GtkNodeView& v, const graphene_rect_t& box, bool use_squircle) {
+  const auto& rb = v.resolved_borders;
+  const float fw = box.size.width, fh = box.size.height;
+  if (!(fw > 0.0f) || !(fh > 0.0f)) return;
+  const double x0 = box.origin.x, y0 = box.origin.y, x1 = x0 + fw, y1 = y0 + fh;
   float ws[4];
-  for (int i = 0; i < 4; ++i) ws[i] = rb.sides[static_cast<size_t>(i)].visible() ? std::min(rb.sides[static_cast<size_t>(i)].width, hm) : 0.0f;
-  const double ix0 = x0 + ws[3], iy0 = y0 + ws[0], ix1 = x1 - ws[1], iy1 = y1 - ws[2];
-  const double q[4][4][2] = {{{x0,y0},{x1,y0},{ix1,iy0},{ix0,iy0}}, {{x1,y0},{x1,y1},{ix1,iy1},{ix1,iy0}},
-                             {{x0,y1},{x1,y1},{ix1,iy1},{ix0,iy1}}, {{x0,y0},{ix0,iy0},{ix0,iy1},{x0,y1}}};
-  for (int i = 0; i < 4; ++i) {
-    const auto& s = rb.sides[static_cast<size_t>(i)];
-    const float w = ws[i];
-    if (!s.visible() || !(w > 0.0f)) continue;
+  for (size_t i = 0u; i < 4u; ++i) ws[i] = rb.side_present(i) ? std::max(0.0f, rb.sides[i].width) : 0.0f;
+  const float fsx = (ws[3] + ws[1] > fw && ws[3] + ws[1] > 0.0f) ? fw / (ws[3] + ws[1]) : 1.0f;
+  const float fsy = (ws[0] + ws[2] > fh && ws[0] + ws[2] > 0.0f) ? fh / (ws[0] + ws[2]) : 1.0f;
+  const bool has_shape = host::box_shape_active(v.border_shape_bytes);
+  const bool curved = has_shape || (std::isfinite(v.border_radius) && v.border_radius > 0.0f);
+
+  bool any_flat = false, any_other = false;
+  for (size_t i = 0u; i < 4u; ++i) {
+    if (!rb.sides[i].visible()) continue;
+    if (rb.is_flat_clipped_side(i)) any_flat = true; else any_other = true;
+  }
+  if (any_flat) {
+    cairo_save(cr);
+    if (curved) {
+      cairo_set_fill_rule(cr, has_shape && !host::box_shape_is_nonzero(v.border_shape_bytes) ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+      if (!append_outer_contour_cairo(cr, v, box, use_squircle)) { cairo_restore(cr); goto curved_pass; }
+      cairo_clip(cr);
+    }
+    for (size_t i = 0u; i < 4u; ++i) {
+      if (!rb.is_flat_clipped_side(i)) continue;
+      set_cairo_rgba(cr, rb.sides[i].color);
+      const double b = curved ? 1.0 : 0.0;
+      const double wt = ws[0] * fsy, wr = ws[1] * fsx, wb = ws[2] * fsy, wl = ws[3] * fsx;
+      if (i == 0u) cairo_rectangle(cr, x0 - b, y0 - b, fw + 2.0 * b, wt + b + (wt >= fh ? b : 0.0));
+      else if (i == 1u) { const double far = wr >= fw ? b : 0.0; cairo_rectangle(cr, x1 - wr - far, y0 - b, wr + b + far, fh + 2.0 * b); }
+      else if (i == 2u) { const double far = wb >= fh ? b : 0.0; cairo_rectangle(cr, x0 - b, y1 - wb - far, fw + 2.0 * b, wb + b + far); }
+      else cairo_rectangle(cr, x0 - b, y0 - b, wl + b + (wl >= fw ? b : 0.0), fh + 2.0 * b);
+      cairo_fill(cr);
+    }
+    cairo_restore(cr);
+  }
+curved_pass:
+  if (!any_other) return;
+  float cr4[4] = {}; bool cr_cont = false;
+  const bool shape_is_rect = has_shape && host::box_shape_rect_radii(v.border_shape_bytes, fw, fh, cr4, cr_cont);
+  const bool uni_w = ws[0] == ws[1] && ws[1] == ws[2] && ws[2] == ws[3];
+  const bool exact_off = !has_shape || host::box_shape_offsets_exactly(v.border_shape_bytes);
+  const bool per_side_inner = has_shape && exact_off && !uni_w && !shape_is_rect;
+  const double half_min = 0.5 * std::min<double>(fw, fh);
+  const double cext = has_shape
+      ? (shape_is_rect ? std::clamp<double>(std::max({cr4[0], cr4[1], cr4[2], cr4[3]}) * (cr_cont ? 1.53 : 1.0), 0.0, half_min) : half_min)
+      : (curved ? std::clamp<double>(v.border_radius * (use_squircle ? 1.53 : 1.0), 0.0, half_min) : 0.0);
+  const float iw = fw - ws[3] - ws[1], ih = fh - ws[0] - ws[2];
+  const float br_c = std::clamp(std::isfinite(v.border_radius) ? v.border_radius : 0.0f, 0.0f, 0.5f * std::min(fw, fh));
+  const bool protrudes = !per_side_inner && !uni_w && iw > 0.0f && ih > 0.0f && (has_shape
+      ? (shape_is_rect && (cr_cont || std::max(0.0f, cr4[0] - ws[3]) + std::max(0.0f, cr4[1] - ws[1]) > iw ||
+                           std::max(0.0f, cr4[3] - ws[3]) + std::max(0.0f, cr4[2] - ws[1]) > iw ||
+                           std::max(0.0f, cr4[0] - ws[0]) + std::max(0.0f, cr4[3] - ws[2]) > ih ||
+                           std::max(0.0f, cr4[1] - ws[0]) + std::max(0.0f, cr4[2] - ws[2]) > ih))
+      : (use_squircle || std::max(0.0f, br_c - ws[3]) + std::max(0.0f, br_c - ws[1]) > iw ||
+         std::max(0.0f, br_c - ws[0]) + std::max(0.0f, br_c - ws[2]) > ih));
+  bool solid_done[4] = {false, false, false, false};
+  for (size_t i = 0u; i < 4u; ++i) {
+    const auto& s = rb.sides[i];
+    if (!s.visible() || rb.is_flat_clipped_side(i) || solid_done[i]) continue;
+    const bool solid_like = s.style == NV_BORDER_STYLE_SOLID || (s.style == NV_BORDER_STYLE_DOUBLE && s.width < host::kBorderDoubleMinWidth);
+    cairo_save(cr);
     set_cairo_rgba(cr, s.color);
-    auto stroke_side = [&](double o) {
-      if (i == 0) { cairo_move_to(cr, x0, y0 + o); cairo_line_to(cr, x1, y0 + o); }
-      else if (i == 1) { cairo_move_to(cr, x1 - o, y0); cairo_line_to(cr, x1 - o, y1); }
-      else if (i == 2) { cairo_move_to(cr, x0, y1 - o); cairo_line_to(cr, x1, y1 - o); }
+    if (solid_like && (!curved || exact_off)) {
+      cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
+      for (size_t j = i; j < 4u; ++j) {
+        const auto& sj = rb.sides[j];
+        const bool sj_solid = sj.style == NV_BORDER_STYLE_SOLID || (sj.style == NV_BORDER_STYLE_DOUBLE && sj.width < host::kBorderDoubleMinWidth);
+        if (!sj.visible() || rb.is_flat_clipped_side(j) || !sj_solid || sj.color != s.color) continue;
+        if (per_side_inner && sj.width != s.width) continue;
+        append_side_wedge_cairo(cr, box, ws, curved ? cext : 0.0, j);
+        solid_done[j] = true;
+      }
+      if (!curved) { cairo_fill(cr); cairo_restore(cr); continue; }
+      cairo_clip(cr);
+      if (protrudes) {
+        cairo_set_fill_rule(cr, has_shape && !host::box_shape_is_nonzero(v.border_shape_bytes) ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+        if (append_outer_contour_cairo(cr, v, box, use_squircle)) {
+          cairo_clip(cr);
+          cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+          cairo_rectangle(cr, x0 - 1.0, y0 - 1.0, fw + 2.0, fh + 2.0);
+          (void)append_inner_contour_cairo(cr, v, box, ws, use_squircle);
+          cairo_fill(cr);
+        }
+      } else {
+        cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+        if (append_outer_contour_cairo(cr, v, box, use_squircle)) {
+          if (per_side_inner) (void)append_box_shape_cairo(cr, v.border_shape_bytes, box, s.width);
+          else (void)append_inner_contour_cairo(cr, v, box, ws, use_squircle);
+          cairo_fill(cr);
+        }
+      }
+      cairo_restore(cr); continue;
+    }
+    if (curved) { append_side_wedge_cairo(cr, box, ws, cext, i); cairo_clip(cr); }
+    auto stroke_contour = [&](float ins, float sw, uint8_t st, bool use_dash) {
+      if (has_shape) {
+        const bool mid = exact_off && (st == NV_BORDER_STYLE_DASHED || st == NV_BORDER_STYLE_DOTTED);
+        const float off = mid ? ins + 0.5f * sw : ins;
+        if (!append_box_shape_cairo(cr, v.border_shape_bytes, box, off)) return;
+        const float perim = use_dash ? host::box_shape_perimeter(v.border_shape_bytes, box.origin.x, box.origin.y, fw, fh, off) : 0.0f;
+        if (!mid) cairo_clip_preserve(cr);
+        cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+        cairo_set_line_width(cr, mid ? double(sw) : 2.0 * double(sw));
+        apply_cairo_dash(cr, st, sw, perim, use_dash && rb.has_dash, rb.dash);
+        cairo_stroke(cr); return;
+      }
+      const float mid = ins + 0.5f * sw, rw = fw - 2.0f * mid, rh = fh - 2.0f * mid;
+      if (!(rw > 0.0f) || !(rh > 0.0f)) return;
+      const float rr = std::max(0.0f, v.border_radius - mid);
+      if (use_squircle && rr > 0.0f) (void)append_squircle_cairo(cr, box.origin.x + mid, box.origin.y + mid, rw, rh, rr);
+      else append_rrect_cairo(cr, box.origin.x + mid, box.origin.y + mid, rw, rh, rr);
+      cairo_set_line_width(cr, double(sw));
+      const float perim = use_dash ? host::rrect_perimeter(rw, rh, rr, use_squircle ? NV_CORNER_CURVE_CONTINUOUS : NV_CORNER_CURVE_CIRCULAR) : 0.0f;
+      apply_cairo_dash(cr, st, sw, perim, use_dash && rb.has_dash, rb.dash);
+      cairo_stroke(cr);
+    };
+    auto stroke_straight = [&](double o) {
+      if (i == 0u) { cairo_move_to(cr, x0, y0 + o); cairo_line_to(cr, x1, y0 + o); }
+      else if (i == 1u) { cairo_move_to(cr, x1 - o, y0); cairo_line_to(cr, x1 - o, y1); }
+      else if (i == 2u) { cairo_move_to(cr, x0, y1 - o); cairo_line_to(cr, x1, y1 - o); }
       else { cairo_move_to(cr, x0 + o, y0); cairo_line_to(cr, x0 + o, y1); }
       cairo_stroke(cr);
     };
-    if (s.style == NV_BORDER_STYLE_SOLID || (s.style == NV_BORDER_STYLE_DOUBLE && w < host::kBorderDoubleMinWidth)) {
-      cairo_new_path(cr); cairo_move_to(cr, q[i][0][0], q[i][0][1]);
-      for (int k = 1; k < 4; ++k) cairo_line_to(cr, q[i][k][0], q[i][k][1]);
-      cairo_close_path(cr); cairo_fill(cr);
+    if (solid_like) {
+      stroke_contour(0.0f, s.width, NV_BORDER_STYLE_SOLID, false);
     } else if (s.style == NV_BORDER_STYLE_DOUBLE) {
-      const double b = static_cast<double>(w) / 3.0;
-      cairo_set_dash(cr, nullptr, 0, 0.0); cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT); cairo_set_line_width(cr, b);
-      for (const double o : {b * 0.5, static_cast<double>(w) - b * 0.5}) stroke_side(o);
+      const float b = s.width / 3.0f;
+      if (curved) { stroke_contour(0.0f, b, NV_BORDER_STYLE_SOLID, false); stroke_contour(s.width - b, b, NV_BORDER_STYLE_SOLID, false); }
+      else {
+        cairo_set_dash(cr, nullptr, 0, 0.0); cairo_set_line_cap(cr, CAIRO_LINE_CAP_BUTT); cairo_set_line_width(cr, double(b));
+        stroke_straight(double(b) * 0.5); stroke_straight(double(s.width) - double(b) * 0.5);
+      }
+    } else if (curved) {
+      stroke_contour(0.0f, s.width, s.style, true);
     } else {
-      cairo_set_line_width(cr, static_cast<double>(w));
-      apply_cairo_dash(cr, s.style, w, (i == 0 || i == 2) ? box.size.width : box.size.height, rb.has_dash, rb.dash);
-      stroke_side(0.5 * static_cast<double>(w));
+      cairo_set_line_width(cr, double(s.width));
+      apply_cairo_dash(cr, s.style, s.width, (i == 0u || i == 2u) ? fw : fh, rb.has_dash, rb.dash);
+      stroke_straight(0.5 * double(s.width));
     }
+    cairo_restore(cr);
   }
 }
 
@@ -151,245 +348,7 @@ void stroke_squircle_band(GtkSnapshot* snapshot, float ox, float oy, float fw, f
 }
 #endif
 
-void box_blur_1d(const uint8_t* src, int s_st, int s_sp, uint8_t* dst, int d_st, int d_sp,
-                 int n, int count, int r, bool clamp, bool inv) noexcept {
-  const int denom = 2 * r + 1;
-  for (int row = 0; row < count; ++row) {
-    const uint8_t* s = src + static_cast<size_t>(row) * static_cast<size_t>(s_st);
-    uint8_t* d = dst + static_cast<size_t>(row) * static_cast<size_t>(d_st);
-    auto at = [&](int i) noexcept -> int { return i < 0 ? (clamp ? s[0] : 0) : (i >= n ? (clamp ? s[(n - 1) * s_sp] : 0) : s[i * s_sp]); };
-    int sum = 0;
-    for (int k = -r; k <= r; ++k) sum += at(k);
-    for (int i = 0; i < n; ++i) {
-      const int v = (sum + denom / 2) / denom;
-      d[i * d_sp] = static_cast<uint8_t>(inv ? (255 - v) : v);
-      sum += at(i + r + 1) - at(i - r);
-    }
-  }
-}
-
-bool box_shape_bounds(std::span<const uint8_t> bytes, const graphene_rect_t& box, float inset_px, graphene_rect_t& out) {
-  float x0 = INFINITY, y0 = INFINITY, x1 = -INFINITY, y1 = -INFINITY;
-  auto pt = [&](float x, float y) noexcept {
-    x0 = std::min(x0, x); y0 = std::min(y0, y);
-    x1 = std::max(x1, x); y1 = std::max(y1, y);
-  };
-  const bool ok = host::resolve_box_shape(
-      bytes, box.origin.x, box.origin.y, box.size.width, box.size.height, inset_px,
-      [&](uint8_t verb, const float* c) {
-        if (verb == NV_PATH_VERB_MOVE_TO || verb == NV_PATH_VERB_LINE_TO) pt(c[0], c[1]);
-        else if (verb == NV_PATH_VERB_CUBIC_TO) { pt(c[0], c[1]); pt(c[2], c[3]); pt(c[4], c[5]); }
-      });
-  if (!ok || !(x1 > x0) || !(y1 > y0)) return false;
-  out = GRAPHENE_RECT_INIT(x0, y0, x1 - x0, y1 - y0);
-  return true;
-}
-
-void blur_a8_box3(cairo_surface_t* surf, double sigma, bool inv_clamp) {
-  cairo_surface_flush(surf);
-  const int w = cairo_image_surface_get_width(surf), h = cairo_image_surface_get_height(surf), st = cairo_image_surface_get_stride(surf);
-  uint8_t* data = cairo_image_surface_get_data(surf);
-  if (data == nullptr || w <= 0 || h <= 0) return;
-  if (!(sigma >= 0.25)) {
-    if (inv_clamp) {
-      for (int y = 0; y < h; ++y) for (int x = 0; x < w; ++x) data[static_cast<size_t>(y) * static_cast<size_t>(st) + static_cast<size_t>(x)] ^= 0xFFu;
-      cairo_surface_mark_dirty(surf);
-    }
-    return;
-  }
-  int wl = static_cast<int>(std::floor(std::sqrt(4.0 * sigma * sigma + 1.0)));
-  wl = std::max(1, (wl & 1) == 0 ? wl - 1 : wl);
-  const int wu = wl + 2;
-  const int m = std::clamp(static_cast<int>(std::lround((3.0 * (wu * wu - 1) - 12.0 * sigma * sigma) / (4.0 * wl + 4.0))), 0, 3);
-  thread_local std::vector<uint8_t> tmp;
-  tmp.resize(static_cast<size_t>(w) * static_cast<size_t>(h));
-  for (int pass = 0; pass < 3; ++pass) {
-    const int r = ((pass < m ? wl : wu) - 1) / 2;
-    box_blur_1d(data, st, 1, tmp.data(), w, 1, w, h, r, inv_clamp, false);
-    box_blur_1d(tmp.data(), 1, w, data, 1, st, h, w, r, inv_clamp, pass == 2 && inv_clamp);
-  }
-  cairo_surface_mark_dirty(surf);
-}
-
 }  // namespace
-
-void paint_box_shape_shadows_cairo(GtkSnapshot* snapshot, std::span<const uint8_t> shape_bytes,
-                                   std::span<const host::BoxShadow> shadows, const graphene_rect_t& box,
-                                   float bw, bool inset) {
-  const float ox = box.origin.x, oy = box.origin.y, fw = box.size.width, fh = box.size.height;
-  if (shape_bytes.empty() || shadows.empty() || !(fw > 0.0f) || !(fh > 0.0f)) return;
-  for (auto it = shadows.rbegin(); it != shadows.rend(); ++it) {
-    const host::BoxShadow& s = *it;
-    if (s.inset != inset || (s.color >> 24u) == 0u || !std::isfinite(s.offset_x) || !std::isfinite(s.offset_y) ||
-        !std::isfinite(s.blur_radius) || !std::isfinite(s.spread_radius)) continue;
-    const float blur = std::max(0.0f, s.blur_radius), sigma = blur * host::kBoxShadowSigmaPerBlur;
-    const float pad = std::ceil(blur * host::kBoxShadowExtentPerBlur) + 2.0f;
-    const graphene_rect_t shifted = GRAPHENE_RECT_INIT(ox + s.offset_x, oy + s.offset_y, fw, fh);
-    const float cast_inset = inset ? bw + s.spread_radius : -s.spread_radius;
-    graphene_rect_t buf{};
-    if (inset) {
-      buf = GRAPHENE_RECT_INIT(ox - pad, oy - pad, fw + 2.0f * pad, fh + 2.0f * pad);
-    } else {
-      graphene_rect_t cb{};
-      if (!box_shape_bounds(shape_bytes, shifted, cast_inset, cb)) continue;
-      buf = GRAPHENE_RECT_INIT(cb.origin.x - pad, cb.origin.y - pad, cb.size.width + 2.0f * pad, cb.size.height + 2.0f * pad);
-    }
-    const graphene_rect_t area = inset ? box : buf;
-    cairo_surface_t* surf = nullptr;
-    double scale = 1.0;
-    bool has_cast = true;
-    if (sigma > 0.0f) {
-      scale = std::min({2.0, 12.0 / static_cast<double>(sigma), 2048.0 / std::max<double>({1.0, buf.size.width, buf.size.height})});
-      if (!std::isfinite(scale) || !(scale > 0.0)) continue;
-      surf = cairo_image_surface_create(CAIRO_FORMAT_A8, std::max(1, static_cast<int>(std::ceil(buf.size.width * scale))),
-                                        std::max(1, static_cast<int>(std::ceil(buf.size.height * scale))));
-      if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) { cairo_surface_destroy(surf); continue; }
-      cairo_t* mcr = cairo_create(surf);
-      cairo_scale(mcr, scale, scale); cairo_translate(mcr, -static_cast<double>(buf.origin.x), -static_cast<double>(buf.origin.y));
-      cairo_set_fill_rule(mcr, host::box_shape_is_nonzero(shape_bytes) ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
-      has_cast = append_box_shape_cairo(mcr, shape_bytes, shifted, cast_inset);
-      if (has_cast) { cairo_set_source_rgba(mcr, 0.0, 0.0, 0.0, 1.0); cairo_fill(mcr); }
-      cairo_destroy(mcr);
-      if (!inset && !has_cast) { cairo_surface_destroy(surf); continue; }
-      if (has_cast) blur_a8_box3(surf, static_cast<double>(sigma) * scale, inset);
-    }
-    const bool nonzero = host::box_shape_is_nonzero(shape_bytes);
-    auto mask_surf = [&](cairo_t* target) {
-      cairo_pattern_t* pat = cairo_pattern_create_for_surface(surf);
-      cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
-      cairo_pattern_set_extend(pat, inset ? CAIRO_EXTEND_PAD : CAIRO_EXTEND_NONE);
-      cairo_matrix_t m; cairo_matrix_init_scale(&m, scale, scale);
-      cairo_matrix_translate(&m, -static_cast<double>(buf.origin.x), -static_cast<double>(buf.origin.y));
-      cairo_pattern_set_matrix(pat, &m); cairo_mask(target, pat); cairo_pattern_destroy(pat);
-    };
-    cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &area);
-    cairo_save(cr);
-    if (nonzero) {
-      cairo_set_fill_rule(cr, CAIRO_FILL_RULE_WINDING);
-      if (inset) {
-        if (append_box_shape_cairo(cr, shape_bytes, box, bw)) {
-          cairo_clip(cr);
-          if (surf == nullptr) {
-            cairo_push_group(cr); set_cairo_rgba(cr, s.color); cairo_paint(cr);
-            cairo_new_path(cr);
-            if (append_box_shape_cairo(cr, shape_bytes, shifted, cast_inset)) {
-              cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-              cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0); cairo_fill(cr);
-            }
-            cairo_pop_group_to_source(cr); cairo_paint(cr);
-          } else {
-            set_cairo_rgba(cr, s.color);
-            if (!has_cast) cairo_paint(cr); else mask_surf(cr);
-          }
-        }
-      } else {
-        cairo_push_group(cr); set_cairo_rgba(cr, s.color);
-        if (surf == nullptr) { if (append_box_shape_cairo(cr, shape_bytes, shifted, cast_inset)) cairo_fill(cr); }
-        else { mask_surf(cr); }
-        cairo_new_path(cr);
-        if (append_box_shape_cairo(cr, shape_bytes, box, 0.0f)) {
-          cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-          cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0); cairo_fill(cr);
-        }
-        cairo_pop_group_to_source(cr); cairo_paint(cr);
-      }
-    } else {
-      cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
-      if (!inset) cairo_rectangle(cr, area.origin.x, area.origin.y, area.size.width, area.size.height);
-      if (append_box_shape_cairo(cr, shape_bytes, box, inset ? bw : 0.0f)) {
-        cairo_clip(cr); set_cairo_rgba(cr, s.color);
-        if (surf == nullptr) {
-          cairo_new_path(cr);
-          if (inset) cairo_rectangle(cr, area.origin.x, area.origin.y, area.size.width, area.size.height);
-          if (append_box_shape_cairo(cr, shape_bytes, shifted, cast_inset) || inset) cairo_fill(cr);
-        } else if (inset && !has_cast) { cairo_paint(cr); }
-        else { mask_surf(cr); }
-      }
-    }
-    cairo_restore(cr); cairo_destroy(cr);
-    if (surf != nullptr) cairo_surface_destroy(surf);
-  }
-}
-
-void paint_box_shape_shadows(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& box, float bw, bool inset) {
-  const bool use_shape = host::box_shape_active(v.border_shape_bytes);
-#if NV_GTK_CHECK_VERSION(4, 10, 0) && !defined(NV_GTK_FORCE_PRE_4_10_SHAPE_SHADOWS)
-  const float ox = box.origin.x, oy = box.origin.y, fw = box.size.width, fh = box.size.height;
-  const float pw = fw - 2.0f * bw, ph = fh - 2.0f * bw, pr = std::max(0.0f, v.border_radius - bw);
-  if (!use_shape && inset && (!(pw > 0.0f) || !(ph > 0.0f))) return;
-  const bool nonzero = use_shape && host::box_shape_is_nonzero(v.border_shape_bytes);
-  const cairo_fill_rule_t fill_rule = nonzero ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD;
-  for (auto it = v.box_shadows.rbegin(); it != v.box_shadows.rend(); ++it) {
-    const host::BoxShadow& s = *it;
-    if (s.inset != inset || (s.color >> 24u) == 0u) continue;
-    graphene_rect_t area{}, carea{};
-    float shift = 0.0f;
-    if (use_shape && !inset) {
-      graphene_rect_t cb{};
-      if (!box_shape_bounds(v.border_shape_bytes, box, -s.spread_radius, cb)) continue;
-      const float pad = std::ceil(std::max(0.0f, s.blur_radius) * host::kBoxShadowExtentPerBlur) + 2.0f;
-      area = GRAPHENE_RECT_INIT(cb.origin.x + s.offset_x - pad, cb.origin.y + s.offset_y - pad,
-                                cb.size.width + 2.0f * pad, cb.size.height + 2.0f * pad);
-      shift = std::max(area.size.width, cb.size.width) + std::fabs(s.offset_x) + pad + 16.0f;
-      carea = GRAPHENE_RECT_INIT(cb.origin.x - shift - 2.0f, cb.origin.y - 2.0f, cb.size.width + 4.0f, cb.size.height + 4.0f);
-    } else {
-      const float reach = s.blur_radius * host::kBoxShadowExtentPerBlur + std::fabs(s.spread_radius) + std::fabs(s.offset_x) + std::fabs(s.offset_y) + 2.0f;
-      area = GRAPHENE_RECT_INIT(ox - reach, oy - reach, fw + 2.0f * reach, fh + 2.0f * reach);
-      shift = area.size.width + 16.0f;
-      carea = GRAPHENE_RECT_INIT(area.origin.x - shift, area.origin.y, area.size.width, area.size.height);
-    }
-    gtk_snapshot_push_mask(snapshot, GSK_MASK_MODE_ALPHA);
-    cairo_t* mask = gtk_snapshot_append_cairo(snapshot, &area);
-    cairo_set_fill_rule(mask, fill_rule);
-    cairo_set_source_rgba(mask, 0.0, 0.0, 0.0, 1.0);
-    if (!inset && nonzero) {
-      cairo_push_group(mask); cairo_set_source_rgba(mask, 0.0, 0.0, 0.0, 1.0);
-      cairo_rectangle(mask, area.origin.x, area.origin.y, area.size.width, area.size.height);
-      cairo_fill(mask); cairo_set_operator(mask, CAIRO_OPERATOR_DEST_OUT);
-      if (append_box_shape_cairo(mask, v.border_shape_bytes, box, 0.0f)) cairo_fill(mask);
-      cairo_pop_group_to_source(mask); cairo_paint(mask);
-    } else {
-      if (!inset) cairo_rectangle(mask, area.origin.x, area.origin.y, area.size.width, area.size.height);
-      if (use_shape) (void)append_box_shape_cairo(mask, v.border_shape_bytes, box, inset ? bw : 0.0f);
-      else if (inset) (void)append_squircle_cairo(mask, ox + bw, oy + bw, pw, ph, pr);
-      else (void)append_squircle_cairo(mask, ox, oy, fw, fh, v.border_radius);
-      cairo_fill(mask);
-    }
-    cairo_destroy(mask);
-    gtk_snapshot_pop(snapshot);
-    const GdkRGBA sc = gdk_rgba(s.color);
-    const bool push_alpha = sc.alpha < 1.0f;
-    if (push_alpha) gtk_snapshot_push_opacity(snapshot, sc.alpha);
-    const GskShadow shadow{GdkRGBA{sc.red, sc.green, sc.blue, 1.0f}, use_shape ? (s.offset_x + shift) : shift, use_shape ? s.offset_y : 0.0f, s.blur_radius};
-    gtk_snapshot_push_shadow(snapshot, &shadow, 1u);
-    const graphene_rect_t sbox = GRAPHENE_RECT_INIT(ox - shift, oy, fw, fh);
-    cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &carea);
-    cairo_set_fill_rule(cr, fill_rule);
-    cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0);
-    if (inset && nonzero) {
-      cairo_push_group(cr); cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 1.0);
-      cairo_rectangle(cr, carea.origin.x, carea.origin.y, carea.size.width, carea.size.height);
-      cairo_fill(cr); cairo_set_operator(cr, CAIRO_OPERATOR_DEST_OUT);
-      if (append_box_shape_cairo(cr, v.border_shape_bytes, sbox, bw + s.spread_radius)) cairo_fill(cr);
-      cairo_pop_group_to_source(cr); cairo_paint(cr);
-    } else {
-      if (inset) cairo_rectangle(cr, carea.origin.x, carea.origin.y, carea.size.width, carea.size.height);
-      if (use_shape) (void)append_box_shape_cairo(cr, v.border_shape_bytes, sbox, inset ? bw + s.spread_radius : -s.spread_radius);
-      else {
-        const auto sh = inset ? host::box_shadow_shape(s, pw, ph, pr) : host::box_shadow_shape(s, fw, fh, v.border_radius);
-        if (!sh.empty()) (void)append_squircle_cairo(cr, (inset ? ox + bw : ox) - shift + sh.x, (inset ? oy + bw : oy) + sh.y, sh.width, sh.height, sh.radius);
-      }
-      cairo_fill(cr);
-    }
-    cairo_destroy(cr);
-    gtk_snapshot_pop(snapshot);
-    if (push_alpha) gtk_snapshot_pop(snapshot);
-    gtk_snapshot_pop(snapshot);
-  }
-#else
-  if (use_shape) paint_box_shape_shadows_cairo(snapshot, v.border_shape_bytes, v.box_shadows, box, bw, inset);
-#endif
-}
 
 void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds) {
   const float ox = bounds.origin.x, oy = bounds.origin.y, fw = bounds.size.width, fh = bounds.size.height;
@@ -401,9 +360,8 @@ void paint_box_shape_borders_and_rings(GtkSnapshot* snapshot, const GtkNodeView&
       if (bw > 0.0f) paint_box_shape_band(snapshot, v.border_shape_bytes, bounds, bounds, 0.0f, bw, s0.color, s0.style, rb.has_dash, rb.dash);
     } else {
       cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
-      cairo_save(cr); cairo_set_fill_rule(cr, host::box_shape_is_nonzero(v.border_shape_bytes) ? CAIRO_FILL_RULE_WINDING : CAIRO_FILL_RULE_EVEN_ODD);
-      if (append_box_shape_cairo(cr, v.border_shape_bytes, bounds, 0.0f)) { cairo_clip(cr); draw_per_side_cairo(cr, bounds, rb); }
-      cairo_restore(cr); cairo_destroy(cr);
+      draw_per_side_cairo(cr, v, bounds, false);
+      cairo_destroy(cr);
     }
   }
   if (rb.has_visible_ring()) {
@@ -424,7 +382,7 @@ void paint_squircle_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const g
 #if NV_GTK_CHECK_VERSION(4, 14, 0)
   const auto& rb = v.resolved_borders;
   if (!rb.has_visible_border()) return;
-  if (!rb.is_uniform_border()) { cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds); draw_per_side_cairo(cr, bounds, rb); cairo_destroy(cr); return; }
+  if (!rb.is_uniform_border()) { cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds); draw_per_side_cairo(cr, v, bounds, true); cairo_destroy(cr); return; }
   const auto& s0 = rb.sides[0];
   if (!s0.visible()) return;
   const float ox = bounds.origin.x, oy = bounds.origin.y, fw = bounds.size.width, fh = bounds.size.height;
@@ -448,15 +406,21 @@ void paint_rrect_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const grap
   cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
   cairo_save(cr);
   if (!rb.is_uniform_border()) {
-    if (v.border_radius > 0.0f) { append_rrect_cairo(cr, ox, oy, fw, fh, v.border_radius); cairo_clip(cr); }
-    draw_per_side_cairo(cr, bounds, rb);
+    draw_per_side_cairo(cr, v, bounds, false);
     cairo_restore(cr); cairo_destroy(cr); return;
   }
   const auto& s0 = rb.sides[0];
   const float bw = s0.visible() ? std::min(s0.width, std::min(fw, fh) * 0.5f) : 0.0f;
   if (bw > 0.0f) {
     set_cairo_rgba(cr, s0.color);
-    if (s0.style == NV_BORDER_STYLE_DOUBLE && bw >= host::kBorderDoubleMinWidth) {
+    if (s0.style == NV_BORDER_STYLE_SOLID) {
+      cairo_set_fill_rule(cr, CAIRO_FILL_RULE_EVEN_ODD);
+      append_rrect_cairo(cr, ox, oy, fw, fh, v.border_radius);
+      if (fw > 2.0f * bw && fh > 2.0f * bw) {
+        append_rrect_cairo(cr, ox + bw, oy + bw, fw - 2.0f * bw, fh - 2.0f * bw, std::max(0.0f, v.border_radius - bw));
+      }
+      cairo_fill(cr);
+    } else if (s0.style == NV_BORDER_STYLE_DOUBLE && bw >= host::kBorderDoubleMinWidth) {
       const float b = bw / 3.0f;
       cairo_set_line_width(cr, static_cast<double>(b));
       for (const float ins : {b * 0.5f, bw - b * 0.5f}) {
@@ -471,6 +435,45 @@ void paint_rrect_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const grap
     }
   }
   cairo_restore(cr); cairo_destroy(cr);
+}
+
+void paint_edge_stripe(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds) {
+  const auto& rb = v.resolved_borders;
+  if (!rb.has_visible_stripe() || !(bounds.size.width > 0.0f) || !(bounds.size.height > 0.0f)) return;
+  float bw[4];
+  for (size_t i = 0u; i < 4u; ++i) bw[i] = rb.side_present(i) ? std::max(0.0f, rb.sides[i].width) : 0.0f;
+  const float pad_w = bounds.size.width - bw[3] - bw[1], pad_h = bounds.size.height - bw[0] - bw[2];
+  if (!(pad_w > 0.0f) || !(pad_h > 0.0f)) return;
+  const double px = bounds.origin.x + bw[3], py = bounds.origin.y + bw[0];
+  const double sw = rb.stripe.width;
+  const bool has_shape = host::box_shape_active(v.border_shape_bytes);
+  const bool curved = has_shape || v.border_radius > 0.0f;
+  const double b = curved ? 1.0 : 0.0;
+  double sx = px - b, sy = py - b, sw_r = pad_w + 2.0 * b, sh_r = pad_h + 2.0 * b;
+  if (rb.stripe.side == 0u) { const double t = std::min<double>(sw, pad_h); sh_r = t + b + (sw >= pad_h ? b : 0.0); }
+  else if (rb.stripe.side == 1u) { const double t = std::min<double>(sw, pad_w), far = sw >= pad_w ? b : 0.0; sx = px + pad_w - t - far; sw_r = t + b + far; }
+  else if (rb.stripe.side == 2u) { const double t = std::min<double>(sw, pad_h), far = sw >= pad_h ? b : 0.0; sy = py + pad_h - t - far; sh_r = t + b + far; }
+  else { const double t = std::min<double>(sw, pad_w); sw_r = t + b + (sw >= pad_w ? b : 0.0); }
+  if (!(sw_r > 0.0) || !(sh_r > 0.0)) return;
+  const bool squircle = !has_shape && v.corner_curve == NV_CORNER_CURVE_CONTINUOUS && v.border_radius > 0.0f;
+  const bool has_border = bw[0] > 0.0f || bw[1] > 0.0f || bw[2] > 0.0f || bw[3] > 0.0f;
+  cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+  cairo_save(cr);
+  if (curved) {
+    cairo_set_fill_rule(cr, has_shape && !host::box_shape_is_nonzero(v.border_shape_bytes) ? CAIRO_FILL_RULE_EVEN_ODD : CAIRO_FILL_RULE_WINDING);
+    const bool ok = has_border ? append_inner_contour_cairo(cr, v, bounds, bw, squircle, rb.uniform_width())
+                               : append_outer_contour_cairo(cr, v, bounds, squircle);
+    if (!ok) { cairo_restore(cr); cairo_destroy(cr); return; }
+    cairo_clip(cr);
+    if (has_border && has_shape) {
+      cairo_rectangle(cr, px, py, pad_w, pad_h); cairo_clip(cr);
+    }
+  }
+  set_cairo_rgba(cr, rb.stripe.color);
+  cairo_rectangle(cr, sx, sy, sw_r, sh_r);
+  cairo_fill(cr);
+  cairo_restore(cr);
+  cairo_destroy(cr);
 }
 
 void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds) {

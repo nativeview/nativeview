@@ -60,7 +60,10 @@ void paint_parent_blend_backdrop(GtkWidget* parent, GtkSnapshot* snapshot) {
   const graphene_rect_t bounds = GRAPHENE_RECT_INIT(-bl, -bt, static_cast<float>(w) + bl + br, static_cast<float>(h) + bt + bb);
   const float bw = std::min(pv->resolved_borders.uniform_width(), std::min(bounds.size.width, bounds.size.height) * 0.5f);
   if (host::box_shape_active(pv->border_shape_bytes)) {
-    paint_box_shape_background(snapshot, *pv, bounds); paint_box_shape_shadows(snapshot, *pv, bounds, bw, true); return;
+    paint_box_shape_background(snapshot, *pv, bounds);
+    if (pv->resolved_borders.has_visible_stripe()) paint_edge_stripe(snapshot, *pv, bounds);
+    paint_box_shape_shadows(snapshot, *pv, bounds, bw, true);
+    return;
   }
   int clip_pushed = 0;
   const bool squircle = pv->corner_curve == NV_CORNER_CURVE_CONTINUOUS && std::isfinite(pv->border_radius) && pv->border_radius > 0.0f;
@@ -70,6 +73,7 @@ void paint_parent_blend_backdrop(GtkWidget* parent, GtkSnapshot* snapshot) {
     gtk_snapshot_push_rounded_clip(snapshot, &rr); ++clip_pushed;
   }
   append_background_fill(snapshot, bounds, pv->background_fill, pv->background_rgba);
+  if (pv->resolved_borders.has_visible_stripe()) paint_edge_stripe(snapshot, *pv, bounds);
 #if NV_GTK_CHECK_VERSION(4, 14, 0)
   if (squircle && !pv->box_shadows.empty()) paint_box_shape_shadows(snapshot, *pv, bounds, bw, true);
 #endif

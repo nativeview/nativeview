@@ -473,7 +473,8 @@ void NvWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& node
   v.is_rtl = is_rtl;
   v.resolved_borders = host::resolve_box_borders(
       node.visual.border_width, node.visual.border_color, node.visual.border_style,
-      v.box_borders ? &*v.box_borders : nullptr, is_rtl);
+      v.box_borders ? &*v.box_borders : nullptr, is_rtl,
+      node.visual.border_corner_join == NV_BORDER_CORNER_JOIN_FOLLOW_CURVE);
   const float outline_reach =
       (node.visual.outline_style != NV_BORDER_STYLE_NONE && node.visual.outline_width > 0.0f &&
        (node.visual.outline_color >> 24u) != 0u)

@@ -520,6 +520,7 @@ void test_a11y_action_epoch_validation_and_batch_drain() {
 }  // namespace
 
 void nv_test_win_media_and_input();
+void nv_test_win_borders();
 void nv_test_win_canvas_scroll_and_windows();
 void nv_test_win_svg();
 void nv_test_win_components();
@@ -572,6 +573,7 @@ int main(int argc, char** argv) {
       {"damage_follows_transformed_resize", test_damage_follows_transformed_resize},
       {"a11y_action_epoch_validation_and_batch_drain", test_a11y_action_epoch_validation_and_batch_drain},
       NV_SUITE(media_and_input),
+      NV_SUITE(borders),
       NV_SUITE(canvas_scroll_and_windows),
       NV_SUITE(svg),
       NV_SUITE(components),

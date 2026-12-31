@@ -72,6 +72,7 @@ struct BoxVisual {
            background_fill->stops.size() >= 2u;
   }
   [[nodiscard]] bool has_border() const noexcept { return resolved_borders.has_visible_border(); }
+  [[nodiscard]] bool has_stripe() const noexcept { return resolved_borders.has_visible_stripe(); }
   [[nodiscard]] bool has_outline() const noexcept {
     return outline_style != NV_BORDER_STYLE_NONE && outline_width > 0.0 && outline_color.alpha() > 0;
   }
@@ -125,7 +126,8 @@ inline bool update_box_visual_scalars(BoxVisual& target, const host::NodeData& n
   set(target.border_width, static_cast<qreal>(vs.border_width));
   set(target.border_style, vs.border_style);
   set(target.resolved_borders,
-      host::resolve_box_borders(vs.border_width, vs.border_color, vs.border_style, box_borders, is_rtl));
+      host::resolve_box_borders(vs.border_width, vs.border_color, vs.border_style, box_borders, is_rtl,
+                                vs.border_corner_join == NV_BORDER_CORNER_JOIN_FOLLOW_CURVE));
   set(target.radius, static_cast<qreal>(vs.border_radius));
   set(target.corner_curve, vs.corner_curve);
   set(target.outline_color, qcolor(vs.outline_color));
@@ -243,7 +245,7 @@ struct NodePaint {
   mutable TextLayoutCache text_layout;
 
   [[nodiscard]] bool paints_only_background() const noexcept {
-    return content == NodeContent::None && active_paint.empty() && !visual.has_border() &&
+    return content == NodeContent::None && active_paint.empty() && !visual.has_border() && !visual.has_stripe() &&
            !(visual.has_outline() && visual.outline_offset < 0.0) && !visual.has_inset_ring() &&
            !visual.has_inset_shadow() && visual.radius <= 0.0 && !visual.has_clip_path() &&
            !visual.has_border_shape() && !visual.has_gradient_background() &&

@@ -57,7 +57,8 @@ struct GtkNodeView {
   uint8_t corner_curve = NV_CORNER_CURVE_CIRCULAR;
   uint8_t outline_style = NV_BORDER_STYLE_SOLID;
   [[nodiscard]] float css_border_side(size_t i) const noexcept {
-    return resolved_borders.sides[i].visible() ? resolved_borders.sides[i].width : 0.0f;
+    return (resolved_borders.has_visible_border() && resolved_borders.side_present(i)) ? resolved_borders.sides[i].width
+                                                                                       : 0.0f;
   }
   std::vector<uint8_t> clip_path_bytes;  // `Visual::clip_path` (`nv.res.box_shape`)
   host::FilterStages filter;               // `Visual::filter` lowered stages
@@ -163,6 +164,8 @@ inline void set_cairo_rgba(cairo_t* cr, uint32_t rgba) noexcept {
 }
 /// Appends a resolved `nv.res.box_shape` path onto `cr` inside `box` with `inset_px` (`Borders.cpp`).
 bool append_box_shape_cairo(cairo_t* cr, std::span<const uint8_t> bytes, const graphene_rect_t& box, float inset_px);
+/// Appends a G2 continuous squircle path onto `cr` (`Borders.cpp`).
+bool append_squircle_cairo(cairo_t* cr, float x, float y, float w, float h, float radius);
 #if NV_GTK_CHECK_VERSION(4, 14, 0)
 [[nodiscard]] GskPath* build_box_shape_gsk_path(std::span<const uint8_t> bytes, float ox, float oy, float fw, float fh,
                                                 float inset_px);
@@ -246,8 +249,10 @@ void paint_squircle_ring(GtkSnapshot* snapshot, const GtkNodeView& v, const grap
 void paint_squircle_outline(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 void append_background_fill(GtkSnapshot* snapshot, const graphene_rect_t& bounds,
                             const std::optional<host::BackgroundFill>& bg_fill, uint32_t fallback_rgba);
-/// Paints circular rounded-rect borders with custom `DashPattern` via Cairo (`Borders.cpp`).
+/// Paints circular rounded-rect borders with custom dash, flat-clip, or stripe via Cairo (`Borders.cpp`).
 void paint_rrect_borders(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
+/// Paints `EdgeStripe` flush inside the padding-box contour above background and below borders (`Borders.cpp`).
+void paint_edge_stripe(GtkSnapshot* snapshot, const GtkNodeView& v, const graphene_rect_t& bounds);
 /// Pushes an alpha mask for `nv.res.box_shape` (per-corner radii, squircle/scoop/notch/bevel) onto `snapshot`.
 void push_box_shape_clip_mask(GtkSnapshot* snapshot, std::span<const uint8_t> bytes, const graphene_rect_t& box,
                               float inset_px, int& pushed);

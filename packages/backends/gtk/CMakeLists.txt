@@ -13,6 +13,7 @@ if(NOT TARGET nv_backend_gtk)
     A11y.cpp
     Style.cpp
     Borders.cpp
+    ShapeShadows.cpp
     ClipFade.cpp
     FilterCpu.cpp
     BlendMask.cpp

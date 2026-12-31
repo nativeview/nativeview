@@ -75,6 +75,7 @@ add_executable(nv_gtk_shell_test
   tests/rendering/a11y_media.cpp
   tests/rendering/canvas_pair.cpp
   tests/rendering/shadow.cpp
+  tests/rendering/borders.cpp
   tests/rendering/svg.cpp
   tests/controls/components.cpp
   tests/controls/button.cpp

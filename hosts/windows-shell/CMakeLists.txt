@@ -216,6 +216,7 @@ nv_add_app_module_fixtures(nv_win_fixture)
 add_executable(nv_windows_shell_test
   tests/basic.cpp
   tests/rendering/media.cpp
+  tests/rendering/borders.cpp
   tests/rendering/canvas_scroll.cpp
   tests/rendering/svg.cpp
   tests/controls/components.cpp

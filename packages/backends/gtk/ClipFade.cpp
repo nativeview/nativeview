@@ -236,12 +236,16 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
 #else
       false;
 #endif
-  const bool has_custom_dash = !has_box_shape && !has_squircle && v != nullptr && v->resolved_borders.has_dash && v->resolved_borders.has_visible_border();
+  const bool has_stripe = !has_box_shape && !has_squircle && v != nullptr && v->resolved_borders.has_visible_stripe();
+  const bool has_custom_borders =
+      !has_box_shape && !has_squircle && v != nullptr && v->resolved_borders.has_visible_border() &&
+      (v->resolved_borders.has_dash || (v->border_radius > 0.0f && v->resolved_borders.has_any_flat_clipped_side()) ||
+       has_stripe);
   const bool has_conic = !has_box_shape && !has_squircle && v != nullptr && v->background_fill.has_value() &&
                          v->background_fill->kind == host::BackgroundFill::Kind::Conic && v->background_fill->stops.size() >= 2u;
   const bool has_dashed_deco = v != nullptr && v->kind == WidgetKind::Label && v->text_decoration != 0u &&
                                (v->text_decoration_style == NV_TEXT_DECORATION_STYLE_DOTTED || v->text_decoration_style == NV_TEXT_DECORATION_STYLE_DASHED);
-  if (!has_clip_path && !has_box_shape && !has_squircle && !has_custom_dash && !has_conic && !has_dashed_deco) {
+  if (!has_clip_path && !has_box_shape && !has_squircle && !has_custom_borders && !has_stripe && !has_conic && !has_dashed_deco) {
     gtk_widget_snapshot_child(parent, child, snapshot); return;
   }
   graphene_rect_t bounds{};
@@ -259,7 +263,11 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
   if (has_box_shape) {
     const float bw = std::min(v->resolved_borders.uniform_width(), std::min(fw, fh) * 0.5f);
     paint_box_shape_shadows(snapshot, *v, bounds, bw, false);
-    if (!defer_backdrop) { paint_box_shape_background(snapshot, *v, bounds); paint_box_shape_shadows(snapshot, *v, bounds, bw, true); }
+    if (!defer_backdrop) {
+      paint_box_shape_background(snapshot, *v, bounds);
+      if (v->resolved_borders.has_visible_stripe()) paint_edge_stripe(snapshot, *v, bounds);
+      paint_box_shape_shadows(snapshot, *v, bounds, bw, true);
+    }
     int child_clip = 0;
     if (v->clips_overflow) push_box_shape_clip_mask(snapshot, v->border_shape_bytes, bounds, bw, child_clip);
     gtk_widget_snapshot_child(parent, child, snapshot);
@@ -276,6 +284,7 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     push_gsk_path_mask(snapshot, build_squircle_gsk_path(ox, oy, fw, fh, v->border_radius), GSK_FILL_RULE_WINDING, squircle_pushed);
     if (!defer_backdrop) {
       append_background_fill(snapshot, bounds, v->background_fill, v->background_rgba);
+      if (v->resolved_borders.has_visible_stripe()) paint_edge_stripe(snapshot, *v, bounds);
       if (!v->box_shadows.empty()) paint_box_shape_shadows(snapshot, *v, bounds, squircle_bw, true);
     }
     gtk_widget_snapshot_child(parent, child, snapshot);
@@ -288,17 +297,16 @@ void snapshot_masked_child_unfiltered(GtkWidget* parent, GtkWidget* child, GtkSn
     return;
   }
 #endif
-#if NV_GTK_CHECK_VERSION(4, 10, 0)
-  if (has_conic && !defer_backdrop) {
+  if ((has_conic || has_stripe) && !defer_backdrop) {
     const bool round = v->border_radius > 0.0f;
     if (round) { GskRoundedRect rr{}; gsk_rounded_rect_init_from_rect(&rr, &bounds, std::min(v->border_radius, std::min(fw, fh) * 0.5f)); gtk_snapshot_push_rounded_clip(snapshot, &rr); }
-    append_background_fill(snapshot, bounds, v->background_fill, 0u);
+    append_background_fill(snapshot, bounds, v->background_fill, has_stripe ? v->background_rgba : 0u);
     if (round) gtk_snapshot_pop(snapshot);
+    if (has_stripe) paint_edge_stripe(snapshot, *v, bounds);
   }
-#endif
   gtk_widget_snapshot_child(parent, child, snapshot);
   if (has_dashed_deco) paint_label_dashed_decorations(snapshot, child, *v, bounds);
-  if (has_custom_dash) paint_rrect_borders(snapshot, *v, bounds);
+  if (has_custom_borders) paint_rrect_borders(snapshot, *v, bounds);
   while (pushed-- > 0) gtk_snapshot_pop(snapshot);
 }
 

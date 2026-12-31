@@ -188,13 +188,14 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   const bool gsk_squircle = false;
 #endif
   const bool custom_bg = has_border_shape || gsk_squircle;
+  const bool has_stripe = borders.has_visible_stripe();
   const bool has_conic = bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
                          bg_fill->kind == host::BackgroundFill::Kind::Conic;
-  const bool has_css_grad = !custom_bg && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
+  const bool has_css_grad = !custom_bg && !has_stripe && bg_fill.has_value() && bg_fill->stops.size() >= 2u &&
                             (bg_fill->kind == host::BackgroundFill::Kind::Linear ||
                              bg_fill->kind == host::BackgroundFill::Kind::Radial);
   d += " {\n  background-color: ";
-  if (custom_bg || has_css_grad || has_conic) d += "transparent";
+  if (custom_bg || has_css_grad || has_conic || has_stripe) d += "transparent";
   else append_css_background_fill(d, bg_fill, v.background);
   d += ";\n  background-image: ";
   if (has_css_grad) {
@@ -215,7 +216,9 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
   if (!custom_bg && std::isfinite(v.border_radius) && v.border_radius > 0.0f) {
     d += "  border-radius: "; append_css_float(d, v.border_radius); d += "px;\n";
   }
-  const auto side_bw = [&](size_t i) noexcept { return borders.sides[i].visible() ? borders.sides[i].width : 0.0f; };
+  const auto side_bw = [&](size_t i) noexcept {
+    return (borders.has_visible_border() && borders.side_present(i)) ? borders.sides[i].width : 0.0f;
+  };
   if (text_inset) {
     const auto append_inset = [&](float v_, float bw) {
       append_css_float(d, std::max(0.0f, std::isfinite(v_) ? v_ - bw : 0.0f)); d += "px";
@@ -226,7 +229,8 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
     append_inset(node.rect.height - c.y - c.height, side_bw(2u)); d.push_back(' ');
     append_inset(c.x, side_bw(3u)); d += ";\n";
   }
-  const bool custom_border = custom_bg || (borders.has_dash && borders.has_visible_border());
+  const bool custom_border = custom_bg || (borders.has_dash && borders.has_visible_border()) ||
+                             (v.border_radius > 0.0f && borders.has_any_flat_clipped_side()) || has_stripe;
   if (borders.has_visible_border()) {
     if (borders.is_uniform_border()) {
       const host::ResolvedSideBorder& s0 = borders.sides[0];
@@ -239,9 +243,9 @@ void build_css_rule_into(std::string& d, std::string_view selector, const host::
       for (size_t i = 0u; i < 4u; ++i) {
         const host::ResolvedSideBorder& s = borders.sides[i];
         d += "  "; d += kSides[i]; d += ": ";
-        if (s.visible()) {
+        if (borders.side_present(i)) {
           append_css_float(d, s.width); d += "px ";
-          if (custom_border) { d += "solid transparent;\n"; }
+          if (custom_border || !s.visible()) { d += "solid transparent;\n"; }
           else { d += css_border_style_name(s.style); d.push_back(' '); append_css_rgba(d, s.color); d += ";\n"; }
         } else { d += "0px none transparent;\n"; }
       }
@@ -371,10 +375,13 @@ bool NvGtkHost::update_box_borders(GtkNodeView& v, const host::NodeData& node) {
   const bool is_rtl = scene_ != nullptr && host::effective_is_rtl(scene_->reader(), tables_.layout, node.index);
   const host::ResolvedBoxBorders next = host::resolve_box_borders(
       node.visual.border_width, node.visual.border_color, node.visual.border_style,
-      v.box_borders ? &*v.box_borders : nullptr, is_rtl);
+      v.box_borders ? &*v.box_borders : nullptr, is_rtl,
+      node.visual.border_corner_join == NV_BORDER_CORNER_JOIN_FOLLOW_CURVE);
+  const auto next_css_side = [&](size_t i) noexcept {
+    return (next.has_visible_border() && next.side_present(i)) ? next.sides[i].width : 0.0f;
+  };
   const bool inset_changed =
-      v.css_border_side(0u) != (next.sides[0].visible() ? next.sides[0].width : 0.0f) ||
-      v.css_border_side(3u) != (next.sides[3].visible() ? next.sides[3].width : 0.0f);
+      v.css_border_side(0u) != next_css_side(0u) || v.css_border_side(3u) != next_css_side(3u);
   const bool changed = v.resolved_borders != next;
   v.resolved_borders = next;
   if (inset_changed && v.widget != nullptr) gtk_widget_queue_allocate(v.widget);

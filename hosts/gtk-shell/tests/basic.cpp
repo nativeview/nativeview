@@ -551,6 +551,7 @@ void test_display_corners_push_and_dedup() {
 void nv_test_gtk_a11y_and_media();
 void nv_test_gtk_canvas_scroll_and_pair();
 void nv_test_gtk_box_shadow();
+void nv_test_gtk_borders();
 void nv_test_gtk_svg();
 void nv_test_gtk_components();
 void nv_test_gtk_button();
@@ -574,43 +575,20 @@ void nv_test_gtk_conformance();
 
 int main(int argc, char** argv) {
   gtk_init();
-  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "components") {
-    nv_test_gtk_components();
-    nv_test_gtk_button();
-    nv_test_gtk_toggle_progress();
-    nv_test_gtk_checkbox_slider();
-    nv_test_gtk_select_date_picker();
-    nv_test_gtk_segmented_color_picker();
-    nv_test_gtk_time_picker_stepper();
-    nv_test_gtk_leaf_measure_pointer_parity();
-    std::cout << "nv_gtk_shell_test (--only components): ok\n";
-    return 0;
-  }
-  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "direct_modules") {
-    nv_test_gtk_direct_modules();
-    std::cout << "nv_gtk_shell_test (--only direct_modules): ok\n";
-    return 0;
-  }
-  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "text_input_spans") {
-    nv_test_gtk_text_input_spans();
-    nv_test_gtk_text_input_selection();
-    std::cout << "nv_gtk_shell_test (--only text_input_spans): ok\n";
-    return 0;
-  }
-  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "press_focus") {
-    nv_test_gtk_press_focus();
-    std::cout << "nv_gtk_shell_test (--only press_focus): ok\n";
-    return 0;
-  }
-  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "shadows") {
-    nv_test_gtk_box_shadow();
-    std::cout << "nv_gtk_shell_test (--only shadows): ok\n";
-    return 0;
-  }
-  if (argc == 3 && std::string_view(argv[1]) == "--only" && std::string_view(argv[2]) == "reconcile") {
-    nv_test_gtk_reconcile();
-    std::cout << "nv_gtk_shell_test (--only reconcile): ok\n";
-    return 0;
+  if (argc == 3 && std::string_view(argv[1]) == "--only") {
+    const std::string_view only(argv[2]);
+    if (only == "components") {
+      nv_test_gtk_components(); nv_test_gtk_button(); nv_test_gtk_toggle_progress(); nv_test_gtk_checkbox_slider();
+      nv_test_gtk_select_date_picker(); nv_test_gtk_segmented_color_picker(); nv_test_gtk_time_picker_stepper();
+      nv_test_gtk_leaf_measure_pointer_parity();
+      std::cout << "nv_gtk_shell_test (--only components): ok\n"; return 0;
+    }
+    if (only == "direct_modules") { nv_test_gtk_direct_modules(); std::cout << "nv_gtk_shell_test (--only direct_modules): ok\n"; return 0; }
+    if (only == "text_input_spans") { nv_test_gtk_text_input_spans(); nv_test_gtk_text_input_selection(); std::cout << "nv_gtk_shell_test (--only text_input_spans): ok\n"; return 0; }
+    if (only == "press_focus") { nv_test_gtk_press_focus(); std::cout << "nv_gtk_shell_test (--only press_focus): ok\n"; return 0; }
+    if (only == "shadows") { nv_test_gtk_box_shadow(); std::cout << "nv_gtk_shell_test (--only shadows): ok\n"; return 0; }
+    if (only == "borders") { nv_test_gtk_borders(); std::cout << "nv_gtk_shell_test (--only borders): ok\n"; return 0; }
+    if (only == "reconcile") { nv_test_gtk_reconcile(); std::cout << "nv_gtk_shell_test (--only reconcile): ok\n"; return 0; }
   }
   test_counter_widgets_measurement_and_events();
   test_runtime_measures_labels_with_their_typography();
@@ -620,6 +598,7 @@ int main(int argc, char** argv) {
   nv_test_gtk_a11y_and_media();
   nv_test_gtk_canvas_scroll_and_pair();
   nv_test_gtk_box_shadow();
+  nv_test_gtk_borders();
   nv_test_gtk_svg();
   nv_test_gtk_components();
   nv_test_gtk_button();

@@ -156,6 +156,9 @@ class Painter {
     if (own_visible && !r.empty() && (dirty_ == nullptr || dirty_->intersects(f.painted(r.inflate(n.shadow_reach))))) {
       cache_.paint_shadows(root_rt_, dc_, n, r, radius, false);
       paint_background(n, r, radius, continuous);
+      if (n.resolved_borders.has_visible_stripe()) {
+        d2d_internal::paint_edge_stripe_d2d(rt_, factory_, brush_, n, r, radius, continuous);
+      }
       cache_.paint_shadows(root_rt_, dc_, n, r, radius, true);
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
       const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);

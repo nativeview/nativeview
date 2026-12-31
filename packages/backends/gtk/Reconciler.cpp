@@ -344,7 +344,7 @@ void NvGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
     }
   }
   const bool snapshot_bg_changed = bg_fill_changed &&
-      (host::box_shape_active(v.border_shape_bytes) || was_conic ||
+      (host::box_shape_active(v.border_shape_bytes) || v.resolved_borders.has_visible_stripe() || was_conic ||
        (v.background_fill.has_value() && v.background_fill->kind == host::BackgroundFill::Kind::Conic));
   const bool deco_changed = v.text_decoration != node.text_style.text_decoration ||
                             v.text_decoration_style != node.text_style.text_decoration_style ||
