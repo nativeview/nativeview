@@ -118,3 +118,28 @@ fn parses_and_emits_app_keyboard_mode_for_android_manifests() {
     let ios_overlay = overlay.emit_ios_info_plist(&info);
     assert!(ios_overlay.contains("<key>NVKeyboardMode</key>\n  <string>overlay</string>"));
 }
+#[test]
+fn android_activities_handle_configuration_changes_in_place() {
+    let info = sample_info();
+    for pip in [false, true] {
+        let manifest = NvManifest::parse_toml(&format!("[app]\npip = {pip}")).unwrap();
+        for shell in [AndroidShell::View, AndroidShell::Compose] {
+            let xml = manifest.emit_android_manifest_xml_for(&info, shell).unwrap();
+            let activity = xml.split_once("<activity").unwrap().1.split_once('>').unwrap().0;
+            let changes = extract_xml_attr(activity, "android:configChanges").unwrap_or_default();
+            let handles = |name| changes.split('|').any(|value| value == name);
+            for flag in [
+                "orientation",
+                "screenSize",
+                "smallestScreenSize",
+                "screenLayout",
+                "keyboardHidden",
+                "density",
+                "fontScale",
+                "uiMode",
+            ] {
+                assert!(handles(flag), "missing {flag} in {shell:?} pip={pip}: {activity}");
+            }
+        }
+    }
+}

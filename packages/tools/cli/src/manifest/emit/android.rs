@@ -192,13 +192,18 @@ pub(super) fn emit_android_manifest_xml(
             manifest.app.keyboard_mode.name(),
         ));
     }
-    if manifest.app.privacy_screen {
+    if let Some(meta_val) = manifest.app.privacy_screen.android_meta_value() {
         out.push_str(&format!(
             "        <meta-data\n\
              \x20           android:name=\"{ANDROID_META_PRIVACY_SCREEN}\"\n\
-             \x20           android:value=\"true\" />\n"
+             \x20           android:value=\"{meta_val}\" />\n"
         ));
     }
+    // Both View and Compose host a Rust ReactiveSurface whose state lives in memory, so
+    // orientation, size, density, font-scale, and night-mode changes are handled in place via
+    // `onConfigurationChanged` instead of destroying and recreating the Activity.
+    let config_changes =
+        "orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|fontScale|uiMode";
     let soft_input_mode = manifest.app.keyboard_mode.android_soft_input_mode_attr();
     let launch_mode_attr =
         if !manifest.android.url_schemes.is_empty() || !manifest.android.app_links.is_empty() {
@@ -212,23 +217,12 @@ pub(super) fn emit_android_manifest_xml(
          \x20           android:exported=\"true\"{launch_mode_attr}\n\
          \x20           android:windowSoftInputMode=\"{soft_input_mode}\"\n\
          \x20           android:resizeableActivity=\"{}\"\n\
-         \x20           android:supportsPictureInPicture=\"{}\"",
+         \x20           android:supportsPictureInPicture=\"{}\"\n\
+         \x20           android:configChanges=\"{config_changes}\"",
         if resizeable { "true" } else { "false" },
         if manifest.app.pip { "true" } else { "false" },
     ));
-    match shell {
-        AndroidShell::View => {
-            out.push_str(
-                "\n            android:configChanges=\"orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density\"",
-            );
-        }
-        AndroidShell::Compose if manifest.app.pip => {
-            out.push_str(
-                "\n            android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"",
-            );
-        }
-        AndroidShell::Compose => {}
-    }
+    let _ = shell;
     out.push_str(
         ">\n\
          \x20           <intent-filter>\n\

@@ -587,3 +587,25 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
             .contains("adb -s emulator-5554 shell am start -W -n io.github.nativeview.camera.demo/.MainActivity")
     );
 }
+
+#[test]
+fn standard_android_pack_included_builds_guard_nested_include_build() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(3)
+        .expect("workspace root");
+    let builds = standard_android_pack_builds(root).expect("standard-android pack builds");
+    assert!(!builds.is_empty());
+    for (rel_dir, name) in builds {
+        let settings = root.join(&rel_dir).join("settings.gradle.kts");
+        let text = fs::read_to_string(&settings)
+            .unwrap_or_else(|e| panic!("failed to read '{}' for {name}: {e}", settings.display()));
+        if text.contains("includeBuild(") {
+            assert!(
+                text.contains("gradle.parent == null"),
+                "'{}' calls includeBuild(...) without guarding with `if (gradle.parent == null)`, which collides in Compose composite builds",
+                settings.display(),
+            );
+        }
+    }
+}

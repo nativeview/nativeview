@@ -2,9 +2,9 @@
 //! exclusion (`exclude_from_backup`), and iOS TestFlight internal-only manifest options.
 
 use crate::manifest::{
-    AndroidShell, ManifestAppInfo, ManifestError, NvManifest, ANDROID_META_PRIVACY_SCREEN,
-    APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE, APPLE_PLIST_KEY_PRIVACY_SCREEN,
-    APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP,
+    AndroidShell, ManifestAppInfo, ManifestError, NvManifest, PrivacyScreenMode,
+    ANDROID_META_PRIVACY_SCREEN, APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE,
+    APPLE_PLIST_KEY_PRIVACY_SCREEN, APPLE_PLIST_KEY_STORAGE_EXCLUDE_FROM_BACKUP,
 };
 
 fn sample_info() -> ManifestAppInfo {
@@ -47,7 +47,8 @@ fn defaults_preserve_frame0_cache_and_omit_opt_in_privacy_and_backup_keys() {
     let info = sample_info();
     let manifest = NvManifest::parse_toml("[apple.app_clip]\n").expect("default manifest");
     assert!(manifest.app.frame0_cache);
-    assert!(!manifest.app.privacy_screen);
+    assert_eq!(manifest.app.privacy_screen, PrivacyScreenMode::Off);
+    assert!(!manifest.app.privacy_screen.is_enabled());
     assert!(!manifest.app.exclude_from_backup);
     assert!(!manifest.storage.exclude_from_backup);
     assert!(!manifest.resolved_storage_exclude_from_backup());
@@ -86,7 +87,8 @@ exclude_from_backup = true
     .expect("privacy manifest");
 
     assert!(!manifest.app.frame0_cache);
-    assert!(manifest.app.privacy_screen);
+    assert_eq!(manifest.app.privacy_screen, PrivacyScreenMode::Secure);
+    assert!(manifest.app.privacy_screen.is_enabled());
     assert!(manifest.app.exclude_from_backup);
     assert!(manifest.resolved_storage_exclude_from_backup());
 
@@ -115,6 +117,35 @@ exclude_from_backup = true
             "{shell:?} missing PRIVACY_SCREEN meta-data:\n{xml}"
         );
     }
+}
+
+#[test]
+fn emits_recents_privacy_screen_mode_for_android_and_apple() {
+    let info = sample_info();
+    let manifest = NvManifest::parse_toml("[app]\nprivacy_screen = \"recents\"\n")
+        .expect("recents privacy_screen");
+    assert_eq!(manifest.app.privacy_screen, PrivacyScreenMode::Recents);
+    assert!(manifest.app.privacy_screen.is_enabled());
+
+    for (label, xml) in all_apple_plists(&manifest, &info) {
+        assert!(
+            xml.contains("<key>NvPrivacyScreen</key>\n  <true/>"),
+            "{label} missing NvPrivacyScreen"
+        );
+    }
+
+    for shell in [AndroidShell::View, AndroidShell::Compose] {
+        let xml = manifest.emit_android_manifest_xml_for(&info, shell).expect("android xml");
+        assert!(
+            xml.contains("android:name=\"io.github.nativeview.PRIVACY_SCREEN\"")
+                && xml.contains("android:value=\"recents\""),
+            "{shell:?} missing recents PRIVACY_SCREEN meta-data:\n{xml}"
+        );
+    }
+
+    let err = NvManifest::parse_toml("[app]\nprivacy_screen = \"blur\"\n")
+        .expect_err("invalid privacy_screen string must fail");
+    assert!(matches!(err, ManifestError::InvalidField { field: "app.privacy_screen", .. }));
 }
 
 #[test]

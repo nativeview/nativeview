@@ -50,7 +50,7 @@ fn push_app_privacy_and_storage_keys(out: &mut String, manifest: &NvManifest) {
     if !manifest.app.frame0_cache {
         push_plist_bool(out, "  ", APPLE_PLIST_KEY_DISABLE_FRAME0_CACHE, true);
     }
-    if manifest.app.privacy_screen {
+    if manifest.app.privacy_screen.is_enabled() {
         push_plist_bool(out, "  ", APPLE_PLIST_KEY_PRIVACY_SCREEN, true);
     }
     if manifest.resolved_storage_exclude_from_backup() {

@@ -77,16 +77,31 @@ public final class NvPrivacyScreen {
         return pm.getActivityInfo(component, PackageManager.GET_META_DATA);
     }
 
-    /** Reads {@link #META_PRIVACY_SCREEN} from {@code activity}'s metadata (then application metadata). */
-    public static boolean readActivityEnabled(Activity activity) {
+    /** Manifest metadata value disabling privacy protection. */
+    public static final int MODE_OFF = 0;
+    /** Full {@link WindowManager.LayoutParams#FLAG_SECURE} protection (recents + capture block). */
+    public static final int MODE_SECURE = 1;
+    /** App-switcher privacy via {@code Activity.setRecentsScreenshotEnabled(false)} on API 33+, falling back to {@code FLAG_SECURE} on API < 33. */
+    public static final int MODE_RECENTS = 2;
+
+    /** Reads the parsed privacy-screen mode from {@code activity}'s metadata (then application metadata). */
+    public static int readActivityMode(Activity activity) {
         final Object raw = readMetaValue(activity, META_PRIVACY_SCREEN);
-        if (raw instanceof Boolean) return (Boolean) raw;
-        if (raw instanceof Number) return ((Number) raw).intValue() != 0;
+        if (raw instanceof Boolean) return ((Boolean) raw) ? MODE_SECURE : MODE_OFF;
+        if (raw instanceof Number) return ((Number) raw).intValue() != 0 ? MODE_SECURE : MODE_OFF;
         if (raw instanceof String) {
             final String s = ((String) raw).trim().toLowerCase(Locale.ROOT);
-            return "true".equals(s) || "1".equals(s) || "yes".equals(s);
+            if ("recents".equals(s)) return MODE_RECENTS;
+            if ("true".equals(s) || "1".equals(s) || "yes".equals(s) || "secure".equals(s)) {
+                return MODE_SECURE;
+            }
         }
-        return false;
+        return MODE_OFF;
+    }
+
+    /** Reads {@link #META_PRIVACY_SCREEN} from {@code activity}'s metadata (then application metadata). */
+    public static boolean readActivityEnabled(Activity activity) {
+        return readActivityMode(activity) != MODE_OFF;
     }
 
     /** Enables or disables {@link WindowManager.LayoutParams#FLAG_SECURE} on {@code window} (marshalled to UI thread). */
@@ -105,6 +120,20 @@ public final class NvPrivacyScreen {
         if (activity != null) setPrivacyScreenEnabled(activity.getWindow(), enabled);
     }
 
+    /** Disables or enables Android 13+ (API 33+) recents task snapshots on {@code activity}; falls back to {@code FLAG_SECURE} on API < 33. */
+    public static void setRecentsPrivacyEnabled(Activity activity, boolean enabled) {
+        if (activity == null) return;
+        final Runnable apply = () -> {
+            if (Build.VERSION.SDK_INT >= 33) {
+                activity.setRecentsScreenshotEnabled(!enabled);
+            } else {
+                setPrivacyScreenEnabled(activity.getWindow(), enabled);
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) apply.run();
+        else MAIN.post(apply);
+    }
+
     /** Returns {@code true} when {@link WindowManager.LayoutParams#FLAG_SECURE} is set on {@code window}. */
     public static boolean isPrivacyScreenEnabled(Window window) {
         return window != null && window.getAttributes() != null
@@ -116,11 +145,16 @@ public final class NvPrivacyScreen {
         return activity != null && isPrivacyScreenEnabled(activity.getWindow());
     }
 
-    /** Reads {@link #META_PRIVACY_SCREEN} and applies {@code FLAG_SECURE} when enabled. */
+    /** Reads {@link #META_PRIVACY_SCREEN} and applies {@code FLAG_SECURE} or API 33+ recents privacy when enabled. */
     public static boolean applyFromActivity(Activity activity) {
-        final boolean enabled = readActivityEnabled(activity);
-        if (enabled && activity != null) setPrivacyScreenEnabled(activity.getWindow(), true);
-        return enabled;
+        final int mode = readActivityMode(activity);
+        if (activity == null || mode == MODE_OFF) return false;
+        if (mode == MODE_RECENTS) {
+            setRecentsPrivacyEnabled(activity, true);
+            return true;
+        }
+        setPrivacyScreenEnabled(activity.getWindow(), true);
+        return true;
     }
 
     /** Restores a saved programmatic privacy-screen override from {@code savedInstanceState}, if present. */

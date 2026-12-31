@@ -131,4 +131,17 @@ class NvPrivacyScreenTest {
 
         surface.destroy()
     }
+
+    @Test
+    fun recentsModeUsesRecentsScreenshotProtectionWithoutFlagSecureOnApi33Plus() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        setAppMeta(activity, Bundle().apply { putString(NvPrivacyScreen.META_PRIVACY_SCREEN, "recents") })
+        assertEquals(NvPrivacyScreen.MODE_RECENTS, NvPrivacyScreen.readActivityMode(activity))
+        assertTrue(NvPrivacyScreen.readActivityEnabled(activity))
+        assertTrue(NvPrivacyScreen.applyFromActivity(activity))
+        assertFalse(
+            "recents mode on API 33+ must leave FLAG_SECURE clear while disabling recents screenshots",
+            NvPrivacyScreen.isPrivacyScreenEnabled(activity),
+        )
+    }
 }

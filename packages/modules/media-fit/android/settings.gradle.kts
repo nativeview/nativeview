@@ -21,4 +21,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "nativeview-media-fit-android"
 
-includeBuild("../../../core/host-java")
+if (gradle.parent == null) {
+    includeBuild("../../../core/host-java")
+}
