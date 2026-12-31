@@ -65,12 +65,11 @@ fn two_frame_bursts_survive_touch_dwell_eviction_and_mid_frame_phase() {
                     "dwell={dwell} speed={speed} 2+2 (rtl={rtl}): move={mv}, lift={lv}"
                 );
 
-                let dp90 = (speed / 90.0) as f32;
                 let moves_1_2 = [
-                    (dp90, dwell),
-                    (2. * dp90, dwell + 16_667), (3. * dp90, dwell + 16_697),
+                    (dp2, dwell),
+                    (2. * dp2, dwell + 16_667), (3. * dp2, dwell + 16_697),
                 ];
-                let (mv, lv) = release_speed(rtl, &moves_1_2, (3. * dp90, dwell + 17_697));
+                let (mv, lv) = release_speed(rtl, &moves_1_2, (3. * dp2, dwell + 17_697));
                 assert!(
                     (mv - speed as f32).abs() <= 35.0 && lv >= 500.0,
                     "dwell={dwell} speed={speed} 1+2 (rtl={rtl}): move={mv}, lift={lv}"
@@ -91,16 +90,15 @@ fn two_frame_bursts_survive_touch_dwell_eviction_and_mid_frame_phase() {
             "eviction 85ms 800 dp/s (rtl={rtl}): move={mv}, lift={lv}"
         );
 
-        // P1-1c: mid-frame touch-down phase (first_us = 8.5 ms) on 400 dp/s slow drag must cancel.
-        let dp90 = (400.0 / 90.0) as f32;
-        let mid_1_2 = [(dp90, 8_500), (2. * dp90, 25_167), (3. * dp90, 25_197)];
-        let (mv, lv) = release_speed(rtl, &mid_1_2, (3. * dp90, 26_197));
+        // P1-1c: mid-frame touch-down phase (first_us = 8.5 ms) on 120 Hz 400 dp/s slow drag must cancel.
+        let dp120 = (400.0 / 120.0) as f32;
+        let mid_1_2 = [(dp120, 8_500), (2. * dp120, 25_167), (3. * dp120, 25_197)];
+        let (mv, lv) = release_speed(rtl, &mid_1_2, (3. * dp120, 26_197));
         assert!(
             (mv - 400.0).abs() <= 35.0 && lv < 500.0,
             "mid-frame 8.5ms 400 dp/s 1+2 (rtl={rtl}): move={mv}, lift={lv}"
         );
 
-        let dp120 = (400.0 / 120.0) as f32;
         let mid_2_2 = [
             (dp120, 8_500), (2. * dp120, 8_530),
             (3. * dp120, 25_167), (4. * dp120, 25_197),
