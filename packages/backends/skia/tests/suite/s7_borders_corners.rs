@@ -314,3 +314,86 @@ fn composable_corner_shape_and_divide_y_work_end_to_end() {
         "second child paints 4px red divide-y top border"
     );
 }
+
+#[test]
+fn inset_ring_paints_inside_padding_box_past_border_width_with_zero_layout_shift() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (with_border, no_border) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .flex_direction(FlexDirection::Row)
+            .width(Length::points(200.0))
+            .height(Length::points(100.0))
+            .padding_top(Length::points(20.0))
+            .padding_left(Length::points(20.0));
+        tx.edit::<Visual>(NodeId::ROOT).background(Rgba::WHITE);
+
+        // Box A: 1px red border + 1px blue inset ring -> red at [0,1) px, blue at [1,2) px (2px total).
+        let a = tx.create();
+        tx.edit::<Layout>(a)
+            .width(Length::points(60.0))
+            .height(Length::points(60.0));
+        let mut bb_a = BoxBorders::EMPTY;
+        bb_a.set_ring_width(1.0);
+        bb_a.set_ring_color(Rgba::rgb(0x25, 0x63, 0xeb));
+        bb_a.set_ring_inset(true);
+        tx.edit::<Visual>(a)
+            .background(Rgba::rgb(0x11, 0x18, 0x27))
+            .border_width(1.0)
+            .border_color(Rgba::rgb(0xef, 0x44, 0x44))
+            .box_borders(Some(&bb_a));
+
+        // Box B: no border + 2px blue inset ring -> blue starts at outer edge [0,2) px.
+        let b = tx.create();
+        tx.edit::<Layout>(b)
+            .width(Length::points(60.0))
+            .height(Length::points(60.0))
+            .margin_left(Length::points(20.0));
+        let mut bb_b = BoxBorders::EMPTY;
+        bb_b.set_ring_width(2.0);
+        bb_b.set_ring_color(Rgba::rgb(0x25, 0x63, 0xeb));
+        bb_b.set_ring_inset(true);
+        tx.edit::<Visual>(b)
+            .background(Rgba::rgb(0x11, 0x18, 0x27))
+            .box_borders(Some(&bb_b));
+
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+
+    let mut skia = new_skia(200.0, 100.0);
+    skia.commit(&store, &changes).expect("commit");
+    let ra = skia.layout_of(with_border).expect("box A rect");
+    let rb = skia.layout_of(no_border).expect("box B rect");
+    assert_eq!((ra.width, ra.height), (60.0, 60.0));
+    assert_eq!((rb.width, rb.height), (60.0, 60.0));
+
+    let mut buf = PixelBuffer::new(200, 100);
+    skia.rasterize(&mut buf, ColorRgba::WHITE);
+
+    let mid_y = (ra.y + ra.height * 0.5) as u32;
+    assert_eq!(
+        buf.get_rgb(ra.x as u32, mid_y),
+        Some((0xef, 0x44, 0x44)),
+        "outer 1px border must remain visible at x+0"
+    );
+    assert_eq!(
+        buf.get_rgb(ra.x as u32 + 1, mid_y),
+        Some((0x25, 0x63, 0xeb)),
+        "inset ring must paint inside padding box at x+1 (2px combined stroke)"
+    );
+    assert_eq!(
+        buf.get_rgb(ra.x as u32 + 2, mid_y),
+        Some((0x11, 0x18, 0x27)),
+        "box fill starts cleanly at x+2"
+    );
+
+    let mid_yb = (rb.y + rb.height * 0.5) as u32;
+    assert_eq!(buf.get_rgb(rb.x as u32, mid_yb), Some((0x25, 0x63, 0xeb)));
+    assert_eq!(buf.get_rgb(rb.x as u32 + 1, mid_yb), Some((0x25, 0x63, 0xeb)));
+    assert_eq!(buf.get_rgb(rb.x as u32 + 2, mid_yb), Some((0x11, 0x18, 0x27)));
+}

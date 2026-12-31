@@ -7,6 +7,7 @@ mod cache;
 pub mod capture;
 mod codec;
 pub mod encode;
+mod error_queue;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,7 +24,7 @@ use nativeview_image::{
     resolve_sampling_mode, Framing, ImageCache, ImageFlags, ImageLookup, ImageSampling,
     ImageSlotHandle, ImageSrcView, InlineImageBytes, ResolvedSampling,
 };
-use nativeview_store::{NodeId, NodeStore, NvTable, Rgba, TableSlot};
+use nativeview_store::{EventBatchBuf, NodeId, NodeStore, NvTable, Rgba, SurfaceId, TableSlot};
 use skia_safe::canvas::SrcRectConstraint;
 use skia_safe::{
     color_filters, paint, BlendMode, Canvas, Color, CubicResampler, FilterMode, ImageFilter,
@@ -31,6 +32,7 @@ use skia_safe::{
 };
 
 use cache::PlaceholderSnapshot;
+use error_queue::ImageErrorQueue;
 pub use cache::{ImageCacheStats, ImagePresenterCache, MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES};
 pub use capture::{capture_subtree, capture_viewport, SkiaCaptureBackend};
 pub use codec::{register_skia_image_decoder, SkiaImageResourceDecoder};
@@ -50,6 +52,7 @@ pub struct ImageSkiaSystem {
     cache: Arc<ImageCache>,
     reduced_motion: Arc<AtomicBool>,
     wake_sink: Arc<Mutex<Option<WakeCallback>>>,
+    errors: Arc<ImageErrorQueue>,
 }
 
 impl Default for ImageSkiaSystem {
@@ -80,6 +83,7 @@ impl ImageSkiaSystem {
             cache,
             reduced_motion: Arc::new(AtomicBool::new(false)),
             wake_sink: Arc::new(Mutex::new(None)),
+            errors: Arc::new(ImageErrorQueue::default()),
         }
     }
 
@@ -112,6 +116,20 @@ impl CompositorTableSystem for ImageSkiaSystem {
     fn paint_phase(&self) -> SkiaPaintPhase {
         SkiaPaintPhase::BeforeBorders
     }
+
+    #[inline]
+    fn may_handle_remove_node(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn remove_node(&self, node: NodeId) {
+        self.errors.clear_node(node);
+    }
+
+    fn reset(&self) {
+        self.errors.reset();
+    }
 }
 
 impl SkiaTableSystem for ImageSkiaSystem {
@@ -119,6 +137,16 @@ impl SkiaTableSystem for ImageSkiaSystem {
     #[inline]
     fn paints_directly(&self) -> bool {
         true
+    }
+
+    #[inline]
+    fn emits_events(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn drain_events(&self, surface: SurfaceId, out: &mut EventBatchBuf) {
+        self.errors.drain(surface, out);
     }
 
     #[inline]
@@ -164,6 +192,7 @@ impl SkiaTableSystem for ImageSkiaSystem {
         };
         let src_res = row.src();
         if src_res.is_none() {
+            self.errors.clear_node(node);
             ctx.with_cache::<ImagePresenterCache, ()>(|presenter, _| {
                 let (responsive, _) = presenter.split_mut();
                 responsive.clear_node_placeholder(node);
@@ -204,6 +233,7 @@ impl SkiaTableSystem for ImageSkiaSystem {
                 blur_filter: Option<ImageFilter>,
                 underlay: Option<(PlaceholderSnapshot, f32, Option<ImageFilter>)>,
             },
+            Failed(u64),
             Skip,
         }
 
@@ -373,7 +403,7 @@ impl SkiaTableSystem for ImageSkiaSystem {
                     responsive.sync_reveal_error(store_id, node, src_res, variant_hash);
                     responsive.clear_node_placeholder(node);
                     textures.store_node_handle(node, src_res, variant_hash, plugin_epoch, None);
-                    return ResolvedDraw::Skip;
+                    return ResolvedDraw::Failed(variant_hash);
                 }
             };
             if blur_filter.is_none() {
@@ -382,34 +412,42 @@ impl SkiaTableSystem for ImageSkiaSystem {
             ResolvedDraw::Ready { img: sk_img, dec_w, dec_h, nat_w, nat_h, blur_filter, underlay }
         });
 
-        if let ResolvedDraw::Ready {
-            img,
-            dec_w,
-            dec_h,
-            nat_w,
-            nat_h,
-            blur_filter,
-            underlay,
-        } = resolved
-        {
-            if let Some((ph, alpha, ph_blur)) = underlay {
-                // Complementary crossfade (`1.0 - alpha`) prevents transparent primary pixels from
-                // snapping against an opaque placeholder when the reveal settles.
-                draw_resolved_skia_image(
-                    ctx, rect, framing, sampling, tint, ImageFlags::NONE, ph_blur, (1.0 - alpha).clamp(0.0, 1.0),
-                    &ph.image, ph.nat_w, ph.nat_h, ph.dec_w, ph.dec_h,
-                );
-                draw_resolved_skia_image(
-                    ctx, rect, framing, sampling, tint, flags, None, alpha,
-                    &img, nat_w, nat_h, dec_w, dec_h,
-                );
-                self.request_wake();
-            } else {
-                draw_resolved_skia_image(
-                    ctx, rect, framing, sampling, tint, flags, blur_filter, 1.0,
-                    &img, nat_w, nat_h, dec_w, dec_h,
-                );
+        match resolved {
+            ResolvedDraw::Ready {
+                img,
+                dec_w,
+                dec_h,
+                nat_w,
+                nat_h,
+                blur_filter,
+                underlay,
+            } => {
+                self.errors.clear_node(node);
+                if let Some((ph, alpha, ph_blur)) = underlay {
+                    // Complementary crossfade (`1.0 - alpha`) prevents transparent primary pixels from
+                    // snapping against an opaque placeholder when the reveal settles.
+                    draw_resolved_skia_image(
+                        ctx, rect, framing, sampling, tint, ImageFlags::NONE, ph_blur, (1.0 - alpha).clamp(0.0, 1.0),
+                        &ph.image, ph.nat_w, ph.nat_h, ph.dec_w, ph.dec_h,
+                    );
+                    draw_resolved_skia_image(
+                        ctx, rect, framing, sampling, tint, flags, None, alpha,
+                        &img, nat_w, nat_h, dec_w, dec_h,
+                    );
+                    self.request_wake();
+                } else {
+                    draw_resolved_skia_image(
+                        ctx, rect, framing, sampling, tint, flags, blur_filter, 1.0,
+                        &img, nat_w, nat_h, dec_w, dec_h,
+                    );
+                }
             }
+            ResolvedDraw::Failed(variant_hash) => {
+                if self.errors.record_failure(node, src_res, variant_hash) {
+                    self.request_wake();
+                }
+            }
+            ResolvedDraw::Skip => {}
         }
     }
 }

@@ -486,12 +486,17 @@ pub(crate) fn draw_box_borders(
 
 /// Draws a decoupled layout-neutral focus ring (`ring_width`, `ring_color`, `ring_offset_width`,
 /// `ring_offset_color`, `ring_inset`) without colliding with `Visual::outline_*`.
+///
+/// When `ring.inset` is `true`, `border_insets` (`[top, right, bottom, left]`) offsets the ring
+/// into the padding box inside any visible borders (matching CSS `box-shadow: inset` on Web).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_focus_ring(
     canvas: &Canvas,
     fill_paint: &mut Paint,
     rect: LayoutRect,
     radius: f32,
     ring: ResolvedRing,
+    border_insets: [f32; 4],
     shape: Option<&BoxShape>,
     curve: CornerCurve,
 ) {
@@ -505,13 +510,28 @@ pub(crate) fn draw_focus_ring(
     };
     let ring_col = ColorRgba::from(ring.color);
     let offset_col = ColorRgba::from(ring.offset_color);
+    let [bt, br, bb, bl] = [
+        if border_insets[0].is_finite() { border_insets[0].max(0.0) } else { 0.0 },
+        if border_insets[1].is_finite() { border_insets[1].max(0.0) } else { 0.0 },
+        if border_insets[2].is_finite() { border_insets[2].max(0.0) } else { 0.0 },
+        if border_insets[3].is_finite() { border_insets[3].max(0.0) } else { 0.0 },
+    ];
+    let max_border = bt.max(br).max(bb).max(bl);
 
     if let Some(sh) = shape.filter(|s| !s.is_none()) {
         if ring.inset {
             if offset > 0.0 && offset_col.a > 0 {
-                draw_border_shape(canvas, fill_paint, rect, sh, offset, 0.0, offset_col);
+                draw_border_shape(canvas, fill_paint, rect, sh, offset, max_border, offset_col);
             }
-            draw_border_shape(canvas, fill_paint, rect, sh, ring.width, offset, ring_col);
+            draw_border_shape(
+                canvas,
+                fill_paint,
+                rect,
+                sh,
+                ring.width,
+                max_border + offset,
+                ring_col,
+            );
         } else {
             if offset > 0.0 && offset_col.a > 0 {
                 draw_border_shape(canvas, fill_paint, rect, sh, offset, -offset, offset_col);
@@ -530,19 +550,39 @@ pub(crate) fn draw_focus_ring(
     }
 
     if ring.inset {
-        if offset > 0.0 && offset_col.a > 0 {
-            draw_border_rrect_curved(canvas, fill_paint, rect, radius, offset, offset_col, curve);
+        let pad_w = rect.width - bl - br;
+        let pad_h = rect.height - bt - bb;
+        if pad_w <= 0.0 || pad_h <= 0.0 {
+            return;
         }
-        let iw = rect.width - 2.0 * offset;
-        let ih = rect.height - 2.0 * offset;
+        let pad_rect = LayoutRect {
+            x: rect.x + bl,
+            y: rect.y + bt,
+            width: pad_w,
+            height: pad_h,
+        };
+        let pad_r = (safe_radius(radius) - max_border).max(0.0);
+        if offset > 0.0 && offset_col.a > 0 {
+            draw_border_rrect_curved(
+                canvas,
+                fill_paint,
+                pad_rect,
+                pad_r,
+                offset,
+                offset_col,
+                curve,
+            );
+        }
+        let iw = pad_rect.width - 2.0 * offset;
+        let ih = pad_rect.height - 2.0 * offset;
         if iw > 0.0 && ih > 0.0 {
             let inner = LayoutRect {
-                x: rect.x + offset,
-                y: rect.y + offset,
+                x: pad_rect.x + offset,
+                y: pad_rect.y + offset,
                 width: iw,
                 height: ih,
             };
-            let ir = (safe_radius(radius) - offset).max(0.0);
+            let ir = (pad_r - offset).max(0.0);
             draw_border_rrect_curved(canvas, fill_paint, inner, ir, ring.width, ring_col, curve);
         }
     } else {

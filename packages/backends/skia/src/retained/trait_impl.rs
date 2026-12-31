@@ -113,6 +113,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
     }
 
     fn set_viewport(&mut self, surface_id: SurfaceId, viewport: Viewport) {
+        self.surface_id = surface_id;
         if self.viewport != viewport {
             self.viewport = viewport;
             self.viewport_dirty = true;
@@ -243,6 +244,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
 
     fn drain_events(&mut self, out: &mut EventBatchBuf) {
         self.layout_tree.drain_events(out);
+        self.table_registry.drain_events(self.surface_id, out);
         if !self.table_events.is_empty() {
             out.extend_from_validated(self.table_events.as_validated());
             self.table_events.clear();

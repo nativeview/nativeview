@@ -98,7 +98,7 @@ pub use nativeview_text::paragraph as text_paragraph;
 
 use std::sync::Arc;
 
-use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId};
+use nativeview_abi::{ColorRgba, EventBatchBuf, NodeId, SurfaceId};
 use nativeview_backend_headless::HeadlessBackend;
 use nativeview_engine::{LayoutRect, Viewport};
 #[cfg(doc)]
@@ -206,6 +206,7 @@ pub struct SkiaBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) layout_tree: HeadlessBackend<L>,
     pub(crate) display_list: DisplayList,
     pub(crate) scene: CompositorScene,
+    pub(crate) surface_id: SurfaceId,
     pub(crate) viewport: Viewport,
     pub(crate) viewport_dirty: bool,
     pub(crate) text_engine: Arc<CosmicTextEngine>,
@@ -272,6 +273,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             layout_tree,
             display_list: DisplayList::default(),
             scene: CompositorScene::new(),
+            surface_id: SurfaceId::ROOT,
             viewport: Viewport::default(),
             viewport_dirty: true,
             text_engine,
@@ -407,6 +409,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             layout_tree,
             display_list: DisplayList::default(),
             scene: CompositorScene::new(),
+            surface_id: self.surface_id,
             viewport: self.viewport,
             viewport_dirty: true,
             text_engine: self.text_engine,

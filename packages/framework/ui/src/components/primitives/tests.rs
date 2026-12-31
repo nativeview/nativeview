@@ -548,3 +548,59 @@ fn image_inset_ring_zero_wrapper_when_false_and_polarity_overlay_when_true() {
         "disabling inset_ring clears box_shadows"
     );
 }
+
+#[test]
+fn image_on_error_attaches_to_image_media_leaf_with_and_without_inset_ring() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_abi::{EventBatchBuf, TimestampUs};
+    use crate::ThemeProvider;
+
+    for use_ring in [false, true] {
+        let hits = Rc::new(Cell::new(0u32));
+        let hits_cb = Rc::clone(&hits);
+        let mut backend = HeadlessBackend::new();
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let hits_cb = Rc::clone(&hits_cb);
+            ThemeProvider::builder()
+                .theme(Theme::LIGHT)
+                .children(AnyView::new(view! {
+                    Node {
+                        Image(
+                            src: ImageSrc::Url("https://broken.invalid/cover.png".into()),
+                            inset_ring: use_ring,
+                            on_error: move |()| hits_cb.set(hits_cb.get() + 1),
+                        )
+                    }
+                }))
+                .build()
+        });
+        surface.commit_to(FrameId(1), &mut backend).expect("frame 1");
+
+        // Find the actual `nv.image` leaf node (not the `image-frame` wrapper when `inset_ring=true`).
+        let image_leaf = {
+            let store = surface.store();
+            let mut stack = vec![nativeview_store::NodeId::ROOT];
+            let mut found = None;
+            while let Some(id) = stack.pop() {
+                if store.try_row::<ImageTable>(id).is_some() {
+                    found = Some(id);
+                    break;
+                }
+                stack.extend_from_slice(store.children(id));
+            }
+            found.expect("nv.image leaf node mounted")
+        };
+
+        // Non-bubbling custom "error" on the nv.image leaf must reach `on_error` directly.
+        let mut batch = EventBatchBuf::new();
+        batch.push_custom(SurfaceId::ROOT, image_leaf, TimestampUs(10), "error", &[]);
+        let _ = surface.dispatch_events(batch.as_validated());
+        assert_eq!(
+            hits.get(),
+            1,
+            "on_error must fire directly on nv.image leaf (inset_ring={use_ring})"
+        );
+    }
+}

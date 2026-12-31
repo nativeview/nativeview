@@ -13,6 +13,7 @@ mod registry;
 
 use std::sync::Arc;
 
+use nativeview_abi::{EventBatchBuf, SurfaceId};
 use nativeview_compositor::CompositorTableSystem;
 use nativeview_engine::LayoutRect;
 use nativeview_store::{NodeId, NodeStore};
@@ -104,6 +105,17 @@ pub trait SkiaTableSystem: CompositorTableSystem {
 
     /// Clears any coalesced pending wake flag after the host consumes `PluginInvalidated`.
     fn clear_wake_pending(&self) {}
+
+    /// Returns `true` when this plugin queues events drained by [`Self::drain_events`]. Static
+    /// paint-only plugins leave the default `false` so [`SkiaTableRegistry::drain_events`] is a
+    /// single predicted zero-branch skip.
+    fn emits_events(&self) -> bool {
+        false
+    }
+
+    /// Drains any pending plugin events (such as image decode `"error"` notifications) into `out`.
+    /// Systems overriding this MUST also return `true` from [`Self::emits_events`].
+    fn drain_events(&self, _surface: SurfaceId, _out: &mut EventBatchBuf) {}
 
     /// Whether [`Self::paint`] composites only like `SrcOver` (or calls
     /// [`PluginCanvas::isolate`] itself before a `Clear` / `Src` blend). The default `false`

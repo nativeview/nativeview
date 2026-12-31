@@ -110,6 +110,13 @@ pub(crate) mod wasm {
         };
         let Some(mime) = sniff_image_mime(raw) else {
             revoke_node(system, node, Some(img));
+            if !raw.is_empty() {
+                crate::error_events::emit_error_once(
+                    system,
+                    node,
+                    (src_id, nativeview_abi::xxh64(raw, raw.len() as u64)),
+                );
+            }
             return;
         };
         let revision = (src_id, nativeview_abi::xxh64(raw, raw.len() as u64), raw.len());
@@ -411,10 +418,12 @@ pub(crate) mod wasm {
                 }
             }
         });
+        crate::error_events::after_commit(system, live);
     }
 
     /// Releases every Blob URL and reveal listener owned by `system` when its backend drops.
     pub(crate) fn dispose_system(system: u64) {
+        crate::error_events::dispose_system(system);
         BLOBS.with(|cell| {
             let mut list = cell.borrow_mut();
             let mut i = 0;
@@ -525,5 +534,32 @@ mod tests {
             "{}",
             ssr.style_css
         );
+
+        // Oversized valid PNG must NOT emit an error event; corrupt EncodedBytes MUST emit "error".
+        let mut drained = nativeview_store::EventBatchBuf::new();
+        web.drain_events(&mut drained);
+        assert!(
+            drained.events().is_empty(),
+            "valid oversized PNG must not queue error events: {:?}",
+            drained.events()
+        );
+
+        let mut changes2 = ChangeSet::default();
+        let corrupt = {
+            let mut tx = store.tx();
+            let c = tx.create();
+            tx.edit::<Image>(c)
+                .src(Some(&ImageSrc::EncodedBytes(std::sync::Arc::from(b"corrupt-png".as_slice()))));
+            tx.set_children(NodeId::ROOT, &[resp_node, bytes_node, big_bytes_node, c]);
+            tx.commit_into(&mut changes2);
+            c
+        };
+        web.commit(&store, &changes2).expect("commit corrupt");
+        drained.clear();
+        web.drain_events(&mut drained);
+        let saw_error = drained.as_validated().iter().any(|ev| {
+            ev.node() == corrupt && ev.custom_name() == "error"
+        });
+        assert!(saw_error, "corrupt EncodedBytes must queue custom \"error\" event on image node");
     }
 }

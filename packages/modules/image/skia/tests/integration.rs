@@ -645,3 +645,73 @@ fn metal_gpu_image_upload_parity_and_context_loss_eviction() {
     assert_eq!(st_after.image_fast_hits, 1);
     sw3.evict_and_abandon_for_loss(GpuContextLossReason::SyntheticTest);
 }
+
+#[test]
+fn decode_failure_emits_custom_error_event_once_and_recovers_on_valid_src() {
+    use nativeview_abi::EventBatchBuf;
+    use nativeview_backend_skia::PixelBuffer;
+
+    let cache = Arc::new(ImageCache::new(16, 4 * 1024 * 1024));
+    cache.set_decode_mode(DecodeMode::Sync);
+    insert_solid(&cache, "nv-test://valid-after-error", [40, 200, 120, 255]);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let img_node = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(64.0))
+            .height(Length::points(64.0));
+        let n = tx.create();
+        tx.edit::<Layout>(n)
+            .width(Length::points(48.0))
+            .height(Length::points(48.0));
+        tx.edit::<Image>(n)
+            .src(Some(&ImageSrc::EncodedBytes(Arc::from(b"not-a-valid-image".as_slice()))))
+            .fit(ImageFit::Cover);
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(ImageSkiaSystem::with_cache(Arc::clone(&cache)));
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 64.0, height: 64.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("commit");
+
+    let mut buf = PixelBuffer::new(64, 64);
+    backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+
+    let mut drained = EventBatchBuf::new();
+    backend.drain_events(&mut drained);
+    let err_count = drained
+        .as_validated()
+        .iter()
+        .filter(|e| e.node() == img_node && e.custom_name() == "error")
+        .count();
+    assert_eq!(err_count, 1, "decode failure must emit exactly one custom \"error\" event");
+
+    // Re-rasterizing the same failed source must NOT spam duplicate error events.
+    backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+    drained.clear();
+    backend.drain_events(&mut drained);
+    assert!(drained.events().is_empty(), "same failed src must not duplicate error events");
+
+    // Switching to a valid source paints pixels and clears the reported-error guard.
+    let mut changes2 = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Image>(img_node)
+            .src(Some(&ImageSrc::Url("nv-test://valid-after-error".to_owned())));
+        tx.commit_into(&mut changes2);
+    }
+    backend.commit(&store, &changes2).expect("commit valid");
+    backend.rasterize_with_store(&store, &mut buf, ColorRgba::BLACK);
+    drained.clear();
+    backend.drain_events(&mut drained);
+    assert!(drained.events().is_empty());
+    assert_eq!(buf.get_rgb(24, 24), Some((40, 200, 120)));
+}

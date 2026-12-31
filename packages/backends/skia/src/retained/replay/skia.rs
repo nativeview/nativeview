@@ -364,12 +364,20 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     let shape = (shape_idx != u32::MAX)
                         .then(|| scene.arenas().shape(shape_idx))
                         .flatten();
+                    let border_insets = if ring.inset {
+                        borders.sides.map(|s| {
+                            if s.style == nativeview_tables::tables::BorderStyle::None { 0.0 } else { s.width }
+                        })
+                    } else {
+                        [0.0; 4]
+                    };
                     draw_focus_ring(
                         self.canvas,
                         &mut self.paints.fill,
                         translate_rect(local_rect, wx, wy),
                         radius,
                         ring,
+                        border_insets,
                         shape,
                         corner_curve,
                     );

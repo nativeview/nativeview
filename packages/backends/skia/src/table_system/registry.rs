@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use nativeview_abi::NvParamOverride;
+use nativeview_abi::{EventBatchBuf, NvParamOverride, SurfaceId};
 use nativeview_compositor::RetainedTableRegistry;
 use nativeview_engine::ext::slot_registry::{MaskedSlotsIter, SlotRegistryIter};
 use nativeview_engine::{finalize_param_overrides_vec, param_overrides_slice_of};
@@ -31,6 +31,7 @@ pub struct SkiaTableRegistry {
     may_be_time_varying: u128,
     external_texture: u128,
     paints_directly: u128,
+    emits_events: u128,
     external_frames: Arc<ExternalFrameRegistry>,
     wake_sink: Option<Arc<dyn Fn() + Send + Sync>>,
     reduced_motion: bool,
@@ -52,6 +53,7 @@ impl SkiaTableRegistry {
             may_be_time_varying: 0,
             external_texture: 0,
             paints_directly: 0,
+            emits_events: 0,
             external_frames: Arc::new(ExternalFrameRegistry::new()),
             wake_sink: None,
             reduced_motion: false,
@@ -108,6 +110,7 @@ impl SkiaTableRegistry {
         let tv = system.may_be_time_varying();
         let ext = system.is_external_texture_system();
         let direct = system.paints_directly();
+        let events = system.emits_events();
         if let Some(ref sink) = self.wake_sink {
             system.set_wake_sink(Some(Arc::clone(sink)));
         }
@@ -117,6 +120,7 @@ impl SkiaTableRegistry {
         self.may_be_time_varying = (self.may_be_time_varying & !bit) | if tv { bit } else { 0 };
         self.external_texture = (self.external_texture & !bit) | if ext { bit } else { 0 };
         self.paints_directly = (self.paints_directly & !bit) | if direct { bit } else { 0 };
+        self.emits_events = (self.emits_events & !bit) | if events { bit } else { 0 };
         self
     }
 
@@ -219,6 +223,15 @@ impl SkiaTableRegistry {
     pub fn clear_wake_pending(&self) {
         for sys in self.inner.iter() {
             sys.clear_wake_pending();
+        }
+    }
+
+    /// Drains pending plugin events (e.g. image decode failures) from opting-in plugins into `out`.
+    #[inline]
+    pub fn drain_events(&self, surface: SurfaceId, out: &mut EventBatchBuf) {
+        if self.emits_events != 0 {
+            self.inner
+                .for_each_in_mask(self.emits_events, |sys| sys.drain_events(surface, out));
         }
     }
 }

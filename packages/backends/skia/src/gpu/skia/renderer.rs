@@ -313,7 +313,7 @@ impl SkiaCanvasRenderer {
                     draw_box_borders(canvas, &mut paints.fill, *rect, *radius, borders, shape.as_ref(), *corner_curve);
                 }
                 PaintOp::DrawFocusRing { rect, radius, ring, shape, corner_curve } => {
-                    draw_focus_ring(canvas, &mut paints.fill, *rect, *radius, *ring, shape.as_ref(), *corner_curve);
+                    draw_focus_ring(canvas, &mut paints.fill, *rect, *radius, *ring, [0.0; 4], shape.as_ref(), *corner_curve);
                 }
                 PaintOp::DrawShapeShadow {
                     rect, shape, offset_x, offset_y, blur_radius, spread_radius, color, border_width, inset,

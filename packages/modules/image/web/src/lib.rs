@@ -35,6 +35,8 @@ mod framing;
 
 #[cfg(target_arch = "wasm32")]
 mod emulation;
+#[cfg(target_arch = "wasm32")]
+mod error_events;
 
 #[cfg(target_arch = "wasm32")]
 pub use capture::{with_excluded_elements, ExclusionRestoreGuard};
@@ -217,6 +219,25 @@ impl WebTableSystem for ImageWebSystem {
             | WebTableCaps::INLINE_CSS
             | WebTableCaps::STYLE | WebTableCaps::STYLE_BY_ROW
             | WebTableCaps::FRAME_HOOKS
+            | WebTableCaps::ROOT_LISTENERS
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_root_listeners(&self, ctx: &mut nativeview_backend_web::WebRootEventsCtx<'_>) {
+        use wasm_bindgen::JsCast;
+        error_events::set_event_sinks(self.system_id(), ctx.sinks.clone());
+        if !ctx.is_attached() {
+            let sinks = ctx.sinks.clone();
+            // HTML `<img>` `"error"` events do not bubble, so capture on the surface root catches
+            // every live image load failure with zero per-node listener overhead.
+            ctx.on_root("error", true, move |ev| {
+                let Some(target) = ev.target() else { return };
+                let Ok(img) = target.dyn_into::<web_sys::HtmlImageElement>() else { return };
+                let Some(raw_id) = img.get_attribute("data-nv-id") else { return };
+                let Some(node) = nativeview_backend_web::parse_dom_node_id(&raw_id) else { return };
+                sinks.emit(|q, sid, ts| q.push_custom(sid, node, ts, "error", &[]));
+            });
+        }
     }
 
     #[inline]
@@ -361,6 +382,7 @@ impl WebTableSystem for ImageWebSystem {
                 None => (None, 0),
             };
             encoded_bytes::wasm::sync_encoded_bytes(sid, node, el, src_id, bytes);
+            error_events::probe_failed_image(sid, node, el, (src_id, src_content_hash));
             let blur_enabled = img.image_flags().contains(ImageFlags::BLUR_UP)
                 && img.validated_placeholder_uri().and_then(web_image_src).is_some()
                 && !src_id.is_none();
@@ -466,6 +488,15 @@ impl WebTableSystem for ImageWebSystem {
                             ctx.set_attr_if_changed(node, "src", &data_uri);
                         } else {
                             ctx.remove_attr(node, "src");
+                            if !bytes.is_empty() && nativeview_image::sniff_image_mime(bytes).is_none() {
+                                ctx.events.push_custom(
+                                    nativeview_store::SurfaceId::ROOT,
+                                    node,
+                                    nativeview_store::TimestampUs(0),
+                                    "error",
+                                    &[],
+                                );
+                            }
                         }
                     }
                     #[cfg(target_arch = "wasm32")]

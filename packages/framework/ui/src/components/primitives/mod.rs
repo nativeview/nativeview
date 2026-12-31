@@ -57,8 +57,10 @@ use nativeview_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 pub use nativeview_linking::{LinkRel, LinkTarget, LinkValue, LinkingBackend, LinkingService};
 #[cfg(feature = "image")]
 use nativeview_reactive::LocalSignal;
+#[cfg(any(feature = "linking", feature = "image"))]
+use nativeview_reactive::Callback;
 #[cfg(feature = "linking")]
-use nativeview_reactive::{Callback, untrack};
+use nativeview_reactive::untrack;
 #[cfg(feature = "image")]
 use nativeview_reactive::{Memo, ReadSignal};
 #[cfg(feature = "linking")]
@@ -74,9 +76,7 @@ use nativeview_tables::tables::AriaRole;
 #[cfg(feature = "image")]
 use nativeview_tables::tables::{BoxShadow, CornerCurve, PointerEvents};
 #[cfg(feature = "image")]
-use nativeview_view::IntoProp;
-#[cfg(feature = "image")]
-use nativeview_view::LeafNode;
+use nativeview_view::{CustomEventModifier, IntoProp, LeafNode};
 #[cfg(feature = "linking")]
 use nativeview_view::{AnyModifier, TextProp, table_fn};
 #[cfg(any(feature = "linking", feature = "image"))]
@@ -87,6 +87,8 @@ use nativeview_view::{
 };
 #[cfg(feature = "image")]
 use std::borrow::Cow;
+#[cfg(feature = "image")]
+use std::rc::Rc;
 
 pub use self::attributed_text::{
     AttributedText, DiffSpan, DiffSpanKind, SpanIndicator, TextSpan, TextSpanTone,
@@ -425,6 +427,9 @@ pub fn Image(
     /// opaque imagery so light edges remain distinct without hard outer borders.
     #[prop(default = false)]
     inset_ring: Prop<bool>,
+    /// Optional callback invoked when the image source fails to load or decode.
+    #[prop(optional, strip_option, into)]
+    on_error: Option<Callback<()>>,
     #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
@@ -498,6 +503,14 @@ pub fn Image(
         val
     }));
 
+    let mut media_mods = ModifierList::new();
+    if let Some(cb) = on_error {
+        media_mods.push(CustomEventModifier {
+            name: Cow::Borrowed("error"),
+            listener: Rc::new(move |_| cb.call(())),
+        });
+    }
+
     if !needs_ring_overlay {
         return AnyView::new(
             LeafNode::new()
@@ -505,6 +518,7 @@ pub fn Image(
                 .aria(AriaProps::new().role(role_prop).label(label_prop))
                 .with(table_value::<ImageValue, _>(row_prop))
                 .style(move || nv_style_copy.get().unwrap_or_default())
+                .with(media_mods)
                 .with(with),
         );
     }
@@ -513,7 +527,8 @@ pub fn Image(
         .data_slot("image-media")
         .aria(AriaProps::new().role(role_prop).label(label_prop))
         .with(table_value::<ImageValue, _>(row_prop))
-        .style(TypedStyle::new().width_pct(100.0).height_pct(100.0));
+        .style(TypedStyle::new().width_pct(100.0).height_pct(100.0))
+        .with(media_mods);
 
     let ring_overlay = Node::new()
         .aria(AriaProps::new().hidden(true))
