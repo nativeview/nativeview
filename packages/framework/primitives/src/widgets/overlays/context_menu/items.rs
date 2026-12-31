@@ -304,12 +304,13 @@ pub fn Sub(#[prop(default)] id: OptTextProp, children: AnyView) -> impl View {
     let closed_level: Rc<RefCell<Option<MenuLevelContext>>> = Rc::default();
     let level_on_close = Rc::clone(&closed_level);
     create_effect(move || {
-        if open.try_with(|v| !*v).unwrap_or(false)
-            && let Some(level) = level_on_close.borrow().as_ref()
-        {
-            #[cfg(feature = "overlays")]
-            level.clear_corridor();
-            level.leave_rows();
+        if open.try_with(|v| !*v).unwrap_or(false) {
+            let level = level_on_close.borrow().clone();
+            if let Some(level) = level {
+                #[cfg(feature = "overlays")]
+                level.clear_corridor();
+                level.leave_rows();
+            }
         }
     });
 
@@ -401,6 +402,9 @@ pub fn SubTrigger(
         #[cfg(feature = "overlays")]
         let (trig_rect, cont_rect) = (s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
+            if untrack(|| dis_copy.get()) {
+                return;
+            }
             if let Some(p) = parent_open.as_ref() {
                 #[cfg(feature = "overlays")]
                 p.branch.attach(sub_id.clone(), trig_rect, cont_rect, &s_lvl.branch);

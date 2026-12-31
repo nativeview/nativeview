@@ -55,6 +55,7 @@ impl MenuLevelContext {
         let mut roving = RovingFocus::new(Orientation::Vertical);
         roving.clear_active();
         let roving = LocalSignal::new(roving);
+        let items: Rc<RefCell<Vec<MenuEntry>>> = Rc::new(RefCell::new(Vec::new()));
         let open_sub = LocalSignal::new(None);
         let active_sub_level: Rc<RefCell<Option<(String, MenuLevelContext)>>> =
             Rc::new(RefCell::new(None));
@@ -71,9 +72,18 @@ impl MenuLevelContext {
         let commit_pending = {
             let pending_cb = Rc::clone(&pending_hover);
             let active_cb = Rc::clone(&active_sub_level);
+            let items_cb = Rc::clone(&items);
             Callback::new(move |()| {
                 let pending = pending_cb.borrow_mut().take();
                 if let Some(h) = pending {
+                    let still_interactive = {
+                        let list = items_cb.borrow();
+                        list.iter()
+                            .any(|e| e.id == h.item_id && !e.disabled && !e.hidden)
+                    };
+                    if !still_interactive {
+                        return;
+                    }
                     let _ = roving.try_write(|r| {
                         let _ = r.set_active_id(&h.item_id);
                     });
@@ -93,7 +103,8 @@ impl MenuLevelContext {
                         let _ = open_sub.try_set(Some(key));
                         let _ = open_cb.try_call(());
                     } else {
-                        if let Some((_, child)) = active_cb.borrow_mut().take() {
+                        let old = active_cb.borrow_mut().take();
+                        if let Some((_, child)) = old {
                             child.leave_rows();
                         }
                         if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
@@ -105,7 +116,7 @@ impl MenuLevelContext {
         };
         Self {
             roving,
-            items: Rc::new(RefCell::new(Vec::new())),
+            items,
             open_sub,
             parent_close_sub,
             #[cfg(feature = "overlays")]
@@ -145,6 +156,26 @@ impl MenuLevelContext {
         self.sync_roving();
     }
 
+    #[cfg(feature = "overlays")]
+    fn evict_pending_hover(&self, item_id: &str, sub_key: Option<&str>) {
+        let evicted = {
+            let mut slot = self.pending_hover.borrow_mut();
+            let matches = slot.as_ref().is_some_and(|h| {
+                h.item_id == item_id
+                    || sub_key.is_some_and(|sk| h.submenu_id.as_deref() == Some(sk))
+            });
+            if matches {
+                slot.take();
+                true
+            } else {
+                false
+            }
+        };
+        if evicted && self.corridor.is_active() {
+            self.corridor.cancel();
+        }
+    }
+
     /// Updates `disabled` and `hidden` flags in-place without reordering `self.items`.
     pub fn update_item_flags(&self, id: &str, disabled: bool, hidden: bool) {
         let (changed, owned_sub) = {
@@ -168,6 +199,10 @@ impl MenuLevelContext {
                 (false, None)
             }
         };
+        #[cfg(feature = "overlays")]
+        if disabled || hidden {
+            self.evict_pending_hover(id, owned_sub.as_deref());
+        }
         if let Some(sub_key) = owned_sub
             && self
                 .open_sub
@@ -195,6 +230,8 @@ impl MenuLevelContext {
             list.retain(|e| e.id != id);
             sub_key
         };
+        #[cfg(feature = "overlays")]
+        self.evict_pending_hover(id, owned_sub.as_deref());
         if let Some(sub_key) = owned_sub
             && self
                 .open_sub
@@ -230,7 +267,8 @@ impl MenuLevelContext {
     pub fn close_open_sub(&self) {
         #[cfg(feature = "overlays")]
         self.clear_corridor();
-        if let Some((_, child)) = self.active_sub_level.borrow_mut().take() {
+        let child = self.active_sub_level.borrow_mut().take();
+        if let Some((_, child)) = child {
             child.leave_rows();
         }
         if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
@@ -310,7 +348,8 @@ impl MenuLevelContext {
             }
             let _ = self.open_sub.try_set(Some(key));
             let _ = cb.try_call(());
-            if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+            let child = self.active_sub_level.borrow().clone();
+            if let Some((_, child)) = child {
                 child.close_open_sub();
                 child.focus_first();
             }
@@ -393,33 +432,36 @@ pub(super) fn handle_menu_keydown(
         }
         k if k == open_key => {
             // Always consume `open_key` at the current level so pressing it on a submenu leaf
-            // never bubbles up to the parent level and yanks focus back to item #1.
+            // never bubbles up to the parent level and yanks focus back to item #1, and ignore
+            // auto-repeat so holding `open_key` never cascades through multiple nested submenus.
             cx.stop_propagation();
             cx.prevent_default();
-            let target = explicit_item_id.map(str::to_owned).or_else(|| {
-                level
-                    .roving
-                    .try_with_untracked(|r| r.active_id().map(str::to_owned))
-                    .ok()
-                    .flatten()
-            });
-            if let Some(id) = target {
-                let _ = level.open_submenu_for(&id);
+            if !repeat {
+                let target = explicit_item_id.map(str::to_owned).or_else(|| {
+                    level
+                        .roving
+                        .try_with_untracked(|r| r.active_id().map(str::to_owned))
+                        .ok()
+                        .flatten()
+                });
+                if let Some(id) = target {
+                    let _ = level.open_submenu_for(&id);
+                }
             }
         }
         k @ ("Enter" | " " | "Space") => {
+            cx.stop_propagation();
+            cx.prevent_default();
             let should_activate = !repeat && (k == "Enter" || !shift);
-            let target = explicit_item_id.map(str::to_owned).or_else(|| {
-                level
-                    .roving
-                    .try_with_untracked(|r| r.active_id().map(str::to_owned))
-                    .ok()
-                    .flatten()
-            });
-            if let Some(id) = target {
-                cx.stop_propagation();
-                cx.prevent_default();
-                if should_activate {
+            if should_activate {
+                let target = explicit_item_id.map(str::to_owned).or_else(|| {
+                    level
+                        .roving
+                        .try_with_untracked(|r| r.active_id().map(str::to_owned))
+                        .ok()
+                        .flatten()
+                });
+                if let Some(id) = target {
                     if explicit_item_id.is_some() {
                         level.set_active(&id);
                     }
@@ -430,5 +472,124 @@ pub(super) fn handle_menu_keydown(
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod reentrancy_tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_reactive::{Callback, FlushMode, ReactiveRuntime, create_effect};
+
+    use super::{MenuEntry, MenuLevelContext};
+    #[cfg(feature = "overlays")]
+    use super::super::corridor::PendingHover;
+
+    /// P1-1 regression: under `FlushMode::Auto`, synchronous effects triggered by closing or
+    /// switching a child submenu can re-enter `MenuLevelContext` (`update_item_flags` ->
+    /// `close_open_sub`). No `active_sub_level` `Ref`/`RefMut` guard may stay alive across those
+    /// calls.
+    #[test]
+    fn flush_mode_auto_reentrant_active_sub_level_never_double_borrows() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Auto);
+        rt.run(|| {
+            let root = MenuLevelContext::new(None, None);
+            let child = MenuLevelContext::new(Some(&root), None);
+            let grand = MenuLevelContext::new(Some(&child), None);
+            let reenter_armed = Rc::new(Cell::new(false));
+            let reenter_hits = Rc::new(Cell::new(0u32));
+
+            let child_open_cb = {
+                let root_c = root.clone();
+                let child_c = child.clone();
+                Callback::new(move |()| {
+                    let _ = root_c
+                        .active_sub_level
+                        .borrow_mut()
+                        .replace(("sub1".to_owned(), child_c.clone()));
+                })
+            };
+            root.register_item(MenuEntry {
+                id: "more".to_owned(),
+                disabled: false,
+                hidden: false,
+                on_activate: Callback::new(|()| {}),
+                submenu_id: Some("sub1".to_owned()),
+                open_submenu: Some(child_open_cb),
+            });
+            root.register_item(MenuEntry {
+                id: "leaf".to_owned(),
+                disabled: false,
+                hidden: false,
+                on_activate: Callback::new(|()| {}),
+                submenu_id: None,
+                open_submenu: None,
+            });
+
+            let root_eff = root.clone();
+            let child_eff = child.clone();
+            let armed_eff = Rc::clone(&reenter_armed);
+            let hits_eff = Rc::clone(&reenter_hits);
+            create_effect(move || {
+                let sub2 = child_eff.open_sub.get();
+                if sub2.is_none() && armed_eff.replace(false) {
+                    hits_eff.set(hits_eff.get() + 1);
+                    // Synchronously re-enters `root.close_open_sub()` while caller is mid-stack!
+                    root_eff.update_item_flags("more", true, false);
+                }
+            });
+
+            let seed = || {
+                root.update_item_flags("more", false, false);
+                let _ = root.open_sub.try_set(Some("sub1".to_owned()));
+                *root.active_sub_level.borrow_mut() = Some(("sub1".to_owned(), child.clone()));
+                let _ = child.open_sub.try_set(Some("sub2".to_owned()));
+                *child.active_sub_level.borrow_mut() = Some(("sub2".to_owned(), grand.clone()));
+                reenter_armed.set(true);
+            };
+
+            // 1. close_open_sub
+            seed();
+            root.close_open_sub();
+
+            // 2. open_submenu_for
+            seed();
+            assert!(root.open_submenu_for("more"));
+
+            // 3. commit_hover (same-open re-enter)
+            #[cfg(feature = "overlays")]
+            {
+                use crate::hover_corridor::PointerSample;
+                seed();
+                root.commit_hover(PendingHover {
+                    item_id: "more".to_owned(),
+                    submenu_id: Some("sub1".to_owned()),
+                    open_sub_on_hover: Some(child_open_cb),
+                });
+
+                // 4. handle_item_pointer_enter (same-open re-enter)
+                seed();
+                root.handle_item_pointer_enter(
+                    PointerSample::mouse(10.0, 10.0, 1),
+                    PendingHover {
+                        item_id: "more".to_owned(),
+                        submenu_id: Some("sub1".to_owned()),
+                        open_sub_on_hover: Some(child_open_cb),
+                    },
+                );
+
+                // 5. commit_pending switching to a leaf
+                seed();
+                *root.pending_hover.borrow_mut() = Some(PendingHover {
+                    item_id: "leaf".to_owned(),
+                    submenu_id: None,
+                    open_sub_on_hover: None,
+                });
+                let _ = root.commit_pending.try_call(());
+            }
+
+            assert!(reenter_hits.get() >= 2, "synchronous re-entrant effect must have fired");
+        });
     }
 }

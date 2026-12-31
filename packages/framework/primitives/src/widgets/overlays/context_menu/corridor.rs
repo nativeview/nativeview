@@ -30,7 +30,8 @@ impl MenuLevelContext {
                 .try_with_untracked(|cur| cur.as_deref() == Some(key.as_str()))
                 .unwrap_or(false);
             if same_open {
-                if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+                let child = self.active_sub_level.borrow().clone();
+                if let Some((_, child)) = child {
                     child.leave_rows();
                 }
             } else {
@@ -53,8 +54,11 @@ impl MenuLevelContext {
     pub fn remove_sub(&self, id: &str) {
         #[cfg(feature = "overlays")]
         {
-            if self.pending_hover.borrow().as_ref().and_then(|h| h.submenu_id.as_deref()) == Some(id) {
-                self.pending_hover.borrow_mut().take();
+            {
+                let mut pending = self.pending_hover.borrow_mut();
+                if pending.as_ref().and_then(|h| h.submenu_id.as_deref()) == Some(id) {
+                    pending.take();
+                }
             }
             if self.branch.detach(id) {
                 self.clear_corridor();
@@ -93,7 +97,8 @@ impl MenuLevelContext {
             && self.open_sub.try_with_untracked(|id| id == &hover.submenu_id).unwrap_or(false)
         {
             self.clear_corridor();
-            if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+            let child = self.active_sub_level.borrow().clone();
+            if let Some((_, child)) = child {
                 child.leave_rows();
             }
             self.set_active(&hover.item_id);
@@ -130,7 +135,8 @@ impl MenuLevelContext {
             let _ = self.corridor.on_key_down();
         }
         self.pending_hover.borrow_mut().take();
-        if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+        let child = self.active_sub_level.borrow().clone();
+        if let Some((_, child)) = child {
             child.preempt_hover_tree();
         }
     }

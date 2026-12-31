@@ -528,3 +528,117 @@ fn unmounting_previously_hovered_submenu_after_hovering_leaf_never_panics_on_key
     surface.commit_to(FrameId(7), &mut headless).unwrap();
     assert!(surface.store().try_row::<Interaction>(one).is_some_and(|i| i.autofocus()));
 }
+
+/// P1-3 regression: reactively disabling a pending sibling `SubTrigger` while the hover corridor
+/// is armed evicts the pending hover so subsequent pointer motion outside the corridor never opens
+/// the disabled submenu.
+#[test]
+fn disabling_pending_sibling_subtrigger_evicts_corridor_and_blocks_commit() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_reactive::Signal;
+    use nativeview_view::Prop;
+
+    let dis_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let dis_cap = Rc::clone(&dis_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let share_disabled = Signal::new(false);
+        dis_cap.set(Some(share_disabled));
+        Root::builder()
+            .presentation(PresentationPolicy::CUSTOM)
+            .children(AnyView::new((
+                Trigger::builder()
+                    .test_id("cm-trigger")
+                    .children(AnyView::new(Text("File")))
+                    .build(),
+                Content::builder()
+                    .test_id("cm-content")
+                    .children(ChildrenFn::new(move || {
+                        AnyView::new((
+                            Sub::builder()
+                                .id("export")
+                                .children(AnyView::new((
+                                    SubTrigger::builder()
+                                        .test_id("export-trigger")
+                                        .children(AnyView::new(Text("Export")))
+                                        .build(),
+                                    SubContent::builder()
+                                        .test_id("export-sub-content")
+                                        .children(ChildrenFn::new(|| {
+                                            AnyView::new(
+                                                Item::builder()
+                                                    .test_id("export-pdf")
+                                                    .children(AnyView::new(Text("PDF")))
+                                                    .build(),
+                                            )
+                                        }))
+                                        .build(),
+                                )))
+                                .build(),
+                            Sub::builder()
+                                .id("share")
+                                .children(AnyView::new((
+                                    SubTrigger::builder()
+                                        .test_id("share-trigger")
+                                        .disabled(Prop::Derived(Box::new(move || {
+                                            share_disabled.get()
+                                        })))
+                                        .children(AnyView::new(Text("Share")))
+                                        .build(),
+                                    SubContent::builder()
+                                        .test_id("share-sub-content")
+                                        .children(ChildrenFn::new(|| {
+                                            AnyView::new(
+                                                Item::builder()
+                                                    .test_id("share-copy")
+                                                    .children(AnyView::new(Text("Copy Link")))
+                                                    .build(),
+                                            )
+                                        }))
+                                        .build(),
+                                )))
+                                .build(),
+                        ))
+                    }))
+                    .build(),
+            )))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    open_menu_and_export(&mut surface, &mut headless);
+
+    let export_trig = surface.store().find_by_test_id("export-trigger").unwrap();
+    let share_trig = surface.store().find_by_test_id("share-trigger").unwrap();
+    let content = surface.store().find_by_test_id("cm-content").unwrap();
+
+    // Leave Export diagonally onto Share -> corridor armed with Share in pending_hover.
+    let mut b = EventBatchBuf::new();
+    b.push_pointer(ptr(export_trig, InteractionEvent::PointerLeave, 150.0, 128.0, 10_000, NV_POINTER_TYPE_MOUSE));
+    b.push_pointer(ptr(share_trig, InteractionEvent::PointerEnter, 175.0, 155.0, 26_000, NV_POINTER_TYPE_MOUSE));
+    surface.dispatch_events(b.as_validated());
+    let _ = surface.poll_work(std::task::Waker::noop());
+    surface.commit_to(FrameId(5), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("export-sub-content").is_some());
+    assert!(surface.store().find_by_test_id("share-sub-content").is_none());
+
+    // Reactively disable Share while it is queued in pending_hover!
+    let share_disabled = dis_slot.get().unwrap();
+    surface.run_in_runtime(|| share_disabled.set(true));
+    let _ = surface.poll_work(std::task::Waker::noop());
+    surface.commit_to(FrameId(6), &mut headless).unwrap();
+
+    // Pointer moves outside corridor (straight backward) -> would commit pending_hover if not evicted!
+    b.clear();
+    b.push_pointer(ptr(content, InteractionEvent::PointerMove, 60.0, 155.0, 40_000, NV_POINTER_TYPE_MOUSE));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(7), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("share-sub-content").is_none(),
+        "disabled pending sibling submenu must NEVER open when corridor commits"
+    );
+    assert!(
+        surface.store().find_by_test_id("export-sub-content").is_some(),
+        "Export submenu stays intact after disabled pending sibling is evicted"
+    );
+}

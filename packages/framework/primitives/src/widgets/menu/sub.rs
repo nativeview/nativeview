@@ -10,7 +10,7 @@ use nativeview_abi::InteractionEvent;
 use nativeview_engine::LayoutRect;
 #[cfg(feature = "overlays")]
 use nativeview_reactive::ReadSignal;
-use nativeview_reactive::{Callback, LocalSignal, provide_context, try_use_context, untrack};
+use nativeview_reactive::{Callback, LocalSignal, provide_context, try_use_context};
 use nativeview_tables::tables::Interaction;
 use nativeview_view::{AnyModifier, ModifierList, TypedEventModifier};
 
@@ -76,7 +76,7 @@ impl MenuLevel {
                 if let Some(h) = next {
                     if let Some(cb) = h.open_sub {
                         let _ = cb.try_call(());
-                    } else if open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
+                    } else if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
                         let _ = open_sub.try_set(None);
                     }
                 }
@@ -99,7 +99,7 @@ impl MenuLevel {
     pub fn commit(&self, hover: PendingSubHover) {
         if let Some(cb) = hover.open_sub {
             let _ = cb.try_call(());
-        } else if self.open_sub.try_with(|v| v.is_some()).unwrap_or(false) {
+        } else if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
             let _ = self.open_sub.try_set(None);
         }
     }
@@ -118,14 +118,11 @@ impl MenuLevel {
     #[cfg(feature = "overlays")]
     pub fn clear_sub_geometry_if(&self, sub_id: &str) {
         // A pending sibling may be removed while a different panel stays open.
-        if self
-            .pending
-            .borrow()
-            .as_ref()
-            .and_then(|h| h.submenu_id.as_deref())
-            == Some(sub_id)
         {
-            self.pending.borrow_mut().take();
+            let mut pending = self.pending.borrow_mut();
+            if pending.as_ref().and_then(|h| h.submenu_id.as_deref()) == Some(sub_id) {
+                pending.take();
+            }
         }
         if self.branch.detach(sub_id) {
             self.clear_corridor();
@@ -145,10 +142,14 @@ impl MenuLevel {
 
     #[cfg(feature = "overlays")]
     pub fn on_item_enter(&self, sample: PointerSample, hover: PendingSubHover) {
-        if hover.submenu_id.is_some()
-            && self.open_sub.try_with_untracked(|id| id == &hover.submenu_id).unwrap_or(false)
+        if let Some(ref sid) = hover.submenu_id
+            && self
+                .open_sub
+                .try_with_untracked(|id| id.as_deref() == Some(sid.as_str()))
+                .unwrap_or(false)
         {
             self.clear_corridor();
+            self.kbd.close_active_child_descendants(sid);
             return;
         }
         if !self.corridor.is_active() {
@@ -210,7 +211,10 @@ impl MenuLevelHandle {
     /// Returns `true` when a cascading submenu on this level is currently open.
     #[inline]
     pub fn has_open_submenu(&self) -> bool {
-        untrack(|| self.0.open_sub.get()).is_some()
+        self.0
+            .open_sub
+            .try_with_untracked(Option::is_some)
+            .unwrap_or(false)
     }
     /// Reconciles roving traversal order with `ordered_ids` in O(N) while preserving active ID.
     #[inline]

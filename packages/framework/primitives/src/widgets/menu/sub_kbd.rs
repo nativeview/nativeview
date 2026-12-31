@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use nativeview_reactive::{Callback, LocalSignal, Signal, untrack};
+use nativeview_reactive::{Callback, LocalSignal, Signal};
 
 use crate::focus::{FocusableEntry, Orientation, RovingFocus, notify_focus_scope};
 
@@ -72,15 +72,15 @@ impl MenuLevelKbd {
         }
     }
 
-    /// Cancels pending hover / dwell timers on this level and all open descendants by reference
-    /// (zero `ActiveChildSub` or `String` clones).
+    /// Cancels pending hover / dwell timers on this level and all open descendants.
     pub fn preempt_hover_tree(&self) {
         self.returning_to.set(None);
         if let Some(cb) = self.cancel_hover {
             let _ = cb.try_call(());
         }
-        if let Some(ref child) = *self.active_child.borrow() {
-            child.level.kbd.preempt_hover_tree();
+        let child = self.active_child.borrow().as_ref().map(|c| c.level.clone());
+        if let Some(child) = child {
+            child.kbd.preempt_hover_tree();
         }
     }
 
@@ -309,15 +309,38 @@ impl MenuLevelKbd {
         self.close_active_child_inner();
     }
 
+    /// Closes any open nested descendant submenu inside this level's currently open child
+    /// (keeping the immediate child open), clears the child's highlight, and restores trigger
+    /// focus.
+    #[cfg(feature = "overlays")]
+    pub fn close_active_child_descendants(&self, sub_id: &str) {
+        let child = {
+            let slot = self.active_child.borrow();
+            slot.as_ref()
+                .filter(|c| c.id == sub_id)
+                .map(|c| (c.level.clone(), c.parent_trigger_id.clone()))
+        };
+        if let Some((child_lvl, trig_id)) = child {
+            child_lvl.kbd.close_active_child();
+            child_lvl.kbd.ensure_roving_synced();
+            let _ = child_lvl.kbd.roving.try_write(RovingFocus::clear_active);
+            if let Some(ref trig) = trig_id {
+                self.set_active_id(trig);
+                notify_focus_scope(trig);
+            }
+        }
+    }
+
     fn close_active_child_inner(&self) {
-        let Some(child) = self.active_child.borrow_mut().take() else {
+        let taken = self.active_child.borrow_mut().take();
+        let Some(child) = taken else {
             return;
         };
         child.level.kbd.close_active_child_inner();
         let _ = child.open.try_set(false);
         if self
             .own_open_sub
-            .try_with(|v| v.as_deref() == Some(child.id.as_str()))
+            .try_with_untracked(|v| v.as_deref() == Some(child.id.as_str()))
             .unwrap_or(false)
         {
             let _ = self.own_open_sub.try_set(None);
@@ -406,7 +429,7 @@ impl MenuLevelKbd {
             let Some(ref child) = *slot else {
                 return false;
             };
-            if !untrack(|| child.open.get()) {
+            if !child.open.try_with_untracked(|v| *v).unwrap_or(false) {
                 *slot = None;
                 return false;
             }
@@ -423,7 +446,11 @@ impl MenuLevelKbd {
             let taken = self.active_child.borrow_mut().take();
             if let Some(child) = taken {
                 let _ = child.open.try_set(false);
-                if untrack(|| self.own_open_sub.get()).as_deref() == Some(child.id.as_str()) {
+                if self
+                    .own_open_sub
+                    .try_with_untracked(|v| v.as_deref() == Some(child.id.as_str()))
+                    .unwrap_or(false)
+                {
                     let _ = self.own_open_sub.try_set(None);
                 }
                 if let Some(ref trig) = child.parent_trigger_id {
@@ -483,7 +510,11 @@ impl MenuLevelKbd {
             let _ = sub_open.try_set(false);
             if let Some(pl) = parent {
                 pl.kbd.clear_active_child_if(sub_id);
-                if untrack(|| pl.open_sub.get()).as_deref() == Some(sub_id) {
+                if pl
+                    .open_sub
+                    .try_with_untracked(|v| v.as_deref() == Some(sub_id))
+                    .unwrap_or(false)
+                {
                     let _ = pl.open_sub.try_set(None);
                 }
             }
@@ -527,7 +558,9 @@ impl MenuLevelKbd {
                 }
                 let (active_id, has_place) = self
                     .roving
-                    .try_with(|r| (r.active_id().map(str::to_owned), r.active_index().is_some()))
+                    .try_with_untracked(|r| {
+                        (r.active_id().map(str::to_owned), r.active_index().is_some())
+                    })
                     .unwrap_or_default();
                 // An item that was disabled just now still has its place. Then no other one is meant.
                 let active_id = active_id.or_else(|| {
@@ -556,25 +589,29 @@ impl MenuLevelKbd {
                 true
             }
             k if k == open_sub_key => {
-                let active_id = self
-                    .roving
-                    .try_with(|r| r.active_id().map(str::to_owned))
-                    .ok()
-                    .flatten();
-                let cb = active_id.and_then(|aid| {
-                    let idx = *self.id_positions.borrow().get(&aid)?;
-                    let items = self.items.borrow();
-                    items
-                        .get(idx)
-                        .and_then(|s| s.as_ref())
-                        .filter(|e| !e.disabled && e.is_submenu)
-                        .map(|e| e.on_activate)
-                });
-                if let Some(cb) = cb {
-                    let _ = cb.try_call(());
-                    return true;
+                // Consume `open_sub_key` at the active menu level even on a leaf or disabled
+                // trigger so it never falls through to a parent level or leaks to ancestors, and
+                // suppress auto-repeat so holding `open_sub_key` never cascades nested submenus.
+                if !repeat {
+                    let active_id = self
+                        .roving
+                        .try_with_untracked(|r| r.active_id().map(str::to_owned))
+                        .ok()
+                        .flatten();
+                    let cb = active_id.and_then(|aid| {
+                        let idx = *self.id_positions.borrow().get(&aid)?;
+                        let items = self.items.borrow();
+                        items
+                            .get(idx)
+                            .and_then(|s| s.as_ref())
+                            .filter(|e| !e.disabled && e.is_submenu)
+                            .map(|e| e.on_activate)
+                    });
+                    if let Some(cb) = cb {
+                        let _ = cb.try_call(());
+                    }
                 }
-                false
+                true
             }
             _ => false,
         }

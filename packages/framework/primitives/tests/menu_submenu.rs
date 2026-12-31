@@ -338,3 +338,168 @@ fn context_menu_held_repeat_close_keys_never_leak_to_ancestors_ltr_and_rtl() {
         assert_eq!(ancestor_keys.get(), 1);
     }
 }
+
+/// P2-1 & P3-3 regression for `ContextMenu`:
+/// 1. `Space` / `Enter` on a newly opened `ContextMenu` with no highlighted row must still
+///    prevent default and stop propagation so the page behind never scrolls.
+/// 2. Held auto-repeat `open_key` (`ArrowRight` LTR / `ArrowLeft` RTL) must be consumed without
+///    cascading open multiple nested submenus.
+#[test]
+fn context_menu_space_unhighlighted_prevents_default_and_repeat_open_key_never_cascades() {
+    use std::cell::Cell;
+
+    use nativeview_abi::{KeyEventInput, KeyOutcome};
+    use nativeview_interop::traits::{Locale, TraitOverrides};
+    use nativeview_primitives::PresentationPolicy;
+    use nativeview_primitives::context_menu as cm;
+    use nativeview_view::{Node, TraitScope};
+
+    for (lang, open_key) in [("en", "ArrowRight"), ("ar", "ArrowLeft")] {
+        let ancestor_keys = Rc::new(Cell::new(0u32));
+        let ak = Rc::clone(&ancestor_keys);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let ak = Rc::clone(&ak);
+            let menu = Node::new()
+                .test_id("ancestor")
+                .on_key(InteractionEvent::KeyDown, move |_| {
+                    ak.set(ak.get() + 1);
+                })
+                .child(
+                    cm::Root::builder()
+                        .presentation(PresentationPolicy::CUSTOM)
+                        .children(AnyView::new((
+                            cm::Trigger::builder()
+                                .test_id("cm-trigger")
+                                .children(AnyView::new(Text("Target")))
+                                .build(),
+                            cm::Content::builder()
+                                .test_id("cm-content")
+                                .children(ChildrenFn::new(|| {
+                                    AnyView::new(
+                                        cm::Sub::builder()
+                                            .id("sub1")
+                                            .children(AnyView::new((
+                                                cm::SubTrigger::builder()
+                                                    .test_id("more")
+                                                    .children(AnyView::new(Text("More")))
+                                                    .build(),
+                                                cm::SubContent::builder()
+                                                    .test_id("sub1-content")
+                                                    .children(ChildrenFn::new(|| {
+                                                        AnyView::new(
+                                                            cm::Sub::builder()
+                                                                .id("sub2")
+                                                                .children(AnyView::new((
+                                                                    cm::SubTrigger::builder()
+                                                                        .test_id("deeper")
+                                                                        .children(AnyView::new(Text("Deeper")))
+                                                                        .build(),
+                                                                    cm::SubContent::builder()
+                                                                        .test_id("sub2-content")
+                                                                        .children(ChildrenFn::new(|| {
+                                                                            AnyView::new(
+                                                                                cm::Item::builder()
+                                                                                    .test_id("sub2-leaf")
+                                                                                    .children(AnyView::new(Text("Leaf")))
+                                                                                    .build(),
+                                                                            )
+                                                                        }))
+                                                                        .build(),
+                                                                )))
+                                                                .build(),
+                                                        )
+                                                    }))
+                                                    .build(),
+                                            )))
+                                            .build(),
+                                    )
+                                }))
+                                .build(),
+                        )))
+                        .build(),
+                );
+            TraitScope::new(
+                TraitOverrides::new().with::<Locale>(Locale::new(lang)),
+                menu,
+            )
+        });
+        let mut headless = HeadlessBackend::new();
+        let mut frame = 1u64;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+        let send = |s: &mut ReactiveSurface,
+                    h: &mut HeadlessBackend,
+                    f: &mut u64,
+                    node: nativeview_abi::NodeId,
+                    key: &str,
+                    flags: EventFlags|
+         -> KeyOutcome {
+            let mut b = EventBatchBuf::new();
+            b.push_key_down(KeyEventInput {
+                surface: SurfaceId::ROOT,
+                node,
+                timestamp: TimestampUs(*f + 10),
+                key,
+                code: key,
+                flags,
+                key_code: 0,
+            });
+            s.dispatch_events(b.as_validated());
+            let outcome = s.take_key_outcome();
+            *f += 1;
+            s.commit_to(FrameId(*f), h).unwrap();
+            outcome
+        };
+
+        let trigger = surface.store().find_by_test_id("cm-trigger").unwrap();
+        let mut b = EventBatchBuf::new();
+        b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(1), 10.0, 10.0);
+        surface.dispatch_events(b.as_validated());
+        frame += 1;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+        // P3-3: newly opened ContextMenu has NO highlighted row; Space & Enter must still be consumed!
+        let content = surface.store().find_by_test_id("cm-content").unwrap();
+        for key in [" ", "Space", "Enter"] {
+            assert_eq!(
+                send(&mut surface, &mut headless, &mut frame, content, key, EventFlags::EMPTY),
+                KeyOutcome::DefaultPrevented,
+                "{lang}: {key:?} on unhighlighted root must prevent default"
+            );
+            assert_eq!(ancestor_keys.get(), 0, "{lang}: {key:?} leaked to ancestor");
+            assert!(surface.store().find_by_test_id("sub1-content").is_none());
+        }
+
+        // P2-1: Highlight `more`, open `sub1` with fresh open_key -> repeat open_key on `deeper` must NOT cascade `sub2`.
+        assert_eq!(
+            send(&mut surface, &mut headless, &mut frame, content, "ArrowDown", EventFlags::EMPTY),
+            KeyOutcome::DefaultPrevented
+        );
+        let more = surface.store().find_by_test_id("more").unwrap();
+        assert_eq!(
+            send(&mut surface, &mut headless, &mut frame, more, open_key, EventFlags::EMPTY),
+            KeyOutcome::DefaultPrevented
+        );
+        assert!(surface.store().find_by_test_id("sub1-content").is_some());
+        assert!(surface.store().find_by_test_id("sub2-content").is_none());
+
+        let deeper = surface.store().find_by_test_id("deeper").unwrap();
+        assert_eq!(
+            send(&mut surface, &mut headless, &mut frame, deeper, open_key, EventFlags::MOD_REPEAT),
+            KeyOutcome::DefaultPrevented,
+            "{lang}: repeat {open_key} must be consumed"
+        );
+        assert!(
+            surface.store().find_by_test_id("sub2-content").is_none(),
+            "{lang}: held repeat {open_key} must NOT cascade open sub2"
+        );
+        assert_eq!(ancestor_keys.get(), 0);
+
+        // Fresh open_key opens sub2 cleanly.
+        assert_eq!(
+            send(&mut surface, &mut headless, &mut frame, deeper, open_key, EventFlags::EMPTY),
+            KeyOutcome::DefaultPrevented
+        );
+        assert!(surface.store().find_by_test_id("sub2-content").is_some());
+    }
+}
