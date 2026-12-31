@@ -285,6 +285,21 @@ Set `decorative` when the name stands next to the avatar. Otherwise a screen rea
 
 </LangOnly>
 
+## Tint a header from cover art
+
+`MediaHeader` extracts the dominant color from cover art and paints a contrast-safe gradient behind the artwork, title, metadata, and actions. When you pass inline image bytes to `artwork_src`, it derives light and dark washes automatically and falls back to a neutral surface when artwork is missing or fails to load. Switch covers, polarity, or reading direction below to see the gradient anchor follow the artwork edge.
+
+<LiveDemo id="media-header" hydrate="interaction" height={340} />
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/media_header.rs region=media_header
+```
+
+Pass `wash_source` with a known color or raw pixel buffer when cover art loads from a remote URL. Enable `forced_colors` or a high-contrast theme to replace the gradient with an opaque surface without shifting layout.
+
+</LangOnly>
+
 ## Hide bars while somebody reads
 
 In a small window, a title bar takes room that the text needs. `ScrollAway` slides bars out at the top while a person scrolls down, and brings them back when they scroll up, reach the top, or move the keyboard focus into a bar. The bars lie over the content, so the text never jumps when they go or come.
@@ -515,7 +530,7 @@ Use `ScrollArea` for scrollable regions with thin overlay pill thumbs drawn over
 | Forms | [Input](/api/nativeview-ui/struct.Input), [PasswordInput](/api/nativeview-ui/struct.PasswordInput), [PinInput](/api/nativeview-ui/struct.PinInput), [AutoResizeTextarea](/api/nativeview-ui/struct.AutoResizeTextarea), [Checkbox](/api/nativeview-ui/struct.Checkbox), [Switch](/api/nativeview-ui/struct.Switch), [RadioGroup](/api/nativeview-ui/struct.RadioGroup), [Slider](/api/nativeview-ui/struct.Slider), [RotaryDial](/api/nativeview-ui/struct.RotaryDial), [Select](/api/nativeview-ui/struct.Select), [Combobox](/api/nativeview-ui/struct.Combobox), [DatePicker](/api/nativeview-ui/struct.DatePicker) |
 | Navigation | [SkipLink](/api/nativeview-ui/struct.SkipLink), [Breadcrumb](/api/nativeview-ui/struct.Breadcrumb), [Pagination](/api/nativeview-ui/struct.Pagination), [SidebarLayout](/api/nativeview-ui/struct.SidebarLayout), [Sidebar](/api/nativeview-ui/struct.Sidebar), [GlideScope](/api/nativeview-ui/struct.GlideScope), [ScrollAway](/api/nativeview-ui/struct.ScrollAway), [TabsRoot](/api/nativeview-ui/struct.TabsRoot), [Accordion](/api/nativeview-ui/struct.Accordion), [Toolbar](/api/nativeview-ui/struct.Toolbar), [DropdownMenu](/api/nativeview-ui/struct.DropdownMenu), [ContextMenu](/api/nativeview-ui/struct.ContextMenu) |
 | Overlays | [Dialog](/api/nativeview-ui/struct.Dialog), [AlertDialog](/api/nativeview-ui/struct.AlertDialog), [Sheet](/api/nativeview-ui/struct.Sheet), [Drawer](/api/nativeview-ui/struct.Drawer), [SheetDock](/api/nativeview-ui/struct.SheetDock), [Popover](/api/nativeview-ui/struct.Popover), [Tooltip](/api/nativeview-ui/struct.Tooltip), [ToastProvider](/api/nativeview-ui/struct.ToastProvider) |
-| Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [LinkifiedText](/api/nativeview-ui/struct.LinkifiedText), [Table](/api/nativeview-ui/struct.Table), [CollectionView](/api/nativeview-ui/struct.CollectionView), [DataTable](/api/nativeview-ui/struct.DataTable), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList), [TimeGridScheduleView](/api/nativeview-ui/struct.TimeGridScheduleView), [CellPaintGrid](/api/nativeview-ui/struct.CellPaintGrid) |
+| Data | [Avatar](/api/nativeview-ui/struct.Avatar), [AvatarGroup](/api/nativeview-ui/struct.AvatarGroup), [MediaHeader](/api/nativeview-ui/struct.MediaHeader), [LinkifiedText](/api/nativeview-ui/struct.LinkifiedText), [Table](/api/nativeview-ui/struct.Table), [CollectionView](/api/nativeview-ui/struct.CollectionView), [DataTable](/api/nativeview-ui/struct.DataTable), [TreeView](/api/nativeview-ui/struct.TreeView), [VirtualList](/api/nativeview-ui/struct.VirtualList), [TimeGridScheduleView](/api/nativeview-ui/struct.TimeGridScheduleView), [CellPaintGrid](/api/nativeview-ui/struct.CellPaintGrid) |
 
 Each name links to its API reference with the full list of props.
 

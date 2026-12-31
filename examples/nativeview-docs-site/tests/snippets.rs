@@ -9,6 +9,8 @@ mod charts;
 mod collection;
 #[path = "../snippets/cutouts_and_concentric.rs"]
 mod cutouts_and_concentric;
+#[path = "../snippets/media_header.rs"]
+mod media_header;
 #[path = "../snippets/primitives.rs"]
 mod primitives;
 #[path = "../snippets/rounded_drawer.rs"]
@@ -50,6 +52,7 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::AccountSafetyPanel()
                         ui_components::WorkspaceSplitScroll()
                         ui_components::ActivityFeedCard()
+                        media_header::AlbumHeader()
                         styling::TopicStrip()
                         styling::Notes(notes: vec!["Call Ada".to_owned()])
                     }

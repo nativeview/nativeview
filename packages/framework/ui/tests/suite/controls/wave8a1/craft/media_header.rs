@@ -1,28 +1,37 @@
-//! `MediaHeader`: contrast on the wash, forced colors, what paints above what, and a broken image.
+//! `MediaHeader`: unsmothered dominant-color gradient wash, WCAG AA contrast across light/dark/HC,
+//! zero-shift forced-colors border/ring fallback, zero-copy `Arc<[u8]>` pixels, automatic
+//! extraction from `ImageSrc::EncodedBytes`, RTL gradient/layout mirroring, `Image::inset_ring`,
+//! and `CountingAlloc == 0` steady-state + memo caching proofs.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, EventBatchBuf, SurfaceId, TimestampUs};
 use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
-use nativeview_engine::{StoreBackend, Viewport};
-use nativeview_interop::traits::{HighContrast, SizeClass};
+use nativeview_engine::{LayoutRect, StoreBackend, Viewport};
+use nativeview_image::encode_rgba_png;
+use nativeview_interop::traits::{HighContrast, Locale, SizeClass};
+use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
+use nativeview_tables::LayoutDirection;
+use nativeview_tables::paint::BackgroundFill;
 use nativeview_tables::tables::{
-    Accessibility, AriaRole, BlendMode, CornerRadiusMode, Layout, Position, Visual,
+    Accessibility, AriaRole, BackgroundFillRes, BlendMode, BoxBorders, CornerRadiusMode, Direction,
+    Layout, Visual,
 };
+use nativeview_test_support::measure_allocs;
+use nativeview_ui::components::craft::media_header::resolve_media_header_gradient_angle;
 use nativeview_ui::prelude::*;
 use nativeview_ui::theme::wcag_contrast;
-use nativeview_view::{AnyView, Node};
+use nativeview_view::{AnyView, Node, Prop};
 
 use crate::common::{TextScope, UiHarness, subtree_text};
 
 fn composite_blend(fg: ColorRgba, bg: ColorRgba, mode: BlendMode) -> ColorRgba {
     let a = f32::from(fg.a) / 255.0;
-    let sr = f32::from(fg.r) / 255.0;
-    let sg = f32::from(fg.g) / 255.0;
-    let sb = f32::from(fg.b) / 255.0;
-    let br = f32::from(bg.r) / 255.0;
-    let bg_c = f32::from(bg.g) / 255.0;
-    let bb = f32::from(bg.b) / 255.0;
-    let ch = |s: f32, d: f32| -> u8 {
+    let ch = |s: u8, d: u8| -> u8 {
+        let (s, d) = (f32::from(s) / 255.0, f32::from(d) / 255.0);
         let out = match mode {
             BlendMode::PlusLighter => (d + s * a).clamp(0.0, 1.0),
             BlendMode::Multiply => (d * (1.0 - a) + a * (d * s)).clamp(0.0, 1.0),
@@ -30,73 +39,113 @@ fn composite_blend(fg: ColorRgba, bg: ColorRgba, mode: BlendMode) -> ColorRgba {
         };
         (out * 255.0).round() as u8
     };
-    ColorRgba::rgb(ch(sr, br), ch(sg, bg_c), ch(sb, bb))
+    ColorRgba::rgb(ch(fg.r, bg.r), ch(fg.g, bg.g), ch(fg.b, bg.b))
+}
+
+fn rgb_l1_dist(a: (u8, u8, u8), b: ColorRgba) -> i32 {
+    (i32::from(a.0) - i32::from(b.r)).abs()
+        + (i32::from(a.1) - i32::from(b.g)).abs()
+        + (i32::from(a.2) - i32::from(b.b)).abs()
+}
+
+fn chroma_spread(rgb: (u8, u8, u8)) -> u8 {
+    rgb.0.max(rgb.1).max(rgb.2) - rgb.0.min(rgb.1).min(rgb.2)
+}
+
+fn find_slot(h: &UiHarness, root: nativeview_abi::NodeId, slot: &str) -> Option<nativeview_abi::NodeId> {
+    let store = h.surface.store();
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if h.raw_str(id, "data-slot") == Some(slot) {
+            return Some(id);
+        }
+        stack.extend_from_slice(store.children(id));
+    }
+    None
+}
+
+fn skia_commit_and_raster(h: &UiHarness, width: u32, height: u32) -> (SkiaBackend, PixelBuffer) {
+    let mut skia = SkiaBackend::new();
+    skia.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: width as f32, height: height as f32, scale_factor: 1.0 },
+    );
+    skia.commit(h.surface.store(), h.surface.last_changes()).expect("skia commit");
+    let mut pixels = PixelBuffer::new(width, height);
+    skia.rasterize(&mut pixels, ColorRgba::BLACK);
+    (skia, pixels)
+}
+
+fn maybe_save_skia_shot(pixels: &PixelBuffer, name: &str) {
+    if let Ok(dir) = std::env::var("NV_MEDIA_HEADER_SKIA_DIR") {
+        let png = encode_rgba_png(pixels.width(), pixels.height(), &pixels.to_rgba8()).expect("png");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), png).expect("write");
+    }
+}
+
+fn read_gradient(h: &UiHarness, node: nativeview_abi::NodeId) -> Option<BackgroundFill> {
+    let store = h.surface.store();
+    let vis = store.try_row::<Visual>(node)?;
+    store.resource::<BackgroundFillRes>(vis.background_fill()).map(|v| v.to_owned())
 }
 
 #[test]
-fn media_header_wcag_aa_wash_polarity_forced_colors_and_fallback() {
-    // 1. Pixel extraction + Dominant + Fallback all satisfy WCAG AA (>= 4.5:1) on Light & Dark,
-    //    including REAL Porter-Duff composited muted text (Dark PlusLighter, Light Multiply)!
-    let vibrant_blue = [0x1E, 0x64, 0xD8, 0xFF].repeat(16);
-    let sources = [
-        MediaWashSource::Pixels {
-            pixels: vibrant_blue,
-            width: 4,
-            height: 4,
-            stride_bytes: 16,
-            format: PixelFormat::Rgba8,
-        },
+fn media_header_wcag_aa_wash_polarity_forced_colors_inset_ring_and_fallback() {
+    // 1. Full 36-wedge hue sweep + extremes + Pixels (Arc<[u8]>) + Auto + Fallback satisfy WCAG AA
+    //    (>= 4.5:1) directly over the unsmothered gradient wash for title and composited muted ink.
+    let vibrant_blue: Arc<[u8]> = Arc::from([0x1E, 0x64, 0xD8, 0xFF].repeat(16));
+    let mut sources = vec![
+        MediaWashSource::from_pixels(Arc::clone(&vibrant_blue), 4, 4, 16, PixelFormat::Rgba8),
         MediaWashSource::Dominant(ColorRgba::rgb(0xD9, 0x38, 0x4E)),
         MediaWashSource::Dominant(ColorRgba::rgb(0xFA, 0xD4, 0x22)),
         MediaWashSource::Dominant(ColorRgba::rgb(0x14, 0x8F, 0x5A)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0x00, 0xFF, 0xFF)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0xFF, 0x00, 0xFF)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0xFF, 0xFF, 0xFF)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0x00, 0x00, 0x00)),
+        MediaWashSource::Dominant(ColorRgba::rgb(0x80, 0x80, 0x80)),
+        MediaWashSource::Auto,
         MediaWashSource::Fallback,
     ];
+    for deg in (0..360).step_by(10) {
+        let c = nativeview_abi::num::oklch::oklch_to_srgb_rgba(0.65, 0.20, deg as f32, 255);
+        sources.push(MediaWashSource::Dominant(c));
+    }
+
     for src in &sources {
         let palette = src.resolve_palette();
         for theme in [&Theme::LIGHT, &Theme::DARK] {
             let c = resolve_media_header_wash(palette, theme, false);
             assert!(!c.opaque_fallback);
-            let expected_blend = if theme.is_dark() {
-                BlendMode::PlusLighter
-            } else {
-                BlendMode::Multiply
-            };
-            assert_eq!(c.muted_blend, expected_blend);
-            let cr_start = wcag_contrast(c.foreground, c.wash_start);
-            let cr_end = wcag_contrast(c.foreground, c.wash_end);
-            assert!(
-                cr_start >= 4.5 && cr_end >= 4.5,
-                "MediaHeader wash contrast must meet WCAG AA >= 4.5:1 (got start={cr_start:.2}, end={cr_end:.2})"
+            assert_eq!(
+                c.muted_blend,
+                if theme.is_dark() { BlendMode::PlusLighter } else { BlendMode::Multiply }
             );
-            // What is behind the text: the wash alone, and the wash under the mounted scrim.
-            for wash in [c.wash_start, c.wash_end] {
-                for behind in [wash, composite_blend(c.scrim, wash, BlendMode::Normal)] {
-                    let title = wcag_contrast(c.foreground, behind);
-                    let muted = composite_blend(c.muted_foreground, behind, c.muted_blend);
-                    let muted = wcag_contrast(muted, behind);
-                    assert!(
-                        title >= 4.5 && muted >= 4.5,
-                        "text on {behind:?} ({:?}, dark={}) must meet WCAG AA (title {title:.2}, muted {muted:.2})",
-                        c.muted_blend,
-                        theme.is_dark(),
-                    );
-                }
+            let mid = ColorRgba::rgb(
+                ((u16::from(c.wash_start.r) + u16::from(c.wash_end.r)) / 2) as u8,
+                ((u16::from(c.wash_start.g) + u16::from(c.wash_end.g)) / 2) as u8,
+                ((u16::from(c.wash_start.b) + u16::from(c.wash_end.b)) / 2) as u8,
+            );
+            for behind in [c.wash_start, mid, c.wash_end] {
+                let title = wcag_contrast(c.foreground, behind);
+                let muted = wcag_contrast(composite_blend(c.muted_foreground, behind, c.muted_blend), behind);
+                assert!(
+                    title >= 4.5 && muted >= 4.5,
+                    "text on {behind:?} (dark={}, blend={:?}) failed WCAG AA: title={title:.2}, muted={muted:.2}",
+                    theme.is_dark(),
+                    c.muted_blend,
+                );
             }
         }
-        // Forced-colors and HighContrast fall back to opaque surface + BlendMode::Normal.
         let fc = resolve_media_header_wash(palette, &Theme::LIGHT, true);
-        assert!(fc.opaque_fallback);
-        assert_eq!(fc.muted_blend, BlendMode::Normal);
-        assert_eq!(fc.foreground, Theme::LIGHT.text.primary);
-
+        assert!(fc.opaque_fallback && fc.muted_blend == BlendMode::Normal && fc.foreground == Theme::LIGHT.text.primary);
         let hc = resolve_media_header_wash(palette, &Theme::HIGH_CONTRAST_DARK, false);
-        assert!(hc.opaque_fallback);
-        assert_eq!(hc.muted_blend, BlendMode::Normal);
+        assert!(hc.opaque_fallback && hc.muted_blend == BlendMode::Normal);
     }
 
-    // 2. Mounted UI uses AriaRole::Region, concentric artwork radius AFTER surface, scrim overlay,
-    //    applies PlusLighter in Dark mode, drops to Normal in HighContrast, and falls back to
-    //    scrim placeholder on Image "error" event.
+    // 2. Mounted tree: Region role, concentric artwork with Image::inset_ring(true), NO full-bleed
+    //    scrim layer, PlusLighter -> Normal on HighContrast, and placeholder + border on Image error.
     let mut h = UiHarness::new(|| {
         ThemeProvider::builder()
             .theme(Theme::DARK)
@@ -114,152 +163,467 @@ fn media_header_wcag_aa_wash_polarity_forced_colors_and_fallback() {
     });
 
     let root = h.find("mh");
-    assert_eq!(
-        h.surface
-            .store()
-            .try_row::<Accessibility>(root)
-            .and_then(|a| a.role()),
-        Some(AriaRole::Region)
-    );
+    assert_eq!(h.surface.store().try_row::<Accessibility>(root).and_then(|a| a.role()), Some(AriaRole::Region));
     assert!(subtree_text(h.surface.store(), root, TextScope::All).contains("Midnight Horizon"));
 
-    // Verify artwork frame preserves CornerRadiusMode::Concentric (not clobbered by .surface)
-    // and scrim overlay layer is mounted when non-HC.
-    let mut found_artwork_concentric = false;
-    let mut found_scrim = false;
-    let mut image_node = None;
-    {
+    let slots: Vec<_> = h.children_of(root).into_iter().map(|id| h.raw_str(id, "data-slot")).collect();
+    assert_eq!(slots, [Some("media-header-artwork"), Some("media-header-meta")]);
+    assert!(find_slot(&h, root, "media-header-scrim").is_none());
+
+    let artwork = find_slot(&h, root, "media-header-artwork").expect("artwork slot");
+    assert_eq!(
+        h.surface.store().try_row::<Visual>(artwork).expect("artwork vis").corner_radius_mode(),
+        CornerRadiusMode::Concentric
+    );
+    assert!(find_slot(&h, artwork, "image-inset-ring").is_some(), "cover Image must enable inset_ring(true)");
+    assert!(find_slot(&h, artwork, "media-header-artwork-border").is_none());
+
+    let image_node = {
         let store = h.surface.store();
-        let mut stack = vec![root];
+        let mut stack = vec![artwork];
+        let mut found = None;
         while let Some(id) = stack.pop() {
-            if h.raw_str(id, "data-slot") == Some("media-header-artwork") {
-                let vis = store.try_row::<Visual>(id).expect("artwork visual");
-                assert_eq!(vis.corner_radius_mode(), CornerRadiusMode::Concentric);
-                found_artwork_concentric = true;
-            }
-            if h.raw_str(id, "data-slot") == Some("media-header-scrim") {
-                found_scrim = true;
-            }
             if store.try_row::<Accessibility>(id).and_then(|a| a.role()) == Some(AriaRole::Image) {
-                image_node = Some(id);
+                found = Some(id);
+                break;
             }
             stack.extend_from_slice(store.children(id));
         }
-    }
-    assert!(
-        found_artwork_concentric,
-        "artwork frame must preserve CornerRadiusMode::Concentric"
-    );
-    assert!(
-        found_scrim,
-        "chromatic MediaHeader should mount media-header-scrim layer"
-    );
-
-    // The scrim is absolutely positioned, so only positioned siblings after it paint above it.
-    let layers = h.children_of(root);
-    let slots: Vec<_> = layers
-        .iter()
-        .map(|&id| h.raw_str(id, "data-slot"))
-        .collect();
-    assert_eq!(
-        slots,
-        [
-            Some("media-header-scrim"),
-            Some("media-header-artwork"),
-            Some("media-header-meta")
-        ]
-    );
-    for &layer in &layers[1..] {
-        let layout = h
-            .surface
-            .store()
-            .try_row::<Layout>(layer)
-            .expect("layer layout");
-        assert_eq!(
-            layout.position(),
-            Position::Relative,
-            "the scrim would cover {layer:?}"
-        );
-    }
-
-    // Dispatching custom "error" event on the Image falls back to the scrim placeholder cleanly!
-    let img_id = image_node.expect("artwork image mounted");
-    let ts_err = TimestampUs(h.next_ts());
+        found.expect("artwork image mounted")
+    };
     let mut b_err = EventBatchBuf::new();
-    b_err.push_custom(SurfaceId::ROOT, img_id, ts_err, "error", b"");
+    b_err.push_custom(SurfaceId::ROOT, image_node, TimestampUs(h.next_ts()), "error", b"");
     let _ = h.dispatch_events(b_err.as_validated());
     h.render();
-    assert!(
-        !h.surface.store().is_live(img_id),
-        "image load error must unmount broken Image and reveal scrim placeholder"
-    );
+    assert!(!h.surface.store().is_live(image_node), "error must unmount broken Image");
+    assert!(find_slot(&h, artwork, "media-header-artwork-border").is_some());
 
-    // Locate eyebrow/subtitle blend modes before vs after HighContrast.
     let has_plus_lighter = |h: &UiHarness| -> bool {
         let store = h.surface.store();
         let mut stack = vec![h.find("mh")];
         while let Some(id) = stack.pop() {
-            if store
-                .try_row::<Visual>(id)
-                .is_some_and(|v| v.mix_blend_mode() == BlendMode::PlusLighter)
-            {
+            if store.try_row::<Visual>(id).is_some_and(|v| v.mix_blend_mode() == BlendMode::PlusLighter) {
                 return true;
             }
             stack.extend_from_slice(store.children(id));
         }
         false
     };
-    assert!(
-        has_plus_lighter(&h),
-        "chromatic MediaHeader should apply PlusLighter to muted labels"
-    );
-
+    assert!(has_plus_lighter(&h));
     let traits = h.traits.clone();
     h.surface.in_root_scope(|| {
         traits.set::<HighContrast>(true);
         traits.set::<SizeClass>(SizeClass::Compact);
     });
     h.render();
-    assert!(
-        !has_plus_lighter(&h),
-        "HighContrast MediaHeader must drop PlusLighter to opaque BlendMode::Normal"
-    );
+    assert!(!has_plus_lighter(&h));
+    assert!(read_gradient(&h, root).is_none(), "HighContrast clears gradient to opaque surface");
 }
 
-/// The scrim lies over the wash and under everything people read or press.
+/// Rendered Skia pixels visibly transition in chroma from `wash_start` to `wash_end` (zero flat
+/// scrim washout) across Dark & Light polarity, keep action ink crisp, and fall back to solid
+/// opaque surface under `forced_colors`.
 #[test]
-fn media_header_paints_its_content_above_the_scrim() {
-    const INK: ColorRgba = ColorRgba::rgb(0xFF, 0x00, 0xFF);
-    let h = UiHarness::new(|| {
+fn media_header_skia_gradient_chroma_transition_without_scrim_washout() {
+    const ACTION_INK: ColorRgba = ColorRgba::rgb(0xFF, 0x00, 0xFF);
+    for (name, dom) in [("cobalt", ColorRgba::rgb(0x1E, 0x64, 0xD8)), ("crimson", ColorRgba::rgb(0xD9, 0x38, 0x4E))] {
+        for theme in [Theme::DARK, Theme::LIGHT] {
+            let expected = resolve_media_header_wash(cover_wash_from_color(dom, false), &theme, false);
+            let mut h = UiHarness::new(move || {
+                ThemeProvider::builder()
+                    .theme(theme)
+                    .children(AnyView::new(
+                        MediaHeader::builder()
+                            .test_id("mh")
+                            .title("Midnight Horizon")
+                            .wash_source(MediaWashSource::Dominant(dom))
+                            .actions(AnyView::new(
+                                Node::new().style(TypedStyle::new().width_px(40.0).height_px(40.0).bg(ACTION_INK)),
+                            ))
+                            .build(),
+                    ))
+                    .build()
+            });
+            let traits = h.traits.clone();
+            h.surface.in_root_scope(|| traits.set::<SizeClass>(SizeClass::Expanded));
+            h.render();
+
+            let (skia, pixels) = skia_commit_and_raster(&h, 800, 240);
+            maybe_save_skia_shot(&pixels, &format!("skia_{name}_{}", if theme.is_dark() { "dark" } else { "light" }));
+            let rect = skia.visual_rect_of(h.surface.store(), h.find("mh")).expect("header rect");
+            assert!(rect.width > 400.0 && rect.height >= 120.0, "valid rect {rect:?}");
+
+            let lead_px = pixels.get_rgb((rect.x + 12.0) as u32, (rect.y + 8.0) as u32).expect("lead");
+            let trail_px = pixels
+                .get_rgb((rect.x + rect.width - 12.0) as u32, (rect.y + rect.height - 8.0) as u32)
+                .expect("trail");
+
+            let d_start = rgb_l1_dist(lead_px, expected.wash_start);
+            let d_end = rgb_l1_dist(trail_px, expected.wash_end);
+            assert!(d_start <= 24, "{name} (dark={}): lead {lead_px:?} vs {:?} (L1={d_start})", theme.is_dark(), expected.wash_start);
+            assert!(d_end <= 24, "{name} (dark={}): trail {trail_px:?} vs {:?} (L1={d_end})", theme.is_dark(), expected.wash_end);
+
+            let (c_lead, c_trail) = (chroma_spread(lead_px), chroma_spread(trail_px));
+            assert!(c_lead >= c_trail + 10, "{name} (dark={}): expected chroma decay {lead_px:?} ({c_lead}) -> {trail_px:?} ({c_trail})", theme.is_dark());
+
+            let inked = (0..240)
+                .flat_map(|y| (0..800).map(move |x| (x, y)))
+                .filter(|&(x, y)| pixels.get_rgb(x, y) == Some((ACTION_INK.r, ACTION_INK.g, ACTION_INK.b)))
+                .count();
+            assert_eq!(inked, 40 * 40, "action pixels must paint cleanly over the wash");
+        }
+    }
+
+    let mut h_fc = UiHarness::new(|| {
         ThemeProvider::builder()
             .theme(Theme::DARK)
             .children(AnyView::new(
                 MediaHeader::builder()
+                    .test_id("mh")
                     .title("Midnight Horizon")
-                    .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x28, 0x62, 0xC4)))
-                    .actions(AnyView::new(
-                        Node::new().style(TypedStyle::new().width_px(40.0).height_px(40.0).bg(INK)),
-                    ))
+                    .forced_colors(true)
+                    .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x1E, 0x64, 0xD8)))
                     .build(),
             ))
             .build()
     });
+    let traits = h_fc.traits.clone();
+    h_fc.surface.in_root_scope(|| traits.set::<SizeClass>(SizeClass::Expanded));
+    h_fc.render();
+    let (skia_fc, px_fc) = skia_commit_and_raster(&h_fc, 800, 240);
+    maybe_save_skia_shot(&px_fc, "skia_cobalt_forced_colors");
+    let r = skia_fc.visual_rect_of(h_fc.surface.store(), h_fc.find("mh")).expect("fc rect");
+    let a = px_fc.get_rgb((r.x + 12.0) as u32, (r.y + 8.0) as u32).expect("fc lead");
+    let b = px_fc.get_rgb((r.x + r.width - 12.0) as u32, (r.y + r.height - 8.0) as u32).expect("fc trail");
+    assert_eq!(a, b);
+    assert_eq!(a, (Theme::DARK.surface.raised.r, Theme::DARK.surface.raised.g, Theme::DARK.surface.raised.b));
+}
+
+/// Toggling `forced_colors` must cause strictly zero `LayoutRect` shift (`[INV:ui-state-invariant-border-width]`).
+#[test]
+fn media_header_forced_colors_toggle_has_zero_layout_shift() {
+    let forced_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+    let forced_slot_init = Rc::clone(&forced_slot);
+    let mut h = UiHarness::new(move || {
+        let forced_sig = LocalSignal::new(false);
+        forced_slot_init.set(Some(forced_sig));
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                MediaHeader::builder()
+                    .test_id("mh")
+                    .eyebrow("ALBUM")
+                    .title("Midnight Horizon")
+                    .subtitle("2026 • Electronic")
+                    .forced_colors(move || forced_sig.get())
+                    .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x1E, 0x64, 0xD8)))
+                    .build(),
+            ))
+            .build()
+    });
+    let forced_sig = forced_slot.get().expect("forced signal");
+    let traits = h.traits.clone();
+    h.surface.in_root_scope(|| traits.set::<SizeClass>(SizeClass::Expanded));
+    h.render();
+
+    let root = h.find("mh");
+    let artwork = find_slot(&h, root, "media-header-artwork").expect("artwork");
+    let meta = find_slot(&h, root, "media-header-meta").expect("meta");
+    let title = find_slot(&h, root, "media-header-title").expect("title");
+
     let mut skia = SkiaBackend::new();
-    skia.set_viewport(
-        SurfaceId::ROOT,
-        Viewport {
-            width: 800.0,
-            height: 600.0,
-            scale_factor: 1.0,
-        },
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: 800.0, height: 400.0, scale_factor: 1.0 });
+    let measure = |h: &UiHarness, skia: &mut SkiaBackend| -> [LayoutRect; 4] {
+        skia.commit(h.surface.store(), h.surface.last_changes()).expect("commit");
+        let store = h.surface.store();
+        [root, artwork, meta, title].map(|id| skia.visual_rect_of(store, id).expect("rect"))
+    };
+
+    let before = measure(&h, &mut skia);
+    let vis = h.surface.store().try_row::<Visual>(root).expect("vis");
+    assert_eq!(vis.border_width(), 1.0);
+    assert!(h.surface.store().resource::<BoxBorders>(vis.box_borders()).is_none());
+
+    h.surface.in_root_scope(|| forced_sig.set(true));
+    h.render();
+    assert_eq!(before, measure(&h, &mut skia), "forced_colors toggle must cause zero LayoutRect shift");
+    let vis_fc = h.surface.store().try_row::<Visual>(root).expect("vis");
+    assert_eq!(vis_fc.border_width(), 1.0);
+    let bb = h.surface.store().resource::<BoxBorders>(vis_fc.box_borders()).expect("inset ring").to_owned();
+    assert_eq!(bb.ring_width, 1.0);
+    assert!(bb.ring_inset);
+
+    h.surface.in_root_scope(|| forced_sig.set(false));
+    h.render();
+    assert_eq!(before, measure(&h, &mut skia));
+    let vis_after = h.surface.store().try_row::<Visual>(root).expect("vis");
+    assert_eq!(vis_after.border_width(), 1.0);
+    assert!(h.surface.store().resource::<BoxBorders>(vis_after.box_borders()).is_none());
+
+    let h_hc = UiHarness::new(|| {
+        ThemeProvider::builder()
+            .theme(Theme::HIGH_CONTRAST_DARK)
+            .children(AnyView::new(MediaHeader::builder().test_id("mh-hc").title("HC").forced_colors(true).build()))
+            .build()
+    });
+    let vis_hc = h_hc.surface.store().try_row::<Visual>(h_hc.find("mh-hc")).expect("hc vis");
+    assert_eq!(vis_hc.border_width(), 2.0);
+    assert!(h_hc.surface.store().resource::<BoxBorders>(vis_hc.box_borders()).is_none());
+}
+
+/// Default `MediaWashSource::Auto` automatically decodes inline `ImageSrc::EncodedBytes` and falls
+/// back gracefully on corrupt/empty/URL/None sources; `Pixels::clone` is zero-copy `Arc<[u8]>`.
+#[test]
+fn media_header_auto_extracts_from_encoded_bytes_and_falls_back_gracefully() {
+    let crimson_rgba = [0xD9u8, 0x38, 0x4E, 0xFF].repeat(64);
+    let crimson_png: Arc<[u8]> = Arc::from(encode_rgba_png(8, 8, &crimson_rgba).expect("crimson png"));
+    let blue_rgba = [0x1Eu8, 0x64, 0xD8, 0xFF].repeat(64);
+    let blue_png: Arc<[u8]> = Arc::from(encode_rgba_png(8, 8, &blue_rgba).expect("blue png"));
+
+    let expected_crimson = extract_cover_wash_palette(&crimson_rgba, 8, 8, 32, PixelFormat::Rgba8);
+    let expected_blue = extract_cover_wash_palette(&blue_rgba, 8, 8, 32, PixelFormat::Rgba8);
+    let expected_fallback = cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true);
+
+    let art_slot: Rc<Cell<Option<LocalSignal<Option<ImageSrc>>>>> = Rc::new(Cell::new(None));
+    let art_slot_init = Rc::clone(&art_slot);
+    let initial_crimson = Arc::clone(&crimson_png);
+    let mut h = UiHarness::new(move || {
+        let art_sig = LocalSignal::new(Some(ImageSrc::EncodedBytes(initial_crimson)));
+        art_slot_init.set(Some(art_sig));
+        ThemeProvider::builder()
+            .theme(Theme::DARK)
+            .children(AnyView::new(
+                MediaHeader::builder()
+                    .test_id("mh")
+                    .title("Auto Cover")
+                    .artwork_src(move || art_sig.get())
+                    .build(),
+            ))
+            .build()
+    });
+    let art_sig = art_slot.get().expect("art signal");
+    let root = h.find("mh");
+
+    let stops_of = |h: &UiHarness| -> (ColorRgba, ColorRgba) {
+        match read_gradient(h, root).expect("linear gradient") {
+            BackgroundFill::Linear(lg) => (lg.stops[0].color, lg.stops[1].color),
+            other => panic!("expected LinearGradient, got {other:?}"),
+        }
+    };
+
+    assert_eq!(stops_of(&h), (expected_crimson.dark.wash_start, expected_crimson.dark.wash_end));
+
+    h.surface.in_root_scope(|| art_sig.set(Some(ImageSrc::EncodedBytes(Arc::clone(&blue_png)))));
+    h.render();
+    assert_eq!(stops_of(&h), (expected_blue.dark.wash_start, expected_blue.dark.wash_end));
+
+    for fallback_src in [
+        Some(ImageSrc::EncodedBytes(Arc::from(&b"corrupt-png"[..]))),
+        Some(ImageSrc::EncodedBytes(Arc::from(&[][..]))),
+        Some(ImageSrc::Url("https://cdn.example.invalid/cover.png".into())),
+        None,
+    ] {
+        h.surface.in_root_scope(|| art_sig.set(fallback_src));
+        h.render();
+        assert_eq!(stops_of(&h), (expected_fallback.dark.wash_start, expected_fallback.dark.wash_end));
+    }
+
+    let explicit_fb = MediaWashSource::Fallback
+        .resolve_palette_with_artwork(Some(&ImageSrc::EncodedBytes(Arc::clone(&crimson_png))));
+    assert!(explicit_fb.is_fallback && explicit_fb == expected_fallback);
+
+    let shared: Arc<[u8]> = Arc::from(crimson_rgba);
+    let src_a = MediaWashSource::from_pixels(Arc::clone(&shared), 8, 8, 32, PixelFormat::Rgba8);
+    let src_b = src_a.clone();
+    match (&src_a, &src_b) {
+        (MediaWashSource::Pixels { pixels: a, .. }, MediaWashSource::Pixels { pixels: b, .. }) => {
+            assert!(Arc::ptr_eq(a, b), "Pixels::clone must share Arc<[u8]> with zero copy");
+        }
+        _ => unreachable!(),
+    }
+}
+
+/// RTL mirrors CSS gradient angle (`(360 - angle) % 360`), flips desktop flex layout so artwork
+/// anchors on the right edge, honors ambient `Locale` RTL, and keeps `SizeClass::Compact` stacked.
+#[test]
+fn media_header_rtl_mirrors_gradient_angle_and_flips_layout() {
+    assert_eq!(resolve_media_header_gradient_angle(135.0, false), 135.0);
+    assert_eq!(resolve_media_header_gradient_angle(135.0, true), 225.0);
+    assert_eq!(resolve_media_header_gradient_angle(90.0, true), 270.0);
+    assert_eq!(resolve_media_header_gradient_angle(0.0, true), 0.0);
+    assert_eq!(resolve_media_header_gradient_angle(180.0, true), 180.0);
+    assert_eq!(resolve_media_header_gradient_angle(45.0, true), 315.0);
+    assert_eq!(resolve_media_header_gradient_angle(-45.0, true), 45.0);
+    assert_eq!(resolve_media_header_gradient_angle(f32::NAN, false), 135.0);
+    assert_eq!(resolve_media_header_gradient_angle(f32::NAN, true), 225.0);
+    assert_eq!(resolve_media_header_gradient_angle(f32::INFINITY, true), 225.0);
+
+    let dir_slot: Rc<Cell<Option<LocalSignal<Option<LayoutDirection>>>>> = Rc::new(Cell::new(None));
+    let dir_slot_init = Rc::clone(&dir_slot);
+    let mut h = UiHarness::new(move || {
+        let dir_sig = LocalSignal::new(None::<LayoutDirection>);
+        dir_slot_init.set(Some(dir_sig));
+        ThemeProvider::builder()
+            .theme(Theme::DARK)
+            .children(AnyView::new(
+                MediaHeader::builder()
+                    .test_id("mh")
+                    .eyebrow("ALBUM")
+                    .title("Midnight Horizon")
+                    .subtitle("2026 • Electronic")
+                    .direction(move || dir_sig.get())
+                    .wash_source(MediaWashSource::Dominant(ColorRgba::rgb(0x1E, 0x64, 0xD8)))
+                    .build(),
+            ))
+            .build()
+    });
+    let dir_sig = dir_slot.get().expect("dir signal");
+    let traits = h.traits.clone();
+    h.surface.in_root_scope(|| traits.set::<SizeClass>(SizeClass::Expanded));
+    h.render();
+
+    let root = h.find("mh");
+    let artwork = find_slot(&h, root, "media-header-artwork").expect("artwork");
+    let meta = find_slot(&h, root, "media-header-meta").expect("meta");
+    let angle_of = |h: &UiHarness| -> f32 {
+        match read_gradient(h, root).expect("grad") {
+            BackgroundFill::Linear(lg) => lg.angle_deg,
+            other => panic!("expected LinearGradient, got {other:?}"),
+        }
+    };
+
+    // 1. Desktop LTR: 135°, artwork left of meta.
+    assert_eq!(angle_of(&h), 135.0);
+    assert_eq!(h.surface.store().try_row::<Layout>(root).unwrap().direction(), Direction::Ltr);
+    let (skia_ltr, px_ltr) = skia_commit_and_raster(&h, 800, 240);
+    let art_ltr = skia_ltr.visual_rect_of(h.surface.store(), artwork).expect("art ltr");
+    let meta_ltr = skia_ltr.visual_rect_of(h.surface.store(), meta).expect("meta ltr");
+    assert!(art_ltr.x + art_ltr.width <= meta_ltr.x + 1.0, "LTR artwork left of meta: {art_ltr:?} vs {meta_ltr:?}");
+
+    // 2. Desktop explicit RTL: 225°, artwork right of meta, top-right anchors leading chroma.
+    h.surface.in_root_scope(|| dir_sig.set(Some(LayoutDirection::Rtl)));
+    h.render();
+    assert_eq!(angle_of(&h), 225.0);
+    assert_eq!(h.surface.store().try_row::<Layout>(root).unwrap().direction(), Direction::Rtl);
+    let (skia_rtl, px_rtl) = skia_commit_and_raster(&h, 800, 240);
+    maybe_save_skia_shot(&px_rtl, "skia_cobalt_dark_rtl");
+    let root_rtl = skia_rtl.visual_rect_of(h.surface.store(), root).expect("root rtl");
+    let art_rtl = skia_rtl.visual_rect_of(h.surface.store(), artwork).expect("art rtl");
+    let meta_rtl = skia_rtl.visual_rect_of(h.surface.store(), meta).expect("meta rtl");
+    assert!(art_rtl.x >= meta_rtl.x + meta_rtl.width - 1.0, "RTL artwork right of meta: {art_rtl:?} vs {meta_rtl:?}");
+
+    let rtl_top_right = px_rtl.get_rgb((root_rtl.x + root_rtl.width - 12.0) as u32, (root_rtl.y + 8.0) as u32).unwrap();
+    let rtl_bot_left = px_rtl.get_rgb((root_rtl.x + 12.0) as u32, (root_rtl.y + root_rtl.height - 8.0) as u32).unwrap();
+    let ltr_top_left = px_ltr.get_rgb((root_rtl.x + 12.0) as u32, (root_rtl.y + 8.0) as u32).unwrap();
+    assert!(
+        chroma_spread(rtl_top_right) >= chroma_spread(rtl_bot_left) + 10,
+        "RTL 225° wash anchors chroma top-right ({rtl_top_right:?}) -> bottom-left ({rtl_bot_left:?})"
     );
-    skia.commit(h.surface.store(), h.surface.last_changes())
-        .expect("skia commit");
-    let mut pixels = PixelBuffer::new(800, 600);
-    skia.rasterize(&mut pixels, ColorRgba::BLACK);
-    let inked = (0..600)
-        .flat_map(|y| (0..800).map(move |x| (x, y)))
-        .filter(|&(x, y)| pixels.get_rgb(x, y) == Some((INK.r, INK.g, INK.b)))
-        .count();
-    assert_eq!(inked, 40 * 40, "pixels of the action in its own color");
+    assert!(
+        rgb_l1_dist(rtl_top_right, ColorRgba::rgb(ltr_top_left.0, ltr_top_left.1, ltr_top_left.2)) <= 6,
+        "RTL top-right ({rtl_top_right:?}) mirrors LTR top-left ({ltr_top_left:?})"
+    );
+
+    // 3. Ambient Locale RTL (`direction == None`) + Compact mobile stack stays non-collapsed.
+    h.surface.in_root_scope(|| {
+        dir_sig.set(None);
+        traits.set::<Locale>(Locale::new("ar"));
+        traits.set::<SizeClass>(SizeClass::Compact);
+    });
+    h.render();
+    assert_eq!(angle_of(&h), 225.0);
+    let (skia_c, _) = skia_commit_and_raster(&h, 360, 420);
+    let art_c = skia_c.visual_rect_of(h.surface.store(), artwork).expect("art compact");
+    let meta_c = skia_c.visual_rect_of(h.surface.store(), meta).expect("meta compact");
+    assert!(meta_c.height >= 40.0 && meta_c.y >= art_c.y + art_c.height, "Compact stack: {art_c:?}, {meta_c:?}");
+}
+
+/// Steady-state wash resolution, `MediaWashSource::Pixels::clone`, `resolve_palette`, and
+/// `extract_cover_wash_palette` allocate 0 bytes; theme switches keep `palette_memo` cached.
+#[test]
+fn media_header_hot_paths_zero_alloc_and_theme_switch_keeps_palette_memo_cached() {
+    let ((), probe) = measure_allocs(|| drop(std::hint::black_box(Box::new(42u64))));
+    assert!(probe.allocs >= 1, "CountingAlloc positive control must observe >= 1 alloc");
+
+    let buf: Arc<[u8]> = Arc::from([0x1Eu8, 0x64, 0xD8, 0xFF].repeat(64 * 64));
+    let src_pixels = MediaWashSource::from_pixels(Arc::clone(&buf), 64, 64, 64 * 4, PixelFormat::Rgba8);
+    let src_palette = MediaWashSource::Palette(src_pixels.resolve_palette());
+    let src_dominant = MediaWashSource::Dominant(ColorRgba::rgb(0xD9, 0x38, 0x4E));
+    let src_fallback = MediaWashSource::Fallback;
+    let src_auto = MediaWashSource::Auto;
+    let remote_url = ImageSrc::Url("https://cdn.example.invalid/cover.png".into());
+    let empty_bytes = ImageSrc::EncodedBytes(Arc::from(&[][..]));
+
+    let ((), stats) = measure_allocs(|| {
+        for _ in 0..8 {
+            let cloned = std::hint::black_box(src_pixels.clone());
+            let pals = [
+                std::hint::black_box(cloned.resolve_palette()),
+                std::hint::black_box(src_palette.resolve_palette()),
+                std::hint::black_box(src_dominant.resolve_palette()),
+                std::hint::black_box(src_fallback.resolve_palette()),
+                std::hint::black_box(src_auto.resolve_palette_with_artwork(None)),
+                std::hint::black_box(src_auto.resolve_palette_with_artwork(Some(&remote_url))),
+                std::hint::black_box(src_auto.resolve_palette_with_artwork(Some(&empty_bytes))),
+                std::hint::black_box(extract_cover_wash_palette(&buf, 64, 64, 64 * 4, PixelFormat::Rgba8)),
+            ];
+            for pal in pals {
+                for theme in [&Theme::LIGHT, &Theme::DARK, &Theme::HIGH_CONTRAST_DARK] {
+                    let _ = std::hint::black_box(resolve_media_header_wash(pal, theme, false));
+                    let _ = std::hint::black_box(resolve_media_header_wash(pal, theme, true));
+                }
+            }
+            let _ = std::hint::black_box(resolve_media_header_gradient_angle(135.0, false));
+            let _ = std::hint::black_box(resolve_media_header_gradient_angle(135.0, true));
+        }
+    });
+    assert_eq!(stats.allocs, 0, "steady-state wash & Arc clone must allocate 0 bytes (got {} / {} B)", stats.allocs, stats.bytes);
+
+    let theme_slot: Rc<Cell<Option<LocalSignal<Theme>>>> = Rc::new(Cell::new(None));
+    let theme_slot_init = Rc::clone(&theme_slot);
+    let forced_slot: Rc<Cell<Option<LocalSignal<bool>>>> = Rc::new(Cell::new(None));
+    let forced_slot_init = Rc::clone(&forced_slot);
+    let extract_runs = Rc::new(Cell::new(0u32));
+    let extract_runs_inner = Rc::clone(&extract_runs);
+    let buf_for_ui = Arc::clone(&buf);
+
+    let mut h = UiHarness::new(move || {
+        let theme_sig = LocalSignal::new(Theme::LIGHT);
+        let forced_sig = LocalSignal::new(false);
+        theme_slot_init.set(Some(theme_sig));
+        forced_slot_init.set(Some(forced_sig));
+        let runs = Rc::clone(&extract_runs_inner);
+        let px = Arc::clone(&buf_for_ui);
+        ThemeProvider::builder()
+            .theme(move || theme_sig.get())
+            .children(AnyView::new(
+                MediaHeader::builder()
+                    .test_id("mh-cache")
+                    .title("Cached Extraction")
+                    .forced_colors(move || forced_sig.get())
+                    .wash_source(Prop::Derived(Box::new(move || {
+                        runs.set(runs.get() + 1);
+                        MediaWashSource::from_pixels(Arc::clone(&px), 64, 64, 64 * 4, PixelFormat::Rgba8)
+                    })))
+                    .build(),
+            ))
+            .build()
+    });
+    let theme_sig = theme_slot.get().expect("theme signal");
+    let forced_sig = forced_slot.get().expect("forced signal");
+    assert_eq!(extract_runs.get(), 1);
+
+    for (next_theme, next_forced) in [
+        (Theme::DARK, false),
+        (Theme::DARK, true),
+        (Theme::HIGH_CONTRAST_DARK, false),
+        (Theme::LIGHT, false),
+    ] {
+        h.surface.in_root_scope(|| {
+            theme_sig.set(next_theme);
+            forced_sig.set(next_forced);
+        });
+        h.render();
+    }
+    assert_eq!(extract_runs.get(), 1, "theme/polarity switches must keep palette_memo cached");
 }

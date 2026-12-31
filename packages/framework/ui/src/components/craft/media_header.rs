@@ -1,13 +1,16 @@
 //! Dominant-color [`MediaHeader`] primitive (`#[cfg(feature = "image")]`) backed by
 //! [`nativeview_image::extract_cover_wash_palette`] / [`CoverWashPalette`]: paints a WCAG AA
 //! (`>= 4.5:1`) contrast-safe gradient wash behind adjacent artwork, title, and chrome with
-//! reactive light/dark polarity, forced-colors / high-contrast opaque fallback, `plus-lighter`
-//! chromatic muted metadata text, and graceful fallback when artwork pixels are absent/loading.
+//! reactive light/dark polarity, forced-colors / high-contrast opaque fallback, RTL gradient
+//! mirroring, `plus-lighter` / `multiply` chromatic muted metadata text, and automatic extraction
+//! from inline `ImageSrc::EncodedBytes` artwork with neutral fallback.
 
 use std::borrow::Cow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use nativeview_abi::{ColorRgba, FlexAlign, FlexDirection, FlexJustify};
+use nativeview_image::decode_encoded_bytes_scaled;
 pub use nativeview_image::{
     CoverWashPalette, DEFAULT_NEUTRAL_DOMINANT, PixelFormat, PolarityWash, cover_wash_from_color,
     extract_cover_wash_from_image, extract_cover_wash_palette,
@@ -15,6 +18,7 @@ pub use nativeview_image::{
 use nativeview_interop::traits::{HighContrast, SizeClass, use_trait};
 use nativeview_reactive::{LocalSignal, Memo, create_effect};
 use nativeview_style::{StyleSpec, TypedStyle, tw};
+use nativeview_tables::LayoutDirection;
 use nativeview_tables::paint::GradientStop;
 use nativeview_tables::tables::{AriaRole, BlendMode, OverflowWrap, PointerEvents, TextAlign};
 use nativeview_view::{
@@ -23,20 +27,32 @@ use nativeview_view::{
 };
 
 use crate::components::primitives::{Image, ImageFit, ImageSrc};
-use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+use crate::parts::use_reading_direction;
+use crate::surface::{SurfaceStyleExt, TypedTextStyle};
 use crate::theme::{Theme, use_theme};
+
+/// Streaming-downscale edge cap when [`MediaWashSource::Auto`] decodes inline
+/// `ImageSrc::EncodedBytes` cover art (matches `nativeview_image`'s ~128×128 histogram grid so
+/// large encoded covers stay fast and memory-bounded).
+const AUTO_EXTRACT_MAX_EDGE: u32 = 128;
 
 /// Input source used by [`MediaHeader`] to derive its WCAG AA contrast-safe [`CoverWashPalette`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum MediaWashSource {
+    /// Automatically extracts a dominant-color wash from inline `artwork_src` bytes
+    /// (`ImageSrc::EncodedBytes`) via `nativeview-image`, falling back to
+    /// [`DEFAULT_NEUTRAL_DOMINANT`] when artwork is absent, a remote URL, or fails to decode.
+    #[default]
+    Auto,
     /// Pre-computed [`CoverWashPalette`] (zero extraction cost at render time).
     Palette(CoverWashPalette),
     /// Known dominant sRGB color synthesized into contrast-safe light & dark washes.
     Dominant(ColorRgba),
-    /// Raw pixel buffer extracted directly via [`extract_cover_wash_palette`].
+    /// Shared raw pixel buffer extracted directly via [`extract_cover_wash_palette`] with O(1)
+    /// clone cost and zero heap allocations.
     Pixels {
-        /// Tightly packed or strided 4-byte-per-pixel image bytes.
-        pixels: Vec<u8>,
+        /// Shared tightly packed or strided 4-byte-per-pixel image bytes.
+        pixels: Arc<[u8]>,
         /// Image width in pixels.
         width: u32,
         /// Image height in pixels.
@@ -46,14 +62,32 @@ pub enum MediaWashSource {
         /// Channel layout (`Rgba8`, `Bgra8`, or premultiplied variants).
         format: PixelFormat,
     },
-    /// Artwork pixels are absent or still loading — resolves to a neutral WCAG AA fallback wash.
-    #[default]
+    /// Explicit neutral WCAG AA fallback wash (never decodes `artwork_src`).
     Fallback,
 }
 
 impl MediaWashSource {
-    /// Resolves this source into a WCAG AA contrast-safe [`CoverWashPalette`] without failing
-    /// when artwork pixels are empty, invalid, or still loading.
+    /// Constructs a shared [`Self::Pixels`] source from any buffer convertible to `Arc<[u8]>`
+    /// (`Arc<[u8]>`, `Vec<u8>`, `Box<[u8]>`, or `&[u8]`).
+    #[must_use]
+    pub fn from_pixels(
+        pixels: impl Into<Arc<[u8]>>,
+        width: u32,
+        height: u32,
+        stride_bytes: usize,
+        format: PixelFormat,
+    ) -> Self {
+        Self::Pixels {
+            pixels: pixels.into(),
+            width,
+            height,
+            stride_bytes,
+            format,
+        }
+    }
+
+    /// Resolves this source into a WCAG AA contrast-safe [`CoverWashPalette`] with **zero heap
+    /// allocations** (returns the neutral fallback wash for [`Self::Auto`] and [`Self::Fallback`]).
     #[must_use]
     pub fn resolve_palette(&self) -> CoverWashPalette {
         match self {
@@ -66,7 +100,28 @@ impl MediaWashSource {
                 stride_bytes,
                 format,
             } => extract_cover_wash_palette(pixels, *width, *height, *stride_bytes, *format),
-            Self::Fallback => cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true),
+            Self::Auto | Self::Fallback => cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true),
+        }
+    }
+
+    /// Resolves this source into a WCAG AA contrast-safe [`CoverWashPalette`], decoding inline
+    /// `ImageSrc::EncodedBytes` artwork automatically when `self` is [`Self::Auto`].
+    #[must_use]
+    pub fn resolve_palette_with_artwork(
+        &self,
+        artwork_src: Option<&ImageSrc>,
+    ) -> CoverWashPalette {
+        match self {
+            Self::Auto => match artwork_src {
+                Some(ImageSrc::EncodedBytes(bytes)) if !bytes.is_empty() => {
+                    match decode_encoded_bytes_scaled(bytes, Some(AUTO_EXTRACT_MAX_EDGE)) {
+                        Ok(decoded) => extract_cover_wash_from_image(&decoded),
+                        Err(_) => cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true),
+                    }
+                }
+                _ => cover_wash_from_color(DEFAULT_NEUTRAL_DOMINANT, true),
+            },
+            _ => self.resolve_palette(),
         }
     }
 }
@@ -79,14 +134,15 @@ pub struct MediaHeaderWashColors {
     pub wash_start: ColorRgba,
     /// Trailing gradient stop smoothly settling into the surface.
     pub wash_end: ColorRgba,
-    /// Translucent scrim protecting foreground chrome.
+    /// Translucent scrim used for the artwork placeholder backdrop (and optional cover-bleed
+    /// overlays composed by callers).
     pub scrim: ColorRgba,
     /// WCAG AA (`>= 4.5:1`) foreground title ink.
     pub foreground: ColorRgba,
     /// Secondary muted ink (paired with [`Self::muted_blend`]).
     pub muted_foreground: ColorRgba,
-    /// Blend mode applied to secondary metadata labels (`PlusLighter` on chromatic wash,
-    /// `Normal` under forced-colors or high-contrast).
+    /// Blend mode applied to secondary metadata labels (`PlusLighter` / `Multiply` on chromatic
+    /// wash, `Normal` under forced-colors or high-contrast).
     pub muted_blend: BlendMode,
     /// Border stroke color framing the header surface.
     pub border: ColorRgba,
@@ -94,7 +150,8 @@ pub struct MediaHeaderWashColors {
     pub opaque_fallback: bool,
 }
 
-/// Resolves contrast-safe [`MediaHeaderWashColors`] for `(palette, theme, forced_colors)`.
+/// Resolves contrast-safe [`MediaHeaderWashColors`] for `(palette, theme, forced_colors)` with
+/// **zero heap allocations**.
 #[must_use]
 pub fn resolve_media_header_wash(
     palette: CoverWashPalette,
@@ -131,6 +188,24 @@ pub fn resolve_media_header_wash(
     }
 }
 
+/// Resolves the CSS linear-gradient angle in degrees for [`MediaHeader`], sanitizing non-finite
+/// values to `135.0` and mirroring across the vertical axis in RTL (`(360.0 - angle).rem_euclid(360.0)`)
+/// so `wash_start` anchors behind the leading artwork edge in both LTR and RTL.
+#[must_use]
+#[inline]
+pub fn resolve_media_header_gradient_angle(angle_deg: f32, is_rtl: bool) -> f32 {
+    let angle = if angle_deg.is_finite() {
+        angle_deg
+    } else {
+        135.0
+    };
+    if is_rtl {
+        (360.0 - angle).rem_euclid(360.0)
+    } else {
+        angle
+    }
+}
+
 /// Dominant-color media hero header painting a WCAG AA (`>= 4.5:1`) contrast-safe gradient wash
 /// behind adjacent artwork, title, metadata, and optional action chrome.
 #[component]
@@ -144,7 +219,7 @@ pub fn MediaHeader(
     /// Optional leading eyebrow label (e.g. `"ALBUM"`, `"PLAYLIST"`).
     #[prop(default)]
     eyebrow: OptTextProp,
-    /// Optional artwork image source; renders a crisp neutral artwork placeholder when absent.
+    /// Optional artwork image source; renders a neutral artwork placeholder when absent.
     #[prop(default)]
     artwork_src: OptProp<ImageSrc>,
     /// Accessible alternative text for the artwork image.
@@ -153,12 +228,15 @@ pub fn MediaHeader(
     /// Square artwork dimension in logical pixels (default `96.0`, scaled smoothly with Dynamic Type).
     #[prop(default = 96.0)]
     artwork_size: Prop<f32>,
-    /// Dominant-color extraction input (`Palette`, `Dominant`, `Pixels`, or `Fallback`).
+    /// Dominant-color extraction input (`Auto`, `Palette`, `Dominant`, `Pixels`, or `Fallback`).
     #[prop(default)]
     wash_source: Prop<MediaWashSource>,
-    /// Gradient angle in degrees (default `135.0`).
+    /// Gradient angle in degrees in LTR (default `135.0`; mirrored horizontally in RTL).
     #[prop(default = 135.0)]
     gradient_angle_deg: Prop<f32>,
+    /// Explicit reading direction (`Ltr` / `Rtl`); defaults to ambient `Locale` direction.
+    #[prop(default)]
+    direction: OptProp<LayoutDirection>,
     /// Forces opaque high-contrast surface fallback (in addition to ambient `HighContrast` trait).
     #[prop(default = false)]
     forced_colors: Prop<bool>,
@@ -181,11 +259,19 @@ pub fn MediaHeader(
     let artwork_size_copy = artwork_size.into_copy();
     let wash_source_copy = wash_source.into_copy();
     let angle_copy = gradient_angle_deg.into_copy();
+    let direction_copy = direction.into_copy();
     let forced_colors_copy = forced_colors.into_copy();
     let class_copy = class.into_copy();
     let nv_style_copy = nv_style.into_copy();
 
-    let palette_memo = Memo::new(move || wash_source_copy.with(MediaWashSource::resolve_palette));
+    let palette_memo = Memo::new(move || {
+        wash_source_copy.with(|src| match src {
+            MediaWashSource::Auto => {
+                artwork_src_copy.with(|art| src.resolve_palette_with_artwork(art.as_ref()))
+            }
+            _ => src.resolve_palette(),
+        })
+    });
     let colors_memo = Memo::new(move || {
         let theme = use_theme();
         let forced = forced_colors_copy.get() || use_trait::<HighContrast>();
@@ -194,19 +280,22 @@ pub fn MediaHeader(
 
     let artwork_failed = LocalSignal::new(false);
     create_effect(move || {
-        let _ = artwork_src_copy.get();
+        artwork_src_copy.with(|_| {});
         let _ = artwork_failed.try_set(false);
     });
     let has_valid_artwork = move || {
         !artwork_failed.try_with(|v| *v).unwrap_or(false)
-            && artwork_src_copy.get().is_some_and(|src| match src {
-                ImageSrc::Url(u) => !u.trim().is_empty(),
-                ImageSrc::EncodedBytes(b) => !b.is_empty(),
+            && artwork_src_copy.with(|src| {
+                src.as_ref().is_some_and(|s| match s {
+                    ImageSrc::Url(u) => !u.trim().is_empty(),
+                    ImageSrc::EncodedBytes(b) => !b.is_empty(),
+                })
             })
     };
 
-    // Base artwork frame always renders the scrim placeholder underneath (matching `Avatar`) so
-    // artwork loading or decode failure never flashes blank or clips its concentric squircle.
+    // Base artwork frame renders the scrim placeholder underneath (matching `Avatar`) so loading
+    // or decode failure never flashes blank, while loaded artwork uses `Image::inset_ring(true)`
+    // for a clean polarity-aware hairline perimeter over the chromatic wash.
     let artwork_image = Show::new(has_valid_artwork, move || {
         let mut img_mods = ModifierList::new();
         img_mods.push(CustomEventModifier {
@@ -223,17 +312,48 @@ pub fn MediaHeader(
             })))
             .alt(TextProp::Derived(Box::new(move || artwork_alt_copy.get())))
             .fit(ImageFit::Cover)
+            .inset_ring(true)
             .with(img_mods)
-            .nv_style(
-                TypedStyle::new()
-                    .position_absolute()
-                    .inset_top_px(0.0)
-                    .inset_left_px(0.0)
-                    .width_pct(100.0)
-                    .height_pct(100.0),
-            )
+            .nv_style(OptProp::Derived(Box::new(move || {
+                let theme = use_theme();
+                Some(
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(0.0)
+                        .inset_left_px(0.0)
+                        .width_pct(100.0)
+                        .height_pct(100.0)
+                        .squircle()
+                        .rounded_concentric_min(theme.radius.md),
+                )
+            })))
             .build()
     });
+
+    // Crisp 1px perimeter border for high-contrast / forced-colors and absent-artwork placeholder
+    // states, rendered as a layout-neutral overlay so toggling forced-colors never shifts layout.
+    let artwork_border_overlay = Show::new(
+        move || colors_memo.get().opaque_fallback || !has_valid_artwork(),
+        move || {
+            Node::new()
+                .data_slot("media-header-artwork-border")
+                .aria(AriaProps::new().hidden(true))
+                .style(move || {
+                    let theme = use_theme();
+                    let c = colors_memo.get();
+                    TypedStyle::new()
+                        .position_absolute()
+                        .inset_top_px(0.0)
+                        .inset_left_px(0.0)
+                        .width_pct(100.0)
+                        .height_pct(100.0)
+                        .pointer_events(PointerEvents::None)
+                        .border(1.0, c.border)
+                        .squircle()
+                        .rounded_concentric_min(theme.radius.md)
+                })
+        },
+    );
 
     let artwork_view = Node::new()
         .data_slot("media-header-artwork")
@@ -254,38 +374,13 @@ pub fn MediaHeader(
                 .height_px(dim)
                 .flex_shrink(0.0)
                 .overflow_clip()
-                .surface(TypedSurfaceStyle {
-                    background: c.scrim,
-                    border_width: 1.0,
-                    border_color: c.border,
-                    border_radius: theme.radius.md,
-                    opacity: 1.0,
-                    box_shadow: None,
-                })
+                .bg(c.scrim)
+                .radius(theme.radius.md)
                 .squircle()
                 .rounded_concentric_min(theme.radius.md)
         })
-        .child(artwork_image);
-
-    // Translucent wash scrim protecting foreground text & chrome over gradient surfaces.
-    let scrim_layer = Show::new(
-        move || !colors_memo.get().opaque_fallback,
-        move || {
-            Node::new()
-                .data_slot("media-header-scrim")
-                .aria(AriaProps::new().hidden(true))
-                .style(move || {
-                    TypedStyle::new()
-                        .position_absolute()
-                        .inset_top_px(0.0)
-                        .inset_left_px(0.0)
-                        .width_pct(100.0)
-                        .height_pct(100.0)
-                        .pointer_events(PointerEvents::None)
-                        .bg(colors_memo.get().scrim)
-                })
-        },
-    );
+        .child(artwork_image)
+        .child(artwork_border_overlay);
 
     let eyebrow_view = Show::new(
         move || eyebrow_copy.get().is_some(),
@@ -335,10 +430,19 @@ pub fn MediaHeader(
         },
     );
 
-    // Positioned like the artwork, so the title paints above the absolutely positioned scrim.
     let mut meta_col = Node::new()
         .data_slot("media-header-meta")
-        .class(tw!("relative flex flex-col flex-1 min-w-0 gap-1"))
+        .style(move || {
+            let compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
+            let mut st = TypedStyle::col()
+                .position_relative()
+                .min_width_px(0.0)
+                .gap(4.0);
+            if !compact {
+                st = st.flex_grow(1.0).flex_shrink(1.0);
+            }
+            st
+        })
         .child(eyebrow_view)
         .child(
             Text(move || title_copy.get())
@@ -389,12 +493,11 @@ pub fn MediaHeader(
             let theme = use_theme();
             let c = colors_memo.get();
             let compact = matches!(use_trait::<SizeClass>(), SizeClass::Compact);
-            let angle = {
-                let raw = angle_copy.get();
-                if raw.is_finite() { raw } else { 135.0 }
-            };
+            let dir = use_reading_direction(direction_copy.get());
+            let angle = resolve_media_header_gradient_angle(angle_copy.get(), dir.is_rtl());
             let mut st = TypedStyle::new()
                 .position_relative()
+                .direction(dir)
                 .flex_direction(if compact {
                     FlexDirection::Column
                 } else {
@@ -409,7 +512,10 @@ pub fn MediaHeader(
                 .padding(theme.spacing.lg)
                 .radius(theme.radius.lg)
                 .squircle()
-                .border(if c.opaque_fallback { 2.0 } else { 1.0 }, c.border);
+                .border(if theme.is_high_contrast() { 2.0 } else { 1.0 }, c.border);
+            if c.opaque_fallback && !theme.is_high_contrast() {
+                st = st.ring(1.0, c.border).ring_inset(true);
+            }
             st = if c.opaque_fallback {
                 st.bg(c.wash_start)
             } else {
@@ -424,7 +530,6 @@ pub fn MediaHeader(
             st.merge_opt(nv_style_copy.get().as_ref())
         })
         .with(with)
-        .child(scrim_layer)
         .child(artwork_view)
         .child(meta_col)
 }

@@ -18,6 +18,7 @@ const PLAYGROUND_DIR: &str = "src/playgrounds";
 /// snippets are already expanded into compiled pages and do not belong in the runtime bundle).
 const PLAYGROUND_SNIPPETS: &[&str] = &[
     "snippets/collection.rs",
+    "snippets/media_header.rs",
     "snippets/rounded_drawer.rs",
     "snippets/ui_components.rs",
 ];

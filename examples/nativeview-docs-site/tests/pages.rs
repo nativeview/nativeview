@@ -64,6 +64,7 @@ fn all_40_embedded_routes_validate_and_render_semantic_ssr() {
         "docked-sheet",
         "rounded-drawer",
         "fading-scroll-edges",
+        "media-header",
         "collection-view",
         "native-controls",
         "virtual-list-100k",
@@ -1322,4 +1323,147 @@ fn playground_fading_scroll_edges_switches_backdrop_direction_and_fade() {
         h.surface.store().try_row::<Scroll>(tablist).unwrap().fading_edge_length(),
         16.0
     );
+}
+
+#[test]
+fn playground_media_header_switches_covers_polarity_high_contrast_and_rtl() {
+    use nativeview_tables::paint::BackgroundFill;
+    use nativeview_tables::tables::{
+        Accessibility, AriaTriState, BackgroundFillRes, Direction, Layout, Visual,
+    };
+
+    let mut h = InteractiveHarness::mount("/docs/guides/ui-components");
+    let aria_pressed = |h: &InteractiveHarness, tid: &str| {
+        let id = h.find(tid);
+        h.surface
+            .store()
+            .try_row::<Accessibility>(id)
+            .and_then(|a| a.pressed())
+    };
+    let preview_fill = |h: &InteractiveHarness| {
+        let store = h.surface.store();
+        let vis = store
+            .try_row::<Visual>(h.find("pg-media-header-preview"))
+            .expect("preview visual");
+        store
+            .resource::<BackgroundFillRes>(vis.background_fill())
+            .map(|v| v.to_owned())
+    };
+
+    assert_eq!(aria_pressed(&h, "pg-media-header-cover-midnight"), Some(AriaTriState::True));
+    assert_eq!(aria_pressed(&h, "pg-media-header-dir-ltr"), Some(AriaTriState::True));
+
+    let midnight_fill = preview_fill(&h).expect("midnight linear gradient");
+    h.press("pg-media-header-cover-crimson");
+    assert_eq!(aria_pressed(&h, "pg-media-header-cover-crimson"), Some(AriaTriState::True));
+    let crimson_fill = preview_fill(&h).expect("crimson linear gradient");
+    assert_ne!(midnight_fill, crimson_fill, "switching cover must update dominant-color wash");
+
+    // Switching to RTL mirrors gradient angle (135° -> 225°) and flips layout direction.
+    h.press("pg-media-header-dir-rtl");
+    assert_eq!(aria_pressed(&h, "pg-media-header-dir-rtl"), Some(AriaTriState::True));
+    let preview_id = h.find("pg-media-header-preview");
+    assert_eq!(
+        h.surface.store().try_row::<Layout>(preview_id).unwrap().direction(),
+        Direction::Rtl
+    );
+    match preview_fill(&h).expect("rtl gradient") {
+        BackgroundFill::Linear(lg) => assert_eq!(lg.angle_deg, 225.0),
+        other => panic!("expected linear gradient in RTL, got {other:?}"),
+    }
+
+    // Switching to High contrast replaces gradient with opaque solid surface.
+    h.press("pg-media-header-surface-hc");
+    assert_eq!(aria_pressed(&h, "pg-media-header-surface-hc"), Some(AriaTriState::True));
+    assert!(
+        preview_fill(&h).is_none(),
+        "High contrast must clear gradient fill to solid opaque surface"
+    );
+
+    // Switching back to Dark + Fallback mounts neutral wash cleanly.
+    h.press("pg-media-header-surface-dark");
+    h.press("pg-media-header-cover-fallback");
+    assert_eq!(aria_pressed(&h, "pg-media-header-cover-fallback"), Some(AriaTriState::True));
+    assert!(preview_fill(&h).is_some(), "Dark fallback renders neutral linear gradient");
+
+    // Action buttons inside MediaHeader remain interactive.
+    h.press("pg-media-header-play");
+    h.press("pg-media-header-save");
+}
+
+#[test]
+fn playground_media_header_skia_renders_rich_wash_and_rtl() {
+    use nativeview_abi::{ColorRgba, EventBatchBuf, TimestampUs};
+    use nativeview_backend_skia::{PixelBuffer, SkiaBackend};
+    use nativeview_engine::{StoreBackend, Viewport};
+    use nativeview_interop::traits::reactive::ReactiveTraitStore;
+    use nativeview_interop::traits::{SizeClass, TraitStore};
+    use nativeview_ui::{Theme, ThemeProvider};
+    use nativeview_view::{AnyView, ReactiveSurface, TraitProvider};
+
+    let mut skia = SkiaBackend::new();
+    skia.register_table_system(nativeview_image_skia::ImageSkiaSystem::new());
+    nativeview_button_skia::register(skia.table_registry_mut());
+    let (w, h) = (680u32, 260u32);
+    skia.set_viewport(SurfaceId::ROOT, Viewport { width: w as f32, height: h as f32, scale_factor: 1.0 });
+
+    let traits = ReactiveTraitStore::new_root(TraitStore::new());
+    let traits_for_root = traits.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        traits_for_root.set::<SizeClass>(SizeClass::Expanded);
+        TraitProvider::new(
+            traits_for_root,
+            ThemeProvider::builder()
+                .theme(Theme::DARK)
+                .children(AnyView::new(
+                    nativeview_docs_site::playgrounds::media_header::MediaHeaderDemo::new(),
+                ))
+                .build(),
+        )
+    });
+
+    let mut frame = 1u64;
+    surface.commit_to(FrameId(frame), &mut skia).expect("initial skia commit");
+
+    let press = |surface: &mut ReactiveSurface, skia: &mut SkiaBackend, frame: &mut u64, tid: &str| {
+        let id = surface.store().find_by_test_id(tid).expect(tid);
+        let mut batch = EventBatchBuf::new();
+        batch.push_press(SurfaceId::ROOT, id, TimestampUs(*frame * 1000), 0.0, 0.0);
+        let _ = surface.dispatch_events(batch.as_validated());
+        *frame += 1;
+        surface.commit_to(FrameId(*frame), skia).expect("skia commit after press");
+    };
+
+    let mut frames: Vec<PixelBuffer> = Vec::new();
+    let steps: &[&[&str]] = &[
+        &["pg-media-header-surface-dark"],
+        &["pg-media-header-surface-light"],
+        &["pg-media-header-surface-dark", "pg-media-header-cover-crimson"],
+        &["pg-media-header-cover-midnight", "pg-media-header-surface-hc"],
+        &["pg-media-header-surface-dark", "pg-media-header-dir-rtl"],
+    ];
+    for clicks in steps {
+        for tid in *clicks {
+            press(&mut surface, &mut skia, &mut frame, tid);
+        }
+        let mut buf = PixelBuffer::new(w, h);
+        skia.rasterize(&mut buf, ColorRgba::rgb(0x09, 0x09, 0x0b));
+        let non_bg = buf.pixels().iter().filter(|&&px| (px & 0x00ff_ffff) != 0x0009_090b).count();
+        assert!(non_bg > 25_000, "Skia MediaHeaderDemo must draw rich visible content, got {non_bg}");
+        frames.push(buf);
+    }
+    assert_ne!(frames[0].pixels(), frames[1].pixels(), "Dark and Light washes must differ in Skia");
+    assert_ne!(frames[0].pixels(), frames[2].pixels(), "Cobalt and Crimson washes must differ in Skia");
+    assert_ne!(frames[0].pixels(), frames[3].pixels(), "Chromatic and High Contrast must differ in Skia");
+    assert_ne!(frames[0].pixels(), frames[4].pixels(), "LTR and RTL renders must differ in Skia");
+
+    if let Ok(path) = std::env::var("NV_MEDIA_HEADER_SKIA_SHOT") {
+        let total_h = h * frames.len() as u32;
+        let mut rgba = Vec::with_capacity((w * total_h * 4) as usize);
+        for buf in &frames {
+            rgba.extend_from_slice(&buf.to_rgba8());
+        }
+        let png = nativeview_image::encode_rgba_png(w, total_h, &rgba).expect("encode skia png");
+        std::fs::write(&path, png).expect("write skia qa png");
+    }
 }

@@ -175,6 +175,7 @@ nativeview-timer = { workspace = true, default-features = false }
 nativeview-gpu-canvas = { version = "=0.2.0", path = "../../packages/modules/gpu-canvas", default-features = false }
 nativeview-graph-layout = { workspace = true }
 nativeview-icons = { workspace = true }
+nativeview-image = { workspace = true }
 nativeview-image-web = { workspace = true, optional = true }
 nativeview-adaptive-paint = { workspace = true, features = ["style"] }
 nativeview-adaptive-paint-web = { workspace = true, optional = true }
@@ -322,7 +323,6 @@ nativeview-canvas-skia = { workspace = true }
 nativeview-checkbox-skia = { workspace = true }
 nativeview-color-picker-skia = { workspace = true }
 nativeview-date-picker-skia = { workspace = true }
-nativeview-image = { workspace = true }
 nativeview-image-skia = { workspace = true }
 nativeview-progress-skia = { workspace = true }
 nativeview-segmented-control-skia = { workspace = true }

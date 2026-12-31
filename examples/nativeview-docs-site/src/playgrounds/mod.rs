@@ -14,6 +14,7 @@ pub mod devtools_sandbox;
 pub mod docked_sheet;
 pub mod fading_scroll_edges;
 pub mod headless_forms;
+pub mod media_header;
 pub mod modules;
 pub mod motion_stage;
 pub mod native_controls;
@@ -39,6 +40,7 @@ use devtools_sandbox::{DEVTOOLS_SANDBOX_SOURCE, DevToolsSandboxDemo};
 use docked_sheet::{DockedSheetDemo, docked_sheet_source};
 use fading_scroll_edges::{FadingScrollEdgesDemo, fading_scroll_edges_source};
 use headless_forms::{HEADLESS_FORMS_SOURCE, HeadlessFormsDemo};
+use media_header::{MediaHeaderDemo, media_header_source};
 use native_controls::NATIVE_CONTROLS_SOURCE;
 use rounded_drawer::{RoundedDrawerDemo, rounded_drawer_source};
 use router_sandbox::{ROUTER_SANDBOX_SOURCE, RouterSandboxDemo};
@@ -91,6 +93,7 @@ pub(crate) const PG_SYS_SIDEBAR_GLIDE: u8 = 8;
 pub(crate) const PG_SYS_ROUNDED_DRAWER: u8 = 9;
 pub(crate) const PG_SYS_FADING_SCROLL_EDGES: u8 = 10;
 pub(crate) const PG_SYS_COLLECTION: u8 = 11;
+pub(crate) const PG_SYS_MEDIA_HEADER: u8 = 12;
 
 #[cfg(feature = "devtools")]
 define_split_view!(pg_devtools_split, "pg_devtools", || {
@@ -113,6 +116,7 @@ define_split_view!(
         PG_SYS_ROUNDED_DRAWER => AnyView::new(RoundedDrawerDemo::new()),
         PG_SYS_FADING_SCROLL_EDGES => AnyView::new(FadingScrollEdgesDemo::new()),
         PG_SYS_COLLECTION => AnyView::new(CollectionDemo::new()),
+        PG_SYS_MEDIA_HEADER => AnyView::new(MediaHeaderDemo::new()),
         _ => AnyView::new(()),
     },
     setup: |cx| {
@@ -169,6 +173,19 @@ pub fn build_playground_registry() -> PlaygroundRegistry {
         )
         .with_default_height(420),
         || pg_systems_split(PG_SYS_FADING_SCROLL_EDGES),
+    );
+
+    reg.register_split(
+        PlaygroundMeta::new(
+            "media-header",
+            "Dominant-color media header",
+            media_header_source(),
+        )
+        .with_description(
+            "A release header that derives a contrast-safe gradient wash from cover art across light, dark, high-contrast, and right-to-left layouts.",
+        )
+        .with_default_height(340),
+        || pg_systems_split(PG_SYS_MEDIA_HEADER),
     );
 
     reg.register_split(
