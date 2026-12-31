@@ -214,6 +214,104 @@ fn flat_resource_validation_rejects_malformed_linear_stop_pools() {
     let mut plain_extra = roundtrip_words(&plain);
     plain_extra.extend_from_slice(&[0.0f32.to_bits(), 1.0f32.to_bits()]);
     assert!(!Transitions::validate(&plain_extra), "orphan pool on non-linear resource must fail");
+    assert_eq!(
+        resolve_transition_from_bytes(&words_to_ne_bytes(&plain_extra), TransitionProperty::Opacity),
+        None,
+        "resolve_transition_from_bytes must reject orphan trailing bytes on non-linear payloads"
+    );
+    assert_eq!(
+        resolve_transition_from_bytes(&words_to_ne_bytes(&extra), TransitionProperty::Opacity),
+        None,
+        "resolve_transition_from_bytes must reject orphan trailing bytes on linear payloads"
+    );
+
+    // Malformed earlier sibling entry must fail resolve_transition_from_bytes even when a later
+    // matching entry is valid.
+    let two_tr = Transitions::new([
+        TransitionSpec::new(TransitionProperty::Opacity, 150).easing(curve),
+        TransitionSpec::new(TransitionProperty::Transform, 250).easing(EasingCurve::EaseOut),
+    ]);
+    let mut corrupt_sibling = roundtrip_words(&two_tr);
+    corrupt_sibling[1 + 5] = 99; // corrupt non-zero reserved payload[2] on entry 0 (Opacity)
+    assert!(!Transitions::validate(&corrupt_sibling));
+    assert_eq!(
+        resolve_transition_from_bytes(
+            &words_to_ne_bytes(&corrupt_sibling),
+            TransitionProperty::Transform
+        ),
+        None,
+        "resolve_transition_from_bytes must reject payloads with malformed earlier sibling entries"
+    );
+
+    // Odd word offsets, sub-slice reuse, shifted reuse, and cross-entry straddles must all fail.
+    let curve_a = EasingCurve::LinearStops(
+        LinearCurve::parse_css("linear(0, 0.25 40%, 1)").expect("parse a"),
+    );
+    let curve_b = EasingCurve::LinearStops(
+        LinearCurve::parse_css("linear(0, 0.75 60%, 1)").expect("parse b"),
+    );
+    // 3 specs: [0] -> (0, 3), [1] -> (6, 3), [2] -> reuses (0, 3). Pool = 12 words.
+    let multi = Transitions::new([
+        TransitionSpec::new(TransitionProperty::Opacity, 100).easing(curve_a),
+        TransitionSpec::new(TransitionProperty::Color, 100).easing(curve_b),
+        TransitionSpec::new(TransitionProperty::Transform, 100).easing(curve_a),
+    ]);
+    let multi_valid = roundtrip_words(&multi);
+    assert_eq!(multi_valid.len(), 1 + 3 * 7 + 12);
+    let entry2_off_idx = 1 + 2 * 7 + 3;
+    let entry2_cnt_idx = 1 + 2 * 7 + 4;
+
+    for (label, off, cnt) in [
+        ("odd word offset", 1u32, 2u32),
+        ("sub-slice prefix of (0,3)", 0, 2),
+        ("shifted suffix of (0,3)", 2, 2),
+        ("cross-entry straddle across (0,3) and (6,3)", 4, 3),
+    ] {
+        let mut tampered = multi_valid.clone();
+        tampered[entry2_off_idx] = off;
+        tampered[entry2_cnt_idx] = cnt;
+        assert!(!Transitions::validate(&tampered), "{label} must fail Transitions::validate");
+        assert_eq!(
+            resolve_transition_from_bytes(&words_to_ne_bytes(&tampered), TransitionProperty::Transform),
+            None,
+            "{label} must fail resolve_transition_from_bytes"
+        );
+    }
+
+    // Same odd-offset and sub-slice checks on PresenceMotion::validate & decode_bytes.
+    let pm = PresenceMotion {
+        enter: Some(TransitionSpec::new(TransitionProperty::Opacity, 200).easing(curve_a)),
+        exit: Some((
+            MotionPose::new().opacity(0.0),
+            TransitionSpec::new(TransitionProperty::Opacity, 200).easing(curve_a),
+        )),
+        exiting: Some(ExitToken::next()),
+        pop_pinned: false,
+    };
+    let pm_valid = roundtrip_words(&pm);
+    let exit_off_idx = 3 + 7 + 3;
+    let exit_cnt_idx = 3 + 7 + 4;
+    for (label, off, cnt) in [("presence odd offset", 1u32, 2u32), ("presence sub-slice", 0, 2)] {
+        let mut tampered = pm_valid.clone();
+        tampered[exit_off_idx] = off;
+        tampered[exit_cnt_idx] = cnt;
+        assert!(!PresenceMotion::validate(&tampered), "{label} must fail PresenceMotion::validate");
+        assert_eq!(
+            PresenceMotion::decode_bytes(&words_to_ne_bytes(&tampered)),
+            None,
+            "{label} must fail PresenceMotion::decode_bytes"
+        );
+    }
+
+    // ScrollAnimationsView::copy_validated_bytes_into must reject oversized byte buffers BEFORE
+    // reserving memory (`out.capacity()` stays 0).
+    let oversized = vec![0u8; (525_313 + 1) * 4];
+    let mut out = Vec::new();
+    assert!(!nativeview_motion::ScrollAnimationsView::copy_validated_bytes_into(
+        &oversized, &mut out
+    ));
+    assert!(out.is_empty());
+    assert_eq!(out.capacity(), 0, "oversized buffer must be rejected before Vec::reserve");
 }
 
 #[test]
@@ -230,11 +328,15 @@ fn repeat_wire_decode_and_evaluation_are_strictly_zero_alloc() {
 
     let pm = PresenceMotion {
         enter: Some(TransitionSpec::new(TransitionProperty::Opacity, 200).easing(curve)),
-        exit: None,
-        exiting: None,
+        exit: Some((
+            MotionPose::new().opacity(0.0),
+            TransitionSpec::new(TransitionProperty::Opacity, 150).easing(curve),
+        )),
+        exiting: Some(ExitToken::next()),
         pop_pinned: false,
     };
     let pm_words = roundtrip_words(&pm);
+    let pm_bytes = words_to_ne_bytes(&pm_words);
     let pm_view = PresenceMotion::view(ValidatedWords::try_new(&pm_words).unwrap());
 
     let sa = ScrollAnimations::new([ScrollAnimationSpec::new(
@@ -249,6 +351,7 @@ fn repeat_wire_decode_and_evaluation_are_strictly_zero_alloc() {
     let _ = tr_view.get(0);
     let _ = resolve_transition_from_bytes(&tr_bytes, TransitionProperty::Opacity);
     let _ = pm_view.get();
+    let _ = PresenceMotion::decode_bytes(&pm_bytes);
     let _ = sa_view.iter().next().unwrap().evaluate_at(0.5);
 
     let (sum, allocs) = count_allocs(|| {
@@ -260,6 +363,8 @@ fn repeat_wire_decode_and_evaluation_are_strictly_zero_alloc() {
             acc += b.easing.evaluate(0.7);
             let p = black_box(pm_view).get().enter.unwrap();
             acc += p.easing.evaluate(0.25);
+            let pb = PresenceMotion::decode_bytes(black_box(&pm_bytes)).unwrap().exit.unwrap().1;
+            acc += pb.easing.evaluate(0.6);
             acc += black_box(sa_view).iter().next().unwrap().evaluate_at(0.5);
         }
         acc

@@ -1,5 +1,7 @@
 use super::*;
 
+static TEST_POOL_GUARD: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
 #[test]
 fn css_linear_parser_canonicalizes_all_spec_forms() {
     let simple = parse_css_linear_easing("linear(0, 1)").unwrap();
@@ -96,6 +98,7 @@ fn css_linear_parser_rejects_malformed_inputs() {
 
 #[test]
 fn evaluate_matches_css_easing_l2_edge_cases() {
+    let _g = TEST_POOL_GUARD.read().unwrap_or_else(|e| e.into_inner());
     let c = LinearCurve::parse_css("linear(0.2, 0.8)").unwrap();
     assert_eq!(c.evaluate(0.0), 0.2);
     assert!((c.evaluate(0.5) - 0.5).abs() < 1e-6);
@@ -140,6 +143,7 @@ fn evaluate_matches_css_easing_l2_edge_cases() {
 
 #[test]
 fn static_and_interned_curves_compare_equal_and_deduplicate() {
+    let _g = TEST_POOL_GUARD.read().unwrap_or_else(|e| e.into_inner());
     static S: [LinearStop; 3] = [
         LinearStop::new(0.0, 0.0),
         LinearStop::new(0.75, 0.25),
@@ -150,11 +154,16 @@ fn static_and_interned_curves_compare_equal_and_deduplicate() {
     let c = LinearCurve::intern(&S);
     assert_eq!(a, b);
     assert_eq!(b, c);
-    assert!(core::ptr::eq(b.stops().as_ptr(), c.stops().as_ptr()));
+    assert_eq!(a.static_stops(), Some(S.as_slice()));
+    assert_eq!(b.static_stops(), None);
+    let ptr_b = b.with_stops(|s| s.as_ptr());
+    let ptr_c = c.with_stops(|s| s.as_ptr());
+    assert!(core::ptr::eq(ptr_b, ptr_c));
 }
 
 #[test]
 fn malformed_slices_are_safely_normalized() {
+    let _g = TEST_POOL_GUARD.read().unwrap_or_else(|e| e.into_inner());
     assert_eq!(LinearCurve::intern(&[]), LinearCurve::IDENTITY);
     let one = LinearCurve::intern(&[LinearStop::new(0.3, 0.7)]);
     assert_eq!(one.evaluate(0.0), 0.7);
@@ -165,7 +174,166 @@ fn malformed_slices_are_safely_normalized() {
         LinearStop::new(1.0, 1.0),
     ]);
     assert!(bad.is_valid());
-    assert_eq!(bad.stops()[0].input, 0.8);
-    assert_eq!(bad.stops()[1].input, 0.8);
-    assert_eq!(bad.stops()[1].output, 0.0);
+    bad.with_stops(|stops| {
+        assert_eq!(stops[0].input, 0.8);
+        assert_eq!(stops[1].input, 0.8);
+        assert_eq!(stops[1].output, 0.0);
+    });
+}
+
+#[test]
+fn multibyte_utf8_inputs_never_panic_on_char_boundaries() {
+    for bad in [
+        "abc🎉def",
+        "aéééé",
+        "🎉linear(0, 1)",
+        "line🎉(0, 1)",
+        "linear(🎉, 1)",
+        "linear(0, 0.5🎉, 1)",
+        "linear(0, 0.5 50%🎉, 1)",
+    ] {
+        assert!(parse_css_linear_easing(bad).is_err(), "expected `{bad}` to return Err cleanly");
+    }
+}
+
+#[test]
+fn css_syntax_l3_adjacent_tokens_comments_strict_ws_and_early_cap() {
+    // Adjacent tokens without whitespace (verified against Chrome Blink).
+    let adj = parse_css_linear_easing("linear(0, 50%0.25, 1)").unwrap();
+    assert_eq!(
+        adj,
+        vec![
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.5, 0.25),
+            LinearStop::new(1.0, 1.0),
+        ]
+    );
+    let adj_plateau = parse_css_linear_easing("linear(0, 25%75%0.5, 1)").unwrap();
+    assert_eq!(
+        adj_plateau,
+        vec![
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.25, 0.5),
+            LinearStop::new(0.75, 0.5),
+            LinearStop::new(1.0, 1.0),
+        ]
+    );
+    assert_eq!(
+        parse_css_linear_easing("linear(0, 0.5 25%75%, 1)").unwrap(),
+        adj_plateau
+    );
+    let neg_adj = parse_css_linear_easing("linear(0, 0.5-50%, 1)").unwrap();
+    assert_eq!(
+        neg_adj,
+        vec![
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.0, 0.5),
+            LinearStop::new(1.0, 1.0),
+        ]
+    );
+    let pos_adj = parse_css_linear_easing("linear(0, 0.5+50%, 1)").unwrap();
+    assert_eq!(
+        pos_adj,
+        vec![
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.5, 0.5),
+            LinearStop::new(1.0, 1.0),
+        ]
+    );
+    let signed_plateau = parse_css_linear_easing("linear(0, 0.5-20% 80%, 1)").unwrap();
+    assert_eq!(
+        signed_plateau,
+        vec![
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.0, 0.5),
+            LinearStop::new(0.8, 0.5),
+            LinearStop::new(1.0, 1.0),
+        ]
+    );
+
+    // CSS comments (including commas inside comments) and form-feed whitespace `\x0C`.
+    let commented = parse_css_linear_easing("linear(0 /* a, b */, 0.5 /* mid */ 50%, 1)").unwrap();
+    assert_eq!(
+        commented,
+        vec![
+            LinearStop::new(0.0, 0.0),
+            LinearStop::new(0.5, 0.5),
+            LinearStop::new(1.0, 1.0),
+        ]
+    );
+    let ff = parse_css_linear_easing("\x0Clinear(0,\x0C0.5,1)\x0C").unwrap();
+    assert_eq!(ff, commented);
+
+    // Reject non-CSS whitespace (`\x0B`, `\u{00A0}`) and unterminated comments.
+    for bad in [
+        "linear(0,\x0B0.5,1)",
+        "\x0Blinear(0, 1)",
+        "linear(0,\u{00A0}0.5,1)",
+        "\u{00A0}linear(0, 1)",
+        "linear(0, 1 /*)",
+        "linear(0, 0.5 /* unclosed, 1)",
+    ] {
+        assert!(parse_css_linear_easing(bad).is_err(), "expected `{bad}` to be rejected");
+    }
+
+    // Adversarial 1,000,000-stop input must reject early in O(1) memory at MAX_LINEAR_STOPS.
+    let mut huge = String::with_capacity(20 + 4_000_000);
+    huge.push_str("linear(0,");
+    for _ in 0..1_000_000 {
+        huge.push_str("0.5,");
+    }
+    huge.push_str("1)");
+    assert!(parse_css_linear_easing(&huge).is_err());
+}
+
+#[test]
+fn static_curve_partial_eq_is_consistent_on_nan() {
+    static A: [LinearStop; 2] = [LinearStop::new(0.0, f32::NAN), LinearStop::new(1.0, 1.0)];
+    static B: [LinearStop; 2] = [LinearStop::new(0.0, f32::NAN), LinearStop::new(1.0, 1.0)];
+    let ca = LinearCurve::from_static(&A);
+    let cb = LinearCurve::from_static(&B);
+    assert_ne!(ca, ca, "self-comparison on NaN must match slice equality (false)");
+    assert_ne!(ca, cb);
+}
+
+#[test]
+fn linear_pool_stays_strictly_bounded_under_churn() {
+    let _g = TEST_POOL_GUARD.write().unwrap_or_else(|e| e.into_inner());
+    let first = LinearCurve::intern(&[
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(0.5, 0.12345),
+        LinearStop::new(1.0, 1.0),
+    ]);
+
+    // Push 2,500 distinct curves (including wide 128-stop curves) to exercise both
+    // MAX_POOL_ENTRIES and MAX_POOL_STOPS LRU eviction without leaking memory.
+    let mut last = first;
+    for i in 1..=2_500u32 {
+        let mid = 0.01 + (i as f32) * 1e-4;
+        if i % 10 == 0 {
+            let mut wide = Vec::with_capacity(128);
+            for k in 0..128u32 {
+                let x = k as f32 / 127.0;
+                wide.push(LinearStop::new(x, x + (i as f32) * 1e-5));
+            }
+            last = LinearCurve::intern(&wide);
+        } else {
+            last = LinearCurve::intern(&[
+                LinearStop::new(0.0, 0.0),
+                LinearStop::new(0.5, mid),
+                LinearStop::new(1.0, 1.0),
+            ]);
+        }
+        let (occupied, total_stops, bucket_refs) = pool_stats();
+        assert!(occupied <= MAX_POOL_ENTRIES, "occupied {occupied} > {MAX_POOL_ENTRIES}");
+        assert!(total_stops <= MAX_POOL_STOPS, "total_stops {total_stops} > {MAX_POOL_STOPS}");
+        assert_eq!(bucket_refs, occupied, "by_hash index count must stay synced with occupied slots");
+    }
+
+    // Most recently inserted curve evaluates accurately.
+    let expected_mid = 1.0 + 2_500.0 * 1e-5;
+    assert!((last.evaluate(1.0) - expected_mid).abs() < 1e-4);
+
+    // Evicted handle falls back cleanly to IDENTITY without panicking.
+    assert_eq!(first.evaluate(0.5), 0.5);
 }

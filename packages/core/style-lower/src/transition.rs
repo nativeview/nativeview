@@ -51,9 +51,11 @@ pub(crate) fn lower_easing(
         EasingKind::InOut => Ok(quote! { #target.ease_in_out() }),
         EasingKind::Arbitrary(raw) => {
             let trimmed = raw.trim();
-            if trimmed.len() >= 7
-                && trimmed[..6].eq_ignore_ascii_case("linear")
-                && trimmed.as_bytes()[6] == b'('
+            if trimmed
+                .as_bytes()
+                .get(..6)
+                .is_some_and(|b| b.eq_ignore_ascii_case(b"linear"))
+                && trimmed.as_bytes().get(6) == Some(&b'(')
             {
                 let stops = nativeview_physics::parse_css_linear_easing(trimmed).map_err(|e| {
                     syn::Error::new(span, format!("invalid `linear()` easing `{raw}`: {e}"))
@@ -259,6 +261,19 @@ mod tests {
         }
         // Unclosed paren inside arbitrary bracket is caught early by `style-syntax`.
         assert!(compile_tw_str("ease-[linear(0,_1]", Span::call_site()).is_err());
+
+        // Multi-byte UTF-8 inputs must never panic on byte-index char-boundary slicing.
+        for utf8_bad in [
+            "ease-[abc🎉def]",
+            "ease-[aéééé]",
+            "ease-[linear(🎉,1)]",
+            "ease-[🎉linear(0,1)]",
+        ] {
+            assert!(
+                compile_tw_str(utf8_bad, Span::call_site()).is_err(),
+                "`{utf8_bad}` must return Err cleanly without panicking"
+            );
+        }
     }
 
     #[test]

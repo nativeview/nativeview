@@ -71,67 +71,68 @@ impl Compiler<'_> {
         let span = self.active.span(idx);
         let d = span.duration_s;
         let delta = span.end - span.start;
-        let stops = linear.stops();
         let mut knots = [0.0; MAX_INTERPOLATE_STOPS];
         let knot_count = self.chain.linear_knots(&mut knots);
         let mut cuts = [0.0; MAX_INTERPOLATE_STOPS + 2];
         let keep_vel = self.chain.uses_velocity();
 
-        let mut p_lo = 0.0_f32;
-        let mut stop_idx = 0usize;
-        while p_lo < 1.0 {
-            while stop_idx < stops.len() && stops[stop_idx].input <= p_lo {
-                stop_idx += 1;
-            }
-            let p_hi = if stop_idx < stops.len() && stops[stop_idx].input < 1.0 {
-                stops[stop_idx].input
-            } else {
-                1.0
-            };
-            let (y_lo, y_hi) = linear.segment_limits(p_lo, p_hi);
-            let t_lo = p_lo * d;
-            let t_hi = p_hi * d;
-            let seg_d = t_hi - t_lo;
-            let a = span.start + delta * y_lo;
-            let b = span.start + delta * y_hi;
-            let vel = if keep_vel && seg_d > 0.0 {
-                let v = (b - a) / seg_d;
-                if v.is_finite() { v } else { 0.0 }
-            } else {
-                0.0
-            };
-            if let Some(k_count) = knot_count {
-                let (va, vela) = clamp_state((a, vel), clamp.0, clamp.1);
-                push(out, Sample { t: t0 + t_lo, v: va, vel: vela });
-                let mut n = 0usize;
-                let (lo_v, hi_v) = (a.min(b), a.max(b));
-                for &k in knots[..k_count].iter().chain(&[clamp.0, clamp.1]) {
-                    if k > lo_v && k < hi_v && n < cuts.len() {
-                        cuts[n] = t_lo + seg_d * ((k - a) / (b - a));
-                        n += 1;
+        linear.with_stops(|stops| {
+            let mut p_lo = 0.0_f32;
+            let mut stop_idx = 0usize;
+            while p_lo < 1.0 {
+                while stop_idx < stops.len() && stops[stop_idx].input <= p_lo {
+                    stop_idx += 1;
+                }
+                let p_hi = if stop_idx < stops.len() && stops[stop_idx].input < 1.0 {
+                    stops[stop_idx].input
+                } else {
+                    1.0
+                };
+                let (y_lo, y_hi) = LinearCurve::segment_limits_of(stops, p_lo, p_hi);
+                let t_lo = p_lo * d;
+                let t_hi = p_hi * d;
+                let seg_d = t_hi - t_lo;
+                let a = span.start + delta * y_lo;
+                let b = span.start + delta * y_hi;
+                let vel = if keep_vel && seg_d > 0.0 {
+                    let v = (b - a) / seg_d;
+                    if v.is_finite() { v } else { 0.0 }
+                } else {
+                    0.0
+                };
+                if let Some(k_count) = knot_count {
+                    let (va, vela) = clamp_state((a, vel), clamp.0, clamp.1);
+                    push(out, Sample { t: t0 + t_lo, v: va, vel: vela });
+                    let mut n = 0usize;
+                    let (lo_v, hi_v) = (a.min(b), a.max(b));
+                    for &k in knots[..k_count].iter().chain(&[clamp.0, clamp.1]) {
+                        if k > lo_v && k < hi_v && n < cuts.len() {
+                            cuts[n] = t_lo + seg_d * ((k - a) / (b - a));
+                            n += 1;
+                        }
+                    }
+                    cuts[..n].sort_unstable_by(f32::total_cmp);
+                    for &tc in &cuts[..n] {
+                        let frac = if seg_d > 0.0 { ((tc - t_lo) / seg_d).clamp(0.0, 1.0) } else { 0.0 };
+                        let vc = a + (b - a) * frac;
+                        let (vc, velc) = clamp_state((vc, vel), clamp.0, clamp.1);
+                        push(out, Sample { t: t0 + tc, v: vc, vel: velc });
+                    }
+                    let (vb, velb) = clamp_state((b, vel), clamp.0, clamp.1);
+                    push(out, Sample { t: t0 + t_hi, v: vb, vel: velb });
+                } else {
+                    let sub = (((p_hi - p_lo) * (TIMING_STOPS - 1) as f32).ceil() as usize).max(1);
+                    for j in 0..=sub {
+                        let frac = j as f32 / sub as f32;
+                        let tj = t_lo + seg_d * frac;
+                        let vj = a + (b - a) * frac;
+                        let (vj, velj) = clamp_state((vj, vel), clamp.0, clamp.1);
+                        push(out, Sample { t: t0 + tj, v: vj, vel: velj });
                     }
                 }
-                cuts[..n].sort_unstable_by(f32::total_cmp);
-                for &tc in &cuts[..n] {
-                    let frac = if seg_d > 0.0 { ((tc - t_lo) / seg_d).clamp(0.0, 1.0) } else { 0.0 };
-                    let vc = a + (b - a) * frac;
-                    let (vc, velc) = clamp_state((vc, vel), clamp.0, clamp.1);
-                    push(out, Sample { t: t0 + tc, v: vc, vel: velc });
-                }
-                let (vb, velb) = clamp_state((b, vel), clamp.0, clamp.1);
-                push(out, Sample { t: t0 + t_hi, v: vb, vel: velb });
-            } else {
-                let sub = (((p_hi - p_lo) * (TIMING_STOPS - 1) as f32).ceil() as usize).max(1);
-                for j in 0..=sub {
-                    let frac = j as f32 / sub as f32;
-                    let tj = t_lo + seg_d * frac;
-                    let vj = a + (b - a) * frac;
-                    let (vj, velj) = clamp_state((vj, vel), clamp.0, clamp.1);
-                    push(out, Sample { t: t0 + tj, v: vj, vel: velj });
-                }
+                p_lo = p_hi;
             }
-            p_lo = p_hi;
-        }
+        });
         let (end_v, end_vel) = self.active.eval_node(idx, d);
         let (end_v, end_vel) = clamp_state((end_v, if keep_vel { end_vel } else { 0.0 }), clamp.0, clamp.1);
         push(out, Sample { t: t0 + d, v: end_v, vel: end_vel });

@@ -90,6 +90,7 @@ pub use decay::{
 pub use easing::{CubicBezier, EasingCurve, StepPosition};
 pub use linear::{
     parse_css_linear_easing, LinearCurve, LinearEasingParseError, LinearStop, MAX_LINEAR_STOPS,
+    MAX_POOL_ENTRIES, MAX_POOL_STOPS,
 };
 pub use flip_4d::{
     alpha_compensated_crossfade, compensated_border_radius, inverse_child_scale, FlipFlight4D,

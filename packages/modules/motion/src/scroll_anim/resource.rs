@@ -9,7 +9,7 @@ use nativeview_store::{FlatResource, ValidatedWords};
 
 use crate::table_linear::{
     decode_easing_words_pooled, encode_easing_words_pooled, validate_easing_words_pooled,
-    LinearStopPoolValidator, LinearStopPoolWriter,
+    LinearStopPoolValidator, LinearStopPoolWriter, MAX_LINEAR_POOL_WORDS,
 };
 
 use super::{ScrollAnimationSpec, ScrollDrivenProperty, ScrollTimelineSource};
@@ -18,6 +18,8 @@ const MAX_SCROLL_ANIMATIONS: usize = 256;
 const MAX_KEYFRAME_STOPS: usize = 256;
 const SPEC_HEADER_WORDS: usize = 4;
 const STOP_STRIDE: usize = 7;
+const MAX_WORDS: usize =
+    1 + MAX_SCROLL_ANIMATIONS * (SPEC_HEADER_WORDS + MAX_KEYFRAME_STOPS * STOP_STRIDE);
 const TIMELINE_NEAREST_SCROLL: u32 = 0;
 const TIMELINE_VIEW: u32 = 1;
 const FLAG_HORIZONTAL: u32 = 1 << 0;
@@ -286,7 +288,10 @@ impl<'a> ScrollAnimationsView<'a> {
     /// [`ScrollAnimations`], clearing `out` and returning `false` on malformed bytes.
     pub fn copy_validated_bytes_into(bytes: &[u8], out: &mut Vec<u32>) -> bool {
         out.clear();
-        if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        if bytes.is_empty()
+            || !bytes.len().is_multiple_of(4)
+            || bytes.len() / 4 > MAX_WORDS + MAX_LINEAR_POOL_WORDS
+        {
             return false;
         }
         out.reserve(bytes.len() / 4);

@@ -73,15 +73,15 @@ impl PresenceSegment {
         if let EasingCurve::Spring(s) = self.spec.easing {
             return self.spring_state().eval_at(&s, (t_ms.max(0.0) / 1000.0) as f32);
         }
+        let curve = self.spec.easing;
         if t_ms <= 0.0 {
-            return (0.0, 0.0);
+            return (curve.evaluate(0.0), 0.0);
         }
         if d_ms <= 0.0 || t_ms >= d_ms {
-            return (1.0, 0.0);
+            return (curve.evaluate(1.0), 0.0);
         }
         let x = (t_ms / d_ms) as f32;
         let h = 1e-3_f32;
-        let curve = self.spec.easing;
         let rate = (curve.sample((x + h).min(1.0)) - curve.sample((x - h).max(0.0))) / (2.0 * h);
         (curve.sample(x), rate * 1000.0 / d_ms as f32)
     }

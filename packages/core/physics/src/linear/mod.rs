@@ -3,14 +3,16 @@
 //!
 //! Static stop slices (such as those emitted by `tw!("ease-[linear(...)]")`) live in `.rodata`
 //! with zero heap allocations and zero lock acquisitions; runtime slices and decoded wire payloads
-//! deduplicate through a content-addressed `xxh64` pool so steady-state evaluation and repeat
-//! decode allocate zero bytes.
+//! deduplicate through a bounded, leak-free `xxh64` LRU pool (`MAX_POOL_ENTRIES = 512`,
+//! `MAX_POOL_STOPS = 32_768` = 256 KiB ceiling) so steady-state evaluation and repeat decode
+//! allocate zero bytes.
 
 mod parse;
 #[cfg(test)]
 mod tests;
 
 use core::fmt;
+use core::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
@@ -23,6 +25,13 @@ pub use parse::{parse_css_linear_easing, LinearEasingParseError};
 /// Maximum number of control points accepted in a single [`LinearCurve`] (CSS parser and wire
 /// codec share this bound so untrusted payloads cannot force unbounded allocations).
 pub const MAX_LINEAR_STOPS: usize = 1024;
+
+/// Maximum number of distinct runtime-interned curves retained in the global pool.
+pub const MAX_POOL_ENTRIES: usize = 512;
+
+/// Maximum total [`LinearStop`]s retained across all runtime-interned curves (`32,768` stops =
+/// `256 KiB`), preventing unbounded memory growth from live-reload churn or untrusted wire floods.
+pub const MAX_POOL_STOPS: usize = 32_768;
 
 /// One `(input, output)` control point in a CSS Easing Functions Level 2 `linear(...)` curve.
 ///
@@ -46,14 +55,20 @@ impl LinearStop {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LinearCurveRepr {
+    Static(&'static [LinearStop]),
+    Pooled { slot: u16, generation: u32 },
+}
+
 /// Immutable `Copy` handle to a CSS Easing Functions Level 2 `linear(...)` stop table.
 ///
 /// Constructed with zero allocations from `'static` slices ([`Self::from_static`]) or deduplicated
-/// via an `xxh64` content-addressed pool ([`Self::intern`], [`Self::intern_words`],
-/// [`Self::parse_css`]). Steady-state [`Self::evaluate`] runs an `O(log N)` binary search with
-/// zero locks and zero heap allocations.
+/// via a bounded `xxh64` LRU slot pool ([`Self::intern`], [`Self::intern_words`],
+/// [`Self::intern_ne_bytes`], [`Self::parse_css`]) with zero leaked memory. Steady-state
+/// [`Self::evaluate`] runs an `O(log N)` binary search with zero heap allocations.
 #[derive(Clone, Copy)]
-pub struct LinearCurve(&'static [LinearStop]);
+pub struct LinearCurve(LinearCurveRepr);
 
 const IDENTITY_STOPS: [LinearStop; 2] = [LinearStop::new(0.0, 0.0), LinearStop::new(1.0, 1.0)];
 
@@ -63,10 +78,118 @@ const _: () = {
     assert!(core::mem::size_of::<crate::EasingCurve>() <= 24);
 };
 
-#[derive(Default)]
+struct PoolEntry {
+    stops: Box<[LinearStop]>,
+    generation: u32,
+    hash: u64,
+    last_used: AtomicU64,
+}
+
 struct LinearPool {
-    entries: Vec<&'static [LinearStop]>,
-    by_hash: HashMap<u64, Vec<usize>>,
+    slots: Vec<Option<PoolEntry>>,
+    by_hash: HashMap<u64, Vec<u16>>,
+    occupied: usize,
+    total_stops: usize,
+    next_gen: u32,
+    clock: AtomicU64,
+}
+
+impl Default for LinearPool {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            by_hash: HashMap::new(),
+            occupied: 0,
+            total_stops: 0,
+            next_gen: 1,
+            clock: AtomicU64::new(1),
+        }
+    }
+}
+
+impl LinearPool {
+    #[inline]
+    fn get_slice(&self, slot: u16, generation: u32) -> &[LinearStop] {
+        self.slots
+            .get(usize::from(slot))
+            .and_then(Option::as_ref)
+            .filter(|e| e.generation == generation)
+            .map_or(&IDENTITY_STOPS, |e| &e.stops)
+    }
+
+    #[inline]
+    fn lookup(&self, hash: u64, matches: &impl Fn(&[LinearStop]) -> bool) -> Option<LinearCurve> {
+        let indices = self.by_hash.get(&hash)?;
+        for &slot in indices {
+            if let Some(Some(entry)) = self.slots.get(usize::from(slot))
+                && matches(&entry.stops)
+            {
+                let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+                entry.last_used.store(tick, Ordering::Relaxed);
+                return Some(LinearCurve(LinearCurveRepr::Pooled {
+                    slot,
+                    generation: entry.generation,
+                }));
+            }
+        }
+        None
+    }
+
+    fn evict_lru(&mut self) {
+        let mut victim: Option<(usize, u64)> = None;
+        for (idx, slot) in self.slots.iter().enumerate() {
+            if let Some(entry) = slot {
+                let ts = entry.last_used.load(Ordering::Relaxed);
+                if victim.is_none_or(|(_, best)| ts < best) {
+                    victim = Some((idx, ts));
+                }
+            }
+        }
+        let Some((idx, _)) = victim else {
+            return;
+        };
+        if let Some(old) = self.slots[idx].take() {
+            self.occupied = self.occupied.saturating_sub(1);
+            self.total_stops = self.total_stops.saturating_sub(old.stops.len());
+            let slot_u16 = idx as u16;
+            if let Some(bucket) = self.by_hash.get_mut(&old.hash) {
+                bucket.retain(|&s| s != slot_u16);
+                if bucket.is_empty() {
+                    self.by_hash.remove(&old.hash);
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, hash: u64, stops: Box<[LinearStop]>) -> LinearCurve {
+        let new_len = stops.len();
+        while (self.occupied >= MAX_POOL_ENTRIES || self.total_stops + new_len > MAX_POOL_STOPS)
+            && self.occupied > 0
+        {
+            self.evict_lru();
+        }
+        let slot_idx = if let Some(free) = self.slots.iter().position(Option::is_none) {
+            free
+        } else {
+            let idx = self.slots.len();
+            self.slots.push(None);
+            idx
+        };
+        let generation = self.next_gen;
+        self.next_gen = self.next_gen.wrapping_add(1).max(1);
+        let tick = self.clock.fetch_add(1, Ordering::Relaxed);
+        self.slots[slot_idx] = Some(PoolEntry {
+            stops,
+            generation,
+            hash,
+            last_used: AtomicU64::new(tick),
+        });
+        self.occupied += 1;
+        self.total_stops += new_len;
+        let slot_u16 = slot_idx as u16;
+        self.by_hash.entry(hash).or_default().push(slot_u16);
+        LinearCurve(LinearCurveRepr::Pooled { slot: slot_u16, generation })
+    }
 }
 
 static LINEAR_POOL: OnceLock<RwLock<LinearPool>> = OnceLock::new();
@@ -74,6 +197,13 @@ static LINEAR_POOL: OnceLock<RwLock<LinearPool>> = OnceLock::new();
 #[inline]
 fn pool() -> &'static RwLock<LinearPool> {
     LINEAR_POOL.get_or_init(|| RwLock::new(LinearPool::default()))
+}
+
+#[cfg(test)]
+pub(crate) fn pool_stats() -> (usize, usize, usize) {
+    let guard = pool().read().unwrap_or_else(|e| e.into_inner());
+    let bucket_refs: usize = guard.by_hash.values().map(Vec::len).sum();
+    (guard.occupied, guard.total_stops, bucket_refs)
 }
 
 #[inline]
@@ -114,8 +244,8 @@ fn is_canonical_stops(stops: &[LinearStop]) -> bool {
         })
 }
 
-/// Shared zero-allocation read-lock fast path + double-checked write-lock interner for slices,
-/// flat `u32` word pairs, and native-endian byte streams.
+/// Shared zero-allocation read-lock fast path + double-checked bounded write-lock interner for
+/// slices, flat `u32` word pairs, and native-endian byte streams.
 fn intern_with(
     hash: u64,
     matches: impl Fn(&[LinearStop]) -> bool,
@@ -126,31 +256,15 @@ fn intern_with(
     }
     {
         let guard = pool().read().unwrap_or_else(|e| e.into_inner());
-        if let Some(indices) = guard.by_hash.get(&hash) {
-            for &idx in indices {
-                if let Some(&entry) = guard.entries.get(idx)
-                    && matches(entry)
-                {
-                    return LinearCurve(entry);
-                }
-            }
+        if let Some(found) = guard.lookup(hash, &matches) {
+            return found;
         }
     }
     let mut guard = pool().write().unwrap_or_else(|e| e.into_inner());
-    if let Some(indices) = guard.by_hash.get(&hash) {
-        for &idx in indices {
-            if let Some(&entry) = guard.entries.get(idx)
-                && matches(entry)
-            {
-                return LinearCurve(entry);
-            }
-        }
+    if let Some(found) = guard.lookup(hash, &matches) {
+        return found;
     }
-    let leaked: &'static [LinearStop] = Box::leak(materialize().into_boxed_slice());
-    let idx = guard.entries.len();
-    guard.entries.push(leaked);
-    guard.by_hash.entry(hash).or_default().push(idx);
-    LinearCurve(leaked)
+    guard.insert(hash, materialize().into_boxed_slice())
 }
 
 fn intern_valid_slice(stops: &[LinearStop]) -> LinearCurve {
@@ -180,7 +294,7 @@ fn intern_valid_slice(stops: &[LinearStop]) -> LinearCurve {
 
 impl LinearCurve {
     /// Identity linear curve `linear(0 0%, 1 100%)`.
-    pub const IDENTITY: Self = Self(&IDENTITY_STOPS);
+    pub const IDENTITY: Self = Self(LinearCurveRepr::Static(&IDENTITY_STOPS));
 
     /// Wraps a `'static` slice of [`LinearStop`]s with zero heap allocations and zero locks.
     ///
@@ -189,11 +303,11 @@ impl LinearCurve {
     /// [`Self::sanitized`] and guarded safely in [`Self::evaluate`].
     #[inline]
     pub const fn from_static(stops: &'static [LinearStop]) -> Self {
-        Self(stops)
+        Self(LinearCurveRepr::Static(stops))
     }
 
-    /// Interns `stops` into the content-addressed `xxh64` pool, normalizing malformed slices
-    /// (`< 2` stops, non-finite values, non-monotonic inputs, or `> MAX_LINEAR_STOPS`).
+    /// Interns `stops` into the bounded content-addressed `xxh64` LRU pool, normalizing malformed
+    /// slices (`< 2` stops, non-finite values, non-monotonic inputs, or `> MAX_LINEAR_STOPS`).
     ///
     /// Repeat calls with an already-interned valid slice perform zero heap allocations.
     pub fn intern(stops: &[LinearStop]) -> Self {
@@ -319,58 +433,72 @@ impl LinearCurve {
     }
 
     /// Parses a CSS Easing Functions Level 2 `linear(...)` string and interns the canonicalized
-    /// stop list into the deduplicated pool.
+    /// stop list into the bounded pool.
     pub fn parse_css(raw: &str) -> Result<Self, LinearEasingParseError> {
         let stops = parse_css_linear_easing(raw)?;
         Ok(Self::intern(&stops))
     }
 
-    /// Borrows the underlying stop slice (zero allocations, zero locks).
+    /// Returns the `'static` stop slice when this handle was created by [`Self::from_static`], or
+    /// `None` when backed by the bounded runtime pool (use [`Self::with_stops`] to inspect either).
     #[inline]
-    pub const fn stops(self) -> &'static [LinearStop] {
-        self.0
+    pub const fn static_stops(self) -> Option<&'static [LinearStop]> {
+        match self.0 {
+            LinearCurveRepr::Static(s) => Some(s),
+            LinearCurveRepr::Pooled { .. } => None,
+        }
     }
 
-    /// Invokes `f` with the underlying stop slice (zero allocations, zero locks).
+    /// Invokes `f` with the underlying stop slice (zero allocations; zero locks for static curves).
     #[inline]
     pub fn with_stops<R>(self, f: impl FnOnce(&[LinearStop]) -> R) -> R {
-        f(self.0)
+        match self.0 {
+            LinearCurveRepr::Static(s) => f(s),
+            LinearCurveRepr::Pooled { slot, generation } => {
+                let guard = pool().read().unwrap_or_else(|e| e.into_inner());
+                f(guard.get_slice(slot, generation))
+            }
+        }
     }
 
     /// Number of stops in this curve.
     #[inline]
-    pub const fn len(self) -> usize {
-        self.0.len()
+    pub fn len(self) -> usize {
+        self.with_stops(<[LinearStop]>::len)
     }
 
     /// Returns `true` when the stop slice is empty.
     #[inline]
-    pub const fn is_empty(self) -> bool {
-        self.0.is_empty()
+    pub fn is_empty(self) -> bool {
+        self.len() == 0
     }
 
     /// Returns `true` when the curve holds `2..=MAX_LINEAR_STOPS` finite, monotonic stops.
     #[inline]
     pub fn is_valid(self) -> bool {
-        is_valid_stops(self.0)
+        self.with_stops(is_valid_stops)
     }
 
     /// Returns a canonicalized [`LinearCurve`] (zero allocations and zero locks when already
     /// canonical).
     #[inline]
     pub fn sanitized(self) -> Self {
-        if is_canonical_stops(self.0) { self } else { Self::intern(self.0) }
+        match self.0 {
+            LinearCurveRepr::Static(s) if is_canonical_stops(s) => self,
+            LinearCurveRepr::Static(s) => Self::intern(s),
+            LinearCurveRepr::Pooled { .. } => self,
+        }
     }
 
     /// Evaluates the curve at `t` per CSS Easing Functions Level 2 §2.2.3 (`O(log N)` binary
-    /// search, zero heap allocations, zero locks).
+    /// search, zero heap allocations).
     ///
     /// Preserves non-`0`/`1` endpoints, overshoot/undershoot, flat plateaus, duplicate-input
     /// vertical jumps (returning the last matching stop at exact input ties), and linear
     /// extrapolation outside `[first.input, last.input]`. Non-finite `t` yields `0.0`.
     #[inline]
     pub fn evaluate(self, t: f32) -> f32 {
-        evaluate_stops(self.0, t)
+        self.with_stops(|stops| evaluate_stops(stops, t))
     }
 
     /// Returns `(lim_{p -> lo+} evaluate(p), lim_{p -> hi-} evaluate(p))` across an open interval
@@ -379,39 +507,47 @@ impl LinearCurve {
     /// Used by piecewise-linear compilers (such as WAAPI keyframe synthesis) to represent exact
     /// stop knots, plateaus, extrapolated ends, and duplicate-input vertical jumps.
     pub fn segment_limits(self, lo: f32, hi: f32) -> (f32, f32) {
-        let stops = self.0;
-        let n = stops.len();
-        if n == 0 {
-            return (normalize_zero(finite_or(lo, 0.0)), normalize_zero(finite_or(hi, 0.0)));
-        }
-        if n == 1 {
-            let y = normalize_zero(finite_or(stops[0].output, 0.0));
-            return (y, y);
-        }
-        let mid = 0.5 * (f64::from(finite_or(lo, 0.0)) + f64::from(finite_or(hi, 0.0)));
-        let upper = stops.partition_point(|s| f64::from(finite_or(s.input, 0.0)) <= mid);
-        let (a, b) = if upper == 0 {
-            (stops[0], stops[1])
-        } else if upper == n {
-            (stops[n - 2], stops[n - 1])
-        } else {
-            (stops[upper - 1], stops[upper])
-        };
-        (evaluate_pair(a, b, lo), evaluate_pair(a, b, hi))
+        self.with_stops(|stops| segment_limits_stops(stops, lo, hi))
+    }
+
+    /// Slice-level companion to [`Self::segment_limits`] for callers already holding a stop slice
+    /// inside [`Self::with_stops`] (avoids re-acquiring the pool lock).
+    #[inline]
+    pub fn segment_limits_of(stops: &[LinearStop], lo: f32, hi: f32) -> (f32, f32) {
+        segment_limits_stops(stops, lo, hi)
     }
 }
 
 impl PartialEq for LinearCurve {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        (core::ptr::eq(self.0.as_ptr(), other.0.as_ptr()) && self.0.len() == other.0.len())
-            || self.0 == other.0
+        match (self.0, other.0) {
+            (LinearCurveRepr::Static(a), LinearCurveRepr::Static(b)) => a == b,
+            (LinearCurveRepr::Static(a), LinearCurveRepr::Pooled { slot, generation }) => {
+                let guard = pool().read().unwrap_or_else(|e| e.into_inner());
+                a == guard.get_slice(slot, generation)
+            }
+            (LinearCurveRepr::Pooled { slot, generation }, LinearCurveRepr::Static(b)) => {
+                let guard = pool().read().unwrap_or_else(|e| e.into_inner());
+                guard.get_slice(slot, generation) == b
+            }
+            (
+                LinearCurveRepr::Pooled { slot: s1, generation: g1 },
+                LinearCurveRepr::Pooled { slot: s2, generation: g2 },
+            ) => {
+                if s1 == s2 && g1 == g2 {
+                    return true;
+                }
+                let guard = pool().read().unwrap_or_else(|e| e.into_inner());
+                guard.get_slice(s1, g1) == guard.get_slice(s2, g2)
+            }
+        }
     }
 }
 
 impl fmt::Debug for LinearCurve {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("LinearCurve").field(&self.0).finish()
+        self.with_stops(|s| f.debug_tuple("LinearCurve").field(&s).finish())
     }
 }
 
@@ -438,6 +574,27 @@ fn evaluate_pair(a: LinearStop, b: LinearStop, t: f32) -> f32 {
     }
     let frac = (f64::from(t) - ax) / (bx - ax);
     finite_linear_y(ay + (by - ay) * frac)
+}
+
+fn segment_limits_stops(stops: &[LinearStop], lo: f32, hi: f32) -> (f32, f32) {
+    let n = stops.len();
+    if n == 0 {
+        return (normalize_zero(finite_or(lo, 0.0)), normalize_zero(finite_or(hi, 0.0)));
+    }
+    if n == 1 {
+        let y = normalize_zero(finite_or(stops[0].output, 0.0));
+        return (y, y);
+    }
+    let mid = 0.5 * (f64::from(finite_or(lo, 0.0)) + f64::from(finite_or(hi, 0.0)));
+    let upper = stops.partition_point(|s| f64::from(finite_or(s.input, 0.0)) <= mid);
+    let (a, b) = if upper == 0 {
+        (stops[0], stops[1])
+    } else if upper == n {
+        (stops[n - 2], stops[n - 1])
+    } else {
+        (stops[upper - 1], stops[upper])
+    };
+    (evaluate_pair(a, b, lo), evaluate_pair(a, b, hi))
 }
 
 fn evaluate_stops(stops: &[LinearStop], t: f32) -> f32 {

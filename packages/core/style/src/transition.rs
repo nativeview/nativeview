@@ -424,15 +424,20 @@ macro_rules! impl_motion_builders {
             /// Uses a custom CSS `linear(...)` timing curve from dynamic control points.
             #[inline]
             pub fn ease_linear_stops(self, stops: impl AsRef<[LinearStop]>) -> Self {
-                self.ease_linear_stops_static(LinearCurve::intern(stops.as_ref()).stops())
+                self.set_linear_curve(LinearCurve::intern(stops.as_ref()))
             }
 
             /// Uses a custom CSS `linear(...)` timing curve from a `'static` stop slice
             /// (zero heap allocations and zero locks when emitted by `tw!`).
             #[inline]
-            pub fn ease_linear_stops_static(mut self, stops: &'static [LinearStop]) -> Self {
+            pub fn ease_linear_stops_static(self, stops: &'static [LinearStop]) -> Self {
+                self.set_linear_curve(LinearCurve::from_static(stops).sanitized())
+            }
+
+            #[inline]
+            fn set_linear_curve(mut self, curve: LinearCurve) -> Self {
                 self.extension_mut::<MotionStyleSpec>().easing =
-                    Some(EasingCurve::LinearStops(LinearCurve::from_static(stops).sanitized()));
+                    Some(EasingCurve::LinearStops(curve));
                 self
             }
 

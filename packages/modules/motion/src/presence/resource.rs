@@ -10,9 +10,9 @@ use nativeview_store::{FlatResource, NodeId, NodeStore, TxCore, ValidatedWords};
 use crate::pose::{decode_pose, encode_pose, validate_pose_words, MotionPose, POSE_WORDS};
 use crate::table::{write_motion_field, Motion, MotionField, TransitionSpec, TRANSITION_STRIDE};
 use crate::table_linear::{
-    decode_transition_words_pooled, encode_transition_words_pooled,
-    validate_transition_words_pooled, LinearStopPoolValidator, LinearStopPoolWriter,
-    MAX_LINEAR_POOL_WORDS,
+    decode_transition_words_bytes_pooled, decode_transition_words_pooled,
+    encode_transition_words_pooled, validate_transition_words_pooled, LinearStopPoolValidator,
+    LinearStopPoolWriter,
 };
 
 const HAS_ENTER: u32 = 1 << 0;
@@ -101,22 +101,39 @@ impl PresenceMotion {
         self.enter.or(self.exit.map(|(_, spec)| spec))
     }
 
-    /// Decodes native-endian resource payload `bytes` (C-ABI commit views), or `None` when they
-    /// are not valid [`PresenceMotion`] words.
+    /// Decodes native-endian resource payload `bytes` (C-ABI commit views) with zero heap
+    /// allocations on steady-state payloads, or `None` when invalid.
     pub fn decode_bytes(bytes: &[u8]) -> Option<Self> {
         let (chunks, rest) = bytes.as_chunks::<4>();
-        if !rest.is_empty()
-            || chunks.len() < PRESENCE_WORDS
-            || chunks.len() - PRESENCE_WORDS > MAX_LINEAR_POOL_WORDS
-        {
+        if !rest.is_empty() || chunks.len() < PRESENCE_WORDS {
             return None;
         }
-        if chunks.len() == PRESENCE_WORDS {
-            let w: [u32; PRESENCE_WORDS] = core::array::from_fn(|i| u32::from_ne_bytes(chunks[i]));
-            return Self::validate(&w).then(|| PresenceMotionView(&w).get());
+        let w: [u32; PRESENCE_WORDS] = core::array::from_fn(|i| u32::from_ne_bytes(chunks[i]));
+        let pool_bytes = &bytes[PRESENCE_WORDS * 4..];
+        let mut validator = LinearStopPoolValidator::from_ne_bytes(pool_bytes)?;
+        if !validate_presence_header(&w, &mut validator) || !validator.finish() {
+            return None;
         }
-        let w: Vec<u32> = chunks.iter().map(|&c| u32::from_ne_bytes(c)).collect();
-        Self::validate(&w).then(|| PresenceMotionView(&w).get())
+        let spec_at = |at: usize| {
+            decode_transition_words_bytes_pooled(core::array::from_fn(|i| w[at + i]), pool_bytes)
+        };
+        let enter = if w[0] & HAS_ENTER != 0 { Some(spec_at(ENTER)?) } else { None };
+        let exit = if w[0] & HAS_EXIT != 0 {
+            Some((decode_pose(&w[EXIT_POSE..PRESENCE_WORDS]), spec_at(EXIT_SPEC)?))
+        } else {
+            None
+        };
+        let exiting = if w[0] & EXITING != 0 {
+            ExitToken::from_raw(u64::from(w[1]) | (u64::from(w[2]) << 32))
+        } else {
+            None
+        };
+        Some(Self {
+            enter,
+            exit,
+            exiting,
+            pop_pinned: w[0] & POP_PINNED != 0,
+        })
     }
 }
 
@@ -189,38 +206,47 @@ impl FlatResource for PresenceMotion {
     }
 
     fn validate(words: &[u32]) -> bool {
-        if words.len() < PRESENCE_WORDS || words[0] == 0 || words[0] & !FLAG_MASK != 0 {
+        let Some(header) = words
+            .get(..PRESENCE_WORDS)
+            .and_then(|s| <&[u32; PRESENCE_WORDS]>::try_from(s).ok())
+        else {
             return false;
-        }
+        };
         let Some(mut validator) = LinearStopPoolValidator::new(&words[PRESENCE_WORDS..]) else {
             return false;
         };
-        let mut spec_ok = |flag: u32, at: usize| {
-            let w: [u32; TRANSITION_STRIDE] = core::array::from_fn(|i| words[at + i]);
-            if words[0] & flag != 0 {
-                validate_transition_words_pooled(w, &mut validator)
-            } else {
-                w == [0; TRANSITION_STRIDE]
-            }
-        };
-        let token_ok = (words[0] & EXITING != 0) == (words[1] != 0 || words[2] != 0);
-        let pose = &words[EXIT_POSE..PRESENCE_WORDS];
-        let pose_ok = if words[0] & HAS_EXIT != 0 {
-            validate_pose_words(pose)
-        } else {
-            pose == [0; POSE_WORDS]
-        };
-        token_ok
-            && spec_ok(HAS_ENTER, ENTER)
-            && spec_ok(HAS_EXIT, EXIT_SPEC)
-            && pose_ok
-            && validator.finish()
+        validate_presence_header(header, &mut validator) && validator.finish()
     }
 
     #[inline(always)]
     fn view(words: ValidatedWords<'_, Self>) -> PresenceMotionView<'_> {
         PresenceMotionView(words.as_slice())
     }
+}
+
+fn validate_presence_header(
+    words: &[u32; PRESENCE_WORDS],
+    validator: &mut LinearStopPoolValidator<'_>,
+) -> bool {
+    if words[0] == 0 || words[0] & !FLAG_MASK != 0 {
+        return false;
+    }
+    let mut spec_ok = |flag: u32, at: usize| {
+        let w: [u32; TRANSITION_STRIDE] = core::array::from_fn(|i| words[at + i]);
+        if words[0] & flag != 0 {
+            validate_transition_words_pooled(w, validator)
+        } else {
+            w == [0; TRANSITION_STRIDE]
+        }
+    };
+    let token_ok = (words[0] & EXITING != 0) == (words[1] != 0 || words[2] != 0);
+    let pose = &words[EXIT_POSE..PRESENCE_WORDS];
+    let pose_ok = if words[0] & HAS_EXIT != 0 {
+        validate_pose_words(pose)
+    } else {
+        pose == [0; POSE_WORDS]
+    };
+    token_ok && spec_ok(HAS_ENTER, ENTER) && spec_ok(HAS_EXIT, EXIT_SPEC) && pose_ok
 }
 
 /// `node`'s [`PresenceMotion`] (`None` without one).

@@ -259,3 +259,44 @@ fn tw_linear_easing_emits_css_linear_safari_fallback_and_reduced_motion() {
         "prefers-reduced-motion override must apply to ease-[linear(...)]: {css}"
     );
 }
+
+#[test]
+fn write_easing_css_preserves_small_stops_close_ramps_and_large_magnitudes() {
+    use nativeview_motion::{EasingCurve, LinearCurve, LinearStop};
+    use nativeview_motion_web::write_easing_css;
+
+    let render = |curve: LinearCurve| -> String {
+        let mut s = String::new();
+        write_easing_css(EasingCurve::LinearStops(curve), &mut s);
+        s
+    };
+
+    // Tiny non-zero output (0.0004) must not round down to 0.
+    let small = LinearCurve::parse_css("linear(0, 0.0004 50%, 1)").unwrap();
+    assert_eq!(render(small), "linear(0 0%,0.0004 50%,1 100%)");
+
+    // Closely spaced ramp stops (50.0001%, 50.0004%) must remain distinct (not collapse to 50%).
+    let close = LinearCurve::parse_css("linear(0, 0.2 50.0001%, 0.8 50.0004%, 1)").unwrap();
+    assert_eq!(render(close), "linear(0 0%,0.2 50.0001%,0.8 50.0004%,1 100%)");
+
+    // Tiny non-zero percentage (0.00001%) stays non-zero and distinct from 0%.
+    let tiny_pct = LinearCurve::intern(&[
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(1e-7, 0.5),
+        LinearStop::new(1.0, 1.0),
+    ]);
+    let tiny_css = render(tiny_pct);
+    assert_eq!(tiny_css, "linear(0 0%,0.5 0.00001%,1 100%)");
+    assert!(!tiny_css["linear(".len()..].contains(['e', 'E']), "must not emit scientific notation: {tiny_css}");
+
+    // Large magnitudes (1e13) emit plain decimal without scientific notation or 9.007e12 clamp.
+    let large = LinearCurve::intern(&[
+        LinearStop::new(0.0, 0.0),
+        LinearStop::new(1e13, 1e13),
+    ]);
+    let large_css = render(large);
+    assert!(!large_css["linear(".len()..].contains(['e', 'E']), "large magnitude emitted scientific notation: {large_css}");
+    assert!(large_css.contains("10000000000000"), "large magnitude was truncated: {large_css}");
+    let reparsed = LinearCurve::parse_css(&large_css).expect("reparse emitted large linear()");
+    assert!((reparsed.evaluate(1e13) - 1e13).abs() <= 1e7);
+}

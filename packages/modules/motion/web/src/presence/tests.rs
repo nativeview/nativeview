@@ -484,3 +484,45 @@ fn returning_exit_reverses_only_active_finite_time() {
         assert_eq!(return_time(50.0, 0.0, 80.0, n), None);
     }
 }
+
+#[test]
+fn presence_segment_progress_at_preserves_non_unit_linear_stops_endpoints() {
+    use nativeview_motion::{LinearCurve, TransitionProperty, TransitionSpec};
+
+    let curve = EasingCurve::LinearStops(LinearCurve::parse_css("linear(0.2, 0.8)").unwrap());
+    let seg = crate::PresenceSegment {
+        mask: ChannelMask::of(nativeview_motion::engine::Channel::Opacity),
+        from: ChannelValues { opacity: 0.0, ..ChannelValues::default() },
+        to: ChannelValues { opacity: 1.0, ..ChannelValues::default() },
+        spec: TransitionSpec::new(TransitionProperty::Opacity, 200)
+            .delay_ms(50)
+            .easing(curve),
+        velocity: 0.0,
+    };
+
+    // Before delay and at t = 0: must match curve.evaluate(0.0) = 0.2, not hard-coded 0.0.
+    assert_eq!(seg.progress_at(0.0), (0.2, 0.0));
+    assert_eq!(seg.progress_at(50.0), (0.2, 0.0));
+    assert!((seg.values_at(50.0).opacity - 0.2).abs() < 1e-6);
+
+    // Midpoint (t_ms = 100 / 200 = 0.5): 0.5 with slope (0.8 - 0.2) / 0.2s = 3.0 / s.
+    let (mid_p, mid_rate) = seg.progress_at(150.0);
+    assert!((mid_p - 0.5).abs() < 1e-5, "mid progress {mid_p}");
+    assert!((mid_rate - 3.0).abs() < 1e-3, "mid rate {mid_rate}");
+
+    // At and past duration: must match curve.evaluate(1.0) = 0.8, not hard-coded 1.0.
+    assert_eq!(seg.progress_at(250.0), (0.8, 0.0));
+    assert_eq!(seg.progress_at(500.0), (0.8, 0.0));
+    assert!((seg.values_at(250.0).opacity - 0.8).abs() < 1e-6);
+
+    // Standard curves retain exact 0.0 / 1.0 boundary behavior.
+    let std_seg = crate::PresenceSegment {
+        spec: TransitionSpec::new(TransitionProperty::Opacity, 200)
+            .delay_ms(50)
+            .easing(EasingCurve::EaseOut),
+        ..seg
+    };
+    assert_eq!(std_seg.progress_at(0.0), (0.0, 0.0));
+    assert_eq!(std_seg.progress_at(50.0), (0.0, 0.0));
+    assert_eq!(std_seg.progress_at(250.0), (1.0, 0.0));
+}

@@ -52,21 +52,27 @@ impl LinearStopPoolWriter {
     /// Encodes `curve` into the trailing pool (reusing an identical earlier entry if present) and
     /// returns the 4-word payload `[stop_offset, stop_count, 0, 0]`.
     pub(crate) fn push_curve(&mut self, curve: LinearCurve) -> [u32; 4] {
-        let stops = curve.sanitized().stops();
-        let count = stops.len() as u32;
-        for &(off, cnt) in &self.entries {
-            if cnt == count && stops_match_words(stops, &self.words[off as usize..off as usize + (cnt as usize) * 2]) {
-                return [off, cnt, 0, 0];
+        curve.sanitized().with_stops(|stops| {
+            let count = stops.len() as u32;
+            for &(off, cnt) in &self.entries {
+                if cnt == count
+                    && stops_match_words(
+                        stops,
+                        &self.words[off as usize..off as usize + (cnt as usize) * 2],
+                    )
+                {
+                    return [off, cnt, 0, 0];
+                }
             }
-        }
-        let offset = self.words.len() as u32;
-        self.words.reserve(stops.len() * 2);
-        for s in stops {
-            self.words.push(canon_bits(s.input));
-            self.words.push(canon_bits(s.output));
-        }
-        self.entries.push((offset, count));
-        [offset, count, 0, 0]
+            let offset = self.words.len() as u32;
+            self.words.reserve(stops.len() * 2);
+            for s in stops {
+                self.words.push(canon_bits(s.input));
+                self.words.push(canon_bits(s.output));
+            }
+            self.entries.push((offset, count));
+            [offset, count, 0, 0]
+        })
     }
 }
 
@@ -97,14 +103,80 @@ pub(crate) fn validate_linear_stop_words(slice: &[u32]) -> bool {
     true
 }
 
-/// Strict zero-allocation validator for a trailing linear stop pool.
+/// Validates native-endian `[input_f32, output_f32]` pairs directly from raw bytes without
+/// heap allocation or alignment assumptions.
+fn validate_linear_stop_ne_bytes(slice: &[u8]) -> bool {
+    let count = slice.len() / 8;
+    if !(2..=MAX_LINEAR_STOPS).contains(&count) || !slice.len().is_multiple_of(8) {
+        return false;
+    }
+    let mut prev = f32::NEG_INFINITY;
+    for c in slice.as_chunks::<8>().0 {
+        let input = f32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+        let output = f32::from_ne_bytes([c[4], c[5], c[6], c[7]]);
+        if !input.is_finite() || !output.is_finite() || input < prev {
+            return false;
+        }
+        prev = input;
+    }
+    true
+}
+
+enum PoolBacking<'a> {
+    Words(&'a [u32]),
+    NeBytes(&'a [u8]),
+}
+
+impl PoolBacking<'_> {
+    #[inline]
+    fn word_len(&self) -> usize {
+        match self {
+            Self::Words(w) => w.len(),
+            Self::NeBytes(b) => b.len() / 4,
+        }
+    }
+
+    fn validate_range(&self, offset: usize, word_len: usize) -> bool {
+        match self {
+            Self::Words(w) => w
+                .get(offset..offset + word_len)
+                .is_some_and(validate_linear_stop_words),
+            Self::NeBytes(b) => {
+                let Some(byte_off) = offset.checked_mul(4) else {
+                    return false;
+                };
+                let Some(byte_len) = word_len.checked_mul(4) else {
+                    return false;
+                };
+                let Some(byte_end) = byte_off.checked_add(byte_len) else {
+                    return false;
+                };
+                b.get(byte_off..byte_end)
+                    .is_some_and(validate_linear_stop_ne_bytes)
+            }
+        }
+    }
+}
+
+/// Inline stack capacity for exact prior-entry boundary checks (zero heap allocations for up to
+/// 64 distinct `LinearStops` curves within a single flat resource).
+const INLINE_POOL_ENTRIES: usize = 64;
+
+/// Strict zero-allocation (common case) validator for a trailing linear stop pool.
 ///
-/// Enforces exact coverage: every new stop table starts at `cursor` (or reuses an earlier
-/// validated range within `..cursor`), and [`Self::finish`] requires `cursor == pool.len()`,
-/// rejecting both truncated ranges and orphan trailing garbage words.
+/// Enforces:
+/// - Even word offsets (every stop is 2 words = `[input_bits, output_bits]`).
+/// - Sequential allocation: every new stop table starts at `cursor`, or reuses an **exact**
+///   previously validated `(offset, count)` entry (rejecting sub-slices, shifted slices, and
+///   cross-entry straddles).
+/// - Exact coverage on [`Self::finish`] (`cursor == pool.word_len()`), rejecting both truncated
+///   tables and orphan trailing garbage words.
 pub(crate) struct LinearStopPoolValidator<'a> {
-    pool: &'a [u32],
+    backing: PoolBacking<'a>,
     cursor: usize,
+    inline_entries: [(u32, u32); INLINE_POOL_ENTRIES],
+    inline_len: usize,
+    overflow_entries: Option<Vec<(u32, u32)>>,
 }
 
 impl<'a> LinearStopPoolValidator<'a> {
@@ -113,7 +185,47 @@ impl<'a> LinearStopPoolValidator<'a> {
         if pool.len() > MAX_LINEAR_POOL_WORDS || !pool.len().is_multiple_of(2) {
             return None;
         }
-        Some(Self { pool, cursor: 0 })
+        Some(Self {
+            backing: PoolBacking::Words(pool),
+            cursor: 0,
+            inline_entries: [(0, 0); INLINE_POOL_ENTRIES],
+            inline_len: 0,
+            overflow_entries: None,
+        })
+    }
+
+    /// Creates a validator directly over native-endian trailing stop-pool bytes (zero allocations).
+    #[inline]
+    pub(crate) fn from_ne_bytes(pool_bytes: &'a [u8]) -> Option<Self> {
+        if !pool_bytes.len().is_multiple_of(8) || pool_bytes.len() / 4 > MAX_LINEAR_POOL_WORDS {
+            return None;
+        }
+        Some(Self {
+            backing: PoolBacking::NeBytes(pool_bytes),
+            cursor: 0,
+            inline_entries: [(0, 0); INLINE_POOL_ENTRIES],
+            inline_len: 0,
+            overflow_entries: None,
+        })
+    }
+
+    #[inline]
+    fn has_prior_entry(&self, entry: (u32, u32)) -> bool {
+        self.inline_entries[..self.inline_len].contains(&entry)
+            || self
+                .overflow_entries
+                .as_ref()
+                .is_some_and(|v| v.contains(&entry))
+    }
+
+    #[inline]
+    fn record_entry(&mut self, entry: (u32, u32)) {
+        if self.inline_len < INLINE_POOL_ENTRIES {
+            self.inline_entries[self.inline_len] = entry;
+            self.inline_len += 1;
+        } else {
+            self.overflow_entries.get_or_insert_with(Vec::new).push(entry);
+        }
     }
 
     pub(crate) fn validate_payload(&mut self, payload: [u32; 4]) -> bool {
@@ -122,7 +234,7 @@ impl<'a> LinearStopPoolValidator<'a> {
         }
         let offset = payload[0] as usize;
         let count = payload[1] as usize;
-        if !(2..=MAX_LINEAR_STOPS).contains(&count) {
+        if !offset.is_multiple_of(2) || !(2..=MAX_LINEAR_STOPS).contains(&count) {
             return false;
         }
         let Some(word_len) = count.checked_mul(2) else {
@@ -131,24 +243,25 @@ impl<'a> LinearStopPoolValidator<'a> {
         let Some(end) = offset.checked_add(word_len) else {
             return false;
         };
-        if end > self.pool.len() || (offset != self.cursor && end > self.cursor) {
+        if end > self.backing.word_len() {
             return false;
         }
-        let Some(slice) = self.pool.get(offset..end) else {
-            return false;
-        };
-        if !validate_linear_stop_words(slice) {
-            return false;
-        }
+        let entry = (payload[0], payload[1]);
         if offset == self.cursor {
+            if !self.backing.validate_range(offset, word_len) {
+                return false;
+            }
             self.cursor = end;
+            self.record_entry(entry);
+            true
+        } else {
+            self.has_prior_entry(entry)
         }
-        true
     }
 
     #[inline]
     pub(crate) fn finish(self) -> bool {
-        self.cursor == self.pool.len()
+        self.cursor == self.backing.word_len()
     }
 }
 
@@ -178,6 +291,9 @@ pub(crate) fn decode_easing_words_pooled(
     }
     let offset = payload[0] as usize;
     let count = payload[1] as usize;
+    if !offset.is_multiple_of(2) {
+        return None;
+    }
     let word_len = count.checked_mul(2)?;
     let end = offset.checked_add(word_len)?;
     let slice = pool.get(offset..end)?;
@@ -196,7 +312,11 @@ pub(crate) fn decode_easing_words_bytes_pooled(
     if payload[2] != 0 || payload[3] != 0 {
         return None;
     }
-    let byte_off = (payload[0] as usize).checked_mul(4)?;
+    let offset = payload[0] as usize;
+    if !offset.is_multiple_of(2) {
+        return None;
+    }
+    let byte_off = offset.checked_mul(4)?;
     let byte_len = (payload[1] as usize).checked_mul(8)?;
     let byte_end = byte_off.checked_add(byte_len)?;
     let slice = pool_bytes.get(byte_off..byte_end)?;

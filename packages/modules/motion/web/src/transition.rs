@@ -1,7 +1,9 @@
 //! CSS `transition` compilation: easing functions (springs as sampled `linear()` with
 //! `cubic-bezier` stand-ins), `transition` lists, and the `prefers-reduced-motion` override.
 
-use nativeview_abi::num::{write_f32, write_f64, write_u64};
+use core::fmt::Write as _;
+
+use nativeview_abi::num::{write_f32, write_u64};
 use nativeview_backend_web::css::{format_plugin_class, CssClassNaming};
 use nativeview_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
 use nativeview_motion::{EasingCurve, SpringSpec, StepPosition, TransitionProperty, TransitionSpec};
@@ -68,18 +70,83 @@ pub fn write_easing_css(curve: EasingCurve, out: &mut String) {
             out.push(')');
         }
         EasingCurve::LinearStops(linear) => {
-            let stops = linear.stops();
             out.push_str("linear(");
-            for (i, stop) in stops.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
+            linear.with_stops(|stops| {
+                for (i, stop) in stops.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    write_linear_output(out, stop.output);
+                    out.push(' ');
+                    write_linear_percent(out, stop.input);
+                    out.push('%');
                 }
-                write_f32(out, stop.output);
-                out.push(' ');
-                write_f64(out, f64::from(stop.input) * 100.0);
-                out.push('%');
-            }
+            });
             out.push(')');
+        }
+    }
+}
+
+/// Lossless CSS decimal formatter for `linear()` stop outputs: emits the shortest exact decimal
+/// `f32` representation without scientific notation, preserving tiny outputs (`0.0004`) and large
+/// magnitudes (`1e13`) without truncation.
+fn write_linear_output(out: &mut String, v: f32) {
+    if !v.is_finite() || v == 0.0 {
+        out.push('0');
+        return;
+    }
+    let _ = write!(out, "{v}");
+}
+
+/// Precision-safe CSS decimal formatter for `linear()` percentage inputs (`input * 100.0`).
+///
+/// Rounds values in `[1e-4, 1e12)` to 5 trimmed decimal places — eliminating `f32` quantization
+/// noise (`<= 2.98e-6` across `[-100%, 100%]`) while keeping close ramps (`50.0001%` vs
+/// `50.0004%`) distinct — and formats tiny (`< 1e-4`) and huge (`>= 1e12`) magnitudes directly
+/// without scientific notation or `9.007e12` truncation.
+fn write_linear_percent(out: &mut String, input: f32) {
+    let pct = f64::from(input) * 100.0;
+    if !pct.is_finite() || pct == 0.0 {
+        out.push('0');
+        return;
+    }
+    if pct.abs() >= 1e12 {
+        let _ = write!(out, "{pct:.0}");
+        return;
+    }
+    if pct.abs() < 1e-4 {
+        let tiny = input * 100.0_f32;
+        if tiny.is_finite() && tiny != 0.0 {
+            let _ = write!(out, "{tiny}");
+        } else {
+            let _ = write!(out, "{pct}");
+        }
+        return;
+    }
+    let scaled = (pct.abs() * 100_000.0).round() as u64;
+    if scaled == 0 {
+        out.push('0');
+        return;
+    }
+    if pct.is_sign_negative() {
+        out.push('-');
+    }
+    write_u64(out, scaled / 100_000);
+    let frac = scaled % 100_000;
+    if frac != 0 {
+        out.push('.');
+        let mut digits = [b'0'; 5];
+        let mut rem = frac;
+        for d in digits.iter_mut().rev() {
+            *d = b'0' + (rem % 10) as u8;
+            rem /= 10;
+        }
+        let mut end = 5;
+        while end > 0 && digits[end - 1] == b'0' {
+            end -= 1;
+        }
+        for &b in &digits[..end] {
+            out.push(b as char);
         }
     }
 }
@@ -104,10 +171,9 @@ pub(crate) fn legacy_fallback(curve: EasingCurve) -> Option<EasingCurve> {
             SETTLE_FALLBACK
         }),
         EasingCurve::LinearStops(linear) => {
-            let overshoots = linear
-                .stops()
-                .iter()
-                .any(|s| s.output < 0.0 || s.output > 1.0);
+            let overshoots = linear.with_stops(|stops| {
+                stops.iter().any(|s| s.output < 0.0 || s.output > 1.0)
+            });
             Some(if overshoots {
                 OVERSHOOT_FALLBACK
             } else {

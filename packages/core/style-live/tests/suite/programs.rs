@@ -303,4 +303,8 @@ fn linear_easing_classes_and_builder_calls_live_eval() {
     .expect("eval linear easing class program");
     assert_eq!(via_class.motion_style().and_then(|m| m.easing), expected.motion_style().and_then(|m| m.easing));
     assert_eq!(via_class.style_rules().len(), 2);
+
+    // Multi-byte UTF-8 arbitrary easings must reject cleanly without char-boundary panics.
+    assert!(class_program("ease-[abc🎉def]").is_err());
+    assert!(class_program("ease-[aéééé]").is_err());
 }

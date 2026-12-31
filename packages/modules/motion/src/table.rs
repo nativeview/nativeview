@@ -18,7 +18,7 @@ use crate::scroll_anim::ScrollAnimations;
 use crate::table_linear::{
     decode_transition_words_bytes_pooled, decode_transition_words_pooled,
     encode_transition_words_pooled, validate_transition_words_pooled, LinearStopPoolValidator,
-    LinearStopPoolWriter, MAX_LINEAR_POOL_WORDS,
+    LinearStopPoolWriter,
 };
 
 /// Strictly typed animatable style property (`#[repr(u8)]`, zero arbitrary strings).
@@ -394,11 +394,14 @@ pub(crate) fn decode_non_linear_easing_words(tag: u32, payload: [u32; 4]) -> Opt
 
 /// Resolves the winning [`TransitionSpec`] for `prop` (CSS last-match-wins) directly from raw
 /// flat-word [`Transitions`] payload bytes without heap allocation or alignment assumptions.
+///
+/// Validates every transition entry and exact trailing stop-pool coverage identically to
+/// [`Transitions::validate`], rejecting orphan trailing bytes and malformed sibling entries.
 pub fn resolve_transition_from_bytes(
     bytes: &[u8],
     prop: TransitionProperty,
 ) -> Option<TransitionSpec> {
-    if bytes.len() < 4 || (bytes.len() & 3) != 0 {
+    if bytes.len() < 4 || !bytes.len().is_multiple_of(4) {
         return None;
     }
     let read_u32 = |word_idx: usize| -> u32 {
@@ -408,22 +411,28 @@ pub fn resolve_transition_from_bytes(
     let count = read_u32(0) as usize;
     let total_words = bytes.len() / 4;
     let body_words = 1usize.checked_add(count.checked_mul(TRANSITION_STRIDE)?)?;
-    if count > MAX_TRANSITIONS
-        || total_words < body_words
-        || total_words - body_words > MAX_LINEAR_POOL_WORDS
-    {
+    if count > MAX_TRANSITIONS || total_words < body_words {
         return None;
     }
     let pool_bytes = &bytes[body_words * 4..];
-    for i in (0..count).rev() {
+    let mut validator = LinearStopPoolValidator::from_ne_bytes(pool_bytes)?;
+    let mut winning: Option<[u32; TRANSITION_STRIDE]> = None;
+    for i in 0..count {
         let base = 1 + i * TRANSITION_STRIDE;
         let words = core::array::from_fn(|k| read_u32(base + k));
-        let spec = decode_transition_words_bytes_pooled(words, pool_bytes)?;
-        if spec.property.matches(prop) {
-            return Some(spec);
+        if !validate_transition_words_pooled(words, &mut validator) {
+            return None;
+        }
+        if TransitionProperty::try_from_word(u32::from(words[0] as u8))
+            .is_some_and(|p| p.matches(prop))
+        {
+            winning = Some(words);
         }
     }
-    None
+    if !validator.finish() {
+        return None;
+    }
+    decode_transition_words_bytes_pooled(winning?, pool_bytes)
 }
 
 impl<'a> TransitionsView<'a> {
