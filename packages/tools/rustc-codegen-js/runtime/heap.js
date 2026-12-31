@@ -21,6 +21,7 @@
 // emptied array.
 globalThis.__rt._blocks = new WeakMap();
 globalThis.__rt._freed = new WeakSet();
+globalThis.__rt._raw_allocs = new WeakSet();
 
 // _heap_block(buf): the block record for a buffer, or undefined if it is not
 // one. A freed block is a refusal rather than a miss: the mistake is worth
@@ -65,7 +66,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind, leaves) => {
       block.leaves = leaves;
       rt._retyped?.(p.buf, size, block.kind, leaves);
     }
-    return p;
+    return rt._raw_allocs.has(p) ? { buf: p.buf, off: p.off } : p;
   }
   const isU64 = size === 8 && (kind === undefined || kind === "u64") && typeof mk === "function" && typeof mk() === "bigint";
   if (block.hetero) return rt._strided(p.buf, at, size, isU64);
@@ -92,7 +93,7 @@ globalThis.__rt._retype = (p, block, size, mk, kind, leaves) => {
       }
       for (let i = 0; i < length; i++) p.buf[i] = mk();
     }
-    return p;
+    return { buf: p.buf, off: p.off };
   }
   // Values of a known kind, read as themselves or as another.
   const held = block.kind ?? (block.es === 1 ? "u8" : undefined);
@@ -281,7 +282,9 @@ globalThis.__rt._copy_dyn_linear = (dst, src, count) => {
 // _register(buf, bytes, align, zeroed): a new block, and the pointer to its start.
 globalThis.__rt._register = (buf, bytes, align, zeroed) => {
   globalThis.__rt._blocks.set(buf, { bytes, align, es: 1, fresh: true, zeroed });
-  return { buf, off: 0 };
+  const slot = { buf, off: 0 };
+  globalThis.__rt._raw_allocs.add(slot);
+  return slot;
 };
 
 // alloc(size, align): `__rust_alloc`. The alignment is for the address, if somebody asks for one (`addr`).
@@ -407,10 +410,20 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   buf.length = new_size / block.es;
   globalThis.__rt._grown(buf, new_size);
   if (globalThis.__rt._is_byte_slot(given)) {
-    if (given.of.leaves === undefined && block.leaves !== undefined) {
-      return globalThis.__rt._byte_slot({ ...given.of, leaves: block.leaves, at: given.off }, given.to);
+    if (given.of.leaves === undefined
+        && (block.leaves !== undefined || (given.of.kind === undefined && block.kind !== undefined))) {
+      return globalThis.__rt._byte_slot(
+        { ...given.of, size: block.es, kind: given.of.kind ?? block.kind, leaves: block.leaves, at: given.off },
+        given.to,
+      );
     }
     return given;
+  }
+  if (globalThis.__rt._raw_allocs.has(given) && !block.fresh && block.es > 1
+      && (block.kind !== undefined || block.leaves !== undefined)) {
+    return globalThis.__rt._byte_slot(
+      { buf, key: undefined, size: block.es, kind: block.kind, leaves: block.leaves, at: p.off },
+    );
   }
   return { buf, off: p.off };
 };

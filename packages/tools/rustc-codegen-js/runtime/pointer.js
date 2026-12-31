@@ -169,17 +169,35 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // the reference form of the source.
 // Canonical backing `{ buf, key, at }` for a struct-view field pointer or its matching object field.
 const fieldPlace = (p) => {
-  const { _boxes, _homes, _is_view, _place, _stride, _strided_of, box } = globalThis.__rt;
+  const rt = globalThis.__rt;
+  const { _boxed, _boxes, _dangling_of, _homes, _is_view, _place, _stride, _strided_of, box } = rt;
+  const validHome = (obj) => {
+    if (obj === null || typeof obj !== "object") return undefined;
+    const h = _homes.get(obj);
+    return h !== undefined && h.buf?.[h.off] === obj ? h : undefined;
+  };
   let at = 0;
   for (let d = 0; d < 16 && p !== null && typeof p === "object"; d++) {
-    if (_is_view(p)) { const pl = _place(p); return { buf: pl.buf, key: pl.key, at: pl.at + at }; }
+    if (p.buf !== undefined && _dangling_of.has(p.buf)) return undefined;
+    if (_is_view(p)) {
+      const pl = _place(p);
+      if (pl.key !== undefined && pl.fo !== undefined) {
+        at += pl.at;
+        p = { buf: pl.buf, off: pl.key, fo: pl.fo };
+        continue;
+      }
+      return { buf: pl.buf, key: pl.key, at: pl.at + at };
+    }
+    if (p.buf !== undefined && p.off === 0 && _boxed.has(p.buf)) {
+      const innerHome = validHome(p.buf[0]);
+      if (innerHome !== undefined) { p = innerHome; continue; }
+    }
     if (p.buf !== undefined && typeof p.off === "number" && p.fo === undefined) {
-      const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? 0;
+      const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? rt._unit_of?.(p.buf) ?? 0;
       return p.off === 0 || s > 0 ? { buf: p.buf, key: undefined, at: p.off * s + at } : undefined;
     }
     const target = p.buf === undefined ? p : (at += p.fo ?? 0, p.buf);
-    const h = _homes.get(target);
-    const owner = _boxes.get(target) ?? (h !== undefined && h.buf?.[h.off] === target ? h : undefined);
+    const owner = validHome(target) ?? _boxes.get(target);
     if (owner === undefined) return p.buf === undefined ? undefined : { buf: box(target).buf, key: undefined, at };
     p = owner;
   }
@@ -202,6 +220,8 @@ globalThis.__rt.ptr_eq = (a, b) => {
       if (x.buf === y.buf && x.buf !== undefined && x.off === y.off && x.rest === y.rest) return true;
       if (pa !== a && pb === b && b.buf === undefined && x.rest === 0 && x.buf?.[x.off] === b) return true;
       if (pb !== b && pa === a && a.buf === undefined && y.rest === 0 && y.buf?.[y.off] === a) return true;
+      const fx = fieldPlace(pa), fy = fieldPlace(pb);
+      if (fx !== undefined && fy !== undefined) return fx.buf === fy.buf && fx.key === fy.key && fx.at === fy.at;
     }
   }
   const x = globalThis.__rt.lin_addr(a);

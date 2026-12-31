@@ -149,8 +149,25 @@
     return { ...of, at };
   };
 
+  // Live `_strided_of` metadata so `_home`, `_below`, and `_place` stay coherent across `_retype`
+  // and preserve enclosing field offsets (`fo`/`fs`/`fl`) for `fieldPlace` / `locate`.
+  const stridedMeta = (of, base, step) => ({
+    buf: of.buf,
+    key: of.key,
+    fo: of.fo,
+    fs: of.fs,
+    fl: of.fl,
+    base,
+    step,
+    get unit() { return liveOf(of, 0).size; },
+    get kind() { return liveOf(of, 0).kind; },
+    get leaves() { return liveOf(of, 0).leaves; },
+  });
+
   // Builds a live target-shaped struct, tuple, or array view backed by `of` at `baseAt`.
-  const buildNode = (of, baseAt, entries, nodeSize) => {
+  // `nodeOff` is this node's byte offset within the root element so child `_boxes` store exact
+  // relative `fo` offsets without double-counting ancestors.
+  const buildNode = (of, baseAt, entries, nodeSize, nodeOff = 0) => {
     if (entries.length === 1 && entries[0][1].length === 0 && entries[0][2] !== "" && entries[0][3] !== undefined) {
       const [relStart, , leafKind, count] = entries[0];
       const elemSize = rt.elem_codec(leafKind).size;
@@ -171,7 +188,7 @@
         });
       }
       rt._struct_views.add(view);
-      rt._strided_of.set(view, { buf: of.buf, key: of.key, base: baseAt + relStart, unit: of.size, step: elemSize, leaves: of.leaves });
+      rt._strided_of.set(view, stridedMeta(of, baseAt + relStart, elemSize));
       return view;
     }
     const isArray = typeof entries[0][1][0] === "number";
@@ -187,9 +204,7 @@
     const view = isArray ? new Array(maxIdx + 1) : {};
     const arrayMeta = isArray ? uniformArrayStride(groups, maxIdx, nodeSize) : undefined;
     if (arrayMeta !== undefined) {
-      rt._strided_of.set(view, {
-        buf: of.buf, key: of.key, base: baseAt + arrayMeta.start, unit: of.size, step: arrayMeta.step, leaves: of.leaves,
-      });
+      rt._strided_of.set(view, stridedMeta(of, baseAt + arrayMeta.start, arrayMeta.step));
     }
     for (const [key, group] of groups) {
       if (group.length === 1 && group[0][1].length === 0 && (group[0][3] === undefined || group[0][2] === "")) {
@@ -220,11 +235,14 @@
         });
       } else {
         const childSize = arrayMeta?.step;
-        const child = buildNode(of, baseAt, group, childSize);
+        const childOff = arrayMeta !== undefined
+          ? arrayMeta.start + key * arrayMeta.step
+          : group.reduce((m, e) => (e[0] < m ? e[0] : m), group[0][0]);
+        const child = buildNode(of, baseAt, group, childSize, childOff);
         if (arrayMeta !== undefined) {
           rt._boxes.set(child, { buf: view, off: key });
         } else {
-          rt._boxes.set(child, { buf: view, off: key, fo: group[0][0] });
+          rt._boxes.set(child, { buf: view, off: key, fo: childOff - nodeOff });
         }
         Object.defineProperty(view, key, {
           enumerable: true,
@@ -241,7 +259,7 @@
   const aggregateView = (of, size, dstLeaves) => {
     const baseAt = of.at;
     const isSingleOpaque = dstLeaves.length === 1 && dstLeaves[0][1].length === 0 && dstLeaves[0][2] === "";
-    const key = `addrv:${of.key ?? ""}:${baseAt}:${size}:${of.size}:${kindKey(of.kind)}:${leavesKey(of.leaves)}:${leavesKey(dstLeaves)}`;
+    const key = `addrv:${of.key ?? ""}:${baseAt}:${size}:${leavesKey(dstLeaves)}`;
     const views = rt._known(of.buf, key, () => {
       const total = () => (of.key === undefined ? of.buf.length : 1) * liveOf(of, 0).size;
       if (isSingleOpaque) {
@@ -260,14 +278,14 @@
           },
           [],
         );
-        rt._strided_of.set(made, { buf: of.buf, key: of.key, base: baseAt, unit: of.size, step: size, leaves: of.leaves });
+        rt._strided_of.set(made, stridedMeta(of, baseAt, size));
         return made;
       }
       const shown = new Map();
       const at = (i) => {
         let view = shown.get(i);
         if (view === undefined) {
-          view = buildNode(of, baseAt + i * size, dstLeaves, size);
+          view = buildNode(of, baseAt + i * size, dstLeaves, size, 0);
           shown.set(i, view);
           rt._boxes.set(view, { buf: views, off: i });
         }
@@ -279,7 +297,7 @@
         (i, v) => { rt.overwrite(at(i), v); },
         [],
       );
-      rt._strided_of.set(made, { buf: of.buf, key: of.key, base: baseAt, unit: of.size, step: size, leaves: of.leaves });
+      rt._strided_of.set(made, stridedMeta(of, baseAt, size));
       return made;
     });
     return { buf: views, off: 0 };
