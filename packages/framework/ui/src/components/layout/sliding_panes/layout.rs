@@ -80,13 +80,42 @@ pub struct SlidingPanesLayout {
 
 impl SlidingPanesLayout {
     /// Computes the exact leading/visible/trailing partition for `pane_count` panes around
-    /// `active_index` inside `container_width_px`.
+    /// `active_index` inside `container_width_px` using uniform `pane_width_px`.
     #[allow(clippy::too_many_arguments)]
     #[must_use]
     pub fn compute(
         pane_count: usize,
         active_index: usize,
         container_width_px: f32,
+        pane_width_px: f32,
+        active_min_width_px: f32,
+        spine_width_px: f32,
+        max_visible: usize,
+        max_spines: usize,
+    ) -> Self {
+        Self::compute_with_widths(
+            pane_count,
+            active_index,
+            container_width_px,
+            &[],
+            pane_width_px,
+            active_min_width_px,
+            spine_width_px,
+            max_visible,
+            max_spines,
+        )
+    }
+
+    /// Computes the exact leading/visible/trailing partition honoring optional external per-pane
+    /// width overrides (`pane_widths[i]`, e.g. from draggable dividers), falling back to
+    /// `pane_width_px` (reference panes) and `active_min_width_px` (active pane).
+    #[allow(clippy::too_many_arguments)]
+    #[must_use]
+    pub fn compute_with_widths(
+        pane_count: usize,
+        active_index: usize,
+        container_width_px: f32,
+        pane_widths: &[Option<f32>],
         pane_width_px: f32,
         active_min_width_px: f32,
         spine_width_px: f32,
@@ -102,6 +131,19 @@ impl SlidingPanesLayout {
         let spine_w = sanitize_positive(spine_width_px, DEFAULT_SPINE_WIDTH_PX);
         let max_vis = max_visible.max(1).min(pane_count);
 
+        let width_for = |idx: usize| -> f32 {
+            let override_w = pane_widths
+                .get(idx)
+                .copied()
+                .flatten()
+                .filter(|&w| w.is_finite() && w > 0.0);
+            if idx == active {
+                override_w.unwrap_or(active_min)
+            } else {
+                override_w.unwrap_or(pane_w)
+            }
+        };
+
         let capacity = if !container_width_px.is_finite() || container_width_px <= 0.0 {
             1
         } else {
@@ -110,9 +152,8 @@ impl SlidingPanesLayout {
                 let (v_start, v_end) = window_for(pane_count, active, k);
                 let leading_slots = spine_slot_count(v_start, max_spines);
                 let trailing_slots = spine_slot_count(pane_count - v_end, max_spines);
-                let needed = active_min
-                    + (k.saturating_sub(1) as f32) * pane_w
-                    + ((leading_slots + trailing_slots) as f32) * spine_w;
+                let panes_sum: f32 = (v_start..v_end).map(width_for).sum();
+                let needed = panes_sum + ((leading_slots + trailing_slots) as f32) * spine_w;
                 if needed <= container_width_px + 0.5 {
                     best = k;
                     break;
@@ -312,5 +353,41 @@ mod tests {
         assert_eq!(l.visible_start..l.visible_end, 2..3);
         assert_eq!(l.overflow_count, 2);
         assert_eq!(l.leading_spine_slots(), 1);
+    }
+
+    #[test]
+    fn external_per_pane_widths_control_capacity_and_ignore_invalid_overrides() {
+        // 3 panes at default 434 + 434 + 560 = 1428 <= 1440 fits 3 panes.
+        let base = SlidingPanesLayout::compute(3, 2, 1440.0, 434.0, 560.0, 44.0, 3, 3);
+        assert_eq!(base.capacity, 3);
+
+        // Widening pane 1 to 700 pushes 3-pane sum to 434+700+560 = 1694 > 1440 -> drops to 2 panes (1 spine + 700 + 560 = 1304 <= 1440).
+        let wide = SlidingPanesLayout::compute_with_widths(
+            3,
+            2,
+            1440.0,
+            &[None, Some(700.0), None],
+            434.0,
+            560.0,
+            44.0,
+            3,
+            3,
+        );
+        assert_eq!(wide.capacity, 2);
+        assert_eq!(wide.visible_start..wide.visible_end, 1..3);
+
+        // Invalid/non-positive overrides fall back cleanly to default pane_width_px / active_min.
+        let fallback = SlidingPanesLayout::compute_with_widths(
+            3,
+            2,
+            1440.0,
+            &[Some(f32::NAN), Some(-20.0), Some(0.0)],
+            434.0,
+            560.0,
+            44.0,
+            3,
+            3,
+        );
+        assert_eq!(fallback, base);
     }
 }

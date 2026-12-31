@@ -8,6 +8,7 @@ pub mod pane;
 pub mod spine;
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use nativeview_abi::{FlexAlign, InteractionEvent};
 use nativeview_reactive::{Callback, Memo, ReadSignal, provide_context, untrack};
@@ -47,6 +48,10 @@ pub fn SlidingPanes(
     panes: Prop<Vec<SlidingPaneItem>>,
     #[prop(default = 0)] active_index: Prop<usize>,
     #[prop(default = DEFAULT_PANE_WIDTH_PX)] pane_width_px: Prop<f32>,
+    /// Optional external per-pane width overrides in dp keyed by [`SlidingPaneItem::id`],
+    /// enabling reactive divider resizing without rebuilding `panes` and preserving widths across
+    /// drag-and-drop reordering. Takes precedence over [`SlidingPaneItem::width_px`].
+    #[prop(default)] pane_widths: OptProp<HashMap<Cow<'static, str>, f32>>,
     #[prop(default = DEFAULT_ACTIVE_MIN_WIDTH_PX)] active_min_width_px: Prop<f32>,
     #[prop(default)] solo_max_width_px: OptProp<f32>,
     #[prop(default = DEFAULT_SPINE_WIDTH_PX)] spine_width_px: Prop<f32>,
@@ -67,6 +72,7 @@ pub fn SlidingPanes(
     let panes_copy = panes.into_copy();
     let active_copy = active_index.into_copy();
     let pane_w_copy = pane_width_px.into_copy();
+    let pane_widths_copy = pane_widths.into_copy();
     let active_min_copy = active_min_width_px.into_copy();
     let solo_max_copy = solo_max_width_px.into_copy();
     let spine_w_copy = spine_width_px.into_copy();
@@ -99,10 +105,25 @@ pub fn SlidingPanes(
     });
 
     let layout = Memo::new(move || {
-        SlidingPanesLayout::compute(
-            pane_count.get(),
+        let overrides: Vec<Option<f32>> = panes_copy.with(|items| {
+            pane_widths_copy.with(|map_opt| {
+                items
+                    .iter()
+                    .map(|item| {
+                        map_opt
+                            .as_ref()
+                            .and_then(|m| m.get(&item.id).copied())
+                            .and_then(|w| valid_positive(Some(w)))
+                            .or_else(|| valid_positive(item.width_px))
+                    })
+                    .collect()
+            })
+        });
+        SlidingPanesLayout::compute_with_widths(
+            overrides.len(),
             clamped_active.get(),
             resolve_container_width(cw_copy.get(), measured_rect.get()),
+            &overrides,
             pane_w_copy.get(),
             active_min_copy.get(),
             spine_w_copy.get(),
@@ -261,6 +282,7 @@ pub fn SlidingPanes(
                 solo_max_copy,
                 active_min_copy,
                 pane_w_copy,
+                pane_widths_copy,
                 cw_copy,
                 measured_rect,
                 is_rtl,

@@ -11,6 +11,7 @@ mod headless_close_card;
 mod hit_area_card;
 mod island_toast_card;
 mod popover_and_menu;
+mod reading_workspace_card;
 mod rounded_drawer;
 
 use nativeview_abi::{FlexAlign, FlexJustify};
@@ -30,6 +31,7 @@ use self::headless_close_card::HeadlessCloseCard;
 use self::hit_area_card::HitAreaCard;
 use self::island_toast_card::IslandToastShowcaseCard;
 use self::popover_and_menu::PopoverMenuStage;
+use self::reading_workspace_card::ReadingWorkspaceShowcaseCard;
 use self::rounded_drawer::RoundedDrawerStage;
 use crate::i18n_copy::copy;
 use crate::sections::desktop_menu_card::DesktopMenuDemoCard;
@@ -170,6 +172,8 @@ pub fn OverlaysSection(handle: AppHandle) -> impl View {
             )
 
             EdgeSheetsShowcase(handle: handle, pseudo: pseudo)
+
+            ReadingWorkspaceShowcaseCard(pseudo: pseudo)
 
             DockedComposeSheetStage(pseudo: pseudo)
 

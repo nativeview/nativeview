@@ -1,6 +1,7 @@
 //! Descriptor, visible-pane renderer, and reactive context for [`super::SlidingPanes`].
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use nativeview_interop::traits::{ContainerSize, ReducedMotion, use_trait};
@@ -242,6 +243,7 @@ pub fn build_visible_pane_node(
     solo_max_copy: CopyProp<Option<f32>>,
     active_min_copy: CopyProp<f32>,
     pane_w_copy: CopyProp<f32>,
+    pane_widths_copy: CopyProp<Option<HashMap<Cow<'static, str>, f32>>>,
     cw_copy: CopyProp<Option<f32>>,
     measured_rect: ReadSignal<Option<nativeview_engine::LayoutRect>>,
     is_rtl: impl Fn() -> bool + Copy + 'static,
@@ -281,8 +283,19 @@ pub fn build_visible_pane_node(
             let theme = use_theme();
             let reduced = use_trait::<ReducedMotion>();
             let rtl = is_rtl();
-            let (is_active, is_solo, is_last, item_w) =
-                sig.with(|r| (r.is_active, r.is_solo, r.is_last_visible, r.item.width_px));
+            let (is_active, is_solo, is_last, item_w, pane_id) = sig.with(|r| {
+                (
+                    r.is_active,
+                    r.is_solo,
+                    r.is_last_visible,
+                    r.item.width_px,
+                    r.item.id.clone(),
+                )
+            });
+            let external_w = pane_widths_copy
+                .with(|opt| opt.as_ref().and_then(|m| m.get(&pane_id).copied()))
+                .and_then(|w| valid_positive(Some(w)))
+                .or_else(|| valid_positive(item_w));
             let mut s = TypedStyle::col()
                 .height_pct(100.0)
                 .min_height_px(0.0)
@@ -293,17 +306,30 @@ pub fn build_visible_pane_node(
             }
             if is_solo {
                 s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(0.0);
-                if let Some(max_w) = valid_positive(solo_max_copy.get()) {
+                if let Some(max_w) = external_w.or_else(|| valid_positive(solo_max_copy.get())) {
                     s = s.max_width_px(max_w);
                 }
             } else if is_active {
-                let min_w = valid_positive(Some(active_min_copy.get()))
-                    .unwrap_or(DEFAULT_ACTIVE_MIN_WIDTH_PX);
                 let cw = resolve_container_width(cw_copy.get(), measured_rect.get());
-                let eff_min = if cw > 0.0 { min_w.min(cw) } else { min_w };
-                s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(eff_min);
+                if let Some(explicit_w) = external_w {
+                    let eff_w = if cw > 0.0 { explicit_w.min(cw) } else { explicit_w };
+                    if is_last {
+                        s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(eff_w);
+                    } else {
+                        s = s
+                            .width_px(eff_w)
+                            .min_width_px(eff_w)
+                            .flex_grow(0.0)
+                            .flex_shrink(0.0);
+                    }
+                } else {
+                    let min_w = valid_positive(Some(active_min_copy.get()))
+                        .unwrap_or(DEFAULT_ACTIVE_MIN_WIDTH_PX);
+                    let eff_min = if cw > 0.0 { min_w.min(cw) } else { min_w };
+                    s = s.flex_grow(1.0).flex_shrink(1.0).min_width_px(eff_min);
+                }
             } else {
-                let ref_w = valid_positive(item_w)
+                let ref_w = external_w
                     .or_else(|| valid_positive(Some(pane_w_copy.get())))
                     .unwrap_or(DEFAULT_PANE_WIDTH_PX);
                 s = s
