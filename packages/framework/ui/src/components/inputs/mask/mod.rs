@@ -54,12 +54,12 @@ use binding::{is_memo_prop, read_parent_value};
 #[cfg(feature = "text-input")]
 use lifecycle::{
     consume_pre_blur_pattern, is_unchanged_memo_parent, pending_pattern_dirty_count,
-    pending_reconcile_dirty_count, reconcile_dirty_count, reconcile_effect_will_run, run_replay,
-    settle_before_input, should_defer_terminal, skip_already_reconciled, sync_external_value,
-    write_mask,
+    pending_reconcile_dirty_count, reconcile_direct_dep_version_sum, reconcile_dirty_count,
+    run_replay, settle_before_input, should_defer_terminal, skip_already_reconciled,
+    sync_external_value, write_mask,
 };
 #[cfg(feature = "text-input")]
-use pump::{defer_after_deliver, finish_change_flush_and_deliver};
+use pump::{defer_after_deliver, finish_change_flush_and_deliver, schedule_deliver};
 #[cfg(feature = "text-input")]
 use replay::Replay;
 #[cfg(feature = "text-input")]
@@ -337,7 +337,7 @@ pub fn InputMask(
         let res_pattern = (res.raw_changed || from_replay)
             .then(|| mask_handle.with_untracked(|s| s.pattern().clone()))
             .flatten();
-        let dirty_before = reconcile_dirty_count(validation);
+        let direct_ver_before = reconcile_direct_dep_version_sum(validation);
         if res.raw_changed {
             let _ = validation.try_write(|v| {
                 if let Some(stash) = v.replay.as_mut() {
@@ -366,9 +366,8 @@ pub fn InputMask(
         };
         let (next_parent, active_is_memo) = next_binding.unwrap_or((None, false));
         let dirty_after = reconcile_dirty_count(validation);
-        let parent_reasserted = !active_is_memo
-            && dirty_after != dirty_before
-            && reconcile_effect_will_run(validation);
+        let direct_ver_after = reconcile_direct_dep_version_sum(validation);
+        let parent_reasserted = !active_is_memo && direct_ver_after != direct_ver_before;
         let _ = validation.try_write(|v| {
             if !v.in_change_flush {
                 v.in_change_flush = true;
@@ -453,11 +452,8 @@ pub fn InputMask(
                 return;
             }
             let dc = reconcile_dirty_count(validation);
-            if apply_parent(&parent, dc)
-                && validation.try_with(|v| !v.in_change_flush && !v.pre_edit_pump_active)
-                    == Ok(true)
-            {
-                on_post_mount(deliver);
+            if apply_parent(&parent, dc) {
+                schedule_deliver(validation, deliver);
             }
         });
         let _ = validation.try_write(|v| v.reconcile_effect = Some(eff));
@@ -469,7 +465,7 @@ pub fn InputMask(
             return;
         }
         if sync_pattern_now(next_pat) {
-            on_post_mount(deliver);
+            schedule_deliver(validation, deliver);
         }
     });
     let _ = validation.try_write(|v| v.pattern_effect = Some(pat_eff));

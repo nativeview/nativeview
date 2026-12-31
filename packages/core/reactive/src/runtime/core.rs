@@ -8,8 +8,8 @@ use crate::boundary::CapturedError;
 use crate::effect::{EffectSlot, WaveKey};
 use crate::executor::TaskExecutor;
 use crate::ids::{
-    next_gen, CallbackId, DepId, DerivedPropId, EffectSlotId, FieldId, InlineSubSet, LocalId,
-    MemoId, ObserverId, ReactiveError, RuntimeId, ScopeId, SlotId, StoredId, TriggerId,
+    next_gen, CallbackId, DepId, DerivedPropId, EffectSlotId, FieldId, InlineSubSet, InlineVec,
+    LocalId, MemoId, ObserverId, ReactiveError, RuntimeId, ScopeId, SlotId, StoredId, TriggerId,
 };
 use crate::local_slab::{DeferredSlotDrop, ErasedChunk, LocalArenas};
 use crate::memo::{MemoSlot, MemoState};
@@ -462,6 +462,40 @@ impl RuntimeCore {
         } else {
             self.current_wave.push(key);
         }
+    }
+
+    /// Clears `faulted` across `root`'s subtree and re-enqueues any live, active, unfaulted
+    /// `dirty && !queued` effects that were dirtied while faulted (matching `activate_scope_inner`).
+    pub(crate) fn clear_subtree_faults(&mut self, root: ScopeId) {
+        let mut dirty_effects: InlineVec<EffectSlotId, 16> = InlineVec::new();
+        self.scopes.clear_subtree_faults(root, &mut dirty_effects);
+        let is_flushing = self.is_flushing;
+        dirty_effects.drain_fifo(|eid| {
+            let Some(slot) = self.effects.get(eid.index as usize) else {
+                return;
+            };
+            if !slot.live
+                || slot.generation != eid.generation
+                || !slot.dirty
+                || slot.queued
+                || !self.scopes.is_active(slot.owner_scope)
+                || self.scopes.is_faulted(slot.owner_scope)
+            {
+                return;
+            }
+            let slot = &mut self.effects[eid.index as usize];
+            slot.queued = true;
+            let key = WaveKey {
+                scope_depth: slot.scope_depth,
+                creation_order: slot.creation_order,
+                effect_id: eid,
+            };
+            if is_flushing {
+                self.next_wave.push(key);
+            } else {
+                self.current_wave.push(key);
+            }
+        });
     }
 
     /// Reconciles `old_deps` against `new_deps` for `obs`, returning the unused `Vec` to

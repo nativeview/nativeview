@@ -125,6 +125,8 @@ pub struct Validation {
     /// True while `pump_pre_edit_and_deliver` is yielding across post-mount rounds so
     /// `pump_deferred_terminal` waits until pre-edit delivery finishes.
     pub pre_edit_pump_active: bool,
+    /// Monotonic generation token identifying the single active `pump_pre_edit_and_deliver` owner.
+    pub pre_edit_pump_gen: u64,
     /// Number of consecutive non-causal wave-only yields spent in the active terminal pump cycle.
     pub wave_yields: u8,
     /// Lazily created trigger bridging a payload-less `flush()` with pending `WithPayload`
@@ -167,6 +169,7 @@ impl Validation {
             terminal_pump_scheduled: false,
             pump_deliver_ime: false,
             pre_edit_pump_active: false,
+            pre_edit_pump_gen: 0,
             wave_yields: 0,
             payload_resume_trigger: None,
             payload_resume_callbacks: VecDeque::new(),

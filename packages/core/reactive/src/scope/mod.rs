@@ -242,8 +242,14 @@ impl ScopeTree {
         }
     }
 
-    /// Clears `faulted` across `root` and all live descendant scopes (used on `ErrorContext::clear_errors`).
-    pub(crate) fn clear_subtree_faults(&mut self, root: ScopeId) {
+    /// Clears `faulted` across `root` and all live descendant scopes, collecting owned effects
+    /// into `owned_effects` so the runtime can re-enqueue any live active `dirty && !queued`
+    /// effects that were dirtied while faulted.
+    pub(crate) fn clear_subtree_faults(
+        &mut self,
+        root: ScopeId,
+        owned_effects: &mut InlineVec<EffectSlotId, 16>,
+    ) {
         if !self.is_alive(root) {
             return;
         }
@@ -255,6 +261,9 @@ impl ScopeTree {
             }
             let node = &mut self.records[sid.index as usize];
             node.faulted = false;
+            for &eid in &node.owned_effects {
+                owned_effects.push(eid);
+            }
             let child_count = node.children.len();
             for i in 0..child_count {
                 let child = self.records[sid.index as usize].children[i];

@@ -15,10 +15,11 @@ use std::task::Waker;
 use nativeview_abi::SurfaceId;
 use nativeview_reactive::{
     ancestor_owner_will_run, create_child_scope, create_effect, create_effect_in_scope,
-    dispose_scope, effect_dirty_count, effect_will_run, flush, has_pending_ancestor_owner,
-    has_pending_wave_effects, is_effect_pending, is_payloadless_flush, register_drain_hook,
-    use_shared_signal, ChildPlace, CopyProp, FlushMode, Memo, ReactiveRuntime, ScopeId,
-    SharedAtomBridge, SharedSignal, Signal, Trigger,
+    dispose_scope, effect_direct_dep_version_sum, effect_dirty_count, effect_will_run, flush,
+    has_pending_ancestor_owner, has_pending_payload_ancestor_owner, has_pending_wave_effects,
+    is_effect_pending, is_payloadless_flush, register_drain_hook, use_shared_signal, ChildPlace,
+    CopyProp, FlushMode, Memo, ReactiveRuntime, ScopeId, SharedAtomBridge, SharedSignal, Signal,
+    Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -450,9 +451,11 @@ fn causal_pending_queries_are_zero_alloc() {
                 assert!(has_pending_ancestor_owner(leaf));
                 assert!(!effect_will_run(eff));
                 assert!(!ancestor_owner_will_run(leaf));
+                assert!(!has_pending_payload_ancestor_owner(leaf));
                 assert!(has_pending_wave_effects());
                 assert!(!is_payloadless_flush());
                 assert!(effect_dirty_count(eff) > 0);
+                assert_eq!(effect_direct_dep_version_sum(eff), 0);
                 flush();
             }
         })

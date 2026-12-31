@@ -35,8 +35,9 @@ pub use guards::{
 };
 pub(crate) use guards::{enter_inner, ScopeRefGuard};
 pub use query::{
-    ancestor_owner_will_run, effect_dirty_count, effect_will_run, has_pending_ancestor_owner,
-    has_pending_wave_effects, is_effect_pending, is_payloadless_flush,
+    ancestor_owner_will_run, effect_direct_dep_version_sum, effect_dirty_count, effect_will_run,
+    has_pending_ancestor_owner, has_pending_payload_ancestor_owner, has_pending_wave_effects,
+    is_effect_pending, is_payloadless_flush,
 };
 
 /// Controls whether reactive writes flush synchronously or wait for an explicit `flush()` call.

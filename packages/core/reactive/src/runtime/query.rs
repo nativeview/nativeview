@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use crate::boundary::catch_boundary_panic;
 use crate::effect::{EffectFn, effect_deps_changed};
-use crate::ids::{EffectId, EffectSlotId, ScopeId};
+use crate::ids::{DepId, EffectId, EffectSlotId, ScopeId};
 use crate::runtime::{RuntimeCore, RuntimeInner, try_with_pinned_runtime, try_with_runtime};
 use crate::scope::ScopeState;
 
@@ -121,6 +121,36 @@ pub fn effect_dirty_count(effect: EffectId) -> u64 {
     .unwrap_or(0)
 }
 
+/// Returns the wrapping sum of current versions for all non-[`crate::Memo`] dependencies of
+/// `effect` (`Signal`, `LocalSignal`, `FieldSignal`, `Trigger` / `SharedSignal`), or `0` if
+/// disposed or unreachable.
+#[inline]
+#[must_use]
+pub fn effect_direct_dep_version_sum(effect: EffectId) -> u64 {
+    try_with_runtime(|rt| {
+        if effect.runtime_id != rt.id {
+            return 0;
+        }
+        rt.core.try_borrow().map_or(0, |core| {
+            let Some(e) = core
+                .effects
+                .get(effect.index as usize)
+                .filter(|e| e.live && e.generation == effect.generation)
+            else {
+                return 0;
+            };
+            let mut sum = 0u64;
+            for &(dep, _) in &e.deps {
+                if !matches!(dep, DepId::Memo(_)) {
+                    sum = sum.wrapping_add(core.dep_version(dep));
+                }
+            }
+            sum
+        })
+    })
+    .unwrap_or(0)
+}
+
 /// Returns `true` if any live, active, unfaulted effect that created `scope` or an ancestor of
 /// `scope` (such as an enclosing `Show`, `Match`, `For`, or `ErrorBoundary` effect) is currently
 /// dirty and queued.
@@ -154,12 +184,8 @@ pub fn has_pending_ancestor_owner(scope: ScopeId) -> bool {
     .unwrap_or(false)
 }
 
-/// Returns `true` if any live, active, unfaulted effect that created `scope` or an ancestor of
-/// `scope` is pending and will actually run on the next flush (respecting [`crate::Memo`] early
-/// cutoff without unwinding on panicking memos).
 #[inline]
-#[must_use]
-pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
+fn ancestor_owner_will_run_filtered(scope: ScopeId, payload_only: bool) -> bool {
     try_with_pinned_runtime(|rt| {
         if !scope.belongs_to(rt.id) {
             return false;
@@ -176,7 +202,14 @@ pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
                 if rec.generation != sid.generation || rec.state == ScopeState::Dead {
                     break;
                 }
-                let creator = rec.creator_effect.filter(|&eid| is_slot_pending(&core, eid));
+                let creator = rec.creator_effect.filter(|&eid| {
+                    is_slot_pending(&core, eid)
+                        && (!payload_only
+                            || core
+                                .effects
+                                .get(eid.index as usize)
+                                .is_some_and(|e| matches!(e.run_fn, Some(EffectFn::WithPayload(_)))))
+                });
                 (creator, rec.parent)
             };
             if let Some(eid) = creator
@@ -189,6 +222,24 @@ pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
         false
     })
     .unwrap_or(false)
+}
+
+/// Returns `true` if any live, active, unfaulted effect that created `scope` or an ancestor of
+/// `scope` is pending and will actually run on the next flush (respecting [`crate::Memo`] early
+/// cutoff without unwinding on panicking memos).
+#[inline]
+#[must_use]
+pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
+    ancestor_owner_will_run_filtered(scope, false)
+}
+
+/// Returns `true` if any live, active, unfaulted [`crate::create_effect_with_payload`] effect
+/// that created `scope` or an ancestor of `scope` is pending and will run on the next
+/// [`crate::flush_with_payload`] (respecting [`crate::Memo`] early cutoff without unwinding).
+#[inline]
+#[must_use]
+pub fn has_pending_payload_ancestor_owner(scope: ScopeId) -> bool {
+    ancestor_owner_will_run_filtered(scope, true)
 }
 
 #[cfg(test)]
@@ -411,5 +462,42 @@ mod tests {
         });
         rt.flush();
         assert!(err_ctx.is_tripped_untracked());
+    }
+
+    #[test]
+    fn f6_clear_errors_reenqueues_dirty_effects_dirtied_while_faulted() {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let runs = Rc::new(Cell::new(0usize));
+        let last = Rc::new(Cell::new(0i32));
+        let runs_c = Rc::clone(&runs);
+        let last_c = Rc::clone(&last);
+        let (sig, err_ctx, child) = rt.run(|| {
+            let bscope = create_child_scope(current_scope_id()).expect("bscope");
+            let err_ctx = ErrorContext::new_in_scope(bscope);
+            provide_context_in_scope(bscope, err_ctx.clone());
+            let child = create_child_scope(bscope).expect("child");
+            let sig = Signal::new(0i32);
+            in_scope(child, || {
+                create_effect(move || {
+                    last_c.set(sig.get());
+                    runs_c.set(runs_c.get() + 1);
+                });
+            });
+            (sig, err_ctx, child)
+        });
+        rt.flush();
+        assert_eq!((runs.get(), last.get()), (1, 0));
+
+        rt.run(|| {
+            in_scope(child, || throw_ui_error("boom"));
+            sig.set(1);
+            err_ctx.clear_errors();
+        });
+        rt.flush();
+        assert_eq!(
+            (runs.get(), last.get()),
+            (2, 1),
+            "F6: clear_errors must re-enqueue effects dirtied while faulted"
+        );
     }
 }

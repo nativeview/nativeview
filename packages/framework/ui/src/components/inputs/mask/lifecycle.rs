@@ -6,10 +6,11 @@ use nativeview_primitives::input_mask::{
     InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskValidationState,
 };
 use nativeview_reactive::{
-    CopyProp, StoredValue, ancestor_owner_will_run, effect_dirty_count, effect_will_run,
-    on_post_mount, untrack,
+    CopyProp, StoredValue, ancestor_owner_will_run, effect_direct_dep_version_sum,
+    effect_dirty_count, effect_will_run, has_pending_payload_ancestor_owner, untrack,
 };
 
+use crate::components::inputs::mask::pump::schedule_deliver;
 use crate::components::inputs::mask::validation::{ParentValue, Validation};
 
 const MAX_SETTLE_ITERS: usize = 16;
@@ -39,16 +40,16 @@ pub fn reconcile_dirty_count(validation: StoredValue<Validation>) -> u64 {
         .unwrap_or(0)
 }
 
-/// Returns `true` when `reconcile_effect` has a real dependency change (`effect_will_run`),
-/// distinguishing explicit direct-signal writes from unchanged `Memo` upstream mutations in
-/// dual-binding configurations.
-pub fn reconcile_effect_will_run(validation: StoredValue<Validation>) -> bool {
+/// Returns the wrapping sum of current versions for all direct (non-`Memo`) dependencies of
+/// `reconcile_effect` (syncing any dirty shared bridge first), distinguishing explicit direct
+/// parent reassertions from unchanged `Memo` upstream mutations even after eager `settle_effects`.
+pub fn reconcile_direct_dep_version_sum(validation: StoredValue<Validation>) -> u64 {
     sync_shared_bridge(validation);
     validation
-        .try_with(|v| v.reconcile_effect)
+        .try_with(|v| v.reconcile_effect.map(effect_direct_dep_version_sum))
         .ok()
         .flatten()
-        .is_some_and(effect_will_run)
+        .unwrap_or(0)
 }
 
 /// Writes `mask_handle` on behalf of `InputMask`, checking first for any earlier same-wave
@@ -171,6 +172,16 @@ pub fn ancestor_unmount_pending(validation: StoredValue<Validation>) -> bool {
     ancestor_owner_will_run(mask_scope)
 }
 
+/// Returns `true` when an enclosing `WithPayload` scope owner (`Show` / `Match` /
+/// `ErrorBoundary`) is pending and requires [`nativeview_reactive::flush_with_payload`].
+pub fn payload_ancestor_unmount_pending(validation: StoredValue<Validation>) -> bool {
+    sync_shared_bridge(validation);
+    let Ok(mask_scope) = validation.try_with(|v| v.mask_scope) else {
+        return false;
+    };
+    has_pending_payload_ancestor_owner(mask_scope)
+}
+
 /// Returns `true` when any direct causal effect (`reconcile`, `pattern`, or ancestor unmount)
 /// awaits a flush.
 pub fn has_pending_causal_effects(validation: StoredValue<Validation>) -> bool {
@@ -224,7 +235,12 @@ pub fn settle_before_input(
     capture: impl Fn(),
     deliver: impl Fn() + Copy + 'static,
 ) {
-    if pending.try_with(|p| *p) == Ok(true) || ancestor_unmount_pending(validation) {
+    if pending.try_with(|p| *p) == Ok(true)
+        || validation
+            .try_with(|v| v.pre_edit_pump_active)
+            .unwrap_or(false)
+        || ancestor_unmount_pending(validation)
+    {
         return;
     }
     let has_terminals = validation
@@ -246,15 +262,13 @@ pub fn settle_before_input(
             let need_deliver = validation
                 .try_write(|v| {
                     v.finish_edit_flush_only();
-                    !v.in_change_flush && !v.pre_edit_pump_active && (v.accepted || !v.ready.is_empty())
+                    !v.in_change_flush
+                        && !v.pre_edit_pump_active
+                        && (v.accepted || !v.ready.is_empty())
                 })
                 .unwrap_or(false);
             if need_deliver {
-                on_post_mount(move || {
-                    if validation.is_alive() {
-                        deliver();
-                    }
-                });
+                schedule_deliver(validation, deliver);
             }
         }
         return;

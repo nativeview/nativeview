@@ -13,22 +13,10 @@ mod pass16;
 mod pass17;
 #[path = "pass18.rs"]
 mod pass18;
-#[path = "pass19.rs"]
-mod pass19;
-#[path = "pass20.rs"]
-mod pass20;
-#[path = "pass21.rs"]
-mod pass21;
-#[path = "pass22.rs"]
-mod pass22;
-#[path = "pass23.rs"]
-mod pass23;
-#[path = "pass24.rs"]
-mod pass24;
-#[path = "pass25.rs"]
-mod pass25;
+#[path = "passes/mod.rs"]
+mod passes;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Report {
     Validation(MaskValidationState),
     Complete(String),

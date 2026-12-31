@@ -304,7 +304,7 @@ impl ErrorContext {
             (g.boundary_scope, g.trigger)
         };
         let _ = try_with_runtime(|rt| {
-            rt.core.borrow_mut().scopes.clear_subtree_faults(boundary_scope);
+            rt.core.borrow_mut().clear_subtree_faults(boundary_scope);
         });
         trigger.notify();
     }

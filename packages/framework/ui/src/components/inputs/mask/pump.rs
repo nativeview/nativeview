@@ -1,5 +1,6 @@
 //! Post-mount terminal and pre-edit delivery pumps with RAII flag guards, wave-yield budgeting,
-//! and payload-less `flush()` bridging for [`crate::components::inputs::mask::InputMask`].
+//! single-owner `schedule_deliver`, and payload-less `flush()` bridging for
+//! [`crate::components::inputs::mask::InputMask`].
 
 use nativeview_reactive::{
     StoredValue, Trigger, create_effect_with_payload_in_scope, has_pending_wave_effects,
@@ -7,7 +8,7 @@ use nativeview_reactive::{
 };
 
 use crate::components::inputs::mask::lifecycle::{
-    ancestor_unmount_pending, has_pending_causal_effects, has_pending_causal_work,
+    has_pending_causal_effects, has_pending_causal_work, payload_ancestor_unmount_pending,
     should_defer_terminal,
 };
 use crate::components::inputs::mask::validation::{DeferredTerminal, Validation};
@@ -18,7 +19,7 @@ use crate::components::inputs::mask::validation::{DeferredTerminal, Validation};
 const MAX_WAVE_YIELDS: u8 = 8;
 
 /// RAII guard ensuring `terminal_pump_scheduled` or `pre_edit_pump_active` can never wedge even
-/// if `flush_inner` clears `post_mount_hooks` (e.g. on `MAX_FLUSH_ROUNDS` or panic unwind).
+/// if `flush_inner` clears `post_mount_hooks` (e.g. on `MAX_FLUSH_ROUNDS`) or a callback panics.
 struct PumpFlagGuard {
     validation: StoredValue<Validation>,
     is_pre_edit: bool,
@@ -108,6 +109,47 @@ fn defer_until_payload_flush(validation: StoredValue<Validation>, resume: impl F
     }
 }
 
+fn deliver_now_or_defer_payload(
+    validation: StoredValue<Validation>,
+    deliver: impl Fn() + Copy + 'static,
+) {
+    if !validation.is_alive()
+        || validation
+            .try_with(|v| v.pre_edit_pump_active)
+            .unwrap_or(true)
+    {
+        return;
+    }
+    if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
+        defer_until_payload_flush(validation, move || {
+            deliver_now_or_defer_payload(validation, deliver);
+        });
+        return;
+    }
+    deliver();
+}
+
+/// Schedules validation delivery on post-mount unless an active change flush or
+/// `pump_pre_edit_and_deliver` already owns delivery, parking across payload-less `flush()`
+/// whenever an enclosing `WithPayload` ancestor unmount is pending.
+pub fn schedule_deliver(validation: StoredValue<Validation>, deliver: impl Fn() + Copy + 'static) {
+    if validation
+        .try_with(|v| v.in_change_flush || v.pre_edit_pump_active)
+        .unwrap_or(true)
+    {
+        return;
+    }
+    if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
+        defer_until_payload_flush(validation, move || {
+            deliver_now_or_defer_payload(validation, deliver);
+        });
+    } else {
+        on_post_mount(move || {
+            deliver_now_or_defer_payload(validation, deliver);
+        });
+    }
+}
+
 fn schedule_terminal_pump(validation: StoredValue<Validation>) {
     let guard = PumpFlagGuard::arm(validation, false);
     on_post_mount(move || {
@@ -117,44 +159,31 @@ fn schedule_terminal_pump(validation: StoredValue<Validation>) {
 }
 
 fn pump_deferred_terminal(validation: StoredValue<Validation>) {
+    let active_guard = PumpFlagGuard::arm(validation, false);
     loop {
         if !validation.is_alive() {
-            return;
-        }
-        let pre_edit_active = validation
-            .try_with(|v| v.pre_edit_pump_active)
-            .unwrap_or(false);
-        if is_payloadless_flush() && (pre_edit_active || ancestor_unmount_pending(validation)) {
-            let has_work = validation
-                .try_with(|v| !v.deferred_terminals.is_empty())
-                .unwrap_or(false);
-            if has_work {
-                let guard = PumpFlagGuard::arm(validation, false);
-                defer_until_payload_flush(validation, move || {
-                    guard.disarm();
-                    pump_deferred_terminal(validation);
-                });
-            } else {
-                let _ = validation.try_write(|v| {
-                    v.terminal_pump_scheduled = false;
-                    v.wave_yields = 0;
-                });
-            }
             return;
         }
         let has_work = validation
             .try_with(|v| !v.deferred_terminals.is_empty())
             .unwrap_or(false);
         if !has_work {
-            let _ = validation.try_write(|v| {
-                v.terminal_pump_scheduled = false;
-                if !v.pre_edit_pump_active {
-                    v.wave_yields = 0;
-                }
+            return;
+        }
+        if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
+            active_guard.disarm();
+            let guard = PumpFlagGuard::arm(validation, false);
+            defer_until_payload_flush(validation, move || {
+                guard.disarm();
+                pump_deferred_terminal(validation);
             });
             return;
         }
+        let pre_edit_active = validation
+            .try_with(|v| v.pre_edit_pump_active)
+            .unwrap_or(false);
         if should_yield_pump(validation, pre_edit_active || has_pending_causal_work(validation)) {
+            active_guard.disarm();
             schedule_terminal_pump(validation);
             return;
         }
@@ -163,12 +192,6 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
             .ok()
             .flatten();
         let Some(term) = next else {
-            let _ = validation.try_write(|v| {
-                v.terminal_pump_scheduled = false;
-                if !v.pre_edit_pump_active {
-                    v.wave_yields = 0;
-                }
-            });
             return;
         };
         (term.action)();
@@ -179,19 +202,45 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
             .try_with(|v| !v.deferred_terminals.is_empty())
             .unwrap_or(false);
         if !has_more {
-            let _ = validation.try_write(|v| {
-                v.terminal_pump_scheduled = false;
-                if !v.pre_edit_pump_active {
-                    v.wave_yields = 0;
-                }
-            });
             return;
         }
         if should_yield_pump(validation, has_pending_causal_work(validation)) {
+            active_guard.disarm();
             schedule_terminal_pump(validation);
             return;
         }
     }
+}
+
+fn run_terminal_round1(validation: StoredValue<Validation>, deliver: impl Fn() + Copy + 'static) {
+    let active_guard = PumpFlagGuard::arm(validation, false);
+    if !validation.is_alive() {
+        return;
+    }
+    if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
+        active_guard.disarm();
+        let guard = PumpFlagGuard::arm(validation, false);
+        defer_until_payload_flush(validation, move || {
+            guard.disarm();
+            run_terminal_round1(validation, deliver);
+        });
+        return;
+    }
+    let deliver_ime = validation
+        .try_write(|v| std::mem::take(&mut v.pump_deliver_ime))
+        .unwrap_or(false);
+    if deliver_ime
+        && validation
+            .try_with(|v| !v.pre_edit_pump_active)
+            .unwrap_or(false)
+    {
+        deliver();
+        if !validation.is_alive() {
+            return;
+        }
+    }
+    active_guard.disarm();
+    schedule_terminal_pump(validation);
 }
 
 /// Runs `action` immediately when this mask's causal graph is at rest (preserving exact host
@@ -200,7 +249,7 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
 pub fn defer_after_deliver(
     validation: StoredValue<Validation>,
     pending: StoredValue<bool>,
-    deliver: impl Fn() + 'static,
+    deliver: impl Fn() + Copy + 'static,
     action: impl FnOnce() + 'static,
 ) {
     if !should_defer_terminal(validation, pending) {
@@ -230,52 +279,57 @@ pub fn defer_after_deliver(
     if schedule_pump {
         let guard = PumpFlagGuard::arm(validation, false);
         on_post_mount(move || {
-            if validation.is_alive() {
-                let deliver_ime = validation
-                    .try_write(|v| std::mem::take(&mut v.pump_deliver_ime))
-                    .unwrap_or(false);
-                if deliver_ime {
-                    deliver();
-                }
-                guard.disarm();
-                schedule_terminal_pump(validation);
-            }
+            guard.disarm();
+            run_terminal_round1(validation, deliver);
         });
     }
 }
 
 fn schedule_pre_edit_pump(
     validation: StoredValue<Validation>,
+    pump_gen: u64,
     deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
     deliver: impl Fn() + Copy + 'static,
 ) {
     let guard = PumpFlagGuard::arm(validation, true);
-    if is_payloadless_flush() && ancestor_unmount_pending(validation) {
+    if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
         defer_until_payload_flush(validation, move || {
             guard.disarm();
-            pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+            pump_pre_edit_and_deliver(validation, pump_gen, deliver_ready_up_to, deliver);
         });
     } else {
         on_post_mount(move || {
             guard.disarm();
-            pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+            pump_pre_edit_and_deliver(validation, pump_gen, deliver_ready_up_to, deliver);
         });
     }
 }
 
 fn pump_pre_edit_and_deliver(
     validation: StoredValue<Validation>,
+    pump_gen: u64,
     deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
     deliver: impl Fn() + Copy + 'static,
 ) {
+    if validation
+        .try_with(|v| v.pre_edit_pump_gen != pump_gen)
+        .unwrap_or(true)
+    {
+        return;
+    }
     let active_guard = PumpFlagGuard::arm(validation, true);
     loop {
         if !validation.is_alive() {
             return;
         }
-        if is_payloadless_flush() && ancestor_unmount_pending(validation) {
+        if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
             active_guard.disarm();
-            schedule_pre_edit_pump(validation, deliver_ready_up_to, deliver);
+            schedule_pre_edit_pump(validation, pump_gen, deliver_ready_up_to, deliver);
+            return;
+        }
+        if should_yield_pump(validation, has_pending_causal_effects(validation)) {
+            active_guard.disarm();
+            schedule_pre_edit_pump(validation, pump_gen, deliver_ready_up_to, deliver);
             return;
         }
         let pre_epoch = validation
@@ -288,13 +342,9 @@ fn pump_pre_edit_and_deliver(
             .ok()
             .flatten();
         let Some(term_epoch) = pre_epoch else {
-            if should_yield_pump(validation, has_pending_causal_effects(validation)) {
-                active_guard.disarm();
-                schedule_pre_edit_pump(validation, deliver_ready_up_to, deliver);
-                return;
-            }
+            let _ = validation.try_write(Validation::finish_change_flush);
             drop(active_guard);
-            deliver();
+            deliver_now_or_defer_payload(validation, deliver);
             return;
         };
         let had_prior_ready = validation
@@ -307,7 +357,7 @@ fn pump_pre_edit_and_deliver(
             }
             if should_yield_pump(validation, has_pending_causal_effects(validation)) {
                 active_guard.disarm();
-                schedule_pre_edit_pump(validation, deliver_ready_up_to, deliver);
+                schedule_pre_edit_pump(validation, pump_gen, deliver_ready_up_to, deliver);
                 return;
             }
         }
@@ -332,7 +382,7 @@ fn pump_pre_edit_and_deliver(
         }
         if should_yield_pump(validation, has_pending_causal_effects(validation)) {
             active_guard.disarm();
-            schedule_pre_edit_pump(validation, deliver_ready_up_to, deliver);
+            schedule_pre_edit_pump(validation, pump_gen, deliver_ready_up_to, deliver);
             return;
         }
     }
@@ -340,25 +390,35 @@ fn pump_pre_edit_and_deliver(
 
 /// Finishes the active change flush in Round 1 and delivers validation transitions, running any
 /// pre-change deferred terminals (after strictly earlier `ready` transitions and re-yielding if
-/// either dirties causal/wave effects) before delivering newer transitions.
+/// either dirties causal/wave effects) before delivering newer transitions. Yields to an already
+/// active `pump_pre_edit_and_deliver` owner so concurrent pumps or premature deliveries never race.
 pub fn finish_change_flush_and_deliver(
     validation: StoredValue<Validation>,
     deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
     deliver: impl Fn() + Copy + 'static,
 ) {
-    if validation.try_write(Validation::finish_change_flush).is_err() {
+    let Ok((already_pumping, has_pre_edit, pump_gen)) = validation.try_write(|v| {
+        v.finish_change_flush();
+        if v.pre_edit_pump_active {
+            return (true, false, v.pre_edit_pump_gen);
+        }
+        let has_pre = v
+            .deferred_terminals
+            .front()
+            .is_some_and(|t| t.epoch < v.edit_epoch);
+        if has_pre {
+            v.pre_edit_pump_gen = v.pre_edit_pump_gen.wrapping_add(1);
+        }
+        (false, has_pre, v.pre_edit_pump_gen)
+    }) else {
+        return;
+    };
+    if already_pumping {
         return;
     }
-    let has_pre_edit = validation
-        .try_with(|v| {
-            v.deferred_terminals
-                .front()
-                .is_some_and(|t| t.epoch < v.edit_epoch)
-        })
-        .unwrap_or(false);
     if has_pre_edit {
-        pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+        pump_pre_edit_and_deliver(validation, pump_gen, deliver_ready_up_to, deliver);
     } else {
-        deliver();
+        deliver_now_or_defer_payload(validation, deliver);
     }
 }
