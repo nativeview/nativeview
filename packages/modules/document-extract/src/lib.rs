@@ -256,10 +256,17 @@ fn extract_pdf_with_fallback(
 
     let pure = pdf::extract_pdf_pure_rust(bytes, warnings)?;
     *page_count = pure.page_count;
-    if pure.text.is_empty() && opts.enable_ocr && !ocr.is_available() {
-        warnings.push(
-            "PDF has no extractable embedded text and no native OCR backend is available".into(),
-        );
+    if pure.text.is_empty() {
+        if opts.enable_ocr && !ocr.is_available() {
+            warnings.push(
+                "PDF has no extractable embedded text and no native OCR backend is available"
+                    .into(),
+            );
+        } else if warnings.is_empty() {
+            warnings.push(
+                "PDF contains no extractable embedded text (image-only or scanned document)".into(),
+            );
+        }
     }
     Ok(pure.text)
 }

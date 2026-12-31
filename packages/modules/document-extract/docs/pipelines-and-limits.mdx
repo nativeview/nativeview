@@ -136,8 +136,10 @@ Generic `.zip` archives that do not contain `word/document.xml` (or `[Content_Ty
 1. **When `ocr.is_available()` is `true`**: calls `ocr.extract_pdf(bytes, opts)`.
    - On macOS/iOS with feature `native`, `NativeDocumentOcr` opens the buffer with `PDFKit` (`PDFDocument`), reads `page.string` per page, and automatically rasterizes pages with fewer than 16 non-whitespace embedded characters for `Vision` (`VNRecognizeTextRequest`) OCR when `opts.enable_ocr` is `true`.
    - If `ocr.extract_pdf` returns `Err(ExtractError::UnsupportedFormat(_))`, extraction falls back to the pure-Rust PDF parser.
-2. **Pure-Rust embedded PDF extractor**: scans uncompressed and `/FlateDecode` streams (zlib or raw deflate), skips `/Image` XObjects, parses `ToUnicode` CMap tables (`beginbfchar` / `beginbfrange`), literal/hex strings, UTF-16BE BOM, WinAnsi encoding, and `BT`/`ET`/`Tj`/`TJ`/`'`/`"`/`T*`/`Td`/`TD` operators.
-   - If no embedded text is found while `opts.enable_ocr` is `true` and no OCR backend is available, extraction succeeds with empty text and appends a warning.
+2. **Pure-Rust embedded PDF extractor**: powered by `hayro-syntax` and `hayro-font` (zero C, zero `wasm-bindgen`), resolving cross-reference tables, object streams, stream filters (`FlateDecode` with predictors, `ASCII85Decode`, `ASCIIHexDecode`, `LZWDecode`, `RunLengthDecode`), Form XObjects, per-page font resources, `ToUnicode` CMaps, standard/custom encodings (`WinAnsi`, `MacRoman`, `/Differences`), Type0/CIDFont/Type1/TrueType/Type3 fonts, `/ActualText` marked content, multi-column reading order, and line-end hyphenation.
+   - Password-protected PDFs return `ExtractError::EncryptedDocument`.
+   - Damaged PDFs or PDFs whose fonts predominantly lack Unicode character mappings return `ExtractError::MalformedDocument` rather than emitting silent garbled text.
+   - Image-only (scanned) PDFs with no extractable embedded text return empty text with a diagnostic warning when no OCR backend is available.
 
 ### Raster Images
 - Supports PNG, JPEG, TIFF, HEIC/HEIF, BMP, WebP, and GIF detection.

@@ -23,6 +23,8 @@ pub enum ExtractError {
     ZipBomb(String),
     /// Document payload (XML, PDF, image) is malformed or unreadable.
     MalformedDocument(String),
+    /// Document is encrypted or password-protected and cannot be opened without credentials.
+    EncryptedDocument(String),
     /// OCR backend failed to recognize text.
     OcrFailed(String),
     /// Caller passed an invalid option or argument.
@@ -44,6 +46,7 @@ impl fmt::Display for ExtractError {
             Self::MalformedArchive(msg) => write!(f, "malformed archive: {msg}"),
             Self::ZipBomb(msg) => write!(f, "archive rejected by decompression safety limits: {msg}"),
             Self::MalformedDocument(msg) => write!(f, "malformed document: {msg}"),
+            Self::EncryptedDocument(msg) => write!(f, "encrypted document: {msg}"),
             Self::OcrFailed(msg) => write!(f, "OCR failed: {msg}"),
             Self::InvalidArgument(msg) => write!(f, "invalid argument: {msg}"),
         }

@@ -32,6 +32,10 @@ native = []
 
 [dependencies]
 flate2 = { workspace = true }
+hayro-cmap = { workspace = true }
+hayro-font = { workspace = true }
+hayro-syntax = { workspace = true }
+kurbo = { workspace = true }
 nativeview-abi = { workspace = true, default-features = false }
 nativeview-codec = { workspace = true }
 nativeview-hybrid-macros = { workspace = true }
