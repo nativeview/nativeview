@@ -14,7 +14,7 @@ use nativeview_reactive::{
 use crate::components::inputs::mask::binding::BindingKind;
 use crate::components::inputs::mask::guard::{
     UnwindAbortGuard, abort_batch, enter_mask_operation, mask_fault_epoch, mask_faulted_since,
-    mask_is_faulted,
+    mask_is_faulted, probe_causal,
 };
 use crate::components::inputs::mask::pump::schedule_deliver;
 use crate::components::inputs::mask::validation::{ParentValue, Validation};
@@ -177,17 +177,22 @@ pub fn payload_ancestor_unmount_pending(validation: StoredValue<Validation>) -> 
 }
 
 /// Returns `true` when any direct causal effect (`reconcile`, `pattern`, or ancestor unmount)
-/// awaits a flush.
+/// awaits a flush, short-circuiting immediately if a sub-probe faults the mask.
 pub fn has_pending_causal_effects(validation: StoredValue<Validation>) -> bool {
+    let start_epoch = mask_fault_epoch(validation);
     sync_shared_bridge(validation);
     pending_reconcile_dirty_count(validation).is_some()
+        || mask_faulted_since(validation, start_epoch)
         || pending_pattern_dirty_count(validation).is_some()
+        || mask_faulted_since(validation, start_epoch)
         || ancestor_unmount_pending(validation)
 }
 
 /// Returns `true` when this mask has an active change flush, an undelivered validation transition,
-/// an unsettled causal `reconcile`/`pattern` effect, or a pending enclosing unmount owner.
+/// an unsettled causal `reconcile`/`pattern` effect, or a pending enclosing unmount owner,
+/// short-circuiting immediately if a sub-probe faults the mask.
 pub fn has_pending_causal_work(validation: StoredValue<Validation>) -> bool {
+    let start_epoch = mask_fault_epoch(validation);
     sync_shared_bridge(validation);
     let (in_change_flush, has_delivery, mask_scope) = match validation.try_with(|v| {
         (
@@ -202,7 +207,9 @@ pub fn has_pending_causal_work(validation: StoredValue<Validation>) -> bool {
     in_change_flush
         || has_delivery
         || pending_reconcile_dirty_count(validation).is_some()
+        || mask_faulted_since(validation, start_epoch)
         || pending_pattern_dirty_count(validation).is_some()
+        || mask_faulted_since(validation, start_epoch)
         || ancestor_owner_will_run(mask_scope)
 }
 
@@ -268,36 +275,57 @@ pub fn settle_before_input(
         || validation
             .try_with(|v| v.pre_edit_pump_active)
             .unwrap_or(false)
-        || ancestor_unmount_pending(validation)
     {
-        if mask_faulted_since(validation, start_epoch) {
-            abort_batch(validation);
-        }
         return;
     }
     let _abort = UnwindAbortGuard::new(validation, start_epoch);
+    let Some(unmount_pending) =
+        probe_causal(validation, start_epoch, || ancestor_unmount_pending(validation))
+    else {
+        abort_batch(validation);
+        return;
+    };
+    if unmount_pending {
+        return;
+    }
     let has_terminals = validation
         .try_with(|v| !v.deferred_terminals.is_empty())
         .unwrap_or(false);
     if !has_terminals {
-        let has_pending = pending_reconcile_dirty_count(validation).is_some()
-            || pending_pattern_dirty_count(validation).is_some();
-        if mask_faulted_since(validation, start_epoch) {
+        let Some(reconcile_pending) = probe_causal(validation, start_epoch, || {
+            pending_reconcile_dirty_count(validation).is_some()
+        }) else {
             abort_batch(validation);
             return;
-        }
+        };
+        let has_pending = if reconcile_pending {
+            true
+        } else {
+            let Some(pat_pending) = probe_causal(validation, start_epoch, || {
+                pending_pattern_dirty_count(validation).is_some()
+            }) else {
+                abort_batch(validation);
+                return;
+            };
+            pat_pending
+        };
         if has_pending {
             for _ in 0..MAX_SETTLE_ITERS {
-                if !validation.is_alive()
-                    || mask_faulted_since(validation, start_epoch)
-                    || ancestor_unmount_pending(validation)
-                    || mask_faulted_since(validation, start_epoch)
-                    || !settle_effects()
-                {
+                let Some(unmount) = probe_causal(validation, start_epoch, || {
+                    ancestor_unmount_pending(validation)
+                }) else {
+                    abort_batch(validation);
+                    return;
+                };
+                if unmount || !settle_effects() {
                     break;
                 }
+                if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+                    abort_batch(validation);
+                    return;
+                }
             }
-            if mask_faulted_since(validation, start_epoch) {
+            if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
                 abort_batch(validation);
                 return;
             }
@@ -318,11 +346,13 @@ pub fn settle_before_input(
     }
     let settle_fixpoint = || {
         for _ in 0..MAX_SETTLE_ITERS {
-            if !validation.is_alive() || ancestor_unmount_pending(validation) {
-                return;
-            }
-            if mask_faulted_since(validation, start_epoch) {
+            let Some(unmount) = probe_causal(validation, start_epoch, || {
+                ancestor_unmount_pending(validation)
+            }) else {
                 abort_batch(validation);
+                return;
+            };
+            if unmount {
                 return;
             }
             let did_effects = settle_effects();
@@ -349,10 +379,16 @@ pub fn settle_before_input(
         }
     };
     settle_fixpoint();
-    while validation.is_alive()
-        && !mask_faulted_since(validation, start_epoch)
-        && !ancestor_unmount_pending(validation)
-    {
+    loop {
+        let Some(unmount) =
+            probe_causal(validation, start_epoch, || ancestor_unmount_pending(validation))
+        else {
+            abort_batch(validation);
+            return;
+        };
+        if unmount {
+            break;
+        }
         let next = validation
             .try_write(|v| v.deferred_terminals.pop_front())
             .ok()
@@ -413,8 +449,9 @@ pub fn run_replay(
         return;
     };
     let start_epoch = mask_fault_epoch(validation);
+    let _abort = UnwindAbortGuard::new(validation, start_epoch);
     let next_pat = untrack(|| pattern_copy.get());
-    if mask_faulted_since(validation, start_epoch) {
+    if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
         abort_batch(validation);
         return;
     }
@@ -430,24 +467,50 @@ pub fn run_replay(
         }
         return;
     }
+    let preview_epoch = mask_handle.write_epoch();
+    let Some((prev, before, mut result, next_state)) = mask_handle.with_untracked(|state| {
+        let mut draft = state.clone();
+        if *draft.pattern() != next_pat {
+            let _ = draft.set_pattern(next_pat.clone());
+        }
+        let prev = draft.validation();
+        let before = draft.formatted().to_owned();
+        let result = stash.apply(&mut draft, next_pat);
+        (prev, before, result, draft)
+    }) else {
+        return;
+    };
+    let raw_changed = result.raw != emitted_raw;
+    let fmt_sync = if !raw_changed && has_on_change && result.formatted != emitted_fmt {
+        let raw_bound = is_raw_bound();
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return;
+        }
+        !raw_bound
+    } else {
+        false
+    };
+    if mask_handle.write_epoch() != preview_epoch {
+        if has_handle {
+            let _ = mask_handle.with_untracked(|state| {
+                validation.with_mut(|v| v.detect_external_handle(state));
+            });
+        }
+        return;
+    }
     let _ = validation.try_write(|v| {
         if let Some(s) = v.replay.as_mut() {
             s.replayed = true;
         }
     });
-    let Some((prev, before, mut result)) = write_mask(mask_handle, has_handle, validation, |state| {
-        if *state.pattern() != next_pat {
-            let _ = state.set_pattern(next_pat.clone());
-        }
-        let prev = state.validation();
-        let before = state.formatted().to_owned();
-        let result = stash.apply(state, next_pat);
-        (prev, before, result)
-    }) else {
+    if write_mask(mask_handle, has_handle, validation, |state| {
+        *state = next_state;
+    })
+    .is_none()
+    {
         return;
-    };
-    let raw_changed = result.raw != emitted_raw;
-    let fmt_sync = !is_raw_bound() && has_on_change && result.formatted != emitted_fmt;
+    }
     if raw_changed || fmt_sync {
         result.changed = true;
         result.raw_changed = raw_changed;
@@ -523,74 +586,6 @@ pub fn skip_already_reconciled(
                     .is_some_and(|last| same_reconciled_parent(last, parent, active_kind))
         })
         .unwrap_or(false)
-}
-
-/// Callback reading the active controlled parent value and binding kind.
-pub type ParentReader<'a> = &'a dyn Fn(bool, bool) -> Option<(Option<ParentValue>, BindingKind)>;
-
-/// Eagerly settles pending `reconcile_effect` / `pattern_effect` work before a same-batch input,
-/// aborting immediately without mutating or recording `pre_blur_*settled` if any derived prop
-/// read or causal probe faults.
-#[allow(clippy::too_many_arguments)]
-pub fn settle_mask_effects(
-    validation: StoredValue<Validation>,
-    pending: StoredValue<bool>,
-    pattern_copy: CopyProp<MaskPattern>,
-    read_parent: Option<ParentReader<'_>>,
-    apply_parent: impl Fn(&Option<ParentValue>, u64, BindingKind) -> bool,
-    sync_pattern_now: impl Fn(MaskPattern) -> bool,
-) -> bool {
-    let start_epoch = mask_fault_epoch(validation);
-    let mut did_work = false;
-    if let Some(read_parent) = read_parent {
-        let dc = pending_reconcile_dirty_count(validation);
-        if mask_faulted_since(validation, start_epoch) {
-            abort_batch(validation);
-            return false;
-        }
-        if let Some(dc) = dc {
-            let read = untrack(|| read_parent(false, false));
-            if mask_faulted_since(validation, start_epoch) {
-                abort_batch(validation);
-                return false;
-            }
-            if let Some((parent, active_kind)) = read {
-                did_work = true;
-                if pending.try_with(|p| *p) == Ok(true)
-                    || !is_unchanged_reconciled_parent(validation, &parent, active_kind)
-                {
-                    let _ = apply_parent(&parent, dc, active_kind);
-                }
-                if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
-                    abort_batch(validation);
-                    return false;
-                }
-                let _ = validation.try_write(|v| {
-                    v.pre_blur_settled = Some((dc, active_kind, parent.clone()));
-                });
-            }
-        }
-    }
-    let pat_dc = pending_pattern_dirty_count(validation);
-    if mask_faulted_since(validation, start_epoch) {
-        abort_batch(validation);
-        return false;
-    }
-    if let Some(dc) = pat_dc {
-        let next_pat = untrack(|| pattern_copy.get());
-        if mask_faulted_since(validation, start_epoch) {
-            abort_batch(validation);
-            return false;
-        }
-        did_work = true;
-        let _ = sync_pattern_now(next_pat);
-        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
-            abort_batch(validation);
-            return false;
-        }
-        let _ = validation.try_write(|v| v.pre_blur_pattern_settled = Some(dc));
-    }
-    did_work
 }
 
 /// Consumes `pre_blur_pattern_settled` if Wave 1's `pattern_effect` still has the exact

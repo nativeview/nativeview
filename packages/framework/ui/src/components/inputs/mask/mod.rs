@@ -60,6 +60,7 @@ use binding::{BindingKind, MountedBindings};
 #[cfg(feature = "text-input")]
 use dispatch::{
     dispatch_mask_blur, dispatch_mask_submit, run_pattern_effect, run_reconcile_effect,
+    settle_mask_effects,
 };
 #[cfg(feature = "text-input")]
 use guard::{
@@ -68,7 +69,7 @@ use guard::{
 #[cfg(feature = "text-input")]
 use lifecycle::{
     deliver_ready, finish_mask_composition, reconcile_dirty_count, run_replay, settle_before_input,
-    settle_mask_effects, sync_external_value, write_mask,
+    sync_external_value, write_mask,
 };
 #[cfg(feature = "text-input")]
 use pump::schedule_change_flush;

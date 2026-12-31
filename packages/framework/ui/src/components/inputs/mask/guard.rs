@@ -64,6 +64,7 @@ pub fn clear_aborted_batch_fields(v: &mut Validation) {
     v.aborted_undelivered = true;
     v.pre_blur_settled = None;
     v.pre_blur_pattern_settled = None;
+    v.last_reconciled_parent = None;
     v.deferred_terminals.clear();
     v.blur_pending = false;
     v.accepted = false;
@@ -150,13 +151,17 @@ pub fn on_mask_post_mount(validation: StoredValue<Validation>, f: impl FnOnce() 
     }
 }
 
-/// Evaluates `probe` and returns `None` if the mask was disposed or faulted (including
-/// own-boundary or same-batch `fault + clear_errors()`) during the probe.
+/// Evaluates `probe` and returns `None` if the mask was already disposed or faulted, or
+/// became disposed/faulted (including own-boundary or same-batch `fault + clear_errors()`)
+/// during the probe.
 pub fn probe_causal(
     validation: StoredValue<Validation>,
     expected_epoch: u64,
     probe: impl FnOnce() -> bool,
 ) -> Option<bool> {
+    if !validation.is_alive() || mask_faulted_since(validation, expected_epoch) {
+        return None;
+    }
     let val = probe();
     (validation.is_alive() && !mask_faulted_since(validation, expected_epoch)).then_some(val)
 }

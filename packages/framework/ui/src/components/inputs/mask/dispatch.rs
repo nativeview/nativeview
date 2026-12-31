@@ -2,14 +2,16 @@
 //! [`crate::components::inputs::mask::InputMask`] with unified fault-epoch guarding.
 
 use nativeview_primitives::input_mask::MaskPattern;
-use nativeview_reactive::{Callback, CopyProp, StoredValue};
+use nativeview_reactive::{Callback, CopyProp, StoredValue, untrack};
 
 use crate::components::inputs::mask::binding::BindingKind;
 use crate::components::inputs::mask::guard::{
-    abort_batch, enter_mask_operation, mask_faulted_since, probe_causal,
+    abort_batch, enter_mask_operation, mask_fault_epoch, mask_faulted_since, probe_causal,
 };
 use crate::components::inputs::mask::lifecycle::{
-    consume_pre_blur_pattern, reconcile_dirty_count, should_defer_terminal, skip_already_reconciled,
+    consume_pre_blur_pattern, is_unchanged_reconciled_parent, pending_pattern_dirty_count,
+    pending_reconcile_dirty_count, reconcile_dirty_count, should_defer_terminal,
+    skip_already_reconciled,
 };
 use crate::components::inputs::mask::pump::{defer_after_deliver, schedule_deliver};
 use crate::components::inputs::mask::validation::{ParentValue, Validation};
@@ -97,6 +99,74 @@ pub fn dispatch_mask_blur(
     defer_after_deliver(validation, pending, start_epoch, deliver, move || {
         run_blur(blur_epoch)
     });
+}
+
+/// Callback reading the active controlled parent value and binding kind.
+pub type ParentReader<'a> = &'a dyn Fn(bool, bool) -> Option<(Option<ParentValue>, BindingKind)>;
+
+/// Eagerly settles pending `reconcile_effect` / `pattern_effect` work before a same-batch input,
+/// aborting immediately without mutating or recording `pre_blur_*settled` if any derived prop
+/// read or causal probe faults.
+#[allow(clippy::too_many_arguments)]
+pub fn settle_mask_effects(
+    validation: StoredValue<Validation>,
+    pending: StoredValue<bool>,
+    pattern_copy: CopyProp<MaskPattern>,
+    read_parent: Option<ParentReader<'_>>,
+    apply_parent: impl Fn(&Option<ParentValue>, u64, BindingKind) -> bool,
+    sync_pattern_now: impl Fn(MaskPattern) -> bool,
+) -> bool {
+    let start_epoch = mask_fault_epoch(validation);
+    let mut did_work = false;
+    if let Some(read_parent) = read_parent {
+        let dc = pending_reconcile_dirty_count(validation);
+        if mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
+        if let Some(dc) = dc {
+            let read = untrack(|| read_parent(false, false));
+            if mask_faulted_since(validation, start_epoch) {
+                abort_batch(validation);
+                return false;
+            }
+            if let Some((parent, active_kind)) = read {
+                did_work = true;
+                if pending.try_with(|p| *p) == Ok(true)
+                    || !is_unchanged_reconciled_parent(validation, &parent, active_kind)
+                {
+                    let _ = apply_parent(&parent, dc, active_kind);
+                }
+                if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+                    abort_batch(validation);
+                    return false;
+                }
+                let _ = validation.try_write(|v| {
+                    v.pre_blur_settled = Some((dc, active_kind, parent.clone()));
+                });
+            }
+        }
+    }
+    let pat_dc = pending_pattern_dirty_count(validation);
+    if mask_faulted_since(validation, start_epoch) {
+        abort_batch(validation);
+        return false;
+    }
+    if let Some(dc) = pat_dc {
+        let next_pat = untrack(|| pattern_copy.get());
+        if mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
+        did_work = true;
+        let _ = sync_pattern_now(next_pat);
+        if !validation.is_alive() || mask_faulted_since(validation, start_epoch) {
+            abort_batch(validation);
+            return false;
+        }
+        let _ = validation.try_write(|v| v.pre_blur_pattern_settled = Some(dc));
+    }
+    did_work
 }
 
 /// Handles `InputMask`'s `on_submit` event with fault-epoch guarding across causal deferral probes.
