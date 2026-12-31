@@ -227,6 +227,15 @@ pub(super) fn resolve(
         report_zombies(sess, &table, &reachable, &parents, None, &mut BTreeSet::new());
     }
 
+    if !opts.source_map && strip_unused_pin_leaves(&mut table, &reachable) {
+        let (mut r2, mut p2) = reach(sess, &table);
+        wbg_referenced_shims.clear();
+        if !wbg_sections.is_empty() {
+            expand_wbg(&table, &table_keys, wbg_sections, &BTreeSet::new(), &mut r2, &mut p2, &mut wbg_referenced_shims);
+        }
+        reachable = r2;
+    }
+
     // Insert missing unreachable stubs before ICF so in minified builds all identical
     // `function stub(){__rt.u()}` bodies collapse into a single representative.
     let stubs = stub_missing(&table, &reachable);
@@ -515,4 +524,107 @@ pub(super) fn reach_from_stopping_at(
     }
 
     (seen, parents)
+}
+
+/// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl)` calls and
+/// `{ ..., fl: leaves$... }` field slots when no reachable item calls `__rt.from_addr` or
+/// `__rt.lin_from_addr`, eliminating dead `leaves$` tables and preserving ICF.
+fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
+    if reachable.iter().any(|n| {
+        table.get(n).is_some_and(|it| it.js.contains("__rt.from_addr") || it.js.contains("__rt.lin_from_addr"))
+    }) {
+        return false;
+    }
+    let mut changed = false;
+    for name in reachable {
+        let Some(item) = table.get_mut(name) else { continue };
+        let Some(rewritten) = strip_pin_fl_in_js(&item.js) else { continue };
+        let mut live = std::collections::HashSet::new();
+        crate::minify::for_each_ident_kind(&rewritten, |_, ident, kind| {
+            if kind == crate::minify::IdentKind::Code { live.insert(ident.to_owned()); }
+        });
+        item.refs.retain(|r| live.contains(r.as_str()));
+        item.js = rewritten;
+        changed = true;
+    }
+    changed
+}
+
+fn strip_pin_fl_in_js(js: &str) -> Option<String> {
+    if !js.contains("__rt._pin(") && !js.contains("fl:") {
+        return None;
+    }
+    let bytes = js.as_bytes();
+    let mut removals: Vec<(usize, usize)> = Vec::new();
+    crate::minify::for_each_ident_kind(js, |at, ident, kind| {
+        let rest = at + ident.len();
+        if kind == crate::minify::IdentKind::Code
+            && ident == "__rt"
+            && bytes[rest..].starts_with(b"._pin(")
+        {
+            let open = rest + 5;
+            if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
+                && let Some(comma) = fourth_top_level_comma(&js[open + 1..close])
+            {
+                removals.push((open + 1 + comma, close));
+            }
+            return;
+        }
+        if kind == crate::minify::IdentKind::Property && ident == "fl" {
+            let mut comma = at;
+            while comma > 0 && bytes[comma - 1].is_ascii_whitespace() { comma -= 1; }
+            if comma == 0 || bytes[comma - 1] != b',' { return; }
+            let mut val = rest;
+            while val < bytes.len() && bytes[val].is_ascii_whitespace() { val += 1; }
+            if bytes.get(val) != Some(&b':') { return; }
+            val += 1;
+            while val < bytes.len() && bytes[val].is_ascii_whitespace() { val += 1; }
+            if !bytes[val..].starts_with(b"leaves$") { return; }
+            let mut end = val + 7;
+            while end < bytes.len()
+                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'$')
+            {
+                end += 1;
+            }
+            removals.push((comma - 1, end));
+        }
+    });
+    if removals.is_empty() {
+        return None;
+    }
+    removals.sort_unstable_by_key(|&(start, _)| start);
+    let mut out = String::with_capacity(js.len());
+    let mut cursor = 0usize;
+    for (start, end) in removals {
+        if start < cursor { continue; }
+        out.push_str(&js[cursor..start]);
+        cursor = end;
+    }
+    out.push_str(&js[cursor..]);
+    Some(out)
+}
+
+fn fourth_top_level_comma(s: &str) -> Option<usize> {
+    let b = s.as_bytes();
+    let (mut i, mut depth, mut commas) = (0usize, 0usize, 0usize);
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'\'' | b'`' => {
+                let q = b[i];
+                i += 1;
+                while i < b.len() {
+                    if b[i] == b'\\' { i += 2; } else if b[i] == q { i += 1; break; } else { i += 1; }
+                }
+            }
+            b'(' | b'[' | b'{' => { depth += 1; i += 1; }
+            b')' | b']' | b'}' => { depth = depth.saturating_sub(1); i += 1; }
+            b',' if depth == 0 => {
+                commas += 1;
+                if commas == 4 { return Some(i); }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }

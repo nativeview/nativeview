@@ -296,6 +296,7 @@ fn what_pointers_lead_to_is_one_object_or_bytes() {
             fields: crate::ir::testing::layouts(&fields),
             transparent_field: None,
             unsized_tail: None,
+            is_rc_inner: false,
         });
     }
     let mut found = behind(&t, first, second);

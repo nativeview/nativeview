@@ -74,6 +74,8 @@ pub(crate) enum TypeKind {
         transparent_field: Option<usize>,
         /// Index into `fields` when the last field is unsized (`RcInner<[T]>`).
         unsized_tail: Option<usize>,
+        /// True iff this struct is `alloc::rc::RcInner` or `alloc::sync::ArcInner`.
+        is_rc_inner: bool,
     },
     Union {
         fields: Vec<FieldLayout>,

@@ -233,6 +233,7 @@ mod tests {
                 ],
                 transparent_field: None,
                 unsized_tail: None,
+                is_rc_inner: false,
             },
         });
         let bs = classify_program(&types, &[ByteSeed::ByteIntrinsic { ty: pair_ty }]);

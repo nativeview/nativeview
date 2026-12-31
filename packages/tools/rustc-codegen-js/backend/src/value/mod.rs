@@ -64,6 +64,20 @@ pub(crate) fn peel_pattern<'tcx>(mut ty: Ty<'tcx>) -> Ty<'tcx> {
     ty
 }
 
+/// Whether `def` is `alloc::rc::RcInner` or `alloc::sync::ArcInner` (checked by crate + item name,
+/// never by field names, so user structs with `strong`/`weak` fields are never misclassified).
+pub(crate) fn is_rc_inner_adt<'tcx>(tcx: TyCtxt<'tcx>, def: AdtDef<'tcx>) -> bool {
+    def.is_struct()
+        && tcx.crate_name(def.did().krate).as_str() == "alloc"
+        && matches!(tcx.item_name(def.did()).as_str(), "RcInner" | "ArcInner")
+}
+
+/// Whether `ty` (after peeling transparent wrappers and patterns) is `RcInner` or `ArcInner`.
+pub(crate) fn is_rc_inner_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    let ty = peel_pattern(peel_transparent(tcx, ty));
+    matches!(ty.kind(), ty::Adt(def, _) if is_rc_inner_adt(tcx, def))
+}
+
 /// Whether values of `ty` occupy no space, and so are `undefined` in JavaScript.
 pub(crate) fn is_zst<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
     match tcx.layout_of(typing_env().as_query_input(ty)) {

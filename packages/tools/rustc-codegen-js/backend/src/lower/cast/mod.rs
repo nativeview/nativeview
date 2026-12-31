@@ -385,8 +385,20 @@ pub(super) fn convert_ptr_rep(
             } else if from_sz == 1 && to_sz > 1 {
                 (Vec::new(), unscale(cx, val, fp, tp))
             } else if to_sz == 1 && from_sz > 1 && cx.types.get(tp).is_some_and(|i| !i.is_indirect_js) {
-                // An aggregate has no kind, but it has a first byte.
-                (Vec::new(), jsast::rt_call("scale", vec![val, jsast::num(f64::from(from_sz))]))
+                // An aggregate has no kind, but it has a first byte (and leaves for scalar subfields).
+                let mut args = vec![val, jsast::num(f64::from(from_sz))];
+                let to_kind = cx.elem_kind(tp).filter(|k| *k != jsast::string("u8"));
+                let leaves = (!super::place::is_rc_inner_ir(cx, fp))
+                    .then(|| cx.address_layout(fp).1)
+                    .flatten();
+                if to_kind.is_some() || leaves.is_some() {
+                    args.push(jsast::undefined());
+                    args.push(to_kind.unwrap_or_else(jsast::undefined));
+                    if let Some(leaves) = leaves {
+                        args.push(leaves);
+                    }
+                }
+                (Vec::new(), jsast::rt_call("scale", args))
             } else if cx.type_size(to_ty) == 4
                 && fp != tp
             {

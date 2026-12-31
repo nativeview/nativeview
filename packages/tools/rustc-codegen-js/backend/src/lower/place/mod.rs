@@ -16,7 +16,7 @@ mod access;
 mod dual;
 
 pub(in crate::lower) use access::{
-    addr_of_place, read_place, read_through, write_place, write_through,
+    addr_of_place, is_rc_inner_ir, read_place, read_through, write_place, write_through,
 };
 use access::{constant_index_linear_seq, index_js_seq, index_linear_seq};
 pub(in crate::lower) use dual::{
@@ -170,10 +170,14 @@ fn pin_field(
         Expr::Index(b, k) => (*b, *k),
         other => return other,
     };
-    jsast::rt_call(
-        "_pin",
-        vec![base, key, jsast::num(f64::from(off)), jsast::num(f64::from(cx.type_size(parent_ty)))],
-    )
+    let mut args =
+        vec![base, key, jsast::num(f64::from(off)), jsast::num(f64::from(cx.type_size(parent_ty)))];
+    if !is_rc_inner_ir(cx, parent_ty)
+        && let (_, Some(fl)) = cx.address_layout(parent_ty)
+    {
+        args.push(fl);
+    }
+    jsast::rt_call("_pin", args)
 }
 
 fn pin_indexed(
@@ -191,10 +195,14 @@ fn pin_indexed(
     if should_pin
         && let Expr::Index(buf, key) = indexed
     {
-        return jsast::rt_call(
-            "_pin",
-            vec![*buf, *key, jsast::undefined(), jsast::num(f64::from(cx.type_size(elem_ty)))],
-        );
+        let mut args =
+            vec![*buf, *key, jsast::undefined(), jsast::num(f64::from(cx.type_size(elem_ty)))];
+        if !is_rc_inner_ir(cx, elem_ty)
+            && let (_, Some(fl)) = cx.address_layout(elem_ty)
+        {
+            args.push(fl);
+        }
+        return jsast::rt_call("_pin", args);
     }
     indexed
 }

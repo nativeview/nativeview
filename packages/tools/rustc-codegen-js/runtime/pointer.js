@@ -121,13 +121,20 @@ globalThis.__rt._stride = (place) => place.es ?? globalThis.__rt._blocks.get(pla
 // sits in the *other* buffer. Identity finds it: an aggregate is one JavaScript
 // object, and it is in a buffer at most once.
 globalThis.__rt.offset_from = (a, b, size = 1) => {
-  const { _is_byte_slot, _is_view, addr } = globalThis.__rt;
-  if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
-      && !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== globalThis.__rt.U8) {
-    return a.off - b.off;
-  }
-  if (_is_view(a) || _is_view(b) || a?.buf?._origin !== undefined || b?.buf?._origin !== undefined) {
-    return ((addr(a, size) - addr(b, size)) / size) | 0;
+  const { _is_byte_slot, _is_view, _struct_views, addr } = globalThis.__rt;
+  if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
+    const plain = !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== globalThis.__rt.U8
+      && typeof a.off === "number" && typeof b.off === "number"
+      && a.fo === undefined && b.fo === undefined && !_struct_views.has(a.buf);
+    if (plain) return a.off - b.off;
+    const byAddr = typeof a.off === "string" || typeof b.off === "string"
+      || a.fo !== undefined || b.fo !== undefined
+      || _is_view(a) || _is_view(b) || _struct_views.has(a.buf) || _struct_views.has(b.buf)
+      || a.buf?._origin !== undefined || b.buf?._origin !== undefined;
+    if (byAddr) {
+      const step = size > 0 ? size : 1;
+      return Math.trunc((addr(a, step) - addr(b, step)) / step) | 0;
+    }
   }
   const x = globalThis.__rt.lin_addr(a);
   const y = globalThis.__rt.lin_addr(b);
@@ -160,11 +167,34 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
 // equal: `Rc::ptr_eq` on two separate allocations answered true, because
 // `ptr::addr_eq` casts both to `*const ()` and a cast to a zero sized pointee is
 // the reference form of the source.
+// Canonical backing `{ buf, key, at }` for a struct-view field pointer or its matching object field.
+const fieldPlace = (p) => {
+  const { _boxes, _homes, _is_view, _place, _stride, _strided_of, box } = globalThis.__rt;
+  let at = 0;
+  for (let d = 0; d < 16 && p !== null && typeof p === "object"; d++) {
+    if (_is_view(p)) { const pl = _place(p); return { buf: pl.buf, key: pl.key, at: pl.at + at }; }
+    if (p.buf !== undefined && typeof p.off === "number" && p.fo === undefined) {
+      const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? 0;
+      return p.off === 0 || s > 0 ? { buf: p.buf, key: undefined, at: p.off * s + at } : undefined;
+    }
+    const target = p.buf === undefined ? p : (at += p.fo ?? 0, p.buf);
+    const h = _homes.get(target);
+    const owner = _boxes.get(target) ?? (h !== undefined && h.buf?.[h.off] === target ? h : undefined);
+    if (owner === undefined) return p.buf === undefined ? undefined : { buf: box(target).buf, key: undefined, at };
+    p = owner;
+  }
+  return undefined;
+};
+
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
     const { _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
     if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined) return a.off === b.off;
+    if (_struct_views.has(a.buf) || _struct_views.has(b.buf)) {
+      const x = fieldPlace(a), y = fieldPlace(b);
+      if (x !== undefined && y !== undefined) return x.buf === y.buf && x.key === y.key && x.at === y.at;
+    }
     const pa = a.buf === undefined && _struct_views.has(a) ? (_boxes.get(a) ?? a) : a;
     const pb = b.buf === undefined && _struct_views.has(b) ? (_boxes.get(b) ?? b) : b;
     if (_is_view(pa) || _is_view(pb)) {

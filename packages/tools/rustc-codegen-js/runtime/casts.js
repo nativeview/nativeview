@@ -37,6 +37,7 @@ globalThis.__rt.scale = (p, size, kind, to, leaves) => {
   if (typeof p === "number" || rt.lin_addr(p) >= 0) return rt.lin_slot(p, to ?? "u8");
   if (rt._strided_of.get(p.buf)?.unit === 1) return rt._underlying(p);
   const isOwned = typeof p.off !== "string" && !rt._boxed.has(p.buf);
+  if (kind === undefined && leaves === undefined) leaves = rt._blocks.get(p.buf)?.leaves;
   if (size === 1 && !isOwned && leaves?.[0][2] === (to ?? "u8")) return rt.field(p, leaves[0][1]);
   return rt._byte_slot(kind === undefined ? rt._aggregate(p, size, leaves) : rt._storage(p, size, kind), to);
 };

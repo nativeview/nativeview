@@ -291,47 +291,9 @@ pub(in crate::lower) fn addr_of_place(
     (pre, ptr)
 }
 
-/// Whether `ty` is `Cell<usize>` (`{ value: UnsafeCell<usize> }`) or `Atomic<usize>`
-/// (`{ v: UnsafeCell<usize> }`), matching `alloc::rc::RcInner` / `alloc::sync::ArcInner` headers.
-fn is_refcount_cell_ir(cx: &LowerCx<'_>, ty: TypeId, expected_outer_field: &str) -> bool {
-    use crate::ir::types::{Int, ScalarKind};
-    let Some(TypeKind::Struct { fields, transparent_field: Some(0), .. }) =
-        cx.types.get(ty).map(|i| &i.kind)
-    else {
-        return false;
-    };
-    let [outer] = fields.as_slice() else { return false };
-    if outer.name != expected_outer_field {
-        return false;
-    }
-    let Some(TypeKind::Struct { fields: inner_fields, transparent_field: Some(0), .. }) =
-        cx.types.get(outer.ty).map(|i| &i.kind)
-    else {
-        return false;
-    };
-    let [inner] = inner_fields.as_slice() else { return false };
-    inner.name == "value"
-        && matches!(
-            cx.types.get(inner.ty).map(|i| &i.kind),
-            Some(TypeKind::Scalar(ScalarKind::Int(Int { bits: 32, signed: false })))
-        )
-}
-
-fn is_rc_inner_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
+/// Whether `ty` is `alloc::rc::RcInner` or `alloc::sync::ArcInner` (recorded during IR type
+/// extraction from the real `alloc` def path, never guessed from field names).
+pub(in crate::lower) fn is_rc_inner_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
     let ty = super::super::cast::peel_transparent(cx.types, ty);
-    let Some(TypeKind::Struct { fields, .. }) = cx.types.get(ty).map(|i| &i.kind) else {
-        return false;
-    };
-    if fields.len() != 3 {
-        return false;
-    }
-    let find = |name: &str| fields.iter().find(|f| f.name == name);
-    let (Some(strong), Some(weak)) = (find("strong"), find("weak")) else {
-        return false;
-    };
-    if strong.ty != weak.ty {
-        return false;
-    }
-    (find("value").is_some() && is_refcount_cell_ir(cx, strong.ty, "value"))
-        || (find("data").is_some() && is_refcount_cell_ir(cx, strong.ty, "v"))
+    matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Struct { is_rc_inner: true, .. }))
 }

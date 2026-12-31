@@ -108,14 +108,11 @@ pub(crate) fn offset_from<'tcx>(
     if size == Some(0) {
         return jsast::binary(JsBinOp::Sub, lhs, rhs);
     }
-    if size == Some(1) || is_indirect(fx.tcx, pointee) {
-        let mut args = vec![lhs, rhs];
-        if let Some(sz) = size.filter(|&s| s > 1) {
-            args.push(jsast::num(sz as f64));
-        }
-        return jsast::rt_call("offset_from", args);
+    let mut args = vec![lhs, rhs];
+    if let Some(sz) = size.filter(|&s| s > 1) {
+        args.push(jsast::num(sz as f64));
     }
-    jsast::binary(JsBinOp::Sub, slot_off(lhs), slot_off(rhs))
+    jsast::rt_call("offset_from", args)
 }
 
 /// `lhs == rhs` on two pointers of type `pointer_ty`.

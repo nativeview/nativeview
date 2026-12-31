@@ -89,7 +89,7 @@ impl<'tcx> CguCx<'tcx> {
         };
         let leaves = leaves.map(|leaves| {
             let key = jsast::expr_to_string(&leaves);
-            self.hoist("leaves", &key, "leaves of an address".to_owned(), || leaves)
+            self.hoist_always("leaves", &key, "leaves of an address".to_owned(), || leaves)
         });
         (kind, leaves)
     }

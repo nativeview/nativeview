@@ -126,7 +126,8 @@ fn build_type_info<'tcx>(tcx: TyCtxt<'tcx>, table: &mut TypeTable, ty: Ty<'tcx>)
                     value::transparent_field_indexed(tcx, ty).map(|(idx, _)| idx.as_usize());
                 let unsized_tail =
                     value::unsized_tail_indexed(tcx, ty).map(|(idx, _)| idx.as_usize());
-                TypeKind::Struct { fields, transparent_field, unsized_tail }
+                let is_rc_inner = value::is_rc_inner_adt(tcx, def);
+                TypeKind::Struct { fields, transparent_field, unsized_tail, is_rc_inner }
             }
             ty::Adt(def, args) if def.is_union() => {
                 let variant = def.non_enum_variant();

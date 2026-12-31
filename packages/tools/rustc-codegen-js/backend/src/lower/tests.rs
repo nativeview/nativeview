@@ -541,20 +541,15 @@ fn pass7_field_offsets_unscale_leaves_lin_from_addr_fake_rc_and_zst_stride() {
     );
     assert_has(&js_lin, &["__rt.lin_from_addr(a,4)"]);
 
-    // P2-1: user FakeRc { strong: u32, weak: u32, value: () } emits _dangling(1), while real RcInner preserves field_slot
+    // Pass 8 P0-1 & P2-2: explicit `is_rc_inner` flag distinguishes real RcInner/ArcInner from
+    // user FakeRcCell { strong: Cell<usize>, weak: Cell<usize>, value: () } (never field-name guesses).
     let ptr_unit = t.ptr(unit, true);
-    let fake_rc = t.record(8, &[("strong", u32_ty, 0), ("weak", u32_ty, 4), ("value", unit, 8)]);
-    let raw_fake = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 2, ty: unit }]) });
-    let js_fake = lower(&func(ptr_unit, &[("f", fake_rc)], &[], vec![raw_fake]), &t, &ByteSet::default());
-    assert_has(&js_fake, &["__rt._dangling(1)"]);
-    assert!(!js_fake.contains("off:\"value\""), "{js_fake}");
-
     let unsafe_cell = TypeId(201);
     t.table.insert(unsafe_cell, TypeInfo {
         size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false,
         kind: TypeKind::Struct {
             fields: vec![FieldLayout { name: "value".into(), ty: u32_ty, offset: 0 }],
-            transparent_field: Some(0), unsized_tail: None,
+            transparent_field: Some(0), unsized_tail: None, is_rc_inner: false,
         },
     });
     let cell_usize = TypeId(202);
@@ -562,13 +557,48 @@ fn pass7_field_offsets_unscale_leaves_lin_from_addr_fake_rc_and_zst_stride() {
         size: 4, align: 4, is_sized: true, is_zst: false, is_indirect_js: false,
         kind: TypeKind::Struct {
             fields: vec![FieldLayout { name: "value".into(), ty: unsafe_cell, offset: 0 }],
-            transparent_field: Some(0), unsized_tail: None,
+            transparent_field: Some(0), unsized_tail: None, is_rc_inner: false,
         },
     });
-    let real_rc = t.record(8, &[("strong", cell_usize, 0), ("weak", cell_usize, 4), ("value", unit, 8)]);
-    let raw_rc = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 2, ty: unit }]) });
-    let js_rc = lower(&func(ptr_unit, &[("r", real_rc)], &[], vec![raw_rc]), &t, &ByteSet::default());
-    assert_has(&js_rc, &["buf:r", "off:\"value\"", "fo:8"]);
+    let fake_rc_cell = t.record(8, &[("strong", cell_usize, 0), ("weak", cell_usize, 4), ("value", unit, 8)]);
+    let raw_fake = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 2, ty: unit }]) });
+    let js_fake = lower(&func(ptr_unit, &[("f", fake_rc_cell)], &[], vec![raw_fake]), &t, &ByteSet::default());
+    assert_has(&js_fake, &["__rt._dangling(1)"]);
+    assert!(!js_fake.contains("off:\"value\""), "{js_fake}");
+
+    let real_arc = TypeId(204);
+    t.table.insert(real_arc, TypeInfo {
+        size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: true,
+        kind: TypeKind::Struct {
+            fields: vec![
+                FieldLayout { name: "strong".into(), ty: u32_ty, offset: 0 },
+                FieldLayout { name: "weak".into(), ty: u32_ty, offset: 4 },
+                FieldLayout { name: "data".into(), ty: unit, offset: 8 },
+            ],
+            transparent_field: None, unsized_tail: None, is_rc_inner: true,
+        },
+    });
+    let raw_arc = assign(at(0, &[]), IrRvalue::RawPtr { is_mut: false, place: at(1, &[IrPlaceElem::Field { index: 2, ty: unit }]) });
+    let js_arc = lower(&func(ptr_unit, &[("r", real_arc)], &[], vec![raw_arc]), &t, &ByteSet::default());
+    assert_has(&js_arc, &["buf:r", "off:\"data\"", "fo:8"]);
+
+    // Pass 8 P1-2 & P1-6: `_pin` passes parent `fl` and `scale` passes leaves for HasPtr2 -> *const u8
+    let nest = t.record(12, &[("inner", pair, 0), ("z", u32_ty, 8)]);
+    let raw_nested = assign(at(0, &[]), IrRvalue::RawPtr {
+        is_mut: false,
+        place: at(1, &[IrPlaceElem::Field { index: 0, ty: pair }, IrPlaceElem::Field { index: 1, ty: u32_ty }]),
+    });
+    let js_nested = lower(&func(ptr_u32, &[("n", nest)], &[], vec![raw_nested]), &t, &ByteSet::default());
+    assert_has(&js_nested, &["__rt._pin(n,\"inner\",0,12,leaves$"]);
+
+    let has_ptr = t.record(8, &[("x", u32_ty, 0), ("p", ptr_u32, 4)]);
+    let ptr_has_ptr = t.ptr(has_ptr, true);
+    let js_scale = lower(
+        &func(ptr_u8, &[("p", ptr_has_ptr)], &[], vec![cast(IrCastKind::PtrToPtr, (0, ptr_u8), (1, ptr_has_ptr))]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert_has(&js_scale, &["__rt.scale(p,8,void 0,void 0,leaves$"]);
 
     // P2-2: hybrid linear ZST array indexing and pointer Offset use stride 0, not 1
     let a16 = TypeId(203);

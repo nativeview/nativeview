@@ -2,13 +2,16 @@
 // Loaded right after `casts.js` and before `addrs.js`.
 (() => {
   const rt = globalThis.__rt;
-  const leafIds = new WeakMap();
-  let nextLeafId = 0;
-  const idOf = (x) => {
-    if (x === undefined) return "";
-    let id = leafIds.get(x);
-    if (id === undefined) leafIds.set(x, (id = nextLeafId++));
-    return id;
+  const kindKey = (k) => (k === undefined ? "" : typeof k === "string" ? k : JSON.stringify(k));
+  const leafKeys = new WeakMap();
+  const leavesKey = (leaves) => {
+    if (leaves === undefined) return "";
+    let k = leafKeys.get(leaves);
+    if (k === undefined) {
+      k = leaves.map(([s, p, kind, c]) => `${s}:${p.join(".")}:${kindKey(kind)}:${c ?? ""}`).join(";");
+      leafKeys.set(leaves, k);
+    }
+    return k;
   };
 
   const samePath = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
@@ -133,6 +136,19 @@
     return { start: start0, step };
   };
 
+  // Follows heap-block `_retype` mutations when a caller (or `-Copt-level=3` CSE) holds an
+  // `aggregateView` across a fresh-block retype.
+  const liveOf = (of, at) => {
+    if (of.key !== undefined) return { ...of, at };
+    const blk = rt._blocks.get(of.buf);
+    if (blk !== undefined && !blk.fresh && blk.es > 0
+        && (blk.es !== of.size || blk.kind !== of.kind || blk.leaves !== of.leaves)) {
+      const kind = blk.kind ?? (blk.es === 1 && blk.leaves === undefined ? "u8" : undefined);
+      return { ...of, size: blk.es, kind, leaves: blk.leaves, at };
+    }
+    return { ...of, at };
+  };
+
   // Builds a live target-shaped struct, tuple, or array view backed by `of` at `baseAt`.
   const buildNode = (of, baseAt, entries, nodeSize) => {
     if (entries.length === 1 && entries[0][1].length === 0 && entries[0][2] !== "" && entries[0][3] !== undefined) {
@@ -145,11 +161,11 @@
           enumerable: true,
           configurable: true,
           get: () => {
-            const s = rt._typed_slot({ ...of, at: byteAt }, leafKind);
+            const s = rt._typed_slot(liveOf(of, byteAt), leafKind);
             return s.buf[s.off];
           },
           set: (v) => {
-            const s = rt._typed_slot({ ...of, at: byteAt }, leafKind);
+            const s = rt._typed_slot(liveOf(of, byteAt), leafKind);
             s.buf[s.off] = v;
           },
         });
@@ -183,20 +199,22 @@
           enumerable: true,
           configurable: true,
           get: () => {
+            const cur = liveOf(of, byteAt);
             if (leafKind === "") {
-              const f = rt._value_at(of, byteAt);
+              const f = rt._value_at(cur, byteAt);
               return f?.buf?.[f.off];
             }
-            const s = rt._typed_slot({ ...of, at: byteAt }, leafKind);
+            const s = rt._typed_slot(cur, leafKind);
             return s.buf[s.off];
           },
           set: (v) => {
+            const cur = liveOf(of, byteAt);
             if (leafKind === "") {
-              const f = rt._value_at(of, byteAt, true);
+              const f = rt._value_at(cur, byteAt, true);
               if (f !== undefined) f.buf[f.off] = v;
               return;
             }
-            const s = rt._typed_slot({ ...of, at: byteAt }, leafKind);
+            const s = rt._typed_slot(cur, leafKind);
             s.buf[s.off] = v;
           },
         });
@@ -223,19 +241,21 @@
   const aggregateView = (of, size, dstLeaves) => {
     const baseAt = of.at;
     const isSingleOpaque = dstLeaves.length === 1 && dstLeaves[0][1].length === 0 && dstLeaves[0][2] === "";
-    const key = `addrv:${of.key ?? ""}:${baseAt}:${size}:${idOf(of.leaves)}:${idOf(dstLeaves)}`;
+    const key = `addrv:${of.key ?? ""}:${baseAt}:${size}:${of.size}:${kindKey(of.kind)}:${leavesKey(of.leaves)}:${leavesKey(dstLeaves)}`;
     const views = rt._known(of.buf, key, () => {
-      const total = () => (of.key === undefined ? of.buf.length : 1) * of.size;
+      const total = () => (of.key === undefined ? of.buf.length : 1) * liveOf(of, 0).size;
       if (isSingleOpaque) {
         const rel = dstLeaves[0][0];
         const made = rt._indexed(
           () => Math.max(0, Math.floor((total() - baseAt) / size)),
           (i) => {
-            const f = rt._value_at(of, baseAt + i * size + rel);
+            const byteAt = baseAt + i * size + rel;
+            const f = rt._value_at(liveOf(of, byteAt), byteAt);
             return f?.buf?.[f.off];
           },
           (i, v) => {
-            const f = rt._value_at(of, baseAt + i * size + rel, true);
+            const byteAt = baseAt + i * size + rel;
+            const f = rt._value_at(liveOf(of, byteAt), byteAt, true);
             if (f !== undefined) f.buf[f.off] = v;
           },
           [],

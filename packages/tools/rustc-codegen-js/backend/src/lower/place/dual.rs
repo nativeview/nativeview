@@ -128,6 +128,9 @@ pub(super) fn dual_slot_pin_read(cx: &LowerCx<'_>, ptr: Expr, ty: TypeId) -> Exp
     if js_array_len(cx, ty).is_some() {
         return typed_ptr(cx, ptr, ty, false);
     }
+    if super::is_rc_inner_ir(cx, ty) {
+        return dual_slot_read(cx, ptr, ty);
+    }
     let is_num = jsast::method_call(jsast::id("Number"), "isInteger", vec![ptr.clone()]);
     jsast::cond(
         is_num,

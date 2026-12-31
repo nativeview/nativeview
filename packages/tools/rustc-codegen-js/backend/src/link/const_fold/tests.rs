@@ -45,6 +45,7 @@ fn build_witness_types() -> (TypeTable, TypeId, TypeId, TypeId, TypeId, TypeId) 
                 fields: vec![FieldLayout { name: "0".into(), ty: bool_ty, offset: 0 }],
                 transparent_field: Some(0),
                 unsized_tail: None,
+                is_rc_inner: false,
             },
         },
     );
@@ -448,6 +449,7 @@ fn single_bool_field_struct_constructor_is_not_folded_to_raw_bool() {
                 fields: vec![FieldLayout { name: "flag".into(), ty: bool_ty, offset: 0 }],
                 transparent_field: None,
                 unsized_tail: None,
+                is_rc_inner: false,
             },
         },
     );

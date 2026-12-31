@@ -63,7 +63,7 @@ fn insert_unsized_chain(
 ) {
     while let Some(info) = types.get(ty)
         && !info.is_sized
-        && let TypeKind::Struct { fields, transparent_field, unsized_tail } = &info.kind
+        && let TypeKind::Struct { fields, transparent_field, unsized_tail, .. } = &info.kind
         && let Some(tail) = transparent_field.or(*unsized_tail).and_then(|index| fields.get(index))
     {
         if !byte_set.contains(ty) && !out.insert(ty) {
@@ -360,6 +360,7 @@ mod tests {
             fields: crate::ir::testing::layouts(&[("_0", cell, 0)]),
             transparent_field: Some(0),
             unsized_tail: Some(0),
+            is_rc_inner: false,
         });
         let header = t.record(4, &[("id", word, 0), ("tail", wrapper, 4)]);
         let inner = t.record(8, &[("strong", word, 0), ("value", header, 8)]);

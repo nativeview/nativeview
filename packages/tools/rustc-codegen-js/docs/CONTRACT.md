@@ -885,8 +885,9 @@ byte covered by the recorded layout (padding has no value; types with more than 
 described, and unaligned scalar reads go through a recast view). A buffer that grows past its range is
 given a new one. `examples/core-tests/ownership/100_address_ranges.rs`,
 `examples/core-tests/ownership/101_struct_addresses.rs`,
-`examples/core-tests/ownership/103_address_edge_cases.rs`, and
-`examples/core-tests/ownership/104_address_pass7.rs` are the fixtures.
+`examples/core-tests/ownership/103_address_edge_cases.rs`,
+`examples/core-tests/ownership/104_address_pass7.rs`, and
+`examples/core-tests/ownership/105_address_pass8.rs` are the fixtures.
 
 A pointer, slice, subslice, or struct-field pointer to a zero sized place is a dangling pointer of
 that type's alignment (`__rt._dangling`, except genuine `alloc::rc::RcInner` / `alloc::sync::ArcInner`
@@ -917,7 +918,9 @@ unless the integer is nothing but the address (`ptr.addr()` in the standard libr
   a pointer that is an address cannot reach it without undefined behaviour, while the wrapping form
   is exactly what a program is allowed to use on `null()` or a dangling pointer — a slice of a zero
   sized element counts its length that way. An address moves by `count * size` and stays a number;
-- `ptr_offset_from` is `a.off - b.off`, and `byte_offset_from` is `(a.off - b.off) * size`. An
+- `ptr_offset_from` and `byte_offset_from` route through `__rt.offset_from(a, b[, stride])`,
+  fast-pathing numeric buffer offsets (`a.off - b.off`) when neither pointer is a field or view, and
+  falling back to byte-address differences divided by `stride` for struct/tuple fields and views. An
   **aggregate** pointee goes through `__rt.offset_from` instead, because one of the two records may
   not know where it is: a reference to an aggregate is the object, so a raw pointer made from one
   that arrived as a value is a `__rt.box`, a buffer of one. The helper finds that object in the

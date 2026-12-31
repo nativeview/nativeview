@@ -406,7 +406,13 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   block.bytes = new_size;
   buf.length = new_size / block.es;
   globalThis.__rt._grown(buf, new_size);
-  return globalThis.__rt._is_byte_slot(given) ? given : { buf, off: p.off };
+  if (globalThis.__rt._is_byte_slot(given)) {
+    if (given.of.leaves === undefined && block.leaves !== undefined) {
+      return globalThis.__rt._byte_slot({ ...given.of, leaves: block.leaves, at: given.off }, given.to);
+    }
+    return given;
+  }
+  return { buf, off: p.off };
 };
 
 // ---------------------------------------------------------------------------

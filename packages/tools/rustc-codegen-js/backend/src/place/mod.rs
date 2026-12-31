@@ -76,20 +76,6 @@ struct Tail {
     meta: Expr,
 }
 
-/// Whether `ty` is an indirect struct/union/tuple/array that can hold interior fields/elements
-/// whose raw addresses must share their enclosing allocation (excluding enums/closures).
-fn is_pinnable_aggregate<'tcx>(tcx: rustc_middle::ty::TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    if !is_indirect(tcx, ty) {
-        return false;
-    }
-    let peeled = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
-    match peeled.kind() {
-        ty::Adt(def, _) => def.is_struct() || def.is_union(),
-        ty::Tuple(_) | ty::Array(..) => true,
-        _ => false,
-    }
-}
-
 /// The result of walking a place: where it is and what type it has.
 struct Walk<'tcx> {
     place: JsPlace,
@@ -285,27 +271,14 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         field_offset = off.map(|o| (o, ty));
                         let base = self.container(&current, ty, may_be_unwritten);
                         let has_more = step + 1 < projection.len();
-                        let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
-                            && variant.is_none()
-                            && !may_be_unwritten
-                            && is_pinnable_aggregate(self.tcx, field_ty)
-                            && field_ty.is_sized(self.tcx, crate::value::typing_env());
-                        let expr = if should_pin
-                            && let Some(o) = off
-                            && let Some(parent_sz) = ptr::size_of(self.tcx, ty)
-                        {
-                            let key_expr = match key {
-                                FieldKey::Name(name) => jsast::string(name),
-                                FieldKey::Index(i) => jsast::num(i as f64),
-                                FieldKey::Transparent => jsast::undefined(),
-                            };
-                            jsast::rt_call(
-                                "_pin",
-                                vec![base, key_expr, jsast::num(o as f64), jsast::num(parent_sz as f64)],
-                            )
-                        } else {
-                            field_expr(base, key)
-                        };
+                        let expr = self.pin_field_expr(
+                            base,
+                            key,
+                            (ty, field_ty, off),
+                            pin.filter(|_| variant.is_none()),
+                            has_more,
+                            may_be_unwritten,
+                        );
                         current = JsPlace::Var(expr);
                     }
                     ty = field_ty;
@@ -375,31 +348,6 @@ impl<'tcx> FnCx<'_, 'tcx> {
         }
 
         Walk { place: current, ty, identity, field_offset }
-    }
-
-    /// Wraps an indexed indirect aggregate element (`buf[key]`) in `__rt._pin` during ref/raw-ptr walks.
-    fn maybe_pin_elem(
-        &self,
-        indexed: Expr,
-        elem: Ty<'tcx>,
-        pin: Option<bool>,
-        has_more: bool,
-        may_be_unwritten: bool,
-    ) -> Expr {
-        let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
-            && !may_be_unwritten
-            && is_pinnable_aggregate(self.tcx, elem)
-            && elem.is_sized(self.tcx, crate::value::typing_env());
-        if should_pin
-            && let Some(elem_sz) = ptr::size_of(self.tcx, elem)
-            && let Expr::Index(buf, key) = indexed
-        {
-            return jsast::rt_call(
-                "_pin",
-                vec![*buf, *key, jsast::undefined(), jsast::num(elem_sz as f64)],
-            );
-        }
-        indexed
     }
 
     /// The aggregate at `place`, a `ty` of which a part is about to be named. If it `may_be_unwritten`, it

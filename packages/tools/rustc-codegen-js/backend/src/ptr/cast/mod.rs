@@ -363,7 +363,19 @@ pub(super) fn cast_pointer_sized<'tcx>(
     // `self.cast::<u8>().addr() == 0`, so a record built out of `0..buf` would turn the one
     // pointer whose address is knowable into a record naming nothing.
     if to_size == 1 && !is_indirect(tcx, to) {
-        return jsast::rt_call("scale", vec![value, jsast::num(from_size as f64)]);
+        let mut args = vec![value, jsast::num(from_size as f64)];
+        let to_kind = fx.cgu.elem_kind(to).filter(|k| *k != jsast::string("u8"));
+        let leaves = (!crate::value::is_rc_inner_ty(tcx, from))
+            .then(|| fx.cgu.address_layout(from).1)
+            .flatten();
+        if to_kind.is_some() || leaves.is_some() {
+            args.push(jsast::undefined());
+            args.push(to_kind.unwrap_or_else(jsast::undefined));
+            if let Some(leaves) = leaves {
+                args.push(leaves);
+            }
+        }
+        return jsast::rt_call("scale", args);
     }
     // The way back. `__rt.unscale` answers with the element at that byte, with a view of the bytes
     // there if no element of this type starts at it, and for a **fresh heap block**, which this

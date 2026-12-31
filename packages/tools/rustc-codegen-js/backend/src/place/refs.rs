@@ -73,14 +73,23 @@ fn points_to_str<'tcx>(
         .is_some_and(|pointee| matches!(crate::value::peel_pattern(pointee).kind(), ty::Str))
 }
 
-/// Whether `ty` is `alloc::rc::RcInner` or `alloc::sync::ArcInner` (checked by crate + item name,
-/// not field names alone, so user structs with `strong`/`weak` fields are never misclassified).
+/// Whether `ty` is `alloc::rc::RcInner` or `alloc::sync::ArcInner` (SSOT in `crate::value`).
 pub(super) fn is_rc_inner<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    let ty = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
-    let ty::Adt(def, _) = ty.kind() else { return false };
-    def.is_struct()
-        && tcx.crate_name(def.did().krate).as_str() == "alloc"
-        && matches!(tcx.item_name(def.did()).as_str(), "RcInner" | "ArcInner")
+    crate::value::is_rc_inner_ty(tcx, ty)
+}
+
+/// Whether `ty` is an indirect struct/union/tuple/array that can hold interior fields/elements
+/// whose raw addresses must share their enclosing allocation (excluding enums/closures).
+pub(super) fn is_pinnable_aggregate<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
+    if !is_indirect(tcx, ty) {
+        return false;
+    }
+    let peeled = crate::value::peel_pattern(crate::value::peel_transparent(tcx, ty));
+    match peeled.kind() {
+        ty::Adt(def, _) => def.is_struct() || def.is_union(),
+        ty::Tuple(_) | ty::Array(..) => true,
+        _ => false,
+    }
 }
 
 /// The only value ever assigned to `place`, if that is a local.
@@ -164,6 +173,71 @@ impl<'tcx> FnCx<'_, 'tcx> {
             return self.read(&walk.place);
         }
         self.slot_of(walk.place, walk.ty, walk.field_offset, true)
+    }
+
+    /// Wraps a projected indirect aggregate field (`base.name` / `base[i]`) in `__rt._pin` with
+    /// the enclosing container's size and leaves (`fs`/`fl`) so multi-level `container_of` and
+    /// ref-derived interior pointer exposure share the root allocation layout.
+    pub(super) fn pin_field_expr(
+        &self,
+        base: Expr,
+        key: FieldKey,
+        (parent_ty, field_ty, off): (Ty<'tcx>, Ty<'tcx>, Option<u64>),
+        pin: Option<bool>,
+        has_more: bool,
+        may_be_unwritten: bool,
+    ) -> Expr {
+        let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
+            && !may_be_unwritten
+            && is_pinnable_aggregate(self.tcx, field_ty)
+            && field_ty.is_sized(self.tcx, crate::value::typing_env());
+        if should_pin
+            && let Some(o) = off
+            && let Some(parent_sz) = ptr::size_of(self.tcx, parent_ty)
+        {
+            let key_expr = match key {
+                FieldKey::Name(name) => jsast::string(name),
+                FieldKey::Index(i) => jsast::num(i as f64),
+                FieldKey::Transparent => jsast::undefined(),
+            };
+            let mut args =
+                vec![base, key_expr, jsast::num(o as f64), jsast::num(parent_sz as f64)];
+            if !is_rc_inner(self.tcx, parent_ty)
+                && let (_, Some(fl)) = self.cgu.address_layout(parent_ty)
+            {
+                args.push(fl);
+            }
+            return jsast::rt_call("_pin", args);
+        }
+        crate::value::field_expr(base, key)
+    }
+
+    /// Wraps an indexed indirect aggregate element (`buf[key]`) in `__rt._pin` during ref/raw-ptr walks.
+    pub(super) fn maybe_pin_elem(
+        &self,
+        indexed: Expr,
+        elem: Ty<'tcx>,
+        pin: Option<bool>,
+        has_more: bool,
+        may_be_unwritten: bool,
+    ) -> Expr {
+        let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
+            && !may_be_unwritten
+            && is_pinnable_aggregate(self.tcx, elem)
+            && elem.is_sized(self.tcx, crate::value::typing_env());
+        if should_pin
+            && let Some(elem_sz) = ptr::size_of(self.tcx, elem)
+            && let Expr::Index(buf, key) = indexed
+        {
+            let mut args = vec![*buf, *key, jsast::undefined(), jsast::num(elem_sz as f64)];
+            if !is_rc_inner(self.tcx, elem)
+                && let (_, Some(fl)) = self.cgu.address_layout(elem)
+            {
+                args.push(fl);
+            }
+            return jsast::rt_call("_pin", args);
+        }
+        indexed
     }
 
     /// The slot naming a place: the place walk, run backwards.

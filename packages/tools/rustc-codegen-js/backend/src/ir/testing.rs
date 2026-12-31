@@ -98,6 +98,7 @@ impl Types {
             fields: layouts(fields),
             transparent_field: None,
             unsized_tail,
+            is_rc_inner: false,
         })
     }
 
@@ -113,6 +114,7 @@ impl Types {
             fields: layouts(&[("_0", inner, 0)]),
             transparent_field: Some(0),
             unsized_tail: None,
+            is_rc_inner: false,
         });
     }
 
