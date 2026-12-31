@@ -84,9 +84,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         float px = x * density, py = y * density;
         for (int i = accessories.count() - 1; i >= 0; i--) {
             View root = accessories.root(i);
-            if (root == null) continue;
-            out.nodeId = controlAt(root, px, py);
-            if (out.nodeId != 0) return;
+            if (root != null && (out.nodeId = controlAt(root, px, py)) != 0) return;
         }
         out.row = rowAt(px, py);
     }
@@ -125,9 +123,7 @@ final class MenuScrub implements PointerScrub.Menu, View.OnTouchListener {
         return row != 0 && popup != null && w < popup.lists.size() ? popup.lists.get(w) : null;
     }
 
-    private static View rowView(ListView list, int position) {
-        return list.getChildAt(position - list.getFirstVisiblePosition());
-    }
+    private static View rowView(ListView list, int position) { return list.getChildAt(position - list.getFirstVisiblePosition()); }
 
     private static int positionOf(int row) { return (row & ((1 << ROW_BITS) - 1)) - 1; }
 

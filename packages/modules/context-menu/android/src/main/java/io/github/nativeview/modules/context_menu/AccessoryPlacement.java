@@ -11,9 +11,7 @@ import java.util.*;
  * same {@code (location, edge)}, and clamps inside viewport bounds.
  */
 public final class AccessoryPlacement {
-    public static final float STACK_GAP_DP = 8.0f;
-    public static final float FALLBACK_WIDTH_DP = 120.0f;
-    public static final float FALLBACK_HEIGHT_DP = 36.0f;
+    public static final float STACK_GAP_DP = 8.0f, FALLBACK_WIDTH_DP = 120.0f, FALLBACK_HEIGHT_DP = 36.0f;
 
     private AccessoryPlacement() {}
 

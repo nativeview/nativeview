@@ -38,6 +38,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         int pendingCount, lastRelX, lastRelY, initX, initY, sentX, sentY, sentWidth, ownerRowH, lastH, lastRowIdx = -1, recheck;
         Object ownerKey;
         Boolean flipAbove;
+        ViewTreeObserver.OnPreDrawListener preDraw;
 
         Track(WindowManager.LayoutParams lp) {
             initX = sentX = lp.x;
@@ -77,36 +78,43 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         dropTrack(listForWindow(view));
     }
 
-    @Override public boolean onPreDraw() {
+    @Override public boolean onPreDraw() { return onWindowPreDraw(null); }
+
+    private boolean onWindowPreDraw(View sender) {
         if (probe.x == Integer.MIN_VALUE) return true;
+        boolean isRoot = sender == rootList;
         Track rt = rootList != null ? tracks.get(rootList) : null;
-        if (probe.pollHostMove(anchor, rootList, rt, tmpLoc, rowLoc)) {
+        if (probe.pollHostMove(anchor, rootList, rt, tmpLoc, rowLoc, isRoot)) {
+            if (rt != null && rt.recheck >= 4) rt.recheck = 5;
             fixes = 0;
             reconcile(null);
-            return true;
-        }
-        int parentShift = 0;
-        for (int i = 0; i < lists.size(); i++) {
-            ListView list = lists.get(i);
-            if (isExiting(list)) continue;
-            WindowManager.LayoutParams lp = params(list);
-            View window = list.getRootView();
-            window.getLocationOnScreen(tmpLoc);
-            if (list == rootList) probe.recordRoot(tmpLoc);
-            Track t = tracks.get(list);
-            int rx = tmpLoc[0] - probe.x, ry = tmpLoc[1] - probe.y;
-            boolean atTarget = rx == lp.x && ry == lp.y;
-            settlePending(t, rx, ry, list == rootList && probe.isAnchorless());
-            int rc = t == rt && t != null ? t.recheck : 0;
-            if (rc > 0 && atTarget) t.recheck = rc = 0;
-            boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut() && !isExiting(lists.get(i - 1)) && !frame.isEmpty() && alignedY(i, window, tmpLoc, parentShift, false) != lp.y;
-            if (rc == 1 || (rc == 0 && (t == null || t.pendingCount == 0) && !atTarget && fixes < 8) || childDrift) {
-                reconcile(null);
-                break;
+        } else {
+            int parentShift = 0;
+            for (int i = 0; i < lists.size(); i++) {
+                ListView list = lists.get(i);
+                if (isExiting(list)) continue;
+                WindowManager.LayoutParams lp = params(list);
+                View window = list.getRootView();
+                window.getLocationOnScreen(tmpLoc);
+                if (list == rootList) probe.recordRoot(tmpLoc);
+                Track t = tracks.get(list);
+                int rx = tmpLoc[0] - probe.x, ry = tmpLoc[1] - probe.y;
+                boolean atTarget = rx == lp.x && ry == lp.y;
+                settlePending(t, rx, ry, list == rootList && probe.isAnchorless());
+                int rc = t == rt && t != null ? t.recheck : 0;
+                if (rc > 0 && atTarget) t.recheck = rc = 0;
+                boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut() && !isExiting(lists.get(i - 1)) && !frame.isEmpty() && alignedY(i, window, tmpLoc, parentShift, false) != lp.y;
+                if (rc == 1 || (rc == 0 && (t == null || t.pendingCount == 0) && !atTarget && fixes < 8) || childDrift) {
+                    reconcile(null);
+                    break;
+                }
+                parentShift = (probe.y + lp.y) - tmpLoc[1];
             }
-            parentShift = (probe.y + lp.y) - tmpLoc[1];
         }
-        if (rt != null && (rt.recheck == 2 || rt.recheck == 3)) rt.recheck++;
+        if (isRoot) {
+            probe.tickGrav();
+            if (rt != null && (rt.recheck == 2 || rt.recheck == 3)) rt.recheck++;
+        }
         return true;
     }
 
@@ -174,10 +182,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     }
 
     @Override public void onViewAttachedToWindow(View view) {
+        ListView list = (ListView) view;
         measured = null;
-        lists.add((ListView) view);
-        view.getViewTreeObserver().addOnGlobalLayoutListener(this);
-        view.getRootView().getViewTreeObserver().addOnPreDrawListener(this);
+        lists.add(list);
+        list.getViewTreeObserver().addOnGlobalLayoutListener(this);
+        Track t = tracks.get(list);
+        list.getRootView().getViewTreeObserver().addOnPreDrawListener(t != null ? (t.preDraw = () -> onWindowPreDraw(list)) : this);
     }
 
     @Override public void onViewDetachedFromWindow(View view) {
@@ -406,7 +416,9 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     private void dropTrack(ListView list) {
         if (list != null) {
             lists.remove(list);
-            tracks.remove(list);
+            Track t = tracks.remove(list);
+            ViewTreeObserver vto = t != null && t.preDraw != null ? list.getRootView().getViewTreeObserver() : null;
+            if (vto != null && vto.isAlive()) vto.removeOnPreDrawListener(t.preDraw);
             if (list == rootList) rootList = null;
         }
         if (!hasLiveTrack()) resetSessionOrigin();

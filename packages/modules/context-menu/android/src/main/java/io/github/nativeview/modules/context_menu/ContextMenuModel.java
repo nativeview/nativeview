@@ -40,8 +40,7 @@ public final class ContextMenuModel {
     public static final int ICON_RENDERING_HIERARCHICAL = CONTEXT_MENU_ICON_RENDERING_HIERARCHICAL;
     public static final int ICON_RENDERING_MULTICOLOR = CONTEXT_MENU_ICON_RENDERING_MULTICOLOR;
 
-    public static final int ACCESSORY_LOCATION_PREVIEW = CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW;
-    public static final int ACCESSORY_LOCATION_MENU = CONTEXT_MENU_ACCESSORY_LOCATION_MENU;
+    public static final int ACCESSORY_LOCATION_PREVIEW = CONTEXT_MENU_ACCESSORY_LOCATION_PREVIEW, ACCESSORY_LOCATION_MENU = CONTEXT_MENU_ACCESSORY_LOCATION_MENU;
     public static final int ACCESSORY_EDGE_TOP = CONTEXT_MENU_ACCESSORY_EDGE_TOP;
     public static final int ACCESSORY_EDGE_BOTTOM = CONTEXT_MENU_ACCESSORY_EDGE_BOTTOM;
     public static final int ACCESSORY_EDGE_LEADING = CONTEXT_MENU_ACCESSORY_EDGE_LEADING;
@@ -73,14 +72,10 @@ public final class ContextMenuModel {
     public static final int SUB_OPT_SINGLE_SELECTION = 1 << 2;
     public static final int SUB_OPT_ALL = 0b111;
 
-    public static final int STATE_OFF = CONTEXT_MENU_ITEM_STATE_OFF;
-    public static final int STATE_ON = CONTEXT_MENU_ITEM_STATE_ON;
-    public static final int STATE_MIXED = CONTEXT_MENU_ITEM_STATE_MIXED;
+    public static final int STATE_OFF = CONTEXT_MENU_ITEM_STATE_OFF, STATE_ON = CONTEXT_MENU_ITEM_STATE_ON, STATE_MIXED = CONTEXT_MENU_ITEM_STATE_MIXED;
 
-    public static final int PREVIEW_COMMIT_DISMISS = CONTEXT_MENU_PREVIEW_COMMIT_DISMISS;
-    public static final int PREVIEW_COMMIT_POP = CONTEXT_MENU_PREVIEW_COMMIT_POP;
-    public static final int PREVIEW_SIZE_INHERIT = CONTEXT_MENU_PREVIEW_SIZE_INHERIT;
-    public static final int PREVIEW_SIZE_STRETCH = CONTEXT_MENU_PREVIEW_SIZE_STRETCH;
+    public static final int PREVIEW_COMMIT_DISMISS = CONTEXT_MENU_PREVIEW_COMMIT_DISMISS, PREVIEW_COMMIT_POP = CONTEXT_MENU_PREVIEW_COMMIT_POP;
+    public static final int PREVIEW_SIZE_INHERIT = CONTEXT_MENU_PREVIEW_SIZE_INHERIT, PREVIEW_SIZE_STRETCH = CONTEXT_MENU_PREVIEW_SIZE_STRETCH;
 
     public static final class MenuItem {
         public final int kind, id, flags, state, preferredElementSize, iconRendering;
@@ -96,9 +91,7 @@ public final class ContextMenuModel {
             this.icon = icon; this.children = children;
         }
 
-        public boolean isDestructive() {
-            return (flags & (kind == KIND_ACTION ? ATTR_DESTRUCTIVE : SUB_OPT_DESTRUCTIVE)) != 0;
-        }
+        public boolean isDestructive() { return (flags & (kind == KIND_ACTION ? ATTR_DESTRUCTIVE : SUB_OPT_DESTRUCTIVE)) != 0; }
         public boolean isDisabled() { return kind == KIND_ACTION && (flags & ATTR_DISABLED) != 0; }
         public boolean isHidden() { return kind == KIND_ACTION && (flags & ATTR_HIDDEN) != 0; }
         public boolean keepsMenuPresented() { return kind == KIND_ACTION && (flags & ATTR_KEEPS_PRESENTED) != 0; }
@@ -176,9 +169,7 @@ public final class ContextMenuModel {
     public String label() { return label; }
     public int dismissRevision() { return dismissRevision; }
 
-    public static int destructiveRgba(boolean dark) {
-        return (int) (dark ? CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA : CONTEXT_MENU_DESTRUCTIVE_RGBA);
-    }
+    public static int destructiveRgba(boolean dark) { return (int) (dark ? CONTEXT_MENU_DARK_DESTRUCTIVE_RGBA : CONTEXT_MENU_DESTRUCTIVE_RGBA); }
 
     public static ContextMenuModel decode(SceneReader scene, TableReader table, int nodeIndex) {
         int row = scene.rowOf(table, nodeIndex);

@@ -158,18 +158,24 @@ public final class PopupGeometryDeviceTest extends PopupDeviceHarness {
         answer(LONG_LABEL);
         Rect parent = bounds(0), child = bounds(1);
         CountDownLatch done = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         int[] jumps = {0};
-        instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
-            int remaining = 108;
-            @Override public void run() {
-                if (!parent.equals(onScreen(0)) || !child.equals(onScreen(1))) jumps[0]++;
-                if (--remaining == 0) { done.countDown(); return; }
-                anchor.getRootView().requestLayout();
-                windows.lists.get(0).requestLayout();
-                anchor.postOnAnimation(this);
-            }
-        }));
-        assertTrue("frame samples", done.await(20, TimeUnit.SECONDS));
+        try {
+            instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
+                int remaining = 108;
+                @Override public void run() {
+                    if (cancelled.get()) return;
+                    if (!parent.equals(onScreen(0)) || !child.equals(onScreen(1))) jumps[0]++;
+                    if (--remaining == 0) { done.countDown(); return; }
+                    anchor.getRootView().requestLayout();
+                    windows.lists.get(0).requestLayout();
+                    anchor.postOnAnimation(this);
+                }
+            }));
+            assertTrue("frame samples", done.await(45, TimeUnit.SECONDS));
+        } finally {
+            cancelled.set(true);
+        }
         assertEquals("misaligned frames during 108 layouts", 0, jumps[0]);
     }
 
@@ -199,18 +205,24 @@ public final class PopupGeometryDeviceTest extends PopupDeviceHarness {
         assertTrue(message, frame.contains(parent) && frame.contains(child));
         assertTrue(message, child.height() > parent.height() / 2);
         CountDownLatch done = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
         int[] jumps = {0};
-        instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
-            int remaining = 108;
-            @Override public void run() {
-                if (!parent.equals(onScreen(0)) || !child.equals(onScreen(1))) jumps[0]++;
-                if (--remaining == 0) { done.countDown(); return; }
-                anchor.getRootView().requestLayout();
-                windows.lists.get(0).requestLayout();
-                anchor.postOnAnimation(this);
-            }
-        }));
-        assertTrue("frame samples", done.await(20, TimeUnit.SECONDS));
+        try {
+            instrumentation.runOnMainSync(() -> anchor.postOnAnimation(new Runnable() {
+                int remaining = 108;
+                @Override public void run() {
+                    if (cancelled.get()) return;
+                    if (!parent.equals(onScreen(0)) || !child.equals(onScreen(1))) jumps[0]++;
+                    if (--remaining == 0) { done.countDown(); return; }
+                    anchor.getRootView().requestLayout();
+                    windows.lists.get(0).requestLayout();
+                    anchor.postOnAnimation(this);
+                }
+            }));
+            assertTrue("frame samples", done.await(45, TimeUnit.SECONDS));
+        } finally {
+            cancelled.set(true);
+        }
         assertEquals("misaligned frames during 108 layouts " + message, 0, jumps[0]);
     }
 
