@@ -226,6 +226,13 @@ impl TxCore<'_> {
         self.store
     }
 
+    /// Whether `prop` of `id` was written since the last [`Transaction::commit_into`], so that nobody who reads the
+    /// [`ChangeSet`](crate::ChangeSet)s has seen it yet. In a row that is new, everything counts as written.
+    pub fn is_uncommitted<T: NvTable, V: ScalarField>(&self, id: NodeId, prop: Prop<T, V>) -> bool {
+        let column = self.store.columns[T::slot().0 as usize].as_ref().filter(|_| self.store.has::<T>(id));
+        column.is_some_and(|column| column.masks[column.row_of(id.node_index())] & prop.word_mask() != 0)
+    }
+
     /// Allocates a node (detached, no tables).
     pub fn create(&mut self) -> NodeId {
         let index = self.alloc_slot();

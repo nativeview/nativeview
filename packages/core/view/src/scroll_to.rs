@@ -7,10 +7,11 @@ use nativeview_tables::tables::Scroll;
 use smallvec::SmallVec;
 
 /// Scrolls the container `node` to an offset with the next commit, as far as its content goes. An axis that is `None` stays
-/// where it is.
+/// where it is, or goes where another part of the app has asked for before the same commit.
 ///
-/// Whoever asks knows already, so no host tells `on_scroll` of it. What a view keeps about a container follows: the place that
-/// it comes back to, [`MountCx::last_scroll_offset`](crate::MountCx::last_scroll_offset) and
+/// Whoever asks knows already, so a host only tells `on_scroll` of it if the container could not go there: then it says where
+/// it is instead. What a view keeps about a container follows: the place that it comes back to,
+/// [`MountCx::last_scroll_offset`](crate::MountCx::last_scroll_offset) and
 /// [`use_scroll_around`](crate::use_scroll_around).
 pub fn scroll_to(tx: &mut Transaction<'_>, node: NodeId, x: Option<f32>, y: Option<f32>) {
     let _seq = request(tx, node, x, y);
@@ -24,14 +25,30 @@ pub(crate) fn scroll_to_and_wait(tx: &mut Transaction<'_>, node: NodeId, (x, y):
     }
 }
 
+/// Brings a container back to where people left it. What the app asks for before the same commit counts more, for each axis.
+pub(crate) fn scroll_back_to(tx: &mut Transaction<'_>, node: NodeId, (x, y): (f32, f32)) {
+    let Some(asked) = uncommitted_request(tx, node) else { return scroll_to_and_wait(tx, node, (x, y)) };
+    let [x, y] = [(asked.0, x), (asked.1, y)].map(|(asked, left)| asked.or((left != 0.0).then_some(left)));
+    tx.edit::<Scroll>(node).requested_scroll_x(x).requested_scroll_y(y);
+}
+
+/// What a container is asked for that no commit has shown to a host yet.
+fn uncommitted_request(tx: &Transaction<'_>, node: NodeId) -> Option<(Option<f32>, Option<f32>)> {
+    let row = tx.store().try_row::<Scroll>(node).filter(|row| row.requested_scroll_seq() != 0)?;
+    let is_uncommitted = tx.is_uncommitted(node, Scroll::REQUESTED_SCROLL_SEQ);
+    is_uncommitted.then(|| (row.requested_scroll_x(), row.requested_scroll_y()))
+}
+
 /// The number of the request, or `None` if there is no place in it.
 fn request(tx: &mut Transaction<'_>, node: NodeId, x: Option<f32>, y: Option<f32>) -> Option<u32> {
     let [x, y] = [x, y].map(|at| at.filter(|at| at.is_finite()));
     x.or(y)?;
-    // Several parts of an app can scroll the same container, and a host only follows a number that it has not seen.
+    // Several parts of an app can scroll the same container. A host only follows a number that it has not seen, and it only
+    // sees the last request of a commit, which has to say what the ones before it asked for.
+    let before = uncommitted_request(tx, node).unwrap_or_default();
     let last = tx.store().try_row::<Scroll>(node).map_or(0, |row| row.requested_scroll_seq());
     let seq = last.wrapping_add(1).max(1);
-    tx.edit::<Scroll>(node).requested_scroll_x(x).requested_scroll_y(y).requested_scroll_seq(seq);
+    tx.edit::<Scroll>(node).requested_scroll_x(x.or(before.0)).requested_scroll_y(y.or(before.1)).requested_scroll_seq(seq);
     Some(seq)
 }
 

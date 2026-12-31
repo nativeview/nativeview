@@ -87,7 +87,7 @@ pub struct ScrollOffsets {
     pub(crate) step_snapped_scratch: Vec<NodeId>,
     /// Requests the content is still too small for (`Scroll::requested_scroll_held_seq`).
     pub(super) held: Vec<HeldRequest>,
-    /// Containers that a commit moved to a place that nobody asked for just then. Whoever listens to them has not heard of
+    /// Containers that a commit left at a place that nobody asked for just then. Whoever listens to them has not heard of
     /// it yet.
     pub(super) untold: Vec<NodeId>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
@@ -166,7 +166,7 @@ impl ScrollOffsets {
         }
     }
 
-    /// Notes that a commit has moved `id`, and that whoever listens to it does not know.
+    /// Notes that a commit has left `id` at a place that whoever listens to it does not know.
     pub(crate) fn tell(&mut self, id: NodeId) {
         push_unique_node(&mut self.untold, id);
     }
@@ -258,6 +258,8 @@ pub(super) struct ScrollReconcileEntry {
     pub(super) explicit_seek: bool,
     /// Whoever asked for this place just now knows that it is there.
     pub(super) is_where_asked: bool,
+    /// The container cannot go where it was asked to just now, and waits for nothing. Whoever asked does not know that.
+    pub(super) is_refused: bool,
     /// The request was not reached and is kept.
     pub(super) held: bool,
     pub(super) changed: bool,

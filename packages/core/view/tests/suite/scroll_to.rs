@@ -4,9 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::{EventBatchBuf, FrameId, ScrollEventInput, SurfaceId, TimestampUs};
+use nativeview_backend_headless::HeadlessBackend;
+use nativeview_engine::{StoreBackend, Viewport};
 use nativeview_reactive::{LocalSignal, ReadSignal, ScopeActivity, ScopeId, Signal, current_scope_id, provide_context, set_scope_activity};
 use nativeview_store::NodeId;
-use nativeview_tables::TestIdExt;
+use nativeview_style::TypedStyle;
+use nativeview_tables::{LayoutDirection, TestIdExt};
 use nativeview_tables::tables::{Scroll, ScrollAxes};
 use nativeview_view::prelude::*;
 use nativeview_view::{ScrollMemory, ScrollPosition, ScrollProps, scroll_to, table_effect, use_scroll_around};
@@ -18,7 +21,8 @@ struct Page {
     surface: ReactiveSurface,
     memory: ScrollMemory,
     node: NodeId,
-    asked: LocalSignal<(Offset, u32)>,
+    /// What the app asks for, one part of it after the other, and how often it did.
+    asked: LocalSignal<([Offset; 2], u32)>,
     around: ReadSignal<Option<(f32, f32)>>,
     scope: ScopeId,
     heard: Rc<Cell<u32>>,
@@ -32,11 +36,16 @@ impl Page {
 
     /// `state` is what an earlier page has left.
     fn from(state: Option<&[u8]>) -> Self {
+        Self::start(state, [(None, None); 2])
+    }
+
+    /// `first` is what the app asks for while it is built.
+    fn start(state: Option<&[u8]>, first: [Offset; 2]) -> Self {
         let (memory, made, heard) = (ScrollMemory::new(), Rc::new(RefCell::new(None)), Rc::new(Cell::new(0)));
         let (context, slot, count) = (memory.clone(), Rc::clone(&made), Rc::clone(&heard));
         let view = move || {
             provide_context(context);
-            let asked = LocalSignal::new(((None, None), 0));
+            let asked = LocalSignal::new((first, u32::from(first != [(None, None); 2])));
             let node = use_node_ref();
             let around = use_scroll_around(move || node.get());
             slot.replace(Some((asked, around, current_scope_id())));
@@ -44,9 +53,9 @@ impl Page {
             Node::new()
                 .test_id("page")
                 .with(ScrollProps::new().axes(ScrollAxes::Both))
-                .with(table_effect(move || asked.get(), |tx, node, &((x, y), times): &(Offset, u32)| {
+                .with(table_effect(move || asked.get(), |tx, node, &(parts, times): &([Offset; 2], u32)| {
                     if times != 0 {
-                        scroll_to(tx, node, x, y);
+                        parts.into_iter().for_each(|(x, y)| scroll_to(tx, node, x, y));
                     }
                 }))
                 .on_scroll(move |_| count.set(count.get() + 1))
@@ -70,8 +79,13 @@ impl Page {
 
     /// The app scrolls it.
     fn ask(&mut self, x: Option<f32>, y: Option<f32>) {
+        self.ask_both((x, y), (None, None));
+    }
+
+    /// Two parts of the app scroll it at once.
+    fn ask_both(&mut self, first: Offset, second: Offset) {
         let asked = self.asked;
-        self.act(|| asked.with_mut(|(offset, times)| (*offset, *times) = ((x, y), *times + 1)));
+        self.act(|| asked.with_mut(|(parts, times)| (*parts, *times) = ([first, second], *times + 1)));
     }
 
     /// People scroll it. If that `is_held`, it still waits for content.
@@ -163,6 +177,63 @@ fn every_request_counts() {
     assert_eq!(page.row().1, 3, "people can have scrolled it meanwhile");
 }
 
+/// A host only sees the last request of a commit. It has to say all that was asked for since the one before.
+#[test]
+fn what_two_parts_of_an_app_ask_for_at_once_is_one_request() {
+    let [left, down]: [Offset; 2] = [(Some(7.0), None), (None, Some(40.0))];
+    for (first, second, request, place) in [
+        (left, down, (Some(7.0), Some(40.0)), (7.0, 40.0)),
+        (down, left, (Some(7.0), Some(40.0)), (7.0, 40.0)),
+        (down, (None, Some(60.0)), (None, Some(60.0)), (18.0, 60.0)),
+        ((Some(7.0), Some(40.0)), (None, Some(60.0)), (Some(7.0), Some(60.0)), (7.0, 60.0)),
+        (left, (None, Some(f32::NAN)), left, (7.0, 500.0)),
+    ] {
+        let mut page = Page::new();
+        page.tell(18.0, 500.0, false);
+        page.ask_both(first, second);
+        assert_eq!((page.row().0, page.place()), (request, place), "{first:?} {second:?}");
+        // The next commit asks for nothing that this one did.
+        page.tell(18.0, 500.0, false);
+        page.ask(None, Some(3.0));
+        assert_eq!((page.row().0, page.place()), ((None, Some(3.0)), (18.0, 3.0)), "{first:?} {second:?}");
+    }
+}
+
+/// A page comes back, and the app scrolls it along one axis before any host has seen where to. It still comes back along the
+/// other one.
+#[test]
+fn a_request_in_the_first_commit_keeps_the_other_axis() {
+    let mut page = Page::new();
+    page.tell(18.0, 500.0, false);
+    let state = page.surface.dump_persisted_state();
+    let page = Page::start(Some(&state), [(None, Some(40.0)), (None, None)]);
+    let (offset, _, is_held) = page.row();
+    assert_eq!((offset, is_held), ((Some(18.0), Some(40.0)), false));
+}
+
+/// The same for a page that was hidden, whatever the app does first.
+#[test]
+fn a_request_to_a_page_that_is_shown_again_keeps_the_other_axis() {
+    for asks_first in [false, true] {
+        let mut page = Page::new();
+        page.tell(18.0, 500.0, false);
+        let (scope, asked) = (page.scope, page.asked);
+        page.act(|| set_scope_activity(scope, ScopeActivity::Suspended));
+        page.act(|| {
+            let ask = || asked.set(([(None, Some(40.0)), (None, None)], 1));
+            if asks_first {
+                ask();
+            }
+            set_scope_activity(scope, ScopeActivity::Active);
+            if !asks_first {
+                ask();
+            }
+        });
+        let (offset, _, is_held) = page.row();
+        assert_eq!((offset, is_held, page.place()), ((Some(18.0), Some(40.0)), false, (18.0, 40.0)), "asks first: {asks_first}");
+    }
+}
+
 /// It waits for the content of the place that it goes back to. Then the app asks for another place.
 #[test]
 fn a_request_takes_the_place_of_what_a_page_waits_for() {
@@ -222,4 +293,54 @@ fn a_change_of_something_else_moves_nothing() {
     surface.in_root_scope(|| is_across.get().expect("a page").set(true));
     let _ = surface.reconcile(FrameId(2));
     assert_eq!(memory.capture()[0].y, 300.0);
+}
+
+/// There is less to scroll than the app thinks. The container says where it is, and what remembers its place knows it.
+#[test]
+fn a_place_that_is_not_there_is_not_remembered() {
+    for (is_from_the_right, asked, is_at) in [
+        (false, (None, Some(9_000.0)), (0.0, 800.0)),
+        (false, (Some(9_000.0), Some(20.0)), (300.0, 20.0)),
+        (false, (Some(-40.0), None), (0.0, 0.0)),
+        (true, (Some(-9_000.0), None), (-300.0, 0.0)),
+        (true, (Some(40.0), Some(20.0)), (0.0, 20.0)),
+    ] {
+        let memory = ScrollMemory::new();
+        let (context, slot, heard) = (memory.clone(), Rc::new(Cell::new(None)), Rc::new(RefCell::new(Vec::new())));
+        let (made, log) = (Rc::clone(&slot), Rc::clone(&heard));
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            provide_context(context);
+            let times = LocalSignal::new(0);
+            made.set(Some(times));
+            let log = Rc::clone(&log);
+            let direction = if is_from_the_right { LayoutDirection::Rtl } else { LayoutDirection::Ltr };
+            Node::new()
+                .style(TypedStyle::col().width_px(200.0).height_px(200.0).direction(direction))
+                .with(ScrollProps::new().axes(ScrollAxes::Both))
+                .with(table_effect(move || times.get(), move |tx, node, &times: &u32| {
+                    if times != 0 {
+                        scroll_to(tx, node, asked.0, asked.1);
+                    }
+                }))
+                .on_scroll(move |cx| log.borrow_mut().push((cx.event().x(), cx.event().y())))
+                .child(Node::new().style(TypedStyle::row().width_px(500.0).height_px(1_000.0).flex_shrink(0.0)))
+        });
+        let mut host = HeadlessBackend::new();
+        host.set_viewport(SurfaceId::ROOT, Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 });
+        let mut show = |surface: &mut ReactiveSurface, frame: u64| {
+            surface.commit_to(FrameId(frame), &mut host).expect("a commit");
+            let mut events = EventBatchBuf::new();
+            host.drain_events(&mut events);
+            surface.dispatch_events(events.as_validated());
+        };
+        show(&mut surface, 1);
+        // It is there already the second time, and still not where the app wants it.
+        for times in 1..=2 {
+            heard.borrow_mut().clear();
+            surface.run_in_runtime(|| slot.get().expect("a page").set(times));
+            show(&mut surface, 1 + u64::from(times));
+            let ScrollPosition { x, y, .. } = memory.capture()[0];
+            assert_eq!(((x, y), heard.take()), (is_at, vec![is_at]), "{is_from_the_right} {asked:?}, time {times}");
+        }
+    }
 }

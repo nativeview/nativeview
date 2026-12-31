@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{ScrollEvent, ScrollEventInput};
+use nativeview_abi::{ScrollEvent, ScrollEventInput, SurfaceId, TimestampUs};
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
 use nativeview_tables::tables::Scroll;
 use wasm_bindgen::closure::Closure;
@@ -72,9 +72,24 @@ pub(crate) struct ScrollMetrics {
 
 impl ScrollMetrics {
     pub(crate) fn of(el: &web_sys::Element) -> Self {
-        let (x, y) = read_scroll_xy_f64(el);
+        Self::at(el, read_scroll_xy_f64(el))
+    }
+
+    /// `el` is at `(x, y)`.
+    pub(crate) fn at(el: &web_sys::Element, (x, y): (f64, f64)) -> Self {
         let (width, height) = (el.scroll_width(), el.scroll_height());
         Self { x: x as f32, y: y as f32, content_width: width as f32, content_height: height as f32 }
+    }
+
+    /// Whether the container is shown. If it is not, everything about it reads as 0, but it has kept its place.
+    pub(crate) fn is_shown(self) -> bool {
+        let Self { x, y, content_width, content_height } = self;
+        [x, y, content_width, content_height].iter().any(|&n| n != 0.0)
+    }
+
+    pub(crate) fn event(self, surface: SurfaceId, node: NodeId, timestamp: TimestampUs) -> ScrollEventInput {
+        let Self { x, y, content_width, content_height } = self;
+        ScrollEventInput { surface, node, timestamp, x, y, content_width, content_height }
     }
 }
 
@@ -86,17 +101,21 @@ impl EventSinks {
         }
     }
 
-    /// Queues where `node` is, for the next host dispatch to deliver.
+    /// Queues where `node` is, for the next host dispatch to deliver. What is hidden has nothing new to say.
     pub(crate) fn queue_scroll(&self, node: NodeId, metrics: ScrollMetrics) {
+        if metrics.is_shown() {
+            self.queue_first_scroll(node, metrics);
+        }
+    }
+
+    /// Queues where `node` is for somebody who has not heard of it yet.
+    fn queue_first_scroll(&self, node: NodeId, metrics: ScrollMetrics) {
         let is_held = self.held_scrolls.borrow().iter().any(|h| h.node == node);
         self.queue_scroll_held(node, metrics, is_held);
     }
 
     fn queue_scroll_held(&self, node: NodeId, metrics: ScrollMetrics, is_held: bool) {
-        let ScrollMetrics { x, y, content_width, content_height } = metrics;
-        self.queue(|q, surface, timestamp| {
-            q.push_scroll_held(ScrollEventInput { surface, node, timestamp, x, y, content_width, content_height }, is_held);
-        });
+        self.queue(|q, surface, timestamp| q.push_scroll_held(metrics.event(surface, node, timestamp), is_held));
     }
 }
 
@@ -210,7 +229,7 @@ impl HeldScrolls {
                 self.seeded_gen.resize(idx + 1, 0);
             }
             self.seeded_gen[idx] = gen_tag;
-            sinks.queue_scroll(id, ScrollMetrics::of(el));
+            sinks.queue_first_scroll(id, ScrollMetrics::of(el));
         }
     }
 

@@ -508,3 +508,37 @@ fn prop_word_mask_covers_wide64_wide_opt_and_inherited_explicit_word() {
     );
 }
 
+#[test]
+fn a_transaction_knows_what_no_commit_has_shown() {
+    let mut s = NodeStore::new();
+    let mut c = ChangeSet::default();
+    let mut tx = s.tx();
+    let (n, other) = (tx.create(), tx.create());
+    tx.append_child(NodeId::ROOT, n);
+    tx.append_child(NodeId::ROOT, other);
+    assert!(!tx.is_uncommitted(n, Visual::OPACITY), "there is no row");
+    tx.edit::<Visual>(n).opacity(0.5);
+    tx.edit::<Visual>(other).opacity(0.5);
+    assert!(tx.is_uncommitted(n, Visual::OPACITY));
+    assert!(tx.is_uncommitted(n, Visual::BG), "nobody has seen the row");
+    assert!(!tx.is_uncommitted(n, Text::COLOR), "another table");
+    tx.commit_into(&mut c);
+
+    let mut tx = s.tx();
+    assert!(!tx.is_uncommitted(n, Visual::OPACITY), "the commit has shown it");
+    tx.edit::<Visual>(n).opacity(0.5);
+    assert!(!tx.is_uncommitted(n, Visual::OPACITY), "the same value again is no write");
+    tx.edit::<Visual>(n).opacity(0.25);
+    assert!(tx.is_uncommitted(n, Visual::OPACITY));
+    assert!(!tx.is_uncommitted(n, Visual::BG), "only the column that was written");
+    assert!(!tx.is_uncommitted(other, Visual::OPACITY), "only the node that was written");
+    tx.edit::<Visual>(n).align(Align::End);
+    assert!(tx.is_uncommitted(n, Visual::ALIGN));
+    tx.commit_into(&mut c);
+    assert!(!s.tx().is_uncommitted(n, Visual::ALIGN));
+
+    let mut tx = s.tx();
+    tx.edit::<Visual>(n).opacity(1.0);
+    tx.remove(n);
+    assert!(!tx.is_uncommitted(n, Visual::OPACITY), "the node is gone");
+}

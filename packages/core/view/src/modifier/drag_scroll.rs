@@ -24,7 +24,7 @@ use crate::context::{MountCx, with_mount_cx};
 use crate::events::TypedEventModifier;
 use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
-use crate::scroll_to::scroll_to_and_wait;
+use crate::scroll_to::{scroll_back_to, scroll_to_and_wait};
 
 use super::aria::{bind_opt_prop, bind_opt_text, bind_prop};
 use super::ScrollMemory;
@@ -440,15 +440,7 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
 
     let (x, y) = saved_offset.peek();
     if is_scrolled(x, y) {
-        cx.on_node_post_mount(node, move |tx| {
-            let already_requested = tx
-                .store()
-                .try_row::<Scroll>(node)
-                .is_some_and(|sc| sc.requested_scroll_seq() != 0);
-            if !already_requested {
-                scroll_to_and_wait(tx, node, (x, y));
-            }
-        });
+        cx.on_node_post_mount(node, move |tx| scroll_back_to(tx, node, (x, y)));
     }
     on_activate_in_scope(scope, move || returned.notify());
     let mut initialized = false;
@@ -467,10 +459,10 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
                 if !cx.tx.store().is_live(node) {
                     return;
                 }
-                if asked == Asked::Stay {
-                    cx.tx.edit::<Scroll>(node).requested_scroll_held_seq(0);
-                } else {
-                    scroll_to_and_wait(&mut cx.tx, node, (x, y));
+                match asked {
+                    Asked::Nothing => scroll_back_to(&mut cx.tx, node, (x, y)),
+                    Asked::Place => scroll_to_and_wait(&mut cx.tx, node, (x, y)),
+                    Asked::Stay => { cx.tx.edit::<Scroll>(node).requested_scroll_held_seq(0); }
                 }
             });
         });

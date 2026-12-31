@@ -434,7 +434,8 @@ impl WebBackend {
         }
         // What it waited for is not wanted any more.
         self.held_scrolls.release(id);
-        if defer_to_step6 || !el.is_connected() {
+        // The browser does not scroll what is not shown. The request waits until it is, as on every other host.
+        if defer_to_step6 || !el.is_connected() || check_visibility(el) == Some(false) {
             if !self.pending_scroll_sync.contains(&id) { self.pending_scroll_sync.push(id); }
             return;
         }
@@ -457,7 +458,15 @@ impl WebBackend {
             let target = (if allow_x { nx } else { after_x }, if allow_y { ny } else { after_y });
             self.held_scrolls.hold(id, el, target, &self.programmatic_scroll_guard, &sinks);
         }
-        if changed || (after_x - nx).abs() > 1e-4 || (after_y - ny).abs() > 1e-4 {
+        // Whoever asks knows already, unless it waits for the way there or the container could not go there. A browser puts
+        // an offset on a whole pixel of the screen.
+        let is_missed = |asked: Option<f32>, at: f64| asked.is_some_and(|asked| asked.is_finite() && (f64::from(asked) - at).abs() > 1.0);
+        let is_told = if is_to_hold {
+            changed || (after_x - nx).abs() > 1e-4 || (after_y - ny).abs() > 1e-4
+        } else {
+            is_missed(sc.requested_scroll_x(), after_x) || is_missed(sc.requested_scroll_y(), after_y)
+        };
+        if is_told {
             self.held_scrolls.queue_committed_scroll(id, el, &self.event_state.borrow(), &sinks);
         }
     }

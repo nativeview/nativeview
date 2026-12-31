@@ -4,7 +4,7 @@ use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, ScrollEvent, SurfaceId
 use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
 use nativeview_store::{ChangeSet, Length, NodeId, NodeStore};
 use nativeview_tables::interaction::FocusModality;
-use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Layout, Scroll, ScrollAxes};
+use nativeview_tables::tables::{Accessibility, AriaRole, Direction, Interaction, Layout, Scroll, ScrollAxes};
 
 use super::core::{make_single_scroller, request, resize_content};
 
@@ -82,16 +82,93 @@ fn a_container_says_where_shorter_content_moved_it() {
     }
 }
 
-/// Whoever asked knows already, also if there is not enough content for it.
+/// Whoever asked knows already.
 #[test]
 fn a_container_does_not_repeat_a_request() {
     let (mut store, mut scene, sc) = scrolled(true);
-    for (seq, y) in [(1, 40.0), (2, 9_000.0)] {
+    for (seq, y) in [(1, 40.0), (2, 40.0), (3, 1_800.0), (4, 0.0)] {
         let changes = request(&mut store, sc, seq, y, false);
         scene.commit_frame(&store, &changes);
-        assert_eq!(scene.scroll_offset(sc).1, y.min(1_800.0));
+        assert_eq!(scene.scroll_offset(sc).1, y);
         assert_eq!(told(&mut scene, &store, &changes), []);
     }
+}
+
+/// An app that asks for a place that is not there hears where the container is, also if that did not move it.
+#[test]
+fn a_container_says_where_it_is_if_it_cannot_go_there() {
+    type Asked = (Option<f32>, Option<f32>);
+    let down: &[(Asked, (f32, f32), bool)] = &[
+        ((None, Some(9_000.0)), (0.0, 1_800.0), true),
+        ((None, Some(9_000.0)), (0.0, 1_800.0), true),
+        ((None, Some(1_800.0)), (0.0, 1_800.0), false),
+        ((None, Some(-5.0)), (0.0, 0.0), true),
+        ((None, Some(-5.0)), (0.0, 0.0), true),
+        ((Some(50.0), Some(30.0)), (0.0, 30.0), true),
+        ((Some(0.0), Some(30.0)), (0.0, 30.0), false),
+        ((Some(f32::NAN), Some(31.0)), (0.0, 31.0), false),
+    ];
+    let from_the_right: &[(Asked, (f32, f32), bool)] = &[
+        ((Some(-100.0), None), (-100.0, 0.0), false),
+        ((Some(100.0), None), (0.0, 0.0), true),
+        ((Some(100.0), None), (0.0, 0.0), true),
+        ((Some(-9_000.0), None), (-1_800.0, 0.0), true),
+    ];
+    for (axes, direction, steps) in
+        [(ScrollAxes::Vertical, Direction::Ltr, down), (ScrollAxes::Horizontal, Direction::Rtl, from_the_right)]
+    {
+        let (width, height) = if axes == ScrollAxes::Vertical { (200.0, 2_000.0) } else { (2_000.0, 200.0) };
+        let (mut store, mut scene, sc) = make_single_scroller(axes, 200.0, 200.0, width, height);
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Layout>(sc).direction(direction);
+        tx.edit::<Scroll>(sc).listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+        scene.commit_frame(&store, &changes);
+        assert_eq!(told(&mut scene, &store, &changes).len(), 1);
+        for (step, &((x, y), at, is_told)) in steps.iter().enumerate() {
+            let mut tx = store.tx();
+            let seq = step as u32 + 1;
+            tx.edit::<Scroll>(sc).requested_scroll_x(x).requested_scroll_y(y).requested_scroll_seq(seq);
+            tx.commit_into(&mut changes);
+            scene.commit_frame(&store, &changes);
+            let expected = if is_told { vec![(sc, at, false)] } else { vec![] };
+            assert_eq!(told_all(&mut scene, &store, &changes), expected, "{axes:?}, step {step}");
+            assert_eq!(scene.scroll_offset(sc), at, "{axes:?}, step {step}");
+        }
+    }
+}
+
+/// The app asks for one axis. In the same frame, content that got shorter moves the container along the other one.
+#[test]
+fn a_container_says_that_it_moved_along_the_axis_that_nobody_asked_for() {
+    let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Both, 200.0, 200.0, 900.0, 2_000.0);
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.edit::<Scroll>(sc).listeners(EventSet::one(ScrollEvent::Scroll));
+    tx.commit_into(&mut changes);
+    scene.commit_frame(&store, &changes);
+    let _ = told(&mut scene, &store, &changes);
+    scene.set_scroll_offset_clamped(&store, sc, 0.0, 700.0);
+    let content = store.children(sc)[0];
+    let mut tx = store.tx();
+    tx.edit::<Layout>(content).height(Length::points(500.0));
+    tx.edit::<Scroll>(sc).requested_scroll_x(Some(60.0)).requested_scroll_seq(1);
+    tx.commit_into(&mut changes);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told_all(&mut scene, &store, &changes), [(sc, (60.0, 300.0), false)]);
+}
+
+/// Nothing ever comes before the start, so a request that waits for content does not wait there. It is over at once.
+#[test]
+fn a_container_says_that_it_does_not_wait_where_nothing_comes() {
+    let (mut store, mut scene, sc) = scrolled(true);
+    let changes = request(&mut store, sc, 1, 0.0, false);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes), []);
+    let changes = request(&mut store, sc, 2, -30.0, true);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told_all(&mut scene, &store, &changes), [(sc, (0.0, 0.0), false)]);
 }
 
 /// Whoever asks for a place that is not there yet hears of every step, and when it is there. In between nobody asks again.

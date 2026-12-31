@@ -234,7 +234,9 @@ void test_wheel_and_programmatic_scroll() {
   w.set(kOuter, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 3u);
   flush(item.host());
   NV_CHECK(approx(item.scrollOffsetForNode(kOuter).y(), 200.0, 0.5));
-  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kOuter) == outer_events + 2u);  // only the 2 user wheels
+  // The 2 user wheels, and the request that ended before 5000: the app does not know where that is.
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kOuter) == outer_events + 3u &&
+           approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), 200.0, 0.5));
   // Wheel over non-scrollable space (below the 100px viewport) scrolls nothing.
   const size_t all_scrolls = app.count(NV_SCROLL_EVENT_SCROLL);
   q.wheel(QPointF(100, 150), QPoint(0, 30));

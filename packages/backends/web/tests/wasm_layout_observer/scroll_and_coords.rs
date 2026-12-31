@@ -1,6 +1,6 @@
 use super::*;
 use nativeview_abi::{InteractionEvent, ScrollEvent};
-use nativeview_tables::tables::{Direction, Interaction, Transform};
+use nativeview_tables::tables::{Direction, Display, Interaction, Transform};
 
 fn drain_scroll_ys(backend: &mut WebBackend, scroller: NodeId) -> Vec<f32> {
     drain_scrolls(backend, scroller).into_iter().map(|(y, _)| y).collect()
@@ -60,20 +60,79 @@ async fn scroll_ancestor_seeds_already_scrolled_offset_without_layout_events_and
     assert_eq!(seeded.len(), 1, "expected 1 initial seed event, got {seeded:?}");
     assert!((seeded[0] - 40.0).abs() <= 1.0, "expected y=40, got {seeded:?}");
 
-    // 2. Subsequent unclamped programmatic scroll delivers y=110 and suppresses async DOM echo!
-    {
-        let mut tx = store.tx();
-        tx.edit::<Scroll>(scroller).requested_scroll_y(Some(110.0)).requested_scroll_seq(1);
-        tx.commit_into(&mut changes);
+    // 2. Whoever asks for a place knows it already, unless the container cannot go there.
+    for (seq, asked, at, is_told) in [
+        (1, 110.0, 110, false),
+        (2, 900.0, 300, true),
+        (3, 900.0, 300, true),
+        (4, 300.0, 300, false),
+        (5, -20.0, 0, true),
+        (6, -20.0, 0, true),
+    ] {
+        {
+            let mut tx = store.tx();
+            tx.edit::<Scroll>(scroller).requested_scroll_y(Some(asked)).requested_scroll_seq(seq);
+            tx.commit_into(&mut changes);
+        }
+        backend.commit(&store, &changes).expect("programmatic scroll");
+        assert_eq!(scroller_el.scroll_top(), at, "{asked}");
+        let expected = if is_told { vec![(at as f32, false)] } else { vec![] };
+        assert_eq!(drain_scrolls(&mut backend, scroller), expected, "{asked}");
+        wait_frames(3).await;
+        assert_eq!(drain_scrolls(&mut backend, scroller), [], "the browser's own event says nothing new: {asked}");
     }
-    backend.commit(&store, &changes).expect("programmatic scroll");
-    let prog = drain_scroll_ys(&mut backend, scroller);
-    assert_eq!(prog.len(), 1, "expected 1 programmatic scroll event, got {prog:?}");
-    assert!((prog[0] - 110.0).abs() <= 1.0, "expected y=110, got {prog:?}");
-    wait_frames(3).await;
-    assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "async DOM echo must stay suppressed");
     drop(backend);
     container.remove();
+}
+
+/// An app asks for a place while nobody sees the list. It goes there when its page is shown, as on every other host.
+#[wasm_bindgen_test]
+async fn a_scroll_request_waits_until_the_container_is_shown() {
+    let mut page = Waiting::new("nv-wasm-lo-hidden-request", (180.0, 400.0), |tx, scroller| {
+        tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical).requested_scroll_y(Some(40.0));
+    });
+    assert_eq!((page.at(), page.told()), ((0, 40), vec![(40.0, false)]));
+    page.change(|tx, scroller, _| { tx.edit::<Layout>(scroller).display(Display::None); });
+    page.change(|tx, scroller, _| {
+        tx.edit::<Scroll>(scroller).requested_scroll_y(Some(110.0)).requested_scroll_seq(2).requested_scroll_held_seq(0);
+    });
+    wait_frames(2).await;
+    assert_eq!(page.told(), [], "it is not there, so it has nothing to say");
+    page.change(|tx, scroller, _| { tx.edit::<Layout>(scroller).display(Display::Flex); });
+    assert_eq!((page.at(), page.told()), ((0, 110), vec![]));
+    // It was one request. People go on from there.
+    page.element().set_scroll_top(70);
+    wait_frames(3).await;
+    assert_eq!(page.told(), [(70.0, false)]);
+    page.change(|tx, scroller, _| { tx.edit::<Visual>(scroller).opacity(0.5); });
+    assert_eq!((page.at(), page.told()), ((0, 70), vec![]));
+}
+
+/// People leave a page, and its list is hidden. It keeps its place, and the app does not hear of another one.
+#[wasm_bindgen_test]
+async fn a_list_that_gets_hidden_says_nothing() {
+    for is_measured in [false, true] {
+        let mut page = Waiting::new("nv-wasm-lo-hidden-list", (180.0, 400.0), |tx, scroller| {
+            tx.edit::<Scroll>(scroller).axes(ScrollAxes::Vertical).requested_scroll_y(Some(40.0));
+            if is_measured {
+                tx.edit::<Layout>(scroller).listeners(EventSet::one(LayoutEvent::Layout));
+            }
+        });
+        wait_frames(3).await;
+        page.element().set_scroll_top(70);
+        wait_frames(3).await;
+        assert_eq!(page.told().last(), Some(&(70.0, false)), "measured: {is_measured}");
+        // The event of this scroll comes when the list is gone already.
+        page.element().set_scroll_top(75);
+        page.change(|tx, scroller, _| { tx.edit::<Layout>(scroller).display(Display::None); });
+        wait_frames(3).await;
+        assert_eq!(page.told(), [], "measured: {is_measured}");
+        page.change(|tx, scroller, _| { tx.edit::<Layout>(scroller).display(Display::Flex); });
+        wait_frames(3).await;
+        assert_eq!(page.at(), (0, 75), "measured: {is_measured}");
+        let told = page.told();
+        assert!(told.iter().all(|&(y, _)| y == 75.0), "measured: {is_measured}: {told:?}");
+    }
 }
 
 #[wasm_bindgen_test]

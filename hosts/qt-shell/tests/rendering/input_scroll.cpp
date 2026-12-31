@@ -326,11 +326,12 @@ void test_scroll_views() {
   w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 1u);
   flush(host);
   NV_CHECK(bar->value() == 120 && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 3u);
-  // An out-of-range target clamps to the content.
+  // An out-of-range target clamps to the content, and the app hears where that is.
   w.set_f32(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_Y, 5000.0f);
   w.set(kScroll, NV_TABLE_SCROLL_DESC, NV_TABLE_SCROLL_REQUESTED_SCROLL_SEQ, 3u);
   flush(host);
-  NV_CHECK(bar->value() == bar->maximum() && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 3u);
+  NV_CHECK(bar->value() == bar->maximum() && app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == 4u);
+  NV_CHECK(approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), bar->maximum(), 0.5));
 
   // A growing child grows the scroll extent without touching the scroll node.
   w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(500.0f));

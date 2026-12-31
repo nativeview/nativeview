@@ -14,6 +14,7 @@ use crate::events::{
     resolve_scroll_snap_dispatch, target_to_element, DomListenerGuard, EventSinks,
 };
 use crate::scroll_dom::read_scroll_xy_f64;
+use crate::wasm::held_scroll;
 
 use super::{
     compute_scroll_prepare_rect, ProgrammaticScrollGuard, ScrollMetrics, ScrollSnapFallbackTracker,
@@ -151,6 +152,7 @@ impl Drop for ScrollSnapListenerGuard {
     }
 }
 
+/// The events of a scroll come a frame later. If the container is hidden by then, it has nothing to say.
 fn emit_scroll_event(
     sinks: &EventSinks,
     id: NodeId,
@@ -159,12 +161,13 @@ fn emit_scroll_event(
     ly: f64,
     snap: Option<Option<&web_sys::Event>>,
 ) {
-    let (x, y, w, h) = (lx as f32, ly as f32, t.scroll_width() as f32, t.scroll_height() as f32);
+    let metrics = held_scroll::ScrollMetrics::at(t, (lx, ly));
+    if !metrics.is_shown() {
+        return;
+    }
     let item_idx = snap.map(|ev| resolve_dom_snap_index(t, ev));
     sinks.emit(|q, sid, ts| {
-        let input = nativeview_abi::ScrollEventInput {
-            surface: sid, node: id, timestamp: ts, x, y, content_width: w, content_height: h,
-        };
+        let input = metrics.event(sid, id, ts);
         if let Some(idx) = item_idx { q.push_scroll_snap_at(input, idx) } else { q.push_scroll(input) }
     });
 }

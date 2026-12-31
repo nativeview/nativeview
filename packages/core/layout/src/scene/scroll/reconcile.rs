@@ -139,11 +139,11 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             );
             if entry.changed {
                 self.scroll.changed_scratch.push(entry.id);
-                if entry.is_where_asked {
-                    self.scroll.untold.retain(|&id| id != entry.id);
-                } else {
-                    self.scroll.tell(entry.id);
-                }
+            }
+            if entry.is_refused || (entry.changed && !entry.is_where_asked) {
+                self.scroll.tell(entry.id);
+            } else if entry.changed {
+                self.scroll.untold.retain(|&id| id != entry.id);
             }
         }
         self.scroll.reconcile_scratch = updates;
@@ -182,6 +182,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 seq: 0,
                 explicit_seek: false,
                 is_where_asked: false,
+                is_refused: false,
                 held: false,
                 changed: false,
                 is_hidden: true,
@@ -247,6 +248,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let changed = (nx - prev_x).abs() > 1e-4
             || (ny - prev_y).abs() > 1e-4
             || (explicit_seek && had_overscroll);
+        let is_there = (nx - sx).abs() <= 1e-4 && (ny - sy).abs() <= 1e-4;
         out.push(ScrollReconcileEntry {
             id,
             x: nx,
@@ -258,7 +260,8 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             seq,
             explicit_seek,
             // One that is held gets there some time later. Whoever asks for that hears how far it got, and when it is there.
-            is_where_asked: is_new && !is_to_hold,
+            is_where_asked: is_new && is_there && !is_to_hold,
+            is_refused: is_new && !is_there && !held,
             held,
             changed,
             is_hidden: false,
