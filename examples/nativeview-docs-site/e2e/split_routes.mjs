@@ -19,6 +19,7 @@ const routes = new Map([
   ["/examples/", ["docs_examples", "pg_systems"]],
   ["/benchmarks/", ["docs_benchmarks"]],
   ["/progress/", ["docs_progress"]],
+  ["/docs/modules/", ["pg_bento"]],
   ["/docs/guides/devtools/", ["pg_devtools"]],
   ["/docs/guides/local-first-crdt/", ["pg_systems"]],
   ["/docs/guides/primitives/", ["pg_controls", "pg_systems"]],
@@ -27,12 +28,11 @@ const routes = new Map([
 const onDemandRoutes = new Set(["/docs/guides/primitives/"]);
 
 const jitless = process.argv.includes("--jitless");
-const engine = jitless ? "js" : "wasm";
 // Without a JIT the JS engine takes several seconds to start.
 const bootTimeoutMs = jitless ? 90000 : 15000;
 
 /** Packed chunk record of the engine under test. */
-const chunkRecord = (manifest, id) => (jitless ? manifest.js_fallback?.chunks : manifest.wasm_chunks)?.[id];
+const chunkRecord = (manifest, engine, id) => (engine === "js" ? manifest.js_fallback?.chunks : manifest.wasm_chunks)?.[id];
 
 async function openSite(target) {
   if (/^https?:/.test(target)) {
@@ -48,20 +48,235 @@ async function openSite(target) {
   return { origin: `http://127.0.0.1:${port}`, manifest, close: () => server.close() };
 }
 
+async function verifyCrossRouteHandoffs(chrome, origin, engine) {
+  // 1. Post-hydration SPA navigation: / -> /docs/modules/ -> /docs/modules/camera/ -> Back -> Back -> /
+  // Guards against `$c.__nv_split_table.pg_bento is not a function` and verifies lazy chunk loading.
+  {
+    const { cdp } = await createPageCdp(chrome.debugPort);
+    try {
+      await cdp.navigate(`${origin}/`);
+      await cdp.waitFor(`window.__NV_DOCS_ERROR__ || window.__NV_DOCS__`, bootTimeoutMs, `SPA base / hydration [${engine}]`);
+      assert(!(await cdp.eval(`window.__NV_DOCS_ERROR__ || null`)), `SPA base / error`);
+
+      await cdp.eval(`document.querySelector('[data-testid="landing-cta-modules"]').click()`);
+      await cdp.waitFor(
+        `location.pathname.startsWith("/docs/modules") && !!document.querySelector('[data-testid="modules-overview-camera-engines"]') && !!document.querySelector('[data-testid="modules-directory-grid"]')`,
+        bootTimeoutMs,
+        `post-hydration SPA / -> /docs/modules [${engine}]`,
+      );
+      const loadedBento = await cdp.eval(`Boolean(document.__nvHost?.isChunkLoaded?.("pg_bento"))`);
+      assert(loadedBento, `pg_bento chunk must be loaded after SPA nav to /docs/modules [${engine}]`);
+
+      await cdp.eval(`document.querySelector('a[href*="/docs/modules/camera"]').click()`);
+      await cdp.waitFor(
+        `location.pathname.startsWith("/docs/modules/camera") && (document.querySelector('#app h1')?.textContent || "").length > 0`,
+        bootTimeoutMs,
+        `post-hydration SPA /docs/modules -> /docs/modules/camera [${engine}]`,
+      );
+
+      await cdp.eval(`history.back()`);
+      await cdp.waitFor(
+        `location.pathname.replace(/\\/+$/, "") === "/docs/modules" && !!document.querySelector('[data-testid="modules-directory-grid"]')`,
+        bootTimeoutMs,
+        `post-hydration SPA Back -> /docs/modules [${engine}]`,
+      );
+      await cdp.eval(`history.back()`);
+      await cdp.waitFor(
+        `location.pathname === "/" && !!document.querySelector('[data-testid="landing-hero-h1"]')`,
+        bootTimeoutMs,
+        `post-hydration SPA Back -> / [${engine}]`,
+      );
+
+      const errors = [...cdp.pageErrors, ...cdp.consoleErrors];
+      assert(errors.length === 0, `post-hydration SPA [${engine}] browser errors: ${errors.join(" | ")}`);
+      console.log(`Verified post-hydration SPA / -> /docs/modules -> /docs/modules/camera -> Back -> / [${engine}]`);
+    } finally {
+      cdp.close();
+    }
+  }
+
+  // 2. Pre-hydration cross-route handoffs (with delayed ViewTransition to catch async swap races):
+  //    (a) / -> /docs/modules/ (custom -> split docs route)
+  //    (b) / -> /docs/modules/motion/ (custom -> split stage route, plus live preset click)
+  //    (c) / -> /docs/getting-started/quickstart/ (custom -> unchunked prose docs route)
+  //    (d) Rapid / -> /docs/modules/ -> /docs/modules/motion/ -> Back (/docs/modules/) before hydration
+  const preHydCases = [
+    {
+      name: "/ -> /docs/modules (delayed VT mid-hydration)",
+      delayVtMs: 120,
+      releaseDuringNav: true,
+      steps: [{ click: '[data-testid="landing-cta-modules"]', expectPath: "/docs/modules" }],
+      expectChunk: "pg_bento",
+      expectSelector: '[data-testid="modules-directory-grid"]',
+      expectH1: "Modules",
+    },
+    {
+      name: "/ -> /docs/modules/motion",
+      delayVtMs: 0,
+      steps: [{ href: "/docs/modules/motion/", expectPath: "/docs/modules/motion" }],
+      expectChunk: "pg_motion_stage",
+      expectSelector: '[data-testid="pg-mod-motion-root"]',
+      clickAfterHydrate: '[data-testid="pg-mod-motion-preset-bouncy"]',
+      expectAfterClick: `(document.querySelector('[data-testid="pg-mod-motion-readout"]')?.textContent || "").includes("Bouncy")`,
+    },
+    {
+      name: "/ -> /docs/getting-started/quickstart",
+      delayVtMs: 0,
+      steps: [{ click: '[data-testid="landing-cta-docs"]', expectPath: "/docs/getting-started/quickstart" }],
+      expectChunk: null,
+      expectSelector: '[data-testid="docs-article"]',
+    },
+    {
+      name: "rapid / -> /docs/modules -> /docs/modules/motion -> Back",
+      delayVtMs: 40,
+      steps: [
+        { click: '[data-testid="landing-cta-modules"]', wait: false },
+        { href: "/docs/modules/motion/", expectPath: "/docs/modules/motion" },
+        { click: 'a[href*="/docs/modules"]', href: "/docs/modules/", expectPath: "/docs/modules" },
+      ],
+      expectChunk: "pg_bento",
+      expectSelector: '[data-testid="modules-directory-grid"]',
+      expectH1: "Modules",
+    },
+    {
+      name: "popstate Back / -> /docs/modules -> /docs/modules/motion -> Back",
+      delayVtMs: 20,
+      steps: [
+        { click: '[data-testid="landing-cta-modules"]', expectPath: "/docs/modules" },
+        { href: "/docs/modules/motion/", expectPath: "/docs/modules/motion" },
+        { back: true, expectPath: "/docs/modules" },
+      ],
+      expectChunk: "pg_bento",
+      expectSelector: '[data-testid="modules-directory-grid"]',
+      expectH1: "Modules",
+    },
+  ];
+
+  for (const tc of preHydCases) {
+    const { cdp } = await createPageCdp(chrome.debugPort);
+    try {
+      await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+        source: `
+          window.__RELEASE_NAV_MANIFEST__ = null;
+          const origFetch = window.fetch.bind(window);
+          window.fetch = (input, init) => {
+            const url = typeof input === "string" ? input : input?.url || "";
+            if (url.includes("manifest.nv-nav")) {
+              return new Promise((resolve) => {
+                window.__RELEASE_NAV_MANIFEST__ = () => resolve(origFetch(input, init));
+              });
+            }
+            return origFetch(input, init);
+          };
+          const delayVtMs = ${JSON.stringify(tc.delayVtMs)};
+          if (delayVtMs > 0) {
+            const nativeSvt = document.startViewTransition?.bind(document);
+            document.startViewTransition = (cb) => {
+              let resolveUpdate, resolveReady, resolveFinished;
+              const updateCallbackDone = new Promise((r) => { resolveUpdate = r; });
+              const ready = new Promise((r) => { resolveReady = r; });
+              const finished = new Promise((r) => { resolveFinished = r; });
+              setTimeout(() => {
+                try { cb(); } finally {
+                  resolveUpdate();
+                  resolveReady();
+                  setTimeout(resolveFinished, 20);
+                }
+              }, delayVtMs);
+              return { types: new Set(), updateCallbackDone, ready, finished, skipTransition() {} };
+            };
+            void nativeSvt;
+          }
+        `,
+      });
+      await cdp.navigate(`${origin}/`);
+      await cdp.waitFor(`typeof window.__RELEASE_NAV_MANIFEST__ === "function"`, bootTimeoutMs, `manifest gate (${tc.name})`);
+
+      let released = false;
+      for (const step of tc.steps) {
+        if (step.back) {
+          await cdp.eval(`history.back()`);
+        } else if (step.href) {
+          await cdp.eval(`(() => {
+            const a = document.createElement("a");
+            a.href = ${JSON.stringify(step.href)};
+            document.getElementById("app").appendChild(a);
+            a.click();
+          })()`);
+        } else if (step.click) {
+          await cdp.eval(`document.querySelector(${JSON.stringify(step.click)}).click()`);
+        }
+        if (tc.releaseDuringNav && !released) {
+          await cdp.waitFor(`Boolean(document.__nvHost?.nav?.app)`, 3000, `nav pending (${tc.name})`);
+          await cdp.eval(`window.__RELEASE_NAV_MANIFEST__()`);
+          released = true;
+        }
+        if (step.wait === false) {
+          await new Promise((r) => setTimeout(r, 15));
+          continue;
+        }
+        await cdp.waitFor(
+          `!document.__nvHost?.nav?.app && location.pathname.replace(/\\/+$/, "") === ${JSON.stringify(step.expectPath)}`,
+          bootTimeoutMs,
+          `pre-hydration swap to ${step.expectPath} (${tc.name})`,
+        );
+      }
+
+      // Release manifest.nv-nav so hydration completes against the swapped destination DOM.
+      if (!released) await cdp.eval(`window.__RELEASE_NAV_MANIFEST__()`);
+      await cdp.waitFor(`window.__NV_DOCS_ERROR__ || window.__NV_DOCS__`, bootTimeoutMs, `hydration after ${tc.name}`);
+      await cdp.eval("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
+
+      const report = await cdp.eval(`(() => ({
+        error: window.__NV_DOCS_ERROR__ || null,
+        hydrated: window.__NV_DOCS__?.hydrated ?? false,
+        adopted: window.__NV_DOCS__?.adopted_nodes ?? 0,
+        mismatches: window.__NV_DOCS__?.mismatches ?? -1,
+        replaced: window.__NV_DOCS__?.replaced_nodes ?? -1,
+        h1Count: document.querySelectorAll('#app h1').length,
+        h1Text: document.querySelector('#app h1')?.textContent?.trim() || "",
+        hasTarget: Boolean(document.querySelector(${JSON.stringify(tc.expectSelector)})),
+        chunkLoaded: ${JSON.stringify(tc.expectChunk)} ? Boolean(document.__nvHost?.isChunkLoaded?.(${JSON.stringify(tc.expectChunk)})) : true,
+      }))()`);
+      assert(!report.error, `${tc.name} [${engine}] error: ${report.error}`);
+      assert(report.hydrated, `${tc.name} [${engine}] expected hydrated=true`);
+      assert(report.adopted > 50, `${tc.name} [${engine}] expected adopted > 50, got ${report.adopted}`);
+      assert(report.mismatches === 0, `${tc.name} [${engine}] expected 0 mismatches, got ${report.mismatches}`);
+      assert(report.replaced === 0, `${tc.name} [${engine}] expected 0 replaced, got ${report.replaced}`);
+      assert(report.h1Count === 1, `${tc.name} [${engine}] expected 1 <h1>, got ${report.h1Count}`);
+      if (tc.expectH1) assert(report.h1Text === tc.expectH1, `${tc.name} [${engine}] expected h1=${tc.expectH1}, got ${report.h1Text}`);
+      assert(report.hasTarget, `${tc.name} [${engine}] missing ${tc.expectSelector}`);
+      assert(report.chunkLoaded, `${tc.name} [${engine}] expected chunk ${tc.expectChunk} loaded`);
+
+      if (tc.clickAfterHydrate) {
+        await cdp.eval(`document.querySelector(${JSON.stringify(tc.clickAfterHydrate)}).click()`);
+        await cdp.waitFor(tc.expectAfterClick, 5000, `live interaction after ${tc.name}`);
+      }
+
+      const errors = [...cdp.pageErrors, ...cdp.consoleErrors];
+      assert(errors.length === 0, `${tc.name} [${engine}] browser errors: ${errors.join(" | ")}`);
+      console.log(`Verified pre-hydration handoff ${tc.name} [${engine}]: adopted=${report.adopted}, mismatches=0, replaced=0`);
+    } finally {
+      cdp.close();
+    }
+  }
+}
+
 async function verifySplitRoutes(target) {
   const { origin, manifest, close } = await openSite(target);
+  const engine = jitless || (!manifest.wasm && Boolean(manifest.js_fallback)) ? "js" : "wasm";
   try {
     const chrome = await launchHeadlessChrome(findChromeBinary(), jitless ? ["--js-flags=--jitless"] : []);
     try {
       for (const [route, chunks] of routes) {
-        const missingChunks = chunks.filter((chunk) => !chunkRecord(manifest, chunk)?.path);
+        const missingChunks = chunks.filter((chunk) => !chunkRecord(manifest, engine, chunk)?.path);
         assert(
           missingChunks.length === 0,
           `Missing packed chunk(s) for ${route}: ${missingChunks.join(", ")}`,
         );
         const { cdp } = await createPageCdp(chrome.debugPort);
         try {
-          const assetUrls = chunks.map((chunk) => new URL(chunkRecord(manifest, chunk).path, origin).href);
+          const assetUrls = chunks.map((chunk) => new URL(chunkRecord(manifest, engine, chunk).path, origin).href);
           const isDevtoolsRoute = route === "/docs/guides/devtools/";
           await cdp.send("Page.addScriptToEvaluateOnNewDocument", {
             source: `
@@ -186,6 +401,7 @@ async function verifySplitRoutes(target) {
           cdp.close();
         }
       }
+      await verifyCrossRouteHandoffs(chrome, origin, engine);
     } finally {
       await stopChrome(chrome);
     }

@@ -83,27 +83,29 @@ const POINTER_KINDS: [InteractionEvent; 4] = [
     InteractionEvent::PointerCancel,
 ];
 
-/// The Stage 3 interceptor's interaction kinds: pointer and trackpad samples.
+/// The Stage 3 interceptor's interaction kinds: pointer, trackpad, and press samples.
 const STAGE3_KINDS: InputKinds = InputKinds::from_raw(
     (1 << InteractionEvent::PointerDown as u32)
         | (1 << InteractionEvent::PointerMove as u32)
         | (1 << InteractionEvent::PointerUp as u32)
         | (1 << InteractionEvent::PointerCancel as u32)
+        | (1 << InteractionEvent::Press as u32)
         | (1 << InteractionEvent::Magnify as u32)
         | (1 << InteractionEvent::Rotate as u32),
 );
 
-/// Feeds the surface's Stage 3 engine its samples (pass-through: the app still sees every
-/// sample) and its frames (the deadlines).
+/// Feeds the surface's Stage 3 engine its samples (pass-through for raw samples; consumes only a
+/// drag-derived `Press` matching a taken-over pointer's `PointerUp` timestamp) and its frames.
 struct Stage3(Rc<ViewGestures>);
 
 impl<'a> InputInterceptor<ViewInputCtx<'a>> for Stage3 {
     fn intercept(&mut self, ev: &ValidatedEvent<'_>, cx: &mut ViewInputCtx<'a>) -> Disposition {
-        if self.0.on_input(cx.store(), ev) {
+        let (ran, disposition) = self.0.on_input(cx.store(), ev);
+        if ran {
             // The callbacks may have changed app state: the host renders after this batch.
             cx.mark_changed();
         }
-        Disposition::PassThrough
+        disposition
     }
 }
 

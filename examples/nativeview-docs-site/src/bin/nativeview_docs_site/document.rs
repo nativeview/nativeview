@@ -181,6 +181,43 @@ fn push_fetch_preload(out: &mut String, base_path: &str, rel_path: &str) {
     );
 }
 
+fn push_meta_tag(out: &mut String, name: &str, content: &str) {
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    let _ = write!(
+        out,
+        "<meta name=\"{name}\" content=\"{}\">",
+        escape_xml(content),
+    );
+}
+
+/// Emits declarative route-preload `<meta name="nv-*">` tags (`nv-page`, `nv-api`,
+/// `nv-api-shard`) with normalized asset URLs so pre-hydration JS-SPA swaps (`replay_page.js`)
+/// transfer target-route payload URLs into `<head>` in O(1) without cold-load fetches.
+pub(crate) fn docs_route_preload_metas(
+    base_path: &str,
+    initial_page: Option<&str>,
+    has_api_index: bool,
+    api_crate_shard: Option<&str>,
+) -> String {
+    let mut out = String::new();
+    if let Some(page) = initial_page {
+        let url = resolve_asset_url(base_path, page);
+        push_meta_tag(&mut out, "nv-page", &url);
+    }
+    if has_api_index {
+        let api_url = resolve_asset_url(base_path, API_MANIFEST_FILE_NAME);
+        push_meta_tag(&mut out, "nv-api", &api_url);
+        if let Some(crate_name) = api_crate_shard {
+            let shard_rel = api_crate_shard_path(crate_name, ApiLanguage::Rust);
+            let shard_url = resolve_asset_url(base_path, &shard_rel);
+            push_meta_tag(&mut out, "nv-api-shard", &shard_url);
+        }
+    }
+    out
+}
+
 pub(crate) fn docs_head_preloads(
     base_path: &str,
     wasm_manifest: &AssetManifest,
@@ -208,6 +245,18 @@ pub(crate) fn docs_head_preloads(
             let shard_rel = api_crate_shard_path(crate_name, ApiLanguage::Rust);
             push_fetch_preload(&mut out, base_path, &shard_rel);
         }
+    }
+    let route_metas = docs_route_preload_metas(
+        base_path,
+        preloads.initial_page,
+        preloads.has_api_index,
+        preloads.api_crate_shard,
+    );
+    if !route_metas.is_empty() {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(&route_metas);
     }
     if let Some(font_style) = wasm_manifest.font_style_tag(base_path, None) {
         if !out.is_empty() {
@@ -268,43 +317,80 @@ pub(crate) fn hydration_bootstrap_script(
         .route_chunks_json
         .filter(|json| !json.is_empty())
         .unwrap_or("{}");
-    let needs_post_nav_sync = route_map_json != "{}" || !encoded_data_srcs.is_empty();
-    let (nav_wait_stmt, hydrate_prog_arg, hydrate_bench_arg) = if needs_post_nav_sync {
+    let needs_post_nav_sync = route_map_json != "{}"
+        || !encoded_data_srcs.is_empty()
+        || preloads.nav_manifest.is_some()
+        || preloads.initial_page.is_some()
+        || preloads.has_api_index;
+    let (nav_wait_stmt, hydrate_page_arg, hydrate_prog_arg, hydrate_bench_arg, hydrate_api_arg, hydrate_shard_arg) = if needs_post_nav_sync {
         let norm_base = escape_inline_js_string(&nativeview_docs::normalize_base_path(base_path));
+        let initial_page_url = preloads
+            .initial_page
+            .map(|p| escape_inline_js_string(&resolve_asset_url(base_path, p)))
+            .unwrap_or_default();
+        let initial_api_url = api_rel
+            .map(|p| escape_inline_js_string(&resolve_asset_url(base_path, p)))
+            .unwrap_or_default();
+        let initial_shard_url = shard_rel
+            .as_deref()
+            .map(|p| escape_inline_js_string(&resolve_asset_url(base_path, p)))
+            .unwrap_or_default();
+        let mut seed_cache = String::new();
+        if !initial_page_url.is_empty() {
+            let _ = writeln!(seed_cache, "                 if ({page_arg}) _binCache.set(\"{initial_page_url}\", {page_arg});");
+        }
+        if !initial_api_url.is_empty() {
+            let _ = writeln!(seed_cache, "                 if ({api_arg}) _binCache.set(\"{initial_api_url}\", {api_arg});");
+        }
+        if !initial_shard_url.is_empty() {
+            let _ = writeln!(seed_cache, "                 if ({shard_arg}) _binCache.set(\"{initial_shard_url}\", {shard_arg});");
+        }
         let stmt = format!(
             "{resolve_stmts}\
                  const _nb = \"{norm_base}\";\n\
                  const _normPath = () => (_nb && (location.pathname === _nb || location.pathname.startsWith(_nb + \"/\")) ? location.pathname.slice(_nb.length) : location.pathname).replace(/\\/+$/, \"\") || \"/\";\n\
                  const _rm = {route_map_json};\n\
                  const _ds = new Map(\"{escaped_data_srcs}\".split(\";\").filter(Boolean).map((p) => {{ const i = p.indexOf(\"=\"); return i > 0 ? [p.slice(0, i), p.slice(i + 1)] : [\"\", \"\"]; }}));\n\
-                 const _fetchBin = (rel) => rel ? fetch((_nb ? _nb + \"/\" : \"/\") + rel.replace(/^\\/+/, \"\")).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : undefined)).catch(() => undefined) : Promise.resolve(undefined);\n\
-                 let _prog = {prog_arg};\n\
-                 let _bench = {bench_arg};\n\
+                 const _meta = (n) => document.head.querySelector(`meta[name=\"${{n}}\"]`)?.getAttribute(\"content\") || \"\";\n\
+                 const _binCache = new Map();\n\
+{seed_cache}\
+                 const _fetchUrl = (u) => {{ if (!u) return Promise.resolve(undefined); if (_binCache.has(u)) return Promise.resolve(_binCache.get(u)); return fetch(u).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => {{ const v = b ? new Uint8Array(b) : undefined; if (v) _binCache.set(u, v); return v; }}).catch(() => undefined); }};\n\
+                 const _fetchBin = (rel) => rel ? _fetchUrl((_nb ? _nb + \"/\" : \"/\") + rel.replace(/^\\/+/, \"\")) : Promise.resolve(undefined);\n\
+                 const _hasChunk = (id) => {{ const bs = document.__nvHost?._bundles; if (bs instanceof Map) {{ for (const b of bs.values()) if (b.hasChunk?.(id)) return true; return false; }} return typeof document.__nvHost?.loadChunk === \"function\"; }};\n\
+                 const _chunksFor = (np) => {{ const out = [], seen = new Set(), add = (l) => {{ if (Array.isArray(l)) for (const id of l) if (typeof id === \"string\" && id && !seen.has(id)) {{ seen.add(id); out.push(id); }} }}; add(document.__nvHost?._initialChunks); if (Object.hasOwn(_rm, np)) add(_rm[np]); return out; }};\n\
+                 let _page = {page_arg}, _prog = {prog_arg}, _bench = {bench_arg}, _api = {api_arg}, _shard = {shard_arg};\n\
+                 let _pageUrl = \"{initial_page_url}\", _apiUrl = \"{initial_api_url}\", _shardUrl = \"{initial_shard_url}\";\n\
                  for (;;) {{\n\
                    while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n\
-                   const _np = _normPath();\n\
-                   const _rc = Object.hasOwn(_rm, _np) ? _rm[_np] : null;\n\
+                   const _np = _normPath(), _rc = _chunksFor(_np), _ck = _rc.join(\",\");\n\
+                   const _pu = _meta(\"nv-page\"), _au = _meta(\"nv-api\"), _su = _meta(\"nv-api-shard\");\n\
                    const _tasks = [];\n\
-                   if (_rc && document.__nvHost?.loadChunk) _tasks.push(..._rc.map((id) => document.__nvHost.loadChunk(id)));\n\
+                   for (const id of _rc) if (_hasChunk(id) && !document.__nvHost?.isChunkLoaded?.(id)) _tasks.push(document.__nvHost.loadChunk(id));\n\
+                   if (_pu !== _pageUrl) {{ if (_pu) _tasks.push(_fetchUrl(_pu).then((b) => {{ _page = b; _pageUrl = _pu; }})); else {{ _page = undefined; _pageUrl = \"\"; }} }}\n\
+                   if (_au !== _apiUrl) {{ if (_au) _tasks.push(_fetchUrl(_au).then((b) => {{ _api = b; _apiUrl = _au; }})); else {{ _api = undefined; _apiUrl = \"\"; }} }}\n\
+                   if (_su !== _shardUrl) {{ if (_su) _tasks.push(_fetchUrl(_su).then((b) => {{ _shard = b; _shardUrl = _su; }})); else {{ _shard = undefined; _shardUrl = \"\"; }} }}\n\
                    if (!_prog && (_np === \"/progress\" || _np === \"/\")) _tasks.push(_fetchBin(_ds.get(\"progress\")).then((b) => {{ _prog = b; }}));\n\
                    if (!_bench && (_np === \"/benchmarks\" || _np === \"/\")) _tasks.push(_fetchBin(_ds.get(\"benchmarks\")).then((b) => {{ _bench = b; }}));\n\
                    if (_tasks.length) await Promise.all(_tasks);\n\
-                   if (!document.__nvHost?.nav?.app && _normPath() === _np) break;\n\
+                   if (!document.__nvHost?.nav?.app && _normPath() === _np && _meta(\"nv-page\") === _pu && _meta(\"nv-api\") === _au && _meta(\"nv-api-shard\") === _su && _chunksFor(_np).join(\",\") === _ck) break;\n\
                  }}\n"
         );
-        (stmt, "_prog".to_owned(), "_bench".to_owned())
+        (stmt, "_page".to_owned(), "_prog".to_owned(), "_bench".to_owned(), "_api".to_owned(), "_shard".to_owned())
     } else {
         (
             format!(
                 "{resolve_stmts}\
                  while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;\n"
             ),
+            page_arg,
             prog_arg,
             bench_arg,
+            api_arg,
+            shard_arg,
         )
     };
     let hydrate_args = format!(
-        "\"app\", \"{escaped_base}\", \"{escaped_data_srcs}\", {nav_arg}, {page_arg}, {hydrate_prog_arg}, {hydrate_bench_arg}, {api_arg}, {shard_arg}"
+        "\"app\", \"{escaped_base}\", \"{escaped_data_srcs}\", {nav_arg}, {hydrate_page_arg}, {hydrate_prog_arg}, {hydrate_bench_arg}, {hydrate_api_arg}, {hydrate_shard_arg}"
     );
     if wasm_manifest.js_fallback.is_some() {
         return format!(

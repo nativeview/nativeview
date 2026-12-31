@@ -1,9 +1,6 @@
 //! Draggable & pressable spring rail with 3 detents, rubber-band bounds, and a spring-following
 //! echo trail (`use_spring` + `DragController`).
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use nativeview_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nativeview_motion::value::{use_spring, with_spring};
 use nativeview_motion::{DragController, MotionValue, NodeMotionExt, SpringSpec};
@@ -124,13 +121,8 @@ pub(super) fn spring_rail(
                             mass.peek() as f32,
                         );
                         let trail_x = use_spring(puck_x, trailing_spec(spec));
-                        let drag_moved = Rc::new(Cell::new(false));
-                        let mark_moved = Rc::clone(&drag_moved);
-                        let end_moved = Rc::clone(&drag_moved);
                         let drag_ctrl = DragController::new(drag_config_for(spec), puck_x, puck_y)
-                            .on_start(move |_| mark_moved.set(true))
                             .on_end(move |state| {
-                                end_moved.set(true);
                                 let nearest = DETENTS
                                     .iter()
                                     .enumerate()
@@ -187,12 +179,7 @@ pub(super) fn spring_rail(
                                     .motion_scale(puck_scale)
                                     .motion_bg(puck_tint)
                                     .drag_with(drag_ctrl)
-                                    .on_press(move |_| {
-                                        if drag_moved.replace(false) {
-                                            return;
-                                        }
-                                        fire_impulse();
-                                    })
+                                    .on_press(move |_| fire_impulse())
                                     .style(move || {
                                         let theme = use_theme();
                                         TypedStyle::row()

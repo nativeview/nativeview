@@ -7,8 +7,11 @@
 //!   modifiers, no `download`, no `data-nv-hard-nav="true"`, `target` empty/`_self`) are
 //!   intercepted with `e.preventDefault()`, fetched in-place via `fetch` + `DOMParser` while
 //!   WASM continues downloading/compiling uninterrupted, and swapped into `#mount_id` along with
-//!   `style[data-nv-ssr]` / `style[data-nv-ssr-chunk]`, `script[data-nv-state=snapshot]`, and
-//!   `document.title`. Clicking the same in-flight target keeps the existing `fetch` (updating
+//!   `style[data-nv-ssr]` / `style[data-nv-ssr-chunk]`, `meta[name^="nv-"]`, `script[data-nv-chunks]`
+//!   (parsed into `document.__nvHost._initialChunks`), `script[data-nv-state=snapshot]`, and
+//!   `document.title`. When `document.startViewTransition` is used, `updateCallbackDone` is awaited
+//!   before updating history or clearing `document.__nvHost.nav[mountId]` so hydration never races
+//!   an unapplied DOM swap. Clicking the same in-flight target keeps the existing `fetch` (updating
 //!   only its hash); clicking a different target aborts the previous `AbortController`. Any fetch
 //!   error, non-HTML response, cross-origin redirect, or missing mount falls back to
 //!   `location.assign(href)`.
@@ -45,8 +48,10 @@ pub enum ReplayScope {
     Island,
 }
 
-/// Upper bound of [`pre_hydration_replay_script_tag`]'s output for a 64-byte mount id.
-pub const REPLAY_SCRIPT_MAX_BYTES: usize = 3500;
+/// Upper bound of [`pre_hydration_replay_script_tag`]'s output for a 64-byte mount id
+/// (~3.8 KiB raw / ~1.5 KiB brotli, covering pre-hydration capture, JS-SPA navigation,
+/// `script[data-nv-chunks]` + `meta[name^="nv-"]` transfer, and `startViewTransition` sync).
+pub const REPLAY_SCRIPT_MAX_BYTES: usize = 4096;
 
 const REPLAY_PAGE_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/replay_page.min.js"));
 const REPLAY_ISLAND_FN: &str = include_str!(concat!(env!("OUT_DIR"), "/replay_island.min.js"));

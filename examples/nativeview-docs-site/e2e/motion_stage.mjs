@@ -128,6 +128,28 @@ export async function runMotionStageScenarios({
     await cdp.send("Input.dispatchMouseEvent", { type: "mouseReleased", x: puckCenter.x - 144, y: puckCenter.y, button: "left", clickCount: 1 });
     assertFn(puckDragged < puckAfterBouncy - 30, `puck should follow pointer drag: start=${puckAfterBouncy} dragged=${puckDragged}`);
 
+    // Wait for drag snap to settle on detent 0 (left), then verify the VERY FIRST click on the puck
+    // fires impulse to detent 2 (right) rather than being swallowed by a stale drag flag.
+    await cdp.waitFor(
+      `parseFloat(getComputedStyle(document.querySelector('[data-testid="pg-mod-motion-detent-0"] > div')).width) >= 7.5`,
+      3000,
+      "drag release snaps to detent 0 without triggering impulse",
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    const puckBeforeFirstClick = await cdp.eval(`document.querySelector('[data-testid="pg-mod-motion-puck"]').getBoundingClientRect().left`);
+    await realClick(cdp, `[data-testid="pg-mod-motion-puck"]`);
+    await cdp.waitFor(
+      `parseFloat(getComputedStyle(document.querySelector('[data-testid="pg-mod-motion-detent-2"] > div')).width) >= 7.5`,
+      3000,
+      "first click after drag immediately triggers impulse to detent 2",
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    const puckAfterFirstClick = await cdp.eval(`document.querySelector('[data-testid="pg-mod-motion-puck"]').getBoundingClientRect().left`);
+    assertFn(
+      puckAfterFirstClick > puckBeforeFirstClick + 40,
+      `first post-drag click should move puck right: before=${puckBeforeFirstClick} after=${puckAfterFirstClick}`,
+    );
+
     // FLIP reorder + chip expand, then capture mid-interaction shot while animations & expanded state show.
     await realClick(cdp, `[data-testid="pg-mod-motion-reorder"]`);
     await cdp.waitFor(

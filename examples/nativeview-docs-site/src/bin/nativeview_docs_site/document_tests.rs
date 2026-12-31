@@ -58,8 +58,9 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
     assert!(script.contains("const _apiIndex = await apiIndex;"));
     assert!(script.contains("while (document.__nvHost?.nav?.app) await document.__nvHost.nav.app;"));
     assert!(script.contains(
-        "hydrate_docs_app(\"app\", \"/nv\", \"progress=data/progress.aaa.nv-data\", _navManifest, _initialPage, _prog, _bench, _apiIndex, undefined)"
+        "hydrate_docs_app(\"app\", \"/nv\", \"progress=data/progress.aaa.nv-data\", _navManifest, _page, _prog, _bench, _api, _shard)"
     ));
+    assert!(script.contains("let _page = _initialPage, _prog = undefined, _bench = undefined, _api = _apiIndex, _shard = undefined;"));
     assert_eq!(script.matches("</script>").count(), 1, "script breakout detected: {script}");
     assert!(!script.contains("<!--"), "raw HTML comment leaked into script: {script}");
 
@@ -75,7 +76,8 @@ fn hydration_bootstrap_script_inlines_hashed_entry_and_escapes_strings() {
     );
     assert!(shard_script.contains(&format!("fetch(\"/nv/{API_MANIFEST_FILE_NAME}\")")));
     assert!(shard_script.contains("fetch(\"/nv/api/rust/nativeview-camera.nv-api\")"));
-    assert!(shard_script.contains("_apiIndex, _apiShard)"));
+    assert!(shard_script.contains("_api = _apiIndex, _shard = _apiShard;"));
+    assert!(shard_script.contains("_api, _shard)"));
 
     let breakout = hydration_bootstrap_script(
         "/",
@@ -274,6 +276,7 @@ fn docs_head_preloads_emits_hashed_js_wasm_chunks_and_optional_api_index() {
         "/nv",
         &manifest,
         &RoutePreloads {
+            initial_page: Some("pages/modules.aaa.nv-page"),
             has_api_index: true,
             api_crate_shard: Some("nativeview-camera"),
             ..Default::default()
@@ -281,6 +284,20 @@ fn docs_head_preloads_emits_hashed_js_wasm_chunks_and_optional_api_index() {
     );
     assert!(with_shard.contains(&format!("<link rel=\"preload\" href=\"/nv/{API_MANIFEST_FILE_NAME}\" as=\"fetch\" crossorigin>")));
     assert!(with_shard.contains("<link rel=\"preload\" href=\"/nv/api/rust/nativeview-camera.nv-api\" as=\"fetch\" crossorigin>"));
+    assert!(with_shard.contains("<meta name=\"nv-page\" content=\"/nv/pages/modules.aaa.nv-page\">"));
+    assert!(with_shard.contains(&format!("<meta name=\"nv-api\" content=\"/nv/{API_MANIFEST_FILE_NAME}\">")));
+    assert!(with_shard.contains("<meta name=\"nv-api-shard\" content=\"/nv/api/rust/nativeview-camera.nv-api\">"));
+
+    let metas_only = docs_route_preload_metas(
+        "/",
+        Some("pages/modules.aaa.nv-page"),
+        true,
+        None,
+    );
+    assert!(metas_only.contains("<meta name=\"nv-page\" content=\"/pages/modules.aaa.nv-page\">"));
+    assert!(metas_only.contains(&format!("<meta name=\"nv-api\" content=\"/{API_MANIFEST_FILE_NAME}\">")));
+    assert!(!metas_only.contains("nv-api-shard"));
+    assert!(!metas_only.contains("//pages/"));
 
     let root_slash = docs_head_preloads(
         "/",
@@ -364,17 +381,26 @@ fn hydration_bootstrap_script_loads_swapped_route_chunks_after_pre_hydration_nav
         let loop_pos = script.find("for (;;)").expect("re-entrant nav/chunk loop");
         let nav_pos = script.find("while (document.__nvHost?.nav?.app)").expect("nav await");
         let load_pos = script.find("document.__nvHost.loadChunk(id)").expect("post-nav chunk load");
-        let break_pos = script.find("if (!document.__nvHost?.nav?.app && _normPath() === _np) break;").expect("post-load recheck");
+        let break_pos = script
+            .find("if (!document.__nvHost?.nav?.app && _normPath() === _np && _meta(\"nv-page\") === _pu && _meta(\"nv-api\") === _au && _meta(\"nv-api-shard\") === _su && _chunksFor(_np).join(\",\") === _ck) break;")
+            .expect("post-load recheck");
         let hyd_pos = script.find(hydrate_call).expect("hydrate call");
         assert!(resolve_pos < loop_pos && loop_pos < nav_pos && nav_pos < load_pos && load_pos < break_pos && break_pos < hyd_pos, "{script}");
         let after_break = &script[break_pos..hyd_pos + hydrate_call.len() + 120];
         assert!(!after_break.contains("await "), "no await may occur between loop exit and hydrate_docs_app: {after_break}");
         assert!(script.contains("const _nb = \"/nv\";"), "normalize_base_path must add leading slash: {script}");
         assert!(script.contains("location.pathname === _nb || location.pathname.startsWith(_nb + \"/\")"), "{script}");
-        assert!(script.contains("Object.hasOwn(_rm, _np)"), "{script}");
+        assert!(script.contains("add(document.__nvHost?._initialChunks);"), "{script}");
+        assert!(script.contains("Object.hasOwn(_rm, np)"), "{script}");
+        assert!(script.contains("_hasChunk(id) && !document.__nvHost?.isChunkLoaded?.(id)"), "{script}");
+        assert!(script.contains("_meta(\"nv-page\")"), "{script}");
+        assert!(script.contains("_meta(\"nv-api\")"), "{script}");
+        assert!(script.contains("_meta(\"nv-api-shard\")"), "{script}");
+        assert!(script.contains("_binCache.set(\"nv/pages/home.aaa.nv-page\", _initialPage)"), "{script}");
+        assert!(script.contains("_page = undefined; _pageUrl = \"\";"), "{script}");
         assert!(script.contains("_fetchBin(_ds.get(\"progress\"))"), "{script}");
         assert!(script.contains("_fetchBin(_ds.get(\"benchmarks\"))"), "{script}");
-        assert!(script.contains("_prog, _bench"), "{script}");
+        assert!(script.contains("_page, _prog, _bench, _api, _shard"), "{script}");
         assert_eq!(script.matches("</script>").count(), 1, "{script}");
     };
 

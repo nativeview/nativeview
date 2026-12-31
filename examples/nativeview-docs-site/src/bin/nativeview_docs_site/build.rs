@@ -311,16 +311,39 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         )?;
         let has_playground =
             page_has_interactive_playground(page) || !mounted_chunks.is_empty();
-        let page_head = format!(
+        let page_rel = ssg_assets.page_paths.get(&page.route).map(String::as_str);
+        let route_metas = crate::document::docs_route_preload_metas(
+            &base_path,
+            page_rel,
+            api_ref.is_some(),
+            None,
+        );
+        let route_chunks_tag = wasm_manifest
+            .as_ref()
+            .and_then(|m| {
+                nativeview_web_delivery::boot_plan::WebBootPlan::from_manifest(m, &base_path)
+                    .with_initial_chunks(&mounted_chunks)
+                    .initial_chunks_script_tag()
+            })
+            .unwrap_or_default();
+        let mut page_head = format!(
             "{base_head}{}",
             markdown_alternate_link(&site_root, public_route.as_str(), &page.title)
         );
+        if !route_metas.is_empty() {
+            page_head.push('\n');
+            page_head.push_str(&route_metas);
+        }
+        if !route_chunks_tag.is_empty() {
+            page_head.push('\n');
+            page_head.push_str(&route_chunks_tag);
+        }
         let page_scripts = docs_prose_islands_body_scripts(
             &base_path,
             wasm_manifest.as_ref(),
             &ssg_assets.encoded_data_srcs,
             Some(&ssg_assets.nav_manifest_rel),
-            ssg_assets.page_paths.get(&page.route).map(String::as_str),
+            page_rel,
             &mounted_chunks,
             api_ref.is_some(),
             has_playground,

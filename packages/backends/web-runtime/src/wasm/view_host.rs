@@ -47,11 +47,16 @@ export function nvIsSplitChunkLoaded(hostKey, chunkId) {
     if (typeof host?.isChunkLoaded !== "function") return true;
     // Scope to this bundle when registered so sibling bundles with colliding chunk IDs never interfere.
     const bundleId = nvSelfBundleId(host);
-    return Boolean(
+    const loaded = Boolean(
       bundleId !== undefined
         ? host.isChunkLoaded(chunkId, bundleId)
         : host.isChunkLoaded(chunkId)
     );
+    if (!loaded) return false;
+    if (globalThis.__nvWebEngine === "js" && globalThis.__rt?.__nv_split_table) {
+      return typeof globalThis.__rt.__nv_split_table[chunkId] === "function";
+    }
+    return true;
   } catch {
     return false;
   }

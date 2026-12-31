@@ -210,6 +210,7 @@ pub(super) struct ViewHost<'a> {
     pub(super) surface: SurfaceId,
     pub(super) hit: Option<NodeId>,
     pub(super) viewport: [f32; 2],
+    pub(super) taken_over: &'a mut [Option<PointerKey>; 4],
 }
 
 impl GestureHost for ViewHost<'_> {
@@ -230,7 +231,13 @@ impl GestureHost for ViewHost<'_> {
     }
     fn cancel_scroll(&mut self) {}
     fn cancel_context_menu(&mut self, _key: PointerKey) {}
-    fn take_over(&mut self, _key: PointerKey, _timestamp: TimestampUs) {}
+    fn take_over(&mut self, key: PointerKey, _timestamp: TimestampUs) {
+        if !self.taken_over.contains(&Some(key))
+            && let Some(slot) = self.taken_over.iter_mut().find(|s| s.is_none())
+        {
+            *slot = Some(key);
+        }
+    }
 }
 
 pub(super) enum Sample {

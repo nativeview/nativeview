@@ -14,8 +14,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, NodeId, NvGesturePhase, SurfaceId, ValidatedEvent};
+use nativeview_abi::{
+    EventBatchBuf, InteractionEvent, NodeId, NvGesturePhase, SurfaceId, TimestampUs, ValidatedEvent,
+};
 use nativeview_engine::ext::frame::TickDemand;
+use nativeview_engine::ext::gesture::PointerPhase;
+use nativeview_engine::ext::input::Disposition;
+use nativeview_engine::tracker::PointerKey;
 use nativeview_interop::traits::{ContainerSize, ReactiveTraitStore, use_trait_store};
 use nativeview_reactive::{
     ScopeId, catch_boundary_panic, in_scope, is_scope_alive, is_scope_faulted, throw_error,
@@ -49,6 +54,10 @@ struct Inner {
     inert: GestureCommandQueue,
     local: GestureEngineState,
     out: EventBatchBuf,
+    /// Active pointers taken over by a Stage 3 recognizer (fixed-size, zero allocation).
+    taken_over: [Option<PointerKey>; 4],
+    /// Timestamp of a taken-over pointer's `PointerUp` whose synthesized `Press` must be swallowed.
+    swallow_press_at: Option<TimestampUs>,
 }
 
 /// The gesture registry of one `ReactiveSurface` (see the module docs).
@@ -75,6 +84,17 @@ impl Inner {
             let size = t.peek::<ContainerSize>();
             [size.width, size.height]
         })
+    }
+
+    fn clear_taken_over(&mut self, key: PointerKey) -> bool {
+        let mut found = false;
+        for slot in &mut self.taken_over {
+            if *slot == Some(key) {
+                *slot = None;
+                found = true;
+            }
+        }
+        found
     }
 }
 
@@ -225,6 +245,8 @@ impl ViewGestures {
                 // The host scene recognizes: the local engine stands down for good.
                 inner.stage2 = true;
                 inner.local.reset();
+                inner.taken_over = [None; 4];
+                inner.swallow_press_at = None;
             }
             // Looked up per event: the host may replace its engine (and queue) at any time.
             GestureCommandQueue::published(ev.surface()).unwrap_or_else(|| inner.inert.clone())
@@ -240,24 +262,62 @@ impl ViewGestures {
 
     /// A targeted interaction event (Stage 3): pointer and trackpad samples drive the local
     /// engine until the host scene shows it runs one. Deadlines (long press, double-tap
-    /// windows) arm and fire on the frame clock ([`Self::on_frame`]). Returns `true` when
-    /// gesture callbacks ran.
-    pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) -> bool {
+    /// windows) arm and fire on the frame clock ([`Self::on_frame`]). Consumes a `Press` whose
+    /// timestamp matches a taken-over pointer's `PointerUp` (matching Stage 2 and Web behavior).
+    /// Returns `(callbacks_ran, disposition)`.
+    pub(crate) fn on_input(&self, store: &NodeStore, ev: &ValidatedEvent<'_>) -> (bool, Disposition) {
+        if ev.interaction() == Some(InteractionEvent::Press) {
+            let mut inner = self.inner.borrow_mut();
+            if !Self::stage3(&inner) {
+                return (false, Disposition::PassThrough);
+            }
+            let consumed = inner.swallow_press_at.take() == Some(ev.timestamp());
+            let disp = if consumed {
+                Disposition::Consumed
+            } else {
+                Disposition::PassThrough
+            };
+            return (false, disp);
+        }
         if !Self::stage3(&self.inner.borrow()) {
-            return false;
+            return (false, Disposition::PassThrough);
         }
         let Some(sample) = sample_of(ev) else {
-            return false;
+            return (false, Disposition::PassThrough);
         };
+        if let Sample::Pointer(ref s) = sample
+            && s.phase == PointerPhase::Down
+        {
+            let mut inner = self.inner.borrow_mut();
+            inner.swallow_press_at = None;
+            inner.clear_taken_over(s.key);
+        }
         let hit = Some(ev.node()).filter(|n| !n.is_null());
-        self.drive(store, ev.surface(), |local, host, out| {
+        let ran = self.drive(store, ev.surface(), |local, host, out| {
             host.hit = hit;
             match &sample {
                 Sample::Pointer(s) => local.on_pointer(host, s, out),
                 Sample::Trackpad(t) => local.on_trackpad(host, t, out),
             }
             host.hit = None;
-        })
+        });
+        if let Sample::Pointer(ref s) = sample {
+            match s.phase {
+                PointerPhase::Up => {
+                    let mut inner = self.inner.borrow_mut();
+                    if inner.clear_taken_over(s.key) {
+                        inner.swallow_press_at = Some(s.timestamp);
+                    }
+                }
+                PointerPhase::Cancel => {
+                    let mut inner = self.inner.borrow_mut();
+                    inner.clear_taken_over(s.key);
+                    inner.swallow_press_at = None;
+                }
+                PointerPhase::Down | PointerPhase::Move | PointerPhase::Leave => {}
+            }
+        }
+        (ran, Disposition::PassThrough)
     }
 
     /// A frame at frame-clock `now_ms` (Stage 3): arms the deadlines the last samples set and
@@ -287,16 +347,17 @@ impl ViewGestures {
         surface: SurfaceId,
         step: impl FnOnce(&mut GestureEngineState, &mut ViewHost<'_>, &mut EventBatchBuf),
     ) -> bool {
-        let host = |inner: &Inner| ViewHost {
-            store,
-            surface,
-            hit: None,
-            viewport: inner.viewport(),
-        };
         let mut out = {
             let mut inner = self.inner.borrow_mut();
-            let mut host = host(&inner);
+            let viewport = inner.viewport();
             let inner = &mut *inner;
+            let mut host = ViewHost {
+                store,
+                surface,
+                hit: None,
+                viewport,
+                taken_over: &mut inner.taken_over,
+            };
             let mut out = core::mem::take(&mut inner.out);
             out.clear();
             step(&mut inner.local, &mut host, &mut out);
@@ -316,7 +377,15 @@ impl ViewGestures {
                 break;
             }
             let mut inner = self.inner.borrow_mut();
-            let mut host = host(&inner);
+            let viewport = inner.viewport();
+            let inner = &mut *inner;
+            let mut host = ViewHost {
+                store,
+                surface,
+                hit: None,
+                viewport,
+                taken_over: &mut inner.taken_over,
+            };
             inner.local.apply_commands(&mut host, &mut out);
         }
         out.clear();

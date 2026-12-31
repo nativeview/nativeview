@@ -199,3 +199,114 @@ fn persistent_motion_stage_preserves_state_and_adapts_focus_across_sibling_route
     h.press("pg-mod-motion-reduced");
     assert_eq!(h.text_of("pg-mod-motion-reduced"), "Reduced");
 }
+
+fn active_detent(h: &InteractiveHarness) -> usize {
+    let store = h.surface.store();
+    for idx in 0..3 {
+        let detent = h.find(&format!("pg-mod-motion-detent-{idx}"));
+        let dot = store.children(detent)[0];
+        let w = store
+            .try_row::<nativeview_tables::tables::Layout>(dot)
+            .map_or(0.0, |l| l.width().value());
+        if w >= 7.5 {
+            return idx;
+        }
+    }
+    panic!("no active motion detent found");
+}
+
+#[test]
+fn puck_drag_suppresses_release_press_and_first_post_drag_click_fires_impulse() {
+    use nativeview_abi::{
+        EventBatchBuf, EventFlags, FrameId, InteractionEvent, NV_POINTER_TYPE_MOUSE, NodeId,
+        PointerEventInput, SurfaceId, TimestampUs,
+    };
+    use nativeview_backend_web::WebBackend;
+    use nativeview_docs::DocsViewport;
+    use nativeview_docs_site::create_nv_docs_surface;
+    use nativeview_interop::traits::PlatformOs;
+    use nativeview_interop::traits::reactive::provide_root_host_traits;
+
+    // Mount without `WebGestureSystem` (`HostEngineMark`) so Stage 3 runs the real `DragController`
+    // pan recognizer directly on `ReactiveSurface::dispatch_events`.
+    let mut backend = WebBackend::new();
+    let mut surface =
+        create_nv_docs_surface("/docs/modules/motion", "", DocsViewport::desktop_default());
+    {
+        let _enter = surface.runtime().enter();
+        nativeview_reactive::provide_context_in_scope(
+            nativeview_reactive::ScopeId::ROOT,
+            nativeview_view::MountBudget::EAGER,
+        );
+        provide_root_host_traits(PlatformOs::Web, &backend.host_environment_batch());
+    }
+    surface.commit_to(FrameId(1), &mut backend).expect("initial commit_to");
+    let mut h = InteractiveHarness { surface, backend, frame_id: 1 };
+    assert_eq!(active_detent(&h), 1, "puck starts centered at detent 1");
+
+    let puck = h.find("pg-mod-motion-puck");
+    let dispatch_ptr = |h: &mut InteractiveHarness,
+                        node: NodeId,
+                        event: InteractionEvent,
+                        ts_ms: u64,
+                        x: f32,
+                        buttons: u16,
+                        also_press: bool| {
+        let mut batch = EventBatchBuf::new();
+        let ts = TimestampUs(ts_ms * 1_000);
+        batch.push_pointer(PointerEventInput {
+            surface: SurfaceId::ROOT,
+            node,
+            timestamp: ts,
+            event,
+            x,
+            y: 18.0,
+            pointer_id: 1,
+            buttons,
+            pointer_type: NV_POINTER_TYPE_MOUSE,
+            primary: true,
+            flags: EventFlags::EMPTY,
+            norm: Default::default(),
+        });
+        if also_press {
+            batch.push_press(SurfaceId::ROOT, node, ts, x, 18.0);
+        }
+        let _ = h.surface.dispatch_events(batch.as_validated());
+        h.frame_id += 1;
+        h.surface
+            .commit_to(nativeview_abi::FrameId(h.frame_id), &mut h.backend)
+            .expect("commit_to");
+    };
+
+    // Drag left onto detent 0 with a same-timestamp synthesized Press on PointerUp:
+    // DragController snaps detent_idx to 0 and Stage 3 suppresses the release Press so
+    // fire_impulse() does NOT jump detent_idx to 2.
+    dispatch_ptr(&mut h, puck, InteractionEvent::PointerDown, 10, 108.0, 1, false);
+    for step in 1..=5u64 {
+        dispatch_ptr(
+            &mut h,
+            puck,
+            InteractionEvent::PointerMove,
+            10 + step * 16,
+            108.0 - (step as f32) * 18.0,
+            1,
+            false,
+        );
+    }
+    dispatch_ptr(&mut h, puck, InteractionEvent::PointerUp, 110, 18.0, 0, true);
+    assert_eq!(
+        active_detent(&h),
+        0,
+        "drag release must snap to detent 0 without firing impulse Press"
+    );
+
+    // The very next legitimate click on the puck MUST fire fire_impulse() immediately
+    // (detent 0 -> 2), proving no stuck drag_moved flag swallows the first click after a drag.
+    dispatch_ptr(&mut h, puck, InteractionEvent::PointerDown, 400, 18.0, 1, false);
+    dispatch_ptr(&mut h, puck, InteractionEvent::PointerUp, 430, 18.0, 0, true);
+    assert_eq!(
+        active_detent(&h),
+        2,
+        "first click after drag must immediately fire impulse to detent 2"
+    );
+}

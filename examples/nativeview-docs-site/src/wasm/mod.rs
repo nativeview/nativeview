@@ -207,6 +207,9 @@ impl DocsWebSession {
         if let Err(err) = self.render_next_frame() {
             web_sys::console::error_1(&JsValue::from_str(&format!("[nativeview-docs-site repaint] {err}")));
         }
+        if self.pump_async_work() {
+            let _ = self.render_next_frame();
+        }
         self.sync_browser_chrome(false);
     }
 
@@ -379,7 +382,9 @@ impl DocsWebSession {
             self.history.identify_current(&reached);
         }
         self.render_next_frame()?;
-        let _ = self.pump_async_work();
+        if self.pump_async_work() {
+            self.render_next_frame()?;
+        }
         self.sync_browser_chrome(false);
         Ok(())
     }

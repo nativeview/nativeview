@@ -16,6 +16,7 @@ export default (mountId, escapeKey) => {
   const queue = [];
   let drained = false;
   let pendingNav = null;
+  let activeVt = null;
   const navRegistry = (host.nav ??= {});
 
   const pathSearchOf = (u = loc) => u.pathname + u.search;
@@ -83,15 +84,28 @@ export default (mountId, escapeKey) => {
           const nextMount = byId(nextDoc, mountId);
           if (!nextMount) return fallbackHardNav();
 
+          let swapped = false;
           const applySwap = () => {
+            if (signal.aborted || swapped) return;
+            swapped = true;
+            const chSel = "script[data-nv-chunks]";
             const swap = (sel, from, to = from) => {
               from.querySelectorAll(sel).forEach((el) => el.remove());
               to.append(...nextDoc.querySelectorAll(sel));
             };
             swap(
-              "style[data-nv-ssr],style[data-nv-ssr-chunk],style[data-nv-docs-appearance],style[data-nv-ssr-variant]",
+              `style[data-nv-ssr],style[data-nv-ssr-chunk],style[data-nv-docs-appearance],style[data-nv-ssr-variant],meta[name^="nv-"],${chSel}`,
               doc.head,
             );
+            const ch = doc.head.querySelector(chSel);
+            let nc = [];
+            try {
+              const p = JSON.parse(
+                (/\[[\s\S]*\]/.exec(attr(ch, "data-nv-chunks") || ch?.textContent || "") || [])[0],
+              );
+              if (Array.isArray(p)) nc = p;
+            } catch {}
+            host._initialChunks = nc;
             swap(
               'script[data-nv-state=snapshot],script[type="application/x-nv-query"]',
               doc,
@@ -108,16 +122,16 @@ export default (mountId, escapeKey) => {
           ) {
             const dir = pushHistory ? "forward" : "back";
             rootDs.nvVtDir = dir;
-            const vt = doc.startViewTransition(applySwap);
+            const vt = (activeVt = doc.startViewTransition(applySwap));
             vt.types?.add(dir);
             const noop = () => {};
-            const done = () => delete rootDs.nvVtDir;
+            const done = () => activeVt === vt && ((activeVt = null), delete rootDs.nvVtDir);
             vt.ready?.catch(noop);
-            vt.updateCallbackDone?.catch(noop);
             vt.finished?.then(done, done);
-          } else {
-            applySwap();
+            await vt.updateCallbackDone?.catch(noop);
+            if (signal.aborted) return;
           }
+          applySwap();
           queue.length = 0;
           currentUrl = pathSearchOf(finalUrl);
 

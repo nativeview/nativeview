@@ -149,3 +149,60 @@ fn pinch_and_rotate_run_together_on_two_fingers_and_the_trackpad() {
         assert!(got.iter().all(|s| s.starts_with("pinch")), "{stage:?}: {got:?}");
     }
 }
+
+#[test]
+fn pan_takeover_suppresses_drag_release_press_but_keeps_next_tap_and_keyboard_press() {
+    use nativeview_abi::{EventBatchBuf, TimestampUs};
+    for stage in BOTH {
+        let log = log();
+        let l = log.clone();
+        let target = id_slot();
+        let slot = target.clone();
+        let mut f = ViewFx::new(stage, move || {
+            let (p, k) = (l.clone(), l);
+            Node::new().child(
+                Node::new()
+                    .with(place(&slot, 0.0, 0.0, 200.0, 200.0))
+                    .on_pan(move |ev| push(&p, format!("pan {:?}", ev.common.phase)))
+                    .on_press(move |_| push(&k, "press")),
+            )
+        });
+
+        // 1. Drag across the node: pan activates and suppresses the release's synthesized Press.
+        f.touch(Down, 1, 0, 40.0, 40.0);
+        let t = f.drag(1, 0, [40.0, 40.0], [140.0, 40.0], 4);
+        f.touch(Up, 1, t + 16, 140.0, 40.0);
+        let got = take(&log);
+        assert!(
+            got.iter().any(|s| s == "pan Active") && got.iter().any(|s| s == "pan End"),
+            "{stage:?}: expected pan lifecycle: {got:?}"
+        );
+        assert!(
+            !got.iter().any(|s| s == "press"),
+            "{stage:?}: drag release must not fire on_press: {got:?}"
+        );
+
+        // 2. Very next legitimate tap fires on_press on the first try (no stuck suppression).
+        f.touch(Down, 1, 500, 50.0, 50.0);
+        f.touch(Up, 1, 540, 50.0, 50.0);
+        assert_eq!(take(&log), ["press"], "{stage:?}: first tap after drag must fire press");
+
+        // 3. Drag off-node (no press emitted on release), then synthetic/keyboard press at a
+        //    later timestamp still fires cleanly.
+        f.touch(Down, 1, 1_000, 50.0, 50.0);
+        let t2 = f.drag(1, 1_000, [50.0, 50.0], [320.0, 50.0], 4);
+        f.touch(Up, 1, t2 + 16, 320.0, 50.0);
+        let _ = take(&log);
+
+        let mut kb = EventBatchBuf::new();
+        kb.push_press(
+            super::fixture::S,
+            target.get(),
+            TimestampUs((t2 + 200) * 1_000),
+            0.0,
+            0.0,
+        );
+        assert!(f.surface.dispatch_events(kb.as_validated()), "{stage:?}: keyboard press handled");
+        assert_eq!(take(&log), ["press"], "{stage:?}: keyboard press after off-node drag must fire");
+    }
+}
