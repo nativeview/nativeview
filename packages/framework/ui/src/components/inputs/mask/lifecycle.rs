@@ -6,14 +6,95 @@ use nativeview_primitives::input_mask::{
     InputMaskHandle, InputMaskState, MaskEditResult, MaskPattern, MaskValidationState,
 };
 use nativeview_reactive::{
-    CopyProp, StoredValue, ancestor_owner_will_run, effect_dirty_count, effect_will_run,
-    has_pending_payload_ancestor_owner, untrack,
+    Callback, CopyProp, ScopeId, StoredValue, ancestor_owner_will_run, effect_dirty_count,
+    effect_will_run, has_pending_payload_ancestor_owner, is_scope_faulted, scope_fault_epoch,
+    untrack,
 };
 
 use crate::components::inputs::mask::pump::schedule_deliver;
 use crate::components::inputs::mask::validation::{ParentValue, Validation};
 
 const MAX_SETTLE_ITERS: usize = 16;
+
+/// Returns `true` when this mask's owning scope (or an ancestor inside its boundary) is faulted.
+pub fn mask_is_faulted(validation: StoredValue<Validation>) -> bool {
+    validation
+        .try_with(|v| v.mask_scope)
+        .ok()
+        .is_some_and(is_scope_faulted)
+}
+
+/// Resets aborted batch queues, flags, and pending proposals in-place on `Validation`.
+pub fn clear_aborted_batch_fields(v: &mut Validation) {
+    v.deferred_terminals.clear();
+    v.blur_pending = false;
+    v.accepted = false;
+    v.ready.clear();
+    v.pump_deliver_ime = false;
+    v.terminal_pump_scheduled = false;
+    v.pre_edit_pump_active = false;
+    v.wave_yields = 0;
+    v.deliver_hook_gen = v.deliver_hook_gen.wrapping_add(1);
+    v.last_fault_epoch = scope_fault_epoch(v.mask_scope);
+    v.forget_user();
+    v.finish_change_flush();
+}
+
+/// Clears aborted batch queues, pending proposals, and parked resume closures (dropping any
+/// parked `PumpFlagGuard`s outside `validation`'s borrow so flags always reset cleanly).
+pub fn abort_batch(validation: StoredValue<Validation>) {
+    let dropped_resume = validation
+        .try_write(|v| {
+            let parked = std::mem::take(&mut v.payload_resume_callbacks);
+            clear_aborted_batch_fields(v);
+            parked
+        })
+        .ok();
+    drop(dropped_resume);
+    let _ = validation.try_write(clear_aborted_batch_fields);
+}
+
+/// Purges stale pre-fault queues, proposals, flags, and parked resume closures if the mask's
+/// scope (or an ancestor in its boundary) faulted since this mask last observed it.
+pub fn purge_if_fault_epoch_changed(validation: StoredValue<Validation>) {
+    let Ok((mask_scope, seen_epoch)) =
+        validation.try_with(|v| (v.mask_scope, v.last_fault_epoch))
+    else {
+        return;
+    };
+    if scope_fault_epoch(mask_scope) != seen_epoch {
+        abort_batch(validation);
+    }
+}
+
+/// Returns `false` if the mask is disposed or currently faulted; otherwise purges any stale
+/// pre-fault state if a fault occurred and was cleared since the last mask operation.
+pub fn enter_mask_operation(validation: StoredValue<Validation>) -> bool {
+    if !validation.is_alive() || mask_is_faulted(validation) {
+        return false;
+    }
+    purge_if_fault_epoch_changed(validation);
+    true
+}
+
+/// RAII guard clearing aborted Frame-1 queues if a delivery or settlement callback panics or
+/// faults its `ErrorContext` via non-unwinding `throw_ui_error()`.
+pub struct UnwindAbortGuard(StoredValue<Validation>);
+
+impl UnwindAbortGuard {
+    /// Creates an abort guard scoped to `validation`.
+    pub fn new(validation: StoredValue<Validation>) -> Self {
+        Self(validation)
+    }
+}
+
+impl Drop for UnwindAbortGuard {
+    fn drop(&mut self) {
+        if std::thread::panicking() || mask_is_faulted(self.0) {
+            abort_batch(self.0);
+        }
+    }
+}
 
 /// Syncs the surface's [`nativeview_reactive::SharedAtomBridge`] if dirty so UI-thread
 /// `SharedSignal::set` / `SharedAtom::set` writes immediately mark downstream reactive effects.
@@ -213,9 +294,40 @@ pub fn should_defer_terminal(
         || has_pending_causal_work(validation)
 }
 
+/// Drains ready validation transitions up to `max_epoch`, stopping immediately if the mask is
+/// unmounted or its owning scope faults (e.g. non-unwinding `throw_ui_error()`).
+pub fn deliver_ready(
+    validation: StoredValue<Validation>,
+    mask_scope: ScopeId,
+    max_epoch: u64,
+    on_validation_change: Option<Callback<MaskValidationState>>,
+    on_complete: Option<Callback<String>>,
+) {
+    while let Ok(Some(item)) = validation.try_write(|v| {
+        if is_scope_faulted(mask_scope) {
+            return None;
+        }
+        v.ready
+            .front()
+            .is_some_and(|r| r.epoch <= max_epoch)
+            .then(|| v.ready.pop_front())
+            .flatten()
+    }) {
+        if let Some(cb) = on_validation_change {
+            let _ = cb.try_call(item.status);
+        }
+        if let (Some(text), Some(cb)) = (item.complete, on_complete)
+            && validation.is_alive()
+            && !is_scope_faulted(mask_scope)
+        {
+            let _ = cb.try_call(text);
+        }
+    }
+}
+
 /// Settles pending causal effects, validation deliveries, and queued terminals (`Blur` / `Submit`)
-/// before a same-batch edit or composition starts (skipped when IME is held or an enclosing
-/// unmount is already pending).
+/// before a same-batch edit or composition starts (skipped when IME is held, the mask scope is
+/// faulted, or an enclosing unmount is already pending).
 pub fn settle_before_input(
     validation: StoredValue<Validation>,
     pending: StoredValue<bool>,
@@ -224,6 +336,7 @@ pub fn settle_before_input(
     deliver: impl Fn() + Copy + 'static,
 ) {
     if pending.try_with(|p| *p) == Ok(true)
+        || mask_is_faulted(validation)
         || validation
             .try_with(|v| v.pre_edit_pump_active)
             .unwrap_or(false)
@@ -231,6 +344,7 @@ pub fn settle_before_input(
     {
         return;
     }
+    let _abort = UnwindAbortGuard::new(validation);
     let has_terminals = validation
         .try_with(|v| !v.deferred_terminals.is_empty())
         .unwrap_or(false);
@@ -240,11 +354,16 @@ pub fn settle_before_input(
         {
             for _ in 0..MAX_SETTLE_ITERS {
                 if !validation.is_alive()
+                    || mask_is_faulted(validation)
                     || ancestor_unmount_pending(validation)
                     || !settle_effects()
                 {
                     break;
                 }
+            }
+            if mask_is_faulted(validation) {
+                abort_batch(validation);
+                return;
             }
             capture();
             let need_deliver = validation
@@ -266,7 +385,15 @@ pub fn settle_before_input(
             if !validation.is_alive() || ancestor_unmount_pending(validation) {
                 return;
             }
+            if mask_is_faulted(validation) {
+                abort_batch(validation);
+                return;
+            }
             let did_effects = settle_effects();
+            if !validation.is_alive() || mask_is_faulted(validation) {
+                abort_batch(validation);
+                return;
+            }
             if validation.try_write(Validation::finish_change_flush).is_err() {
                 return;
             }
@@ -275,6 +402,10 @@ pub fn settle_before_input(
                 .unwrap_or(false);
             if had_delivery {
                 deliver();
+                if !validation.is_alive() || mask_is_faulted(validation) {
+                    abort_batch(validation);
+                    return;
+                }
             }
             if !did_effects && !had_delivery {
                 break;
@@ -282,7 +413,10 @@ pub fn settle_before_input(
         }
     };
     settle_fixpoint();
-    while validation.is_alive() && !ancestor_unmount_pending(validation) {
+    while validation.is_alive()
+        && !mask_is_faulted(validation)
+        && !ancestor_unmount_pending(validation)
+    {
         let next = validation
             .try_write(|v| v.deferred_terminals.pop_front())
             .ok()
@@ -291,6 +425,10 @@ pub fn settle_before_input(
             break;
         };
         (term.action)();
+        if !validation.is_alive() || mask_is_faulted(validation) {
+            abort_batch(validation);
+            return;
+        }
         settle_fixpoint();
     }
 }
@@ -410,10 +548,12 @@ pub fn skip_already_reconciled(
             if let Some((dc, settled_ver, settled_parent)) = v.pre_blur_settled.take()
                 && &settled_parent == parent
                 && (active_is_memo
-                    || (v
-                        .reconcile_effect
-                        .is_some_and(|e| effect_dirty_count(e) == dc)
-                        && settled_ver == active_direct_ver))
+                    || if settled_ver != 0 && active_direct_ver != 0 {
+                        settled_ver == active_direct_ver
+                    } else {
+                        v.reconcile_effect
+                            .is_some_and(|e| effect_dirty_count(e) == dc)
+                    })
             {
                 return true;
             }
@@ -434,4 +574,36 @@ pub fn consume_pre_blur_pattern(validation: StoredValue<Validation>) -> bool {
                 .is_some_and(|e| effect_dirty_count(e) == dc)
         })
         .unwrap_or(false)
+}
+
+/// Finishes an active IME composition on `mask_handle` and forwards any committed change to
+/// `emit_result` unless a parent-sync write is held pending or the mask scope has faulted.
+pub fn finish_mask_composition(
+    mask_handle: InputMaskHandle,
+    has_external_handle: bool,
+    validation: StoredValue<Validation>,
+    pending: StoredValue<bool>,
+    emit_result: impl FnOnce(MaskValidationState, MaskEditResult, &str, bool),
+) {
+    if !enter_mask_operation(validation)
+        || mask_handle.with_untracked(InputMaskState::is_composing) != Some(true)
+    {
+        return;
+    }
+    let Some((prev, before)) =
+        mask_handle.with_untracked(|s| (s.validation(), s.formatted().to_owned()))
+    else {
+        return;
+    };
+    let Some(result) = write_mask(
+        mask_handle,
+        has_external_handle,
+        validation,
+        InputMaskState::finish_composition,
+    ) else {
+        return;
+    };
+    if pending.try_with(|p| *p) != Ok(true) && (result.changed || before != result.formatted) {
+        emit_result(prev, result, &before, false);
+    }
 }

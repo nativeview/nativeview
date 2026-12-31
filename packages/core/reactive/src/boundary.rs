@@ -404,6 +404,8 @@ pub(crate) fn report_error_in_scope(rt: &Rc<RuntimeInner>, scope: ScopeId, error
         let is_own_boundary = ctx.as_ref().is_some_and(|c| c.boundary_scope() == scope);
         if !is_own_boundary {
             core.mark_scope_faulted(scope);
+        } else {
+            core.bump_scope_fault_epoch(scope);
         }
         ctx
     };

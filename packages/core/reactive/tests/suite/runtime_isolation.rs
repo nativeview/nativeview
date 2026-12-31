@@ -372,3 +372,116 @@ fn f8_field_read_signal_direct_version_rejects_foreign_trigger_runtime() {
         );
     });
 }
+
+#[test]
+fn f4_drop_post_mount_hook_does_not_escalate_or_pollute_unhandled_error() {
+    struct PanicDrop(&'static str);
+    impl Drop for PanicDrop {
+        fn drop(&mut self) {
+            panic!("{}", self.0);
+        }
+    }
+
+    // Case A: nested outer_ctx -> inner_ctx -> child where inner_ctx already absorbed its error
+    // (`take_pending_error()` leaves `tripped == true`, `can_absorb_error_untracked() == false`).
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let (outer_ctx, inner_ctx) = rt.run(|| {
+            let outer_scope = create_child_scope(ScopeId::ROOT).expect("outer");
+            let outer_ctx = ErrorContext::new_in_scope(outer_scope);
+            provide_context_in_scope(outer_scope, outer_ctx.clone());
+            let inner_scope = create_child_scope(outer_scope).expect("inner");
+            let inner_ctx = ErrorContext::new_in_scope(inner_scope);
+            provide_context_in_scope(inner_scope, inner_ctx.clone());
+            let child = create_child_scope(inner_scope).expect("child");
+            in_scope(child, || {
+                let g = PanicDrop("faulted-hook-drop");
+                on_post_mount(move || {
+                    let _ = &g;
+                });
+                throw_ui_error("inner-primary");
+            });
+            let _ = inner_ctx.take_pending_error();
+            (outer_ctx, inner_ctx)
+        });
+        rt.flush();
+        assert!(inner_ctx.is_tripped_untracked());
+        assert!(
+            !outer_ctx.is_tripped_untracked(),
+            "F4-A: dropping skipped hook on faulted child must not escalate to outer ErrorContext"
+        );
+        assert!(
+            rt.take_unhandled_error().is_none(),
+            "F4-A: dropping skipped hook on faulted child must not pollute unhandled_error"
+        );
+    }
+
+    // Case B: disposed dead scope with a panicking post_mount hook must not pollute unhandled_error.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        rt.run(|| {
+            let child = create_child_scope(ScopeId::ROOT).expect("child");
+            in_scope(child, || {
+                let g = PanicDrop("dead-hook-drop");
+                on_post_mount(move || {
+                    let _ = &g;
+                });
+            });
+            dispose_scope(child);
+        });
+        rt.flush();
+        assert!(
+            rt.take_unhandled_error().is_none(),
+            "F4-B: dropping skipped hook on dead scope must not pollute unhandled_error"
+        );
+    }
+
+    // Case C: MAX_FLUSH_ROUNDS dropping a hook owned by an already-faulted scope must not escalate.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let outer_ctx = rt.run(|| {
+            let outer_scope = create_child_scope(ScopeId::ROOT).expect("outer");
+            let outer_ctx = ErrorContext::new_in_scope(outer_scope);
+            provide_context_in_scope(outer_scope, outer_ctx.clone());
+            let inner_scope = create_child_scope(outer_scope).expect("inner");
+            let inner_ctx = ErrorContext::new_in_scope(inner_scope);
+            provide_context_in_scope(inner_scope, inner_ctx.clone());
+            let child = create_child_scope(inner_scope).expect("child");
+            fn chain(
+                root_scope: ScopeId,
+                child: ScopeId,
+                inner_ctx: ErrorContext,
+                remaining: usize,
+            ) {
+                in_scope(root_scope, || {
+                    on_post_mount(move || {
+                        if remaining > 0 {
+                            chain(root_scope, child, inner_ctx, remaining - 1);
+                        } else {
+                            in_scope(child, || {
+                                let g = PanicDrop("max-faulted-drop");
+                                on_post_mount(move || {
+                                    let _ = &g;
+                                });
+                                throw_ui_error("inner-at-max");
+                            });
+                            let _ = inner_ctx.take_pending_error();
+                        }
+                    });
+                });
+            }
+            chain(ScopeId::ROOT, child, inner_ctx, MAX_FLUSH_ROUNDS - 1);
+            outer_ctx
+        });
+        let res = rt.run(flush);
+        assert!(res.cycle_detected);
+        assert!(
+            !outer_ctx.is_tripped_untracked(),
+            "F4-C: MAX_FLUSH_ROUNDS drop of already-faulted hook must not escalate to outer_ctx"
+        );
+        assert!(
+            rt.take_unhandled_error().is_none(),
+            "F4-C: MAX_FLUSH_ROUNDS drop of already-faulted hook must not pollute unhandled_error"
+        );
+    }
+}

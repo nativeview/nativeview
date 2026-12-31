@@ -18,9 +18,10 @@ use nativeview_reactive::{
     create_effect_with_payload, dispose_scope, effect_direct_dep_version_sum, effect_dirty_count,
     effect_will_run, flush, flush_with_payload, has_pending_ancestor_owner,
     has_pending_payload_ancestor_owner, has_pending_wave_effects, in_scope, is_effect_pending,
-    is_payloadless_flush, provide_context_in_scope, register_drain_hook, throw_ui_error,
-    use_shared_signal, ChildPlace, CopyProp, ErrorContext, FieldSignal, FlushMode, LocalSignal,
-    Memo, ReactiveRuntime, ReadSignal, ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
+    is_payloadless_flush, provide_context_in_scope, register_drain_hook, scope_fault_epoch,
+    throw_ui_error, use_shared_signal, ChildPlace, CopyProp, ErrorContext, FieldSignal, FlushMode,
+    LocalSignal, Memo, ReactiveRuntime, ReadSignal, ScopeId, SharedAtomBridge, SharedSignal,
+    Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -626,8 +627,10 @@ fn pass26_payload_queries_direct_deps_fault_clear_and_payloadless_flush_are_zero
     });
     let (_, stats_clear) = measure_allocs(|| {
         rt.run(|| {
+            assert!(scope_fault_epoch(fault_child) > 0);
             err_ctx.clear_errors();
             let _ = flush();
+            assert!(scope_fault_epoch(fault_child) > 0);
         })
     });
     assert_eq!(

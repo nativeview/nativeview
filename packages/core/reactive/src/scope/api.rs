@@ -183,6 +183,19 @@ impl RuntimeCore {
             && node.generation == scope.generation
         {
             node.faulted = true;
+            node.fault_epoch = node.fault_epoch.wrapping_add(1);
+            self.scopes.ever_faulted = true;
+        }
+    }
+
+    pub(crate) fn bump_scope_fault_epoch(&mut self, scope: ScopeId) {
+        if !scope.belongs_to(self.scopes.runtime_id) {
+            return;
+        }
+        if let Some(node) = self.scopes.records.get_mut(scope.index as usize)
+            && node.generation == scope.generation
+        {
+            node.fault_epoch = node.fault_epoch.wrapping_add(1);
             self.scopes.ever_faulted = true;
         }
     }

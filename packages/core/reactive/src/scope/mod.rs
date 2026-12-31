@@ -73,6 +73,7 @@ pub(crate) struct ScopeRecord {
     pub(crate) self_suspended: bool,
     pub(crate) suspended_depth: u32,
     pub(crate) faulted: bool,
+    pub(crate) fault_epoch: u64,
     pub(crate) has_error_boundary: bool,
     pub(crate) contexts: Vec<(TypeId, Rc<dyn Any>)>,
     pub(crate) cleanups: Vec<Box<dyn FnOnce()>>,
@@ -110,6 +111,7 @@ impl ScopeRecord {
             self_suspended: false,
             suspended_depth: 0,
             faulted: false,
+            fault_epoch: 0,
             has_error_boundary: false,
             contexts: Vec::new(),
             cleanups: Vec::new(),
@@ -152,6 +154,7 @@ impl ScopeRecord {
         self.self_suspended = false;
         self.suspended_depth = suspended_depth;
         self.faulted = false;
+        self.fault_epoch = 0;
         self.has_error_boundary = false;
         self.contexts.clear();
         self.cleanups.clear();
@@ -238,6 +241,34 @@ impl ScopeTree {
             match node.parent {
                 Some(parent) => id = parent,
                 None => return false,
+            }
+        }
+    }
+
+    /// Walks `id` and its `parent` chain up to (and stopping at) the nearest `ErrorContext`
+    /// boundary scope, returning the wrapping sum of `fault_epoch` across those scopes (0 allocs).
+    /// Any fault on `id` or an ancestor inside the same boundary advances the returned epoch even
+    /// after `ErrorContext::clear_errors()` clears `faulted = false`.
+    #[inline]
+    pub(crate) fn fault_epoch(&self, mut id: ScopeId) -> u64 {
+        if !self.ever_faulted || !id.belongs_to(self.runtime_id) {
+            return 0;
+        }
+        let mut sum = 0u64;
+        loop {
+            let Some(node) = self.records.get(id.index as usize) else {
+                return sum;
+            };
+            if node.generation != id.generation || node.state == ScopeState::Dead {
+                return sum;
+            }
+            sum = sum.wrapping_add(node.fault_epoch);
+            if node.has_error_boundary {
+                return sum;
+            }
+            match node.parent {
+                Some(parent) => id = parent,
+                None => return sum,
             }
         }
     }

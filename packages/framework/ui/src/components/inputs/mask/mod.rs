@@ -53,9 +53,11 @@ use crate::recipes::InputSlots;
 use binding::MountedBindings;
 #[cfg(feature = "text-input")]
 use lifecycle::{
-    consume_pre_blur_pattern, is_unchanged_memo_parent, pending_pattern_dirty_count,
-    pending_reconcile_dirty_count, reconcile_dirty_count, run_replay, settle_before_input,
-    should_defer_terminal, skip_already_reconciled, sync_external_value, write_mask,
+    abort_batch, consume_pre_blur_pattern, deliver_ready, enter_mask_operation,
+    finish_mask_composition, is_unchanged_memo_parent, pending_pattern_dirty_count,
+    pending_reconcile_dirty_count, purge_if_fault_epoch_changed, reconcile_dirty_count, run_replay,
+    settle_before_input, should_defer_terminal, skip_already_reconciled, sync_external_value,
+    write_mask,
 };
 #[cfg(feature = "text-input")]
 use pump::{defer_after_deliver, schedule_change_flush, schedule_deliver};
@@ -200,26 +202,13 @@ pub fn InputMask(
         }
     };
     let deliver_ready_up_to = move |max_epoch: u64| {
-        while let Ok(Some(item)) = validation.try_write(|v| {
-            if is_scope_faulted(mask_scope) {
-                return None;
-            }
-            v.ready
-                .front()
-                .is_some_and(|r| r.epoch <= max_epoch)
-                .then(|| v.ready.pop_front())
-                .flatten()
-        }) {
-            if let Some(cb) = on_validation_change {
-                let _ = cb.try_call(item.status);
-            }
-            if let (Some(text), Some(cb)) = (item.complete, on_complete)
-                && validation.is_alive()
-                && !is_scope_faulted(mask_scope)
-            {
-                let _ = cb.try_call(text);
-            }
-        }
+        deliver_ready(
+            validation,
+            mask_scope,
+            max_epoch,
+            on_validation_change,
+            on_complete,
+        );
     };
     let deliver = move || {
         capture();
@@ -353,13 +342,17 @@ pub fn InputMask(
         if let Some(cb) = on_change {
             let _ = cb.try_call(res.formatted.clone());
         }
+        if !validation.is_alive() || is_scope_faulted(mask_scope) {
+            abort_batch(validation);
+            return;
+        }
         if res.raw_changed
-            && validation.is_alive()
             && let Some(cb) = on_raw_change
         {
             let _ = cb.try_call(res.raw.clone());
         }
-        if !validation.is_alive() {
+        if !validation.is_alive() || is_scope_faulted(mask_scope) {
+            abort_batch(validation);
             return;
         }
         let next_binding = if let Some(read_parent) = reconcile
@@ -452,6 +445,7 @@ pub fn InputMask(
         // classifies the parent write (`forget_user()` on Miss) before pattern sync runs.
         // Subscribes to the parent, never to keystrokes; an unchanged direct write is still an answer.
         let eff = create_effect(move || {
+            purge_if_fault_epoch_changed(validation);
             let Some((parent, active_is_memo)) = read_parent(false, false) else {
                 return;
             };
@@ -468,6 +462,7 @@ pub fn InputMask(
     }
     // Sync standalone external pattern changes without subscribing to `mask_handle.state`.
     let pat_eff = create_effect(move || {
+        purge_if_fault_epoch_changed(validation);
         let next_pat = pattern_copy.get();
         if consume_pre_blur_pattern(validation) {
             return;
@@ -500,25 +495,7 @@ pub fn InputMask(
     };
 
     let finish = move || {
-        if mask_handle.with_untracked(InputMaskState::is_composing) != Some(true) {
-            return;
-        }
-        let Some((prev, before)) =
-            mask_handle.with_untracked(|s| (s.validation(), s.formatted().to_owned()))
-        else {
-            return;
-        };
-        let Some(result) = write_mask(
-            mask_handle,
-            has_handle,
-            validation,
-            InputMaskState::finish_composition,
-        ) else {
-            return;
-        };
-        if !pending.get() && (result.changed || before != result.formatted) {
-            emit_result(prev, result, &before, false);
-        }
+        finish_mask_composition(mask_handle, has_handle, validation, pending, emit_result);
     };
 
     let resolved_placeholder = OptTextProp::Derived(Box::new(move || {
@@ -573,8 +550,11 @@ pub fn InputMask(
             mask_handle.set_selection_bytes(sel.anchor as usize, sel.focus as usize);
         })
         .on_composition_start(move |_: String| {
+            if !enter_mask_operation(validation) {
+                return;
+            }
             settle_before_input(validation, pending, settle_effects, capture, deliver);
-            if !validation.is_alive() {
+            if !validation.is_alive() || is_scope_faulted(mask_scope) {
                 return;
             }
             capture();
@@ -589,13 +569,14 @@ pub fn InputMask(
         .on_composition_end(move |_: String| finish())
         .on_change_with_selection(move |(next, post): (String, Option<TextSelection>)| {
             if !pending.is_alive()
+                || !enter_mask_operation(validation)
                 || pending.get()
                     && mask_handle.with_untracked(InputMaskState::is_composing) == Some(false)
             {
                 return;
             }
             settle_before_input(validation, pending, settle_effects, capture, deliver);
-            if !validation.is_alive() {
+            if !validation.is_alive() || is_scope_faulted(mask_scope) {
                 return;
             }
             capture();
@@ -620,11 +601,19 @@ pub fn InputMask(
                     let _ = validation.try_write(|v| v.replay = Some(stash));
                 }
                 emit_result(prev, result, &next, false);
-                replay_now();
+                if validation.is_alive() && !is_scope_faulted(mask_scope) {
+                    replay_now();
+                }
             }
         })
         .on_blur(move |()| {
+            if !enter_mask_operation(validation) {
+                return;
+            }
             finish();
+            if !validation.is_alive() || is_scope_faulted(mask_scope) {
+                return;
+            }
             let blur_epoch = validation.try_with(|v| v.edit_epoch).unwrap_or(0);
             if should_defer_terminal(validation, pending) {
                 let _ = validation.try_write(|v| v.blur_pending = true);
@@ -634,6 +623,9 @@ pub fn InputMask(
 
     if let Some(cb) = on_submit {
         input_b = input_b.on_submit(move |text: String| {
+            if !enter_mask_operation(validation) {
+                return;
+            }
             defer_after_deliver(validation, pending, deliver, move || {
                 let _ = cb.try_call(text);
             });

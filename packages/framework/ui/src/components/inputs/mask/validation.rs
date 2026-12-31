@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 
 use nativeview_abi::xxh64;
 use nativeview_primitives::input_mask::{InputMaskState, MaskPattern, MaskValidationState};
-use nativeview_reactive::{EffectId, ScopeId, SharedAtomBridge, Trigger};
+use nativeview_reactive::{EffectId, ScopeId, SharedAtomBridge, Trigger, scope_fault_epoch};
 
 use crate::components::inputs::mask::replay::Replay;
 
@@ -51,6 +51,16 @@ pub struct DeferredTerminal {
     pub epoch: u64,
     /// Callback to execute when causal predecessors have settled.
     pub action: Box<dyn FnOnce()>,
+}
+
+/// Resume closure parked across a payload-less `flush()`, tagged with the scope's monotonic
+/// `fault_epoch` at park time so any fault occurring while parked discards the stale closure
+/// instead of resurrecting aborted Frame-1 callbacks after recovery.
+pub struct ParkedResume {
+    /// `scope_fault_epoch(mask_scope)` captured when the callback was parked.
+    pub fault_epoch: u64,
+    /// Deferred resume closure to post once `flush_with_payload` resolves ancestor owners.
+    pub cb: Box<dyn FnOnce()>,
 }
 
 /// How a parent write relates to outstanding user proposals.
@@ -132,13 +142,16 @@ pub struct Validation {
     pub change_flush_gen: u64,
     /// Monotonic generation token identifying the active guarded `Deliver` post-mount hook.
     pub deliver_hook_gen: u64,
+    /// Last observed `scope_fault_epoch(mask_scope)`, used to purge stale pre-fault queues,
+    /// proposals, and parked resume closures immediately upon post-recovery re-entry.
+    pub last_fault_epoch: u64,
     /// Number of consecutive non-causal wave-only yields spent in the active terminal pump cycle.
     pub wave_yields: u8,
     /// Lazily created trigger bridging a payload-less `flush()` with pending `WithPayload`
     /// ancestor unmounts (`Show`/`ErrorBoundary`) onto the next `flush_with_payload`.
     pub payload_resume_trigger: Option<Trigger>,
     /// Resume closures queued to run after the next `flush_with_payload` wave finishes.
-    pub payload_resume_callbacks: VecDeque<Box<dyn FnOnce()>>,
+    pub payload_resume_callbacks: VecDeque<ParkedResume>,
 }
 
 impl Validation {
@@ -177,6 +190,7 @@ impl Validation {
             pre_edit_pump_gen: 0,
             change_flush_gen: 0,
             deliver_hook_gen: 0,
+            last_fault_epoch: scope_fault_epoch(mask_scope),
             wave_yields: 0,
             payload_resume_trigger: None,
             payload_resume_callbacks: VecDeque::new(),
@@ -411,12 +425,18 @@ impl Validation {
         if self.in_edit_flush {
             if let Some((ref refused, ref_dc, ref_ver, immediate)) = self.refused_parent
                 && parent == Some(refused)
-                && (immediate
-                    || current_dirty_count > ref_dc
-                    || current_direct_ver != ref_ver)
             {
-                self.forget_user();
-                return Answer::Miss;
+                let written = if immediate {
+                    true
+                } else if ref_ver != 0 && current_direct_ver != 0 {
+                    current_direct_ver != ref_ver
+                } else {
+                    current_dirty_count > ref_dc
+                };
+                if written {
+                    self.forget_user();
+                    return Answer::Miss;
+                }
             }
             let echoed_prior_accept = self.accepted_parent.is_some()
                 && self.accepted_parent.as_ref() == parent
@@ -539,10 +559,15 @@ impl Validation {
             && let Some((ref refused, ref_dc, ref_ver, immediate)) = self.refused_parent
             && parent == Some(refused)
             && !immediate
-            && current_dirty_count <= ref_dc
-            && current_direct_ver == ref_ver
         {
-            return (false, false);
+            let unchanged = if ref_ver != 0 && current_direct_ver != 0 {
+                current_direct_ver == ref_ver
+            } else {
+                current_dirty_count <= ref_dc
+            };
+            if unchanged {
+                return (false, false);
+            }
         }
         let pre = self
             .pre_sanitized_raw(state.pattern(), parent)

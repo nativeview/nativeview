@@ -233,6 +233,23 @@ pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
     ancestor_owner_will_run_filtered(scope, false)
 }
 
+/// Returns the monotonic fault epoch accumulated across `scope` and its ancestors up to the
+/// enclosing `ErrorContext` boundary (0 allocs). Advances whenever a fault hits `scope` or an
+/// ancestor in the same boundary, remaining advanced even after `ErrorContext::clear_errors()`.
+#[inline]
+#[must_use]
+pub fn scope_fault_epoch(scope: ScopeId) -> u64 {
+    try_with_runtime(|rt| {
+        if !scope.belongs_to(rt.id) {
+            return 0;
+        }
+        rt.core
+            .try_borrow()
+            .map_or(0, |core| core.scopes.fault_epoch(scope))
+    })
+    .unwrap_or(0)
+}
+
 /// Returns `true` if any live, active, unfaulted [`crate::create_effect_with_payload`] effect
 /// that created `scope` or an ancestor of `scope` is pending and will run on the next
 /// [`crate::flush_with_payload`] (respecting [`crate::Memo`] early cutoff without unwinding).

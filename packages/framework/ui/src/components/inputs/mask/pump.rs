@@ -1,17 +1,21 @@
 //! Post-mount terminal, change-flush, delivery, and pre-edit pumps with RAII flag and unwind
-//! guards, generation-tagged hooks, wave-yield budgeting, single-owner `schedule_deliver`, and
-//! payload-less `flush()` bridging for [`crate::components::inputs::mask::InputMask`].
+//! guards, generation-tagged hooks, fault-epoch validation of parked callbacks, wave-yield
+//! budgeting, single-owner `schedule_deliver`, and payload-less `flush()` bridging for
+//! [`crate::components::inputs::mask::InputMask`].
+
+use std::collections::VecDeque;
 
 use nativeview_reactive::{
     StoredValue, Trigger, create_effect_with_payload_in_scope, has_pending_wave_effects, in_scope,
-    is_payloadless_flush, is_scope_faulted, on_post_mount,
+    is_payloadless_flush, on_post_mount, scope_fault_epoch,
 };
 
 use crate::components::inputs::mask::lifecycle::{
-    has_pending_causal_effects, has_pending_causal_work, payload_ancestor_unmount_pending,
+    UnwindAbortGuard, clear_aborted_batch_fields, enter_mask_operation, has_pending_causal_effects,
+    has_pending_causal_work, mask_is_faulted, payload_ancestor_unmount_pending,
     should_defer_terminal,
 };
-use crate::components::inputs::mask::validation::{DeferredTerminal, Validation};
+use crate::components::inputs::mask::validation::{DeferredTerminal, ParkedResume, Validation};
 
 /// Cap on consecutive non-causal `has_pending_wave_effects()` yields in one terminal pump cycle
 /// (strictly below `MAX_FLUSH_ROUNDS = 16` so high-volume unrelated signal updates drain cleanly
@@ -26,36 +30,9 @@ enum PumpFlag {
     Deliver(u64),
 }
 
-fn mask_is_faulted(validation: StoredValue<Validation>) -> bool {
-    validation
-        .try_with(|v| v.mask_scope)
-        .ok()
-        .is_some_and(is_scope_faulted)
-}
-
 fn on_mask_post_mount(validation: StoredValue<Validation>, f: impl FnOnce() + 'static) {
     if let Ok(scope) = validation.try_with(|v| v.mask_scope) {
         in_scope(scope, || on_post_mount(f));
-    }
-}
-
-fn clear_aborted_batch(v: &mut Validation) {
-    v.deferred_terminals.clear();
-    v.blur_pending = false;
-    v.accepted = false;
-    v.ready.clear();
-    v.pump_deliver_ime = false;
-    v.finish_change_flush();
-}
-
-/// RAII guard clearing aborted Frame-1 queues if `deliver()` panics or faults its `ErrorContext`.
-struct UnwindAbortGuard(StoredValue<Validation>);
-
-impl Drop for UnwindAbortGuard {
-    fn drop(&mut self) {
-        if std::thread::panicking() || mask_is_faulted(self.0) {
-            let _ = self.0.try_write(clear_aborted_batch);
-        }
     }
 }
 
@@ -65,21 +42,28 @@ impl Drop for UnwindAbortGuard {
 struct PumpFlagGuard {
     validation: StoredValue<Validation>,
     flag: PumpFlag,
+    fault_epoch: u64,
     is_hook: bool,
     armed: bool,
 }
 
 impl PumpFlagGuard {
     fn arm(validation: StoredValue<Validation>, flag: PumpFlag, is_hook: bool) -> Self {
-        let _ = validation.try_write(|v| match flag {
-            PumpFlag::Terminal => v.terminal_pump_scheduled = true,
-            PumpFlag::PreEdit => v.pre_edit_pump_active = true,
-            PumpFlag::ChangeFlush(_) => v.in_change_flush = true,
-            PumpFlag::Deliver(_) => {}
-        });
+        let fault_epoch = validation
+            .try_write(|v| {
+                match flag {
+                    PumpFlag::Terminal => v.terminal_pump_scheduled = true,
+                    PumpFlag::PreEdit => v.pre_edit_pump_active = true,
+                    PumpFlag::ChangeFlush(_) => v.in_change_flush = true,
+                    PumpFlag::Deliver(_) => {}
+                }
+                v.last_fault_epoch
+            })
+            .unwrap_or(0);
         Self {
             validation,
             flag,
+            fault_epoch,
             is_hook,
             armed: true,
         }
@@ -103,28 +87,42 @@ impl Drop for PumpFlagGuard {
         if self.armed {
             let unwinding = std::thread::panicking();
             let faulted = mask_is_faulted(self.validation);
-            let _ = self.validation.try_write(|v| {
-                let stale_gen = match self.flag {
-                    PumpFlag::ChangeFlush(expected) => v.change_flush_gen != expected,
-                    PumpFlag::Deliver(expected) => v.deliver_hook_gen != expected,
-                    PumpFlag::Terminal | PumpFlag::PreEdit => false,
-                };
-                if stale_gen {
-                    return;
-                }
-                match self.flag {
-                    PumpFlag::Terminal => v.terminal_pump_scheduled = false,
-                    PumpFlag::PreEdit => v.pre_edit_pump_active = false,
-                    PumpFlag::ChangeFlush(_) => v.finish_change_flush(),
-                    PumpFlag::Deliver(_) => {}
-                }
-                if unwinding || faulted || self.is_hook {
-                    clear_aborted_batch(v);
-                }
-                if !v.pre_edit_pump_active && !v.terminal_pump_scheduled {
-                    v.wave_yields = 0;
-                }
-            });
+            let dropped_resume = self
+                .validation
+                .try_write(|v| {
+                    let stale_gen = v.last_fault_epoch != self.fault_epoch
+                        || match self.flag {
+                            PumpFlag::ChangeFlush(expected) => v.change_flush_gen != expected,
+                            PumpFlag::Deliver(expected) => {
+                                v.deliver_hook_gen != expected
+                                    || v.in_change_flush
+                                    || v.pre_edit_pump_active
+                            }
+                            PumpFlag::Terminal | PumpFlag::PreEdit => false,
+                        };
+                    if stale_gen {
+                        return VecDeque::new();
+                    }
+                    match self.flag {
+                        PumpFlag::Terminal => v.terminal_pump_scheduled = false,
+                        PumpFlag::PreEdit => v.pre_edit_pump_active = false,
+                        PumpFlag::ChangeFlush(_) => v.finish_change_flush(),
+                        PumpFlag::Deliver(_) => {}
+                    }
+                    let parked = if unwinding || faulted || self.is_hook {
+                        let cbs = std::mem::take(&mut v.payload_resume_callbacks);
+                        clear_aborted_batch_fields(v);
+                        cbs
+                    } else {
+                        VecDeque::new()
+                    };
+                    if !v.pre_edit_pump_active && !v.terminal_pump_scheduled {
+                        v.wave_yields = 0;
+                    }
+                    parked
+                })
+                .ok();
+            drop(dropped_resume);
         }
     }
 }
@@ -145,22 +143,44 @@ fn should_yield_pump(validation: StoredValue<Validation>, causal: bool) -> bool 
 }
 
 /// Bridges a post-mount resume closure across a payload-less `flush()` when an enclosing
-/// `WithPayload` owner (`Show` / `ErrorBoundary`) is pending, so the closure runs after
-/// `flush_with_payload` resolves that owner instead of spinning `MAX_FLUSH_ROUNDS` or firing early.
+/// `WithPayload` owner (`Show` / `ErrorBoundary`) is pending, stamping the scope's `fault_epoch`
+/// so any fault occurring while parked discards the stale closure on recovery.
 fn defer_until_payload_flush(validation: StoredValue<Validation>, resume: impl FnOnce() + 'static) {
     let trigger = validation
         .try_write(|v| {
-            v.payload_resume_callbacks.push_back(Box::new(resume));
+            let fault_epoch = scope_fault_epoch(v.mask_scope);
+            v.payload_resume_callbacks.push_back(ParkedResume {
+                fault_epoch,
+                cb: Box::new(resume),
+            });
             if let Some(trig) = v.payload_resume_trigger {
                 Some(trig)
             } else {
                 let trig = Trigger::new_in_scope(v.mask_scope);
+                let mask_scope = v.mask_scope;
                 v.payload_resume_trigger = Some(trig);
-                create_effect_with_payload_in_scope(v.mask_scope, move |_| {
+                create_effect_with_payload_in_scope(mask_scope, move |_| {
                     trig.track();
-                    while let Ok(Some(cb)) =
-                        validation.try_write(|v| v.payload_resume_callbacks.pop_front())
-                    {
+                    if !enter_mask_operation(validation) {
+                        return;
+                    }
+                    let cur_epoch = scope_fault_epoch(mask_scope);
+                    let Ok((live, stale)) = validation.try_write(|v| {
+                        let mut live = VecDeque::new();
+                        let mut stale = VecDeque::new();
+                        while let Some(entry) = v.payload_resume_callbacks.pop_front() {
+                            if entry.fault_epoch != cur_epoch {
+                                stale.push_back(entry.cb);
+                            } else {
+                                live.push_back(entry.cb);
+                            }
+                        }
+                        (live, stale)
+                    }) else {
+                        return;
+                    };
+                    drop(stale);
+                    for cb in live {
                         on_post_mount(cb);
                     }
                 });
@@ -210,7 +230,7 @@ fn deliver_now_or_defer_payload(
                 && !v.pre_edit_pump_active
         })
         .unwrap_or(false);
-    if !validation.is_alive() || !active {
+    if !validation.is_alive() || mask_is_faulted(validation) || !active {
         return;
     }
     if is_payloadless_flush() && payload_ancestor_unmount_pending(validation) {
@@ -227,7 +247,7 @@ fn deliver_now_or_defer_payload(
             v.wave_yields = 0;
         }
     });
-    let _abort = UnwindAbortGuard(validation);
+    let _abort = UnwindAbortGuard::new(validation);
     deliver();
 }
 
@@ -244,9 +264,9 @@ pub fn schedule_deliver(validation: StoredValue<Validation>, deliver: impl Fn() 
     schedule_deliver_hook(validation, deliver);
 }
 
-/// Arms `in_change_flush` with a generation-tagged RAII guard and schedules post-mount completion
-/// so a faulted scope, `MAX_FLUSH_ROUNDS` drop, or superseded `settle_before_input` can never
-/// wedge `in_change_flush` or deliver a newer edit out of order.
+/// Arms `in_change_flush` with a generation-tagged RAII guard and advances `deliver_hook_gen` so
+/// superseded `Deliver` hooks, faulted scopes, `MAX_FLUSH_ROUNDS` drops, or `settle_before_input`
+/// can never wedge `in_change_flush` or clobber a newer edit.
 pub fn schedule_change_flush(
     validation: StoredValue<Validation>,
     deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
@@ -258,6 +278,7 @@ pub fn schedule_change_flush(
         } else {
             v.in_change_flush = true;
             v.change_flush_gen = v.change_flush_gen.wrapping_add(1);
+            v.deliver_hook_gen = v.deliver_hook_gen.wrapping_add(1);
             Some(v.change_flush_gen)
         }
     }) else {
