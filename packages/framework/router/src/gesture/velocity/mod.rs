@@ -49,10 +49,15 @@ impl DragVelocity {
     }
 
     /// C1 weight (`1.0` at `dt = 0`, `0.0` at `dt >= 20 us`) indicating that
-    /// `origin` accumulated a simultaneous start-stamped tick while still in-window.
+    /// `origin` accumulated a simultaneous start-stamped tick while still in-window,
+    /// smoothly tapered to `0.0` before window eviction (`85..100 ms`).
     fn origin_same_ts_weight(&self) -> f64 {
         if self.origin_in_window && self.origin_n >= 2 {
-            smooth_drop(self.origin_tail.us.saturating_sub(self.origin.us) as f64, 0.0, 20.0)
+            let dt = self.origin_tail.us.saturating_sub(self.origin.us) as f64;
+            let age = if self.len > 0 {
+                self.bucket(self.len - 1).last_us.saturating_sub(self.origin.us) as f64
+            } else { 0.0 };
+            smooth_drop(dt, 0.0, 20.0) * smooth_drop(age, 85_000.0, WINDOW_US as f64)
         } else {
             0.0
         }
@@ -228,6 +233,22 @@ impl DragVelocity {
         if self.origin_in_window {
             pts[n_pts] = Pt { pos: self.origin.pos, t: 0.0, idx: 0.0, weight: 1.0, full: true };
             n_pts += 1;
+            if self.origin_n >= 2 {
+                let o_span = self.origin_tail.us.saturating_sub(self.origin.us);
+                if o_span > 500 {
+                    let pw = 1.0 - smooth_drop(o_span as f64, 500.0, MIN_US as f64);
+                    if pw > 0.0 {
+                        pts[n_pts] = Pt {
+                            pos: self.origin_tail.pos,
+                            t: o_span as f64,
+                            idx: self.origin_n.saturating_sub(1) as f64,
+                            weight: pw,
+                            full: false,
+                        };
+                        n_pts += 1;
+                    }
+                }
+            }
         }
         for i in 0..self.len {
             let b = self.bucket(i);
@@ -296,6 +317,19 @@ impl DragVelocity {
         let start_w = same_ts_w.max(1.0 - smooth_drop(max_duty, 0.35, 0.50));
         let origin_w = self.origin_same_ts_weight();
 
+        let ot_w = if self.origin_in_window && self.origin_n >= 2 {
+            let o_span = self.origin_tail.us.saturating_sub(self.origin.us);
+            if o_span > 500 { 1.0 - smooth_drop(o_span as f64, 500.0, MIN_US as f64) } else { 0.0 }
+        } else { 0.0 };
+        let last_b = self.bucket(m - 1);
+        let n_last = last_b.last_idx.saturating_sub(last_b.first_idx).saturating_add(1);
+        let max_prev_n = (0..(m - 1))
+            .map(|i| { let b = self.bucket(i); b.last_idx.saturating_sub(b.first_idx).saturating_add(1) })
+            .max().unwrap_or(0);
+        let pref_s0 = if n_last < max_prev_n {
+            if m >= 3 { same_ts_w } else { same_ts_w * ot_w }
+        } else { 0.0 };
+
         let n_end = self.fill_buckets(false, false, &mut work);
         let (v_end, c_end) = fit_causal_period(&work[..n_end], self.prev_evicted_us, false, true, None)
             .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&work[..n_end], p), c));
@@ -303,18 +337,38 @@ impl DragVelocity {
         let mut raw_cache: Option<f64> = None;
         let mut raw_val = || -> f64 { *raw_cache.get_or_insert_with(|| self.eval_raw()) };
 
-        // End-preferred estimate (independent of `origin_w` so `t1 = 19 -> 20 us` never cliffs).
-        let v_ef = if c_end >= 1.0 {
+        // End-preferred estimate (independent of `origin_w` so `t1 = 19 -> 20 us` never cliffs);
+        // pure `t+0` partial-end drags smoothly prefer start-stamped `v_s0` via `pref_s0 = same_ts_w`.
+        let v_ef = if c_end >= 1.0 && pref_s0 <= 0.0 {
             v_end
         } else {
-            let (v_s0, c_s0) = if start_w > 0.0 && m >= 3 {
-                let n_s0 = self.fill_buckets(true, false, &mut work);
-                fit_causal_period(&work[..n_s0], self.prev_evicted_us, true, true, None)
-                    .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&work[..n_s0], p), c * start_w))
+            let eval_s0 = |buf: &mut [Bucket; MAX_WORK], with_ot: bool| -> (f64, f64) {
+                let mut n = 0;
+                if with_ot {
+                    buf[n] = Bucket::single(
+                        self.origin_tail.pos, self.origin_tail.us, self.origin_n.saturating_sub(1),
+                    );
+                    n += 1;
+                }
+                for i in 0..m { buf[n] = self.bucket(i); n += 1; }
+                if n < 3 { return (0.0, 0.0); }
+                fit_causal_period(&buf[..n], self.prev_evicted_us, true, true, None)
+                    .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&buf[..n], p), c))
+            };
+            let (v_s0, c_s0) = if start_w > 0.0 {
+                let (v0, c0) = if m >= 3 && ot_w < 1.0 { eval_s0(&mut work, false) } else { (0.0, 0.0) };
+                let (v1, c1) = if ot_w > 0.0 { eval_s0(&mut work, true) } else { (0.0, 0.0) };
+                let c_mix = (1.0 - ot_w) * c0 + ot_w * c1;
+                let v_mix = if c_mix > 0.0 {
+                    ((1.0 - ot_w) * c0 * v0 + ot_w * c1 * v1) / c_mix
+                } else { 0.0 };
+                (v_mix, c_mix * start_w)
             } else { (0.0, 0.0) };
             let rem = (1.0 - c_end) * (1.0 - c_s0);
             let vr = if rem > 0.0 { raw_val() } else { 0.0 };
-            c_end * v_end + (1.0 - c_end) * c_s0 * v_s0 + rem * vr
+            let w_end = c_end * (1.0 - c_s0 * pref_s0);
+            let w_s0 = c_s0 * (1.0 - c_end * (1.0 - pref_s0));
+            w_end * v_end + w_s0 * v_s0 + rem * vr
         };
 
         if origin_w <= 0.0 { return v_ef; }

@@ -155,13 +155,15 @@ pub(super) fn fit_causal_period(
         *n += 1;
     };
 
-    let tick = if start_stamped {
+    let (tick, tick_conf) = if start_stamped {
         let t = buckets.windows(2)
             .map(|w| w[1].first_us.saturating_sub(w[0].first_us) as f64)
             .fold(f64::INFINITY, f64::min);
         if !t.is_finite() || t <= 0.0 { return None; }
-        t
-    } else { 0.0 };
+        let tc = smooth_drop(t, 34_000.0, FRAME_BEAT_MAX_US as f64);
+        if tc <= 0.0 { return None; }
+        (t, tc)
+    } else { (0.0, 1.0) };
 
     for (k, b) in buckets.iter().enumerate() {
         let (fu, lu) = (b.first_us.saturating_sub(base_us) as f64, b.last_us.saturating_sub(base_us) as f64);
@@ -266,7 +268,7 @@ pub(super) fn fit_causal_period(
         }
     } else if start_stamped && m >= 3
         && buckets[0].last_idx.saturating_sub(buckets[0].first_idx)
-            <= buckets[1].last_idx.saturating_sub(buckets[1].first_idx)
+            < buckets[1].last_idx.saturating_sub(buckets[1].first_idx)
     {
         // Bucket 0 can begin arbitrarily late inside its first tick; buckets[1..] all
         // start within [0, T_s) after a tick boundary, making OLS on [1..] unbiased.
@@ -284,7 +286,7 @@ pub(super) fn fit_causal_period(
     if ts <= 0.0 || !ts.is_finite() { return None; }
 
     // On burst streams, smoothly reject mid-drag silence exceeding the un-stretched cadence.
-    let mut conf = lp_conf;
+    let mut conf = lp_conf.min(tick_conf);
     if has_burst {
         let gap_end = if m >= 3 { m - 1 } else { m };
         let ref_gap = (1..gap_end)
@@ -307,7 +309,17 @@ pub(super) fn fit_causal_period(
                     let (dt, dn) = (t1.saturating_sub(t0) as f64, i1.saturating_sub(i0));
                     if dt > 0.0 && dn > (m - 2 - k) as u64 { ts_check = ts_check.min(dt / (dn as f64)); }
                 }
-                let nk = buckets[k].last_idx.saturating_sub(buckets[k].first_idx).saturating_add(1) as f64;
+                let nk = if start_stamped {
+                    let n_prev = buckets[k - 1].last_idx.saturating_sub(buckets[k - 1].first_idx).saturating_add(1);
+                    if k == 1 {
+                        let n_curr = buckets[k].last_idx.saturating_sub(buckets[k].first_idx).saturating_add(1);
+                        n_prev.max(n_curr)
+                    } else {
+                        n_prev
+                    }
+                } else {
+                    buckets[k].last_idx.saturating_sub(buckets[k].first_idx).saturating_add(1)
+                } as f64;
                 let silence_conf = smooth_drop(gap / ts_check, nk + 0.50, nk + 0.80);
                 conf = conf.min(1.0 - check_w * (1.0 - silence_conf));
                 if conf <= 0.0 { return None; }
@@ -508,7 +520,40 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
     let mut ws = [0.0f64; MAX_PTS];
     for (i, w) in ws[..n].iter_mut().enumerate() {
         let a = (t_ref - ts[i]) / tau;
-        *w = pts[i].weight * (-(a * a)).exp();
+        *w = (-(a * a)).exp();
+    }
+    let has_sub = (0..n).any(|i| !pts[i].full && pts[i].weight > 0.0 && pts[i].weight < 1.0);
+    let mut den_full = 0.0f64;
+    if has_sub {
+        for a in 0..nf {
+            let i = full_idx[a];
+            for &j in &full_idx[(a + 1)..nf] {
+                let dt = (ts[j] - ts[i]) / span;
+                den_full += ws[i] * ws[j] * dt * dt;
+            }
+        }
+    }
+    for i in 0..n {
+        let w_t = ws[i];
+        let p = pts[i].weight;
+        ws[i] = if !pts[i].full && p > 0.0 && p < 1.0 && den_full > 0.0 {
+            // Harmonic blend calibrated to the full-point denominator so a sub-bucket
+            // fade-in after a long pause spreads linearly across `p in [0, 1]`.
+            let mut s_i = 0.0;
+            for &k in &full_idx[..nf] {
+                let dt = (ts[k] - ts[i]) / span;
+                s_i += ws[k] * dt * dt;
+            }
+            if s_i > 0.0 {
+                let c_i = (den_full / s_i).min(w_t);
+                let denom = (1.0 - p) * w_t + p * c_i;
+                if denom > 0.0 { w_t * p * c_i / denom } else { 0.0 }
+            } else {
+                p * w_t
+            }
+        } else {
+            p * w_t
+        };
     }
     let (mut num, mut den) = (0.0, 0.0);
     for i in 0..n {
