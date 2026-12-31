@@ -76,7 +76,11 @@ mod responsive;
 #[cfg(nv_has_rn_yoga)]
 mod sizing;
 #[cfg(nv_has_rn_yoga)]
+mod sizing_ratio;
+#[cfg(nv_has_rn_yoga)]
 mod sync;
+#[cfg(nv_has_rn_yoga)]
+mod width_pass;
 #[cfg(nv_has_rn_yoga)]
 mod width_sizing;
 

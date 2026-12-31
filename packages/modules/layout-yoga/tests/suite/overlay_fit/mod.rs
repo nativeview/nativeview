@@ -1,6 +1,7 @@
 //! An overlay grows to its anchor and is held in the room there is on Yoga as on Taffy, and so are its contents. A box that
 //! matches one side of its anchor keeps its own size on the other one.
 
+mod pass2;
 mod width_share;
 
 use nativeview_engine::Viewport;

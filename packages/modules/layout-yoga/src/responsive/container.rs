@@ -189,6 +189,9 @@ impl YogaLayoutEngine {
                     .nodes
                     .get(&id)
                     .map(|e| (e.is_display_none, e.is_display_contents));
+                if !store.is_inline_context_root(id) && !store.children(id).is_empty() {
+                    self.resync_children_if_shrink_changed(store, id, 0, interaction);
+                }
                 if prev_disp != next_disp
                     || style_rules_of(store, id)
                         .is_some_and(|r| r.iter().any(|rv| rv.patch.get_prop(Layout::ORDER).is_some()))

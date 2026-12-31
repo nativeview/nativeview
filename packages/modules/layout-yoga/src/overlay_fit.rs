@@ -41,10 +41,17 @@ pub(crate) fn outside_lengths(props: &NvYogaLayoutProps, ext: &NvYogaLayoutExt) 
 
 impl YogaLayoutEngine {
     /// The overlay `id` as a pass has laid it out at its own size.
-    fn own_overlay(&mut self, store: &NodeStore, id: NodeId, viewport: Viewport) -> Option<YogaOverlayFit> {
+    fn own_overlay(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<YogaOverlayFit> {
         let rect = self.computed_rects.get(&id)?;
         let size = Size::new(rect.width, rect.height);
-        let (props, ext) = self.sync_node_props(store, id, 0)?;
+        let (props, ext) =
+            self.sync_node_props_with_deferred(store, id, None, None, None, interaction)?;
         let outside = outside_lengths(&props, &ext);
         let length = |tag: u8, value: f32, window: f32, outside: f32| match tag {
             1 => Some(value + outside),
@@ -75,11 +82,16 @@ impl YogaLayoutEngine {
     }
 
     /// Where the overlay `id` is in `overlay_fits`, if the last pass has laid it out.
-    fn overlay_fit(&mut self, store: &NodeStore, id: NodeId) -> Option<usize> {
+    fn overlay_fit(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        interaction: Option<&InteractionTracker>,
+    ) -> Option<usize> {
         if let Some(at) = self.overlay_fits.iter().position(|fit| fit.id == id) {
             return Some(at);
         }
-        let fit = self.own_overlay(store, id, self.last_window())?;
+        let fit = self.own_overlay(store, id, self.last_window(), interaction)?;
         self.overlay_fits.push(fit);
         Some(self.overlay_fits.len() - 1)
     }
@@ -139,7 +151,7 @@ impl YogaLayoutEngine {
             if !self.top_layer.is_hoisted(fit.id) {
                 return false;
             }
-            let Some(mut own) = self.own_overlay(store, fit.id, viewport) else { return false };
+            let Some(mut own) = self.own_overlay(store, fit.id, viewport, interaction) else { return false };
             own.limits = fit.limits;
             own.size = self.overlay_size_within(store, &mut own, &fit.limits, viewport, interaction);
             if own.size != own.own.size {
@@ -159,7 +171,7 @@ impl YogaLayoutEngine {
         limits: &OverlayLimits,
         interaction: Option<&InteractionTracker>,
     ) -> Option<Size> {
-        let at = self.overlay_fit(store, id)?;
+        let at = self.overlay_fit(store, id, interaction)?;
         let mut fit = self.overlay_fits[at];
         if fit.limits == *limits {
             return Some(fit.size);
@@ -178,7 +190,7 @@ impl YogaLayoutEngine {
         interaction: Option<&InteractionTracker>,
     ) -> Option<FittedOverlay> {
         let size = self.measure_overlay_within(store, id, limits, interaction)?;
-        let at = self.overlay_fit(store, id)?;
+        let at = self.overlay_fit(store, id, interaction)?;
         let fit = &mut self.overlay_fits[at];
         fit.limits = *limits;
         let is_laid_out = fit.size != size;

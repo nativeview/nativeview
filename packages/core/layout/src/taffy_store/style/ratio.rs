@@ -149,36 +149,79 @@ pub(in crate::taffy_store) fn content_size(
     } else {
         known.height
     };
-    let (eff_w, eff_h) = (known_w.or(min_w), known_h.or(min_h));
-    if eff_w.is_some() == eff_h.is_some() {
-        return None;
-    }
     let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
     let pb = (style.padding().resolve_or_zero(parent_size.width, calc)
         + style.border().resolve_or_zero(parent_size.width, calc))
     .sum_axes();
-    let (width, height) = match (style.box_sizing(), eff_w, eff_h) {
-        (BoxSizing::BorderBox, Some(w), None) => {
-            let w = finite(w);
-            let h = (w / ratio).maybe_clamp(min_h, max_h);
-            (w - pb.width, h - pb.height)
-        }
-        (BoxSizing::BorderBox, None, Some(h)) => {
-            let h = finite(h);
-            let w = (h * ratio).maybe_clamp(min_w, max_w);
-            (w - pb.width, h - pb.height)
-        }
-        (BoxSizing::ContentBox, Some(w), None) => {
-            let cw = if known_w.is_some() { (finite(w) - pb.width).max(0.0) } else { finite(w) };
-            let ch = (cw / ratio).maybe_clamp(min_h, max_h);
-            (cw, ch)
-        }
-        (BoxSizing::ContentBox, None, Some(h)) => {
-            let ch = if known_h.is_some() { (finite(h) - pb.height).max(0.0) } else { finite(h) };
-            let cw = (ch * ratio).maybe_clamp(min_w, max_w);
-            (cw, ch)
-        }
-        _ => return None,
+    let (width, height) = match (known_w, known_h) {
+        // Exactly one axis is known: transfer it through `ratio` and clamp the transferred axis
+        // against `(min, max)` without letting a `min_*` on the other axis suppress the transfer.
+        (Some(w), None) => match style.box_sizing() {
+            BoxSizing::BorderBox => {
+                let w = finite(w);
+                let h = (w / ratio).maybe_clamp(min_h, max_h);
+                (w - pb.width, h - pb.height)
+            }
+            BoxSizing::ContentBox => {
+                let cw = (finite(w) - pb.width).max(0.0);
+                let ch = (cw / ratio).maybe_clamp(min_h, max_h);
+                (cw, ch)
+            }
+        },
+        (None, Some(h)) => match style.box_sizing() {
+            BoxSizing::BorderBox => {
+                let h = finite(h);
+                let w = (h * ratio).maybe_clamp(min_w, max_w);
+                (w - pb.width, h - pb.height)
+            }
+            BoxSizing::ContentBox => {
+                let ch = (finite(h) - pb.height).max(0.0);
+                let cw = (ch * ratio).maybe_clamp(min_w, max_w);
+                (cw, ch)
+            }
+        },
+        // Neither axis is known (or speculative stretch was stripped): transfer definite `min_*`
+        // (including dual `min_width` + `min_height`, CSS Sizing 4 §5.1).
+        (None, None) => match (min_w, min_h) {
+            (Some(mw), None) => match style.box_sizing() {
+                BoxSizing::BorderBox => {
+                    let mw = finite(mw);
+                    let h = (mw / ratio).maybe_clamp(None, max_h);
+                    (mw - pb.width, h - pb.height)
+                }
+                BoxSizing::ContentBox => {
+                    let cw = finite(mw);
+                    (cw, (cw / ratio).maybe_clamp(None, max_h))
+                }
+            },
+            (None, Some(mh)) => match style.box_sizing() {
+                BoxSizing::BorderBox => {
+                    let mh = finite(mh);
+                    let w = (mh * ratio).maybe_clamp(None, max_w);
+                    (w - pb.width, mh - pb.height)
+                }
+                BoxSizing::ContentBox => {
+                    let ch = finite(mh);
+                    ((ch * ratio).maybe_clamp(None, max_w), ch)
+                }
+            },
+            (Some(mw), Some(mh)) => match style.box_sizing() {
+                BoxSizing::BorderBox => {
+                    let (mw, mh) = (finite(mw), finite(mh));
+                    let w = mw.max((mh * ratio).maybe_clamp(None, max_w));
+                    let h = mh.max((mw / ratio).maybe_clamp(None, max_h));
+                    (w - pb.width, h - pb.height)
+                }
+                BoxSizing::ContentBox => {
+                    let (mw, mh) = (finite(mw), finite(mh));
+                    let cw = mw.max((mh * ratio).maybe_clamp(None, max_w));
+                    let ch = mh.max((mw / ratio).maybe_clamp(None, max_h));
+                    (cw, ch)
+                }
+            },
+            (None, None) => return None,
+        },
+        (Some(_), Some(_)) => return None,
     };
     // An extreme ratio overflows the transfer (`w / 1e-38`): no usable size, not a 0 one.
     // Finite negatives (padding + border above the transferred size) clamp to an empty box.
@@ -186,6 +229,61 @@ pub(in crate::taffy_store) fn content_size(
         width: width.max(0.0),
         height: height.max(0.0),
     })
+}
+
+/// Transfers definite `min_width`/`min_height` through a replaced element's effective aspect ratio
+/// when neither axis is known (CSS Sizing 4 §5.1, matching Chrome for replaced leaves under
+/// `SizingMode::ContentSize`).
+#[inline]
+pub(in crate::taffy_store) fn apply_min_ratio_to_replaced(
+    view: &LayoutView<'_>,
+    n: taffy::NodeId,
+    mut width: f32,
+    mut height: f32,
+    known: Size<Option<f32>>,
+    parent_size: Size<Option<f32>>,
+    explicit_ratio: Option<f32>,
+) -> (f32, f32) {
+    if known.width.is_some() || known.height.is_some() {
+        return (width, height);
+    }
+    let Some(ratio) = explicit_ratio
+        .filter(|r| r.is_finite() && *r > 0.0)
+        .or_else(|| (width > 0.0 && height > 0.0).then_some(width / height))
+    else {
+        return (width, height);
+    };
+    let style = view.style(n);
+    let calc = |val, basis| view.resolve_calc_value(val, basis);
+    let eff_pw = if view.parent_cross_indefinite.width { None } else { parent_size.width };
+    let eff_ph = if view.parent_cross_indefinite.height { None } else { parent_size.height };
+    let pb = if style.box_sizing() == BoxSizing::BorderBox {
+        (style.padding().resolve_or_zero(parent_size.width, calc)
+            + style.border().resolve_or_zero(parent_size.width, calc))
+        .sum_axes()
+    } else {
+        Size::ZERO
+    };
+    let to_content = |v: Option<f32>, inset: f32| v.map(|x| (x - inset).max(0.0));
+    let min_w = to_content(style.min_size().width.maybe_resolve(eff_pw, calc), pb.width);
+    let max_w = to_content(style.max_size().width.maybe_resolve(eff_pw, calc), pb.width);
+    let min_h = to_content(style.min_size().height.maybe_resolve(eff_ph, calc), pb.height);
+    let max_h = to_content(style.max_size().height.maybe_resolve(eff_ph, calc), pb.height);
+    if let Some(mh) = min_h.filter(|v| v.is_finite() && *v > 0.0) {
+        height = height.max(mh);
+        let tw = (mh * ratio).maybe_clamp(None, max_w);
+        if tw.is_finite() {
+            width = width.max(tw);
+        }
+    }
+    if let Some(mw) = min_w.filter(|v| v.is_finite() && *v > 0.0) {
+        width = width.max(mw);
+        let th = (mw / ratio).maybe_clamp(None, max_h);
+        if th.is_finite() {
+            height = height.max(th);
+        }
+    }
+    (width, height)
 }
 
 #[cfg(test)]

@@ -18,8 +18,9 @@ use nativeview_tables::tables::Layout;
 
 use crate::ffi::{
     NvYogaMeasureHook, YGNodeRef, nv_yg_node_detach_and_clear, nv_yg_node_free,
-    nv_yg_node_set_measure_hook,
+    nv_yg_node_mark_dirty, nv_yg_node_set_measure_hook,
 };
+use crate::real::YogaLayoutEngine;
 
 /// Retained scratch buffers for inline embedded widget (`PLACEHOLDER`) prelayout, rect
 /// collection, deferred width/height passes, and ellipsis reconciliation (zero steady-state
@@ -44,6 +45,7 @@ pub(crate) struct PlaceholderYogaScratch {
     pub(crate) dw_hosts: Vec<(NodeId, f32)>,
     pub(crate) dw_touched_hosts: Vec<NodeId>,
     pub(crate) dw_direct_children: Vec<NodeId>,
+    pub(crate) dw_calc_deferred: Vec<(usize, NodeId)>,
     pub(crate) dw_subtree_stack: Vec<NodeId>,
     pub(crate) ds_pending: Vec<(usize, NodeId, NodeId)>,
 }
@@ -60,6 +62,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) pct_height_indefinite: bool,
     pub(crate) deferred_stretch_host: Option<NodeId>,
     pub(crate) pct_width_deferred: bool,
+    pub(crate) has_pct_calc_width: bool,
     pub(crate) deferred_width_host: Option<NodeId>,
     pub(crate) active_deferred_h: bool,
     pub(crate) active_deferred_w: bool,
@@ -98,6 +101,7 @@ impl YogaNodeEntry {
             pct_height_indefinite: false,
             deferred_stretch_host: None,
             pct_width_deferred: false,
+            has_pct_calc_width: false,
             deferred_width_host: None,
             active_deferred_h: false,
             active_deferred_w: false,
@@ -401,6 +405,9 @@ extern "C" fn rust_measure_callback(
                             }
                         }
                     }
+                    let (w, h) = crate::sizing_ratio::apply_min_ratio_to_replaced(
+                        store, id, w, h, known, aspect_ratio,
+                    );
                     let final_w = known.width.unwrap_or(w);
                     let final_h = exact_h.unwrap_or(h);
                     return (final_w, final_h);
@@ -421,5 +428,43 @@ extern "C" fn rust_measure_callback(
     unsafe {
         *out_width = w;
         *out_height = h;
+    }
+}
+
+impl YogaLayoutEngine {
+    /// Re-attaches, dirties, or detaches Yoga measure hooks on existing childless leaf nodes after
+    /// `register_measure_hook` or `unregister_measure_hook` mutates `self.measure_hooks`.
+    pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
+        let mask = self.measure_hooks.registered_mask();
+        let mut to_resync: Vec<NodeId> = Vec::new();
+        for (&id, entry) in &mut self.nodes {
+            if entry.is_paragraph || !store.is_live(id) || store.is_inline(id) {
+                continue;
+            }
+            if crate::overlay_sync::has_yoga_box_children(
+                store,
+                &self.top_layer,
+                self.dry_run,
+                self.active_root,
+                &self.hoisted_overlays,
+                id,
+            ) {
+                continue;
+            }
+            if mask != 0 && (store.node_tables(id).raw() & mask) != 0 {
+                if !entry.measure_attached {
+                    entry.attach_measure_hook(id);
+                }
+                to_resync.push(id);
+                // SAFETY: `entry.yg_node` is a live owned Yoga node.
+                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
+            } else if entry.measure_attached || entry.measure_hook.is_some() {
+                entry.detach_and_free_measure_state();
+                to_resync.push(id);
+            }
+        }
+        for id in to_resync {
+            self.sync_node_props(store, id, 0);
+        }
     }
 }

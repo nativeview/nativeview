@@ -11,14 +11,20 @@ use crate::measure::node_depth_within_limit;
 use crate::real::YogaLayoutEngine;
 use crate::responsive::display_env_of;
 use crate::sizing::{
-    child_pct_height_state, preserve_scroll_child_intrinsic_size,
-    static_node_forms_containing_block,
+    YogaLayoutCtx, preserve_scroll_child_intrinsic_size, static_node_forms_containing_block,
 };
+use crate::sizing_ratio::child_pct_height_state;
 use crate::width_sizing::child_pct_width_state;
 
 impl YogaLayoutEngine {
     fn resync_table_delta_children(
-        &mut self, store: &NodeStore, changes: &ChangeSet, slot: TableSlot, word_mask: u32, epoch: u32,
+        &mut self,
+        store: &NodeStore,
+        changes: &ChangeSet,
+        slot: TableSlot,
+        word_mask: u32,
+        epoch: u32,
+        interaction: Option<&InteractionTracker>,
     ) {
         let Some(td) = changes.table(slot) else { return };
         for id in td.nodes.iter().zip(&td.masks)
@@ -26,12 +32,18 @@ impl YogaLayoutEngine {
             .chain(td.detached.iter().copied())
         {
             if store.is_live(id) && !store.is_inline(id) && !store.is_inline_context_root(id) && !store.children(id).is_empty() {
-                self.resync_children_if_shrink_changed(store, id, epoch);
+                self.resync_children_if_shrink_changed(store, id, epoch, interaction);
             }
         }
     }
 
-    pub(crate) fn resync_children_if_shrink_changed(&mut self, store: &NodeStore, parent: NodeId, epoch: u32) {
+    pub(crate) fn resync_children_if_shrink_changed(
+        &mut self,
+        store: &NodeStore,
+        parent: NodeId,
+        epoch: u32,
+        interaction: Option<&InteractionTracker>,
+    ) {
         let mut stack = core::mem::take(&mut self.sync_stack);
         stack.clear();
         for &cid in store.children(parent) {
@@ -45,31 +57,40 @@ impl YogaLayoutEngine {
                 for &gc in store.children(cid) { stack.push((gc, depth + 1, is_direct)); }
                 continue;
             }
+            let ctx = YogaLayoutCtx {
+                store,
+                top_layer: &self.top_layer,
+                resp: &self.resp,
+                interaction,
+                active_root: self.active_root,
+                root_width_is_fit_content: self.root_width_is_fit_content,
+            };
             let shrink_flip = is_direct
                 && preserve_scroll_child_intrinsic_size(store, &self.top_layer, cid) != entry.shrink_preserved;
             let (next_indef, next_host) = child_pct_height_state(
-                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay, hook_mask,
+                &ctx, cid, entry.is_hoisted_overlay, hook_mask,
             );
             let (next_w_def, next_w_host) = child_pct_width_state(
-                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay, hook_mask,
+                &ctx, cid, entry.is_hoisted_overlay, hook_mask,
             );
             let pct_h_flip = entry.pct_height_indefinite != next_indef
                 || entry.deferred_stretch_host != next_host
                 || entry.pct_width_deferred != next_w_def
                 || entry.deferred_width_host != next_w_host;
             if (shrink_flip || pct_h_flip) && (epoch == 0 || entry.synced_epoch != epoch) {
-                self.sync_node_props(store, cid, epoch);
+                self.sync_node_props_with_interaction(store, cid, epoch, interaction);
                 self.layout_dirty = true;
             }
             if !store.is_inline_context_root(cid) && depth < MAX_TREE_DEPTH {
-                let shields_subtree = store.try_row::<Layout>(cid).is_some_and(|l| {
-                    l.width().is_points()
-                        && l.width().value().is_finite()
-                        && l.height().is_points()
-                        && l.height().value().is_finite()
-                        && (l.position() != nativeview_tables::tables::Position::Static
-                            || static_node_forms_containing_block(store, cid))
-                });
+                let shields_subtree = !store.has::<Responsive>(cid)
+                    && store.try_row::<Layout>(cid).is_some_and(|l| {
+                        l.width().is_points()
+                            && l.width().value().is_finite()
+                            && l.height().is_points()
+                            && l.height().value().is_finite()
+                            && (l.position() != nativeview_tables::tables::Position::Static
+                                || static_node_forms_containing_block(store, cid))
+                    });
                 if !shields_subtree {
                     for &gc in store.children(cid) { stack.push((gc, depth + 1, false)); }
                 }
@@ -264,6 +285,9 @@ impl YogaLayoutEngine {
             self.resp.container_records.clear_slot(idx);
             self.resp.container_scopes.clear_slot(idx);
             self.resp.para_last_env_hash.clear_slot(idx);
+            if idx < self.indef_row_leaves.len() {
+                self.indef_row_leaves[idx] = 0;
+            }
             if let Some(entry) = self.nodes.remove(&id) {
                 if entry.deferred_stretch_host.is_some() {
                     self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1);
@@ -279,6 +303,10 @@ impl YogaLayoutEngine {
 
         for i in 0..self.paragraphs.box_to_inline_transitions().len() {
             let id = self.paragraphs.box_to_inline_transitions()[i];
+            let idx = id.index();
+            if idx < self.indef_row_leaves.len() {
+                self.indef_row_leaves[idx] = 0;
+            }
             if let Some(entry) = self.nodes.remove(&id) {
                 if entry.deferred_stretch_host.is_some() {
                     self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1);
@@ -385,14 +413,16 @@ impl YogaLayoutEngine {
                     }
                     let next_cb = static_node_forms_containing_block(store, id);
                     if self.nodes.get(&id).is_some_and(|e| e.forms_cb != next_cb) {
-                        self.sync_node_props(store, id, epoch);
-                        self.resync_children_if_shrink_changed(store, id, epoch);
+                        self.sync_node_props_with_interaction(store, id, epoch, interaction);
+                        self.resync_children_if_shrink_changed(store, id, epoch, interaction);
                         self.layout_dirty = true;
                     }
                 }
             }
         }
-        self.resync_table_delta_children(store, changes, Scroll::slot(), scroll_axes_mask, epoch);
+        self.resync_table_delta_children(
+            store, changes, Scroll::slot(), scroll_axes_mask, epoch, interaction,
+        );
         self.resync_table_delta_children(
             store,
             changes,
@@ -405,6 +435,7 @@ impl YogaLayoutEngine {
                 | (1u32 << Layout::HEIGHT.word())
                 | (1u32 << Layout::FLEX_BASIS.word())
                 | (1u32 << Layout::FLEX_GROW.word())
+                | (1u32 << Layout::FLEX_SHRINK.word())
                 | (1u32 << Layout::ALIGN_ITEMS.word())
                 | (1u32 << Layout::ALIGN_SELF.word())
                 | (1u32 << Layout::FLEX_WRAP.word())
@@ -416,6 +447,7 @@ impl YogaLayoutEngine {
                 | (1u32 << Layout::MARGIN_LEFT.word())
                 | (1u32 << Layout::MARGIN_RIGHT.word()),
             epoch,
+            interaction,
         );
         self.resync_table_delta_children(
             store,
@@ -423,6 +455,7 @@ impl YogaLayoutEngine {
             Visual::slot(),
             (1u32 << Visual::OVERFLOW_X.word()) | (1u32 << Visual::OVERFLOW_Y.word()),
             epoch,
+            interaction,
         );
         // Re-sort enclosing box parent children when `Layout::ORDER` or `DISPLAY` changes
         // (walking through any `display: contents` wrappers).
@@ -478,7 +511,7 @@ impl YogaLayoutEngine {
             let _ = self.ensure_node_with_state(store, parent, epoch, interaction, fallback_w);
             if depth < MAX_TREE_DEPTH && !store.is_inline_context_root(parent) {
                 if !store.children(parent).is_empty() {
-                    self.resync_children_if_shrink_changed(store, parent, epoch);
+                    self.resync_children_if_shrink_changed(store, parent, epoch, interaction);
                 }
                 self.sync_children_of(store, parent, epoch, interaction);
             }

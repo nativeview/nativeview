@@ -21,9 +21,10 @@ use crate::overlay_fit::outside_lengths;
 use crate::overlay_sync::has_yoga_box_children;
 use crate::real::YogaLayoutEngine;
 use crate::sizing::{
-    apply_indefinite_pct_height, clipped_container_needs_scroll_overflow,
-    preserve_scroll_child_intrinsic_size, static_node_forms_containing_block,
+    YogaLayoutCtx, clipped_container_needs_scroll_overflow, preserve_scroll_child_intrinsic_size,
+    static_node_forms_containing_block,
 };
+use crate::sizing_ratio::apply_indefinite_pct_height;
 use crate::width_sizing::apply_deferred_fit_content_width;
 
 impl YogaLayoutEngine {
@@ -159,38 +160,46 @@ impl YogaLayoutEngine {
         let preserve = !hoisted_overlay && preserve_scroll_child_intrinsic_size(store, &self.top_layer, id);
         entry.shrink_preserved = preserve;
         if props.flex_shrink > 0.0 && preserve { props.flex_shrink = 0.0; }
+        let resolved_layout = resolved_resp
+            .as_ref()
+            .map(|r| store.row_from_words::<Layout>(&r.layout_words));
+        let eff_layout = resolved_layout.as_ref().or(layout.as_ref());
+        let ctx = YogaLayoutCtx {
+            store,
+            top_layer: &self.top_layer,
+            resp: &self.resp,
+            interaction,
+            active_root: self.active_root,
+            root_width_is_fit_content: self.root_width_is_fit_content,
+        };
         let (cleared, deferred_host, indef_row_replaced) = apply_indefinite_pct_height(
-            store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred, hook_mask, &mut props, &mut ext,
+            &ctx, id, hoisted_overlay, allow_deferred, hook_mask, &mut props, &mut ext,
         );
         let (cleared_w, deferred_w_host, has_pct_calc) = apply_deferred_fit_content_width(
-            store, &self.top_layer, self.active_root, id, layout.as_ref(), resolved_resp.as_ref(),
+            &ctx, id, eff_layout, resolved_resp.as_ref(),
             hoisted_overlay, allow_deferred_w, hook_mask, &mut props, &mut ext,
         );
         if allow_deferred_w && has_pct_calc && let Some(cb_w) = calc_cb_w {
-            let is_row_child = !crate::sizing::layout_parent_is_column(store, &self.top_layer, self.active_root, id);
-            if let Some(ref r) = resolved_resp {
-                let l = store.row_from_words::<Layout>(&r.layout_words);
+            let is_row_child = !crate::sizing::layout_parent_is_column(&ctx, id);
+            if let Some(l) = eff_layout {
                 crate::responsive::apply_pct_calc_horizontal(
-                    store, &l, Some(r), &media_env, cq_basis, cb_w, is_row_child, &mut props, &mut ext,
-                );
-            } else if let Some(ref l) = layout {
-                crate::responsive::apply_pct_calc_horizontal(
-                    store, l, None, &media_env, cq_basis, cb_w, is_row_child, &mut props, &mut ext,
+                    store, l, resolved_resp.as_ref(), &media_env, cq_basis, cb_w, is_row_child, &mut props, &mut ext,
                 );
             }
         }
         if clipped_container_needs_scroll_overflow(
-            store,
-            &self.top_layer,
-            self.active_root,
+            &ctx,
             id,
-            layout.as_ref(),
+            eff_layout,
             visual.as_ref(),
             scroll.as_ref(),
             &props,
             &ext,
         ) {
             ext.overflow = 2;
+        }
+        if indef_row_replaced && id.index() >= self.indef_row_leaves.len() {
+            self.indef_row_leaves.resize(store.capacity().max(id.index() + 1), 0);
         }
         if id.index() < self.indef_row_leaves.len() {
             self.indef_row_leaves[id.index()] = u8::from(indef_row_replaced);
@@ -204,6 +213,7 @@ impl YogaLayoutEngine {
             }
             entry.deferred_stretch_host = deferred_host;
             entry.pct_width_deferred = cleared_w;
+            entry.has_pct_calc_width = has_pct_calc;
             match (entry.deferred_width_host.is_some(), deferred_w_host.is_some()) {
                 (false, true) => self.deferred_width_count += 1,
                 (true, false) => self.deferred_width_count = self.deferred_width_count.saturating_sub(1),
@@ -492,12 +502,28 @@ impl YogaLayoutEngine {
         (display, insets)
     }
 
-    /// Re-resolves `id`'s pseudo-state `display`, `order`, and active padding/border insets so
-    /// focus/hover rules update Yoga props while clearing `state_insets` to `None` when inactive.
+    /// Re-resolves `id`'s pseudo-state `display`, `order`, layout rules, and active padding/border
+    /// insets so focus/hover rules update Yoga props and child width/height definiteness while
+    /// clearing `state_insets` to `None` when inactive.
     pub(crate) fn refresh_state_display(&mut self, store: &NodeStore, id: NodeId, interaction: &InteractionTracker) -> bool {
         if !store.is_live(id) || store.is_inline(id) { return false; }
-        let order_patched = nativeview_tables::interaction::style_rules_of(store, id)
-            .is_some_and(|r| r.iter().any(|rv| rv.predicate.has_state() && rv.patch.get_prop(Layout::ORDER).is_some()));
+        let (order_patched, has_state_layout) = nativeview_tables::interaction::style_rules_of(store, id)
+            .map_or((false, false), |r| {
+                let mut ord = false;
+                let mut lay = false;
+                for rv in r.iter() {
+                    if !rv.predicate.has_state() { continue; }
+                    if rv.patch.get_prop(Layout::ORDER).is_some() { ord = true; }
+                    if rv.patch.has_table::<Layout>()
+                        || rv.patch.has_table::<Scroll>()
+                        || rv.patch.get_prop(Visual::OVERFLOW_X).is_some()
+                        || rv.patch.get_prop(Visual::OVERFLOW_Y).is_some()
+                    {
+                        lay = true;
+                    }
+                }
+                (ord, lay)
+            });
         let fallback_w = self.last_pass.map_or(0.0, |(_, vw, _, _)| vw);
         let (display, next_insets) = self.resolve_state_props(store, id, interaction, fallback_w);
         let (mut disp_changed, mut insets_changed, mut had_order) = (false, false, false);
@@ -507,11 +533,14 @@ impl YogaLayoutEngine {
             if entry.state_display != display { entry.state_display = display; disp_changed = true; }
             if entry.state_insets != next_insets { entry.state_insets = next_insets; insets_changed = true; }
         }
-        if disp_changed || insets_changed {
+        if disp_changed || insets_changed || has_state_layout {
             self.sync_node_props_with_interaction(store, id, 0, Some(interaction));
             if insets_changed { self.mark_paragraph_dirty(id); }
-            if disp_changed && !store.is_inline_context_root(id) && !store.children(id).is_empty() {
-                self.sync_children_of(store, id, 0, Some(interaction));
+            if !store.is_inline_context_root(id) && !store.children(id).is_empty() {
+                if disp_changed {
+                    self.sync_children_of(store, id, 0, Some(interaction));
+                }
+                self.resync_children_if_shrink_changed(store, id, 0, Some(interaction));
             }
             self.layout_dirty = true;
         }
@@ -529,7 +558,7 @@ impl YogaLayoutEngine {
                 cur = store.parent(p).filter(|&gp| gp != p);
             }
         }
-        disp_changed || insets_changed
+        disp_changed || insets_changed || has_state_layout
     }
 
     pub(crate) fn mark_paragraph_dirty(&mut self, pid: NodeId) {

@@ -357,7 +357,7 @@ pub(crate) fn apply_pct_calc_horizontal(
             return None;
         }
         let px = expr.eval(cb_width, &env);
-        (px.is_finite() && px >= 0.0).then_some(px)
+        px.is_finite().then(|| px.max(0.0))
     };
     if let Some(px) = eval(l.width()) { (props.width_tag, props.width_val) = (1, px); }
     if let Some(px) = eval(l.min_width()) { (props.min_width_tag, props.min_width_val) = (1, px); }
@@ -459,7 +459,9 @@ impl YogaLayoutEngine {
         )
     }
 
-    /// Resolves `id`'s responsive overlay under committed `@media` + `@container` + `interaction`.
+    /// Resolves `id`'s responsive or state-rule overlay under committed `@media` + `@container` +
+    /// `interaction`, skipping nodes with no `Responsive` row when no `@media`/`@container` rules
+    /// are active.
     #[inline]
     pub(crate) fn resolve_node_responsive(
         &self,
@@ -467,7 +469,7 @@ impl YogaLayoutEngine {
         id: NodeId,
         interaction: Option<&InteractionTracker>,
     ) -> Option<ResolvedResponsiveStyle> {
-        if !self.resp.active() {
+        if !self.resp.active() && !store.has::<Responsive>(id) {
             return None;
         }
         let scope = committed_container_scope(&self.resp.container_scopes, id);
@@ -554,6 +556,9 @@ impl YogaLayoutEngine {
                 .nodes
                 .get(&id)
                 .map(|e| (e.is_display_none, e.is_display_contents));
+            if !store.is_inline_context_root(id) && !store.children(id).is_empty() {
+                self.resync_children_if_shrink_changed(store, id, 0, interaction);
+            }
             let order_or_disp = prev_disp != next_disp
                 || style_rules_of(store, id)
                     .is_some_and(|r| r.iter().any(|rv| rv.patch.get_prop(Layout::ORDER).is_some()));

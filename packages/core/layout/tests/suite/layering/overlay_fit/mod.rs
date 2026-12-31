@@ -13,6 +13,7 @@ use nativeview_tables::tables::{
 
 mod frames;
 mod limits;
+mod pass2;
 mod room;
 mod width;
 mod width_share;

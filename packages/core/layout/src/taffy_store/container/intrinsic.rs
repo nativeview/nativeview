@@ -21,6 +21,7 @@ use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode}
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, FlexboxContainerStyle, LayoutPartialTree, compute_flexbox_layout};
 
+use super::column_clamp::clamped_column_definite_main_height;
 use super::super::flex1d::{Flex1dEntry, prepare_simple_flex_1d, try_compute_simple_flex_1d};
 use super::super::responsive::sync::NodeStyleFlags;
 use super::super::style::StyleView;
@@ -108,6 +109,15 @@ pub(super) fn subtree_has_width_dependent_height(
         if !tree.store.is_live(cid) || (!tree.dry_run && tree.top_layer.is_hoisted(cid)) {
             continue;
         }
+        let is_resp = resp_active
+            && tree
+                .style_flags
+                .get(cid.index())
+                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
+        if is_resp {
+            dep = true;
+            break;
+        }
         let layout = tree.store.try_row::<NvLayout>(cid);
         if let Some(ref l) = layout
             && (l.display() == NvDisplay::None
@@ -117,11 +127,6 @@ pub(super) fn subtree_has_width_dependent_height(
         }
         let node_dep = tree.store.is_inline_context_root(cid)
             || (hook_mask != 0 && (tree.store.node_tables(cid).raw() & hook_mask) != 0)
-            || (resp_active
-                && tree
-                    .style_flags
-                    .get(cid.index())
-                    .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES)))
             || layout.as_ref().is_some_and(|l| {
                 !matches!(l.display(), NvDisplay::Flex | NvDisplay::InlineFlex | NvDisplay::Contents)
                     || l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0)
@@ -172,16 +177,16 @@ fn own_axis_is_definite(
 }
 
 /// Returns `true` when `n` is an indefinite-width, indefinite-height column flex container being
-/// measured for height (`Both` or `Vertical`), so its height must be re-measured against its
-/// settled outer width (once [`subtree_has_width_dependent_height`] confirms it needs it).
+/// measured for height (`ComputeSize` `Both`/`Vertical`) or laid out directly as an auto-width
+/// root (`PerformLayout`, e.g. `measure_root` / `RootSizing::Content`), so its height must be
+/// resolved against its settled outer width once [`subtree_has_width_dependent_height`] confirms it.
 #[inline]
 pub(super) fn needs_settled_width_pass(
     style: &StyleView<'_>,
     inputs: LayoutInput,
     calc: impl Fn(CalcHandle, f32) -> f32 + Copy,
 ) -> bool {
-    if inputs.run_mode != RunMode::ComputeSize
-        || inputs.axis == RequestedAxis::Horizontal
+    if (inputs.run_mode == RunMode::ComputeSize && inputs.axis == RequestedAxis::Horizontal)
         || inputs.known_dimensions.width.is_some()
         || inputs.known_dimensions.height.is_some()
         || !matches!(
@@ -203,8 +208,11 @@ fn flex_cross_is_indefinite(
 ) -> Size<bool> {
     let dir = style.flex_direction();
     let col_indef = matches!(dir, FlexDirection::Column | FlexDirection::ColumnReverse)
-        && inputs.known_dimensions.width.is_none()
-        && !own_axis_is_definite(style, inputs, calc, false);
+        && if inputs.known_dimensions.width.is_some() {
+            !inputs.known_dimensions_are_definite.width
+        } else {
+            !own_axis_is_definite(style, inputs, calc, false)
+        };
     let row_indef = matches!(dir, FlexDirection::Row | FlexDirection::RowReverse)
         && if inputs.known_dimensions.height.is_some() {
             !inputs.known_dimensions_are_definite.height
@@ -269,6 +277,13 @@ pub(super) fn dispatch_flexbox_with_style(
             max_sz.height.map(|v| v + pb.height),
         )
     });
+    let needs_col_max_h_clamp = (inputs.run_mode == RunMode::PerformLayout
+        || inputs.axis != RequestedAxis::Horizontal)
+        && matches!(p_style.flex_direction(), FlexDirection::Column | FlexDirection::ColumnReverse)
+        && p_style.flex_wrap() == FlexWrap::NoWrap
+        && inputs.known_dimensions.height.is_none()
+        && matches!(inputs.available_space.height, AvailableSpace::Definite(_))
+        && !own_axis_is_definite(&p_style, inputs, calc, true);
     let allow_fast = {
         #[cfg(test)]
         {
@@ -301,6 +316,17 @@ pub(super) fn dispatch_flexbox_with_style(
         }
         None => (compute_flexbox_layout(tree, n, inputs), false),
     };
+    if needs_col_max_h_clamp
+        && let Some(clamped_h) = clamped_column_definite_main_height(tree, n, inputs, res.0.size.width)
+    {
+        if inputs.run_mode == RunMode::PerformLayout && (clamped_h - res.0.size.height).abs() > 1e-4 {
+            let mut clamped_in = inputs;
+            clamped_in.known_dimensions.height = Some(clamped_h);
+            res = (compute_flexbox_layout(tree, n, clamped_in), false);
+        } else {
+            res.0.size.height = clamped_h;
+        }
+    }
     tree.parent_cross_indefinite = prev_indef;
     if let Some((w_known, min_w, max_w, min_h, max_h)) = ratio_clamp {
         if w_known {
@@ -312,15 +338,18 @@ pub(super) fn dispatch_flexbox_with_style(
     res
 }
 
-/// Two-pass column `ComputeSize`: Pass 1 settles outer width; Pass 2 re-measures height with that
-/// settled width marked definite (preserving `inputs.available_space.height` so `flex: 1`
-/// `flex-basis: 0` items never expand under `MaxContent`).
+/// Two-pass column measurement/layout: Pass 1 settles outer width via `ComputeSize(Horizontal)`;
+/// Pass 2 re-runs with `known_dimensions.width = Some(settled_w)` marked definite (clearing
+/// `parent_cross_indefinite.width` around Pass 2 so an indefinite ancestor cannot strip the
+/// settled width back to `None`). Works uniformly for both `ComputeSize` and auto-width
+/// `PerformLayout` roots (`measure_root` / `RootSizing::Content`).
 pub(super) fn compute_column_with_settled_width(
     tree: &mut LayoutView<'_>,
     n: taffy::NodeId,
     inputs: LayoutInput,
 ) -> LayoutOutput {
     let pass1 = LayoutInput {
+        run_mode: RunMode::ComputeSize,
         axis: RequestedAxis::Horizontal,
         ..inputs
     };
@@ -329,36 +358,19 @@ pub(super) fn compute_column_with_settled_width(
     let settled_w = out.size.width;
     if settled_w.is_finite() {
         let mut pass2 = inputs;
-        pass2.axis = RequestedAxis::Vertical;
+        if pass2.run_mode == RunMode::ComputeSize {
+            pass2.axis = RequestedAxis::Vertical;
+        }
         pass2.known_dimensions.width = Some(settled_w);
         pass2.known_dimensions_are_definite.width = true;
-        // Taffy 0.17 `determine_container_main_size` under `AvailableSpace::Definite` sums
-        // unclamped `child.flex_basis` (ignoring `child.max_height`), whereas `MaxContent`
-        // respects `max_height` but expands `flex-grow > 0; flex-basis: 0` items. Use `MaxContent`
-        // only when a direct in-flow child has `max-height` and none has a definite-basis grow.
+        let prev_w_indef = tree.parent_cross_indefinite.width;
+        tree.parent_cross_indefinite.width = false;
         let p_style = tree.style(n);
-        if p_style.flex_wrap() == FlexWrap::NoWrap
-            && matches!(pass2.available_space.height, AvailableSpace::Definite(_))
-        {
-            let (mut any_max_h, mut any_grow_def_basis) = (false, false);
-            for &cid in tree.box_children(n) {
-                if let Some(l) = tree.store.try_row::<NvLayout>(cid)
-                    && l.display() != NvDisplay::None
-                    && !matches!(l.position(), NvPosition::Absolute | NvPosition::Fixed)
-                {
-                    if !l.max_height().is_auto() {
-                        any_max_h = true;
-                    }
-                    if l.flex_grow() > 0.0 && !l.flex_basis().is_auto() {
-                        any_grow_def_basis = true;
-                    }
-                }
-            }
-            if any_max_h && !any_grow_def_basis {
-                pass2.available_space.height = AvailableSpace::MaxContent;
-            }
-        }
         let (pass2_out, _) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
+        tree.parent_cross_indefinite.width = prev_w_indef;
+        if inputs.run_mode == RunMode::PerformLayout {
+            return pass2_out;
+        }
         out.size.height = pass2_out.size.height;
     }
     out

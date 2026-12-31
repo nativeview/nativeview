@@ -289,6 +289,9 @@ impl<'s> LayoutView<'s> {
                 }
             }
         }
+        let (width, height) = super::style::ratio::apply_min_ratio_to_replaced(
+            self, n, width, height, known, parent_size, aspect_ratio,
+        );
         Some(Size { width, height })
     }
 
@@ -411,6 +414,28 @@ impl TraversePartialTree for LayoutView<'_> {
 
 impl TraverseTree for LayoutView<'_> {}
 
+impl LayoutView<'_> {
+    /// Normalizes a `ComputeSize` cache key when `parent_cross_indefinite` is active so entries
+    /// measured under an indefinite cross axis carry `(parent_size = None, known_dimensions_are_definite = false)`
+    /// and never collide with definite-cross entries while remaining fully O(1)-cached across
+    /// repeated passes (`D=30` chains and `D=11` binary trees stay strictly linear).
+    #[inline]
+    fn cache_input(&self, input: &LayoutInput) -> LayoutInput {
+        let mut key = *input;
+        if key.run_mode == RunMode::ComputeSize {
+            if self.parent_cross_indefinite.width {
+                key.parent_size.width = None;
+                key.known_dimensions_are_definite.width = false;
+            }
+            if self.parent_cross_indefinite.height {
+                key.parent_size.height = None;
+                key.known_dimensions_are_definite.height = false;
+            }
+        }
+        key
+    }
+}
+
 impl CacheTree for LayoutView<'_> {
     #[inline]
     fn cache_get(&self, n: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
@@ -428,7 +453,8 @@ impl CacheTree for LayoutView<'_> {
                 return None;
             }
         }
-        self.caches[i].get(input)
+        let key = self.cache_input(input);
+        self.caches[i].get(&key)
     }
 
     #[inline]
@@ -451,7 +477,8 @@ impl CacheTree for LayoutView<'_> {
                 *slot = h;
             }
         }
-        self.caches[i].store(input, output);
+        let key = self.cache_input(input);
+        self.caches[i].store(&key, output);
     }
 
     #[inline]

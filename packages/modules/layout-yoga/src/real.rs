@@ -58,8 +58,13 @@ pub struct YogaLayoutEngine {
     /// Count of live nodes awaiting localized Pass-2 `%`-height relayout under an indefinite-row
     /// stretched item (`0` on standard trees, skipping any post-pass scan).
     pub(crate) deferred_stretch_count: usize,
+    /// Reentrancy guard preventing nested `relayout_deferred_stretched_subtrees_in` recursion.
+    pub(crate) in_deferred_stretch_pass: bool,
     /// Count of live nodes awaiting Pass-2 settled-width relayout under a fit-content container.
     pub(crate) deferred_width_count: usize,
+    /// `true` during `measure_root` when the active root itself has loose/ideal (fit-content)
+    /// width rather than a fixed viewport width.
+    pub(crate) root_width_is_fit_content: bool,
     /// Monotonic per-`sync_changes` epoch used to avoid redundant FFI prop/child re-syncs.
     pub(crate) sync_epoch: u32,
     /// Whether the active root's full subtree has been synced after `new` / `reset`.
@@ -137,7 +142,9 @@ impl YogaLayoutEngine {
             anchor_index: nativeview_layout::AnchorIndex::new(),
             has_in_tree_anchors: false,
             deferred_stretch_count: 0,
+            in_deferred_stretch_pass: false,
             deferred_width_count: 0,
+            root_width_is_fit_content: false,
             sync_epoch: 0,
             tree_seeded: false,
             typo_dirty: true,
@@ -181,6 +188,22 @@ impl YogaLayoutEngine {
         self.nodes.get(&id).is_some_and(|e| e.measure_hook.is_some())
     }
 
+    #[inline]
+    pub(crate) fn layout_ctx<'a>(
+        &'a self,
+        store: &'a NodeStore,
+        interaction: Option<&'a InteractionTracker>,
+    ) -> crate::sizing::YogaLayoutCtx<'a> {
+        crate::sizing::YogaLayoutCtx {
+            store,
+            top_layer: &self.top_layer,
+            resp: &self.resp,
+            interaction,
+            active_root: self.active_root,
+            root_width_is_fit_content: self.root_width_is_fit_content,
+        }
+    }
+
     pub(crate) fn ensure_inherit_capacity(&mut self, cap: usize) {
         if self.resolved_text.len() < cap {
             self.resolved_text.resize(cap, ResolvedTextStyle::default());
@@ -201,43 +224,6 @@ impl YogaLayoutEngine {
             self.sync_epoch = 1;
         }
         self.sync_epoch
-    }
-
-    /// Re-attaches, dirties, or detaches Yoga measure hooks on existing childless leaf nodes after
-    /// [`StoreLayoutEngine::register_measure_hook`] or [`StoreLayoutEngine::unregister_measure_hook`]
-    /// mutates `self.measure_hooks`.
-    pub(crate) fn reconcile_leaf_measure_hooks(&mut self, store: &NodeStore) {
-        let mask = self.measure_hooks.registered_mask();
-        let mut to_resync: Vec<NodeId> = Vec::new();
-        for (&id, entry) in &mut self.nodes {
-            if entry.is_paragraph || !store.is_live(id) || store.is_inline(id) {
-                continue;
-            }
-            if crate::overlay_sync::has_yoga_box_children(
-                store,
-                &self.top_layer,
-                self.dry_run,
-                self.active_root,
-                &self.hoisted_overlays,
-                id,
-            ) {
-                continue;
-            }
-            if mask != 0 && (store.node_tables(id).raw() & mask) != 0 {
-                if !entry.measure_attached {
-                    entry.attach_measure_hook(id);
-                }
-                to_resync.push(id);
-                // SAFETY: `entry.yg_node` is a live owned Yoga node.
-                unsafe { nv_yg_node_mark_dirty(entry.yg_node) };
-            } else if entry.measure_attached || entry.measure_hook.is_some() {
-                entry.detach_and_free_measure_state();
-                to_resync.push(id);
-            }
-        }
-        for id in to_resync {
-            self.sync_node_props(store, id, 0);
-        }
     }
 
     fn clear_all_nodes(&mut self) {
@@ -389,6 +375,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
             self.layout_dirty = true;
         }
         self.active_root = root;
+        self.ensure_inherit_capacity(store.capacity());
         self.prepare_responsive_pass(store, viewport);
         let top_changed = {
             let env = display_env_of(&self.resp, interaction);
@@ -525,6 +512,8 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         self.overlay_fits.clear();
         self.overlays_dirty = true;
         self.active_root = NodeId::ROOT;
+        self.in_deferred_stretch_pass = false;
+        self.root_width_is_fit_content = false;
         self.tree_seeded = false;
         self.typo_dirty = true;
         self.layout_dirty = true;

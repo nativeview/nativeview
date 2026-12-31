@@ -124,6 +124,9 @@ impl YogaLayoutEngine {
         );
         // Restore author layout props so subsequent full passes do not keep matched overrides.
         let _ = self.sync_node_props_with_deferred(store, id, None, None, None, interaction);
+        if self.deferred_stretch_count > 0 && !self.in_deferred_stretch_pass {
+            self.relayout_deferred_stretched_subtrees_in(store, Some(id), viewport, interaction);
+        }
         Some((out_w, out_h))
     }
 

@@ -3,18 +3,64 @@
 //! helpers for [`crate::YogaLayoutEngine`].
 
 use nativeview_engine::{InteractionTracker, Viewport};
-use nativeview_layout::MAX_TREE_DEPTH;
+use nativeview_layout::responsive::scope::committed_container_scope;
+use nativeview_layout::responsive::style::{ResolvedResponsiveStyle, resolve_responsive_style};
+use nativeview_layout::{MAX_TREE_DEPTH, is_ancestor_of};
 use nativeview_store::{Length, NodeId, NodeStore};
 use nativeview_tables::tables::{
     Accessibility, AlignItems, AlignSelf, AriaRole, Display, FlexDirection, FlexWrap, Layout,
-    LayoutRef, Overflow, Position, Scroll, ScrollAxes, ScrollRef, TextContent, Transform, Visual,
-    VisualRef,
+    LayoutRef, Overflow, Position, Responsive, Scroll, ScrollAxes, ScrollRef, TextContent,
+    Transform, Visual, VisualRef,
 };
 use nativeview_tables::transform::Transform2D;
 
 use crate::anchor::SubtreeRelayoutRequest;
 use crate::ffi::{NvYogaLayoutExt, NvYogaLayoutProps, nv_yg_node_get_layout_rect};
 use crate::real::YogaLayoutEngine;
+use crate::responsive::YogaResponsiveState;
+
+/// Read-only layout-definiteness context shared across width/height definiteness helpers so
+/// `@media`, `@container`, and `:focus`/`:hover` state rules on parents and children are always
+/// honored with zero heap allocations.
+#[derive(Clone, Copy)]
+pub(crate) struct YogaLayoutCtx<'a> {
+    pub(crate) store: &'a NodeStore,
+    pub(crate) top_layer: &'a nativeview_layout::TopLayerIndex,
+    pub(crate) resp: &'a YogaResponsiveState,
+    pub(crate) interaction: Option<&'a InteractionTracker>,
+    pub(crate) active_root: NodeId,
+    pub(crate) root_width_is_fit_content: bool,
+}
+
+impl<'a> YogaLayoutCtx<'a> {
+    #[inline]
+    pub(crate) fn with_resolved_layout<R>(
+        &self,
+        id: NodeId,
+        f: impl FnOnce(Option<&LayoutRef<'_>>, Option<&ResolvedResponsiveStyle>) -> R,
+    ) -> R {
+        if (self.resp.active() || self.store.has::<Responsive>(id))
+            && let Some(r) = resolve_responsive_style(
+                self.store,
+                id,
+                &self.resp.media_env,
+                committed_container_scope(&self.resp.container_scopes, id),
+                Some(&self.resp.container_records),
+                self.interaction,
+            )
+        {
+            let l = self.store.row_from_words::<Layout>(&r.layout_words);
+            return f(Some(&l), Some(&r));
+        }
+        let l = self.store.try_row::<Layout>(id);
+        f(l.as_ref(), None)
+    }
+
+    #[inline]
+    pub(crate) fn with_layout<R>(&self, id: NodeId, f: impl FnOnce(Option<&LayoutRef<'_>>) -> R) -> R {
+        self.with_resolved_layout(id, |l, _| f(l))
+    }
+}
 
 /// Height-definiteness classification of a node's layout parent under CSS Sizing Level 3 §5.3.1,
 /// Flexbox §9.8, CSS Positioned Layout 3 §4.1, and Taffy's `item_known_dimension_definiteness`.
@@ -146,9 +192,7 @@ pub(crate) fn preserve_scroll_child_intrinsic_size(
 /// after `apply_indefinite_pct_height` so indefinite `%` heights are already cleared).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn clipped_container_needs_scroll_overflow(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
+    ctx: &YogaLayoutCtx<'_>,
     id: NodeId,
     layout: Option<&LayoutRef<'_>>,
     visual: Option<&VisualRef<'_>>,
@@ -169,39 +213,40 @@ pub(crate) fn clipped_container_needs_scroll_overflow(
         if !matches!(vis.overflow_y(), Overflow::Hidden | Overflow::Clip) || props.height_tag == 0 {
             return false;
         }
-        if props.width_tag != 0 || id == active_root {
+        if props.width_tag != 0 || id == ctx.active_root {
             return true;
         }
         if matches!(ext.position_mode, 1 | 2) || props.max_width_tag != 0 {
             return false;
         }
-        let Some(p) = layout_parent_of(store, top_layer, active_root, id) else {
+        let Some(p) = layout_parent_of(ctx, id) else {
             return false;
         };
-        let p_layout = store.try_row::<Layout>(p);
-        let p_is_col = p_layout.as_ref().is_none_or(|l| {
-            matches!(l.flex_direction(), FlexDirection::Column | FlexDirection::ColumnReverse)
-        });
-        if !p_is_col {
-            return false;
-        }
-        let p_align = p_layout.as_ref().map_or(AlignItems::Stretch, |l| l.align_items());
-        let self_align = layout.map_or(AlignSelf::Auto, |l| l.align_self());
-        matches!(self_align, AlignSelf::Stretch)
-            || (self_align == AlignSelf::Auto && p_align == AlignItems::Stretch)
+        ctx.with_layout(p, |p_layout| {
+            let p_is_col = p_layout.is_none_or(|l| {
+                matches!(l.flex_direction(), FlexDirection::Column | FlexDirection::ColumnReverse)
+            });
+            if !p_is_col {
+                return false;
+            }
+            let p_align = p_layout.map_or(AlignItems::Stretch, |l| l.align_items());
+            let self_align = layout.map_or(AlignSelf::Auto, |l| l.align_self());
+            matches!(self_align, AlignSelf::Stretch)
+                || (self_align == AlignSelf::Auto && p_align == AlignItems::Stretch)
+        })
     } else {
         if !matches!(vis.overflow_x(), Overflow::Hidden | Overflow::Clip) || props.width_tag == 0 {
             return false;
         }
-        if props.height_tag != 0 || id == active_root {
+        if props.height_tag != 0 || id == ctx.active_root {
             return true;
         }
         if matches!(ext.position_mode, 1 | 2) || props.max_height_tag != 0 {
             return false;
         }
-        match parent_height_definiteness(store, top_layer, active_root, id) {
+        match parent_height_definiteness(ctx, id) {
             HeightDefiniteness::Indefinite => true,
-            HeightDefiniteness::Definite => is_stretched_row_item(store, top_layer, active_root, id),
+            HeightDefiniteness::Definite => is_stretched_row_item(ctx, id),
             HeightDefiniteness::DeferredStretched(_) => false,
         }
     }
@@ -209,129 +254,122 @@ pub(crate) fn clipped_container_needs_scroll_overflow(
 
 /// Returns the nearest non-`display: contents` layout parent of `id` (or `active_root` if hoisted).
 #[inline]
-pub(crate) fn layout_parent_of(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-) -> Option<NodeId> {
-    if top_layer.is_hoisted(id) {
-        return Some(active_root);
+pub(crate) fn layout_parent_of(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> Option<NodeId> {
+    if ctx.top_layer.is_hoisted(id) {
+        return Some(ctx.active_root);
     }
-    let mut cur = store.parent(id);
+    let mut cur = ctx.store.parent(id);
     for _ in 0..MAX_TREE_DEPTH {
         let p = cur?;
-        if p == active_root
-            || !store.try_row::<Layout>(p).is_some_and(|l| l.display() == Display::Contents)
+        if p == ctx.active_root
+            || !ctx.with_layout(p, |l| l.is_some_and(|l| l.display() == Display::Contents))
         {
             return Some(p);
         }
-        cur = store.parent(p).filter(|&gp| gp != p);
+        cur = ctx.store.parent(p).filter(|&gp| gp != p);
     }
     None
 }
 
 /// Returns `true` when `id`'s layout parent is a column flex container.
 #[inline]
-pub(crate) fn layout_parent_is_column(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-) -> bool {
-    let Some(p) = layout_parent_of(store, top_layer, active_root, id) else {
+pub(crate) fn layout_parent_is_column(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> bool {
+    let Some(p) = layout_parent_of(ctx, id) else {
         return true;
     };
-    matches!(
-        store.try_row::<Layout>(p).map_or(FlexDirection::Column, |l| l.flex_direction()),
-        FlexDirection::Column | FlexDirection::ColumnReverse
-    )
+    ctx.with_layout(p, |l| {
+        matches!(
+            l.map_or(FlexDirection::Column, |l| l.flex_direction()),
+            FlexDirection::Column | FlexDirection::ColumnReverse
+        )
+    })
 }
 
 /// Returns `true` when `id` is an in-flow auto-height stretched item of a horizontal flex row
 /// (matching Taffy's `stretch_max_cross` in `flex1d/mod.rs` and `item_known_dimension_definiteness`
 /// in `cross_and_place.rs`).
 #[inline]
-pub(crate) fn is_stretched_row_item(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-) -> bool {
-    if top_layer.is_hoisted(id) {
+pub(crate) fn is_stretched_row_item(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> bool {
+    if ctx.top_layer.is_hoisted(id) {
         return false;
     }
-    let layout = store.try_row::<Layout>(id);
-    if layout.as_ref().is_some_and(|l| {
-        matches!(l.position(), Position::Absolute | Position::Fixed) || !l.height().is_auto()
-    }) {
+    let (ineligible, self_align) = ctx.with_layout(id, |layout| {
+        let bad = layout.is_some_and(|l| {
+            matches!(l.position(), Position::Absolute | Position::Fixed) || !l.height().is_auto()
+        });
+        (bad, layout.map_or(AlignSelf::Auto, |l| l.align_self()))
+    });
+    if ineligible {
         return false;
     }
-    let Some(p) = layout_parent_of(store, top_layer, active_root, id) else {
+    let Some(p) = layout_parent_of(ctx, id) else {
         return false;
     };
-    let p_layout = store.try_row::<Layout>(p);
-    let p_dir = p_layout.as_ref().map_or(FlexDirection::Column, |l| l.flex_direction());
-    if !matches!(p_dir, FlexDirection::Row | FlexDirection::RowReverse) {
-        return false;
-    }
-    let p_align = p_layout.as_ref().map_or(AlignItems::Stretch, |l| l.align_items());
-    let self_align = layout.as_ref().map_or(AlignSelf::Auto, |l| l.align_self());
-    matches!(self_align, AlignSelf::Stretch)
-        || (self_align == AlignSelf::Auto && p_align == AlignItems::Stretch)
+    ctx.with_layout(p, |p_layout| {
+        let p_dir = p_layout.map_or(FlexDirection::Column, |l| l.flex_direction());
+        if !matches!(p_dir, FlexDirection::Row | FlexDirection::RowReverse) {
+            return false;
+        }
+        let p_align = p_layout.map_or(AlignItems::Stretch, |l| l.align_items());
+        matches!(self_align, AlignSelf::Stretch)
+            || (self_align == AlignSelf::Auto && p_align == AlignItems::Stretch)
+    })
 }
 
 /// Classifies the height definiteness of `id`'s layout parent under CSS Sizing Level 3 §5.3.1,
 /// Flexbox §9.8, CSS Positioned Layout 3 §4.1 (matching Taffy `oof.rs:561-701` and Yoga
 /// `AbsoluteLayout.cpp:291-335`), and Taffy `cross_and_place.rs:item_known_dimension_definiteness`.
-pub(crate) fn parent_height_definiteness(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-) -> HeightDefiniteness {
-    let Some(mut node) = layout_parent_of(store, top_layer, active_root, id) else {
+pub(crate) fn parent_height_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> HeightDefiniteness {
+    let Some(mut node) = layout_parent_of(ctx, id) else {
         return HeightDefiniteness::Indefinite;
     };
     let mut deferred_host: Option<NodeId> = None;
     for _ in 0..=MAX_TREE_DEPTH {
-        if node == active_root {
+        if node == ctx.active_root {
             return HeightDefiniteness::Definite;
         }
-        let layout = store.try_row::<Layout>(node);
-        let h = layout.as_ref().map_or(Length::AUTO, |l| l.height());
+        let (h, pos, oof_stretched, self_align, basis, grow_pos) = ctx.with_layout(node, |l| {
+            (
+                l.map_or(Length::AUTO, |l| l.height()),
+                l.map_or(Position::Static, |l| l.position()),
+                l.is_some_and(|l| !l.inset_top().is_auto() && !l.inset_bottom().is_auto()),
+                l.map_or(AlignSelf::Auto, |l| l.align_self()),
+                l.map_or(Length::AUTO, |l| l.flex_basis()),
+                l.is_some_and(|l| l.flex_grow() > 0.0),
+            )
+        });
         if h.is_points() && h.value().is_finite() {
             return HeightDefiniteness::Definite;
         }
-        let pos = layout.as_ref().map_or(Position::Static, |l| l.position());
-        let is_oof = matches!(pos, Position::Absolute | Position::Fixed) || top_layer.is_hoisted(node);
+        let is_oof =
+            matches!(pos, Position::Absolute | Position::Fixed) || ctx.top_layer.is_hoisted(node);
         if is_oof {
             // CSS Positioned Layout 3 §4.1 / Taffy `oof.rs:561-701` / Yoga `AbsoluteLayout.cpp:291-335`:
             // an OOF box's `%` height or top+bottom inset stretch resolves against its CB's used
             // padding-box height and is definite even when the CB has `height: auto`. An OOF box
             // with `height: auto` and without both top+bottom insets is content-sized (indefinite).
-            let stretched = layout
-                .as_ref()
-                .is_some_and(|l| !l.inset_top().is_auto() && !l.inset_bottom().is_auto());
-            return if h.is_percent() || stretched {
+            return if h.is_percent() || oof_stretched {
                 HeightDefiniteness::Definite
             } else {
-                deferred_host.map_or(HeightDefiniteness::Indefinite, HeightDefiniteness::DeferredStretched)
+                deferred_host
+                    .map_or(HeightDefiniteness::Indefinite, HeightDefiniteness::DeferredStretched)
             };
         }
-        let Some(p) = layout_parent_of(store, top_layer, active_root, node) else {
+        let Some(p) = layout_parent_of(ctx, node) else {
             break;
         };
         if h.is_percent() {
             node = p;
             continue;
         }
-        let p_layout = store.try_row::<Layout>(p);
-        let p_dir = p_layout.as_ref().map_or(FlexDirection::Column, |l| l.flex_direction());
+        let (p_dir, p_nowrap, p_align) = ctx.with_layout(p, |pl| {
+            (
+                pl.map_or(FlexDirection::Column, |l| l.flex_direction()),
+                pl.is_none_or(|l| l.flex_wrap() == FlexWrap::NoWrap),
+                pl.map_or(AlignItems::Stretch, |l| l.align_items()),
+            )
+        });
         if matches!(p_dir, FlexDirection::Row | FlexDirection::RowReverse) {
-            let p_nowrap = p_layout.as_ref().is_none_or(|l| l.flex_wrap() == FlexWrap::NoWrap);
-            let p_align = p_layout.as_ref().map_or(AlignItems::Stretch, |l| l.align_items());
-            let self_align = layout.as_ref().map_or(AlignSelf::Auto, |l| l.align_self());
             let stretched = matches!(self_align, AlignSelf::Stretch)
                 || (self_align == AlignSelf::Auto && p_align == AlignItems::Stretch);
             if p_nowrap && stretched {
@@ -344,197 +382,16 @@ pub(crate) fn parent_height_definiteness(
             }
             break;
         }
-        let basis = layout.as_ref().map_or(Length::AUTO, |l| l.flex_basis());
         if basis.is_points() && basis.value().is_finite() {
             return HeightDefiniteness::Definite;
         }
-        if layout.as_ref().is_some_and(|l| l.flex_grow() > 0.0) || basis.is_percent() {
+        if grow_pos || basis.is_percent() {
             node = p;
             continue;
         }
         break;
     }
     deferred_host.map_or(HeightDefiniteness::Indefinite, HeightDefiniteness::DeferredStretched)
-}
-
-#[inline]
-fn is_indefinite_row_aspect_child(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-    l: &LayoutRef<'_>,
-) -> bool {
-    l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0)
-        && l.width().is_auto()
-        && l.min_width().is_auto()
-        && l.flex_basis().is_auto()
-        && l.flex_grow() == 0.0
-        && (l.height().is_auto() || l.height().is_percent())
-        && !store.is_inline_context_root(id)
-        && !layout_parent_is_column(store, top_layer, active_root, id)
-}
-
-#[inline]
-fn is_indefinite_row_replaced_leaf(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-    l: Option<&LayoutRef<'_>>,
-    hook_mask: u128,
-) -> bool {
-    hook_mask != 0
-        && (store.node_tables(id).raw() & hook_mask) != 0
-        && !store.is_inline_context_root(id)
-        && l.is_none_or(|l| {
-            !matches!(l.position(), Position::Absolute | Position::Fixed)
-                && (l.height().is_auto() || l.height().is_percent())
-        })
-        && !layout_parent_is_column(store, top_layer, active_root, id)
-}
-
-/// Returns `(clear_in_pass1, deferred_stretch_host)` for `id`'s in-flow percentage height edges
-/// (preserving `%` `max-height` on stretched flex-row items to match Taffy's `stretch_max_cross`)
-/// and indefinite-height flex-row `aspect-ratio` / replaced-leaf children.
-pub(crate) fn child_pct_height_state(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-    is_hoisted_overlay: bool,
-    hook_mask: u128,
-) -> (bool, Option<NodeId>) {
-    if is_hoisted_overlay {
-        return (false, None);
-    }
-    let layout = store.try_row::<Layout>(id);
-    if layout
-        .as_ref()
-        .is_some_and(|l| matches!(l.position(), Position::Absolute | Position::Fixed))
-    {
-        return (false, None);
-    }
-    let (has_pct_h, indef_row_ar) = if let Some(ref l) = layout {
-        let clear_max_h =
-            l.max_height().is_percent() && !is_stretched_row_item(store, top_layer, active_root, id);
-        let has_pct_h = l.height().is_percent()
-            || l.min_height().is_percent()
-            || clear_max_h
-            || (l.flex_basis().is_percent()
-                && layout_parent_is_column(store, top_layer, active_root, id));
-        let ar = is_indefinite_row_aspect_child(store, top_layer, active_root, id, l);
-        (has_pct_h, ar)
-    } else {
-        (false, false)
-    };
-    let indef_row_replaced = is_indefinite_row_replaced_leaf(
-        store, top_layer, active_root, id, layout.as_ref(), hook_mask,
-    );
-    if !has_pct_h && !indef_row_ar && !indef_row_replaced {
-        return (false, None);
-    }
-    match parent_height_definiteness(store, top_layer, active_root, id) {
-        HeightDefiniteness::Definite => (false, None),
-        HeightDefiniteness::Indefinite => (true, None),
-        HeightDefiniteness::DeferredStretched(host) => {
-            if has_pct_h { (true, Some(host)) } else { (false, None) }
-        }
-    }
-}
-
-/// Clears indefinite or Pass-1-deferred percentage height/min-height/max-height/column-basis on
-/// `props`/`ext` to `auto` so Yoga matches Taffy (preserving `%` `max-height` on stretched
-/// flex-row items), suppresses speculative `aspect-ratio` cross-to-main transfer inside
-/// indefinite-height flex rows (while transferring definite `min-height` to `min-width`), and
-/// flags replaced leaves inside indefinite-height rows.
-///
-/// Returns `(cleared_or_suppressed, deferred_stretch_host, indef_row_replaced)`.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn apply_indefinite_pct_height(
-    store: &NodeStore,
-    top_layer: &nativeview_layout::TopLayerIndex,
-    active_root: NodeId,
-    id: NodeId,
-    hoisted_overlay: bool,
-    allow_deferred_pct: bool,
-    hook_mask: u128,
-    props: &mut NvYogaLayoutProps,
-    ext: &mut NvYogaLayoutExt,
-) -> (bool, Option<NodeId>, bool) {
-    if hoisted_overlay || ext.position_mode == 1 {
-        return (false, None, false);
-    }
-    let is_col = layout_parent_is_column(store, top_layer, active_root, id);
-    let clear_max_h =
-        props.max_height_tag == 2 && !is_stretched_row_item(store, top_layer, active_root, id);
-    let col_basis = ext.flex_basis_tag == 2 && is_col;
-    let has_pct_h = props.height_tag == 2 || props.min_height_tag == 2 || clear_max_h || col_basis;
-    let indef_row_ar = !is_col
-        && ext.has_aspect_ratio != 0
-        && props.width_tag == 0
-        && props.min_width_tag == 0
-        && ext.flex_basis_tag == 0
-        && props.flex_grow == 0.0
-        && (props.height_tag == 0 || props.height_tag == 2)
-        && !store.is_inline_context_root(id);
-    let indef_row_replaced = !is_col
-        && hook_mask != 0
-        && (store.node_tables(id).raw() & hook_mask) != 0
-        && !store.is_inline_context_root(id)
-        && (props.height_tag == 0 || props.height_tag == 2);
-    if !has_pct_h && !indef_row_ar && !indef_row_replaced {
-        return (false, None, false);
-    }
-    let host = match parent_height_definiteness(store, top_layer, active_root, id) {
-        HeightDefiniteness::Definite => return (false, None, false),
-        HeightDefiniteness::Indefinite => None,
-        HeightDefiniteness::DeferredStretched(host) => {
-            if !has_pct_h {
-                return (false, None, false);
-            }
-            if allow_deferred_pct {
-                return (false, Some(host), false);
-            }
-            Some(host)
-        }
-    };
-    let cleared_pct_height = props.height_tag == 2;
-    if props.height_tag == 2 { (props.height_tag, props.height_val) = (0, 0.0); }
-    if props.min_height_tag == 2 { (props.min_height_tag, props.min_height_val) = (0, 0.0); }
-    if clear_max_h { (props.max_height_tag, props.max_height_val) = (0, 0.0); }
-    if col_basis { (ext.flex_basis_tag, ext.flex_basis_val) = (0, 0.0); }
-    if host.is_none() && indef_row_ar {
-        let ar = ext.aspect_ratio;
-        ext.has_aspect_ratio = 0;
-        // Transfer definite `min-height` through `aspect-ratio` into `min-width` (CSS Sizing 4 §5.1).
-        if props.min_height_tag == 1
-            && props.min_height_val.is_finite()
-            && props.min_height_val > 0.0
-            && ar.is_finite()
-            && ar > 0.0
-        {
-            let mut min_w = props.min_height_val * ar;
-            if props.max_width_tag == 1 && props.max_width_val.is_finite() {
-                min_w = min_w.min(props.max_width_val.max(0.0));
-            }
-            if min_w.is_finite() {
-                (props.min_width_tag, props.min_width_val) = (1, min_w);
-            }
-        }
-    }
-    if host.is_none() && cleared_pct_height && !is_col {
-        let parent_stretch = layout_parent_of(store, top_layer, active_root, id)
-            .and_then(|p| store.try_row::<Layout>(p))
-            .map_or(AlignItems::Stretch, |pl| pl.align_items())
-            == AlignItems::Stretch;
-        // CSS Flexbox §9.4: `align-self: stretch` only applies when computed `height` is `auto`,
-        // not when `height: <percentage>` behaves as `auto` against an indefinite parent.
-        if ext.align_self == 1 || (ext.align_self == 0 && parent_stretch) {
-            ext.align_self = 2;
-        }
-    }
-    (true, host, host.is_none() && indef_row_replaced)
 }
 
 impl YogaLayoutEngine {
@@ -547,6 +404,23 @@ impl YogaLayoutEngine {
         viewport: Viewport,
         interaction: Option<&InteractionTracker>,
     ) {
+        self.relayout_deferred_stretched_subtrees_in(store, None, viewport, interaction);
+    }
+
+    /// Scoped Pass-2 deferred-stretch relayout: when `scope_root == Some(sr)`, only refreshes
+    /// `deferred_stretch_host` descendants strictly inside `sr` (used after `fit_overlay`,
+    /// `refit_overlays`, and anchor subtree relayouts so `%`-height items never collapse to `0`).
+    pub(crate) fn relayout_deferred_stretched_subtrees_in(
+        &mut self,
+        store: &NodeStore,
+        scope_root: Option<NodeId>,
+        viewport: Viewport,
+        interaction: Option<&InteractionTracker>,
+    ) {
+        if self.in_deferred_stretch_pass || self.deferred_stretch_count == 0 {
+            return;
+        }
+        self.in_deferred_stretch_pass = true;
         let mut pending = core::mem::take(&mut self.ph_scratch.ds_pending);
         pending.clear();
         for (&cid, entry) in &self.nodes {
@@ -554,6 +428,11 @@ impl YogaLayoutEngine {
                 continue;
             }
             if let Some(host) = entry.deferred_stretch_host {
+                if let Some(sr) = scope_root
+                    && (host == sr || !is_ancestor_of(store, sr, host))
+                {
+                    continue;
+                }
                 let mut depth = 0usize;
                 let mut cur = store.parent(host);
                 while let Some(p) = cur
@@ -609,13 +488,16 @@ impl YogaLayoutEngine {
             }
         }
         self.ph_scratch.ds_pending = pending;
+        self.in_deferred_stretch_pass = false;
     }
+
     /// CSS containing-block content-box width via shared [`StyleCascade::containing_block_content_width`].
     pub(crate) fn containing_block_width_laid_out(
         &self, store: &NodeStore, id: NodeId, fallback_w: f32, interaction: Option<&InteractionTracker>,
     ) -> f32 {
+        let env = crate::responsive::display_env_of(&self.resp, interaction);
         let cascade = nativeview_layout::StyleCascade {
-            responsive: &nativeview_layout::NoResponsivePatches, interaction, inert: None,
+            responsive: &env, interaction, inert: None,
         };
         cascade.containing_block_content_width(store, id, fallback_w, |p| {
             self.calc_override_width
@@ -636,8 +518,9 @@ impl YogaLayoutEngine {
     pub(crate) fn containing_block_width_estimate(
         &self, store: &NodeStore, id: NodeId, fallback_w: f32, interaction: Option<&InteractionTracker>,
     ) -> f32 {
+        let env = crate::responsive::display_env_of(&self.resp, interaction);
         let cascade = nativeview_layout::StyleCascade {
-            responsive: &nativeview_layout::NoResponsivePatches, interaction, inert: None,
+            responsive: &env, interaction, inert: None,
         };
         cascade.containing_block_content_width(store, id, fallback_w, |p| {
             self.computed_rects.get(&p).map(|r| r.width).filter(|w| w.is_finite() && *w >= 0.0)

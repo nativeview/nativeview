@@ -10,7 +10,7 @@ use std::sync::atomic::Ordering;
 use nativeview_layout::{SizeConstraints, SurfaceMeasure};
 use nativeview_store::{NodeId, NodeStore};
 
-use crate::ffi::{nv_yg_config_set_point_scale_factor, nv_yg_node_measure_layout};
+use crate::ffi::nv_yg_config_set_point_scale_factor;
 use crate::real::YogaLayoutEngine;
 
 #[inline]
@@ -36,6 +36,10 @@ pub(crate) fn measure_root_dry_run(
     };
     scratch.dry_run = true;
     scratch.active_root = root;
+    let tight_w = constraints.max_w.is_finite()
+        && (constraints.max_w - constraints.min_w).abs() <= 1e-6;
+    scratch.root_width_is_fit_content = ideal || !tight_w;
+    scratch.ensure_inherit_capacity(store.capacity());
     scratch.resp.media_env = engine.resp.media_env;
     let _ = scratch.resp.rebuild_counts(store);
     if scratch.resp.active() {
@@ -71,41 +75,18 @@ pub(crate) fn measure_root_dry_run(
         return empty;
     };
     scratch.measurer_panicked.store(false, Ordering::Release);
-    let run_measure = |sc: &mut YogaLayoutEngine| {
-        let _scope = crate::measure::ActiveYogaMeasureScope::enter(
-            store,
-            &sc.paragraphs,
-            &*sc.text_measurer,
-            &sc.measure_hooks,
-            &sc.resolved_text,
-            &sc.indef_row_leaves,
-            &sc.measurer_panicked,
-        );
-        // SAFETY: `root_yg` and all descendants live inside `sc` for the duration of this call;
-        // `_scope` holds shared borrows until after `nv_yg_node_measure_layout` returns.
-        unsafe {
-            nv_yg_node_measure_layout(
-                root_yg,
-                constraints.min_w,
-                constraints.max_w,
-                constraints.min_h,
-                constraints.max_h,
-                u8::from(ideal),
-            )
-        }
-    };
-    let mut raw = run_measure(&mut scratch);
+    let mut raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal);
     if scratch.resp.has_container_nodes {
         for _ in 0..crate::responsive::MAX_CONTAINER_PASSES {
             if !scratch.update_container_scopes_after_pass(store, root, None) {
                 break;
             }
             let _ = scratch.prelayout_placeholder_widgets(store, root_avail_w, scale, false);
-            raw = run_measure(&mut scratch);
+            raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal);
         }
     }
     if scratch.prelayout_placeholder_widgets(store, root_avail_w, scale, true) {
-        raw = run_measure(&mut scratch);
+        raw = scratch.run_measure_with_deferred_widths(store, root_yg, constraints, ideal);
     }
     let _panicked = scratch.measurer_panicked.swap(false, Ordering::AcqRel);
     let clamp = |v: f32, lo: f32, hi: f32| {
