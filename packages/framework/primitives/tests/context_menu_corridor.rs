@@ -418,3 +418,113 @@ fn a_fresh_touch_waits_for_activation_and_repeat_taps_keep_the_panel_open() {
         );
     }
 }
+
+/// P0-1 regression: hovering a `Sub`, hovering a leaf, unmounting that `Sub` via `Show`, and
+/// pressing a key on the remaining menu must never panic with `StoredValue::with failed: Disposed`.
+#[test]
+fn unmounting_previously_hovered_submenu_after_hovering_leaf_never_panics_on_keydown() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_abi::KeyEventInput;
+    use nativeview_reactive::Signal;
+    use nativeview_tables::tables::Interaction;
+    use nativeview_view::Show;
+
+    let show_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let show_cap = Rc::clone(&show_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let show_sub = Signal::new(true);
+        show_cap.set(Some(show_sub));
+        Root::builder()
+            .presentation(PresentationPolicy::CUSTOM)
+            .children(AnyView::new((
+                Trigger::builder()
+                    .test_id("cm-trigger")
+                    .children(AnyView::new(Text("Target")))
+                    .build(),
+                Content::builder()
+                    .test_id("cm-content")
+                    .children(ChildrenFn::new(move || {
+                        AnyView::new((
+                            Item::builder()
+                                .test_id("one")
+                                .children(AnyView::new(Text("One")))
+                                .build(),
+                            Item::builder()
+                                .test_id("two")
+                                .children(AnyView::new(Text("Two")))
+                                .build(),
+                            Show::new(move || show_sub.get(), || {
+                                Sub::builder()
+                                    .id("dyn-sub")
+                                    .children(AnyView::new((
+                                        SubTrigger::builder()
+                                            .test_id("more")
+                                            .children(AnyView::new(Text("More")))
+                                            .build(),
+                                        SubContent::builder()
+                                            .test_id("sub1-content")
+                                            .children(ChildrenFn::new(|| {
+                                                AnyView::new(
+                                                    Item::builder()
+                                                        .test_id("sub-one")
+                                                        .children(AnyView::new(Text("Sub One")))
+                                                        .build(),
+                                                )
+                                            }))
+                                            .build(),
+                                    )))
+                                    .build()
+                            }),
+                        ))
+                    }))
+                    .build(),
+            )))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let trigger = surface.store().find_by_test_id("cm-trigger").unwrap();
+    let mut b = EventBatchBuf::new();
+    b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(1), 10.0, 10.0);
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    // Hover SubTrigger -> opens sub1, then hover leaf `one` -> closes sub1.
+    let more = surface.store().find_by_test_id("more").unwrap();
+    let one = surface.store().find_by_test_id("one").unwrap();
+    b.clear();
+    b.push_pointer(ptr(more, InteractionEvent::PointerEnter, 10.0, 30.0, 2, NV_POINTER_TYPE_MOUSE));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("sub1-content").is_some());
+
+    b.clear();
+    b.push_pointer(ptr(one, InteractionEvent::PointerEnter, 10.0, 10.0, 3, NV_POINTER_TYPE_MOUSE));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(4), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("sub1-content").is_none());
+
+    // Unmount the Sub dynamically (disposes sub1's HoverCorridorController).
+    let show_sub = show_slot.get().unwrap();
+    surface.run_in_runtime(|| show_sub.set(false));
+    surface.commit_to(FrameId(5), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("more").is_none());
+
+    // Subsequent KeyDown on `one` and `cm-content` must never panic and must move roving cleanly.
+    b.clear();
+    b.push_key_down(KeyEventInput::new(SurfaceId::ROOT, one, TimestampUs(4), "ArrowDown"));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(6), &mut headless).unwrap();
+    let two = surface.store().find_by_test_id("two").unwrap();
+    assert!(surface.store().try_row::<Interaction>(two).is_some_and(|i| i.autofocus()));
+
+    let content = surface.store().find_by_test_id("cm-content").unwrap();
+    b.clear();
+    b.push_key_down(KeyEventInput::new(SurfaceId::ROOT, content, TimestampUs(5), "ArrowUp"));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(7), &mut headless).unwrap();
+    assert!(surface.store().try_row::<Interaction>(one).is_some_and(|i| i.autofocus()));
+}

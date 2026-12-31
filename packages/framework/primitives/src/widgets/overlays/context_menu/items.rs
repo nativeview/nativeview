@@ -396,15 +396,23 @@ pub fn SubTrigger(
     });
 
     let open_sub_cb = sub.as_ref().map(|s| {
-        let (s_open, s_lvl) = (s.open, s.level.clone());
+        let (s_open, s_lvl, sub_id) = (s.open, s.level.clone(), s.id.clone());
         let parent_open = parent_level.clone();
         #[cfg(feature = "overlays")]
-        let (trig_rect, cont_rect, id) = (s.trigger_rect, s.content_rect, s.id.clone());
+        let (trig_rect, cont_rect) = (s.trigger_rect, s.content_rect);
         Callback::new(move |()| {
             if let Some(p) = parent_open.as_ref() {
                 #[cfg(feature = "overlays")]
-                p.branch.attach(id.clone(), trig_rect, cont_rect, &s_lvl.branch);
-                *p.active_sub_level.borrow_mut() = Some(s_lvl.clone());
+                p.branch.attach(sub_id.clone(), trig_rect, cont_rect, &s_lvl.branch);
+                let prev = p
+                    .active_sub_level
+                    .borrow_mut()
+                    .replace((sub_id.clone(), s_lvl.clone()));
+                if let Some((old_id, old_lvl)) = prev
+                    && old_id != sub_id
+                {
+                    old_lvl.leave_rows();
+                }
             }
             if s_open.try_with_untracked(|v| !*v).unwrap_or(false) {
                 s_lvl.clear_active();

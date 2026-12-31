@@ -84,7 +84,7 @@ impl Menu {
                                                         .build(),
                                                 )))
                                                 .build();
-                                            AnyView::new((row("sub-one"), sub2))
+                                            AnyView::new((row("sub-one"), row("sub-one-b"), sub2))
                                         }))
                                         .build(),
                                 )))
@@ -145,7 +145,7 @@ impl Menu {
     /// The one node that asks the host for its real focus.
     fn focused(&self) -> Vec<String> {
         let store = self.surface.store();
-        ["content", "one", "two", "more", "sub-one", "deeper", "sub-two"]
+        ["content", "one", "two", "more", "sub-one", "sub-one-b", "deeper", "sub-two"]
             .into_iter()
             .filter(|id| {
                 let node = store.find_by_test_id(id);
@@ -455,4 +455,157 @@ fn enter_enters_hover_opened_submenu_and_modified_or_composing_close_keys_are_ig
     m.key(more, "Enter");
     assert!(m.has("sub1-content"));
     assert_eq!(m.focused(), ["sub-one"]);
+}
+
+/// P1-2 regression: pressing `open_key` on a non-first leaf inside a submenu must NOT bubble to
+/// the parent level and yank focus back to item #1 (both LTR and RTL).
+#[test]
+fn open_key_on_non_first_submenu_leaf_never_bubbles_or_yanks_focus_ltr_and_rtl() {
+    use nativeview_abi::KeyOutcome;
+
+    for (lang, open_key) in [("en", "ArrowRight"), ("ar", "ArrowLeft")] {
+        let mut m = Menu::open_with_locale(Some(lang));
+        let more = m.node("more");
+        m.pointer(InteractionEvent::PointerEnter, more);
+        m.key(more, open_key);
+        assert_eq!(m.focused(), ["sub-one"]);
+
+        let sub_one = m.node("sub-one");
+        m.key(sub_one, "ArrowDown");
+        assert_eq!(m.focused(), ["sub-one-b"]);
+
+        let sub_one_b = m.node("sub-one-b");
+        let mut batch = EventBatchBuf::new();
+        batch.push_key_down(KeyEventInput {
+            surface: SurfaceId::ROOT,
+            node: sub_one_b,
+            timestamp: TimestampUs(9),
+            key: open_key,
+            code: open_key,
+            flags: EventFlags::EMPTY,
+            key_code: 0,
+        });
+        m.surface.dispatch_events(batch.as_validated());
+        let outcome = m.surface.take_key_outcome();
+        m.commit();
+        assert_eq!(outcome, KeyOutcome::DefaultPrevented, "{lang}: leaf {open_key} consumed");
+        assert_eq!(m.focused(), ["sub-one-b"], "{lang}: focus must stay on second leaf");
+    }
+}
+
+/// P2-1 regression: pressing `open_key`, `Enter`, or `Space` on a parent `SubTrigger` while a
+/// grandchild submenu (`sub2`) is open must close `sub2` instead of leaving it orphaned open.
+#[test]
+fn entering_parent_trigger_while_grandchild_submenu_open_closes_grandchild() {
+    for key in ["ArrowRight", "Enter", " "] {
+        let mut m = Menu::open();
+        let more = m.node("more");
+        m.pointer(InteractionEvent::PointerEnter, more);
+        let deeper = m.node("deeper");
+        m.pointer(InteractionEvent::PointerEnter, deeper);
+        assert!(m.has("sub1-content") && m.has("sub2-content"));
+
+        m.key(more, key);
+        assert!(m.has("sub1-content"), "key={key:?}: sub1 must stay open");
+        assert!(!m.has("sub2-content"), "key={key:?}: grandchild sub2 must close");
+        assert_eq!(m.focused(), ["sub-one"], "key={key:?}: focus moves to first sub1 item");
+    }
+}
+
+/// P2-2 regression: hovering back from grandchild `sub2` onto root `SubTrigger` (`more`) must
+/// close `sub2`, keep `sub1` open, and restore focus to `more`.
+#[test]
+fn hovering_back_from_grandchild_to_root_trigger_closes_grandchild_and_restores_focus() {
+    let mut m = Menu::open();
+    let more = m.node("more");
+    m.pointer(InteractionEvent::PointerEnter, more);
+    let deeper = m.node("deeper");
+    m.pointer(InteractionEvent::PointerEnter, deeper);
+    assert!(m.has("sub1-content") && m.has("sub2-content"));
+    assert_eq!(m.focused(), ["deeper"]);
+
+    m.pointer(InteractionEvent::PointerEnter, more);
+    assert!(m.has("sub1-content"), "sub1 must stay open");
+    assert!(!m.has("sub2-content"), "grandchild sub2 must close");
+    assert_eq!(m.focused(), ["more"], "focus must return to root trigger");
+}
+
+/// P2-3 regression: reactively disabling an open `SubTrigger` closes its open submenu (and any
+/// open grandchild submenu).
+#[test]
+fn reactively_disabling_open_submenu_trigger_closes_submenu() {
+    use std::cell::Cell;
+    use nativeview_reactive::Signal;
+    use nativeview_view::Prop;
+
+    let dis_slot: Rc<Cell<Option<Signal<bool>>>> = Rc::new(Cell::new(None));
+    let dis_cap = Rc::clone(&dis_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let more_disabled = Signal::new(false);
+        dis_cap.set(Some(more_disabled));
+        Root::builder()
+            .presentation(PresentationPolicy::CUSTOM)
+            .children(AnyView::new((
+                Trigger::builder().test_id("trigger").children(AnyView::new(Text("T"))).build(),
+                Content::builder()
+                    .test_id("content")
+                    .children(ChildrenFn::new(move || {
+                        AnyView::new((
+                            Item::builder().test_id("one").children(AnyView::new(Text("One"))).build(),
+                            Sub::builder()
+                                .id("sub1")
+                                .children(AnyView::new((
+                                    SubTrigger::builder()
+                                        .test_id("more")
+                                        .disabled(Prop::Derived(Box::new(move || more_disabled.get())))
+                                        .children(AnyView::new(Text("More")))
+                                        .build(),
+                                    SubContent::builder()
+                                        .test_id("sub1-content")
+                                        .children(ChildrenFn::new(|| {
+                                            AnyView::new(
+                                                Item::builder()
+                                                    .test_id("sub-one")
+                                                    .children(AnyView::new(Text("Sub One")))
+                                                    .build(),
+                                            )
+                                        }))
+                                        .build(),
+                                )))
+                                .build(),
+                        ))
+                    }))
+                    .build(),
+            )))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+    let trigger = surface.store().find_by_test_id("trigger").unwrap();
+    let mut b = EventBatchBuf::new();
+    b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(1), 5.0, 5.0);
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    let more = surface.store().find_by_test_id("more").unwrap();
+    b.clear();
+    b.push_pointer(PointerEventInput::at(
+        SurfaceId::ROOT,
+        more,
+        TimestampUs(2),
+        InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+    ));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("sub1-content").is_some());
+
+    let more_disabled = dis_slot.get().unwrap();
+    surface.run_in_runtime(|| more_disabled.set(true));
+    surface.commit_to(FrameId(4), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("sub1-content").is_none(),
+        "reactively disabling an open SubTrigger must close its SubContent"
+    );
 }

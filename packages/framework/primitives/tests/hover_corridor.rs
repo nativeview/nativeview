@@ -516,3 +516,53 @@ fn fast_flick_with_dropped_frames_stays_inside_monotone_funnel() {
         CorridorDecision::InsideTarget
     );
 }
+
+#[test]
+fn disposed_corridor_controller_never_panics_on_any_method() {
+    use nativeview_primitives::hover_corridor::HoverCorridorController;
+    use nativeview_reactive::{
+        Callback, ReactiveRuntime, create_child_scope, current_scope_id, dispose_scope, in_scope,
+    };
+
+    let rt = ReactiveRuntime::new();
+    rt.run(|| {
+        let child = create_child_scope(current_scope_id()).expect("child scope");
+        let (controller, noop) = in_scope(child, || {
+            (
+                HoverCorridorController::new(CorridorConfig::default()),
+                Callback::new(|()| {}),
+            )
+        });
+        assert!(controller.arm(
+            PointerSample::mouse(150.0, 116.0, ms(0)),
+            Some(TRIGGER_LEFT),
+            Some(SUBMENU_RIGHT),
+            noop,
+        ));
+        assert!(controller.is_active());
+
+        // Dispose the owning scope, then exercise every controller accessor.
+        dispose_scope(child);
+
+        assert!(!controller.is_active());
+        controller.cancel();
+        assert!(!controller.arm(
+            PointerSample::mouse(150.0, 116.0, ms(10)),
+            Some(TRIGGER_LEFT),
+            Some(SUBMENU_RIGHT),
+            noop,
+        ));
+        assert_eq!(
+            controller.on_pointer_move(
+                PointerSample::mouse(170.0, 155.0, ms(20)),
+                Some(TRIGGER_LEFT),
+                Some(SUBMENU_RIGHT),
+                &[],
+                noop,
+            ),
+            CorridorDecision::Inactive
+        );
+        assert_eq!(controller.on_pointer_down(1), CorridorDecision::Inactive);
+        assert_eq!(controller.on_key_down(), CorridorDecision::Inactive);
+    });
+}

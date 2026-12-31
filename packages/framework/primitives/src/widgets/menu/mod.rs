@@ -158,6 +158,7 @@ pub fn Content(
                     .kbd
                     .dispatch_root_content_key(ev.key(), ev.repeat(), ev.shift(), is_rtl)
                 {
+                    cx.prevent_default();
                     cx.stop_propagation();
                 }
             }),

@@ -46,7 +46,7 @@ pub(super) struct MenuLevelContext {
     pub commit_pending: Callback<()>,
     #[cfg(feature = "overlays")]
     pub branch: Branch,
-    pub active_sub_level: Rc<RefCell<Option<MenuLevelContext>>>,
+    pub active_sub_level: Rc<RefCell<Option<(String, MenuLevelContext)>>>,
 }
 
 impl MenuLevelContext {
@@ -56,6 +56,8 @@ impl MenuLevelContext {
         roving.clear_active();
         let roving = LocalSignal::new(roving);
         let open_sub = LocalSignal::new(None);
+        let active_sub_level: Rc<RefCell<Option<(String, MenuLevelContext)>>> =
+            Rc::new(RefCell::new(None));
         #[cfg(feature = "overlays")]
         let parent_preempt = parent.map(|p| {
             let p = p.clone();
@@ -68,6 +70,7 @@ impl MenuLevelContext {
         #[cfg(feature = "overlays")]
         let commit_pending = {
             let pending_cb = Rc::clone(&pending_hover);
+            let active_cb = Rc::clone(&active_sub_level);
             Callback::new(move |()| {
                 let pending = pending_cb.borrow_mut().take();
                 if let Some(h) = pending {
@@ -76,10 +79,26 @@ impl MenuLevelContext {
                     });
                     if let Some(open_cb) = h.open_sub_on_hover {
                         let key = h.submenu_id.unwrap_or(h.item_id);
+                        let old = {
+                            let mut slot = active_cb.borrow_mut();
+                            if slot.as_ref().is_some_and(|(cur, _)| cur != &key) {
+                                slot.take()
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some((_, child)) = old {
+                            child.leave_rows();
+                        }
                         let _ = open_sub.try_set(Some(key));
                         let _ = open_cb.try_call(());
-                    } else if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
-                        let _ = open_sub.try_set(None);
+                    } else {
+                        if let Some((_, child)) = active_cb.borrow_mut().take() {
+                            child.leave_rows();
+                        }
+                        if open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
+                            let _ = open_sub.try_set(None);
+                        }
                     }
                 }
             })
@@ -99,7 +118,7 @@ impl MenuLevelContext {
             commit_pending,
             #[cfg(feature = "overlays")]
             branch: Branch::default(),
-            active_sub_level: Rc::new(RefCell::new(None)),
+            active_sub_level,
         }
     }
 
@@ -128,29 +147,61 @@ impl MenuLevelContext {
 
     /// Updates `disabled` and `hidden` flags in-place without reordering `self.items`.
     pub fn update_item_flags(&self, id: &str, disabled: bool, hidden: bool) {
-        let changed = {
+        let (changed, owned_sub) = {
             let mut list = self.items.borrow_mut();
             if let Some(existing) = list.iter_mut().find(|e| e.id == id) {
-                if existing.disabled != disabled || existing.hidden != hidden {
+                let changed = existing.disabled != disabled || existing.hidden != hidden;
+                if changed {
                     existing.disabled = disabled;
                     existing.hidden = hidden;
-                    true
-                } else {
-                    false
                 }
+                let sub_key = (disabled || hidden)
+                    .then(|| {
+                        existing
+                            .submenu_id
+                            .clone()
+                            .or_else(|| existing.open_submenu.map(|_| existing.id.clone()))
+                    })
+                    .flatten();
+                (changed, sub_key)
             } else {
-                false
+                (false, None)
             }
         };
+        if let Some(sub_key) = owned_sub
+            && self
+                .open_sub
+                .try_with_untracked(|cur| cur.as_deref() == Some(sub_key.as_str()))
+                .unwrap_or(false)
+        {
+            self.close_open_sub();
+        }
         if changed {
             self.sync_roving();
         }
     }
 
     pub fn unregister_item(&self, id: &str) {
-        {
+        let owned_sub = {
             let mut list = self.items.borrow_mut();
+            let sub_key = list
+                .iter()
+                .find(|e| e.id == id)
+                .and_then(|e| {
+                    e.submenu_id
+                        .clone()
+                        .or_else(|| e.open_submenu.map(|_| e.id.clone()))
+                });
             list.retain(|e| e.id != id);
+            sub_key
+        };
+        if let Some(sub_key) = owned_sub
+            && self
+                .open_sub
+                .try_with_untracked(|cur| cur.as_deref() == Some(sub_key.as_str()))
+                .unwrap_or(false)
+        {
+            self.close_open_sub();
         }
         self.sync_roving();
     }
@@ -175,11 +226,13 @@ impl MenuLevelContext {
         }
     }
 
-    /// Closes any open child submenu on this level and cancels its hover corridor.
+    /// Recursively closes any open child submenu below this level and cancels hover corridors.
     pub fn close_open_sub(&self) {
         #[cfg(feature = "overlays")]
         self.clear_corridor();
-        self.active_sub_level.borrow_mut().take();
+        if let Some((_, child)) = self.active_sub_level.borrow_mut().take() {
+            child.leave_rows();
+        }
         if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
             let _ = self.open_sub.try_set(None);
         }
@@ -222,18 +275,15 @@ impl MenuLevelContext {
         }
     }
 
-    fn can_leave_submenu(&self) -> bool {
-        self.parent_close_sub.is_some()
-            || (self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false)
-                && self.active_sub_level.borrow().is_some())
-    }
-
     // A hover cascade can open several levels under one browser activation. Leaving a
     // level is menu navigation: if the browser handles it, it closes the whole group.
     fn leave_deepest_submenu(&self) -> bool {
         let active = self.active_sub_level.borrow().clone();
-        if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false)
-            && let Some(child) = active
+        if let Some((sub_id, child)) = active
+            && self
+                .open_sub
+                .try_with_untracked(|cur| cur.as_deref() == Some(sub_id.as_str()))
+                .unwrap_or(false)
             && child.leave_deepest_submenu()
         {
             return true;
@@ -249,11 +299,19 @@ impl MenuLevelContext {
                 .and_then(|e| e.open_submenu.map(|cb| (e.submenu_id.clone(), cb)))
         };
         if let Some((sub_id, cb)) = target {
-            let _ = self
-                .open_sub
-                .try_set(sub_id.or_else(|| Some(id.to_owned())));
+            let key = sub_id.unwrap_or_else(|| id.to_owned());
+            let switching = self
+                .active_sub_level
+                .borrow()
+                .as_ref()
+                .is_some_and(|(cur_id, _)| cur_id != &key);
+            if switching {
+                self.close_open_sub();
+            }
+            let _ = self.open_sub.try_set(Some(key));
             let _ = cb.try_call(());
-            if let Some(child) = self.active_sub_level.borrow().as_ref() {
+            if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+                child.close_open_sub();
                 child.focus_first();
             }
             true
@@ -300,6 +358,14 @@ pub(super) fn handle_menu_keydown(
     let is_rtl = nativeview_reactive::untrack(crate::menu::panel::is_rtl_locale);
     let repeat = ev.repeat();
     let shift = ev.shift();
+    // Suppress held auto-repeat of submenu-close keys (`ArrowLeft`/`ArrowRight`, `Escape`,
+    // `GoBack`) inside an open menu so holding peels at most one level and never leaks to
+    // ancestors or page scroll.
+    if crate::menu::panel::is_submenu_close_repeat(ev.key(), repeat, is_rtl) {
+        cx.stop_propagation();
+        cx.prevent_default();
+        return;
+    }
     if crate::menu::panel::is_submenu_close_key(ev.key(), repeat, is_rtl)
         && level.leave_deepest_submenu()
     {
@@ -307,7 +373,7 @@ pub(super) fn handle_menu_keydown(
         cx.prevent_default();
         return;
     }
-    let (open_key, close_key) = crate::menu::panel::submenu_arrow_keys(is_rtl);
+    let (open_key, _) = crate::menu::panel::submenu_arrow_keys(is_rtl);
     match ev.key() {
         key @ ("ArrowUp" | "ArrowDown" | "Home" | "End") => {
             let key = key.to_owned();
@@ -326,6 +392,10 @@ pub(super) fn handle_menu_keydown(
             }
         }
         k if k == open_key => {
+            // Always consume `open_key` at the current level so pressing it on a submenu leaf
+            // never bubbles up to the parent level and yanks focus back to item #1.
+            cx.stop_propagation();
+            cx.prevent_default();
             let target = explicit_item_id.map(str::to_owned).or_else(|| {
                 level
                     .roving
@@ -333,19 +403,8 @@ pub(super) fn handle_menu_keydown(
                     .ok()
                     .flatten()
             });
-            if let Some(id) = target
-                && level.open_submenu_for(&id)
-            {
-                cx.stop_propagation();
-                cx.prevent_default();
-            }
-        }
-        k if k == close_key => {
-            // Suppress held auto-repeat of `close_key` when a submenu level exists so holding the
-            // key peels at most one level without scrolling the page behind the menu.
-            if repeat && level.can_leave_submenu() {
-                cx.stop_propagation();
-                cx.prevent_default();
+            if let Some(id) = target {
+                let _ = level.open_submenu_for(&id);
             }
         }
         k @ ("Enter" | " " | "Space") => {

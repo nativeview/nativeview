@@ -159,3 +159,182 @@ fn menu_submenu_corridor_holds_diagonal_and_switches_on_straight_down_or_click()
     assert!(surface.store().find_by_test_id("m-share-sub").is_some());
     assert!(surface.store().find_by_test_id("m-export-sub").is_none());
 }
+
+/// P1-1 regression: held auto-repeat `Escape`, `GoBack`, and `close_key` (`ArrowLeft` LTR /
+/// `ArrowRight` RTL) on `ContextMenu` must be consumed (DefaultPrevented, never leaking to
+/// ancestor listeners) both while a submenu is open and immediately post-close on root, while a
+/// fresh `Escape` on root without an open submenu still bubbles for host close-request.
+#[test]
+fn context_menu_held_repeat_close_keys_never_leak_to_ancestors_ltr_and_rtl() {
+    use std::cell::Cell;
+
+    use nativeview_abi::{KeyEventInput, KeyOutcome};
+    use nativeview_interop::traits::{Locale, TraitOverrides};
+    use nativeview_primitives::PresentationPolicy;
+    use nativeview_primitives::context_menu as cm;
+    use nativeview_view::{Node, TraitScope};
+
+    for (lang, close_key) in [("en", "ArrowLeft"), ("ar", "ArrowRight")] {
+        let ancestor_keys = Rc::new(Cell::new(0u32));
+        let ak = Rc::clone(&ancestor_keys);
+        let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+            let ak = Rc::clone(&ak);
+            let menu = Node::new()
+                .test_id("ancestor")
+                .on_key(InteractionEvent::KeyDown, move |_| {
+                    ak.set(ak.get() + 1);
+                })
+                .child(
+                    cm::Root::builder()
+                        .presentation(PresentationPolicy::CUSTOM)
+                        .children(AnyView::new((
+                            cm::Trigger::builder()
+                                .test_id("cm-trigger")
+                                .children(AnyView::new(Text("Target")))
+                                .build(),
+                            cm::Content::builder()
+                                .test_id("cm-content")
+                                .children(ChildrenFn::new(|| {
+                                    AnyView::new(
+                                        cm::Sub::builder()
+                                            .id("sub1")
+                                            .children(AnyView::new((
+                                                cm::SubTrigger::builder()
+                                                    .test_id("more")
+                                                    .children(AnyView::new(Text("More")))
+                                                    .build(),
+                                                cm::SubContent::builder()
+                                                    .test_id("sub1-content")
+                                                    .children(ChildrenFn::new(|| {
+                                                        AnyView::new(
+                                                            cm::Sub::builder()
+                                                                .id("sub2")
+                                                                .children(AnyView::new((
+                                                                    cm::SubTrigger::builder()
+                                                                        .test_id("deeper")
+                                                                        .children(AnyView::new(Text("Deeper")))
+                                                                        .build(),
+                                                                    cm::SubContent::builder()
+                                                                        .test_id("sub2-content")
+                                                                        .children(ChildrenFn::new(|| {
+                                                                            AnyView::new(
+                                                                                cm::Item::builder()
+                                                                                    .test_id("sub2-leaf")
+                                                                                    .children(AnyView::new(Text("Leaf")))
+                                                                                    .build(),
+                                                                            )
+                                                                        }))
+                                                                        .build(),
+                                                                )))
+                                                                .build(),
+                                                        )
+                                                    }))
+                                                    .build(),
+                                            )))
+                                            .build(),
+                                    )
+                                }))
+                                .build(),
+                        )))
+                        .build(),
+                );
+            TraitScope::new(
+                TraitOverrides::new().with::<Locale>(Locale::new(lang)),
+                menu,
+            )
+        });
+        let mut headless = HeadlessBackend::new();
+        let mut frame = 1u64;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+        let send_key = |s: &mut ReactiveSurface,
+                        h: &mut HeadlessBackend,
+                        f: &mut u64,
+                        node: nativeview_abi::NodeId,
+                        key: &str,
+                        flags: EventFlags|
+         -> KeyOutcome {
+            let mut b = EventBatchBuf::new();
+            b.push_key_down(KeyEventInput {
+                surface: SurfaceId::ROOT,
+                node,
+                timestamp: TimestampUs(*f + 10),
+                key,
+                code: key,
+                flags,
+                key_code: 0,
+            });
+            s.dispatch_events(b.as_validated());
+            let outcome = s.take_key_outcome();
+            *f += 1;
+            s.commit_to(FrameId(*f), h).unwrap();
+            outcome
+        };
+
+        let trigger = surface.store().find_by_test_id("cm-trigger").unwrap();
+        let mut b = EventBatchBuf::new();
+        b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(1), 10.0, 10.0);
+        surface.dispatch_events(b.as_validated());
+        frame += 1;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+
+        let more = surface.store().find_by_test_id("more").unwrap();
+        b.clear();
+        b.push_pointer(ptr(more, InteractionEvent::PointerEnter, 10.0, 10.0, 2));
+        surface.dispatch_events(b.as_validated());
+        frame += 1;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        let deeper = surface.store().find_by_test_id("deeper").unwrap();
+        b.clear();
+        b.push_pointer(ptr(deeper, InteractionEvent::PointerEnter, 40.0, 10.0, 3));
+        surface.dispatch_events(b.as_validated());
+        frame += 1;
+        surface.commit_to(FrameId(frame), &mut headless).unwrap();
+        assert!(surface.store().find_by_test_id("sub2-content").is_some());
+
+        // Fresh close_key closes sub2 only.
+        assert_eq!(
+            send_key(&mut surface, &mut headless, &mut frame, deeper, close_key, EventFlags::EMPTY),
+            KeyOutcome::DefaultPrevented,
+            "{lang}: fresh {close_key} must prevent default"
+        );
+        assert!(surface.store().find_by_test_id("sub2-content").is_none());
+        assert!(surface.store().find_by_test_id("sub1-content").is_some());
+        assert_eq!(ancestor_keys.get(), 0);
+
+        // Held repeat Escape / GoBack / close_key while sub1 is open must be consumed and keep sub1 open.
+        for key in ["Escape", "GoBack", close_key] {
+            assert_eq!(
+                send_key(&mut surface, &mut headless, &mut frame, deeper, key, EventFlags::MOD_REPEAT),
+                KeyOutcome::DefaultPrevented,
+                "{lang}: repeat {key} while sub1 open must be consumed"
+            );
+            assert!(surface.store().find_by_test_id("sub1-content").is_some());
+            assert_eq!(ancestor_keys.get(), 0, "{lang}: repeat {key} leaked to ancestor");
+        }
+
+        // Fresh Escape closes sub1; post-close held repeat Escape/GoBack/close_key on root must still be consumed!
+        assert_eq!(
+            send_key(&mut surface, &mut headless, &mut frame, deeper, "Escape", EventFlags::EMPTY),
+            KeyOutcome::DefaultPrevented
+        );
+        assert!(surface.store().find_by_test_id("sub1-content").is_none());
+        assert!(surface.store().find_by_test_id("cm-content").is_some());
+        for key in ["Escape", "GoBack", close_key] {
+            assert_eq!(
+                send_key(&mut surface, &mut headless, &mut frame, more, key, EventFlags::MOD_REPEAT),
+                KeyOutcome::DefaultPrevented,
+                "{lang}: post-close repeat {key} on root must be consumed"
+            );
+            assert!(surface.store().find_by_test_id("cm-content").is_some());
+            assert_eq!(ancestor_keys.get(), 0, "{lang}: post-close repeat {key} leaked to ancestor");
+        }
+
+        // Control: fresh Escape on root with no open submenu still bubbles to host close-request.
+        assert_eq!(
+            send_key(&mut surface, &mut headless, &mut frame, more, "Escape", EventFlags::EMPTY),
+            KeyOutcome::Unconsumed
+        );
+        assert_eq!(ancestor_keys.get(), 1);
+    }
+}

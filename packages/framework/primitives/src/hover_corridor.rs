@@ -51,10 +51,10 @@ impl HoverCorridorController {
         }
     }
 
-    /// Returns `true` when the corridor is currently active.
+    /// Returns `true` when the corridor is currently active (`false` if disposed).
     #[inline]
     pub fn is_active(&self) -> bool {
-        self.corridor.with(|c| c.is_active())
+        self.corridor.try_with(|c| c.is_active()).unwrap_or(false)
     }
 
     /// Cancels any active corridor and pending dwell timer.
@@ -72,14 +72,17 @@ impl HoverCorridorController {
         on_commit: Callback<()>,
     ) -> bool {
         self.cancel_timer();
-        let dwell_ms = self.corridor.with(|c| c.config().dwell_ms.raw());
+        let Ok(dwell_ms) = self.corridor.try_with(|c| c.config().dwell_ms.raw()) else {
+            return false;
+        };
         if dwell_ms == 0 {
             let _ = self.corridor.try_write(HoverCorridor::reset);
             return false;
         }
         let armed = self
             .corridor
-            .with_mut(|c| c.arm(sample, trigger_rect, target_rect));
+            .try_write(|c| c.arm(sample, trigger_rect, target_rect))
+            .unwrap_or(false);
         if armed {
             self.schedule_dwell(dwell_ms, on_commit);
         }
@@ -95,9 +98,13 @@ impl HoverCorridorController {
         descendant_rects: &[Rect],
         on_commit: Callback<()>,
     ) -> CorridorDecision {
-        let decision = self
+        let Ok(decision) = self
             .corridor
-            .with_mut(|c| c.on_pointer_move(sample, trigger_rect, target_rect, descendant_rects));
+            .try_write(|c| c.on_pointer_move(sample, trigger_rect, target_rect, descendant_rects))
+        else {
+            self.cancel_timer();
+            return CorridorDecision::Inactive;
+        };
         match decision {
             CorridorDecision::Hold {
                 dwell_ms,
@@ -119,13 +126,17 @@ impl HoverCorridorController {
     /// Click / `PointerDown` preemption.
     pub fn on_pointer_down(&self, pointer_id: u32) -> CorridorDecision {
         self.cancel_timer();
-        self.corridor.with_mut(|c| c.on_pointer_down(pointer_id))
+        self.corridor
+            .try_write(|c| c.on_pointer_down(pointer_id))
+            .unwrap_or(CorridorDecision::Inactive)
     }
 
     /// Keyboard navigation preemption.
     pub fn on_key_down(&self) -> CorridorDecision {
         self.cancel_timer();
-        self.corridor.with_mut(HoverCorridor::on_key_down)
+        self.corridor
+            .try_write(HoverCorridor::on_key_down)
+            .unwrap_or(CorridorDecision::Inactive)
     }
 
     fn cancel_timer(&self) {
@@ -144,7 +155,9 @@ impl HoverCorridorController {
             let _ = on_commit.try_call(());
             return;
         }
-        let expected_gen = self.dwell_gen.with(|g| *g);
+        let Ok(expected_gen) = self.dwell_gen.try_with(|g| *g) else {
+            return;
+        };
         let corridor = self.corridor;
         let dwell_task = self.dwell_task;
         let dwell_gen = self.dwell_gen;

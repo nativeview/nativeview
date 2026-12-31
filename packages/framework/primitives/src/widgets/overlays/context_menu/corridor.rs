@@ -25,10 +25,28 @@ impl MenuLevelContext {
         self.set_active(&hover.item_id);
         if let Some(open_sub) = hover.open_sub_on_hover {
             let key = hover.submenu_id.unwrap_or(hover.item_id);
-            let _ = self.open_sub.try_set(Some(key));
-            let _ = open_sub.try_call(());
-        } else if self.open_sub.try_with_untracked(Option::is_some).unwrap_or(false) {
-            let _ = self.open_sub.try_set(None);
+            let same_open = self
+                .open_sub
+                .try_with_untracked(|cur| cur.as_deref() == Some(key.as_str()))
+                .unwrap_or(false);
+            if same_open {
+                if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+                    child.leave_rows();
+                }
+            } else {
+                let switching = self
+                    .active_sub_level
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|(cur, _)| cur != &key);
+                if switching {
+                    self.close_open_sub();
+                }
+                let _ = self.open_sub.try_set(Some(key));
+                let _ = open_sub.try_call(());
+            }
+        } else {
+            self.close_open_sub();
         }
     }
 
@@ -42,8 +60,18 @@ impl MenuLevelContext {
                 self.clear_corridor();
             }
         }
+        let removed = {
+            let mut slot = self.active_sub_level.borrow_mut();
+            if slot.as_ref().is_some_and(|(sub_id, _)| sub_id == id) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, child)) = removed {
+            child.leave_rows();
+        }
         if self.open_sub.try_with_untracked(|key| key.as_deref() == Some(id)).unwrap_or(false) {
-            self.active_sub_level.borrow_mut().take();
             let _ = self.open_sub.try_set(None);
         }
     }
@@ -65,6 +93,9 @@ impl MenuLevelContext {
             && self.open_sub.try_with_untracked(|id| id == &hover.submenu_id).unwrap_or(false)
         {
             self.clear_corridor();
+            if let Some((_, child)) = self.active_sub_level.borrow().clone() {
+                child.leave_rows();
+            }
             self.set_active(&hover.item_id);
             return;
         }
@@ -99,7 +130,7 @@ impl MenuLevelContext {
             let _ = self.corridor.on_key_down();
         }
         self.pending_hover.borrow_mut().take();
-        if let Some(child) = self.active_sub_level.borrow().clone() {
+        if let Some((_, child)) = self.active_sub_level.borrow().clone() {
             child.preempt_hover_tree();
         }
     }

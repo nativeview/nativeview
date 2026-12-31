@@ -471,3 +471,136 @@ fn skia_context_menu_hover_submenu_arrow_close_and_nested_peel_ltr_rtl() {
         );
     }
 }
+
+/// Styled `ContextMenu` end-to-end regression for P0-1 & P2-3: dynamically disabling an open
+/// submenu item closes its submenu, and removing a previously hovered submenu item after moving
+/// to a leaf never panics on subsequent keyboard navigation.
+#[test]
+fn styled_context_menu_dynamic_items_disable_and_remove_submenu_safely() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use nativeview_reactive::LocalSignal;
+    use nativeview_view::Prop;
+
+    let items_slot: Rc<Cell<Option<LocalSignal<Vec<MenuItem>>>>> = Rc::new(Cell::new(None));
+    let items_cap = Rc::clone(&items_slot);
+    let mut surface = ReactiveSurface::new(SurfaceId::ROOT, move || {
+        let items = LocalSignal::new(vec![
+            MenuItem::new("copy", "Copy"),
+            MenuItem::new("paste", "Paste"),
+            MenuItem::new("share", "Share").children(vec![MenuItem::new("link", "Copy Link")]),
+        ]);
+        items_cap.set(Some(items));
+        ThemeProvider::builder()
+            .theme(Theme::LIGHT)
+            .children(AnyView::new(
+                ContextMenu::builder()
+                    .test_id("dyn-cm")
+                    .presentation(PresentationPolicy::CUSTOM)
+                    .items(Prop::Derived(Box::new(move || items.get())))
+                    .children(AnyView::new(Text("Target")))
+                    .build(),
+            ))
+            .build()
+    });
+    let mut headless = HeadlessBackend::new();
+    surface.commit_to(FrameId(1), &mut headless).unwrap();
+
+    let trigger = surface.store().find_by_test_id("dyn-cm-trigger").unwrap();
+    let mut b = EventBatchBuf::new();
+    b.push_context_menu(SurfaceId::ROOT, trigger, TimestampUs(1), 12.0, 12.0);
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(2), &mut headless).unwrap();
+
+    // Hover Share -> opens sub-content-share.
+    let share = surface.store().find_by_test_id("dyn-cm-item-share").unwrap();
+    b.clear();
+    b.push_pointer(PointerEventInput::at(
+        SurfaceId::ROOT,
+        share,
+        TimestampUs(2),
+        InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+    ));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(3), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("dyn-cm-sub-content-share").is_some());
+
+    // P2-3: reactively disable Share -> closes sub-content-share!
+    let items_sig = items_slot.get().unwrap();
+    surface.run_in_runtime(|| {
+        items_sig.set(vec![
+            MenuItem::new("copy", "Copy"),
+            MenuItem::new("paste", "Paste"),
+            MenuItem::new("share", "Share")
+                .disabled(true)
+                .children(vec![MenuItem::new("link", "Copy Link")]),
+        ]);
+    });
+    surface.commit_to(FrameId(4), &mut headless).unwrap();
+    assert!(
+        surface.store().find_by_test_id("dyn-cm-sub-content-share").is_none(),
+        "disabling Share must close its open submenu"
+    );
+
+    // Re-enable, hover Share -> hover leaf Copy -> remove Share -> KeyDown must not panic!
+    surface.run_in_runtime(|| {
+        items_sig.set(vec![
+            MenuItem::new("copy", "Copy"),
+            MenuItem::new("paste", "Paste"),
+            MenuItem::new("share", "Share").children(vec![MenuItem::new("link", "Copy Link")]),
+        ]);
+    });
+    surface.commit_to(FrameId(5), &mut headless).unwrap();
+    let share = surface.store().find_by_test_id("dyn-cm-item-share").unwrap();
+    let copy = surface.store().find_by_test_id("dyn-cm-item-copy").unwrap();
+    b.clear();
+    b.push_pointer(PointerEventInput::at(
+        SurfaceId::ROOT,
+        share,
+        TimestampUs(3),
+        InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+    ));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(6), &mut headless).unwrap();
+    assert!(surface.store().find_by_test_id("dyn-cm-sub-content-share").is_some());
+
+    b.clear();
+    b.push_pointer(PointerEventInput::at(
+        SurfaceId::ROOT,
+        copy,
+        TimestampUs(4),
+        InteractionEvent::PointerEnter,
+        0.0,
+        0.0,
+    ));
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(7), &mut headless).unwrap();
+
+    surface.run_in_runtime(|| {
+        items_sig.set(vec![
+            MenuItem::new("copy", "Copy"),
+            MenuItem::new("paste", "Paste"),
+        ]);
+    });
+    surface.commit_to(FrameId(8), &mut headless).unwrap();
+
+    b.clear();
+    b.push_key_down(KeyEventInput {
+        surface: SurfaceId::ROOT,
+        node: copy,
+        timestamp: TimestampUs(5),
+        key: "ArrowDown",
+        code: "ArrowDown",
+        flags: EventFlags::EMPTY,
+        key_code: 0,
+    });
+    surface.dispatch_events(b.as_validated());
+    surface.commit_to(FrameId(9), &mut headless).unwrap();
+    let paste = surface.store().find_by_test_id("dyn-cm-item-paste").unwrap();
+    assert!(surface.store().try_row::<Interaction>(paste).is_some_and(|i| i.autofocus()));
+}

@@ -418,7 +418,7 @@ impl MenuLevelKbd {
         {
             return true;
         }
-        let (open_key, close_key) = super::panel::submenu_arrow_keys(is_rtl);
+        let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
         if super::panel::is_submenu_close_key(key, repeat, is_rtl) {
             let taken = self.active_child.borrow_mut().take();
             if let Some(child) = taken {
@@ -432,7 +432,7 @@ impl MenuLevelKbd {
             }
             return true;
         }
-        if repeat && key == close_key {
+        if super::panel::is_submenu_close_repeat(key, repeat, is_rtl) {
             return true;
         }
         child_level
@@ -450,6 +450,9 @@ impl MenuLevelKbd {
     ) -> bool {
         self.preempt_hover_ancestry();
         if self.handle_active_child_key_inner(key, repeat, shift, is_rtl) {
+            return true;
+        }
+        if super::panel::is_submenu_close_repeat(key, repeat, is_rtl) {
             return true;
         }
         let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
@@ -475,7 +478,7 @@ impl MenuLevelKbd {
         if self.handle_active_child_key_inner(key, repeat, shift, is_rtl) {
             return true;
         }
-        let (open_key, close_key) = super::panel::submenu_arrow_keys(is_rtl);
+        let (open_key, _) = super::panel::submenu_arrow_keys(is_rtl);
         if super::panel::is_submenu_close_key(key, repeat, is_rtl) {
             let _ = sub_open.try_set(false);
             if let Some(pl) = parent {
@@ -489,7 +492,7 @@ impl MenuLevelKbd {
             }
             return true;
         }
-        if repeat && key == close_key {
+        if super::panel::is_submenu_close_repeat(key, repeat, is_rtl) {
             return true;
         }
         self.handle_local_key_inner(key, repeat, shift, open_key)

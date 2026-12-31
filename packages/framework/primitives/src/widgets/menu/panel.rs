@@ -25,12 +25,27 @@ pub(crate) const fn submenu_arrow_keys(is_rtl: bool) -> (&'static str, &'static 
     }
 }
 
+/// Returns `true` when `key` is a submenu-close key (`ArrowLeft` in LTR, `ArrowRight` in RTL,
+/// or a platform close-request key such as `Escape` / `GoBack`), regardless of auto-repeat state.
+#[inline]
+pub(crate) fn is_submenu_close_trigger_key(key: &str, is_rtl: bool) -> bool {
+    let (_, close_key) = submenu_arrow_keys(is_rtl);
+    key == close_key || nativeview_abi::is_close_request_key(key)
+}
+
 /// Returns `true` for a non-repeat key that closes one submenu level (`ArrowLeft` in LTR,
 /// `ArrowRight` in RTL, or a platform close-request key such as `Escape` / `GoBack`).
 #[inline]
 pub(crate) fn is_submenu_close_key(key: &str, repeat: bool, is_rtl: bool) -> bool {
-    let (_, close_key) = submenu_arrow_keys(is_rtl);
-    !repeat && (key == close_key || nativeview_abi::is_close_request_key(key))
+    !repeat && is_submenu_close_trigger_key(key, is_rtl)
+}
+
+/// Returns `true` for a held auto-repeat press of a submenu-close key (`ArrowLeft`/`ArrowRight`
+/// or `Escape`/`GoBack`), which must be consumed so holding never closes extra levels or leaks
+/// to ancestors or page scroll.
+#[inline]
+pub(crate) fn is_submenu_close_repeat(key: &str, repeat: bool, is_rtl: bool) -> bool {
+    repeat && is_submenu_close_trigger_key(key, is_rtl)
 }
 
 #[cfg(feature = "overlays")]

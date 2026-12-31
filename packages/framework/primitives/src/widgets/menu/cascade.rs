@@ -253,6 +253,7 @@ pub fn SubTrigger(
                     if let Some(pl) = p_key.as_ref() {
                         pl.kbd.preempt_hover_ancestry();
                     }
+                    cx.prevent_default();
                     cx.stop_propagation();
                     #[cfg(feature = "overlays")]
                     if let Some(pl) = p_key.as_ref() {
@@ -379,6 +380,7 @@ pub fn SubContent(
                         ev.shift(),
                         untrack(panel::is_rtl_locale),
                     ) {
+                        cx.prevent_default();
                         cx.stop_propagation();
                     }
                 }),
