@@ -33,10 +33,8 @@ const TAU_STEADY_US: f64 = 38_000.0;
 const TAU_CURV_US: f64 = 42_000.0;
 /// Curvature F-statistic scale separating steady jitter/rounding from real ramps, steps, and S-curves.
 const CURV_SCALE: f64 = 0.015;
-/// Sub-point harmonic tail fade window (us): full base anchoring past `HARM_HI_US`,
-/// smooth C^2 power-mean transition across `HARM_LO_US..HARM_HI_US`.
-const HARM_LO_US: f64 = 4_000.0;
-const HARM_HI_US: f64 = 12_000.0;
+/// Exponential decay rate bounding `d(log hb)/dt` when a sub-point widens into a full anchor.
+const HARM_BASE_RATE: f64 = 95.0;
 /// Fraction of an unobserved held-back lift interval attributed to the lift itself.
 const LIFT_HOLD_BETA: f64 = 0.45;
 
@@ -304,10 +302,12 @@ fn compute_pause_stay(
 }
 
 #[inline(always)]
-fn harmonic_base_frac(i: usize, n: usize, origin_in_window: bool, fade: f64) -> f64 {
-    if i + 1 == n || (i == 0 && origin_in_window) || fade <= 0.0 { 1.0 }
-    else if fade >= 1.0 { 0.0 }
-    else { let u2 = (1.0 - fade) * (1.0 - fade); let u4 = u2 * u2; u4 * u4 }
+fn harmonic_base_frac(i: usize, n: usize, ts: &[f64], origin_in_window: bool) -> f64 {
+    if i + 1 == n || (i == 0 && origin_in_window) { 1.0 }
+    else {
+        let gw = pt_gap_w(ts[i + 1] - ts[i]);
+        if gw >= 1.0 { 1.0 } else { (-HARM_BASE_RATE * (1.0 - gw)).exp() }
+    }
 }
 
 /// Evaluates release velocity in O(N) using centered Gaussian recency-weighted LSQ1
@@ -385,10 +385,15 @@ fn solve_lsq1_with_buf(
     for i in 0..n {
         let age = t_ref - ts[i];
         let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
-        let p = match p_raw { Some(s) => s[i], None => 1.0 };
+        let sw_i = if !check_idx_curv || i + 1 == n || (i == 0 && origin_in_window) {
+            1.0
+        } else {
+            let dt = ts[i + 1] - ts[i];
+            if dt >= 900.0 { 1.0 } else { step_w(dt) }
+        };
         let a = age * inv_tau_curv;
-        w_buf[i] = p * ww_i * (-(a * a)).exp();
-        dof_pts += p * ww_i;
+        w_buf[i] = sw_i * ww_i * (-(a * a)).exp();
+        dof_pts += sw_i * ww_i;
     }
 
     let sig_t = poly23_signal(Some(ts), ps, w_buf, dof_pts);
@@ -421,7 +426,7 @@ fn solve_lsq1_with_buf(
                 let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
                 let w_t = if ww_i <= 0.0 { 0.0 } else { ww_i * (-(a * a)).exp() };
                 w_buf[i] = w_t;
-                if w_t > 0.0 && age < HARM_HI_US && pr[i] > 0.0 && pr[i] < 1.0 { has_sub = true; }
+                if w_t > 0.0 && pr[i] > 0.0 && pr[i] < 1.0 { has_sub = true; }
             }
             if !has_sub {
                 for i in 0..n {
@@ -432,13 +437,13 @@ fn solve_lsq1_with_buf(
                     p_bar += wi * ps[i];
                 }
             } else {
-                // O(N) C^2 power-mean harmonic tail calibration: un-Gaussian-decayed `den_raw`
-                // guards degenerate single-point bases without breaking on 65..95 ms pauses,
-                // while `u = g + (1 - g) * (c_i / w_t)^(2/3)` keeps both `pass11` and `n = 256` smooth.
+                // O(N) C^1 power-mean harmonic tail calibration: base membership follows
+                // inter-sample gap width (`pt_gap_w`) with bounded log-derivative, preventing
+                // long-span burst sub-points from overtaking Gaussian-decayed pre-pause anchors.
                 let (mut swb, mut tb, mut swb_raw, mut tb_raw) = (0.0, 0.0, 0.0, 0.0);
                 for i in 0..n {
                     let age = t_ref - ts[i];
-                    let hb = harmonic_base_frac(i, n, origin_in_window, smooth_drop(age, HARM_LO_US, HARM_HI_US));
+                    let hb = harmonic_base_frac(i, n, ts, origin_in_window);
                     let w = pr[i] * w_buf[i] * hb;
                     swb += w;
                     tb += w * ts[i];
@@ -451,8 +456,7 @@ fn solve_lsq1_with_buf(
                 if swb > 0.0 {
                     tb /= swb;
                     for i in 0..n {
-                        let age = t_ref - ts[i];
-                        let w = pr[i] * w_buf[i] * harmonic_base_frac(i, n, origin_in_window, smooth_drop(age, HARM_LO_US, HARM_HI_US));
+                        let w = pr[i] * w_buf[i] * harmonic_base_frac(i, n, ts, origin_in_window);
                         if w > 0.0 { let dt = ts[i] - tb; vb += w * dt * dt; }
                     }
                     den_full = swb * vb;
@@ -462,16 +466,15 @@ fn solve_lsq1_with_buf(
                     for i in 0..n {
                         let age = t_ref - ts[i];
                         let ww_i = if need_ww { ww_at(i, age, apply_win_w, cf) } else { 1.0 };
-                        let wr = pr[i] * ww_i * harmonic_base_frac(i, n, origin_in_window, smooth_drop(age, HARM_LO_US, HARM_HI_US));
+                        let wr = pr[i] * ww_i * harmonic_base_frac(i, n, ts, origin_in_window);
                         if wr > 0.0 { let dt = ts[i] - tb_raw; vb_raw += wr * dt * dt; }
                     }
                     den_raw = swb_raw * vb_raw;
                 }
-                let base_ready = 1.0 - smooth_drop(den_raw, 0.0, 1e4);
+                let base_ready = 1.0 - smooth_drop(den_raw, 0.0, 2e6);
                 for i in 0..n {
                     let (p, w_t) = (pr[i], w_buf[i]);
-                    let fade = smooth_drop(t_ref - ts[i], HARM_LO_US, HARM_HI_US);
-                    let g = fade * smooth_drop(p, 0.17, 1.0) * base_ready;
+                    let g = smooth_drop(p, 0.17, 1.0) * base_ready;
                     let wi = if g > 0.0 && p > 0.0 && w_t > 0.0 && den_full > 0.0 {
                         let d_tb = tb - ts[i];
                         let s_i = vb + swb * d_tb * d_tb;
@@ -479,7 +482,8 @@ fn solve_lsq1_with_buf(
                             let c_i = (den_full / s_i).min(w_t);
                             let rb = (c_i / w_t).cbrt();
                             let u = g + (1.0 - g) * (rb * rb);
-                            if u > 0.0 { p * c_i / (u * u.sqrt()) } else { 0.0 }
+                            let d = u * u.sqrt();
+                            if d > 0.0 { p * c_i / d } else { 0.0 }
                         } else { p * w_t }
                     } else { p * w_t };
                     w_buf[i] = wi;
@@ -549,24 +553,44 @@ fn eval_raw_with_bufs(
     let orig_w = if origin_in_window {
         win_w(rel_last.saturating_sub(rel0) as f64) * cap_w(0, cf)
     } else { 0.0 };
-    let (mut max_w_dt, mut pref, mut prior_burst) = (0.0f64, 0.0f64, 0.0f64);
+    let (mut max_w_dt, mut pref, mut pref_dp, mut prior_cont) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut pre_dp, mut pre_dt, mut snap_pre_dp, mut snap_pre_dt, mut total_dp) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
     for i in 0..(n - 1) {
         let dt = (ts[i + 1] - ts[i]).max(0.0);
+        let dp = (ps[i + 1] - ps[i]).abs();
         let age = rel_last.saturating_sub(u64::from(buf[(head + i) & RAW_MASK].rel_us)) as f64;
-        let w_dt = win_w(age) * cap_w(i, cf) * dt;
+        let ww = win_w(age) * cap_w(i, cf);
+        let (w_dt, w_dp) = (ww * dt, ww * dp);
         if w_dt > max_w_dt { max_w_dt = w_dt; }
         let cw = if dt <= 1_800.0 { 1.0 } else if dt >= 4_000.0 { 0.0 } else { smooth_drop(dt, 1_800.0, 4_000.0) };
-        prior_burst = prior_burst.max((1.0 - cw) * pref);
+        prior_cont = prior_cont.max((1.0 - cw) * pref);
+        let pause_w = 1.0 - smooth_drop(w_dt, 18_000.0, 28_000.0);
+        if pause_w > 0.0 {
+            snap_pre_dp += pause_w * (pre_dp - snap_pre_dp);
+            snap_pre_dt += pause_w * (pre_dt - snap_pre_dt);
+        }
+        pre_dp += w_dp;
+        pre_dt += w_dt;
+        total_dp += w_dp;
         pref = cw * (w_dt + pref);
+        pref_dp = cw * (w_dp + pref_dp);
         p_raw[i] = pref;
     }
-    let not_burst = smooth_drop(max_w_dt, 1_200.0, 3_200.0);
-    let n2 = not_burst * not_burst;
-    let has_large_gap = 1.0 - n2 * n2;
+    let not_burst = smooth_drop(max_w_dt, 1_000.0, 3_600.0);
+    let has_large_gap = 1.0 - not_burst * not_burst;
     if has_large_gap <= 0.0 {
         return solve_lsq1(ps, ts, None, true, true, origin_in_window);
     }
-    let pp_env = (1.0 - smooth_drop(max_w_dt, 25_000.0, 35_000.0)) * smooth_drop(prior_burst, 1_500.0, 3_500.0);
+    let pp_pause = 1.0 - smooth_drop(max_w_dt, 18_000.0, 28_000.0);
+    let pp_cont = pp_pause * (1.0 - smooth_drop(prior_cont, 10_000.0, 16_000.0));
+    let pp_accel = if snap_pre_dt > 0.0 && pref > 0.0 && total_dp > 0.0 && snap_pre_dp > 0.0 {
+        let has_pre = (1.0 - smooth_drop(snap_pre_dt, 4_000.0, 8_000.0))
+            * (1.0 - smooth_drop(snap_pre_dp / total_dp, 0.0, 0.02));
+        if has_pre > 0.0 {
+            let (v_pre, v_post) = (snap_pre_dp / snap_pre_dt, pref_dp / pref);
+            pp_pause * has_pre * (1.0 - smooth_drop(v_post / v_pre, 6.0, 10.0))
+        } else { 0.0 }
+    } else { 0.0 };
     p_raw[n - 1] = 1.0;
     let (mut suff, mut all_one) = (0.0f64, true);
     for i in (0..(n - 1)).rev() {
@@ -577,8 +601,9 @@ fn eval_raw_with_bufs(
         suff = cw * (w_dt + suff);
         let run_i = p_raw[i] + suff - cw * w_dt;
         let c_long = 1.0 - smooth_drop(run_i, 10_000.0, 16_000.0);
-        let c_post = pp_env * (1.0 - smooth_drop(run_i, 5_200.0, 6_000.0));
-        let cont_i = 1.0 - (1.0 - c_long) * (1.0 - c_post);
+        let c_post_cont = pp_cont * (1.0 - smooth_drop(run_i, 3_200.0, 5_600.0));
+        let c_post_accel = pp_accel * (1.0 - smooth_drop(run_i, 4_500.0, 6_500.0));
+        let cont_i = 1.0 - (1.0 - c_long) * (1.0 - c_post_cont) * (1.0 - c_post_accel);
         let eff_burst = has_large_gap * (1.0 - cont_i);
         let g_next = if eff_burst <= 0.0 || dt >= 4_000.0 {
             1.0

@@ -91,7 +91,12 @@ impl DragVelocity {
             let b0 = work[0];
             let w_burst = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
             if w_burst <= 0.0 { return raw_fn(); }
-            let v_single = speed_between(prev.pos, prev.us, b0.first_pos, b0.first_us);
+            let v_first = speed_between(prev.pos, prev.us, b0.first_pos, b0.first_us);
+            let v_last = speed_between(prev.pos, prev.us, b0.last_pos, b0.last_us);
+            let d0 = (f64::from(b0.first_pos) - f64::from(prev.pos)).abs();
+            let base_abs = (f64::from(b0.last_pos) - f64::from(prev.pos)).abs();
+            let d0_w = if base_abs > 0.0 { 1.0 - smooth_drop(d0, 0.0, 0.05 * base_abs) } else { 0.0 };
+            let v_single = (1.0 - d0_w) * v_last + d0_w * v_first;
             return if w_burst >= 1.0 { v_single } else { (1.0 - w_burst) * raw_fn() + w_burst * v_single };
         }
 
@@ -406,30 +411,40 @@ impl DragVelocity {
                     let b0 = bs[0];
                     let w_s = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
                     if w_s > 0.0 {
-                        let first_dt = b0.first_us.saturating_sub(origin.us).min(RECENT_US);
-                        let step_ratio = if motion.len() <= 1 {
-                            0.0
-                        } else {
-                            let d0 = f64::from(b0.first_pos) - f64::from(origin.pos);
-                            let avg_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)) / ((motion.len() - 1) as f64);
-                            if d0 != 0.0 && d0 * avg_sub > 0.0 { avg_sub / d0 } else { 0.0 }
-                        };
-                        let sub_present = 1.0 - smooth_drop(step_ratio, 0.0, 0.02);
-                        let frame_w = 1.0 - smooth_drop(b0.first_us.saturating_sub(origin.us) as f64, 3_200.0, 4_000.0);
-                        let valid_burst = frame_w * (1.0 - smooth_drop(step_ratio, 0.25, 0.50));
-                        let single_frame_w = 1.0 - sub_present * (1.0 - valid_burst);
-                        let hold_cap = RECENT_US as f64 - single_frame_w * ((RECENT_US - first_dt) as f64);
-                        let hold = (hold_cap - (dt_lift as f64)).max(0.0);
                         let base_dx = f64::from(tail.pos) - f64::from(origin.pos);
+                        let base_abs = base_dx.abs();
+                        let b_span = b0.last_us.saturating_sub(b0.first_us);
+                        let dt0 = b0.first_us.saturating_sub(origin.us);
+                        let d0 = (f64::from(b0.first_pos) - f64::from(origin.pos)).abs();
+                        let d_sub = (f64::from(b0.last_pos) - f64::from(b0.first_pos)).abs();
+                        let cont_w = if b_span > 200 && base_abs > 0.0 {
+                            (1.0 - smooth_drop(b_span as f64, 200.0, 450.0))
+                                * smooth_drop(d_sub * (dt0 as f64), 1.5 * d0 * (b_span as f64), 3.0 * d0 * (b_span as f64))
+                                * (1.0 - smooth_drop(d_sub, 0.0, 0.02 * base_abs))
+                                * (1.0 - smooth_drop(d0, 0.0, 0.02 * base_abs))
+                        } else { 0.0 };
+                        let single_frame_w = 1.0 - cont_w;
+                        let d0_w = if base_abs > 0.0 { 1.0 - smooth_drop(d0, 0.0, 0.05 * base_abs) } else { 0.0 };
+                        let first_dt = (b0.last_us.saturating_sub(origin.us) as f64 - d0_w * (b_span as f64))
+                            .min(RECENT_US as f64);
+                        let hold_cap = RECENT_US as f64 - single_frame_w * (RECENT_US as f64 - first_dt);
+                        let hold = (hold_cap - (dt_lift as f64)).max(0.0);
                         let end_span = end.us.saturating_sub(origin.us);
                         let span_end = end_span.max(MIN_US) as f64;
-                        let extra_t = if base_dx * dx > 0.0 && base_dx.abs() > 0.0 {
-                            hold * (dx.abs() / base_dx.abs()).min(1.0)
+                        let extra_t = if base_dx * dx > 0.0 && base_abs > 0.0 {
+                            hold * (dx.abs() / base_abs).min(1.0)
                         } else { 0.0 };
                         let v_total = (base_dx + dx) * 1_000_000.0 / (span_end + extra_t);
                         let v_prior = speed_between(origin.pos, origin.us, tail.pos, tail.us);
                         let v_lift = held_lift(dx, dt_lift, v_prior, hold_cap);
-                        let v_single = if v_lift.abs() > v_total.abs() { v_lift } else { v_total };
+                        let v_raw = if v_lift.abs() > v_total.abs() { v_lift } else { v_total };
+                        let d_total = f64::from(end.pos) - f64::from(origin.pos);
+                        let base_frac = if d_total != 0.0 && base_dx * d_total > 0.0 {
+                            (base_dx / d_total).min(1.0)
+                        } else { 0.0 };
+                        let base_w = 1.0 - smooth_drop(base_frac, 0.0, 0.15);
+                        let v_zero = d_total * 1_000_000.0 / span_end;
+                        let v_single = (1.0 - base_w) * v_zero + base_w * v_raw;
                         (1.0 - w_s) * v_multi + w_s * v_single
                     } else { v_multi }
                 } else if cl.len == 2 {

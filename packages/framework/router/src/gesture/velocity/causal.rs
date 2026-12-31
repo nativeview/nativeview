@@ -503,12 +503,25 @@ pub(super) fn fit_causal_period(
                 if conf <= 0.0 { return None; }
             }
         }
-        for k in 1..m {
+        for k in 0..m {
             let b_span = buckets[k].last_us.saturating_sub(buckets[k].first_us);
             if b_span > 500 {
-                let w_c = 1.0 - smooth_drop(b_span as f64, 500.0, (MIN_US / 2) as f64);
-                let gap = buckets[k].first_us.saturating_sub(buckets[k - 1].last_us) as f64;
-                conf = conf.min(1.0 - w_c * (1.0 - smooth_drop(gap / (b_span as f64), 4.5, 6.0)));
+                let gap = if k == 0 {
+                    buckets[1].first_us.saturating_sub(buckets[0].last_us)
+                } else {
+                    buckets[k].first_us.saturating_sub(buckets[k - 1].last_us)
+                } as f64;
+                let w_sep = 1.0 - smooth_drop(b_span as f64, 500.0, 1_500.0);
+                let sep_ok = 1.0 - smooth_drop(gap / (b_span as f64), 1.5, 3.0);
+                conf = conf.min(1.0 - w_sep * (1.0 - sep_ok));
+                if m == 2 {
+                    let nk = if start_stamped { buckets[0].count() } else { buckets[1].count() } as f64;
+                    conf = conf.min(1.0 - w_sep * (1.0 - smooth_drop(gap / ts, nk + 0.50, nk + 0.80)));
+                }
+                if k >= 1 {
+                    let w_c = 1.0 - smooth_drop(b_span as f64, 500.0, (MIN_US / 2) as f64);
+                    conf = conf.min(1.0 - w_c * (1.0 - smooth_drop(gap / (b_span as f64), 4.5, 6.0)));
+                }
                 if conf <= 0.0 { return None; }
             }
         }
