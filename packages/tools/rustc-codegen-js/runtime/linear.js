@@ -453,6 +453,16 @@
     if (at >= 0) return at;
     if (p === null || typeof p !== "object" || p.buf === undefined) return rt.handle_of(p);
     init();
+    if (p.buf?._origin !== undefined && p.buf._origin_size !== undefined) {
+      const uw = rt._peel_origin(p);
+      if (uw.p !== p) {
+        if (uw.leaves !== undefined && uw.kind === undefined && !rt._is_view(uw.p)) {
+          const res = rt._promote_aggregate?.(rt._aggregate(uw.p, uw.size, uw.leaves), align, uw.leaves);
+          if (res !== undefined && res >= 0) return res;
+        }
+        return toLinear(uw.p, align, uw.kind ?? kind);
+      }
+    }
     const unwrapped = rt._unwrap_struct_view?.(p);
     if (unwrapped !== undefined) {
       if (unwrapped.isAggregate) {
@@ -559,8 +569,71 @@
     return -1;
   };
 
+  const composeFields = (below, above) => {
+    if (above === undefined) return below;
+    if (below === undefined) return above;
+    const out = {};
+    for (const [name, [aPath, aHow, aTo]] of Object.entries(above)) {
+      let cur = below, mapped = [], bHow, bTo, i = 0;
+      while (cur !== undefined && i < aPath.length) {
+        const entry = cur[aPath[i]];
+        if (entry === undefined) break;
+        const [srcPath, how, to] = entry;
+        mapped.push(...srcPath); i++;
+        if (how !== undefined && to === undefined) cur = how;
+        else { bHow = how; bTo = to; cur = undefined; }
+      }
+      while (i < aPath.length) mapped.push(aPath[i++]);
+      out[name] = aHow !== undefined && aTo === undefined && cur !== undefined ? [mapped, composeFields(cur, aHow)]
+        : bHow !== undefined && aTo !== undefined ? [mapped, bHow, aTo]
+        : aHow !== undefined ? (aTo !== undefined ? [mapped, aHow, aTo] : [mapped, aHow])
+        : bHow !== undefined ? (bTo !== undefined ? [mapped, bHow, bTo] : [mapped, bHow]) : [mapped];
+    }
+    return out;
+  };
+  const stepOffset = (s) => (s.fo !== undefined ? s.fo : typeof s.off === "number" ? s.off * (globalThis.__rt._strided_of.get(s.buf)?.step ?? 0) : 0);
+  const unwrapStructView = (p, extraFl) => {
+    const rt = globalThis.__rt;
+    if (p === null || typeof p !== "object" || p.buf === undefined || !rt._struct_views.has(p.buf)) return undefined;
+    let fl = p.fl ?? extraFl, leafOff = p.off, delta = stepOffset(p), cur = p.buf;
+    for (let d = 0; d < 16 && rt._struct_views.has(cur); d++) {
+      const b = rt._valid_box(cur);
+      if (b === undefined) return undefined;
+      if (rt._struct_views.has(b.buf)) { delta += stepOffset(b); if (b.fl !== undefined) fl = b.fl; cur = b.buf; continue; }
+      if (!rt._is_view(b)) return { slot: b, delta };
+      const of = rt._place(b);
+      if (rt._struct_views.has(of.buf)) {
+        delta += of.at + (of.key !== undefined ? (of.fo ?? 0) : 0);
+        if (of.fl !== undefined) fl = of.fl;
+        if (of.key !== undefined) leafOff = of.key;
+        cur = of.buf; continue;
+      }
+      const rFields = of.fields ?? rt._strided_of.get(b.buf)?.fields, totalAt = of.at + delta;
+      const lvs = of.leaves ?? (of.kind === undefined ? (rt._blocks.get(of.buf)?.leaves ?? rt._addrs.get(of.buf)?.leaves ?? rt._addr_views?.mapRestructLeaves(rFields, fl)) : undefined);
+      const fullOf = { ...of, leaves: lvs, fields: rFields, at: totalAt };
+      if (of.key !== undefined) {
+        const slot = of.fo !== undefined ? { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size } : { buf: of.buf, off: of.key, k: of.kind, es: of.size };
+        return { slot, of: fullOf, delta: totalAt, isAggregate: of.kind === undefined && (lvs !== undefined || rFields !== undefined) };
+      }
+      if (of.kind === undefined && (of.size !== 1 || lvs !== undefined || rFields !== undefined)) {
+        const elemIdx = of.size > 0 ? Math.floor(totalAt / of.size) : 0, rem = of.size > 0 ? totalAt - elemIdx * of.size : totalAt;
+        let directSlot;
+        if (rFields !== undefined && typeof leafOff === "string" && rFields[leafOff] !== undefined) {
+          const [srcPath, how] = rFields[leafOff];
+          let obj = of.buf?.[elemIdx];
+          for (let i = 0; i < srcPath.length - 1 && obj != null; i++) obj = obj[srcPath[i]];
+          if (obj !== null && typeof obj === "object") directSlot = { buf: obj, off: srcPath[srcPath.length - 1], fo: rem, k: typeof how === "string" ? how : undefined };
+        }
+        return { slot: { buf: of.buf, off: elemIdx, es: of.size }, of: fullOf, delta: rem, isAggregate: true, directSlot };
+      }
+      return of.size > 0 && totalAt % of.size === 0 ? { slot: { buf: of.buf, off: totalAt / of.size, k: of.kind, es: of.size }, of: fullOf, delta: 0 } : { slot: rt._byte_slot(fullOf, null), of: fullOf, delta: 0 };
+    }
+    return undefined;
+  };
+
   const rt = globalThis.__rt;
   Object.assign(rt, {
+    _compose_fields: composeFields, _unwrap_struct_view: unwrapStructView,
     lin_obj_get: linObjGet, lin_obj_set: linObjSet, try_linear: tryLinear,
     _ranges: ranges, sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_guarded: linAllocGuarded,
     lin_alloc_zeroed: linAllocZeroed, lin_realloc: linRealloc, lin_dealloc: linDealloc,

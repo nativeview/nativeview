@@ -574,48 +574,37 @@
       return stride === undefined ? [start, mapped, kind, count] : [start, mapped, kind, count, stride];
     });
   };
-  const stepOffset = (s) => (s.fo !== undefined ? s.fo : typeof s.off === "number" ? s.off * (rt._strided_of.get(s.buf)?.step ?? 0) : 0);
-  // Unwraps a `_struct_views` wrapper chain (`makeWrapped`/`buildNode`/`restruct`, incl. stacked) to its place.
-  const unwrapStructView = (p, extraFl) => {
-    if (p === null || typeof p !== "object" || p.buf === undefined || !rt._struct_views.has(p.buf)) return undefined;
-    const fl = p.fl ?? extraFl, leafOff = p.off;
-    let delta = stepOffset(p), cur = p.buf;
-    for (let d = 0; d < 16 && rt._struct_views.has(cur); d++) {
-      const b = rt._valid_box(cur);
-      if (b === undefined) return undefined;
-      if (rt._struct_views.has(b.buf)) { delta += stepOffset(b); cur = b.buf; continue; }
-      if (!rt._is_view(b)) return { slot: b, delta };
-      const rFields = rt._strided_of.get(b.buf)?.fields, of = rt._place(b);
-      if (rt._struct_views.has(of.buf)) { delta += of.at + (of.key !== undefined ? (of.fo ?? 0) : 0); cur = of.buf; continue; }
-      const totalAt = of.at + delta;
-      const lvs = of.leaves ?? (of.kind === undefined ? (rt._blocks.get(of.buf)?.leaves ?? rt._addrs.get(of.buf)?.leaves ?? mapRestructLeaves(rFields, fl)) : undefined);
-      const fullOf = { ...of, leaves: lvs, at: totalAt };
-      if (of.key !== undefined) {
-        const slot = of.fo !== undefined
-          ? { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size }
-          : { buf: of.buf, off: of.key, k: of.kind, es: of.size };
-        return { slot, of: fullOf, delta: totalAt, isAggregate: of.kind === undefined && (lvs !== undefined || rFields !== undefined) };
+
+  // Full typed-layout check for `unscale` (supports direct & prefix-descended `_fit` matches and `leaves::bytes` tails).
+  const leavesCompatible = (ofLeaves, ofSize, dstLeaves, dstSize, here, found) => {
+    const prefix = [];
+    if (found !== here) {
+      let cur = here.buf[here.off];
+      for (const seg of (ofLeaves[0]?.[1] ?? [])) {
+        if (cur === found.buf) { prefix.push(found.off); break; }
+        prefix.push(seg);
+        cur = cur?.[seg];
       }
-      if (of.kind === undefined && (of.size !== 1 || lvs !== undefined || rFields !== undefined)) {
-        const elemIdx = of.size > 0 ? Math.floor(totalAt / of.size) : 0, rem = of.size > 0 ? totalAt - elemIdx * of.size : totalAt;
-        let directSlot;
-        if (lvs === undefined && rFields !== undefined && typeof leafOff === "string" && rFields[leafOff] !== undefined) {
-          const [srcPath, how] = rFields[leafOff];
-          let obj = of.buf?.[elemIdx];
-          for (let i = 0; i < srcPath.length - 1 && obj != null; i++) obj = obj[srcPath[i]];
-          if (obj !== null && typeof obj === "object") directSlot = { buf: obj, off: srcPath[srcPath.length - 1], fo: rem, k: typeof how === "string" ? how : undefined };
-        }
-        return { slot: { buf: of.buf, off: elemIdx, es: of.size }, of: fullOf, delta: rem, isAggregate: true, directSlot };
-      }
-      if (of.size > 0 && totalAt % of.size === 0) return { slot: { buf: of.buf, off: totalAt / of.size, k: of.kind, es: of.size }, of: fullOf, delta: 0 };
-      return { slot: rt._byte_slot(fullOf, null), of: fullOf, delta: 0 };
     }
-    return undefined;
+    if (prefix.length === 0 && ofSize !== dstSize) return false;
+    if (prefix.length === 0 && ofSize === dstSize && leavesMatch(ofLeaves, dstLeaves)) return true;
+    const matchPrefix = (path) => path.length >= prefix.length && prefix.every((k, i) => path[i] === k);
+    if (ofLeaves.some(([, p, k]) => p.length === 0 && k === "")) {
+      const live = ofLeaves.filter(([s, p, k]) => !(p.length === 0 && k === "") && s < dstSize && matchPrefix(p));
+      if (live.length === 0) return false;
+      return live.every(([s, p, k, c, st]) => {
+        const sub = p.slice(prefix.length);
+        return dstLeaves.some(([ds, dp, dk, dc, dst]) => ds === s && dc === c && dst === st && samePath(dp, sub) && sameLeafKind(dk, k));
+      });
+    }
+    const sub = ofLeaves
+      .filter(([s, p]) => s < dstSize && matchPrefix(p))
+      .map(([s, p, k, c, st]) => (st === undefined ? [s, p.slice(prefix.length), k, c] : [s, p.slice(prefix.length), k, c, st]));
+    return leavesMatch(sub, dstLeaves);
   };
-  rt._unwrap_struct_view = unwrapStructView;
 
   rt._addr_views = {
-    leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom, mapRestructLeaves,
+    leavesMatch, leavesCompatible, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom, mapRestructLeaves,
     aggregateView, leafCovers, covers, arrayFieldStride, liftArrayLeaves, rangeMeta, rootCoversAt,
     recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
     markBoundAncestors, bindContainer, materializeElem,

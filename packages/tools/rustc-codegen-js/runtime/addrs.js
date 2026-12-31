@@ -250,7 +250,11 @@ globalThis.__rt._exposed = new Map();
   // Underlying element layout of `p`. Recast/strided views unwrap BEFORE `p.w` so a window over a
   // recast byte view (`((&raw const x) as *const [u8; 4]) as usize`) keeps `x`'s true element layout.
   const layoutOf = (p, size, kind, leaves) => {
-    if (rt._is_view(p)) return rt._place(p, size, kind);
+    if (rt._is_view(p)) {
+      const of = rt._place(p, size, kind);
+      const lvs = of.leaves ?? (of.kind === undefined && of.fields !== undefined && leaves !== undefined ? mapRestructLeaves(of.fields, leaves) : undefined);
+      return lvs !== of.leaves ? { ...of, leaves: lvs } : of;
+    }
     if (p.w !== undefined && p.w > 0) {
       const elem = (size / p.w) || size;
       const first = rt.unwindow(p, p.w, elem, kind);
@@ -352,33 +356,22 @@ globalThis.__rt._exposed = new Map();
 
   const exactEntry = (entry, size, kind, targetLeaves) => {
     if (entry.size !== size) return false;
-    if (kind !== undefined) {
-      return entry.leaves === undefined && entry.kind !== undefined && rt._same_kind(entry.kind, kind);
-    }
-    if (targetLeaves !== undefined) {
-      return entry.kind === undefined && entry.leaves !== undefined && leavesMatch(entry.leaves, targetLeaves);
-    }
+    if (kind !== undefined) return entry.leaves === undefined && entry.kind !== undefined && rt._same_kind(entry.kind, kind);
+    if (targetLeaves !== undefined) return entry.kind === undefined && entry.leaves !== undefined && leavesMatch(entry.leaves, targetLeaves);
     return true;
   };
-
   const recordSubBuf = (range, at, p, pBuf, size, kind, leaves) => {
     const unit = p.es ?? (p.w !== undefined && p.w > 0 ? size / p.w : size);
-    const start = at - (typeof p.off === "number" ? p.off * unit : 0);
-    const block = rt._blocks.get(pBuf);
+    const start = at - (typeof p.off === "number" ? p.off * unit : 0), block = rt._blocks.get(pBuf);
     const bytes = block?.bytes ?? pBuf.byteLength ?? (Array.isArray(pBuf) ? pBuf.length * unit : size);
     const unwritten = block === undefined && Array.isArray(pBuf) && pBuf.length > 0 && pBuf.every((v) => v === undefined);
-    const list = (range.subBufs ??= []);
-    const idx = list.findIndex((e) => e.buf === pBuf);
+    const list = (range.subBufs ??= []), idx = list.findIndex((e) => e.buf === pBuf);
     subUnits.set(pBuf, unit);
     const entry = {
-      start, buf: pBuf, bytes,
-      unit: unwritten ? undefined : unit,
-      kind: unwritten ? undefined : (p.k ?? kind),
-      leaves: unwritten ? undefined : leaves,
-      linear: idx >= 0 ? list[idx].linear : undefined,
+      start, buf: pBuf, bytes, unit: unwritten ? undefined : unit, kind: unwritten ? undefined : (p.k ?? kind),
+      leaves: unwritten ? undefined : leaves, linear: idx >= 0 ? list[idx].linear : undefined,
     };
-    if (idx >= 0) list[idx] = entry;
-    else list.push(entry);
+    if (idx >= 0) list[idx] = entry; else list.push(entry);
   };
 
   const recordField = (range, at, p, size, kind, leaves, customOf) => {
@@ -472,13 +465,14 @@ globalThis.__rt._exposed = new Map();
     }
     if (p.w !== undefined || rt._is_view(p)) {
       const of = rt._is_view(p) ? rt._place(p, size, kind) : undefined;
-      const rFields = rt._strided_of.get(p.buf)?.fields;
+      const rFields = of?.fields ?? rt._strided_of.get(p.buf)?.fields;
       if (rFields !== undefined && leaves !== undefined) leaves = mapRestructLeaves(rFields, leaves);
       const isOpaqueByteSlot = rt._is_byte_slot(p) && of.kind === undefined && of.leaves === undefined && of.size !== size;
       if (of !== undefined) {
         if (of.key === undefined) {
-          if (of.buf === rangeBuf) remember(range, p, size, kind, leaves);
-          else recordUnderlyingBuf(range, rangeBuf, at, of);
+          const effOf = of.kind === undefined && of.leaves === undefined && rFields !== undefined && leaves !== undefined ? { ...of, leaves } : of;
+          if (effOf.buf === rangeBuf) remember(range, { buf: effOf.buf, off: 0, es: effOf.size, k: effOf.kind }, effOf.size, effOf.kind, effOf.leaves);
+          else recordUnderlyingBuf(range, rangeBuf, at, effOf);
         }
       } else if (p.buf === rangeBuf) {
         remember(range, p, size, kind, leaves);

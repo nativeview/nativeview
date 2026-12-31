@@ -186,7 +186,8 @@ pub(super) fn cast_pointer_at<'tcx>(
             (None, Some((kind, len))) => unerase_array(value, len, kind),
             (None, None) if is_indirect(tcx, to) => {
                 let shape = crate::alloc_support::shape(fx.cgu, to);
-                thin(value, size_of(tcx, to).unwrap_or(0), shape, None)
+                let (_, leaves) = fx.cgu.address_layout(to);
+                thin(value, size_of(tcx, to).unwrap_or(0), shape, None, leaves)
             }
             (None, None) => ref_to_raw(fx, to, value),
         }
@@ -476,9 +477,19 @@ pub(crate) fn unerase_array(value: Expr, len: u64, kind: Expr) -> Expr {
 /// what the pointer still says: a byte of it, the place it lives in, or the value itself. A struct
 /// has a `shape`, for a value that is the first field of what the pointer was taken from
 /// (`alloc_support::shape`).
-pub(crate) fn thin(value: Expr, size: u64, shape: Option<Expr>, kind: Option<Expr>) -> Expr {
+pub(crate) fn thin(
+    value: Expr,
+    size: u64,
+    shape: Option<Expr>,
+    kind: Option<Expr>,
+    leaves: Option<Expr>,
+) -> Expr {
     let mut args = vec![value, jsast::num(size as f64)];
-    if let Some(shape) = shape {
+    if let Some(leaves) = leaves {
+        args.push(shape.unwrap_or_else(jsast::undefined));
+        args.push(kind.unwrap_or_else(jsast::undefined));
+        args.push(leaves);
+    } else if let Some(shape) = shape {
         args.push(shape);
     } else if let Some(kind) = kind {
         args.extend([jsast::undefined(), kind]);

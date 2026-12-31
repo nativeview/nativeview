@@ -121,7 +121,9 @@ pub(crate) fn build_fat<'tcx>(
         // says which, so `__rt.thin` asks the record, the same way `__rt.unwindow` does.
         _ if pointee.is_sized(fx.tcx, typing_env()) => {
             let size = size_of(fx.tcx, pointee).unwrap_or(0);
-            thin(data, size, None, fx.cgu.elem_kind(pointee))
+            let kind = fx.cgu.elem_kind(pointee);
+            let leaves = if kind.is_none() { fx.cgu.address_layout(pointee).1 } else { None };
+            thin(data, size, None, kind, leaves)
         }
         // A struct with an unsized tail, rebuilt from the fresh `*mut u8` its block was allocated
         // as. `with_metadata_of` is the spelling -- `allocate_for_ptr_in` hands the raw block and

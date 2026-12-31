@@ -234,13 +234,17 @@ pub(crate) fn reproject(
     }
     let fields = fields_of(types, from, to, kinds)??;
     let id = |ty: TypeId| jsast::string(format!("{:x}", ty.0));
-    let view = jsast::object_of(vec![
+    let mut entries = vec![
         ("from", id(from)),
         ("to", id(to)),
         ("size", jsast::num(from_size)),
         ("step", jsast::num(to_size)),
-        ("fields", fields),
-    ]);
+    ];
+    if let (_, Some(from_leaves)) = leaves::of_type(types, from, kinds) {
+        entries.push(("leaves", from_leaves));
+    }
+    entries.push(("fields", fields));
+    let view = jsast::object_of(entries);
     Some(Reprojected { alias: Some((from, to)), ..How::View(view).into() })
 }
 

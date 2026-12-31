@@ -193,12 +193,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // apart at run time by `__rt.read_array`/`__rt.write_array`. A projection
                         // *out of* the array goes through `__rt.array_ref`, which tells them apart
                         // too.
-                        ty::Array(_, count) if ptr::is_slot(self.tcx, ty) => {
+                        ty::Array(elem, count) if ptr::is_slot(self.tcx, ty) => {
                             let width = count.try_to_target_usize(self.tcx).unwrap_or(0);
                             if settles {
                                 JsPlace::Array(value, width)
                             } else {
-                                JsPlace::Deref(ptr::array_ref(value, width))
+                                JsPlace::Deref(ptr::array_ref(value, width, ptr::size_of(self.tcx, elem)))
                             }
                         }
                         // A slot whose pointee is an aggregate: the place is the object at
@@ -322,7 +322,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     (current, ty) = self.subslice(ty, base, from, to, from_end);
                     // An element of it is written in place, so it is not looked for in a copy.
                     if !settles && let JsPlace::Array(window, width) = current {
-                        current = JsPlace::Deref(ptr::array_ref(window, width));
+                        let elem_sz = match crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, ty)).kind() {
+                            ty::Array(elem, _) => ptr::size_of(self.tcx, elem),
+                            _ => None,
+                        };
+                        current = JsPlace::Deref(ptr::array_ref(window, width, elem_sz));
                     }
                     variant = None;
                     field_offset = None;

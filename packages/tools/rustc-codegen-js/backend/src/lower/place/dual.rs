@@ -73,7 +73,14 @@ pub(in crate::lower) fn typed_ptr(
             return ptr;
         }
         let mut args = vec![ptr, jsast::num(len as f64)];
-        args.extend(kind);
+        if let Some(k) = kind {
+            args.push(k);
+        } else if !is_raw && let Some(e) = elem {
+            let es = cx.type_size(e);
+            if es > 0 {
+                args.push(jsast::num(f64::from(es)));
+            }
+        }
         return jsast::rt_call(if is_raw { "lin_window" } else { "array_ref" }, args);
     }
     let Some(kind) = cx.elem_kind(pointee) else { return ptr };

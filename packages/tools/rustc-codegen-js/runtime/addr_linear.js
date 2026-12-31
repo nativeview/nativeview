@@ -76,32 +76,26 @@
     };
     const hasLiveLeaf = leaves.some(([, , lkind]) => lkind !== "" && lkind !== "#");
     for (let i = 0; i < count; i++) {
-      const root = baseBuf[i];
+      const desc = Array.isArray(baseBuf) ? Object.getOwnPropertyDescriptor(baseBuf, i) : undefined;
+      const snap = desc?.get?._snap?.();
+      const root = snap !== undefined ? undefined : baseBuf[i];
       const elemBase = (linBase + i * unit) >>> 0;
+      if (snap !== undefined) rt.U8.set(snap.raw, elemBase);
       if (root !== null && typeof root === "object") {
         if (bindElem(root, elemBase)) bindOnce(baseBuf, i, root);
       } else if (hasLiveLeaf && Array.isArray(baseBuf)) {
         let cur = root;
-        const get = () => {
-          if (cur === undefined) cur = materializeElem(leaves, elemBase, bindElem);
-          return cur;
-        };
+        const get = () => { if (cur === undefined) cur = materializeElem(leaves, elemBase, bindElem); return cur; };
         get._peek = () => cur;
+        get._snap = () => (cur === undefined && rt.lin_is_live(linBase) ? { raw: rt.U8.slice(elemBase, elemBase + unit), leaves, unit } : undefined);
         Object.defineProperty(baseBuf, i, {
-          enumerable: true,
-          configurable: true,
-          get,
+          enumerable: true, configurable: true, get,
           set: (next) => {
             if (next === cur) return;
             if (next === null || typeof next !== "object") { cur = next; return; }
-            if (cur === null || typeof cur !== "object") {
-              cur = next;
-              bindElem(cur, elemBase);
-            } else if (Array.isArray(cur)) {
-              for (let j = 0; j < cur.length && j < next.length; j++) cur[j] = next[j];
-            } else {
-              for (const k of Object.keys(next)) cur[k] = next[k];
-            }
+            if (cur === null || typeof cur !== "object") { cur = next; bindElem(cur, elemBase); }
+            else if (Array.isArray(cur)) { for (let j = 0; j < cur.length && j < next.length; j++) cur[j] = next[j]; }
+            else { for (const k of Object.keys(next)) cur[k] = next[k]; }
           },
         });
       }
@@ -126,6 +120,7 @@
     for (let d = 0; d < 16 && cur !== null && typeof cur === "object" && cur !== rangeBuf; d++) {
       const h = rt._homes?.get(cur) ?? rt._valid_box(cur);
       if (h === undefined) {
+        if (Array.isArray(rangeBuf) && rangeBuf.includes(cur)) break;
         if (rangeBuf !== undefined && of.key !== undefined) return false;
         break;
       }
@@ -614,19 +609,27 @@
   const promoteAggregate = (of, align, leaves, validHome, ensureRange) => {
     if (of.key !== undefined) {
       const child = of.buf?.[of.key];
+      if (of.fo !== undefined && of.buf !== null && typeof of.buf === "object") {
+        const info = walkEnclosingRoot(of.buf, of.fo + of.at, of.fs ?? of.size, of.fl, validHome);
+        if (info.rootLeaves !== undefined) return promoteRootRange(info.rootBuf, info.totalOff, info.rootSize, info.rootLeaves, align, ensureRange);
+        if (info.bestObj !== undefined) return promoteInnerBest(info, align, ensureRange);
+        if (leaves !== undefined && child !== null && typeof child === "object") {
+          return promoteInnerBest({
+            rootBuf: info.rootBuf, totalOff: info.totalOff, bestObj: child, bestAt: of.at, bestSize: of.size,
+            bestLeaves: leaves, bestOff: info.totalOff - of.at, bestHome: { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl },
+          }, align, ensureRange);
+        }
+      }
       if (child === null || typeof child !== "object") return -1;
       const info = walkEnclosingRoot(child, of.at, of.size, leaves, validHome);
-      if (info.rootLeaves !== undefined) return promoteRootRange(info.rootBuf, info.totalOff, info.rootSize, info.rootLeaves, align, ensureRange);
-      if (info.bestObj !== undefined) return promoteInnerBest(info, align, ensureRange);
-      return -1;
+      return info.rootLeaves !== undefined ? promoteRootRange(info.rootBuf, info.totalOff, info.rootSize, info.rootLeaves, align, ensureRange)
+        : info.bestObj !== undefined ? promoteInnerBest(info, align, ensureRange) : -1;
     }
     const buf = of.buf;
     if (!rt._isBuf(buf)) return -1;
-    const h = validHome(buf);
-    const b = h === undefined ? rt._valid_box(buf) : undefined;
+    const h = validHome(buf), b = h === undefined ? rt._valid_box(buf) : undefined;
     if (h !== undefined || (b !== undefined && !rt._boxed.has(b.buf))) {
-      const lifted = liftArrayLeaves(leaves, of.size, buf.length);
-      const info = walkEnclosingRoot(buf, of.at, buf.length * of.size, lifted, validHome);
+      const info = walkEnclosingRoot(buf, of.at, buf.length * of.size, liftArrayLeaves(leaves, of.size, buf.length), validHome);
       if (info.rootLeaves !== undefined) return promoteRootRange(info.rootBuf, info.totalOff, info.rootSize, info.rootLeaves, align, ensureRange);
       if (info.bestObj !== undefined) return promoteInnerBest(info, align, ensureRange);
     }

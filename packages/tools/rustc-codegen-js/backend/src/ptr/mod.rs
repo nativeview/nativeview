@@ -146,8 +146,12 @@ pub(crate) fn to_place(place: &Expr) -> Option<Expr> {
 }
 
 /// The array that a pointer to `[E; width]` names, whichever form it has.
-pub(crate) fn array_ref(pointer: Expr, width: u64) -> Expr {
-    jsast::rt_call("array_ref", vec![pointer, jsast::num(width as f64)])
+pub(crate) fn array_ref(pointer: Expr, width: u64, elem_size: Option<u64>) -> Expr {
+    let mut args = vec![pointer, jsast::num(width as f64)];
+    if let Some(es) = elem_size.filter(|&es| es > 0) {
+        args.push(jsast::num(es as f64));
+    }
+    jsast::rt_call("array_ref", args)
 }
 
 /// `{ buf, off, w }`: a pointer to the `width` elements starting at `buf[off]`.

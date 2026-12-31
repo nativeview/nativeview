@@ -118,7 +118,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
         } else if let JsPlace::Array(pointer, width) = &walk.place
             && is_indirect(self.tcx, walk.ty)
         {
-            ptr::array_ref(pointer.clone(), *width)
+            let elem_sz = match crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, walk.ty)).kind() {
+                ty::Array(elem, _) => ptr::size_of(self.tcx, elem),
+                _ => None,
+            };
+            ptr::array_ref(pointer.clone(), *width, elem_sz)
         } else if is_indirect(self.tcx, walk.ty) {
             self.read(&walk.place)
         } else {

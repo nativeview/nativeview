@@ -532,6 +532,106 @@
     rt._is_byte_slot(data) && (data.of.kind ?? data.of.leaves) !== undefined
       ? { buf: data.buf, off: data.off, len: meta } : slice(data, meta, kind);
 
+  // wrap(p, path, mk, elemKind): pointer to a scalar as pointer to a single-field struct wrapping it.
+  // Supports plain arrays, struct fields, views, and offset struct-field/array ByteSlots (`to === null`).
+  rt.wrap = (p, path, mk, elemKind) => {
+    if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
+    if (mk !== undefined) {
+      const block = rt._heap_block(p.buf);
+      if (block?.fresh) return rt.unscale(p, 1, mk, undefined, [[0, path, "u8"]]);
+      if (block !== undefined && typeof p.buf[p.off] !== "number" && typeof p.buf[p.off] !== "boolean") {
+        if (block.es === 1 && block.leaves === undefined && block.kind !== undefined && p.buf.every((v) => v === undefined)) {
+          block.leaves = [[0, path, block.kind]]; block.kind = undefined;
+          rt._retyped?.(p.buf, 1, undefined, block.leaves);
+        }
+        return p;
+      }
+    }
+    let at = rt._leaf(p);
+    for (let i = path.length - 1; i >= 0 && at !== undefined; i--) {
+      const { buf, off } = at;
+      at = off === path[i] && Object.keys(buf).length === 1 ? (rt._valid_box(buf) ?? (i === 0 ? rt.box(buf) : undefined)) : undefined;
+    }
+    if (at !== undefined) return rt._is_view(p) ? rt._underlying(p) : at;
+    const makeWrapped = (get, set) => {
+      let obj = {};
+      Object.defineProperty(obj, path[path.length - 1], { get, set, enumerable: true });
+      rt._struct_views.add(obj);
+      for (let j = path.length - 2; j >= 0; j--) {
+        const child = obj;
+        obj = {};
+        rt._boxes.set(child, { buf: obj, off: path[j], fo: 0 });
+        Object.defineProperty(obj, path[j], {
+          get: () => child,
+          set: (v) => { if (v !== null && typeof v === "object") rt.overwrite(child, v); },
+          enumerable: true,
+        });
+        rt._struct_views.add(obj);
+      }
+      return obj;
+    };
+    const unwrapVal = (next) => { let c = next; for (let j = 0; j < path.length && c != null; j++) c = c[path[j]]; return c; };
+    const setStrided = (view, base, baseOff, step) => rt._strided_of.set(view, {
+      buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
+      kind: base.kind, unit: base.size, base: baseOff, step, leaves: base.leaves,
+    });
+    const isBs = rt._is_byte_slot(p);
+    const blk = isBs ? undefined : rt._blocks.get(p.buf);
+    const elemSz = (typeof elemKind === "number" ? elemKind : elemKind !== undefined ? rt.elem_codec(elemKind).size : undefined)
+      ?? p.es ?? (blk && !blk.fresh && blk.es > 0 ? blk.es : undefined)
+      ?? (isBs ? (p.to !== null ? rt.elem_codec(p.to).size : p.of.size) : (p.buf?.BYTES_PER_ELEMENT ?? rt._strided_of.get(p.buf)?.unit ?? rt._unit_of?.(p.buf))) ?? 1;
+    const elemK = (typeof elemKind === "string" || Array.isArray(elemKind) ? elemKind : undefined)
+      ?? p.k ?? blk?.kind ?? (isBs ? (p.to !== null ? p.to : p.of.kind) : undefined) ?? (elemSz === 1 ? "u8" : undefined);
+    const makeIndexedWrap = (lenFn, rd, wr, base, baseOff, step) => {
+      const cache = new Map();
+      const view = rt._indexed(lenFn, (i) => {
+        let o = cache.get(i);
+        if (o === undefined) { o = makeWrapped(() => rd(i), (v) => wr(i, v)); rt._boxes.set(o, { buf: view, off: i }); cache.set(i, o); }
+        return o;
+      }, (i, next) => wr(i, unwrapVal(next)));
+      setStrided(view, base, baseOff, step);
+      return view;
+    };
+    if (isBs && p.of.key !== undefined) {
+      const base = rt._place(p);
+      const wrapBuf = rt._known(base.buf, `wrap-field:${base.key}:${path.join(".")}`, () => {
+        const rw = (i, store, v) => {
+          const byteAt = i * elemSz;
+          if (byteAt === 0 && elemSz === base.size && (base.kind === undefined || rt._same_kind(base.kind, elemK))) {
+            if (store) base.buf[base.key] = v;
+            return base.buf[base.key];
+          }
+          const s = rt._typed_slot({ ...base, at: byteAt }, elemK);
+          if (store) s.buf[s.off] = v;
+          return s.buf[s.off];
+        };
+        return makeIndexedWrap(() => Math.max(1, Math.floor(base.size / elemSz)), (i) => rw(i, false), (i, v) => rw(i, true, v), base, 0, elemSz);
+      });
+      return { buf: wrapBuf, off: elemSz > 0 ? p.off / elemSz : 0 };
+    }
+    if (isBs && p.to === null) {
+      const base = rt._place(p);
+      p = base.size === elemSz && p.off % elemSz === 0 && rt._same_kind(base.kind, elemK) ? rt._slot_of(base) : rt._typed_slot(base, elemK);
+    }
+    const isV = rt._is_view(p);
+    if (typeof p.off !== "number" || p.fo !== undefined) {
+      return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
+        const obj = makeWrapped(() => p.buf[p.off], (v) => { p.buf[p.off] = v; }), view = [obj];
+        const base = isV ? rt._place(p) : { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind: elemK, size: elemSz, at: 0 };
+        setStrided(view, base, base.at, elemSz);
+        rt._boxes.set(obj, { buf: view, off: 0 });
+        return { buf: view, off: 0 };
+      });
+    }
+    const key = "wrap:" + path.join(".");
+    const wrapBuf = rt._known(p.buf, key, () => {
+      const base = isV ? rt._place(p) : { buf: p.buf, key: undefined, kind: elemK, size: elemSz, at: p.off * elemSz };
+      const step = rt._is_byte_slot(p) ? elemSz : isV ? (rt._storage(p)?.step ?? elemSz) : elemSz;
+      return makeIndexedWrap(() => p.buf.length, (i) => p.buf[i], (i, v) => { p.buf[i] = v; }, base, base.at - p.off * step, step);
+    });
+    return rt._known(p.buf, `wrap-slot:${p.off}:${key}`, () => ({ buf: wrapBuf, off: p.off }));
+  };
+
   Object.assign(rt, {
     elem_codec: elemCodec, _tag_key: tagKey, pun, from_handle_slot: fromHandleSlot,
     handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle,

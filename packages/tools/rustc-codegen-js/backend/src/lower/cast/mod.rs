@@ -349,7 +349,8 @@ pub(super) fn convert_ptr_rep(
             {
                 return (Vec::new(), crate::ptr::unerase_array(val, *len, kind));
             }
-            (Vec::new(), crate::ptr::thin(val, u64::from(cx.type_size(tp)), shape(cx.types, tp), None))
+            let (_, leaves) = cx.address_layout(tp);
+            (Vec::new(), crate::ptr::thin(val, u64::from(cx.type_size(tp)), shape(cx.types, tp), None, leaves))
         }
         (Some(fp), Some(tp)) => {
             // A transparent wrapper is what it wraps: `*mut MaybeUninit<[T; N]>` is a pointer to an
@@ -366,7 +367,14 @@ pub(super) fn convert_ptr_rep(
                 }
             {
                 let mut args = vec![elems, jsast::num(*len as f64)];
-                args.extend(cx.elem_kind(*elem));
+                if let Some(kind) = cx.elem_kind(*elem) {
+                    args.push(kind);
+                } else if *len == 0 {
+                    let es = cx.type_size(*elem);
+                    if es > 0 {
+                        args.push(jsast::num(f64::from(es)));
+                    }
+                }
                 (Vec::new(), jsast::rt_call("window", args))
             } else if let Some(TypeKind::Array { elem, len }) = cx.types.get(fp).map(|i| &i.kind)
                 && (is_raw_ptr(cx.types, to_ty) && !is_same_array(cx.types, fp, tp)

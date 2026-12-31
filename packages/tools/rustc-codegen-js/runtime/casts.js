@@ -127,8 +127,9 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
       : size > of.size ? (isField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
       : rt._same_size(here, mk, isField);
     const incompatibleAgg = kind === undefined && leaves !== undefined
-      && (of.kind !== undefined || (found === here && of.leaves !== undefined
-        && (size !== of.size || (here.buf[here.off] !== undefined && !rt._addr_views?.leavesMatchObject(here.buf[here.off], leaves)))));
+      && (of.kind !== undefined
+        || (found !== undefined && of.leaves !== undefined && size <= of.size
+          && !rt._addr_views?.leavesCompatible(of.leaves, of.size, leaves, size, here, found)));
     if (found !== undefined && !incompatibleAgg) return found;
     if (kind === undefined && leaves !== undefined && (of.kind !== undefined || of.leaves !== undefined)) {
       if (here !== undefined && size === of.size && leaves.length === 1 && leaves[0][0] === 0
@@ -319,14 +320,22 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       const units = rt._strided_of.get(of.buf);
       const { of: below, phase: base, step } = recasts.get(of.buf) ?? { of: units, phase: units?.base, step: units?.step };
       if (below === undefined) break;
-      of = { buf: below.buf, key: below.key, fo: below.fo, fs: below.fs, fl: below.fl, kind: below.kind, size: below.size ?? below.unit, leaves: below.leaves, at: base + (of.at / of.size) * step };
+      const nextLeaves = below.leaves ?? (units?.fields !== undefined && of.leaves !== undefined
+        ? rt._addr_views?.mapRestructLeaves(units.fields, of.leaves) : undefined);
+      const nextFields = nextLeaves === undefined ? rt._compose_fields?.(units?.fields, of.fields) : undefined;
+      of = {
+        buf: below.buf, key: below.key, fo: below.fo, fs: below.fs, fl: below.fl, kind: below.kind,
+        size: below.size ?? below.unit, leaves: nextLeaves, fields: nextFields, at: base + (of.at / of.size) * step,
+      };
     }
     return of;
   };
 
   // The pointer to the value that `at` is the first byte of.
   const slotOf = ({ buf, key, fo, fs, fl, size, at }) => (
-    fo !== undefined ? { buf, off: key, fo, fs, fl } : { buf, off: key ?? at / size }
+    fo !== undefined ? { buf, off: key, fo, fs, fl }
+      : rt._dangling_of.has(buf) ? { buf, off: at, es: 1 }
+      : { buf, off: key ?? at / size }
   );
 
   // The value that has the byte `at` of the ones in `of`: its place, its kind, its size and the byte it
@@ -545,99 +554,56 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     return { buf: bytes, off: 0, len };
   };
 
-  // wrap(p, path, mk, elemKind): pointer to a scalar as pointer to a single-field struct wrapping it.
-  // Multi-element array/buffer pointers get a cached `_indexed` view so `.add(i)` works coherently.
-  rt.wrap = (p, path, mk, elemKind) => {
-    if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
-    if (mk !== undefined) {
-      const block = rt._heap_block(p.buf);
-      if (block?.fresh) return rt.unscale(p, 1, mk, undefined, [[0, path, "u8"]]);
-      if (block !== undefined && typeof p.buf[p.off] !== "number" && typeof p.buf[p.off] !== "boolean") {
-        if (block.es === 1 && block.leaves === undefined && block.kind !== undefined
-            && p.buf.every((v) => v === undefined)) {
-          block.leaves = [[0, path, block.kind]];
-          block.kind = undefined;
-          rt._retyped?.(p.buf, 1, undefined, block.leaves);
+  const shiftOrigin = (orig, bytes, sz, oKind, oLeaves) => {
+    if (orig !== null && typeof orig === "object") {
+      if (orig.buf === undefined && !(orig instanceof ByteSlot)) {
+        const h = rt._homes.get(orig);
+        orig = rt._valid_box(orig) ?? (h !== undefined && h.buf?.[h.off] === orig ? h : undefined) ?? rt.box(orig);
+      }
+      if (bytes === 0) return orig;
+      if (sz > 1 && !(orig instanceof ByteSlot)) {
+        if (bytes % sz === 0 && typeof orig.off === "number" && orig.fo === undefined) return rt.offset(orig, bytes / sz, sz);
+        orig = rt.scale(orig, sz, oKind, undefined, oLeaves);
+      }
+    }
+    return bytes === 0 ? orig : rt.offset(orig, bytes, 1);
+  };
+  const peelOrigin = (p) => {
+    const tagSize = (orig, sz) => (sz > 1 && orig !== null && typeof orig === "object" && orig.buf !== undefined
+      && orig.es === undefined && !(orig instanceof ByteSlot) ? { ...orig, es: sz } : orig);
+    let size, kind, leaves;
+    for (let d = 0; d < 8 && p !== null && typeof p === "object"; d++) {
+      if (isView(p)) {
+        const pl = place(p);
+        if (pl.buf?._origin !== undefined && (pl.at === 0 || pl.buf._origin_size !== undefined)) {
+          ({ _origin_size: size = 1, _origin_kind: kind, _origin_leaves: leaves } = pl.buf);
+          p = tagSize(shiftOrigin(pl.buf._origin, pl.at, size, kind, leaves), size);
+          continue;
         }
-        return p;
+        break;
       }
-    }
-    let at = leaf(p);
-    for (let i = path.length - 1; i >= 0 && at !== undefined; i--) {
-      const { buf, off } = at;
-      const isHome = off === path[i] && Object.keys(buf).length === 1;
-      at = isHome ? rt._valid_box(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
-    }
-    if (at !== undefined) return isView(p) ? underlying(p) : at;
-    const makeWrapped = (get, set) => {
-      let obj = {};
-      Object.defineProperty(obj, path[path.length - 1], { get, set, enumerable: true });
-      rt._struct_views.add(obj);
-      for (let j = path.length - 2; j >= 0; j--) {
-        const child = obj;
-        obj = {};
-        rt._boxes.set(child, { buf: obj, off: path[j], fo: 0 });
-        Object.defineProperty(obj, path[j], {
-          get: () => child,
-          set: (v) => { if (v !== null && typeof v === "object") rt.overwrite(child, v); },
-          enumerable: true,
-        });
-        rt._struct_views.add(obj);
+      if (p.buf?._origin !== undefined && (p.off === 0 || p.buf._origin_size !== undefined)) {
+        ({ _origin_size: size = 1, _origin_kind: kind, _origin_leaves: leaves } = p.buf);
+        p = tagSize(shiftOrigin(p.buf._origin, (p.off | 0) * (p.es ?? 1), size, kind, leaves), size);
+        continue;
       }
-      return obj;
-    };
-    const isV = isView(p);
-    const blk = rt._blocks.get(p.buf);
-    const elemSz = (typeof elemKind === "number" ? elemKind : elemKind !== undefined ? rt.elem_codec(elemKind).size : undefined)
-      ?? p.es ?? (blk && !blk.fresh && blk.es > 0 ? blk.es : undefined)
-      ?? p.buf?.BYTES_PER_ELEMENT ?? rt._strided_of.get(p.buf)?.unit ?? rt._unit_of?.(p.buf) ?? 1;
-    const elemK = (typeof elemKind === "string" || Array.isArray(elemKind) ? elemKind : undefined)
-      ?? p.k ?? blk?.kind ?? (elemSz === 1 ? "u8" : undefined);
-    if (typeof p.off !== "number" || p.fo !== undefined) {
-      return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
-        const obj = makeWrapped(() => p.buf[p.off], (v) => { p.buf[p.off] = v; });
-        const view = [obj];
-        const base = isV ? place(p) : { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind: elemK, size: elemSz, at: 0 };
-        rt._strided_of.set(view, {
-          buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
-          kind: base.kind, unit: base.size, base: base.at, step: elemSz, leaves: base.leaves,
-        });
-        rt._boxes.set(obj, { buf: view, off: 0 });
-        return { buf: view, off: 0 };
-      });
+      break;
     }
-    const key = "wrap:" + path.join(".");
-    const wrapBuf = rt._known(p.buf, key, () => {
-      const cache = new Map();
-      const view = rt._indexed(
-        () => p.buf.length,
-        (i) => {
-          let o = cache.get(i);
-          if (o === undefined) {
-            o = makeWrapped(() => p.buf[i], (v) => { p.buf[i] = v; });
-            rt._boxes.set(o, { buf: view, off: i });
-            cache.set(i, o);
-          }
-          return o;
-        },
-        (i, next) => {
-          let cur = next;
-          for (let j = 0; j < path.length && cur != null; j++) cur = cur[path[j]];
-          p.buf[i] = cur;
-        },
-      );
-      const base = isV ? place(p) : { buf: p.buf, key: undefined, kind: elemK, size: elemSz, at: p.off * elemSz };
-      const step = p instanceof ByteSlot ? elemSz : isV ? (storage(p)?.step ?? elemSz) : elemSz;
-      rt._strided_of.set(view, {
-        buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
-        kind: base.kind, unit: base.size, base: base.at - p.off * step, step, leaves: base.leaves,
-      });
-      return view;
-    });
-    return rt._known(p.buf, `wrap-slot:${p.off}:${key}`, () => ({ buf: wrapBuf, off: p.off }));
+    return { p, size, kind, leaves };
+  };
+  const recastOrigin = (p, from, to, mk) => {
+    const uw = peelOrigin(p), q = uw.p;
+    if (q === null || typeof q !== "object" || rt.lin_addr(q) >= 0) return rt.lin_slot(q, to);
+    if (uw.leaves !== undefined && uw.kind === undefined) {
+      const bs = q instanceof ByteSlot ? q : rt.scale(q, uw.size, undefined, undefined, uw.leaves);
+      return to === "u8" ? bs : rt.unscale(bs, rt.elem_codec(to).size, mk ?? rt._like(to), to);
+    }
+    return rt.recast(q, from ?? uw.kind, to, mk);
   };
 
+  // `rt.wrap` is installed in `linear_views.js` (uses exported `rt._*` primitives).
   Object.assign(rt, {
+    _peel_origin: peelOrigin, _recast_origin: recastOrigin,
     _is_recast: isRecast, _is_view: isView, _place: place, _is_byte_slot: (p) => p instanceof ByteSlot, _storage: storage,
     _aggregate: (p, size, leaves) => (p instanceof ByteSlot ? storage(p) : direct(p, size, undefined, leaves)),
     _byte_slot: ({ at, ...of }, to = "u8") => new ByteSlot(of, at, to), _typed_slot: typedSlot, _slot_of: slotOf,

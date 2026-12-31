@@ -231,10 +231,15 @@ test("Pass 18 P2-1 & P3-1: detachRealloc / vec_realloc skip lazy spare-slot gett
   rt.DV.setUint32(vLin + 12, 0xdeadbeef, true);
   rt.DV.setUint32(vLin + 16, 0x7ffffff0, true);
   rt.DV.setUint32(vLin + 20, 0x1000, true);
+  let strLoads = 0;
+  const origLoadStr = rt.lin_load_str;
+  rt.lin_load_str = (...args) => { strLoads++; return origLoadStr(...args); };
   const grown = rt.vec_realloc(v, 4, 8, 12, 4);
+  rt.lin_load_str = origLoadStr;
+  assert.equal(strLoads, 0);
   assert.equal(grown.buf[0].tag, 7);
   assert.equal(grown.buf[0].text, "hello");
-  assert.equal(grown.buf[1], undefined);
+  assert.equal(Object.getOwnPropertyDescriptor(grown.buf, 1).get._peek(), undefined);
   assert.equal(rt.lin_is_live(vLin), false);
 
   // P2-1b: promoted alloc(48, 4) retyped to WithStr with garbage spare slots -> detachRealloc does not crash

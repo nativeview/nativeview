@@ -440,6 +440,7 @@ globalThis.__rt.read_array = (p, n) => {
     }
     return v;
   }
+  if (typeof p.off !== "number") return n === 0 ? [] : [p.buf[p.off]];
   return Array.prototype.slice.call(p.buf, p.off, p.off + n);
 };
 
@@ -464,23 +465,29 @@ globalThis.__rt.read_array = (p, n) => {
 // `kind` is what the elements are when the pointer may be to linear memory. An array of
 // objects that sits there is kept beside it (`lin_obj_get`).
 globalThis.__rt.array_ref = (p, n, kind) => {
-  if (kind !== undefined) p = globalThis.__rt.lin_window(p, n, kind);
-  else if (typeof p === "number") return globalThis.__rt.lin_obj_get(p);
+  const rt = globalThis.__rt;
+  let es;
+  if (typeof kind === "number") { es = kind; kind = undefined; }
+  else if (kind !== undefined) es = rt.elem_codec(kind).size;
+  if (kind !== undefined) p = rt.lin_window(p, n, kind);
+  else if (typeof p === "number") return rt.lin_obj_get(p);
   if (p === null || typeof p !== "object") {
     throw new Error("rustc_codegen_js: this pointer does not name an array");
   }
   if (p.w === undefined) {
-    if (globalThis.__rt._isBuf(p)) return p;
-    if (p.buf === undefined || globalThis.__rt._dangling_of.has(p.buf)) return undefined;
-    const held = globalThis.__rt.made(p, n, p.fs);
-    if (globalThis.__rt._isBuf(held) && held.length === n) {
-      if (p.fo !== undefined || (typeof p.off === "number" && !globalThis.__rt._boxed.has(p.buf))) {
-        globalThis.__rt._pin(p.buf, p.off, p.fo, p.fs ?? globalThis.__rt._blocks.get(p.buf)?.es, p.fl);
+    if (rt._isBuf(p)) { if (es > 0 && !rt._elem_stride.has(p)) rt._elem_stride.set(p, es); return p; }
+    if (p.buf === undefined || rt._dangling_of.has(p.buf)) return undefined;
+    const held = rt.made(p, n, p.fs);
+    if (rt._isBuf(held) && held.length === n) {
+      if (p.fo !== undefined || (typeof p.off === "number" && !rt._boxed.has(p.buf))) {
+        rt._pin(p.buf, p.off, p.fo, p.fs ?? rt._blocks.get(p.buf)?.es, p.fl, es);
+      } else if (es > 0 && !rt._elem_stride.has(held)) {
+        rt._elem_stride.set(held, es);
       }
       return held;
     }
   }
-  return globalThis.__rt._element_view(p.buf, p.off, n);
+  return rt._element_view(p.buf, p.off, n);
 };
 
 // lin_window(p, n, kind): the window over the `n` elements at `p` if that is in linear
@@ -533,6 +540,7 @@ globalThis.__rt.write_array = (p, values) => {
     globalThis.__rt._put(p.buf, p.off, values);
     return;
   }
+  if (typeof p.off !== "number") { if (values.length > 0) p.buf[p.off] = values[0]; return; }
   for (let i = 0; i < values.length; i++) p.buf[p.off + i] = values[i];
 };
 
@@ -558,12 +566,18 @@ globalThis.__rt._chunk_view = (buf, start, width, size) => {
 };
 
 globalThis.__rt.window = (p, width, kind) => {
-  if (typeof p === "number" && p > 0 && p < 4096) p = globalThis.__rt._dangling(p);
-  else if (typeof p === "number" || kind !== undefined) p = globalThis.__rt.lin_slot(p, kind ?? "u8");
+  const rt = globalThis.__rt;
+  let elemSz;
+  if (typeof kind === "number") { elemSz = kind; kind = undefined; }
+  if (typeof p === "number" && p > 0 && p < 4096) p = rt._dangling(p);
+  else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-  const out = { buf: p.buf, off: p.off | 0, w: width };
+  const out = { buf: p.buf, off: typeof p.off === "number" ? (p.off | 0) : p.off, w: width };
+  if (p.fo !== undefined) { out.fo = p.fo; if (p.fs !== undefined) out.fs = p.fs; if (p.fl !== undefined) out.fl = p.fl; }
   if (width === 0) {
-    const es = p.es ?? (kind !== undefined ? globalThis.__rt.elem_codec(kind).size : undefined);
+    const es = p.es ?? elemSz ?? (kind !== undefined ? rt.elem_codec(kind).size : undefined)
+      ?? rt._strided_of.get(p.buf)?.step ?? rt._elem_stride?.get(p.buf)
+      ?? rt._blocks.get(p.buf)?.es ?? rt._unit_of?.(p.buf);
     if (es !== undefined) out.es = es;
     if (p.k ?? kind) out.k = p.k ?? kind;
   }
@@ -573,15 +587,16 @@ globalThis.__rt.window = (p, width, kind) => {
 globalThis.__rt.chunk_slice = (p, len, width, size, kind, leaves) => {
   const rt = globalThis.__rt;
   if (width === 0) {
-    const isDang = (typeof p === "number" && p > 0 && p < 4096) || rt._dangling_of.has(p?.buf);
-    if (isDang) {
-      const align = typeof p === "number" ? p : rt._dangling_of.get(p.buf);
+    const pl = rt._is_view(p) ? rt._place(p) : undefined;
+    const align = typeof p === "number" && p > 0 && p < 4096 ? p : rt._dangling_of.get(pl !== undefined ? pl.buf : p?.buf);
+    if (align !== undefined) {
+      const byteOff = typeof p === "number" ? 0 : pl !== undefined ? pl.at : (p.off | 0) * (p.es ?? 1);
       const view = rt._known(rt._dangling(align).buf, "zst-chunks:0", () => {
         const v = rt._indexed(() => 0, () => [], () => {}, []);
         rt._dangling_of.set(v, align);
         return v;
       });
-      return { buf: view, off: 0, len };
+      return byteOff === 0 ? { buf: view, off: 0, len } : { buf: view, off: byteOff, es: 1, len };
     }
     const target = [];
     target._origin = p;
@@ -619,6 +634,6 @@ globalThis.__rt.unwindow = (p, n, size, kind) => {
   if (rt._isBuf(p)) return { buf: p, off: 0 };
   if (rt._strided_of.get(p.buf)?.w !== undefined) return rt._below(p);
   if (kind !== undefined && rt.lin_addr(p) >= 0) return rt.lin_slot(p, kind);
-  if (p.w !== undefined) return { buf: p.buf, off: p.off };
+  if (p.w !== undefined) return p.fo !== undefined ? { buf: p.buf, off: p.off, fo: p.fo, fs: p.fs, fl: p.fl } : { buf: p.buf, off: p.off };
   return rt.run(p, n * size, kind ?? "#", size, [[0, [], kind ?? "#", n]]);
 };

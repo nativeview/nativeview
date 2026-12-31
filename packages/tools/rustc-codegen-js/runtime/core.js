@@ -265,8 +265,20 @@ globalThis.__rt._own = (v) => {
     return view;
   };
 
+  // Byte offset of a nested path inside `leaves`, for `show()` child `_boxes` registration.
+  const nestedOffset = (leaves, prefix) => {
+    if (leaves === undefined || prefix.length === 0) return undefined;
+    let min;
+    for (const [start, p] of leaves) {
+      if (p.length >= prefix.length && prefix.every((k, i) => p[i] === k) && (min === undefined || start < min)) {
+        min = start;
+      }
+    }
+    return min;
+  };
+
   // The object that shows the struct `find` returns the place of.
-  const show = (find, fields) => {
+  const show = (find, fields, leaves, prefix = [], baseOff = 0) => {
     const view = {};
     for (const name of Object.keys(fields)) {
       const [path, how, to] = fields[name];
@@ -281,7 +293,12 @@ globalThis.__rt._own = (v) => {
       let inner;
       if (isMaybe(how)) place = pointerIn(found, how);
       if (isMaybe(to)) inner = maybe(place, to);
-      else if (to === undefined && how !== undefined) inner = show(found, how);
+      else if (to === undefined && how !== undefined) {
+        const childPath = prefix.concat(path);
+        const childOff = nestedOffset(leaves, childPath);
+        inner = show(found, how, leaves, childPath, childOff ?? baseOff);
+        rt._boxes.set(inner, childOff !== undefined ? { buf: view, off: name, fo: childOff - baseOff } : { buf: view, off: name });
+      }
       else if (to !== undefined && place === found) place = () => rt.recast(found(), how, to);
       Object.defineProperty(view, name, {
         enumerable: true,
@@ -319,7 +336,7 @@ globalThis.__rt._own = (v) => {
       if (!isRun && i !== 0) throw new Error("rustc_codegen_js: there is one struct at this pointer, and not one at " + i);
       let view = shown.get(i);
       if (view === undefined) {
-        view = show(() => ({ buf, off: isRun ? i : off }), spec.fields);
+        view = show(() => ({ buf, off: isRun ? i : off }), spec.fields, spec.leaves);
         shown.set(i, view);
         // A reference to it is the object, and the way back to a pointer is `box`.
         rt._boxes.set(view, { buf: views, off: i });
@@ -338,7 +355,7 @@ globalThis.__rt._own = (v) => {
     );
     const { size, step } = spec;
     const isField = typeof off === "string";
-    const meta = { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from, fields: spec.fields };
+    const meta = { buf, key: isField ? off : undefined, base: isRun || isField ? 0 : off * size, unit: size, step, type: spec.from, fields: spec.fields, leaves: spec.leaves };
     if (isField && src?.fo !== undefined) { meta.fo = src.fo; meta.fs = src.fs; meta.fl = src.fl; }
     rt._strided_of.set(views, meta);
     return views;

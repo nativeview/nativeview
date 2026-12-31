@@ -36,7 +36,32 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl, aes) => {
       : (fo !== undefined && fl !== undefined ? rt._addr_views?.arrayFieldStride(fl, off, val.length) : 0));
     if (es > 0) rt._elem_stride.set(val, es);
   }
-  if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
+  if (val !== null && typeof val === "object" && val !== buf && !rt._boxed.has(buf)) {
+    if (rt._struct_views.has(val)) {
+      if (rt._struct_views.has(buf)) {
+        const b = rt._valid_box(val);
+        if (b !== undefined && b.buf === buf && b.off === off) {
+          if (fo !== undefined && b.fo === undefined) b.fo = fo;
+          if (fs !== undefined && b.fs === undefined) b.fs = fs;
+          if (fl !== undefined && b.fl === undefined) b.fl = fl;
+        }
+      }
+      return val;
+    }
+    if (rt._struct_views.has(buf)) {
+      const uw = rt._unwrap_struct_view?.({ buf, off, fo, fs, fl });
+      const ds = uw?.directSlot;
+      if (ds !== undefined) {
+        const uof = uw.of;
+        if (uof.key === undefined && Array.isArray(uof.buf) && !rt._homes.has(ds.buf)) {
+          const idx = uw.slot.off;
+          if (uof.buf[idx] === ds.buf) rt._homes.set(ds.buf, { buf: uof.buf, off: idx, es: uof.size, fs: uof.size, fl: uof.leaves });
+        }
+        buf = ds.buf; off = ds.off; fo = ds.fo; fs = uof.size; fl = uof.leaves;
+      } else {
+        return val;
+      }
+    }
     const prev = rt._homes.get(val);
     const same = prev !== undefined && prev.buf === buf && prev.off === off;
     const effFo = fo !== undefined ? fo : (same ? prev.fo : undefined);
@@ -162,14 +187,16 @@ const isLinBuf = (b) => b !== null && typeof b === "object"
     || Boolean(globalThis.__rt._view_shapes?.has(b)));
 
 globalThis.__rt.offset_from = (a, b, size = 1) => {
-  const { _is_byte_slot, _is_view, _struct_views, addr } = globalThis.__rt;
+  const { _dangling_of, _is_byte_slot, _is_view, _struct_views, addr } = globalThis.__rt;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
     const plain = !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && !isLinBuf(a.buf)
+      && !_dangling_of.has(a.buf)
       && typeof a.off === "number" && typeof b.off === "number"
       && a.fo === undefined && b.fo === undefined && !_struct_views.has(a.buf);
     if (plain) return a.off - b.off;
     const byAddr = typeof a.off === "string" || typeof b.off === "string"
       || a.fo !== undefined || b.fo !== undefined
+      || _dangling_of.has(a.buf) || _dangling_of.has(b.buf)
       || _is_view(a) || _is_view(b) || _struct_views.has(a.buf) || _struct_views.has(b.buf)
       || a.buf?._origin !== undefined || b.buf?._origin !== undefined;
     if (byAddr) {
@@ -272,64 +299,7 @@ const fieldPlace = (p) => {
   return undefined;
 };
 
-const shiftOrigin = (orig, bytes, sz, oKind, oLeaves) => {
-  const rt = globalThis.__rt;
-  if (orig !== null && typeof orig === "object") {
-    if (orig.buf === undefined && !rt._is_byte_slot(orig)) {
-      const h = rt._homes.get(orig);
-      orig = rt._valid_box(orig) ?? (h !== undefined && h.buf?.[h.off] === orig ? h : undefined) ?? rt.box(orig);
-    }
-    if (bytes === 0) return orig;
-    if (sz > 1 && !rt._is_byte_slot(orig)) {
-      if (bytes % sz === 0 && typeof orig.off === "number" && orig.fo === undefined) {
-        return rt.offset(orig, bytes / sz, sz);
-      }
-      orig = rt.scale(orig, sz, oKind, undefined, oLeaves);
-    }
-  }
-  return bytes === 0 ? orig : rt.offset(orig, bytes, 1);
-};
-const peelOrigin = (p) => {
-  const rt = globalThis.__rt;
-  const tagSize = (orig, sz) => (sz > 1 && orig !== null && typeof orig === "object" && orig.buf !== undefined
-    && orig.es === undefined && !rt._is_byte_slot(orig) ? { ...orig, es: sz } : orig);
-  let size, kind, leaves;
-  for (let d = 0; d < 8 && p !== null && typeof p === "object"; d++) {
-    if (rt._is_view(p)) {
-      const pl = rt._place(p);
-      if (pl.buf?._origin !== undefined && (pl.at === 0 || pl.buf._origin_size !== undefined)) {
-        size = pl.buf._origin_size ?? 1;
-        kind = pl.buf._origin_kind;
-        leaves = pl.buf._origin_leaves;
-        p = tagSize(shiftOrigin(pl.buf._origin, pl.at, size, kind, leaves), size);
-        continue;
-      }
-      break;
-    }
-    if (p.buf?._origin !== undefined && (p.off === 0 || p.buf._origin_size !== undefined)) {
-      size = p.buf._origin_size ?? 1;
-      kind = p.buf._origin_kind;
-      leaves = p.buf._origin_leaves;
-      p = tagSize(shiftOrigin(p.buf._origin, (p.off | 0) * (p.es ?? 1), size, kind, leaves), size);
-      continue;
-    }
-    break;
-  }
-  return { p, size, kind, leaves };
-};
-globalThis.__rt._peel_origin = peelOrigin;
-globalThis.__rt._recast_origin = (p, from, to, mk) => {
-  const rt = globalThis.__rt;
-  const uw = peelOrigin(p);
-  const q = uw.p;
-  if (q === null || typeof q !== "object" || rt.lin_addr(q) >= 0) return rt.lin_slot(q, to);
-  if (uw.leaves !== undefined && uw.kind === undefined) {
-    const bs = rt._is_byte_slot(q) ? q : rt.scale(q, uw.size, undefined, undefined, uw.leaves);
-    return to === "u8" ? bs : rt.unscale(bs, rt.elem_codec(to).size, mk ?? rt._like(to), to);
-  }
-  return rt.recast(q, from ?? uw.kind, to, mk);
-};
-const unwrapOrigin = (p) => peelOrigin(p).p;
+const unwrapOrigin = (p) => globalThis.__rt._peel_origin(p).p;
 
 const danglingAddr = (p) => {
   if (p === null || typeof p !== "object") return -1;
@@ -578,19 +548,21 @@ globalThis.__rt._unerase = (p, to) => {
 globalThis.__rt.thin = (p, size, shape, kind, leaves) => {
   const rt = globalThis.__rt;
   if (kind !== undefined) p = rt.lin_slot(p, kind);
-  // A pointer to nothing keeps what it knows about where it is.
   if (p === null || typeof p !== "object" || size === 0) return p;
+  let origMeta;
   if (p.buf?._origin !== undefined && p.buf._origin_size !== undefined) {
-    const uw = peelOrigin(p);
+    const uw = rt._peel_origin(p);
     p = uw.p;
     if (kind !== undefined) p = rt.lin_slot(p, kind);
     if (p === null || typeof p !== "object") return p;
     const { size: oSize, kind: oKind, leaves: oLeaves } = uw;
+    origMeta = uw;
     const fresh = "buf" in p && rt._heap_block(p.buf)?.fresh;
     if (!fresh) {
       if (size === 1 && kind !== undefined && oSize > 1) return rt.scale(p, oSize, oKind, kind, oLeaves);
-      if (size !== oSize && oSize > 0) {
-        if (kind !== undefined || leaves !== undefined) {
+      const scalarToAgg = kind === undefined && leaves !== undefined && oKind !== undefined && oSize > 0;
+      if (scalarToAgg || (size !== oSize && oSize > 0)) {
+        if (scalarToAgg || kind !== undefined || leaves !== undefined) {
           const bs = rt._is_byte_slot(p) ? p : rt.scale(p, oSize, oKind, undefined, oLeaves);
           return rt.unscale(bs, size, shape ?? null, kind, leaves);
         }
@@ -605,11 +577,17 @@ globalThis.__rt.thin = (p, size, shape, kind, leaves) => {
   if ("buf" in p) {
     const block = rt._heap_block(p.buf);
     if (block?.fresh) return rt._retype(p, block, size, typeof shape === "function" ? shape : null, kind, leaves);
+    if (kind === undefined && leaves !== undefined && p.k !== undefined && p.es > 0) {
+      return rt.unscale(rt.scale(p, p.es, p.k), size, like, undefined, leaves);
+    }
   }
   const { _fit, box } = rt;
   const at = "buf" in p ? p : box(p);
   const found = like === null ? at : _fit(at, like) ?? _fit(at, like, true) ?? _fit(rt._underlying(at), like);
   if (found !== undefined) return found;
+  if (origMeta !== undefined && kind === undefined && leaves !== undefined && origMeta.leaves !== undefined) {
+    return rt.unscale(rt.scale(at, origMeta.size, origMeta.kind, undefined, origMeta.leaves), size, like, undefined, leaves);
+  }
   throw new Error("rustc_codegen_js: this pointer names no " + size + "-byte value with the fields it was cast to");
 };
 
