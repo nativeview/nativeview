@@ -127,7 +127,7 @@ pub(super) fn lower_cast(
             // A function has no pointee, and any size will do for it.
             let addr = match from_p {
                 Some(pointee) if cx.byte_set.contains(pointee) => {
-                    jsast::binary(BinOp::UShr, val, jsast::num(0))
+                    jsast::rt_call("addr", vec![val, jsast::num(1)])
                 }
                 Some(pointee) => address(cx, "expose", val, pointee),
                 None => jsast::rt_call("expose", vec![val, jsast::num(1)]),

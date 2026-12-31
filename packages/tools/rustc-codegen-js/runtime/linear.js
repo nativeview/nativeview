@@ -220,13 +220,12 @@
     const p = addr >>> 0;
     const held = live.get(p);
     if (held === undefined) {
-      throw new Error(
-        "rustc_codegen_js: linear address " + p + " does not name a live allocation",
-      );
+      throw new Error("rustc_codegen_js: linear address " + p + " does not name a live allocation");
     }
     live.delete(p);
     forget(p, held);
     memory.give(p, held);
+    globalThis.__rt._on_lin_free?.(p, held);
   };
 
   const linRealloc = (addr, _oldSize, align, newSize) => {
@@ -234,9 +233,7 @@
     const p = addr >>> 0;
     const held = live.get(p);
     if (held === undefined) {
-      throw new Error(
-        "rustc_codegen_js: linear address " + p + " does not name a live allocation",
-      );
+      throw new Error("rustc_codegen_js: linear address " + p + " does not name a live allocation");
     }
     const n = Math.max(1, newSize >>> 0);
     if (n <= held) {
@@ -244,11 +241,13 @@
         live.set(p, n);
         forget(p + n, held - n);
         memory.release(p + n, held - n);
+        globalThis.__rt._on_lin_realloc?.(p, held, p, n);
       }
       return p;
     }
     if (memory.extend(p, held, n)) {
       live.set(p, n);
+      globalThis.__rt._on_lin_realloc?.(p, held, p, n);
       return p;
     }
     const dst = linAlloc(n, align);
@@ -483,11 +482,9 @@
     return v;
   };
 
-  // moveIn(buf, addr, kind): moves the elements of a JavaScript array to `addr`, and makes
-  // the array show what is there. It keeps nothing but its length, so that every index is
-  // looked up on its prototype, which reads and writes the bytes: a pointer made before the
-  // move, or a value that is the array, goes on naming the same elements.
+  // moveIn(buf, addr, kind): moves a JS array to linear memory behind a prototype Proxy.
   const moveIn = (from, addr, kind) => {
+    globalThis.__rt._bound_containers.add(from);
     const { get, set, size } = globalThis.__rt.elem_codec(kind);
     const at = (i) => addr + i * size;
     const put = (i, v) => {

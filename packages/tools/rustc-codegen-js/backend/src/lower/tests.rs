@@ -532,7 +532,8 @@ fn pass7_field_offsets_unscale_leaves_lin_from_addr_fake_rc_and_zst_stride() {
     let js_tf1 = lower(&func(ptr_u8, &[("tup", tup)], &[], vec![t_f1]), &t, &ByteSet::default());
     assert_has(&js_tf1, &["buf:tup", "off:1", "fo:4", "fs:8"]);
 
-    // P1-7: PointerWithExposedProvenance to a ByteSet pointee calls __rt.lin_from_addr
+    // P1-7: PointerWithExposedProvenance to a ByteSet pointee calls __rt.lin_from_addr;
+    // Pass 11 P1 #5: PointerExposeProvenance & Address from a ByteSet pointer route through __rt.addr(..., 1).
     let bs_pair = bytes_of(&t, pair);
     let js_lin = lower(
         &func(ptr_pair, &[("a", u32_ty)], &[], vec![cast(IrCastKind::PointerWithExposedProvenance, (0, ptr_pair), (1, u32_ty))]),
@@ -540,6 +541,18 @@ fn pass7_field_offsets_unscale_leaves_lin_from_addr_fake_rc_and_zst_stride() {
         &bs_pair,
     );
     assert_has(&js_lin, &["__rt.lin_from_addr(a,4)"]);
+    let js_exp = lower(
+        &func(u32_ty, &[("p", ptr_pair)], &[], vec![cast(IrCastKind::PointerExposeProvenance, (0, u32_ty), (1, ptr_pair))]),
+        &t,
+        &bs_pair,
+    );
+    assert_has(&js_exp, &["__rt.addr(p,1)"]);
+    let js_addr = lower(
+        &func(u32_ty, &[("p", ptr_pair)], &[], vec![cast(IrCastKind::Address, (0, u32_ty), (1, ptr_pair))]),
+        &t,
+        &bs_pair,
+    );
+    assert_has(&js_addr, &["__rt.addr(p,1)"]);
 
     // Pass 8 P0-1 & P2-2: explicit `is_rc_inner` flag distinguishes real RcInner/ArcInner from
     // user FakeRcCell { strong: Cell<usize>, weak: Cell<usize>, value: () } (never field-name guesses).

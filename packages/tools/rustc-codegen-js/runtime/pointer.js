@@ -30,6 +30,13 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
   const rt = globalThis.__rt;
   const val = buf?.[off];
   if (fo === undefined && fs > 0 && buf !== null && typeof buf === "object") rt._elem_stride.set(buf, fs);
+  if (Array.isArray(val) && val.length > 0 && !rt._elem_stride.has(val)) {
+    if (fo === undefined && fs > 0 && fs % val.length === 0) rt._elem_stride.set(val, fs / val.length);
+    else if (fo !== undefined && fl !== undefined) {
+      const es = rt._addr_views?.arrayFieldStride(fl, off, val.length);
+      if (es > 0) rt._elem_stride.set(val, es);
+    }
+  }
   if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
     rt._homes.set(val, fo === undefined ? { buf, off, es: fs, fs, fl } : { buf, off, fo, fs, fl });
   }
@@ -141,6 +148,11 @@ globalThis.__rt.offset_from = (a, b, size = 1) => {
   const x = globalThis.__rt.lin_addr(a);
   const y = globalThis.__rt.lin_addr(b);
   if (x >= 0 && y >= 0) return ((x - y) / size) | 0;
+  if ((x >= 0 && y < 0 && b !== null && typeof b === "object" && globalThis.__rt._has_lin_alias?.(x))
+      || (y >= 0 && x < 0 && a !== null && typeof a === "object" && globalThis.__rt._has_lin_alias?.(y))) {
+    const step = size > 0 ? size : 1;
+    return Math.trunc((addr(a, step) - addr(b, step)) / step) | 0;
+  }
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return 0;
   const home = (p, other) => {
     if (!globalThis.__rt._boxed.has(p.buf) || !(Array.isArray(other.buf) || other.buf instanceof Uint8Array)) return -1;
@@ -230,7 +242,7 @@ globalThis.__rt.ptr_eq = (a, b) => {
       if (pa !== a && pb === b && b.buf === undefined && x.rest === 0 && x.buf?.[x.off] === b) return true;
       if (pb !== b && pa === a && a.buf === undefined && y.rest === 0 && y.buf?.[y.off] === a) return true;
       const fx = fieldPlace(pa), fy = fieldPlace(pb);
-      if (fx !== undefined && fy !== undefined) return fx.buf === fy.buf && fx.key === fy.key && fx.at === fy.at;
+      if (fx !== undefined && fy !== undefined && fx.buf === fy.buf && fx.key === fy.key) return fx.at === fy.at;
     }
   }
   const x = globalThis.__rt.lin_addr(a);

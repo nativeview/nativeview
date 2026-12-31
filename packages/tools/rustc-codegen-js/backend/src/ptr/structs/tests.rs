@@ -321,6 +321,27 @@ fn an_address_remembers_what_it_named() {
     let (kind, leaves) = address_layout(&t.table, word, &mut kinds);
     assert_eq!(kind, Some(jsast::string("u32")));
     assert_eq!(leaves, None);
+
+    // 1-element aggregate arrays emit exact compiler stride markers (`packed` 5, `padded` 8, `align(16)` 16).
+    let mut t2 = Types::default();
+    let (w2, b2) = (t2.int(32, false), t2.int(8, false));
+    let packed = t2.record(5, &[("a", w2, 0), ("b", b2, 4)]);
+    let padded = t2.record(8, &[("a", w2, 0), ("b", b2, 4)]);
+    let align16 = t2.record(16, &[("a", w2, 0)]);
+    let (ap, ad, aa) = (t2.array(packed, 1), t2.array(padded, 1), t2.array(align16, 1));
+    let with_packed = t2.record(12, &[("head", w2, 0), ("arr", ap, 4), ("tail", w2, 9)]);
+    let with_padded = t2.record(16, &[("head", w2, 0), ("arr", ad, 4), ("tail", w2, 12)]);
+    let with_align16 = t2.record(48, &[("head", w2, 0), ("arr", aa, 16), ("tail", w2, 32)]);
+    let mut kinds2 = |ty| crate::ptr::elem_kind(&t2.table, None, ty, &mut |_, value| value);
+    for (ty, want) in [
+        (with_packed, r#"[4,["arr",0],"",0,5]"#),
+        (with_padded, r#"[4,["arr",0],"",0,8]"#),
+        (with_align16, r#"[16,["arr",0],"",0,16]"#),
+    ] {
+        let (_, l) = address_layout(&t2.table, ty, &mut kinds2);
+        let js = jsast::expr_to_string_styled(&l.expect("leaves"), Style::Compact);
+        assert!(js.contains(want), "expected {want} in {js}");
+    }
 }
 
 #[test]

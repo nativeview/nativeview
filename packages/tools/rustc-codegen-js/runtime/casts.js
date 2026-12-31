@@ -273,7 +273,7 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   };
   const layoutOf = (leaves) => {
     if (leaves !== undefined && !names.has(leaves)) {
-      names.set(leaves, leaves.map(([start, path, kind, count]) => [start, path.join("."), nameOf(kind), count].join(":")).join());
+      names.set(leaves, leaves.map(([start, path, kind, count, stride]) => [start, path.join("."), nameOf(kind), count, stride].join(":")).join());
     }
     return names.get(leaves);
   };

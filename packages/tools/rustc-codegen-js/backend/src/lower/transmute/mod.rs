@@ -340,7 +340,7 @@ pub(super) fn transmute_address(
         && !holds_pointer(cx.types, to)
     {
         let address = if cx.byte_set.contains(pointee) {
-            unsigned(val)
+            jsast::rt_call("addr", vec![val, jsast::num(1)])
         } else {
             super::cast::address(cx, helper, val, pointee)
         };

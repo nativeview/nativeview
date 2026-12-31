@@ -28,6 +28,8 @@ pub(super) struct Leaf {
     pub(super) size: u32,
     /// How many there are, in an array.
     count: Option<u32>,
+    /// Exact compiler element stride for a 1-element aggregate array (`[start, path, "", 0, stride]`).
+    stride: Option<u32>,
 }
 
 impl Leaf {
@@ -45,6 +47,15 @@ impl Leaf {
     }
 
     fn spec(self) -> Expr {
+        if let Some(stride) = self.stride {
+            return jsast::array(vec![
+                jsast::num(self.start),
+                jsast::array(self.path),
+                jsast::string(""),
+                jsast::num(0),
+                jsast::num(stride),
+            ]);
+        }
         let count = if self.kind.is_some() { self.count } else { Some(self.end() - self.start) };
         let kind = self.kind.unwrap_or_else(|| jsast::string(""));
         let mut spec = vec![jsast::num(self.start), jsast::array(self.path), kind];
@@ -62,6 +73,7 @@ struct Search<'a, 'k> {
     types: &'a TypeTable,
     wanted: Option<TypeId>,
     kinds: &'a mut Kinds<'k>,
+    mark_array1: bool,
     found: Vec<Leaf>,
 }
 
@@ -80,7 +92,7 @@ impl Search<'_, '_> {
         if info.is_zst {
             return Some(());
         }
-        let leaf = |kind, size, count| Leaf { start, path: path.to_vec(), kind, size, count };
+        let leaf = |kind, size, count| Leaf { start, path: path.to_vec(), kind, size, count, stride: None };
         let within = |key: Expr| [path, &[key]].concat();
         if let Some(kind) = self.kind(ty) {
             self.found.push(leaf(Some(kind), info.size, None));
@@ -92,6 +104,16 @@ impl Search<'_, '_> {
             } else {
                 for index in 0..len {
                     self.add(elem, start + index * size, &within(jsast::num(index)))?;
+                }
+                if self.mark_array1 && len == 1 && size > 0 {
+                    self.found.push(Leaf {
+                        start,
+                        path: within(jsast::num(0)),
+                        kind: None,
+                        size,
+                        count: Some(0),
+                        stride: Some(size),
+                    });
                 }
             }
         } else if let Some(fields) = live_fields(types, ty) {
@@ -110,12 +132,13 @@ fn leaves_of(
     types: &TypeTable,
     ty: TypeId,
     wanted: Option<TypeId>,
+    mark_array1: bool,
     kinds: &mut Kinds<'_>,
 ) -> Option<Vec<Leaf>> {
-    let mut search = Search { types, wanted, kinds, found: Vec::new() };
+    let mut search = Search { types, wanted, kinds, mark_array1, found: Vec::new() };
     search.add(ty, 0, &[])?;
     let mut leaves = search.found;
-    leaves.sort_by_key(|leaf| leaf.start);
+    leaves.sort_by_key(|leaf| (leaf.start, leaf.stride.is_some()));
     Some(leaves)
 }
 
@@ -129,7 +152,7 @@ pub(super) fn run(
 ) -> Option<How> {
     let wanted = kinds(to).unwrap_or_else(|| jsast::string(WANTED));
     let (size, step) = (types.get(from)?.size, types.get(to)?.size);
-    let leaves = leaves_of(types, from, Some(to), kinds)?;
+    let leaves = leaves_of(types, from, Some(to), false, kinds)?;
     let mut end = 0;
     for leaf in &leaves {
         if leaf.start != end || !leaf.is(&wanted) {
@@ -158,7 +181,7 @@ pub(super) fn bytes(
     kinds: &mut Kinds<'_>,
 ) -> Option<How> {
     let size = types.get(from)?.size;
-    let mut search = Search { types, wanted: None, kinds, found: Vec::new() };
+    let mut search = Search { types, wanted: None, kinds, mark_array1: false, found: Vec::new() };
     let is_all = search.add(from, 0, &[]).is_some();
     let mut leaves = search.found;
     leaves.sort_by_key(|leaf| leaf.start);
@@ -170,7 +193,7 @@ pub(super) fn bytes(
         }
         leaves.truncate(1);
         let start = leaves[0].end();
-        let rest = Leaf { start, path: Vec::new(), kind: None, size: size - start, count: None };
+        let rest = Leaf { start, path: Vec::new(), kind: None, size: size - start, count: None, stride: None };
         leaves.push(rest);
     }
     Some(How::Bytes { size, to, leaves: specs(leaves) })
@@ -179,7 +202,7 @@ pub(super) fn bytes(
 /// The scalar that an aggregate is, if it is nothing else, with the path that leads there.
 pub(super) fn sole(types: &TypeTable, ty: TypeId, kinds: &mut Kinds<'_>) -> Option<Leaf> {
     live_fields(types, ty)?;
-    let mut leaves = leaves_of(types, ty, None, kinds)?;
+    let mut leaves = leaves_of(types, ty, None, false, kinds)?;
     let mut leaf = leaves.pop().filter(|_| leaves.is_empty())?;
     match leaf.count.take() {
         None => {}
@@ -206,7 +229,7 @@ pub(super) fn of_type(
     if let Some(kind) = kinds(ty) {
         return (Some(kind), None);
     }
-    let Some(leaves) = leaves_of(types, ty, None, kinds).filter(|leaves| !leaves.is_empty()) else {
+    let Some(leaves) = leaves_of(types, ty, None, true, kinds).filter(|leaves| !leaves.is_empty()) else {
         return (None, None);
     };
     (None, Some(specs(leaves)))

@@ -342,11 +342,12 @@ globalThis.__rt.dealloc = (p, size, align) => {
   }
   const buf = p === null || typeof p !== "object" ? null : p.buf;
   if (buf !== null && globalThis.__rt._blocks.has(buf)) {
+    globalThis.__rt._free_promoted?.(buf);
     const block = globalThis.__rt._retire(buf);
     if (block.dynBase !== undefined) {
       globalThis.__rt._dyn_headers.delete(block.dynBase);
       globalThis.__rt.lin_dealloc(block.dynBase, block.bytes, block.dynAlign);
-    } else if (block.linear !== undefined) {
+    } else if (block.linear !== undefined && globalThis.__rt.lin_is_live(block.linear)) {
       globalThis.__rt.lin_dealloc(block.linear, size, align);
     }
     return;
@@ -355,7 +356,10 @@ globalThis.__rt.dealloc = (p, size, align) => {
   if (addr >= 0) return globalThis.__rt.lin_dealloc(addr, size, align);
   if (buf !== null && buf !== undefined && buf._strShared !== undefined) return;
   if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-    if (!globalThis.__rt._dangling_of.has(buf)) globalThis.__rt._retire(buf);
+    if (!globalThis.__rt._dangling_of.has(buf)) {
+      globalThis.__rt._free_promoted?.(buf);
+      globalThis.__rt._retire(buf);
+    }
     return;
   }
   throw new Error(
@@ -383,9 +387,29 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   if (addr >= 0) return globalThis.__rt.lin_realloc(addr, size, align, new_size);
   if (block === undefined) {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
+      const prom = globalThis.__rt._promoted_linear?.(buf);
+      if (prom !== undefined && globalThis.__rt.lin_is_live(prom)) {
+        globalThis.__rt._retire(buf);
+        return globalThis.__rt.lin_realloc(prom, size, align, new_size);
+      }
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
+      if (es > 0 && new_size % es !== 0) {
+        throw new Error(
+          "rustc_codegen_js: a heap block of " + new_size +
+            " bytes is not a whole number of " + es + "-byte elements",
+        );
+      }
       buf.length = es > 0 ? new_size / es : new_size;
+      const isBs = globalThis.__rt._is_byte_slot(given);
+      const meta = isBs ? given.of : globalThis.__rt._range_layout?.(buf);
+      const kind = meta?.kind;
+      const leaves = meta?.leaves;
+      globalThis.__rt._blocks.set(buf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
       globalThis.__rt._grown(buf, new_size);
+      if (isBs) return given;
+      if (es > 1 || leaves !== undefined || (kind !== undefined && kind !== "u8")) {
+        return globalThis.__rt._byte_slot({ buf, key: undefined, size: es, kind, leaves, at: p.off * es });
+      }
       return { buf, off: p.off };
     }
     throw new Error(
@@ -417,7 +441,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     }
     return given;
   }
-  if (!block.fresh && block.es > 1 && (block.kind !== undefined || block.leaves !== undefined)) {
+  if (!block.fresh && (block.es > 1 || block.leaves !== undefined || (block.kind !== undefined && block.kind !== "u8"))) {
     return globalThis.__rt._byte_slot(
       { buf, key: undefined, size: block.es, kind: block.kind, leaves: block.leaves, at: p.off * block.es },
     );
@@ -462,6 +486,16 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
       || globalThis.__rt._dangling_of.has(p.buf)) {
     return { buf: new Array(new_cap), off: 0 };
   }
+  const prom = globalThis.__rt._promoted_linear?.(p.buf);
+  if (prom !== undefined) {
+    const fresh = new Array(new_cap);
+    const keep = Math.min(old_cap, new_cap);
+    for (let i = 0; i < keep; i++) fresh[i] = globalThis.__rt._own(p.buf[p.off + i]);
+    globalThis.__rt._free_promoted?.(p.buf);
+    if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
+    else globalThis.__rt._vacate(p.buf);
+    return { buf: fresh, off: 0 };
+  }
   const blk = globalThis.__rt._blocks.get(p.buf);
   if (blk !== undefined) {
     blk.bytes = new_cap * elem_size;
@@ -479,6 +513,7 @@ globalThis.__rt.vec_dealloc = (p, cap, elem_size, align) => {
   const addr = globalThis.__rt.lin_addr(p);
   if (addr >= 4096 && addr < globalThis.__rt._ADDR_BASE) globalThis.__rt.lin_dealloc(addr, cap * elem_size, align);
   if (p === null || typeof p !== "object" || p.buf === undefined) return;
+  globalThis.__rt._free_promoted?.(p.buf);
   if (globalThis.__rt._blocks.has(p.buf)) globalThis.__rt._retire(p.buf);
   else if (Array.isArray(p.buf) && !globalThis.__rt._dangling_of.has(p.buf)) {
     p.buf.length = 0;

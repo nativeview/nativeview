@@ -4,11 +4,12 @@
   const rt = globalThis.__rt;
   const kindKey = (k) => (k === undefined ? "" : typeof k === "string" ? k : JSON.stringify(k));
   const leafKeys = new WeakMap();
+  const isStrideMarker = (e) => e[2] === "" && e[3] === 0 && e[4] > 0;
   const leavesKey = (leaves) => {
     if (leaves === undefined) return "";
     let k = leafKeys.get(leaves);
     if (k === undefined) {
-      k = leaves.map(([s, p, kind, c]) => `${s}:${p.join(".")}:${kindKey(kind)}:${c ?? ""}`).join(";");
+      k = leaves.map(([s, p, kind, c, st]) => `${s}:${p.join(".")}:${kindKey(kind)}:${c ?? ""}:${st ?? ""}`).join(";");
       leafKeys.set(leaves, k);
     }
     return k;
@@ -17,9 +18,9 @@
   const samePath = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
   const sameLeafKind = (a, b) => a === b || (a !== "" && b !== "" && rt._same_kind(a, b));
   const leavesMatch = (a, b) =>
-    a === b || (a.length === b.length && a.every(([s0, p0, k0, c0], i) => {
-      const [s1, p1, k1, c1] = b[i];
-      return s0 === s1 && c0 === c1 && samePath(p0, p1) && sameLeafKind(k0, k1);
+    a === b || (a.length === b.length && a.every(([s0, p0, k0, c0, st0], i) => {
+      const [s1, p1, k1, c1, st1] = b[i];
+      return s0 === s1 && c0 === c1 && st0 === st1 && samePath(p0, p1) && sameLeafKind(k0, k1);
     }));
 
   // The leaves of one element of an array, if the array's leaves describe more than a flat run of scalars.
@@ -28,9 +29,12 @@
       return undefined;
     }
     const inner = [];
-    for (const [start, path, kind, count] of leaves) {
+    for (const leaf of leaves) {
+      const [start, path, kind, count, stride] = leaf;
       if (start >= elem) break;
-      inner.push([start, typeof path[0] === "number" ? path.slice(1) : path, kind, count]);
+      const sub = typeof path[0] === "number" ? path.slice(1) : path;
+      if (sub.length === 0 && kind === "" && count === 0) continue;
+      inner.push(stride === undefined ? [start, sub, kind, count] : [start, sub, kind, count, stride]);
     }
     return inner.length === 0 ? undefined : inner;
   };
@@ -42,17 +46,19 @@
     if (leaves.length === 1 && leaves[0][1].length === 0 && leaves[0][2] !== "" && leaves[0][3] === len) {
       return { size: elem, kind: leaves[0][2], leaves: undefined };
     }
-    const first = elementLeaves(leaves, elem);
+    const cleaned = leaves.filter((e) => !(e[1].length === 1 && typeof e[1][0] === "number" && e[2] === "" && e[3] === 0));
+    const first = elementLeaves(cleaned, elem);
     if (first === undefined || (first[0][1].length === 0 && first[0][2] !== "" && first[0][3] === undefined)) {
       return undefined;
     }
     const per = first.length;
-    if (leaves.length !== per * len) return undefined;
+    if (cleaned.length !== per * len) return undefined;
     for (let i = 0; i < len; i++) {
       for (let j = 0; j < per; j++) {
-        const [s, path, k, c] = leaves[i * per + j];
-        const [fs, fpath, fk, fc] = first[j];
-        if (s !== i * elem + fs || path[0] !== i || c !== fc || !sameLeafKind(k, fk) || !samePath(path.slice(1), fpath)) {
+        const [s, path, k, c, st] = cleaned[i * per + j];
+        const [fs, fpath, fk, fc, fst] = first[j];
+        if (s !== i * elem + fs || path[0] !== i || c !== fc || st !== fst
+            || !sameLeafKind(k, fk) || !samePath(path.slice(1), fpath)) {
           return undefined;
         }
       }
@@ -63,11 +69,14 @@
   // Whether `obj` already has the top-level JS shape described by `targetLeaves` (fallback `container_of`).
   const leavesMatchObject = (obj, targetLeaves) => {
     if (obj === null || typeof obj !== "object" || targetLeaves.length === 0) return false;
-    const firstKey = targetLeaves[0][1][0];
+    const real = targetLeaves.find((e) => !isStrideMarker(e));
+    const firstKey = real?.[1][0];
     if (firstKey === undefined) return false;
     if (typeof firstKey === "number") return Array.isArray(obj);
     if (Array.isArray(obj)) return false;
-    for (const [, path] of targetLeaves) {
+    for (const e of targetLeaves) {
+      if (isStrideMarker(e)) continue;
+      const path = e[1];
       if (path.length > 0 && !(path[0] in obj)) return false;
     }
     return true;
@@ -106,7 +115,8 @@
 
   const leafAlign = (k, es) => {
     if (k === "" || k === "#") return 1;
-    if (k === "str") return 4;
+    const head = typeof k === "string" ? k : k[0];
+    if (head === "str" || head === "dyn" || head[0] === "[") return 4;
     if (typeof k === "string") return es;
     return es >= 8 ? 8 : es >= 4 ? 4 : es >= 2 ? 2 : 1;
   };
@@ -117,12 +127,15 @@
     if (maxIdx < 0 || groups.size !== maxIdx + 1) return undefined;
     const g0 = groups.get(0);
     if (g0 === undefined || g0.length === 0) return undefined;
-    const start0 = g0[0][0];
     if (maxIdx === 0) {
+      const marker = g0.find((e) => e[1].length === 0 && isStrideMarker(e));
+      if (marker !== undefined) return { start: marker[0], step: marker[4] };
+      const start0 = g0[0][0];
       if (nodeSize !== undefined && nodeSize > 0) return { start: start0, step: nodeSize };
       let end = start0;
       let align = 1;
       for (const [s, , k, c] of g0) {
+        if (k === "" && c === 0) continue;
         const es = k === "" ? 1 : rt.elem_codec(k).size;
         const w = es * (c ?? 1);
         if (s + w > end) end = s + w;
@@ -134,6 +147,7 @@
       const rem = raw % align;
       return { start: start0, step: rem === 0 ? raw : raw + (align - rem) };
     }
+    const start0 = g0[0][0];
     const g1 = groups.get(1);
     if (g1 === undefined || g1.length !== g0.length) return undefined;
     const step = g1[0][0] - start0;
@@ -142,12 +156,33 @@
       const gi = groups.get(i);
       if (gi === undefined || gi.length !== g0.length) return undefined;
       for (let j = 0; j < g0.length; j++) {
-        const [s0, p0, k0, c0] = g0[j];
-        const [si, pi, ki, ci] = gi[j];
-        if (si !== s0 + i * step || ci !== c0 || !sameLeafKind(k0, ki) || !samePath(p0, pi)) return undefined;
+        const [s0, p0, k0, c0, st0] = g0[j];
+        const [si, pi, ki, ci, sti] = gi[j];
+        if (si !== s0 + i * step || ci !== c0 || st0 !== sti || !sameLeafKind(k0, ki) || !samePath(p0, pi)) {
+          return undefined;
+        }
       }
     }
     return { start: start0, step };
+  };
+
+  // Resolves the element byte stride of an embedded array field (`path[0] === key`) from parent leaves.
+  const arrayFieldStride = (leaves, key, len) => {
+    if (leaves === undefined || len <= 0) return undefined;
+    const groups = new Map();
+    let maxIdx = -1;
+    for (const leaf of leaves) {
+      const [s, p, k, c, st] = leaf;
+      if (p[0] !== key) continue;
+      if (p.length === 1 && k !== "" && c === len) return rt.elem_codec(k).size;
+      if (p.length < 2 || typeof p[1] !== "number") continue;
+      const idx = p[1];
+      if (idx > maxIdx) maxIdx = idx;
+      let list = groups.get(idx);
+      if (list === undefined) groups.set(idx, (list = []));
+      list.push(st === undefined ? [s, p.slice(2), k, c] : [s, p.slice(2), k, c, st]);
+    }
+    return maxIdx + 1 === len ? uniformArrayStride(groups, maxIdx, undefined)?.step : undefined;
   };
 
   // Follows heap-block `_retype` mutations when a caller (or `-Copt-level=3` CSE) holds an
@@ -208,19 +243,21 @@
     const isArray = typeof entries[0][1][0] === "number";
     const groups = new Map();
     let maxIdx = -1;
-    for (const [relStart, path, leafKind, count] of entries) {
+    for (const [relStart, path, leafKind, count, stride] of entries) {
       const key = path[0];
       if (isArray && key > maxIdx) maxIdx = key;
       let list = groups.get(key);
       if (list === undefined) groups.set(key, (list = []));
-      list.push([relStart, path.slice(1), leafKind, count]);
+      list.push(stride === undefined ? [relStart, path.slice(1), leafKind, count] : [relStart, path.slice(1), leafKind, count, stride]);
     }
     const view = isArray ? new Array(maxIdx + 1) : {};
     const arrayMeta = isArray ? uniformArrayStride(groups, maxIdx, nodeSize) : undefined;
     if (arrayMeta !== undefined) {
       rt._strided_of.set(view, stridedMeta(of, baseAt + arrayMeta.start, arrayMeta.step));
     }
-    for (const [key, group] of groups) {
+    for (const [key, rawGroup] of groups) {
+      const group = rawGroup.filter((e) => !(e[1].length === 0 && isStrideMarker(e)));
+      if (group.length === 0) continue;
       if (group.length === 1 && group[0][1].length === 0 && (group[0][3] === undefined || group[0][2] === "")) {
         const [relStart, , leafKind] = group[0];
         const byteAt = baseAt + relStart;
@@ -352,10 +389,72 @@
     return false;
   };
 
+  // Sorted, deduplicated table mapping promoted linear byte intervals `[lin, end)` back to their
+  // stable synthetic base `synth`, with O(log N) binary search and lifecycle hooks for free/realloc.
+  const linAliases = [];
+  const aliasIndex = (lin) => {
+    let lo = 0, hi = linAliases.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (linAliases[mid].lin < lin) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const recordLinAlias = (lin, size, synth, range) => {
+    const start = lin >>> 0;
+    const end = (start + size) >>> 0;
+    if (start < 4096 || start >= rt._ADDR_BASE || size <= 0) return;
+    const s = synth >>> 0;
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      const e = linAliases[i];
+      if (e.lin === start && e.end === end && e.synth === s && e.range === range) return;
+      if (e.lin < end && e.end > start) linAliases.splice(i, 1);
+    }
+    linAliases.splice(aliasIndex(start), 0, { lin: start, end, synth: s, range });
+    range.hasAlias = true;
+  };
+  const clearLinAliases = (range) => {
+    if (!range.hasAlias) return;
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      if (linAliases[i].range === range) linAliases.splice(i, 1);
+    }
+    range.hasAlias = false;
+  };
+  const canonicalAddr = (lin) => {
+    if (lin < 4096 || lin >= rt._ADDR_BASE || linAliases.length === 0) return lin;
+    const idx = aliasIndex(lin);
+    if (idx < linAliases.length && linAliases[idx].lin === lin) return linAliases[idx].synth;
+    const prev = idx > 0 ? linAliases[idx - 1] : undefined;
+    if (prev !== undefined && (lin < prev.end || (lin === prev.end && !rt.lin_is_live(lin)))) {
+      return (prev.synth + (lin - prev.lin)) >>> 0;
+    }
+    return lin;
+  };
+  const hasLinAlias = (lin) => linAliases.length > 0 && canonicalAddr(lin) !== lin;
+  const dropLinAliases = (ptr, held, vacateRange) => {
+    if (linAliases.length === 0) return;
+    const start = ptr >>> 0, end = (start + held) >>> 0;
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      const e = linAliases[i];
+      if (e.lin >= end || e.end <= start) continue;
+      linAliases.splice(i, 1);
+      const r = e.range;
+      if (r.linear === e.lin) {
+        r.linear = undefined;
+        vacateRange(r);
+      } else {
+        if (r.subBufs !== undefined) for (const sub of r.subBufs) if (sub.linear === e.lin) sub.linear = undefined;
+        if (r.others !== undefined) for (const ent of r.others) if (ent.linear === e.lin) ent.linear = undefined;
+      }
+    }
+  };
+
   // Intercepts whole-field assignments (`o.inner = ...`, `w.a = [...]`, `big.s = ...`) on promoted
   // containers so writes flow into the bound child's linear backing without detaching it.
   const bindContainer = (parent, prop, child) => {
     if (parent === null || typeof parent !== "object" || child === null || typeof child !== "object") return;
+    rt._bound_containers.add(child);
     Object.defineProperty(parent, prop, {
       enumerable: true,
       configurable: true,
@@ -372,18 +471,27 @@
   };
 
   // Promotes an object-model buffer or aggregate into linear memory, returning `{ lin, size }` and
-  // binding intermediate nested struct/array properties so subsequent whole-field writes stay live.
+  // binding intermediate nested struct/array properties + spare array slots so writes stay live.
   const promoteToLinear = (buf, isWhole, unit, kind, leaves, align, block) => {
     if (leaves === undefined) {
-      const lin = rt.to_linear({ buf, off: 0 }, align, kind ?? "u8");
-      const size = block?.bytes ?? (Array.isArray(buf) ? buf.length * unit : unit);
-      return { lin, size: Math.max(1, size) };
+      const size = Math.max(1, block?.bytes ?? (rt._isBuf(buf) ? buf.length * unit : unit));
+      const existing = rt.lin_addr({ buf, off: 0 });
+      if (existing >= 0) return { lin: existing, size };
+      if (rt._isBuf(buf) && !rt._dangling_of.has(buf) && (block === undefined || block.kind !== undefined || block.fresh || block.es === 1)) {
+        rt.lin_init();
+        const k = block ? (block.kind ?? (block.fresh || block.es === 1 ? "u8" : kind ?? "u8")) : (kind ?? "u8");
+        const lin = block?.zeroed ? rt.lin_alloc_zeroed(size + 1, align) : rt.lin_alloc(size + 1, align);
+        rt._settle(buf, lin, k);
+        if (block !== undefined) Object.assign(rt._blocks.get(buf), { bytes: block.bytes, align: block.align, leaves: block.leaves });
+        return { lin, size };
+      }
+      return { lin: rt.to_linear({ buf, off: 0 }, align, kind ?? "u8"), size };
     }
     rt.lin_init();
     const baseBuf = isWhole ? rt.box(buf).buf : buf;
     const count = Array.isArray(baseBuf) ? baseBuf.length : 1;
     const size = Math.max(1, count * unit);
-    const linBase = rt.lin_alloc(size, align);
+    const linBase = rt.lin_alloc(size + 1, align);
     const bound = new Map();
     const bindOnce = (parent, prop, child) => {
       if (parent === null || typeof parent !== "object" || child === null || typeof child !== "object") return;
@@ -393,12 +501,11 @@
       keys.add(prop);
       bindContainer(parent, prop, child);
     };
-    for (let i = 0; i < count; i++) {
-      const root = baseBuf[i];
-      if (root === null || typeof root !== "object") continue;
+    const bindElem = (root, elemBase) => {
+      let any = false;
       for (const [start, path, lkind, cnt] of leaves) {
         if (lkind === "" || lkind === "#") continue;
-        bindOnce(baseBuf, i, root);
+        any = true;
         const elemSize = rt.elem_codec(lkind).size;
         let obj = root;
         for (let j = 0; j + 1 < path.length && obj != null; j++) {
@@ -408,7 +515,7 @@
           obj = next;
         }
         if (obj === null || typeof obj !== "object") continue;
-        const leafAddr = (linBase + i * unit + start) >>> 0;
+        const leafAddr = (elemBase + start) >>> 0;
         if (cnt !== undefined) {
           const prop = path[path.length - 1];
           const arr = path.length === 0 ? obj : obj[prop];
@@ -421,13 +528,117 @@
           rt._move_field(obj, path[path.length - 1], leafAddr, lkind);
         }
       }
+      if (any) rt._bound_containers.add(root);
+      return any;
+    };
+    const hasLiveLeaf = leaves.some(([, , lkind]) => lkind !== "" && lkind !== "#");
+    for (let i = 0; i < count; i++) {
+      const root = baseBuf[i];
+      const elemBase = (linBase + i * unit) >>> 0;
+      if (root !== null && typeof root === "object") {
+        if (bindElem(root, elemBase)) bindOnce(baseBuf, i, root);
+      } else if (hasLiveLeaf && Array.isArray(baseBuf)) {
+        let cur = root;
+        Object.defineProperty(baseBuf, i, {
+          enumerable: true,
+          configurable: true,
+          get: () => cur,
+          set: (next) => {
+            if (next === cur) return;
+            if (next === null || typeof next !== "object") { cur = next; return; }
+            if (cur === null || typeof cur !== "object") {
+              cur = next;
+              bindElem(cur, elemBase);
+            } else if (Array.isArray(cur)) {
+              for (let j = 0; j < cur.length && j < next.length; j++) cur[j] = next[j];
+            } else {
+              for (const k of Object.keys(next)) cur[k] = next[k];
+            }
+          },
+        });
+      }
     }
     if (block !== undefined) block.linear = linBase;
     return { lin: linBase, size };
   };
 
+  const covers = (leaves, unit, relAt) => leaves === undefined || leafCovers(leaves, unit, relAt);
+
+  const syncSubBufs = (range) => {
+    if (range.subBufs === undefined) return;
+    for (const sub of range.subBufs) {
+      const sblk = rt._blocks.get(sub.buf);
+      if (sblk?.linear !== undefined) sub.linear = sblk.linear;
+    }
+  };
+
+  // Resolves or promotes the best covering `range.others` entry for `at`, preferring covering
+  // aggregates over scalars and never re-promoting an already-allocated opaque entry.
+  const promoteOthers = (range, at, align) => {
+    if (range.others === undefined) return undefined;
+    for (const entry of range.others) {
+      if (entry.linear !== undefined && at >= entry.at && at < entry.at + entry.size
+          && entry.of !== undefined && covers(entry.of.leaves, entry.of.size, at - entry.at)) {
+        return (entry.linear + (at - entry.at)) >>> 0;
+      }
+    }
+    let chosen, chosenCov = false, fallbackLin;
+    for (const entry of range.others) {
+      if (entry.of === undefined || at < entry.at || at >= entry.at + entry.size) continue;
+      if (!covers(entry.of.leaves, entry.of.size, at - entry.at)) {
+        if (entry.linear !== undefined && fallbackLin === undefined) fallbackLin = (entry.linear + (at - entry.at)) >>> 0;
+        continue;
+      }
+      const isAgg = entry.of.leaves !== undefined;
+      if (!chosenCov || (isAgg && (chosen.of.leaves === undefined || entry.size > chosen.size))) {
+        chosen = entry;
+        chosenCov = true;
+      }
+    }
+    if (chosen === undefined) return fallbackLin;
+    const of = chosen.of;
+    if (of.key !== undefined && of.leaves === undefined) {
+      const existing = rt.lin_addr({ buf: of.buf, off: of.key });
+      if (existing >= 0) {
+        chosen.linear = existing;
+      } else {
+        rt.lin_init();
+        const k = of.kind ?? "u8";
+        const ksz = Math.max(1, rt.elem_codec(k).size);
+        chosen.linear = rt._move_field(of.buf, of.key, rt.lin_alloc(ksz + 1, align), k);
+        recordLinAlias(chosen.linear, ksz, range.base + chosen.at, range);
+      }
+    } else {
+      const ebuf = of.key !== undefined ? rt.box(of.buf[of.key]).buf : of.buf;
+      const eblk = of.key === undefined ? rt._blocks.get(of.buf) : undefined;
+      const { lin, size: lsz } = promoteToLinear(
+        ebuf, false, of.size, of.kind, of.leaves, Math.max(align, of.leaves !== undefined ? 8 : 1), eblk,
+      );
+      if (of.key !== undefined) bindContainer(of.buf, of.key, of.buf[of.key]);
+      chosen.linear = (lin + (of.key === undefined ? of.at : 0)) >>> 0;
+      recordLinAlias(chosen.linear, chosen.size ?? lsz, range.base + chosen.at, range);
+      syncSubBufs(range);
+    }
+    return (chosen.linear + (at - chosen.at)) >>> 0;
+  };
+
+  const freePromotedRange = (range) => {
+    if (range === undefined) return;
+    const seen = new Set();
+    const drop = (lin) => {
+      if (lin === undefined || seen.has(lin)) return;
+      seen.add(lin);
+      if (rt.lin_is_live(lin)) rt.lin_dealloc(lin, 1, 1);
+    };
+    drop(range.linear);
+    if (range.subBufs !== undefined) for (const sub of range.subBufs) drop(sub.linear);
+    if (range.others !== undefined) for (const ent of range.others) drop(ent.linear);
+  };
+
   rt._addr_views = {
     leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
-    leafCovers, bindContainer, promoteToLinear,
+    leafCovers, covers, bindContainer, promoteToLinear, arrayFieldStride,
+    recordLinAlias, clearLinAliases, canonicalAddr, hasLinAlias, dropLinAliases,
+    syncSubBufs, promoteOthers, freePromotedRange,
   };
 })();
