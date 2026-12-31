@@ -557,24 +557,30 @@ fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[
 }
 
 fn strip_pin_fl_in_js(js: &str) -> Option<String> {
-    if !js.contains("__rt._pin(") && !js.contains("fl:") {
+    if !js.contains("__rt._pin") && !js.contains("fl:") {
         return None;
     }
     let bytes = js.as_bytes();
     let mut removals: Vec<(usize, usize)> = Vec::new();
     crate::minify::for_each_ident_kind(js, |at, ident, kind| {
         let rest = at + ident.len();
-        if kind == crate::minify::IdentKind::Code
-            && ident == "__rt"
-            && bytes[rest..].starts_with(b"._pin(")
-        {
-            let open = rest + 5;
-            if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
-                && let Some(comma) = fourth_top_level_comma(&js[open + 1..close])
-            {
-                removals.push((open + 1 + comma, close));
+        if kind == crate::minify::IdentKind::Code && ident == "__rt" {
+            let spec = if bytes[rest..].starts_with(b"._pin(") {
+                Some((5, 4))
+            } else if bytes[rest..].starts_with(b"._pin_made(") {
+                Some((10, 5))
+            } else {
+                None
+            };
+            if let Some((open_off, arg_commas)) = spec {
+                let open = rest + open_off;
+                if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
+                    && let Some(comma) = nth_top_level_comma(&js[open + 1..close], arg_commas)
+                {
+                    removals.push((open + 1 + comma, close));
+                }
+                return;
             }
-            return;
         }
         if kind == crate::minify::IdentKind::Property && ident == "fl" {
             let mut comma = at;
@@ -613,7 +619,7 @@ fn strip_pin_fl_in_js(js: &str) -> Option<String> {
     Some(out)
 }
 
-fn fourth_top_level_comma(s: &str) -> Option<usize> {
+fn nth_top_level_comma(s: &str, target: usize) -> Option<usize> {
     let b = s.as_bytes();
     let (mut i, mut depth, mut commas) = (0usize, 0usize, 0usize);
     while i < b.len() {
@@ -629,7 +635,7 @@ fn fourth_top_level_comma(s: &str) -> Option<usize> {
             b')' | b']' | b'}' => { depth = depth.saturating_sub(1); i += 1; }
             b',' if depth == 0 => {
                 commas += 1;
-                if commas == 4 { return Some(i); }
+                if commas == target { return Some(i); }
                 i += 1;
             }
             _ => i += 1,

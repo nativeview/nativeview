@@ -365,7 +365,8 @@ globalThis.__rt._put = (buf, off, value) => {
   value = globalThis.__rt._own(value);
   const old = buf[off];
   if (
-    (globalThis.__rt._boxed.has(buf) || globalThis.__rt._struct_views.has(old) || globalThis.__rt._bound_containers.has(old)) &&
+    (globalThis.__rt._boxed.has(buf) || globalThis.__rt._struct_views.has(old)
+      || globalThis.__rt._bound_containers.has(old) || globalThis.__rt._has_bound_descendant.has(old)) &&
     old !== null && typeof old === "object" && value !== null && typeof value === "object"
   ) {
     globalThis.__rt.overwrite(old, value);
@@ -559,6 +560,21 @@ globalThis.__rt.window = (p, width, kind) => {
 
 globalThis.__rt.chunk_slice = (p, len, width, size, kind) => {
   const rt = globalThis.__rt;
+  if (width === 0) {
+    const isDang = (typeof p === "number" && p > 0 && p < 4096) || rt._dangling_of.has(p?.buf);
+    if (isDang) {
+      const align = typeof p === "number" ? p : rt._dangling_of.get(p.buf);
+      const view = rt._known(rt._dangling(align).buf, "zst-chunks:0", () => {
+        const v = rt._indexed(() => 0, () => [], () => {}, []);
+        rt._dangling_of.set(v, align);
+        return v;
+      });
+      return { buf: view, off: 0, len };
+    }
+    const target = [];
+    target._origin = p;
+    return { buf: rt._indexed(() => 0, () => [], () => {}, target), off: 0, len };
+  }
   if (rt._isBuf(p)) p = rt.box(p);
   if (typeof p === "number" && p > 0 && p < 4096 && len === 0) p = rt._dangling(p);
   else if (typeof p === "number" || kind !== undefined) p = rt.lin_slot(p, kind ?? "u8");

@@ -113,6 +113,7 @@ const IMMUTABLE_RT_HELPERS: &[&str] = &[
     "addr",
     "lin_from_addr",
     "_pin",
+    "_pin_made",
     "_pin_slot",
     "unscale",
     "scale",

@@ -396,7 +396,10 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     const newLen = es > 0 ? new_size / es : new_size;
     const nextBuf = new Array(newLen);
     const keep = Math.min(buf.length, newLen);
-    for (let i = 0; i < keep; i++) nextBuf[i] = globalThis.__rt._own(buf[i]);
+    for (let i = 0; i < keep; i++) {
+      const v = (nextBuf[i] = globalThis.__rt._own(buf[i]));
+      if (v !== null && typeof v === "object") globalThis.__rt._boxes.set(v, { buf: nextBuf, off: i });
+    }
     globalThis.__rt._free_promoted?.(buf);
     globalThis.__rt._retire(buf);
     globalThis.__rt._blocks.set(nextBuf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });

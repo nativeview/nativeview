@@ -39,8 +39,22 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
   }
   if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
     rt._homes.set(val, fo === undefined ? { buf, off, es: fs, fs, fl } : { buf, off, fo, fs, fl });
+    let anc = buf;
+    for (let d = 0; d < 16 && anc !== null && typeof anc === "object"; d++) {
+      rt._has_pinned_descendant.add(anc);
+      const ah = rt._homes.get(anc);
+      if (ah === undefined || ah.buf?.[ah.off] !== anc) break;
+      anc = ah.buf;
+    }
   }
   return val;
+};
+globalThis.__rt._pin_made = (buf, off, n, fo, fs, fl) => {
+  if (buf !== null && typeof buf === "object" && buf[off] === undefined) {
+    globalThis.__rt._heap_block(buf);
+    globalThis.__rt._put(buf, off, n === undefined ? {} : new Array(n));
+  }
+  return globalThis.__rt._pin(buf, off, fo, fs, fl);
 };
 globalThis.__rt._pin_slot = (p, fs, fl) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
@@ -209,6 +223,14 @@ const fieldPlace = (p) => {
         at += pl.at;
         p = { buf: pl.buf, off: pl.key, fo: pl.fo };
         continue;
+      }
+      if (pl.key === undefined) {
+        const bufHome = validHome(pl.buf);
+        if (bufHome !== undefined) {
+          at += pl.at;
+          p = bufHome;
+          continue;
+        }
       }
       return { buf: pl.buf, key: pl.key, at: pl.at + at };
     }

@@ -175,9 +175,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
         self.slot_of(walk.place, walk.ty, walk.field_offset, true)
     }
 
-    /// Wraps a projected indirect aggregate field (`base.name` / `base[i]`) in `__rt._pin` with
-    /// the enclosing container's size and leaves (`fs`/`fl`) so multi-level `container_of` and
-    /// ref-derived interior pointer exposure share the root allocation layout.
+    /// Wraps a projected indirect aggregate field (`base.name` / `base[i]`) in `__rt._pin` (or
+    /// `__rt._pin_made` behind `*mut T` when further projections follow) with the enclosing
+    /// container's size and leaves (`fs`/`fl`) so multi-level `container_of` and ref/raw-derived
+    /// interior pointer exposure share the root allocation layout.
     pub(super) fn pin_field_expr(
         &self,
         base: Expr,
@@ -188,7 +189,6 @@ impl<'tcx> FnCx<'_, 'tcx> {
         may_be_unwritten: bool,
     ) -> Expr {
         let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
-            && !may_be_unwritten
             && is_pinnable_aggregate(self.tcx, field_ty)
             && field_ty.is_sized(self.tcx, crate::value::typing_env());
         if should_pin
@@ -200,20 +200,25 @@ impl<'tcx> FnCx<'_, 'tcx> {
                 FieldKey::Index(i) => jsast::num(i as f64),
                 FieldKey::Transparent => jsast::undefined(),
             };
-            let mut args =
-                vec![base, key_expr, jsast::num(o as f64), jsast::num(parent_sz as f64)];
+            let made = (may_be_unwritten && has_more).then(|| self.made_count(field_ty)).flatten();
+            let mut args = vec![base, key_expr];
+            if let Some(count) = made {
+                args.push(count.map_or_else(jsast::undefined, |c| jsast::num(c as f64)));
+            }
+            args.push(jsast::num(o as f64));
+            args.push(jsast::num(parent_sz as f64));
             if include_fl
                 && !is_rc_inner(self.tcx, parent_ty)
                 && let (_, Some(fl)) = self.cgu.address_layout(parent_ty)
             {
                 args.push(fl);
             }
-            return jsast::rt_call("_pin", args);
+            return jsast::rt_call(if made.is_some() { "_pin_made" } else { "_pin" }, args);
         }
         crate::value::field_expr(base, key)
     }
 
-    /// Wraps an indexed indirect aggregate element (`buf[key]`) in `__rt._pin` during ref/raw-ptr walks.
+    /// Wraps an indexed indirect aggregate element (`buf[key]`) in `__rt._pin` / `__rt._pin_made`.
     pub(super) fn maybe_pin_elem(
         &self,
         indexed: Expr,
@@ -223,20 +228,25 @@ impl<'tcx> FnCx<'_, 'tcx> {
         may_be_unwritten: bool,
     ) -> Expr {
         let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
-            && !may_be_unwritten
             && is_pinnable_aggregate(self.tcx, elem)
             && elem.is_sized(self.tcx, crate::value::typing_env());
         if should_pin
             && let Some(elem_sz) = ptr::size_of(self.tcx, elem)
             && let Expr::Index(buf, key) = indexed
         {
-            let mut args = vec![*buf, *key, jsast::undefined(), jsast::num(elem_sz as f64)];
+            let made = (may_be_unwritten && has_more).then(|| self.made_count(elem)).flatten();
+            let mut args = vec![*buf, *key];
+            if let Some(count) = made {
+                args.push(count.map_or_else(jsast::undefined, |c| jsast::num(c as f64)));
+            }
+            args.push(jsast::undefined());
+            args.push(jsast::num(elem_sz as f64));
             if !is_rc_inner(self.tcx, elem)
                 && let (_, Some(fl)) = self.cgu.address_layout(elem)
             {
                 args.push(fl);
             }
-            return jsast::rt_call("_pin", args);
+            return jsast::rt_call(if made.is_some() { "_pin_made" } else { "_pin" }, args);
         }
         indexed
     }

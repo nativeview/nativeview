@@ -195,4 +195,102 @@ fn pass7_through_pass12_address_provenance_pinning_zst_and_move_detachment() {
     );
     let js_off = lower(&func(ptr_a16, &[("p", ptr_a16), ("n", u32_ty)], &[], vec![off_stmt]), &t, &bs_zst);
     assert!(!js_off.contains("+n"), "linear ZST offset must use stride 0: {js_off}");
+
+    // Pass 14 P1-4: raw-pointer deref field projections pin both the outer `*mut` slot via
+    // `__rt.made(..., fs)` and interior struct/enum fields via `__rt._pin` / `__rt._pin_made`.
+    let pay_enum = t.add(16, true, TypeKind::Enum {
+        js_repr: crate::ir::types::EnumJsRepr::Tag { fieldless: false },
+        discr: crate::ir::testing::ISIZE,
+        byte_layout: crate::ir::types::EnumByteLayout::Direct {
+            tag_offset: 0,
+            tag_size: 4,
+            tag_signed: false,
+        },
+        variants: crate::ir::testing::variants(&[("One", &[("_0", u32_ty, 8)]), ("Two", &[])]),
+    });
+    let wrap_enum = t.record(24, &[("a", u32_ty, 0), ("e", pay_enum, 8)]);
+    let ptr_mut_wrap = t.ptr(wrap_enum, true);
+    let ref_enum_payload = assign(
+        at(0, &[]),
+        IrRvalue::Ref {
+            is_mut: true,
+            place: at(1, &[
+                IrPlaceElem::Deref,
+                IrPlaceElem::Field { index: 1, ty: pay_enum },
+                IrPlaceElem::Downcast { variant: 0 },
+                IrPlaceElem::Field { index: 0, ty: u32_ty },
+            ]),
+        },
+    );
+    let js_raw_enum = lower(
+        &func(ptr_u32, &[("p", ptr_mut_wrap)], &[], vec![ref_enum_payload]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert_has(&js_raw_enum, &["__rt.made(p,void 0,24)", "__rt._pin(__rt.made(p,void 0,24),\"e\",8,24,leaves$"]);
+
+    let ptr_mut_nest = t.ptr(nest, true);
+    let ref_nested_raw = assign(
+        at(0, &[]),
+        IrRvalue::RawPtr {
+            is_mut: true,
+            place: at(1, &[
+                IrPlaceElem::Deref,
+                IrPlaceElem::Field { index: 0, ty: pair },
+                IrPlaceElem::Field { index: 1, ty: u32_ty },
+            ]),
+        },
+    );
+    let js_raw_nest = lower(
+        &func(ptr_u32, &[("p", ptr_mut_nest)], &[], vec![ref_nested_raw]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert_has(&js_raw_nest, &["__rt._pin_made(__rt.made(p,void 0,12),\"inner\",void 0,0,12,leaves$"]);
+
+    // `MaybeUninit<Pair>` has `is_indirect_js: false` (references to it are `{buf,off}` slots so
+    // uninitialized elements can be written via `MaybeUninit::write`). Neither `&raw mut slots[i].value`
+    // nor `&mut (*raw_slots)[i]` may wrap the slot read in `__rt.box(__rt._pin(...))`.
+    let mu_pair = TypeId(210);
+    t.table.insert(mu_pair, TypeInfo {
+        size: 8, align: 4, is_sized: true, is_zst: false, is_indirect_js: false,
+        kind: TypeKind::Union {
+            fields: vec![FieldLayout { name: "value".into(), ty: pair, offset: 0 }],
+            transparent_field: Some(0),
+        },
+    });
+    let mu_slice = t.slice(mu_pair);
+    let raw_mu_slice = t.ptr(mu_slice, true);
+    let ref_mu_elem = assign(
+        at(0, &[]),
+        IrRvalue::Ref {
+            is_mut: true,
+            place: at(1, &[IrPlaceElem::Deref, IrPlaceElem::Index { local: 2 }]),
+        },
+    );
+    let js_mu_ref = lower(
+        &func(ptr_pair, &[("slots", raw_mu_slice), ("i", u32_ty)], &[], vec![ref_mu_elem]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert!(!js_mu_ref.contains("__rt.box("), "&mut (*slots)[i] on MaybeUninit must stay {{buf,off}}:\n{js_mu_ref}");
+    assert!(!js_mu_ref.contains("__rt._pin("), "&mut (*slots)[i] on MaybeUninit must not pin:\n{js_mu_ref}");
+    let raw_mu_slot = assign(
+        at(0, &[]),
+        IrRvalue::RawPtr {
+            is_mut: true,
+            place: at(1, &[
+                IrPlaceElem::Deref,
+                IrPlaceElem::Index { local: 2 },
+                IrPlaceElem::Field { index: 0, ty: pair },
+            ]),
+        },
+    );
+    let js_mu_slot = lower(
+        &func(ptr_pair, &[("slots", raw_mu_slice), ("i", u32_ty)], &[], vec![raw_mu_slot]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert!(!js_mu_slot.contains("__rt.box("), "MaybeUninit slot must stay {{buf,off}}:\n{js_mu_slot}");
+    assert!(!js_mu_slot.contains("__rt._pin("), "MaybeUninit slot must not pin leaf:\n{js_mu_slot}");
 }

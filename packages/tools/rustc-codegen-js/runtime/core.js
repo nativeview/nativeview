@@ -112,9 +112,12 @@ globalThis.__rt.overwrite = (target, value) => {
   if (globalThis.__rt._struct_views.has(target) || globalThis.__rt._bound_containers.has(target)) {
     if (Array.isArray(target)) {
       for (let i = 0; i < target.length && i < value.length; i++) target[i] = value[i];
+      globalThis.__rt._on_enum_switch?.(target);
       return target;
     }
-    return Object.assign(target, value);
+    const out = Object.assign(target, value);
+    globalThis.__rt._on_enum_switch?.(target);
+    return out;
   }
   if (Array.isArray(target)) {
     if (target.length !== value?.length) target.length = 0;
@@ -124,13 +127,15 @@ globalThis.__rt.overwrite = (target, value) => {
   } else {
     for (const key of Object.keys(target)) if (value?.[key] === undefined) delete target[key];
   }
-  return Object.assign(target, value);
+  const out = Object.assign(target, value);
+  globalThis.__rt._on_enum_switch?.(target);
+  return out;
 };
 
-// made(p, n): the aggregate that `p` points to, for somebody who is about to write a part of it. Nothing
-// is there as long as nothing was written (`MaybeUninit`, fresh memory), and then it is made here: an
-// object, or an array of `n`.
-globalThis.__rt.made = (p, n) => {
+// made(p, n, fs): the aggregate that `p` points to, for somebody who is about to write a part of it.
+// Nothing is there as long as nothing was written (`MaybeUninit`, fresh memory), and then it is made
+// here: an object, or an array of `n`. When `fs` is provided, also pins the element into `_homes`.
+globalThis.__rt.made = (p, n, fs) => {
   const rt = globalThis.__rt;
   const fresh = () => (n === undefined ? {} : new Array(n));
   if (typeof p === "number") {
@@ -143,7 +148,7 @@ globalThis.__rt.made = (p, n) => {
     rt._heap_block(buf);
     rt._put(buf, off, fresh());
   }
-  return buf[off];
+  return fs !== undefined ? rt._pin(buf, off, p.fo, fs) : buf[off];
 };
 
 // _indexed(length, get, set, target): what looks like an array of `length()` elements that `get(i)` reads
@@ -189,16 +194,19 @@ globalThis.__rt._known = (buf, name, make) => {
 globalThis.__rt._struct_views = new WeakSet();
 globalThis.__rt._bound_containers = new WeakSet();
 globalThis.__rt._has_bound_descendant = new WeakSet();
+globalThis.__rt._has_pinned_descendant = new WeakSet();
 
 // _own(v): a value that is about to leave its place. One that is shown there as another struct,
-// backed by linear memory (`_bound_containers`), or encloses one (`_has_bound_descendant`) is
-// copied into a plain independent object.
+// backed by linear memory (`_bound_containers`), exposed/pinned (`_addrs`/`_boxes`/`_homes`), or
+// encloses one is copied into a plain independent object.
 globalThis.__rt._own = (v) => {
   const rt = globalThis.__rt;
-  if (v === null || typeof v !== "object" || ArrayBuffer.isView(v)) return v;
+  if (v === null || typeof v !== "object" || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set) return v;
+  if ("buf" in v && "off" in v) return v;
   if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
-  const exposed = rt._addrs?.has(rt._boxes.get(v)?.buf) || rt._homes?.has(v);
-  if (!exposed && !rt._struct_views.has(v) && !rt._bound_containers.has(v) && !rt._has_bound_descendant.has(v)) return v;
+  const exposed = rt._addrs?.has(v) || rt._addrs?.has(rt._boxes.get(v)?.buf) || rt._homes?.has(v);
+  if (!exposed && !rt._struct_views.has(v) && !rt._bound_containers.has(v)
+      && !rt._has_bound_descendant.has(v) && !rt._has_pinned_descendant.has(v)) return v;
   if (Array.isArray(v)) return Array.from(v, (x) => rt._own(x));
   const own = {};
   for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
@@ -340,9 +348,10 @@ globalThis.__rt._own = (v) => {
 // Shallow-copies a JS aggregate read by value through a reference so a
 // subsequent `__rt.overwrite` on the referent does not clobber the read value.
 globalThis.__rt.shallow_copy = (v) => {
+  const rt = globalThis.__rt;
   if (v !== null && typeof v === "object"
-      && (globalThis.__rt._bound_containers.has(v) || globalThis.__rt._has_bound_descendant.has(v))) {
-    return globalThis.__rt._own(v);
+      && (rt._bound_containers.has(v) || rt._has_bound_descendant.has(v) || rt._has_pinned_descendant.has(v))) {
+    return rt._own(v);
   }
   if (Array.isArray(v) || ArrayBuffer.isView(v)) return v.slice();
   if (v !== null && typeof v === "object") return Object.assign({}, v);

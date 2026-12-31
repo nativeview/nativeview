@@ -35,7 +35,10 @@ globalThis.__rt.scale = (p, size, kind, to, leaves) => {
   const rt = globalThis.__rt;
   if (p === null || p === undefined) return 0;
   if (typeof p === "number" || rt.lin_addr(p) >= 0) return rt.lin_slot(p, to ?? "u8");
-  if (rt._strided_of.get(p.buf)?.unit === 1) return rt._underlying(p);
+  const strided = rt._strided_of.get(p.buf);
+  if (strided?.unit === 1 && (strided.kind === undefined || rt._same_kind(strided.kind, to ?? "u8"))) {
+    return rt._underlying(p);
+  }
   const isOwned = typeof p.off !== "string" && !rt._boxed.has(p.buf);
   if (kind === undefined && leaves === undefined) leaves = rt._blocks.get(p.buf)?.leaves;
   if (size === 1 && !isOwned && leaves?.[0][2] === (to ?? "u8")) return rt.field(p, leaves[0][1]);
@@ -550,9 +553,9 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     return { buf: bytes, off: 0, len };
   };
 
-  // wrap(p, path, mk): pointer to a scalar as pointer to a single-field struct wrapping it.
+  // wrap(p, path, mk, elemKind): pointer to a scalar as pointer to a single-field struct wrapping it.
   // Multi-element array/buffer pointers get a cached `_indexed` view so `.add(i)` works coherently.
-  rt.wrap = (p, path, mk) => {
+  rt.wrap = (p, path, mk, elemKind) => {
     if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
     if (mk !== undefined) {
       const block = rt._heap_block(p.buf);
@@ -616,8 +619,13 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
         },
       );
       const isV = isView(p);
-      const base = isV ? place(p) : { buf: p.buf, key: undefined, size: p.es ?? 1, at: p.off * (p.es ?? 1) };
-      const step = isV ? (storage(p)?.step ?? base.size) : (p.es ?? 1);
+      const blk = rt._blocks.get(p.buf);
+      const elemSz = (typeof elemKind === "number" ? elemKind : elemKind !== undefined ? rt.elem_codec(elemKind).size : undefined)
+        ?? p.es ?? (blk && !blk.fresh && blk.es > 0 ? blk.es : undefined)
+        ?? p.buf?.BYTES_PER_ELEMENT ?? rt._strided_of.get(p.buf)?.unit ?? rt._unit_of?.(p.buf) ?? 1;
+      const elemK = (typeof elemKind === "string" || Array.isArray(elemKind) ? elemKind : undefined) ?? p.k ?? blk?.kind;
+      const base = isV ? place(p) : { buf: p.buf, key: undefined, kind: elemK, size: elemSz, at: p.off * elemSz };
+      const step = isV ? (storage(p)?.step ?? base.size) : elemSz;
       rt._strided_of.set(view, {
         buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
         kind: base.kind, unit: base.size, base: base.at - p.off * step, step, leaves: base.leaves,

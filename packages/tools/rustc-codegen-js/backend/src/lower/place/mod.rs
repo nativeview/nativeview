@@ -92,22 +92,40 @@ fn is_raw_mut(cx: &LowerCx<'_>, ty: TypeId) -> bool {
     matches!(cx.types.get(ty).map(|i| &i.kind), Some(TypeKind::Ptr { is_raw: true, is_mut: true, .. }))
 }
 
+/// Whether `ty` is a non-enum aggregate that `__rt.made` can lazily create.
+fn made_count(cx: &LowerCx<'_>, ty: TypeId) -> Option<Option<f64>> {
+    match &cx.types.get(super::cast::peel_transparent(cx.types, ty))?.kind {
+        TypeKind::Struct { .. } | TypeKind::Union { .. } => Some(None),
+        TypeKind::Tuple { fields } => Some(Some(fields.len() as f64)),
+        TypeKind::Array { len, .. } => Some(Some(*len as f64)),
+        _ => None,
+    }
+}
+
 /// The aggregate of type `ty` that `pointer` leads to, made if it is not there yet (`__rt.made`).
-fn made(cx: &LowerCx<'_>, pointer: Expr, ty: TypeId) -> Option<Expr> {
-    let count = match &cx.types.get(super::cast::peel_transparent(cx.types, ty))?.kind {
-        TypeKind::Struct { .. } | TypeKind::Union { .. } => None,
-        TypeKind::Tuple { fields } => Some(fields.len() as f64),
-        TypeKind::Array { len, .. } => Some(*len as f64),
-        _ => return None,
-    };
-    let args = [pointer].into_iter().chain(count.map(jsast::num)).collect();
+fn made(cx: &LowerCx<'_>, pointer: Expr, ty: TypeId, pin: Option<bool>) -> Option<Expr> {
+    let count = made_count(cx, ty)?;
+    let mut args = vec![pointer];
+    let want_fs = pin.is_some() && !cx.is_zst(ty) && !is_rc_inner_ir(cx, ty);
+    if want_fs {
+        args.push(count.map_or_else(jsast::undefined, jsast::num));
+        args.push(jsast::num(f64::from(cx.type_size(ty))));
+    } else {
+        args.extend(count.map(jsast::num));
+    }
     Some(jsast::rt_call("made", args))
 }
 
 /// The value of an assignable `place`, a `ty` of which a part is about to be named.
-fn container(cx: &LowerCx<'_>, place: Expr, ty: TypeId, may_be_unwritten: bool) -> Expr {
+fn container(
+    cx: &LowerCx<'_>,
+    place: Expr,
+    ty: TypeId,
+    may_be_unwritten: bool,
+    pin: Option<bool>,
+) -> Expr {
     let pointer = crate::ptr::to_place(&place).filter(|_| may_be_unwritten);
-    pointer.and_then(|pointer| made(cx, pointer, ty)).unwrap_or(place)
+    pointer.and_then(|pointer| made(cx, pointer, ty, pin)).unwrap_or(place)
 }
 
 pub(in crate::lower) fn resolve_place(
@@ -136,7 +154,10 @@ fn resolve_addr_target(
     walk(cx, place, true, Some(is_raw))
 }
 
-fn is_pinnable_ir(cx: &LowerCx<'_>, ty: TypeId) -> bool {
+fn is_pinnable_ir(cx: &LowerCx<'_>, ty: TypeId, has_more: bool) -> bool {
+    if !has_more && !cx.types.get(ty).is_some_and(|i| i.is_indirect_js) {
+        return false;
+    }
     let ty = super::cast::peel_transparent(cx.types, ty);
     cx.types.get(ty).is_some_and(|i| {
         i.is_indirect_js
@@ -164,9 +185,8 @@ fn pin_field(
     has_more: bool,
     may_be_unwritten: bool,
 ) -> Expr {
-    let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
-        && !may_be_unwritten
-        && is_pinnable_ir(cx, field_ty);
+    let should_pin =
+        pin.is_some_and(|is_raw| has_more || !is_raw) && is_pinnable_ir(cx, field_ty, has_more);
     if !should_pin {
         return access;
     }
@@ -175,15 +195,20 @@ fn pin_field(
         Expr::Index(b, k) => (*b, *k),
         other => return other,
     };
-    let mut args =
-        vec![base, key, jsast::num(f64::from(off)), jsast::num(f64::from(cx.type_size(parent_ty)))];
+    let made = (may_be_unwritten && has_more).then(|| made_count(cx, field_ty)).flatten();
+    let mut args = vec![base, key];
+    if let Some(count) = made {
+        args.push(count.map_or_else(jsast::undefined, jsast::num));
+    }
+    args.push(jsast::num(f64::from(off)));
+    args.push(jsast::num(f64::from(cx.type_size(parent_ty))));
     if include_fl
         && !is_rc_inner_ir(cx, parent_ty)
         && let (_, Some(fl)) = cx.address_layout(parent_ty)
     {
         args.push(fl);
     }
-    jsast::rt_call("_pin", args)
+    jsast::rt_call(if made.is_some() { "_pin_made" } else { "_pin" }, args)
 }
 
 fn pin_indexed(
@@ -195,22 +220,45 @@ fn pin_indexed(
     may_be_unwritten: bool,
 ) -> Expr {
     let should_pin = pin.is_some_and(|is_raw| has_more || !is_raw)
-        && !may_be_unwritten
         && !cx.is_zst(elem_ty)
-        && is_pinnable_ir(cx, elem_ty);
-    if should_pin
-        && let Expr::Index(buf, key) = indexed
-    {
-        let mut args =
-            vec![*buf, *key, jsast::undefined(), jsast::num(f64::from(cx.type_size(elem_ty)))];
+        && is_pinnable_ir(cx, elem_ty, has_more);
+    if should_pin && let Expr::Index(buf, key) = indexed {
+        let made = (may_be_unwritten && has_more).then(|| made_count(cx, elem_ty)).flatten();
+        let mut args = vec![*buf, *key];
+        if let Some(count) = made {
+            args.push(count.map_or_else(jsast::undefined, jsast::num));
+        }
+        args.push(jsast::undefined());
+        args.push(jsast::num(f64::from(cx.type_size(elem_ty))));
         if !is_rc_inner_ir(cx, elem_ty)
             && let (_, Some(fl)) = cx.address_layout(elem_ty)
         {
             args.push(fl);
         }
-        return jsast::rt_call("_pin", args);
+        return jsast::rt_call(if made.is_some() { "_pin_made" } else { "_pin" }, args);
     }
     indexed
+}
+
+/// Whether `rest` contains any real JS projection beyond transparent wrappers, downcasts, or casts.
+fn has_real_more(cx: &LowerCx<'_>, mut ty: TypeId, rest: &[IrPlaceElem]) -> bool {
+    for elem in rest {
+        match elem {
+            IrPlaceElem::Field { ty: field_ty, .. } => {
+                if !is_transparent(cx.types, ty) {
+                    return true;
+                }
+                ty = *field_ty;
+            }
+            IrPlaceElem::Downcast { .. } => {}
+            IrPlaceElem::OpaqueCast { ty: t } => ty = *t,
+            IrPlaceElem::Deref
+            | IrPlaceElem::Index { .. }
+            | IrPlaceElem::ConstantIndex { .. }
+            | IrPlaceElem::Subslice { .. } => return true,
+        }
+    }
+    false
 }
 
 fn walk(
@@ -238,7 +286,7 @@ fn walk(
     let mut last_field: Option<(u32, TypeId)> = None;
 
     for (step, elem) in place.projections.iter().enumerate() {
-        let has_more = step + 1 < place.projections.len();
+        let rest = &place.projections[step + 1..];
         match elem {
             IrPlaceElem::Deref => {
                 let (ptr_expr, ptr_ty) = match current {
@@ -373,13 +421,11 @@ fn walk(
                             ResolvedPlace::DualSlotPtr { ptr, ty: *field_ty }
                         } else {
                             let base = may_be_unwritten
-                                .then(|| made(cx, ptr.clone(), ty))
+                                .then(|| made(cx, ptr.clone(), ty, pin))
                                 .flatten()
                                 .unwrap_or_else(|| match pin {
-                                    Some(_) if !may_be_unwritten => {
-                                        dual_slot_pin_read(cx, ptr, ty)
-                                    }
-                                    _ => dual_slot_read(cx, ptr, ty),
+                                    Some(_) => dual_slot_pin_read(cx, ptr, ty),
+                                    None => dual_slot_read(cx, ptr, ty),
                                 });
                             let off = field_offset(cx.types, ty, variant, idx);
                             let access = field_js_access(cx.types, ty, variant, idx, base);
@@ -392,7 +438,7 @@ fn walk(
                                 (ty, *field_ty, off),
                                 pin,
                                 variant.is_none(),
-                                has_more,
+                                has_real_more(cx, *field_ty, rest),
                                 may_be_unwritten,
                             );
                             if is_linear_aggregate(cx.types, cx.byte_set, *field_ty) {
@@ -407,7 +453,7 @@ fn walk(
                             next_field = last_field;
                             expr
                         } else {
-                            let expr = container(cx, expr, ty, may_be_unwritten);
+                            let expr = container(cx, expr, ty, may_be_unwritten, pin);
                             let off = field_offset(cx.types, ty, variant, idx);
                             let access = field_js_access(cx.types, ty, variant, idx, expr);
                             if matches!(access, Expr::Member(..) | Expr::Index(..)) {
@@ -419,7 +465,7 @@ fn walk(
                                 (ty, *field_ty, off),
                                 pin,
                                 variant.is_none(),
-                                has_more,
+                                has_real_more(cx, *field_ty, rest),
                                 may_be_unwritten,
                             )
                         };
@@ -456,7 +502,7 @@ fn walk(
                         } else {
                             let indexed =
                                 index_js_seq(cx, &mut pre, dual_slot_read(cx, ptr, ty), ty, idx_expr, false);
-                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_real_more(cx, elem_ty, rest), may_be_unwritten);
                             ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
@@ -465,9 +511,9 @@ fn walk(
                         if cx.is_zst(elem_ty) {
                             ResolvedPlace::JsVar { expr: jsast::undefined(), ty: elem_ty }
                         } else {
-                            let expr = container(cx, expr, ty, may_be_unwritten);
+                            let expr = container(cx, expr, ty, may_be_unwritten, pin);
                             let indexed = index_js_seq(cx, &mut pre, expr, ty, idx_expr, false);
-                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_real_more(cx, elem_ty, rest), may_be_unwritten);
                             ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
@@ -506,7 +552,7 @@ fn walk(
                                 jsast::num(*offset as f64),
                                 *from_end,
                             );
-                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_real_more(cx, elem_ty, rest), may_be_unwritten);
                             ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }
@@ -515,7 +561,7 @@ fn walk(
                         if cx.is_zst(elem_ty) {
                             ResolvedPlace::JsVar { expr: jsast::undefined(), ty: elem_ty }
                         } else {
-                            let expr = container(cx, expr, ty, may_be_unwritten);
+                            let expr = container(cx, expr, ty, may_be_unwritten, pin);
                             let indexed = index_js_seq(
                                 cx,
                                 &mut pre,
@@ -524,7 +570,7 @@ fn walk(
                                 jsast::num(*offset as f64),
                                 *from_end,
                             );
-                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_more, may_be_unwritten);
+                            let expr = pin_indexed(cx, indexed, elem_ty, pin, has_real_more(cx, elem_ty, rest), may_be_unwritten);
                             ResolvedPlace::JsVar { expr, ty: elem_ty }
                         }
                     }

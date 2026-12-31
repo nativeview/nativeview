@@ -40,7 +40,7 @@ enum How {
     /// To the bytes of a struct of `size`, each of which is read as a `to`. This is also how one is freed.
     Bytes { size: u32, to: Expr, leaves: Expr },
     /// To a struct made up around the scalar that it consists of, which is at the end of this path.
-    Around { path: Vec<Expr>, size: u32 },
+    Around { path: Vec<Expr>, size: u32, kind: Expr },
     /// To the object that `__rt.restruct` shows by this.
     View(Expr),
 }
@@ -98,9 +98,17 @@ impl Reprojected {
                 let to = if to == jsast::string("u8") { jsast::undefined() } else { to };
                 rt("scale", vec![value, jsast::num(size), jsast::undefined(), to, leaves])
             }
-            How::Around { path, size } => {
+            How::Around { path, size, kind } => {
                 let mut args = vec![read_as(value, self.recast), jsast::array(path)];
-                args.extend((size == 1).then(zero));
+                if size == 1 {
+                    args.push(zero());
+                    if kind != jsast::string("u8") {
+                        args.push(kind);
+                    }
+                } else {
+                    args.push(jsast::undefined());
+                    args.push(kind);
+                }
                 rt("wrap", args)
             }
             How::View(view) => rt("restruct", vec![value, view]),
@@ -193,9 +201,10 @@ pub(crate) fn reproject(
         // A scalar is all that there is of a struct around it.
         let there = kinds(from)?;
         let sole = leaves::sole(types, to, kinds).filter(|leaf| leaf.size == from_size)?;
+        let target_kind = sole.kind.clone().unwrap_or_else(|| there.clone());
         let recast = sole.kind.filter(|kind| *kind != there);
         let recast = recast.map(|kind| [(there, from_size), (kind, sole.size)]);
-        let how = How::Around { path: sole.path, size: from_size };
+        let how = How::Around { path: sole.path, size: from_size, kind: target_kind };
         return Some(Reprojected { recast, ..how.into() });
     }
     if let Some(kind) = kind.clone().filter(|_| to_size == 1) {

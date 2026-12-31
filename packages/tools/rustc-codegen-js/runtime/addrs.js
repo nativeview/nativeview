@@ -17,10 +17,10 @@ globalThis.__rt._exposed = new Map();
     leafCovers, covers,
   } = rt._addr_views;
   const {
-    recordLinAlias, clearLinAliases, canonicalAddr, hasLinAlias, hasAnyAlias, dropLinAliases,
-    bindContainer, promoteToLinear, syncSubBufs, pruneStaleOthers, onEnumSwitch, promoteOthers,
-    freePromotedRange, hasPromotedLinear, hasExposedAddr, rangeMeta, rootCoversAt, preSettleLinear,
-    preSettleField, onSettleLinear,
+    recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
+    pruneStaleOthers, onEnumSwitch, linFromAddr,
+    recordOwnedLin, freePromotedBuf, hasPromotedBuf, hasExposedAddr, rangeMeta,
+    rootCoversAt, preSettleLinear, preSettleField, onSettleLinear,
   } = rt._addr_linear;
   const END = 0x80000000, SMALLEST = 256;
   const subUnits = new WeakMap();
@@ -121,14 +121,34 @@ globalThis.__rt._exposed = new Map();
     range.leaves = fl;
   };
 
+  const markExposed = (range, buf) => {
+    if (range === undefined || range.size === 0 || range.uses++ !== 0) return;
+    const live = buf ?? (range.buf instanceof WeakRef ? range.buf.deref() : range.buf);
+    if (live === undefined) { range.uses = 0; return; }
+    range.buf = live;
+    _exposed.set(range.base, range);
+    if (live._strShared === true) keepString(range);
+  };
+  const ensureRange = (buf, unit, leaves) => {
+    const range = _addrs.get(buf) ?? rangeFor(buf, unit);
+    if (range.buf === undefined) range.buf = typeof WeakRef === "function" ? new WeakRef(buf) : buf;
+    if (range.unit === undefined && unit > 0) { range.unit = unit; range.leaves = leaves; }
+    return range;
+  };
+
   const locate = (p, size, isExposed, depth = 0) => {
-    if (typeof p === "number") return canonicalAddr(p >>> 0);
+    if (typeof p === "number") {
+      const lin = p >>> 0;
+      if (isExposed) markExposed(aliasRangeOf(lin));
+      return canonicalAddr(lin);
+    }
     if (p === null || p === undefined) return 0;
     if (typeof p === "function") return rt.handle_of(p);
     if (typeof p === "string") p = rt.str_bytes(p);
     if (typeof p !== "object") return 0;
     const linear = rt.lin_addr(p);
     if (linear >= 0) {
+      if (isExposed) markExposed(aliasRangeOf(linear));
       if (Array.isArray(p.buf) && typeof p.off === "number" && p.off !== 0) {
         const baseLin = rt.lin_addr({ buf: p.buf, off: 0 });
         if (baseLin >= 4096) return (canonicalAddr(baseLin) + (linear - baseLin)) >>> 0;
@@ -209,11 +229,7 @@ globalThis.__rt._exposed = new Map();
     if (align !== undefined) return align + at;
     if (buf._origin !== undefined) return locate(buf._origin, 1, isExposed, depth + 1) + at;
     const range = _addrs.get(buf) ?? rangeFor(buf, unit);
-    if (isExposed && range.size > 0 && range.uses++ === 0) {
-      range.buf = buf;
-      _exposed.set(range.base, range);
-      if (buf._strShared === true) keepString(range);
-    }
+    if (isExposed) markExposed(range, buf);
     if (isExposed && p.fs !== undefined && p.fl !== undefined) {
       applyOwnerLayout(range, undefined, p.fs, p.fl);
     }
@@ -524,97 +540,25 @@ globalThis.__rt._exposed = new Map();
 
   // lin_from_addr(addr, align): recovers a ByteSet linear-memory address from an exposed address,
   // promoting an exposed object-model buffer, embedded sub-buffer, or aggregate into live linear memory.
-  rt.lin_from_addr = (addr, align = 1) => {
-    if (typeof addr !== "number") return rt.to_linear(addr, align);
-    const a = addr >>> 0;
-    if (a < _ADDR_BASE || a >= END) return a;
-    const range = rangeAt(a);
-    const buf = range?.buf instanceof WeakRef ? range.buf.deref() : range?.buf;
-    if (buf === undefined) return a;
-    const at = a - range.base;
-    const block = rt._blocks.get(buf);
-    const meta = rangeMeta(range, block);
-    const { unit, leaves: rleaves } = meta;
-    const rootCovers = rootCoversAt(meta, at);
-    if (rootCovers && range.linear !== undefined) return (range.linear + at) >>> 0;
-    if (rootCovers && block?.linear !== undefined) {
-      range.linear = block.linear;
-      const bsz = block.bytes ?? (Array.isArray(buf) ? buf.length * unit : unit);
-      recordLinAlias(block.linear, Math.max(1, bsz), range.base, range);
-      return (block.linear + at) >>> 0;
-    }
-    if (range.subBufs !== undefined) {
-      for (const sub of range.subBufs) {
-        if (at >= sub.start && at < sub.start + sub.bytes) {
-          const subAt = at - sub.start;
-          const { blk: sblk, unit: sunit, leaves: sleaves } = subLayout(sub, 1);
-          const existing = sub.linear ?? sblk?.linear;
-          if (existing !== undefined && covers(sleaves, sunit, subAt)) {
-            if (sub.linear === undefined) {
-              sub.linear = existing;
-              recordLinAlias(existing, Math.max(1, sblk?.bytes ?? sub.bytes), range.base + sub.start, range);
-            }
-            return (existing + subAt) >>> 0;
-          }
-        }
-      }
-    }
-    if (!rootCovers) {
-      const fromOthers = promoteOthers(range, at, align);
-      if (fromOthers !== undefined) return fromOthers;
-    }
-    if (!rootCovers && range.subBufs !== undefined) {
-      for (const sub of range.subBufs) {
-        if (at >= sub.start && at < sub.start + sub.bytes) {
-          const subAt = at - sub.start;
-          const { blk: sblk, unit: sunit, kind: skind, leaves: sleaves } = subLayout(sub, 1);
-          if (!covers(sleaves, sunit, subAt)) continue;
-          const { lin, size: lsz } = promoteToLinear(sub.buf, false, sunit, skind, sleaves, align, sblk);
-          sub.linear = lin;
-          const subHome = validHome(sub.buf);
-          if (subHome !== undefined) bindContainer(subHome.buf, subHome.off, sub.buf);
-          recordLinAlias(lin, lsz, range.base + sub.start, range);
-          return (lin + subAt) >>> 0;
-        }
-      }
-    }
-    const existingRoot = range.linear ?? block?.linear;
-    if (existingRoot !== undefined) {
-      if (range.linear === undefined) {
-        range.linear = existingRoot;
-        const bsz = block?.bytes ?? (Array.isArray(buf) ? buf.length * (unit ?? 1) : (unit ?? 1));
-        recordLinAlias(existingRoot, Math.max(1, bsz), range.base, range);
-      }
-      return (existingRoot + at) >>> 0;
-    }
-    const effUnit = unit ?? 1;
-    let rkind = range.unit !== undefined ? range.kind : block?.kind;
-    if (effUnit === 1 && rkind === undefined && rleaves === undefined) rkind = "u8";
-    const { lin, size: lsz } = promoteToLinear(
-      buf, range.whole, effUnit, rkind, rleaves, Math.max(align, rleaves !== undefined ? 8 : 1), block,
-    );
-    range.linear = lin;
-    recordLinAlias(lin, lsz, range.base, range);
-    syncSubBufs(range);
-    return (lin + at) >>> 0;
-  };
+  rt.lin_from_addr = (addr, align = 1) => linFromAddr(addr, align, rangeAt, END, subLayout, validHome);
 
   rt._has_lin_alias = hasLinAlias;
   rt._has_any_alias = hasAnyAlias;
   rt._has_exposed_addr = (buf) => hasExposedAddr(buf, validHome);
-  rt._pre_settle_linear = (buf, align, es) => preSettleLinear(buf, align, es, locate, rangeAt, END, validHome);
-  rt._pre_settle_field = (p, align, k) => preSettleField(p, align, k, locate, rangeAt, END, validHome);
+  rt._pre_settle_linear = (buf, align, es) => preSettleLinear(buf, align, es, locate, rangeAt, END, validHome, ensureRange);
+  rt._pre_settle_field = (p, align, k) => preSettleField(p, align, k, locate, rangeAt, END, validHome, ensureRange);
   rt._on_settle_linear = (buf, lin, bytes, es, k) => onSettleLinear(buf, lin, bytes, es, k, locate, rangeAt, END);
   rt._on_enum_switch = (target) => onEnumSwitch(target, validHome);
   rt._on_lin_free = (p, held) => dropLinAliases(p, held, vacate);
   rt._on_lin_realloc = (p, held, dst, n) => { if (dst !== p || n !== held) dropLinAliases(p, held, vacate); };
+  rt._record_owned_lin = (obj, lin) => recordOwnedLin(obj, lin, validHome);
   rt._promoted_linear = (buf) => _addrs.get(buf)?.linear;
-  rt._has_promoted_linear = (buf) => hasPromotedLinear(_addrs.get(buf));
+  rt._has_promoted_linear = hasPromotedBuf;
   rt._range_layout = (buf) => {
     const r = _addrs.get(buf);
     return r === undefined ? undefined : { unit: r.unit, kind: r.kind, leaves: r.leaves };
   };
-  rt._free_promoted = (buf) => freePromotedRange(_addrs.get(buf));
+  rt._free_promoted = freePromotedBuf;
   rt._unit_of = (buf) => _addrs.get(buf)?.unit ?? subUnits.get(buf);
 
   rt._retyped = (buf, unit, kind, leaves) => {

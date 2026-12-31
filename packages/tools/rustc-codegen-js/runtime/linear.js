@@ -550,7 +550,9 @@
     if (typeof off === "string" || p.fo !== undefined) {
       const pre = rt._pre_settle_field?.(p, align, kind);
       if (pre >= 0) return pre;
-      return moveField(from, off, linAlloc(size, align), kind);
+      const lin = moveField(from, off, linAlloc(size, align), kind);
+      rt._record_owned_lin?.(from, lin);
+      return lin;
     }
     const home = homeOf(from, off);
     if (home !== undefined) return toLinear(home, align, kind);
@@ -572,6 +574,7 @@
       const exposed = rt._has_exposed_addr?.(from);
       const addr = exposed ? linAllocGuarded(bytes, align) : linAlloc(bytes, align);
       if (exposed) rt._on_settle_linear?.(from, addr, bytes, size, kind);
+      else rt._record_owned_lin?.(from, addr);
       settle(from, addr, kind);
     } else {
       return handleOf(p);

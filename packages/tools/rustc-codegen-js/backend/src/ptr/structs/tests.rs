@@ -111,13 +111,15 @@ fn a_struct_that_is_one_scalar_is_read_as_that() {
     let sight = jsast::object_of(vec![("buf", jsast::id("a")), ("off", jsast::string("b"))]);
     assert_eq!(shown_from(&t, outer, word, sight), is(r#"{buf:a.b.inner,off:"n"}"#));
     // And back, to an object that may be made up around the scalar.
-    assert_eq!(shown(&t, word, outer), is(r#"__rt.wrap(p,["inner","n"])"#));
-    let as_signed = r#"__rt.wrap(__rt.recast(p,"i32","u32"),["inner","n"])"#;
+    assert_eq!(shown(&t, word, outer), is(r#"__rt.wrap(p,["inner","n"],void 0,"u32")"#));
+    let as_signed = r#"__rt.wrap(__rt.recast(p,"i32","u32"),["inner","n"],void 0,"u32")"#;
     assert_eq!(shown(&t, signed, outer), is(as_signed));
     let atomic = t.record(1, &[("v", byte, 0)]);
     assert_eq!(shown(&t, byte, atomic), is(r#"__rt.wrap(p,["v"],zero)"#));
     let from_flag = r#"__rt.wrap(__rt.recast(p,"bool","u8",()=>0),["v"],zero)"#;
     assert_eq!(shown(&t, flag, atomic), is(from_flag));
+    let flag_wrap = t.record(1, &[("v", flag, 0)]);
+    assert_eq!(shown(&t, byte, flag_wrap), is(r#"__rt.wrap(__rt.recast(p,"u8","bool",()=>!1),["v"],zero,"bool")"#));
     // Something larger, smaller, or with more in it is none.
     let long = t.int(64, false);
     let pair = t.record(8, &[("a", word, 0), ("b", word, 4)]);

@@ -210,11 +210,11 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // projections that follow are unaffected: reading a `Deref` is the object,
                         // exactly as reading a `Var` was.
                         _ if ptr::is_slot(self.tcx, ty) && is_indirect(self.tcx, pointee) => {
-                            let has_more = step + 1 < projection.len();
+                            let has_more = self.has_real_more(pointee, None, &projection[step + 1..]);
                             let elem = if pin.is_some()
                                 && !crate::value::is_zst(self.tcx, pointee)
                                 && !refs::is_rc_inner(self.tcx, pointee)
-                                && (!has_more || !may_be_unwritten)
+                                && (!has_more || !may_be_unwritten || self.made_count(pointee).is_none())
                                 && let Some(size) = ptr::size_of(self.tcx, pointee)
                             {
                                 jsast::rt_call("_pin_slot", vec![value, jsast::num(size as f64)])
@@ -269,8 +269,8 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         let off = matches!(key, FieldKey::Name(_) | FieldKey::Index(_))
                             .then(|| field_byte_offset(self.tcx, ty, variant, field));
                         field_offset = off.map(|o| (o, ty));
-                        let base = self.container(&current, ty, may_be_unwritten);
-                        let has_more = step + 1 < projection.len();
+                        let base = self.container(&current, ty, may_be_unwritten, pin);
+                        let has_more = self.has_real_more(field_ty, None, &projection[step + 1..]);
                         let expr = self.pin_field_expr(
                             base,
                             key,
@@ -290,10 +290,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
                         // A ZST array is never written, so indexing it would read `undefined`.
                         current = JsPlace::Var(jsast::undefined());
                     } else {
-                        let base = self.container(&current, ty, may_be_unwritten);
+                        let base = self.container(&current, ty, may_be_unwritten, pin);
                         let index = self.local_expr(index);
                         let indexed = self.element_expr(ty, base, index);
-                        let has_more = step + 1 < projection.len();
+                        let has_more = self.has_real_more(elem, None, &projection[step + 1..]);
                         let expr = self.maybe_pin_elem(indexed, elem, pin, has_more, may_be_unwritten);
                         current = JsPlace::Var(expr);
                     }
@@ -306,10 +306,10 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     if crate::value::is_zst(self.tcx, elem) {
                         current = JsPlace::Var(jsast::undefined());
                     } else {
-                        let base = self.container(&current, ty, may_be_unwritten);
+                        let base = self.container(&current, ty, may_be_unwritten, pin);
                         let index = self.constant_index(ty, base.clone(), offset, from_end);
                         let indexed = self.element_expr(ty, base, index);
-                        let has_more = step + 1 < projection.len();
+                        let has_more = self.has_real_more(elem, None, &projection[step + 1..]);
                         let expr = self.maybe_pin_elem(indexed, elem, pin, has_more, may_be_unwritten);
                         current = JsPlace::Var(expr);
                     }
@@ -350,21 +350,68 @@ impl<'tcx> FnCx<'_, 'tcx> {
         Walk { place: current, ty, identity, field_offset }
     }
 
+    /// Whether `rest` contains a real JS projection beyond transparent wrappers, downcasts, or casts.
+    fn has_real_more(
+        &self,
+        mut ty: Ty<'tcx>,
+        mut variant: Option<VariantIdx>,
+        rest: &[PlaceElem<'tcx>],
+    ) -> bool {
+        for &elem in rest {
+            match elem {
+                PlaceElem::Field(field, field_ty) => {
+                    if !matches!(field_key(self.tcx, ty, variant, field), Some(FieldKey::Transparent)) {
+                        return true;
+                    }
+                    ty = self.monomorphize(field_ty);
+                    variant = None;
+                }
+                PlaceElem::Downcast(_, v) => variant = Some(v),
+                PlaceElem::OpaqueCast(t) | PlaceElem::UnwrapUnsafeBinder(t) => {
+                    ty = self.monomorphize(t);
+                }
+                PlaceElem::Wrap(kind) => ty = self.monomorphize(kind.wrap_type(self.tcx, ty)),
+                PlaceElem::Deref
+                | PlaceElem::Index(_)
+                | PlaceElem::ConstantIndex { .. }
+                | PlaceElem::Subslice { .. }
+                | PlaceElem::PhantomDeref => return true,
+            }
+        }
+        false
+    }
+
+    /// Whether `ty` is a non-enum aggregate that `__rt.made` can lazily create (`Some(None)` for
+    /// struct/union, `Some(Some(len))` for tuple/array, `None` for enums/primitives).
+    pub(super) fn made_count(&self, ty: Ty<'tcx>) -> Option<Option<u64>> {
+        let shape = crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, ty));
+        match shape.kind() {
+            ty::Adt(def, _) if !def.is_enum() => Some(None),
+            ty::Tuple(parts) => Some(Some(parts.len() as u64)),
+            ty::Array(_, count) => Some(count.try_to_target_usize(self.tcx)),
+            _ => None,
+        }
+    }
+
     /// The aggregate at `place`, a `ty` of which a part is about to be named. If it `may_be_unwritten`, it
     /// is made now, so that there is something to write the part into (`__rt.made`).
-    fn container(&self, place: &JsPlace, ty: Ty<'tcx>, may_be_unwritten: bool) -> Expr {
+    fn container(&self, place: &JsPlace, ty: Ty<'tcx>, may_be_unwritten: bool, pin: Option<bool>) -> Expr {
         let value = self.read(place);
-        let shape = crate::value::peel_pattern(crate::value::peel_transparent(self.tcx, ty));
-        let count = match shape.kind() {
-            _ if !may_be_unwritten => return value,
-            ty::Adt(def, _) if !def.is_enum() => None,
-            ty::Tuple(parts) => Some(parts.len() as u64),
-            ty::Array(_, count) => count.try_to_target_usize(self.tcx),
-            _ => return value,
-        };
+        if !may_be_unwritten {
+            return value;
+        }
+        let Some(count) = self.made_count(ty) else { return value };
         let Some(pointer) = ptr::to_place(&value) else { return value };
         let mut args = vec![pointer];
-        args.extend(count.map(|count| jsast::num(count as f64)));
+        let want_fs = pin.is_some()
+            && !crate::value::is_zst(self.tcx, ty)
+            && !refs::is_rc_inner(self.tcx, ty);
+        if want_fs && let Some(size) = ptr::size_of(self.tcx, ty) {
+            args.push(count.map_or_else(jsast::undefined, |c| jsast::num(c as f64)));
+            args.push(jsast::num(size as f64));
+        } else {
+            args.extend(count.map(|count| jsast::num(count as f64)));
+        }
         jsast::rt_call("made", args)
     }
 
