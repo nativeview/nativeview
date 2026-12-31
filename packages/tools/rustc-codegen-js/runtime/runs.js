@@ -364,7 +364,8 @@ globalThis.__rt._run = (p, count, op) => {
 // What is read out of a `restruct` view is still the view, so it is copied here at the latest.
 globalThis.__rt._put = (buf, off, value) => {
   value = globalThis.__rt._own(value);
-  const old = buf[off];
+  const d = Array.isArray(buf) ? Object.getOwnPropertyDescriptor(buf, off) : undefined;
+  const old = d !== undefined && typeof d.get === "function" && d.get._peek !== undefined ? d.get._peek() : buf[off];
   if (
     (globalThis.__rt._boxed.has(buf) || globalThis.__rt._struct_views.has(old)
       || globalThis.__rt._bound_containers.has(old) || globalThis.__rt._has_bound_descendant.has(old)) &&
@@ -487,11 +488,10 @@ globalThis.__rt.array_ref = (p, n, kind) => {
       return held;
     }
   }
-  return rt._element_view(p.buf, p.off, n);
+  return rt._element_view(p.buf, p.off, n, p.fo, p.fs, p.fl);
 };
 
-// lin_window(p, n, kind): the window over the `n` elements at `p` if that is in linear
-// memory. Any other pointer to an array says itself where its elements are.
+// lin_window(p, n, kind): the window over the `n` elements at `p` if that is in linear memory.
 globalThis.__rt.lin_window = (p, n, kind) => {
   if (p === 0 || globalThis.__rt.lin_addr(p) < 0) return p;
   const { buf, off } = globalThis.__rt.lin_slot(p, kind);
@@ -501,30 +501,28 @@ globalThis.__rt.lin_window = (p, n, kind) => {
 globalThis.__rt._view_home = new WeakMap();
 
 // _element_view(buf, off, n): an array of `n` accessors onto `buf[off .. off + n]`.
-globalThis.__rt._element_view = (buf, off, n) => {
+globalThis.__rt._element_view = (buf, off, n, fo, fs, fl) => {
   if (buf === null || typeof buf !== "object") {
     throw new Error("rustc_codegen_js: this pointer names no buffer to take an array out of");
   }
-  // The buffer already is that array, which is the common case: a window over the
-  // whole of what it was cast from.
   if ((Array.isArray(buf) || buf instanceof Uint8Array) && off === 0 && buf.length === n) return buf;
-
-  return globalThis.__rt._known(buf, `elements:${typeof off}:${off}:${n}`, () => {
-    const view = new Array(n);
+  const view = globalThis.__rt._known(buf, `elements:${typeof off}:${off}:${n}`, () => {
+    const v = new Array(n);
     for (let i = 0; i < n; i++) {
       const slotKey = typeof off === "number" ? off + i : off;
-      Object.defineProperty(view, i, {
-        get: () => buf[slotKey],
-        set: (value) => {
-          buf[slotKey] = value;
-        },
-        enumerable: true,
-        configurable: true,
+      Object.defineProperty(v, i, {
+        get: () => buf[slotKey], set: (value) => { buf[slotKey] = value; },
+        enumerable: true, configurable: true,
       });
     }
-    globalThis.__rt._view_home.set(view, { buf, off });
-    return view;
+    globalThis.__rt._view_home.set(v, fo !== undefined ? { buf, off, fo, fs, fl } : { buf, off });
+    return v;
   });
+  if (fo !== undefined) {
+    const vh = globalThis.__rt._view_home.get(view);
+    if (vh !== undefined && vh.fo === undefined) { vh.fo = fo; if (fs !== undefined) vh.fs = fs; if (fl !== undefined) vh.fl = fl; }
+  }
+  return view;
 };
 
 // write_array(p, values): stores `values` element by element at `p`, the write
@@ -574,8 +572,9 @@ globalThis.__rt.window = (p, width, kind) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
   const out = { buf: p.buf, off: typeof p.off === "number" ? (p.off | 0) : p.off, w: width };
   if (p.fo !== undefined) { out.fo = p.fo; if (p.fs !== undefined) out.fs = p.fs; if (p.fl !== undefined) out.fl = p.fl; }
+  if (rt._dangling_of.has(p.buf)) out.es = p.es ?? 1;
   if (width === 0) {
-    const es = p.es ?? elemSz ?? (kind !== undefined ? rt.elem_codec(kind).size : undefined)
+    const es = out.es ?? p.es ?? elemSz ?? (kind !== undefined ? rt.elem_codec(kind).size : undefined)
       ?? rt._strided_of.get(p.buf)?.step ?? rt._elem_stride?.get(p.buf)
       ?? rt._blocks.get(p.buf)?.es ?? rt._unit_of?.(p.buf);
     if (es !== undefined) out.es = es;

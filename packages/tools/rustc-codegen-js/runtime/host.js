@@ -176,3 +176,54 @@ globalThis.__rt.settled = (value, f) => {
   }
   queueMicrotask(() => f(value, true));
 };
+
+// Base64 helpers, standard C libm externs (`std::f32`/`std::f64`), and 64-bit integer reads.
+globalThis.__rt.b64 = (s) => {
+  if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+};
+
+globalThis.__rt.b64a = (s) => {
+  const u = globalThis.__rt.b64(s);
+  const n = u.length;
+  const out = new Array(n);
+  for (let i = 0; i < n; i++) out[i] = u[i];
+  return out;
+};
+
+(() => {
+  const rt = globalThis.__rt;
+  const f = Math.fround;
+  const pow = (x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y);
+  const libm = {
+    sin: Math.sin, cos: Math.cos, tan: Math.tan,
+    asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
+    sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
+    asinh: Math.asinh, acosh: Math.acosh, atanh: Math.atanh,
+    exp: Math.exp, exp2: (x) => 2 ** x, expm1: Math.expm1,
+    log: Math.log, log2: Math.log2, log10: Math.log10, log1p: Math.log1p,
+    pow, cbrt: Math.cbrt, hypot: Math.hypot, sqrt: Math.sqrt,
+    fabs: Math.abs, floor: Math.floor, ceil: Math.ceil, trunc: Math.trunc,
+    round: (x) => (x < 0 ? -Math.round(-x) : Math.round(x)),
+    fmod: (x, y) => x % y, fdim: (x, y) => (x <= y ? 0 : x - y),
+    fma: rt.fma, scalbn: rt.scalbn, ldexp: rt.scalbn, ilogb: rt.ilogb, copysign: rt.copysign,
+  };
+  for (const [k, fn] of Object.entries(libm)) {
+    if (rt[k] === undefined) rt[k] = fn;
+    if (rt[k + "f"] === undefined) rt[k + "f"] = (...a) => f(fn(...a));
+  }
+  rt.read_u64 = (p) => {
+    const addr = rt.lin_addr(p);
+    if (addr >= 0) return rt.DV.getBigUint64(addr, true);
+    const v = p.buf[p.off];
+    if (typeof v === "bigint") return v;
+    const b = p.buf, o = p.off;
+    const lo = ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | ((b[o + 3] & 0xff) << 24)) >>> 0;
+    const hi = ((b[o + 4] & 0xff) | ((b[o + 5] & 0xff) << 8) | ((b[o + 6] & 0xff) << 16) | ((b[o + 7] & 0xff) << 24)) >>> 0;
+    return (BigInt(hi) << 32n) | BigInt(lo);
+  };
+  rt.read_i64 = (p) => BigInt.asIntN(64, rt.read_u64(p));
+})();

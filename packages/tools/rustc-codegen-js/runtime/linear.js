@@ -327,6 +327,38 @@
     const b = p.buf;
     const off = p.off;
     if (b === null || typeof b !== "object") return -1;
+    if (globalThis.__rt._struct_views.has(b)) {
+      const uw = globalThis.__rt._unwrap_struct_view(p);
+      if (uw === undefined) return -1;
+      if (uw.directSlot !== undefined) {
+        const d = linAddr(uw.directSlot);
+        if (d >= 0) return d;
+      }
+      if (uw.of !== undefined) {
+        const base = uw.of.key !== undefined ? linAddr({ buf: uw.of.buf, off: uw.of.key }) : linAddr({ buf: uw.of.buf, off: 0 });
+        if (base >= 0) return (base + uw.of.at) >>> 0;
+        let cur = uw.of.buf, acc = (uw.of.key !== undefined ? (uw.of.fo ?? 0) : 0) + uw.of.at;
+        for (let i = 0; i < 12 && cur !== null && typeof cur === "object"; i++) {
+          const r = globalThis.__rt._addrs.get(cur);
+          if (r?.linear !== undefined) return (r.linear + acc) >>> 0;
+          const h = globalThis.__rt._homes?.get(cur);
+          if (h !== undefined && h.buf?.[h.off] === cur) {
+            acc += h.fo !== undefined ? h.fo : (typeof h.off === "number" ? h.off * (h.es ?? h.fs ?? 0) : 0);
+            cur = h.buf; continue;
+          }
+          const ob = globalThis.__rt._valid_box(cur);
+          if (ob !== undefined && ob.buf !== cur) {
+            acc += ob.fo !== undefined ? ob.fo : (typeof ob.off === "number" ? ob.off * (globalThis.__rt._addrs.get(ob.buf)?.unit ?? 0) : 0);
+            cur = ob.buf; continue;
+          }
+          break;
+        }
+      } else {
+        const base = linAddr(uw.slot);
+        if (base >= 0) return (base + uw.delta) >>> 0;
+      }
+      return -1;
+    }
     if (b._origin !== undefined && b._origin_size !== undefined) {
       const base = linAddr(b._origin);
       return base < 0 ? -1 : (base + (off | 0) * (p.es ?? 1)) >>> 0;
@@ -569,71 +601,8 @@
     return -1;
   };
 
-  const composeFields = (below, above) => {
-    if (above === undefined) return below;
-    if (below === undefined) return above;
-    const out = {};
-    for (const [name, [aPath, aHow, aTo]] of Object.entries(above)) {
-      let cur = below, mapped = [], bHow, bTo, i = 0;
-      while (cur !== undefined && i < aPath.length) {
-        const entry = cur[aPath[i]];
-        if (entry === undefined) break;
-        const [srcPath, how, to] = entry;
-        mapped.push(...srcPath); i++;
-        if (how !== undefined && to === undefined) cur = how;
-        else { bHow = how; bTo = to; cur = undefined; }
-      }
-      while (i < aPath.length) mapped.push(aPath[i++]);
-      out[name] = aHow !== undefined && aTo === undefined && cur !== undefined ? [mapped, composeFields(cur, aHow)]
-        : bHow !== undefined && aTo !== undefined ? [mapped, bHow, aTo]
-        : aHow !== undefined ? (aTo !== undefined ? [mapped, aHow, aTo] : [mapped, aHow])
-        : bHow !== undefined ? (bTo !== undefined ? [mapped, bHow, bTo] : [mapped, bHow]) : [mapped];
-    }
-    return out;
-  };
-  const stepOffset = (s) => (s.fo !== undefined ? s.fo : typeof s.off === "number" ? s.off * (globalThis.__rt._strided_of.get(s.buf)?.step ?? 0) : 0);
-  const unwrapStructView = (p, extraFl) => {
-    const rt = globalThis.__rt;
-    if (p === null || typeof p !== "object" || p.buf === undefined || !rt._struct_views.has(p.buf)) return undefined;
-    let fl = p.fl ?? extraFl, leafOff = p.off, delta = stepOffset(p), cur = p.buf;
-    for (let d = 0; d < 16 && rt._struct_views.has(cur); d++) {
-      const b = rt._valid_box(cur);
-      if (b === undefined) return undefined;
-      if (rt._struct_views.has(b.buf)) { delta += stepOffset(b); if (b.fl !== undefined) fl = b.fl; cur = b.buf; continue; }
-      if (!rt._is_view(b)) return { slot: b, delta };
-      const of = rt._place(b);
-      if (rt._struct_views.has(of.buf)) {
-        delta += of.at + (of.key !== undefined ? (of.fo ?? 0) : 0);
-        if (of.fl !== undefined) fl = of.fl;
-        if (of.key !== undefined) leafOff = of.key;
-        cur = of.buf; continue;
-      }
-      const rFields = of.fields ?? rt._strided_of.get(b.buf)?.fields, totalAt = of.at + delta;
-      const lvs = of.leaves ?? (of.kind === undefined ? (rt._blocks.get(of.buf)?.leaves ?? rt._addrs.get(of.buf)?.leaves ?? rt._addr_views?.mapRestructLeaves(rFields, fl)) : undefined);
-      const fullOf = { ...of, leaves: lvs, fields: rFields, at: totalAt };
-      if (of.key !== undefined) {
-        const slot = of.fo !== undefined ? { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size } : { buf: of.buf, off: of.key, k: of.kind, es: of.size };
-        return { slot, of: fullOf, delta: totalAt, isAggregate: of.kind === undefined && (lvs !== undefined || rFields !== undefined) };
-      }
-      if (of.kind === undefined && (of.size !== 1 || lvs !== undefined || rFields !== undefined)) {
-        const elemIdx = of.size > 0 ? Math.floor(totalAt / of.size) : 0, rem = of.size > 0 ? totalAt - elemIdx * of.size : totalAt;
-        let directSlot;
-        if (rFields !== undefined && typeof leafOff === "string" && rFields[leafOff] !== undefined) {
-          const [srcPath, how] = rFields[leafOff];
-          let obj = of.buf?.[elemIdx];
-          for (let i = 0; i < srcPath.length - 1 && obj != null; i++) obj = obj[srcPath[i]];
-          if (obj !== null && typeof obj === "object") directSlot = { buf: obj, off: srcPath[srcPath.length - 1], fo: rem, k: typeof how === "string" ? how : undefined };
-        }
-        return { slot: { buf: of.buf, off: elemIdx, es: of.size }, of: fullOf, delta: rem, isAggregate: true, directSlot };
-      }
-      return of.size > 0 && totalAt % of.size === 0 ? { slot: { buf: of.buf, off: totalAt / of.size, k: of.kind, es: of.size }, of: fullOf, delta: 0 } : { slot: rt._byte_slot(fullOf, null), of: fullOf, delta: 0 };
-    }
-    return undefined;
-  };
-
   const rt = globalThis.__rt;
   Object.assign(rt, {
-    _compose_fields: composeFields, _unwrap_struct_view: unwrapStructView,
     lin_obj_get: linObjGet, lin_obj_set: linObjSet, try_linear: tryLinear,
     _ranges: ranges, sp: HEAP_BASE, lin_init: init, lin_alloc: linAlloc, lin_alloc_guarded: linAllocGuarded,
     lin_alloc_zeroed: linAllocZeroed, lin_realloc: linRealloc, lin_dealloc: linDealloc,

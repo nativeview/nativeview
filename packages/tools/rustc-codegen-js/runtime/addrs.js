@@ -208,7 +208,10 @@ globalThis.__rt._exposed = new Map();
     // Embedded or boxed fixed-size array / element view: delegate to its home container.
     if (!_addrs.has(buf) && depth < 16) {
       const vh = rt._view_home?.get(buf);
-      if (vh !== undefined) return locate({ buf: vh.buf, off: vh.off, es: unit }, unit, isExposed, depth + 1) + at;
+      if (vh !== undefined) {
+        const slot = vh.fo !== undefined ? { buf: vh.buf, off: vh.off, fo: vh.fo, fs: vh.fs, fl: vh.fl, es: unit } : { buf: vh.buf, off: vh.off, es: unit };
+        return locate(slot, unit, isExposed, depth + 1) + at;
+      }
       const bufHome = validHome(buf);
       if (bufHome !== undefined) {
         const homeSize = bufHome.fs ?? (Array.isArray(buf) && buf.length > 0 ? buf.length * unit : size);
@@ -221,7 +224,7 @@ globalThis.__rt._exposed = new Map();
       }
     }
     const align = rt._dangling_of.get(buf);
-    if (align !== undefined) return (align + at) >>> 0;
+    if (align !== undefined) return (align + (typeof p.off === "number" ? p.off * (p.es ?? 1) : 0)) >>> 0;
     if (buf._origin !== undefined) return locate(buf._origin, buf._origin_size ?? 1, isExposed, depth + 1) + at;
     const range = _addrs.get(buf) ?? rangeFor(buf, unit);
     if (isExposed) markExposed(range, buf);
@@ -316,7 +319,7 @@ globalThis.__rt._exposed = new Map();
     range.leaves = of.leaves;
   };
 
-  const recordOther = (range, at, size, p, kind, leaves, of) => {
+  const recordOther = (range, at, size, p, kind, leaves, of, elemIdx, elemPath) => {
     pruneStaleOthers(range);
     const list = (range.others ??= []);
     const idx = list.findIndex((e) => e.at === at && e.size === size && e.kind === kind
@@ -325,7 +328,7 @@ globalThis.__rt._exposed = new Map();
     const tag = of?.buf !== null && typeof of?.buf === "object" && ("TAG" in of.buf || "$" in of.buf)
       ? ("TAG" in of.buf ? of.buf.TAG : of.buf.$) : undefined;
     const entry = {
-      at, size, p, kind, leaves, of, tag,
+      at, size, p, kind, leaves, of, tag, elemIdx: elemIdx ?? prev?.elemIdx, elemPath: elemPath ?? prev?.elemPath,
       linear: prev?.linear, allocBase: prev?.allocBase, linSize: prev?.linSize, boundObj: prev?.boundObj,
     };
     if (idx >= 0) list[idx] = entry;
@@ -416,7 +419,9 @@ globalThis.__rt._exposed = new Map();
           if (uof.kind !== undefined || uof.leaves !== undefined) recordUnderlyingBuf(range, rangeBuf, at, uof);
           else if (uw.directSlot !== undefined) {
             const ds = uw.directSlot;
-            recordOther(range, at, size, ds, ds.k ?? kind, undefined, { buf: ds.buf, key: ds.off, fo: ds.fo, kind: ds.k ?? kind, size, at: 0 });
+            const eIdx = uw.slot?.buf === rangeBuf && typeof uw.slot.off === "number" ? uw.slot.off : undefined;
+            recordOther(range, at, size, ds, ds.k ?? kind, undefined,
+              { buf: ds.buf, key: ds.off, fo: ds.fo, kind: ds.k ?? kind, size, at: 0 }, eIdx, eIdx !== undefined ? ds.elemPath : undefined);
           }
           return a;
         }
@@ -424,6 +429,11 @@ globalThis.__rt._exposed = new Map();
       }
     }
     if (typeof p.off === "string" || p.fo !== undefined) {
+      if (p.w !== undefined && p.w > 0 && leaves !== undefined) {
+        const inner = elementLeaves(leaves, (size / p.w) || size);
+        if (inner === undefined) { kind = leaves[0]?.[2] ?? kind; leaves = undefined; }
+        else leaves = inner;
+      }
       recordField(range, at, p, size, kind, leaves);
       return a;
     }

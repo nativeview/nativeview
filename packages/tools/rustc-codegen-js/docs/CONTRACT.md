@@ -897,8 +897,9 @@ given a new one. `examples/core-tests/ownership/100_address_ranges.rs`,
 `examples/core-tests/ownership/112_address_pass15.rs`,
 `examples/core-tests/ownership/113_address_pass16.rs`,
 `examples/core-tests/ownership/114_address_pass17.rs`,
-`examples/core-tests/ownership/115_address_pass18.rs`, and
-`examples/core-tests/ownership/116_address_pass19.rs` are the fixtures.
+`examples/core-tests/ownership/115_address_pass18.rs`,
+`examples/core-tests/ownership/116_address_pass19.rs`, and
+`examples/core-tests/ownership/117_address_pass20.rs` are the fixtures.
 
 A pointer, slice, subslice, or struct-field pointer to a zero sized place is a dangling pointer of
 that type's alignment (`__rt._dangling`, except genuine `alloc::rc::RcInner` / `alloc::sync::ArcInner`

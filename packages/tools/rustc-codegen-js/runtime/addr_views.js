@@ -575,6 +575,33 @@
     });
   };
 
+  // Composes two stacked `restruct` field maps (`below` beneath `above`), preserving nested sub-maps
+  // even when `above` keeps the nested struct's type (`aHow === undefined && cur !== undefined`).
+  const composeFields = (below, above) => {
+    if (above === undefined) return below;
+    if (below === undefined) return above;
+    const out = {};
+    for (const [name, [aPath, aHow, aTo]] of Object.entries(above)) {
+      let cur = below, mapped = [], bHow, bTo, i = 0;
+      while (cur !== undefined && i < aPath.length) {
+        const entry = cur[aPath[i]];
+        if (entry === undefined) break;
+        const [srcPath, how, to] = entry;
+        mapped.push(...srcPath); i++;
+        if (how !== undefined && to === undefined) cur = how;
+        else { bHow = how; bTo = to; cur = undefined; }
+      }
+      while (i < aPath.length) mapped.push(aPath[i++]);
+      out[name] = aHow !== undefined && aTo === undefined && cur !== undefined ? [mapped, composeFields(cur, aHow)]
+        : bHow !== undefined && aTo !== undefined ? [mapped, bHow, aTo]
+        : aHow !== undefined ? (aTo !== undefined ? [mapped, aHow, aTo] : [mapped, aHow])
+        : bHow !== undefined ? (bTo !== undefined ? [mapped, bHow, bTo] : [mapped, bHow])
+        : cur !== undefined ? [mapped, cur] : [mapped];
+    }
+    return out;
+  };
+  rt._compose_fields = composeFields;
+
   // Full typed-layout check for `unscale` (supports direct & prefix-descended `_fit` matches and `leaves::bytes` tails).
   const leavesCompatible = (ofLeaves, ofSize, dstLeaves, dstSize, here, found) => {
     const prefix = [];
@@ -590,8 +617,14 @@
     if (prefix.length === 0 && ofSize === dstSize && leavesMatch(ofLeaves, dstLeaves)) return true;
     const matchPrefix = (path) => path.length >= prefix.length && prefix.every((k, i) => path[i] === k);
     if (ofLeaves.some(([, p, k]) => p.length === 0 && k === "")) {
+      const opaque = ofLeaves.filter(([, p, k]) => p.length === 0 && k === "");
       const live = ofLeaves.filter(([s, p, k]) => !(p.length === 0 && k === "") && s < dstSize && matchPrefix(p));
       if (live.length === 0) return false;
+      const span = (k, c, st) => (k === "" ? (c ?? 1) : (k === "#" ? (st ?? 1) : rt.elem_codec(k).size) * (c ?? 1));
+      const isNonPlain = (k) => k === "" || k === "str" || k === "dyn" || k === "ptr" || Array.isArray(k) || (typeof k === "string" && (k[0] === "*" || k[0] === "["));
+      const hits = ([ds, , dk, dc, dst]) => { const de = ds + span(dk, dc, dst); return opaque.some(([os, , , oc]) => ds < os + (oc ?? 1) && de > os); };
+      const sameNonPlain = ofSize === dstSize && dstLeaves.some((l) => isNonPlain(l[2]) && hits(l));
+      if (!sameNonPlain && dstLeaves.some(hits)) return false;
       return live.every(([s, p, k, c, st]) => {
         const sub = p.slice(prefix.length);
         return dstLeaves.some(([ds, dp, dk, dc, dst]) => ds === s && dc === c && dst === st && samePath(dp, sub) && sameLeafKind(dk, k));

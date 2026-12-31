@@ -60,7 +60,7 @@
     u64: scalar(8, "BigUint64", "U64", 0n), i64: scalar(8, "BigInt64", "I64", 0n),
     u128: wide("getBigUint64"), i128: wide("getBigInt64"),
     bool: { size: 1, get: (a) => rt.U8[a] !== 0, set: (a, v) => { rt.U8[a] = v ? 1 : 0; } },
-    str: { size: 8, get: (a) => linLoadStr(a), set: (a, v) => linStoreSlice(a, v) },
+    str: { size: 8, get: (a) => rt.lin_load_str(a), set: (a, v) => linStoreSlice(a, v) },
     dyn: { size: 8, get: (a) => linLoadFat(a), set: (a, v) => linStoreFat(a, v) },
     ptr: word((raw) => rt.from_handle(raw), (v) => rt.object_handle(v)),
   }));
@@ -495,23 +495,12 @@
     if (base >= 0) return linSlot((base + idx * stride) >>> 0, kind);
     return { buf: s.buf, off: (s.off | 0) + idx };
   };
-  const readU64 = (p) => {
-    const addr = rt.lin_addr(p);
-    if (addr >= 0) return rt.DV.getBigUint64(addr, true);
-    const v = p.buf[p.off];
-    if (typeof v === "bigint") return v;
-    const b = p.buf, o = p.off;
-    const lo = ((b[o] & 0xff) | ((b[o + 1] & 0xff) << 8) | ((b[o + 2] & 0xff) << 16) | ((b[o + 3] & 0xff) << 24)) >>> 0;
-    const hi = ((b[o + 4] & 0xff) | ((b[o + 5] & 0xff) << 8) | ((b[o + 6] & 0xff) << 16) | ((b[o + 7] & 0xff) << 24)) >>> 0;
-    return (BigInt(hi) << 32n) | BigInt(lo);
-  };
-  const readI64 = (p) => BigInt.asIntN(64, readU64(p));
   const slicePtr = (p, kind) => {
     if (typeof p === "number") return p >>> 0;
     if (typeof p === "string") { const b = rt.str_bytes(p); return { buf: b.buf, off: b.off }; }
     if (p !== null && typeof p === "object" && p.buf !== undefined) {
       if (kind !== undefined && rt.lin_addr(p) >= 0) return linSlot(p, kind);
-      return { buf: p.buf, off: p.off };
+      return rt._dangling_of.has(p.buf) ? { buf: p.buf, off: (p.off | 0) * (p.es ?? 1), es: 1 } : { buf: p.buf, off: p.off };
     }
     return p;
   };
@@ -526,6 +515,9 @@
     }
     if (Array.isArray(data) || ArrayBuffer.isView(data)) return { buf: data, off: elemOff | 0, len: meta };
     if (rt._is_byte_slot(data)) return rt._snapshot(data, meta);
+    if (rt._dangling_of.has(data.buf)) {
+      return { buf: data.buf, off: ((data.off | 0) * (data.es ?? 1) + (byteOff ?? (elemOff | 0))) | 0, es: 1, len: meta };
+    }
     return { buf: data.buf, off: (data.off | 0) + (elemOff | 0), len: meta };
   };
   const sliceMut = (data, meta, kind) =>
@@ -594,9 +586,10 @@
     };
     if (isBs && p.of.key !== undefined) {
       const base = rt._place(p);
-      const wrapBuf = rt._known(base.buf, `wrap-field:${base.key}:${path.join(".")}`, () => {
+      const phase = elemSz > 0 ? ((p.off % elemSz) + elemSz) % elemSz : 0;
+      const wrapBuf = rt._known(base.buf, `wrap-field:${base.key}:${elemK ?? ""}:${elemSz}:${phase}:${path.join(".")}`, () => {
         const rw = (i, store, v) => {
-          const byteAt = i * elemSz;
+          const byteAt = phase + i * elemSz;
           if (byteAt === 0 && elemSz === base.size && (base.kind === undefined || rt._same_kind(base.kind, elemK))) {
             if (store) base.buf[base.key] = v;
             return base.buf[base.key];
@@ -605,9 +598,9 @@
           if (store) s.buf[s.off] = v;
           return s.buf[s.off];
         };
-        return makeIndexedWrap(() => Math.max(1, Math.floor(base.size / elemSz)), (i) => rw(i, false), (i, v) => rw(i, true, v), base, 0, elemSz);
+        return makeIndexedWrap(() => Math.max(1, Math.floor((base.size - phase) / elemSz)), (i) => rw(i, false), (i, v) => rw(i, true, v), base, phase, elemSz);
       });
-      return { buf: wrapBuf, off: elemSz > 0 ? p.off / elemSz : 0 };
+      return { buf: wrapBuf, off: elemSz > 0 ? Math.floor((p.off - phase) / elemSz) : 0 };
     }
     if (isBs && p.to === null) {
       const base = rt._place(p);
@@ -636,7 +629,7 @@
     elem_codec: elemCodec, _tag_key: tagKey, pun, from_handle_slot: fromHandleSlot,
     handle_of: handleOf, object_handle: objectHandle, from_handle: fromHandle,
     dyn_field: dynField, fat_field_ptr: fatFieldPtr, slice_slot: sliceSlot,
-    read_u64: readU64, read_i64: readI64, slice_ptr: slicePtr, slice, slice_mut: sliceMut,
+    slice_ptr: slicePtr, slice, slice_mut: sliceMut,
     lin_load_fat: linLoadFat, lin_store_fat: linStoreFat,
     lin_slot: linSlot, lin_get: linGet, lin_ref: linRef, lin_load_niche: linLoadNiche, lin_store_niche: linStoreNiche,
     lin_slice: linSlice, lin_store_slice: linStoreSlice, lin_load_slice: linLoadSlice,

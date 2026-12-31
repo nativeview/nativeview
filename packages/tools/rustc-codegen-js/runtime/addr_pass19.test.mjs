@@ -77,7 +77,8 @@ test("Pass 19 P0-1: detachRealloc and vec_realloc preserve linear-written unmate
   rt.lin_load_str = (...args) => { strLoads++; return origLoadStr(...args); };
   const vs2 = rt.vec_realloc(vs, 4, 8, 12, 4);
   rt.lin_load_str = origLoadStr;
-  assert.equal(strLoads, 0);
+  // Exactly 1 live `lin_load_str` call (detaching valid slot 0); 0 calls on unmaterialized slot 1 or garbage slot 2.
+  assert.equal(strLoads, 1);
   assert.equal(rt.lin_is_live(vsLin), false);
   assert.equal(vs2.buf[0].tag, 7);
   assert.equal(vs2.buf[0].text, "hello");

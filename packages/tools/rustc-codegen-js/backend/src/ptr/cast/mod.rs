@@ -313,9 +313,16 @@ pub(super) fn cast_pointer_sized<'tcx>(
             None
         };
         if let Some(keyed) = keyed {
-            let (setup, pointer) = reread(fx, keyed, &[BUF, OFF]);
-            let window = window_slot(slot_buf(pointer.clone()), slot_off(pointer), width);
-            return sequenced(setup, window);
+            let mut args = vec![keyed, jsast::num(width as f64)];
+            if let Some(kind) = fx.cgu.elem_kind(element) {
+                args.push(kind);
+            } else if width == 0
+                && let Some(es) = size_of(tcx, element)
+                && es > 0
+            {
+                args.push(jsast::num(es as f64));
+            }
+            return jsast::rt_call("window", args);
         }
     }
     // The other direction: a pointer to an array becomes a pointer to its first element, and only

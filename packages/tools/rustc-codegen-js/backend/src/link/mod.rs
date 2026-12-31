@@ -308,10 +308,16 @@ pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, re
     if has_expose && has_from_addr {
         return false;
     }
+    let keep_fo0_fl = reachable
+        .iter()
+        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.scale")))
+        && reachable
+            .iter()
+            .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.unscale")));
     let mut changed = false;
     for name in reachable {
         let Some(item) = table.get_mut(name) else { continue };
-        let Some(rewritten) = strip_pin_fl_in_js(&item.js) else { continue };
+        let Some(rewritten) = strip_pin_fl_in_js(&item.js, keep_fo0_fl) else { continue };
         let mut live = std::collections::HashSet::new();
         crate::minify::for_each_ident_kind(&rewritten, |_, ident, kind| {
             if kind == crate::minify::IdentKind::Code { live.insert(ident.to_owned()); }
@@ -323,7 +329,7 @@ pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, re
     changed
 }
 
-fn strip_pin_fl_in_js(js: &str) -> Option<String> {
+fn strip_pin_fl_in_js(js: &str, keep_fo0_fl: bool) -> Option<String> {
     if !js.contains("__rt._pin") && !js.contains("fl:") {
         return None;
     }
@@ -358,6 +364,12 @@ fn strip_pin_fl_in_js(js: &str) -> Option<String> {
             let mut comma = at;
             while comma > 0 && bytes[comma - 1].is_ascii_whitespace() { comma -= 1; }
             if comma == 0 || bytes[comma - 1] != b',' { return; }
+            if keep_fo0_fl
+                && let Some(brace) = js[..comma].rfind('{')
+                && (js[brace..comma].contains("fo: 0,") || js[brace..comma].contains("fo:0,"))
+            {
+                return;
+            }
             let mut val = rest;
             while val < bytes.len() && bytes[val].is_ascii_whitespace() { val += 1; }
             if bytes.get(val) != Some(&b':') { return; }

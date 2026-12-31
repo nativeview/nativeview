@@ -191,8 +191,9 @@ pub(super) fn bytes(
         if first.size != 1 {
             return None;
         }
-        leaves.truncate(1);
-        let start = leaves[0].end();
+        let keep = if is_all { leaves.iter().take_while(|leaf| leaf.is_plain()).count() } else { 1 };
+        leaves.truncate(keep);
+        let start = leaves[keep - 1].end();
         let rest = Leaf { start, path: Vec::new(), kind: None, size: size - start, count: None, stride: None };
         leaves.push(rest);
     }

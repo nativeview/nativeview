@@ -95,13 +95,7 @@ pub(crate) fn build_fat<'tcx>(
             let element = element.builtin_index().unwrap_or(element);
             super::array_call(fx, "chunk_slice", vec![data, meta], width, element)
         }
-        ty::Slice(element) if size_of(fx.tcx, element) == Some(1) => {
-            jsast::rt_call(slice_helper(is_mut), vec![data, meta])
-        }
-        ty::Slice(_) => {
-            let (setup, data) = reread(fx, data, &[BUF, OFF]);
-            sequenced(setup, fat_slice(slot_buf(data.clone()), slot_off(data), meta))
-        }
+        ty::Slice(_) => jsast::rt_call(slice_helper(is_mut), vec![data, meta]),
         // `str::from_raw_parts(p, n)`: the `n` bytes at `p`, decoded back into the JavaScript
         // string a `&str` is.
         ty::Str => {

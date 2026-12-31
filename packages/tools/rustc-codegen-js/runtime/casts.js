@@ -17,6 +17,9 @@ globalThis.__rt.scale = (p, size, kind, to, leaves) => {
   if (strided?.unit === 1 && rt._same_kind(strided.kind ?? "u8", to ?? "u8")) {
     return rt._underlying(p);
   }
+  if (strided !== undefined && strided.fields === undefined && strided.w === undefined && strided.kind !== undefined) {
+    return rt._byte_slot(rt._place(p, size, kind), to);
+  }
   const isOwned = typeof p.off !== "string" && !rt._boxed.has(p.buf);
   if (kind === undefined && leaves === undefined) leaves = rt._blocks.get(p.buf)?.leaves;
   if (size === 1 && !isOwned && leaves?.[0][2] === (to ?? "u8")) return rt.field(p, leaves[0][1]);
@@ -103,7 +106,16 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
   // A block that moved counts elements, and this pointer into it counts bytes.
   const moved = globalThis.__rt._blocks.get(p?.buf)?.linear;
   const addr = moved === undefined ? globalThis.__rt.lin_addr(p) : moved + p.off;
-  if (addr >= 0) return kind === undefined ? addr : globalThis.__rt.lin_slot(addr, kind);
+  if (addr >= 0) {
+    if (kind !== undefined) return globalThis.__rt.lin_slot(addr, kind);
+    if (leaves !== undefined && addr >= 4096 && addr < globalThis.__rt._ADDR_BASE
+        && globalThis.__rt._addr_views?.aggregateView !== undefined) {
+      return globalThis.__rt._addr_views.aggregateView(
+        { buf: globalThis.__rt.U8, key: undefined, kind: "u8", size: 1, at: addr >>> 0 }, size, leaves,
+      );
+    }
+    return addr;
+  }
   if (p === null || typeof p !== "object") {
     throw new Error(
       "rustc_codegen_js: this pointer is not a byte view of " + size +
@@ -126,18 +138,28 @@ globalThis.__rt.unscale = (p, size, mk, kind, leaves) => {
       : size < of.size ? rt._fit(here, mk)
       : size > of.size ? (isField ? rt._fit(rt.box(of.buf), mk, true) : undefined)
       : rt._same_size(here, mk, isField);
+    const containerLeaves = size > of.size && isField ? (of.fl ?? rt._homes?.get(of.buf)?.fl) : undefined;
+    const containerSize = size > of.size && isField ? (of.fs ?? rt._homes?.get(of.buf)?.fs) : undefined;
     const incompatibleAgg = kind === undefined && leaves !== undefined
       && (of.kind !== undefined
-        || (found !== undefined && of.leaves !== undefined && size <= of.size
-          && !rt._addr_views?.leavesCompatible(of.leaves, of.size, leaves, size, here, found)));
+        || (found !== undefined && (
+          size > of.size
+            ? (containerLeaves !== undefined && !rt._addr_views?.leavesCompatible(containerLeaves, containerSize ?? size, leaves, size, rt.box(of.buf), found))
+            : (of.leaves !== undefined && !rt._addr_views?.leavesCompatible(of.leaves, of.size, leaves, size, here, found))
+        )));
     if (found !== undefined && !incompatibleAgg) return found;
-    if (kind === undefined && leaves !== undefined && (of.kind !== undefined || of.leaves !== undefined)) {
+    if (kind === undefined && leaves !== undefined && (of.kind !== undefined || of.leaves !== undefined || containerLeaves !== undefined)) {
       if (here !== undefined && size === of.size && leaves.length === 1 && leaves[0][0] === 0
           && leaves[0][3] === undefined && leaves[0][1].length > 0
           && of.kind !== undefined && rt._same_kind(of.kind, leaves[0][2])) {
         return rt.wrap(here, leaves[0][1], undefined, leaves[0][2]);
       }
-      if (rt._addr_views?.aggregateView !== undefined) return rt._addr_views.aggregateView(of, size, leaves);
+      if (rt._addr_views?.aggregateView !== undefined) {
+        const viewOf = size > of.size && isField && containerLeaves !== undefined
+          ? { buf: rt.box(of.buf).buf, key: undefined, kind: undefined, size: containerSize ?? size, leaves: containerLeaves, at: 0 }
+          : of;
+        return rt._addr_views.aggregateView(viewOf, size, leaves);
+      }
     }
     throw new Error(
       "rustc_codegen_js: this pointer is at byte " + of.at + " of " + of.size +
@@ -296,9 +318,9 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
 
   // The values `p` points into, however it reads them: the buffer, the key when they are one place
   // rather than a run (a field), the kind, the size and the leaves of each, and the byte `p` is at.
-  const direct = ({ buf, off, fo, fs, fl, es }, size, kind, leaves) => {
+  const direct = ({ buf, off, fo, fs, fl, es, w }, size, kind, leaves) => {
     const isField = typeof off === "string" || fo !== undefined;
-    return { buf, key: isField ? off : undefined, fo, fs, fl, kind, size, leaves, at: isField ? 0 : off * (es ?? size) };
+    return { buf, key: isField ? off : undefined, fo, fs, fl, w, kind, size, leaves, at: isField ? 0 : off * (es ?? (rt._dangling_of.has(buf) ? 1 : size)) };
   };
 
   // _storage(p, size, kind): the same, below the recast that `p` may be. `size` and `kind` describe the
@@ -332,11 +354,13 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   };
 
   // The pointer to the value that `at` is the first byte of.
-  const slotOf = ({ buf, key, fo, fs, fl, size, at }) => (
-    fo !== undefined ? { buf, off: key, fo, fs, fl }
+  const slotOf = ({ buf, key, fo, fs, fl, w, size, at }) => {
+    const out = fo !== undefined ? { buf, off: key, fo, fs, fl }
       : rt._dangling_of.has(buf) ? { buf, off: at, es: 1 }
-      : { buf, off: key ?? at / size }
-  );
+      : { buf, off: key ?? at / size };
+    if (w !== undefined) out.w = w;
+    return out;
+  };
 
   // The value that has the byte `at` of the ones in `of`: its place, its kind, its size and the byte it
   // starts at. The padding of a struct has none. What leads there is made if `makes` says so.

@@ -236,7 +236,8 @@ test("Pass 18 P2-1 & P3-1: detachRealloc / vec_realloc skip lazy spare-slot gett
   rt.lin_load_str = (...args) => { strLoads++; return origLoadStr(...args); };
   const grown = rt.vec_realloc(v, 4, 8, 12, 4);
   rt.lin_load_str = origLoadStr;
-  assert.equal(strLoads, 0);
+  // Exactly 1 live `lin_load_str` call (detaching valid slot 0); 0 calls on garbage spare slots 1..3.
+  assert.equal(strLoads, 1);
   assert.equal(grown.buf[0].tag, 7);
   assert.equal(grown.buf[0].text, "hello");
   assert.equal(Object.getOwnPropertyDescriptor(grown.buf, 1).get._peek(), undefined);

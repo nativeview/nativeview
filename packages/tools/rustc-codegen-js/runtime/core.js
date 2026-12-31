@@ -567,44 +567,76 @@ globalThis.__rt.copysign = (x, y) => {
   };
 })();
 
-globalThis.__rt.b64 = (s) => {
-  if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(s);
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-};
-
-globalThis.__rt.b64a = (s) => {
-  const u = globalThis.__rt.b64(s);
-  const n = u.length;
-  const out = new Array(n);
-  for (let i = 0; i < n; i++) out[i] = u[i];
-  return out;
-};
-
-// Standard C libm externs (`std::f32` / `std::f64` transcendental methods).
+// Unwraps nested `_struct_views` (`restruct`/`wrap`/`aggregateView`) back to their underlying slot,
+// layout, and nested direct field path/hops for `_pin`, `expose`, `lin_addr`, and `to_linear`.
 (() => {
-  const rt = globalThis.__rt;
-  const f = Math.fround;
-  // JavaScript says NaN where C says that 1 to any power is 1, and so is -1 to
-  // an infinite one.
-  const pow = (x, y) => (x === 1 || (x === -1 && Math.abs(y) === Infinity) ? 1 : x ** y);
-  const libm = {
-    sin: Math.sin, cos: Math.cos, tan: Math.tan,
-    asin: Math.asin, acos: Math.acos, atan: Math.atan, atan2: Math.atan2,
-    sinh: Math.sinh, cosh: Math.cosh, tanh: Math.tanh,
-    asinh: Math.asinh, acosh: Math.acosh, atanh: Math.atanh,
-    exp: Math.exp, exp2: (x) => 2 ** x, expm1: Math.expm1,
-    log: Math.log, log2: Math.log2, log10: Math.log10, log1p: Math.log1p,
-    pow, cbrt: Math.cbrt, hypot: Math.hypot, sqrt: Math.sqrt,
-    fabs: Math.abs, floor: Math.floor, ceil: Math.ceil, trunc: Math.trunc,
-    round: (x) => (x < 0 ? -Math.round(-x) : Math.round(x)),
-    fmod: (x, y) => x % y, fdim: (x, y) => (x <= y ? 0 : x - y),
-    fma: rt.fma, scalbn: rt.scalbn, ldexp: rt.scalbn, ilogb: rt.ilogb, copysign: rt.copysign,
+  const stepOffset = (s) => (s.fo !== undefined ? s.fo : typeof s.off === "number" ? s.off * (globalThis.__rt._strided_of.get(s.buf)?.step ?? 0) : 0);
+  const resolveDirectSlot = (rFields, path, rootObj, rem) => {
+    if (rFields === undefined || path.length === 0 || rootObj === null || typeof rootObj !== "object") return undefined;
+    let fields = rFields, obj = rootObj, lastKey, how;
+    const hops = [], elemPath = [];
+    for (let k = 0; k < path.length; k++) {
+      const entry = fields?.[path[k].key];
+      if (entry === undefined) return undefined;
+      const [srcPath, subHow] = entry;
+      for (let i = 0; i < srcPath.length - 1 && obj != null; i++) {
+        const next = obj[srcPath[i]];
+        elemPath.push(srcPath[i]);
+        if (next !== null && typeof next === "object") hops.push({ buf: obj, off: srcPath[i], child: next, fo: i === 0 ? path[k].fo : 0 });
+        obj = next;
+      }
+      if (obj === null || typeof obj !== "object") return undefined;
+      lastKey = srcPath[srcPath.length - 1];
+      elemPath.push(lastKey);
+      how = subHow;
+      if (k < path.length - 1) {
+        const next = obj[lastKey];
+        if (next !== null && typeof next === "object") hops.push({ buf: obj, off: lastKey, child: next, fo: srcPath.length === 1 ? path[k].fo : 0 });
+        obj = next;
+        fields = typeof subHow === "object" && subHow !== null && !Array.isArray(subHow) ? subHow : undefined;
+      }
+    }
+    if (obj === null || typeof obj !== "object") return undefined;
+    const fo = path.length === 1 && hops.length === 0 ? rem : path[path.length - 1].fo;
+    return { buf: obj, off: lastKey, fo, k: typeof how === "string" ? how : undefined, hops, elemPath };
   };
-  for (const [k, fn] of Object.entries(libm)) {
-    if (rt[k] === undefined) rt[k] = fn;
-    if (rt[k + "f"] === undefined) rt[k + "f"] = (...a) => f(fn(...a));
-  }
+  globalThis.__rt._unwrap_struct_view = (p, extraFl) => {
+    const rt = globalThis.__rt;
+    if (p === null || typeof p !== "object" || p.buf === undefined || !rt._struct_views.has(p.buf)) return undefined;
+    let fl = p.fl ?? extraFl, delta = stepOffset(p), cur = p.buf;
+    const path = typeof p.off === "string" ? [{ key: p.off, fo: delta }] : [];
+    for (let d = 0; d < 16 && rt._struct_views.has(cur); d++) {
+      const b = rt._valid_box(cur);
+      if (b === undefined) return undefined;
+      if (rt._struct_views.has(b.buf)) {
+        const sfo = stepOffset(b); delta += sfo;
+        if (typeof b.off === "string") path.unshift({ key: b.off, fo: sfo });
+        if (b.fl !== undefined) fl = b.fl;
+        cur = b.buf; continue;
+      }
+      if (!rt._is_view(b)) return { slot: b, delta };
+      const of = rt._place(b);
+      if (rt._struct_views.has(of.buf)) {
+        const sfo = of.at + (of.key !== undefined ? (of.fo ?? 0) : 0); delta += sfo;
+        if (typeof of.key === "string") path.unshift({ key: of.key, fo: sfo });
+        if (of.fl !== undefined) fl = of.fl;
+        cur = of.buf; continue;
+      }
+      const rFields = of.fields ?? rt._strided_of.get(b.buf)?.fields, totalAt = of.at + delta;
+      const lvs = of.leaves ?? (of.kind === undefined ? (rt._blocks.get(of.buf)?.leaves ?? rt._addrs.get(of.buf)?.leaves ?? rt._addr_views?.mapRestructLeaves(rFields, fl)) : undefined);
+      const fullOf = { ...of, leaves: lvs, fields: rFields, at: totalAt };
+      if (of.key !== undefined) {
+        const slot = of.fo !== undefined ? { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size } : { buf: of.buf, off: of.key, k: of.kind, es: of.size };
+        const directSlot = resolveDirectSlot(rFields, path, of.buf?.[of.key], totalAt);
+        return { slot, of: fullOf, delta: totalAt, isAggregate: of.kind === undefined && (lvs !== undefined || rFields !== undefined), directSlot };
+      }
+      if (of.kind === undefined && (of.size !== 1 || lvs !== undefined || rFields !== undefined)) {
+        const elemIdx = of.size > 0 ? Math.floor(totalAt / of.size) : 0, rem = of.size > 0 ? totalAt - elemIdx * of.size : totalAt;
+        const directSlot = resolveDirectSlot(rFields, path, of.buf?.[elemIdx], rem);
+        return { slot: { buf: of.buf, off: elemIdx, es: of.size }, of: fullOf, delta: rem, isAggregate: true, directSlot };
+      }
+      return of.size > 0 && totalAt % of.size === 0 ? { slot: { buf: of.buf, off: totalAt / of.size, k: of.kind, es: of.size }, of: fullOf, delta: 0 } : { slot: rt._byte_slot(fullOf, null), of: fullOf, delta: 0 };
+    }
+    return undefined;
+  };
 })();

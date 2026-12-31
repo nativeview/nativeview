@@ -53,11 +53,24 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl, aes) => {
       const ds = uw?.directSlot;
       if (ds !== undefined) {
         const uof = uw.of;
-        if (uof.key === undefined && Array.isArray(uof.buf) && !rt._homes.has(ds.buf)) {
-          const idx = uw.slot.off;
-          if (uof.buf[idx] === ds.buf) rt._homes.set(ds.buf, { buf: uof.buf, off: idx, es: uof.size, fs: uof.size, fl: uof.leaves });
+        const rootObj = uof.key !== undefined ? uof.buf?.[uof.key] : (Array.isArray(uof.buf) ? uof.buf[uw.slot.off] : undefined);
+        if (rootObj !== null && typeof rootObj === "object" && !rt._homes.has(rootObj)) {
+          if (uof.key !== undefined && uof.fo !== undefined) {
+            rt._homes.set(rootObj, { buf: uof.buf, off: uof.key, fo: uof.fo, fs: uof.fs, fl: uof.fl });
+          } else if (uof.key === undefined && Array.isArray(uof.buf) && uof.buf[uw.slot.off] === rootObj) {
+            rt._homes.set(rootObj, { buf: uof.buf, off: uw.slot.off, es: uof.size, fs: uof.size, fl: uof.leaves });
+          }
         }
-        buf = ds.buf; off = ds.off; fo = ds.fo; fs = uof.size; fl = uof.leaves;
+        const hops = ds.hops ?? [];
+        for (let i = 0; i < hops.length; i++) {
+          const hop = hops[i];
+          if (!rt._homes.has(hop.child)) {
+            rt._homes.set(hop.child, i === 0 ? { buf: hop.buf, off: hop.off, fo: hop.fo, fs: uof.size, fl: uof.leaves } : { buf: hop.buf, off: hop.off, fo: hop.fo });
+          }
+        }
+        buf = ds.buf; off = ds.off; fo = ds.fo;
+        fs = hops.length === 0 ? uof.size : undefined;
+        fl = hops.length === 0 ? uof.leaves : undefined;
       } else {
         return val;
       }
@@ -448,8 +461,12 @@ globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
   if (s.buf === globalThis.__rt.U8) {
     return { buf: s.buf, off: (s.off + from * stride) >>> 0, len: newLen };
   }
-  if (stride === 0 || globalThis.__rt._dangling_of.has(s.buf)) {
-    return { buf: s.buf, off: 0, len: newLen };
+  if (globalThis.__rt._dangling_of.has(s.buf)) {
+    const byteOff = ((s.off | 0) * (s.es ?? 1) + from * stride) | 0;
+    return byteOff === 0 ? { buf: s.buf, off: 0, len: newLen } : { buf: s.buf, off: byteOff, es: 1, len: newLen };
+  }
+  if (stride === 0) {
+    return s.es !== undefined ? { buf: s.buf, off: s.off | 0, es: s.es, len: newLen } : { buf: s.buf, off: s.off | 0, len: newLen };
   }
   return { buf: s.buf, off: (s.off | 0) + from, len: newLen };
 };
@@ -467,6 +484,9 @@ globalThis.__rt.tail_rec = (p, size) => {
       if (size !== undefined && !globalThis.__rt._isBuf(obj)) globalThis.__rt._settle_in(obj, p, size);
       else if (_valid_box(obj) === undefined) _boxes.set(obj, p);
       return obj;
+    }
+    if (size > 0 && p.es === undefined && typeof p.off === "number" && !globalThis.__rt._is_recast(p)) {
+      return globalThis.__rt.erase(p, size);
     }
   }
   return p;
@@ -508,6 +528,7 @@ globalThis.__rt.erase = (p, size, kind) => {
   if (globalThis.__rt._isBuf(p)) globalThis.__rt._erased.set(p, kind);
   if (globalThis.__rt._is_recast(p) || p.es !== undefined || p.buf === undefined) return p;
   const out = { buf: p.buf, off: p.off, es: size, k: kind };
+  if (p.w !== undefined) out.w = p.w;
   if (p.fo !== undefined) out.fo = p.fo;
   if (p.fs !== undefined) out.fs = p.fs;
   if (p.fl !== undefined) out.fl = p.fl;
@@ -554,15 +575,26 @@ globalThis.__rt.thin = (p, size, shape, kind, leaves) => {
     const uw = rt._peel_origin(p);
     p = uw.p;
     if (kind !== undefined) p = rt.lin_slot(p, kind);
-    if (p === null || typeof p !== "object") return p;
+    if (p === null || typeof p !== "object") {
+      if (typeof p === "number" && kind === undefined && leaves !== undefined) {
+        if (p >= rt._ADDR_BASE) return rt.from_addr(p, size, kind, leaves);
+        if (p >= 4096 && rt._addr_views?.aggregateView !== undefined) {
+          return rt._addr_views.aggregateView({ buf: rt.U8, key: undefined, kind: "u8", size: 1, at: p >>> 0 }, size, leaves);
+        }
+      }
+      return p;
+    }
     const { size: oSize, kind: oKind, leaves: oLeaves } = uw;
     origMeta = uw;
     const fresh = "buf" in p && rt._heap_block(p.buf)?.fresh;
     if (!fresh) {
       if (size === 1 && kind !== undefined && oSize > 1) return rt.scale(p, oSize, oKind, kind, oLeaves);
-      const scalarToAgg = kind === undefined && leaves !== undefined && oKind !== undefined && oSize > 0;
-      if (scalarToAgg || (size !== oSize && oSize > 0)) {
-        if (scalarToAgg || kind !== undefined || leaves !== undefined) {
+      const aggCast = kind === undefined && leaves !== undefined && (oKind !== undefined || oLeaves !== undefined) && oSize > 0;
+      if (aggCast && size === oSize && oKind === undefined && oLeaves !== undefined && rt._addr_views?.leavesMatch(oLeaves, leaves)) {
+        return "buf" in p ? p : rt.box(p);
+      }
+      if (aggCast || (size !== oSize && oSize > 0)) {
+        if (aggCast || kind !== undefined || leaves !== undefined) {
           const bs = rt._is_byte_slot(p) ? p : rt.scale(p, oSize, oKind, undefined, oLeaves);
           return rt.unscale(bs, size, shape ?? null, kind, leaves);
         }

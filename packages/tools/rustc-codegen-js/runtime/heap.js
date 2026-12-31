@@ -384,7 +384,7 @@ globalThis.__rt.dealloc = (p, size, align) => {
 // stays valid and there is nothing to copy. The new length is in elements at
 // whatever size the block currently holds, so a `Vec<i32>` that has already
 // been retyped grows by whole `i32`s. A pointer to the bytes of those stays one.
-const installLazySnap = (arr, idx, snap) => {
+const installLazySnap = (arr, idx, snap, rebox) => {
   let cur;
   const get = () => {
     if (cur === undefined) {
@@ -395,7 +395,7 @@ const installLazySnap = (arr, idx, snap) => {
       cur = rt._addr_views.materializeElem(snap.leaves, tmp, () => {});
       rt.sp_restore(sp);
       Object.defineProperty(arr, idx, { value: cur, writable: true, enumerable: true, configurable: true });
-      if (cur !== null && typeof cur === "object") rt._boxes.set(cur, { buf: arr, off: idx });
+      if (rebox && cur !== null && typeof cur === "object") rt._boxes.set(cur, { buf: arr, off: idx });
     }
     return cur;
   };
@@ -423,7 +423,7 @@ const copyPromotedSlot = (src, srcIdx, dst, dstIdx, rebox) => {
       if (rebox && v !== null && typeof v === "object") globalThis.__rt._boxes.set(v, { buf: dst, off: dstIdx });
     } else {
       const snap = d.get._snap?.();
-      if (snap !== undefined) installLazySnap(dst, dstIdx, snap);
+      if (snap !== undefined) installLazySnap(dst, dstIdx, snap, rebox);
     }
     return;
   }
@@ -442,12 +442,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   const addr = block === undefined ? globalThis.__rt.lin_addr(p) : -1;
   if (addr >= 0) return globalThis.__rt.lin_realloc(addr, size, align, new_size);
   const detachRealloc = (es, kind, leaves) => {
-    if (es > 0 && new_size % es !== 0) {
-      throw new Error(
-        "rustc_codegen_js: a heap block of " + new_size +
-          " bytes is not a whole number of " + es + "-byte elements",
-      );
-    }
+    if (es > 0 && new_size % es !== 0) throw new Error("rustc_codegen_js: a heap block of " + new_size + " bytes is not a whole number of " + es + "-byte elements");
     const newLen = es > 0 ? new_size / es : new_size;
     const nextBuf = new Array(newLen);
     const keep = Math.min(buf.length, newLen);
@@ -462,16 +457,19 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   };
   if (block === undefined) {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
-      const isBs = globalThis.__rt._is_byte_slot(given);
-      const isRecast = globalThis.__rt._is_recast(given);
-      const rangeMeta = globalThis.__rt._range_layout?.(buf);
+      const isBs = globalThis.__rt._is_byte_slot(given), isRecast = globalThis.__rt._is_recast(given);
+      const outerBuf = outerBoxBuf(buf, p.off);
+      const selfMeta = globalThis.__rt._range_layout?.(buf);
+      const rangeMeta = selfMeta ?? (outerBuf !== undefined ? globalThis.__rt._range_layout?.(outerBuf) : undefined);
       const meta = isRecast ? globalThis.__rt._place(given) : rangeMeta;
       const kind = meta?.kind ?? rangeMeta?.kind;
-      const leaves = meta?.leaves ?? (meta?.kind === undefined ? rangeMeta?.leaves : undefined);
+      const rawLeaves = meta?.leaves ?? (meta?.kind === undefined ? rangeMeta?.leaves : undefined);
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
-      const outerBuf = outerBoxBuf(buf, p.off);
+      const leaves = rawLeaves !== undefined && outerBuf !== undefined && selfMeta === undefined && !isRecast
+        ? (globalThis.__rt._addr_views?.elementLeaves(rawLeaves, es) ?? rawLeaves) : rawLeaves;
       const prom = globalThis.__rt._promoted_linear?.(buf) ?? (outerBuf !== undefined ? globalThis.__rt._promoted_linear?.(outerBuf) : undefined);
-      if (prom !== undefined && leaves === undefined && globalThis.__rt.lin_is_live(prom)) {
+      const hasObj = buf.some((v) => v !== null && typeof v === "object");
+      if (prom !== undefined && leaves === undefined && !hasObj && globalThis.__rt.lin_is_live(prom)) {
         if (outerBuf !== undefined) globalThis.__rt._retire(outerBuf);
         globalThis.__rt._retire(buf);
         return globalThis.__rt.lin_realloc(prom, size, align, new_size);
@@ -481,12 +479,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
         if (outerBuf !== undefined) { globalThis.__rt._free_promoted?.(outerBuf); globalThis.__rt._retire(outerBuf); }
         return res;
       }
-      if (es > 0 && new_size % es !== 0) {
-        throw new Error(
-          "rustc_codegen_js: a heap block of " + new_size +
-            " bytes is not a whole number of " + es + "-byte elements",
-        );
-      }
+      if (es > 0 && new_size % es !== 0) throw new Error("rustc_codegen_js: a heap block of " + new_size + " bytes is not a whole number of " + es + "-byte elements");
       buf.length = es > 0 ? new_size / es : new_size;
       globalThis.__rt._blocks.set(buf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
       globalThis.__rt._grown(buf, new_size);
@@ -496,10 +489,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
       }
       return { buf, off: p.off };
     }
-    throw new Error(
-      "rustc_codegen_js: this pointer does not name a live heap block, so it " +
-        "cannot be reallocated",
-    );
+    throw new Error("rustc_codegen_js: this pointer does not name a live heap block, so it cannot be reallocated");
   }
   if (block.linear !== undefined) {
     globalThis.__rt._retire(buf);
@@ -508,12 +498,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
   if (globalThis.__rt._has_promoted_linear?.(buf)) {
     return detachRealloc(block.es, block.kind, block.leaves);
   }
-  if (new_size % block.es !== 0) {
-    throw new Error(
-      "rustc_codegen_js: a heap block of " + new_size +
-        " bytes is not a whole number of " + block.es + "-byte elements",
-    );
-  }
+  if (new_size % block.es !== 0) throw new Error("rustc_codegen_js: a heap block of " + new_size + " bytes is not a whole number of " + block.es + "-byte elements");
   block.bytes = new_size;
   buf.length = new_size / block.es;
   globalThis.__rt._grown(buf, new_size);

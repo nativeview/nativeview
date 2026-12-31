@@ -111,8 +111,7 @@
     }
   };
 
-  // Verifies that a `range.others` entry still points to live, unreplaced enum/field storage
-  // (catching in-place `overwrite` variant switches, direct property replacements, and `_boxes` swaps).
+  // Verifies that a `range.others` entry still points to live, unreplaced enum/field storage.
   const isOtherLive = (entry, rangeBuf) => {
     const of = entry.of;
     if (of === undefined) return true;
@@ -120,7 +119,14 @@
     for (let d = 0; d < 16 && cur !== null && typeof cur === "object" && cur !== rangeBuf; d++) {
       const h = rt._homes?.get(cur) ?? rt._valid_box(cur);
       if (h === undefined) {
-        if (Array.isArray(rangeBuf) && rangeBuf.includes(cur)) break;
+        if (Array.isArray(rangeBuf)) {
+          const idx = entry.elemIdx ?? (() => {
+            const step = rt._addrs.get(rangeBuf)?.unit ?? rt._blocks.get(rangeBuf)?.es ?? rt._elem_stride?.get(rangeBuf);
+            return step > 0 && entry.at >= 0 ? Math.floor(entry.at / step) : -1;
+          })();
+          if (idx < 0 || rangeBuf[idx] !== cur) return false;
+          break;
+        }
         if (rangeBuf !== undefined && of.key !== undefined) return false;
         break;
       }
@@ -128,19 +134,16 @@
       cur = h.buf;
     }
     if (entry.tag !== undefined && of.buf !== null && typeof of.buf === "object") {
-      const curTag = "TAG" in of.buf ? of.buf.TAG : of.buf.$;
-      if (curTag !== entry.tag) return false;
+      if (("TAG" in of.buf ? of.buf.TAG : of.buf.$) !== entry.tag) return false;
     }
-    if (entry.boundObj !== undefined && of.key !== undefined && of.buf?.[of.key] !== entry.boundObj) {
-      return false;
-    }
+    if (entry.boundObj !== undefined && of.key !== undefined && of.buf?.[of.key] !== entry.boundObj) return false;
     if (entry.linear !== undefined && of.key !== undefined && of.leaves === undefined) {
       if (rt.lin_addr({ buf: of.buf, off: of.key }) !== entry.linear) return false;
     }
     return true;
   };
 
-  // Removes stale `range.others` entries and immediately frees their unshared linear allocations.
+  // Removes stale `range.others` entries (refreshing `elemPath` slots across array swaps) and frees unshared linear blocks.
   const pruneStaleOthers = (range) => {
     if (range?.others === undefined || range.others.length === 0) return;
     const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
@@ -148,9 +151,20 @@
     for (let i = range.others.length - 1; i >= 0; i--) {
       const ent = range.others[i];
       if (isOtherLive(ent, rangeBuf)) continue;
-      range.others.splice(i, 1);
       const base = ent.allocBase ?? ent.linear;
       if (base !== undefined) staleBases.push(base);
+      if (ent.elemPath !== undefined && Array.isArray(rangeBuf)) {
+        let obj = rangeBuf[ent.elemIdx];
+        for (let k = 0; k < ent.elemPath.length - 1 && obj != null; k++) obj = obj[ent.elemPath[k]];
+        if (obj !== null && typeof obj === "object") {
+          const key = ent.elemPath[ent.elemPath.length - 1];
+          ent.of = { ...ent.of, buf: obj, key };
+          ent.p = { ...ent.p, buf: obj, off: key };
+          ent.linear = ent.allocBase = ent.linSize = ent.boundObj = undefined;
+          continue;
+        }
+      }
+      range.others.splice(i, 1);
     }
     for (const base of staleBases) {
       if (base === range.linear) continue;
@@ -373,25 +387,17 @@
   const promoteRootRange = (rootBuf, totalOff, rootSize, rootLeaves, align, ensureRange) => {
     const range = ensureRange(rootBuf, rootSize, rootLeaves);
     if (range.linear !== undefined && rt.lin_is_live(range.linear)) return (range.linear + totalOff) >>> 0;
-    const rblk = rt._blocks.get(rootBuf);
-    const { lin, size } = promoteToLinear(
-      rootBuf, false, rootSize, undefined, rootLeaves, Math.max(align, 8), rblk,
-    );
+    const { lin, size } = promoteToLinear(rootBuf, false, rootSize, undefined, rootLeaves, Math.max(align, 8), rt._blocks.get(rootBuf));
     range.linear = lin;
     recordLinAlias(lin, size, range.base, range);
     syncSubBufs(range);
     return (lin + totalOff) >>> 0;
   };
 
-  // Collects all distinct linear allocation bases BEFORE calling `lin_dealloc`, so `vacate(range)`
-  // clearing `range.subBufs`/`range.others` cannot hide remaining bases (P2-1, P2-2).
   const freePromotedBuf = (buf) => {
     const range = buf !== null && typeof buf === "object" ? rt._addrs.get(buf) : undefined;
-    const bases = [];
-    const seen = new Set();
-    const add = (lin) => {
-      if (lin !== undefined && !seen.has(lin)) { seen.add(lin); bases.push(lin); }
-    };
+    const bases = [], seen = new Set();
+    const add = (lin) => { if (lin !== undefined && !seen.has(lin)) { seen.add(lin); bases.push(lin); } };
     if (range !== undefined) {
       add(range.linear);
       if (range.subBufs !== undefined) for (const sub of range.subBufs) add(sub.linear);
@@ -409,11 +415,9 @@
     const own = ownedLin.get(buf);
     if (own !== undefined) for (const l of own) if (rt.lin_is_live(l)) return true;
     const range = rt._addrs.get(buf);
-    if (range === undefined) return false;
-    if (range.linear !== undefined) return true;
-    if (range.subBufs !== undefined && range.subBufs.some((s) => s.linear !== undefined)) return true;
-    if (range.others !== undefined && range.others.some((e) => e.linear !== undefined || e.allocBase !== undefined)) return true;
-    return false;
+    return range !== undefined && (range.linear !== undefined
+      || (range.subBufs !== undefined && range.subBufs.some((s) => s.linear !== undefined))
+      || (range.others !== undefined && range.others.some((e) => e.linear !== undefined || e.allocBase !== undefined)));
   };
 
   const isExposedRange = (buf) => (rt._addrs.get(buf)?.uses ?? 0) > 0;
@@ -597,9 +601,7 @@
     const effUnit = unit ?? 1;
     let rkind = range.unit !== undefined ? range.kind : block?.kind;
     if (effUnit === 1 && rkind === undefined && rleaves === undefined) rkind = "u8";
-    const { lin, size: lsz } = promoteToLinear(
-      buf, range.whole, effUnit, rkind, rleaves, Math.max(align, rleaves !== undefined ? 8 : 1), block,
-    );
+    const { lin, size: lsz } = promoteToLinear(buf, range.whole, effUnit, rkind, rleaves, Math.max(align, rleaves !== undefined ? 8 : 1), block);
     range.linear = lin;
     recordLinAlias(lin, lsz, range.base, range);
     syncSubBufs(range);
