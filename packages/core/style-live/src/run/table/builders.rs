@@ -28,7 +28,8 @@ macro_rules! both {
 both! {
     (_):
         all_small_caps animate_bounce animate_none animate_ping animate_pulse animate_spin
-        backface_hidden backface_visible capture_on_primary_down clip_path_none container_inline_size
+        backface_hidden backface_visible border_flat_clip border_follow_curve
+        capture_on_primary_down clip_path_none container_inline_size
         container_size corner_square decoration_dashed decoration_dotted decoration_double
         decoration_solid decoration_wavy diagonal_fractions display_grid ease_in ease_in_out
         ease_linear ease_out flat_3d flex_1 flex_col flex_col_reverse flex_row flex_row_reverse
@@ -39,7 +40,7 @@ both! {
         scroll_snap_proximity scroll_snap_x scroll_snap_y scrollbar_always scrollbar_auto
         scrollbar_none slashed_zero small_caps
         snap_align_none snap_always snap_center snap_end snap_normal snap_start spring_bouncy
-        spring_gentle spring_snappy squircle stacked_fractions tabular_nums transition_all
+        spring_gentle spring_snappy squircle stacked_fractions stripe_none tabular_nums transition_all
         transition_colors transition_filter transition_layout transition_none transition_opacity
         transition_shape transition_transform width_auto z_index_auto;
     (_, ColorSchemeHint): color_scheme;
@@ -53,9 +54,10 @@ both! {
         align align_items align_self animate_preset aspect_ratio backdrop_blur
         backdrop_brightness backdrop_contrast backdrop_grayscale backdrop_hue_rotate
         backdrop_invert backdrop_material backdrop_opacity backdrop_saturate backdrop_sepia
-        backface_visibility background bg blur border_bottom_width border_color border_curve
-        border_end_width border_left_width border_radius border_right_width border_start_width
-        border_style border_top_width border_width box_shadows_arc brightness capture_mode color
+        backface_visibility background bg blur border_bottom_width border_color border_corner_join
+        border_curve border_end_width border_left_width border_radius border_right_width
+        border_start_width border_style border_top_width border_width box_shadows_arc brightness
+        capture_mode color
         column_gap column_gap_calc container_type contrast corner_curve corner_radius_mode corner_shape
         corner_shape_kind cursor delay_ms direction display duration_ms fading_edge_length
         filter_opacity flex flex_basis flex_basis_calc flex_basis_pct flex_basis_px
@@ -83,7 +85,8 @@ both! {
         rounded_start rounded_top row_gap row_gap_calc saturate scale scale_x scale_y
         scroll_padding scroll_padding_bottom scroll_padding_left scroll_padding_right
         scroll_padding_top scroll_padding_x scroll_padding_y scroll_snap_align scroll_snap_axis
-        scroll_snap_stop scroll_snap_strictness scrollbars sepia skew_x skew_y stylistic_set text_align
+        scroll_snap_stop scroll_snap_strictness scrollbars sepia skew_x skew_y stripe_color
+        stripe_color_semantic stylistic_set text_align
         text_color text_decoration text_decoration_style text_overflow text_transform text_wrap
         touch_action transform_style translate_x translate_y translate_z user_select
         vertical_align visibility white_space width width_calc width_pct width_px z_index;
@@ -91,10 +94,13 @@ both! {
     (_, _, _):
         backdrop_material_intensity bind_bg_semantic bind_border_color_semantic
         bind_color_semantic bind_outline_color_semantic bind_ring_color_semantic
-        bind_ring_offset_color_semantic border character_variant corner_kind corner_radius
-        font_feature font_variation margin_xy outline padding_xy perspective_origin ring
-        scale_xy skew transform_origin translate;
-    (_, _, _, _): border_side_color border_side_style border_side_width;
+        bind_ring_offset_color_semantic bind_stripe_color_semantic border character_variant
+        corner_kind corner_radius font_feature font_variation margin_xy outline padding_xy
+        perspective_origin ring scale_xy skew stripe_bottom stripe_bottom_semantic stripe_end
+        stripe_end_semantic stripe_left stripe_left_semantic stripe_right stripe_right_semantic
+        stripe_side_width stripe_start stripe_start_semantic stripe_top stripe_top_semantic
+        transform_origin translate;
+    (_, _, _, _): accent_edge accent_edge_semantic border_side_color border_side_style border_side_width;
     (_, _, _, _, ColorRgba): drop_shadow;
     (_, _, _, _, Vec<GradientStop>): bg_conic conic_gradient mask_conic radial_gradient;
     (_, _, _, _, _): background_display_p3 ease_cubic_bezier;

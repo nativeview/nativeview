@@ -302,6 +302,9 @@ fn decode_visual_table(
     if prop_written(m, Visual::CORNER_RADIUS_MODE) {
         *out = core::mem::take(out).corner_radius_mode(Visual::CORNER_RADIUS_MODE.get(r));
     }
+    if prop_written(m, Visual::BORDER_CORNER_JOIN) {
+        *out = core::mem::take(out).border_corner_join(Visual::BORDER_CORNER_JOIN.get(r));
+    }
     // A round shape and a curve each reset the other, and a constant always writes both: the round
     // shape goes first, so that a squircle stays, and every other shape goes last.
     let shape = prop_written(m, Visual::CORNER_SHAPE).then(|| Visual::CORNER_SHAPE.get(r));

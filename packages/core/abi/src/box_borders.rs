@@ -29,12 +29,24 @@
 //!   - word `+0`: `top_slot | (right_slot << 16)`
 //!   - word `+1`: `bottom_slot | (left_slot << 16)`
 //!   - word `+2`: `ring_slot | (ring_offset_slot << 16)`
-//! - Optional Dash Pattern section (`3` trailing words when `words.len() == base_words + 3`):
+//! - Optional Dash Pattern section (`3` trailing words when trailing extra words is `3` or `5`):
 //!   - word `+0`: `on` (`f32` bits, finite `>= 0.0`, no `-0.0`)
 //!   - word `+1`: `off` (`f32` bits, finite `>= 0.0`, no `-0.0`; `on + off` finite and `> 0.0`)
 //!   - word `+2`: `(cap & 0x3) | ((align & 0x1) << 2)` (`cap <= 2`, `align <= 1`, bits `3..32 == 0`)
+//! - Optional Edge Stripe section (`2` trailing words when trailing extra words is `2` or `5`;
+//!   placed after Dash Pattern when both are present):
+//!   - word `+0`: `rgba` (packed RGBA8888 `u32`)
+//!   - word `+1`: `(side & 0x7) | ((sem_slot & 0xFF) << 3) | ((width_hundredths & 0xFFFF) << 11)`
+//!     (`side <= 5`, `sem_slot < SEMANTIC_COLOR_COUNT || sem_slot == 255`, `width_hundredths >= 1`,
+//!     bits `27..32 == 0`)
+//!
+//! Trailing extra words beyond `base_words = header + sides + ring + semantic` are strictly
+//! unambiguous: `0` (none), `2` (`EdgeStripe`), `3` (`DashPattern`), `5` (`DashPattern` +
+//! `EdgeStripe`). Any other trailing count is rejected as invalid wire data.
 
 use nativeview_abi_macros::abi_consts;
+
+const _: () = assert!(crate::SEMANTIC_COLOR_COUNT <= 254);
 
 abi_consts! {
     pub(crate) const BOX_BORDERS_CONSTS;
@@ -110,8 +122,45 @@ abi_consts! {
     pub const NV_BOX_BORDERS_SEMANTIC_WORDS: u32 = 3;
     /// Number of words in the optional trailing custom dash pattern section (`on, off, meta`).
     pub const NV_BOX_BORDERS_DASH_WORDS: u32 = 3;
-    /// Maximum word count of a valid `nv.res.box_borders` payload (`1 + 8 + 4 + 3 + 3 = 19`).
-    pub const NV_BOX_BORDERS_MAX_WORDS: u32 = 19;
+    /// Number of words in the optional trailing accent edge stripe section (`rgba, meta`).
+    pub const NV_BOX_BORDERS_STRIPE_WORDS: u32 = 2;
+    /// Maximum word count of a valid `nv.res.box_borders` payload (`1 + 8 + 4 + 3 + 3 + 2 = 21`).
+    pub const NV_BOX_BORDERS_MAX_WORDS: u32 = 21;
+    /// `EdgeStripe` side: physical top edge (`0`).
+    pub const NV_EDGE_STRIPE_SIDE_TOP: u32 = 0;
+    /// `EdgeStripe` side: physical right edge (`1`).
+    pub const NV_EDGE_STRIPE_SIDE_RIGHT: u32 = 1;
+    /// `EdgeStripe` side: physical bottom edge (`2`).
+    pub const NV_EDGE_STRIPE_SIDE_BOTTOM: u32 = 2;
+    /// `EdgeStripe` side: physical left edge (`3`).
+    pub const NV_EDGE_STRIPE_SIDE_LEFT: u32 = 3;
+    /// `EdgeStripe` side: logical inline-start edge (`4`; physical Left in LTR, Right in RTL).
+    pub const NV_EDGE_STRIPE_SIDE_START: u32 = 4;
+    /// `EdgeStripe` side: logical inline-end edge (`5`; physical Right in LTR, Left in RTL).
+    pub const NV_EDGE_STRIPE_SIDE_END: u32 = 5;
+    /// Largest valid `EdgeStripeSide` discriminant (`5`).
+    pub const NV_EDGE_STRIPE_SIDE_MAX: u32 = 5;
+    /// Bit shift of `EdgeStripeSide` in the packed stripe metadata word (`bits 0..3`).
+    pub const NV_BOX_BORDERS_STRIPE_SIDE_SHIFT: u32 = 0;
+    /// 3-bit mask extracting `EdgeStripeSide` from the packed stripe metadata word (`bits 0..3`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_STRIPE_SIDE_MASK: u32 = 0x7;
+    /// Bit shift of the 8-bit `SemanticColor` role slot in the packed stripe metadata word (`bits 3..11`).
+    pub const NV_BOX_BORDERS_STRIPE_SEM_SHIFT: u32 = 3;
+    /// 8-bit mask extracting the stripe semantic color slot after shifting right (`bits 3..11`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_STRIPE_SEM_MASK: u32 = 0xFF;
+    /// Sentinel value (`255`) indicating no semantic color binding on an `EdgeStripe`.
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_STRIPE_SEM_NONE: u32 = 0xFF;
+    /// Bit shift of `width_hundredths` (`u16` in `0.01 px` units) in the packed stripe metadata word (`bits 11..27`).
+    pub const NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT: u32 = 11;
+    /// 16-bit mask extracting `width_hundredths` after shifting right (`bits 11..27`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_STRIPE_WIDTH_MASK: u32 = 0xFFFF;
+    /// Combined mask of all defined bits in the packed stripe metadata word (`bits 0..27`; upper 5 bits must be `0`).
+    #[nativeview_abi(hex)]
+    pub const NV_BOX_BORDERS_STRIPE_USED_MASK: u32 = 0x07FF_FFFF;
     /// `DashPattern` stroke endcap: flat butt cap (`0`, default).
     pub const NV_STROKE_CAP_BUTT: u32 = 0;
     /// `DashPattern` stroke endcap: semicircular round cap (`1`).

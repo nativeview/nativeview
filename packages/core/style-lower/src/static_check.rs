@@ -117,6 +117,8 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::Ease(_)
         | UtilityDecl::Animate(_)
         | UtilityDecl::BorderStyle(_)
+        | UtilityDecl::BorderCornerJoin(_)
+        | UtilityDecl::StripeNone
         | UtilityDecl::SideBorderStyle { .. }
         | UtilityDecl::OutlineStyle(_)
         | UtilityDecl::RingInset
@@ -150,12 +152,14 @@ pub(crate) fn utility_is_static(u: &UtilityDecl) -> bool {
         | UtilityDecl::TextColor(c)
         | UtilityDecl::BorderColor(c)
         | UtilityDecl::SideBorderColor { color: c, .. }
+        | UtilityDecl::StripeColor(c)
         | UtilityDecl::OutlineColor(c)
         | UtilityDecl::RingColor(c)
         | UtilityDecl::RingOffsetColor(c)
         | UtilityDecl::DivideColor(c) => color_is_static(c),
         UtilityDecl::BorderWidth(w)
         | UtilityDecl::SideBorderWidth { width: w, .. }
+        | UtilityDecl::StripeWidth { width: w, .. }
         | UtilityDecl::OutlineWidth(w)
         | UtilityDecl::RingWidth(w)
         | UtilityDecl::DivideWidth { width: w, .. } => stroke_is_static(w),
@@ -313,6 +317,9 @@ pub(crate) fn is_pure_semantic_classes(
             | UtilityDecl::RingColor(c)
             | UtilityDecl::RingOffsetColor(c)
             | UtilityDecl::DivideColor(c) => matches!(c.color, ColorValue::Semantic(_)),
+            UtilityDecl::StripeColor(c) => {
+                matches!(c.color, ColorValue::Semantic(_)) && c.alpha.is_none()
+            }
             _ => false,
         };
         if !is_sem_color {

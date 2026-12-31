@@ -68,11 +68,24 @@ fn all_core_tables_fit_32_words_and_register_cleanly() {
         bs_field.effects,
         nativeview_abi::table::effect::LAYOUT | nativeview_abi::table::effect::PAINT
     );
-    for name in ["corner_shape", "outline_style", "corners_logical", "corner_radius_mode"] {
+    for name in [
+        "corner_shape",
+        "outline_style",
+        "corners_logical",
+        "corner_radius_mode",
+        "border_corner_join",
+    ] {
         let f = Visual::DESC.fields.iter().find(|f| f.name == name).unwrap();
         assert_eq!(f.word, vis_field.word, "{name} must share W8 with visibility (0 extra words)");
         assert_eq!(f.effects, nativeview_abi::table::effect::PAINT);
     }
+    let bcj_field = Visual::DESC
+        .fields
+        .iter()
+        .find(|f| f.name == "border_corner_join")
+        .unwrap();
+    assert_eq!(bcj_field.shift, 13, "border_corner_join must pack into W8 bit 13");
+    assert_eq!(bcj_field.bits, 1, "border_corner_join must occupy exactly 1 bit");
     let iso_field = Visual::DESC
         .fields
         .iter()

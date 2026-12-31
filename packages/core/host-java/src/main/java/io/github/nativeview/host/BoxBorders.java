@@ -21,12 +21,6 @@ public final class BoxBorders {
     public static final float DOUBLE_BORDER_MIN_WIDTH = NvRuntimeAbi.BORDER_DOUBLE_MIN_WIDTH_TENTHS * 0.1f;
 
     private static final int NEG_ZERO_BITS = 0x80000000;
-    private static final float[] GL5_NODES = {
-            0.04691008f, 0.23076534f, 0.5f, 0.76923466f, 0.95308992f
-    };
-    private static final float[] GL5_WEIGHTS = {
-            0.11846344f, 0.23931434f, 0.28444444f, 0.23931434f, 0.11846344f
-    };
 
     /** Custom visual dash geometry carried optionally in the trailing 3 words of {@code nv.res.box_borders}. */
     public static final class DashPattern {
@@ -94,6 +88,54 @@ public final class BoxBorders {
         }
     }
 
+    /** Compact layout-neutral accent edge stripe carried in the optional trailing 2 words of {@code nv.res.box_borders}. */
+    public static final class EdgeStripe {
+        public final int side;
+        public final int semanticRole;
+        public final float width;
+        public final int color;
+
+        public EdgeStripe(int side, int semanticRole, float width, int color) {
+            this.side = side;
+            this.semanticRole = semanticRole;
+            this.width = width;
+            this.color = color;
+        }
+
+        /** Resolves logical {@code START}/{@code END} to physical edge index ({@code 0=T,1=R,2=B,3=L}). */
+        public int physicalSide(boolean isRtl) {
+            switch (side) {
+                case NvRuntimeAbi.EDGE_STRIPE_SIDE_TOP: return 0;
+                case NvRuntimeAbi.EDGE_STRIPE_SIDE_RIGHT: return 1;
+                case NvRuntimeAbi.EDGE_STRIPE_SIDE_BOTTOM: return 2;
+                case NvRuntimeAbi.EDGE_STRIPE_SIDE_LEFT: return 3;
+                case NvRuntimeAbi.EDGE_STRIPE_SIDE_START: return isRtl ? 1 : 3;
+                case NvRuntimeAbi.EDGE_STRIPE_SIDE_END: return isRtl ? 3 : 1;
+                default: return 0;
+            }
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof EdgeStripe)) return false;
+            final EdgeStripe o = (EdgeStripe) obj;
+            return side == o.side
+                    && semanticRole == o.semanticRole
+                    && Float.floatToIntBits(width) == Float.floatToIntBits(o.width)
+                    && color == o.color;
+        }
+
+        @Override
+        public int hashCode() {
+            int h = side;
+            h = 31 * h + semanticRole;
+            h = 31 * h + Float.floatToIntBits(width);
+            h = 31 * h + color;
+            return h;
+        }
+    }
+
     public final int sideWidthMask;
     public final int sideColorMask;
     public final int sideStyleMask;
@@ -109,6 +151,8 @@ public final class BoxBorders {
     public final boolean ringInset;
     /** Optional custom dash pattern ({@code null} when absent). */
     public final DashPattern dash;
+    /** Optional accent edge stripe ({@code null} when absent). */
+    public final EdgeStripe stripe;
 
     private BoxBorders(
             int sideWidthMask, int sideColorMask, int sideStyleMask, boolean logicalInline,
@@ -116,7 +160,8 @@ public final class BoxBorders {
             int colorTop, int colorRight, int colorBottom, int colorLeft,
             int styleTop, int styleRight, int styleBottom, int styleLeft,
             int ringFlags, float ringWidth, int ringColor,
-            float ringOffsetWidth, int ringOffsetColor, boolean ringInset, DashPattern dash) {
+            float ringOffsetWidth, int ringOffsetColor, boolean ringInset,
+            DashPattern dash, EdgeStripe stripe) {
         this.sideWidthMask = sideWidthMask;
         this.sideColorMask = sideColorMask;
         this.sideStyleMask = sideStyleMask;
@@ -140,6 +185,7 @@ public final class BoxBorders {
         this.ringOffsetColor = ringOffsetColor;
         this.ringInset = ringInset;
         this.dash = dash;
+        this.stripe = stripe;
     }
 
     public boolean hasSides() {
@@ -152,6 +198,10 @@ public final class BoxBorders {
 
     public boolean hasDash() {
         return dash != null;
+    }
+
+    public boolean hasStripe() {
+        return stripe != null;
     }
 
     private float widthAt(int slot) {
@@ -192,6 +242,11 @@ public final class BoxBorders {
         public int ringOffsetColor;
         public boolean ringInset;
         public DashPattern dash;
+        public boolean followCurve;
+        public boolean hasStripe;
+        public int stripeSide;
+        public float stripeWidth;
+        public int stripeColor;
 
         public boolean isUniformBorder() {
             return widths[1] == widths[0] && widths[2] == widths[0] && widths[3] == widths[0]
@@ -220,6 +275,35 @@ public final class BoxBorders {
 
         public boolean hasVisibleRing() {
             return ringWidth > 0f && ((ringColor >>> 24) & 0xFF) > 0;
+        }
+
+        public boolean hasVisibleStripe() {
+            return hasStripe && stripeSide >= 0 && stripeSide < 4
+                    && stripeWidth > 0f && ((stripeColor >>> 24) & 0xFF) > 0;
+        }
+
+        /**
+         * Returns {@code true} when physical side {@code idx} is structurally present (positive
+         * width and non-{@code NONE} style), intentionally ignoring {@code alpha == 0}.
+         */
+        public boolean sidePresent(int idx) {
+            return idx >= 0 && idx < 4 && widths[idx] > 0f && styles[idx] != NvTables.Values.BorderStyle.NONE;
+        }
+
+        /** Universal flat-clip predicate matching Rust {@code ResolvedBoxBorders::is_flat_clipped_side}. */
+        public boolean isFlatClippedSide(int idx) {
+            return !followCurve && idx >= 0 && idx < 4
+                    && widths[idx] > 0f
+                    && styles[idx] == NvTables.Values.BorderStyle.SOLID
+                    && ((colors[idx] >>> 24) & 0xFF) > 0
+                    && !sidePresent((idx + 1) & 3)
+                    && !sidePresent((idx + 3) & 3);
+        }
+
+        /** Returns {@code true} when at least one physical side qualifies for flat-clipped rendering. */
+        public boolean hasAnyFlatClippedSide() {
+            return isFlatClippedSide(0) || isFlatClippedSide(1)
+                    || isFlatClippedSide(2) || isFlatClippedSide(3);
         }
 
         public float ringOutsetExtent() {
@@ -271,9 +355,13 @@ public final class BoxBorders {
                 + (hasSides ? NvRuntimeAbi.BOX_BORDERS_SIDES_WORDS : 0)
                 + (hasRing ? NvRuntimeAbi.BOX_BORDERS_RING_WORDS : 0)
                 + (hasSem ? NvRuntimeAbi.BOX_BORDERS_SEMANTIC_WORDS : 0);
-        final boolean hasDash = words == baseWords + NvRuntimeAbi.BOX_BORDERS_DASH_WORDS;
-        if ((words != baseWords && !hasDash) || words > NvRuntimeAbi.BOX_BORDERS_MAX_WORDS) return null;
-        if (!hasSides && !hasRing && !hasDash) return null;
+        if (words < baseWords || words > NvRuntimeAbi.BOX_BORDERS_MAX_WORDS) return null;
+        final int extra = words - baseWords;
+        final int dashPlusStripe = NvRuntimeAbi.BOX_BORDERS_DASH_WORDS + NvRuntimeAbi.BOX_BORDERS_STRIPE_WORDS;
+        final boolean hasDash = extra == NvRuntimeAbi.BOX_BORDERS_DASH_WORDS || extra == dashPlusStripe;
+        final boolean hasStripe = extra == NvRuntimeAbi.BOX_BORDERS_STRIPE_WORDS || extra == dashPlusStripe;
+        if (extra != 0 && !hasDash && !hasStripe) return null;
+        if (!hasSides && !hasRing && !hasDash && !hasStripe) return null;
 
         final int sw = (flags >>> NvRuntimeAbi.BOX_BORDERS_SIDE_WIDTH_SHIFT) & 0x0F;
         final int sc = (flags >>> NvRuntimeAbi.BOX_BORDERS_SIDE_COLOR_SHIFT) & 0x0F;
@@ -343,51 +431,21 @@ public final class BoxBorders {
         }
 
         if (hasSem) {
-            final int s0 = b.getInt(base + cursor * 4);
-            final int s1 = b.getInt(base + (cursor + 1) * 4);
-            final int s2 = b.getInt(base + (cursor + 2) * 4);
-            final int[] slots = {
-                    s0 & 0xFFFF, (s0 >>> 16) & 0xFFFF,
-                    s1 & 0xFFFF, (s1 >>> 16) & 0xFFFF,
-                    s2 & 0xFFFF, (s2 >>> 16) & 0xFFFF,
-            };
-            final boolean[] present = {
-                    (sc & 1) != 0, (sc & 2) != 0, (sc & 4) != 0, (sc & 8) != 0,
-                    (flags & NvRuntimeAbi.BOX_BORDERS_FLAG_RING_COLOR) != 0,
-                    (flags & NvRuntimeAbi.BOX_BORDERS_FLAG_RING_OFFSET_COLOR) != 0,
-            };
-            boolean anyBound = false;
-            for (int i = 0; i < 6; i++) {
-                final int raw = slots[i];
-                if (raw == NvRuntimeAbi.SEMANTIC_SLOT_NONE_RAW) continue;
-                if (!present[i]) return null;
-                if ((raw & NvRuntimeAbi.SEMANTIC_SLOT_ROLE_MASK) >= NvRuntimeAbi.SEMANTIC_COLOR_COUNT) return null;
-                if ((raw & NvRuntimeAbi.SEMANTIC_SLOT_ALPHA_FLAG) == 0 && (raw >>> 8) != 0) return null;
-                anyBound = true;
-            }
-            if (!anyBound) return null;
+            if (!BorderDash.validateSemanticSlots(b, base, cursor, sc, flags)) return null;
             cursor += NvRuntimeAbi.BOX_BORDERS_SEMANTIC_WORDS;
         }
 
         DashPattern dash = null;
         if (hasDash) {
-            final int rawOn = b.getInt(base + cursor * 4);
-            final int rawOff = b.getInt(base + (cursor + 1) * 4);
-            final int meta = b.getInt(base + (cursor + 2) * 4);
-            if (rawOn == NEG_ZERO_BITS || rawOff == NEG_ZERO_BITS) return null;
-            final float on = Float.intBitsToFloat(rawOn);
-            final float off = Float.intBitsToFloat(rawOff);
-            if (!Float.isFinite(on) || on < 0f || !Float.isFinite(off) || off < 0f) return null;
-            final float period = on + off;
-            if (!Float.isFinite(period) || period <= 0f) return null;
-            final int usedMask = NvRuntimeAbi.BOX_BORDERS_DASH_CAP_MASK
-                    | (NvRuntimeAbi.BOX_BORDERS_DASH_ALIGN_MASK << NvRuntimeAbi.BOX_BORDERS_DASH_ALIGN_SHIFT);
-            if ((meta & ~usedMask) != 0) return null;
-            final int cap = meta & NvRuntimeAbi.BOX_BORDERS_DASH_CAP_MASK;
-            final int align = (meta >>> NvRuntimeAbi.BOX_BORDERS_DASH_ALIGN_SHIFT)
-                    & NvRuntimeAbi.BOX_BORDERS_DASH_ALIGN_MASK;
-            if (cap > NvRuntimeAbi.STROKE_CAP_MAX || align > NvRuntimeAbi.DASH_ALIGN_MAX) return null;
-            dash = new DashPattern(on, off, cap, align);
+            dash = BorderDash.decodeDash(b, base, cursor);
+            if (dash == null) return null;
+            cursor += NvRuntimeAbi.BOX_BORDERS_DASH_WORDS;
+        }
+
+        EdgeStripe stripe = null;
+        if (hasStripe) {
+            stripe = BorderDash.decodeStripe(b, base, cursor);
+            if (stripe == null) return null;
         }
 
         return new BoxBorders(
@@ -395,17 +453,24 @@ public final class BoxBorders {
                 w0, w1, w2, w3, c0, c1, c2, c3, st0, st1, st2, st3,
                 flags & NvRuntimeAbi.BOX_BORDERS_RING_ANY_MASK,
                 ringW, ringC, ringOffW, ringOffC,
-                (flags & NvRuntimeAbi.BOX_BORDERS_FLAG_RING_INSET) != 0, dash);
+                (flags & NvRuntimeAbi.BOX_BORDERS_FLAG_RING_INSET) != 0, dash, stripe);
     }
 
     private static float cleanNonNeg(float v) {
         return (Float.isFinite(v) && v > 0f) ? v : 0f;
     }
 
-    /** Resolves physical per-side borders and optional focus ring into {@code out} (0 allocations). */
+    /** Resolves physical per-side borders and optional focus ring into {@code out} with {@code followCurve = false}. */
     public static void resolve(
             float baseWidth, int baseColor, int baseStyle,
             BoxBorders borders, boolean isRtl, Resolved out) {
+        resolve(baseWidth, baseColor, baseStyle, borders, isRtl, false, out);
+    }
+
+    /** Resolves physical per-side borders, focus ring, corner-join mode, and accent stripe into {@code out} (0 allocs). */
+    public static void resolve(
+            float baseWidth, int baseColor, int baseStyle,
+            BoxBorders borders, boolean isRtl, boolean followCurve, Resolved out) {
         final int effBaseStyle = (baseStyle >= 0 && baseStyle <= NvRuntimeAbi.BOX_BORDERS_BORDER_STYLE_MAX)
                 ? baseStyle : NvTables.Values.BorderStyle.SOLID;
         final float rawBase = cleanNonNeg(baseWidth);
@@ -421,6 +486,11 @@ public final class BoxBorders {
         out.ringOffsetColor = 0;
         out.ringInset = false;
         out.dash = null;
+        out.followCurve = followCurve;
+        out.hasStripe = false;
+        out.stripeSide = 0;
+        out.stripeWidth = 0f;
+        out.stripeColor = 0;
         if (borders == null) return;
         out.dash = borders.dash;
 
@@ -453,6 +523,15 @@ public final class BoxBorders {
             out.ringInset = (borders.ringFlags & NvRuntimeAbi.BOX_BORDERS_FLAG_RING_INSET_SET) != 0
                     && borders.ringInset;
         }
+
+        if (borders.stripe != null
+                && Float.isFinite(borders.stripe.width) && borders.stripe.width > 0f
+                && ((borders.stripe.color >>> 24) & 0xFF) > 0) {
+            out.hasStripe = true;
+            out.stripeSide = borders.stripe.physicalSide(isRtl);
+            out.stripeWidth = borders.stripe.width;
+            out.stripeColor = borders.stripe.color;
+        }
     }
 
     /**
@@ -466,119 +545,15 @@ public final class BoxBorders {
         return null;
     }
 
-    /**
-     * Resolves a border style and optional custom {@link DashPattern} into path-level intervals
-     * with even closed-perimeter scaling and round/square endcap compensation preserving
-     * {@code pathOn + pathOff == vOn + vOff}. Matches Rust {@code nativeview_engine::resolve_dash_pattern}.
-     */
+    /** Resolves a border style and optional custom {@link DashPattern} into path-level intervals. */
     public static ResolvedDash resolveDashPattern(
             int borderStyle, float strokeWidth, float perimeterPx, DashPattern pattern) {
-        if (!Float.isFinite(strokeWidth) || strokeWidth <= 0f) return null;
-        if (borderStyle != NvTables.Values.BorderStyle.DASHED
-                && borderStyle != NvTables.Values.BorderStyle.DOTTED) {
-            return null;
-        }
-        float vOn, vOff;
-        final int cap, align;
-        if (pattern != null) {
-            vOn = cleanNonNeg(pattern.on);
-            vOff = cleanNonNeg(pattern.off);
-            cap = (pattern.cap >= 0 && pattern.cap <= NvRuntimeAbi.STROKE_CAP_MAX)
-                    ? pattern.cap : NvRuntimeAbi.STROKE_CAP_BUTT;
-            align = (pattern.align >= 0 && pattern.align <= NvRuntimeAbi.DASH_ALIGN_MAX)
-                    ? pattern.align : NvRuntimeAbi.DASH_ALIGN_RAW;
-        } else if (borderStyle == NvTables.Values.BorderStyle.DASHED) {
-            vOn = Math.max(strokeWidth * 3f, 3f);
-            vOff = Math.max(strokeWidth * 2f, 2f);
-            cap = NvRuntimeAbi.STROKE_CAP_BUTT;
-            align = NvRuntimeAbi.DASH_ALIGN_RAW;
-        } else {
-            final float step = Math.max(strokeWidth * 2f, 2f);
-            vOn = strokeWidth;
-            vOff = Math.max(step - strokeWidth, strokeWidth);
-            cap = NvRuntimeAbi.STROKE_CAP_ROUND;
-            align = NvRuntimeAbi.DASH_ALIGN_RAW;
-        }
-        if (vOff <= 0f) return null;
-        final float rawPeriod = vOn + vOff;
-        if (!Float.isFinite(rawPeriod) || rawPeriod <= 0f) return null;
-
-        if (align == NvRuntimeAbi.DASH_ALIGN_EVEN && Float.isFinite(perimeterPx) && perimeterPx > 0f) {
-            final float count = Math.max(1f, (float) Math.floor((perimeterPx / rawPeriod) + 0.5));
-            if (Float.isFinite(count) && count > 0f) {
-                final float targetPeriod = perimeterPx / count;
-                if (Float.isFinite(targetPeriod) && targetPeriod > 0f) {
-                    final float scale = targetPeriod / rawPeriod;
-                    vOn *= scale;
-                    vOff *= scale;
-                }
-            }
-        }
-        final float period = vOn + vOff;
-        if (!Float.isFinite(period) || period <= 0f) return null;
-        final float on, off;
-        if (cap == NvRuntimeAbi.STROKE_CAP_BUTT) {
-            on = vOn;
-            off = vOff;
-        } else {
-            on = Math.max(vOn - strokeWidth, 0f);
-            off = Math.max(period - on, 0f);
-        }
-        if (!Float.isFinite(on) || !Float.isFinite(off) || off <= 0f) return null;
-        return new ResolvedDash(on, off, cap);
+        return BorderDash.resolveDashPattern(borderStyle, strokeWidth, perimeterPx, pattern);
     }
 
-    private static final class PerimeterSink implements ClipGeometry.PathSink {
-        float sx, sy, cx, cy, total;
-        boolean open;
-
-        void reset() { sx = sy = cx = cy = total = 0f; open = false; }
-
-        @Override public void moveTo(float x, float y) { sx = cx = x; sy = cy = y; open = true; }
-        @Override public void lineTo(float x, float y) {
-            total += (float) Math.hypot(x - cx, y - cy);
-            cx = x; cy = y;
-        }
-        @Override public void cubicTo(float c1x, float c1y, float c2x, float c2y, float x, float y) {
-            total += cubicArcLength(cx, cy, c1x, c1y, c2x, c2y, x, y);
-            cx = x; cy = y;
-        }
-        @Override public void close() {
-            if (open) { total += (float) Math.hypot(sx - cx, sy - cy); cx = sx; cy = sy; open = false; }
-        }
-    }
-
-    private static final ThreadLocal<PerimeterSink> PERIMETER_SINK = ThreadLocal.withInitial(PerimeterSink::new);
-
-    /**
-     * Exact perimeter of a rounded rectangle {@code (w × h)} with uniform radius {@code r} and
-     * circular or G2 continuous corners (single-sourced via {@link ClipGeometry#emitContinuousRRect}).
-     */
+    /** Exact perimeter of a rounded rectangle {@code (w × h)} with uniform radius {@code r}. */
     public static float rrectPerimeter(float w, float h, float r, boolean continuous) {
-        if (!Float.isFinite(w) || !Float.isFinite(h) || w <= 0f || h <= 0f) return 0f;
-        final float maxP = Math.min(0.5f * w, 0.5f * h);
-        final float cr = (Float.isFinite(r) && r > 0f) ? Math.min(r, maxP) : 0f;
-        if (cr <= 0f) return 2f * (w + h);
-        if (!continuous) return 2f * (w + h) - (8f - 2f * (float) Math.PI) * cr;
-        final PerimeterSink sink = PERIMETER_SINK.get();
-        sink.reset();
-        ClipGeometry.emitContinuousRRect(0f, 0f, w, h, cr, sink);
-        return sink.total > 0f ? sink.total : (2f * (w + h) - (8f - 2f * (float) Math.PI) * cr);
-    }
-
-    private static float cubicArcLength(
-            float p0x, float p0y, float p1x, float p1y, float p2x, float p2y, float p3x, float p3y) {
-        final float ax = p1x - p0x, ay = p1y - p0y;
-        final float bx = p2x - p1x, by = p2y - p1y;
-        final float cx = p3x - p2x, cy = p3y - p2y;
-        float sum = 0f;
-        for (int i = 0; i < 5; i++) {
-            final float t = GL5_NODES[i], mt = 1f - t;
-            final float dx = 3f * mt * mt * ax + 6f * mt * t * bx + 3f * t * t * cx;
-            final float dy = 3f * mt * mt * ay + 6f * mt * t * by + 3f * t * t * cy;
-            sum += GL5_WEIGHTS[i] * (float) Math.hypot(dx, dy);
-        }
-        return sum;
+        return BorderDash.rrectPerimeter(w, h, r, continuous);
     }
 
     @Override
@@ -604,7 +579,8 @@ public final class BoxBorders {
                 && Float.floatToIntBits(ringOffsetWidth) == Float.floatToIntBits(o.ringOffsetWidth)
                 && ringOffsetColor == o.ringOffsetColor
                 && ringInset == o.ringInset
-                && Objects.equals(dash, o.dash);
+                && Objects.equals(dash, o.dash)
+                && Objects.equals(stripe, o.stripe);
     }
 
     @Override
@@ -632,6 +608,7 @@ public final class BoxBorders {
         h = 31 * h + ringOffsetColor;
         h = 31 * h + (ringInset ? 1 : 0);
         h = 31 * h + Objects.hashCode(dash);
+        h = 31 * h + Objects.hashCode(stripe);
         return h;
     }
 }

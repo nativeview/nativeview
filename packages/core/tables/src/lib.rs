@@ -147,16 +147,17 @@ pub use paint::{
 pub use style_ext::StylePatchExt;
 pub use test_id::{TestIdError, TestIdExt};
 pub use tables::{
-    calc_field, Alignment, BlendMode, BorderStyle, BoxBorders, BoxBordersView, CalcEvalEnv,
-    CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint, ContainerType,
-    CornerCurve, CornerRadiusMode, CornerShapeKind, CutoutShapesIter, CutoutShapesView, DashAlign,
-    DashPattern, Display, FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation,
-    KeyboardDismissMode, MaintainVisibleContentPosition, MaskImage, MaskImageKind, MaskImageRes,
-    MaskImageView, MaskMode, OPACITY_OPAQUE_THRESHOLD, Overflow,
-    OverflowAnchor, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverlayPresentation,
-    HeroTransitionMode, OverscrollBehavior, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder,
-    SharedTransition, SharedTransitionRole, HitOutset, PointerCaptureMode, PointerEvents, Side,
-    StrokeCap, TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
+    calc_field, Alignment, BlendMode, BorderCornerJoin, BorderStyle, BoxBorders, BoxBordersView,
+    CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcTable, CalcTableView, ColorSchemeHint,
+    ContainerType, CornerCurve, CornerRadiusMode, CornerShapeKind, CutoutShapesIter,
+    CutoutShapesView, DashAlign, DashPattern, Display, EdgeStripe, EdgeStripeSide,
+    FadingEdgeExtents, FlexWrap, GridAutoFlow, Isolation, KeyboardDismissMode,
+    MaintainVisibleContentPosition, MaskImage, MaskImageKind, MaskImageRes, MaskImageView,
+    MaskMode, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay, OverlayFlags,
+    OverlayLayer, OverlayPlacement, OverlayPresentation, HeroTransitionMode, OverscrollBehavior,
+    ResolvedBoxBorders, ResolvedEdgeStripe, ResolvedRing, ResolvedSideBorder, SharedTransition,
+    SharedTransitionRole, HitOutset, PointerCaptureMode, PointerEvents, Side, StrokeCap,
+    TextAlign, TextDecorationStyle, TouchAction, UserSelect, compute_fading_edge_extents,
     fading_edge_mask_stops, is_translucent_opacity, ring_outset_extent,
 };
 pub use transform::{

@@ -126,6 +126,27 @@ impl PendingStylePatch {
                 None => ob,
             });
         }
+        if let Some(other_se) = other.stripe_edit {
+            match &mut self.stripe_edit {
+                Some(dst_se) => dst_se.merge_from(other_se),
+                None => {
+                    let mut merged = self.box_borders.and_then(|b| b.stripe).map_or(
+                        crate::builders::stripe::StripeEdit {
+                            side_width: None,
+                            color: None,
+                            clear: false,
+                        },
+                        crate::builders::stripe::StripeEdit::from_stripe,
+                    );
+                    merged.merge_from(other_se);
+                    self.stripe_edit = Some(merged);
+                }
+            }
+        } else if let Some(ob) = other.box_borders
+            && let Some(s) = ob.stripe
+        {
+            self.stripe_edit = Some(crate::builders::stripe::StripeEdit::from_stripe(s));
+        }
         if let Some(ref v) = other.font_variations {
             self.font_variations = Some(v.clone());
         }

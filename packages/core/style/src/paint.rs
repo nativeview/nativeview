@@ -374,6 +374,7 @@ impl TypedStyle {
         let ex = self.extra.as_deref();
         RuleBase {
             shape: ex.and_then(|e| e.border_shape.as_ref()),
+            box_borders: ex.and_then(|e| e.box_borders.as_ref()),
             radius: if mask & S_BORDER_RADIUS != 0 { self.style.border_radius.max(0.0) } else { 0.0 },
             curve: if mask & S_CORNER_CURVE != 0 { self.style.corner_curve } else { CornerCurve::Circular },
             corner_shape: if mask & S_CORNER_SHAPE != 0 {

@@ -6,12 +6,13 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::{Rgba, SemanticColorSlot};
 use nativeview_tables::shape::{BoxShape, Corner, CornerKind, CornerSpec, DimCoord};
 use nativeview_tables::tables::{
-    BorderStyle, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind, DashPattern,
+    BorderCornerJoin, BorderStyle, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind,
+    DashPattern,
 };
 
 use crate::mask::{
-    S_BORDER_RADIUS, S_BORDER_STYLE, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE,
-    S_CORNER_SHAPE, S_OUTLINE_STYLE,
+    S_BORDER_CORNER_JOIN, S_BORDER_RADIUS, S_BORDER_STYLE, S_CORNERS_LOGICAL, S_CORNER_CURVE,
+    S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_OUTLINE_STYLE,
 };
 use crate::tokens::SemanticColor;
 use crate::TypedStyle;
@@ -185,6 +186,26 @@ impl TypedStyle {
         self.corner_radius_mode(CornerRadiusMode::Concentric)
     }
 
+    /// Sets `Visual::border_corner_join` (`FlatClip` vs `FollowCurve`).
+    #[inline]
+    pub fn border_corner_join(mut self, join: BorderCornerJoin) -> Self {
+        self.style.border_corner_join = join;
+        self.style_mask |= S_BORDER_CORNER_JOIN;
+        self
+    }
+
+    /// Opts isolated 1-sided / opposite-sided solid borders into raw CSS inner-arc curving (`border-follow-curve`).
+    #[inline]
+    pub fn border_follow_curve(self) -> Self {
+        self.border_corner_join(BorderCornerJoin::FollowCurve)
+    }
+
+    /// Clips isolated 1-sided / opposite-sided solid borders flat and flush to the outer contour (`border-flat-clip`, default).
+    #[inline]
+    pub fn border_flat_clip(self) -> Self {
+        self.border_corner_join(BorderCornerJoin::FlatClip)
+    }
+
     /// Sets custom dashed border geometry (`on`, `off`, `cap`, `align`) on `Visual::box_borders`.
     #[inline]
     pub fn border_dash(mut self, pattern: DashPattern) -> Self {
@@ -286,7 +307,9 @@ impl TypedStyle {
     #[inline]
     pub fn box_borders(mut self, borders: BoxBorders) -> Self {
         nativeview_tables::usage::BOX_BORDERS.mark();
-        self.extra_mut().box_borders = Some(borders);
+        let ex = self.extra_mut();
+        ex.box_borders = Some(borders);
+        ex.stripe_edit = None;
         self
     }
 

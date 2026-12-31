@@ -10,48 +10,10 @@ import '../generated/nv_tables.generated.dart';
 import 'box_shape.dart' show NvBoxShapeResolver;
 import 'resources.dart' show nvEmitContinuousRRect;
 
+part 'border_dash.dart';
+
 /// Default Tailwind v4 focus ring color (`rgba(59, 130, 246, 128)`).
 const int nvDefaultRingColorRgba = 0x80F6823B;
-const List<double> _gl5Nodes = <double>[0.04691008, 0.23076534, 0.5, 0.76923466, 0.95308992];
-const List<double> _gl5Weights = <double>[0.11846344, 0.23931434, 0.28444444, 0.23931434, 0.11846344];
-
-/// Custom visual dash geometry carried optionally in the trailing 3 words of `nv.res.box_borders`.
-final class NvDashPattern {
-  const NvDashPattern({
-    required this.on,
-    required this.off,
-    this.cap = nvStrokeCapButt,
-    this.align = nvDashAlignRaw,
-  });
-
-  final double on;
-  final double off;
-  final int cap;
-  final int align;
-
-  @override
-  bool operator ==(Object other) =>
-      other is NvDashPattern && on == other.on && off == other.off && cap == other.cap && align == other.align;
-
-  @override
-  int get hashCode => Object.hash(on, off, cap, align);
-}
-
-/// Path-level dash intervals and endcap resolved for a stroke thickness and contour perimeter.
-final class NvResolvedDash {
-  const NvResolvedDash({required this.on, required this.off, required this.cap});
-
-  final double on;
-  final double off;
-  final int cap;
-
-  @override
-  bool operator ==(Object other) =>
-      other is NvResolvedDash && on == other.on && off == other.off && cap == other.cap;
-
-  @override
-  int get hashCode => Object.hash(on, off, cap);
-}
 
 /// Resolved border properties of one physical edge (`Top=0, Right=1, Bottom=2, Left=3`).
 final class NvResolvedSideBorder {
@@ -109,8 +71,63 @@ final class NvResolvedRing {
   int get hashCode => Object.hash(width, color, offsetWidth, offsetColor, inset);
 }
 
+/// Compact layout-neutral accent edge stripe carried in the optional trailing 2 words of `nv.res.box_borders`.
+final class NvEdgeStripe {
+  const NvEdgeStripe({
+    required this.side,
+    required this.semanticRole,
+    required this.width,
+    required this.color,
+  });
+
+  final int side;
+  final int semanticRole;
+  final double width;
+  final int color;
+
+  /// Resolves logical `start`/`end` to physical edge index (`0=Top, 1=Right, 2=Bottom, 3=Left`).
+  int physicalSide(bool isRtl) => switch (side) {
+        nvEdgeStripeSideTop => 0,
+        nvEdgeStripeSideRight => 1,
+        nvEdgeStripeSideBottom => 2,
+        nvEdgeStripeSideLeft => 3,
+        nvEdgeStripeSideStart => isRtl ? 1 : 3,
+        nvEdgeStripeSideEnd => isRtl ? 3 : 1,
+        _ => 0,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvEdgeStripe &&
+      side == other.side &&
+      semanticRole == other.semanticRole &&
+      width == other.width &&
+      color == other.color;
+
+  @override
+  int get hashCode => Object.hash(side, semanticRole, width, color);
+}
+
+/// Resolved physical accent edge stripe (`side: 0=Top, 1=Right, 2=Bottom, 3=Left`).
+final class NvResolvedEdgeStripe {
+  const NvResolvedEdgeStripe({required this.side, required this.width, required this.color});
+
+  final int side;
+  final double width;
+  final int color;
+
+  bool get isVisible => side >= 0 && side < 4 && width > 0.0 && ((color >>> 24) & 0xFF) > 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NvResolvedEdgeStripe && side == other.side && width == other.width && color == other.color;
+
+  @override
+  int get hashCode => Object.hash(side, width, color);
+}
+
 /// Fully resolved physical per-side borders (`Top, Right, Bottom, Left`), optional focus ring,
-/// and optional custom dash pattern.
+/// optional custom dash pattern, corner-join policy, and optional physical accent edge stripe.
 final class NvResolvedBoxBorders {
   const NvResolvedBoxBorders({
     required this.top,
@@ -119,6 +136,8 @@ final class NvResolvedBoxBorders {
     required this.left,
     required this.ring,
     this.dash,
+    this.followCurve = false,
+    this.stripe,
   });
 
   final NvResolvedSideBorder top;
@@ -127,10 +146,44 @@ final class NvResolvedBoxBorders {
   final NvResolvedSideBorder left;
   final NvResolvedRing? ring;
   final NvDashPattern? dash;
+  final bool followCurve;
+  final NvResolvedEdgeStripe? stripe;
 
   bool get isUniformBorder => right == top && bottom == top && left == top;
   bool get hasVisibleBorder => top.isVisible || right.isVisible || bottom.isVisible || left.isVisible;
   bool get hasVisibleRing => ring?.isVisible ?? false;
+  bool get hasVisibleStripe => stripe?.isVisible ?? false;
+
+  NvResolvedSideBorder? _sideAt(int idx) => switch (idx) {
+        0 => top,
+        1 => right,
+        2 => bottom,
+        3 => left,
+        _ => null,
+      };
+
+  /// Returns `true` when physical side [idx] is structurally present (positive width and non-`none`
+  /// style), intentionally ignoring `alpha == 0` so transparent-track spinners stay curved.
+  bool sidePresent(int idx) {
+    final s = _sideAt(idx);
+    return s != null && s.width > 0.0 && s.style != NvBorderStyle.none;
+  }
+
+  /// Universal flat-clip predicate matching Rust `ResolvedBoxBorders::is_flat_clipped_side`.
+  bool isFlatClippedSide(int idx) {
+    if (followCurve) return false;
+    final s = _sideAt(idx);
+    return s != null &&
+        s.width > 0.0 &&
+        s.style == NvBorderStyle.solid &&
+        ((s.color >>> 24) & 0xFF) > 0 &&
+        !sidePresent((idx + 1) & 3) &&
+        !sidePresent((idx + 3) & 3);
+  }
+
+  /// Returns `true` when at least one physical side qualifies for flat-clipped rendering.
+  bool get hasAnyFlatClippedSide =>
+      isFlatClippedSide(0) || isFlatClippedSide(1) || isFlatClippedSide(2) || isFlatClippedSide(3);
 
   /// Effective uniform border width (logical px), treating `none` as `0.0`; minimum side width when non-uniform.
   double get uniformWidth {
@@ -159,57 +212,8 @@ final class NvResolvedBoxBorders {
     double strokeWidth,
     double perimeterPx, [
     NvDashPattern? pattern,
-  ]) {
-    if (!strokeWidth.isFinite || strokeWidth <= 0.0) return null;
-    if (borderStyle != NvBorderStyle.dashed && borderStyle != NvBorderStyle.dotted) return null;
-    double clean(double v) => v.isFinite && v > 0.0 ? v : 0.0;
-    double vOn, vOff;
-    final int cap, align;
-    if (pattern != null) {
-      vOn = clean(pattern.on);
-      vOff = clean(pattern.off);
-      cap = (pattern.cap >= 0 && pattern.cap <= nvStrokeCapMax) ? pattern.cap : nvStrokeCapButt;
-      align = (pattern.align >= 0 && pattern.align <= nvDashAlignMax) ? pattern.align : nvDashAlignRaw;
-    } else if (borderStyle == NvBorderStyle.dashed) {
-      vOn = math.max(strokeWidth * 3.0, 3.0);
-      vOff = math.max(strokeWidth * 2.0, 2.0);
-      cap = nvStrokeCapButt;
-      align = nvDashAlignRaw;
-    } else {
-      final step = math.max(strokeWidth * 2.0, 2.0);
-      vOn = strokeWidth;
-      vOff = math.max(step - strokeWidth, strokeWidth);
-      cap = nvStrokeCapRound;
-      align = nvDashAlignRaw;
-    }
-    if (vOff <= 0.0) return null;
-    final rawPeriod = vOn + vOff;
-    if (!rawPeriod.isFinite || rawPeriod <= 0.0) return null;
-
-    if (align == nvDashAlignEven && perimeterPx.isFinite && perimeterPx > 0.0) {
-      final count = math.max(1.0, (perimeterPx / rawPeriod).roundToDouble());
-      if (count.isFinite && count > 0.0) {
-        final targetPeriod = perimeterPx / count;
-        if (targetPeriod.isFinite && targetPeriod > 0.0) {
-          final scale = targetPeriod / rawPeriod;
-          vOn *= scale;
-          vOff *= scale;
-        }
-      }
-    }
-    final period = vOn + vOff;
-    if (!period.isFinite || period <= 0.0) return null;
-    final double on, off;
-    if (cap == nvStrokeCapButt) {
-      on = vOn;
-      off = vOff;
-    } else {
-      on = math.max(vOn - strokeWidth, 0.0);
-      off = math.max(period - on, 0.0);
-    }
-    if (!on.isFinite || !off.isFinite || off <= 0.0) return null;
-    return NvResolvedDash(on: on, off: off, cap: cap);
-  }
+  ]) =>
+      _resolveDashPattern(borderStyle, strokeWidth, perimeterPx, pattern);
 
   /// Exact perimeter of a rounded rectangle `(w × h)` with uniform radius `r` and circular or G2
   /// continuous corners (single-sourced via [nvEmitContinuousRRect]).
@@ -219,69 +223,32 @@ final class NvResolvedBoxBorders {
     double r, {
     bool continuous = false,
     NvBoxShapeResolver? resolver,
-  }) {
-    if (!w.isFinite || !h.isFinite || w <= 0.0 || h <= 0.0) return 0.0;
-    final maxP = math.min(0.5 * w, 0.5 * h);
-    final cr = (r.isFinite && r > 0.0) ? math.min(r, maxP) : 0.0;
-    if (cr <= 0.0) return 2.0 * (w + h);
-    final circ = 2.0 * (w + h) - (8.0 - 2.0 * math.pi) * cr;
-    if (!continuous) return circ;
-    var sx = 0.0, sy = 0.0, cx = 0.0, cy = 0.0, total = 0.0;
-    var open = false;
-    nvEmitContinuousRRect(
-      0.0, 0.0, w, h, cr,
-      resolver: resolver,
-      moveTo: (x, y) { sx = cx = x; sy = cy = y; open = true; },
-      lineTo: (x, y) {
-        final dx = x - cx, dy = y - cy;
-        total += math.sqrt(dx * dx + dy * dy);
-        cx = x; cy = y;
-      },
-      cubicTo: (c1x, c1y, c2x, c2y, x, y) {
-        total += _cubicArcLength(cx, cy, c1x, c1y, c2x, c2y, x, y);
-        cx = x; cy = y;
-      },
-      close: () {
-        if (open) {
-          final dx = sx - cx, dy = sy - cy;
-          total += math.sqrt(dx * dx + dy * dy);
-          cx = sx; cy = sy; open = false;
-        }
-      },
-    );
-    return total > 0.0 ? total : circ;
-  }
-
-  static double _cubicArcLength(
-    double p0x, double p0y, double p1x, double p1y, double p2x, double p2y, double p3x, double p3y,
-  ) {
-    final ax = p1x - p0x, ay = p1y - p0y;
-    final bx = p2x - p1x, by = p2y - p1y;
-    final cx = p3x - p2x, cy = p3y - p2y;
-    var sum = 0.0;
-    for (var i = 0; i < 5; i++) {
-      final t = _gl5Nodes[i], mt = 1.0 - t;
-      final dx = 3.0 * mt * mt * ax + 6.0 * mt * t * bx + 3.0 * t * t * cx;
-      final dy = 3.0 * mt * mt * ay + 6.0 * mt * t * by + 3.0 * t * t * cy;
-      sum += _gl5Weights[i] * math.sqrt(dx * dx + dy * dy);
-    }
-    return sum;
-  }
+  }) =>
+      _rrectPerimeter(w, h, r, continuous: continuous, resolver: resolver);
 }
 
 /// Zero-copy view over a validated `nv.res.box_borders` payload.
 final class NvBoxBordersView {
-  NvBoxBordersView._(this._data, this.flags, this._sidesWord, this._ringWord, this._dashWord);
+  NvBoxBordersView._(
+    this._data,
+    this.flags,
+    this._sidesWord,
+    this._ringWord,
+    this._dashWord,
+    this._stripeWord,
+  );
 
   final ByteData _data;
   final int flags;
   final int _sidesWord;
   final int _ringWord;
   final int _dashWord;
+  final int _stripeWord;
 
   bool get hasSides => _sidesWord >= 0;
   bool get hasRing => _ringWord >= 0;
   bool get hasDash => _dashWord >= 0;
+  bool get hasStripe => _stripeWord >= 0;
   bool get logicalInline => (flags & nvBoxBordersFlagLogicalInline) != 0;
   int get sideWidthMask => (flags >>> nvBoxBordersSideWidthShift) & 0x0F;
   int get sideColorMask => (flags >>> nvBoxBordersSideColorShift) & 0x0F;
@@ -308,6 +275,16 @@ final class NvBoxBordersView {
       cap: meta & nvBoxBordersDashCapMask,
       align: (meta >>> nvBoxBordersDashAlignShift) & nvBoxBordersDashAlignMask,
     );
+  }
+
+  NvEdgeStripe? get stripe {
+    if (!hasStripe) return null;
+    final rgba = _data.getUint32(_stripeWord * 4, Endian.little);
+    final meta = _data.getUint32((_stripeWord + 1) * 4, Endian.little);
+    final side = (meta >>> nvBoxBordersStripeSideShift) & nvBoxBordersStripeSideMask;
+    final sem = (meta >>> nvBoxBordersStripeSemShift) & nvBoxBordersStripeSemMask;
+    final wh = (meta >>> nvBoxBordersStripeWidthShift) & nvBoxBordersStripeWidthMask;
+    return NvEdgeStripe(side: side, semanticRole: sem, width: wh / 100.0, color: rgba);
   }
 
   /// Validates and wraps [bytes] in a zero-copy view; `null` when malformed.
@@ -339,9 +316,13 @@ final class NvBoxBordersView {
         (hasSides ? nvBoxBordersSidesWords : 0) +
         (hasRing ? nvBoxBordersRingWords : 0) +
         (hasSem ? nvBoxBordersSemanticWords : 0);
-    final hasDash = words == baseWords + nvBoxBordersDashWords;
-    if ((words != baseWords && !hasDash) || words > nvBoxBordersMaxWords) return null;
-    if (!hasSides && !hasRing && !hasDash) return null;
+    if (words < baseWords || words > nvBoxBordersMaxWords) return null;
+    final extra = words - baseWords;
+    const dashPlusStripe = nvBoxBordersDashWords + nvBoxBordersStripeWords;
+    final hasDash = extra == nvBoxBordersDashWords || extra == dashPlusStripe;
+    final hasStripe = extra == nvBoxBordersStripeWords || extra == dashPlusStripe;
+    if (extra != 0 && !hasDash && !hasStripe) return null;
+    if (!hasSides && !hasRing && !hasDash && !hasStripe) return null;
 
     const negZero = 0x80000000;
     final sw = (flags >>> nvBoxBordersSideWidthShift) & 0x0F;
@@ -350,6 +331,7 @@ final class NvBoxBordersView {
     var sidesWord = -1;
     var ringWord = -1;
     var dashWord = -1;
+    var stripeWord = -1;
 
     if (hasSides) {
       sidesWord = cursor;
@@ -440,20 +422,34 @@ final class NvBoxBordersView {
       final cap = meta & nvBoxBordersDashCapMask;
       final align = (meta >>> nvBoxBordersDashAlignShift) & nvBoxBordersDashAlignMask;
       if (cap > nvStrokeCapMax || align > nvDashAlignMax) return null;
+      cursor += nvBoxBordersDashWords;
     }
 
-    return NvBoxBordersView._(data, flags, sidesWord, ringWord, dashWord);
+    if (hasStripe) {
+      stripeWord = cursor;
+      final meta = data.getUint32((cursor + 1) * 4, Endian.little);
+      if ((meta & ~nvBoxBordersStripeUsedMask) != 0) return null;
+      final side = (meta >>> nvBoxBordersStripeSideShift) & nvBoxBordersStripeSideMask;
+      if (side > nvEdgeStripeSideMax) return null;
+      final sem = (meta >>> nvBoxBordersStripeSemShift) & nvBoxBordersStripeSemMask;
+      if (sem != nvBoxBordersStripeSemNone && sem >= nvSemanticColorCount) return null;
+      final wh = (meta >>> nvBoxBordersStripeWidthShift) & nvBoxBordersStripeWidthMask;
+      if (wh == 0) return null;
+    }
+
+    return NvBoxBordersView._(data, flags, sidesWord, ringWord, dashWord, stripeWord);
   }
 
   static double _cleanNonNeg(double v) => (v.isFinite && v > 0.0) ? v : 0.0;
 
-  /// Resolves physical per-side borders and optional focus ring against scalar `Visual` defaults.
+  /// Resolves physical per-side borders, focus ring, corner-join mode, and accent stripe.
   static NvResolvedBoxBorders resolve({
     required double baseWidth,
     required int baseColor,
     required int baseStyle,
     NvBoxBordersView? borders,
     bool isRtl = false,
+    bool followCurve = false,
   }) {
     final effBaseStyle = (baseStyle >= 0 && baseStyle <= nvBoxBordersBorderStyleMax)
         ? baseStyle
@@ -462,7 +458,14 @@ final class NvBoxBordersView {
     final effBaseW = effBaseStyle == NvBorderStyle.none ? 0.0 : rawBase;
     final def = NvResolvedSideBorder(width: effBaseW, color: baseColor, style: effBaseStyle);
     if (borders == null) {
-      return NvResolvedBoxBorders(top: def, right: def, bottom: def, left: def, ring: null);
+      return NvResolvedBoxBorders(
+        top: def,
+        right: def,
+        bottom: def,
+        left: def,
+        ring: null,
+        followCurve: followCurve,
+      );
     }
 
     NvResolvedSideBorder resolveSide(int phys) {
@@ -498,6 +501,19 @@ final class NvBoxBordersView {
       );
     }
 
+    NvResolvedEdgeStripe? resolvedStripe;
+    final rawStripe = borders.stripe;
+    if (rawStripe != null &&
+        rawStripe.width.isFinite &&
+        rawStripe.width > 0.0 &&
+        ((rawStripe.color >>> 24) & 0xFF) > 0) {
+      resolvedStripe = NvResolvedEdgeStripe(
+        side: rawStripe.physicalSide(isRtl),
+        width: rawStripe.width,
+        color: rawStripe.color,
+      );
+    }
+
     return NvResolvedBoxBorders(
       top: resolveSide(0),
       right: resolveSide(1),
@@ -505,6 +521,8 @@ final class NvBoxBordersView {
       left: resolveSide(3),
       ring: ring,
       dash: borders.dash,
+      followCurve: followCurve,
+      stripe: resolvedStripe,
     );
   }
 }

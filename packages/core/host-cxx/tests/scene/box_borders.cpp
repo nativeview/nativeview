@@ -199,6 +199,125 @@ void test_dash_pattern_decode_resolve_and_perimeter() {
   CHECK(rrect_circular_perimeter(0.0f, 50.0f, 10.0f) == 0.0f);
 }
 
+uint32_t pack_stripe_meta(uint32_t side, uint32_t sem, uint32_t width_hundredths) {
+  return (side << NV_BOX_BORDERS_STRIPE_SIDE_SHIFT) |
+         (sem << NV_BOX_BORDERS_STRIPE_SEM_SHIFT) |
+         (width_hundredths << NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT);
+}
+
+void test_edge_stripe_and_flat_clip_predicate() {
+  // Stripe-only payload (flags == 0, 1 + 2 = 3 words): Start, sem=NONE, 3.00px exact.
+  const uint32_t stripe_meta = pack_stripe_meta(NV_EDGE_STRIPE_SIDE_START, NV_BOX_BORDERS_STRIPE_SEM_NONE, 300u);
+  const auto stripe_only = decode_box_borders(to_bytes({0u, 0xFFEB6325u, stripe_meta}));
+  CHECK(stripe_only.has_value());
+  CHECK(!stripe_only->has_sides() && !stripe_only->has_ring() && !stripe_only->has_dash && stripe_only->has_stripe);
+  CHECK(stripe_only->stripe.side == NV_EDGE_STRIPE_SIDE_START);
+  CHECK(stripe_only->stripe.semantic_role == NV_BOX_BORDERS_STRIPE_SEM_NONE);
+  CHECK(stripe_only->stripe.width == 3.0f);
+  CHECK(stripe_only->stripe.color == 0xFFEB6325u);
+
+  const auto res_ltr = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*stripe_only, false);
+  CHECK(res_ltr.has_visible_stripe() && res_ltr.stripe.side == 3u && res_ltr.stripe.width == 3.0f &&
+        res_ltr.stripe.color == 0xFFEB6325u);
+  const auto res_rtl = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*stripe_only, true);
+  CHECK(res_rtl.has_visible_stripe() && res_rtl.stripe.side == 1u);
+
+  // End side resolves to Right (1) in LTR and Left (3) in RTL.
+  const auto end_stripe = decode_box_borders(to_bytes({
+      0u, 0xFF10B981u, pack_stripe_meta(NV_EDGE_STRIPE_SIDE_END, NV_BOX_BORDERS_STRIPE_SEM_NONE, 65535u),
+  }));
+  CHECK(end_stripe.has_value() && std::fabs(end_stripe->stripe.width - 655.35f) < 1e-4f);
+  CHECK(resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*end_stripe, false).stripe.side == 1u);
+  CHECK(resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*end_stripe, true).stripe.side == 3u);
+
+  // Alpha-0 clear sentinel decodes on wire but resolves to absent stripe.
+  const auto clear_s = decode_box_borders(to_bytes({
+      0u, 0x00000000u, pack_stripe_meta(NV_EDGE_STRIPE_SIDE_TOP, NV_BOX_BORDERS_STRIPE_SEM_NONE, 1u),
+  }));
+  CHECK(clear_s.has_value() && std::fabs(clear_s->stripe.width - 0.01f) < 1e-5f);
+  const auto clear_res = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*clear_s, false);
+  CHECK(!clear_res.has_stripe && !clear_res.has_visible_stripe());
+
+  // Full 21-word max payload: header(1) + sides(8) + ring(4) + semantic(3) + dash(3) + stripe(2) == 21.
+  const uint32_t full_flags =
+      (0x01u << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x01u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT) |
+      NV_BOX_BORDERS_FLAG_RING_WIDTH | NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS;
+  const std::vector<uint32_t> max_words = {
+      full_flags,
+      fbits(2.0f), 0u, 0u, 0u, 0xFF112233u, 0u, 0u, 0u,
+      fbits(3.0f), 0u, 0u, 0u,
+      0x007F0001u, 0x007F007Fu, 0x007F007Fu,
+      fbits(10.0f), fbits(5.0f), NV_STROKE_CAP_SQUARE,
+      0xFFAA5500u, pack_stripe_meta(NV_EDGE_STRIPE_SIDE_LEFT, 0u, 400u),
+  };
+  CHECK(max_words.size() == NV_BOX_BORDERS_MAX_WORDS);
+  const auto full = decode_box_borders(to_bytes(max_words));
+  CHECK(full.has_value() && full->has_dash && full->has_stripe);
+  CHECK(full->stripe.side == NV_EDGE_STRIPE_SIDE_LEFT && full->stripe.semantic_role == 0u &&
+        full->stripe.width == 4.0f && full->stripe.color == 0xFFAA5500u);
+
+  // Strict stripe rejection: bad trailing counts (1, 4, 6), side > 5, reserved bits, bad sem, width == 0.
+  CHECK(!decode_box_borders(to_bytes({0u, 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(4.0f), fbits(4.0f), 0u, 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, fbits(4.0f), fbits(4.0f), 0u, 0xFF000000u, stripe_meta, 0u})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, 0xFF000000u, pack_stripe_meta(6u, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400u)})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, 0xFF000000u, stripe_meta | (1u << 27)})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, 0xFF000000u, pack_stripe_meta(0u, NV_SEMANTIC_COLOR_COUNT, 400u)})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, 0xFF000000u, pack_stripe_meta(0u, 254u, 400u)})).has_value());
+  CHECK(!decode_box_borders(to_bytes({0u, 0xFF000000u, pack_stripe_meta(0u, NV_BOX_BORDERS_STRIPE_SEM_NONE, 0u)})).has_value());
+
+  // Universal flat-clip predicate:
+  // 1) Isolated 1-sided solid border -> flat-clipped by default, curved under follow_curve=true.
+  const uint32_t top_only_flags =
+      (0x01u << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x01u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT);
+  const auto top_only = decode_box_borders(to_bytes({
+      top_only_flags, fbits(4.0f), 0u, 0u, 0u, 0xFF2563EBu, 0u, 0u, 0u,
+  }));
+  CHECK(top_only.has_value());
+  const auto flat_top = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*top_only, false);
+  CHECK(!flat_top.follow_curve && flat_top.is_flat_clipped_side(0u) && flat_top.has_any_flat_clipped_side());
+  CHECK(!flat_top.is_flat_clipped_side(1u) && !flat_top.is_flat_clipped_side(2u) && !flat_top.is_flat_clipped_side(3u));
+  const auto curved_top = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*top_only, false, true);
+  CHECK(curved_top.follow_curve && !curved_top.is_flat_clipped_side(0u) && !curved_top.has_any_flat_clipped_side());
+
+  // 2) Opposite-sided (Top + Bottom) solid -> both flat-clipped.
+  const uint32_t tb_flags =
+      (0x05u << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x05u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT);
+  const auto tb = decode_box_borders(to_bytes({
+      tb_flags, fbits(3.0f), 0u, fbits(3.0f), 0u, 0xFF112233u, 0u, 0xFF112233u, 0u,
+  }));
+  const auto tb_res = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*tb, false);
+  CHECK(tb_res.is_flat_clipped_side(0u) && tb_res.is_flat_clipped_side(2u) && !tb_res.is_flat_clipped_side(1u));
+
+  // 3) Adjacent L-corner (Top + Right) -> neither flat-clipped.
+  const uint32_t tr_flags =
+      (0x03u << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x03u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT);
+  const auto tr = decode_box_borders(to_bytes({
+      tr_flags, fbits(3.0f), fbits(3.0f), 0u, 0u, 0xFF112233u, 0xFF112233u, 0u, 0u,
+  }));
+  const auto tr_res = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*tr, false);
+  CHECK(!tr_res.has_any_flat_clipped_side());
+
+  // 4) Transparent-track spinner (`border-2 border-transparent border-t-primary`) stays curved!
+  const uint32_t spin_flags = (0x01u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT);
+  const auto spin = decode_box_borders(to_bytes({
+      spin_flags, 0u, 0u, 0u, 0u, 0xFFEB6325u, 0u, 0u, 0u,
+  }));
+  const auto spin_res = resolve_box_borders(2.0f, 0x00000000u, NV_BORDER_STYLE_SOLID, &*spin, false);
+  CHECK(spin_res.side_present(0u) && spin_res.side_present(1u) && spin_res.side_present(2u) && spin_res.side_present(3u));
+  CHECK(!spin_res.is_flat_clipped_side(0u) && !spin_res.has_any_flat_clipped_side());
+
+  // 5) Dashed 1-sided border -> NOT flat-clipped.
+  const uint32_t dashed_flags =
+      (0x01u << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x01u << NV_BOX_BORDERS_SIDE_COLOR_SHIFT) |
+      (0x01u << NV_BOX_BORDERS_SIDE_STYLE_SHIFT) | (NV_BORDER_STYLE_DASHED << NV_BOX_BORDERS_STYLE_BITS_SHIFT);
+  const auto dashed = decode_box_borders(to_bytes({
+      dashed_flags, fbits(4.0f), 0u, 0u, 0u, 0xFF2563EBu, 0u, 0u, 0u,
+  }));
+  const auto dashed_res = resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*dashed, false);
+  CHECK(!dashed_res.is_flat_clipped_side(0u) && !dashed_res.has_any_flat_clipped_side());
+}
+
 }  // namespace
 
 int main() {
@@ -206,5 +325,6 @@ int main() {
   test_decoupled_ring_and_semantic_skip();
   test_strict_validation_rejects_malformed();
   test_dash_pattern_decode_resolve_and_perimeter();
+  test_edge_stripe_and_flat_clip_predicate();
   return g_failures ? 1 : 0;
 }

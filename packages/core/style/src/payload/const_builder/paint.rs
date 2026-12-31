@@ -3,8 +3,8 @@
 use nativeview_store::{Length, Rgba, SemanticColorSlot};
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
-    BackfaceVisibility, BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode,
-    CornerShapeKind, FontStyle,
+    BackfaceVisibility, BorderCornerJoin, BorderStyle, ColorSchemeHint, CornerCurve,
+    CornerRadiusMode, CornerShapeKind, FontStyle,
     HitOutset, Interaction, Isolation, ListStylePosition, ListStyleType, Overflow, OverflowWrap,
     PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, TextDecorationStyle,
     TextOverflow, TextTransform, TouchAction, Transform, TransformStyle, Typography, UserSelect,
@@ -20,9 +20,9 @@ use crate::mask::overrides::{
     OVERRIDE_WHITE_SPACE,
 };
 use crate::mask::{
-    S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
-    S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
-    S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
+    S_BG, S_BORDER_COLOR, S_BORDER_CORNER_JOIN, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
+    S_COLOR_SCHEME, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
+    S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
 
 use super::{
@@ -138,6 +138,23 @@ impl ConstStyleBuilder {
         self.buf = set_prop(self.buf, Visual::BORDER_STYLE, v as u32);
         self.style_mask = self.style_mask.or_bits(S_BORDER_STYLE);
         self
+    }
+
+    /// Sets `Visual::BORDER_CORNER_JOIN` (`FlatClip` vs `FollowCurve`).
+    pub const fn border_corner_join(mut self, v: BorderCornerJoin) -> Self {
+        self.buf = set_prop(self.buf, Visual::BORDER_CORNER_JOIN, v as u32);
+        self.style_mask = self.style_mask.or_bits(S_BORDER_CORNER_JOIN);
+        self
+    }
+
+    /// Sets `Visual::BORDER_CORNER_JOIN = BorderCornerJoin::FollowCurve` (`border-follow-curve`).
+    pub const fn border_follow_curve(self) -> Self {
+        self.border_corner_join(BorderCornerJoin::FollowCurve)
+    }
+
+    /// Sets `Visual::BORDER_CORNER_JOIN = BorderCornerJoin::FlatClip` (`border-flat-clip`).
+    pub const fn border_flat_clip(self) -> Self {
+        self.border_corner_join(BorderCornerJoin::FlatClip)
     }
 
     /// Sets `Visual::OUTLINE_STYLE`.

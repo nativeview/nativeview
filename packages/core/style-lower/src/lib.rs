@@ -492,4 +492,72 @@ mod tests {
             "expected conditional fading_edge_length rules, got `{conditional}`"
         );
     }
+
+    #[test]
+    fn border_corner_join_and_stripe_utilities_lower_across_all_tiers() {
+        let const_follow = compile_tw_str("border-follow-curve", Span::call_site())
+            .expect("compile border-follow-curve")
+            .to_string();
+        assert!(
+            const_follow.contains("StyleSpec :: ConstPacked")
+                && const_follow.contains("border_follow_curve ()"),
+            "expected const-packed border_follow_curve, got `{const_follow}`"
+        );
+
+        let const_flat = compile_tw_str("border-flat-clip", Span::call_site())
+            .expect("compile border-flat-clip")
+            .to_string();
+        assert!(
+            const_flat.contains("StyleSpec :: ConstPacked")
+                && const_flat.contains("border_flat_clip ()"),
+            "expected const-packed border_flat_clip, got `{const_flat}`"
+        );
+
+        // Concrete stripe -> StyleSpec::Packed.
+        let packed_stripe = compile_tw_str("stripe-s-4 stripe-blue-500", Span::call_site())
+            .expect("compile static stripe")
+            .to_string();
+        assert!(
+            packed_stripe.contains("StyleSpec :: Packed")
+                && packed_stripe.contains("stripe_side_width")
+                && packed_stripe.contains("EdgeStripeSide :: Start")
+                && packed_stripe.contains("stripe_color"),
+            "expected Packed static stripe, got `{packed_stripe}`"
+        );
+
+        // Semantic stripe without alpha -> StyleSpec::semantic + bind_stripe_color_semantic.
+        let sem_stripe = compile_tw_str(
+            "stripe-s-4 stripe-primary hover:stripe-destructive active:stripe-none",
+            Span::call_site(),
+        )
+        .expect("compile semantic stripe")
+        .to_string();
+        assert!(
+            sem_stripe.contains("StyleSpec :: semantic")
+                && sem_stripe.contains("bind_stripe_color_semantic")
+                && sem_stripe.contains("stripe_none ()"),
+            "expected semantic stripe spec, got `{sem_stripe}`"
+        );
+
+        // Semantic stripe WITH alpha -> StyleSpec::themed + stripe_color (preserving alpha).
+        let alpha_stripe = compile_tw_str("stripe-s-4 stripe-primary/50", Span::call_site())
+            .expect("compile alpha stripe")
+            .to_string();
+        assert!(
+            alpha_stripe.contains("StyleSpec :: themed")
+                && alpha_stripe.contains("stripe_color (")
+                && !alpha_stripe.contains("bind_stripe_color_semantic"),
+            "expected themed concrete alpha stripe, got `{alpha_stripe}`"
+        );
+
+        // Rem stripe width -> StyleSpec::themed.
+        let rem_stripe = compile_tw_str("stripe-e-[0.25rem]", Span::call_site())
+            .expect("compile rem stripe")
+            .to_string();
+        assert!(
+            rem_stripe.contains("StyleSpec :: themed")
+                && rem_stripe.contains("EdgeStripeSide :: End"),
+            "expected themed rem stripe, got `{rem_stripe}`"
+        );
+    }
 }

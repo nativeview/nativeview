@@ -2,8 +2,9 @@
 //! per-corner/logical `rounded-*`, and parent-authored `divide-*` utilities.
 
 use nativeview_style_syntax::{
-    Axis2D, BorderSide, BorderStyleKind, ColorSpec, ColorValue, ParsedClass, RadiusValue,
-    RoundedSideTarget, StrokeWidth, UtilityDecl,
+    Axis2D, BorderCornerJoinKind, BorderSide, BorderStyleKind, ColorSpec, ColorValue, Corner,
+    CornerCurveKind, ParsedClass, RadiusValue, RoundedSideTarget, StripeSide, StrokeWidth,
+    UtilityDecl,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -19,6 +20,77 @@ pub(crate) fn border_style_tokens(style: BorderStyleKind) -> TokenStream {
         BorderStyleKind::Dotted => quote! { #ms::Dotted },
         BorderStyleKind::Double => quote! { #ms::Double },
         BorderStyleKind::None => quote! { #ms::None },
+    }
+}
+
+pub(crate) fn corner_tokens(corner: Corner) -> TokenStream {
+    let ms = quote! { ::nativeview_style::__macro_support::Corner };
+    match corner {
+        Corner::TopLeft => quote! { #ms::TopLeft },
+        Corner::TopRight => quote! { #ms::TopRight },
+        Corner::BottomRight => quote! { #ms::BottomRight },
+        Corner::BottomLeft => quote! { #ms::BottomLeft },
+    }
+}
+
+pub(crate) fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
+    let ms = quote! { ::nativeview_style::__macro_support::CornerKind };
+    match kind {
+        CornerCurveKind::Round | CornerCurveKind::Square => quote! { #ms::Round },
+        CornerCurveKind::Squircle => quote! { #ms::Squircle },
+        CornerCurveKind::Bevel => quote! { #ms::Bevel },
+        CornerCurveKind::Scoop => quote! { #ms::Scoop },
+        CornerCurveKind::Notch => quote! { #ms::Notch },
+    }
+}
+
+pub(crate) fn lower_border_corner_join(
+    target: TokenStream,
+    join: BorderCornerJoinKind,
+) -> TokenStream {
+    match join {
+        BorderCornerJoinKind::FlatClip => quote! { #target.border_flat_clip() },
+        BorderCornerJoinKind::FollowCurve => quote! { #target.border_follow_curve() },
+    }
+}
+
+pub(crate) fn stripe_side_tokens(side: StripeSide) -> TokenStream {
+    let ms = quote! { ::nativeview_style::__macro_support::EdgeStripeSide };
+    match side {
+        StripeSide::Top => quote! { #ms::Top },
+        StripeSide::Right => quote! { #ms::Right },
+        StripeSide::Bottom => quote! { #ms::Bottom },
+        StripeSide::Left => quote! { #ms::Left },
+        StripeSide::Start => quote! { #ms::Start },
+        StripeSide::End => quote! { #ms::End },
+    }
+}
+
+pub(crate) fn lower_stripe_width(
+    target: TokenStream,
+    side: StripeSide,
+    width: StrokeWidth,
+    themed: bool,
+) -> TokenStream {
+    let s = stripe_side_tokens(side);
+    let px = lower_stroke_px(width, themed);
+    quote! { #target.stripe_side_width(#s, #px) }
+}
+
+pub(crate) fn lower_stripe_color(
+    target: TokenStream,
+    color: &ColorSpec,
+    themed: bool,
+    span: Span,
+) -> syn::Result<TokenStream> {
+    let col = lower_color(color, themed, span)?;
+    if let ColorValue::Semantic(sem) = color.color
+        && color.alpha.is_none()
+    {
+        let role = semantic_color_tokens(sem);
+        Ok(quote! { #target.bind_stripe_color_semantic(#col, #role) })
+    } else {
+        Ok(quote! { #target.stripe_color(#col) })
     }
 }
 

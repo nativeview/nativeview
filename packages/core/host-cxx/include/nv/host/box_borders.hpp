@@ -1,6 +1,6 @@
 // Zero-copy validator/decoder and geometry resolver for `nv.res.box_borders` (`Visual::box_borders`),
-// `BorderStyle` (`Solid | Dashed | Dotted | Double | None`), `CornerShapeKind`, and decoupled
-// focus-ring / CSS outline geometry shared across every C++ host (Apple, GTK, Qt, Windows).
+// `BorderStyle` (`Solid | Dashed | Dotted | Double | None`), `BorderCornerJoin`, `EdgeStripe`,
+// `CornerShapeKind`, and decoupled focus-ring / CSS outline geometry shared across every C++ host.
 #pragma once
 
 #include <algorithm>
@@ -17,6 +17,7 @@
 #include "api.h"
 #include "box_shape.hpp"
 #include "core_resources.hpp"
+#include "detail/border_dash.hpp"
 #include "xxh64.hpp"
 
 namespace nv::host {
@@ -32,21 +33,38 @@ inline constexpr uint32_t kDefaultRingColorRgba = 0x80F6823Bu;
 inline constexpr float kBorderDoubleMinWidth =
     static_cast<float>(NV_BORDER_DOUBLE_MIN_WIDTH_TENTHS) * 0.1f;
 
-/// Custom visual dash geometry carried optionally in the trailing 3 words of `nv.res.box_borders`.
-struct DashPattern {
-  float on = 0.0f;
-  float off = 0.0f;
-  uint8_t cap = static_cast<uint8_t>(NV_STROKE_CAP_BUTT);
-  uint8_t align = static_cast<uint8_t>(NV_DASH_ALIGN_RAW);
-  bool operator==(const DashPattern&) const = default;
+/// Compact layout-neutral accent edge stripe carried optionally in the trailing 2 words of
+/// `nv.res.box_borders`.
+struct EdgeStripe {
+  uint8_t side = static_cast<uint8_t>(NV_EDGE_STRIPE_SIDE_TOP);
+  uint8_t semantic_role = static_cast<uint8_t>(NV_BOX_BORDERS_STRIPE_SEM_NONE);
+  float width = 0.0f;
+  uint32_t color = 0u;
+
+  [[nodiscard]] constexpr uint8_t physical_side(bool is_rtl) const noexcept {
+    switch (side) {
+      case NV_EDGE_STRIPE_SIDE_TOP: return 0u;
+      case NV_EDGE_STRIPE_SIDE_RIGHT: return 1u;
+      case NV_EDGE_STRIPE_SIDE_BOTTOM: return 2u;
+      case NV_EDGE_STRIPE_SIDE_LEFT: return 3u;
+      case NV_EDGE_STRIPE_SIDE_START: return is_rtl ? 1u : 3u;
+      case NV_EDGE_STRIPE_SIDE_END: return is_rtl ? 3u : 1u;
+      default: return 0u;
+    }
+  }
+  bool operator==(const EdgeStripe&) const = default;
 };
 
-/// Path-level dash intervals and endcap ready for rasterizer stroke APIs.
-struct ResolvedDash {
-  float on = 0.0f;
-  float off = 0.0f;
-  uint8_t cap = static_cast<uint8_t>(NV_STROKE_CAP_BUTT);
-  bool operator==(const ResolvedDash&) const = default;
+/// Resolved physical accent edge stripe (`side: 0=Top, 1=Right, 2=Bottom, 3=Left`).
+struct ResolvedEdgeStripe {
+  uint8_t side = 0u;
+  float width = 0.0f;
+  uint32_t color = 0u;
+
+  [[nodiscard]] constexpr bool visible() const noexcept {
+    return side < 4u && width > 0.0f && (color >> 24) > 0u;
+  }
+  bool operator==(const ResolvedEdgeStripe&) const = default;
 };
 
 /// Decoded stack-resident `nv.res.box_borders` payload (0 heap allocations).
@@ -71,6 +89,8 @@ struct BoxBorders {
   bool ring_inset = false;
   bool has_dash = false;
   DashPattern dash{};
+  bool has_stripe = false;
+  EdgeStripe stripe{};
 
   [[nodiscard]] bool has_sides() const noexcept {
     return (side_width_mask | side_color_mask | side_style_mask) != 0u;
@@ -111,12 +131,15 @@ struct ResolvedRing {
 };
 
 /// Fully resolved physical per-side borders (`[Top, Right, Bottom, Left]`), optional focus ring,
-/// and optional custom dash pattern.
+/// optional custom dash pattern, corner-join mode, and optional physical accent edge stripe.
 struct ResolvedBoxBorders {
   std::array<ResolvedSideBorder, 4> sides{};
   ResolvedRing ring{};
   bool has_dash = false;
   DashPattern dash{};
+  bool follow_curve = false;
+  bool has_stripe = false;
+  ResolvedEdgeStripe stripe{};
 
   [[nodiscard]] bool is_uniform_border() const noexcept {
     return sides[1] == sides[0] && sides[2] == sides[0] && sides[3] == sides[0];
@@ -126,6 +149,29 @@ struct ResolvedBoxBorders {
   }
   [[nodiscard]] bool has_ring() const noexcept { return ring.active(); }
   [[nodiscard]] bool has_visible_ring() const noexcept { return ring.visible(); }
+  [[nodiscard]] bool has_visible_stripe() const noexcept { return has_stripe && stripe.visible(); }
+
+  /// Returns `true` when physical side `idx` is structurally present (positive width and non-`None`
+  /// style), intentionally ignoring `alpha == 0` so transparent-track spinners stay curved.
+  [[nodiscard]] bool side_present(size_t idx) const noexcept {
+    return idx < 4u && sides[idx].width > 0.0f &&
+           sides[idx].style != static_cast<uint8_t>(NV_BORDER_STYLE_NONE);
+  }
+
+  /// Universal flat-clip predicate matching Rust `ResolvedBoxBorders::is_flat_clipped_side`.
+  [[nodiscard]] bool is_flat_clipped_side(size_t idx) const noexcept {
+    return !follow_curve && idx < 4u && sides[idx].width > 0.0f &&
+           sides[idx].style == static_cast<uint8_t>(NV_BORDER_STYLE_SOLID) &&
+           (sides[idx].color >> 24) > 0u && !side_present((idx + 1u) & 3u) &&
+           !side_present((idx + 3u) & 3u);
+  }
+
+  /// Returns `true` when at least one physical side qualifies for flat-clipped rendering.
+  [[nodiscard]] bool has_any_flat_clipped_side() const noexcept {
+    return is_flat_clipped_side(0u) || is_flat_clipped_side(1u) ||
+           is_flat_clipped_side(2u) || is_flat_clipped_side(3u);
+  }
+
   /// Effective uniform border width (`BorderStyle::None -> 0.0f`); for non-uniform sides returns
   /// the minimum side width so inset geometry never clips into thinner edges.
   [[nodiscard]] float uniform_width() const noexcept {
@@ -139,188 +185,10 @@ struct ResolvedBoxBorders {
   bool operator==(const ResolvedBoxBorders&) const = default;
 };
 
-/// Stroke dash pattern `(on_px, off_px)` matching Skia/Web for `Dashed` and `Dotted` styles.
-/// `Dotted` uses `(0.01, 2*w)` with round caps so each circular dot has a full `w` gap.
-/// Returns `{0, 0}` for `Solid`, `Double`, or `None`.
-[[nodiscard]] constexpr std::array<float, 2> border_dash_pattern(uint8_t style, float stroke_width) noexcept {
-  const float w = stroke_width > 1.0f ? stroke_width : 1.0f;
-  if (style == static_cast<uint8_t>(NV_BORDER_STYLE_DASHED)) return {3.0f * w, 2.0f * w};
-  if (style == static_cast<uint8_t>(NV_BORDER_STYLE_DOTTED)) return {0.01f, 2.0f * w};
-  return {0.0f, 0.0f};
-}
-
-/// Resolves a border's `BorderStyle` and optional custom `DashPattern` into path-level
-/// `ResolvedDash` intervals matching Rust `nativeview_engine::resolve_dash_pattern` bit-for-bit,
-/// preserving `path_on + path_off == v_on + v_off` under round/square cap compensation.
-[[nodiscard]] inline std::optional<ResolvedDash> resolve_dash_pattern(
-    uint8_t border_style, float stroke_width, float perimeter_px,
-    bool has_dash = false, const DashPattern& pattern = {}) noexcept {
-  if (!std::isfinite(stroke_width) || !(stroke_width > 0.0f)) return std::nullopt;
-  if (border_style != static_cast<uint8_t>(NV_BORDER_STYLE_DASHED) &&
-      border_style != static_cast<uint8_t>(NV_BORDER_STYLE_DOTTED)) {
-    return std::nullopt;
-  }
-  const auto finite_non_neg = [](float v) noexcept { return (std::isfinite(v) && v > 0.0f) ? v : 0.0f; };
-  float v_on = 0.0f;
-  float v_off = 0.0f;
-  uint8_t cap = static_cast<uint8_t>(NV_STROKE_CAP_BUTT);
-  uint8_t align = static_cast<uint8_t>(NV_DASH_ALIGN_RAW);
-  if (has_dash) {
-    v_on = finite_non_neg(pattern.on);
-    v_off = finite_non_neg(pattern.off);
-    cap = pattern.cap <= static_cast<uint8_t>(NV_STROKE_CAP_MAX)
-              ? pattern.cap
-              : static_cast<uint8_t>(NV_STROKE_CAP_BUTT);
-    align = pattern.align <= static_cast<uint8_t>(NV_DASH_ALIGN_MAX)
-                ? pattern.align
-                : static_cast<uint8_t>(NV_DASH_ALIGN_RAW);
-  } else if (border_style == static_cast<uint8_t>(NV_BORDER_STYLE_DASHED)) {
-    v_on = std::max(stroke_width * 3.0f, 3.0f);
-    v_off = std::max(stroke_width * 2.0f, 2.0f);
-    cap = static_cast<uint8_t>(NV_STROKE_CAP_BUTT);
-    align = static_cast<uint8_t>(NV_DASH_ALIGN_RAW);
-  } else {
-    const float step = std::max(stroke_width * 2.0f, 2.0f);
-    v_on = stroke_width;
-    v_off = std::max(step - stroke_width, stroke_width);
-    cap = static_cast<uint8_t>(NV_STROKE_CAP_ROUND);
-    align = static_cast<uint8_t>(NV_DASH_ALIGN_RAW);
-  }
-
-  if (!(v_off > 0.0f)) return std::nullopt;
-  const float raw_period = v_on + v_off;
-  if (!std::isfinite(raw_period) || !(raw_period > 0.0f)) return std::nullopt;
-
-  if (align == static_cast<uint8_t>(NV_DASH_ALIGN_EVEN) && std::isfinite(perimeter_px) && perimeter_px > 0.0f) {
-    const float count = std::max(std::round(perimeter_px / raw_period), 1.0f);
-    if (std::isfinite(count) && count > 0.0f) {
-      const float target_period = perimeter_px / count;
-      if (std::isfinite(target_period) && target_period > 0.0f) {
-        const float scale = target_period / raw_period;
-        v_on *= scale;
-        v_off *= scale;
-      }
-    }
-  }
-
-  const float period = v_on + v_off;
-  if (!std::isfinite(period) || !(period > 0.0f)) return std::nullopt;
-
-  float on = v_on;
-  float off = v_off;
-  if (cap != static_cast<uint8_t>(NV_STROKE_CAP_BUTT)) {
-    on = std::max(v_on - stroke_width, 0.0f);
-    off = std::max(period - on, 0.0f);
-  }
-  if (!std::isfinite(on) || !std::isfinite(off) || !(off > 0.0f)) return std::nullopt;
-  return ResolvedDash{on, off, cap};
-}
-
-/// Resolves `BorderStyle` + optional `DashPattern` with period-preserving round-dot epsilon.
-[[nodiscard]] inline std::optional<ResolvedDash> resolve_dash_with_dot_eps(
-    uint8_t border_style, float stroke_width, float perimeter_px,
-    bool has_dash = false, const DashPattern& pattern = {}) noexcept {
-  auto r = resolve_dash_pattern(border_style, stroke_width, perimeter_px, has_dash, pattern);
-  if (r && r->on <= 0.0f && r->cap != static_cast<uint8_t>(NV_STROKE_CAP_BUTT)) {
-    const float eps = std::min(0.01f, r->off * 0.25f);
-    r->on = eps;
-    r->off = std::max(r->off - eps, eps);
-  }
-  return r;
-}
-
-namespace detail {
-/// 5-point Gauss-Legendre quadrature on `[0, 1]` for cubic Bezier arc length (0 allocations).
-[[nodiscard]] inline float cubic_arc_length(float p0x, float p0y, float p1x, float p1y,
-                                            float p2x, float p2y, float p3x, float p3y) noexcept {
-  static constexpr float kNodes[5] = {0.04691008f, 0.23076534f, 0.5f, 0.76923466f, 0.95308992f};
-  static constexpr float kWeights[5] = {0.11846344f, 0.23931434f, 0.28444444f, 0.23931434f, 0.11846344f};
-  const float ax = p1x - p0x, ay = p1y - p0y;
-  const float bx = p2x - p1x, by = p2y - p1y;
-  const float cx = p3x - p2x, cy = p3y - p2y;
-  float sum = 0.0f;
-  for (int i = 0; i < 5; ++i) {
-    const float t = kNodes[i];
-    const float mt = 1.0f - t;
-    const float dx = 3.0f * mt * mt * ax + 6.0f * mt * t * bx + 3.0f * t * t * cx;
-    const float dy = 3.0f * mt * mt * ay + 6.0f * mt * t * by + 3.0f * t * t * cy;
-    sum += kWeights[i] * std::hypot(dx, dy);
-  }
-  return sum;
-}
-}  // namespace detail
-
-/// Zero-allocation path perimeter accumulator for `NV_PATH_VERB_*` emitters (`resolve_box_shape`).
-struct PathPerimeter {
-  float sx = 0.0f, sy = 0.0f, cx = 0.0f, cy = 0.0f, total = 0.0f;
-  bool open = false;
-  void feed(uint8_t verb, const float* c) noexcept {
-    switch (verb) {
-      case NV_PATH_VERB_MOVE_TO:
-        sx = cx = c[0]; sy = cy = c[1]; open = true;
-        break;
-      case NV_PATH_VERB_LINE_TO:
-        total += std::hypot(c[0] - cx, c[1] - cy); cx = c[0]; cy = c[1];
-        break;
-      case NV_PATH_VERB_CUBIC_TO:
-        total += detail::cubic_arc_length(cx, cy, c[0], c[1], c[2], c[3], c[4], c[5]);
-        cx = c[4]; cy = c[5];
-        break;
-      case NV_PATH_VERB_CLOSE:
-        if (open) { total += std::hypot(sx - cx, sy - cy); cx = sx; cy = sy; open = false; }
-        break;
-      default: break;
-    }
-  }
-};
-
-/// Computes total perimeter of an `nv.res.box_shape` anchored at `(x, y, w, h)` with `inset_px`.
-[[nodiscard]] inline float box_shape_perimeter(std::span<const uint8_t> bytes, float x, float y,
-                                               float w, float h, float inset_px) {
-  PathPerimeter perim;
-  (void)resolve_box_shape(bytes, x, y, w, h, inset_px, [&](uint8_t verb, const float* c) { perim.feed(verb, c); });
-  return perim.total;
-}
-
-/// Exact perimeter in logical pixels of a rounded rectangle `(w x h)` with uniform circular radius `r`.
-[[nodiscard]] inline float rrect_circular_perimeter(float w, float h, float r) noexcept {
-  if (!std::isfinite(w) || !std::isfinite(h) || !(w > 0.0f) || !(h > 0.0f)) return 0.0f;
-  const float rc = (std::isfinite(r) && r > 0.0f) ? std::min({r, 0.5f * w, 0.5f * h}) : 0.0f;
-  if (!(rc > 0.0f)) return 2.0f * (w + h);
-  constexpr float kPi = 3.14159265358979323846f;
-  return 2.0f * (w + h) - (8.0f - 2.0f * kPi) * rc;
-}
-
-/// Exact perimeter in logical pixels of a rounded rectangle `(w x h)` with uniform corner radius `r`
-/// and curvature `corner_curve` (`NV_CORNER_CURVE_CIRCULAR` or `NV_CORNER_CURVE_CONTINUOUS`,
-/// single-sourced through `nv_box_shape_resolve`).
-[[nodiscard]] inline float rrect_perimeter(float w, float h, float r, uint8_t corner_curve) {
-  if (!std::isfinite(w) || !std::isfinite(h) || !(w > 0.0f) || !(h > 0.0f)) return 0.0f;
-  const float rc = (std::isfinite(r) && r > 0.0f) ? std::min({r, 0.5f * w, 0.5f * h}) : 0.0f;
-  if (!(rc > 0.0f)) return 2.0f * (w + h);
-  if (corner_curve == static_cast<uint8_t>(NV_CORNER_CURVE_CONTINUOUS)) {
-    alignas(4) const auto shape = encode_continuous_rrect_box_shape(rc);
-    return box_shape_perimeter(shape, 0.0f, 0.0f, w, h, 0.0f);
-  }
-  return rrect_circular_perimeter(w, h, rc);
-}
-
-/// CSS linear-gradient line endpoints `{x0, y0, x1, y1}` across `(x, y, w, h)` for `angle_deg`.
-[[nodiscard]] inline std::array<float, 4> gradient_line_endpoints(float x, float y, float w, float h,
-                                                                  float angle_deg) noexcept {
-  constexpr double kDegToRad = 3.14159265358979323846 / 180.0;
-  const double rad = static_cast<double>(std::isfinite(angle_deg) ? angle_deg : 180.0f) * kDegToRad;
-  const double dx = std::sin(rad), dy = -std::cos(rad);
-  const double half = 0.5 * (std::fabs(dx) * static_cast<double>(w) + std::fabs(dy) * static_cast<double>(h));
-  const double cx = static_cast<double>(x) + 0.5 * static_cast<double>(w);
-  const double cy = static_cast<double>(y) + 0.5 * static_cast<double>(h);
-  return {static_cast<float>(cx - dx * half), static_cast<float>(cy - dy * half),
-          static_cast<float>(cx + dx * half), static_cast<float>(cy + dy * half)};
-}
-
 /// Validates and decodes an `nv.res.box_borders` payload with zero heap allocations.
 /// Returns `std::nullopt` on malformed alignment, unknown flag bits, non-finite/negative/`-0.0`
-/// widths, out-of-range `BorderStyle` discriminants, invalid semantic slots, or wrong word count.
+/// widths, out-of-range `BorderStyle` discriminants, invalid semantic slots, invalid trailing
+/// dash/stripe sections, or wrong word count.
 [[nodiscard]] inline std::optional<BoxBorders> decode_box_borders(std::span<const uint8_t> bytes) noexcept {
   if ((bytes.size() & 3u) != 0u || bytes.size() < NV_BOX_BORDERS_HEADER_WORDS * 4u) return std::nullopt;
   const auto word = [&](size_t i) noexcept { return nv_load_u32_le(bytes.data() + i * 4u); };
@@ -351,9 +219,16 @@ struct PathPerimeter {
                             (has_sides ? size_t{NV_BOX_BORDERS_SIDES_WORDS} : 0u) +
                             (has_ring ? size_t{NV_BOX_BORDERS_RING_WORDS} : 0u) +
                             (has_sem ? size_t{NV_BOX_BORDERS_SEMANTIC_WORDS} : 0u);
-  const bool has_dash = words == base_words + size_t{NV_BOX_BORDERS_DASH_WORDS};
-  if ((words != base_words && !has_dash) || words > size_t{NV_BOX_BORDERS_MAX_WORDS}) return std::nullopt;
-  if (!has_sides && !has_ring && !has_dash) return std::nullopt;
+  if (words < base_words || words > size_t{NV_BOX_BORDERS_MAX_WORDS}) return std::nullopt;
+  const size_t extra = words - base_words;
+  const bool has_dash =
+      extra == size_t{NV_BOX_BORDERS_DASH_WORDS} ||
+      extra == size_t{NV_BOX_BORDERS_DASH_WORDS} + size_t{NV_BOX_BORDERS_STRIPE_WORDS};
+  const bool has_stripe =
+      extra == size_t{NV_BOX_BORDERS_STRIPE_WORDS} ||
+      extra == size_t{NV_BOX_BORDERS_DASH_WORDS} + size_t{NV_BOX_BORDERS_STRIPE_WORDS};
+  if (extra != 0u && !has_dash && !has_stripe) return std::nullopt;
+  if (!has_sides && !has_ring && !has_dash && !has_stripe) return std::nullopt;
 
   BoxBorders out{};
   const uint32_t sw = (flags >> NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) & 0x0Fu;
@@ -477,17 +352,38 @@ struct PathPerimeter {
     if (cap > NV_STROKE_CAP_MAX || align > NV_DASH_ALIGN_MAX) return std::nullopt;
     out.has_dash = true;
     out.dash = DashPattern{on, off, static_cast<uint8_t>(cap), static_cast<uint8_t>(align)};
+    cursor += NV_BOX_BORDERS_DASH_WORDS;
+  }
+
+  if (has_stripe) {
+    const uint32_t rgba = word(cursor);
+    const uint32_t meta = word(cursor + 1u);
+    if ((meta & ~NV_BOX_BORDERS_STRIPE_USED_MASK) != 0u) return std::nullopt;
+    const uint32_t side = (meta >> NV_BOX_BORDERS_STRIPE_SIDE_SHIFT) & NV_BOX_BORDERS_STRIPE_SIDE_MASK;
+    if (side > NV_EDGE_STRIPE_SIDE_MAX) return std::nullopt;
+    const uint32_t sem = (meta >> NV_BOX_BORDERS_STRIPE_SEM_SHIFT) & NV_BOX_BORDERS_STRIPE_SEM_MASK;
+    if (sem != NV_BOX_BORDERS_STRIPE_SEM_NONE && sem >= NV_SEMANTIC_COLOR_COUNT) return std::nullopt;
+    const uint32_t wh = (meta >> NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT) & NV_BOX_BORDERS_STRIPE_WIDTH_MASK;
+    if (wh == 0u) return std::nullopt;
+    out.has_stripe = true;
+    out.stripe = EdgeStripe{
+        static_cast<uint8_t>(side),
+        static_cast<uint8_t>(sem),
+        static_cast<float>(wh) / 100.0f,
+        rgba,
+    };
   }
 
   return out;
 }
 
-/// Resolves complete physical per-side borders (`[Top, Right, Bottom, Left]`) and optional focus
-/// ring against scalar `Visual::{border_width, border_color, border_style}` and `is_rtl`.
+/// Resolves complete physical per-side borders (`[Top, Right, Bottom, Left]`), optional focus
+/// ring, dash pattern, corner-join mode, and optional physical accent edge stripe.
 [[nodiscard]] inline ResolvedBoxBorders resolve_box_borders(float base_width, uint32_t base_color,
                                                             uint8_t base_style,
                                                             const BoxBorders* borders,
-                                                            bool is_rtl) noexcept {
+                                                            bool is_rtl,
+                                                            bool follow_curve = false) noexcept {
   const auto clean_non_neg = [](float v) noexcept { return (std::isfinite(v) && v > 0.0f) ? v : 0.0f; };
   const uint8_t eff_base_style =
       base_style <= static_cast<uint8_t>(NV_BOX_BORDERS_BORDER_STYLE_MAX)
@@ -497,7 +393,7 @@ struct PathPerimeter {
   const float eff_base_w =
       eff_base_style == static_cast<uint8_t>(NV_BORDER_STYLE_NONE) ? 0.0f : raw_base;
   const ResolvedSideBorder def{eff_base_w, base_color, eff_base_style};
-  ResolvedBoxBorders out{{def, def, def, def}, {}};
+  ResolvedBoxBorders out{{def, def, def, def}, {}, false, {}, follow_curve, false, {}};
   if (borders == nullptr) return out;
 
   if (borders->has_sides()) {
@@ -534,6 +430,16 @@ struct PathPerimeter {
   if (borders->has_dash) {
     out.has_dash = true;
     out.dash = borders->dash;
+  }
+
+  if (borders->has_stripe && std::isfinite(borders->stripe.width) && borders->stripe.width > 0.0f &&
+      (borders->stripe.color >> 24) > 0u) {
+    out.has_stripe = true;
+    out.stripe = ResolvedEdgeStripe{
+        borders->stripe.physical_side(is_rtl),
+        borders->stripe.width,
+        borders->stripe.color,
+    };
   }
 
   return out;

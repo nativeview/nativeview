@@ -43,6 +43,8 @@ pub struct PendingStylePatch {
     pub border_shape: Option<BoxShape>,
     /// Optional uninterned per-side border overrides and decoupled focus ring interned on apply.
     pub box_borders: Option<BoxBorders>,
+    /// Deferred accent edge stripe edit (`stripe-*`), merged onto `self.box_borders` / base stripe.
+    pub(crate) stripe_edit: Option<crate::builders::stripe::StripeEdit>,
     /// Corner/cutout edits staged without an explicit `border_shape`, applied at apply time onto
     /// the base style's shape.
     shape_edits: Vec<ShapeEdit>,
@@ -92,6 +94,7 @@ impl PendingStylePatch {
             clip_path: None,
             border_shape: None,
             box_borders: None,
+            stripe_edit: None,
             shape_edits: Vec::new(),
             font_variations: None,
             font_features: None,
@@ -139,6 +142,7 @@ impl PendingStylePatch {
             || self.clip_path.is_some()
             || self.border_shape.is_some()
             || self.box_borders.is_some()
+            || self.stripe_edit.is_some()
             || !self.shape_edits.is_empty()
             || self.font_variations.is_some()
             || self.font_features.is_some()
@@ -288,11 +292,12 @@ impl PendingStylePatch {
         use crate::payload::resources::{GridTracksRef, StyleResourceRefs};
 
         let mut patch = self.patch.clone();
+        let resolved_box_borders = self.resolve_box_borders(base);
         let resources = StyleResourceRefs {
             background_fill: self.background_fill.as_ref(),
             clip_path: self.clip_path.as_ref(),
             border_shape: self.resolve_border_shape(base).map(Cow::Owned),
-            box_borders: self.box_borders.as_ref(),
+            box_borders: resolved_box_borders.as_ref(),
             font_variations: self.font_variations.as_ref(),
             font_features: self.font_features.as_ref(),
             grid_cols: if self.grid_cols_subgrid {

@@ -181,6 +181,8 @@ mod tests {
             sides: [side; 4],
             ring: None,
             dash: Some(pattern),
+            follow_curve: false,
+            stripe: None,
         };
         let rect = LayoutRect { x: 0.0, y: 0.0, width: 100.0, height: 100.0 };
         paint_box_borders(&mut buffers, rect, 50.0, &borders, None, CornerCurve::Circular);

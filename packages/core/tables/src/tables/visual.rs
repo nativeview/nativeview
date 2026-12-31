@@ -70,6 +70,18 @@ pub enum CornerRadiusMode {
     Concentric = 1,
 }
 
+/// Controls how isolated one-sided / opposite-sided solid borders meet rounded box corners
+/// (`Visual::border_corner_join`, packed into W8 bit 13).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum BorderCornerJoin {
+    /// Isolated 1-sided / opposite-sided solid borders clip straight and flush to the outer contour.
+    #[default]
+    FlatClip = 0,
+    /// Raw CSS inner-arc curving around rounded corners even on isolated 1-sided borders.
+    FollowCurve = 1,
+}
+
 /// Composable uniform corner shape keyword packed into `Visual` W8 (CSS `corner-shape`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
@@ -316,6 +328,9 @@ pub struct Visual {
     #[effect(paint)]
     #[witness(crate::usage::CONCENTRIC_CORNERS)]
     pub corner_radius_mode: CornerRadiusMode,
+    /// Whether isolated 1-sided / opposite-sided solid borders clip straight (`FlatClip`) or curve along inner arcs (`FollowCurve`, packs into `visibility`'s paint word, W8 bit 13).
+    #[effect(paint)]
+    pub border_corner_join: BorderCornerJoin,
     /// Optional per-side borders and decoupled layout-neutral focus ring (`nv.res.box_borders`).
     #[effect(layout, paint)]
     #[witness(crate::usage::BOX_BORDERS)]

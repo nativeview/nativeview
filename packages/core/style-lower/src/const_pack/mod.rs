@@ -176,6 +176,7 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::MixBlendMode(_)
         | UtilityDecl::Visibility(_)
         | UtilityDecl::BorderStyle(_)
+        | UtilityDecl::BorderCornerJoin(_)
         | UtilityDecl::OutlineStyle(_)
         | UtilityDecl::Shadow(ShadowKind::None) => true,
 
@@ -221,6 +222,9 @@ fn utility_is_const_packable(u: &UtilityDecl) -> bool {
         | UtilityDecl::SideBorderWidth { .. }
         | UtilityDecl::SideBorderColor { .. }
         | UtilityDecl::SideBorderStyle { .. }
+        | UtilityDecl::StripeWidth { .. }
+        | UtilityDecl::StripeColor(_)
+        | UtilityDecl::StripeNone
         | UtilityDecl::RingColor(_)
         | UtilityDecl::RingOffsetColor(_)
         | UtilityDecl::RingWidth(_)

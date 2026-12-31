@@ -12,12 +12,20 @@ import {
   NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR,
   NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH,
   NV_BOX_BORDERS_FLAG_RING_WIDTH,
+  NV_BOX_BORDERS_MAX_WORDS,
   NV_BOX_BORDERS_SIDE_COLOR_SHIFT,
   NV_BOX_BORDERS_SIDE_STYLE_SHIFT,
   NV_BOX_BORDERS_SIDE_WIDTH_SHIFT,
+  NV_BOX_BORDERS_STRIPE_SEM_NONE,
+  NV_BOX_BORDERS_STRIPE_SEM_SHIFT,
+  NV_BOX_BORDERS_STRIPE_SIDE_SHIFT,
+  NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT,
   NV_BOX_BORDERS_STYLE_BITS_SHIFT,
   NV_DASH_ALIGN_EVEN,
   NV_DASH_ALIGN_RAW,
+  NV_EDGE_STRIPE_SIDE_LEFT,
+  NV_EDGE_STRIPE_SIDE_START,
+  NV_EDGE_STRIPE_SIDE_TOP,
   NV_SEMANTIC_COLOR_COUNT,
   NV_STROKE_CAP_BUTT,
   NV_STROKE_CAP_ROUND,
@@ -26,9 +34,12 @@ import {
   NvCornerCurve,
   NvCornerShapeKind,
   decodeBoxBorders,
+  hasAnyFlatClippedSide,
+  isFlatClippedSide,
   resolveBoxBorders,
   resolveDashPattern,
   rrectPerimeter,
+  sidePresent,
   uniformWidth,
 } from '../src/index.ts';
 
@@ -190,6 +201,8 @@ test('BoxBorders decodes trailing DashPattern, resolves cap compensation/even wr
       ],
       ring: null,
       dash: null,
+      followCurve: false,
+      stripe: null,
     }),
     2,
   );
@@ -203,6 +216,8 @@ test('BoxBorders decodes trailing DashPattern, resolves cap compensation/even wr
       ],
       ring: null,
       dash: null,
+      followCurve: false,
+      stripe: null,
     }),
     0,
   );
@@ -216,7 +231,84 @@ test('BoxBorders decodes trailing DashPattern, resolves cap compensation/even wr
       ],
       ring: null,
       dash: null,
+      followCurve: false,
+      stripe: null,
     }),
     0,
   );
+});
+
+test('BoxBorders decodes trailing EdgeStripe, enforces max 21 words, and mirrors flat-clip predicate', () => {
+  const packStripeMeta = (side: number, sem: number, wh: number) =>
+    ((side << NV_BOX_BORDERS_STRIPE_SIDE_SHIFT) |
+      (sem << NV_BOX_BORDERS_STRIPE_SEM_SHIFT) |
+      (wh << NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT)) >>>
+    0;
+
+  const stripeMeta = packStripeMeta(NV_EDGE_STRIPE_SIDE_START, NV_BOX_BORDERS_STRIPE_SEM_NONE, 300);
+  const stripeOnly = decodeBoxBorders(packWords([0, 0xffeb6325, stripeMeta]));
+  assert.ok(stripeOnly !== null && stripeOnly.stripe !== null);
+  assert.equal(stripeOnly.stripe.side, NV_EDGE_STRIPE_SIDE_START);
+  assert.equal(stripeOnly.stripe.width, 3);
+  assert.equal(stripeOnly.stripe.color, 0xffeb6325);
+
+  const ltr = resolveBoxBorders(0, 0, NvBorderStyle.SOLID, stripeOnly, false);
+  assert.deepEqual(ltr.stripe, { side: 3, width: 3, color: 0xffeb6325 });
+  const rtl = resolveBoxBorders(0, 0, NvBorderStyle.SOLID, stripeOnly, true);
+  assert.deepEqual(rtl.stripe, { side: 1, width: 3, color: 0xffeb6325 });
+
+  // Alpha-0 sentinel decodes on wire but resolves absent.
+  const clearStripe = decodeBoxBorders(
+    packWords([0, 0x00000000, packStripeMeta(NV_EDGE_STRIPE_SIDE_TOP, NV_BOX_BORDERS_STRIPE_SEM_NONE, 1)]),
+  );
+  assert.ok(clearStripe !== null && clearStripe.stripe !== null);
+  assert.equal(resolveBoxBorders(0, 0, NvBorderStyle.SOLID, clearStripe, false).stripe, null);
+
+  // Full 21-word max payload.
+  const maxFlags =
+    ((0x01 << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) |
+      (0x01 << NV_BOX_BORDERS_SIDE_COLOR_SHIFT) |
+      NV_BOX_BORDERS_FLAG_RING_WIDTH |
+      NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS) >>>
+    0;
+  const maxWords = [
+    maxFlags,
+    fbits(2), 0, 0, 0, 0xff112233, 0, 0, 0,
+    fbits(3), 0, 0, 0,
+    0x007f0001, 0x007f007f, 0x007f007f,
+    fbits(10), fbits(5), NV_STROKE_CAP_SQUARE,
+    0xffaa5500, packStripeMeta(NV_EDGE_STRIPE_SIDE_LEFT, 0, 400),
+  ];
+  assert.equal(maxWords.length, NV_BOX_BORDERS_MAX_WORDS);
+  const full = decodeBoxBorders(packWords(maxWords));
+  assert.ok(full !== null && full.dash !== null && full.stripe !== null);
+  assert.equal(full.stripe.width, 4);
+
+  // Reject malformed stripe payloads.
+  assert.equal(decodeBoxBorders(packWords([0, 0])), null);
+  assert.equal(decodeBoxBorders(packWords([0, fbits(4), fbits(4), 0, 0])), null);
+  assert.equal(decodeBoxBorders(packWords([0, 0xff000000, packStripeMeta(6, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400)])), null);
+  assert.equal(decodeBoxBorders(packWords([0, 0xff000000, (stripeMeta | (1 << 27)) >>> 0])), null);
+  assert.equal(decodeBoxBorders(packWords([0, 0xff000000, packStripeMeta(0, NV_SEMANTIC_COLOR_COUNT, 400)])), null);
+  assert.equal(decodeBoxBorders(packWords([0, 0xff000000, packStripeMeta(0, NV_BOX_BORDERS_STRIPE_SEM_NONE, 0)])), null);
+
+  // Universal flat-clip predicate (isolated 1-sided, followCurve, transparent-track spinner).
+  const topOnly = decodeBoxBorders(
+    packWords([
+      (0x01 << NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x01 << NV_BOX_BORDERS_SIDE_COLOR_SHIFT),
+      fbits(4), 0, 0, 0, 0xff2563eb, 0, 0, 0,
+    ]),
+  );
+  const flatTop = resolveBoxBorders(0, 0, NvBorderStyle.SOLID, topOnly, false);
+  assert.equal(isFlatClippedSide(flatTop, 0), true);
+  assert.equal(hasAnyFlatClippedSide(flatTop), true);
+  const curvedTop = resolveBoxBorders(0, 0, NvBorderStyle.SOLID, topOnly, false, true);
+  assert.equal(isFlatClippedSide(curvedTop, 0), false);
+  assert.equal(hasAnyFlatClippedSide(curvedTop), false);
+
+  const spinner = decodeBoxBorders(packWords([0x01 << NV_BOX_BORDERS_SIDE_COLOR_SHIFT, 0, 0, 0, 0, 0xffeb6325, 0, 0, 0]));
+  const spinRes = resolveBoxBorders(2, 0x00000000, NvBorderStyle.SOLID, spinner, false);
+  assert.equal(sidePresent(spinRes, 0) && sidePresent(spinRes, 1) && sidePresent(spinRes, 2) && sidePresent(spinRes, 3), true);
+  assert.equal(isFlatClippedSide(spinRes, 0), false);
+  assert.equal(hasAnyFlatClippedSide(spinRes), false);
 });

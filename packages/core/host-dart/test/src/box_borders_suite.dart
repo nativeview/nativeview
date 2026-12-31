@@ -163,4 +163,96 @@ void runBoxBorders(Check c) {
   final cont16 = NvResolvedBoxBorders.rrectPerimeter(120.0, 80.0, 16.0, continuous: true);
   c.that(cont16 > circ16 - 5.0 && cont16 < 400.0, 'continuous squircle perimeter near circular and below sharp rect');
   c.that(NvResolvedBoxBorders.rrectPerimeter(0.0, 50.0, 10.0) == 0.0, 'degenerate perimeter 0');
+
+  // EdgeStripe (trailing 2 words) + full 21-word max payload + flat-clip predicate.
+  const stripeMeta = (nvEdgeStripeSideStart << nvBoxBordersStripeSideShift) |
+      (nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift) |
+      (300 << nvBoxBordersStripeWidthShift);
+  final stripeOnly = NvBoxBordersView.tryDecode(_words(<int>[0, 0xFFEB6325, stripeMeta]));
+  c.that(
+    stripeOnly != null && stripeOnly.hasStripe && !stripeOnly.hasSides && !stripeOnly.hasRing && !stripeOnly.hasDash,
+    'decode stripe-only',
+  );
+  if (stripeOnly != null) {
+    final s = stripeOnly.stripe!;
+    c.eq(s.side, nvEdgeStripeSideStart, 'stripe side');
+    c.eq(s.width, 3.0, 'stripe exact 3.0px');
+    c.eq(s.color, 0xFFEB6325, 'stripe rgba');
+    final ltr = NvBoxBordersView.resolve(
+      baseWidth: 0.0, baseColor: 0, baseStyle: NvBorderStyle.solid, borders: stripeOnly, isRtl: false,
+    );
+    c.that(ltr.hasVisibleStripe && ltr.stripe!.side == 3 && ltr.stripe!.width == 3.0, 'ltr start stripe -> left(3)');
+    final rtl = NvBoxBordersView.resolve(
+      baseWidth: 0.0, baseColor: 0, baseStyle: NvBorderStyle.solid, borders: stripeOnly, isRtl: true,
+    );
+    c.that(rtl.hasVisibleStripe && rtl.stripe!.side == 1, 'rtl start stripe -> right(1)');
+  }
+
+  // Alpha-0 clear sentinel decodes on wire but resolves to absent stripe.
+  const clearMeta = (nvEdgeStripeSideTop << nvBoxBordersStripeSideShift) |
+      (nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift) |
+      (1 << nvBoxBordersStripeWidthShift);
+  final clearStripe = NvBoxBordersView.tryDecode(_words(<int>[0, 0x00000000, clearMeta]));
+  c.that(clearStripe != null && clearStripe.hasStripe, 'clear sentinel decodes');
+  if (clearStripe != null) {
+    final res = NvBoxBordersView.resolve(
+      baseWidth: 0.0, baseColor: 0, baseStyle: NvBorderStyle.solid, borders: clearStripe,
+    );
+    c.that(res.stripe == null && !res.hasVisibleStripe, 'alpha-0 stripe resolves absent');
+  }
+
+  // Full 21-word max payload: header(1) + sides(8) + ring(4) + semantic(3) + dash(3) + stripe(2).
+  final maxFlags = (0x01 << nvBoxBordersSideWidthShift) |
+      (0x01 << nvBoxBordersSideColorShift) |
+      nvBoxBordersFlagRingWidth |
+      nvBoxBordersFlagHasSemanticSlots;
+  const leftMeta = (nvEdgeStripeSideLeft << nvBoxBordersStripeSideShift) |
+      (0 << nvBoxBordersStripeSemShift) |
+      (400 << nvBoxBordersStripeWidthShift);
+  final maxWords = <int>[
+    maxFlags,
+    _fbits(2.0), 0, 0, 0, 0xFF112233, 0, 0, 0,
+    _fbits(3.0), 0, 0, 0,
+    0x007F0001, 0x007F007F, 0x007F007F,
+    _fbits(10.0), _fbits(5.0), nvStrokeCapSquare,
+    0xFFAA5500, leftMeta,
+  ];
+  c.eq(maxWords.length, nvBoxBordersMaxWords, 'max payload == 21 words');
+  final maxDec = NvBoxBordersView.tryDecode(_words(maxWords));
+  c.that(
+    maxDec != null && maxDec.hasDash && maxDec.hasStripe && maxDec.stripe!.width == 4.0 && maxDec.stripe!.semanticRole == 0,
+    'full 21-word payload',
+  );
+
+  // Strict stripe rejection cases.
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, 0])) == null, 'reject extra=1');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(4.0), _fbits(4.0), 0, 0])) == null, 'reject extra=4');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, _fbits(4.0), _fbits(4.0), 0, 0xFF000000, stripeMeta, 0])) == null, 'reject extra=6');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, 0xFF000000, (6 << nvBoxBordersStripeSideShift) | (nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift) | (400 << nvBoxBordersStripeWidthShift)])) == null, 'reject side > 5');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, 0xFF000000, stripeMeta | (1 << 27)])) == null, 'reject reserved stripe bit');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, 0xFF000000, (nvSemanticColorCount << nvBoxBordersStripeSemShift) | (400 << nvBoxBordersStripeWidthShift)])) == null, 'reject out-of-range stripe sem');
+  c.that(NvBoxBordersView.tryDecode(_words(<int>[0, 0xFF000000, nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift])) == null, 'reject width_hundredths == 0');
+
+  // Universal flat-clip predicate (isolated 1-sided, followCurve, opposite-sided, L-corner, spinner).
+  final topOnly = NvBoxBordersView.tryDecode(_words(<int>[
+    (0x01 << nvBoxBordersSideWidthShift) | (0x01 << nvBoxBordersSideColorShift),
+    _fbits(4.0), 0, 0, 0, 0xFF2563EB, 0, 0, 0,
+  ]));
+  final flatTop = NvBoxBordersView.resolve(
+    baseWidth: 0.0, baseColor: 0, baseStyle: NvBorderStyle.solid, borders: topOnly,
+  );
+  c.that(!flatTop.followCurve && flatTop.isFlatClippedSide(0) && flatTop.hasAnyFlatClippedSide, 'isolated top flat-clipped');
+  final curvedTop = NvBoxBordersView.resolve(
+    baseWidth: 0.0, baseColor: 0, baseStyle: NvBorderStyle.solid, borders: topOnly, followCurve: true,
+  );
+  c.that(curvedTop.followCurve && !curvedTop.isFlatClippedSide(0) && !curvedTop.hasAnyFlatClippedSide, 'followCurve disables flat-clip');
+
+  final spinner = NvBoxBordersView.tryDecode(_words(<int>[
+    0x01 << nvBoxBordersSideColorShift, 0, 0, 0, 0, 0xFFEB6325, 0, 0, 0,
+  ]));
+  final spinRes = NvBoxBordersView.resolve(
+    baseWidth: 2.0, baseColor: 0x00000000, baseStyle: NvBorderStyle.solid, borders: spinner,
+  );
+  c.that(spinRes.sidePresent(0) && spinRes.sidePresent(1) && spinRes.sidePresent(2) && spinRes.sidePresent(3), 'spinner all sides present');
+  c.that(!spinRes.isFlatClippedSide(0) && !spinRes.hasAnyFlatClippedSide, 'transparent-track spinner stays curved');
 }

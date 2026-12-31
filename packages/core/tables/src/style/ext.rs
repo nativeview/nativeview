@@ -14,82 +14,16 @@ use crate::interaction::CursorKind;
 use crate::layout_ext::{sanitize, GridTrackPlacement, LayoutDirection, PositionMode};
 use crate::style_layers::dim_to_length;
 use crate::tables::{
-    AlignSelf, BackfaceVisibility, BlendMode, BorderStyle, ColorSchemeHint, ContainerType,
-    CornerCurve, CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap, FontStyle, GridItem, GridLayout, Interaction,
-    Isolation, Layout, ListStylePosition, ListStyleType, Overflow, OverflowAnchor, OverflowWrap,
-    OverscrollBehavior, HitOutset, PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign,
-    ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, Scrollbars, TextAlign, TextDecoration,
-    TextDecorationStyle, TextOverflow, TextTransform, TouchAction, Transform, TransformStyle,
-    Typography, UserSelect, VerticalAlign, Visibility, Visual, WhiteSpace,
+    AlignSelf, BackfaceVisibility, BlendMode, BorderCornerJoin, BorderStyle, ColorSchemeHint,
+    ContainerType, CornerCurve, CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap,
+    FontStyle, GridItem, GridLayout, Interaction, Isolation, Layout, ListStylePosition,
+    ListStyleType, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, HitOutset,
+    PointerCaptureMode, PointerEvents, Scroll, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop,
+    ScrollSnapStrictness, Scrollbars, TextAlign, TextDecoration, TextDecorationStyle, TextOverflow,
+    TextTransform, TouchAction, Transform, TransformStyle, Typography, UserSelect, VerticalAlign,
+    Visibility, Visual, WhiteSpace,
 };
 use crate::transform::Transform2D;
-
-macro_rules! patch_set {
-    ($($(#[$doc:meta])* $name:ident($arg:ident: $ty:ty) => $prop:expr, $val:expr;)+) => {
-        $(
-            $(#[$doc])*
-            #[inline]
-            fn $name(mut self, $arg: $ty) -> Self { self.row_patch_mut().set($prop, $val); self }
-        )+
-    };
-}
-
-macro_rules! patch_res {
-    ($($(#[$doc:meta])* $name:ident => $prop:expr;)+) => {
-        $(
-            $(#[$doc])*
-            #[inline]
-            fn $name(mut self, id: ResourceId) -> Self { self.row_patch_mut().set_res_id($prop, id); self }
-        )+
-    };
-}
-
-macro_rules! patch_semantic_color {
-    ($($(#[$doc:meta])* $name:ident => $prop:expr;)+) => {
-        $(
-            $(#[$doc])*
-            #[inline]
-            fn $name(mut self, role: SemanticColor, alpha: Option<f32>) -> Self {
-                let slot = match alpha {
-                    Some(a) => SemanticColorSlot::role_alpha(role.index() as u8, a),
-                    None => SemanticColorSlot::role(role.index() as u8),
-                };
-                self.row_patch_mut().set_semantic_color($prop, slot);
-                self
-            }
-        )+
-    };
-}
-
-macro_rules! patch_const {
-    ($($(#[$doc:meta])* $name:ident => $prop:expr, $val:expr;)+) => {
-        $(
-            $(#[$doc])*
-            #[inline]
-            fn $name(mut self) -> Self { self.row_patch_mut().set($prop, $val); self }
-        )+
-    };
-}
-
-macro_rules! patch_multi {
-    ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) => |$p:ident| $body:block;)+) => {
-        $(
-            $(#[$doc])*
-            #[inline]
-            fn $name(mut self, $($arg: $ty),*) -> Self { let $p = self.row_patch_mut(); $body; self }
-        )+
-    };
-}
-
-macro_rules! patch_alias {
-    ($($(#[$doc:meta])* $name:ident($($arg:ident: $ty:ty),*) => $target:ident($($val:expr),*);)+) => {
-        $(
-            $(#[$doc])*
-            #[inline]
-            fn $name(self, $($arg: $ty),*) -> Self { self.$target($($val),*) }
-        )+
-    };
-}
 
 /// Fluent core-table style & layout builders implemented directly on [`RowPatch`].
 pub trait StylePatchExt: Sized {
@@ -268,6 +202,8 @@ pub trait StylePatchExt: Sized {
         corners_logical(logical: bool) => Visual::CORNERS_LOGICAL, logical;
         /// Sets `Visual::corner_radius_mode` (`Explicit` vs `Concentric`).
         corner_radius_mode(mode: CornerRadiusMode) => Visual::CORNER_RADIUS_MODE, { if mode != CornerRadiusMode::Explicit { crate::usage::CONCENTRIC_CORNERS.mark(); } mode };
+        /// Sets `Visual::border_corner_join` (`FlatClip` vs `FollowCurve`).
+        border_corner_join(join: BorderCornerJoin) => Visual::BORDER_CORNER_JOIN, join;
         /// Sets `Typography::vertical_align`.
         vertical_align(align: VerticalAlign) => Typography::VERTICAL_ALIGN, align;
         /// Sets `Interaction::cursor`.
@@ -602,6 +538,10 @@ pub trait StylePatchExt: Sized {
         backface_hidden => Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Hidden;
         /// Sets `backface-visibility: visible`.
         backface_visible => Transform::BACKFACE_VISIBILITY, BackfaceVisibility::Visible;
+        /// Sets `Visual::border_corner_join` to [`BorderCornerJoin::FollowCurve`].
+        border_follow_curve => Visual::BORDER_CORNER_JOIN, BorderCornerJoin::FollowCurve;
+        /// Sets `Visual::border_corner_join` to [`BorderCornerJoin::FlatClip`].
+        border_flat_clip => Visual::BORDER_CORNER_JOIN, BorderCornerJoin::FlatClip;
     }
     patch_alias! {
         /// Hides scrollbars visually while keeping scrolling functional (`Scrollbars::Never`).

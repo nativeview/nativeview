@@ -134,8 +134,8 @@ pub use tokens::{
     ThemeOverride, ThemeValues, TokenId, TokenValue, DEFAULT_TEXT_SIZES,
 };
 pub use nativeview_tables::tables::{
-    BlendMode, BoxBorders, CornerRadiusMode, DashAlign, DashPattern, MaskImage, MaskImageKind,
-    MaskMode, StrokeCap,
+    BlendMode, BorderCornerJoin, BoxBorders, CornerRadiusMode, DashAlign, DashPattern, EdgeStripe,
+    EdgeStripeSide, MaskImage, MaskImageKind, MaskMode, ResolvedEdgeStripe, StrokeCap,
 };
 pub use nativeview_tables::rules::{
     AttrMatch, ContainerAtom, HasChildPredicate, NodeSelectors, RulePredicate, StatePredicate,
@@ -165,9 +165,9 @@ pub use mask::{
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_ALL, L_MAR_BOTTOM,
     L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAR_X, L_MAR_Y, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT,
     L_MIN_WIDTH, L_PAD_ALL, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_PAD_X, L_PAD_Y,
-    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
-    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE,
-    S_OPACITY, S_OUTLINE_COLOR,
+    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_CORNER_JOIN, S_BORDER_RADIUS, S_BORDER_STYLE,
+    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE,
+    S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR,
     S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_TYPO_BITS, S_VISUAL_BITS,
     S_Z_INDEX,
 };
@@ -581,9 +581,9 @@ pub mod __macro_support {
     };
     pub use nativeview_tables::paint::{BackgroundFill, ConicGradient, GradientStop};
     pub use nativeview_tables::tables::{
-        calc_field, AlignSelf, BlendMode, BorderStyle, BoxBorders, BoxShadow, CalcExpr, CalcOp,
-        CalcTable, ContainerType, CornerCurve, CornerRadiusMode, CornerShapeKind, DashAlign,
-        DashPattern, Display, FlexWrap, FontStyle,
+        calc_field, AlignSelf, BlendMode, BorderCornerJoin, BorderStyle, BoxBorders, BoxShadow,
+        CalcExpr, CalcOp, CalcTable, ContainerType, CornerCurve, CornerRadiusMode, CornerShapeKind,
+        DashAlign, DashPattern, Display, EdgeStripe, EdgeStripeSide, FlexWrap, FontStyle,
         GridAutoFlow, Isolation, ListStylePosition, ListStyleType, MaskImage, MaskImageKind,
         MaskMode, Overflow, OverflowWrap, OverscrollBehavior,
         PointerEvents, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
@@ -591,7 +591,7 @@ pub mod __macro_support {
         TextAlign, TextDecoration, TextDecorationStyle, TextOverflow, TextTransform, TextWrap,
         TouchAction, UserSelect, VerticalAlign, Visibility, WhiteSpace,
     };
-    pub use crate::mask::S_CORNER_RADIUS_MODE;
+    pub use crate::mask::{S_BORDER_CORNER_JOIN, S_CORNER_RADIUS_MODE};
     pub use nativeview_tables::tables::{
         BackfaceVisibility, TransformStyle,
     };

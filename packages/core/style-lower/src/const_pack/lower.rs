@@ -10,7 +10,7 @@ use nativeview_style_syntax::{
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
-use super::super::borders::border_style_tokens;
+use super::super::borders::{border_style_tokens, lower_border_corner_join};
 use super::super::grid::lower_grid_auto_flow;
 use super::super::values::{
     align_self_tokens, cursor_tokens, display_tokens, flex_wrap_tokens, grid_line_tokens,
@@ -232,6 +232,7 @@ pub(super) fn lower_const_utility(
             let s = border_style_tokens(*st);
             quote! { #target.border_style(#s) }
         }
+        UtilityDecl::BorderCornerJoin(j) => lower_border_corner_join(target, *j),
         UtilityDecl::OutlineStyle(st) => {
             let s = border_style_tokens(*st);
             quote! { #target.outline_style(#s) }

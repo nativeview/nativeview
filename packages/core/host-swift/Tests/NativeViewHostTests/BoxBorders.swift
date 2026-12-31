@@ -139,11 +139,14 @@ final class BoxBordersTests: XCTestCase {
         )
         XCTAssertEqual(mixedNone.uniformWidth(), 0)
 
-        // Full 19-word payload: header (1) + sides (8) + ring (4) + semantic (3) + dash (3) == nvBoxBordersMaxWords.
+        // Full 21-word payload: header (1) + sides (8) + ring (4) + semantic (3) + dash (3) + stripe (2) == nvBoxBordersMaxWords.
         let fullFlags: UInt32 = (0x01 << nvBoxBordersSideWidthShift)
             | (0x01 << nvBoxBordersSideColorShift)
             | nvBoxBordersFlagRingWidth
             | nvBoxBordersFlagHasSemanticSlots
+        let stripeMeta: UInt32 = (nvEdgeStripeSideStart << nvBoxBordersStripeSideShift)
+            | (nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift)
+            | (300 << nvBoxBordersStripeWidthShift)
         let full = packWords([
             fullFlags,
             Float(3).bitPattern, 0, 0, 0,
@@ -151,19 +154,34 @@ final class BoxBordersTests: XCTestCase {
             Float(2).bitPattern, 0, 0, 0,
             0x007F_0000, 0x007F_007F, 0x007F_007F,
             Float(8).bitPattern, Float(4).bitPattern, nvStrokeCapSquare,
+            0xFFEB_6325, stripeMeta,
         ])
         XCTAssertEqual(full.count, Int(nvBoxBordersMaxWords) * 4)
         guard let fullDec = NvBoxBordersView.decode(full) else {
-            return XCTFail("expected full 19-word BoxBorders to decode")
+            return XCTFail("expected full 21-word BoxBorders to decode")
         }
         XCTAssertEqual(fullDec.dash, NvDashPattern(on: 8, off: 4, cap: UInt8(nvStrokeCapSquare), align: UInt8(nvDashAlignRaw)))
+        XCTAssertEqual(fullDec.stripe, NvEdgeStripe(side: UInt8(nvEdgeStripeSideStart), width: 3.0, color: Rgba(packed: 0xFFEB_6325)))
 
-        // Reject malformed trailing dash sections.
+        let ltrRes = NvBoxBordersView.resolve(
+            baseWidth: 0, baseColor: Rgba(packed: 0), baseStyle: .solid, borders: fullDec, isRtl: false)
+        XCTAssertTrue(ltrRes.isFlatClippedSide(0))
+        XCTAssertTrue(ltrRes.hasAnyFlatClippedSide)
+        XCTAssertEqual(ltrRes.stripe, NvResolvedEdgeStripe(side: 3, width: 3.0, color: Rgba(packed: 0xFFEB_6325)))
+        let rtlFollow = NvBoxBordersView.resolve(
+            baseWidth: 0, baseColor: Rgba(packed: 0), baseStyle: .solid, borders: fullDec, isRtl: true, followCurve: true)
+        XCTAssertFalse(rtlFollow.isFlatClippedSide(0))
+        XCTAssertEqual(rtlFollow.stripe?.side, 1)
+
+        // Reject malformed trailing dash and stripe sections.
         XCTAssertNil(NvBoxBordersView.decode(packWords([0, Float(0).bitPattern, Float(0).bitPattern, 0])))
         XCTAssertNil(NvBoxBordersView.decode(packWords([0, 0x8000_0000, Float(4).bitPattern, 0])))
         XCTAssertNil(NvBoxBordersView.decode(packWords([0, Float(4).bitPattern, Float(-1).bitPattern, 0])))
         XCTAssertNil(NvBoxBordersView.decode(packWords([0, Float(4).bitPattern, Float(4).bitPattern, 3]))) // cap > 2
         XCTAssertNil(NvBoxBordersView.decode(packWords([0, Float(4).bitPattern, Float(4).bitPattern, 1 << 3]))) // reserved bit
+        XCTAssertNil(NvBoxBordersView.decode(packWords([0, 0xFF00_0000, stripeMeta | (1 << 27)]))) // stripe reserved bit
+        XCTAssertNil(NvBoxBordersView.decode(packWords([0, 0xFF00_0000, (6 << nvBoxBordersStripeSideShift) | (nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift) | (400 << nvBoxBordersStripeWidthShift)])))
+        XCTAssertNil(NvBoxBordersView.decode(packWords([0, 0xFF00_0000, nvBoxBordersStripeSemNone << nvBoxBordersStripeSemShift]))) // width == 0
     }
 
     func testResolveDashPatternAndRRectPerimeter() {

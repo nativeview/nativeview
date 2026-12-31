@@ -92,6 +92,7 @@ struct VisualStyle {
   uint32_t outline_color = 0u;
   float outline_width = 0.0f, outline_offset = 0.0f;
   uint32_t filter = 0u, backdrop_filter = 0u, mask_image = 0u;
+  uint8_t border_corner_join = NV_BORDER_CORNER_JOIN_FLAT_CLIP;
 };
 
 /// True when `ov` clips overflowing children (`Hidden`, `Scroll`, `Auto`, or `Clip`).
@@ -540,7 +541,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          v.bits(NV_TABLE_VISUAL_CLIP_PATH), v.bits(NV_TABLE_VISUAL_BORDER_SHAPE),
                          v.bits(NV_TABLE_VISUAL_OUTLINE_COLOR), extent(v.f32(NV_TABLE_VISUAL_OUTLINE_WIDTH)),
                          finite_or(v.f32(NV_TABLE_VISUAL_OUTLINE_OFFSET), 0.0f), v.bits(NV_TABLE_VISUAL_FILTER),
-                         v.bits(NV_TABLE_VISUAL_BACKDROP_FILTER), v.bits(NV_TABLE_VISUAL_MASK_IMAGE)};
+                         v.bits(NV_TABLE_VISUAL_BACKDROP_FILTER), v.bits(NV_TABLE_VISUAL_MASK_IMAGE),
+                         static_cast<uint8_t>(v.bits(NV_TABLE_VISUAL_BORDER_CORNER_JOIN))};
   if (const RowRef r = t.interaction.at(index, *row); r.present()) {
     const std::optional<int32_t> tab = r.opt_i32(NV_TABLE_INTERACTION_TAB_INDEX);
     n.interaction = InteractionData{

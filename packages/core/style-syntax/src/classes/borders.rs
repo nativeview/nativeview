@@ -4,7 +4,7 @@
 use crate::classes::color::{looks_like_arbitrary_color, try_parse_color_spec};
 use crate::classes::utility::{
     Axis2D, BorderSide, BorderStyleKind, Corner, CornerCurveKind, RadiusValue, RoundedSideTarget,
-    StrokeWidth, UtilityDecl,
+    StripeSide, StrokeWidth, UtilityDecl,
 };
 use crate::css::value::parse_css_length;
 use crate::css::LengthUnit;
@@ -77,6 +77,39 @@ pub(crate) fn try_parse_border(rest: &str, span: ByteSpan) -> Result<Option<Util
     }
     if let Some(spec) = try_parse_color_spec(rest, span)? {
         return Ok(Some(UtilityDecl::BorderColor(spec)));
+    }
+    Ok(None)
+}
+
+fn strip_stripe_side_prefix(rest: &str) -> Option<(StripeSide, &str)> {
+    const PREFIXES: [(&str, StripeSide); 6] = [
+        ("t-", StripeSide::Top),
+        ("r-", StripeSide::Right),
+        ("b-", StripeSide::Bottom),
+        ("l-", StripeSide::Left),
+        ("s-", StripeSide::Start),
+        ("e-", StripeSide::End),
+    ];
+    for (p, side) in PREFIXES {
+        if let Some(tail) = rest.strip_prefix(p) {
+            return Some((side, tail));
+        }
+    }
+    None
+}
+
+pub(crate) fn try_parse_stripe(
+    rest: &str,
+    span: ByteSpan,
+) -> Result<Option<UtilityDecl>, StyleSyntaxError> {
+    if let Some((side, tail)) = strip_stripe_side_prefix(rest) {
+        if let Some(width) = try_parse_border_stroke(tail, span)? {
+            return Ok(Some(UtilityDecl::StripeWidth { side, width }));
+        }
+        return Ok(None);
+    }
+    if let Some(spec) = try_parse_color_spec(rest, span)? {
+        return Ok(Some(UtilityDecl::StripeColor(spec)));
     }
     Ok(None)
 }

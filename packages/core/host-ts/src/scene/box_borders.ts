@@ -27,12 +27,28 @@ import {
   NV_BOX_BORDERS_SIDE_COLOR_SHIFT,
   NV_BOX_BORDERS_SIDE_STYLE_SHIFT,
   NV_BOX_BORDERS_SIDE_WIDTH_SHIFT,
+  NV_BOX_BORDERS_STRIPE_SEM_MASK,
+  NV_BOX_BORDERS_STRIPE_SEM_NONE,
+  NV_BOX_BORDERS_STRIPE_SEM_SHIFT,
+  NV_BOX_BORDERS_STRIPE_SIDE_MASK,
+  NV_BOX_BORDERS_STRIPE_SIDE_SHIFT,
+  NV_BOX_BORDERS_STRIPE_USED_MASK,
+  NV_BOX_BORDERS_STRIPE_WIDTH_MASK,
+  NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT,
+  NV_BOX_BORDERS_STRIPE_WORDS,
   NV_BOX_BORDERS_STYLE_BITS_PER_SIDE,
   NV_BOX_BORDERS_STYLE_BITS_SHIFT,
   NV_BOX_BORDERS_STYLE_MASK,
   NV_DASH_ALIGN_EVEN,
   NV_DASH_ALIGN_MAX,
   NV_DASH_ALIGN_RAW,
+  NV_EDGE_STRIPE_SIDE_BOTTOM,
+  NV_EDGE_STRIPE_SIDE_END,
+  NV_EDGE_STRIPE_SIDE_LEFT,
+  NV_EDGE_STRIPE_SIDE_MAX,
+  NV_EDGE_STRIPE_SIDE_RIGHT,
+  NV_EDGE_STRIPE_SIDE_START,
+  NV_EDGE_STRIPE_SIDE_TOP,
   NV_SEMANTIC_COLOR_COUNT,
   NV_SEMANTIC_SLOT_ALPHA_FLAG,
   NV_SEMANTIC_SLOT_NONE_RAW,
@@ -65,6 +81,19 @@ export interface ResolvedDash {
   readonly cap: number;
 }
 
+export interface EdgeStripe {
+  readonly side: number;
+  readonly semanticRole: number;
+  readonly width: number;
+  readonly color: number;
+}
+
+export interface ResolvedEdgeStripe {
+  readonly side: number;
+  readonly width: number;
+  readonly color: number;
+}
+
 export interface BoxBorders {
   readonly sideWidthMask: number;
   readonly sideColorMask: number;
@@ -80,6 +109,7 @@ export interface BoxBorders {
   readonly ringOffsetColor: number;
   readonly ringInset: boolean;
   readonly dash: DashPattern | null;
+  readonly stripe: EdgeStripe | null;
 }
 
 export interface ResolvedSideBorder {
@@ -100,6 +130,8 @@ export interface ResolvedBoxBorders {
   readonly sides: readonly [ResolvedSideBorder, ResolvedSideBorder, ResolvedSideBorder, ResolvedSideBorder];
   readonly ring: ResolvedRing | null;
   readonly dash: DashPattern | null;
+  readonly followCurve: boolean;
+  readonly stripe: ResolvedEdgeStripe | null;
 }
 
 const NEG_ZERO_BITS = 0x80000000;
@@ -136,9 +168,13 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
     (hasSides ? NV_BOX_BORDERS_SIDES_WORDS : 0) +
     (hasRing ? NV_BOX_BORDERS_RING_WORDS : 0) +
     (hasSem ? NV_BOX_BORDERS_SEMANTIC_WORDS : 0);
-  const hasDash = words === baseWords + NV_BOX_BORDERS_DASH_WORDS;
-  if ((words !== baseWords && !hasDash) || words > NV_BOX_BORDERS_MAX_WORDS) return null;
-  if (!hasSides && !hasRing && !hasDash) return null;
+  if (words < baseWords || words > NV_BOX_BORDERS_MAX_WORDS) return null;
+  const extra = words - baseWords;
+  const dashPlusStripe = NV_BOX_BORDERS_DASH_WORDS + NV_BOX_BORDERS_STRIPE_WORDS;
+  const hasDash = extra === NV_BOX_BORDERS_DASH_WORDS || extra === dashPlusStripe;
+  const hasStripe = extra === NV_BOX_BORDERS_STRIPE_WORDS || extra === dashPlusStripe;
+  if (extra !== 0 && !hasDash && !hasStripe) return null;
+  if (!hasSides && !hasRing && !hasDash && !hasStripe) return null;
 
   const sw = (flags >>> NV_BOX_BORDERS_SIDE_WIDTH_SHIFT) & 0x0f;
   const sc = (flags >>> NV_BOX_BORDERS_SIDE_COLOR_SHIFT) & 0x0f;
@@ -244,6 +280,21 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
     const align = (meta >>> NV_BOX_BORDERS_DASH_ALIGN_SHIFT) & NV_BOX_BORDERS_DASH_ALIGN_MASK;
     if (cap > NV_STROKE_CAP_MAX || align > NV_DASH_ALIGN_MAX) return null;
     dash = { on, off, cap, align };
+    cursor += NV_BOX_BORDERS_DASH_WORDS;
+  }
+
+  let stripe: EdgeStripe | null = null;
+  if (hasStripe) {
+    const rgba = view.getUint32(cursor * 4, true) >>> 0;
+    const meta = view.getUint32((cursor + 1) * 4, true);
+    if ((meta & ~NV_BOX_BORDERS_STRIPE_USED_MASK) !== 0) return null;
+    const side = (meta >>> NV_BOX_BORDERS_STRIPE_SIDE_SHIFT) & NV_BOX_BORDERS_STRIPE_SIDE_MASK;
+    if (side > NV_EDGE_STRIPE_SIDE_MAX) return null;
+    const sem = (meta >>> NV_BOX_BORDERS_STRIPE_SEM_SHIFT) & NV_BOX_BORDERS_STRIPE_SEM_MASK;
+    if (sem !== NV_BOX_BORDERS_STRIPE_SEM_NONE && sem >= NV_SEMANTIC_COLOR_COUNT) return null;
+    const wh = (meta >>> NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT) & NV_BOX_BORDERS_STRIPE_WIDTH_MASK;
+    if (wh === 0) return null;
+    stripe = { side, semanticRole: sem, width: wh / 100, color: rgba };
   }
 
   return {
@@ -261,6 +312,7 @@ export function decodeBoxBorders(bytes: Uint8Array): BoxBorders | null {
     ringOffsetColor,
     ringInset: (flags & NV_BOX_BORDERS_FLAG_RING_INSET) !== 0,
     dash,
+    stripe,
   };
 }
 
@@ -268,13 +320,26 @@ function cleanNonNeg(v: number): number {
   return Number.isFinite(v) && v > 0 ? v : 0;
 }
 
-/** Resolves physical per-side borders (`[Top, Right, Bottom, Left]`) and optional focus ring. */
+function physicalStripeSide(side: number, isRtl: boolean): number {
+  switch (side) {
+    case NV_EDGE_STRIPE_SIDE_TOP: return 0;
+    case NV_EDGE_STRIPE_SIDE_RIGHT: return 1;
+    case NV_EDGE_STRIPE_SIDE_BOTTOM: return 2;
+    case NV_EDGE_STRIPE_SIDE_LEFT: return 3;
+    case NV_EDGE_STRIPE_SIDE_START: return isRtl ? 1 : 3;
+    case NV_EDGE_STRIPE_SIDE_END: return isRtl ? 3 : 1;
+    default: return 0;
+  }
+}
+
+/** Resolves physical per-side borders (`[Top, Right, Bottom, Left]`), focus ring, and stripe. */
 export function resolveBoxBorders(
   baseWidth: number,
   baseColor: number,
   baseStyle: number,
   borders: BoxBorders | null,
   isRtl = false,
+  followCurve = false,
 ): ResolvedBoxBorders {
   const effBaseStyle =
     baseStyle >= 0 && baseStyle <= NV_BOX_BORDERS_BORDER_STYLE_MAX ? baseStyle : NvBorderStyle.SOLID;
@@ -282,7 +347,7 @@ export function resolveBoxBorders(
   const effBaseW = effBaseStyle === NvBorderStyle.NONE ? 0 : rawBase;
   const def: ResolvedSideBorder = { width: effBaseW, color: baseColor >>> 0, style: effBaseStyle };
   if (borders === null) {
-    return { sides: [def, def, def, def], ring: null, dash: null };
+    return { sides: [def, def, def, def], ring: null, dash: null, followCurve, stripe: null };
   }
 
   const hasSides = (borders.sideWidthMask | borders.sideColorMask | borders.sideStyleMask) !== 0;
@@ -312,11 +377,57 @@ export function resolveBoxBorders(
     };
   }
 
+  let stripe: ResolvedEdgeStripe | null = null;
+  if (
+    borders.stripe !== null &&
+    Number.isFinite(borders.stripe.width) &&
+    borders.stripe.width > 0 &&
+    ((borders.stripe.color >>> 24) & 0xff) > 0
+  ) {
+    stripe = {
+      side: physicalStripeSide(borders.stripe.side, isRtl),
+      width: borders.stripe.width,
+      color: borders.stripe.color >>> 0,
+    };
+  }
+
   return {
     sides: [resolveSide(0), resolveSide(1), resolveSide(2), resolveSide(3)],
     ring,
     dash: borders.dash,
+    followCurve,
+    stripe,
   };
+}
+
+/** Returns `true` when physical side `idx` is structurally present (ignoring `alpha == 0`). */
+export function sidePresent(resolved: ResolvedBoxBorders, idx: number): boolean {
+  if (idx < 0 || idx >= 4) return false;
+  const s = resolved.sides[idx]!;
+  return s.width > 0 && s.style !== NvBorderStyle.NONE;
+}
+
+/** Universal flat-clip predicate matching Rust `ResolvedBoxBorders::is_flat_clipped_side`. */
+export function isFlatClippedSide(resolved: ResolvedBoxBorders, idx: number): boolean {
+  if (resolved.followCurve || idx < 0 || idx >= 4) return false;
+  const s = resolved.sides[idx]!;
+  return (
+    s.width > 0 &&
+    s.style === NvBorderStyle.SOLID &&
+    ((s.color >>> 24) & 0xff) > 0 &&
+    !sidePresent(resolved, (idx + 1) & 3) &&
+    !sidePresent(resolved, (idx + 3) & 3)
+  );
+}
+
+/** Returns `true` when at least one physical side qualifies for flat-clipped rendering. */
+export function hasAnyFlatClippedSide(resolved: ResolvedBoxBorders): boolean {
+  return (
+    isFlatClippedSide(resolved, 0) ||
+    isFlatClippedSide(resolved, 1) ||
+    isFlatClippedSide(resolved, 2) ||
+    isFlatClippedSide(resolved, 3)
+  );
 }
 
 /**

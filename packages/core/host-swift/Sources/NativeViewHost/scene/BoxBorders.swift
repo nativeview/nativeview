@@ -4,37 +4,47 @@ import Foundation
 /// is specified without an explicit `ring-<color>`.
 public let nvDefaultRingColorRgba = Rgba(packed: 0x80F6823B)
 
-/// Custom border dash pattern carried in the optional trailing 3-word section of `nv.res.box_borders`.
-public struct NvDashPattern: Equatable, Hashable, Sendable {
-    public let on: Float
-    public let off: Float
-    public let cap: UInt8
-    public let align: UInt8
+/// Compact layout-neutral accent edge stripe carried in the optional trailing 2 words of `nv.res.box_borders`.
+public struct NvEdgeStripe: Equatable, Hashable, Sendable {
+    public let side: UInt8
+    public let semanticRole: UInt8
+    public let width: Float
+    public let color: Rgba
 
-    public init(
-        on: Float,
-        off: Float,
-        cap: UInt8 = UInt8(nvStrokeCapButt),
-        align: UInt8 = UInt8(nvDashAlignRaw)
-    ) {
-        self.on = on
-        self.off = off
-        self.cap = cap
-        self.align = align
+    public init(side: UInt8, semanticRole: UInt8 = UInt8(nvBoxBordersStripeSemNone), width: Float, color: Rgba) {
+        self.side = side
+        self.semanticRole = semanticRole
+        self.width = width
+        self.color = color
+    }
+
+    @inline(__always)
+    public func physicalSide(isRtl: Bool) -> UInt8 {
+        switch UInt32(side) {
+        case nvEdgeStripeSideTop: return 0
+        case nvEdgeStripeSideRight: return 1
+        case nvEdgeStripeSideBottom: return 2
+        case nvEdgeStripeSideLeft: return 3
+        case nvEdgeStripeSideStart: return isRtl ? 1 : 3
+        case nvEdgeStripeSideEnd: return isRtl ? 3 : 1
+        default: return 0
+        }
     }
 }
 
-/// Path-level dash intervals and endcap ready for CoreGraphics / SwiftUI stroke APIs.
-public struct NvResolvedDash: Equatable, Hashable, Sendable {
-    public let on: Float
-    public let off: Float
-    public let cap: UInt8
+/// Resolved physical accent edge stripe (`side: 0=Top, 1=Right, 2=Bottom, 3=Left`).
+public struct NvResolvedEdgeStripe: Equatable, Hashable, Sendable {
+    public let side: UInt8
+    public let width: Float
+    public let color: Rgba
 
-    public init(on: Float, off: Float, cap: UInt8) {
-        self.on = on
-        self.off = off
-        self.cap = cap
+    public init(side: UInt8, width: Float, color: Rgba) {
+        self.side = side
+        self.width = width
+        self.color = color
     }
+
+    public var isVisible: Bool { side < 4 && width > 0 && color.a > 0 }
 }
 
 /// Decoded stack-resident `nv.res.box_borders` payload (zero heap allocations for side/ring values).
@@ -62,10 +72,12 @@ public struct NvBoxBorders: Equatable, Hashable, Sendable {
     public let ringOffsetColor: Rgba
     public let ringInset: Bool
     public let dash: NvDashPattern?
+    public let stripe: NvEdgeStripe?
 
     public var hasSides: Bool { (sideWidthMask | sideColorMask | sideStyleMask) != 0 }
     public var hasRing: Bool { (ringFlags & nvBoxBordersRingAnyMask) != 0 }
     public var hasDash: Bool { dash != nil }
+    public var hasStripe: Bool { stripe != nil }
 
     @inline(__always)
     public func width(at side: Int) -> Float {
@@ -142,7 +154,7 @@ public struct NvResolvedRing: Equatable, Hashable, Sendable {
 }
 
 /// Fully resolved physical per-side borders (`Top, Right, Bottom, Left`), optional focus ring,
-/// and optional custom dash pattern.
+/// optional custom dash pattern, corner-join policy, and optional physical accent edge stripe.
 public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
     public let top: NvResolvedSideBorder
     public let right: NvResolvedSideBorder
@@ -150,6 +162,8 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
     public let left: NvResolvedSideBorder
     public let ring: NvResolvedRing?
     public let dash: NvDashPattern?
+    public let followCurve: Bool
+    public let stripe: NvResolvedEdgeStripe?
 
     public init(
         top: NvResolvedSideBorder,
@@ -157,7 +171,9 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
         bottom: NvResolvedSideBorder,
         left: NvResolvedSideBorder,
         ring: NvResolvedRing?,
-        dash: NvDashPattern? = nil
+        dash: NvDashPattern? = nil,
+        followCurve: Bool = false,
+        stripe: NvResolvedEdgeStripe? = nil
     ) {
         self.top = top
         self.right = right
@@ -165,6 +181,8 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
         self.left = left
         self.ring = ring
         self.dash = dash
+        self.followCurve = followCurve
+        self.stripe = stripe
     }
 
     public var isUniformBorder: Bool {
@@ -183,6 +201,42 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
         dash != nil
     }
 
+    public var hasVisibleStripe: Bool {
+        stripe?.isVisible ?? false
+    }
+
+    @inline(__always)
+    private func sideAt(_ idx: Int) -> NvResolvedSideBorder? {
+        switch idx {
+        case 0: return top
+        case 1: return right
+        case 2: return bottom
+        case 3: return left
+        default: return nil
+        }
+    }
+
+    /// Returns `true` when physical side `idx` is structurally present (positive width and
+    /// non-`.none_` style), intentionally ignoring `alpha == 0` so spinners stay curved.
+    @inline(__always)
+    public func sidePresent(_ idx: Int) -> Bool {
+        guard let s = sideAt(idx) else { return false }
+        return s.width > 0 && s.style != .none_
+    }
+
+    /// Universal flat-clip predicate matching Rust `ResolvedBoxBorders::is_flat_clipped_side`.
+    @inline(__always)
+    public func isFlatClippedSide(_ idx: Int) -> Bool {
+        guard !followCurve, let s = sideAt(idx) else { return false }
+        return s.width > 0 && s.style == .solid && s.color.a > 0
+            && !sidePresent((idx + 1) & 3) && !sidePresent((idx + 3) & 3)
+    }
+
+    /// Returns `true` when at least one physical side qualifies for flat-clipped rendering.
+    public var hasAnyFlatClippedSide: Bool {
+        isFlatClippedSide(0) || isFlatClippedSide(1) || isFlatClippedSide(2) || isFlatClippedSide(3)
+    }
+
     /// Effective uniform border width (`BorderStyle.none_` -> `0`); for non-uniform sides returns
     /// the minimum side width so inset geometry never clips into thinner edges.
     public func uniformWidth() -> Float {
@@ -191,155 +245,6 @@ public struct NvResolvedBoxBorders: Equatable, Hashable, Sendable {
             (s.style == .none_ || !s.width.isFinite || s.width <= 0) ? 0 : s.width
         }
         return min(min(eff(top), eff(right)), min(eff(bottom), eff(left)))
-    }
-
-    /// Minimum border/outline width (`1.5px`) required to render twin lines for `.double`.
-    public static let doubleBorderMinWidth: Float = Float(nvBorderDoubleMinWidthTenths) * 0.1
-
-    /// Stroke dash pattern `(onPx, offPx)` matching Skia/Web for `dashed` and `dotted` styles.
-    /// `dotted` uses `(0.01, 2*w)` with round caps so adjacent dots have a full `w` gap.
-    public static func dashPattern(style: NvBorderStyle, strokeWidth: Float) -> (Float, Float)? {
-        let w: Float = strokeWidth > 1 ? strokeWidth : 1
-        switch style {
-        case .dashed: return (3 * w, 2 * w)
-        case .dotted: return (0.01, 2 * w)
-        case .solid, .double, .none_: return nil
-        }
-    }
-
-    /// Resolves `style` and optional custom `pattern` into path-level `(on, off, cap)` intervals
-    /// with closed-perimeter even distribution and round/square cap compensation preserving
-    /// `path_on + path_off == v_on + v_off` (exact mirror of Rust `resolve_dash_pattern`).
-    public static func resolveDashPattern(
-        style: NvBorderStyle,
-        strokeWidth: Float,
-        perimeterPx: Float = 0,
-        pattern: NvDashPattern? = nil
-    ) -> NvResolvedDash? {
-        guard strokeWidth.isFinite, strokeWidth > 0 else { return nil }
-        guard style == .dashed || style == .dotted else { return nil }
-
-        var vOn: Float
-        var vOff: Float
-        let cap: UInt8
-        let align: UInt8
-        if let p = pattern {
-            vOn = (p.on.isFinite && p.on > 0) ? p.on : 0
-            vOff = (p.off.isFinite && p.off > 0) ? p.off : 0
-            cap = UInt32(p.cap) <= nvStrokeCapMax ? p.cap : UInt8(nvStrokeCapButt)
-            align = UInt32(p.align) <= nvDashAlignMax ? p.align : UInt8(nvDashAlignRaw)
-        } else if style == .dashed {
-            vOn = max(strokeWidth * 3.0, 3.0)
-            vOff = max(strokeWidth * 2.0, 2.0)
-            cap = UInt8(nvStrokeCapButt)
-            align = UInt8(nvDashAlignRaw)
-        } else {
-            let step = max(strokeWidth * 2.0, 2.0)
-            vOn = strokeWidth
-            vOff = max(step - strokeWidth, strokeWidth)
-            cap = UInt8(nvStrokeCapRound)
-            align = UInt8(nvDashAlignRaw)
-        }
-
-        guard vOff > 0 else { return nil }
-        let rawPeriod = vOn + vOff
-        guard rawPeriod.isFinite, rawPeriod > 0 else { return nil }
-
-        if UInt32(align) == nvDashAlignEven && perimeterPx.isFinite && perimeterPx > 0 {
-            let count = max((perimeterPx / rawPeriod).rounded(), 1.0)
-            if count.isFinite && count > 0 {
-                let targetPeriod = perimeterPx / count
-                if targetPeriod.isFinite && targetPeriod > 0 {
-                    let scale = targetPeriod / rawPeriod
-                    vOn *= scale
-                    vOff *= scale
-                }
-            }
-        }
-
-        let period = vOn + vOff
-        guard period.isFinite, period > 0 else { return nil }
-
-        let on: Float
-        let off: Float
-        if UInt32(cap) == nvStrokeCapButt {
-            on = vOn
-            off = vOff
-        } else {
-            let pathOn = max(vOn - strokeWidth, 0.0)
-            on = pathOn
-            off = max(period - pathOn, 0.0)
-        }
-        guard on.isFinite, off.isFinite, off > 0 else { return nil }
-        return NvResolvedDash(on: on, off: off, cap: cap)
-    }
-
-    /// 5-point Gauss-Legendre quadrature for cubic Bézier arc length (`< 1e-6` relative error).
-    @inline(__always)
-    private static func cubicArcLength(
-        _ p0x: Float, _ p0y: Float,
-        _ p1x: Float, _ p1y: Float,
-        _ p2x: Float, _ p2y: Float,
-        _ p3x: Float, _ p3y: Float
-    ) -> Float {
-        let nodes: (Float, Float, Float, Float, Float) = (
-            0.046_910_08, 0.230_765_34, 0.5, 0.769_234_66, 0.953_089_92
-        )
-        let weights: (Float, Float, Float, Float, Float) = (
-            0.118_463_44, 0.239_314_34, 0.284_444_44, 0.239_314_34, 0.118_463_44
-        )
-        let ax = p1x - p0x, ay = p1y - p0y
-        let bx = p2x - p1x, by = p2y - p1y
-        let cx = p3x - p2x, cy = p3y - p2y
-        @inline(__always)
-        func term(_ t: Float, _ w: Float) -> Float {
-            let mt = 1.0 - t
-            let dx = 3.0 * mt * mt * ax + 6.0 * mt * t * bx + 3.0 * t * t * cx
-            let dy = 3.0 * mt * mt * ay + 6.0 * mt * t * by + 3.0 * t * t * cy
-            return w * hypot(dx, dy)
-        }
-        return term(nodes.0, weights.0)
-            + term(nodes.1, weights.1)
-            + term(nodes.2, weights.2)
-            + term(nodes.3, weights.3)
-            + term(nodes.4, weights.4)
-    }
-
-    /// Exact logical-pixel perimeter of a rounded rectangle `(w x h)` with uniform `radius` and
-    /// circular or G2 continuous squircle curvature (exact mirror of Rust `rrect_perimeter`).
-    public static func rrectPerimeter(
-        width w: Float,
-        height h: Float,
-        radius: Float,
-        continuous: Bool
-    ) -> Float {
-        guard w.isFinite, h.isFinite, w > 0, h > 0 else { return 0 }
-        let maxP = min(0.5 * w, 0.5 * h)
-        let r: Float = (radius.isFinite && radius > 0) ? min(radius, maxP) : 0
-        guard r > 0 else { return 2.0 * (w + h) }
-        if !continuous {
-            return 2.0 * (w + h) - (8.0 - 2.0 * Float.pi) * r
-        }
-        let ext: Float = 1.528_665
-        let maxAlpha: Float = 27.0 * Float.pi / 180.0
-        let s = min(max((maxP / r - 1.0) / (ext - 1.0), 0.0), 1.0)
-        if s <= 1e-4 {
-            return 2.0 * (w + h) - (8.0 - 2.0 * Float.pi) * r
-        }
-        let alpha = s * maxAlpha
-        let sinA = sin(alpha), cosA = cos(alpha)
-        let p1x = 1.0 - sinA, p1y = 1.0 - cosA
-        let d = tan(alpha * 0.5)
-        let xb = p1x + d * cosA
-        let xa = xb + 1.5 * d * d / sinA
-        let p = (1.0 + (ext - 1.0) * s) * r
-        let delta = Float.pi * 0.5 - 2.0 * alpha
-        let arcK = (4.0 / 3.0) * tan(delta * 0.25)
-        let c2ax = (p1x - arcK * cosA) * r, c2ay = (p1y + arcK * sinA) * r
-        let straight = 2.0 * max(w - 2.0 * p, 0.0) + 2.0 * max(h - 2.0 * p, 0.0)
-        let seg1 = cubicArcLength(p, 0, xa * r, 0, xb * r, 0, p1x * r, p1y * r)
-        let seg2 = cubicArcLength(p1x * r, p1y * r, c2ax, c2ay, c2ay, c2ax, p1y * r, p1x * r)
-        return straight + 4.0 * (2.0 * seg1 + seg2)
     }
 }
 
@@ -390,9 +295,13 @@ public enum NvBoxBordersView {
             + (hasSides ? Int(nvBoxBordersSidesWords) : 0)
             + (hasRing ? Int(nvBoxBordersRingWords) : 0)
             + (hasSem ? Int(nvBoxBordersSemanticWords) : 0)
-        let hasDash = words == baseWords + Int(nvBoxBordersDashWords)
-        guard (words == baseWords || hasDash), words <= Int(nvBoxBordersMaxWords) else { return nil }
-        guard hasSides || hasRing || hasDash else { return nil }
+        guard words >= baseWords, words <= Int(nvBoxBordersMaxWords) else { return nil }
+        let extra = words - baseWords
+        let dashPlusStripe = Int(nvBoxBordersDashWords) + Int(nvBoxBordersStripeWords)
+        let hasDash = extra == Int(nvBoxBordersDashWords) || extra == dashPlusStripe
+        let hasStripe = extra == Int(nvBoxBordersStripeWords) || extra == dashPlusStripe
+        guard extra == 0 || hasDash || hasStripe else { return nil }
+        guard hasSides || hasRing || hasDash || hasStripe else { return nil }
 
         let sw = (flags >> nvBoxBordersSideWidthShift) & 0x0F
         let sc = (flags >> nvBoxBordersSideColorShift) & 0x0F
@@ -516,6 +425,26 @@ public enum NvBoxBordersView {
             let align = (meta >> nvBoxBordersDashAlignShift) & nvBoxBordersDashAlignMask
             guard cap <= nvStrokeCapMax, align <= nvDashAlignMax else { return nil }
             dash = NvDashPattern(on: on, off: off, cap: UInt8(cap), align: UInt8(align))
+            cursor += Int(nvBoxBordersDashWords)
+        }
+
+        var stripe: NvEdgeStripe? = nil
+        if hasStripe {
+            let rgba = NvLittleEndian.loadU32(bytes, at: cursor * 4)
+            let meta = NvLittleEndian.loadU32(bytes, at: (cursor + 1) * 4)
+            guard (meta & ~nvBoxBordersStripeUsedMask) == 0 else { return nil }
+            let side = (meta >> nvBoxBordersStripeSideShift) & nvBoxBordersStripeSideMask
+            guard side <= nvEdgeStripeSideMax else { return nil }
+            let sem = (meta >> nvBoxBordersStripeSemShift) & nvBoxBordersStripeSemMask
+            guard sem == nvBoxBordersStripeSemNone || sem < nvSemanticColorCount else { return nil }
+            let wh = (meta >> nvBoxBordersStripeWidthShift) & nvBoxBordersStripeWidthMask
+            guard wh > 0 else { return nil }
+            stripe = NvEdgeStripe(
+                side: UInt8(side),
+                semanticRole: UInt8(sem),
+                width: Float(wh) / 100.0,
+                color: Rgba(packed: rgba)
+            )
         }
 
         return NvBoxBorders(
@@ -541,7 +470,8 @@ public enum NvBoxBordersView {
             ringOffsetWidth: ringOffsetWidth,
             ringOffsetColor: ringOffsetColor,
             ringInset: (flags & nvBoxBordersFlagRingInset) != 0,
-            dash: dash
+            dash: dash,
+            stripe: stripe
         )
     }
 
@@ -549,20 +479,22 @@ public enum NvBoxBordersView {
         bytes.withUnsafeBytes { decode($0) }
     }
 
-    /// Resolves complete physical per-side borders and optional focus ring against scalar `Visual`
-    /// defaults and `isRtl`.
+    /// Resolves complete physical per-side borders, focus ring, corner-join mode, and accent stripe.
     public static func resolve(
         baseWidth: Float,
         baseColor: Rgba,
         baseStyle: NvBorderStyle,
         borders: NvBoxBorders?,
-        isRtl: Bool
+        isRtl: Bool,
+        followCurve: Bool = false
     ) -> NvResolvedBoxBorders {
         let rawBase = cleanNonNeg(baseWidth)
         let effBaseW: Float = baseStyle == .none_ ? 0 : rawBase
         let def = NvResolvedSideBorder(width: effBaseW, color: baseColor, style: baseStyle)
         guard let b = borders else {
-            return NvResolvedBoxBorders(top: def, right: def, bottom: def, left: def, ring: nil)
+            return NvResolvedBoxBorders(
+                top: def, right: def, bottom: def, left: def, ring: nil, followCurve: followCurve
+            )
         }
 
         func side(_ phys: Int) -> NvResolvedSideBorder {
@@ -593,13 +525,22 @@ public enum NvBoxBordersView {
             ring = nil
         }
 
+        let resolvedStripe: NvResolvedEdgeStripe?
+        if let s = b.stripe, s.width.isFinite, s.width > 0, s.color.a > 0 {
+            resolvedStripe = NvResolvedEdgeStripe(side: s.physicalSide(isRtl: isRtl), width: s.width, color: s.color)
+        } else {
+            resolvedStripe = nil
+        }
+
         return NvResolvedBoxBorders(
             top: side(0),
             right: side(1),
             bottom: side(2),
             left: side(3),
             ring: ring,
-            dash: b.dash
+            dash: b.dash,
+            followCurve: followCurve,
+            stripe: resolvedStripe
         )
     }
 }

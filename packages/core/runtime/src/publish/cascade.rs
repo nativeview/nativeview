@@ -56,7 +56,7 @@ pub(super) fn visual_needs_base_synthesis(
         && !v.box_borders().is_none()
         && store
             .resource::<BoxBorders>(v.box_borders())
-            .is_some_and(|b| b.has_semantic_slots())
+            .is_some_and(|b| b.has_any_semantic_binding())
     {
         return true;
     }
@@ -276,7 +276,7 @@ pub(super) fn apply_cascade_visual_row(
         && !base_bb_id.is_none()
         && store
             .resource::<BoxBorders>(base_bb_id)
-            .is_some_and(|b| b.has_semantic_slots());
+            .is_some_and(|b| b.has_any_semantic_binding());
     let needs_bb_synth = saw_box_borders_patch || (saw_border_shorthand_patch && !base_bb_id.is_none()) || base_has_sem;
     if needs_bb_synth {
         if let Some(mut bb) = cascade.effective_box_borders(store, id) {

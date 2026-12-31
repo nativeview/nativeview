@@ -30,6 +30,7 @@ pub(super) const CONSTANTS: &[&[Function]] = functions! {
             Difference Exclusion Hue Saturation Color Luminosity PlusLighter;
     }
     BlurMaterial { const: UltraThin Thin Regular Thick Chrome SystemMaterial; }
+    BorderCornerJoin { const: FlatClip FollowCurve; }
     BorderStyle { const: Solid Dashed Dotted Double None; }
     CalcOp {
         const: SafeTop SafeRight SafeBottom SafeLeft KbBottom Add Sub Mul Div Min Max Clamp;
@@ -49,6 +50,7 @@ pub(super) const CONSTANTS: &[&[Function]] = functions! {
     }
     Dimension { const: Auto MinContent MaxContent; }
     Display { const: Flex None Grid Block Inline InlineBlock InlineFlex Contents; }
+    EdgeStripeSide { const: Top Right Bottom Left Start End; }
     FilterList { const: NONE; }
     FlexAlign { const: Stretch FlexStart Center FlexEnd Baseline; }
     FlexDirection { const: Column Row ColumnReverse RowReverse; }

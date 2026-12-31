@@ -1,14 +1,15 @@
 //! Resolution, zero-copy [`BoxBordersView`], and strict [`FlatResource`] validation for [`BoxBorders`].
 
+use nativeview_abi::runtime::NV_BOX_BORDERS_STRIPE_WORDS;
 use nativeview_abi::{
     ColorRgba, Key64, NV_BOX_BORDERS_ANY_SIDE_MASK, NV_BOX_BORDERS_BORDER_STYLE_MAX,
     NV_BOX_BORDERS_DASH_WORDS, NV_BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS,
     NV_BOX_BORDERS_FLAG_LOGICAL_INLINE, NV_BOX_BORDERS_FLAG_RING_COLOR,
     NV_BOX_BORDERS_FLAG_RING_INSET, NV_BOX_BORDERS_FLAG_RING_INSET_SET,
     NV_BOX_BORDERS_FLAG_RING_OFFSET_COLOR, NV_BOX_BORDERS_FLAG_RING_OFFSET_WIDTH,
-    NV_BOX_BORDERS_FLAG_RING_WIDTH, NV_BOX_BORDERS_HEADER_WORDS, NV_BOX_BORDERS_RING_ANY_MASK,
-    NV_BOX_BORDERS_RING_WORDS, NV_BOX_BORDERS_SEMANTIC_WORDS, NV_BOX_BORDERS_SIDES_WORDS,
-    NV_BOX_BORDERS_SIDE_COLOR_SHIFT, NV_BOX_BORDERS_SIDE_STYLE_SHIFT,
+    NV_BOX_BORDERS_FLAG_RING_WIDTH, NV_BOX_BORDERS_HEADER_WORDS, NV_BOX_BORDERS_MAX_WORDS,
+    NV_BOX_BORDERS_RING_ANY_MASK, NV_BOX_BORDERS_RING_WORDS, NV_BOX_BORDERS_SEMANTIC_WORDS,
+    NV_BOX_BORDERS_SIDES_WORDS, NV_BOX_BORDERS_SIDE_COLOR_SHIFT, NV_BOX_BORDERS_SIDE_STYLE_SHIFT,
     NV_BOX_BORDERS_SIDE_WIDTH_SHIFT, NV_BOX_BORDERS_STYLE_BITS_PER_SIDE,
     NV_BOX_BORDERS_STYLE_BITS_SHIFT, NV_BOX_BORDERS_STYLE_MASK, SEMANTIC_COLOR_COUNT,
 };
@@ -17,12 +18,14 @@ use nativeview_store::{FlatResource, Rgba, SemanticColorSlot, ValidatedWords};
 use crate::tables::visual::BorderStyle;
 
 use super::{
-    sanitize_non_neg, BoxBorders, DashPattern, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
+    sanitize_non_neg, BoxBorders, DashPattern, EdgeStripe, ResolvedEdgeStripe, SEM_SLOT_RING,
+    SEM_SLOT_RING_OFFSET,
 };
 
 impl BoxBorders {
-    /// Resolves complete per-side borders and optional focus ring against scalar `Visual` defaults,
-    /// `is_rtl`, and an optional active semantic color `palette`. Zero allocations.
+    /// Resolves complete per-side borders, optional focus ring, and optional accent edge stripe
+    /// against scalar `Visual` defaults, `is_rtl`, and an optional active semantic color `palette`
+    /// with default `follow_curve = false` (`BorderCornerJoin::FlatClip`). Zero allocations.
     #[inline]
     pub fn resolve(
         base_width: f32,
@@ -31,6 +34,30 @@ impl BoxBorders {
         borders: Option<&Self>,
         is_rtl: bool,
         palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+    ) -> ResolvedBoxBorders {
+        Self::resolve_with_join(
+            base_width,
+            base_color,
+            base_style,
+            borders,
+            is_rtl,
+            palette,
+            false,
+        )
+    }
+
+    /// Resolves complete per-side borders, optional focus ring, optional accent edge stripe, and
+    /// `follow_curve` corner-join polarity against scalar `Visual` defaults, `is_rtl`, and an
+    /// optional active semantic color `palette`. Zero allocations.
+    #[inline]
+    pub fn resolve_with_join(
+        base_width: f32,
+        base_color: Rgba,
+        base_style: BorderStyle,
+        borders: Option<&Self>,
+        is_rtl: bool,
+        palette: Option<&[ColorRgba; SEMANTIC_COLOR_COUNT]>,
+        follow_curve: bool,
     ) -> ResolvedBoxBorders {
         let raw_base = sanitize_non_neg(base_width);
         let eff_base = if base_style == BorderStyle::None { 0.0 } else { raw_base };
@@ -41,7 +68,13 @@ impl BoxBorders {
         };
         let mut sides = [default_side; 4];
         let Some(b) = borders else {
-            return ResolvedBoxBorders { sides, ring: None, dash: None };
+            return ResolvedBoxBorders {
+                sides,
+                ring: None,
+                dash: None,
+                stripe: None,
+                follow_curve,
+            };
         };
         if b.has_sides() {
             for (phys, dst) in sides.iter_mut().enumerate() {
@@ -110,7 +143,14 @@ impl BoxBorders {
         } else {
             None
         };
-        ResolvedBoxBorders { sides, ring, dash: b.dash.filter(|d| d.is_wire_valid()) }
+        let stripe = b.stripe.and_then(|s| s.resolve(is_rtl, palette));
+        ResolvedBoxBorders {
+            sides,
+            ring,
+            dash: b.dash.filter(|d| d.is_wire_valid()),
+            stripe,
+            follow_curve,
+        }
     }
 }
 
@@ -140,8 +180,8 @@ pub struct ResolvedRing {
     pub inset: bool,
 }
 
-/// Fully resolved per-side borders (`[Top, Right, Bottom, Left]`), optional focus ring, and
-/// optional custom dash pattern.
+/// Fully resolved per-side borders (`[Top, Right, Bottom, Left]`), optional focus ring,
+/// optional custom dash pattern, optional accent edge stripe, and corner-join polarity.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedBoxBorders {
     /// Physical per-side borders `[Top, Right, Bottom, Left]`.
@@ -150,6 +190,11 @@ pub struct ResolvedBoxBorders {
     pub ring: Option<ResolvedRing>,
     /// Optional custom dash pattern for dashed/dotted strokes.
     pub dash: Option<DashPattern>,
+    /// Optional resolved physical accent edge stripe.
+    pub stripe: Option<ResolvedEdgeStripe>,
+    /// When `true` (`BorderCornerJoin::FollowCurve`), isolated 1-sided borders curve along inner
+    /// corner arcs instead of clipping flat against the outer contour.
+    pub follow_curve: bool,
 }
 
 impl ResolvedBoxBorders {
@@ -166,6 +211,48 @@ impl ResolvedBoxBorders {
         self.sides
             .iter()
             .any(|s| s.width > 0.0 && s.style != BorderStyle::None && s.color.a() > 0)
+    }
+
+    /// Returns `true` when physical side `idx` (`0=Top, 1=Right, 2=Bottom, 3=Left`) is structurally
+    /// present (`width > 0.0 && style != BorderStyle::None`).
+    ///
+    /// Intentionally ignores `color.a() == 0` so transparent-track spinners
+    /// (`border-2 border-transparent border-t-primary`) keep all 4 sides present and stay curved.
+    #[inline]
+    pub fn side_present(&self, idx: usize) -> bool {
+        idx < 4 && self.sides[idx].width > 0.0 && self.sides[idx].style != BorderStyle::None
+    }
+
+    /// Returns `true` when physical side `idx` is an isolated visible solid border whose adjacent
+    /// perpendicular sides are absent and `follow_curve` is `false`, so it should clip straight
+    /// and flush to the outer contour instead of curving around rounded corners.
+    #[inline]
+    pub fn is_flat_clipped_side(&self, idx: usize) -> bool {
+        !self.follow_curve
+            && idx < 4
+            && self.sides[idx].width > 0.0
+            && self.sides[idx].style == BorderStyle::Solid
+            && self.sides[idx].color.a() > 0
+            && !self.side_present((idx + 1) & 3)
+            && !self.side_present((idx + 3) & 3)
+    }
+
+    /// Returns `true` when at least one physical side satisfies [`Self::is_flat_clipped_side`].
+    #[inline]
+    pub fn has_any_flat_clipped_side(&self) -> bool {
+        self.is_flat_clipped_side(0)
+            || self.is_flat_clipped_side(1)
+            || self.is_flat_clipped_side(2)
+            || self.is_flat_clipped_side(3)
+    }
+
+    /// Returns `true` when an accent edge stripe is present and visible.
+    #[inline]
+    pub const fn has_visible_stripe(&self) -> bool {
+        match self.stripe {
+            Some(s) => s.is_visible(),
+            None => false,
+        }
     }
 
     /// Returns `[top, right, bottom, left]` widths in logical pixels.
@@ -237,23 +324,58 @@ impl<'a> BoxBordersView<'a> {
             + if self.has_semantic_slots() { NV_BOX_BORDERS_SEMANTIC_WORDS as usize } else { 0 }
     }
 
+    #[inline(always)]
+    const fn trailing_words(self) -> usize {
+        self.0.len().saturating_sub(self.base_words())
+    }
+
     /// Returns `true` when a trailing 3-word [`DashPattern`] section is present.
     #[inline(always)]
     pub const fn has_dash(self) -> bool {
-        self.0.len() == self.base_words() + NV_BOX_BORDERS_DASH_WORDS as usize
+        let extra = self.trailing_words();
+        extra == NV_BOX_BORDERS_DASH_WORDS as usize
+            || extra == (NV_BOX_BORDERS_DASH_WORDS + NV_BOX_BORDERS_STRIPE_WORDS) as usize
+    }
+
+    /// Returns `true` when a trailing 2-word [`EdgeStripe`] section is present.
+    #[inline(always)]
+    pub const fn has_stripe(self) -> bool {
+        let extra = self.trailing_words();
+        extra == NV_BOX_BORDERS_STRIPE_WORDS as usize
+            || extra == (NV_BOX_BORDERS_DASH_WORDS + NV_BOX_BORDERS_STRIPE_WORDS) as usize
+    }
+
+    /// Returns `true` when any border, ring, or stripe color channel carries a live semantic role.
+    #[inline]
+    pub fn has_any_semantic_binding(self) -> bool {
+        self.has_semantic_slots() || self.stripe().is_some_and(|s| s.semantic_role.is_some())
     }
 
     /// Decodes the optional trailing [`DashPattern`], if present.
     #[inline]
     pub fn dash(self) -> Option<DashPattern> {
-        let base = self.base_words();
-        if self.0.len() != base + NV_BOX_BORDERS_DASH_WORDS as usize {
+        if !self.has_dash() {
             return None;
         }
+        let base = self.base_words();
         Some(DashPattern::from_valid_words(&[
             self.0[base],
             self.0[base + 1],
             self.0[base + 2],
+        ]))
+    }
+
+    /// Decodes the optional trailing [`EdgeStripe`], if present.
+    #[inline]
+    pub fn stripe(self) -> Option<EdgeStripe> {
+        if !self.has_stripe() {
+            return None;
+        }
+        let offset = self.base_words()
+            + if self.has_dash() { NV_BOX_BORDERS_DASH_WORDS as usize } else { 0 };
+        Some(EdgeStripe::from_valid_words(&[
+            self.0[offset],
+            self.0[offset + 1],
         ]))
     }
 
@@ -308,12 +430,21 @@ impl<'a> BoxBordersView<'a> {
                 SemanticColorSlot::from_raw((s2 >> 16) as u16).unwrap_or(SemanticColorSlot::NONE);
             cursor += NV_BOX_BORDERS_SEMANTIC_WORDS as usize;
         }
-        if w.len() == cursor + NV_BOX_BORDERS_DASH_WORDS as usize {
+        let extra = w.len().saturating_sub(cursor);
+        if extra == NV_BOX_BORDERS_DASH_WORDS as usize
+            || extra == (NV_BOX_BORDERS_DASH_WORDS + NV_BOX_BORDERS_STRIPE_WORDS) as usize
+        {
             out.dash = Some(DashPattern::from_valid_words(&[
                 w[cursor],
                 w[cursor + 1],
                 w[cursor + 2],
             ]));
+            cursor += NV_BOX_BORDERS_DASH_WORDS as usize;
+        }
+        if extra == NV_BOX_BORDERS_STRIPE_WORDS as usize
+            || extra == (NV_BOX_BORDERS_DASH_WORDS + NV_BOX_BORDERS_STRIPE_WORDS) as usize
+        {
+            out.stripe = Some(EdgeStripe::from_valid_words(&[w[cursor], w[cursor + 1]]));
         }
         out
     }
@@ -364,11 +495,20 @@ impl FlatResource for BoxBorders {
             + if has_sides { NV_BOX_BORDERS_SIDES_WORDS as usize } else { 0 }
             + if has_ring { NV_BOX_BORDERS_RING_WORDS as usize } else { 0 }
             + if has_sem { NV_BOX_BORDERS_SEMANTIC_WORDS as usize } else { 0 };
-        let has_dash = words.len() == base_len + NV_BOX_BORDERS_DASH_WORDS as usize;
-        if words.len() != base_len && !has_dash {
+        if words.len() < base_len || words.len() > NV_BOX_BORDERS_MAX_WORDS as usize {
             return false;
         }
-        if !has_sides && !has_ring && !has_dash {
+        let extra = words.len() - base_len;
+        let (has_dash, has_stripe) = match extra {
+            0 => (false, false),
+            x if x == NV_BOX_BORDERS_STRIPE_WORDS as usize => (false, true),
+            x if x == NV_BOX_BORDERS_DASH_WORDS as usize => (true, false),
+            x if x == (NV_BOX_BORDERS_DASH_WORDS + NV_BOX_BORDERS_STRIPE_WORDS) as usize => {
+                (true, true)
+            }
+            _ => return false,
+        };
+        if !has_sides && !has_ring && !has_dash && !has_stripe {
             return false;
         }
 
@@ -463,12 +603,13 @@ impl FlatResource for BoxBorders {
             }
             cursor += NV_BOX_BORDERS_SEMANTIC_WORDS as usize;
         }
-        !has_dash
-            || DashPattern::validate_words(&[
-                words[cursor],
-                words[cursor + 1],
-                words[cursor + 2],
-            ])
+        if has_dash {
+            if !DashPattern::validate_words(&[words[cursor], words[cursor + 1], words[cursor + 2]]) {
+                return false;
+            }
+            cursor += NV_BOX_BORDERS_DASH_WORDS as usize;
+        }
+        !has_stripe || EdgeStripe::validate_words(&[words[cursor], words[cursor + 1]])
     }
 
     #[inline(always)]

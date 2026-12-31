@@ -430,6 +430,8 @@ pub const S_OUTLINE_STYLE: u32 = 1 << 15;
 pub const S_CORNERS_LOGICAL: u32 = 1 << 16;
 /// `StyleMask` bit for `Visual::corner_radius_mode`.
 pub const S_CORNER_RADIUS_MODE: u32 = 1 << 17;
+/// `StyleMask` bit for `Visual::border_corner_join`.
+pub const S_BORDER_CORNER_JOIN: u32 = 1 << 18;
 
 /// Combined `StyleMask` bits targeting the `Visual` table.
 pub const S_VISUAL_BITS: u32 = S_BG
@@ -442,6 +444,7 @@ pub const S_VISUAL_BITS: u32 = S_BG
     | S_OUTLINE_STYLE
     | S_CORNERS_LOGICAL
     | S_CORNER_RADIUS_MODE
+    | S_BORDER_CORNER_JOIN
     | S_COLOR_SCHEME
     | S_OUTLINE_COLOR
     | S_OUTLINE_WIDTH

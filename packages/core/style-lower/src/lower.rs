@@ -1,17 +1,18 @@
 //! Lowers parsed [`UtilityDecl`] nodes onto a `TypedStyle` or `PendingStylePatch` builder chain.
 
 use nativeview_style_syntax::{
-    AspectValue, Axis2D, ContainerKind, Corner, CornerCurveKind, FlexDir, FlexShorthand,
-    FontFamilyKind, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
-    ShadowKind, SpacingEdge, SpacingValue, TextOverflowValue, UtilityDecl, ZIndexValue,
+    AspectValue, Axis2D, ContainerKind, CornerCurveKind, FlexDir, FlexShorthand, FontFamilyKind,
+    ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness, ShadowKind, SpacingEdge,
+    SpacingValue, TextOverflowValue, UtilityDecl, ZIndexValue,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
 
 use super::borders::{
-    border_style_tokens, lower_concentric_radius, lower_ring_color, lower_ring_offset_color,
-    lower_side_border_color, lower_side_border_radius, lower_side_border_style,
-    lower_side_border_width,
+    border_style_tokens, corner_kind_tokens, corner_tokens, lower_border_corner_join,
+    lower_concentric_radius, lower_ring_color, lower_ring_offset_color, lower_side_border_color,
+    lower_side_border_radius, lower_side_border_style, lower_side_border_width,
+    lower_stripe_color, lower_stripe_width,
 };
 use super::color_lower::{lower_color, semantic_color_tokens};
 use super::filter::lower_filter;
@@ -265,6 +266,10 @@ pub(crate) fn lower_utility(
             let s = border_style_tokens(*st);
             quote! { #target.border_style(#s) }
         }
+        UtilityDecl::BorderCornerJoin(j) => lower_border_corner_join(target, *j),
+        UtilityDecl::StripeWidth { side, width } => lower_stripe_width(target, *side, *width, themed),
+        UtilityDecl::StripeColor(color) => lower_stripe_color(target, color, themed, span)?,
+        UtilityDecl::StripeNone => quote! { #target.stripe_none() },
         UtilityDecl::SideBorderWidth { side, width } => {
             lower_side_border_width(target, *side, *width, themed)
         }
@@ -614,25 +619,4 @@ fn lower_semantic_color_setter(
     }
     let col = lower_color(c, themed, span)?;
     Ok(quote! { #target.#setter(#col) })
-}
-
-fn corner_tokens(corner: Corner) -> TokenStream {
-    let ms = quote! { ::nativeview_style::__macro_support::Corner };
-    match corner {
-        Corner::TopLeft => quote! { #ms::TopLeft },
-        Corner::TopRight => quote! { #ms::TopRight },
-        Corner::BottomRight => quote! { #ms::BottomRight },
-        Corner::BottomLeft => quote! { #ms::BottomLeft },
-    }
-}
-
-fn corner_kind_tokens(kind: CornerCurveKind) -> TokenStream {
-    let ms = quote! { ::nativeview_style::__macro_support::CornerKind };
-    match kind {
-        CornerCurveKind::Round | CornerCurveKind::Square => quote! { #ms::Round },
-        CornerCurveKind::Squircle => quote! { #ms::Squircle },
-        CornerCurveKind::Bevel => quote! { #ms::Bevel },
-        CornerCurveKind::Scoop => quote! { #ms::Scoop },
-        CornerCurveKind::Notch => quote! { #ms::Notch },
-    }
 }

@@ -372,7 +372,11 @@ fn press_focus_vectors_reach_four_hosts_and_reject_malformed_cases() {
         after: false,
     };
     let press = FocusPressVector { name: "one tap", slop: F(8.0), long_press_ms: DurationMs(500), samples: vec![step] };
-    let files = generate_press_focus_vector_files(&[target.clone()], &[press.clone()]).expect("renders");
+    let files = generate_press_focus_vector_files(
+        std::slice::from_ref(&target),
+        std::slice::from_ref(&press),
+    )
+    .expect("renders");
     let paths: Vec<_> = files.iter().map(|file| file.relative_path.as_str()).collect();
     assert_eq!(paths, [
         "packages/core/host-cxx/tests/press_focus_vectors.generated.hpp",

@@ -6,9 +6,9 @@ mod extras;
 use nativeview_abi::FlexDirection;
 use nativeview_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nativeview_tables::tables::{
-    AlignItems, AlignSelf, BorderStyle, ColorSchemeHint, ContainerType, CornerCurve,
-    CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap, GridItem, GridLayout,
-    JustifyContent, Layout, Overflow, Position, Scroll, Transform, Typography, Visual,
+    AlignItems, AlignSelf, BorderCornerJoin, BorderStyle, ColorSchemeHint, ContainerType,
+    CornerCurve, CornerRadiusMode, CornerShapeKind, Direction, Display, FlexWrap, GridItem,
+    GridLayout, JustifyContent, Layout, Overflow, Position, Scroll, Transform, Typography, Visual,
 };
 
 use crate::mask::{
@@ -20,10 +20,10 @@ use crate::mask::{
     E_PAD_INLINE_END, E_PAD_INLINE_START, E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, E_ROW_GAP_CALC, L_ALIGN_ITEMS, L_ALIGN_SELF,
     L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK, L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT,
     L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT, L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM,
-    L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS,
-    S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE,
-    S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET,
-    S_OUTLINE_STYLE,
+    L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP, L_WIDTH, OV_X, OV_Y, S_BG, S_BORDER_COLOR,
+    S_BORDER_CORNER_JOIN, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH, S_COLOR_SCHEME,
+    S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE, S_FONT_SIZE,
+    S_OPACITY, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE,
     S_OUTLINE_WIDTH, S_TEXT_COLOR, S_VISUAL_BITS, S_Z_INDEX,
 };
 use crate::mask::overrides::{
@@ -359,6 +359,9 @@ impl TypedStyle {
         if dropped & S_CORNERS_LOGICAL != 0 { vis = vis.corners_logical(false); }
         if dropped & S_CORNER_RADIUS_MODE != 0 {
             vis = vis.corner_radius_mode(CornerRadiusMode::Explicit);
+        }
+        if dropped & S_BORDER_CORNER_JOIN != 0 {
+            vis = vis.border_corner_join(BorderCornerJoin::FlatClip);
         }
         if dropped & S_COLOR_SCHEME != 0 { vis = vis.color_scheme(ColorSchemeHint::Auto); }
         if dropped & S_OUTLINE_COLOR != 0 { vis = vis.outline_color(Rgba::TRANSPARENT); }

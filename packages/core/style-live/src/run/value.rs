@@ -143,9 +143,10 @@ macro_rules! values {
 values! {
     small:
         AlignSelf AnchorPlacement AnchorSizeMatch AnchoredFallbackQuery AnimationPreset AttrMatch
-        BackfaceVisibility BlendMode BlurMaterial BorderStyle BoxShadow CalcExpr CalcOp ColorExpr
-        ColorRef ColorRgba ColorSchemeHint ContainerAtom ContainerQuery ContainerType Corner
-        CornerCurve CornerKind CornerRadiusMode CornerShapeKind CursorKind Dimension Display EdgeInsets
+        BackfaceVisibility BlendMode BlurMaterial BorderCornerJoin BorderStyle BoxShadow CalcExpr
+        CalcOp ColorExpr ColorRef ColorRgba ColorSchemeHint ContainerAtom ContainerQuery
+        ContainerType Corner CornerCurve CornerKind CornerRadiusMode CornerShapeKind CursorKind
+        Dimension Display EdgeInsets EdgeStripeSide
         FlexAlign FlexDirection FlexJustify FlexWrap FontNumeric FontStyle FontTag GradientStop
         GridAutoFlow GridLine GridSingleTrack GridTrack GridTrackPlacement GridTrackUnit
         HasChildPredicate InteractionState Isolation LayoutDirection Length LengthExpr LinearStop

@@ -1,9 +1,13 @@
 //! Unit tests for `MaskImageKind::Cutout`, `BoxBorders` `DashPattern`, `ResolvedBoxBorders::uniform_width`,
 //! `CornerRadiusMode`, and `IndexedViewIter: DoubleEndedIterator`.
 
+use nativeview_abi::runtime::{
+    NV_BOX_BORDERS_STRIPE_SEM_NONE, NV_BOX_BORDERS_STRIPE_SEM_SHIFT,
+    NV_BOX_BORDERS_STRIPE_SIDE_SHIFT, NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT,
+};
 use nativeview_abi::{
     ColorRgba, NV_BOX_BORDERS_MAX_WORDS, NV_MASK_CUTOUT_MAX_SHAPES, NV_MASK_IMAGE_TAG_CUTOUT,
-    SEMANTIC_COLOR_COUNT,
+    SemanticColor, SEMANTIC_COLOR_COUNT,
 };
 use nativeview_store::{
     ChangeSet, FlatResource, NodeStore, Rgba, RowPatch, RowPatchView, SemanticColorSlot,
@@ -11,8 +15,9 @@ use nativeview_store::{
 };
 use nativeview_tables::shape::{BoxShape, CornerSpec, DimCoord};
 use nativeview_tables::tables::{
-    register_core_tables, BorderStyle, BoxBorders, CornerRadiusMode, DashAlign, DashPattern,
-    MaskImage, MaskImageKind, MaskImageRes, MaskImageView, MaskMode, StrokeCap, Visual,
+    register_core_tables, BorderCornerJoin, BorderStyle, BoxBorders, CornerRadiusMode, DashAlign,
+    DashPattern, EdgeStripe, EdgeStripeSide, MaskImage, MaskImageKind, MaskImageRes, MaskImageView,
+    MaskMode, ResolvedEdgeStripe, StrokeCap, Visual,
 };
 use nativeview_tables::StylePatchExt;
 
@@ -108,7 +113,7 @@ fn box_borders_dash_pattern_wire_merge_palette_and_uniform_width() {
     assert_eq!(vw.dash(), Some(pat));
     assert_eq!(vw.to_owned(), dash_only);
 
-    // 2. Full 19-word payload: sides (8) + ring (4) + semantic slots (3) + dash (3) + header (1).
+    // 2. Full 19-word payload without stripe: sides (8) + ring (4) + semantic slots (3) + dash (3) + header (1).
     let mut full = BoxBorders::EMPTY;
     full.set_side_width(0, 2.0);
     full.set_side_color_semantic(0, Rgba::WHITE, SemanticColorSlot::role(1));
@@ -117,11 +122,24 @@ fn box_borders_dash_pattern_wire_merge_palette_and_uniform_width() {
     full.set_ring_color_semantic(Rgba::BLACK, SemanticColorSlot::role(2));
     full.set_dash(DashPattern::new(6.0, 3.0).cap(StrokeCap::Square));
     let (fbuf, flen) = full.to_words_buf();
-    assert_eq!(flen, NV_BOX_BORDERS_MAX_WORDS as usize);
     assert_eq!(flen, 19);
     assert!(BoxBorders::validate(&fbuf[..flen]));
     let fvw = BoxBorders::view(ValidatedWords::try_new(&fbuf[..flen]).unwrap());
     assert_eq!(fvw.to_owned(), full);
+
+    // 2b. Full 21-word max payload with both DashPattern (3) + EdgeStripe (2).
+    let mut full_with_stripe = full;
+    let stripe = EdgeStripe::semantic(EdgeStripeSide::Start, 4.25, Rgba::rgb(37, 99, 235), SemanticColor::Primary);
+    full_with_stripe.set_stripe(stripe);
+    let (s21_buf, s21_len) = full_with_stripe.to_words_buf();
+    assert_eq!(s21_len, NV_BOX_BORDERS_MAX_WORDS as usize);
+    assert_eq!(s21_len, 21);
+    assert!(BoxBorders::validate(&s21_buf[..s21_len]));
+    let s21_vw = BoxBorders::view(ValidatedWords::try_new(&s21_buf[..s21_len]).unwrap());
+    assert!(s21_vw.has_dash() && s21_vw.has_stripe());
+    assert_eq!(s21_vw.dash(), full.dash);
+    assert_eq!(s21_vw.stripe(), Some(stripe));
+    assert_eq!(s21_vw.to_owned(), full_with_stripe);
 
     // Palette resolution with strip_slots=true drops 3 semantic words and preserves dash pattern.
     let palette = [ColorRgba::rgb(10, 20, 30); SEMANTIC_COLOR_COUNT];
@@ -251,4 +269,173 @@ fn invalid_dash_patterns_are_ignored_without_dropping_borders_or_ring() {
         assert!(empty.is_empty());
         assert_eq!(empty.to_words_buf().1, 0);
     }
+}
+
+#[test]
+fn edge_stripe_wire_validation_rtl_palette_and_flat_clip_predicate() {
+    // 1. Stripe-only payload (flags == 0, 1 header + 2 stripe words = 3 words).
+    let mut stripe_only = BoxBorders::EMPTY;
+    let s = EdgeStripe::semantic(
+        EdgeStripeSide::Start,
+        4.0,
+        Rgba::rgb(37, 99, 235),
+        SemanticColor::Primary,
+    );
+    stripe_only.set_stripe(s);
+    assert!(!stripe_only.is_empty());
+    assert!(stripe_only.has_stripe());
+    assert!(!stripe_only.has_semantic_slots(), "stripe semantic slot must not emit 3-word border sem section");
+    assert!(stripe_only.has_any_semantic_binding());
+
+    let (buf, len) = stripe_only.to_words_buf();
+    assert_eq!(len, 3);
+    assert_eq!(buf[0], 0);
+    assert!(BoxBorders::validate(&buf[..len]));
+    let vw = BoxBorders::view(ValidatedWords::try_new(&buf[..len]).expect("valid stripe-only"));
+    assert!(vw.has_stripe() && !vw.has_dash());
+    assert!(vw.has_any_semantic_binding());
+    assert_eq!(vw.stripe(), Some(s));
+    assert_eq!(vw.to_owned(), stripe_only);
+
+    // 2. RTL Start/End physical resolution + live palette lookup.
+    let mut palette = [ColorRgba::rgb(10, 20, 30); SEMANTIC_COLOR_COUNT];
+    palette[SemanticColor::Primary.index()] = ColorRgba::rgb(220, 38, 38);
+    let r_ltr = BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&stripe_only), false, Some(&palette));
+    assert_eq!(
+        r_ltr.stripe,
+        Some(ResolvedEdgeStripe { side: 3, width: 4.0, color: Rgba::rgb(220, 38, 38) })
+    );
+    let r_rtl = BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&stripe_only), true, Some(&palette));
+    assert_eq!(
+        r_rtl.stripe,
+        Some(ResolvedEdgeStripe { side: 1, width: 4.0, color: Rgba::rgb(220, 38, 38) })
+    );
+
+    let mut end_bb = BoxBorders::EMPTY;
+    end_bb.set_stripe(EdgeStripe::new(EdgeStripeSide::End, 3.25, Rgba::rgb(1, 2, 3)));
+    assert_eq!(
+        BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&end_bb), false, None).stripe,
+        Some(ResolvedEdgeStripe { side: 1, width: 3.25, color: Rgba::rgb(1, 2, 3) })
+    );
+    assert_eq!(
+        BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&end_bb), true, None).stripe,
+        Some(ResolvedEdgeStripe { side: 3, width: 3.25, color: Rgba::rgb(1, 2, 3) })
+    );
+
+    // Palette resolution with strip_slots=true bakes concrete color and strips semantic role.
+    let mut stripped = stripe_only;
+    assert!(stripped.resolve_palette(&palette, true));
+    assert_eq!(stripped.stripe.unwrap().color, Rgba::rgb(220, 38, 38));
+    assert_eq!(stripped.stripe.unwrap().semantic_role, None);
+    assert!(!stripped.has_any_semantic_binding());
+
+    // 3. Width quantization clamping: 0.01..=655.35, <= 0 / NaN clears stripe.
+    let mut clamp_bb = BoxBorders::EMPTY;
+    clamp_bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Top, 1000.0, Rgba::WHITE));
+    let (cbuf, clen) = clamp_bb.to_words_buf();
+    let dec_clamp = BoxBorders::view(ValidatedWords::try_new(&cbuf[..clen]).unwrap()).to_owned();
+    assert_eq!(dec_clamp.stripe.unwrap().width, 655.35);
+
+    clamp_bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Top, 0.0, Rgba::WHITE));
+    assert_eq!(clamp_bb.stripe, None);
+    clamp_bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Top, f32::NAN, Rgba::WHITE));
+    assert_eq!(clamp_bb.stripe, None);
+    clamp_bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Top, -2.0, Rgba::WHITE));
+    assert_eq!(clamp_bb.stripe, None);
+
+    // 4. Strict wire validation rejections for stripe section.
+    let meta = |side: u32, sem: u32, wh: u32, reserved: u32| -> u32 {
+        (side << NV_BOX_BORDERS_STRIPE_SIDE_SHIFT)
+            | (sem << NV_BOX_BORDERS_STRIPE_SEM_SHIFT)
+            | (wh << NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT)
+            | reserved
+    };
+    let rgba = Rgba::rgb(255, 0, 0).0;
+    assert!(BoxBorders::validate(&[0, rgba, meta(5, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400, 0)]));
+    assert!(BoxBorders::validate(&[0, rgba, meta(0, (SEMANTIC_COLOR_COUNT - 1) as u32, 1, 0)]));
+    assert!(!BoxBorders::validate(&[0, rgba, meta(6, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400, 0)])); // side > 5
+    assert!(!BoxBorders::validate(&[0, rgba, meta(7, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400, 0)])); // side > 5
+    assert!(!BoxBorders::validate(&[0, rgba, meta(0, SEMANTIC_COLOR_COUNT as u32, 400, 0)])); // sem out of range
+    assert!(!BoxBorders::validate(&[0, rgba, meta(0, 254, 400, 0)])); // sem 254 out of range
+    assert!(!BoxBorders::validate(&[0, rgba, meta(0, NV_BOX_BORDERS_STRIPE_SEM_NONE, 0, 0)])); // width_hundredths == 0
+    assert!(!BoxBorders::validate(&[0, rgba, meta(0, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400, 1 << 27)])); // reserved bit 27
+    assert!(!BoxBorders::validate(&[0, rgba, meta(0, NV_BOX_BORDERS_STRIPE_SEM_NONE, 400, 1 << 31)])); // reserved bit 31
+    // Invalid trailing lengths: 1, 4, 6
+    assert!(!BoxBorders::validate(&[0, rgba])); // extra = 1
+    assert!(!BoxBorders::validate(&[0, rgba, rgba, rgba, rgba])); // extra = 4
+    assert!(!BoxBorders::validate(&[0, 4.0f32.to_bits(), 4.0f32.to_bits(), 0, rgba, meta(0, 255, 400, 0), 0])); // extra = 6
+
+    // 5. Universal flat-clip predicate edge cases.
+    // Single isolated left solid border -> flat clipped.
+    let mut left_only = BoxBorders::EMPTY;
+    left_only.set_side_width(3, 4.0);
+    left_only.set_side_color(3, Rgba::rgb(59, 130, 246));
+    let r_left = BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&left_only), false, None);
+    assert!(r_left.is_flat_clipped_side(3));
+    assert!(!r_left.is_flat_clipped_side(0));
+    assert!(!r_left.is_flat_clipped_side(1));
+    assert!(!r_left.is_flat_clipped_side(2));
+    assert!(r_left.has_any_flat_clipped_side());
+
+    // follow_curve = true disables flat clipping.
+    let r_follow = BoxBorders::resolve_with_join(
+        0.0,
+        Rgba::TRANSPARENT,
+        BorderStyle::Solid,
+        Some(&left_only),
+        false,
+        None,
+        true,
+    );
+    assert!(r_follow.follow_curve);
+    assert!(!r_follow.is_flat_clipped_side(3));
+    assert!(!r_follow.has_any_flat_clipped_side());
+
+    // Opposite sides (Left + Right) -> both flat clipped!
+    let mut opp = left_only;
+    opp.set_side_width(1, 4.0);
+    opp.set_side_color(1, Rgba::rgb(59, 130, 246));
+    let r_opp = BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&opp), false, None);
+    assert!(r_opp.is_flat_clipped_side(1) && r_opp.is_flat_clipped_side(3));
+    assert!(!r_opp.is_flat_clipped_side(0) && !r_opp.is_flat_clipped_side(2));
+
+    // Adjacent L-shape (Top + Left) -> neither flat clipped!
+    let mut l_shape = left_only;
+    l_shape.set_side_width(0, 2.0);
+    l_shape.set_side_color(0, Rgba::rgb(59, 130, 246));
+    let r_l = BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&l_shape), false, None);
+    assert!(!r_l.has_any_flat_clipped_side());
+
+    // Transparent-track spinner (`border-2 border-transparent border-t-primary`) -> stays curved!
+    let mut spinner = BoxBorders::EMPTY;
+    spinner.set_side_color(0, Rgba::rgb(59, 130, 246));
+    let r_spin = BoxBorders::resolve(2.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&spinner), false, None);
+    assert!(r_spin.side_present(0) && r_spin.side_present(1) && r_spin.side_present(2) && r_spin.side_present(3));
+    assert!(!r_spin.is_flat_clipped_side(0));
+    assert!(!r_spin.has_any_flat_clipped_side());
+
+    // Isolated dashed border -> NOT flat clipped.
+    let mut dashed_top = BoxBorders::EMPTY;
+    dashed_top.set_side_width(0, 2.0);
+    dashed_top.set_side_color(0, Rgba::BLACK);
+    dashed_top.set_side_style(0, BorderStyle::Dashed);
+    let r_dash_top = BoxBorders::resolve(0.0, Rgba::TRANSPARENT, BorderStyle::Solid, Some(&dashed_top), false, None);
+    assert!(!r_dash_top.has_any_flat_clipped_side());
+
+    // BorderCornerJoin roundtrips via RowPatch & Visual table.
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let patch = RowPatch::new().border_follow_curve();
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    let pv = RowPatchView::from_words(&words).expect("valid patch");
+    let n = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.apply_row_patch(n, pv);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(store.row::<Visual>(n).border_corner_join(), BorderCornerJoin::FollowCurve);
 }

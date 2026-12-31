@@ -8,8 +8,8 @@ use nativeview_store::{prop_written, NvTable, RowPatch, RowPatchView, Word};
 
 use nativeview_tables::layout_ext::{LayoutDirection, LayoutExt, LogicalInlineEdges};
 use nativeview_tables::tables::{
-    AlignSelf, BlendMode, BorderStyle, ColorSchemeHint, CornerCurve, CornerRadiusMode,
-    CornerShapeKind, Direction, GridItem, Layout, Transform, Typography, Visual,
+    AlignSelf, BlendMode, BorderCornerJoin, BorderStyle, ColorSchemeHint, CornerCurve,
+    CornerRadiusMode, CornerShapeKind, Direction, GridItem, Layout, Transform, Typography, Visual,
 };
 use nativeview_tables::transform::Transform2D;
 
@@ -39,6 +39,8 @@ pub struct VisualSnapshot {
     pub corners_logical: bool,
     /// Whether corner radii are explicit or concentrically derived from the enclosing container.
     pub corner_radius_mode: CornerRadiusMode,
+    /// Whether isolated 1-sided / opposite-sided solid borders clip straight (`FlatClip`) or curve (`FollowCurve`).
+    pub border_corner_join: BorderCornerJoin,
     /// Per-subtree color-scheme hint for native OS controls and scrollbars.
     pub color_scheme: ColorSchemeHint,
     /// Layout-neutral outline color.
@@ -83,6 +85,7 @@ impl Default for VisualSnapshot {
             outline_style: BorderStyle::Solid,
             corners_logical: false,
             corner_radius_mode: CornerRadiusMode::Explicit,
+            border_corner_join: BorderCornerJoin::FlatClip,
             color_scheme: ColorSchemeHint::Auto,
             outline_color: ColorRgba::TRANSPARENT,
             outline_width: 0.0,
@@ -191,6 +194,9 @@ fn apply_visual_and_typo_words(
         }
         if prop_written(v_mask, Visual::CORNER_RADIUS_MODE) {
             style.corner_radius_mode = Visual::CORNER_RADIUS_MODE.get(v_words);
+        }
+        if prop_written(v_mask, Visual::BORDER_CORNER_JOIN) {
+            style.border_corner_join = Visual::BORDER_CORNER_JOIN.get(v_words);
         }
         if prop_written(v_mask, Visual::COLOR_SCHEME) {
             style.color_scheme = Visual::COLOR_SCHEME.get(v_words);

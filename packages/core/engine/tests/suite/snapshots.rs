@@ -16,8 +16,8 @@ use nativeview_tables::layout_ext::{GridTrack, LayoutDirection, LayoutExt, Posit
 use nativeview_tables::media::{FlexWrap, MediaQuery, Overflow, TextAlign};
 use nativeview_tables::rules::{StyleRule, StyleRules};
 use nativeview_tables::tables::{
-    register_core_tables, AlignSelf, CornerRadiusMode, Display, GridLayout, GridTracks, Layout,
-    Typography, Visual,
+    register_core_tables, AlignSelf, BorderCornerJoin, CornerRadiusMode, Display, GridLayout,
+    GridTracks, Layout, Typography, Visual,
 };
 use nativeview_tables::StylePatchExt;
 use nativeview_test_support::count_allocs;
@@ -350,4 +350,26 @@ fn visual_snapshot_applies_corner_radius_mode_from_patch_and_view() {
     apply_patch_view_to_visual(view, &mut snap2);
     assert_eq!(snap2.corner_radius_mode, CornerRadiusMode::Concentric);
     assert_eq!(snap2.without_box_paint().corner_radius_mode, CornerRadiusMode::Explicit);
+}
+
+#[test]
+fn visual_snapshot_applies_border_corner_join_from_patch_and_view() {
+    let mut snap = VisualSnapshot::default();
+    assert_eq!(snap.border_corner_join, BorderCornerJoin::FlatClip);
+
+    let patch = RowPatch::new().border_follow_curve();
+    apply_patch_to_visual(&patch, &mut snap);
+    assert_eq!(snap.border_corner_join, BorderCornerJoin::FollowCurve);
+
+    let mut words = Vec::new();
+    assert!(patch.write_words(&mut words));
+    let view = RowPatchView::from_words(&words).expect("valid patch view");
+    let mut snap2 = VisualSnapshot::default();
+    apply_patch_view_to_visual(view, &mut snap2);
+    assert_eq!(snap2.border_corner_join, BorderCornerJoin::FollowCurve);
+    assert_eq!(snap2.without_box_paint().border_corner_join, BorderCornerJoin::FlatClip);
+
+    let reset = RowPatch::new().border_flat_clip();
+    apply_patch_to_visual(&reset, &mut snap2);
+    assert_eq!(snap2.border_corner_join, BorderCornerJoin::FlatClip);
 }

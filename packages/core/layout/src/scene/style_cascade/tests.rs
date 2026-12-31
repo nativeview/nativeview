@@ -582,3 +582,126 @@ fn nested_group_child_targeting_outer_group_and_is_group_toggle_invalidate_clean
     assert!(!scene.interaction_state(focus_box).contains(InteractionState::FOCUS_WITHIN));
     assert_eq!(bg_of(&scene, &store, focus_box), base_bg);
 }
+
+#[test]
+fn effective_resolved_box_borders_cascades_corner_join_edge_stripe_rtl_and_palette() {
+    use nativeview_abi::{ColorRgba, SemanticColor};
+    use nativeview_store::{Rgba, SEMANTIC_COLOR_COUNT};
+    use nativeview_tables::tables::{
+        BorderCornerJoin, BorderStyle, BoxBorders, EdgeStripe, EdgeStripeSide,
+    };
+
+    let mut light_colors = [ColorRgba::BLACK; SEMANTIC_COLOR_COUNT];
+    light_colors[SemanticColor::Primary.index()] = ColorRgba::rgb(37, 99, 235);
+    light_colors[SemanticColor::Destructive.index()] = ColorRgba::rgb(220, 38, 38);
+
+    let mut dark_colors = light_colors;
+    dark_colors[SemanticColor::Primary.index()] = ColorRgba::rgb(96, 165, 250);
+
+    let (mut store, mut scene, (ltr_node, rtl_node)) = scene_with(400.0, |tx| {
+        tx.set_root_token_palette(light_colors);
+
+        let mut base_bb = BoxBorders::EMPTY;
+        base_bb.set_side_width(0, 3.0);
+        base_bb.set_side_color(0, Rgba::rgb(10, 20, 30));
+        base_bb.set_side_style(0, BorderStyle::Solid);
+        base_bb.set_stripe(EdgeStripe::semantic(
+            EdgeStripeSide::Start,
+            4.0,
+            BoxBorders::DEFAULT_STRIPE_COLOR,
+            SemanticColor::Primary,
+        ));
+
+        let mut hover_bb = BoxBorders::EMPTY;
+        hover_bb.set_stripe(EdgeStripe::semantic(
+            EdgeStripeSide::Start,
+            4.0,
+            BoxBorders::DEFAULT_STRIPE_COLOR,
+            SemanticColor::Destructive,
+        ));
+
+        let mut clear_bb = BoxBorders::EMPTY;
+        clear_bb.set_stripe(EdgeStripe::new(
+            EdgeStripeSide::Top,
+            0.01,
+            Rgba::TRANSPARENT,
+        ));
+
+        let ltr_node = sized(tx, 160.0, 60.0);
+        tx.edit::<Visual>(ltr_node).box_borders(Some(&base_bb));
+        let mut hover_patch = RowPatch::new();
+        hover_patch.set(Visual::BORDER_CORNER_JOIN, BorderCornerJoin::FollowCurve);
+        tx.with_temp_resources(|scope| {
+            let hover_rid = scope.intern(&hover_bb);
+            hover_patch.set_res_id(Visual::BOX_BORDERS, hover_rid);
+            let mut active_patch = RowPatch::new();
+            let clear_rid = scope.intern(&clear_bb);
+            active_patch.set_res_id(Visual::BOX_BORDERS, clear_rid);
+            let rules = StyleRules::new(vec![
+                StyleRule::new(RulePredicate::state(InteractionState::HOVER), hover_patch),
+                StyleRule::new(RulePredicate::state(InteractionState::ACTIVE), active_patch),
+            ]);
+            scope.tx().edit::<Responsive>(ltr_node).style_rules(Some(&rules));
+        });
+
+        let rtl_node = sized(tx, 160.0, 60.0);
+        tx.edit::<Layout>(rtl_node).direction(Direction::Rtl);
+        tx.edit::<Visual>(rtl_node).box_borders(Some(&base_bb));
+
+        tx.set_children(NodeId::ROOT, &[ltr_node, rtl_node]);
+        (ltr_node, rtl_node)
+    });
+
+    // Base LTR: isolated solid top border is flat-clipped; Start stripe resolves to physical Left (3).
+    let vis_ltr = super::super::visual_snapshot_of(&store, ltr_node);
+    let res_ltr = scene
+        .style_cascade()
+        .effective_resolved_box_borders(&store, ltr_node, &vis_ltr);
+    assert!(!res_ltr.follow_curve);
+    assert!(res_ltr.is_flat_clipped_side(0));
+    assert!(res_ltr.has_any_flat_clipped_side());
+    let s_ltr = res_ltr.stripe.expect("LTR base stripe");
+    assert_eq!(s_ltr.side, 3, "Start in LTR must resolve to Left (3)");
+    assert_eq!(s_ltr.width, 4.0);
+    assert_eq!(s_ltr.color, Rgba::rgb(37, 99, 235));
+
+    // Base RTL: Start stripe resolves to physical Right (1).
+    let vis_rtl = super::super::visual_snapshot_of(&store, rtl_node);
+    let res_rtl = scene
+        .style_cascade()
+        .effective_resolved_box_borders(&store, rtl_node, &vis_rtl);
+    let s_rtl = res_rtl.stripe.expect("RTL base stripe");
+    assert_eq!(s_rtl.side, 1, "Start in RTL must resolve to Right (1)");
+    assert_eq!(s_rtl.color, Rgba::rgb(37, 99, 235));
+
+    // Palette flip updates semantic stripe color live.
+    let mut changes = ChangeSet::default();
+    {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(dark_colors);
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let res_dark = scene
+        .style_cascade()
+        .effective_resolved_box_borders(&store, ltr_node, &vis_ltr);
+    assert_eq!(res_dark.stripe.expect("dark stripe").color, Rgba::rgb(96, 165, 250));
+
+    // Hover activates `border-follow-curve` AND `stripe-destructive` while preserving top border.
+    scene.hover_for_test(&store, Some(ltr_node), false);
+    let res_hover = scene
+        .style_cascade()
+        .effective_resolved_box_borders(&store, ltr_node, &vis_ltr);
+    assert!(res_hover.follow_curve);
+    assert!(!res_hover.is_flat_clipped_side(0));
+    assert_eq!(res_hover.sides[0].width, 3.0);
+    assert_eq!(res_hover.stripe.expect("hover stripe").color, Rgba::rgb(220, 38, 38));
+
+    // Active applies `stripe-none` sentinel: clears stripe while preserving top border!
+    scene.hover_for_test(&store, Some(ltr_node), true);
+    let res_active = scene
+        .style_cascade()
+        .effective_resolved_box_borders(&store, ltr_node, &vis_ltr);
+    assert!(res_active.stripe.is_none(), "active stripe-none sentinel must clear stripe");
+    assert_eq!(res_active.sides[0].width, 3.0, "active stripe-none must preserve top border");
+}

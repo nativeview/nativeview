@@ -14,9 +14,9 @@ mod text_highlights;
 
 pub use box_borders::{
     BOX_BORDERS_MAX_WORDS, BorderSideMask, BoxBorders, BoxBordersView, DashAlign, DashPattern,
-    ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder, RingFlags, SEM_SLOT_BOTTOM,
-    SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, StrokeCap,
-    ring_outset_extent,
+    EdgeStripe, EdgeStripeSide, ResolvedBoxBorders, ResolvedEdgeStripe, ResolvedRing,
+    ResolvedSideBorder, RingFlags, SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING,
+    SEM_SLOT_RING_OFFSET, SEM_SLOT_TOP, StrokeCap, ring_outset_extent,
 };
 pub use calc_table::{
     calc_field, CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable,

@@ -50,12 +50,13 @@ pub use resources::{
     BOX_BORDERS_MAX_WORDS, BOX_SHADOWS_RECORD, MASK_IMAGE_RECORD, BorderSideMask, BoxBorders,
     BoxBordersView, BoxShadows, BoxShadowsIter, BoxShadowsView,
     CalcEvalEnv, CalcExpr, CalcExprView, CalcOp, CalcOpsIter, CalcTable, CalcTableIter,
-    CalcTableView, CutoutShapesIter, CutoutShapesView, DashAlign, DashPattern, GradientStopsIter,
-    GradientStopsView, GridRepeatView, GridSingleTracksIter, GridTrackView, GridTracks,
-    GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID, MAX_CALC_ENTRIES,
-    MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, MaskImage, MaskImageKind,
-    MaskImageRes, MaskImageView, MaskMode, NodeSelectors, NodeSelectorsAttrIter,
-    NodeSelectorsView, ResolvedBoxBorders, ResolvedRing, ResolvedSideBorder, RingFlags, RuleSummaryMask,
+    CalcTableView, CutoutShapesIter, CutoutShapesView, DashAlign, DashPattern, EdgeStripe,
+    EdgeStripeSide, GradientStopsIter, GradientStopsView, GridRepeatView, GridSingleTracksIter,
+    GridTrackView, GridTracks, GridTracksIter, GridTracksView, GRID_TRACKS_FLAG_SUBGRID,
+    MAX_CALC_ENTRIES, MAX_CALC_PROGRAM_WORDS, MAX_CALC_STACK, MAX_REPEAT_TRACKS, MaskImage,
+    MaskImageKind, MaskImageRes, MaskImageView, MaskMode, NodeSelectors, NodeSelectorsAttrIter,
+    NodeSelectorsView, ResolvedBoxBorders, ResolvedEdgeStripe, ResolvedRing, ResolvedSideBorder,
+    RingFlags, RuleSummaryMask,
     SEM_SLOT_BOTTOM, SEM_SLOT_LEFT, SEM_SLOT_RIGHT, SEM_SLOT_RING, SEM_SLOT_RING_OFFSET,
     SEM_SLOT_TOP, StrokeCap, StyleRule, StyleRuleView, StyleRules, StyleRulesIter, StyleRulesView,
     ring_outset_extent, FIND_ACTIVE_FILL_DARK, FIND_ACTIVE_FILL_LIGHT, FIND_PASSIVE_FILL_DARK,
@@ -85,10 +86,10 @@ pub use text::{
     resolve_inherited_text_overflow, resolve_inherited_text_overflow_ids,
 };
 pub use visual::{
-    BackfaceVisibility, BlendMode, BorderStyle, CornerCurve, CornerRadiusMode, CornerShapeKind,
-    Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow, TRANSFORM_WORDS, Transform,
-    TransformMut, TransformRef, TransformStyle, TransformValue, Visibility, Visual, VisualMut,
-    VisualRef, is_translucent_opacity, outline_outset_extent,
+    BackfaceVisibility, BlendMode, BorderCornerJoin, BorderStyle, CornerCurve, CornerRadiusMode,
+    CornerShapeKind, Isolation, OPACITY_OPAQUE_THRESHOLD, OutlineOuterBox, Overflow,
+    TRANSFORM_WORDS, Transform, TransformMut, TransformRef, TransformStyle, TransformValue,
+    Visibility, Visual, VisualMut, VisualRef, is_translucent_opacity, outline_outset_extent,
 };
 
 pub use nativeview_abi::{DragDropEvent, EventSet, InteractionEvent, LayoutEvent, ScrollEvent};

@@ -6,7 +6,8 @@ use nativeview_engine::snapshots::VisualSnapshot;
 use nativeview_store::{NodeId, NodeStore, Rgba};
 use nativeview_tables::shape::{BoxShapeRes, CornerKind, DimCoord, RectShape};
 use nativeview_tables::tables::{
-    BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind, ResolvedBoxBorders, Visual,
+    BorderCornerJoin, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind,
+    ResolvedBoxBorders, Visual,
 };
 
 use super::super::cascade_support::ResponsivePatches;
@@ -112,13 +113,17 @@ impl<R: ResponsivePatches + ?Sized> StyleCascade<'_, R> {
         let bb = self.effective_box_borders(store, id);
         let is_rtl = self.is_rtl(store, id);
         let palette = store.resolve_node_palette(id).map(|p| &p.colors);
-        BoxBorders::resolve(
+        let join = self
+            .patched(store, id, Visual::BORDER_CORNER_JOIN)
+            .unwrap_or(visual.border_corner_join);
+        BoxBorders::resolve_with_join(
             visual.border_width,
             Rgba::from(visual.border_color),
             visual.border_style,
             bb.as_ref(),
             is_rtl,
             palette,
+            join == BorderCornerJoin::FollowCurve,
         )
     }
 

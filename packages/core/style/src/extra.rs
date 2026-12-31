@@ -122,6 +122,8 @@ pub struct TypedStyleExtra {
     pub border_shape: Option<BoxShape>,
     /// Per-side border overrides and decoupled layout-neutral focus ring (`Visual::box_borders`).
     pub box_borders: Option<BoxBorders>,
+    /// Partial staged accent edge stripe override for order-independent authoring and merging.
+    pub(crate) stripe_edit: Option<crate::builders::stripe::StripeEdit>,
     /// Responsive visibility media query (`show_on`).
     pub show_on: Option<MediaQuery>,
     /// CSS `container-name` for named `@container` queries.
@@ -183,6 +185,7 @@ impl TypedStyleExtra {
             && self.clip_path.is_none()
             && self.border_shape.is_none()
             && self.box_borders.is_none()
+            && self.stripe_edit.is_none()
             && self.show_on.is_none()
             && self.container_name.is_none()
             && self.anchor.is_none()

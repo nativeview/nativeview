@@ -35,9 +35,9 @@ use crate::mask::{
     E_PAD_PHYS_X, E_POSITION, E_ROW_GAP, L_ALIGN_ITEMS, L_ALIGN_SELF, L_FLEX_DIR, L_FLEX_GROW, L_FLEX_SHRINK,
     L_GAP, L_HEIGHT, L_JUSTIFY, L_MAR_BOTTOM, L_MAR_LEFT, L_MAR_RIGHT, L_MAR_TOP, L_MAX_HEIGHT,
     L_MAX_WIDTH, L_MIN_HEIGHT, L_MIN_WIDTH, L_PAD_BOTTOM, L_PAD_LEFT, L_PAD_RIGHT, L_PAD_TOP,
-    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_RADIUS, S_BORDER_STYLE, S_BORDER_WIDTH,
-    S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE, S_CORNER_SHAPE,
-    S_FONT_SIZE, S_OPACITY,
+    L_WIDTH, S_BG, S_BORDER_COLOR, S_BORDER_CORNER_JOIN, S_BORDER_RADIUS, S_BORDER_STYLE,
+    S_BORDER_WIDTH, S_COLOR_SCHEME, S_CORNERS_LOGICAL, S_CORNER_CURVE, S_CORNER_RADIUS_MODE,
+    S_CORNER_SHAPE, S_FONT_SIZE, S_OPACITY,
     S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_STYLE, S_OUTLINE_WIDTH, S_TEXT_COLOR, S_Z_INDEX,
 };
 use crate::{StylePayload, TypedStyle};
@@ -510,6 +510,7 @@ pub(crate) fn override_word_masks(
         if sm & S_OUTLINE_STYLE != 0 { mark_prop_mask(out, Visual::OUTLINE_STYLE); }
         if sm & S_CORNERS_LOGICAL != 0 { mark_prop_mask(out, Visual::CORNERS_LOGICAL); }
         if sm & S_CORNER_RADIUS_MODE != 0 { mark_prop_mask(out, Visual::CORNER_RADIUS_MODE); }
+        if sm & S_BORDER_CORNER_JOIN != 0 { mark_prop_mask(out, Visual::BORDER_CORNER_JOIN); }
         if sm & S_COLOR_SCHEME != 0 { mark_prop_mask(out, Visual::COLOR_SCHEME); }
         if sm & S_OUTLINE_COLOR != 0 { mark_prop_mask(out, Visual::OUTLINE_COLOR); }
         if sm & S_OUTLINE_WIDTH != 0 { mark_prop_mask(out, Visual::OUTLINE_WIDTH); }

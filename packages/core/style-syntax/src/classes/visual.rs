@@ -2,15 +2,16 @@
 
 use crate::classes::borders::{
     try_parse_border, try_parse_corner_shape, try_parse_divide, try_parse_outline, try_parse_ring,
-    try_parse_rounded,
+    try_parse_rounded, try_parse_stripe,
 };
 use crate::classes::color::{looks_like_arbitrary_color, split_color_alpha, try_parse_color_spec};
 use crate::classes::parse_util::parse_strict_non_neg_f32;
 use crate::classes::utility::{
-    Axis2D, BorderSide, BorderStyleKind, Corner, CornerCurveKind, FontFamilyKind, FontSizeValue,
-    LineHeightValue, RadiusValue, RoundedSideTarget, StrokeWidth, TextAlignKind,
-    TextDecorationKind, TextDecorationStyleKind, TextOverflowValue, TextTransformKind,
-    TextWrapKind, TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind, WordBreakKind,
+    Axis2D, BorderCornerJoinKind, BorderSide, BorderStyleKind, Corner, CornerCurveKind,
+    FontFamilyKind, FontSizeValue, LineHeightValue, RadiusValue, RoundedSideTarget, StripeSide,
+    StrokeWidth, TextAlignKind, TextDecorationKind, TextDecorationStyleKind, TextOverflowValue,
+    TextTransformKind, TextWrapKind, TrackingValue, UserSelectKind, UtilityDecl, WhiteSpaceKind,
+    WordBreakKind,
 };
 use nativeview_tables::font_settings::{FontFeature, FontNumeric, FontTag};
 use nativeview_tables::tables::{ListStylePosition, ListStyleType, VerticalAlign};
@@ -88,6 +89,11 @@ pub(crate) fn try_parse_visual(
     // Border (`border-*`: style, per-side width/color/style, uniform width, or color)
     if let Some(rest) = raw.strip_prefix("border-") {
         return try_parse_border(rest, span);
+    }
+
+    // Accent edge stripe (`stripe-{t,r,b,l,s,e}-*`, `stripe-<color>`)
+    if let Some(rest) = raw.strip_prefix("stripe-") {
+        return try_parse_stripe(rest, span);
     }
 
     // Child divider (`divide-{x,y}[-*|-reverse]`, `divide-{solid,dashed,dotted,double,none}`, `divide-<color>`)
@@ -176,6 +182,15 @@ fn match_static_visual_keyword(raw: &str) -> Option<UtilityDecl> {
         "border-dotted" => UtilityDecl::BorderStyle(BorderStyleKind::Dotted),
         "border-double" => UtilityDecl::BorderStyle(BorderStyleKind::Double),
         "border-none" => UtilityDecl::BorderStyle(BorderStyleKind::None),
+        "border-follow-curve" => UtilityDecl::BorderCornerJoin(BorderCornerJoinKind::FollowCurve),
+        "border-flat-clip" => UtilityDecl::BorderCornerJoin(BorderCornerJoinKind::FlatClip),
+        "stripe-t" => UtilityDecl::StripeWidth { side: StripeSide::Top, width: StrokeWidth::Px(4.0) },
+        "stripe-r" => UtilityDecl::StripeWidth { side: StripeSide::Right, width: StrokeWidth::Px(4.0) },
+        "stripe-b" => UtilityDecl::StripeWidth { side: StripeSide::Bottom, width: StrokeWidth::Px(4.0) },
+        "stripe-l" => UtilityDecl::StripeWidth { side: StripeSide::Left, width: StrokeWidth::Px(4.0) },
+        "stripe-s" => UtilityDecl::StripeWidth { side: StripeSide::Start, width: StrokeWidth::Px(4.0) },
+        "stripe-e" => UtilityDecl::StripeWidth { side: StripeSide::End, width: StrokeWidth::Px(4.0) },
+        "stripe-none" => UtilityDecl::StripeNone,
         "border-t" => UtilityDecl::SideBorderWidth { side: BorderSide::Top, width: StrokeWidth::Px(1.0) },
         "border-r" => UtilityDecl::SideBorderWidth { side: BorderSide::Right, width: StrokeWidth::Px(1.0) },
         "border-b" => UtilityDecl::SideBorderWidth { side: BorderSide::Bottom, width: StrokeWidth::Px(1.0) },

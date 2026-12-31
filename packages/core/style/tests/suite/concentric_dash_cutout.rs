@@ -2,11 +2,12 @@
 //! `border_dash` pattern merging, cutout mask builders, `ConstStyleBuilder` round-trip,
 //! `PendingStylePatch` staging, and `clear_diff_from`.
 
-use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_abi::ColorRgba;
+use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_style::{
-    BoxShape, ConstPackedStyle, ConstStyleBuilder, Corner, CornerRadiusMode, DashAlign,
-    DashPattern, MaskImageKind, PendingStylePatch, StrokeCap, TypedStyle, S_BORDER_RADIUS,
-    S_CORNER_RADIUS_MODE,
+    BorderCornerJoin, BoxShape, ConstPackedStyle, ConstStyleBuilder, Corner, CornerRadiusMode,
+    DashAlign, DashPattern, EdgeStripeSide, MaskImageKind, PendingStylePatch, SemanticColor,
+    StrokeCap, TypedStyle, S_BORDER_CORNER_JOIN, S_BORDER_RADIUS, S_CORNER_RADIUS_MODE,
 };
 use nativeview_tables::rules::StyleRules;
 use nativeview_tables::tables::{
@@ -214,4 +215,142 @@ fn border_shape_and_concentric_override_and_merge_cleanly() {
     assert_eq!(merged_with_extra.style().corner_radius_mode, CornerRadiusMode::Concentric);
     assert_eq!(merged_with_extra.style().border_radius, 8.0);
     assert_eq!(merged_with_extra.extra().and_then(|e| e.border_shape.as_ref()), None);
+}
+
+#[test]
+fn border_corner_join_const_packed_clear_merge_and_patch() {
+    register_core_tables();
+    let follow = TypedStyle::new().border_follow_curve();
+    assert_eq!(follow.style().border_corner_join, BorderCornerJoin::FollowCurve);
+    assert!(follow.style_mask().contains(S_BORDER_CORNER_JOIN));
+
+    let flat = follow.clone().border_flat_clip();
+    assert_eq!(flat.style().border_corner_join, BorderCornerJoin::FlatClip);
+
+    let merged = TypedStyle::new()
+        .border_follow_curve()
+        .merged(&TypedStyle::new().border_flat_clip());
+    assert_eq!(merged.style().border_corner_join, BorderCornerJoin::FlatClip);
+
+    const B: ConstStyleBuilder = ConstStyleBuilder::new().border_follow_curve();
+    const LEN: usize = B.word_len();
+    static WORDS: [u32; LEN] = B.write_into::<LEN>();
+    static PACKED: ConstPackedStyle = ConstPackedStyle::from_validated(
+        &WORDS,
+        B.layout_mask(),
+        B.style_mask(),
+        B.layout_ext_mask(),
+        B.extra_mask(),
+    );
+    let decoded = PACKED.to_typed_style(None);
+    assert_eq!(decoded.style().border_corner_join, BorderCornerJoin::FollowCurve);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        PACKED.apply_to_tx(&mut tx, n);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(store.row::<Visual>(node).border_corner_join(), BorderCornerJoin::FollowCurve);
+
+    {
+        let mut tx = store.tx();
+        let next = TypedStyle::new().opacity(0.5);
+        follow.clear_diff_from(Some(&next), &mut tx, node, None);
+        next.apply_to_tx(&mut tx, node);
+        tx.commit_into(&mut changes);
+    }
+    assert_eq!(store.row::<Visual>(node).border_corner_join(), BorderCornerJoin::FlatClip);
+
+    let patch = PendingStylePatch::new().border_follow_curve();
+    assert_eq!(
+        patch.patch.get_prop(Visual::BORDER_CORNER_JOIN),
+        Some(BorderCornerJoin::FollowCurve)
+    );
+}
+
+#[test]
+fn edge_stripe_builders_order_independence_merge_and_state_rules() {
+    register_core_tables();
+    let blue = ColorRgba::rgb(37, 99, 235);
+    let red = ColorRgba::rgb(220, 38, 38);
+
+    // Order-independent composition: side-then-color and color-then-side produce identical stripe.
+    let a = TypedStyle::new()
+        .stripe_side_width(EdgeStripeSide::Start, 4.0)
+        .stripe_color(blue);
+    let b = TypedStyle::new()
+        .stripe_color(blue)
+        .stripe_side_width(EdgeStripeSide::Start, 4.0);
+    let sa = a.extra().and_then(|e| e.box_borders).and_then(|bb| bb.stripe).expect("stripe a");
+    let sb = b.extra().and_then(|e| e.box_borders).and_then(|bb| bb.stripe).expect("stripe b");
+    assert_eq!(sa, sb);
+    assert_eq!(sa.side, EdgeStripeSide::Start);
+    assert_eq!(sa.width, 4.0);
+    assert_eq!(sa.color, Rgba::from(blue));
+    assert_eq!(sa.semantic_role, None);
+
+    // Side without color defaults to SemanticColor::Primary.
+    let default_sem = TypedStyle::new()
+        .stripe_side_width(EdgeStripeSide::Left, 3.0)
+        .extra()
+        .and_then(|e| e.box_borders)
+        .and_then(|bb| bb.stripe)
+        .expect("default stripe");
+    assert_eq!(default_sem.semantic_role, Some(SemanticColor::Primary.index() as u8));
+
+    // Merging color-only overlay onto base stripe keeps side/width and replaces color.
+    let recolored = a.clone().merged(&TypedStyle::new().stripe_color(red));
+    let sr = recolored.extra().and_then(|e| e.box_borders).and_then(|bb| bb.stripe).expect("recolored");
+    assert_eq!(sr.side, EdgeStripeSide::Start);
+    assert_eq!(sr.width, 4.0);
+    assert_eq!(sr.color, Rgba::from(red));
+
+    // Merging stripe_none clears stripe while preserving sibling border sides.
+    let with_border = TypedStyle::new()
+        .border_top_width(2.0)
+        .stripe_start_semantic(4.0, SemanticColor::Primary)
+        .merged(&TypedStyle::new().stripe_none());
+    let wb = with_border.extra().and_then(|e| e.box_borders).expect("border stays");
+    assert!(wb.stripe.is_none());
+    assert!(wb.side_width_mask.has_side(0));
+    assert_eq!(wb.widths[0], 2.0);
+
+    // State rules: hover color-only inherits base side/width; active stripe-none emits clear sentinel.
+    let stateful = TypedStyle::new()
+        .border_top_width(2.0)
+        .stripe_start_semantic(4.0, SemanticColor::Primary)
+        .on_hover_with(|p| p.stripe_color_semantic(SemanticColor::Destructive))
+        .on_active_with(|p| p.stripe_none());
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        stateful.apply_to_tx(&mut tx, n);
+        tx.commit_into(&mut changes);
+        n
+    };
+    let rules = store
+        .resource::<StyleRules>(store.row::<Responsive>(node).style_rules())
+        .expect("rules");
+    let mut it = rules.iter();
+    let hover_rid = it.next().expect("hover").patch.get_res_id(Visual::BOX_BORDERS).expect("hover bb");
+    let hover_bb = store.resource::<BoxBorders>(hover_rid).expect("hover bb res").to_owned();
+    let hs = hover_bb.stripe.expect("hover stripe");
+    assert_eq!(hs.side, EdgeStripeSide::Start);
+    assert_eq!(hs.width, 4.0);
+    assert_eq!(hs.semantic_role, Some(SemanticColor::Destructive.index() as u8));
+
+    let active_rid = it.next().expect("active").patch.get_res_id(Visual::BOX_BORDERS).expect("active bb");
+    let active_bb = store.resource::<BoxBorders>(active_rid).expect("active bb res").to_owned();
+    let active_s = active_bb.stripe.expect("clear sentinel");
+    assert_eq!(active_s.color.a(), 0);
+    assert!(active_s.resolve(false, None).is_none());
 }

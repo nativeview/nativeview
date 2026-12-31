@@ -1,11 +1,11 @@
 use nativeview_style_syntax::{
-    parse_class_token, parse_classes, AnimationPreset, Axis2D, ColorAlpha, CssColorExpr, ColorSpec, ColorValue, CornerCurveKind,
-    CssLength, CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LengthUnit, LineHeightValue,
-    OverflowKind, OverscrollKind, PaletteFamily, PaletteShade, RadiusValue, Rgba8, ScrollbarsKind,
-    SemanticColor,
-    ShadowKind, SizeValue, StrokeWidth, TextAlignKind, TextDecorationKind, TouchActionKind,
-    TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, UtilityDecl,
-    TextOverflowValue, VisibilityKind, WhiteSpaceKind, WordBreakKind,
+    parse_class_token, parse_classes, AnimationPreset, Axis2D, BorderCornerJoinKind, ColorAlpha,
+    ColorSpec, ColorValue, CornerCurveKind, CssColorExpr, CssLength, CursorValue, EasingKind,
+    FontFamilyKind, FontSizeValue, LengthUnit, LineHeightValue, OverflowKind, OverscrollKind,
+    PaletteFamily, PaletteShade, RadiusValue, Rgba8, ScrollbarsKind, SemanticColor, ShadowKind,
+    SizeValue, StripeSide, StrokeWidth, TextAlignKind, TextDecorationKind, TextOverflowValue,
+    TouchActionKind, TrackingValue, TransformOrigin, TransitionPreset, UserSelectKind, UtilityDecl,
+    VisibilityKind, WhiteSpaceKind, WordBreakKind,
 };
 
 #[test]
@@ -627,4 +627,144 @@ fn svg_clip_path_utilities_parse_validate_and_reject_malformed() {
     ] {
         assert!(parse_class_token(bad, 0).is_err(), "`{bad}` must be rejected at parse time");
     }
+}
+
+#[test]
+fn border_corner_join_and_stripe_utilities_parse_and_suggest_without_accent_collision() {
+    let parse = |t: &str| parse_class_token(t, 0).unwrap_or_else(|e| panic!("`{t}`: {e:?}")).utility;
+
+    assert_eq!(
+        parse("border-flat-clip"),
+        UtilityDecl::BorderCornerJoin(BorderCornerJoinKind::FlatClip)
+    );
+    assert_eq!(
+        parse("border-follow-curve"),
+        UtilityDecl::BorderCornerJoin(BorderCornerJoinKind::FollowCurve)
+    );
+    assert_eq!(
+        parse("hover:border-follow-curve"),
+        UtilityDecl::BorderCornerJoin(BorderCornerJoinKind::FollowCurve)
+    );
+
+    // Default 4px stripes on all 6 sides.
+    for (kw, side) in [
+        ("stripe-t", StripeSide::Top),
+        ("stripe-r", StripeSide::Right),
+        ("stripe-b", StripeSide::Bottom),
+        ("stripe-l", StripeSide::Left),
+        ("stripe-s", StripeSide::Start),
+        ("stripe-e", StripeSide::End),
+    ] {
+        assert_eq!(
+            parse(kw),
+            UtilityDecl::StripeWidth { side, width: StrokeWidth::Px(4.0) },
+            "bare `{kw}` must default to 4px"
+        );
+    }
+
+    // Numeric width scale + arbitrary px/rem + hairline + stripe-none.
+    assert_eq!(
+        parse("stripe-s-0"),
+        UtilityDecl::StripeWidth { side: StripeSide::Start, width: StrokeWidth::Px(0.0) }
+    );
+    assert_eq!(
+        parse("stripe-l-1"),
+        UtilityDecl::StripeWidth { side: StripeSide::Left, width: StrokeWidth::Px(1.0) }
+    );
+    assert_eq!(
+        parse("stripe-t-2"),
+        UtilityDecl::StripeWidth { side: StripeSide::Top, width: StrokeWidth::Px(2.0) }
+    );
+    assert_eq!(
+        parse("stripe-r-3"),
+        UtilityDecl::StripeWidth { side: StripeSide::Right, width: StrokeWidth::Px(3.0) }
+    );
+    assert_eq!(
+        parse("stripe-b-4"),
+        UtilityDecl::StripeWidth { side: StripeSide::Bottom, width: StrokeWidth::Px(4.0) }
+    );
+    assert_eq!(
+        parse("stripe-e-6"),
+        UtilityDecl::StripeWidth { side: StripeSide::End, width: StrokeWidth::Px(6.0) }
+    );
+    assert_eq!(
+        parse("stripe-s-8"),
+        UtilityDecl::StripeWidth { side: StripeSide::Start, width: StrokeWidth::Px(8.0) }
+    );
+    assert_eq!(
+        parse("stripe-s-hairline"),
+        UtilityDecl::StripeWidth { side: StripeSide::Start, width: StrokeWidth::Hairline }
+    );
+    assert_eq!(
+        parse("stripe-s-[3px]"),
+        UtilityDecl::StripeWidth {
+            side: StripeSide::Start,
+            width: StrokeWidth::Length(CssLength::new(3.0, LengthUnit::Px)),
+        }
+    );
+    assert_eq!(
+        parse("stripe-e-[0.25rem]"),
+        UtilityDecl::StripeWidth {
+            side: StripeSide::End,
+            width: StrokeWidth::Length(CssLength::new(0.25, LengthUnit::Rem)),
+        }
+    );
+    assert_eq!(parse("stripe-none"), UtilityDecl::StripeNone);
+    assert_eq!(parse("hover:stripe-none"), UtilityDecl::StripeNone);
+
+    // Stripe colors (semantic, palette, alpha, arbitrary, with variants).
+    assert_eq!(
+        parse("stripe-primary"),
+        UtilityDecl::StripeColor(ColorSpec {
+            color: ColorValue::Semantic(SemanticColor::Primary),
+            alpha: None,
+        })
+    );
+    assert_eq!(
+        parse("hover:stripe-destructive"),
+        UtilityDecl::StripeColor(ColorSpec {
+            color: ColorValue::Semantic(SemanticColor::Destructive),
+            alpha: None,
+        })
+    );
+    assert_eq!(
+        parse("dark:stripe-primary/60"),
+        UtilityDecl::StripeColor(ColorSpec {
+            color: ColorValue::Semantic(SemanticColor::Primary),
+            alpha: Some(ColorAlpha::Percent(60.0)),
+        })
+    );
+    assert_eq!(
+        parse("stripe-blue-500/80"),
+        UtilityDecl::StripeColor(ColorSpec {
+            color: ColorValue::Palette {
+                family: PaletteFamily::Blue,
+                shade: PaletteShade::S500,
+            },
+            alpha: Some(ColorAlpha::Percent(80.0)),
+        })
+    );
+    assert_eq!(
+        parse("stripe-[#2563eb]"),
+        UtilityDecl::StripeColor(ColorSpec {
+            color: ColorValue::Arbitrary(CssColorExpr::Hex(Rgba8::new(0x25, 0x63, 0xeb, 0xff))),
+            alpha: None,
+        })
+    );
+
+    // Zero collision with `accent-*` (still rejected as unknown / reserved for CSS accent-color).
+    assert!(parse_class_token("accent-primary", 0).is_err());
+    assert!(parse_class_token("accent-s-4", 0).is_err());
+
+    // Malformed stripe widths rejected; typos suggest cleanly.
+    assert!(parse_class_token("stripe-s-[-2px]", 0).is_err());
+    assert!(parse_class_token("stripe-x-4", 0).is_err());
+    assert_eq!(
+        parse_class_token("border-follow-crve", 0).unwrap_err().suggestion.as_deref(),
+        Some("Did you mean 'border-follow-curve'?")
+    );
+    assert_eq!(
+        parse_class_token("stripe-primry/80", 0).unwrap_err().suggestion.as_deref(),
+        Some("Did you mean 'stripe-primary/80'?")
+    );
 }

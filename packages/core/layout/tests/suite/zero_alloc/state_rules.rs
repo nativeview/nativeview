@@ -260,3 +260,89 @@ fn warmed_seventeen_clamped_paragraphs_apply_text_overflow_allocates_zero_bytes(
         assert_eq!(allocs, 0, "warmed 20-paragraph clamped relayout frame {i} allocated {allocs} times");
     }
 }
+
+/// Steady-state `style_cascade` resolution of `BorderCornerJoin`, flat-clip predicates, and
+/// semantic `EdgeStripe` on [`LaidOutScene::effective_resolved_box_borders`] allocates 0 bytes.
+#[test]
+fn style_cascade_box_borders_and_edge_stripe_zero_alloc() {
+    use nativeview_abi::{ColorRgba, SemanticColor};
+    use nativeview_layout::visual_snapshot_of;
+    use nativeview_store::SEMANTIC_COLOR_COUNT;
+    use nativeview_tables::tables::{
+        core_realization_order, BorderCornerJoin, BorderStyle, BoxBorders, EdgeStripe,
+        EdgeStripeSide,
+    };
+    use std::hint::black_box;
+
+    assert_counts_only_this_thread();
+    register_core_tables();
+    let mut store = NodeStore::new();
+    store.set_realization_order(core_realization_order());
+
+    let mut colors = [ColorRgba::BLACK; SEMANTIC_COLOR_COUNT];
+    colors[SemanticColor::Primary.index()] = ColorRgba::rgb(37, 99, 235);
+    colors[SemanticColor::Destructive.index()] = ColorRgba::rgb(220, 38, 38);
+
+    let mut base_bb = BoxBorders::EMPTY;
+    base_bb.set_side_width(0, 3.0);
+    base_bb.set_side_color(0, Rgba::rgb(10, 20, 30));
+    base_bb.set_side_style(0, BorderStyle::Solid);
+    base_bb.set_stripe(EdgeStripe::semantic(
+        EdgeStripeSide::Start,
+        4.0,
+        BoxBorders::DEFAULT_STRIPE_COLOR,
+        SemanticColor::Primary,
+    ));
+
+    let mut hover_bb = BoxBorders::EMPTY;
+    hover_bb.set_stripe(EdgeStripe::semantic(
+        EdgeStripeSide::Start,
+        4.0,
+        BoxBorders::DEFAULT_STRIPE_COLOR,
+        SemanticColor::Destructive,
+    ));
+
+    let mut changes = ChangeSet::default();
+    let node = {
+        let mut tx = store.tx();
+        tx.set_root_token_palette(colors);
+        let n = tx.create();
+        tx.edit::<Layout>(n).width(Length::points(160.0)).height(Length::points(60.0));
+        tx.edit::<Visual>(n).box_borders(Some(&base_bb));
+        let mut hover_patch = RowPatch::new();
+        hover_patch.set(Visual::BORDER_CORNER_JOIN, BorderCornerJoin::FollowCurve);
+        tx.with_temp_resources(|scope| {
+            let rid = scope.intern(&hover_bb);
+            hover_patch.set_res_id(Visual::BOX_BORDERS, rid);
+            let rules = StyleRules::new(vec![StyleRule::new(
+                RulePredicate::state(InteractionState::HOVER),
+                hover_patch,
+            )]);
+            scope.tx().edit::<Responsive>(n).style_rules(Some(&rules));
+        });
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut scene = LaidOutScene::new(TaffyStoreLayout::new());
+    scene.set_viewport(Viewport { width: 400.0, height: 600.0, scale_factor: 1.0 });
+    scene.commit_frame(&store, &changes);
+    let vis = visual_snapshot_of(&store, node);
+
+    let (acc, allocs) = count_allocs(|| {
+        let mut sum = 0u64;
+        for _ in 0..64 {
+            let r = scene.effective_resolved_box_borders(
+                black_box(&store),
+                black_box(node),
+                black_box(&vis),
+            );
+            sum = sum.wrapping_add(u64::from(r.has_any_flat_clipped_side()));
+            sum = sum.wrapping_add(u64::from(r.has_visible_stripe()));
+        }
+        sum
+    });
+    black_box(acc);
+    assert_eq!(allocs, 0, "effective_resolved_box_borders must allocate 0 bytes, got {allocs}");
+}

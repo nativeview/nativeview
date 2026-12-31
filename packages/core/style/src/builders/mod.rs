@@ -6,6 +6,7 @@
 //! on reactive toggles.
 
 pub(crate) mod borders;
+pub(crate) mod stripe;
 mod scroll;
 mod state;
 

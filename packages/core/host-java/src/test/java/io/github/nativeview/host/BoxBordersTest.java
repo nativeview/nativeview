@@ -161,5 +161,81 @@ final class BoxBordersTest {
         final float cont16 = BoxBorders.rrectPerimeter(120f, 80f, 16f, true);
         c.that(cont16 > circ16 - 5.0f && cont16 < 400.0f, "continuous squircle perimeter near circular and below sharp rect");
         c.that(BoxBorders.rrectPerimeter(0f, 50f, 10f, false) == 0f, "degenerate perimeter 0");
+
+        // EdgeStripe (trailing 2 words) + full 21-word max payload + flat-clip predicate.
+        final int stripeMeta = (NvRuntimeAbi.EDGE_STRIPE_SIDE_START << NvRuntimeAbi.BOX_BORDERS_STRIPE_SIDE_SHIFT)
+                | (NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_NONE << NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT)
+                | (300 << NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT);
+        final BoxBorders stripeOnly = BoxBorders.decode(words(0, 0xFFEB6325, stripeMeta));
+        c.that(stripeOnly != null && stripeOnly.hasStripe() && !stripeOnly.hasSides()
+                && !stripeOnly.hasRing() && !stripeOnly.hasDash(), "decode stripe-only");
+        if (stripeOnly != null) {
+            c.eq(stripeOnly.stripe.side, NvRuntimeAbi.EDGE_STRIPE_SIDE_START, "stripe side");
+            c.that(stripeOnly.stripe.width == 3.0f, "stripe exact 3.0px");
+            c.eq(stripeOnly.stripe.color, 0xFFEB6325, "stripe rgba");
+            final BoxBorders.Resolved res = new BoxBorders.Resolved();
+            BoxBorders.resolve(0f, 0, NvTables.Values.BorderStyle.SOLID, stripeOnly, false, res);
+            c.that(res.hasVisibleStripe() && res.stripeSide == 3 && res.stripeWidth == 3.0f
+                    && res.stripeColor == 0xFFEB6325, "ltr start stripe -> left(3)");
+            BoxBorders.resolve(0f, 0, NvTables.Values.BorderStyle.SOLID, stripeOnly, true, res);
+            c.that(res.hasVisibleStripe() && res.stripeSide == 1, "rtl start stripe -> right(1)");
+        }
+
+        // Alpha-0 clear sentinel decodes on wire but resolves to absent stripe.
+        final int clearMeta = (NvRuntimeAbi.EDGE_STRIPE_SIDE_TOP << NvRuntimeAbi.BOX_BORDERS_STRIPE_SIDE_SHIFT)
+                | (NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_NONE << NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT)
+                | (1 << NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT);
+        final BoxBorders clearStripe = BoxBorders.decode(words(0, 0x00000000, clearMeta));
+        c.that(clearStripe != null && clearStripe.hasStripe(), "clear sentinel decodes");
+        if (clearStripe != null) {
+            final BoxBorders.Resolved res = new BoxBorders.Resolved();
+            BoxBorders.resolve(0f, 0, NvTables.Values.BorderStyle.SOLID, clearStripe, false, res);
+            c.that(!res.hasStripe && !res.hasVisibleStripe(), "alpha-0 stripe resolves absent");
+        }
+
+        // Full 21-word max payload: header(1) + sides(8) + ring(4) + semantic(3) + dash(3) + stripe(2).
+        final int maxFlags = (0x01 << NvRuntimeAbi.BOX_BORDERS_SIDE_WIDTH_SHIFT)
+                | (0x01 << NvRuntimeAbi.BOX_BORDERS_SIDE_COLOR_SHIFT)
+                | NvRuntimeAbi.BOX_BORDERS_FLAG_RING_WIDTH
+                | NvRuntimeAbi.BOX_BORDERS_FLAG_HAS_SEMANTIC_SLOTS;
+        final int leftMeta = (NvRuntimeAbi.EDGE_STRIPE_SIDE_LEFT << NvRuntimeAbi.BOX_BORDERS_STRIPE_SIDE_SHIFT)
+                | (0 << NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT)
+                | (400 << NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT);
+        final ByteBuffer maxBuf = words(
+                maxFlags,
+                fbits(2f), 0, 0, 0, 0xFF112233, 0, 0, 0,
+                fbits(3f), 0, 0, 0,
+                0x007F0001, 0x007F007F, 0x007F007F,
+                fbits(10f), fbits(5f), NvRuntimeAbi.STROKE_CAP_SQUARE,
+                0xFFAA5500, leftMeta);
+        c.eq(maxBuf.remaining() / 4, NvRuntimeAbi.BOX_BORDERS_MAX_WORDS, "max payload == 21 words");
+        final BoxBorders maxDec = BoxBorders.decode(maxBuf);
+        c.that(maxDec != null && maxDec.hasDash() && maxDec.hasStripe()
+                && maxDec.stripe.width == 4.0f && maxDec.stripe.semanticRole == 0, "full 21-word payload");
+
+        // Strict stripe rejection cases.
+        c.that(BoxBorders.decode(words(0, 0)) == null, "reject extra=1");
+        c.that(BoxBorders.decode(words(0, fbits(4f), fbits(4f), 0, 0)) == null, "reject extra=4");
+        c.that(BoxBorders.decode(words(0, fbits(4f), fbits(4f), 0, 0xFF000000, stripeMeta, 0)) == null, "reject extra=6");
+        c.that(BoxBorders.decode(words(0, 0xFF000000, (6 << NvRuntimeAbi.BOX_BORDERS_STRIPE_SIDE_SHIFT) | (NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_NONE << NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT) | (400 << NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT))) == null, "reject side > 5");
+        c.that(BoxBorders.decode(words(0, 0xFF000000, stripeMeta | (1 << 27))) == null, "reject reserved stripe bit");
+        c.that(BoxBorders.decode(words(0, 0xFF000000, (NvRuntimeAbi.SEMANTIC_COLOR_COUNT << NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT) | (400 << NvRuntimeAbi.BOX_BORDERS_STRIPE_WIDTH_SHIFT))) == null, "reject out-of-range stripe sem");
+        c.that(BoxBorders.decode(words(0, 0xFF000000, (NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_NONE << NvRuntimeAbi.BOX_BORDERS_STRIPE_SEM_SHIFT))) == null, "reject width_hundredths == 0");
+
+        // Universal flat-clip predicate (isolated 1-sided, followCurve, opposite-sided, L-corner, spinner).
+        final BoxBorders topOnly = BoxBorders.decode(words(
+                (0x01 << NvRuntimeAbi.BOX_BORDERS_SIDE_WIDTH_SHIFT) | (0x01 << NvRuntimeAbi.BOX_BORDERS_SIDE_COLOR_SHIFT),
+                fbits(4f), 0, 0, 0, 0xFF2563EB, 0, 0, 0));
+        final BoxBorders.Resolved res = new BoxBorders.Resolved();
+        BoxBorders.resolve(0f, 0, NvTables.Values.BorderStyle.SOLID, topOnly, false, res);
+        c.that(!res.followCurve && res.isFlatClippedSide(0) && res.hasAnyFlatClippedSide(), "isolated top flat-clipped");
+        BoxBorders.resolve(0f, 0, NvTables.Values.BorderStyle.SOLID, topOnly, false, true, res);
+        c.that(res.followCurve && !res.isFlatClippedSide(0) && !res.hasAnyFlatClippedSide(), "followCurve disables flat-clip");
+
+        final BoxBorders spinner = BoxBorders.decode(words(
+                0x01 << NvRuntimeAbi.BOX_BORDERS_SIDE_COLOR_SHIFT, 0, 0, 0, 0, 0xFFEB6325, 0, 0, 0));
+        BoxBorders.resolve(2f, 0x00000000, NvTables.Values.BorderStyle.SOLID, spinner, false, res);
+        c.that(res.sidePresent(0) && res.sidePresent(1) && res.sidePresent(2) && res.sidePresent(3), "spinner all sides present");
+        c.that(!res.isFlatClippedSide(0) && !res.hasAnyFlatClippedSide(), "transparent-track spinner stays curved");
     }
 }

@@ -64,6 +64,7 @@ pub fn lerp_style_props(from: &VisualSnapshot, to: &VisualSnapshot, t: f32) -> V
         corner_curve: if t >= 0.5 { to.corner_curve } else { from.corner_curve },
         corner_shape: if t >= 0.5 { to.corner_shape } else { from.corner_shape },
         corner_radius_mode: if t >= 0.5 { to.corner_radius_mode } else { from.corner_radius_mode },
+        border_corner_join: if t >= 0.5 { to.border_corner_join } else { from.border_corner_join },
         border_style: if t >= 0.5 { to.border_style } else { from.border_style },
         outline_style: if t >= 0.5 { to.outline_style } else { from.outline_style },
         corners_logical: if t >= 0.5 { to.corners_logical } else { from.corners_logical },

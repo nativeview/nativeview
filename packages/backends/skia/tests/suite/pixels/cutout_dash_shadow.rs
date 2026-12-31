@@ -214,6 +214,8 @@ fn rounded_even_dashed_circle_uniform_all_around_no_seam() {
         sides: [side; 4],
         ring: None,
         dash: Some(DashPattern::rounded_even(10.0, 10.0)),
+        follow_curve: false,
+        stripe: None,
     };
     let dl = DisplayList {
         ops: vec![PaintOp::StrokeBoxBorders {

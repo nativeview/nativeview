@@ -10,11 +10,11 @@ use crate::error::StyleSyntaxError;
 use crate::span::ByteSpan;
 
 pub use crate::classes::effects::{
-    AnimationPreset, BorderSide, BorderStyleKind, Corner, CornerCurveKind, CursorValue, EasingKind,
-    FontFamilyKind, FontSizeValue, LineHeightValue, OverflowKind, OverscrollKind, RadiusValue,
-    RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis, ScrollSnapStop, ScrollSnapStrictness,
-    ScrollbarsKind, ShadowKind, StrokeWidth, TextAlignKind, TextDecorationKind,
-    TextDecorationStyleKind,
+    AnimationPreset, BorderCornerJoinKind, BorderSide, BorderStyleKind, Corner, CornerCurveKind,
+    CursorValue, EasingKind, FontFamilyKind, FontSizeValue, LineHeightValue, OverflowKind,
+    OverscrollKind, RadiusValue, RoundedSideTarget, ScrollSnapAlign, ScrollSnapAxis,
+    ScrollSnapStop, ScrollSnapStrictness, ScrollbarsKind, ShadowKind, StripeSide, StrokeWidth,
+    TextAlignKind, TextDecorationKind, TextDecorationStyleKind,
     TextOverflowValue, TextTransformKind, TextWrapKind, TouchActionKind, TrackingValue,
     TransformOrigin, TransitionPreset, UserSelectKind, VisibilityKind, WhiteSpaceKind,
     WordBreakKind,
@@ -147,6 +147,19 @@ pub enum UtilityDecl {
     BorderColor(ColorSpec),
     /// Border stroke style (`border-solid`, `border-dashed`, `border-dotted`, `border-double`, `border-none`).
     BorderStyle(BorderStyleKind),
+    /// Corner join policy for isolated 1-sided solid borders (`border-flat-clip`, `border-follow-curve`).
+    BorderCornerJoin(BorderCornerJoinKind),
+    /// Layout-neutral accent edge stripe side and thickness (`stripe-{t,r,b,l,s,e}`, `stripe-s-4`, `stripe-l-[3px]`).
+    StripeWidth {
+        /// Target physical or logical edge.
+        side: StripeSide,
+        /// Stripe thickness (`0` clears the stripe).
+        width: StrokeWidth,
+    },
+    /// Layout-neutral accent edge stripe color (`stripe-primary`, `stripe-blue-500/80`, `stripe-[#2563eb]`).
+    StripeColor(ColorSpec),
+    /// Clears any accent edge stripe (`stripe-none`).
+    StripeNone,
     /// Per-side or axis border width (`border-{t,r,b,l,x,y,s,e}`, `border-{t,r,b,l,x,y,s,e}-2`, ...).
     SideBorderWidth {
         /// Target side or axis.

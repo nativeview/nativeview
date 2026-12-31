@@ -47,6 +47,14 @@ pub use nativeview_tables::shape::Corner;
 /// [`nativeview_tables::tables::BorderStyle`]).
 pub use nativeview_tables::tables::BorderStyle as BorderStyleKind;
 
+/// Corner join behavior for isolated single-sided solid borders (`border-flat-clip` vs
+/// `border-follow-curve`; alias of canonical [`nativeview_tables::tables::BorderCornerJoin`]).
+pub use nativeview_tables::tables::BorderCornerJoin as BorderCornerJoinKind;
+
+/// Target edge for layout-neutral accent edge stripes (`stripe-{t,r,b,l,s,e}-*`; alias of
+/// canonical [`nativeview_tables::tables::EdgeStripeSide`]).
+pub use nativeview_tables::tables::EdgeStripeSide as StripeSide;
+
 /// Target side or axis for per-side border utilities (`border-t-*`, `border-x-*`, `border-s-*`, ...).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BorderSide {

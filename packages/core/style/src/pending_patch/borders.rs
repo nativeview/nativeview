@@ -5,12 +5,14 @@ use nativeview_abi::ColorRgba;
 use nativeview_store::Rgba;
 use nativeview_tables::shape::Corner;
 use nativeview_tables::tables::{
-    BorderStyle, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind, DashPattern, Visual,
+    BorderCornerJoin, BorderStyle, BoxBorders, CornerCurve, CornerRadiusMode, CornerShapeKind,
+    DashPattern, EdgeStripe, EdgeStripeSide, Visual,
 };
 
+use crate::builders::stripe::StripeEdit;
 use crate::tokens::SemanticColor;
 
-use super::shape::ShapeEdit;
+use super::shape::{RuleBase, ShapeEdit};
 use super::PendingStylePatch;
 
 impl PendingStylePatch {
@@ -25,7 +27,27 @@ impl PendingStylePatch {
     pub fn box_borders(mut self, borders: BoxBorders) -> Self {
         nativeview_tables::usage::BOX_BORDERS.mark();
         self.box_borders = Some(borders);
+        self.stripe_edit = None;
         self
+    }
+
+    /// Stages `Visual::border_corner_join` (`FlatClip` vs `FollowCurve`).
+    #[inline]
+    pub fn border_corner_join(mut self, join: BorderCornerJoin) -> Self {
+        self.patch.set(Visual::BORDER_CORNER_JOIN, join);
+        self
+    }
+
+    /// Stages `Visual::border_corner_join = BorderCornerJoin::FollowCurve` (`border-follow-curve`).
+    #[inline]
+    pub fn border_follow_curve(self) -> Self {
+        self.border_corner_join(BorderCornerJoin::FollowCurve)
+    }
+
+    /// Stages `Visual::border_corner_join = BorderCornerJoin::FlatClip` (`border-flat-clip`).
+    #[inline]
+    pub fn border_flat_clip(self) -> Self {
+        self.border_corner_join(BorderCornerJoin::FlatClip)
     }
 
     /// Stages uniform `Visual::corner_shape` (`Round`, `Squircle`, `Bevel`, `Scoop`, `Notch`,
@@ -298,5 +320,159 @@ impl PendingStylePatch {
     pub fn ring_none(mut self) -> Self {
         crate::builders::borders::clear_box_ring(self.box_borders_mut());
         self
+    }
+
+    // --- Accent edge stripe ---
+
+    #[inline]
+    fn edit_stripe(&mut self, f: impl FnOnce(&mut StripeEdit)) {
+        nativeview_tables::usage::BOX_BORDERS.mark();
+        let existing = self.box_borders.and_then(|b| b.stripe);
+        let edit = self.stripe_edit.get_or_insert_with(|| {
+            existing.map_or(
+                StripeEdit { side_width: None, color: None, clear: false },
+                StripeEdit::from_stripe,
+            )
+        });
+        f(edit);
+    }
+
+    /// Stages a layout-neutral accent edge stripe with concrete `color`.
+    #[inline]
+    pub fn accent_edge(mut self, side: EdgeStripeSide, width_px: f32, color: ColorRgba) -> Self {
+        self.edit_stripe(|e| e.set_full(side, width_px, Rgba::from(color), None));
+        self
+    }
+
+    /// Stages a layout-neutral accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn accent_edge_semantic(
+        mut self,
+        side: EdgeStripeSide,
+        width_px: f32,
+        role: SemanticColor,
+    ) -> Self {
+        self.edit_stripe(|e| {
+            e.set_full(side, width_px, BoxBorders::DEFAULT_STRIPE_COLOR, Some(role.index() as u8))
+        });
+        self
+    }
+
+    /// Stages an accent edge stripe side and thickness (`stripe-{t,r,b,l,s,e}-*`).
+    #[inline]
+    pub fn stripe_side_width(mut self, side: EdgeStripeSide, width_px: f32) -> Self {
+        self.edit_stripe(|e| e.set_side_width(side, width_px));
+        self
+    }
+
+    /// Stages a top accent edge stripe (`stripe-t-*`).
+    #[inline]
+    pub fn stripe_top(self, width_px: f32, color: ColorRgba) -> Self {
+        self.accent_edge(EdgeStripeSide::Top, width_px, color)
+    }
+    /// Stages a right accent edge stripe (`stripe-r-*`).
+    #[inline]
+    pub fn stripe_right(self, width_px: f32, color: ColorRgba) -> Self {
+        self.accent_edge(EdgeStripeSide::Right, width_px, color)
+    }
+    /// Stages a bottom accent edge stripe (`stripe-b-*`).
+    #[inline]
+    pub fn stripe_bottom(self, width_px: f32, color: ColorRgba) -> Self {
+        self.accent_edge(EdgeStripeSide::Bottom, width_px, color)
+    }
+    /// Stages a left accent edge stripe (`stripe-l-*`).
+    #[inline]
+    pub fn stripe_left(self, width_px: f32, color: ColorRgba) -> Self {
+        self.accent_edge(EdgeStripeSide::Left, width_px, color)
+    }
+    /// Stages a logical inline-start accent edge stripe (`stripe-s-*`).
+    #[inline]
+    pub fn stripe_start(self, width_px: f32, color: ColorRgba) -> Self {
+        self.accent_edge(EdgeStripeSide::Start, width_px, color)
+    }
+    /// Stages a logical inline-end accent edge stripe (`stripe-e-*`).
+    #[inline]
+    pub fn stripe_end(self, width_px: f32, color: ColorRgba) -> Self {
+        self.accent_edge(EdgeStripeSide::End, width_px, color)
+    }
+    /// Stages a top accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn stripe_top_semantic(self, width_px: f32, role: SemanticColor) -> Self {
+        self.accent_edge_semantic(EdgeStripeSide::Top, width_px, role)
+    }
+    /// Stages a right accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn stripe_right_semantic(self, width_px: f32, role: SemanticColor) -> Self {
+        self.accent_edge_semantic(EdgeStripeSide::Right, width_px, role)
+    }
+    /// Stages a bottom accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn stripe_bottom_semantic(self, width_px: f32, role: SemanticColor) -> Self {
+        self.accent_edge_semantic(EdgeStripeSide::Bottom, width_px, role)
+    }
+    /// Stages a left accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn stripe_left_semantic(self, width_px: f32, role: SemanticColor) -> Self {
+        self.accent_edge_semantic(EdgeStripeSide::Left, width_px, role)
+    }
+    /// Stages a logical inline-start accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn stripe_start_semantic(self, width_px: f32, role: SemanticColor) -> Self {
+        self.accent_edge_semantic(EdgeStripeSide::Start, width_px, role)
+    }
+    /// Stages a logical inline-end accent edge stripe bound to a live [`SemanticColor`].
+    #[inline]
+    pub fn stripe_end_semantic(self, width_px: f32, role: SemanticColor) -> Self {
+        self.accent_edge_semantic(EdgeStripeSide::End, width_px, role)
+    }
+
+    /// Stages a concrete accent edge stripe color override (`hover:stripe-red-500`).
+    #[inline]
+    pub fn stripe_color(mut self, color: ColorRgba) -> Self {
+        self.edit_stripe(|e| e.set_color(Rgba::from(color), None));
+        self
+    }
+
+    /// Stages a live semantic accent edge stripe color override (`hover:stripe-destructive`).
+    #[inline]
+    pub fn stripe_color_semantic(mut self, role: SemanticColor) -> Self {
+        self.edit_stripe(|e| {
+            e.set_color(BoxBorders::DEFAULT_STRIPE_COLOR, Some(role.index() as u8))
+        });
+        self
+    }
+
+    /// Stages a live semantic accent edge stripe color with a concrete theme fallback (`tw!`).
+    #[inline]
+    pub fn bind_stripe_color_semantic(mut self, fallback: ColorRgba, role: SemanticColor) -> Self {
+        self.edit_stripe(|e| e.set_color(Rgba::from(fallback), Some(role.index() as u8)));
+        self
+    }
+
+    /// Stages explicit removal of any inherited accent edge stripe (`hover:stripe-none`).
+    #[inline]
+    pub fn stripe_none(mut self) -> Self {
+        self.edit_stripe(StripeEdit::set_clear);
+        self
+    }
+
+    pub(crate) fn resolve_box_borders(&self, base: RuleBase<'_>) -> Option<BoxBorders> {
+        let Some(edit) = self.stripe_edit else {
+            return self.box_borders;
+        };
+        let mut bb = self.box_borders.unwrap_or(BoxBorders::EMPTY);
+        if edit.clear {
+            // Transparent 0.01 px sentinel clears any inherited stripe in `StyleCascade` without
+            // clobbering sibling `border-*`, `divide-*`, `ring-*`, or `border-dash` fields.
+            bb.set_stripe(EdgeStripe::new(EdgeStripeSide::Top, 0.01, Rgba::TRANSPARENT));
+            return Some(bb);
+        }
+        let existing = bb
+            .stripe
+            .or_else(|| base.box_borders.and_then(|b| b.stripe));
+        if let Some(resolved) = edit.apply_to(existing) {
+            bb.set_stripe(resolved);
+        }
+        (!bb.is_empty() || self.box_borders.is_some()).then_some(bb)
     }
 }
