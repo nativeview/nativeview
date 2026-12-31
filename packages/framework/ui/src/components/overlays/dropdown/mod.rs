@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use nativeview_abi::InteractionEvent;
-use nativeview_reactive::{Callback, untrack};
+use nativeview_reactive::{Callback, CopyProp, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaHasPopup, AriaRole, AriaTriState, Interaction};
 use nativeview_view::{
@@ -18,8 +18,8 @@ use nativeview_view::{
 use crate::components::actions::{PressActivationKeys, Pressable};
 use crate::components::interactive::use_instance_id;
 use crate::parts::{
-    MenuPanelConfig, OverlayMotionConfig, build_menu_panel, dispatch_menu_key,
-    use_close_latch_with, use_overlay_motion,
+    MenuPanelConfig, OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, build_menu_panel,
+    dispatch_menu_key, use_close_latch_with, use_overlay_motion_with,
 };
 use crate::positioning::{PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -47,6 +47,7 @@ pub fn DropdownMenu(
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: DropdownMenuSlots,
@@ -59,13 +60,29 @@ pub fn DropdownMenu(
         items.into_copy(),
     );
     let anchor_id_copy = anchor_id.into_copy();
-    let (anchor_rect, overlay_size, viewport, position_options) = (
+    let (anchor_rect, overlay_size, viewport, position_options, motion_config) = (
         anchor_rect.into_copy(),
         overlay_size.into_copy(),
         viewport.into_copy(),
         position_options.into_copy(),
+        motion_config.into_copy(),
     );
-    let motion = use_overlay_motion(open_copy, || false, OverlayMotionConfig::STANDARD);
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-dropdown", tid_init.as_deref());
+    let trigger_id = format!("{base_id}-trigger");
+    let menu_id = format!("{base_id}-menu");
+
+    let init_items = untrack(|| items_copy.with(Vec::len)).max(1) as f32;
+    let motion_cfg = CopyProp::from_derived(move || {
+        motion_config.get().unwrap_or(OverlayMotionConfig::STANDARD)
+    });
+    let motion = use_overlay_motion_with(
+        open_copy,
+        OverlayMotionOptions::reactive(motion_cfg)
+            .geometry(move || OverlayGeometry::from_measured_or_size(None, None, overlay_size.get()))
+            .fallback_geometry(OverlayGeometry::from_size(200.0, init_items * 36.0 + 16.0))
+            .visit_surface(base_id.clone()),
+    );
     let trigger_ref = use_node_ref();
     let trigger_rect =
         use_node_rect_when(trigger_ref, move || open_copy.get() || motion.is_mounted());
@@ -100,11 +117,6 @@ pub fn DropdownMenu(
             menu_level_latch.close_submenus();
         }
     });
-
-    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
-    let base_id = use_instance_id("nv-dropdown", tid_init.as_deref());
-    let trigger_id = format!("{base_id}-trigger");
-    let menu_id = format!("{base_id}-menu");
 
     let controlled = on_open_change.is_some();
 

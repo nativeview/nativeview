@@ -22,9 +22,9 @@ use crate::components::overlays::{
     resolve_anchored_position,
 };
 use crate::parts::{
-    CloseLatch, LayoutRect, MenuItem, MenuItemKind, OverlayMotionHandle, OverlaySpec, ValidatedEvent,
-    menu_item_aria_checked, menu_item_aria_role, menu_item_kind_mod, render_menu_heading,
-    render_menu_item_body_reactive, render_menu_separator, use_is_rtl,
+    CloseLatch, LayoutRect, MenuItem, MenuItemKind, OverlayGeometry, OverlayMotionHandle,
+    OverlaySpec, ValidatedEvent, menu_item_aria_checked, menu_item_aria_role, menu_item_kind_mod,
+    render_menu_heading, render_menu_item_body_reactive, render_menu_separator, use_is_rtl,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{DropdownMenuRecipe, DropdownMenuRecipeProps, try_use_recipe_theme};
@@ -127,6 +127,25 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
     let content_ref = use_node_ref();
     let content_rect =
         use_node_rect_when(content_ref, move || open_copy.get() || motion.is_mounted());
+    create_effect(move || {
+        let anchor = anchor_rect.get().or_else(|| {
+            anchor_id_copy
+                .get()
+                .filter(|s| !s.is_empty())
+                .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
+                .or_else(|| {
+                    trigger_rect
+                        .get()
+                        .filter(|r| r.width > 0.0 || r.height > 0.0)
+                        .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                })
+        });
+        motion.record_geometry(OverlayGeometry::from_measured_or_size(
+            anchor,
+            content_rect.get(),
+            None,
+        ));
+    });
     if let Some(opened) = opened {
         let level = menu_level.clone();
         create_effect(move || {

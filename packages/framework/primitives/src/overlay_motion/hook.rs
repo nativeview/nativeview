@@ -1,5 +1,8 @@
-//! Reactive hooks ([`use_overlay_motion`], [`use_overlay_motion_with_morph`]) and shared
+//! Universal reactive overlay motion hook ([`use_overlay_motion_with`]), convenience wrappers
+//! ([`use_overlay_motion`], [`use_overlay_motion_with_morph`]), and shared
 //! [`OverlayPlacementContext`] built over [`super::OverlayMotionState`].
+
+use std::borrow::Cow;
 
 use nativeview_interop::traits::{HostToolkit, ReducedMotion, use_trait};
 use nativeview_reactive::{
@@ -9,10 +12,148 @@ use nativeview_reactive::{
 use nativeview_style::TypedStyle;
 use nativeview_view::{Modifier, Prop, table_effect};
 
-use super::{OverlayMotionConfig, OverlayMotionFrame, OverlayMotionState};
+use super::adaptive::{
+    MotionPreference, OverlayGeometry, VisitDecayContext, resolve_cached_geometry,
+    use_overlay_motion_adaptive, use_visit_decay,
+};
+use super::{OverlayMotionConfig, OverlayMotionFrame, OverlayMotionPhase, OverlayMotionState};
 use crate::positioning::Placement;
 
-/// Reactive handle returned by [`use_overlay_motion`].
+#[derive(Clone, Copy, Default)]
+struct MeasuredGeometryCache {
+    live: Option<OverlayGeometry>,
+    last: Option<OverlayGeometry>,
+}
+
+/// Configuration and live geometry / visit-decay inputs for [`use_overlay_motion_with`].
+pub struct OverlayMotionOptions<
+    I = fn() -> bool,
+    M = fn() -> Option<(f32, f32)>,
+    G = fn() -> Option<OverlayGeometry>,
+> {
+    /// Motion configuration (static or reactive via [`CopyProp`]).
+    pub config: CopyProp<OverlayMotionConfig>,
+    /// Whether `config.adaptive == None` inherits [`super::provide_overlay_motion_adaptive`]
+    /// (default `true`). Set `false` to pin a single overlay to fixed durations inside an
+    /// adaptive subtree.
+    pub inherit_ambient_adaptive: bool,
+    /// Supplier returning `true` when the current open is a warm-group handoff.
+    pub instant: I,
+    /// Optional warm-group FLIP morph delta `(dx, dy)` in logical pixels.
+    pub morph_delta: M,
+    /// Optional live geometry supplier (measured `content_rect` or explicit `overlay_size`).
+    pub geometry: G,
+    /// Fallback surface geometry used on frame-1 cold opens before layout measurement or explicit
+    /// `overlay_size` is available.
+    pub fallback_geometry: Option<OverlayGeometry>,
+    /// Optional stable surface identifier for [`VisitDecayContext`] motion decay.
+    pub visit_surface: Option<Cow<'static, str>>,
+}
+
+impl OverlayMotionOptions {
+    /// Creates options with a static `config` and default no-op suppliers.
+    #[inline]
+    pub fn new(config: OverlayMotionConfig) -> Self {
+        Self::reactive(CopyProp::from_static(config))
+    }
+
+    /// Creates options with a reactive `config` prop and default no-op suppliers.
+    #[inline]
+    pub fn reactive(config: CopyProp<OverlayMotionConfig>) -> Self {
+        Self {
+            config,
+            inherit_ambient_adaptive: true,
+            instant: || false,
+            morph_delta: || None,
+            geometry: || None,
+            fallback_geometry: None,
+            visit_surface: None,
+        }
+    }
+}
+
+impl Default for OverlayMotionOptions {
+    #[inline]
+    fn default() -> Self {
+        Self::new(OverlayMotionConfig::STANDARD)
+    }
+}
+
+impl<I, M, G> OverlayMotionOptions<I, M, G> {
+    /// Sets the warm-group instant handoff supplier.
+    #[inline]
+    pub fn instant<I2>(self, instant: I2) -> OverlayMotionOptions<I2, M, G>
+    where
+        I2: Fn() -> bool + Copy + 'static,
+    {
+        OverlayMotionOptions {
+            config: self.config,
+            inherit_ambient_adaptive: self.inherit_ambient_adaptive,
+            instant,
+            morph_delta: self.morph_delta,
+            geometry: self.geometry,
+            fallback_geometry: self.fallback_geometry,
+            visit_surface: self.visit_surface,
+        }
+    }
+
+    /// Sets the warm-group shared-geometry FLIP morph delta supplier.
+    #[inline]
+    pub fn morph_delta<M2>(self, morph_delta: M2) -> OverlayMotionOptions<I, M2, G>
+    where
+        M2: Fn() -> Option<(f32, f32)> + Copy + 'static,
+    {
+        OverlayMotionOptions {
+            config: self.config,
+            inherit_ambient_adaptive: self.inherit_ambient_adaptive,
+            instant: self.instant,
+            morph_delta,
+            geometry: self.geometry,
+            fallback_geometry: self.fallback_geometry,
+            visit_surface: self.visit_surface,
+        }
+    }
+
+    /// Sets the live overlay geometry supplier sampled untracked on open/close edges.
+    #[inline]
+    pub fn geometry<G2>(self, geometry: G2) -> OverlayMotionOptions<I, M, G2>
+    where
+        G2: Fn() -> Option<OverlayGeometry> + Copy + 'static,
+    {
+        OverlayMotionOptions {
+            config: self.config,
+            inherit_ambient_adaptive: self.inherit_ambient_adaptive,
+            instant: self.instant,
+            morph_delta: self.morph_delta,
+            geometry,
+            fallback_geometry: self.fallback_geometry,
+            visit_surface: self.visit_surface,
+        }
+    }
+
+    /// Sets fallback surface dimensions used before first layout measurement.
+    #[inline]
+    pub const fn fallback_geometry(mut self, fallback: OverlayGeometry) -> Self {
+        self.fallback_geometry = Some(fallback);
+        self
+    }
+
+    /// Sets the stable surface identifier for [`VisitDecayContext`] motion decay.
+    #[inline]
+    pub fn visit_surface(mut self, surface: impl Into<Cow<'static, str>>) -> Self {
+        self.visit_surface = Some(surface.into());
+        self
+    }
+
+    /// Controls whether `config.adaptive == None` inherits ambient adaptive durations.
+    #[inline]
+    pub const fn inherit_ambient_adaptive(mut self, inherit: bool) -> Self {
+        self.inherit_ambient_adaptive = inherit;
+        self
+    }
+}
+
+/// Reactive handle returned by [`use_overlay_motion_with`] (and [`use_overlay_motion`]).
 ///
 /// Tracks `mounted` in a dedicated `Signal<bool>` decoupled from per-frame `state` ticks so
 /// `Show` and overlay-metadata modifiers never rebuild on every 60 Hz animation sample.
@@ -20,6 +161,7 @@ use crate::positioning::Placement;
 pub struct OverlayMotionHandle {
     state: LocalSignal<OverlayMotionState>,
     mounted: Signal<bool>,
+    measured: StoredValue<MeasuredGeometryCache>,
 }
 
 impl OverlayMotionHandle {
@@ -28,6 +170,38 @@ impl OverlayMotionHandle {
     #[inline]
     pub fn is_mounted(self) -> bool {
         self.mounted.get()
+    }
+
+    /// Returns the current [`OverlayMotionPhase`] reactively.
+    #[inline]
+    pub fn phase(self) -> OverlayMotionPhase {
+        self.state.with(|s| s.phase())
+    }
+
+    /// Returns the active transition duration in milliseconds (after burst scaling).
+    #[inline]
+    pub fn duration_ms(self) -> f32 {
+        self.state.with(|s| s.duration_ms())
+    }
+
+    /// Returns the most recently resolved pre-burst `(enter_ms, exit_ms)` pair in milliseconds.
+    #[inline]
+    pub fn resolved_durations(self) -> (f32, f32) {
+        self.state.with(|s| s.resolved_durations())
+    }
+
+    /// Records the live measured overlay geometry (`Some` while mounted and laid out, `None` when
+    /// unmounted). Non-reactive and zero-allocation: never jitters an in-flight enter animation,
+    /// while preserving the last non-zero measured size for exit and subsequent opens.
+    #[inline]
+    pub fn record_geometry(self, geometry: Option<OverlayGeometry>) {
+        let valid = geometry.filter(|g| g.has_size());
+        let _ = self.measured.try_write(|cache| {
+            cache.live = valid;
+            if let Some(g) = valid {
+                cache.last = Some(g);
+            }
+        });
     }
 
     /// Evaluates the current [`OverlayMotionFrame`] reactively.
@@ -54,18 +228,6 @@ impl OverlayMotionHandle {
     }
 }
 
-/// Drives origin-aware, interruptible, frequency-gated enter/exit motion for a floating overlay.
-///
-/// On `HostToolkit::Headless`, transitions settle synchronously with zero timers so headless
-/// tests observe deterministic mount/unmount immediately.
-pub fn use_overlay_motion(
-    open: CopyProp<bool>,
-    instant: impl Fn() -> bool + Copy + 'static,
-    config: OverlayMotionConfig,
-) -> OverlayMotionHandle {
-    use_overlay_motion_with_morph(open, instant, || None, config)
-}
-
 /// Returns `true` when `toolkit` hosts a live animation frame loop capable of advancing async
 /// enter/exit motion steps. `Headless` and native (`!wasm32`) `WebDom` SSR/integration test
 /// harnesses have no browser frame pump, so transitions settle synchronously with zero timers.
@@ -73,6 +235,19 @@ pub fn use_overlay_motion(
 fn is_live_motion_host(toolkit: HostToolkit) -> bool {
     toolkit != HostToolkit::Headless
         && (toolkit != HostToolkit::WebDom || cfg!(target_arch = "wasm32"))
+}
+
+/// Drives origin-aware, interruptible, frequency-gated enter/exit motion for a floating overlay.
+///
+/// Delegates to [`use_overlay_motion_with`]. On `HostToolkit::Headless`, transitions settle
+/// synchronously with zero timers so headless tests observe deterministic mount/unmount
+/// immediately.
+pub fn use_overlay_motion(
+    open: CopyProp<bool>,
+    instant: impl Fn() -> bool + Copy + 'static,
+    config: OverlayMotionConfig,
+) -> OverlayMotionHandle {
+    use_overlay_motion_with(open, OverlayMotionOptions::new(config).instant(instant))
 }
 
 /// Like [`use_overlay_motion`], accepting an optional `morph_delta` supplier for warm-group
@@ -83,13 +258,43 @@ pub fn use_overlay_motion_with_morph(
     morph_delta: impl Fn() -> Option<(f32, f32)> + Copy + 'static,
     config: OverlayMotionConfig,
 ) -> OverlayMotionHandle {
+    use_overlay_motion_with(
+        open,
+        OverlayMotionOptions::new(config)
+            .instant(instant)
+            .morph_delta(morph_delta),
+    )
+}
+
+/// Single universal reactive overlay motion hook supporting live geometry measurement, ambient and
+/// per-overlay adaptive durations, warm-group FLIP morph glides, and [`VisitDecayContext`].
+pub fn use_overlay_motion_with<I, M, G>(
+    open: CopyProp<bool>,
+    opts: OverlayMotionOptions<I, M, G>,
+) -> OverlayMotionHandle
+where
+    I: Fn() -> bool + Copy + 'static,
+    M: Fn() -> Option<(f32, f32)> + Copy + 'static,
+    G: Fn() -> Option<OverlayGeometry> + Copy + 'static,
+{
+    let OverlayMotionOptions {
+        config,
+        inherit_ambient_adaptive,
+        instant,
+        morph_delta,
+        geometry,
+        fallback_geometry,
+        visit_surface,
+    } = opts;
     let init_open = untrack(|| open.get());
+    let init_cfg = untrack(|| config.get());
     let state = LocalSignal::new(untrack(|| {
-        let mut s = OverlayMotionState::new(init_open, config);
+        let mut s = OverlayMotionState::new(init_open, init_cfg);
         s.set_reduced_motion(use_trait::<ReducedMotion>());
         s
     }));
     let mounted = Signal::new(init_open);
+    let measured = StoredValue::new(MeasuredGeometryCache::default());
     let anim_task = StoredValue::new(Option::<Task>::None);
 
     on_cleanup(move || {
@@ -100,20 +305,52 @@ pub fn use_overlay_motion_with_morph(
 
     create_effect(move || {
         let is_open = open.get();
+        let cfg = config.get();
         let reduced = use_trait::<ReducedMotion>();
         let is_live = is_live_motion_host(use_trait::<HostToolkit>());
+        let ambient_adaptive = inherit_ambient_adaptive
+            .then(use_overlay_motion_adaptive)
+            .flatten();
+        let pref = MotionPreference::from_reduced_motion(reduced);
+        let visit = visit_surface.as_deref().and_then(|surface| {
+            try_use_context::<VisitDecayContext>()
+                .is_some()
+                .then(|| use_visit_decay(surface, is_open, pref))
+        });
         let skip_instant = untrack(instant);
         let delta = untrack(morph_delta);
+        let geom = untrack(|| {
+            let sampled = (geometry)();
+            let cache = measured.try_with(|c| *c).unwrap_or_default();
+            if let Some(g) = sampled.filter(|g| g.has_size()) {
+                let _ = measured.try_write(|c| c.last = Some(g));
+            }
+            resolve_cached_geometry(cache.live, sampled, cache.last, fallback_geometry)
+        });
         let now = nativeview_timer::now_ms();
         let (needs_loop, now_mounted) = state.with_mut(|s| {
+            s.set_config(cfg);
             s.set_reduced_motion(reduced);
-            let nl = s.set_open_with_morph(is_open, skip_instant, delta, is_live, now);
+            let nl = s.set_open_with_timing(
+                is_open,
+                skip_instant,
+                delta,
+                geom,
+                visit,
+                ambient_adaptive,
+                is_live,
+                now,
+            );
             (nl, s.is_mounted())
         });
         if mounted.peek() != now_mounted {
             let _ = mounted.try_set(now_mounted);
         }
-        if needs_loop && !anim_task.try_with(|t| t.is_some()).unwrap_or(false) {
+        if !needs_loop {
+            if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
+                t.cancel();
+            }
+        } else if !anim_task.try_with(|t| t.is_some()).unwrap_or(false) {
             let task = nativeview_reactive::spawn(async move {
                 let mut last_ms = nativeview_timer::now_ms();
                 loop {
@@ -144,7 +381,11 @@ pub fn use_overlay_motion_with_morph(
         }
     });
 
-    OverlayMotionHandle { state, mounted }
+    OverlayMotionHandle {
+        state,
+        mounted,
+        measured,
+    }
 }
 
 /// Reactive placement context provided by anchored overlays (`Popover`, `Tooltip`, `HoverCard`)

@@ -18,7 +18,10 @@ use nativeview_view::{
 use crate::focus::notify_focus_scope;
 use crate::overlay::with_overlay_close;
 #[cfg(feature = "overlays")]
-use crate::overlay_motion::{OverlayMotionConfig, OverlayMotionHandle, use_overlay_motion};
+use crate::overlay_motion::{
+    OverlayGeometry, OverlayMotionConfig, OverlayMotionHandle, OverlayMotionOptions,
+    use_overlay_motion_with,
+};
 #[cfg(feature = "overlays")]
 use crate::positioning::{
     Placement, PositionOptions, Rect, Size, Viewport, compute_overlay_position,
@@ -26,6 +29,8 @@ use crate::positioning::{
 
 use super::corridor::follow_focus;
 use super::extras::{build_overlay_shell_mods, wrap_custom_stack};
+#[cfg(feature = "overlays")]
+use super::layout::DEFAULT_MENU_SIZE;
 use super::state::{ContextMenuContext, MenuLevelContext, handle_menu_keydown};
 use super::view::data_attrs_modifier;
 
@@ -194,6 +199,8 @@ fn build_content(
     test_id: OptTextProp,
     compute_pos: ComputePosFn,
     #[cfg(feature = "overlays")] placement: CopyProp<Placement>,
+    #[cfg(feature = "overlays")] motion_config: OptProp<OverlayMotionConfig>,
+    #[cfg(feature = "overlays")] visit_surface: OptTextProp,
     class: Prop<StyleSpec>,
     nv_style: OptProp<TypedStyle>,
     with: ModifierList,
@@ -210,7 +217,56 @@ fn build_content(
         move || ctx.as_ref().is_some_and(|c| !c.is_native() && c.open.get())
     });
     #[cfg(feature = "overlays")]
-    let motion = use_overlay_motion(open_custom, || false, OverlayMotionConfig::STANDARD);
+    let motion = {
+        let motion_config_copy = motion_config.into_copy();
+        let motion_cfg = CopyProp::from_derived(move || {
+            motion_config_copy
+                .get()
+                .unwrap_or(OverlayMotionConfig::STANDARD)
+        });
+        let ctx_geom = nativeview_reactive::StoredValue::new(ctx.clone());
+        let resolved_surface = untrack(|| visit_surface.get())
+            .or_else(|| untrack(|| id_copy.get()))
+            .or_else(|| untrack(|| tid_copy.get()))
+            .map(Cow::into_owned)
+            .or_else(|| ctx.as_ref().map(|c| c.content_id.clone()));
+        let mut opts = OverlayMotionOptions::reactive(motion_cfg)
+            .geometry(move || {
+                ctx_geom
+                    .try_with(|opt| {
+                        let c = opt.as_ref()?;
+                        let anchor = c
+                            .anchor_point
+                            .get()
+                            .map(|(x, y)| Rect::new(x, y, 0.0, 0.0))
+                            .or_else(|| {
+                                c.pressed_rect
+                                    .get()
+                                    .or_else(|| c.trigger_rect.get())
+                                    .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                            });
+                        let explicit_size = c
+                            .content_overlay_size
+                            .get()
+                            .map(|(w, h)| Size::new(w, h));
+                        OverlayGeometry::from_measured_or_size(
+                            anchor,
+                            c.content_rect.get(),
+                            explicit_size,
+                        )
+                    })
+                    .ok()
+                    .flatten()
+            })
+            .fallback_geometry(OverlayGeometry::from_size(
+                DEFAULT_MENU_SIZE.0,
+                DEFAULT_MENU_SIZE.1,
+            ));
+        if let Some(surface) = resolved_surface {
+            opts = opts.visit_surface(surface);
+        }
+        use_overlay_motion_with(open_custom, opts)
+    };
     #[cfg(feature = "overlays")]
     let mounted_copy = CopyProp::from_derived(move || motion.is_mounted());
     #[cfg(not(feature = "overlays"))]
@@ -308,6 +364,8 @@ pub fn Content(
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
+    #[prop(default)] visit_surface: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] nv_style: OptProp<TypedStyle>,
     #[prop(default)] with: ModifierList,
@@ -353,6 +411,8 @@ pub fn Content(
         test_id,
         compute_pos,
         resolved_placement,
+        motion_config,
+        visit_surface,
         class,
         nv_style,
         with,

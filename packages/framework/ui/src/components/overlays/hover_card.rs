@@ -23,7 +23,8 @@ use crate::components::overlays::{
     resolve_anchored_position,
 };
 use crate::parts::{
-    OverlayMotionConfig, OverlaySpec, provide_overlay_placement, use_is_rtl, use_overlay_motion,
+    OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
+    provide_overlay_placement, use_is_rtl, use_overlay_motion_with,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -91,6 +92,7 @@ pub fn HoverCard(
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: HoverCardSlots,
@@ -114,6 +116,7 @@ pub fn HoverCard(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let motion_config = motion_config.into_copy();
     let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -167,10 +170,34 @@ pub fn HoverCard(
     };
 
     let open_signal_copy = CopyProp::from_derived(is_open);
-    let motion = use_overlay_motion(
+    let motion_cfg = CopyProp::from_derived(move || {
+        motion_config.get().unwrap_or(OverlayMotionConfig::STANDARD)
+    });
+    let motion = use_overlay_motion_with(
         open_signal_copy,
-        move || intent.is_instant(),
-        OverlayMotionConfig::STANDARD,
+        OverlayMotionOptions::reactive(motion_cfg)
+            .instant(move || intent.is_instant())
+            .geometry(move || {
+                let anchor = anchor_rect.get().or_else(|| {
+                    anchor_id_copy
+                        .get()
+                        .filter(|s| !s.is_empty())
+                        .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
+                        .or_else(|| {
+                            intent
+                                .trigger_layout_rect()
+                                .filter(|r| r.width > 0.0 || r.height > 0.0)
+                                .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                        })
+                });
+                OverlayGeometry::from_measured_or_size(
+                    anchor,
+                    intent.content_layout_rect(),
+                    overlay_size.get(),
+                )
+            })
+            .fallback_geometry(OverlayGeometry::from_size(280.0, 160.0))
+            .visit_surface(base_id.clone()),
     );
 
     let trigger_id_panel = trigger_id.clone();

@@ -1,3 +1,5 @@
+#[cfg(all(feature = "overlays", feature = "web-html"))]
+mod adaptive_motion;
 #[cfg(all(feature = "overlays", feature = "virtual-list", feature = "web-html"))]
 mod arrow_ownership_guard;
 #[cfg(all(feature = "overlays", feature = "web-html"))]

@@ -20,7 +20,7 @@ use std::borrow::Cow;
 
 use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
-use nativeview_reactive::{Callback, CopyProp, untrack};
+use nativeview_reactive::{Callback, CopyProp, create_effect, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle};
 use nativeview_tables::tables::{AriaRole, AriaTriState, OverlayLayer};
 use nativeview_view::{
@@ -47,8 +47,8 @@ use crate::components::interactive::{InteractionProps, use_instance_id};
 pub use crate::components::tooltip::Tooltip;
 pub use crate::parts::MenuItemKind;
 use crate::parts::{
-    OverlayMotionConfig, OverlaySpec, provide_overlay_placement, use_close_latch, use_is_rtl,
-    use_overlay_motion,
+    OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions, OverlaySpec,
+    provide_overlay_placement, use_close_latch, use_is_rtl, use_overlay_motion_with,
 };
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
 use crate::recipes::{
@@ -78,6 +78,7 @@ pub fn Popover(
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: PopoverSlots,
@@ -94,6 +95,7 @@ pub fn Popover(
     let overlay_size = overlay_size.into_copy();
     let viewport = viewport.into_copy();
     let position_options = position_options.into_copy();
+    let motion_config = motion_config.into_copy();
     let class_copy = class.into_copy();
     let nv_style = nv_style.into_copy();
     let recipe_theme = try_use_recipe_theme();
@@ -115,18 +117,47 @@ pub fn Popover(
         }
     };
 
+    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
+    let base_id = use_instance_id("nv-popover", tid_init.as_deref());
+    let trigger_id = format!("{base_id}-trigger");
+    let content_id = format!("{base_id}-content");
+
     let latch = use_close_latch(open_copy);
-    let motion = use_overlay_motion(open_copy, || false, OverlayMotionConfig::STANDARD);
+    let motion_cfg = CopyProp::from_derived(move || {
+        motion_config.get().unwrap_or(OverlayMotionConfig::STANDARD)
+    });
+    let motion = use_overlay_motion_with(
+        open_copy,
+        OverlayMotionOptions::reactive(motion_cfg)
+            .geometry(move || OverlayGeometry::from_measured_or_size(None, None, overlay_size.get()))
+            .fallback_geometry(OverlayGeometry::from_size(240.0, 140.0))
+            .visit_surface(base_id.clone()),
+    );
     let trigger_ref = use_node_ref();
     let trigger_rect =
         use_node_rect_when(trigger_ref, move || open_copy.get() || motion.is_mounted());
     let content_ref = use_node_ref();
     let content_rect =
         use_node_rect_when(content_ref, move || open_copy.get() || motion.is_mounted());
-    let tid_init = untrack(|| test_id.get()).map(Cow::into_owned);
-    let base_id = use_instance_id("nv-popover", tid_init.as_deref());
-    let trigger_id = format!("{base_id}-trigger");
-    let content_id = format!("{base_id}-content");
+    create_effect(move || {
+        let anchor = anchor_rect.get().or_else(|| {
+            anchor_id_copy
+                .get()
+                .filter(|s| !s.is_empty())
+                .and_then(|aid| lookup_popover_anchor_rect(aid.as_ref()))
+                .or_else(|| {
+                    trigger_rect
+                        .get()
+                        .filter(|r| r.width > 0.0 || r.height > 0.0)
+                        .map(|r| Rect::new(r.x, r.y, r.width, r.height))
+                })
+        });
+        motion.record_geometry(OverlayGeometry::from_measured_or_size(
+            anchor,
+            content_rect.get(),
+            None,
+        ));
+    });
 
     let controlled = on_open_change.is_some();
     let trigger_invoker = crate::parts::html_invoker_mod(

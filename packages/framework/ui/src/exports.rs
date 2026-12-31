@@ -495,6 +495,17 @@ pub use nativeview_interop::traits::UiDensity;
 pub use nativeview_primitives::glide::{
     Indicator as GlideIndicator, Scope as GlideScope, Target as GlideTarget,
 };
+#[cfg(feature = "overlays")]
+pub use nativeview_primitives::overlay_motion::{
+    AdaptiveDurationSpec, MemoryVisitStore, MotionPreference, OverlayDurations, OverlayGeometry,
+    OverlayMotionConfig, OverlayMotionFrame, OverlayMotionHandle, OverlayMotionOptions,
+    OverlayMotionPhase, OverlayMotionState, OverlayPlacementContext, VisitCounterStore, VisitDecay,
+    VisitDecayContext, VisitDecayPolicy, VisitDecaySpec, overlay_entry_offset,
+    overlay_transform_origin, provide_overlay_motion_adaptive, provide_overlay_motion_fixed,
+    provide_overlay_placement, provide_visit_decay, resolve_overlay_durations,
+    resolve_physical_placement, use_overlay_motion, use_overlay_motion_adaptive,
+    use_overlay_motion_with, use_overlay_motion_with_morph, use_overlay_placement, use_visit_decay,
+};
 pub use nativeview_primitives::{
     ChoiceActivation, ChoiceGroupContext, ChoiceRole, ChoiceSelectionMode, DEFAULT_GLIDE_FADE_MS,
     DEFAULT_GLIDE_LEAVE_GRACE_MS, DEFAULT_GLIDE_WARM_WINDOW_MS, DEFAULT_SCROLL_DRAG_SLOP_PX,

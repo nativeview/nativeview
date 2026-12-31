@@ -20,7 +20,8 @@ use crate::components::collection::act::gives_up;
 use crate::components::collection::group::Path;
 use crate::components::collection::{CollectionFrame, Phrase, parts};
 use crate::parts::{
-    MenuItem, MenuPanelConfig, OverlayMotionConfig, build_menu_panel, use_close_latch, use_overlay_motion,
+    MenuItem, MenuPanelConfig, OverlayGeometry, OverlayMotionConfig, OverlayMotionOptions,
+    build_menu_panel, use_close_latch, use_overlay_motion_with,
 };
 use crate::positioning::Rect;
 use crate::theme::use_theme;
@@ -166,7 +167,12 @@ pub(in crate::components::collection) fn panel(
     let opened = move || menus.opened.with(|menu| menu.as_ref().map_or(0, |menu| menu.times));
     build_menu_panel(MenuPanelConfig {
         open,
-        motion: use_overlay_motion(open, || false, OverlayMotionConfig::STANDARD),
+        motion: use_overlay_motion_with(
+            open,
+            OverlayMotionOptions::new(OverlayMotionConfig::STANDARD)
+                .fallback_geometry(OverlayGeometry::from_size(200.0, 160.0))
+                .visit_surface(id.clone()),
+        ),
         items: Prop::Derived(Box::new(move || items.get())).into_copy(),
         menu_level: nativeview_primitives::menu::MenuLevelHandle::new(),
         latch: use_close_latch(open),

@@ -4,144 +4,42 @@
 //! Composes a single zero-allocation [`OverlayMotionState`] state machine with:
 //! - Placement- and RTL-aware `transform-origin` anchored toward the trigger (`overlay_transform_origin`).
 //! - Subtle directional offset + scale + opacity fade (`0.96 -> 1.0`, `4 px -> 0 px`).
+//! - Optional size- and distance-aware adaptive durations (`AdaptiveDurationSpec::overlay_durations`)
+//!   and visit-count motion decay (`VisitDecay` / `VisitDecayContext`).
 //! - Full mid-flight interruption & reversal (C0-continuous across reversals, never snapping).
 //! - Warm-group & high-frequency burst shortening/skipping so rapid pointer sweeps stay crisp.
 //! - Automatic `ReducedMotion` compliance (suppresses scale and spatial offset; instant transitions).
 //! - Shared reactive [`OverlayPlacementContext`] so directional arrows inherit resolved placement.
 
+mod adaptive;
+#[cfg(test)]
+mod adaptive_tests;
+mod frame;
 mod hook;
 #[cfg(test)]
 mod tests;
 
+pub use adaptive::{
+    AdaptiveDurationSpec, MemoryVisitStore, MotionPreference, OverlayDurations, OverlayGeometry,
+    VisitCounterStore, VisitDecay, VisitDecayContext, VisitDecayPolicy, VisitDecaySpec,
+    provide_overlay_motion_adaptive, provide_overlay_motion_fixed, provide_visit_decay,
+    resolve_overlay_durations, use_overlay_motion_adaptive, use_visit_decay,
+};
+pub use frame::{
+    OverlayMotionConfig, OverlayMotionFrame, OverlayMotionPhase, overlay_entry_offset,
+    overlay_transform_origin, resolve_physical_placement,
+};
 pub use hook::{
-    OverlayMotionHandle, OverlayPlacementContext, provide_overlay_placement, use_overlay_motion,
-    use_overlay_motion_with_morph, use_overlay_placement,
+    OverlayMotionHandle, OverlayMotionOptions, OverlayPlacementContext, provide_overlay_placement,
+    use_overlay_motion, use_overlay_motion_with, use_overlay_motion_with_morph,
+    use_overlay_placement,
 };
 
+use adaptive::{burst_scaled_duration, resolve_morph_duration, resolve_resume_morph_duration};
 use nativeview_style::TypedStyle;
-use nativeview_tables::tables::{Interaction, PointerEvents, Side, Transform, Visual};
+use nativeview_tables::tables::{Interaction, PointerEvents, Transform, Visual};
 
-use crate::positioning::{Alignment, Placement};
-
-/// Lifecycle phase of an animated floating overlay.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OverlayMotionPhase {
-    /// Fully closed and unmounted.
-    #[default]
-    Closed,
-    /// Animating from `0.0` toward `1.0`.
-    Entering,
-    /// Fully open and settled at `1.0`.
-    Open,
-    /// Animating from current progress toward `0.0` while remaining mounted.
-    Exiting,
-}
-
-/// Tuning parameters for [`OverlayMotionState`] enter/exit transitions.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OverlayMotionConfig {
-    /// Nominal enter duration in milliseconds (default `150.0`).
-    pub enter_ms: f32,
-    /// Nominal exit duration in milliseconds (default `110.0`).
-    pub exit_ms: f32,
-    /// Starting scale at `progress == 0.0` (default `0.96`).
-    pub initial_scale: f32,
-    /// Starting directional offset toward the trigger in logical px (default `4.0`).
-    pub offset_px: f32,
-    /// Burst window in ms: repeated transitions inside this window shorten or skip motion.
-    pub rapid_window_ms: f64,
-}
-
-impl Default for OverlayMotionConfig {
-    #[inline]
-    fn default() -> Self {
-        Self::STANDARD
-    }
-}
-
-impl OverlayMotionConfig {
-    /// Standard popover / menu / hover-card motion (`150ms` enter, `110ms` exit, `0.96` scale).
-    pub const STANDARD: Self = Self {
-        enter_ms: 150.0,
-        exit_ms: 110.0,
-        initial_scale: 0.96,
-        offset_px: 4.0,
-        rapid_window_ms: 260.0,
-    };
-
-    /// Snappier tooltip motion (`120ms` enter, `90ms` exit, `0.97` scale, `3px` offset).
-    pub const TOOLTIP: Self = Self {
-        enter_ms: 120.0,
-        exit_ms: 90.0,
-        initial_scale: 0.97,
-        offset_px: 3.0,
-        rapid_window_ms: 260.0,
-    };
-}
-
-/// Resolved transform & opacity frame for one overlay animation sample.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OverlayMotionFrame {
-    /// Linear normalized progress in `0.0..=1.0`.
-    pub progress: f32,
-    /// Effective opacity in `0.0..=1.0`.
-    pub opacity: f32,
-    /// Uniform scale factor (`1.0` when settled or under reduced motion).
-    pub scale: f32,
-    /// Horizontal translation in logical px (`0.0` when settled or under reduced motion).
-    pub translate_x: f32,
-    /// Vertical translation in logical px (`0.0` when settled or under reduced motion).
-    pub translate_y: f32,
-    /// Normalized `transform-origin` X (`0.0..=1.0`) anchored toward the trigger.
-    pub origin_x: f32,
-    /// Normalized `transform-origin` Y (`0.0..=1.0`) anchored toward the trigger.
-    pub origin_y: f32,
-    /// Whether the overlay surface should remain mounted in the scene.
-    pub mounted: bool,
-    /// Current lifecycle phase.
-    pub phase: OverlayMotionPhase,
-}
-
-/// Resolves logical `Placement` into physical `(Side, Alignment)` accounting for RTL mirroring.
-#[inline]
-pub const fn resolve_physical_placement(placement: Placement, rtl: bool) -> (Side, Alignment) {
-    let side = placement.side();
-    let align = placement.alignment();
-    if !rtl {
-        return (side, align);
-    }
-    match side {
-        Side::Top | Side::Bottom => (side, align.opposite()),
-        Side::Left => (Side::Right, align),
-        Side::Right => (Side::Left, align),
-    }
-}
-
-/// Computes normalized `transform-origin` `(ox, oy)` in `0.0..=1.0` anchored directly toward the
-/// overlay's trigger for `placement` and layout direction `rtl`.
-#[inline]
-pub const fn overlay_transform_origin(placement: Placement, rtl: bool) -> (f32, f32) {
-    let (side, align) = resolve_physical_placement(placement, rtl);
-    let align_coord = match align {
-        Alignment::Start => 0.0,
-        Alignment::Center => 0.5,
-        Alignment::End => 1.0,
-    };
-    match side {
-        Side::Top => (align_coord, 1.0),
-        Side::Bottom => (align_coord, 0.0),
-        Side::Left => (1.0, align_coord),
-        Side::Right => (0.0, align_coord),
-    }
-}
-
-/// Computes subtle initial `(tx, ty)` offset pulling an entering/exiting overlay toward its
-/// trigger along `placement`'s primary axis (honoring RTL).
-#[inline]
-pub const fn overlay_entry_offset(placement: Placement, rtl: bool, distance_px: f32) -> (f32, f32) {
-    let (side, _) = resolve_physical_placement(placement, rtl);
-    crate::overlay::side_inward_offset(side, distance_px)
-}
+use crate::positioning::Placement;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum OffsetBlend {
@@ -168,6 +66,9 @@ pub struct OverlayMotionState {
     progress: f32,
     target: f32,
     duration_ms: f32,
+    resolved_enter_ms: f32,
+    resolved_exit_ms: f32,
+    last_size: (f32, f32),
     phase: OverlayMotionPhase,
     reduced_motion: bool,
     last_toggle_ms: Option<f64>,
@@ -188,6 +89,9 @@ impl OverlayMotionState {
             progress: p,
             target: p,
             duration_ms: config.enter_ms,
+            resolved_enter_ms: config.enter_ms,
+            resolved_exit_ms: config.exit_ms,
+            last_size: (0.0, 0.0),
             phase: if initially_open {
                 OverlayMotionPhase::Open
             } else {
@@ -201,6 +105,30 @@ impl OverlayMotionState {
             offset_blend: OffsetBlend::None,
             exit_elapsed: false,
         }
+    }
+
+    /// Updates motion configuration for subsequent transitions.
+    #[inline]
+    pub fn set_config(&mut self, config: OverlayMotionConfig) {
+        self.config = config;
+    }
+
+    /// Returns the active [`OverlayMotionConfig`].
+    #[inline]
+    pub const fn config(&self) -> OverlayMotionConfig {
+        self.config
+    }
+
+    /// Active transition duration in milliseconds after burst scaling (`0.0` when snapped).
+    #[inline]
+    pub const fn duration_ms(&self) -> f32 {
+        self.duration_ms
+    }
+
+    /// Most recently resolved pre-burst `(enter_ms, exit_ms)` pair in milliseconds.
+    #[inline]
+    pub const fn resolved_durations(&self) -> (f32, f32) {
+        (self.resolved_enter_ms, self.resolved_exit_ms)
     }
 
     /// Updates reduced-motion preference; settles any in-flight motion immediately when enabled.
@@ -275,6 +203,50 @@ impl OverlayMotionState {
         animate: bool,
         now_ms: f64,
     ) -> bool {
+        self.set_open_with_timing(
+            open,
+            instant,
+            morph_delta,
+            OverlayGeometry::ZERO,
+            None,
+            None,
+            animate,
+            now_ms,
+        )
+    }
+
+    /// Retargets open/close state with full adaptive geometry, optional [`VisitDecay`], and
+    /// optional ambient [`AdaptiveDurationSpec`] override (per-config `config.adaptive` takes
+    /// precedence over `adaptive_override`). Strictly zero-allocation.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_open_with_timing(
+        &mut self,
+        open: bool,
+        instant: bool,
+        morph_delta: Option<(f32, f32)>,
+        geometry: OverlayGeometry,
+        visit: Option<VisitDecay>,
+        adaptive_override: Option<AdaptiveDurationSpec>,
+        animate: bool,
+        now_ms: f64,
+    ) -> bool {
+        let effective_geometry = if geometry.has_size() {
+            self.last_size = (geometry.width, geometry.height);
+            geometry
+        } else if self.last_size.0 > 0.0 && self.last_size.1 > 0.0 {
+            OverlayGeometry {
+                width: self.last_size.0,
+                height: self.last_size.1,
+                travel: geometry.travel,
+            }
+        } else {
+            geometry
+        };
+        let effective_config = match (self.config.adaptive, adaptive_override) {
+            (Some(_), _) => self.config,
+            (None, Some(spec)) => self.config.with_adaptive(spec),
+            (None, None) => self.config,
+        };
         let next_target = if open { 1.0 } else { 0.0 };
         if (self.target - next_target).abs() < 1e-4
             && ((open && self.phase == OverlayMotionPhase::Open)
@@ -284,7 +256,7 @@ impl OverlayMotionState {
         }
         let within_burst = self.last_toggle_ms.is_some_and(|prev| {
             let dt = now_ms - prev;
-            dt.is_finite() && dt >= 0.0 && dt <= self.config.rapid_window_ms
+            dt.is_finite() && dt >= 0.0 && dt <= effective_config.rapid_window_ms
         });
         self.burst_count = if within_burst {
             self.burst_count.saturating_add(1)
@@ -296,17 +268,30 @@ impl OverlayMotionState {
         }
         self.target = next_target;
 
-        // Hard skip conditions (reduced motion, non-animated host, or sustained rapid burst).
-        if !animate || self.reduced_motion || self.burst_count >= 4 {
-            self.morph_active = false;
-            self.morph_from = (0.0, 0.0);
-            self.offset_blend = OffsetBlend::None;
-            self.progress = next_target;
-            self.phase = if open {
+        let (enter_ms, exit_ms) = resolve_overlay_durations(
+            &effective_config,
+            effective_geometry,
+            morph_delta,
+            visit,
+            self.reduced_motion,
+        );
+        self.resolved_enter_ms = enter_ms;
+        self.resolved_exit_ms = exit_ms;
+        let target_base_ms = if open { enter_ms } else { exit_ms };
+
+        // Hard skip conditions (reduced motion, non-animated host, visit 0 ms cutoff, or burst >= 4).
+        if !animate || self.reduced_motion || self.burst_count >= 4 || target_base_ms <= 0.0 {
+            let dur = if self.reduced_motion || self.burst_count >= 4 || target_base_ms <= 0.0 {
+                0.0
+            } else {
+                burst_scaled_duration(target_base_ms, self.burst_count)
+            };
+            let phase = if open {
                 OverlayMotionPhase::Open
             } else {
                 OverlayMotionPhase::Closed
             };
+            self.snap_to(next_target, phase, dur);
             return false;
         }
 
@@ -331,25 +316,29 @@ impl OverlayMotionState {
             && dy.is_finite()
             && (dx.abs() + dy.abs()) >= 1.0
         {
+            let morph_ms = resolve_morph_duration(
+                &effective_config,
+                effective_geometry,
+                (dx, dy),
+                visit,
+                self.reduced_motion,
+                self.burst_count,
+            );
+            if morph_ms <= 0.0 {
+                self.snap_to(1.0, OverlayMotionPhase::Open, 0.0);
+                return false;
+            }
             self.morph_active = true;
             self.morph_from = (dx, dy);
             self.offset_blend = OffsetBlend::None;
             self.progress = 0.0;
-            self.duration_ms = match self.burst_count {
-                0 => 110.0,
-                1 => 75.0,
-                _ => 45.0,
-            };
+            self.duration_ms = morph_ms.max(1.0);
             self.phase = OverlayMotionPhase::Entering;
             return true;
         }
 
         if open && instant && !in_flight_reversal && interrupted_morph_offset.is_none() {
-            self.morph_active = false;
-            self.morph_from = (0.0, 0.0);
-            self.offset_blend = OffsetBlend::None;
-            self.progress = 1.0;
-            self.phase = OverlayMotionPhase::Open;
+            self.snap_to(1.0, OverlayMotionPhase::Open, 0.0);
             return false;
         }
 
@@ -385,15 +374,19 @@ impl OverlayMotionState {
                 if !self.exit_elapsed && p >= 1.0 - 1e-6 {
                     // Exact zero exit elapsed at `(opacity=1, scale=1, offset=(ox0, oy0))`:
                     // glide smoothly `(ox0, oy0) -> (0, 0)` with zero visual snap.
+                    let resume_ms = resolve_resume_morph_duration(
+                        &effective_config,
+                        effective_geometry,
+                        (ox0, oy0),
+                        visit,
+                        self.reduced_motion,
+                        self.burst_count,
+                    );
                     self.morph_active = true;
                     self.morph_from = (ox0, oy0);
                     self.offset_blend = OffsetBlend::None;
                     self.progress = 0.0;
-                    self.duration_ms = match self.burst_count {
-                        0 => 90.0,
-                        1 => 60.0,
-                        _ => 40.0,
-                    };
+                    self.duration_ms = resume_ms.max(1.0);
                     self.phase = OverlayMotionPhase::Entering;
                     return true;
                 }
@@ -409,23 +402,24 @@ impl OverlayMotionState {
         }
         self.exit_elapsed = false;
 
-        let base_ms = if open {
-            self.config.enter_ms
-        } else {
-            self.config.exit_ms
-        }
-        .max(1.0);
-        self.duration_ms = match self.burst_count {
-            0 => base_ms,
-            1 => base_ms * 0.65,
-            _ => base_ms * 0.4,
-        };
+        self.duration_ms = burst_scaled_duration(target_base_ms.max(1.0), self.burst_count);
         self.phase = if open {
             OverlayMotionPhase::Entering
         } else {
             OverlayMotionPhase::Exiting
         };
         true
+    }
+
+    #[inline]
+    fn snap_to(&mut self, progress: f32, phase: OverlayMotionPhase, duration_ms: f32) {
+        self.morph_active = false;
+        self.morph_from = (0.0, 0.0);
+        self.offset_blend = OffsetBlend::None;
+        self.exit_elapsed = false;
+        self.progress = progress;
+        self.duration_ms = duration_ms;
+        self.phase = phase;
     }
 
     /// Advances active motion by `dt_ms` milliseconds; returns `true` if more ticks are needed.

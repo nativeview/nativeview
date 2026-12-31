@@ -22,7 +22,7 @@ pub mod spec;
 use self::spec::StableActionIds;
 use crate::components::interactive::use_instance_id;
 use crate::parts::{
-    MenuItem, MenuItemKind, menu_item_kind_mod, render_menu_heading,
+    MenuItem, MenuItemKind, OverlayMotionConfig, menu_item_kind_mod, render_menu_heading,
     render_menu_item_body_reactive, render_menu_separator,
 };
 use crate::positioning::{Placement, PositionOptions, Size, Viewport};
@@ -218,6 +218,7 @@ pub fn ContextMenu(
     #[prop(default)] overlay_size: OptProp<Size>,
     #[prop(default)] viewport: OptProp<Viewport>,
     #[prop(default)] position_options: OptProp<PositionOptions>,
+    #[prop(default)] motion_config: OptProp<OverlayMotionConfig>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: ContextMenuSlots,
@@ -313,6 +314,8 @@ pub fn ContextMenu(
         .overlay_size(OptProp::Derived(Box::new(move || overlay_size.get())))
         .viewport(OptProp::Derived(Box::new(move || viewport.get())))
         .position_options(pos_opts)
+        .motion_config(motion_config)
+        .visit_surface(base_id.clone())
         .class(Prop::Derived(Box::new(move || {
             resolve_cm(false, false, false)
                 .content
