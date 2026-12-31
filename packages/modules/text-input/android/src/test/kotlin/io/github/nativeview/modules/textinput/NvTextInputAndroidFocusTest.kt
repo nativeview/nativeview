@@ -113,6 +113,21 @@ class NvTextInputAndroidFocusTest {
         assertFalse(keyboard.isSoftInputVisible)
     }
 
+    /** The cell of a table ends its edit as soon as it hears that the focus is gone, and its editor is gone with it. */
+    @Test
+    fun theKeyboardClosesWithAFieldThatTheAppRemovesAtOnce() {
+        touchMode(true)
+        val s = frame(1, 3, 3)
+        apply(s)
+        assertTrue(keyboard.isSoftInputVisible)
+        val field = field(s, 3)
+        field.setOnFocusChangeListener { _, hasFocus -> if (!hasFocus) (field.parent as ViewGroup).removeView(field) }
+        renderer.viewOf(s.id(2))!!.apply { isFocusableInTouchMode = true }.requestFocus()
+        assertFalse(field.isAttachedToWindow)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse(keyboard.isSoftInputVisible)
+    }
+
     /** The app answers a press with a field that it draws in the next frame: the cell of a table becomes its editor. */
     @Test
     fun theKeyboardStaysForAFieldInTheNextFrame() {

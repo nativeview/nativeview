@@ -178,15 +178,18 @@ final class NvEditText extends EditText {
         showPendingKeyboard();
     }
 
-    /** The keyboard closes with the field, unless another one has the focus then. The system leaves it open. */
+    /**
+     * The keyboard closes with the field, unless another one has the focus then. The system leaves it open. The app hears of
+     * the focus first and may take the field away at once, so the window is that from before.
+     */
     @Override
     protected void onFocusChanged(boolean focused, int direction, Rect previouslyFocusedRect) {
+        final View root = getRootView();
+        final IBinder window = hasWindowFocus() ? getWindowToken() : null;
         super.onFocusChanged(focused, direction, previouslyFocusedRect);
         if (focused) return;
         pendingKeyboard = false;
-        final View root = getRootView();
-        final IBinder window = getWindowToken();
-        if (window == null || !hasWindowFocus()) return;
+        if (window == null) return;
         root.post(() -> {
             final View next = root.findFocus();
             final InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);

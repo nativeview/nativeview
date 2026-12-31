@@ -21,6 +21,7 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 - **Native controls** (buttons, switches, segmented controls) end an edit as well. On iOS and macOS, the layout waits for the turn in which the control reports its press, so that it does not move away from under the finger when the keyboard goes.
 - **A finger presses what it went down on**: if the page moves under a finger that rests, the press still goes to the node it began on.
 - **Sending keeps the keyboard**: the send buttons of the chat examples, the button that removes a tag, and the one that clears a search leave the focus in their field.
+- **Android**: the keyboard also closes with a field that the app removes as soon as it loses the focus, as the editor of a cell in a `CollectionView`. It stayed open over the table.
 - **GTK**: a field that the app removes as soon as it loses the focus no longer crashes the host. **Flutter**: a tap from one text field to another gives the second one the focus; both had lost it.
 
 ## Wave 12E-1 — `ContextMenu` Hover-Opened Submenu `ArrowLeft`, `menu` Parity & Public-Import Cleanups
