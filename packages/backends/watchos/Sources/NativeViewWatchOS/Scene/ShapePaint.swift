@@ -191,206 +191,180 @@ internal enum NvShapePaint {
         return StrokeStyle(lineWidth: width, lineCap: cap, lineJoin: lineJoin, dash: [CGFloat(on), CGFloat(off)])
     }
 
-    private static func drawPerSideEdges(_ rb: NvResolvedBoxBorders, rect: CGRect, into ctx: inout GraphicsContext) {
-        let sides = [rb.top, rb.right, rb.bottom, rb.left]
-        let allSolid = sides.allSatisfy { !$0.isVisible || $0.style == .solid }
-        let x0 = rect.minX, y0 = rect.minY, x1 = rect.maxX, y1 = rect.maxY
-        if allSolid {
-            let tw = rb.top.isVisible ? CGFloat(rb.top.width) : 0
-            let rw = rb.right.isVisible ? CGFloat(rb.right.width) : 0
-            let bw = rb.bottom.isVisible ? CGFloat(rb.bottom.width) : 0
-            let lw = rb.left.isVisible ? CGFloat(rb.left.width) : 0
-            func fillTrap(_ s: NvResolvedSideBorder, _ a: CGPoint, _ b: CGPoint, _ c: CGPoint, _ d: CGPoint) {
-                guard s.isVisible, let col = NvSceneRenderer.color(NvColor(s.color)) else { return }
-                var p = Path(); p.move(to: a); p.addLine(to: b); p.addLine(to: c); p.addLine(to: d); p.closeSubpath()
-                ctx.fill(p, with: .color(col))
-            }
-            fillTrap(rb.top, CGPoint(x: x0, y: y0), CGPoint(x: x1, y: y0), CGPoint(x: x1 - rw, y: y0 + tw), CGPoint(x: x0 + lw, y: y0 + tw))
-            fillTrap(rb.right, CGPoint(x: x1, y: y0), CGPoint(x: x1, y: y1), CGPoint(x: x1 - rw, y: y1 - bw), CGPoint(x: x1 - rw, y: y0 + tw))
-            fillTrap(rb.bottom, CGPoint(x: x1, y: y1), CGPoint(x: x0, y: y1), CGPoint(x: x0 + lw, y: y1 - bw), CGPoint(x: x1 - rw, y: y1 - bw))
-            fillTrap(rb.left, CGPoint(x: x0, y: y1), CGPoint(x: x0, y: y0), CGPoint(x: x0 + lw, y: y0 + tw), CGPoint(x: x0 + lw, y: y1 - bw))
+    static func pathTightBounds(_ path: Path?, fallback: CGRect) -> CGRect {
+        guard let p = path else { return fallback }
+        let b = p.boundingRect
+        guard !b.isNull, !b.isEmpty, !b.isInfinite,
+              b.origin.x.isFinite, b.origin.y.isFinite,
+              b.width.isFinite, b.height.isFinite,
+              b.width > 0, b.height > 0
+        else { return fallback }
+        return b
+    }
+
+    static func ellipticalRRectPath(in r: CGRect, radii raw: (CGSize, CGSize, CGSize, CGSize)) -> Path {
+        let x0 = r.minX, y0 = r.minY, w = r.width, h = r.height
+        let x1 = x0 + w, y1 = y0 + h
+        func clean(_ s: CGSize) -> CGSize {
+            CGSize(width: s.width.isFinite && s.width > 0 ? s.width : 0,
+                   height: s.height.isFinite && s.height > 0 ? s.height : 0)
+        }
+        var c0 = clean(raw.0), c1 = clean(raw.1), c2 = clean(raw.2), c3 = clean(raw.3)
+        var scale: CGFloat = 1
+        func limit(_ sum: CGFloat, _ span: CGFloat) {
+            if sum > span && sum > 0 { scale = min(scale, span / sum) }
+        }
+        limit(c0.width + c1.width, w); limit(c3.width + c2.width, w)
+        limit(c0.height + c3.height, h); limit(c1.height + c2.height, h)
+        if scale < 1 {
+            c0 = CGSize(width: c0.width * scale, height: c0.height * scale)
+            c1 = CGSize(width: c1.width * scale, height: c1.height * scale)
+            c2 = CGSize(width: c2.width * scale, height: c2.height * scale)
+            c3 = CGSize(width: c3.width * scale, height: c3.height * scale)
+        }
+        if c0 == .zero && c1 == .zero && c2 == .zero && c3 == .zero { return Path(r) }
+        let omk: CGFloat = 1 - 0.552_284_749_830_793_6
+        var p = Path()
+        p.move(to: CGPoint(x: x0 + c0.width, y: y0))
+        p.addLine(to: CGPoint(x: x1 - c1.width, y: y0))
+        if c1.width > 0 && c1.height > 0 {
+            p.addCurve(to: CGPoint(x: x1, y: y0 + c1.height),
+                       control1: CGPoint(x: x1 - c1.width * omk, y: y0),
+                       control2: CGPoint(x: x1, y: y0 + c1.height * omk))
         } else {
-            let minDouble = CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth)
-            func strokeEdge(_ s: NvResolvedSideBorder, _ p0: CGPoint, _ p1: CGPoint, _ nx: CGFloat, _ ny: CGFloat) {
-                guard s.isVisible, let col = NvSceneRenderer.color(NvColor(s.color)) else { return }
-                let w = CGFloat(s.width)
-                if s.style == .double && w >= minDouble {
-                    let band = w / 3, off = (w - band) * 0.5
-                    for k: CGFloat in [-1, 1] {
-                        var p = Path()
-                        p.move(to: CGPoint(x: p0.x + nx * off * k, y: p0.y + ny * off * k))
-                        p.addLine(to: CGPoint(x: p1.x + nx * off * k, y: p1.y + ny * off * k))
-                        ctx.stroke(p, with: .color(col), lineWidth: band)
-                    }
-                    return
+            p.addLine(to: CGPoint(x: x1, y: y0)); p.addLine(to: CGPoint(x: x1, y: y0 + c1.height))
+        }
+        p.addLine(to: CGPoint(x: x1, y: y1 - c2.height))
+        if c2.width > 0 && c2.height > 0 {
+            p.addCurve(to: CGPoint(x: x1 - c2.width, y: y1),
+                       control1: CGPoint(x: x1, y: y1 - c2.height * omk),
+                       control2: CGPoint(x: x1 - c2.width * omk, y: y1))
+        } else {
+            p.addLine(to: CGPoint(x: x1, y: y1)); p.addLine(to: CGPoint(x: x1 - c2.width, y: y1))
+        }
+        p.addLine(to: CGPoint(x: x0 + c3.width, y: y1))
+        if c3.width > 0 && c3.height > 0 {
+            p.addCurve(to: CGPoint(x: x0, y: y1 - c3.height),
+                       control1: CGPoint(x: x0 + c3.width * omk, y: y1),
+                       control2: CGPoint(x: x0, y: y1 - c3.height * omk))
+        } else {
+            p.addLine(to: CGPoint(x: x0, y: y1)); p.addLine(to: CGPoint(x: x0, y: y1 - c3.height))
+        }
+        p.addLine(to: CGPoint(x: x0, y: y0 + c0.height))
+        if c0.width > 0 && c0.height > 0 {
+            p.addCurve(to: CGPoint(x: x0 + c0.width, y: y0),
+                       control1: CGPoint(x: x0, y: y0 + c0.height * omk),
+                       control2: CGPoint(x: x0 + c0.width * omk, y: y0))
+        } else {
+            p.addLine(to: CGPoint(x: x0, y: y0)); p.addLine(to: CGPoint(x: x0 + c0.width, y: y0))
+        }
+        p.closeSubpath()
+        return p
+    }
+
+    static func convexRectCornerRadii(
+        _ outerPath: Path, in ob: CGRect
+    ) -> (radii: (CGFloat, CGFloat, CGFloat, CGFloat), continuous: Bool)? {
+        let center = CGPoint(x: ob.midX, y: ob.midY)
+        var cubicCount = 0
+        var anyConcave = false
+        var hasTopEdge = false, hasBotEdge = false
+        var topMinX = ob.maxX, topMaxX = ob.minX
+        var botMinX = ob.maxX, botMaxX = ob.minX
+        var cur = CGPoint.zero
+        let eps: CGFloat = 0.25
+        outerPath.cgPath.applyWithBlock { ptr in
+            let el = ptr.pointee, pts = el.points
+            switch el.type {
+            case .moveToPoint: cur = pts[0]
+            case .addLineToPoint:
+                let p = pts[0]
+                if abs(cur.y - ob.minY) <= eps && abs(p.y - ob.minY) <= eps && abs(p.x - cur.x) > eps {
+                    hasTopEdge = true; topMinX = min(topMinX, min(cur.x, p.x)); topMaxX = max(topMaxX, max(cur.x, p.x))
+                } else if abs(cur.y - ob.maxY) <= eps && abs(p.y - ob.maxY) <= eps && abs(p.x - cur.x) > eps {
+                    hasBotEdge = true; botMinX = min(botMinX, min(cur.x, p.x)); botMaxX = max(botMaxX, max(cur.x, p.x))
                 }
-                var p = Path(); p.move(to: p0); p.addLine(to: p1)
-                let edgeLen = Float(hypot(p1.x - p0.x, p1.y - p0.y))
-                ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: w, perimeter: edgeLen, dash: rb.dash))
+                cur = p
+            case .addCurveToPoint:
+                cubicCount += 1
+                let mx = 0.125 * cur.x + 0.375 * pts[0].x + 0.375 * pts[1].x + 0.125 * pts[2].x
+                let my = 0.125 * cur.y + 0.375 * pts[0].y + 0.375 * pts[1].y + 0.125 * pts[2].y
+                let cx = 0.5 * (cur.x + pts[2].x), cy = 0.5 * (cur.y + pts[2].y)
+                let dm = (mx - center.x) * (mx - center.x) + (my - center.y) * (my - center.y)
+                let dc = (cx - center.x) * (cx - center.x) + (cy - center.y) * (cy - center.y)
+                if dm + 1e-3 < dc { anyConcave = true }
+                cur = pts[2]
+            case .addQuadCurveToPoint: cur = pts[1]
+            case .closeSubpath: break
+            @unknown default: break
             }
-            strokeEdge(rb.top, CGPoint(x: x0, y: y0 + CGFloat(rb.top.width) * 0.5), CGPoint(x: x1, y: y0 + CGFloat(rb.top.width) * 0.5), 0, 1)
-            strokeEdge(rb.right, CGPoint(x: x1 - CGFloat(rb.right.width) * 0.5, y: y0), CGPoint(x: x1 - CGFloat(rb.right.width) * 0.5, y: y1), 1, 0)
-            strokeEdge(rb.bottom, CGPoint(x: x0, y: y1 - CGFloat(rb.bottom.width) * 0.5), CGPoint(x: x1, y: y1 - CGFloat(rb.bottom.width) * 0.5), 0, 1)
-            strokeEdge(rb.left, CGPoint(x: x0 + CGFloat(rb.left.width) * 0.5, y: y0), CGPoint(x: x0 + CGFloat(rb.left.width) * 0.5, y: y1), 1, 0)
         }
+        guard cubicCount > 0, !anyConcave, hasTopEdge || hasBotEdge else { return nil }
+        let continuous = cubicCount > 4
+        let div: CGFloat = continuous ? 1.528_665 : 1.0
+        let half = min(ob.width, ob.height) * 0.5
+        let tl = hasTopEdge ? min(max(0, (topMinX - ob.minX) / div), half) : 0
+        let tr = hasTopEdge ? min(max(0, (ob.maxX - topMaxX) / div), half) : 0
+        let br = hasBotEdge ? min(max(0, (ob.maxX - botMaxX) / div), half) : 0
+        let bl = hasBotEdge ? min(max(0, (botMinX - ob.minX) / div), half) : 0
+        return ((tl, tr, br, bl), continuous)
     }
 
-    /// Concave-safe CSS border-box inner border for `border_shape` nodes, handling uniform
-    /// (`solid`, `double`, `dashed`, `dotted`) and per-side clipped borders.
-    static func strokeBoxShapeBorders(
-        _ bytes: UnsafeRawBufferPointer?,
-        outerPath: Path,
-        rb: NvResolvedBoxBorders,
-        in rect: CGRect,
-        into ctx: inout GraphicsContext
-    ) {
-        guard rb.hasVisibleBorder else { return }
-        let fillStyle = FillStyle(eoFill: bytes.map { !NvBoxShape.isNonZeroFillRule($0) } ?? true)
-        if !rb.isUniformBorder {
-            var clipped = ctx
-            clipped.clip(to: outerPath, style: fillStyle)
-            drawPerSideEdges(rb, rect: rect, into: &clipped)
-            return
-        }
-        let s = rb.top
-        let width = CGFloat(s.width)
-        guard width > 0, s.style != .none_, let color = NvSceneRenderer.color(NvColor(s.color)) else { return }
-        func strokeSolidBand(_ p: Path, _ bw: CGFloat) {
-            var borderCtx = ctx
-            borderCtx.clip(to: p, style: fillStyle)
-            borderCtx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: bw * 2, lineJoin: .round))
-        }
-        if s.style == .double && width >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
-            let band = width / 3
-            strokeSolidBand(outerPath, band)
-            if let bytes, let inner = boxShapePath(bytes, in: rect, inset: width - band) {
-                strokeSolidBand(inner, band)
-            }
-            return
-        }
-        if s.style == .dashed || s.style == .dotted {
-            if let bytes, let midPath = boxShapePath(bytes, in: rect, inset: width * 0.5) {
-                let perim = pathPerimeter(midPath)
-                ctx.stroke(midPath, with: .color(color), style: strokeStyle(s.style, width: width, perimeter: perim, dash: rb.dash, lineJoin: .round))
-                return
-            }
-            var borderCtx = ctx
-            borderCtx.clip(to: outerPath, style: fillStyle)
-            let perim = pathPerimeter(outerPath)
-            borderCtx.stroke(outerPath, with: .color(color), style: strokeStyle(s.style, width: width * 2, dashWidth: width, perimeter: perim, dash: rb.dash, lineJoin: .round))
-            return
-        }
-        strokeSolidBand(outerPath, width)
+    static func shapeIgnoresInset(
+        _ bytes: UnsafeRawBufferPointer, outerPath: Path, in rect: CGRect, probe: CGFloat
+    ) -> Bool {
+        guard probe > 0, let insetPath = boxShapePath(bytes, in: rect, inset: probe) else { return false }
+        return outerPath.cgPath == insetPath.cgPath
     }
 
-    /// Paints resolved uniform or per-side borders (including dashed/dotted/double) around `rect`.
-    static func strokeResolvedBorders(
-        _ rb: NvResolvedBoxBorders,
+    static func innerBorderContourPath(
+        bytes: UnsafeRawBufferPointer?,
+        outerPath: Path?,
+        outerBounds ob: CGRect,
         rect: CGRect,
         radius: CGFloat,
         cornerStyle: RoundedCornerStyle,
-        into ctx: inout GraphicsContext
-    ) {
-        guard rb.hasVisibleBorder else { return }
-        if rb.isUniformBorder {
-            let s = rb.top
-            let bw = CGFloat(s.width)
-            guard bw > 0, s.style != .none_, let col = NvSceneRenderer.color(NvColor(s.color)) else { return }
-            if s.style == .double && bw >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
-                let band = bw / 3
-                for inset in [band * 0.5, bw - band * 0.5] {
-                    let sr = rect.insetBy(dx: inset, dy: inset)
-                    guard sr.width > 0, sr.height > 0 else { continue }
-                    let p = radius > 0 ? Path(roundedRect: sr, cornerRadius: max(0, radius - inset), style: cornerStyle) : Path(sr)
-                    ctx.stroke(p, with: .color(col), lineWidth: band)
+        widths w: (t: CGFloat, r: CGFloat, b: CGFloat, l: CGFloat)
+    ) -> Path? {
+        let iw = ob.width - w.l - w.r, ih = ob.height - w.t - w.b
+        guard iw > 0, ih > 0 else { return nil }
+        let innerRect = CGRect(x: ob.minX + w.l, y: ob.minY + w.t, width: iw, height: ih)
+        let uniformW = w.t == w.r && w.r == w.b && w.b == w.l
+        if let bytes {
+            if uniformW {
+                return w.t > 0 ? boxShapePath(bytes, in: rect, inset: w.t) : outerPath
+            }
+            if let outer = outerPath {
+                if shapeIgnoresInset(bytes, outerPath: outer, in: rect, probe: 1) { return outer }
+                if let cr = convexRectCornerRadii(outer, in: ob) {
+                    let (r0, r1, r2, r3) = cr.radii
+                    return ellipticalRRectPath(in: innerRect, radii: (
+                        CGSize(width: max(0, r0 - w.l), height: max(0, r0 - w.t)),
+                        CGSize(width: max(0, r1 - w.r), height: max(0, r1 - w.t)),
+                        CGSize(width: max(0, r2 - w.r), height: max(0, r2 - w.b)),
+                        CGSize(width: max(0, r3 - w.l), height: max(0, r3 - w.b))
+                    ))
                 }
-                return
+                let sx = iw / ob.width, sy = ih / ob.height
+                let tx = CGAffineTransform(
+                    a: sx, b: 0, c: 0, d: sy,
+                    tx: innerRect.minX - ob.minX * sx, ty: innerRect.minY - ob.minY * sy
+                )
+                return outer.applying(tx)
             }
-            let inset = bw * 0.5
-            let sr = rect.width > bw && rect.height > bw ? rect.insetBy(dx: inset, dy: inset) : rect
-            let cr = radius > 0 ? max(0, radius - inset) : 0
-            let p = cr > 0 ? Path(roundedRect: sr, cornerRadius: cr, style: cornerStyle) : Path(sr)
-            let perim = NvResolvedBoxBorders.rrectPerimeter(
-                width: Float(sr.width), height: Float(sr.height),
-                radius: Float(cr), continuous: cornerStyle == .continuous
-            )
-            ctx.stroke(p, with: .color(col), style: strokeStyle(s.style, width: bw, perimeter: perim, dash: rb.dash))
-            return
+            return Path(innerRect)
         }
-        if radius > 0 {
-            var clipped = ctx
-            clipped.clip(to: Path(roundedRect: rect, cornerRadius: radius, style: cornerStyle))
-            drawPerSideEdges(rb, rect: rect, into: &clipped)
-        } else {
-            drawPerSideEdges(rb, rect: rect, into: &ctx)
+        let baseR = max(0, min(radius, min(ob.width, ob.height) * 0.5))
+        guard baseR > 0 else { return Path(innerRect) }
+        if uniformW {
+            let ir = min(max(0, baseR - w.t), min(iw, ih) * 0.5)
+            return ir > 0 ? Path(roundedRect: innerRect, cornerRadius: ir, style: cornerStyle) : Path(innerRect)
         }
-    }
-
-    /// Paints a decoupled layout-neutral focus ring (with optional offset color band & inset polarity).
-    static func drawFocusRing(
-        _ ring: NvResolvedRing,
-        in rect: CGRect,
-        radius: CGFloat,
-        cornerStyle: RoundedCornerStyle,
-        borderShapeBytes: UnsafeRawBufferPointer?,
-        into ctx: inout GraphicsContext
-    ) {
-        guard ring.isVisible else { return }
-        func strokeBand(width: CGFloat, offset: CGFloat, color: Color) {
-            guard width > 0 else { return }
-            let mid = offset + width * 0.5
-            if let bytes = borderShapeBytes, let p = boxShapePath(bytes, in: rect, inset: -mid) {
-                ctx.stroke(p, with: .color(color), style: StrokeStyle(lineWidth: width, lineJoin: .round))
-                return
-            }
-            let sw = rect.width + 2 * mid, sh = rect.height + 2 * mid
-            guard sw > 0, sh > 0 else { return }
-            let r = CGRect(x: rect.minX - mid, y: rect.minY - mid, width: sw, height: sh)
-            let cr = radius > 0 ? min(max(0, radius + mid), min(sw, sh) * 0.5) : 0
-            ctx.stroke(cr > 0 ? Path(roundedRect: r, cornerRadius: cr, style: cornerStyle) : Path(r), with: .color(color), lineWidth: width)
-        }
-        let ow = CGFloat(ring.offsetWidth), rw = CGFloat(ring.width)
-        if ow > 0, let oc = NvSceneRenderer.color(NvColor(ring.offsetColor)) {
-            strokeBand(width: ow, offset: ring.inset ? -ow : 0, color: oc)
-        }
-        if let rc = NvSceneRenderer.color(NvColor(ring.color)) {
-            strokeBand(width: rw, offset: ring.inset ? -(ow + rw) : ow, color: rc)
-        }
-    }
-
-    /// Focus `outline` around `border_shape`: handles `solid`, `double`, `dashed`, and `dotted`.
-    static func drawOutline(
-        bytes: UnsafeRawBufferPointer,
-        in rect: CGRect,
-        width: CGFloat,
-        offset: CGFloat,
-        color: Color,
-        style: NvBorderStyle = .solid,
-        into ctx: inout GraphicsContext
-    ) {
-        guard width.isFinite, width > 0, style != .none_ else { return }
-        let off = offset.isFinite ? offset : 0
-        if style == .double && width >= CGFloat(NvResolvedBoxBorders.doubleBorderMinWidth) {
-            let band = width / 3
-            drawOutline(bytes: bytes, in: rect, width: band, offset: off, color: color, style: .solid, into: &ctx)
-            drawOutline(bytes: bytes, in: rect, width: band, offset: off + width - band, color: color, style: .solid, into: &ctx)
-            return
-        }
-        if style == .dashed || style == .dotted {
-            let mid = -(off + 0.5 * width)
-            if mid.isFinite, let midPath = boxShapePath(bytes, in: rect, inset: mid) {
-                let perim = pathPerimeter(midPath)
-                ctx.stroke(midPath, with: .color(color), style: strokeStyle(style, width: width, perimeter: perim, lineJoin: .round))
-                return
-            }
-        }
-        let outerInset = -(off + width)
-        guard outerInset.isFinite,
-              let outlineOuter = boxShapePath(bytes, in: rect, inset: outerInset)
-        else { return }
-        var outlineCtx = ctx
-        outlineCtx.clip(to: outlineOuter, style: FillStyle(eoFill: !NvBoxShape.isNonZeroFillRule(bytes)))
-        let perim = pathPerimeter(outlineOuter)
-        outlineCtx.stroke(outlineOuter, with: .color(color), style: strokeStyle(style, width: width * 2, dashWidth: width, perimeter: perim, lineJoin: .round))
+        return ellipticalRRectPath(in: innerRect, radii: (
+            CGSize(width: max(0, baseR - w.l), height: max(0, baseR - w.t)),
+            CGSize(width: max(0, baseR - w.r), height: max(0, baseR - w.t)),
+            CGSize(width: max(0, baseR - w.r), height: max(0, baseR - w.b)),
+            CGSize(width: max(0, baseR - w.l), height: max(0, baseR - w.b))
+        ))
     }
 }

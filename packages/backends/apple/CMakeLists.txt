@@ -20,6 +20,7 @@ if(NOT TARGET nv_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/MaskSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/ShapeSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/BordersSupport.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene/OutlineSupport.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPath.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextFastPathViews.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/scene/TextLayout.mm"

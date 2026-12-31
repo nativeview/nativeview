@@ -22,7 +22,8 @@ extension NvSceneRenderer {
             let rect = t.rect(i), hasArea = rect.width > 0 && rect.height > 0
             let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
             let cornerStyle: RoundedCornerStyle = t.cornerCurveContinuous(i) ? .continuous : .circular
-            let bw = CGFloat(t.resolvedBoxBorders(i).uniformWidth())
+            let rb = t.resolvedBoxBorders(i)
+            let bw = CGFloat(rb.uniformWidth())
             let borderShapeRes = hasArea ? t.borderShapeResourceId(i) : 0
             let resolvedBox: (outer: Path, inner: Path, fillStyle: FillStyle)? = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw -> (Path, Path, FillStyle)? in
                 guard let outer = NvShapePaint.boxShapePath(raw, in: rect, inset: 0) else { return nil }
@@ -37,6 +38,15 @@ extension NvSceneRenderer {
                 _ = NvShapePaint.withBoxShape(t.clipPathResourceId(i), t, store: store) { clipRaw in
                     let clipPath = NvShapePaint.boxShapePath(clipRaw, in: rect) ?? Path()
                     ctx.clip(to: clipPath, style: FillStyle(eoFill: !NvBoxShape.isNonZeroFillRule(clipRaw)))
+                }
+                if rb.hasVisibleStripe {
+                    if let outerPath = boxShapeOuter {
+                        _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                            NvShapePaint.drawEdgeStripe(rb, rect: rect, radius: radius, cornerStyle: cornerStyle, borderShapeBytes: raw, outerPath: outerPath, into: &ctx)
+                        }
+                    } else {
+                        NvShapePaint.drawEdgeStripe(rb, rect: rect, radius: radius, cornerStyle: cornerStyle, borderShapeBytes: nil, outerPath: nil, into: &ctx)
+                    }
                 }
             }
             let children = t.paintOrderedChildren(i)
@@ -53,23 +63,16 @@ extension NvSceneRenderer {
             }
             if hasArea {
                 if let outerPath = boxShapeOuter {
-                    let rb = t.resolvedBoxBorders(i)
                     if rb.hasVisibleBorder {
                         _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
                             NvShapePaint.strokeBoxShapeBorders(raw, outerPath: outerPath, rb: rb, in: rect, into: &ctx)
                         }
                     }
                 } else {
-                    strokeBorder(t, i, rect: rect, radius: radius, style: cornerStyle, into: &ctx)
+                    NvShapePaint.strokeResolvedBorders(rb, rect: rect, radius: radius, cornerStyle: cornerStyle, into: &ctx)
                 }
             }
         }
-    }
-
-    private static func strokeBorder(
-        _ t: NvRuntimeTables, _ i: Int, rect: CGRect, radius: CGFloat, style: RoundedCornerStyle, into ctx: inout GraphicsContext
-    ) {
-        NvShapePaint.strokeResolvedBorders(t.resolvedBoxBorders(i), rect: rect, radius: radius, cornerStyle: style, into: &ctx)
     }
 
     static func fillFadingGradient(_ s: NvFadingEdgeStops, horizontal: Bool, rect: CGRect, into ctx: inout GraphicsContext) {

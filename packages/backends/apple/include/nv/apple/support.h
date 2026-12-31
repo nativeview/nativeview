@@ -124,6 +124,7 @@ struct NodeStyle {
   uint8_t border_style{NV_BORDER_STYLE_SOLID};
   float border_radius{0.0f};
   uint8_t corner_curve{NV_CORNER_CURVE_CIRCULAR};
+  uint8_t border_corner_join{NV_BORDER_CORNER_JOIN_FLAT_CLIP};
   bool is_rtl{false};
   uint32_t box_borders_res{0u};
   nv::host::ResolvedBoxBorders resolved_borders{};

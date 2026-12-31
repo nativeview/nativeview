@@ -65,8 +65,11 @@ void sync_y_down_geometry(CALayer *child, CALayer *parent);
 float cgpath_perimeter(CGPathRef path) noexcept;
 void apply_border_dash_pattern(CAShapeLayer *layer, uint8_t style, float width, float perimeter_px = 0.0f,
                                bool has_dash = false, const nv::host::DashPattern &dash = {});
-void append_per_side_border_sublayers(NSMutableArray<CALayer *> *subs, CGSize box,
-                                      const nv::host::ResolvedBoxBorders &rb);
+CAShapeLayer *make_border_shape_sublayer(CGSize box);
+CALayer *make_edge_stripe_layer(NvAppliedLayerStyle *state, CGSize box,
+                                CGPathRef outerPath, bool shapeEvenOdd);
+void append_per_side_border_sublayers(NSMutableArray<CALayer *> *subs, NvAppliedLayerStyle *state,
+                                      CGSize box, CGPathRef outerPath, bool shapeEvenOdd);
 void apply_custom_borders_layer(CALayer *layer, NvAppliedLayerStyle *state, CGSize box);
 void sync_custom_borders_layer_host(CALayer *layer);
 void remove_custom_borders_layer(CALayer *layer);

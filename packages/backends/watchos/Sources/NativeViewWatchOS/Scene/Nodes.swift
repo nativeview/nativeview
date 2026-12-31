@@ -148,12 +148,16 @@ public struct NvRuntimeTables {
             return nil
         } ?? false
     }
+    public func borderCornerJoin(_ i: Int) -> NvBorderCornerJoin {
+        enumField(visual, i, NvTables.Visual.borderCornerJoin, default: .flatClip)
+    }
     public func resolvedBoxBorders(_ i: Int) -> NvResolvedBoxBorders {
         let bbId = boxBordersId(i)
         let bb: NvBoxBorders? = bbId != 0 ? flatResource(bbId, kind: NvBoxBordersView.resourceKind).flatMap { NvBoxBordersView.decode($0) } : nil
         return NvBoxBordersView.resolve(
             baseWidth: Float(borderWidth(i)), baseColor: visualField(i) { $0.color($1, NvTables.Visual.borderColor) } ?? Rgba(packed: 0),
-            baseStyle: borderStyle(i), borders: bb, isRtl: effectiveIsRtl(i)
+            baseStyle: borderStyle(i), borders: bb, isRtl: effectiveIsRtl(i),
+            followCurve: borderCornerJoin(i) == .followCurve
         )
     }
     public func borderRadius(_ i: Int) -> CGFloat { CGFloat(max(0, visualField(i) { $0.f32($1, NvTables.Visual.borderRadius) } ?? 0)) }

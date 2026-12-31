@@ -273,6 +273,15 @@ public enum NvSceneRenderer {
                     NvShapePaint.drawRRectInsetShadows(shadows, in: rect, radius: radius, cornerStyle: cornerStyle, borderWidth: uniformBw, into: &ctx)
                 }
             }
+            if !overlayOwnsChrome && rb.hasVisibleStripe {
+                if let outerPath = boxShapeOuter {
+                    _ = NvShapePaint.withBoxShape(borderShapeRes, t, store: store) { raw in
+                        NvShapePaint.drawEdgeStripe(rb, rect: rect, radius: radius, cornerStyle: cornerStyle, borderShapeBytes: raw, outerPath: outerPath, into: &ctx)
+                    }
+                } else {
+                    NvShapePaint.drawEdgeStripe(rb, rect: rect, radius: radius, cornerStyle: cornerStyle, borderShapeBytes: nil, outerPath: nil, into: &ctx)
+                }
+            }
             if let comp = component {
                 if comp.component.phase == .beforeBorders {
                     comp.component.paint(NvSwiftUIPaintContext(

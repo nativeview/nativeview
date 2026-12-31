@@ -65,9 +65,12 @@ NodeView node_view(const NodeData &n) {
   s.border_style = n.visual.border_style;
   s.border_radius = std::max(0.0f, n.visual.border_radius);
   s.corner_curve = n.visual.corner_curve;
+  s.border_corner_join = n.visual.border_corner_join;
   s.is_rtl = n.is_rtl;
   s.box_borders_res = n.visual.box_borders;
-  s.resolved_borders = nv::host::resolve_box_borders(s.border_width, s.border_rgba, s.border_style, nullptr, s.is_rtl);
+  const bool follow_curve = s.border_corner_join == NV_BORDER_CORNER_JOIN_FOLLOW_CURVE;
+  s.resolved_borders = nv::host::resolve_box_borders(
+      s.border_width, s.border_rgba, s.border_style, nullptr, s.is_rtl, follow_curve);
   s.clip_path_res = n.visual.clip_path;
   s.border_shape_res = n.visual.border_shape;
   s.box_shadows_res = n.visual.box_shadows;
@@ -338,8 +341,9 @@ void resolve_node_style_resources_impl(NodeView &v,
   if (v.style.box_borders_res != 0u) {
     const auto bytes = fetch_span(v.style.box_borders_res, nv::host::kBoxBordersKind.value);
     if (const auto decoded = nv::host::decode_box_borders(bytes)) {
+      const bool follow_curve = v.style.border_corner_join == NV_BORDER_CORNER_JOIN_FOLLOW_CURVE;
       v.style.resolved_borders = nv::host::resolve_box_borders(
-          v.style.border_width, v.style.border_rgba, v.style.border_style, &*decoded, v.style.is_rtl);
+          v.style.border_width, v.style.border_rgba, v.style.border_style, &*decoded, v.style.is_rtl, follow_curve);
     }
   }
   if (v.style.box_shadows_res != 0u) {

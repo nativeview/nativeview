@@ -277,6 +277,11 @@ void nv_rebuild_box_paint_layers(NvAppliedLayerStyle *state) {
 
   const auto &rb = state->resolvedBorders;
   nv_add_inset_shadows(subs, state, bounds, rb.uniform_width());
+  if (hasShape) {
+    if (CALayer *stripe = make_edge_stripe_layer(state, state->box, outerPath, shapeEvenOdd)) {
+      [subs addObject:stripe];
+    }
+  }
 
   if (hasShape && rb.has_visible_border()) {
     if (rb.is_uniform_border()) {
@@ -325,7 +330,7 @@ void nv_rebuild_box_paint_layers(NvAppliedLayerStyle *state) {
       CALayer *borderGroup = nv_shape_sublayer<CALayer>(bounds);
       borderGroup.masksToBounds = NO;
       NSMutableArray<CALayer *> *sideSubs = [NSMutableArray array];
-      append_per_side_border_sublayers(sideSubs, state->box, rb);
+      append_per_side_border_sublayers(sideSubs, state, state->box, outerPath, shapeEvenOdd);
       borderGroup.sublayers = sideSubs;
       borderGroup.mask = nv_path_mask(bounds, outerPath, shapeEvenOdd);
       [subs addObject:borderGroup];

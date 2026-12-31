@@ -7,6 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <nv/apple/component_view_base.h>
 #import <nv/apple/offscreen_capture.h>
+#import <nv/apple/scene_nodes.h>
 #import <nv/apple/support.h>
 #include <nv/host/box_shape.hpp>
 
@@ -768,6 +769,421 @@ void test_new_size_redraws_every_edge() {
   }
 }
 
+std::vector<uint8_t> make_stripe_only_borders_bytes(uint32_t side, float width_px, uint32_t rgba) {
+  const uint32_t wh = static_cast<uint32_t>(std::lround(width_px * 100.0f));
+  const uint32_t meta = (side & NV_BOX_BORDERS_STRIPE_SIDE_MASK) |
+                        (NV_BOX_BORDERS_STRIPE_SEM_NONE << NV_BOX_BORDERS_STRIPE_SEM_SHIFT) |
+                        ((wh & NV_BOX_BORDERS_STRIPE_WIDTH_MASK) << NV_BOX_BORDERS_STRIPE_WIDTH_SHIFT);
+  const uint32_t words[3] = {0u, rgba, meta};
+  std::vector<uint8_t> out(sizeof(words));
+  std::memcpy(out.data(), words, sizeof(words));
+  return out;
+}
+
+std::vector<uint8_t> make_inset_shape(float inset_px, float radius_px) {
+  const uint32_t fi = std::bit_cast<uint32_t>(inset_px);
+  const uint32_t fr = std::bit_cast<uint32_t>(radius_px);
+  const uint32_t words[1 + 8 + 16] = {
+      6u,  // TAG_INSET
+      0u, fi, 0u, fi, 0u, fi, 0u, fi,
+      0u, fr, 0u, 0u, 0u, fr, 0u, 0u, 0u, fr, 0u, 0u, 0u, fr, 0u, 0u,
+  };
+  std::vector<uint8_t> out(sizeof(words));
+  std::memcpy(out.data(), words, sizeof(words));
+  return out;
+}
+
+std::vector<uint8_t> make_bevel_rect_shape(float radius_px) {
+  const uint32_t fr = std::bit_cast<uint32_t>(radius_px);
+  const uint32_t words[1 + 16] = {
+      1u,  // TAG_RECT
+      0u, fr, 2u, 0u, 0u, fr, 2u, 0u, 0u, fr, 2u, 0u, 0u, fr, 2u, 0u,  // CornerTag::Bevel = 2
+  };
+  std::vector<uint8_t> out(sizeof(words));
+  std::memcpy(out.data(), words, sizeof(words));
+  return out;
+}
+
+std::vector<uint8_t> make_circle_shape() {
+  const uint32_t fHalf = std::bit_cast<uint32_t>(0.5f);
+  const uint32_t words[1 + 6] = {
+      4u,  // TAG_CIRCLE
+      fHalf, 0u, fHalf, 0u, fHalf, 0u,
+  };
+  std::vector<uint8_t> out(sizeof(words));
+  std::memcpy(out.data(), words, sizeof(words));
+  return out;
+}
+
+void test_flat_clip_vs_follow_curve_rounded_borders() {
+  const auto is_red = [](const Px &p) { return p.r > 180 && p.g < 80 && p.b < 80; };
+  const auto is_blue = [](const Px &p) { return p.b > 180 && p.r < 80 && p.g < 80; };
+  const auto is_bg = [](const Px &p) { return p.r > 200 && p.g > 200 && p.b > 200; };
+
+  // 1. Default FlatClip 1-sided left border on rounded-2xl (r=16): ZERO corner horns past x=4.
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NvAppleContainerView *box = [[NvAppleContainerView alloc] initWithFrame:NSMakeRect(10, 10, 100, 60)];
+  box.wantsLayer = YES;
+  [root addSubview:box];
+
+  nv::host::BoxBorders leftBb{};
+  leftBb.side_width_mask = 1u << 3u;
+  leftBb.side_color_mask = 1u << 3u;
+  leftBb.widths[3] = 4.0f;
+  leftBb.colors[3] = 0xFF0000FFu;  // red (ABGR)
+
+  nv::apple::NodeStyle st{};
+  st.visible = true;
+  st.opacity = 1.0f;
+  st.background_rgba = 0xFFE6E6E6u;
+  st.border_radius = 16.0f;
+  st.border_corner_join = NV_BORDER_CORNER_JOIN_FLAT_CLIP;
+  st.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &leftBb, false, false);
+  check(st.resolved_borders.is_flat_clipped_side(3u), "1-sided solid left border qualifies for FlatClip");
+  nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(100, 60), false);
+  nv::apple::sync_outline_layer_host(box.layer);
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  check(nv::apple::capture_view_to_bgra(root, 120, 80, 1.0f, bgra, pw, ph, &err), "capture FlatClip 1-sided");
+  check(is_red(sample(bgra, pw, 12, 40)), "FlatClip 1-sided: straight left band is red");
+  check(sample(bgra, pw, 11, 11).r > 235 && sample(bgra, pw, 11, 11).g > 235, "FlatClip 1-sided: outside rounded corner clipped");
+  int hornPx = 0;
+  for (uint32_t x = 5; x <= 18; ++x) {
+    for (uint32_t y = 0; y <= 16; ++y) {
+      if (is_red(sample(bgra, pw, 10 + x, 10 + y))) ++hornPx;
+      if (is_red(sample(bgra, pw, 10 + x, 10 + 59 - y))) ++hornPx;
+    }
+  }
+  check(hornPx == 0, "FlatClip 1-sided: ZERO corner horn pixels past straight band x=4");
+  check(is_bg(sample(bgra, pw, 16, 15)), "FlatClip 1-sided: (6,5) inside corner arc stays background");
+
+  // 2. Toggle to FollowCurve on the SAME view: MUST paint curved corner arc at (6,5) & (6,54).
+  st.border_corner_join = NV_BORDER_CORNER_JOIN_FOLLOW_CURVE;
+  st.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &leftBb, false, true);
+  check(!st.resolved_borders.is_flat_clipped_side(3u), "FollowCurve opts out of FlatClip");
+  nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(100, 60), false);
+  nv::apple::sync_outline_layer_host(box.layer);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root, 120, 80, 1.0f, bgra, pw, ph, &err), "capture FollowCurve 1-sided");
+  check(is_red(sample(bgra, pw, 16, 15)), "FollowCurve 1-sided: top-left curved corner arc (6,5) is red");
+  check(is_red(sample(bgra, pw, 16, 64)), "FollowCurve 1-sided: bottom-left curved corner arc (6,54) is red");
+  check(is_bg(sample(bgra, pw, 60, 40)), "FollowCurve 1-sided: center stays background");
+
+  // 3. Toggle back FollowCurve -> FlatClip: horns disappear cleanly, no leaked sublayers.
+  st.border_corner_join = NV_BORDER_CORNER_JOIN_FLAT_CLIP;
+  st.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &leftBb, false, false);
+  nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(100, 60), false);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root, 120, 80, 1.0f, bgra, pw, ph, &err), "capture toggled back FlatClip");
+  check(is_bg(sample(bgra, pw, 16, 15)), "toggled back FlatClip: corner horn cleared");
+  check(box.layer.sublayers.count == 1u, "FlatClip <-> FollowCurve toggle leaks zero sublayers");
+
+  // 4. Opposite-sided default FlatClip (top red + bottom blue on r=16): ZERO vertical corner horns.
+  nv::host::BoxBorders oppBb{};
+  oppBb.side_width_mask = (1u << 0u) | (1u << 2u);
+  oppBb.side_color_mask = (1u << 0u) | (1u << 2u);
+  oppBb.widths[0] = 4.0f; oppBb.colors[0] = 0xFF0000FFu;
+  oppBb.widths[2] = 4.0f; oppBb.colors[2] = 0xFFFF0000u;
+  st.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &oppBb, false, false);
+  check(st.resolved_borders.is_flat_clipped_side(0u) && st.resolved_borders.is_flat_clipped_side(2u),
+        "opposite-sided borders qualify for FlatClip");
+  nv::apple::apply_common_layer_style(box.layer, st, CGSizeMake(100, 60), false);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root, 120, 80, 1.0f, bgra, pw, ph, &err), "capture opposite FlatClip");
+  check(is_red(sample(bgra, pw, 60, 12)), "opposite FlatClip: top band red");
+  check(is_blue(sample(bgra, pw, 60, 67)), "opposite FlatClip: bottom band blue");
+  int oppHorns = 0;
+  for (uint32_t x = 0; x <= 16; ++x) {
+    for (uint32_t y = 5; y <= 18; ++y) {
+      const Px pt = sample(bgra, pw, 10 + x, 10 + y);
+      const Px pb = sample(bgra, pw, 10 + x, 10 + 59 - y);
+      if (is_red(pt) || is_blue(pt) || is_red(pb) || is_blue(pb)) ++oppHorns;
+    }
+  }
+  check(oppHorns == 0, "opposite FlatClip: ZERO corner horn pixels outside top/bottom 4px bands");
+}
+
+void test_spinner_recipe_curved_arc_and_transparent_track() {
+  const auto is_blue = [](const Px &p) { return p.b > 180 && p.r < 80 && p.g < 80; };
+  const auto is_gray = [](const Px &p) { return p.r > 90 && p.r < 170 && std::abs(int(p.r) - int(p.b)) < 25; };
+
+  // 1. 4-sided SpinnerRecipe (`border-2 border-gray border-t-blue` on 60x60 `rounded-full`).
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 80, 80)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *spin = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 60, 60)];
+  spin.wantsLayer = YES;
+  [root addSubview:spin];
+
+  nv::host::BoxBorders spinBb{};
+  spinBb.side_color_mask = 1u << 0u;
+  spinBb.colors[0] = 0xFFFF0000u;  // blue top arc (ABGR)
+  nv::apple::NodeStyle st{};
+  st.visible = true;
+  st.opacity = 1.0f;
+  st.background_rgba = 0xFFFFFFFFu;
+  st.border_radius = 9999.0f;
+  st.border_width = 2.0f;
+  st.border_rgba = 0xFF808080u;
+  st.resolved_borders = nv::host::resolve_box_borders(2.0f, 0xFF808080u, NV_BORDER_STYLE_SOLID, &spinBb, false, false);
+  check(!st.resolved_borders.has_any_flat_clipped_side(), "4-sided SpinnerRecipe stays curved");
+  nv::apple::apply_common_layer_style(spin.layer, st, CGSizeMake(60, 60), false);
+  nv::apple::sync_outline_layer_host(spin.layer);
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  check(nv::apple::capture_view_to_bgra(root, 80, 80, 2.0f, bgra, pw, ph, &err), "capture 2x SpinnerRecipe");
+  // At 2x scale, circle center is (80, 80), outer radius = 60px, inner radius = 56px, mid radius = 58px.
+  int arcHits = 0, arcSamples = 0;
+  for (int deg = -38; deg <= 38; deg += 4) {
+    const double rad = static_cast<double>(deg) * M_PI / 180.0;
+    const uint32_t px = static_cast<uint32_t>(std::lround(80.0 + 58.0 * std::sin(rad)));
+    const uint32_t py = static_cast<uint32_t>(std::lround(80.0 - 58.0 * std::cos(rad)));
+    ++arcSamples;
+    if (is_blue(sample(bgra, pw, px, py))) ++arcHits;
+  }
+  check(arcHits == arcSamples, "SpinnerRecipe: smooth curved top arc has ZERO flat chord gap (-38..+38 deg)");
+  check(is_gray(sample(bgra, pw, 138, 80)), "SpinnerRecipe: right track gray");
+  check(is_gray(sample(bgra, pw, 80, 138)), "SpinnerRecipe: bottom track gray");
+  check(is_gray(sample(bgra, pw, 22, 80)), "SpinnerRecipe: left track gray");
+  check(sample(bgra, pw, 80, 80).r > 240 && sample(bgra, pw, 80, 80).b > 240, "SpinnerRecipe: interior stays white");
+
+  // 2. Transparent-track SpinnerRecipe (`border-2 border-transparent border-t-blue`): still curved!
+  st.border_rgba = 0x00000000u;
+  st.resolved_borders = nv::host::resolve_box_borders(2.0f, 0x00000000u, NV_BORDER_STYLE_SOLID, &spinBb, false, false);
+  check(!st.resolved_borders.has_any_flat_clipped_side(), "transparent-track SpinnerRecipe stays curved");
+  nv::apple::apply_common_layer_style(spin.layer, st, CGSizeMake(60, 60), false);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root, 80, 80, 2.0f, bgra, pw, ph, &err), "capture transparent-track SpinnerRecipe");
+  // Sample at +-30deg along mid radius 58px: (51, 30) and (109, 30)
+  check(is_blue(sample(bgra, pw, 51, 30)) && is_blue(sample(bgra, pw, 109, 30)),
+        "transparent-track SpinnerRecipe: curved top arc painted at +-30deg");
+  check(sample(bgra, pw, 80, 138).r > 240 && sample(bgra, pw, 80, 138).b > 240,
+        "transparent-track SpinnerRecipe: bottom track remains transparent/white");
+}
+
+void test_edge_stripe_with_border_rtl_shapes_and_cleanup() {
+  const auto is_blue = [](const Px &p) { return p.b > 200 && p.r < 60 && p.g < 100; };
+  const auto is_dark_gray = [](const Px &p) { return p.r > 35 && p.r < 110 && std::abs(int(p.r) - int(p.b)) < 25; };
+  const auto is_light_bg = [](const Px &p) { return p.r > 225 && p.g > 225 && p.b > 225; };
+
+  // 1. `border border-border stripe-s-4 stripe-primary` on r=12 rounded card (LTR & RTL).
+  NSView *root = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)];
+  root.wantsLayer = YES;
+  root.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NvAppleContainerView *card = [[NvAppleContainerView alloc] initWithFrame:NSMakeRect(10, 10, 100, 60)];
+  card.wantsLayer = YES;
+  [root addSubview:card];
+
+  const auto startStripeBytes = make_stripe_only_borders_bytes(NV_EDGE_STRIPE_SIDE_START, 4.0f, 0xFFFF4000u);
+  const auto decodedStripe = nv::host::decode_box_borders(startStripeBytes);
+  check(decodedStripe.has_value() && decodedStripe->has_stripe, "decoded 2-word EdgeStripe resource");
+
+  nv::apple::NodeStyle st{};
+  st.visible = true;
+  st.opacity = 1.0f;
+  st.background_rgba = 0xFFF5F5F5u;
+  st.border_radius = 12.0f;
+  st.border_width = 1.0f;
+  st.border_rgba = 0xFF404040u;
+  st.resolved_borders = nv::host::resolve_box_borders(1.0f, 0xFF404040u, NV_BORDER_STYLE_SOLID, &*decodedStripe, false);
+  check(st.resolved_borders.has_visible_stripe() && st.resolved_borders.stripe.side == 3u, "LTR stripe-s resolves to Left");
+  nv::apple::apply_common_layer_style(card.layer, st, CGSizeMake(100, 60), false);
+  nv::apple::sync_outline_layer_host(card.layer);
+
+  std::vector<uint8_t> bgra;
+  uint32_t pw = 0, ph = 0;
+  std::string err;
+  check(nv::apple::capture_view_to_bgra(root, 120, 80, 2.0f, bgra, pw, ph, &err), "capture LTR border + stripe-s-4");
+  // At 2x scale: card rect is (20..220, 20..140); 1pt border is x=20..21; 4pt stripe is x=22..29.
+  check(is_dark_gray(sample(bgra, pw, 20, 80)), "LTR border+stripe: 1px outer left border stays intact");
+  check(is_blue(sample(bgra, pw, 25, 80)), "LTR border+stripe: flush 4px padding-box stripe painted");
+  check(is_light_bg(sample(bgra, pw, 36, 80)), "LTR border+stripe: interior right of stripe stays background");
+  // Inner rounded corner (r=11pt = 22px, center=(44,44); outer border band is r in [22, 24]):
+  // Pixel (28, 32) center=(28.5, 32.5), dist=19.3 < 22 -> inside padding box & x in [22,30] -> BLUE!
+  check(is_blue(sample(bgra, pw, 28, 32)), "LTR border+stripe: stripe tucks cleanly inside inner rounded corner");
+  // Pixel (27, 27) center=(27.5, 27.5), dist=23.33 in [22,24] -> strictly on outer 1px border -> dark gray, NOT blue!
+  check(is_dark_gray(sample(bgra, pw, 27, 27)) && !is_blue(sample(bgra, pw, 27, 27)),
+        "LTR border+stripe: zero corner bleed into outer 1px border");
+  // Pixel (26, 26) center=(26.5, 26.5), dist=24.75 > 24 -> outside outer border -> white!
+  check(sample(bgra, pw, 26, 26).r > 235 && sample(bgra, pw, 26, 26).b > 235,
+        "LTR border+stripe: zero bleed outside outer rounded corner");
+  // Pixel (36, 26) -> box=(8,3), past x=5 -> NOT blue (zero corner horn!).
+  check(!is_blue(sample(bgra, pw, 36, 26)), "LTR border+stripe: zero corner horn past stripe width");
+
+  // RTL (`is_rtl = true`): `stripe-s-4` flips cleanly to Right side with right 1px border intact!
+  st.is_rtl = true;
+  st.resolved_borders = nv::host::resolve_box_borders(1.0f, 0xFF404040u, NV_BORDER_STYLE_SOLID, &*decodedStripe, true);
+  check(st.resolved_borders.stripe.side == 1u, "RTL stripe-s resolves to Right");
+  nv::apple::apply_common_layer_style(card.layer, st, CGSizeMake(100, 60), false);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root, 120, 80, 2.0f, bgra, pw, ph, &err), "capture RTL border + stripe-s-4");
+  check(is_dark_gray(sample(bgra, pw, 219, 80)), "RTL border+stripe: 1px outer right border stays intact");
+  check(is_blue(sample(bgra, pw, 214, 80)), "RTL border+stripe: flush 4px stripe painted on right edge");
+  check(is_light_bg(sample(bgra, pw, 25, 80)), "RTL border+stripe: left side has no stripe");
+
+  // Logical `stripe-e-4` in RTL resolves to Left.
+  const auto endStripeBytes = make_stripe_only_borders_bytes(NV_EDGE_STRIPE_SIDE_END, 4.0f, 0xFFFF4000u);
+  const auto decEnd = nv::host::decode_box_borders(endStripeBytes);
+  check(decEnd.has_value() && nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*decEnd, false).stripe.side == 1u,
+        "LTR stripe-e resolves to Right");
+  check(decEnd.has_value() && nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*decEnd, true).stripe.side == 3u,
+        "RTL stripe-e resolves to Left");
+
+  // Dynamic clear (`stripe-none`) + recycle: zero leaked sublayers.
+  st.border_width = 0.0f;
+  st.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, nullptr, false);
+  nv::apple::apply_common_layer_style(card.layer, st, CGSizeMake(100, 60), false);
+  check(card.layer.sublayers.count == 0u, "clearing stripe-none removes customBordersLayer with zero leaks");
+  [card removeFromSuperview];
+  nv::apple::remove_layer_style(card.layer);
+  check(nv::apple::prepare_view_for_recycle(nv::apple::NodeKind::Container, card), "card recycles cleanly after stripe");
+
+  // 2. BoxShape::Inset + border-2 + stripe-l-4 AND BoxShape::Inset + flat-clipped top border.
+  NSView *root2 = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(0, 0, 120, 100)];
+  root2.wantsLayer = YES;
+  root2.layer.backgroundColor = [NSColor whiteColor].CGColor;
+  NSView *insetView = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 100, 80)];
+  insetView.wantsLayer = YES;
+  [root2 addSubview:insetView];
+
+  const auto insetShape = make_inset_shape(10.0f, 12.0f);
+  nv::apple::NodeStyle is{};
+  is.visible = true;
+  is.opacity = 1.0f;
+  is.background_rgba = 0xFFF5F5F5u;
+  is.border_shape_bytes = insetShape;
+  is.border_width = 2.0f;
+  is.border_rgba = 0xFF404040u;
+  is.resolved_borders = nv::host::resolve_box_borders(2.0f, 0xFF404040u, NV_BORDER_STYLE_SOLID, &*decodedStripe, false);
+  nv::apple::apply_common_layer_style(insetView.layer, is, CGSizeMake(100, 80), false);
+  nv::apple::sync_outline_layer_host(insetView.layer);
+
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root2, 120, 100, 1.0f, bgra, pw, ph, &err), "capture BoxShape::Inset + stripe");
+  // Box at (10,10), inset by 10 -> shape left at root x=20, 2px border at x=20..21, 4px stripe at x=22..25.
+  check(sample(bgra, pw, 14, 50).r > 240, "BoxShape::Inset: outside inset margin stays white");
+  check(is_dark_gray(sample(bgra, pw, 20, 50)), "BoxShape::Inset: 2px inset border visible");
+  check(is_blue(sample(bgra, pw, 23, 50)), "BoxShape::Inset: stripe anchored flush inside inset border");
+
+  // BoxShape::Inset + flat-clipped top border: anchored to inset shape's outerBounds (y=10..14 -> root y=20..24).
+  nv::host::BoxBorders insetTopBb{};
+  insetTopBb.side_width_mask = 1u << 0u;
+  insetTopBb.side_color_mask = 1u << 0u;
+  insetTopBb.widths[0] = 4.0f;
+  insetTopBb.colors[0] = 0xFF0000FFu;  // red
+  is.border_width = 0.0f;
+  is.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &insetTopBb, false, false);
+  nv::apple::apply_common_layer_style(insetView.layer, is, CGSizeMake(100, 80), false);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root2, 120, 100, 1.0f, bgra, pw, ph, &err), "capture BoxShape::Inset flat-clipped top");
+  const Px insetTopPx = sample(bgra, pw, 60, 22);
+  check(insetTopPx.r > 200 && insetTopPx.g < 50 && insetTopPx.b < 50,
+        "BoxShape::Inset flat-clipped top border anchored to shape outerBounds");
+
+  // 3. Nodes.mm plumbing: `VisualStyle::border_corner_join` -> `NodeView::style.resolved_borders.follow_curve`.
+  {
+    const uint32_t leftOnlyWords[9] = {
+        (1u << (NV_BOX_BORDERS_SIDE_WIDTH_SHIFT + 3u)) | (1u << (NV_BOX_BORDERS_SIDE_COLOR_SHIFT + 3u)),
+        0u, 0u, 0u, std::bit_cast<uint32_t>(4.0f),
+        0u, 0u, 0u, 0xFF0000FFu,
+    };
+    NSData *leftData = [NSData dataWithBytes:leftOnlyWords length:sizeof(leftOnlyWords)];
+    NSData *_Nullable (^fetch)(uint32_t, uint64_t) = ^NSData *(uint32_t res_id, uint64_t kind) {
+      return (res_id == 7u && kind == nv::host::kBoxBordersKind.value) ? leftData : nil;
+    };
+    nv::host::NodeData nd{};
+    nd.id = 1u;
+    nd.visual.box_borders = 7u;
+    nd.visual.border_corner_join = NV_BORDER_CORNER_JOIN_FLAT_CLIP;
+    auto nvFlat = nv::apple::node_view(nd);
+    nv::apple::resolve_node_style_resources(nvFlat, fetch);
+    check(!nvFlat.style.resolved_borders.follow_curve && nvFlat.style.resolved_borders.is_flat_clipped_side(3u),
+          "Nodes.mm plumbs BorderCornerJoin::FlatClip into resolved_borders");
+
+    nd.visual.border_corner_join = NV_BORDER_CORNER_JOIN_FOLLOW_CURVE;
+    auto nvFollow = nv::apple::node_view(nd);
+    nv::apple::resolve_node_style_resources(nvFollow, fetch);
+    check(nvFollow.style.resolved_borders.follow_curve && !nvFollow.style.resolved_borders.is_flat_clipped_side(3u),
+          "Nodes.mm plumbs BorderCornerJoin::FollowCurve into resolved_borders");
+  }
+
+  // 4. Standalone unflipped CALayer CGContext render: top EdgeStripe paints at TOP (no Y-inversion).
+  {
+    CALayer *unflipped = [CALayer layer];
+    unflipped.bounds = CGRectMake(0, 0, 80, 80);
+    const auto topStripe = make_stripe_only_borders_bytes(NV_EDGE_STRIPE_SIDE_TOP, 6.0f, 0xFFFF4000u);
+    const auto decTop = nv::host::decode_box_borders(topStripe);
+    nv::apple::NodeStyle us{};
+    us.visible = true;
+    us.opacity = 1.0f;
+    us.background_rgba = 0xFFE6E6E6u;
+    us.border_radius = 12.0f;
+    us.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &*decTop, false);
+    nv::apple::apply_common_layer_style(unflipped, us, CGSizeMake(80, 80), false);
+    std::vector<uint8_t> rgba(80 * 80 * 4, 255u);
+    CGColorSpaceRef csSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(rgba.data(), 80, 80, 8, 80 * 4, csSpace, kCGImageAlphaPremultipliedLast);
+    [unflipped renderInContext:ctx];
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(csSpace);
+    const size_t topOff = (2u * 80u + 40u) * 4u;
+    const size_t botOff = (77u * 80u + 40u) * 4u;
+    check(rgba[topOff + 2] > 200 && rgba[topOff] < 60, "unflipped CALayer: top EdgeStripe renders at top");
+    check(rgba[botOff] > 200 && rgba[botOff + 1] > 200 && rgba[botOff + 2] > 200,
+          "unflipped CALayer: bottom stays background");
+  }
+
+  // 5. BoxShape::Circle + SpinnerRecipe + CornerShape::Bevel FollowCurve + Continuous squircle + Path.
+  const auto circShape = make_circle_shape();
+  nv::host::BoxBorders topRedBb{};
+  topRedBb.side_color_mask = 1u << 0u;
+  topRedBb.colors[0] = 0xFF0000FFu;  // red
+  nv::apple::NodeStyle cs{};
+  cs.visible = true;
+  cs.opacity = 1.0f;
+  cs.background_rgba = 0xFFFFFFFFu;
+  cs.border_shape_bytes = circShape;
+  cs.border_width = 4.0f;
+  cs.border_rgba = 0xFF808080u;
+  cs.resolved_borders = nv::host::resolve_box_borders(4.0f, 0xFF808080u, NV_BORDER_STYLE_SOLID, &topRedBb, false);
+  NSView *circView = [[NvFlippedTestView alloc] initWithFrame:NSMakeRect(10, 10, 60, 60)];
+  circView.wantsLayer = YES;
+  [root2 addSubview:circView];
+  nv::apple::apply_common_layer_style(circView.layer, cs, CGSizeMake(60, 60), false);
+  nv::apple::sync_outline_layer_host(circView.layer);
+  bgra.clear();
+  check(nv::apple::capture_view_to_bgra(root2, 120, 100, 1.0f, bgra, pw, ph, &err), "capture BoxShape::Circle spinner");
+  // Center (40,40), outer r=30, inner r=26, mid r=28; at -30deg: (40-14, 40-24) = (26, 16) -> RED!
+  const Px circArc = sample(bgra, pw, 26, 16);
+  check(circArc.r > 180 && circArc.g < 80 && circArc.b < 80, "BoxShape::Circle spinner paints curved red top arc");
+
+  // CornerShape::Bevel + BoxShape::Path + Continuous squircle smoke-pixel checks.
+  const auto bevelShape = make_bevel_rect_shape(16.0f);
+  nv::host::BoxBorders bevelLeft{};
+  bevelLeft.side_width_mask = 1u << 3u;
+  bevelLeft.side_color_mask = 1u << 3u;
+  bevelLeft.widths[3] = 4.0f;
+  bevelLeft.colors[3] = 0xFF0000FFu;
+  cs.border_shape_bytes = bevelShape;
+  cs.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &bevelLeft, false, true);
+  nv::apple::apply_common_layer_style(circView.layer, cs, CGSizeMake(60, 60), false);
+  cs.border_shape_bytes = {};
+  cs.border_radius = 16.0f;
+  cs.corner_curve = NV_CORNER_CURVE_CONTINUOUS;
+  cs.resolved_borders = nv::host::resolve_box_borders(1.0f, 0xFF404040u, NV_BORDER_STYLE_SOLID, &*decodedStripe, false);
+  nv::apple::apply_common_layer_style(circView.layer, cs, CGSizeMake(60, 60), false);
+  const auto starPath = make_star_path_shape(true);
+  cs.border_shape_bytes = starPath;
+  cs.resolved_borders = nv::host::resolve_box_borders(0.0f, 0u, NV_BORDER_STYLE_SOLID, &bevelLeft, false, true);
+  nv::apple::apply_common_layer_style(circView.layer, cs, CGSizeMake(60, 60), false);
+}
+
 }  // namespace
 
 int main() {
@@ -783,6 +1199,9 @@ int main() {
     test_svg_clip_path_nonzero_vs_evenodd_pixels_and_hit_test();
     test_paint_as_sibling_first_frame_mask_orientation_and_per_side_border_clip();
     test_new_size_redraws_every_edge();
+    test_flat_clip_vs_follow_curve_rounded_borders();
+    test_spinner_recipe_curved_arc_and_transparent_track();
+    test_edge_stripe_with_border_rtl_shapes_and_cleanup();
   }
   if (g_failures == 0) {
     std::printf("nv_apple_borders_pixel_test: all checks passed\n");
