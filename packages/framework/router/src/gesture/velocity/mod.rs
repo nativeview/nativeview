@@ -1,427 +1,274 @@
 //! Directional velocity in logical pixels per second.
 //!
-//! Hardware digitizers sample at a steady sensor cadence while hosts drain
-//! bursts per frame or quantize timestamps to coarse ticks. We reconstruct the
-//! causally consistent digitizer period from timestamp/count bounds whenever a
-//! genuine burst or scale-invariant isolated display-frame beat is present
-//! (rejecting pauses, dropped frames, and refresh-rate drops with C1 confidence
-//! tapering), then evaluate release velocity with smooth Gaussian recency-weighted
-//! linear least squares (LSQ1). Every pairwise secant slope carries strictly
-//! non-negative weight, guaranteeing zero overshoot, zero negative velocities on
-//! monotonic forward drags, and exact linear-homogeneity, odd symmetry, and
-//! translation invariance with zero hardcoded spatial or velocity thresholds.
+//! Raw pointer samples are retained losslessly in a zero-allocation stack ring
+//! buffer across the tracking window. At evaluation time, bursts separated by
+//! `< B_CUT_US` are clustered with C1 confidence tapering, isolated display-frame
+//! quantization beats are detected scale-invariantly, aging leading samples are
+//! peeled convexly across `80..100 ms` for zero-cliff window eviction, and
+//! release velocity is evaluated by O(N) Gaussian recency-weighted linear least
+//! squares (LSQ1) with strict monotonicity and exact algebraic invariance.
 
 mod causal;
+mod lsq;
 
 use causal::{
-    Bucket, CAPACITY, FRAME_BEAT_MAX_US, FrameBeat, MAX_PTS, MAX_WORK, MIN_US, Mark, Pt,
-    RECENT_US, WINDOW_US, clamp_velocity, fit_causal_period, held_lift, smooth_drop, solve_lsq1,
-    speed_between,
+    B_CUT_US, Bucket, MAX_BUCKETS, cluster_samples, eval_causal_work, fit_causal_period,
+    frame_beat,
+};
+use lsq::{
+    EVICT_US, MIN_US, Mark, RAW_CAP, RECENT_US, WINDOW_US, clamp_velocity, eval_raw_samples,
+    held_lift, smooth_drop, speed_between, win_w,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct RawSample {
+    pos: f32,
+    rel_us: u32,
+}
+
+impl RawSample {
+    const ZERO: Self = Self { pos: 0.0, rel_us: 0 };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct DragVelocity {
-    origin: Mark,
-    origin_tail: Mark,
-    origin_n: u64,
-    origin_in_window: bool,
-    prev_evicted_us: u64,
-    prev_evicted_pos: f32,
-    prev_was_evicted: bool,
-    buckets: [Bucket; CAPACITY],
+    base_us: u64,
+    samples: [RawSample; RAW_CAP],
     head: usize,
     len: usize,
-    total_samples: u64,
+    first_idx: u64,
+    origin_in_window: bool,
+    origin_pos: f32,
+    prev_evicted_us: u64,
+    prev_evicted_pos: f32,
     last_us: u64,
     pub(super) latest: f32,
     pub(super) speed: f32,
 }
 
+impl Default for DragVelocity {
+    fn default() -> Self {
+        Self::new(0.0, 0)
+    }
+}
+
 impl DragVelocity {
     pub(super) const fn new(position: f32, us: u64) -> Self {
-        let origin = Mark { pos: position, us };
+        let mut samples = [RawSample::ZERO; RAW_CAP];
+        samples[0] = RawSample { pos: position, rel_us: 0 };
         Self {
-            origin, origin_tail: origin, origin_n: 1,
-            origin_in_window: true, prev_evicted_us: us, prev_evicted_pos: position,
-            prev_was_evicted: false, buckets: [Bucket::ZERO; CAPACITY], head: 0, len: 0,
-            total_samples: 0, last_us: us, latest: position, speed: 0.0,
+            base_us: us,
+            samples,
+            head: 0,
+            len: 1,
+            first_idx: 0,
+            origin_in_window: true,
+            origin_pos: position,
+            prev_evicted_us: us,
+            prev_evicted_pos: position,
+            last_us: us,
+            latest: position,
+            speed: 0.0,
         }
     }
 
-    /// C1 weight (`1.0` at `dt = 0`, `0.0` at `dt >= 20 us`) indicating that
-    /// `origin` accumulated a simultaneous start-stamped tick while still in-window,
-    /// smoothly tapered to `0.0` before window eviction (`85..100 ms`).
-    fn origin_same_ts_weight(&self) -> f64 {
-        if self.origin_in_window && self.origin_n >= 2 {
-            let dt = self.origin_tail.us.saturating_sub(self.origin.us) as f64;
-            let age = if self.len > 0 {
-                self.bucket(self.len - 1).last_us.saturating_sub(self.origin.us) as f64
+    fn sample_at(&self, i: usize) -> RawSample {
+        self.samples[(self.head + i) % RAW_CAP]
+    }
+
+    fn sample_us(&self, i: usize) -> u64 {
+        self.base_us.saturating_add(u64::from(self.sample_at(i).rel_us))
+    }
+
+    fn flatten(&self, out: &mut [Mark; RAW_CAP]) -> usize {
+        for (i, slot) in out[..self.len].iter_mut().enumerate() {
+            let s = self.sample_at(i);
+            *slot = Mark { pos: s.pos, us: self.base_us.saturating_add(u64::from(s.rel_us)) };
+        }
+        self.len
+    }
+
+    fn eval_motion_slice(
+        motion: &[Mark],
+        start_idx: u64,
+        prev: Mark,
+        raw_fn: &mut impl FnMut() -> f64,
+    ) -> f64 {
+        let mut buckets = [Bucket::ZERO; MAX_BUCKETS];
+        let cl = cluster_samples(motion, start_idx, &mut buckets);
+        let m = cl.len;
+        if m == 0 { return raw_fn(); }
+        if m == 1 {
+            let b0 = buckets[0];
+            let w_burst = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
+            if w_burst <= 0.0 { return raw_fn(); }
+            let v_single = speed_between(prev.pos, prev.us, b0.first_pos, b0.first_us);
+            return if w_burst >= 1.0 { v_single } else { (1.0 - w_burst) * raw_fn() + w_burst * v_single };
+        }
+
+        let work = &buckets[..m];
+        if !cl.has_burst {
+            let Some(beat) = frame_beat(work, prev) else { return raw_fn(); };
+            let Some((period, lp_conf)) = fit_causal_period(work, prev.us, false, false, Some(beat)) else {
+                return raw_fn();
+            };
+            let conf = lp_conf.min(beat.confidence);
+            let v_c = eval_causal_work(work, period);
+            return if conf >= 1.0 { v_c } else { (1.0 - conf) * raw_fn() + conf * v_c };
+        }
+
+        let cluster_conf = cl.confidence();
+        if cluster_conf <= 0.0 { return raw_fn(); }
+
+        let n0 = work[0].count();
+        let n_last = work[m - 1].count();
+        let max_int = if m >= 3 { work[1..(m - 1)].iter().map(|b| b.count()).max().unwrap_or(0) } else { 0 };
+        let drop0 = m >= 3 && n0 < max_int;
+        let m_eff = m - usize::from(drop0);
+        let start_k = usize::from(drop0);
+        let max_active_prev_n = work[start_k..(m - 1)].iter().map(|b| b.count()).max().unwrap_or(0);
+        let max_b_span = work[start_k..].iter().map(|b| b.last_us.saturating_sub(b.first_us)).max().unwrap_or(0);
+        let same_ts_w = smooth_drop(max_b_span as f64, 0.0, 25.0);
+        let pref_s0 = if m_eff >= 3 && n_last < max_active_prev_n { same_ts_w } else { 0.0 };
+
+        let (v_end, c_end) = fit_causal_period(work, prev.us, false, true, None)
+            .map_or((0.0, 0.0), |(p, c)| (eval_causal_work(work, p), c * cluster_conf));
+
+        if c_end >= 1.0 && pref_s0 <= 0.0 { return v_end; }
+
+        let (v_s0, c_s0) = if same_ts_w > 0.0 && m >= 3 {
+            fit_causal_period(work, prev.us, true, true, None)
+                .map_or((0.0, 0.0), |(p, c)| (eval_causal_work(work, p), c * same_ts_w * cluster_conf))
+        } else { (0.0, 0.0) };
+
+        let rem = (1.0 - c_end) * (1.0 - c_s0);
+        let vr = if rem > 0.0 { raw_fn() } else { 0.0 };
+        let w_end = c_end * (1.0 - c_s0 * pref_s0);
+        let w_s0 = c_s0 * (1.0 - c_end * (1.0 - pref_s0));
+        w_end * v_end + w_s0 * v_s0 + rem * vr
+    }
+
+    fn estimate_speed(&self) -> f64 {
+        let mut flat = [Mark::default(); RAW_CAP];
+        let n = self.flatten(&mut flat);
+        if n < 2 {
+            return if n == 1 && !self.origin_in_window {
+                speed_between(self.prev_evicted_pos, self.prev_evicted_us, flat[0].pos, flat[0].us)
             } else { 0.0 };
-            smooth_drop(dt, 0.0, 20.0) * smooth_drop(age, 85_000.0, WINDOW_US as f64)
+        }
+        let all = &flat[..n];
+        let (motion, m_idx0, prev0) = if self.origin_in_window {
+            (&all[1..], self.first_idx.saturating_add(1), all[0])
         } else {
-            0.0
-        }
-    }
+            (all, self.first_idx, Mark { pos: self.prev_evicted_pos, us: self.prev_evicted_us })
+        };
+        if motion.is_empty() { return 0.0; }
 
-    fn bucket(&self, i: usize) -> Bucket { self.buckets[(self.head + i) % CAPACITY] }
+        let mut raw_cache: Option<f64> = None;
+        let origin_in_win = self.origin_in_window;
+        let mut raw_fn = || -> f64 { *raw_cache.get_or_insert_with(|| eval_raw_samples(all, origin_in_win)) };
 
-    fn newest_first_us(&self) -> u64 {
-        if self.len == 0 { self.origin.us } else { self.bucket(self.len - 1).first_us }
-    }
-
-    /// Detects an isolated 1x/2x display-frame quantization beat (Windows
-    /// 15.625 ms / integer-ms ticks + 60 Hz, sub-display-rate sensors, or an
-    /// early final lift flush) using immediate-neighbor degree-0 displacement
-    /// consistency and C1 leading-gap weighting.
-    fn frame_beat(&self) -> Option<FrameBeat> {
-        let m = self.len;
-        if m < 4 { return None; }
-        let n_gaps = m - 1;
-        let (mut gaps, mut dps) = ([0u64; CAPACITY], [0.0f64; CAPACITY]);
-        let (mut min_g, mut max_gap) = (u64::MAX, 0u64);
-        for k in 0..n_gaps {
-            let (prev, curr) = (self.bucket(k), self.bucket(k + 1));
-            let g = curr.first_us.saturating_sub(prev.first_us);
-            gaps[k] = g;
-            dps[k] = (f64::from(curr.last_pos) - f64::from(prev.last_pos)).abs();
-            max_gap = max_gap.max(g);
-            if k + 1 < n_gaps { min_g = min_g.min(g); }
-        }
-        if min_g == 0 || min_g == u64::MAX || max_gap > FRAME_BEAT_MAX_US { return None; }
-
-        // Smooth C1-weighted mean of 1x gaps normalizes integer-ms ticks (15/16 ms) without cliffs.
-        let (mut sum_1x, mut w_1x) = (0.0f64, 0.0f64);
-        for &g in &gaps[..(n_gaps - 1)] {
-            let w = smooth_drop(g as f64 / (min_g as f64), 1.15, 1.35);
-            sum_1x += w * (g as f64);
-            w_1x += w;
-        }
-        let w_last = smooth_drop((gaps[n_gaps - 1] as f64 / (min_g as f64) - 1.0).abs(), 0.05, 0.15);
-        sum_1x += w_last * (gaps[n_gaps - 1] as f64);
-        w_1x += w_last;
-        let f = if w_1x > 0.0 { sum_1x / w_1x } else { min_g as f64 };
-
-        let (mut one_x, mut skips) = ([false; CAPACITY], [0usize; CAPACITY]);
-        let (mut n_one_x, mut skip_count, mut prev_skip, mut conf) = (0usize, 0usize, false, 1.0f64);
-        for k in 0..(n_gaps - 1) {
-            let r = gaps[k] as f64 / f;
-            if r <= 1.15 {
-                prev_skip = false;
-                one_x[k] = true;
-                n_one_x += 1;
-                conf = conf.min(smooth_drop((r - 1.0).abs(), 0.05, 0.15));
-            } else if (1.915..=2.17).contains(&r) {
-                if prev_skip { return None; }
-                skips[skip_count] = k;
-                skip_count += 1;
-                prev_skip = true;
-                conf = conf
-                    .min(smooth_drop((2.0 - r).max(0.0), 0.05, 0.085))
-                    .min(smooth_drop((r - 2.0).max(0.0), 0.10, 0.17));
-            } else { return None; }
+        // Single-cluster fast path (tight 1-frame burst or continuous high-Hz stream).
+        let has_split = motion.windows(2).any(|w| w[1].us.saturating_sub(w[0].us) >= B_CUT_US);
+        if !has_split {
+            return Self::eval_motion_slice(motion, m_idx0, prev0, &mut raw_fn);
         }
 
-        let last_k = n_gaps - 1;
-        let last_r = gaps[last_k] as f64 / f;
-        let mut early_last = false;
-        if last_r < 0.85 {
-            early_last = true;
-            conf = conf.min(smooth_drop(last_r, 0.75, 0.85));
-        } else if last_r <= 1.15 {
-            one_x[last_k] = true;
-            n_one_x += 1;
-            conf = conf.min(smooth_drop((last_r - 1.0).abs(), 0.05, 0.15));
-        } else if (1.915..=2.17).contains(&last_r) {
-            if prev_skip { return None; }
-            skips[skip_count] = last_k;
-            skip_count += 1;
-            conf = conf
-                .min(smooth_drop((2.0 - last_r).max(0.0), 0.05, 0.085))
-                .min(smooth_drop((last_r - 2.0).max(0.0), 0.10, 0.17));
-        } else { return None; }
-
-        if (skip_count == 0 && !early_last) || n_one_x == 0 || conf <= 0.0 { return None; }
-
-        // Compare each 2x skip / early flush strictly against its immediate 1x neighbors
-        // so a dropped frame right after a speed drop cannot match an older faster step.
-        let adj_dp_conf = |idx: usize| -> f64 {
-            let dp = dps[idx];
-            if dp <= 0.0 { return 0.0; }
-            let (mut best, mut found) = (1.0f64, false);
-            if idx > 0 && one_x[idx - 1] && dps[idx - 1] > 0.0 {
-                let r = (dp / dps[idx - 1]).max(dps[idx - 1] / dp);
-                best = best.min(smooth_drop(r, 1.15, 1.45));
-                found = true;
+        // Exact C1 telescoping peeling over aging leading motion samples (`win_w < 1.0`).
+        let k = motion.len();
+        let t_last = motion[k - 1].us;
+        let mut peel_end = 0usize;
+        while peel_end + 2 <= k && win_w(t_last.saturating_sub(motion[peel_end].us) as f64) < 1.0 {
+            peel_end += 1;
+        }
+        let v_ef = if peel_end == 0 {
+            Self::eval_motion_slice(motion, m_idx0, prev0, &mut raw_fn)
+        } else {
+            let (mut acc, mut prev_w) = (0.0f64, 0.0f64);
+            for j in 0..peel_end {
+                let wj = win_w(t_last.saturating_sub(motion[j].us) as f64);
+                let dw = wj - prev_w;
+                if dw > 0.0 {
+                    let prev = if j == 0 { prev0 } else { motion[j - 1] };
+                    acc += dw * Self::eval_motion_slice(&motion[j..], m_idx0.saturating_add(j as u64), prev, &mut raw_fn);
+                    prev_w = wj;
+                }
             }
-            if idx + 1 < n_gaps && one_x[idx + 1] && dps[idx + 1] > 0.0 {
-                let r = (dp / dps[idx + 1]).max(dps[idx + 1] / dp);
-                best = best.min(smooth_drop(r, 1.15, 1.45));
-                found = true;
+            let rem_w = 1.0 - prev_w;
+            if rem_w > 0.0 {
+                acc += rem_w * Self::eval_motion_slice(
+                    &motion[peel_end..],
+                    m_idx0.saturating_add(peel_end as u64),
+                    motion[peel_end - 1],
+                    &mut raw_fn,
+                );
             }
-            if found { best } else { 0.0 }
+            acc
         };
 
-        for &si in &skips[..skip_count] { conf = conf.min(adj_dp_conf(si)); }
-        if early_last { conf = conf.min(adj_dp_conf(last_k)); }
-        conf = conf.min(smooth_drop(max_gap as f64, 34_000.0, FRAME_BEAT_MAX_US as f64));
-        if conf <= 0.0 { return None; }
-
-        // Smooth C1 leading-gap weights (`prev_evicted_us -> b0.first_us`) bounded by FRAME_BEAT_MAX_US.
-        let full_gaps = n_gaps - usize::from(early_last);
-        let first_skip = if skip_count > 0 { skips[0] } else { 0 };
-        let last_skip = if skip_count > 0 { skips[skip_count - 1] } else { 0 };
-        let (mut lead_1x_w, mut lead_2x_w) = (0.0f64, 0.0f64);
-        if self.prev_was_evicted || self.origin_n == 1 {
-            let b0 = self.bucket(0);
-            let lg = b0.first_us.saturating_sub(self.prev_evicted_us);
-            let ldp = (f64::from(b0.last_pos) - f64::from(self.prev_evicted_pos)).abs();
-            let lr = lg as f64 / f;
-            let first_1x_dp = (0..n_gaps).find(|&k| one_x[k] && dps[k] > 0.0).map_or(0.0, |k| dps[k]);
-            if first_1x_dp > 0.0 && ldp > 0.0 {
-                let dp_w = smooth_drop((ldp / first_1x_dp).max(first_1x_dp / ldp), 1.15, 1.35);
-                let lg_w = smooth_drop(lg as f64, 34_000.0, FRAME_BEAT_MAX_US as f64);
-                lead_1x_w = dp_w * lg_w * smooth_drop((lr - 1.0).abs(), 0.05, 0.15);
-                if skip_count > 0 && skips[0] > 0 {
-                    lead_2x_w = dp_w * lg_w * smooth_drop((lr - 2.0).abs(), 0.05, 0.15);
-                }
-            }
-        }
-
-        Some(FrameBeat {
-            frame_us: f, skip_count, first_skip, last_skip, full_gaps, lead_1x_w, lead_2x_w,
-            confidence: conf,
-        })
-    }
-
-    fn fill_buckets(&self, start_stamped: bool, include_origin: bool, out: &mut [Bucket; MAX_WORK]) -> usize {
-        let mut n = 0;
-        if include_origin && self.origin_in_window && self.origin_n >= 2 {
-            out[n] = if start_stamped {
-                Bucket {
-                    first_pos: self.origin.pos, last_pos: self.origin_tail.pos,
-                    first_us: self.origin.us, last_us: self.origin_tail.us,
-                    first_idx: 0, last_idx: self.origin_n.saturating_sub(1),
-                }
-            } else {
-                Bucket::single(self.origin_tail.pos, self.origin_tail.us, self.origin_n.saturating_sub(1))
-            };
-            n += 1;
-        }
-        for i in 0..self.len { out[n] = self.bucket(i); n += 1; }
-        n
-    }
-
-    fn eval_causal_work(work: &[Bucket], period: f64) -> f64 {
-        let (mut pts, mut n_pts) = ([Pt::default(); MAX_PTS], 0usize);
-        let base_idx = work[0].first_idx;
-        for b in work {
-            let d0 = b.first_idx.saturating_sub(base_idx) as f64;
-            pts[n_pts] = Pt { pos: b.first_pos, t: d0 * period, idx: d0, weight: 1.0, full: true };
-            n_pts += 1;
-            if b.last_idx > b.first_idx {
-                let d1 = b.last_idx.saturating_sub(base_idx) as f64;
-                pts[n_pts] = Pt { pos: b.last_pos, t: d1 * period, idx: d1, weight: 1.0, full: true };
-                n_pts += 1;
-            }
-        }
-        solve_lsq1(&pts[..n_pts], false)
-    }
-
-    fn eval_raw(&self) -> f64 {
-        let (mut pts, mut n_pts) = ([Pt::default(); MAX_PTS], 0usize);
-        let base_us = if self.origin_in_window { self.origin.us } else { self.bucket(0).first_us };
-        let base_idx = if self.origin_in_window { 0 } else { self.bucket(0).first_idx };
+        // Start-stamped origin burst (`origin_w > 0`) when motion itself contains a burst.
         if self.origin_in_window {
-            pts[n_pts] = Pt { pos: self.origin.pos, t: 0.0, idx: 0.0, weight: 1.0, full: true };
-            n_pts += 1;
-            if self.origin_n >= 2 {
-                let o_span = self.origin_tail.us.saturating_sub(self.origin.us);
-                if o_span > 500 {
-                    let pw = 1.0 - smooth_drop(o_span as f64, 500.0, MIN_US as f64);
-                    if pw > 0.0 {
-                        pts[n_pts] = Pt {
-                            pos: self.origin_tail.pos,
-                            t: o_span as f64,
-                            idx: self.origin_n.saturating_sub(1) as f64,
-                            weight: pw,
-                            full: false,
-                        };
-                        n_pts += 1;
+            let origin_w = smooth_drop(all[1].us.saturating_sub(all[0].us) as f64, 0.0, 25.0)
+                * win_w(t_last.saturating_sub(all[0].us) as f64);
+            if origin_w > 0.0 {
+                let mut m_buf = [Bucket::ZERO; MAX_BUCKETS];
+                if cluster_samples(motion, m_idx0, &mut m_buf).has_burst {
+                    let mut s_buf = [Bucket::ZERO; MAX_BUCKETS];
+                    let cl1 = cluster_samples(all, self.first_idx, &mut s_buf);
+                    if cl1.len >= 2 {
+                        let work1 = &s_buf[..cl1.len];
+                        let max_bs1 = work1.iter().map(|b| b.last_us.saturating_sub(b.first_us)).max().unwrap_or(0);
+                        let sw1 = smooth_drop(max_bs1 as f64, 0.0, 25.0) * cl1.confidence();
+                        if sw1 > 0.0 {
+                            let mut s1 = fit_causal_period(work1, all[0].us, true, true, None)
+                                .map(|(p, c)| (eval_causal_work(work1, p), c * sw1));
+                            if s1.is_none() && work1.len() >= 4 {
+                                let w_sub = &work1[1..];
+                                let max_sub = w_sub[..(w_sub.len() - 1)].iter().map(|b| b.count()).max().unwrap_or(0);
+                                if work1[0].count() < max_sub {
+                                    s1 = fit_causal_period(w_sub, work1[0].first_us, true, true, None)
+                                        .map(|(p, c)| (eval_causal_work(w_sub, p), c * sw1));
+                                }
+                            }
+                            if let Some((v_s1, c_s1)) = s1 {
+                                let v_sf = if c_s1 >= 1.0 { v_s1 } else { c_s1 * v_s1 + (1.0 - c_s1) * v_ef };
+                                return (1.0 - origin_w) * v_ef + origin_w * v_sf;
+                            }
+                        }
                     }
                 }
             }
         }
-        for i in 0..self.len {
-            let b = self.bucket(i);
-            let b_span = b.last_us.saturating_sub(b.first_us);
-            if b_span > 500 {
-                let pw = 1.0 - smooth_drop(b_span as f64, 500.0, (MIN_US / 2) as f64);
-                if pw > 0.0 {
-                    pts[n_pts] = Pt {
-                        pos: b.first_pos,
-                        t: b.first_us.saturating_sub(base_us) as f64,
-                        idx: b.first_idx.saturating_sub(base_idx) as f64,
-                        weight: pw,
-                        full: false,
-                    };
-                    n_pts += 1;
-                }
-            }
-            pts[n_pts] = Pt {
-                pos: b.last_pos,
-                t: b.last_us.saturating_sub(base_us) as f64,
-                idx: b.last_idx.saturating_sub(base_idx) as f64,
-                weight: 1.0,
-                full: true,
-            };
-            n_pts += 1;
-        }
-        solve_lsq1(&pts[..n_pts], self.origin_in_window)
-    }
-
-    fn estimate_speed(&self) -> f64 {
-        let m = self.len;
-        if m == 0 { return 0.0; }
-        if m == 1 {
-            let b = self.bucket(0);
-            return speed_between(self.origin.pos, self.origin.us, b.first_pos, b.first_us);
-        }
-
-        let has_burst = (0..m).any(|i| { let b = self.bucket(i); b.last_idx > b.first_idx });
-        let mut work = [Bucket::ZERO; MAX_WORK];
-        if !has_burst {
-            let Some(beat) = self.frame_beat() else { return self.eval_raw(); };
-            let n_work = self.fill_buckets(false, true, &mut work);
-            let Some((period, lp_conf)) = fit_causal_period(
-                &work[..n_work], self.prev_evicted_us, false, false, Some(beat),
-            ) else { return self.eval_raw(); };
-            let v_causal = Self::eval_causal_work(&work[..n_work], period);
-            let conf = lp_conf.min(beat.confidence);
-            return if conf < 1.0 { (1.0 - conf) * self.eval_raw() + conf * v_causal } else { v_causal };
-        }
-
-        // Smooth C1 arbitration between end-stamped and start-stamped coarse-clock models:
-        // start-stamped participates when window buckets are simultaneous (`same_ts_w > 0`)
-        // or continuous sub-MIN_US multi-tick buckets (`cont_w > 0`), never on `intra=30..1000us`
-        // frame bursts (`duty <= 0.30`).
-        let max_b_span = (0..m)
-            .map(|i| { let b = self.bucket(i); b.last_us.saturating_sub(b.first_us) })
-            .max().unwrap_or(0);
-        let same_ts_w = smooth_drop(max_b_span as f64, 0.0, 20.0);
-        let max_duty = (0..(m - 1))
-            .filter_map(|i| {
-                let (b, next) = (self.bucket(i), self.bucket(i + 1));
-                let df = next.first_us.saturating_sub(b.first_us) as f64;
-                (df > 0.0).then(|| b.last_us.saturating_sub(b.first_us) as f64 / df)
-            })
-            .fold(0.0f64, f64::max);
-        let start_w = same_ts_w.max(1.0 - smooth_drop(max_duty, 0.35, 0.50));
-        let origin_w = self.origin_same_ts_weight();
-
-        let last_b = self.bucket(m - 1);
-        let age_w = smooth_drop(last_b.last_us.saturating_sub(self.origin.us) as f64, 85_000.0, WINDOW_US as f64);
-        let ot_w = if self.origin_in_window && self.origin_n >= 2 {
-            let o_span = self.origin_tail.us.saturating_sub(self.origin.us);
-            if o_span > 500 {
-                (1.0 - smooth_drop(o_span as f64, 500.0, MIN_US as f64)) * age_w
-            } else { 0.0 }
-        } else { 0.0 };
-        let ot_end_w = if ot_w > 0.0 {
-            let gap_b0 = self.bucket(0).first_us.saturating_sub(self.origin_tail.us);
-            ot_w * (1.0 - smooth_drop(gap_b0 as f64, 500.0, MIN_US as f64))
-        } else { 0.0 };
-        let n_last = last_b.last_idx.saturating_sub(last_b.first_idx).saturating_add(1);
-        let min_prev_n = (0..(m - 1))
-            .map(|i| { let b = self.bucket(i); b.last_idx.saturating_sub(b.first_idx).saturating_add(1) })
-            .min().unwrap_or(0);
-        let pref_s0 = if m >= 5 && n_last < min_prev_n { same_ts_w } else { 0.0 };
-
-        let eval_end = |buf: &mut [Bucket; MAX_WORK], with_ot: bool| -> (f64, f64) {
-            let n = self.fill_buckets(false, with_ot, buf);
-            fit_causal_period(&buf[..n], self.prev_evicted_us, false, true, None)
-                .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&buf[..n], p), c))
-        };
-        let (v_end, c_end) = if ot_end_w <= 0.0 {
-            eval_end(&mut work, false)
-        } else if ot_end_w >= 1.0 {
-            eval_end(&mut work, true)
-        } else {
-            let (v0, c0) = eval_end(&mut work, false);
-            let (v1, c1) = eval_end(&mut work, true);
-            let c = (1.0 - ot_end_w) * c0 + ot_end_w * c1;
-            let v = if c > 0.0 { ((1.0 - ot_end_w) * c0 * v0 + ot_end_w * c1 * v1) / c } else { 0.0 };
-            (v, c)
-        };
-
-        let mut raw_cache: Option<f64> = None;
-        let mut raw_val = || -> f64 { *raw_cache.get_or_insert_with(|| self.eval_raw()) };
-
-        // End-preferred estimate (independent of `origin_w` so `t1 = 19 -> 20 us` never cliffs);
-        // long pure `t+0` partial-end drags (`m >= 5`) smoothly prefer start-stamped `v_s0`.
-        let v_ef = if c_end >= 1.0 && pref_s0 <= 0.0 {
-            v_end
-        } else {
-            let (v_s0, c_s0) = if start_w > 0.0 {
-                if m >= 3 {
-                    let n = self.fill_buckets(true, false, &mut work);
-                    fit_causal_period(&work[..n], self.prev_evicted_us, true, true, None)
-                        .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&work[..n], p), c * start_w))
-                } else if ot_w > 0.0 {
-                    let n = self.fill_buckets(false, true, &mut work);
-                    fit_causal_period(&work[..n], self.prev_evicted_us, true, true, None)
-                        .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&work[..n], p), c * ot_w * start_w))
-                } else { (0.0, 0.0) }
-            } else { (0.0, 0.0) };
-            let rem = (1.0 - c_end) * (1.0 - c_s0);
-            let vr = if rem > 0.0 { raw_val() } else { 0.0 };
-            let w_end = c_end * (1.0 - c_s0 * pref_s0);
-            let w_s0 = c_s0 * (1.0 - c_end * (1.0 - pref_s0));
-            w_end * v_end + w_s0 * v_s0 + rem * vr
-        };
-
-        if origin_w <= 0.0 { return v_ef; }
-
-        let (v_s1, c_s1) = if start_w > 0.0 {
-            let n_s1 = self.fill_buckets(true, true, &mut work);
-            fit_causal_period(&work[..n_s1], self.prev_evicted_us, true, true, None)
-                .map_or((0.0, 0.0), |(p, c)| (Self::eval_causal_work(&work[..n_s1], p), c * start_w))
-        } else { (0.0, 0.0) };
-        let v_sf = if c_s1 >= 1.0 { v_s1 } else { c_s1 * v_s1 + (1.0 - c_s1) * v_ef };
-        (1.0 - origin_w) * v_ef + origin_w * v_sf
+        v_ef
     }
 
     fn record(&mut self, next: Mark) {
-        self.total_samples = self.total_samples.saturating_add(1);
-        if self.origin_in_window && next.us.saturating_sub(self.origin.us) > WINDOW_US {
-            self.origin_in_window = false;
-        }
-        if next.us.saturating_sub(self.newest_first_us()) < MIN_US {
-            if self.len > 0 {
-                let slot = (self.head + self.len - 1) % CAPACITY;
-                self.buckets[slot].last_pos = next.pos;
-                self.buckets[slot].last_us = next.us;
-                self.buckets[slot].last_idx = self.total_samples;
-            } else {
-                self.origin_tail = next;
-                self.origin_n = self.origin_n.saturating_add(1);
-            }
-            return;
-        }
-        while self.len > 0 && (next.us.saturating_sub(self.buckets[self.head].first_us) > WINDOW_US || self.len == CAPACITY) {
-            let ev = self.buckets[self.head];
-            self.prev_evicted_us = ev.first_us;
-            self.prev_evicted_pos = ev.last_pos;
-            self.prev_was_evicted = true;
-            self.head = (self.head + 1) % CAPACITY;
+        while self.len > 0 && (next.us.saturating_sub(self.sample_us(0)) > EVICT_US || self.len == RAW_CAP) {
+            let ev = self.sample_at(0);
+            self.prev_evicted_us = self.base_us.saturating_add(u64::from(ev.rel_us));
+            self.prev_evicted_pos = ev.pos;
+            self.head = (self.head + 1) % RAW_CAP;
             self.len -= 1;
+            self.first_idx = self.first_idx.saturating_add(1);
             self.origin_in_window = false;
-            if self.len == 0 {
-                *self = Self::new(self.latest, self.last_us);
-                self.total_samples = 1;
+        }
+        if next.us.saturating_sub(self.base_us) > u64::from(u32::MAX) {
+            if self.len > 0 {
+                let shift = self.sample_at(0).rel_us;
+                for i in 0..self.len {
+                    let slot = (self.head + i) % RAW_CAP;
+                    self.samples[slot].rel_us = self.samples[slot].rel_us.saturating_sub(shift);
+                }
+                self.base_us = self.base_us.saturating_add(u64::from(shift));
+            } else {
+                self.base_us = next.us;
             }
         }
-        let slot = (self.head + self.len) % CAPACITY;
-        self.buckets[slot] = Bucket::single(next.pos, next.us, self.total_samples);
+        let slot = (self.head + self.len) % RAW_CAP;
+        self.samples[slot] = RawSample {
+            pos: next.pos,
+            rel_us: next.us.saturating_sub(self.base_us) as u32,
+        };
         self.len += 1;
     }
 
@@ -433,7 +280,7 @@ impl DragVelocity {
             return false;
         }
         let step = f64::from(next.pos) - f64::from(self.latest);
-        let dir = f64::from(self.latest) - f64::from(self.origin.pos);
+        let dir = f64::from(self.latest) - f64::from(self.origin_pos);
         if step * dir < 0.0 { *self = Self::new(self.latest, self.last_us); }
         true
     }
@@ -452,49 +299,58 @@ impl DragVelocity {
         let end = Mark { pos: position, us };
         if !self.accept(end) { return; }
         let tail = Mark { pos: self.latest, us: self.last_us };
-        let raw = if self.len >= 2 {
-            let v0 = if flipped { -f64::from(self.speed) } else { f64::from(self.speed) };
-            held_lift(f64::from(position) - f64::from(tail.pos), us.saturating_sub(tail.us), v0, RECENT_US)
-        } else if self.len == 1 {
-            let dt_lift = end.us.saturating_sub(tail.us);
-            let first_dt = tail.us.saturating_sub(self.origin.us).min(RECENT_US);
-            let hold_cap = if self.origin_n == 1 { first_dt } else { RECENT_US };
-            let hold = ((hold_cap as f64) - (dt_lift as f64)).max(0.0);
-            let dx = f64::from(end.pos) - f64::from(tail.pos);
-            let eval_anchor = |anchor: Mark| -> f64 {
-                let base_dx = f64::from(tail.pos) - f64::from(anchor.pos);
-                let span_end = end.us.saturating_sub(anchor.us).max(MIN_US) as f64;
-                let extra_t = if base_dx * dx > 0.0 && base_dx.abs() > 0.0 {
-                    hold * (dx.abs() / base_dx.abs()).min(1.0)
-                } else { 0.0 };
-                let v_total = (base_dx + dx) * 1_000_000.0 / (span_end + extra_t);
-                let v_prior = speed_between(anchor.pos, anchor.us, tail.pos, tail.us);
-                let v_lift = held_lift(dx, dt_lift, v_prior, hold_cap);
-                if v_lift.abs() > v_total.abs() { v_lift } else { v_total }
-            };
-            let v0 = eval_anchor(self.origin);
-            if self.origin_n >= 2 {
-                let dt_ot = tail.us.saturating_sub(self.origin_tail.us) as f64;
-                let w_ot = 1.0 - smooth_drop(dt_ot, 2_000.0, MIN_US as f64);
-                let v_end_model = (1.0 - w_ot) * v0 + w_ot * eval_anchor(self.origin_tail);
-                let ow = smooth_drop(self.origin_tail.us.saturating_sub(self.origin.us) as f64, 0.0, 20.0);
-                if ow > 0.0 {
-                    let v_tail = speed_between(self.origin_tail.pos, self.origin_tail.us, tail.pos, tail.us);
-                    let tick = tail.us.saturating_sub(self.origin_tail.us);
-                    let span_end = end.us.saturating_sub(self.origin_tail.us).max(tick.saturating_mul(2));
-                    let v_end = speed_between(self.origin_tail.pos, 0, end.pos, span_end);
-                    let v_start_model = if v_end.abs() > v_tail.abs() { v_end } else { v_tail };
-                    (1.0 - ow) * v_end_model + ow * v_start_model
-                } else {
-                    v_end_model
-                }
-            } else {
-                v0
-            }
-        } else {
-            let span = end.us.saturating_sub(self.origin.us);
-            speed_between(self.origin.pos, self.origin.us, end.pos, end.us)
+        let raw = if self.origin_in_window && self.len <= 1 {
+            let origin = Mark { pos: self.origin_pos, us: self.base_us };
+            let span = end.us.saturating_sub(origin.us);
+            speed_between(origin.pos, origin.us, end.pos, end.us)
                 * (1.0 - smooth_drop(span as f64, 0.0, 500.0))
+        } else {
+            let v0 = if flipped { -f64::from(self.speed) } else { f64::from(self.speed) };
+            let dx = f64::from(end.pos) - f64::from(tail.pos);
+            let dt_lift = end.us.saturating_sub(tail.us);
+            let v_multi = held_lift(dx, dt_lift, v0, RECENT_US);
+
+            if self.origin_in_window {
+                let mut flat = [Mark::default(); RAW_CAP];
+                let n = self.flatten(&mut flat);
+                let origin = flat[0];
+                let motion = &flat[1..n];
+                let mut bs = [Bucket::ZERO; MAX_BUCKETS];
+                let cl = cluster_samples(motion, self.first_idx.saturating_add(1), &mut bs);
+                if cl.len == 1 {
+                    let b0 = bs[0];
+                    let w_s = smooth_drop(b0.last_us.saturating_sub(b0.first_us) as f64, 500.0, B_CUT_US as f64);
+                    if w_s > 0.0 {
+                        let first_dt = tail.us.saturating_sub(origin.us).min(RECENT_US);
+                        let hold_cap = if motion.len() == 1 { first_dt } else { RECENT_US };
+                        let hold = ((hold_cap as f64) - (dt_lift as f64)).max(0.0);
+                        let base_dx = f64::from(tail.pos) - f64::from(origin.pos);
+                        let end_span = end.us.saturating_sub(origin.us);
+                        let span_end = end_span.max(MIN_US) as f64;
+                        let extra_t = if base_dx * dx > 0.0 && base_dx.abs() > 0.0 {
+                            hold * (dx.abs() / base_dx.abs()).min(1.0)
+                        } else { 0.0 };
+                        let v_total = (base_dx + dx) * 1_000_000.0 / (span_end + extra_t)
+                            * (1.0 - smooth_drop(end_span as f64, 0.0, 500.0));
+                        let v_prior = speed_between(origin.pos, origin.us, tail.pos, tail.us);
+                        let v_lift = held_lift(dx, dt_lift, v_prior, hold_cap);
+                        let v_single = if v_lift.abs() > v_total.abs() { v_lift } else { v_total };
+                        (1.0 - w_s) * v_multi + w_s * v_single
+                    } else { v_multi }
+                } else if cl.len == 2 {
+                    let ow = smooth_drop(bs[0].last_us.saturating_sub(origin.us) as f64, 0.0, 20.0);
+                    let w_s = ow * smooth_drop(bs[1].last_us.saturating_sub(bs[1].first_us) as f64, 500.0, B_CUT_US as f64);
+                    if w_s > 0.0 {
+                        let (ot_pos, ot_us) = (bs[0].last_pos, bs[0].last_us);
+                        let v_tail = speed_between(ot_pos, ot_us, tail.pos, tail.us);
+                        let tick = tail.us.saturating_sub(ot_us);
+                        let span_end = end.us.saturating_sub(ot_us).max(tick.saturating_mul(2));
+                        let v_end = speed_between(ot_pos, 0, end.pos, span_end);
+                        let v_start = if v_end.abs() > v_tail.abs() { v_end } else { v_tail };
+                        (1.0 - w_s) * v_multi + w_s * v_start
+                    } else { v_multi }
+                } else { v_multi }
+            } else { v_multi }
         };
         let speed = clamp_velocity(raw);
         let signed = if flipped { -speed } else { speed };
@@ -551,10 +407,10 @@ mod tests {
     }
 
     #[test]
-    fn saturating_sample_counter_never_overflows() {
+    fn saturating_sample_counter_and_u32_timestamp_rebase_never_overflow() {
         for start_count in [u64::from(u32::MAX) - 1, u64::MAX - 1] {
             let mut v = DragVelocity::new(0.0, 0);
-            v.total_samples = start_count;
+            v.first_idx = start_count;
             for &(p, us) in &[
                 (4.0, 16_667), (8.0, 16_697), (12.0, 33_333),
                 (16.0, 33_363), (20.0, 50_000), (24.0, 50_030),
@@ -565,5 +421,21 @@ mod tests {
             v.lift(24.0, 51_000, false);
             assert!(v.speed.is_finite() && v.speed >= 0.0);
         }
+
+        // Cross u32::MAX microseconds (~71.5 minutes) continuously without losing accuracy.
+        let base_t = u64::from(u32::MAX) - 50_000;
+        let mut v = DragVelocity::new(0.0, 0);
+        v.base_us = 0;
+        v.last_us = base_t;
+        v.samples[0] = RawSample { pos: 0.0, rel_us: base_t as u32 };
+        let mut t = base_t;
+        let mut p = 0.0f32;
+        for _ in 0..12 {
+            t += 16_667;
+            p += 10.0;
+            v.sample(p, t, false);
+            assert!(v.speed.is_finite() && v.speed >= 0.0);
+        }
+        assert!((v.speed - 600.0).abs() <= 5.0, "post-rebase speed={}", v.speed);
     }
 }

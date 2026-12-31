@@ -65,8 +65,8 @@ fn start_stamped_burst_silence_guard_uses_previous_bucket_count() {
     .collect();
     let p11_last = *p11_moves.last().expect("non-empty");
 
-    // P3-1: Equal-count `n0 == n1` start-stamped `m == 3` (`3@0, 3@15_625, 2@33_625`)
-    // keeps bucket 0 in OLS baseline (`510.5 dp/s` commit vs `476.9 dp/s` cancel if dropped).
+    // P3-1: Equal-count `n0 == n1` start-stamped `m == 3` (`3@0, 3@15_625, 2@33_625`
+    // and late-first-tick `3@15_625, 3@31_250, 2@48_000 @ 540 dp/s`) both keep bucket 0 & commit.
     let dp180 = (515.0 / 180.0) as f32;
     let p31_moves: Vec<(f32, u64)> = [
         (1, 0), (2, 0),
@@ -77,6 +77,17 @@ fn start_stamped_burst_silence_guard_uses_previous_bucket_count() {
     .map(|(i, t)| (dp180 * i as f32, t))
     .collect();
     let p31_last = *p31_moves.last().expect("non-empty");
+
+    let dp540 = (540.0 / 180.0) as f32;
+    let p31_late: Vec<(f32, u64)> = [
+        (1, 15_625), (2, 15_625), (3, 15_625),
+        (4, 31_250), (5, 31_250), (6, 31_250),
+        (7, 48_000), (8, 48_000),
+    ]
+    .into_iter()
+    .map(|(i, t)| (dp540 * i as f32, t))
+    .collect();
+    let p31_late_last = *p31_late.last().expect("non-empty");
 
     // Late-start 1+4+4+1 with Windows +-1 ms integer-ms tick jitter (17/15/16 ms).
     let p11_late: Vec<(f32, u64)> = [
@@ -105,11 +116,16 @@ fn start_stamped_burst_silence_guard_uses_previous_bucket_count() {
             "P1-1 jittered late-start 1+4+4+1 (rtl={rtl}): {mvl}/{lvl}"
         );
 
-        // P3-1: 3+3+2 start-stamped (`n0 == n1 == 3`) with jittered final tick keeps bucket 0 & commits.
+        // P3-1: 3+3+2 start-stamped (`n0 == n1 == 3`) commits both from t=0 and from 15_625.
         let (mv31, lv31) = release_speed(rtl, &p31_moves, (p31_last.0, p31_last.1 + 1_000));
         assert!(
             (mv31 - 515.0).abs() <= 20.0 && lv31 >= 500.0,
             "P3-1 start-stamped n0==n1 baseline (rtl={rtl}): {mv31}/{lv31}"
+        );
+        let (mv31_l, lv31_l) = release_speed(rtl, &p31_late, (p31_late_last.0, p31_late_last.1 + 1_000));
+        assert!(
+            (mv31_l - 540.0).abs() <= 30.0 && lv31_l >= 500.0,
+            "P3-1 start-stamped 3+3+2 @540 15625/31250/48000 (rtl={rtl}): {mv31_l}/{lv31_l}"
         );
     }
 }
