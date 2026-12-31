@@ -471,8 +471,13 @@ globalThis.__rt.array_ref = (p, n, kind) => {
   if (p.w === undefined) {
     if (globalThis.__rt._isBuf(p)) return p;
     if (p.buf === undefined || globalThis.__rt._dangling_of.has(p.buf)) return undefined;
-    const held = globalThis.__rt.made(p, n);
-    if (globalThis.__rt._isBuf(held) && held.length === n) return held;
+    const held = globalThis.__rt.made(p, n, p.fs);
+    if (globalThis.__rt._isBuf(held) && held.length === n) {
+      if (p.fo !== undefined || (typeof p.off === "number" && !globalThis.__rt._boxed.has(p.buf))) {
+        globalThis.__rt._pin(p.buf, p.off, p.fo, p.fs ?? globalThis.__rt._blocks.get(p.buf)?.es, p.fl);
+      }
+      return held;
+    }
   }
   return globalThis.__rt._element_view(p.buf, p.off, n);
 };
@@ -573,6 +578,7 @@ globalThis.__rt.chunk_slice = (p, len, width, size, kind) => {
     }
     const target = [];
     target._origin = p;
+    target._origin_size = size;
     return { buf: rt._indexed(() => 0, () => [], () => {}, target), off: 0, len };
   }
   if (rt._isBuf(p)) p = rt.box(p);

@@ -318,7 +318,12 @@
     if (typeof p === "number") return p >>> 0;
     if (p === null || typeof p !== "object") return -1;
     if (p._enumLinAddr !== undefined) return p._enumLinAddr;
-    if (buf === null || globalThis.__rt._is_byte_slot(p)) return -1;
+    if (buf === null) return -1;
+    if (globalThis.__rt._is_byte_slot(p)) {
+      const of = globalThis.__rt._place(p);
+      const base = linAddr({ buf: of.buf, off: of.key ?? 0 });
+      return base < 0 ? -1 : (base + of.at) >>> 0;
+    }
     const b = p.buf;
     const off = p.off;
     if (b === null || typeof b !== "object") return -1;
@@ -556,7 +561,7 @@
     }
     const home = homeOf(from, off);
     if (home !== undefined) return toLinear(home, align, kind);
-    const pre = rt._pre_settle_linear?.(from, align, size);
+    const pre = rt._pre_settle_linear?.(from, align, size, kind);
     if (pre >= 0) return (pre + off * size) >>> 0;
     const block = rt._heap_block(from);
     if (block !== undefined) {

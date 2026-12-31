@@ -148,7 +148,20 @@ globalThis.__rt.made = (p, n, fs) => {
     rt._heap_block(buf);
     rt._put(buf, off, fresh());
   }
-  return fs !== undefined ? rt._pin(buf, off, p.fo, fs) : buf[off];
+  return fs !== undefined ? rt._pin(buf, off, p.fo, p.fo !== undefined ? (p.fs ?? fs) : fs, p.fl) : buf[off];
+};
+
+// unref(p): raw pointer form of a reference whose pointee type was erased (`&dyn Trait` data half).
+globalThis.__rt.unref = (p) => {
+  if (p === null || typeof p !== "object") return p;
+  if (("buf" in p && "off" in p) || ("ptr" in p && "meta" in p)) return p;
+  return globalThis.__rt.box(p);
+};
+
+// dyn_bytes(fat, size): byte view of a trait object's concrete record (including headers when wider).
+globalThis.__rt.dyn_bytes = (fat, size = fat.meta[1]) => {
+  const raw = globalThis.__rt.unref(fat.ptr);
+  return size > 1 ? globalThis.__rt.scale(raw, size) : raw;
 };
 
 // _indexed(length, get, set, target): what looks like an array of `length()` elements that `get(i)` reads

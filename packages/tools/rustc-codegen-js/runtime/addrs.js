@@ -220,14 +220,24 @@ globalThis.__rt._exposed = new Map();
         ? (size === 1 && knownUnit > 0 ? knownUnit : size / p.w)
         : (knownUnit > 0 && typeof p.off === "number" && p.off !== 0 ? knownUnit : size)));
     const at = typeof p.off === "number" ? p.off * unit : 0;
-    // Embedded fixed-size array inside a struct/tuple: delegate to its home container.
+    // Embedded or boxed fixed-size array / element view: delegate to its home container.
     if (!_addrs.has(buf) && depth < 16) {
+      const vh = rt._view_home?.get(buf);
+      if (vh !== undefined) return locate({ buf: vh.buf, off: vh.off, es: unit }, unit, isExposed, depth + 1) + at;
       const bufHome = validHome(buf);
-      if (bufHome !== undefined) return locate(bufHome, bufHome.fs ?? size, isExposed, depth + 1) + at;
+      if (bufHome !== undefined) {
+        const homeSize = bufHome.fs ?? (Array.isArray(buf) && buf.length > 0 ? buf.length * unit : size);
+        return locate(bufHome, homeSize, isExposed, depth + 1) + at;
+      }
+      const bufBox = rt._boxes.get(buf);
+      if (bufBox !== undefined && !rt._boxed.has(bufBox.buf)) {
+        const boxSize = Array.isArray(buf) && buf.length > 0 ? buf.length * unit : size;
+        return locate(bufBox, boxSize, isExposed, depth + 1) + at;
+      }
     }
     const align = rt._dangling_of.get(buf);
     if (align !== undefined) return align + at;
-    if (buf._origin !== undefined) return locate(buf._origin, 1, isExposed, depth + 1) + at;
+    if (buf._origin !== undefined) return locate(buf._origin, buf._origin_size ?? 1, isExposed, depth + 1) + at;
     const range = _addrs.get(buf) ?? rangeFor(buf, unit);
     if (isExposed) markExposed(range, buf);
     if (isExposed && p.fs !== undefined && p.fl !== undefined) {
@@ -415,7 +425,14 @@ globalThis.__rt._exposed = new Map();
     }
     const isBoxedBuf = p.off === 0 && rt._boxed.has(p.buf) && rt._isBuf(p.buf[0]);
     const pBuf = isBoxedBuf ? p.buf[0] : p.buf;
-    if (pBuf !== rangeBuf && pBuf._origin === undefined) {
+    if (pBuf !== rangeBuf && pBuf._origin !== undefined) {
+      const orig = pBuf._origin;
+      if (orig !== null && typeof orig === "object" && orig.buf === rangeBuf && pBuf._origin_size > 0) {
+        remember(range, orig, pBuf._origin_size, orig.k);
+      }
+      return a;
+    }
+    if (pBuf !== rangeBuf) {
       const subHome = rt._isBuf(pBuf) ? validHome(pBuf) : undefined;
       if (subHome !== undefined) {
         const subUnit = p.es ?? (p.w !== undefined && p.w > 0 ? size / p.w : size);
@@ -545,7 +562,7 @@ globalThis.__rt._exposed = new Map();
   rt._has_lin_alias = hasLinAlias;
   rt._has_any_alias = hasAnyAlias;
   rt._has_exposed_addr = (buf) => hasExposedAddr(buf, validHome);
-  rt._pre_settle_linear = (buf, align, es) => preSettleLinear(buf, align, es, locate, rangeAt, END, validHome, ensureRange);
+  rt._pre_settle_linear = (buf, align, es, k) => preSettleLinear(buf, align, es, k, locate, rangeAt, END, validHome, ensureRange);
   rt._pre_settle_field = (p, align, k) => preSettleField(p, align, k, locate, rangeAt, END, validHome, ensureRange);
   rt._on_settle_linear = (buf, lin, bytes, es, k) => onSettleLinear(buf, lin, bytes, es, k, locate, rangeAt, END);
   rt._on_enum_switch = (target) => onEnumSwitch(target, validHome);

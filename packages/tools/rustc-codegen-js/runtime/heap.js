@@ -412,7 +412,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     if (Array.isArray(buf) && !globalThis.__rt._freed.has(buf)) {
       const isBs = globalThis.__rt._is_byte_slot(given);
       const isRecast = globalThis.__rt._is_recast(given);
-      const meta = isRecast ? globalThis.__rt._storage(given) : globalThis.__rt._range_layout?.(buf);
+      const meta = isRecast ? globalThis.__rt._place(given) : globalThis.__rt._range_layout?.(buf);
       const kind = meta?.kind;
       const leaves = meta?.leaves;
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
@@ -433,9 +433,9 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
       buf.length = es > 0 ? new_size / es : new_size;
       globalThis.__rt._blocks.set(buf, { bytes: new_size, align, es, fresh: false, zeroed: false, kind, leaves });
       globalThis.__rt._grown(buf, new_size);
-      if (isBs) return given;
+      if (isBs && given.of.buf === buf && given.of.size === es && given.of.kind === kind && given.of.leaves === leaves) return given;
       if (es > 1 || leaves !== undefined || (kind !== undefined && kind !== "u8")) {
-        return globalThis.__rt._byte_slot({ buf, key: undefined, size: es, kind, leaves, at: p.off * es });
+        return globalThis.__rt._byte_slot({ buf, key: undefined, size: es, kind, leaves, at: p.off * es }, isBs ? given.to : "u8");
       }
       return { buf, off: p.off };
     }

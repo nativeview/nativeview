@@ -528,17 +528,19 @@ pub(super) fn reach_from_stopping_at(
 
 /// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl)` calls and
 /// `{ ..., fl: leaves$... }` field slots unless reachable items both expose addresses (`__rt.expose`)
-/// and recover them (`__rt.from_addr` or `__rt.lin_from_addr`), eliminating dead `leaves$` tables.
-fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
+/// and consume them (`__rt.from_addr`, `__rt.lin_from_addr`, or `__rt.to_linear`).
+pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
     let has_expose = reachable
         .iter()
         .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.expose")));
-    let has_from_addr = reachable.iter().any(|n| {
-        table
-            .get(n)
-            .is_some_and(|it| it.js.contains("__rt.from_addr") || it.js.contains("__rt.lin_from_addr"))
+    let has_consumer = reachable.iter().any(|n| {
+        table.get(n).is_some_and(|it| {
+            it.js.contains("__rt.from_addr")
+                || it.js.contains("__rt.lin_from_addr")
+                || it.js.contains("__rt.to_linear")
+        })
     });
-    if has_expose && has_from_addr {
+    if has_expose && has_consumer {
         return false;
     }
     let mut changed = false;

@@ -38,7 +38,12 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
     }
   }
   if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
-    rt._homes.set(val, fo === undefined ? { buf, off, es: fs, fs, fl } : { buf, off, fo, fs, fl });
+    const prev = rt._homes.get(val);
+    const same = prev !== undefined && prev.buf === buf && prev.off === off;
+    const effFo = fo !== undefined ? fo : (same ? prev.fo : undefined);
+    const effFs = same && prev.fs > (fs ?? 0) ? prev.fs : fs;
+    const effFl = fl !== undefined ? fl : (same ? prev.fl : undefined);
+    rt._homes.set(val, effFo === undefined ? { buf, off, es: effFs, fs: effFs, fl: effFl } : { buf, off, fo: effFo, fs: effFs, fl: effFl });
     let anc = buf;
     for (let d = 0; d < 16 && anc !== null && typeof anc === "object"; d++) {
       rt._has_pinned_descendant.add(anc);
@@ -58,7 +63,7 @@ globalThis.__rt._pin_made = (buf, off, n, fo, fs, fl) => {
 };
 globalThis.__rt._pin_slot = (p, fs, fl) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
-  return globalThis.__rt._pin(p.buf, p.off, p.fo, fs, fl);
+  return globalThis.__rt._pin(p.buf, p.off, p.fo, p.fo !== undefined ? (p.fs ?? fs) : fs, p.fl ?? fl);
 };
 globalThis.__rt.box = (value) => {
   if (value === null || (typeof value !== "object" && typeof value !== "function")) {
@@ -241,7 +246,8 @@ const fieldPlace = (p) => {
     if (p.buf !== undefined && typeof p.off === "number" && p.fo === undefined) {
       const s = _stride(p) ?? _strided_of.get(p.buf)?.step ?? p.fs ?? _elem_stride.get(p.buf) ?? rt._unit_of?.(p.buf) ?? 0;
       if (p.off !== 0 && s <= 0) return undefined;
-      const bufHome = validHome(p.buf);
+      const bOwner = _boxes.get(p.buf);
+      const bufHome = validHome(p.buf) ?? (bOwner !== undefined && !_boxed.has(bOwner.buf) ? bOwner : undefined);
       if (bufHome !== undefined) {
         at += p.off * s;
         p = bufHome;
@@ -257,14 +263,46 @@ const fieldPlace = (p) => {
   return undefined;
 };
 
+const shiftOrigin = (orig, bytes, sz) => (bytes === 0 ? orig
+  : globalThis.__rt.offset(
+    sz > 1 && orig !== null && typeof orig === "object" && !globalThis.__rt._is_byte_slot(orig)
+      ? globalThis.__rt.scale(orig, sz) : orig, bytes, 1,
+  ));
+const unwrapOrigin = (p) => {
+  const rt = globalThis.__rt;
+  for (let d = 0; d < 8 && p !== null && typeof p === "object"; d++) {
+    if (p.buf?._origin !== undefined && (p.off === 0 || p.buf._origin_size !== undefined)) {
+      p = shiftOrigin(p.buf._origin, p.off, p.buf._origin_size ?? 1);
+      continue;
+    }
+    if (rt._is_view(p)) {
+      const pl = rt._place(p);
+      if (pl.buf?._origin !== undefined && (pl.at === 0 || pl.buf._origin_size !== undefined)) {
+        p = shiftOrigin(pl.buf._origin, pl.at, pl.buf._origin_size ?? 1);
+        continue;
+      }
+    }
+    break;
+  }
+  return p;
+};
+
 globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
+  if ((a !== null && typeof a === "object" && (a.buf?._origin !== undefined || globalThis.__rt._is_view(a)))
+      || (b !== null && typeof b === "object" && (b.buf?._origin !== undefined || globalThis.__rt._is_view(b)))) {
+    a = unwrapOrigin(a);
+    b = unwrapOrigin(b);
+    if (a === b) return true;
+  }
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const { _boxed, _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
+    const { _boxed, _boxes, _home, _homes, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
     if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined && !isLinBuf(a.buf)) {
       return a.off === b.off;
     }
-    if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)) {
+    if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)
+        || _homes.has(a.buf) || _homes.has(b.buf) || _boxes.has(a.buf) || _boxes.has(b.buf)
+        || _homes.has(a) || _homes.has(b)) {
       const x = fieldPlace(a), y = fieldPlace(b);
       if (x !== undefined && y !== undefined && x.buf === y.buf && x.key === y.key) return x.at === y.at;
     }

@@ -390,8 +390,151 @@
   };
   const covers = (leaves, unit, relAt) => leaves === undefined || leafCovers(leaves, unit, relAt);
 
+  // Sorted, deduplicated table mapping promoted linear byte intervals `[lin, end)` back to their
+  // stable synthetic base `synth`, with O(log N) binary search and lifecycle hooks for free/realloc.
+  const linAliases = [];
+  const aliasIndex = (lin) => {
+    let lo = 0, hi = linAliases.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (linAliases[mid].lin < lin) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const recordLinAlias = (lin, size, synth, range) => {
+    const start = lin >>> 0;
+    const end = (start + size) >>> 0;
+    if (start < 4096 || start >= rt._ADDR_BASE || size <= 0) return;
+    const s = synth >>> 0;
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      const e = linAliases[i];
+      if (e.lin === start && e.end === end && e.synth === s && e.range === range) return;
+      if (e.lin < end && e.end > start) linAliases.splice(i, 1);
+    }
+    linAliases.splice(aliasIndex(start), 0, { lin: start, end, synth: s, range });
+    range.hasAlias = true;
+  };
+  const clearLinAliases = (range) => {
+    if (!range.hasAlias) return;
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      if (linAliases[i].range === range) linAliases.splice(i, 1);
+    }
+    range.hasAlias = false;
+  };
+  const aliasEntry = (lin) => {
+    if (lin < 4096 || lin >= rt._ADDR_BASE || linAliases.length === 0) return undefined;
+    const idx = aliasIndex(lin);
+    if (idx < linAliases.length && linAliases[idx].lin === lin) return linAliases[idx];
+    const prev = idx > 0 ? linAliases[idx - 1] : undefined;
+    if (prev !== undefined && (lin < prev.end || (lin === prev.end && !rt.lin_is_live(lin)))) return prev;
+    return undefined;
+  };
+  const canonicalAddr = (lin) => {
+    const e = aliasEntry(lin);
+    return e === undefined ? lin : (e.synth + (lin - e.lin)) >>> 0;
+  };
+  const aliasRangeOf = (lin) => aliasEntry(lin)?.range;
+  const hasLinAlias = (lin) => linAliases.length > 0 && aliasEntry(lin) !== undefined;
+  const hasAnyAlias = () => linAliases.length > 0;
+  const dropLinAliases = (ptr, held, vacateRange) => {
+    if (linAliases.length === 0) return;
+    const start = ptr >>> 0, end = (start + held) >>> 0;
+    const toVacate = [];
+    for (let i = linAliases.length - 1; i >= 0; i--) {
+      const e = linAliases[i];
+      if (e.lin >= end || e.end <= start) continue;
+      linAliases.splice(i, 1);
+      const r = e.range;
+      if (r.linear === e.lin) {
+        r.linear = undefined;
+        toVacate.push(r);
+      } else {
+        if (r.subBufs !== undefined) {
+          for (const sub of r.subBufs) if (sub.linear === e.lin) sub.linear = undefined;
+        }
+        if (r.others !== undefined) {
+          for (const ent of r.others) {
+            if (ent.linear === e.lin || ent.allocBase === e.lin) ent.linear = ent.allocBase = undefined;
+          }
+        }
+      }
+    }
+    for (const r of toVacate) vacateRange(r);
+  };
+
+  // Walks `_homes` upward from `obj`, marking every enclosing container in `_has_bound_descendant`
+  // so `_own`, `shallow_copy`, and `swap` stay O(1) for ordinary objects while detaching bound trees.
+  const markBoundAncestors = (obj) => {
+    let cur = obj;
+    for (let d = 0; d < 16 && cur !== null && typeof cur === "object"; d++) {
+      const h = rt._homes?.get(cur);
+      if (h === undefined || h.buf === null || typeof h.buf !== "object" || h.buf?.[h.off] !== cur) break;
+      rt._has_bound_descendant.add(h.buf);
+      cur = h.buf;
+    }
+  };
+  rt._mark_bound_ancestors = markBoundAncestors;
+
+  // Intercepts whole-field assignments (`o.inner = ...`, `w.a = [...]`, `big.s = ...`) on promoted
+  // containers so writes flow into the bound child's linear backing without detaching it.
+  const bindContainer = (parent, prop, child) => {
+    if (parent === null || typeof parent !== "object" || child === null || typeof child !== "object") return;
+    rt._bound_containers.add(child);
+    rt._has_bound_descendant.add(parent);
+    markBoundAncestors(parent);
+    Object.defineProperty(parent, prop, {
+      enumerable: true,
+      configurable: true,
+      get: () => child,
+      set: (next) => {
+        if (next === child || next === null || typeof next !== "object") return;
+        if (Array.isArray(child)) {
+          for (let i = 0; i < child.length && i < next.length; i++) child[i] = next[i];
+        } else {
+          for (const k of Object.keys(next)) child[k] = next[k];
+        }
+      },
+    });
+  };
+
+  // Lazily materializes a live JS object/array tree from linear bytes at `elemBase` for spare
+  // uninitialized slots (e.g. `Vec<S>` or `Vec<[T; N]>` written via raw linear pointer + `set_len`).
+  const materializeElem = (leaves, elemBase, bindElem) => {
+    const isRootArr = leaves.some(([, p, k, c]) => k !== "" && k !== "#" && p.length === 0 && c !== undefined);
+    const firstKey = leaves.find(([, p, k]) => k !== "" && k !== "#" && p.length > 0)?.[1][0];
+    const root = isRootArr || typeof firstKey === "number" ? [] : {};
+    for (const [start, path, lkind, cnt] of leaves) {
+      if (lkind === "" || lkind === "#") continue;
+      const codec = rt.elem_codec(lkind);
+      let obj = root;
+      for (let j = 0; j + 1 < path.length; j++) {
+        const prop = path[j];
+        if (obj[prop] === undefined) obj[prop] = typeof path[j + 1] === "number" ? [] : {};
+        obj = obj[prop];
+      }
+      const leafAddr = (elemBase + start) >>> 0;
+      if (cnt !== undefined) {
+        const arr = new Array(cnt);
+        for (let k = 0; k < cnt; k++) arr[k] = codec.load((leafAddr + k * codec.size) >>> 0);
+        if (path.length === 0) {
+          root.length = cnt;
+          for (let k = 0; k < cnt; k++) root[k] = arr[k];
+        } else {
+          obj[path[path.length - 1]] = arr;
+        }
+      } else if (path.length > 0) {
+        obj[path[path.length - 1]] = codec.load(leafAddr);
+      }
+    }
+    bindElem(root, elemBase);
+    return root;
+  };
+
   rt._addr_views = {
     leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
     leafCovers, covers, arrayFieldStride,
+    recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
+    markBoundAncestors, bindContainer, materializeElem,
   };
 })();

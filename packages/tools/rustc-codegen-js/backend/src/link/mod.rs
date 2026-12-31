@@ -285,3 +285,38 @@ fn read_archive_into(
 // -------------------------------------------------------------------------------------------
 // The graph walk
 // -------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::graph::strip_unused_pin_leaves;
+    use crate::item::{ItemKind, JsName, LinkItem, Linkage};
+    use std::collections::BTreeMap;
+
+    fn item(name: &str, js: &str, refs: &[&str]) -> (JsName, LinkItem) {
+        let li = LinkItem::for_test(name, ItemKind::Fn, js, refs, Linkage::internal());
+        (li.name.clone(), li)
+    }
+
+    #[test]
+    fn strip_unused_pin_leaves_keeps_fl_for_expose_plus_to_linear_and_strips_without_expose() {
+        let f = JsName::new("f".to_owned());
+        let g = JsName::new("g".to_owned());
+        let l0 = JsName::new("leaves$0".to_owned());
+        let body = "function f(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.expose(__rt.to_linear(q,8,\"u64\"),8);}";
+        let mut with_expose = BTreeMap::from([
+            item("f", body, &["leaves$0"]),
+            item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
+        ]);
+        assert!(!strip_unused_pin_leaves(&mut with_expose, &[f.clone(), l0.clone()]));
+        assert!(with_expose[&f].js.contains("leaves$0"));
+
+        let no_expose = "function g(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.to_linear(q,8,\"u64\");}";
+        let mut without_expose = BTreeMap::from([
+            item("g", no_expose, &["leaves$0"]),
+            item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
+        ]);
+        assert!(strip_unused_pin_leaves(&mut without_expose, &[g.clone(), l0.clone()]));
+        assert!(!without_expose[&g].js.contains("leaves$0"));
+        assert!(!without_expose[&g].refs.contains(&l0));
+    }
+}

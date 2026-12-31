@@ -1,25 +1,3 @@
-// unref(p): the raw pointer a reference denotes, where the type does not say
-// which form that reference has.
-//
-// The data half of a `&dyn Trait` is the reference to a concrete value whose type
-// is gone: an object for an aggregate, a slot for everything else. A cast of the
-// trait object to a thin pointer has to produce the raw pointer either way, so
-// the record is asked. An object goes through `box`, which for one that lives in
-// a heap block hands back the place it lives in -- that is what lets a
-// `Box<dyn Trait>` be freed.
-globalThis.__rt.unref = (p) => {
-  if (p === null || typeof p !== "object") return p;
-  if (("buf" in p && "off" in p) || ("ptr" in p && "meta" in p)) return p;
-  return globalThis.__rt.box(p);
-};
-
-// A whole-value copy moves one slot. The vtable measures a bare receiver,
-// while a pointer to a record needs the size including all enclosing headers.
-globalThis.__rt.dyn_bytes = (fat, size = fat.meta[1]) => {
-  const raw = globalThis.__rt.unref(fat.ptr);
-  return size > 1 ? globalThis.__rt.scale(raw, size) : raw;
-};
-
 // scale(p, size, kind, to, leaves): the byte pointer to a `size`-wide element, which is what
 // `as *const u8` produces: a `ByteSlot` (below), whose offset counts bytes. `kind`
 // says how the elements are encoded, and `to` what a byte is read as if not as a `u8`.
@@ -36,7 +14,7 @@ globalThis.__rt.scale = (p, size, kind, to, leaves) => {
   if (p === null || p === undefined) return 0;
   if (typeof p === "number" || rt.lin_addr(p) >= 0) return rt.lin_slot(p, to ?? "u8");
   const strided = rt._strided_of.get(p.buf);
-  if (strided?.unit === 1 && (strided.kind === undefined || rt._same_kind(strided.kind, to ?? "u8"))) {
+  if (strided?.unit === 1 && rt._same_kind(strided.kind ?? "u8", to ?? "u8")) {
     return rt._underlying(p);
   }
   const isOwned = typeof p.off !== "string" && !rt._boxed.has(p.buf);
@@ -213,8 +191,8 @@ globalThis.__rt._same_size = (slot, like, isField) => {
 // the next one `step` bytes after it.
 globalThis.__rt._strided_of = new WeakMap();
 globalThis.__rt._below = (p) => {
-  const { buf, key, base, unit, step } = globalThis.__rt._strided_of.get(p.buf);
-  return { buf, off: key ?? (base + p.off * step) / unit };
+  const { buf, key, fo, base, unit, step } = globalThis.__rt._strided_of.get(p.buf);
+  return key !== undefined && fo !== undefined ? { buf, off: key, fo } : { buf, off: key ?? (base + p.off * step) / unit };
 };
 globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
   const rt = globalThis.__rt;
@@ -577,55 +555,64 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       at = isHome ? rt._boxes.get(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
     }
     if (at !== undefined) return isView(p) ? underlying(p) : at;
-    if (typeof p.off !== "number") {
-      return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
-        let value = {};
-        Object.defineProperty(value, path[path.length - 1], {
-          get: () => p.buf[p.off], set: (v) => { p.buf[p.off] = v; }, enumerable: true,
+    const makeWrapped = (get, set) => {
+      let obj = {};
+      Object.defineProperty(obj, path[path.length - 1], { get, set, enumerable: true });
+      rt._struct_views.add(obj);
+      for (let j = path.length - 2; j >= 0; j--) {
+        const child = obj;
+        obj = {};
+        Object.defineProperty(obj, path[j], {
+          get: () => child,
+          set: (v) => { if (v !== null && typeof v === "object") rt.overwrite(child, v); },
+          enumerable: true,
         });
-        for (let i = path.length - 2; i >= 0; i--) value = { [path[i]]: value };
-        return rt.box(value);
+        rt._struct_views.add(obj);
+      }
+      return obj;
+    };
+    const isV = isView(p);
+    const blk = rt._blocks.get(p.buf);
+    const elemSz = (typeof elemKind === "number" ? elemKind : elemKind !== undefined ? rt.elem_codec(elemKind).size : undefined)
+      ?? p.es ?? (blk && !blk.fresh && blk.es > 0 ? blk.es : undefined)
+      ?? p.buf?.BYTES_PER_ELEMENT ?? rt._strided_of.get(p.buf)?.unit ?? rt._unit_of?.(p.buf) ?? 1;
+    const elemK = (typeof elemKind === "string" || Array.isArray(elemKind) ? elemKind : undefined)
+      ?? p.k ?? blk?.kind ?? (elemSz === 1 ? "u8" : undefined);
+    if (typeof p.off !== "number" || p.fo !== undefined) {
+      return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
+        const obj = makeWrapped(() => p.buf[p.off], (v) => { p.buf[p.off] = v; });
+        const view = [obj];
+        const base = isV ? place(p) : { buf: p.buf, key: p.off, fo: p.fo, fs: p.fs, fl: p.fl, kind: elemK, size: elemSz, at: 0 };
+        rt._strided_of.set(view, {
+          buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
+          kind: base.kind, unit: base.size, base: base.at, step: elemSz, leaves: base.leaves,
+        });
+        rt._boxes.set(obj, { buf: view, off: 0 });
+        return { buf: view, off: 0 };
       });
     }
     const key = "wrap:" + path.join(".");
     const wrapBuf = rt._known(p.buf, key, () => {
       const cache = new Map();
-      const makeAt = (i) => {
-        let obj = {};
-        Object.defineProperty(obj, path[path.length - 1], {
-          get: () => p.buf[i], set: (v) => { p.buf[i] = v; }, enumerable: true,
-        });
-        rt._struct_views.add(obj);
-        for (let j = path.length - 2; j >= 0; j--) {
-          const child = obj;
-          obj = {};
-          Object.defineProperty(obj, path[j], {
-            get: () => child,
-            set: (v) => { if (v !== null && typeof v === "object") rt.overwrite(child, v); },
-            enumerable: true,
-          });
-          rt._struct_views.add(obj);
-        }
-        rt._boxes.set(obj, { buf: view, off: i });
-        return obj;
-      };
       const view = rt._indexed(
         () => p.buf.length,
-        (i) => { let o = cache.get(i); if (o === undefined) cache.set(i, (o = makeAt(i))); return o; },
+        (i) => {
+          let o = cache.get(i);
+          if (o === undefined) {
+            o = makeWrapped(() => p.buf[i], (v) => { p.buf[i] = v; });
+            rt._boxes.set(o, { buf: view, off: i });
+            cache.set(i, o);
+          }
+          return o;
+        },
         (i, next) => {
           let cur = next;
           for (let j = 0; j < path.length && cur != null; j++) cur = cur[path[j]];
           p.buf[i] = cur;
         },
       );
-      const isV = isView(p);
-      const blk = rt._blocks.get(p.buf);
-      const elemSz = (typeof elemKind === "number" ? elemKind : elemKind !== undefined ? rt.elem_codec(elemKind).size : undefined)
-        ?? p.es ?? (blk && !blk.fresh && blk.es > 0 ? blk.es : undefined)
-        ?? p.buf?.BYTES_PER_ELEMENT ?? rt._strided_of.get(p.buf)?.unit ?? rt._unit_of?.(p.buf) ?? 1;
-      const elemK = (typeof elemKind === "string" || Array.isArray(elemKind) ? elemKind : undefined) ?? p.k ?? blk?.kind;
       const base = isV ? place(p) : { buf: p.buf, key: undefined, kind: elemK, size: elemSz, at: p.off * elemSz };
-      const step = isV ? (storage(p)?.step ?? base.size) : elemSz;
+      const step = p instanceof ByteSlot ? elemSz : isV ? (storage(p)?.step ?? elemSz) : elemSz;
       rt._strided_of.set(view, {
         buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
         kind: base.kind, unit: base.size, base: base.at - p.off * step, step, leaves: base.leaves,
