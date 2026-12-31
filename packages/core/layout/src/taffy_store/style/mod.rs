@@ -23,7 +23,7 @@ use taffy::style::{
 };
 
 mod grid;
-mod ratio;
+pub(in crate::taffy_store) mod ratio;
 
 use super::calc::CalcContext;
 use super::responsive::ResolvedResponsiveStyle;
@@ -580,7 +580,7 @@ pub(crate) fn compute_leaf_with_baseline(
         p_style,
         |val, basis| ro.resolve_calc_value(val, basis),
         |k, a| {
-            let (sz, fb) = ro.measure_with_baseline(n, k, a, inputs.parent_size.width);
+            let (sz, fb) = ro.measure_with_baseline(n, k, a, inputs.parent_size);
             first_b = fb;
             sz
         },
@@ -631,7 +631,7 @@ pub(crate) fn align_outside_list_markers(
                         ct,
                         Size::NONE,
                         Size { width: taffy::style::AvailableSpace::MaxContent, height: taffy::style::AvailableSpace::MaxContent },
-                        Some(out.size.width),
+                        Size { width: Some(out.size.width), height: None },
                     );
                     let cs = tree.style(ct);
                     let calc = |val, basis| tree.resolve_calc_value(val, basis);

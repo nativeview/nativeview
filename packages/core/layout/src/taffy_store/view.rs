@@ -12,9 +12,8 @@ use nativeview_tables::tables::{
 };
 
 use taffy::geometry::Size;
-use taffy::style::{AvailableSpace, BoxSizing, CalcHandle};
+use taffy::style::{AvailableSpace, CalcHandle};
 use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RunMode};
-use taffy::util::ResolveOrZero;
 use taffy::{
     CacheTree, CoreStyle, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
     LayoutPartialTree, TraversePartialTree, TraverseTree, compute_hidden_layout,
@@ -86,6 +85,9 @@ pub(super) struct LayoutView<'s> {
     pub(super) overlay_fits: Option<&'s mut Vec<OverlayFit>>,
     /// The overlay that is computed with its final size, whatever its style says of it.
     pub(super) sized_overlay: Option<taffy::NodeId>,
+    /// True while laying out direct children of a flex row whose cross height is indefinite, so
+    /// speculative cross-height stretch is never transferred through `aspect_ratio`.
+    pub(super) parent_cross_height_indefinite: bool,
     pub(super) active_container: ActiveContainer,
     pub(super) measure_paragraphs: RefCell<&'s mut MeasureParagraphs>,
     pub(super) resp_memo_slot: &'s [RespMemoSlot],
@@ -240,7 +242,7 @@ impl<'s> LayoutView<'s> {
         id: NodeId,
         known: Size<Option<f32>>,
         available: Size<AvailableSpace>,
-        parent_width: Option<f32>,
+        parent_size: Size<Option<f32>>,
     ) -> Option<Size<f32>> {
         if self.measure_hooks.is_empty() {
             return None;
@@ -268,7 +270,7 @@ impl<'s> LayoutView<'s> {
         let (mut width, mut height) = (clamp(size.width), clamp(size.height));
         if let Some(ratio) = aspect_ratio {
             if known.width.is_some() != known.height.is_some() {
-                if let Some(ratio_size) = self.aspect_ratio_content_size(n, known, parent_width) {
+                if let Some(ratio_size) = super::style::ratio::content_size(self, n, known, parent_size) {
                     return Some(ratio_size);
                 }
             } else if known.width.is_none() && known.height.is_none() {
@@ -295,13 +297,12 @@ impl<'s> LayoutView<'s> {
         id: NodeId,
         known: Size<Option<f32>>,
         available: Size<AvailableSpace>,
-        parent_width: Option<f32>,
+        parent_size: Size<Option<f32>>,
     ) -> Size<f32> {
-        if let Some(size) = self.measure_leaf_hook(n, id, known, available, parent_width) {
+        if let Some(size) = self.measure_leaf_hook(n, id, known, available, parent_size) {
             return size;
         }
-        self.aspect_ratio_content_size(n, known, parent_width)
-            .unwrap_or(Size::ZERO)
+        super::style::ratio::content_size(self, n, known, parent_size).unwrap_or(Size::ZERO)
     }
 
     pub(super) fn measure_with_baseline(
@@ -309,11 +310,11 @@ impl<'s> LayoutView<'s> {
         n: taffy::NodeId,
         known: Size<Option<f32>>,
         available: Size<AvailableSpace>,
-        parent_width: Option<f32>,
+        parent_size: Size<Option<f32>>,
     ) -> (Size<f32>, Option<f32>) {
         let id = self.id_of(n);
         let Some(para_view) = self.paragraphs.layout_paragraph_view(self.store, id) else {
-            return (self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width), None);
+            return (self.measure_non_text_or_empty_leaf(n, id, known, available, parent_size), None);
         };
         let is_resp = self.responsive_node_count > 0
             && self.has_responsive_typo.get(ix(n)).copied().unwrap_or(false);
@@ -351,13 +352,13 @@ impl<'s> LayoutView<'s> {
             .unwrap_or(para_view);
         if active_view.text.len == 0 || active_view.run_count == 0 {
             drop(scratch_guard);
-            return (self.measure_non_text_or_empty_leaf(n, id, known, available, parent_width), None);
+            return (self.measure_non_text_or_empty_leaf(n, id, known, available, parent_size), None);
         }
-        // `aspect-ratio` is a floor for text too (Taffy drops it here, see below): the ratio's
-        // transferred size wins until wrapped text needs more. A width transferred from a known
-        // height also bounds the line length, so text wraps inside the ratio box.
+        // `aspect-ratio` is a floor for text too (Taffy drops it here, see `style::ratio::content_size`):
+        // the ratio's transferred size wins until wrapped text needs more. A width transferred from a
+        // known height also bounds the line length, so text wraps inside the ratio box.
         let clamp_non_neg = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-        let ratio = self.aspect_ratio_content_size(n, known, parent_width);
+        let ratio = super::style::ratio::content_size(self, n, known, parent_size);
         let max_width = known_content_size(known, available)
             .width
             .map(clamp_non_neg)
@@ -375,80 +376,6 @@ impl<'s> LayoutView<'s> {
         drop(scratch_guard);
         let (safe_w, safe_h, floor) = (clamp_non_neg(mw), clamp_non_neg(mh), ratio.unwrap_or(Size::ZERO));
         (Size { width: known.width.map_or(safe_w.max(floor.width), clamp_non_neg), height: known.height.map_or(safe_h.max(floor.height), clamp_non_neg) }, fb)
-    }
-
-    /// Taffy 0.17 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
-    /// item hypothetical cross size from `flex-basis` / `flex-grow`, DioxusLabs/taffy#804), so an
-    /// empty leaf collapses to 0. Transfer the single known axis through the ratio and report the
-    /// content box Taffy adds padding + border back onto.
-    ///
-    /// `known` is a border-box size. Like Taffy's own `InherentSize` path (`compute/leaf.rs`:
-    /// ratio applied to the style size, then the `box-sizing` adjustment added), the ratio relates
-    /// the `box-sizing` box: border-box transfers first and subtracts padding + border after;
-    /// content-box subtracts first and transfers the content size.
-    ///
-    /// `None` when nothing transfers (no ratio, not exactly one known axis, or a transfer that
-    /// overflows `f32`), as opposed to a transferred content size clamped to 0 by padding +
-    /// border.
-    fn aspect_ratio_content_size(
-        &self,
-        n: taffy::NodeId,
-        known: Size<Option<f32>>,
-        parent_width: Option<f32>,
-    ) -> Option<Size<f32>> {
-        // Aspect-ratio transfer applies only when exactly one axis is known.
-        if known.width.is_some() == known.height.is_some() {
-            return None;
-        }
-        let i = ix(n);
-        let is_responsive = self.responsive_node_count > 0
-            && self
-                .style_flags
-                .get(i)
-                .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
-        if !is_responsive {
-            let id = self.id_of(n);
-            let has_ratio = self
-                .store
-                .try_row::<NvLayout>(id)
-                .and_then(|l| l.aspect_ratio())
-                .is_some_and(|r| r.is_finite() && r > 0.0);
-            if !has_ratio {
-                return None;
-            }
-        }
-        let style = self.style(n);
-        let ratio = style.aspect_ratio()?;
-        let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
-        let calc = |val, basis| self.resolve_calc_value(val, basis);
-        let pb = (style.padding().resolve_or_zero(parent_width, calc)
-            + style.border().resolve_or_zero(parent_width, calc))
-        .sum_axes();
-        let (width, height) = match (style.box_sizing(), known.width, known.height) {
-            (BoxSizing::BorderBox, Some(w), None) => {
-                let w = finite(w);
-                (w - pb.width, w / ratio - pb.height)
-            }
-            (BoxSizing::BorderBox, None, Some(h)) => {
-                let h = finite(h);
-                (h * ratio - pb.width, h - pb.height)
-            }
-            (BoxSizing::ContentBox, Some(w), None) => {
-                let cw = (finite(w) - pb.width).max(0.0);
-                (cw, cw / ratio)
-            }
-            (BoxSizing::ContentBox, None, Some(h)) => {
-                let ch = (finite(h) - pb.height).max(0.0);
-                (ch * ratio, ch)
-            }
-            _ => return None,
-        };
-        // An extreme ratio overflows the transfer (`w / 1e-38`): no usable size, not a 0 one.
-        // Finite negatives (padding + border above the transferred size) clamp to an empty box.
-        (width.is_finite() && height.is_finite()).then(|| Size {
-            width: width.max(0.0),
-            height: height.max(0.0),
-        })
     }
 }
 

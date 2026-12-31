@@ -161,6 +161,34 @@ fn a_box_with_a_ratio_grows_in_both_directions() {
 }
 
 #[test]
+fn a_share_of_the_width_in_a_menu_that_fits_its_contents() {
+    let mut cover = NodeId::NULL;
+    let mut ui = Menu::open_with(WINDOW, [20.0, 100.0, 20.0, 44.0], (108.0, 1), |tx, ui| {
+        cover = tx.create();
+        tx.edit::<Layout>(cover).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+        tx.set_children(ui.menu, &[ui.list, cover]);
+    });
+    assert_eq!(ui.size(), (108.0, 88.0));
+    assert_eq!(ui.in_menu(cover), [4.0, 34.0, 100.0, 50.0]);
+    ui.check();
+    ui.anchor_width(208.0);
+    assert_eq!(ui.size(), (208.0, 138.0));
+    assert_eq!(ui.in_menu(cover), [4.0, 34.0, 200.0, 100.0]);
+    ui.check();
+    ui.anchor_width(20.0);
+    assert_eq!(ui.size(), (108.0, 88.0));
+    assert_eq!(ui.in_menu(cover), [4.0, 34.0, 100.0, 50.0]);
+    ui.check();
+    // Steady-state clean frames with a ratio-bearing auto-width overlay allocate 0 bytes.
+    let (_, allocs) = nativeview_test_support::count_allocs(|| {
+        for _ in 0..32 {
+            assert!(!ui.idle_frame().layout_ran);
+        }
+    });
+    assert_eq!(allocs, 0, "idle frames allocated {allocs} times");
+}
+
+#[test]
 fn a_height_that_is_set_stays_when_the_width_changes() {
     let mut half = NodeId::NULL;
     let mut ui = Menu::open_with(WINDOW, [20.0, 100.0, 252.0, 44.0], (232.0, 1), |tx, ui| {

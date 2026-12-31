@@ -18,11 +18,9 @@ use nativeview_tables::rules::RuleSummaryMask;
 use crate::YogaUnavailableError;
 use crate::ffi::{
     YGConfigRef, YGNodeRef, nv_yg_config_free, nv_yg_config_new,
-    nv_yg_config_set_point_scale_factor, nv_yg_node_calculate_layout,
     nv_yg_node_detach_and_clear, nv_yg_node_free, nv_yg_node_mark_dirty,
-    nv_yg_node_set_fixed_size,
 };
-use crate::measure::{ActiveYogaMeasureScope, YogaNodeEntry};
+use crate::measure::YogaNodeEntry;
 use crate::overlay_fit::YogaOverlayFit;
 use crate::responsive::{MAX_CONTAINER_PASSES, YogaResponsiveState, display_env_of};
 
@@ -54,6 +52,8 @@ pub struct YogaLayoutEngine {
     /// Count of live nodes awaiting localized Pass-2 `%`-height relayout under an indefinite-row
     /// stretched item (`0` on standard trees, skipping any post-pass scan).
     pub(crate) deferred_stretch_count: usize,
+    /// Count of live nodes awaiting Pass-2 settled-width relayout under a fit-content container.
+    pub(crate) deferred_width_count: usize,
     /// Monotonic per-`sync_changes` epoch used to avoid redundant FFI prop/child re-syncs.
     pub(crate) sync_epoch: u32,
     /// Whether the active root's full subtree has been synced after `new` / `reset`.
@@ -149,6 +149,7 @@ impl YogaLayoutEngine {
             anchor_index: nativeview_layout::AnchorIndex::new(),
             has_in_tree_anchors: false,
             deferred_stretch_count: 0,
+            deferred_width_count: 0,
             sync_epoch: 0,
             tree_seeded: false,
             typo_dirty: true,
@@ -261,6 +262,7 @@ impl YogaLayoutEngine {
         }
         self.computed_rects.clear();
         self.deferred_stretch_count = 0;
+        self.deferred_width_count = 0;
     }
 }
 
@@ -429,19 +431,7 @@ impl StoreLayoutEngine for YogaLayoutEngine {
         };
         self.measurer_panicked.store(false, Ordering::Release);
         let _ = self.prelayout_placeholder_widgets_with_interaction(store, viewport.width, scale, false, interaction);
-        let run_yoga_pass = |this: &mut Self| {
-            let _scope = ActiveYogaMeasureScope::enter(
-                store, &this.paragraphs, &*this.text_measurer,
-                &this.measure_hooks, &this.resolved_text, &this.measurer_panicked,
-            );
-            // SAFETY: `this.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
-            unsafe {
-                nv_yg_config_set_point_scale_factor(this.config, scale);
-                nv_yg_node_set_fixed_size(root_yg, viewport.width, viewport.height);
-                nv_yg_node_calculate_layout(root_yg, viewport.width, viewport.height);
-            }
-        };
-        run_yoga_pass(self);
+        self.run_yoga_layout_pass(store, root_yg, viewport, scale, interaction);
         // Converge `@container` queries across nested containers (fixed-point, bounded).
         if self.resp.has_container_nodes {
             for _ in 0..MAX_CONTAINER_PASSES {
@@ -449,14 +439,14 @@ impl StoreLayoutEngine for YogaLayoutEngine {
                     break;
                 }
                 let _ = self.prelayout_placeholder_widgets_with_interaction(store, viewport.width, scale, false, interaction);
-                run_yoga_pass(self);
+                self.run_yoga_layout_pass(store, root_yg, viewport, scale, interaction);
             }
         }
         // Refine percentage state insets and placeholder widgets against laid-out containing-block widths.
         let insets_refined = self.refresh_active_state_insets_after_layout(store, viewport.width, interaction);
         let ph_refined = self.prelayout_placeholder_widgets_with_interaction(store, viewport.width, scale, true, interaction);
         if insets_refined || ph_refined {
-            run_yoga_pass(self);
+            self.run_yoga_layout_pass(store, root_yg, viewport, scale, interaction);
         }
         self.computed_rects.clear();
         self.collect_rects(store, root, viewport.width, interaction);

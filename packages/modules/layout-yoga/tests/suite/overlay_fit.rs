@@ -204,3 +204,425 @@ fn a_frame_in_which_nothing_changes_leaves_a_menu_in_little_room_alone() {
     assert!(!both.yoga.layout_engine_mut().compute_layout(&both.store, NodeId::ROOT, WINDOW));
     both.check("after frames without a change");
 }
+
+#[test]
+fn share_of_width_in_content_sized_box_matches_chrome_on_taffy_and_yoga() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    use nativeview_tables::tables::AlignItems;
+    let vp = Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 };
+
+    fn pad(tx: &mut Transaction<'_>, id: NodeId, v: f32) {
+        tx.edit::<Layout>(id)
+            .padding_top(px(v))
+            .padding_right(px(v))
+            .padding_bottom(px(v))
+            .padding_left(px(v));
+    }
+    fn fixed_col(tx: &mut Transaction<'_>) -> (NodeId, NodeId) {
+        let (b, sib, cover) = (tx.create(), tx.create(), tx.create());
+        tx.edit::<Layout>(b)
+            .position(Position::Fixed)
+            .inset_left(px(0.0))
+            .inset_top(px(0.0))
+            .flex_direction(FlexDirection::Column);
+        pad(tx, b, 4.0);
+        tx.edit::<Layout>(sib).width(px(100.0)).height(px(30.0)).flex_shrink(0.0);
+        tx.set_children(b, &[sib, cover]);
+        tx.set_children(NodeId::ROOT, &[b]);
+        (b, cover)
+    }
+
+    type Build = fn(&mut Transaction<'_>) -> (NodeId, NodeId);
+    type ParityCase = (&'static str, Build, (f32, f32), (f32, f32));
+    let cases: &[ParityCase] = &[
+        (
+            "fixed_col_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "fixed_col_pct50_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(c).width(Length::percent(50.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 63.0),
+            (50.0, 25.0),
+        ),
+        (
+            "fixed_col_auto_stretch_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(c).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "fixed_col_container_child_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                let inner = tx.create();
+                tx.edit::<Layout>(c).flex_direction(FlexDirection::Column).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                tx.edit::<Layout>(inner).width(px(20.0)).height(px(10.0)).flex_shrink(0.0);
+                tx.set_children(c, &[inner]);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "fixed_col_nested_pct100_then_pct100_ar2",
+            |tx| {
+                let (b, wrap) = fixed_col(tx);
+                let c = tx.create();
+                tx.edit::<Layout>(wrap).flex_direction(FlexDirection::Column).width(Length::percent(100.0)).flex_shrink(0.0);
+                pad(tx, wrap, 5.0);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                tx.set_children(wrap, &[c]);
+                (b, c)
+            },
+            (108.0, 93.0),
+            (90.0, 45.0),
+        ),
+        (
+            "inflow_col_flexstart_col_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Column).align_items(AlignItems::FlexStart);
+                tx.edit::<Layout>(b).position(Position::Static);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "inflow_row_flexstart_col_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Row).align_items(AlignItems::FlexStart);
+                tx.edit::<Layout>(b).position(Position::Static);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "absolute_col_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(b).position(Position::Absolute);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "fixed_col_box_min_width_160_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(b).min_width(px(160.0));
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (160.0, 114.0),
+            (152.0, 76.0),
+        ),
+        (
+            "fixed_col_box_max_width_80_pct100_ar2",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(b).max_width(px(80.0));
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (80.0, 74.0),
+            (72.0, 36.0),
+        ),
+        (
+            "fixed_col_cover_min_width_140",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).min_width(px(140.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (148.0, 108.0),
+            (140.0, 70.0),
+        ),
+        (
+            "fixed_col_cover_border_box",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(c).box_sizing(BoxSizing::BorderBox).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                pad(tx, c, 6.0);
+                tx.edit::<Visual>(c).border_width(2.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "fixed_col_pct_padding_top_50",
+            |tx| {
+                let (b, c) = fixed_col(tx);
+                tx.edit::<Layout>(c).width(Length::percent(100.0)).padding_top(Length::percent(50.0)).flex_shrink(0.0);
+                (b, c)
+            },
+            (108.0, 88.0),
+            (100.0, 50.0),
+        ),
+        (
+            "fixed_row_auto_h_pct100_ar2",
+            |tx| {
+                let (b, sib, c) = (tx.create(), tx.create(), tx.create());
+                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).flex_direction(FlexDirection::Row);
+                pad(tx, b, 4.0);
+                tx.edit::<Layout>(sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
+                tx.edit::<Layout>(c).height(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                tx.set_children(b, &[sib, c]);
+                tx.set_children(NodeId::ROOT, &[b]);
+                (b, c)
+            },
+            (38.0, 108.0),
+            (0.0, 0.0),
+        ),
+        (
+            "fixed_row_auto_h_stretch_ar2",
+            |tx| {
+                let (b, sib, c) = (tx.create(), tx.create(), tx.create());
+                tx.edit::<Layout>(b).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0)).flex_direction(FlexDirection::Row);
+                pad(tx, b, 4.0);
+                tx.edit::<Layout>(sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
+                tx.edit::<Layout>(c).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+                tx.set_children(b, &[sib, c]);
+                tx.set_children(NodeId::ROOT, &[b]);
+                (b, c)
+            },
+            (38.0, 108.0),
+            (0.0, 100.0),
+        ),
+    ];
+
+    let mut failures = Vec::new();
+    for &(name, build, exp_box, exp_cover) in cases {
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        let (b, cover) = build(&mut tx);
+        tx.commit_into(&mut changes);
+
+        let mut taffy = TaffyStoreLayout::new();
+        taffy.sync_changes(&store, &changes);
+        assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+        let tb = taffy.layout_of(b).expect("taffy box");
+        let tc = taffy.layout_of(cover).expect("taffy cover");
+
+        let mut yoga = YogaLayoutEngine::new().expect("yoga");
+        yoga.sync_changes(&store, &changes);
+        assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+        let yb = yoga.layout_of(b).expect("yoga box");
+        let yc = yoga.layout_of(cover).expect("yoga cover");
+
+        if ((tb.width, tb.height), (tc.width, tc.height)) != (exp_box, exp_cover) {
+            failures.push(format!("taffy {name}: got (({}, {}), ({}, {})) expected ({exp_box:?}, {exp_cover:?})", tb.width, tb.height, tc.width, tc.height));
+        }
+        if ((yb.width, yb.height), (yc.width, yc.height)) != (exp_box, exp_cover) {
+            failures.push(format!("yoga {name}: got (({}, {}), ({}, {})) expected ({exp_box:?}, {exp_cover:?})", yb.width, yb.height, yc.width, yc.height));
+        }
+    }
+    assert!(failures.is_empty(), "parity mismatches:\n{}", failures.join("\n"));
+
+    // Content-box `width: 100%; aspect-ratio: 2` settles the fit-content width (`108` / `116`)
+    // identically on both engines (Taffy also matches Chrome's exact `content-box` ratio height
+    // `66`; upstream Yoga applies `aspectRatio` to the border-box width `116 / 2 = 58`).
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (b, cover) = {
+        let mut tx = store.tx();
+        let (b, c) = fixed_col(&mut tx);
+        tx.edit::<Layout>(c).box_sizing(BoxSizing::ContentBox).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+        pad(&mut tx, c, 6.0);
+        tx.edit::<Visual>(c).border_width(2.0);
+        tx.commit_into(&mut changes);
+        (b, c)
+    };
+    let mut taffy = TaffyStoreLayout::new();
+    taffy.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+    let (tb, tc) = (taffy.layout_of(b).expect("tb"), taffy.layout_of(cover).expect("tc"));
+    assert_eq!(((tb.width, tb.height), (tc.width, tc.height)), ((108.0, 104.0), (116.0, 66.0)));
+    let mut yoga = YogaLayoutEngine::new().expect("yoga");
+    yoga.sync_changes(&store, &changes);
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+    let (yb, yc) = (yoga.layout_of(b).expect("yb"), yoga.layout_of(cover).expect("yc"));
+    assert_eq!((yb.width, yc.width), (108.0, 116.0));
+}
+
+#[test]
+fn share_of_width_overlay_clamps_positioning_and_dynamic_mutations_match_on_taffy_and_yoga() {
+    if !require_yoga_or_skip() {
+        return;
+    }
+    let vp = Viewport { width: 402.0, height: 874.0, scale_factor: 1.0 };
+
+    // 1. Auto-width menu overlay with `width: 100%; aspect-ratio: 2` child widens/narrows cleanly.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (anchor, menu, row, cover);
+    {
+        let mut tx = store.tx();
+        (anchor, menu, row, cover) = (tx.create(), tx.create(), tx.create(), tx.create());
+        tx.edit::<DebugId>(anchor).id("anchor");
+        tx.edit::<Layout>(anchor)
+            .position(Position::Absolute)
+            .inset_left(px(20.0))
+            .inset_top(px(100.0))
+            .width(px(20.0))
+            .height(px(44.0));
+        tx.edit::<Layout>(menu)
+            .flex_direction(FlexDirection::Column)
+            .padding_top(px(4.0))
+            .padding_right(px(4.0))
+            .padding_bottom(px(4.0))
+            .padding_left(px(4.0));
+        tx.edit::<Overlay>(menu)
+            .layer(OverlayLayer::Menu)
+            .anchor_id("anchor")
+            .placement(OverlayPlacement::BottomStart)
+            .offset_px(4.0)
+            .viewport_padding_px(8.0)
+            .options(
+                OverlayFlags::OPEN | OverlayFlags::FLIP | OverlayFlags::SHIFT | OverlayFlags::AUTO_SIZE,
+            );
+        tx.edit::<Layout>(row).width(px(100.0)).height(px(30.0)).flex_shrink(0.0);
+        tx.edit::<Layout>(cover).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+        tx.set_children(menu, &[row, cover]);
+        tx.set_children(NodeId::ROOT, &[anchor, menu]);
+        tx.commit_into(&mut changes);
+    }
+    let mut taffy = LaidOutScene::new(TaffyStoreLayout::new());
+    let mut yoga = LaidOutScene::new(YogaLayoutEngine::new().expect("yoga"));
+    taffy.set_viewport(vp);
+    yoga.set_viewport(vp);
+    taffy.commit_frame(&store, &changes);
+    yoga.commit_frame(&store, &changes);
+    for (label, anchor_w, exp_m, exp_c) in [
+        ("own_size", 20.0, (108.0, 88.0), (100.0, 50.0)),
+        ("widened", 208.0, (208.0, 138.0), (200.0, 100.0)),
+        ("narrowed_back", 20.0, (108.0, 88.0), (100.0, 50.0)),
+    ] {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(anchor).width(px(anchor_w));
+        tx.commit_into(&mut changes);
+        taffy.commit_frame(&store, &changes);
+        yoga.commit_frame(&store, &changes);
+        let tm = taffy.layout_of(menu).expect("taffy menu");
+        let tc = taffy.layout_of(cover).expect("taffy cover");
+        let ym = yoga.layout_of(menu).expect("yoga menu");
+        let yc = yoga.layout_of(cover).expect("yoga cover");
+        assert_eq!(((tm.width, tm.height), (tc.width, tc.height)), (exp_m, exp_c), "taffy {label}");
+        assert_eq!(((ym.width, ym.height), (yc.width, yc.height)), (exp_m, exp_c), "yoga {label}");
+        assert_eq!(yoga.open_overlays(), taffy.open_overlays(), "overlays {label}");
+    }
+
+    // 2. Bottom-right fixed box + dynamic sibling width mutations + cover removal + row symmetry.
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (b, sib, cover, row_box, row_sib, row_cover);
+    {
+        let mut tx = store.tx();
+        (b, sib, cover) = (tx.create(), tx.create(), tx.create());
+        tx.edit::<Layout>(b)
+            .position(Position::Fixed)
+            .inset_right(px(0.0))
+            .inset_bottom(px(0.0))
+            .flex_direction(FlexDirection::Column)
+            .padding_top(px(4.0))
+            .padding_right(px(4.0))
+            .padding_bottom(px(4.0))
+            .padding_left(px(4.0));
+        tx.edit::<Layout>(sib).width(px(100.0)).height(px(30.0)).flex_shrink(0.0);
+        tx.edit::<Layout>(cover).width(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+        tx.set_children(b, &[sib, cover]);
+
+        (row_box, row_sib, row_cover) = (tx.create(), tx.create(), tx.create());
+        tx.edit::<Layout>(row_box)
+            .position(Position::Fixed)
+            .inset_left(px(0.0))
+            .inset_top(px(0.0))
+            .height(px(108.0))
+            .flex_direction(FlexDirection::Row)
+            .padding_top(px(4.0))
+            .padding_right(px(4.0))
+            .padding_bottom(px(4.0))
+            .padding_left(px(4.0));
+        tx.edit::<Layout>(row_sib).width(px(30.0)).height(px(100.0)).flex_shrink(0.0);
+        tx.edit::<Layout>(row_cover).height(Length::percent(100.0)).aspect_ratio(Some(2.0)).flex_shrink(0.0);
+        tx.set_children(row_box, &[row_sib, row_cover]);
+        tx.set_children(NodeId::ROOT, &[b, row_box]);
+        tx.commit_into(&mut changes);
+    }
+    let mut taffy = TaffyStoreLayout::new();
+    let mut yoga = YogaLayoutEngine::new().expect("yoga");
+    for (sib_w, exp_b, exp_c) in [
+        (100.0, (294.0, 786.0, 108.0, 88.0), (100.0, 50.0)),
+        (200.0, (194.0, 736.0, 208.0, 138.0), (200.0, 100.0)),
+        (60.0, (334.0, 806.0, 68.0, 68.0), (60.0, 30.0)),
+    ] {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(sib).width(px(sib_w));
+        tx.commit_into(&mut changes);
+        taffy.sync_changes(&store, &changes);
+        yoga.sync_changes(&store, &changes);
+        assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+        assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+        for (engine, br, cr, rr, rcr) in [
+            (
+                "taffy",
+                taffy.layout_of(b).expect("b"),
+                taffy.layout_of(cover).expect("c"),
+                taffy.layout_of(row_box).expect("rb"),
+                taffy.layout_of(row_cover).expect("rc"),
+            ),
+            (
+                "yoga",
+                yoga.layout_of(b).expect("b"),
+                yoga.layout_of(cover).expect("c"),
+                yoga.layout_of(row_box).expect("rb"),
+                yoga.layout_of(row_cover).expect("rc"),
+            ),
+        ] {
+            assert_eq!((br.x, br.y, br.width, br.height), exp_b, "{engine} sib_w={sib_w} box");
+            assert_eq!((cr.width, cr.height), exp_c, "{engine} sib_w={sib_w} cover");
+            assert_eq!((rr.width, rr.height), (238.0, 108.0), "{engine} def-h row");
+            assert_eq!((rcr.width, rcr.height), (200.0, 100.0), "{engine} def-h row cover");
+        }
+    }
+
+    // 3. Removing `cover` reverts `b` to sibling height cleanly and leaves clean frames idle.
+    let mut tx = store.tx();
+    tx.set_children(b, &[sib]);
+    tx.remove(cover);
+    tx.commit_into(&mut changes);
+    taffy.sync_changes(&store, &changes);
+    yoga.sync_changes(&store, &changes);
+    assert!(taffy.compute_layout(&store, NodeId::ROOT, vp));
+    assert!(yoga.compute_layout(&store, NodeId::ROOT, vp));
+    assert_eq!(taffy.layout_of(b), yoga.layout_of(b));
+    let br = yoga.layout_of(b).expect("b");
+    assert_eq!((br.x, br.y, br.width, br.height), (334.0, 836.0, 68.0, 38.0));
+    assert!(!taffy.compute_layout(&store, NodeId::ROOT, vp));
+    assert!(!yoga.compute_layout(&store, NodeId::ROOT, vp));
+}

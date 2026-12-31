@@ -14,6 +14,7 @@ use crate::sizing::{
     child_pct_height_state, preserve_scroll_child_intrinsic_size,
     static_node_forms_containing_block,
 };
+use crate::width_sizing::child_pct_width_state;
 
 impl YogaLayoutEngine {
     fn resync_table_delta_children(
@@ -48,15 +49,22 @@ impl YogaLayoutEngine {
             let (next_indef, next_host) = child_pct_height_state(
                 store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay,
             );
+            let (next_w_def, next_w_host) = child_pct_width_state(
+                store, &self.top_layer, self.active_root, cid, entry.is_hoisted_overlay,
+            );
             let pct_h_flip = entry.pct_height_indefinite != next_indef
-                || entry.deferred_stretch_host != next_host;
+                || entry.deferred_stretch_host != next_host
+                || entry.pct_width_deferred != next_w_def
+                || entry.deferred_width_host != next_w_host;
             if (shrink_flip || pct_h_flip) && (epoch == 0 || entry.synced_epoch != epoch) {
                 self.sync_node_props(store, cid, epoch);
                 self.layout_dirty = true;
             }
             if !store.is_inline_context_root(cid) && depth < MAX_TREE_DEPTH {
                 let shields_subtree = store.try_row::<Layout>(cid).is_some_and(|l| {
-                    l.height().is_points()
+                    l.width().is_points()
+                        && l.width().value().is_finite()
+                        && l.height().is_points()
                         && l.height().value().is_finite()
                         && (l.position() != nativeview_tables::tables::Position::Static
                             || static_node_forms_containing_block(store, cid))
@@ -259,6 +267,9 @@ impl YogaLayoutEngine {
                 if entry.deferred_stretch_host.is_some() {
                     self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1);
                 }
+                if entry.deferred_width_host.is_some() {
+                    self.deferred_width_count = self.deferred_width_count.saturating_sub(1);
+                }
                 entry.detach_and_free_node();
                 self.layout_dirty = true;
             }
@@ -270,6 +281,9 @@ impl YogaLayoutEngine {
             if let Some(entry) = self.nodes.remove(&id) {
                 if entry.deferred_stretch_host.is_some() {
                     self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1);
+                }
+                if entry.deferred_width_host.is_some() {
+                    self.deferred_width_count = self.deferred_width_count.saturating_sub(1);
                 }
                 entry.detach_and_free_node();
                 self.layout_dirty = true;
@@ -383,6 +397,9 @@ impl YogaLayoutEngine {
             changes,
             Layout::slot(),
             (1u32 << Layout::FLEX_DIRECTION.word())
+                | (1u32 << Layout::WIDTH.word())
+                | (1u32 << Layout::MIN_WIDTH.word())
+                | (1u32 << Layout::MAX_WIDTH.word())
                 | (1u32 << Layout::HEIGHT.word())
                 | (1u32 << Layout::FLEX_BASIS.word())
                 | (1u32 << Layout::FLEX_GROW.word())
@@ -391,7 +408,11 @@ impl YogaLayoutEngine {
                 | (1u32 << Layout::FLEX_WRAP.word())
                 | (1u32 << Layout::POSITION.word())
                 | (1u32 << Layout::INSET_TOP.word())
-                | (1u32 << Layout::INSET_BOTTOM.word()),
+                | (1u32 << Layout::INSET_BOTTOM.word())
+                | (1u32 << Layout::INSET_LEFT.word())
+                | (1u32 << Layout::INSET_RIGHT.word())
+                | (1u32 << Layout::MARGIN_LEFT.word())
+                | (1u32 << Layout::MARGIN_RIGHT.word()),
             epoch,
         );
         self.resync_table_delta_children(

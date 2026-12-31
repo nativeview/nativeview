@@ -77,6 +77,8 @@ mod responsive;
 mod sizing;
 #[cfg(nv_has_rn_yoga)]
 mod sync;
+#[cfg(nv_has_rn_yoga)]
+mod width_sizing;
 
 use std::fmt;
 

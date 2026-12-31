@@ -11,12 +11,14 @@ use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode}
 use taffy::util::{MaybeResolve, ResolveOrZero};
 use taffy::{
     CoreStyle, LayoutContainingBlock, LayoutPartialTree, TraversePartialTree,
-    compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
+    compute_cached_layout, compute_grid_layout, compute_hidden_layout,
     compute_leaf_layout, compute_oof_layout,
 };
 
 use super::super::boundary::BoundaryLayoutInfo;
-use super::super::flex1d::{Flex1dEntry, prepare_simple_flex_1d, try_compute_simple_flex_1d};
+use super::intrinsic::{
+    compute_column_with_settled_width, dispatch_flexbox_with_style, needs_settled_width_pass,
+};
 use super::scope::{
     ActiveContainer, ContainerRecord, ContainerScope, PaddingBorder, container_name_key_of,
     scope_with_anchors,
@@ -318,46 +320,26 @@ impl<'s> LayoutView<'s> {
                 }
                 (NvDisplay::Grid, true) => {
                     drop(p_style);
-                    if super::super::subgrid::has_subgrid_child(tree, n) {
+                    let prev_indef = tree.parent_cross_height_indefinite;
+                    tree.parent_cross_height_indefinite = false;
+                    let grid_out = if super::super::subgrid::has_subgrid_child(tree, n) {
                         super::super::subgrid::compute_subgrid_grid_layout(tree, n, inputs)
                     } else {
                         compute_grid_layout(tree, n, inputs)
-                    }
+                    };
+                    tree.parent_cross_height_indefinite = prev_indef;
+                    grid_out
                 }
                 (_, true) => {
-                    let allow_fast = {
-                        #[cfg(test)]
-                        {
-                            !tree.force_taffy_flexbox
-                        }
-                        #[cfg(not(test))]
-                        {
-                            true
-                        }
-                    };
-                    let prepared = allow_fast
-                        .then(|| {
-                            prepare_simple_flex_1d(&p_style, inputs, |val, basis| {
-                                tree.resolve_calc_value(val, basis)
-                            })
-                        })
-                        .flatten();
-                    drop(p_style);
-                    match prepared {
-                        Some(Flex1dEntry::ShortCircuit(out)) => {
-                            #[cfg(test)]
-                            {
-                                *tree.flex1d_hits += 1;
-                            }
-                            out
-                        }
-                        Some(Flex1dEntry::Run(header)) => {
-                            if let Some((fast_out, direct)) = try_compute_simple_flex_1d(tree, n, inputs, header) {
-                                direct_oof_markers = direct;
-                                fast_out
-                            } else { compute_flexbox_layout(tree, n, inputs) }
-                        }
-                        None => compute_flexbox_layout(tree, n, inputs),
+                    if needs_settled_width_pass(&p_style, inputs, |val, basis| {
+                        tree.resolve_calc_value(val, basis)
+                    }) {
+                        drop(p_style);
+                        compute_column_with_settled_width(tree, n, inputs)
+                    } else {
+                        let (flex_out, direct) = dispatch_flexbox_with_style(tree, n, p_style, inputs);
+                        direct_oof_markers = direct;
+                        flex_out
                     }
                 }
                 (_, false) => {

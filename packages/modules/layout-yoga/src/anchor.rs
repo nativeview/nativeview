@@ -146,6 +146,10 @@ impl YogaLayoutEngine {
         // follow from the other one, and otherwise there is no such space.
         let width = known.0.unwrap_or(committed.width);
         let height = known.1.or((own.height_tag != 0).then_some(committed.height));
+        let deferred_w = self.deferred_width_children_of(store, id);
+        for &cid in &deferred_w {
+            self.sync_node_props_deferred_width(store, cid, true, None);
+        }
         self.sync_node_props_with_size_override(store, id, Some(width), height, clear_min_max);
         {
             let _scope = ActiveYogaMeasureScope::enter(
@@ -166,6 +170,9 @@ impl YogaLayoutEngine {
         }
         // SAFETY: `yg` is a live owned Yoga node after `calculate_layout`.
         let raw = unsafe { nv_yg_node_get_layout_rect(yg) };
+        for &cid in &deferred_w {
+            self.sync_node_props_deferred_width(store, cid, false, None);
+        }
         Some((raw.width, raw.height))
     }
 

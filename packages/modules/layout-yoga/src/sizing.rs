@@ -357,8 +357,28 @@ pub(crate) fn parent_height_definiteness(
     deferred_host.map_or(HeightDefiniteness::Indefinite, HeightDefiniteness::DeferredStretched)
 }
 
+#[inline]
+fn is_indefinite_row_aspect_leaf(
+    store: &NodeStore,
+    top_layer: &nativeview_layout::TopLayerIndex,
+    active_root: NodeId,
+    id: NodeId,
+    l: &LayoutRef<'_>,
+) -> bool {
+    l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0)
+        && l.width().is_auto()
+        && l.min_width().is_auto()
+        && l.min_height().is_auto()
+        && l.flex_basis().is_auto()
+        && (l.height().is_auto() || l.height().is_percent())
+        && !store.is_inline_context_root(id)
+        && store.children(id).is_empty()
+        && !layout_parent_is_column(store, top_layer, active_root, id)
+}
+
 /// Returns `(clear_in_pass1, deferred_stretch_host)` for `id`'s in-flow percentage height edges
-/// (preserving `%` `max-height` on stretched flex-row items to match Taffy's `stretch_max_cross`).
+/// (preserving `%` `max-height` on stretched flex-row items to match Taffy's `stretch_max_cross`)
+/// and indefinite-height flex-row `aspect-ratio` leaves.
 pub(crate) fn child_pct_height_state(
     store: &NodeStore,
     top_layer: &nativeview_layout::TopLayerIndex,
@@ -381,19 +401,23 @@ pub(crate) fn child_pct_height_state(
         || l.min_height().is_percent()
         || clear_max_h
         || (l.flex_basis().is_percent() && layout_parent_is_column(store, top_layer, active_root, id));
-    if !has_pct_h {
+    let indef_row_ar = is_indefinite_row_aspect_leaf(store, top_layer, active_root, id, &l);
+    if !has_pct_h && !indef_row_ar {
         return (false, None);
     }
     match parent_height_definiteness(store, top_layer, active_root, id) {
         HeightDefiniteness::Definite => (false, None),
         HeightDefiniteness::Indefinite => (true, None),
-        HeightDefiniteness::DeferredStretched(host) => (true, Some(host)),
+        HeightDefiniteness::DeferredStretched(host) => {
+            if has_pct_h { (true, Some(host)) } else { (false, None) }
+        }
     }
 }
 
 /// Clears indefinite or Pass-1-deferred percentage height/min-height/max-height/column-basis on
 /// `props`/`ext` to `auto` so Yoga matches Taffy (preserving `%` `max-height` on stretched
-/// flex-row items), returning `(cleared, deferred_stretch_host)`.
+/// flex-row items), and disables speculative `aspect-ratio` cross-to-main transfer on empty
+/// leaves inside indefinite-height flex rows, returning `(cleared, deferred_stretch_host)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_indefinite_pct_height(
     store: &NodeStore,
@@ -408,28 +432,55 @@ pub(crate) fn apply_indefinite_pct_height(
     if hoisted_overlay || ext.position_mode == 1 {
         return (false, None);
     }
+    let is_col = layout_parent_is_column(store, top_layer, active_root, id);
     let clear_max_h =
         props.max_height_tag == 2 && !is_stretched_row_item(store, top_layer, active_root, id);
-    let col_basis =
-        ext.flex_basis_tag == 2 && layout_parent_is_column(store, top_layer, active_root, id);
+    let col_basis = ext.flex_basis_tag == 2 && is_col;
     let has_pct_h = props.height_tag == 2 || props.min_height_tag == 2 || clear_max_h || col_basis;
-    if !has_pct_h {
+    let indef_row_ar = !is_col
+        && ext.has_aspect_ratio != 0
+        && props.width_tag == 0
+        && props.min_width_tag == 0
+        && props.min_height_tag == 0
+        && ext.flex_basis_tag == 0
+        && (props.height_tag == 0 || props.height_tag == 2)
+        && !store.is_inline_context_root(id)
+        && store.children(id).is_empty();
+    if !has_pct_h && !indef_row_ar {
         return (false, None);
     }
     let host = match parent_height_definiteness(store, top_layer, active_root, id) {
         HeightDefiniteness::Definite => return (false, None),
         HeightDefiniteness::Indefinite => None,
         HeightDefiniteness::DeferredStretched(host) => {
+            if !has_pct_h {
+                return (false, None);
+            }
             if allow_deferred_pct {
                 return (false, Some(host));
             }
             Some(host)
         }
     };
+    let cleared_pct_height = props.height_tag == 2;
     if props.height_tag == 2 { (props.height_tag, props.height_val) = (0, 0.0); }
     if props.min_height_tag == 2 { (props.min_height_tag, props.min_height_val) = (0, 0.0); }
     if clear_max_h { (props.max_height_tag, props.max_height_val) = (0, 0.0); }
     if col_basis { (ext.flex_basis_tag, ext.flex_basis_val) = (0, 0.0); }
+    if host.is_none() && indef_row_ar {
+        ext.has_aspect_ratio = 0;
+    }
+    if host.is_none() && cleared_pct_height && !is_col {
+        let parent_stretch = layout_parent_of(store, top_layer, active_root, id)
+            .and_then(|p| store.try_row::<Layout>(p))
+            .map_or(AlignItems::Stretch, |pl| pl.align_items())
+            == AlignItems::Stretch;
+        // CSS Flexbox §9.4: `align-self: stretch` only applies when computed `height` is `auto`,
+        // not when `height: <percentage>` behaves as `auto` against an indefinite parent.
+        if ext.align_self == 1 || (ext.align_self == 0 && parent_stretch) {
+            ext.align_self = 2;
+        }
+    }
     (true, host)
 }
 

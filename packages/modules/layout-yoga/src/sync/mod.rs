@@ -25,6 +25,7 @@ use crate::sizing::{
     apply_indefinite_pct_height, clipped_container_needs_scroll_overflow,
     preserve_scroll_child_intrinsic_size, static_node_forms_containing_block,
 };
+use crate::width_sizing::apply_deferred_fit_content_width;
 
 impl YogaLayoutEngine {
     pub(crate) fn ensure_node(&mut self, store: &NodeStore, id: NodeId, epoch: u32) -> bool {
@@ -56,18 +57,25 @@ impl YogaLayoutEngine {
     pub(crate) fn sync_node_props(
         &mut self, store: &NodeStore, id: NodeId, epoch: u32,
     ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
-        self.sync_node_props_impl(store, id, epoch, false, None, None)
+        self.sync_node_props_impl(store, id, epoch, (false, false), None, None)
     }
 
     pub(crate) fn sync_node_props_with_interaction(
         &mut self, store: &NodeStore, id: NodeId, epoch: u32, interaction: Option<&InteractionTracker>,
     ) {
-        let _ = self.sync_node_props_impl(store, id, epoch, false, None, interaction);
+        let _ = self.sync_node_props_impl(store, id, epoch, (false, false), None, interaction);
     }
 
     /// Re-applies Yoga layout props for a deferred stretched-row `%`-height descendant.
     pub(crate) fn sync_node_props_deferred(&mut self, store: &NodeStore, id: NodeId, allow_deferred: bool) {
-        let _ = self.sync_node_props_impl(store, id, 0, allow_deferred, None, None);
+        let _ = self.sync_node_props_impl(store, id, 0, (allow_deferred, false), None, None);
+    }
+
+    /// Re-applies Yoga layout props for a deferred fit-content `%`-width descendant.
+    pub(crate) fn sync_node_props_deferred_width(
+        &mut self, store: &NodeStore, id: NodeId, allow_deferred_w: bool, interaction: Option<&InteractionTracker>,
+    ) {
+        let _ = self.sync_node_props_impl(store, id, 0, (false, allow_deferred_w), None, interaction);
     }
 
     /// Applies full synced Yoga props (preserving folded padding/border/state insets) with
@@ -75,11 +83,18 @@ impl YogaLayoutEngine {
     pub(crate) fn sync_node_props_with_size_override(
         &mut self, store: &NodeStore, id: NodeId, known_w: Option<f32>, known_h: Option<f32>, clear_min_max: bool,
     ) {
-        let _ = self.sync_node_props_impl(store, id, 0, false, Some((known_w, known_h, clear_min_max)), None);
+        self.sync_node_props_with_size_override_interaction(store, id, known_w, known_h, clear_min_max, None);
+    }
+
+    pub(crate) fn sync_node_props_with_size_override_interaction(
+        &mut self, store: &NodeStore, id: NodeId, known_w: Option<f32>, known_h: Option<f32>,
+        clear_min_max: bool, interaction: Option<&InteractionTracker>,
+    ) {
+        let _ = self.sync_node_props_impl(store, id, 0, (false, false), Some((known_w, known_h, clear_min_max)), interaction);
     }
 
     fn sync_node_props_impl(
-        &mut self, store: &NodeStore, id: NodeId, epoch: u32, allow_deferred: bool,
+        &mut self, store: &NodeStore, id: NodeId, epoch: u32, (allow_deferred, allow_deferred_w): (bool, bool),
         size_override: Option<(Option<f32>, Option<f32>, bool)>,
         interaction: Option<&InteractionTracker>,
     ) -> Option<(NvYogaLayoutProps, NvYogaLayoutExt)> {
@@ -143,6 +158,9 @@ impl YogaLayoutEngine {
         let (cleared, deferred_host) = apply_indefinite_pct_height(
             store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred, &mut props, &mut ext,
         );
+        let (cleared_w, deferred_w_host) = apply_deferred_fit_content_width(
+            store, &self.top_layer, self.active_root, id, hoisted_overlay, allow_deferred_w, &mut props, &mut ext,
+        );
         if clipped_container_needs_scroll_overflow(
             store,
             &self.top_layer,
@@ -157,13 +175,20 @@ impl YogaLayoutEngine {
             ext.overflow = 2;
         }
         entry.pct_height_indefinite = cleared;
-        if !allow_deferred && size_override.is_none() {
+        if !allow_deferred && !allow_deferred_w && size_override.is_none() {
             match (entry.deferred_stretch_host.is_some(), deferred_host.is_some()) {
                 (false, true) => self.deferred_stretch_count += 1,
                 (true, false) => self.deferred_stretch_count = self.deferred_stretch_count.saturating_sub(1),
                 _ => {}
             }
             entry.deferred_stretch_host = deferred_host;
+            entry.pct_width_deferred = cleared_w;
+            match (entry.deferred_width_host.is_some(), deferred_w_host.is_some()) {
+                (false, true) => self.deferred_width_count += 1,
+                (true, false) => self.deferred_width_count = self.deferred_width_count.saturating_sub(1),
+                _ => {}
+            }
+            entry.deferred_width_host = deferred_w_host;
         }
         if let Some(ref r) = resolved_resp {
             let l = store.row_from_words::<Layout>(&r.layout_words);

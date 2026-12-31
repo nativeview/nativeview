@@ -1,7 +1,13 @@
-//! Limits of a box with an aspect ratio.
+//! Limits and content-size ratio transfer of a box with an aspect ratio.
 
+use nativeview_tables::tables::Layout as NvLayout;
 use taffy::geometry::Size;
-use taffy::style::{Dimension, LengthPercentageAuto};
+use taffy::style::{BoxSizing, Dimension, LengthPercentageAuto};
+use taffy::util::{MaybeResolve, ResolveOrZero};
+use taffy::{CoreStyle, LayoutPartialTree};
+
+use super::super::responsive::sync::NodeStyleFlags;
+use super::super::view::{LayoutView, ix};
 
 /// The largest size of a box with an aspect ratio, as Taffy needs it.
 ///
@@ -29,6 +35,113 @@ fn far_from(size: Dimension) -> LengthPercentageAuto {
         // A share of something that has no size yet is no size either. Then this is no limit, and the other one holds.
         LengthPercentageAuto::percent(1.0e6)
     }
+}
+
+/// Whether `dim` / `min` / `max` independently fix an axis to a definite pixel length without
+/// consulting the parent size (used to distinguish real explicit sizes from Taffy's speculative
+/// cross-axis stretch in `compute/flexbox.rs::determine_flex_base_size`).
+#[inline]
+fn definite_from_style(dim: Dimension, min: LengthPercentageAuto, max: LengthPercentageAuto) -> bool {
+    dim.into_option().is_some()
+        || matches!(
+            (min.maybe_resolve(None, |_, _| 0.0), max.maybe_resolve(None, |_, _| 0.0)),
+            (Some(lo), Some(hi)) if hi <= lo
+        )
+}
+
+/// Taffy 0.17 drops `aspect_ratio` when sizing a leaf under `SizingMode::ContentSize` (flex
+/// item hypothetical cross size from `flex-basis` / `flex-grow`, DioxusLabs/taffy#804), so an
+/// empty leaf collapses to 0. Transfer the single known axis through the ratio and report the
+/// content box Taffy adds padding + border back onto.
+///
+/// `known` is a border-box size. Like Taffy's own `InherentSize` path (`compute/leaf.rs`:
+/// ratio applied to the style size, then the `box-sizing` adjustment added), the ratio relates
+/// the `box-sizing` box: border-box transfers first and subtracts padding + border after;
+/// content-box subtracts first and transfers the content size.
+///
+/// Guards against Taffy's speculative cross-axis stretch (`determine_flex_base_size` populates
+/// `known.cross` from available space even when `parent_size.cross` is `None`): when the known
+/// axis has neither a known parent size on that axis nor a definite non-percentage style size on
+/// the node itself, return `None` so an indefinite container does not expand to the viewport.
+///
+/// `None` when nothing transfers (no ratio, not exactly one known axis, speculative cross size,
+/// or a transfer that overflows `f32`), as opposed to a transferred content size clamped to 0 by
+/// padding + border.
+pub(in crate::taffy_store) fn content_size(
+    view: &LayoutView<'_>,
+    n: taffy::NodeId,
+    known: Size<Option<f32>>,
+    parent_size: Size<Option<f32>>,
+) -> Option<Size<f32>> {
+    // Aspect-ratio transfer applies only when exactly one axis is known.
+    if known.width.is_some() == known.height.is_some() {
+        return None;
+    }
+    let i = ix(n);
+    let is_responsive = view.responsive_node_count > 0
+        && view
+            .style_flags
+            .get(i)
+            .is_some_and(|f| f.contains(NodeStyleFlags::LAYOUT_RULES));
+    if !is_responsive {
+        let id = view.id_of(n);
+        let has_ratio = view
+            .store
+            .try_row::<NvLayout>(id)
+            .and_then(|l| l.aspect_ratio())
+            .is_some_and(|r| r.is_finite() && r > 0.0);
+        if !has_ratio {
+            return None;
+        }
+    }
+    let style = view.style(n);
+    let ratio = style.aspect_ratio()?;
+    let (sz, min_sz, max_sz) = (style.size(), style.min_size(), style.max_size());
+    match (known.width, known.height) {
+        (Some(_), None)
+            if parent_size.width.is_none()
+                && !definite_from_style(sz.width, min_sz.width, max_sz.width) =>
+        {
+            return None;
+        }
+        (None, Some(_))
+            if (parent_size.height.is_none() || view.parent_cross_height_indefinite)
+                && !definite_from_style(sz.height, min_sz.height, max_sz.height) =>
+        {
+            return None;
+        }
+        _ => {}
+    }
+    let finite = |v: f32| if v.is_finite() && v >= 0.0 { v } else { 0.0 };
+    let calc = |val, basis| view.resolve_calc_value(val, basis);
+    let pb = (style.padding().resolve_or_zero(parent_size.width, calc)
+        + style.border().resolve_or_zero(parent_size.width, calc))
+    .sum_axes();
+    let (width, height) = match (style.box_sizing(), known.width, known.height) {
+        (BoxSizing::BorderBox, Some(w), None) => {
+            let w = finite(w);
+            (w - pb.width, w / ratio - pb.height)
+        }
+        (BoxSizing::BorderBox, None, Some(h)) => {
+            let h = finite(h);
+            (h * ratio - pb.width, h - pb.height)
+        }
+        (BoxSizing::ContentBox, Some(w), None) => {
+            let cw = (finite(w) - pb.width).max(0.0);
+            (cw, cw / ratio)
+        }
+        (BoxSizing::ContentBox, None, Some(h)) => {
+            let ch = (finite(h) - pb.height).max(0.0);
+            (ch * ratio, ch)
+        }
+        _ => return None,
+    };
+    // An extreme ratio overflows the transfer (`w / 1e-38`): no usable size, not a 0 one.
+    // Finite negatives (padding + border above the transferred size) clamp to an empty box.
+    (width.is_finite() && height.is_finite()).then(|| Size {
+        width: width.max(0.0),
+        height: height.max(0.0),
+    })
 }
 
 #[cfg(test)]

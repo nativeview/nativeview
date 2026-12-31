@@ -427,6 +427,7 @@ impl TaffyStoreLayout {
             boundary_records: (self.boundary_candidate_count > 0).then_some(&mut self.boundary_records),
             overlay_fits: Some(&mut self.overlay_fits),
             sized_overlay: None,
+            parent_cross_height_indefinite: false,
             active_container: ActiveContainer::detached(enclosing),
             measure_paragraphs: RefCell::new(&mut self.measure_paragraphs),
             resp_memo_slot: &self.resp_memo_slot,
