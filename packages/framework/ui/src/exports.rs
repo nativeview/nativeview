@@ -91,9 +91,11 @@ pub use crate::components::qr_code::{
     QrMatrix, QrMode,
 };
 pub use crate::components::reading::{
-    BleedTable, BleedTableOptions, FootnoteEntry, FootnoteList, FootnoteRef, bleed_table_modifier,
+    AnchoredMargin, AnchoredMarginEntry, AnchoredMarginHandle, BleedTable, BleedTableOptions,
+    DEFAULT_MARGIN_ESTIMATED_HEIGHT_PX, DEFAULT_MARGIN_GAP_PX, FootnoteEntry, FootnoteList,
+    FootnoteRef, MarginAnchorItem, MarginSelectSource, ResolvedMarginItem, bleed_table_modifier,
     footnote_item_modifier, footnote_ref_modifier, hard_nav, persist_region,
-    persist_region_with_active_class,
+    persist_region_with_active_class, resolve_margin_positions, use_anchored_margin,
 };
 #[cfg(feature = "button")]
 pub use crate::components::roles::button_colors;
@@ -171,8 +173,9 @@ pub use crate::components::{
     PrintPreview, RangeSlider, RotaryDial, RotaryDialVariant, RoundedScreen, Row,
     SafariToolbarMode, SafeArea, SafeAreaEdges, SafeAreaInsets, ScaledRow, ScreenOrientationKind,
     ScrollArea, ScrollAreaScrollbar, ScrollAreaState, ScrollAway, ScrollThumbMetrics, Separator,
-    SinglePaneMode, Slider, SliderKeyStep, SliderRange, SliderStyle, Spacer, SpanIndicator,
-    SplitBound, SplitPane, SplitPaneState, Stack, StoryRenderer, StylusEventDecision,
+    SinglePaneMode, Slider, SliderKeyStep, SliderRange, SliderStyle, SlidingPaneContext,
+    SlidingPaneItem, SlidingPanes, SlidingPanesLayout, Spacer, SpanIndicator, SpineAccent,
+    SpineDescriptor, SplitBound, SplitPane, SplitPaneState, Stack, StoryRenderer, StylusEventDecision,
     StylusPredictorConfig, StylusSample, StylusStrokePredictor, StylusTracker, TIMELINE_MAGIC,
     TIMELINE_VERSION, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead,
     TableHeaderCell, TableHeaderScope, TableRow, TextSpan, TextSpanTone, TimeTravelFrame,
@@ -189,7 +192,8 @@ pub use crate::components::{
     step_enabled_index, tilt_to_azimuth_altitude, use_browser_viewport_alignment,
     use_default_time_travel, use_display_corner_radii, use_display_cutout, use_display_feature,
     use_dock_state, use_effective_bottom_inset, use_form_context, use_keyboard_accessory_inset,
-    use_keyboard_insets, use_safe_area_insets, use_time_travel, use_titlebar_insets,
+    use_keyboard_insets, use_safe_area_insets, use_sliding_panes, use_time_travel,
+    use_titlebar_insets,
     use_tooltip_trigger, use_window_display_corner_radii, use_window_display_cutout,
     use_window_safe_area_insets, use_workbench_catalog, use_workbench_state, with_input_states,
     with_pressable_states, with_subtle_nav_states, wrap_text_lines, wrap_text_lines_with_ttf,
@@ -254,7 +258,8 @@ pub use crate::components::{
     SHEET_SCROLLBAR_GUTTER_BASE_PX, SELECT_PAGE_STEP, SegmentKeyOutcome, Select, SelectAction,
     SelectState, Sheet, SheetCloseKind, SheetConfig, SheetCornerResolutionInput, SheetDetent,
     SheetDock, SheetDockHandle, SheetDockMetrics, SheetDockRect, SheetEdge, SheetGeometryStyle,
-    SheetHost, SheetLifecycleState, SheetMorphFrame, SheetPresenter, SheetPresenterContext,
+    SheetHost, SheetLifecycleState, SheetMorphFrame, SheetObstructionProvider, SheetPresenter,
+    SheetPresenterContext,
     SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken, SheetVariant,
     TOOLTIP_CLOSE_DELAY_MS, TOOLTIP_OPEN_DELAY_MS, TimeOfDay, ToastAction, ToastController,
     ToastItem, ToastLive, ToastMeta, ToastOptions, ToastPresentation, ToastProvider, ToastQueue,
@@ -264,7 +269,8 @@ pub use crate::components::{
     days_in_month, default_combobox_filter, drawer_spring, enabled_index_of, end_of_week,
     floating_edge_margins, host_supports_native_docked_sheet, resolve_sheet_corners,
     resolve_strict_concentric_sheet_corners, sheet_scrollbar_gutter_px,
-    should_dismiss_corner_swipe, start_of_week, use_sheet_dock, use_sheet_presenter, use_toast,
+    should_dismiss_corner_swipe, start_of_week, use_sheet_dock, use_sheet_obstruction_height,
+    use_sheet_presenter, use_toast,
 };
 #[cfg(feature = "text-input")]
 pub use crate::components::{EmojiPicker, InputMask};

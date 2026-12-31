@@ -12,8 +12,9 @@ use nativeview_view::{
 
 use crate::components::layout::safe_area::{SafeAreaEdges, SafeAreaInsets};
 pub use crate::components::overlays::sheet::{
-    DragHandoff, PresenterEffectConfig, Sheet, SheetDetent, SheetEdge, SheetSnapOutcome,
-    SheetState, SheetVariant,
+    DragHandoff, PresenterEffectConfig, Sheet, SheetDetent, SheetEdge, SheetObstructionContext,
+    SheetObstructionProvider, SheetSnapOutcome, SheetState, SheetVariant,
+    try_use_sheet_obstruction, use_sheet_obstruction_height, use_sheet_obstruction_signal,
 };
 use crate::parts::sheet_safe_area_insets;
 use crate::recipes::{BottomSheetSlots, SheetSlots};
@@ -21,6 +22,10 @@ use crate::theme::use_theme;
 
 /// Accessible multi-detent bottom sheet delegating directly to the unified [`Sheet`] with
 /// `edge: SheetEdge::Bottom` and default `[Peek, Half, Full]` detents.
+///
+/// Set `modal: false` for a persistent, non-modal bottom sheet (no backdrop scrim, no focus trap,
+/// touches above the sheet pass through to underlying content, and live height is published to
+/// [`use_sheet_obstruction_height`]).
 #[component]
 #[allow(clippy::too_many_arguments)]
 pub fn BottomSheet(
@@ -32,16 +37,29 @@ pub fn BottomSheet(
         Vec<SheetDetent>,
     >,
     #[prop(default = 1)] initial_detent: Prop<usize>,
+    /// Optional controlled detent index (`0` = lowest detent, e.g. `Peek`, `1` = `Half`, `2` = `Full`).
+    #[prop(default)] active_detent: OptProp<usize>,
     #[prop(default)] viewport_height: OptProp<f32>,
+    /// Optional bottom offset in logical px positioning the sheet above a persistent bottom bar.
+    #[prop(default = 0.0)] bottom_offset_px: Prop<f32>,
+    /// When `false`, renders non-modally (`OverlayLayer::Hint`, no scrim, no focus trap, touches
+    /// above the sheet pass through cleanly).
+    #[prop(default = true)] modal: Prop<bool>,
+    #[prop(default = true)] draggable: Prop<bool>,
     #[prop(default = true)] dismissible: Prop<bool>,
+    #[prop(default = true)] close_on_escape: Prop<bool>,
+    #[prop(default = true)] close_on_backdrop: Prop<bool>,
     #[prop(default = SafeAreaEdges::BOTTOM | SafeAreaEdges::HORIZONTAL)] safe_area: Prop<
         SafeAreaEdges,
     >,
     #[prop(default)] presenter_effect: OptProp<PresenterEffectConfig>,
     #[prop(default)] title: OptTextProp,
+    #[prop(default)] accessibility_label: OptTextProp,
     #[prop(default)] previous_focus: OptTextProp,
+    #[prop(optional, strip_option, into)] on_open_change: Option<Callback<bool>>,
     #[prop(optional, strip_option, into)] on_dismiss: Option<Callback<()>>,
     #[prop(optional, strip_option, into)] on_detent_change: Option<Callback<SheetDetent>>,
+    #[prop(optional, strip_option, into)] on_progress: Option<Callback<f32>>,
     #[prop(default)] test_id: OptTextProp,
     #[prop(default)] class: Prop<StyleSpec>,
     #[prop(default)] slots: BottomSheetSlots,
@@ -53,6 +71,7 @@ pub fn BottomSheet(
     let safe_area_copy = safe_area.into_copy();
     let nv_style_copy = nv_style.into_copy();
     let vp_copy = viewport_height.into_copy();
+    let bottom_offset_copy = bottom_offset_px.into_copy();
     let BottomSheetSlots {
         root,
         handle,
@@ -71,10 +90,9 @@ pub fn BottomSheet(
     };
 
     let merged_nv_style = OptProp::Derived(Box::new(move || {
-        // Floating sheets let `Sheet` manage concentric edge inset + adjusted safe-area padding on
-        // the root without injecting `theme.spacing.lg` root padding (which double-padded mobile
-        // safe areas); interior padding is applied inside the content wrapper instead.
-        if floating_copy.get() {
+        // Floating sheets and bottom-bar-offset sheets let `Sheet` manage insets without injecting
+        // extra `theme.spacing.lg` root padding.
+        if floating_copy.get() || bottom_offset_copy.get() > 0.0 {
             return nv_style_copy.get();
         }
         let safe = sheet_safe_area_insets(safe_area_copy.get(), Side::Bottom);
@@ -121,12 +139,19 @@ pub fn BottomSheet(
         .inset_px(inset_px)
         .detents(detents)
         .initial_detent(initial_detent)
+        .active_detent(active_detent)
+        .bottom_offset_px(bottom_offset_copy)
         .viewport_extent(OptProp::Derived(Box::new(move || vp_copy.get())))
         .presenter_effect(presenter_effect)
+        .modal(modal)
+        .draggable(draggable)
         .dismissible(dismissible)
+        .close_on_escape(close_on_escape)
+        .close_on_backdrop(close_on_backdrop)
         .show_handle(OptProp::Static(Some(true)))
         .safe_area(safe_area_copy)
         .title(title)
+        .accessibility_label(accessibility_label)
         .previous_focus(previous_focus)
         .test_id(test_id)
         .class(class)
@@ -135,11 +160,17 @@ pub fn BottomSheet(
         .with(with)
         .children(wrapped_children);
 
+    if let Some(cb) = on_open_change {
+        b = b.on_open_change(cb);
+    }
     if let Some(cb) = on_dismiss {
         b = b.on_close(cb);
     }
     if let Some(cb) = on_detent_change {
         b = b.on_detent_change(cb);
+    }
+    if let Some(cb) = on_progress {
+        b = b.on_progress(cb);
     }
     b.build()
 }

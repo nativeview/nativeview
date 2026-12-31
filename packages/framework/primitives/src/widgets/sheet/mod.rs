@@ -8,6 +8,7 @@ mod drag;
 pub mod edge;
 pub mod geometry;
 pub mod layout;
+pub mod obstruction;
 pub mod presenter;
 mod presenter_host;
 mod queries;
@@ -35,6 +36,10 @@ pub use layout::{
     floating_available_extent_px, resolve_floating_geometry, resolve_sheet_detents,
     safari_below_icb_px, safari_right_rail_px, safari_under_toolbar_active, safe_edges_for_side,
     scrub_sheet_scrim, sheet_scrollbar_gutter_px,
+};
+pub use obstruction::{
+    SheetObstructionContext, SheetObstructionProvider, try_use_sheet_obstruction,
+    use_sheet_obstruction_height, use_sheet_obstruction_signal,
 };
 pub use presenter::{
     MAX_STACKED_SHEETS, PresenterEffectConfig, PresenterTransform, SheetHost, SheetPresenter,

@@ -142,6 +142,28 @@ impl SheetState {
         }
     }
 
+    /// Currently visible height (in logical px) obstructing the bottom edge of the viewport.
+    ///
+    /// Returns `0.0` when closed, unmounted, or anchored to a non-bottom edge. Tracks detents,
+    /// interactive drags, and open/close springs 1:1 so active anchors scroll clear of `Peek`/`Half`.
+    #[inline]
+    pub fn visible_obstruction_px(&self) -> f32 {
+        if !self.is_mounted() || self.config.edge != super::edge::SheetEdge::Bottom {
+            return 0.0;
+        }
+        let total = (self.extent_px() + self.config.extra_extent_px).max(0.0);
+        let visible = if self.reduced_motion {
+            total * self.progress.clamp(0.0, 1.0)
+        } else {
+            (total - self.slide_offset_px().max(0.0)).max(0.0)
+        };
+        if self.viewport_measured && self.viewport_extent > 1.0 {
+            visible.clamp(0.0, self.viewport_extent)
+        } else {
+            visible.max(0.0)
+        }
+    }
+
     /// Current sheet extent as a fraction of viewport extent along the edge axis.
     #[inline]
     pub fn extent_fraction(&self) -> f32 {

@@ -9,10 +9,16 @@
 //!   [`footnote_item_modifier`]: accessible footnote references with anchored top-layer popover
 //!   previews and zero-JS anchor/backlink fallbacks.
 
+pub mod anchored_margin;
 pub mod bleed_table;
 pub mod footnotes;
 pub mod persist_region;
 
+pub use anchored_margin::{
+    AnchoredMargin, AnchoredMarginEntry, AnchoredMarginHandle, DEFAULT_MARGIN_ESTIMATED_HEIGHT_PX,
+    DEFAULT_MARGIN_GAP_PX, MarginAnchorItem, MarginSelectSource, ResolvedMarginItem,
+    resolve_margin_positions, use_anchored_margin,
+};
 pub use bleed_table::{BleedTable, BleedTableOptions, bleed_table_modifier};
 pub use footnotes::{
     FootnoteEntry, FootnoteList, FootnoteRef, footnote_item_modifier, footnote_ref_modifier,

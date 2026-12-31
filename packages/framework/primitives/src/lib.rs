@@ -214,8 +214,9 @@ pub use widgets::selection_area::{
 #[cfg(feature = "button")]
 pub use widgets::sheet::{
     DragHandoff, PresenterEffectConfig, PresenterTransform, SheetConfig, SheetDetent, SheetEdge,
-    SheetHost, SheetLifecycleState, SheetPresenter, SheetPresenterContext, SheetPresenterState,
-    SheetSide, SheetSnapOutcome, SheetState, SheetToken, use_sheet_presenter,
+    SheetHost, SheetLifecycleState, SheetObstructionContext, SheetObstructionProvider,
+    SheetPresenter, SheetPresenterContext, SheetPresenterState, SheetSide, SheetSnapOutcome,
+    SheetState, SheetToken, use_sheet_obstruction_height, use_sheet_presenter,
 };
 pub use widgets::sidebar::{
     MAX_SIDEBAR_DEPTH, SidebarCollapseBehavior, SidebarEntry, SidebarKeyAction,

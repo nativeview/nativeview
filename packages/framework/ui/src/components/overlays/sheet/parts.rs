@@ -9,7 +9,8 @@ use nativeview_abi::{ColorRgba, EdgeInsets};
 use nativeview_interop::traits::{ContainerSize, HostToolkit, use_trait};
 use nativeview_primitives::sheet::{
     DragHandoff, PresenterEffectConfig, ResolvedSheetMorph, SheetDetent, SheetEdge,
-    SheetLifecycleState, SheetPresenterContext, SheetSnapOutcome, SheetState,
+    SheetLifecycleState, SheetObstructionContext, SheetPresenterContext, SheetSnapOutcome,
+    SheetState, SheetToken,
 };
 pub use nativeview_primitives::sheet::{
     resolve_sheet_detents as resolve_detents, safe_edges_for_side, scrub_sheet_scrim as scrub_scrim,
@@ -66,6 +67,59 @@ pub fn live_viewport_extent(edge: SheetEdge, override_px: Option<f32>) -> f32 {
     } else {
         0.0
     }
+}
+
+/// Synchronizes live bottom-sheet obstruction height into an enclosing [`SheetObstructionContext`].
+pub fn sync_sheet_obstruction(
+    state: LocalSignal<SheetState>,
+    obstruction: Option<SheetObstructionContext>,
+    obstruction_token: StoredValue<Option<SheetToken>>,
+    native_docked: bool,
+) {
+    let Some(obs) = obstruction else {
+        return;
+    };
+    let (mounted, h) = state.with_untracked(|s| (s.is_mounted(), s.visible_obstruction_px()));
+    if mounted && h > 0.0 && !native_docked {
+        if let Some(tok) = obstruction_token.get() {
+            obs.update(tok, h);
+        } else {
+            obstruction_token.set(Some(obs.register(h)));
+        }
+    } else if let Some(tok) = obstruction_token.try_write(Option::take).ok().flatten() {
+        obs.unregister(tok);
+    }
+}
+
+/// Watches an optional controlled `active_detent` prop and snaps `state` when it changes while open.
+pub fn watch_active_detent(
+    active_detent_copy: CopyProp<Option<usize>>,
+    open_copy: CopyProp<bool>,
+    state: LocalSignal<SheetState>,
+    use_native_docked: impl Fn() -> bool + Copy + 'static,
+    sync_presenter: impl Fn() + Copy + 'static,
+    ensure_anim_loop: impl Fn() + Copy + 'static,
+) {
+    nativeview_reactive::create_effect(move || {
+        let Some(target_idx) = active_detent_copy.get() else {
+            return;
+        };
+        if !untrack(|| open_copy.get()) {
+            return;
+        }
+        if state.with_untracked(|s| s.active_index() == target_idx || s.is_dragging()) {
+            return;
+        }
+        let is_live = untrack(|| use_trait::<HostToolkit>() != HostToolkit::Headless);
+        let animate = is_live && !untrack(use_native_docked);
+        state.with_mut(|s| {
+            let _ = s.snap_to(target_idx, animate);
+        });
+        sync_presenter();
+        if animate {
+            ensure_anim_loop();
+        }
+    });
 }
 
 /// Builds the pan modifier attached to a sheet body for drag-to-dismiss / detent scrubbing.
@@ -252,7 +306,7 @@ pub fn build_sheet_overlay_mods(
 
 /// Resolves the sheet container's dynamic [`TypedStyle`]: native Layer 2 fills the OS sheet VC
 /// cleanly without duplicate corners/height; Layer 1 applies concentric/edge corners, floating
-/// margins, keyboard lift, Safari under-toolbar geometry, extent, and morph.
+/// margins, optional bottom-bar offset, keyboard lift, Safari under-toolbar geometry, extent, and morph.
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_sheet_root_style(
     edge: SheetEdge,
@@ -260,6 +314,7 @@ pub fn resolve_sheet_root_style(
     safe_mask: SafeAreaEdges,
     floating: bool,
     inset_px: Option<f32>,
+    bottom_offset_px: f32,
     under_toolbar: bool,
     native_docked: bool,
     has_handle: bool,
@@ -269,7 +324,15 @@ pub fn resolve_sheet_root_style(
 ) -> TypedStyle {
     let theme = use_theme();
     let side = edge.resolve(dir);
-    let safe = sheet_safe_area_insets(safe_mask, side);
+    let bottom_off = if side == Side::Bottom && bottom_offset_px.is_finite() && bottom_offset_px > 0.0 {
+        bottom_offset_px
+    } else {
+        0.0
+    };
+    let mut safe = sheet_safe_area_insets(safe_mask, side);
+    if bottom_off > 0.0 {
+        safe.bottom = 0.0;
+    }
     let kb = use_keyboard_insets();
     let eff_bottom = if side == Side::Bottom {
         effective_bottom_inset(safe.bottom, kb)
@@ -324,7 +387,7 @@ pub fn resolve_sheet_root_style(
         geom,
         use_trait::<ContainerSize>(),
         use_window_safe_area_insets(),
-        kb_lift_px,
+        kb_lift_px + bottom_off,
         below_icb,
     );
     let mut s = TypedStyle::new().z_index(Layer::Modal.z());
@@ -389,6 +452,14 @@ pub fn resolve_sheet_root_style(
         fallback_r,
         morphing,
     );
+    if bottom_off > 0.0 && !morphing {
+        let extra = if geom.is_floating() {
+            geom.edge_inset_px() + kb_lift_px
+        } else {
+            0.0
+        };
+        s = s.inset_bottom_px(bottom_off + extra);
+    }
     if let Some(m) = morph
         && m.frame.morphing
     {

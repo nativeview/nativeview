@@ -17,6 +17,7 @@ pub mod scroll_away;
 pub mod separator;
 #[cfg(feature = "button")]
 pub mod sidebar;
+pub mod sliding_panes;
 pub mod split_pane;
 pub mod split_pane_state;
 #[cfg(feature = "button")]

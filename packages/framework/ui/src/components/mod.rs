@@ -113,8 +113,8 @@ pub use layout::sidebar;
 #[cfg(feature = "button")]
 pub use layout::tabs;
 pub use layout::{
-    collapsible, dock, foldable, keyboard, navbar, safe_area, split_pane, split_pane_state,
-    titlebar,
+    collapsible, dock, foldable, keyboard, navbar, safe_area, sliding_panes, split_pane,
+    split_pane_state, titlebar,
 };
 #[cfg(feature = "overlays")]
 pub use overlays::{bottom_sheet, context_menu, drawer, dropdown, hover_card, sheet};
@@ -154,7 +154,7 @@ pub use actions::{
 #[cfg(feature = "button")]
 pub use attachment_picker::{AttachmentItem, AttachmentList, AttachmentPicker, AttachmentStatus};
 #[cfg(feature = "overlays")]
-pub use bottom_sheet::BottomSheet;
+pub use bottom_sheet::{BottomSheet, SheetObstructionProvider, use_sheet_obstruction_height};
 pub use canvas_viewport::{
     CanvasCamera, CanvasItem, CanvasItemRenderer, CanvasKeyAction, CanvasPoint, CanvasRect,
     CanvasWheelBehavior, DEFAULT_KEYBOARD_PAN_STEP, DEFAULT_KEYBOARD_ZOOM_FACTOR, DEFAULT_MAX_ZOOM,
@@ -469,9 +469,11 @@ pub use qr_code::{
     QrMatrix, QrMode,
 };
 pub use reading::{
-    BleedTable, BleedTableOptions, FootnoteEntry, FootnoteList, FootnoteRef, bleed_table_modifier,
+    AnchoredMargin, AnchoredMarginEntry, AnchoredMarginHandle, BleedTable, BleedTableOptions,
+    DEFAULT_MARGIN_ESTIMATED_HEIGHT_PX, DEFAULT_MARGIN_GAP_PX, FootnoteEntry, FootnoteList,
+    FootnoteRef, MarginAnchorItem, MarginSelectSource, ResolvedMarginItem, bleed_table_modifier,
     footnote_item_modifier, footnote_ref_modifier, hard_nav, persist_region,
-    persist_region_with_active_class,
+    persist_region_with_active_class, resolve_margin_positions, use_anchored_margin,
 };
 #[cfg(feature = "svg")]
 pub use qr_code::{DEFAULT_QR_SIZE_PX, QrCodeView};
@@ -521,6 +523,11 @@ pub use sidebar::{
     SidebarIndicatorStyle, SidebarItem, SidebarKeyAction, SidebarLayout, SidebarMode,
     SidebarSearchTrigger, SidebarState, SidebarSubgroup, SidebarTrigger, SidebarVisualConfig,
     resolve_sidebar_slots, use_sidebar, use_sidebar_depth, use_sidebar_visual_config,
+};
+pub use sliding_panes::{
+    DEFAULT_ACTIVE_MIN_WIDTH_PX, DEFAULT_MAX_SPINES, DEFAULT_MAX_VISIBLE_PANES,
+    DEFAULT_PANE_WIDTH_PX, DEFAULT_SPINE_WIDTH_PX, SlidingPaneContext, SlidingPaneItem,
+    SlidingPanes, SlidingPanesLayout, SpineAccent, SpineDescriptor, use_sliding_panes,
 };
 pub use slider::Slider;
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};

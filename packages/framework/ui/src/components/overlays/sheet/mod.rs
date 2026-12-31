@@ -18,10 +18,11 @@ pub use nativeview_primitives::sheet::{
     DragHandoff, KeyedSettledRect, PresenterEffectConfig, PresenterTransform,
     SHEET_SCROLLBAR_GUTTER_BASE_PX, SheetCloseKind, SheetConfig, SheetCornerResolutionInput,
     SheetDetent, SheetDockRect, SheetEdge, SheetGeometryStyle, SheetHost, SheetLifecycleState,
-    SheetMorphFrame, SheetPresenter, SheetPresenterContext, SheetPresenterState, SheetSnapOutcome,
-    SheetState, SheetToken, adjust_safe_area_for_inset, drawer_spring, floating_edge_margins,
-    resolve_sheet_corners, resolve_strict_concentric_sheet_corners, sheet_scrollbar_gutter_px,
-    use_sheet_presenter,
+    SheetMorphFrame, SheetObstructionContext, SheetObstructionProvider, SheetPresenter,
+    SheetPresenterContext, SheetPresenterState, SheetSnapOutcome, SheetState, SheetToken,
+    adjust_safe_area_for_inset, drawer_spring, floating_edge_margins, resolve_sheet_corners,
+    resolve_strict_concentric_sheet_corners, sheet_scrollbar_gutter_px, try_use_sheet_obstruction,
+    use_sheet_obstruction_height, use_sheet_obstruction_signal, use_sheet_presenter,
 };
 use nativeview_reactive::{
     Callback, LocalSignal, Memo, StoredValue, Task, create_effect, on_cleanup, untrack,
@@ -58,6 +59,7 @@ use nativeview_primitives::LiveFocusTrapSync;
 
 use self::parts::{
     build_body_pan, build_sheet_overlay_mods, resolve_layout_dir, resolve_sheet_root_style,
+    sync_sheet_obstruction, watch_active_detent,
 };
 use crate::components::layout::safe_area::SafeAreaEdges;
 use crate::components::overlays::dialog::focus_stays_on_dialog;
@@ -97,7 +99,11 @@ pub fn Sheet(
     #[prop(default = true)] under_toolbar: Prop<bool>,
     #[prop(default)] detents: Prop<Vec<SheetDetent>>,
     #[prop(default = 0)] initial_detent: Prop<usize>,
+    /// Optional controlled detent index; updating while open smoothly snaps to that detent.
+    #[prop(default)] active_detent: OptProp<usize>,
     #[prop(default = 300.0)] width_px: Prop<f32>,
+    /// Optional bottom offset in logical px lifting a `Bottom` sheet clear of a persistent bottom bar.
+    #[prop(default = 0.0)] bottom_offset_px: Prop<f32>,
     #[prop(default)] viewport_extent: OptProp<f32>,
     #[prop(default)] presenter_effect: OptProp<PresenterEffectConfig>,
     #[prop(default)] spring: OptProp<SpringSpec>,
@@ -133,7 +139,14 @@ pub fn Sheet(
     children: ChildrenFn,
 ) -> impl View {
     let (open_copy, edge_copy, dir_copy, variant_copy) = (open.into_copy(), edge.into_copy(), direction.into_copy(), variant.into_copy());
-    let (detents_copy, initial_detent_copy, width_copy, vp_override_copy) = (detents.into_copy(), initial_detent.into_copy(), width_px.into_copy(), viewport_extent.into_copy());
+    let (detents_copy, initial_detent_copy, active_detent_copy, width_copy, bottom_offset_copy, vp_override_copy) = (
+        detents.into_copy(),
+        initial_detent.into_copy(),
+        active_detent.into_copy(),
+        width_px.into_copy(),
+        bottom_offset_px.into_copy(),
+        viewport_extent.into_copy(),
+    );
     let (presenter_eff_copy, spring_copy, draggable_copy, show_handle_copy) = (presenter_effect.into_copy(), spring.into_copy(), draggable.into_copy(), show_handle.into_copy());
     let (modal_copy, dismissible_copy, close_esc_copy, close_bd_copy) = (modal.into_copy(), dismissible.into_copy(), close_on_escape.into_copy(), close_on_backdrop.into_copy());
     let (safe_area_copy, title_copy, close_copy, close_a11y_copy) = (safe_area.into_copy(), title.into_copy(), close_label.into_copy(), close_accessibility_label.into_copy());
@@ -157,6 +170,8 @@ pub fn Sheet(
 
     let presenter = use_sheet_presenter();
     let presenter_token = StoredValue::new(Option::<SheetToken>::None);
+    let obstruction = try_use_sheet_obstruction();
+    let obstruction_token = StoredValue::new(Option::<SheetToken>::None);
     let anim_task = StoredValue::new(Option::<Task>::None);
     let inner_scroll = StoredValue::new(0.0f32);
     let closed_by_native = StoredValue::new(false);
@@ -171,21 +186,14 @@ pub fn Sheet(
             && dock.is_some_and(|d| d.uses_native_transition(mode_copy.get()))
     };
 
+    let start_detent_copy = Prop::Derived(Box::new(move || {
+        active_detent_copy.get().unwrap_or_else(|| initial_detent_copy.get())
+    }))
+    .into_copy();
     let state = init_sheet_state(
-        open_copy,
-        edge_copy,
-        dir_copy,
-        detents_copy,
-        initial_detent_copy,
-        width_copy,
-        vp_override_copy,
-        floating_copy,
-        inset_copy,
-        under_toolbar_copy,
-        safe_area_copy,
-        dismissible_copy,
-        spring_copy,
-        dock,
+        open_copy, edge_copy, dir_copy, detents_copy, start_detent_copy, width_copy,
+        vp_override_copy, floating_copy, inset_copy, under_toolbar_copy, safe_area_copy,
+        dismissible_copy, spring_copy, dock,
     );
 
     let sync_presenter = move || {
@@ -196,19 +204,13 @@ pub fn Sheet(
         {
             p.unregister(tok, false);
         }
-        let dir = untrack(|| resolve_layout_dir(dir_copy.get()));
-        let side = untrack(|| edge_copy.get().resolve(dir));
-        let eff = untrack(|| presenter_eff_copy.get());
+        let side = untrack(|| edge_copy.get().resolve(resolve_layout_dir(dir_copy.get())));
+        let native_dk = untrack(use_native_docked);
         sync_sheet_presenter(
-            state,
-            dock,
-            untrack(use_native_docked),
-            is_modal.then_some(presenter).flatten(),
-            presenter_token,
-            side,
-            eff,
-            on_progress,
+            state, dock, native_dk, is_modal.then_some(presenter).flatten(),
+            presenter_token, side, untrack(|| presenter_eff_copy.get()), on_progress,
         );
+        sync_sheet_obstruction(state, obstruction, obstruction_token, native_dk);
     };
 
     if untrack(|| open_copy.get()) {
@@ -216,20 +218,18 @@ pub fn Sheet(
     }
 
     on_cleanup(move || {
-        if let Some(t) = anim_task.try_write(Option::take).ok().flatten() {
-            t.cancel();
-        }
-        if let Some(dk) = dock {
-            dk.set_source_hidden(false);
-        }
-        if let Some(p) = presenter
-            && let Some(tok) = presenter_token.try_write(Option::take).ok().flatten()
-        {
+        if let Some(t) = anim_task.try_write(Option::take).ok().flatten() { t.cancel(); }
+        if let Some(dk) = dock { dk.set_source_hidden(false); }
+        if let Some(p) = presenter && let Some(tok) = presenter_token.try_write(Option::take).ok().flatten() {
             p.unregister(tok, true);
+        }
+        if let Some(obs) = obstruction && let Some(tok) = obstruction_token.try_write(Option::take).ok().flatten() {
+            obs.unregister(tok);
         }
     });
 
     let ensure_anim_loop = move || spawn_sheet_anim_loop(state, anim_task, sync_presenter);
+    watch_active_detent(active_detent_copy, open_copy, state, use_native_docked, sync_presenter, ensure_anim_loop);
 
     watch_sheet_config_sync(
         edge_copy,
@@ -458,6 +458,7 @@ pub fn Sheet(
                 safe_area_copy.get(),
                 floating_copy.get(),
                 inset_copy.get(),
+                bottom_offset_copy.get(),
                 under_toolbar_copy.get(),
                 use_native_docked(),
                 has_handle,
@@ -561,7 +562,12 @@ pub fn Sheet(
                         trap.with(|t| t.active_dom_id().map(|s| Cow::Owned(s.to_owned())))
                     }))),
             )
-            .with(InteractionProps::new().focusable(true).tab_index(-1i16).autofocus(focus_stays_on_dialog))
+            .with(
+                InteractionProps::new()
+                    .focusable(true)
+                    .tab_index(-1i16)
+                    .autofocus(move || modal_copy.get() && focus_stays_on_dialog()),
+            )
             .class(move || merge_slot_and_class(resolve_sheet().root, sr.clone(), class_copy.get()))
             .style(sheet_style)
             .on_press(move |cx| cx.stop_propagation())

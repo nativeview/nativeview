@@ -33,6 +33,9 @@ pub use self::alert_dialog::AlertDialog;
 pub use self::arrow::{
     OverlayArrowSurface, PopoverAnchor, PopoverArrow, TooltipArrow, lookup_popover_anchor_rect,
 };
+pub use self::bottom_sheet::{
+    BottomSheet, SheetObstructionProvider, use_sheet_obstruction_height,
+};
 pub use self::context_menu::ContextMenu;
 pub use self::dialog::{Dialog, Modal};
 pub use self::drawer::Drawer;

@@ -161,14 +161,16 @@ pub fn SheetPresenter(
         }
     });
 
+    let owner = nativeview_reactive::current_scope_id();
     let ctx = SheetPresenterContext {
         state,
         #[cfg(feature = "overlays")]
-        owner: nativeview_reactive::current_scope_id(),
+        owner,
         #[cfg(feature = "overlays")]
         decay_task: StoredValue::new(None),
     };
     provide_context(ctx);
+    provide_context(super::obstruction::SheetObstructionContext::new_in_scope(owner));
 
     let outer_style = move || {
         let tf = ctx.transform();
