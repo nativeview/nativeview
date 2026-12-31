@@ -405,6 +405,13 @@ globalThis.__rt._exposed = new Map();
     const range = rangeAt(a);
     if (range === undefined) return a;
     const at = a - range.base;
+    if (rt._struct_views.has(p.buf)) {
+      const uw = rt._unwrap_struct_view?.(p);
+      if (uw !== undefined) {
+        p = uw.slot;
+        if (kind === undefined && uw.of?.kind !== undefined) kind = uw.of.kind;
+      }
+    }
     if (typeof p.off === "string" || p.fo !== undefined) {
       if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) {
         recordEnclosingOther(range, at, p);
@@ -416,37 +423,54 @@ globalThis.__rt._exposed = new Map();
       return a;
     }
     const rangeBuf = range.buf instanceof WeakRef ? range.buf.deref() : range.buf;
-    if (p.w !== undefined || rt._is_view(p)) {
-      const of = rt._is_view(p) ? rt._place(p, size, kind) : undefined;
-      const isOpaqueByteSlot = rt._is_byte_slot(p) && of.kind === undefined && of.leaves === undefined && of.size !== size;
-      if (of?.key === undefined && (of === undefined || of.buf === rangeBuf)) remember(range, p, size, kind, leaves);
-      if (!isOpaqueByteSlot) recordOther(range, at, size, p, kind, leaves, of);
-      return a;
-    }
     const isBoxedBuf = p.off === 0 && rt._boxed.has(p.buf) && rt._isBuf(p.buf[0]);
-    const pBuf = isBoxedBuf ? p.buf[0] : p.buf;
+    const viewBuf = rt._is_view(p) ? rt._place(p, size, kind).buf : undefined;
+    const pBuf = viewBuf?._origin !== undefined ? viewBuf : (isBoxedBuf ? p.buf[0] : p.buf);
     if (pBuf !== rangeBuf && pBuf._origin !== undefined) {
-      const orig = pBuf._origin;
-      const origSize = pBuf._origin_size;
-      const origKind = pBuf._origin_kind;
-      const origLeaves = pBuf._origin_leaves;
+      const orig = pBuf._origin, origSize = pBuf._origin_size, origKind = pBuf._origin_kind, origLeaves = pBuf._origin_leaves;
       if (orig !== null && typeof orig === "object" && origSize > 0) {
-        if (typeof orig.off === "string" || orig.fo !== undefined) {
-          if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) {
-            recordEnclosingOther(range, at, orig);
+        if (rt._is_view(orig)) {
+          const of = rt._place(orig, origSize, origKind);
+          if (of.key !== undefined && of.fo !== undefined) {
+            const slot = { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size };
+            if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) recordEnclosingOther(range, at, slot);
+            recordOther(range, at, of.size, slot, of.kind, of.leaves, of);
+          } else if (of.buf === rangeBuf) {
+            remember(range, orig, origSize, origKind, origLeaves);
+          } else if (rt._isBuf(of.buf) && (rt._valid_box(of.buf)?.buf === rangeBuf || validHome(of.buf) !== undefined)) {
+            recordSubBuf(range, at - of.at, { buf: of.buf, off: 0, es: of.size, k: of.kind }, of.buf, of.size, of.kind, of.leaves);
           }
+        } else if (typeof orig.off === "string" || orig.fo !== undefined) {
+          if (range.unit === undefined || !leafCovers(range.leaves, range.unit, at)) recordEnclosingOther(range, at, orig);
           const of = origLeaves !== undefined
             ? rt._aggregate(orig, origSize, origLeaves)
             : { buf: orig.buf, key: orig.off, fo: orig.fo, fs: orig.fs, fl: orig.fl, kind: orig.k ?? origKind, size: orig.es ?? origSize, leaves: undefined, at: 0 };
           recordOther(range, at, origSize, orig, origKind, origLeaves, of);
         } else {
-          const origSlot = orig.buf === rangeBuf ? orig
-            : (orig.buf === undefined ? (rt._valid_box(orig) ?? validHome(orig)) : undefined);
+          const origSlot = orig.buf === rangeBuf ? orig : (orig.buf === undefined ? (rt._valid_box(orig) ?? validHome(orig)) : undefined);
           if (origSlot?.buf === rangeBuf) {
             remember(range, origSlot, origSize, origSlot.k ?? origKind, origLeaves);
+          } else {
+            const innerBuf = origSlot?.buf ?? orig.buf;
+            const ownerBox = rt._isBuf(innerBuf) ? rt._valid_box(innerBuf) : undefined;
+            const ownerHome = rt._isBuf(innerBuf) && ownerBox === undefined ? validHome(innerBuf) : undefined;
+            if (ownerBox?.buf === rangeBuf || ownerHome !== undefined) {
+              const subSlot = origSlot ?? orig;
+              if (ownerHome !== undefined && (range.unit === undefined || !leafCovers(range.leaves, range.unit, at))) {
+                recordEnclosingOther(range, at - (typeof subSlot.off === "number" ? subSlot.off * origSize : 0), ownerHome);
+              }
+              recordSubBuf(range, at, subSlot, innerBuf, origSize, subSlot.k ?? origKind, origLeaves);
+            }
           }
         }
       }
+      return a;
+    }
+    if (p.w !== undefined || rt._is_view(p)) {
+      const of = rt._is_view(p) ? rt._place(p, size, kind) : undefined;
+      const isOpaqueByteSlot = rt._is_byte_slot(p) && of.kind === undefined && of.leaves === undefined && of.size !== size;
+      if (of?.key === undefined && (of === undefined || of.buf === rangeBuf)) remember(range, p, size, kind, leaves);
+      if (!isOpaqueByteSlot) recordOther(range, at, size, p, kind, leaves, of);
       return a;
     }
     if (pBuf !== rangeBuf) {

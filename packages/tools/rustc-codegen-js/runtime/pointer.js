@@ -26,16 +26,15 @@ globalThis.__rt._boxed = new WeakSet();
 // `_put`/`swap`/`dealloc`/`tail_rec`/`offset_from` semantics stay untouched).
 globalThis.__rt._homes = new WeakMap();
 globalThis.__rt._elem_stride = new WeakMap();
-globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
+globalThis.__rt._pin = (buf, off, fo, fs, fl, aes) => {
   const rt = globalThis.__rt;
   const val = buf?.[off];
+  if (typeof fl === "number") { aes = fl; fl = undefined; }
   if (fo === undefined && fs > 0 && buf !== null && typeof buf === "object") rt._elem_stride.set(buf, fs);
   if (Array.isArray(val) && val.length > 0 && !rt._elem_stride.has(val)) {
-    if (fo === undefined && fs > 0 && fs % val.length === 0) rt._elem_stride.set(val, fs / val.length);
-    else if (fo !== undefined && fl !== undefined) {
-      const es = rt._addr_views?.arrayFieldStride(fl, off, val.length);
-      if (es > 0) rt._elem_stride.set(val, es);
-    }
+    const es = aes > 0 ? aes : (fo === undefined && fs > 0 && fs % val.length === 0 ? fs / val.length
+      : (fo !== undefined && fl !== undefined ? rt._addr_views?.arrayFieldStride(fl, off, val.length) : 0));
+    if (es > 0) rt._elem_stride.set(val, es);
   }
   if (val !== null && typeof val === "object" && val !== buf && !rt._struct_views.has(val) && !rt._boxed.has(buf)) {
     const prev = rt._homes.get(val);
@@ -54,12 +53,12 @@ globalThis.__rt._pin = (buf, off, fo, fs, fl) => {
   }
   return val;
 };
-globalThis.__rt._pin_made = (buf, off, n, fo, fs, fl) => {
+globalThis.__rt._pin_made = (buf, off, n, fo, fs, fl, aes) => {
   if (buf !== null && typeof buf === "object" && buf[off] === undefined) {
     globalThis.__rt._heap_block(buf);
     globalThis.__rt._put(buf, off, n === undefined ? {} : new Array(n));
   }
-  return globalThis.__rt._pin(buf, off, fo, fs, fl);
+  return globalThis.__rt._pin(buf, off, fo, fs, fl, aes);
 };
 globalThis.__rt._pin_slot = (p, fs, fl) => {
   if (p === null || typeof p !== "object" || p.buf === undefined) return p;
@@ -273,11 +272,49 @@ const fieldPlace = (p) => {
   return undefined;
 };
 
-const shiftOrigin = (orig, bytes, sz) => (bytes === 0 ? orig
-  : globalThis.__rt.offset(
-    sz > 1 && orig !== null && typeof orig === "object" && !globalThis.__rt._is_byte_slot(orig)
-      ? globalThis.__rt.scale(orig, sz) : orig, bytes, 1,
-  ));
+// Unwraps a field pointer whose `buf` is a `_struct_views` wrapper chain (`makeWrapped` / `buildNode`)
+// back to the underlying place (preserving `fo`/`fs`/`fl` and accumulated byte offset).
+globalThis.__rt._unwrap_struct_view = (p) => {
+  const rt = globalThis.__rt;
+  if (p === null || typeof p !== "object" || p.buf === undefined || !rt._struct_views.has(p.buf)) return undefined;
+  let delta = p.fo ?? 0;
+  let cur = p.buf;
+  for (let d = 0; d < 16 && rt._struct_views.has(cur); d++) {
+    const b = rt._valid_box(cur);
+    if (b === undefined) return undefined;
+    if (!rt._struct_views.has(b.buf)) {
+      if (!rt._is_view(b)) return { slot: b, delta };
+      const of = rt._place(b);
+      const totalAt = of.at + delta;
+      if (of.key !== undefined) {
+        const slot = of.fo !== undefined
+          ? { buf: of.buf, off: of.key, fo: of.fo, fs: of.fs, fl: of.fl, k: of.kind, es: of.size }
+          : { buf: of.buf, off: of.key, k: of.kind, es: of.size };
+        return { slot, of: { ...of, at: totalAt }, delta: totalAt };
+      }
+      if (of.size > 0 && totalAt % of.size === 0) {
+        return { slot: { buf: of.buf, off: totalAt / of.size, k: of.kind, es: of.size }, of: { ...of, at: totalAt }, delta: 0 };
+      }
+      return { slot: rt._byte_slot({ ...of, at: totalAt }, null), of: { ...of, at: totalAt }, delta: 0 };
+    }
+    delta += b.fo ?? 0;
+    cur = b.buf;
+  }
+  return undefined;
+};
+
+const shiftOrigin = (orig, bytes, sz) => {
+  if (bytes === 0) return orig;
+  const rt = globalThis.__rt;
+  if (orig !== null && typeof orig === "object") {
+    if (orig.buf === undefined && !rt._is_byte_slot(orig)) {
+      const h = rt._homes.get(orig);
+      orig = rt._valid_box(orig) ?? (h !== undefined && h.buf?.[h.off] === orig ? h : undefined) ?? rt.box(orig);
+    }
+    if (sz > 1 && !rt._is_byte_slot(orig)) orig = rt.scale(orig, sz);
+  }
+  return rt.offset(orig, bytes, 1);
+};
 const unwrapOrigin = (p) => {
   const rt = globalThis.__rt;
   const tagSize = (orig, sz) => (sz > 1 && orig !== null && typeof orig === "object" && orig.buf !== undefined
@@ -342,9 +379,11 @@ globalThis.__rt.ptr_eq = (a, b) => {
   // `NonNull::dangling()` is a number until it is cast to elements. See `_dangling`.
   const da = _dangling_of.get(pa?.buf);
   const db = _dangling_of.get(pb?.buf);
-  if (da !== undefined && db !== undefined) return da + (pa.off | 0) === db + (pb.off | 0);
-  if (x >= 0 && db !== undefined) return db + (pb.off | 0) === x;
-  if (y >= 0 && da !== undefined) return da + (pa.off | 0) === y;
+  const aOff = da !== undefined ? da + (pa.off | 0) * (pa.es ?? 1) : -1;
+  const bOff = db !== undefined ? db + (pb.off | 0) * (pb.es ?? 1) : -1;
+  if (da !== undefined && db !== undefined) return aOff === bOff;
+  if (x >= 0 && db !== undefined) return bOff === x;
+  if (y >= 0 && da !== undefined) return aOff === y;
   if ((x >= 0 && y < 0 && pb !== null && typeof pb === "object" && rt._has_lin_alias?.(x))
       || (y >= 0 && x < 0 && pa !== null && typeof pa === "object" && rt._has_lin_alias?.(y))) {
     return rt.addr(pa, 1) === rt.addr(pb, 1);
@@ -450,7 +489,7 @@ globalThis.__rt.subslice = (s, from, to, fromEnd, stride) => {
 // dangling alignment slots through unchanged. The object remembers the place it was in.
 globalThis.__rt.tail_rec = (p, size) => {
   if (p !== null && typeof p === "object" && p.buf !== undefined && p.off !== undefined
-      && !globalThis.__rt._dangling_of.has(p.buf)) {
+      && !globalThis.__rt._dangling_of.has(p.buf) && p.buf._origin_size === undefined) {
     const obj = p.buf[p.off];
     if (obj !== null && typeof obj === "object") {
       const { _boxes, _valid_box } = globalThis.__rt;
@@ -539,6 +578,16 @@ globalThis.__rt.thin = (p, size, shape, kind) => {
   if (kind !== undefined) p = globalThis.__rt.lin_slot(p, kind);
   // A pointer to nothing keeps what it knows about where it is.
   if (p === null || typeof p !== "object" || size === 0) return p;
+  if (p.buf?._origin !== undefined && p.buf._origin_size !== undefined) {
+    const { _origin_size: oSize, _origin_kind: oKind, _origin_leaves: oLeaves } = p.buf;
+    p = unwrapOrigin(p);
+    if (kind !== undefined) p = globalThis.__rt.lin_slot(p, kind);
+    if (p === null || typeof p !== "object") return p;
+    if (size === 1 && kind !== undefined && oSize > 1) return globalThis.__rt.scale(p, oSize, oKind, kind, oLeaves);
+    if (size !== oSize && kind !== undefined && oSize > 0) {
+      return globalThis.__rt.unscale(globalThis.__rt.scale(p, oSize, oKind, undefined, oLeaves), size, shape ?? null, kind);
+    }
+  }
   // A byte pointer: key it back. No zero factory: it is never a fresh block, so no
   // retype can happen here and there is nothing to fill.
   const like = shape ?? null;

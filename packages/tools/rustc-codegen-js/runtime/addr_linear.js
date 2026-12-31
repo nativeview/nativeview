@@ -165,7 +165,7 @@
     for (let d = 0; d < 12 && cur !== null && typeof cur === "object"; d++) {
       const r = rt._addrs.get(cur);
       if (r !== undefined) pruneStaleOthers(r);
-      const box = rt._boxes.get(cur);
+      const box = rt._valid_box(cur);
       if (box !== undefined) {
         const br = rt._addrs.get(box.buf);
         if (br !== undefined) pruneStaleOthers(br);

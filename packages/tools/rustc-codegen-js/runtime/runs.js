@@ -21,6 +21,7 @@ globalThis.__rt.offset = (p, count, size) => {
   }
   if (p.buf === globalThis.__rt.U8) return { buf: p.buf, off: (p.off + count * size) >>> 0 };
   if (size === 0) return p;
+  if (globalThis.__rt._dangling_of.has(p.buf)) return { buf: p.buf, off: p.off + count, es: p.es ?? size };
   if (p.w !== undefined) return { buf: p.buf, off: p.off + count * p.w, w: p.w };
   return { buf: p.buf, off: p.off + count };
 };

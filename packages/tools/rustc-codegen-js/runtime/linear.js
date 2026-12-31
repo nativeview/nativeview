@@ -327,6 +327,10 @@
     const b = p.buf;
     const off = p.off;
     if (b === null || typeof b !== "object") return -1;
+    if (b._origin !== undefined && b._origin_size !== undefined) {
+      const base = linAddr(b._origin);
+      return base < 0 ? -1 : (base + (off | 0) * (p.es ?? 1)) >>> 0;
+    }
     // The payload of a one-byte enum in linear memory is the enum's own byte, and moved fields
     // (struct string keys or tuple numeric keys) keep their linear address directly.
     const moved = movedFields.get(b)?.get(off);
@@ -449,6 +453,10 @@
     if (at >= 0) return at;
     if (p === null || typeof p !== "object" || p.buf === undefined) return rt.handle_of(p);
     init();
+    const unwrapped = rt._unwrap_struct_view?.(p);
+    if (unwrapped !== undefined) {
+      return (toLinear(unwrapped.slot, align, unwrapped.of?.kind ?? kind) + unwrapped.delta) >>> 0;
+    }
     if (rt._is_view(p)) {
       if (kind !== undefined && rt._leaf(p) !== undefined) return moveLeaves(p, align, kind);
       const of = rt._place(p);

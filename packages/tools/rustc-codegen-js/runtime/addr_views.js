@@ -558,7 +558,7 @@
 
   rt._addr_views = {
     leavesMatch, elementLeaves, arrayElementLayout, leavesMatchObject, resolveFrom,
-    leafCovers, covers, arrayFieldStride, liftArrayLeaves, rangeMeta, rootCoversAt,
+    aggregateView, leafCovers, covers, arrayFieldStride, liftArrayLeaves, rangeMeta, rootCoversAt,
     recordLinAlias, clearLinAliases, canonicalAddr, aliasRangeOf, hasLinAlias, hasAnyAlias, dropLinAliases,
     markBoundAncestors, bindContainer, materializeElem,
   };

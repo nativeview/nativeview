@@ -316,14 +316,18 @@ globalThis.__rt._retire = (buf) => {
   globalThis.__rt._freed.add(buf);
   globalThis.__rt._vacate(buf);
   if (Array.isArray(buf)) {
-    for (let i = 0; i < buf.length; i++) {
-      const v = buf[i];
-      if (v !== null && typeof v === "object" && globalThis.__rt._boxes.get(v)?.buf === buf) {
-        globalThis.__rt._boxes.delete(v);
+    // A promoted block was a mirror of its linear memory until now (`to_linear`).
+    if (block?.linear !== undefined) {
+      Object.setPrototypeOf(buf, Array.prototype);
+    } else {
+      for (let i = 0; i < buf.length; i++) {
+        const d = Object.getOwnPropertyDescriptor(buf, i);
+        if (d && "value" in d && d.value !== null && typeof d.value === "object"
+            && globalThis.__rt._boxes.get(d.value)?.buf === buf) {
+          globalThis.__rt._boxes.delete(d.value);
+        }
       }
     }
-    // A promoted block was a mirror of its linear memory until now (`to_linear`).
-    if (block?.linear !== undefined) Object.setPrototypeOf(buf, Array.prototype);
     buf.length = 0;
   }
   return block;

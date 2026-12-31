@@ -213,6 +213,12 @@ impl<'tcx> FnCx<'_, 'tcx> {
             {
                 args.push(fl);
             }
+            if let ty::Array(elem, _) = field_ty.kind()
+                && let Some(es) = ptr::size_of(self.tcx, elem)
+                && es > 0
+            {
+                args.push(jsast::num(es as f64));
+            }
             return jsast::rt_call(if made.is_some() { "_pin_made" } else { "_pin" }, args);
         }
         crate::value::field_expr(base, key)

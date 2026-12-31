@@ -208,6 +208,14 @@ fn pin_field(
     {
         args.push(fl);
     }
+    if let Some(TypeKind::Array { elem, len }) = cx.types.get(field_ty).map(|i| &i.kind)
+        && *len > 0
+    {
+        let es = cx.type_size(*elem);
+        if es > 0 {
+            args.push(jsast::num(f64::from(es)));
+        }
+    }
     jsast::rt_call(if made.is_some() { "_pin_made" } else { "_pin" }, args)
 }
 

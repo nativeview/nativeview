@@ -286,10 +286,10 @@ fn read_archive_into(
 // Pin-leaf stripping
 // -------------------------------------------------------------------------------------------
 
-/// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl)` calls and
-/// `{ ..., fl: leaves$... }` field slots unless reachable items either call `__rt.to_linear`
-/// (which promotes enclosing containers before any address exposure) or both expose addresses
-/// (`__rt.expose`) and recover them (`__rt.from_addr` / `__rt.lin_from_addr`).
+/// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl[, aes])` calls
+/// (preserving any trailing numeric array element stride `aes` used by `ptr::eq` / `fieldPlace`)
+/// and `{ ..., fl: leaves$... }` field slots unless reachable items either call `__rt.to_linear`
+/// or both expose addresses (`__rt.expose`) and recover them (`__rt.from_addr` / `__rt.lin_from_addr`).
 pub(super) fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
     let has_to_linear = reachable
         .iter()
@@ -344,7 +344,12 @@ fn strip_pin_fl_in_js(js: &str) -> Option<String> {
                 if let Some(close) = inline::find_matching_delim(js, open, b'(', b')')
                     && let Some(comma) = nth_top_level_comma(&js[open + 1..close], arg_commas)
                 {
-                    removals.push((open + 1 + comma, close));
+                    let arg_start = open + 1 + comma;
+                    if js[arg_start + 1..close].trim_start().starts_with("leaves$") {
+                        let end = nth_top_level_comma(&js[arg_start + 1..close], 1)
+                            .map_or(close, |next| arg_start + 1 + next);
+                        removals.push((arg_start, end));
+                    }
                 }
                 return;
             }
@@ -442,6 +447,16 @@ mod tests {
             item("leaves$0", "const leaves$0=[[0,[\"x\"],\"u64\"]];", &[]),
         ]);
         assert!(!strip_unused_pin_leaves(&mut with_expose_from, &[f.clone(), l0.clone()]));
+
+        let ptr_eq_only = "function q(b){let p=__rt._pin(b,\"arr\",4,12,leaves$0,4);return __rt.ptr_eq(p,b);}";
+        let q = JsName::new("q".to_owned());
+        let mut with_ptr_eq = BTreeMap::from([
+            item("q", ptr_eq_only, &["leaves$0"]),
+            item("leaves$0", "const leaves$0=[[4,[\"arr\"],\"u32\",2]];", &[]),
+        ]);
+        assert!(strip_unused_pin_leaves(&mut with_ptr_eq, &[q.clone(), l0.clone()]));
+        assert!(!with_ptr_eq[&q].js.contains("leaves$0"));
+        assert!(with_ptr_eq[&q].js.contains("__rt._pin(b,\"arr\",4,12,4)"));
 
         let unused = "function h(b){let p=__rt._pin(b,\"a\",0,16,leaves$0);let q={buf:p,off:\"y\",fo:8,fs:16,fl:leaves$0};return __rt.expose(q,8);}";
         let mut stripped = BTreeMap::from([
