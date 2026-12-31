@@ -319,6 +319,36 @@ fn resolve_len_px_env(
     if tag == 1 { val } else { 0.0 }
 }
 
+/// Resolves `len` (points, `%` against `basis`, viewport/container units, or `calc(...)` with
+/// optional `%` against `basis`) to pixels (`None` when auto or `%`-dependent without `basis`).
+#[inline]
+pub(crate) fn resolve_len_against_basis(
+    store: &NodeStore,
+    l: &nativeview_tables::tables::LayoutRef<'_>,
+    resolved: Option<&ResolvedResponsiveStyle>,
+    len: Length,
+    media: &MediaEnv,
+    cq: (f32, f32),
+    basis: Option<f32>,
+) -> Option<f32> {
+    if len.is_points() {
+        len.value().is_finite().then_some(len.value())
+    } else if len.is_percent() {
+        basis.filter(|b| b.is_finite() && *b >= 0.0).map(|b| b * len.value() / 100.0).filter(|v| v.is_finite())
+    } else if len.is_viewport_relative() {
+        len.resolve_viewport(media.width_pt, media.height_pt, media.resolved_dvh_px(), media.resolved_svh_px(), media.resolved_lvh_px())
+            .filter(|v| v.is_finite())
+    } else if len.is_container_relative() {
+        len.resolve_with_container(0.0, cq.0, cq.1).filter(|v| v.is_finite())
+    } else if let Some(slot) = len.calc_slot() && let Some(expr) = lookup_calc_expr(store, l, resolved, slot) {
+        let env = calc_eval_env(media, cq);
+        let px = if expr.uses_percent() { expr.eval(basis.filter(|b| b.is_finite() && *b >= 0.0)?, &env) } else { expr.eval(0.0, &env) };
+        px.is_finite().then_some(px)
+    } else {
+        None
+    }
+}
+
 /// Returns `true` when `len` references a `CalcExpr` whose formula depends on `%`.
 #[inline]
 pub(crate) fn calc_len_uses_percent(

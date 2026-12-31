@@ -183,6 +183,14 @@ fn pass3_column_clamp_oof_fixed_and_flexbox_spec_edge_cases() {
         taffy.sync_changes(&store, &changes);
         assert!(taffy.compute_layout(&store, NodeId::ROOT, VP));
         assert_eq!(rect_wh(&taffy, b), (200.0, 150.0), "T3c_2 explicit-width card parent b");
+        // Upstream `taffy-0.17.0` `compute/flexbox.rs:863,1244` caps an explicit-width `aspect-ratio`
+        // container item's own border-box height at its transferred ratio height (`100 / 2 = 50`)
+        // while `column_clamp` preserves the outer column's content-based height (`b = 150`).
+        assert_eq!(
+            rect_wh(&taffy, card),
+            (100.0, 50.0),
+            "T3c_2 explicit-width card (upstream taffy-0.17.0 flexbox.rs:863/1244 cap)"
+        );
         // Stretched (`width: auto`) `aspect-ratio` container with `overflow: visible` also gives
         // `card=(100, 120)` and `b=(100, 150)`.
         let (mut store2, mut changes2) = (NodeStore::new(), ChangeSet::default());
@@ -219,7 +227,6 @@ fn pass3_column_clamp_oof_fixed_and_flexbox_spec_edge_cases() {
             ((100.0, 150.0), (100.0, 120.0)),
             "T3c_2 stretched card"
         );
-        let _ = card;
     }
 
     // P1-2 #3: `T3c_1` — `specified size suggestion` (`flex-basis: 0px; height: 20px; overflow: visible`).

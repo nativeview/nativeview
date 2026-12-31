@@ -13,7 +13,7 @@ use std::{cell::RefCell, sync::Arc};
 use nativeview_engine::{InteractionTracker, LayoutRect, Viewport, ext::slot_registry::SlotRegistry};
 use nativeview_store::{NodeId, NodeStore};
 use nativeview_tables::{media::MediaEnv, tables::ResolvedAnchorFallback};
-use taffy::{compute_root_layout, tree::Cache};
+use taffy::compute_root_layout;
 use crate::pixel_grid::sanitize_scale_factor;
 use crate::{
     HeuristicTextMeasurer, LeafMeasureHook, ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle,
@@ -25,7 +25,7 @@ use container::anchor::{AnchorIndex, overlay::OverlayFit};
 use container::scope::{ActiveContainer, ContainerRecord, ContainerScope, GenSlots};
 use contents::BoxChildren;
 use dry_run::DryRunScratch;
-use view::LayoutView;
+use view::{CacheSlot, LayoutView};
 use node::NodeLists;
 use responsive::{MediaBreakpoints, SyncOnlyMut};
 use responsive::sync::NodeStyleFlags;
@@ -54,7 +54,7 @@ struct RespMemoLen(usize);
 
 /// Direct Taffy 0.17 layout engine reading `NodeStore` word columns zero-copy.
 pub struct TaffyStoreLayout {
-    caches: Vec<Cache>,
+    caches: Vec<CacheSlot>,
     boxes: Vec<UnroundedBox>,
     placeholder_meta: Vec<view::PlaceholderBoxMeta>,
     box_edges: Vec<ResolvedBoxEdges>,
@@ -314,7 +314,7 @@ impl TaffyStoreLayout {
 
     pub(super) fn ensure_capacity(&mut self, cap: usize) {
         if self.caches.len() < cap {
-            self.caches.resize_with(cap, Cache::new);
+            self.caches.resize_with(cap, CacheSlot::new);
             self.boxes.resize(cap, UnroundedBox::default());
             self.unrounded_origins.resize(cap, (0.0, 0.0));
             self.placeholder_meta.resize(cap, view::PlaceholderBoxMeta::default());

@@ -27,13 +27,12 @@ impl YogaLayoutEngine {
         interaction: Option<&InteractionTracker>,
     ) {
         self.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction);
-        if self.definite_pct_calc_count > 0 {
-            self.run_definite_pct_calc_pass(store, interaction, |eng| {
-                eng.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction);
-            });
-        }
         if self.deferred_width_count > 0 {
             self.run_deferred_width_pass(store, root_yg, viewport, scale, interaction);
+        } else if self.post_width_resync_count > 0 {
+            self.run_post_width_resync_pass(store, interaction, |eng| {
+                eng.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction);
+            });
         }
     }
 
@@ -54,8 +53,11 @@ impl YogaLayoutEngine {
             &self.resolved_text,
             &self.resolved_rtl,
             &self.indef_row_leaves,
+            &self.top_layer,
             &self.resp,
             interaction,
+            self.active_root,
+            self.root_width_is_fit_content,
             &self.measurer_panicked,
         );
         // SAFETY: `self.config` and `root_yg` are live owned Yoga handles; `_scope` stays live.
@@ -82,8 +84,11 @@ impl YogaLayoutEngine {
             &self.resolved_text,
             &self.resolved_rtl,
             &self.indef_row_leaves,
+            &self.top_layer,
             &self.resp,
             None,
+            self.active_root,
+            self.root_width_is_fit_content,
             &self.measurer_panicked,
         );
         // SAFETY: `root_yg` and all descendants live inside `self` for the duration of this call;
@@ -118,8 +123,11 @@ impl YogaLayoutEngine {
             &self.resolved_text,
             &self.resolved_rtl,
             &self.indef_row_leaves,
+            &self.top_layer,
             &self.resp,
             interaction,
+            self.active_root,
+            self.root_width_is_fit_content,
             &self.measurer_panicked,
         );
         let scale = sanitize_scale_factor(viewport.scale_factor);
@@ -130,37 +138,52 @@ impl YogaLayoutEngine {
         }
     }
 
-    /// Re-syncs `%`-bearing horizontal `calc(...)` nodes under definite-width parents grouped by
-    /// node depth against their laid-out containing-block widths (zero allocations via scratch).
-    fn run_definite_pct_calc_pass(
+    /// Re-syncs `%`-bearing horizontal `calc(...)` and `%`-width `aspect-ratio` nodes grouped by
+    /// node depth against their laid-out containing-block widths (zero allocations via scratch,
+    /// preserving any active deferred width/height state).
+    fn run_post_width_resync_pass(
         &mut self,
         store: &NodeStore,
         interaction: Option<&InteractionTracker>,
         mut run_pass: impl FnMut(&mut Self),
     ) {
-        let mut calc_nodes = core::mem::take(&mut self.ph_scratch.dw_calc_deferred);
-        calc_nodes.clear();
+        let mut resync_nodes = core::mem::take(&mut self.ph_scratch.dw_post_resync);
+        resync_nodes.clear();
         for (&cid, entry) in &self.nodes {
-            if entry.definite_pct_calc && !entry.is_display_none && store.is_live(cid) {
-                calc_nodes.push((node_depth(store, cid), cid));
+            if (entry.definite_pct_calc || entry.ar_pct_cb_dep)
+                && !entry.is_display_none
+                && store.is_live(cid)
+            {
+                resync_nodes.push((node_depth(store, cid), cid));
             }
         }
-        if !calc_nodes.is_empty() {
-            calc_nodes.sort_unstable_by_key(|&(d, cid)| (d, cid.index()));
-            let mut ci = 0;
-            while ci < calc_nodes.len() {
-                let cd = calc_nodes[ci].0;
-                let mut cj = ci;
-                while cj < calc_nodes.len() && calc_nodes[cj].0 == cd {
-                    let cid = calc_nodes[cj].1;
-                    self.sync_node_props_with_interaction(store, cid, 0, interaction);
-                    cj += 1;
-                }
-                run_pass(self);
-                ci = cj;
-            }
+        self.apply_post_width_resync_levels(store, &mut resync_nodes, interaction, &mut run_pass);
+        self.ph_scratch.dw_post_resync = resync_nodes;
+    }
+
+    fn apply_post_width_resync_levels(
+        &mut self,
+        store: &NodeStore,
+        resync_nodes: &mut [(usize, NodeId)],
+        interaction: Option<&InteractionTracker>,
+        run_pass: &mut impl FnMut(&mut Self),
+    ) {
+        if resync_nodes.is_empty() {
+            return;
         }
-        self.ph_scratch.dw_calc_deferred = calc_nodes;
+        resync_nodes.sort_unstable_by_key(|&(d, cid)| (d, cid.index()));
+        let mut ci = 0;
+        while ci < resync_nodes.len() {
+            let cd = resync_nodes[ci].0;
+            let mut cj = ci;
+            while cj < resync_nodes.len() && resync_nodes[cj].0 == cd {
+                let cid = resync_nodes[cj].1;
+                let _ = self.sync_node_props_with_deferred(store, cid, None, None, None, interaction);
+                cj += 1;
+            }
+            run_pass(self);
+            ci = cj;
+        }
     }
 
     /// Resolves deferred nested `calc(%)` children grouped by node depth, running `run_pass`
@@ -306,6 +329,11 @@ impl YogaLayoutEngine {
                 interaction,
                 |eng| eng.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction),
             );
+            if self.post_width_resync_count > 0 {
+                self.run_post_width_resync_pass(store, interaction, |eng| {
+                    eng.invoke_yoga_root_pass(store, root_yg, viewport, scale, interaction);
+                });
+            }
             for &(_, _, cid) in &pending {
                 let _ = self.sync_node_props_with_deferred(
                     store, cid, None, Some(false), None, interaction,
@@ -332,14 +360,14 @@ impl YogaLayoutEngine {
         ideal: bool,
     ) -> NvYogaRect {
         let mut raw = self.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
-        if self.definite_pct_calc_count > 0 {
-            self.run_definite_pct_calc_pass(store, None, |eng| {
-                let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
-            });
-            // SAFETY: `root_yg` is a live owned Yoga node laid out in the pass above.
-            raw = unsafe { nv_yg_node_get_layout_rect(root_yg) };
-        }
         if self.deferred_width_count == 0 {
+            if self.post_width_resync_count > 0 {
+                self.run_post_width_resync_pass(store, None, |eng| {
+                    let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
+                });
+                // SAFETY: `root_yg` is a live owned Yoga node laid out in the pass above.
+                raw = unsafe { nv_yg_node_get_layout_rect(root_yg) };
+            }
             return raw;
         }
         let mut pending = core::mem::take(&mut self.ph_scratch.dw_pending);
@@ -361,6 +389,11 @@ impl YogaLayoutEngine {
                     let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
                 },
             );
+            if self.post_width_resync_count > 0 {
+                self.run_post_width_resync_pass(store, None, |eng| {
+                    let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
+                });
+            }
             // SAFETY: `root_yg` is a live owned Yoga node laid out in the converged pass above.
             raw = unsafe { nv_yg_node_get_layout_rect(root_yg) };
             for &(_, _, cid) in &pending {
@@ -369,6 +402,12 @@ impl YogaLayoutEngine {
             for &host in &touched_hosts {
                 let _ = self.sync_node_props_with_deferred(store, host, None, None, None, None);
             }
+        } else if self.post_width_resync_count > 0 {
+            self.run_post_width_resync_pass(store, None, |eng| {
+                let _ = eng.invoke_yoga_measure_pass(store, root_yg, constraints, ideal);
+            });
+            // SAFETY: `root_yg` is a live owned Yoga node laid out in the pass above.
+            raw = unsafe { nv_yg_node_get_layout_rect(root_yg) };
         }
         self.ph_scratch.dw_pending = pending;
         self.ph_scratch.dw_hosts = level_hosts;
@@ -399,13 +438,15 @@ impl YogaLayoutEngine {
         let mut level_hosts = core::mem::take(&mut self.ph_scratch.dw_hosts);
         let mut touched_hosts = core::mem::take(&mut self.ph_scratch.dw_touched_hosts);
         let mut calc_deferred = core::mem::take(&mut self.ph_scratch.dw_calc_deferred);
+        let mut post_resync = core::mem::take(&mut self.ph_scratch.dw_post_resync);
         stack.clear();
         direct_children.clear();
         nested_pending.clear();
         touched_hosts.clear();
         calc_deferred.clear();
+        post_resync.clear();
 
-        if self.deferred_width_count > 0 {
+        if self.deferred_width_count > 0 || self.post_width_resync_count > 0 {
             for &c in store.children(id) {
                 stack.push(c);
             }
@@ -428,6 +469,8 @@ impl YogaLayoutEngine {
                     } else {
                         direct_children.push(cid);
                     }
+                } else if entry.definite_pct_calc || entry.ar_pct_cb_dep {
+                    post_resync.push((node_depth(store, cid), cid));
                 }
                 if !store.is_inline_context_root(cid) {
                     for &gc in store.children(cid) {
@@ -471,6 +514,11 @@ impl YogaLayoutEngine {
                 |eng| eng.invoke_yoga_subtree_pass(store, yg, width, height, viewport, interaction),
             );
         }
+        if !post_resync.is_empty() {
+            self.apply_post_width_resync_levels(store, &mut post_resync, interaction, &mut |eng| {
+                eng.invoke_yoga_subtree_pass(store, yg, width, height, viewport, interaction);
+            });
+        }
 
         // SAFETY: `yg` is a live owned Yoga node after `calculate_layout`.
         let raw = unsafe { nv_yg_node_get_layout_rect(yg) };
@@ -496,6 +544,7 @@ impl YogaLayoutEngine {
         self.ph_scratch.dw_hosts = level_hosts;
         self.ph_scratch.dw_touched_hosts = touched_hosts;
         self.ph_scratch.dw_calc_deferred = calc_deferred;
+        self.ph_scratch.dw_post_resync = post_resync;
         (raw.width, raw.height)
     }
 }

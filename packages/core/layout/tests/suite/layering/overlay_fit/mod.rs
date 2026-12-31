@@ -15,6 +15,7 @@ mod frames;
 mod limits;
 mod pass2;
 mod pass3;
+mod pass4;
 mod room;
 mod width;
 mod width_share;

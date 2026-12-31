@@ -13,6 +13,7 @@ use nativeview_tables::tables::{
     Overflow as NvOverflow, Position as NvPosition, Scroll, Visual,
 };
 
+use taffy::MaybeResolve;
 use taffy::geometry::{Line, Point, Rect, Size};
 use taffy::tree::LayoutPartialTree;
 use taffy::style::{
@@ -377,20 +378,36 @@ impl CoreStyle for StyleView<'_> {
             };
         }
         let l = self.layout();
-        Size {
-            width: self.dim(l.width()),
-            height: self.dim(l.height()),
+        let raw = Size { width: self.dim(l.width()), height: self.dim(l.height()) };
+        if self.aspect_ratio().is_some()
+            && !self.flags.contains(StyleViewFlags::IS_SIZED)
+            && (raw.width.is_auto() != raw.height.is_auto())
+        {
+            let min = Size { width: self.lpa(l.min_width()), height: self.lpa(l.min_height()) };
+            let max = Size { width: self.lpa(l.max_width()), height: self.lpa(l.max_height()) };
+            let is_bb = self.box_sizing() == BoxSizing::BorderBox;
+            let pb_px = if is_bb {
+                let (p, b) = (self.padding(), self.border());
+                let px = |x: LengthPercentage| x.maybe_resolve(None, |_, _| f32::NAN).filter(|v| v.is_finite());
+                let sum = |a, c, d, e| Some(px(a)? + px(c)? + px(d)? + px(e)?);
+                Size {
+                    width: sum(p.left, p.right, b.left, b.right),
+                    height: sum(p.top, p.bottom, b.top, b.bottom),
+                }
+            } else {
+                Size { width: Some(0.0), height: Some(0.0) }
+            };
+            return ratio::clamped_size(raw, min, max, pb_px, is_bb);
         }
+        raw
     }
 
     #[inline]
     fn min_size(&self) -> Size<LengthPercentageAuto> {
         if self.flags.contains(StyleViewFlags::IS_SIZED) { return Size::auto(); }
         let l = self.layout();
-        Size {
-            width: self.lpa(l.min_width()),
-            height: self.lpa(l.min_height()),
-        }
+        let min = Size { width: self.lpa(l.min_width()), height: self.lpa(l.min_height()) };
+        if self.aspect_ratio().is_some() { ratio::min_size(self.size(), min) } else { min }
     }
 
     #[inline]

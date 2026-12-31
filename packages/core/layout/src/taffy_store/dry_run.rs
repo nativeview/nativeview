@@ -14,7 +14,7 @@ use nativeview_tables::tables::{Direction as NvDirection, Responsive};
 use taffy::LayoutPartialTree;
 use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
-use taffy::tree::{Cache, LayoutInput, RequestedAxis, RunMode, SizingMode};
+use taffy::tree::{LayoutInput, RequestedAxis, RunMode, SizingMode};
 
 use crate::{
     LeafMeasureHook, ParagraphStore, ResolvedTextStyle, SizeConstraints, SurfaceMeasure,
@@ -82,7 +82,7 @@ impl DryMeasureKey {
 
 #[derive(Default)]
 pub(super) struct DryRunScratch {
-    caches: Vec<Cache>,
+    caches: Vec<super::view::CacheSlot>,
     cache_gen: Vec<u64>,
     pass_gen: u64,
     store_rev: Option<(u64, u64)>,
@@ -161,7 +161,7 @@ impl DryRunScratch {
 
     fn ensure_caches(&mut self, cap: usize) {
         if self.caches.len() < cap {
-            self.caches.resize_with(cap, Cache::new);
+            self.caches.resize_with(cap, super::view::CacheSlot::new);
             self.cache_gen.resize(cap, 0);
         }
     }

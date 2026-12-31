@@ -106,7 +106,7 @@ pub(crate) fn parent_width_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> 
                 WidthDefiniteness::DeferredFitContent(node)
             };
         }
-        let (w, min_max_def, pos, oof_stretched, self_align, auto_margin, basis) =
+        let (w, min_max_def, pos, oof_stretched, self_align, auto_margin, basis, grow_pos) =
             ctx.with_layout(node, |l| {
                 (
                     l.map_or(Length::AUTO, |l| l.width()),
@@ -116,6 +116,7 @@ pub(crate) fn parent_width_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> 
                     l.map_or(AlignSelf::Auto, |l| l.align_self()),
                     l.is_some_and(|l| l.margin_left().is_auto() || l.margin_right().is_auto()),
                     l.map_or(Length::AUTO, |l| l.flex_basis()),
+                    l.is_some_and(|l| l.flex_grow() > 0.0),
                 )
             });
         if is_definite_non_pct_len(w) || min_max_def {
@@ -155,6 +156,10 @@ pub(crate) fn parent_width_definiteness(ctx: &YogaLayoutCtx<'_>, id: NodeId) -> 
             return WidthDefiniteness::DeferredFitContent(node);
         }
         if is_definite_non_pct_len(basis) {
+            if grow_pos {
+                node = p;
+                continue;
+            }
             return WidthDefiniteness::Definite;
         }
         if basis.is_percent() {
@@ -231,6 +236,34 @@ pub(crate) fn child_pct_width_state(
             WidthDefiniteness::Definite => (false, None),
             WidthDefiniteness::DeferredFitContent(host) => (has_pct_w, Some(host)),
         }
+    })
+}
+
+/// Returns `(is_definite_pct_calc, is_ar_pct_cb_dep)` for `id` given its resolved
+/// `deferred_w_host`, shared by [`crate::sync`] and [`crate::sync::delta`] so `Column <-> Row`
+/// flips and reparents keep `post_width_resync_count` exact.
+pub(crate) fn child_post_width_flags(
+    ctx: &YogaLayoutCtx<'_>,
+    id: NodeId,
+    is_hoisted_overlay: bool,
+    deferred_w_host: Option<NodeId>,
+) -> (bool, bool) {
+    if deferred_w_host.is_some() {
+        return (false, false);
+    }
+    let is_row_child = !layout_parent_is_column(ctx, id);
+    ctx.with_resolved_layout(id, |layout, resolved| {
+        let Some(l) = layout else { return (false, false) };
+        let is_oof =
+            is_hoisted_overlay || matches!(l.position(), Position::Absolute | Position::Fixed);
+        let def_calc = has_calc_pct_horizontal(ctx.store, l, resolved, is_row_child && !is_oof);
+        let has_ar = l.aspect_ratio().is_some_and(|r| r.is_finite() && r > 0.0);
+        let ar_dep = !is_hoisted_overlay
+            && has_ar
+            && (l.width().is_percent()
+                || l.min_width().is_percent()
+                || l.max_width().is_percent());
+        (def_calc, ar_dep)
     })
 }
 

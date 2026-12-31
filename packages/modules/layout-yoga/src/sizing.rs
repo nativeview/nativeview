@@ -491,27 +491,124 @@ impl YogaLayoutEngine {
         self.in_deferred_stretch_pass = false;
     }
 
+    #[inline]
+    fn laid_out_or_style_outer_width(
+        &self,
+        ctx: &YogaLayoutCtx<'_>,
+        p: NodeId,
+        fallback_w: f32,
+    ) -> Option<f32> {
+        self.calc_override_width
+            .filter(|&(h, w)| h == p && w.is_finite() && w >= 0.0)
+            .map(|(_, w)| w)
+            .or_else(|| {
+                self.nodes.get(&p).and_then(|e| {
+                    // SAFETY: `e.yg_node` is a live owned Yoga node after `calculate_layout`.
+                    let pr = unsafe { nv_yg_node_get_layout_rect(e.yg_node) };
+                    (pr.width.is_finite() && pr.width >= 0.0).then_some(pr.width)
+                })
+            })
+            .or_else(|| {
+                self.computed_rects
+                    .get(&p)
+                    .map(|r| r.width)
+                    .filter(|w| w.is_finite() && *w >= 0.0)
+            })
+            .or_else(|| {
+                ctx.with_layout(p, |l| {
+                    l.map(|l| l.width())
+                        .filter(|w| w.is_points() && w.value().is_finite())
+                        .map(|w| w.value().max(0.0))
+                })
+            })
+            .or_else(|| {
+                (p == self.active_root && fallback_w.is_finite() && fallback_w >= 0.0)
+                    .then_some(fallback_w)
+            })
+    }
+
     /// CSS containing-block content-box width via shared [`StyleCascade::containing_block_content_width`].
     pub(crate) fn containing_block_width_laid_out(
         &self, store: &NodeStore, id: NodeId, fallback_w: f32, interaction: Option<&InteractionTracker>,
     ) -> f32 {
+        let ctx = self.layout_ctx(store, interaction);
         let env = crate::responsive::display_env_of(&self.resp, interaction);
         let cascade = nativeview_layout::StyleCascade {
             responsive: &env, interaction, inert: None,
         };
         cascade.containing_block_content_width(store, id, fallback_w, |p| {
-            self.calc_override_width
-                .filter(|&(h, w)| h == p && w.is_finite() && w >= 0.0)
-                .map(|(_, w)| w)
-                .or_else(|| {
-                    self.nodes.get(&p).and_then(|e| {
-                        // SAFETY: `e.yg_node` is a live owned Yoga node after `calculate_layout`.
-                        let pr = unsafe { nv_yg_node_get_layout_rect(e.yg_node) };
-                        (pr.width.is_finite() && pr.width >= 0.0).then_some(pr.width)
-                    })
-                })
-                .or_else(|| self.computed_rects.get(&p).map(|r| r.width))
+            self.laid_out_or_style_outer_width(&ctx, p, fallback_w)
         })
+    }
+
+    /// CSS Positioned Layout 3 §2.1 containing-block padding-box width for out-of-flow
+    /// (`Position::Absolute`, `Position::Fixed`, or hoisted overlay) boxes: border-box width of
+    /// the actual containing block minus horizontal border widths (padding stays included).
+    pub(crate) fn oof_containing_block_width_laid_out(
+        &self,
+        store: &NodeStore,
+        id: NodeId,
+        is_fixed: bool,
+        hoisted_overlay: bool,
+        fallback_w: f32,
+        interaction: Option<&InteractionTracker>,
+    ) -> f32 {
+        let ctx = self.layout_ctx(store, interaction);
+        let mut cb = self.active_root;
+        if !hoisted_overlay {
+            let mut cur = store.parent(id);
+            for _ in 0..MAX_TREE_DEPTH {
+                let Some(p) = cur.filter(|&p| store.is_live(p)) else { break };
+                if p == self.active_root {
+                    cb = p;
+                    break;
+                }
+                if !store.is_inline(p) {
+                    let is_cb = ctx.with_resolved_layout(p, |l, r| {
+                        if l.is_some_and(|l| l.display() == Display::Contents) {
+                            return false;
+                        }
+                        let has_tf = r.map_or_else(
+                            || store.try_row::<Transform>(p).is_some_and(|t| Transform2D::from_ref(t).establishes_containing_block()),
+                            |r| r.has_transform,
+                        );
+                        if is_fixed {
+                            has_tf
+                        } else {
+                            has_tf
+                                || l.is_some_and(|l| l.position() != Position::Static)
+                                || store.try_row::<Accessibility>(p).is_some_and(|a| a.role() == Some(AriaRole::ListItem))
+                        }
+                    });
+                    if is_cb {
+                        cb = p;
+                        break;
+                    }
+                }
+                cur = store.parent(p).filter(|&gp| gp != p);
+            }
+        }
+        let outer_w = self
+            .laid_out_or_style_outer_width(&ctx, cb, fallback_w)
+            .unwrap_or_else(|| if fallback_w.is_finite() && fallback_w >= 0.0 { fallback_w } else { 0.0 });
+        let rtl = self.resolved_rtl.get(cb.index()).copied().unwrap_or(false);
+        let [_, br, _, bl] = ctx.with_resolved_layout(cb, |_, r| {
+            if let Some(r) = r {
+                nativeview_tables::tables::BoxBorders::resolve_layout_widths(
+                    r.border_width, r.border_style, r.box_borders.as_ref(), rtl,
+                )
+            } else if let Some(vis) = store.try_row::<Visual>(cb) {
+                let bb = (!vis.box_borders().is_none())
+                    .then(|| store.resource::<nativeview_tables::tables::BoxBorders>(vis.box_borders()).map(|v| v.to_owned()))
+                    .flatten();
+                nativeview_tables::tables::BoxBorders::resolve_layout_widths(
+                    vis.border_width(), vis.border_style(), bb.as_ref(), rtl,
+                )
+            } else {
+                [0.0; 4]
+            }
+        });
+        (outer_w - bl - br).max(0.0)
     }
 
     /// Pre-layout estimate of CSS containing-block content-box width.

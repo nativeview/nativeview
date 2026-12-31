@@ -335,8 +335,9 @@ impl<'s> LayoutView<'s> {
                         tree.resolve_calc_value(val, basis)
                     });
                     if style_needs {
+                        let own_ar = p_style.aspect_ratio().is_some();
                         drop(p_style);
-                        if super::intrinsic::subtree_has_width_dependent_height(tree, n) {
+                        if own_ar || super::intrinsic::subtree_has_width_dependent_height(tree, n) {
                             let (flex_out, direct) = compute_column_with_settled_width(tree, n, inputs);
                             direct_oof_markers = direct;
                             flex_out

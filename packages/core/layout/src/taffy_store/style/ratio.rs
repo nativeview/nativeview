@@ -9,6 +9,81 @@ use taffy::{CoreStyle, LayoutPartialTree};
 use super::super::responsive::sync::NodeStyleFlags;
 use super::super::view::{LayoutView, ix};
 
+/// The smallest size of a box with an aspect ratio, as Taffy needs it (the exact dual of
+/// [`max_size`] for DioxusLabs/taffy#1418): when one axis has an explicit size (`px` or `%`)
+/// and the other axis has `min_*`, Taffy transfers `min_*` onto the explicit-size axis unless
+/// it carries a `0` floor (`0px` for definite length, `0%` for `%`/`calc` so an indefinite parent
+/// still resolves to `None` and falls back to automatic transfer).
+pub(super) fn min_size(
+    size: Size<Dimension>,
+    min: Size<LengthPercentageAuto>,
+) -> Size<LengthPercentageAuto> {
+    match (min.width.is_auto(), min.height.is_auto()) {
+        (true, false) => Size { width: near_zero(size.width), ..min },
+        (false, true) => Size { height: near_zero(size.height), ..min },
+        _ => min,
+    }
+}
+
+fn near_zero(size: Dimension) -> LengthPercentageAuto {
+    if size.is_auto() || size.is_sizing_keyword() {
+        LengthPercentageAuto::auto()
+    } else if size.into_option().is_some() {
+        LengthPercentageAuto::length(0.0)
+    } else {
+        LengthPercentageAuto::percent(0.0)
+    }
+}
+
+/// Clamps a single explicit axis of `size` (definite `px` against definite `px` `(min, max)` and
+/// `border-box` padding+border floor, or `%` against same-unit `%` `(min, max)`) BEFORE Taffy
+/// transfers it through `aspect-ratio` (CSS Sizing 4 §5.1).
+pub(super) fn clamped_size(
+    size: Size<Dimension>,
+    min: Size<LengthPercentageAuto>,
+    max: Size<LengthPercentageAuto>,
+    pb_px: Size<Option<f32>>,
+    is_border_box: bool,
+) -> Size<Dimension> {
+    let lpa_px = |x: LengthPercentageAuto| x.maybe_resolve(None, |_, _| f32::NAN).filter(|v| v.is_finite());
+    let lpa_pct = |x: LengthPercentageAuto| {
+        (x.into_raw().tag() == taffy::CompactLength::PERCENT_TAG).then(|| x.into_raw().value())
+    };
+    let clamp_axis = |dim: Dimension, lo: LengthPercentageAuto, hi: LengthPercentageAuto, pb: Option<f32>| {
+        if let Some(v) = dim.into_option() {
+            let lo_v = if lo.is_auto() { None } else { lpa_px(lo) };
+            let hi_v = if hi.is_auto() { None } else { lpa_px(hi) };
+            if (!lo.is_auto() && lo_v.is_none()) || (!hi.is_auto() && hi_v.is_none()) {
+                return dim;
+            }
+            let mut c = v.maybe_clamp(lo_v, hi_v).max(0.0);
+            if is_border_box {
+                let Some(floor) = pb else { return dim };
+                c = c.max(floor);
+            }
+            return Dimension::length(c);
+        }
+        if dim.into_raw().tag() == taffy::CompactLength::PERCENT_TAG {
+            let lo_p = if lo.is_auto() { None } else { lpa_pct(lo) };
+            let hi_p = if hi.is_auto() { None } else { lpa_pct(hi) };
+            if (!lo.is_auto() && lo_p.is_none()) || (!hi.is_auto() && hi_p.is_none()) {
+                return dim;
+            }
+            return Dimension::percent(dim.into_raw().value().maybe_clamp(lo_p, hi_p).max(0.0));
+        }
+        dim
+    };
+    match (size.width.is_auto(), size.height.is_auto()) {
+        (false, true) => {
+            Size { width: clamp_axis(size.width, min.width, max.width, pb_px.width), height: size.height }
+        }
+        (true, false) => {
+            Size { width: size.width, height: clamp_axis(size.height, min.height, max.height, pb_px.height) }
+        }
+        _ => size,
+    }
+}
+
 /// The largest size of a box with an aspect ratio, as Taffy needs it.
 ///
 /// A limit of one axis holds for the other one as well if that one has no size of its own (CSS Sizing 4, "automatic sizes").

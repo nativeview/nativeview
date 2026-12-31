@@ -13,7 +13,7 @@ use nativeview_tables::tables::{
 
 use taffy::geometry::Size;
 use taffy::style::{AvailableSpace, CalcHandle};
-use taffy::tree::{Cache, Layout, LayoutInput, LayoutOutput, RunMode};
+use taffy::tree::{Cache, ClearState, Layout, LayoutInput, LayoutOutput, RunMode};
 use taffy::{
     CacheTree, CoreStyle, LayoutContainingBlock, LayoutFlexboxContainer, LayoutGridContainer,
     LayoutPartialTree, TraversePartialTree, TraverseTree, compute_hidden_layout,
@@ -60,6 +60,36 @@ pub(in crate::taffy_store) struct PlaceholderScratch {
     pub(in crate::taffy_store) patched_runs: Vec<nativeview_abi::NvTextRun>,
 }
 
+/// Per-node Taffy cache paired with a 1-bit `parent_cross_indefinite.height` regime tag
+/// (`0` = untagged, `1` = definite cross-height, `2` = indefinite cross-height). Prevents
+/// cross-regime cache poisoning (`P2-3`) without disabling caching on nested auto-height `Row`
+/// trees (`P0-1`) or thrashing Pass-1/Pass-2 auto-width `Column` caches.
+pub(super) struct CacheSlot {
+    cache: Cache,
+    indef_h_regime: u8,
+}
+
+impl CacheSlot {
+    #[inline] pub(super) fn new() -> Self { Self { cache: Cache::new(), indef_h_regime: 0 } }
+    #[inline] pub(super) fn clear(&mut self) -> ClearState { self.indef_h_regime = 0; self.cache.clear() }
+    #[cfg(test)] #[inline] pub(super) fn is_empty(&self) -> bool { self.cache.is_empty() }
+
+    #[inline]
+    fn get(&self, key: &LayoutInput, indef_h: bool) -> Option<LayoutOutput> {
+        let tag = if indef_h { 2 } else { 1 };
+        if self.indef_h_regime != 0 && self.indef_h_regime != tag { return None; }
+        self.cache.get(key)
+    }
+
+    #[inline]
+    fn store(&mut self, key: &LayoutInput, output: LayoutOutput, indef_h: bool) {
+        let tag = if indef_h { 2 } else { 1 };
+        if self.indef_h_regime != 0 && self.indef_h_regime != tag { self.cache.clear(); }
+        self.indef_h_regime = tag;
+        self.cache.store(key, output);
+    }
+}
+
 pub(super) struct LayoutView<'s> {
     pub(super) store: &'s NodeStore,
     pub(super) root_index: u32,
@@ -77,7 +107,7 @@ pub(super) struct LayoutView<'s> {
     pub(super) has_responsive_typo: &'s [bool],
     pub(super) style_flags: &'s [NodeStyleFlags],
     pub(super) paragraphs: &'s ParagraphStore,
-    pub(super) caches: &'s mut [Cache],
+    pub(super) caches: &'s mut [CacheSlot],
     pub(super) cached_env_hash: &'s mut [u64],
     pub(super) container_records: &'s mut GenSlots<ContainerRecord>,
     pub(super) anchor_fallbacks: Option<&'s GenSlots<ResolvedAnchorFallback>>,
@@ -415,20 +445,10 @@ impl TraversePartialTree for LayoutView<'_> {
 impl TraverseTree for LayoutView<'_> {}
 
 impl LayoutView<'_> {
-    /// Bypass `CacheTree` when an indefinite-height row measures a child with `known_dimensions.height = None`,
-    /// because Taffy 0.17 `CacheKey::from` re-normalizes `is_definite || kd.is_none()` to `true` and
-    /// ignores `parent_size.height` for horizontal-only queries. Column subtrees stay 100% cached.
-    #[inline]
-    fn bypass_cache_for_indef_height(&self, input: &LayoutInput) -> bool {
-        input.run_mode == RunMode::ComputeSize
-            && self.parent_cross_indefinite.height
-            && input.known_dimensions.height.is_none()
-    }
-
     /// Normalizes a `ComputeSize` cache key when `parent_cross_indefinite` is active so entries
     /// measured under an indefinite cross axis carry `(parent_size = None, known_dimensions_are_definite = false)`
     /// and never collide with definite-cross entries while remaining fully O(1)-cached across
-    /// repeated passes (`D=30` chains and `D=11` binary trees stay strictly linear).
+    /// repeated passes (`D=30` column chains, `D=20` row chains, and `D=11` binary trees stay strictly linear).
     #[inline]
     fn cache_input(&self, input: &LayoutInput) -> LayoutInput {
         let mut key = *input;
@@ -449,9 +469,6 @@ impl LayoutView<'_> {
 impl CacheTree for LayoutView<'_> {
     #[inline]
     fn cache_get(&self, n: taffy::NodeId, input: &LayoutInput) -> Option<LayoutOutput> {
-        if self.bypass_cache_for_indef_height(input) {
-            return None;
-        }
         let i = ix(n);
         if let Some((gens, cur)) = self.cache_gen.as_ref()
             && gens[i] != *cur
@@ -467,14 +484,11 @@ impl CacheTree for LayoutView<'_> {
             }
         }
         let key = self.cache_input(input);
-        self.caches[i].get(&key)
+        self.caches[i].get(&key, self.parent_cross_indefinite.height)
     }
 
     #[inline]
     fn cache_store(&mut self, n: taffy::NodeId, input: &LayoutInput, output: LayoutOutput) {
-        if self.bypass_cache_for_indef_height(input) {
-            return;
-        }
         let i = ix(n);
         if let Some((gens, cur)) = self.cache_gen.as_mut()
             && gens[i] != *cur
@@ -494,7 +508,7 @@ impl CacheTree for LayoutView<'_> {
             }
         }
         let key = self.cache_input(input);
-        self.caches[i].store(&key, output);
+        self.caches[i].store(&key, output, self.parent_cross_indefinite.height);
     }
 
     #[inline]

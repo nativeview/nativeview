@@ -50,6 +50,7 @@ pub(crate) struct PlaceholderYogaScratch {
     pub(crate) dw_touched_hosts: Vec<NodeId>,
     pub(crate) dw_direct_children: Vec<NodeId>,
     pub(crate) dw_calc_deferred: Vec<(usize, NodeId)>,
+    pub(crate) dw_post_resync: Vec<(usize, NodeId)>,
     pub(crate) dw_subtree_stack: Vec<NodeId>,
     pub(crate) ds_pending: Vec<(usize, NodeId, NodeId)>,
 }
@@ -68,6 +69,7 @@ pub(crate) struct YogaNodeEntry {
     pub(crate) pct_width_deferred: bool,
     pub(crate) has_pct_calc_width: bool,
     pub(crate) definite_pct_calc: bool,
+    pub(crate) ar_pct_cb_dep: bool,
     pub(crate) deferred_width_host: Option<NodeId>,
     pub(crate) active_deferred_h: bool,
     pub(crate) active_deferred_w: bool,
@@ -108,6 +110,7 @@ impl YogaNodeEntry {
             pct_width_deferred: false,
             has_pct_calc_width: false,
             definite_pct_calc: false,
+            ar_pct_cb_dep: false,
             deferred_width_host: None,
             active_deferred_h: false,
             active_deferred_w: false,
@@ -218,8 +221,11 @@ struct ActiveMeasureCtx {
     resolved_rtl_len: usize,
     indef_row_leaves_ptr: *const u8,
     indef_row_leaves_len: usize,
+    top_layer: *const nativeview_layout::TopLayerIndex,
     resp: *const YogaResponsiveState,
     interaction: *const InteractionTracker,
+    active_root: NodeId,
+    root_width_is_fit_content: bool,
     panicked: *const AtomicBool,
 }
 
@@ -245,8 +251,11 @@ impl<'a> ActiveYogaMeasureScope<'a> {
         resolved_text: &'a [ResolvedTextStyle],
         resolved_rtl: &'a [bool],
         indef_row_leaves: &'a [u8],
+        top_layer: &'a nativeview_layout::TopLayerIndex,
         resp: &'a YogaResponsiveState,
         interaction: Option<&'a InteractionTracker>,
+        active_root: NodeId,
+        root_width_is_fit_content: bool,
         panicked: &'a AtomicBool,
     ) -> Self {
         // Transmute trait object lifetime to `'static` strictly for the duration of this guard;
@@ -266,8 +275,11 @@ impl<'a> ActiveYogaMeasureScope<'a> {
             resolved_rtl_len: resolved_rtl.len(),
             indef_row_leaves_ptr: indef_row_leaves.as_ptr(),
             indef_row_leaves_len: indef_row_leaves.len(),
+            top_layer: top_layer as *const nativeview_layout::TopLayerIndex,
             resp: resp as *const YogaResponsiveState,
             interaction: interaction.map_or(std::ptr::null(), |i| i as *const InteractionTracker),
+            active_root,
+            root_width_is_fit_content,
             panicked: panicked as *const AtomicBool,
         };
         let prev = ACTIVE_MEASURE_CTX.with(|cell| cell.replace(Some(ctx)));
@@ -316,6 +328,7 @@ extern "C" fn rust_measure_callback(
         resolved_text,
         resolved_rtl,
         indef_row_leaves,
+        top_layer,
         resp,
         interaction,
         panicked,
@@ -328,11 +341,14 @@ extern "C" fn rust_measure_callback(
             core::slice::from_raw_parts(ctx.resolved_text_ptr, ctx.resolved_text_len),
             core::slice::from_raw_parts(ctx.resolved_rtl_ptr, ctx.resolved_rtl_len),
             core::slice::from_raw_parts(ctx.indef_row_leaves_ptr, ctx.indef_row_leaves_len),
+            &*ctx.top_layer,
             &*ctx.resp,
             (!ctx.interaction.is_null()).then(|| &*ctx.interaction),
             &*ctx.panicked,
         )
     };
+    let active_root = ctx.active_root;
+    let root_width_is_fit_content = ctx.root_width_is_fit_content;
 
     let result = catch_unwind(AssertUnwindSafe(|| {
         if let Some(para_view) = paragraphs.layout_paragraph_view(store, id)
@@ -447,8 +463,11 @@ extern "C" fn rust_measure_callback(
                             }
                         }
                     }
+                    let layout_ctx = crate::sizing::YogaLayoutCtx {
+                        store, top_layer, resp, interaction, active_root, root_width_is_fit_content,
+                    };
                     let (w, h) = crate::sizing_ratio::apply_min_ratio_to_replaced(
-                        store, resp, interaction, rtl, id, w, h, known, aspect_ratio,
+                        &layout_ctx, rtl, id, w, h, known, available, strip_h, aspect_ratio,
                     );
                     let final_w = known.width.unwrap_or(w);
                     let final_h = exact_h.unwrap_or(h);

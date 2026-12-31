@@ -16,7 +16,7 @@ use nativeview_tables::tables::{
     Layout as NvLayout, Position as NvPosition,
 };
 use taffy::geometry::Size;
-use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, FlexDirection, FlexWrap, Overflow};
 use taffy::tree::{LayoutInput, LayoutOutput, RequestedAxis, RunMode, SizingMode};
 use taffy::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use taffy::{CoreStyle, FlexboxContainerStyle, LayoutPartialTree, compute_flexbox_layout};
@@ -316,16 +316,25 @@ pub(super) fn dispatch_flexbox_with_style(
         }
         None => (compute_flexbox_layout(tree, n, inputs), false),
     };
-    if needs_col_max_h_clamp
-        && let Some(clamped_h) = clamped_column_definite_main_height(tree, n, inputs, res.0.size.width)
-    {
-        if inputs.run_mode == RunMode::PerformLayout && (clamped_h - res.0.size.height).abs() > 1e-4 {
-            let mut clamped_in = inputs;
-            clamped_in.known_dimensions.height = Some(clamped_h);
-            clamped_in.known_dimensions_are_definite.height = false;
-            res = (compute_flexbox_layout(tree, n, clamped_in), false);
+    if needs_col_max_h_clamp {
+        let settled_w = if inputs.run_mode == RunMode::ComputeSize
+            && inputs.axis == RequestedAxis::Vertical
+        {
+            f32::NAN
         } else {
-            res.0.size.height = clamped_h;
+            res.0.size.width
+        };
+        if let Some(clamped_h) = clamped_column_definite_main_height(tree, n, inputs, settled_w) {
+            if inputs.run_mode == RunMode::PerformLayout
+                && (clamped_h - res.0.size.height).abs() > 1e-4
+            {
+                let mut clamped_in = inputs;
+                clamped_in.known_dimensions.height = Some(clamped_h);
+                clamped_in.known_dimensions_are_definite.height = false;
+                res = (compute_flexbox_layout(tree, n, clamped_in), false);
+            } else {
+                res.0.size.height = clamped_h;
+            }
         }
     }
     tree.parent_cross_indefinite = prev_indef;
@@ -367,7 +376,48 @@ pub(super) fn compute_column_with_settled_width(
         let prev_w_indef = tree.parent_cross_indefinite.width;
         tree.parent_cross_indefinite.width = false;
         let p_style = tree.style(n);
-        let (pass2_out, pass2_markers) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
+        let own_ar_spec = p_style.aspect_ratio().map(|ar| {
+            let calc = |val, basis| tree.resolve_calc_value(val, basis);
+            let pb = (p_style.padding().resolve_or_zero(inputs.parent_size.width, calc)
+                + p_style.border().resolve_or_zero(inputs.parent_size.width, calc))
+            .sum_axes();
+            let cb = p_style.box_sizing() == BoxSizing::ContentBox;
+            let adj = if cb { pb.height } else { 0.0 };
+            let min_h = p_style.min_size().height.maybe_resolve(inputs.parent_size.height, calc).map(|v| v + adj);
+            let max_h = p_style.max_size().height.maybe_resolve(inputs.parent_size.height, calc).map(|v| v + adj);
+            (ar, pb, cb, p_style.overflow().y == Overflow::Visible, min_h, max_h)
+        });
+        let (mut pass2_out, mut pass2_markers) = dispatch_flexbox_with_style(tree, n, p_style, pass2);
+        // Taffy 0.17 ignores `style.aspect_ratio()` on a flex container under `SizingMode::ContentSize`
+        // (OOF / intrinsic measurement) even when `known_dimensions.width` is settled; apply CSS Sizing
+        // 4 §5.1 directly against `settled_w` (`P2-2`).
+        if let Some((ar, pb, cb, ov_vis, min_h, max_h)) = own_ar_spec {
+            let ratio_h = if cb {
+                (settled_w - pb.width).max(0.0) / ar + pb.height
+            } else {
+                settled_w / ar
+            };
+            if ratio_h.is_finite() {
+                let raw_h = if ov_vis && min_h.is_none() {
+                    pass2_out.size.height.max(ratio_h)
+                } else {
+                    ratio_h
+                };
+                let target_h = raw_h.maybe_clamp(min_h, max_h).max(pb.height);
+                if (target_h - pass2_out.size.height).abs() > 1e-4 {
+                    if inputs.run_mode == RunMode::PerformLayout {
+                        let mut ar_pass = pass2;
+                        ar_pass.known_dimensions.height = Some(target_h);
+                        ar_pass.known_dimensions_are_definite.height = true;
+                        let p_style = tree.style(n);
+                        (pass2_out, pass2_markers) =
+                            dispatch_flexbox_with_style(tree, n, p_style, ar_pass);
+                    } else {
+                        pass2_out.size.height = target_h;
+                    }
+                }
+            }
+        }
         tree.parent_cross_indefinite.width = prev_w_indef;
         if inputs.run_mode == RunMode::PerformLayout {
             return (pass2_out, pass2_markers);
@@ -496,5 +546,97 @@ mod tests {
                 fast.flex1d_hits
             );
         }
+
+        // 3. Pass-4 P0-1: nested auto-height `Row` chain (`D=20`, both `FlexStart` and default
+        //    `Stretch` inside a `Column` root) and `D=11` binary tree of `Row`s must stay strictly
+        //    `O(N)` (pre-fix cache bypass blew up as `O(3^D)` / `O(6^D)`).
+        for align in [AlignItems::FlexStart, AlignItems::Stretch] {
+            let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+            let top = {
+                let mut tx = store.tx();
+                let top = tx.create();
+                tx.edit::<Layout>(top)
+                    .flex_direction(FlexDirection::Row)
+                    .align_items(align)
+                    .flex_shrink(0.0);
+                tx.set_children(NodeId::ROOT, &[top]);
+                let mut cur = top;
+                for _ in 0..20 {
+                    let next = tx.create();
+                    tx.edit::<Layout>(next)
+                        .flex_direction(FlexDirection::Row)
+                        .align_items(align)
+                        .flex_shrink(0.0);
+                    tx.set_children(cur, &[next]);
+                    cur = next;
+                }
+                let leaf = tx.create();
+                tx.edit::<Layout>(leaf).width(px(10.0)).height(px(10.0)).flex_shrink(0.0);
+                tx.set_children(cur, &[leaf]);
+                tx.commit_into(&mut changes);
+                top
+            };
+            let (mut fast, mut reference) = (TaffyStoreLayout::new(), TaffyStoreLayout::new());
+            reference.force_taffy_flexbox = true;
+            fast.sync_changes(&store, &changes);
+            reference.sync_changes(&store, &changes);
+            let t0 = std::time::Instant::now();
+            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
+            let elapsed = t0.elapsed();
+            assert!(reference.compute_layout(&store, NodeId::ROOT, VP));
+            assert_eq!(fast.layout_of(top), reference.layout_of(top), "D=20 row chain {align:?}");
+            let r = fast.layout_of(top).expect("row top");
+            assert_eq!((r.width, r.height), (402.0, 10.0), "D=20 row chain {align:?}");
+            assert!(
+                fast.flex1d_hits <= 300,
+                "D=20 row chain ({align:?}) blew up: hits={}, elapsed={elapsed:?}",
+                fast.flex1d_hits
+            );
+            #[cfg(not(debug_assertions))]
+            assert!(elapsed.as_millis() < 50, "D=20 row chain ({align:?}) slow in release: {elapsed:?}");
+        }
+
+        fn build_row_binary(tx: &mut nativeview_store::Transaction<'_>, d: usize) -> NodeId {
+            let n = tx.create();
+            tx.edit::<Layout>(n)
+                .flex_direction(FlexDirection::Row)
+                .align_items(AlignItems::FlexStart)
+                .flex_shrink(0.0);
+            if d == 0 {
+                tx.edit::<Layout>(n).width(px(2.0)).height(px(10.0));
+            } else {
+                let (l, r) = (build_row_binary(tx, d - 1), build_row_binary(tx, d - 1));
+                tx.set_children(n, &[l, r]);
+            }
+            n
+        }
+        let run_row_binary = |depth: usize| -> (u64, std::time::Duration) {
+            let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+            let top = {
+                let mut tx = store.tx();
+                let r = build_row_binary(&mut tx, depth);
+                tx.edit::<Layout>(r).position(Position::Fixed).inset_left(px(0.0)).inset_top(px(0.0));
+                tx.set_children(NodeId::ROOT, &[r]);
+                tx.commit_into(&mut changes);
+                r
+            };
+            let mut fast = TaffyStoreLayout::new();
+            fast.sync_changes(&store, &changes);
+            let t0 = std::time::Instant::now();
+            assert!(fast.compute_layout(&store, NodeId::ROOT, VP));
+            let dt = t0.elapsed();
+            let r = fast.layout_of(top).expect("row binary root");
+            assert_eq!((r.width, r.height), (2.0 * (1u32 << depth) as f32, 10.0));
+            (fast.flex1d_hits, dt)
+        };
+        let (rh10, _) = run_row_binary(10);
+        let (rh11, rdt11) = run_row_binary(11);
+        assert!(
+            rh11 <= (rh10 * 21) / 10 && rh11 <= 22_000,
+            "row binary tree scaling non-linear: D=10 hits={rh10}, D=11 hits={rh11} ({rdt11:?})"
+        );
+        #[cfg(not(debug_assertions))]
+        assert!(rdt11.as_millis() < 50, "D=11 row binary tree slow in release: {rdt11:?}");
+        let _ = rdt11;
     }
 }
