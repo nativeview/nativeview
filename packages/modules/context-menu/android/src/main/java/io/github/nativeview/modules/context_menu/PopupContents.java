@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.context_menu;
 
+import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
+
 import android.content.Context;
 import android.os.Build;
 import android.text.SpannableString;
@@ -10,11 +12,7 @@ import android.view.View;
 
 import io.github.nativeview.host.Rgba;
 
-import java.util.ArrayDeque;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.List;
-import java.util.Set;
+import java.util.*;
 
 /** One session. Keep the framework presenters and their scroll positions while rebinding rows. */
 final class PopupContents {
@@ -61,14 +59,14 @@ final class PopupContents {
     // Only replacing a branch requires retiring its presenter. Inline and deferred children
     // share their parent's positions, including any rows after the inserted children.
     private int populate(Menu menu, List<ContextMenuModel.MenuItem> items, int depth, int pos) {
-        if (depth > ContextMenuModel.MAX_DEPTH) return pos;
+        if (depth > MAX_DEPTH) return pos;
         for (ContextMenuModel.MenuItem it : items) {
             if (it.isHidden()) continue;
-            if (it.kind == ContextMenuModel.KIND_SEPARATOR) {
+            if (it.kind == KIND_SEPARATOR) {
                 groupId++;
                 continue;
             }
-            boolean loading = it.kind == ContextMenuModel.KIND_DEFERRED;
+            boolean loading = it.kind == KIND_DEFERRED;
             List<ContextMenuModel.MenuItem> inline = loading ? deferred.entries.get(it.id)
                     : it.isDisplayInline() ? it.children : null;
             if (inline != null) {
@@ -78,20 +76,18 @@ final class PopupContents {
                 if (!loading) groupId++;
                 continue;
             }
-            boolean branch = it.kind == ContextMenuModel.KIND_SUBMENU;
+            boolean branch = it.kind == KIND_SUBMENU;
             MenuItem row = pos < menu.size() ? menu.getItem(pos) : null;
             if (row != null && (row.hasSubMenu() != branch || row.getGroupId() != groupId
                     || (branch && row.getItemId() != it.id))) return -1;
-            if (row == null) {
-                row = branch ? menu.addSubMenu(groupId, it.id, Menu.NONE, it.title).getItem()
-                        : menu.add(groupId, ~pos, Menu.NONE, it.title);
-            }
+            if (row == null) row = branch ? menu.addSubMenu(groupId, it.id, Menu.NONE, it.title).getItem()
+                    : menu.add(groupId, ~pos, Menu.NONE, it.title);
             pos++;
             boolean enabled = !loading && !it.isDisabled();
             if (row.isEnabled() != enabled) row.setEnabled(enabled);
             CharSequence label = loading ? "Loading…" : title(it);
             if (!label.equals(row.getTitle())) row.setTitle(label);
-            boolean checked = it.state == ContextMenuModel.STATE_ON;
+            boolean checked = it.state == STATE_ON;
             if (row.isCheckable() != checked || row.isChecked() != checked) row.setCheckable(checked).setChecked(checked);
             MenuCustomizationHelper.applyMenuItemIcon(context, row, it, destructiveArgb);
             hasIcons |= it.icon != null && !it.icon.isEmpty();
@@ -114,7 +110,7 @@ final class PopupContents {
     }
 
     private CharSequence title(ContextMenuModel.MenuItem it) {
-        String raw = it.state == ContextMenuModel.STATE_MIXED ? "− " + it.title : it.title;
+        String raw = it.state == STATE_MIXED ? "− " + it.title : it.title;
         if (!it.isDestructive()) return raw;
         SpannableString span = new SpannableString(raw);
         span.setSpan(new ForegroundColorSpan(destructiveArgb), 0, span.length(), 0);

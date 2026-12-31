@@ -44,6 +44,8 @@ public final class PopupOriginTest {
         final FrameLayout panelRoot;
         final View panelAnchor;
         final int[] hostOrigin;
+        final int[] panelOrigin;
+        boolean panelLags;
         final boolean async;
         final Map<View, int[]> committed = new IdentityHashMap<>();
         final Map<View, Deque<int[]>> queued = new IdentityHashMap<>();
@@ -56,11 +58,19 @@ public final class PopupOriginTest {
             this.ctx = activityRoot.getContext();
             this.realWm = ctx.getSystemService(WindowManager.class);
             this.hostOrigin = new int[]{originX, originY};
+            this.panelOrigin = new int[]{originX, originY};
             this.async = async;
             final IBinder subToken = subWindowAnchor ? new Binder() : null;
             this.panelRoot = new FrameLayout(ctx) {
                 @Override public void getWindowVisibleDisplayFrame(Rect outRect) {
                     outRect.set(0, 0, frameW, frameH);
+                }
+                @Override public void getLocationOnScreen(int[] out) {
+                    ViewGroup.LayoutParams raw = getLayoutParams();
+                    int lx = raw instanceof WindowManager.LayoutParams ? ((WindowManager.LayoutParams) raw).x : 0;
+                    int ly = raw instanceof WindowManager.LayoutParams ? ((WindowManager.LayoutParams) raw).y : 0;
+                    out[0] = (panelLags ? panelOrigin[0] : hostOrigin[0]) + lx;
+                    out[1] = (panelLags ? panelOrigin[1] : hostOrigin[1]) + ly;
                 }
                 @Override public IBinder getApplicationWindowToken() {
                     return subToken != null ? subToken : super.getApplicationWindowToken();

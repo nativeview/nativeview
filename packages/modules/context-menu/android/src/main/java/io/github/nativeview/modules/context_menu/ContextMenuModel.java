@@ -1,20 +1,17 @@
 package io.github.nativeview.modules.context_menu;
 
+import static io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu.*;
+
 import io.github.nativeview.host.SceneReader;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuPolicy;
-import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuWirePolicy;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
  * Pure-Java flat-word codec and value model for {@code nv.context_menu}, {@code ContextMenuSpec},
@@ -190,11 +187,9 @@ public final class ContextMenuModel {
     public static ContextMenuModel decode(SceneReader scene, TableReader table, int nodeIndex) {
         int row = scene.rowOf(table, nodeIndex);
         if (row < 0) return null;
-        String label = scene.text(table, row, NvContextMenuTables.ContextMenu.LABEL);
-        return new ContextMenuModel(table.u32(row, NvContextMenuTables.ContextMenu.SPEC),
-                table.u32(row, NvContextMenuTables.ContextMenu.DEFERRED_RESOLUTION),
-                table.bool(row, NvContextMenuTables.ContextMenu.DISABLED),
-                label != null ? label : "", table.u32(row, NvContextMenuTables.ContextMenu.DISMISS_REVISION));
+        String label = scene.text(table, row, LABEL);
+        return new ContextMenuModel(table.u32(row, SPEC), table.u32(row, DEFERRED_RESOLUTION),
+                table.bool(row, DISABLED), label != null ? label : "", table.u32(row, DISMISS_REVISION));
     }
 
     public static Spec decodeSpec(ByteBuffer raw) {

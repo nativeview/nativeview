@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.context_menu;
 
+import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
+
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
@@ -15,7 +17,7 @@ import io.github.nativeview.host.Rgba;
 
 /**
  * Package-private wire-v3 customization helpers for Android Views {@code nv.context_menu}:
- * packed engine {@code Rgba} icon tinting and {@link ContextMenuModel.MenuAccessory} entrance
+ * packed engine {@code Rgba} icon tinting and {@link MenuAccessory} entrance
  * transitions.
  */
 final class MenuCustomizationHelper {
@@ -28,27 +30,24 @@ final class MenuCustomizationHelper {
 
     static Integer resolveIconTintArgb(Integer iconColorRgba, boolean destructive, int destructiveArgb) {
         return iconColorRgba != null
-                ? Integer.valueOf(Rgba.toArgb(iconColorRgba)) : (destructive ? destructiveArgb : null);
+                ? Integer.valueOf(Rgba.toArgb(iconColorRgba)) : destructive ? destructiveArgb : null;
     }
 
     static Drawable resolveDrawable(Context context, String iconName) {
         if (context == null || iconName == null || iconName.isEmpty()) return null;
-        final Resources res = context.getResources();
+        Resources res = context.getResources();
         if (res == null) return null;
-        final String pkg = context.getPackageName();
+        String pkg = context.getPackageName(), normalized = iconName.replace('.', '_').replace('-', '_');
         int id = res.getIdentifier(iconName, "drawable", pkg);
-        final String normalized = iconName.replace('.', '_').replace('-', '_');
         if (id == 0 && !normalized.equals(iconName)) id = res.getIdentifier(normalized, "drawable", pkg);
         return id != 0 ? context.getDrawable(id) : null;
     }
 
-    static void applyMenuItemIcon(Context context, MenuItem menuItem, ContextMenuModel.MenuItem item,
-            int destructiveArgb) {
+    static void applyMenuItemIcon(Context context, MenuItem menuItem, ContextMenuModel.MenuItem item, int destructiveArgb) {
         if (menuItem == null || item == null) return;
         if (menuItem.getIcon() != null) menuItem.setIcon(null);
         if (Build.VERSION.SDK_INT >= 26 && menuItem.getIconTintList() != null) menuItem.setIconTintList(null);
-        applyIconTint(menuItem, resolveDrawable(context, item.icon), item.iconColor, item.isDestructive(),
-                destructiveArgb);
+        applyIconTint(menuItem, resolveDrawable(context, item.icon), item.iconColor, item.isDestructive(), destructiveArgb);
     }
 
     static void applyIconTint(MenuItem menuItem, Drawable icon, Integer iconColorRgba, boolean destructive,
@@ -66,27 +65,26 @@ final class MenuCustomizationHelper {
         }
     }
 
-    static void startAccessoryTransition(View target, ContextMenuModel.MenuAccessory acc, int resolvedEdge,
-            boolean rtl, float density) {
+    static void startAccessoryTransition(View target, MenuAccessory acc, int resolvedEdge, boolean rtl, float density) {
         if (target == null || acc == null) return;
         target.animate().cancel();
-        boolean skip = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_NONE;
-        boolean fade = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_FADE;
-        float scale = acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_FADE_SCALE ? FADE_SCALE_INITIAL : 1f;
-        float x = 0f, y = 0f;
-        if (acc.transition == ContextMenuModel.ACCESSORY_TRANSITION_SLIDE) {
+        boolean skip = acc.transition == ACCESSORY_TRANSITION_NONE;
+        float scale = acc.transition == ACCESSORY_TRANSITION_FADE_SCALE ? FADE_SCALE_INITIAL : 1f, x = 0f, y = 0f;
+        if (acc.transition == ACCESSORY_TRANSITION_SLIDE) {
             float distance = SLIDE_DISTANCE_DP * (Float.isFinite(density) && density > 0f ? density : 1f);
-            if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_LEADING) x = rtl ? -distance : distance;
-            else if (resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_TRAILING) x = rtl ? distance : -distance;
-            else y = resolvedEdge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM ? -distance : distance;
+            if (resolvedEdge == ACCESSORY_EDGE_LEADING) x = rtl ? -distance : distance;
+            else if (resolvedEdge == ACCESSORY_EDGE_TRAILING) x = rtl ? distance : -distance;
+            else y = resolvedEdge == ACCESSORY_EDGE_BOTTOM ? -distance : distance;
         }
-        target.setAlpha(skip ? 1f : 0f); target.setScaleX(scale); target.setScaleY(scale);
-        target.setTranslationX(x); target.setTranslationY(y);
+        target.setAlpha(skip ? 1f : 0f);
+        target.setScaleX(scale);
+        target.setScaleY(scale);
+        target.setTranslationX(x);
+        target.setTranslationY(y);
         if (skip) return;
         target.animate().alpha(1f).scaleX(1f).scaleY(1f).translationX(0f).translationY(0f)
-                .setStartDelay(Math.max(0L, Math.min(acc.transitionDelayMs, ContextMenuModel.MAX_TRANSITION_DELAY_MS)))
-                .setDuration(fade ? FADE_DURATION_MS : MOTION_DURATION_MS)
-                .setInterpolator(new DecelerateInterpolator())
-                .start();
+                .setStartDelay(Math.max(0L, Math.min(acc.transitionDelayMs, MAX_TRANSITION_DELAY_MS)))
+                .setDuration(acc.transition == ACCESSORY_TRANSITION_FADE ? FADE_DURATION_MS : MOTION_DURATION_MS)
+                .setInterpolator(new DecelerateInterpolator()).start();
     }
 }

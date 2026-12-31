@@ -1,5 +1,7 @@
 package io.github.nativeview.modules.context_menu;
 
+import static io.github.nativeview.modules.context_menu.ContextMenuModel.*;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -45,9 +47,7 @@ public final class AccessoryPlacement {
             return 31 * h + Float.floatToIntBits(height);
         }
 
-        @Override public String toString() {
-            return "Rect(" + x + ", " + y + ", " + width + ", " + height + ")";
-        }
+        @Override public String toString() { return "Rect(" + x + ", " + y + ", " + width + ", " + height + ")"; }
     }
 
     public static final class Size {
@@ -60,14 +60,10 @@ public final class AccessoryPlacement {
     }
 
     private static int resolveAutoEdge(int edge, Rect target, Rect viewport, float margin) {
-        if (edge != ContextMenuModel.ACCESSORY_EDGE_AUTO) return edge;
-        if (viewport != null && !viewport.isEmpty()) {
-            float spaceAbove = target.y - (viewport.y + margin);
-            float spaceBelow = (viewport.bottom() - margin) - target.bottom();
-            return spaceBelow > spaceAbove
-                    ? ContextMenuModel.ACCESSORY_EDGE_BOTTOM : ContextMenuModel.ACCESSORY_EDGE_TOP;
-        }
-        return ContextMenuModel.ACCESSORY_EDGE_TOP;
+        if (edge != ACCESSORY_EDGE_AUTO) return edge;
+        if (viewport == null || viewport.isEmpty()) return ACCESSORY_EDGE_TOP;
+        return (viewport.bottom() - margin) - target.bottom() > target.y - (viewport.y + margin)
+                ? ACCESSORY_EDGE_BOTTOM : ACCESSORY_EDGE_TOP;
     }
 
     /** Resolves {@code ACCESSORY_EDGE_AUTO} into {@code TOP} or {@code BOTTOM} using viewport space. */
@@ -79,21 +75,16 @@ public final class AccessoryPlacement {
 
     private static float[] alignCrossAxis(float targetStart, float targetLen, float itemLen, float offset,
             int align, boolean flip, boolean hasVp, float vpStart, float vpLen, float margin) {
-        if (align == ContextMenuModel.ACCESSORY_ALIGNMENT_STRETCH_TARGET) {
+        if (align == ACCESSORY_ALIGNMENT_STRETCH_TARGET || (align == ACCESSORY_ALIGNMENT_STRETCH_SCREEN && !hasVp))
             return new float[] {targetStart + offset, targetLen > 0f ? targetLen : itemLen};
-        }
-        if (align == ContextMenuModel.ACCESSORY_ALIGNMENT_STRETCH_SCREEN) {
-            if (!hasVp) return new float[] {targetStart + offset, targetLen > 0f ? targetLen : itemLen};
+        if (align == ACCESSORY_ALIGNMENT_STRETCH_SCREEN) {
             float avail = Math.max(0f, vpLen - 2f * margin);
             return new float[] {vpStart + margin + offset, avail > 0f ? avail : itemLen};
         }
-        int eff = align;
-        if (flip) {
-            if (align == ContextMenuModel.ACCESSORY_ALIGNMENT_START) eff = ContextMenuModel.ACCESSORY_ALIGNMENT_END;
-            else if (align == ContextMenuModel.ACCESSORY_ALIGNMENT_END) eff = ContextMenuModel.ACCESSORY_ALIGNMENT_START;
-        }
-        float pos = eff == ContextMenuModel.ACCESSORY_ALIGNMENT_START ? targetStart
-                : eff == ContextMenuModel.ACCESSORY_ALIGNMENT_END ? targetStart + targetLen - itemLen
+        int eff = !flip ? align : align == ACCESSORY_ALIGNMENT_START ? ACCESSORY_ALIGNMENT_END
+                : align == ACCESSORY_ALIGNMENT_END ? ACCESSORY_ALIGNMENT_START : align;
+        float pos = eff == ACCESSORY_ALIGNMENT_START ? targetStart
+                : eff == ACCESSORY_ALIGNMENT_END ? targetStart + targetLen - itemLen
                 : targetStart + (targetLen - itemLen) * 0.5f;
         return new float[] {pos + offset, itemLen};
     }
@@ -104,7 +95,7 @@ public final class AccessoryPlacement {
      * in physical screen pixels (offsets, margin, stack gap, and fallback sizes are scaled by
      * {@code scale}).
      */
-    public static List<Rect> place(List<ContextMenuModel.MenuAccessory> accessories, List<Size> sizes,
+    public static List<Rect> place(List<MenuAccessory> accessories, List<Size> sizes,
             Rect previewRect, Rect menuRect, Rect viewport, float viewportMarginDp, boolean rtl, float scale) {
         float s = Float.isFinite(scale) && scale > 0f ? scale : 1f;
         float margin = Math.max(0f, Float.isFinite(viewportMarginDp) ? viewportMarginDp : 0f) * s;
@@ -116,35 +107,29 @@ public final class AccessoryPlacement {
         List<Rect> out = new ArrayList<>(accessories.size());
 
         for (int i = 0; i < accessories.size(); i++) {
-            ContextMenuModel.MenuAccessory acc = accessories.get(i);
+            MenuAccessory acc = accessories.get(i);
             Size sz = sizes != null && i < sizes.size() ? sizes.get(i) : null;
             float baseW = sz != null && Float.isFinite(sz.width) && sz.width > 0f ? sz.width : fallbackW;
             float baseH = sz != null && Float.isFinite(sz.height) && sz.height > 0f ? sz.height : fallbackH;
             float ox = Float.isFinite(acc.offsetX) ? acc.offsetX * s : 0f;
             float oy = Float.isFinite(acc.offsetY) ? acc.offsetY * s : 0f;
-
-            boolean usePreview = hasPreview && (acc.location == ContextMenuModel.ACCESSORY_LOCATION_PREVIEW || !hasMenu);
-            int effLoc = usePreview ? ContextMenuModel.ACCESSORY_LOCATION_PREVIEW : ContextMenuModel.ACCESSORY_LOCATION_MENU;
+            boolean usePreview = hasPreview && (acc.location == ACCESSORY_LOCATION_PREVIEW || !hasMenu);
             Rect target = usePreview ? previewRect : (menuRect != null ? menuRect : new Rect(0f, 0f, 0f, 0f));
-
             int edge = Math.max(0, Math.min(resolveAutoEdge(acc.edge, target, viewport, margin), 3));
-            int slot = effLoc * 4 + edge;
+            int slot = (usePreview ? ACCESSORY_LOCATION_PREVIEW : ACCESSORY_LOCATION_MENU) * 4 + edge;
             float stack = edgeStacks[slot], x, y, w = baseW, h = baseH;
-            if (edge == ContextMenuModel.ACCESSORY_EDGE_TOP || edge == ContextMenuModel.ACCESSORY_EDGE_BOTTOM) {
+            if (edge == ACCESSORY_EDGE_TOP || edge == ACCESSORY_EDGE_BOTTOM) {
                 float[] cx = alignCrossAxis(target.x, target.width, baseW, ox, acc.alignment, rtl, hasVp,
                         hasVp ? viewport.x : 0f, hasVp ? viewport.width : 0f, margin);
                 x = cx[0];
                 w = cx[1];
-                y = edge == ContextMenuModel.ACCESSORY_EDGE_TOP
-                        ? target.y - h + oy - stack : target.bottom() + oy + stack;
+                y = edge == ACCESSORY_EDGE_TOP ? target.y - h + oy - stack : target.bottom() + oy + stack;
                 edgeStacks[slot] = stack + h + gap;
             } else {
                 float[] cy = alignCrossAxis(target.y, target.height, baseH, oy, acc.alignment, false, hasVp,
                         hasVp ? viewport.y : 0f, hasVp ? viewport.height : 0f, margin);
-                boolean lead = edge == ContextMenuModel.ACCESSORY_EDGE_LEADING;
-                x = (lead ^ rtl)
-                        ? target.x - w + (lead ? ox : -ox) - stack
-                        : target.right() + (lead ? -ox : ox) + stack;
+                boolean lead = edge == ACCESSORY_EDGE_LEADING;
+                x = (lead ^ rtl) ? target.x - w + (lead ? ox : -ox) - stack : target.right() + (lead ? -ox : ox) + stack;
                 y = cy[0];
                 h = cy[1];
                 edgeStacks[slot] = stack + w + gap;
@@ -160,14 +145,12 @@ public final class AccessoryPlacement {
     }
 
     /** Estimates popup menu height in dp for accessory anchor calculations. */
-    public static float estimateMenuHeightDp(List<ContextMenuModel.MenuItem> items, String title) {
-        float h = ContextMenuModel.paddingYDp() * 2f + (title != null && !title.isEmpty() ? 28f : 0f);
-        if (items != null) {
-            for (ContextMenuModel.MenuItem it : items) {
-                if (it.kind == ContextMenuModel.KIND_SEPARATOR) h += ContextMenuModel.separatorHeightDp();
-                else if (!it.isHidden()) h += ContextMenuModel.itemHeightDp();
-            }
+    public static float estimateMenuHeightDp(List<MenuItem> items, String title) {
+        float h = paddingYDp() * 2f + (title != null && !title.isEmpty() ? 28f : 0f);
+        if (items != null) for (MenuItem it : items) {
+            if (it.kind == KIND_SEPARATOR) h += separatorHeightDp();
+            else if (!it.isHidden()) h += itemHeightDp();
         }
-        return Math.max(h, ContextMenuModel.itemHeightDp());
+        return Math.max(h, itemHeightDp());
     }
 }

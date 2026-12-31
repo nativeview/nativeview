@@ -4,12 +4,7 @@ import android.content.Context;
 import android.graphics.Rect;
 import android.os.Build;
 import android.util.DisplayMetrics;
-import android.view.Menu;
-import android.view.SubMenu;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.ViewParent;
-import android.view.ViewGroupOverlay;
+import android.view.*;
 import android.widget.FrameLayout;
 import android.widget.PopupMenu;
 
@@ -23,10 +18,7 @@ import io.github.nativeview.host.SceneSemantics;
 import io.github.nativeview.host.TableReader;
 import io.github.nativeview.modules.context_menu.generated.NvContextMenuTables.ContextMenu;
 
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.function.IntFunction;
 
 /**
@@ -45,9 +37,7 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     public NvContextMenuAndroidComponent() { this(null); }
 
     /** Optional resolver override for looking up live child views by {@code nodeId} in tests. */
-    public NvContextMenuAndroidComponent(IntFunction<View> nodeViewResolver) {
-        this.nodeViewResolver = nodeViewResolver;
-    }
+    public NvContextMenuAndroidComponent(IntFunction<View> nodeViewResolver) { this.nodeViewResolver = nodeViewResolver; }
 
     @Override public Key64 tableKey() { return ContextMenu.KEY; }
 
@@ -164,13 +154,12 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
     }
 
     private void prepareAccessories(NodeState st) {
-        final List<ContextMenuModel.MenuAccessory> accessories = st.spec.accessories;
+        List<ContextMenuModel.MenuAccessory> accessories = st.spec.accessories;
         if (accessories.isEmpty() || !st.view.isAttachedToWindow()) return;
-
-        final List<ContextMenuModel.MenuAccessory> valid = new ArrayList<>(accessories.size());
-        final List<View> views = new ArrayList<>(accessories.size());
-        final List<AccessoryPlacement.Size> sizes = new ArrayList<>(accessories.size());
-        final NvAndroidViewSurface surface = surfaceOf(st.view);
+        List<ContextMenuModel.MenuAccessory> valid = new ArrayList<>(accessories.size());
+        List<View> views = new ArrayList<>(accessories.size());
+        List<AccessoryPlacement.Size> sizes = new ArrayList<>(accessories.size());
+        NvAndroidViewSurface surface = surfaceOf(st.view);
         for (ContextMenuModel.MenuAccessory acc : accessories) {
             View v = nodeViewResolver != null ? nodeViewResolver.apply(acc.nodeId)
                     : surface == null ? null : surface.findNativeViewForNodeId(acc.nodeId);
@@ -191,30 +180,27 @@ public final class NvContextMenuAndroidComponent implements NvAndroidNativeViewC
         float anchorW = Math.max(1, st.view.getWidth()), anchorH = Math.max(1, st.view.getHeight()), d = st.density;
         AccessoryPlacement.Rect previewRect = new AccessoryPlacement.Rect(loc[0], loc[1], anchorW, anchorH);
         AccessoryPlacement.Rect menuRect = new AccessoryPlacement.Rect(loc[0], loc[1] + anchorH,
-                ContextMenuModel.minWidthDp() * d,
-                AccessoryPlacement.estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
+                ContextMenuModel.minWidthDp() * d, AccessoryPlacement.estimateMenuHeightDp(st.spec.items, st.spec.title) * d);
         Rect frame = new Rect();
         st.view.getWindowVisibleDisplayFrame(frame);
         if (frame.isEmpty()) {
             DisplayMetrics dm = st.view.getResources().getDisplayMetrics();
             frame.set(0, 0, dm.widthPixels, dm.heightPixels);
         }
-        AccessoryPlacement.Rect viewport = new AccessoryPlacement.Rect(frame.left, frame.top, frame.width(), frame.height());
-        boolean rtl = st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        AccessoryPlacement.Rect vp = new AccessoryPlacement.Rect(frame.left, frame.top, frame.width(), frame.height());
         float margin = ContextMenuModel.viewportMarginDp();
-        List<AccessoryPlacement.Rect> rects =
-                AccessoryPlacement.place(valid, sizes, previewRect, menuRect, viewport, margin, rtl, d);
-        int top = 0, bottom = st.view.getHeight();
+        List<AccessoryPlacement.Rect> rects = AccessoryPlacement.place(valid, sizes, previewRect, menuRect, vp,
+                margin, st.view.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL, d);
+        int top = 0, bottom = st.view.getHeight(), gap = Math.round(AccessoryPlacement.STACK_GAP_DP * d);
         for (int i = 0; i < valid.size(); i++) {
             ContextMenuModel.MenuAccessory acc = valid.get(i);
             AccessoryPlacement.Rect r = rects.get(i);
             boolean preview = acc.location == ContextMenuModel.ACCESSORY_LOCATION_PREVIEW;
             if (preview) {
-                int gap = Math.round(AccessoryPlacement.STACK_GAP_DP * d);
                 top = Math.min(top, Math.round(r.y) - loc[1] - gap);
                 bottom = Math.max(bottom, Math.round(r.bottom()) - loc[1] + gap);
             }
-            int edge = AccessoryPlacement.resolveEdge(acc.edge, preview ? previewRect : menuRect, viewport, margin, d);
+            int edge = AccessoryPlacement.resolveEdge(acc.edge, preview ? previewRect : menuRect, vp, margin, d);
             st.activeAccessories.add(new MountedAccessory(surface, views.get(i), acc, r, edge));
         }
         // Give PopupMenu the whole preview as its anchor. Android can now flip or constrain
