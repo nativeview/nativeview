@@ -5,6 +5,8 @@ use nativeview_store::{ChangeSet, NodeId, NodeStore, Rgba};
 use nativeview_style::{
     StyleOverrideMask, TypedStyle, S_OUTLINE_COLOR, S_OUTLINE_OFFSET, S_OUTLINE_WIDTH,
 };
+use nativeview_tables::interaction::InteractionState;
+use nativeview_tables::rules::RulePredicate;
 use nativeview_tables::tables::{register_core_tables, OutlineOuterBox, Visual, outline_outset_extent};
 use nativeview_tables::StylePatchExt;
 use nativeview_test_support::count_allocs;
@@ -174,4 +176,32 @@ fn outline_geometry_and_outset_extent_handle_positive_zero_and_negative_offsets(
             .outline_offset(2.0)
     });
     assert_eq!(s.style_rules().len(), 1);
+}
+
+/// A page, a dialog or a menu that has the focus as a whole.
+#[test]
+fn a_container_draws_nothing_around_itself_for_the_focus() {
+    let width = |style: &TypedStyle| {
+        let rules = style.style_rules();
+        let focus = RulePredicate::state(InteractionState::FOCUS_VISIBLE);
+        rules.iter().find(|r| r.predicate == focus).and_then(|r| r.patch.patch.get_prop(Visual::OUTLINE_WIDTH))
+    };
+    let blue = ColorRgba::rgb(37, 99, 235);
+    let plain = TypedStyle::new().focus_mark_none();
+    assert_eq!((plain.style_rules().len(), width(&plain)), (1, Some(0.0)));
+
+    // Other rules stay, and the last word counts.
+    let hover = TypedStyle::new().on_hover_with(|p| p.bg(blue)).focus_mark_none();
+    assert_eq!((hover.style_rules().len(), width(&hover)), (2, Some(0.0)));
+    let took_back = TypedStyle::new().on_focus_visible_with(|p| p.outline(2.0, blue)).focus_mark_none();
+    assert_eq!((took_back.style_rules().len(), width(&took_back)), (1, Some(0.0)));
+    let ring = TypedStyle::new().focus_mark_none().on_focus_visible_with(|p| p.outline(3.0, blue));
+    assert_eq!((ring.style_rules().len(), width(&ring)), (1, Some(3.0)));
+    assert_eq!(width(&TypedStyle::new().focus_mark_none()), Some(0.0), "the shared rule is as it was");
+    assert_eq!(width(&plain.merged(&ring)), Some(3.0), "an app can ask for a ring");
+
+    // A sheet builds its style in every frame of a drag: the rule costs nothing beside the style itself.
+    let base = count_allocs(|| TypedStyle::new().on_hover_with(|p| p)).1;
+    let with_rule = count_allocs(|| TypedStyle::new().focus_mark_none()).1;
+    assert!(with_rule <= 1 && with_rule < base, "{with_rule} of {base}");
 }

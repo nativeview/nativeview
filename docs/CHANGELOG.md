@@ -4,6 +4,14 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## The Keys Pass a Page by, and a Sheet Gives the Focus Back
+
+- **What can have the focus** (`nativeview_engine::is_focusable_self`): a `Focus` or `Blur` listener no longer makes an element a focus target, as in a browser. On native hosts, Tab stopped at every routed page, at a `MiddleTruncate` whose text fits, and at every container that a visibility observer watches. Android put a gray veil over the whole page then.
+- **Router**: closing a sheet or a drawer route gives the focus back to the control that had it before. It went to the page. The page still takes it if the control is gone, hidden or disabled by then. A control that is built later than its page counts too, also for `DrawerNavigator`, so `DrawerController::focus_source` is gone.
+- **`FocusWithin`** (`nativeview-view`): a modifier that tells a container which element in it has the focus. It was part of `nativeview-ui` and only told whether there is one.
+- **`TypedStyle::focus_mark_none`**: pages, drawers, dialogs, sheets, popovers, hover cards and menus take the focus as a whole and show no ring around themselves. Without a rule, every host and browser draws its own. An app can still set one.
+- **Modifier keys** (`nativeview_abi::key_names::is_modifier_key`): one list for the focus ring, the chords of shortcuts and the desktop host, which had three. The desktop host now sends `Shift`, `Meta` and the others with their names; the key was empty.
+
 ## A Scroll Container Says Where It Is When It Could Not Go There
 
 - **`scroll_to`**: two parts of an app can ask for different axes of one container before the same commit, and both count. The second call took the first one back. The same goes for a page that comes back to its place while the app scrolls it along one axis. If the content ends before the offset, `on_scroll` runs with the offset that the container has instead, also if it did not move at all. The app believed that it was where it had asked for, and a list came back to a place that is not there.

@@ -112,7 +112,7 @@ pub(super) const OF_ONE: &[&[Function]] = functions! {
     TypedStyle {
         (): new;
         (_):
-            anchor_fill_both anchor_fill_height anchor_fill_width anchor_scope_all peer
+            anchor_fill_both anchor_fill_height anchor_fill_width anchor_scope_all focus_mark_none peer
             subscript superscript text_balance text_nowrap text_pretty;
         (_, PendingStylePatch):
             drag_over not_print on_active on_checked on_compact on_disabled on_drag_over on_expanded

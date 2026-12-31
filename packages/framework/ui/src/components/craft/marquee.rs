@@ -13,7 +13,7 @@ use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::PointerEvents;
 use nativeview_view::{
-    AriaProps, ChildrenFn, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View, component,
+    AriaProps, ChildrenFn, FocusWithin, ModifierList, Node, OptProp, OptTextProp, Prop, Show, View, component,
     use_node_rect, use_node_ref, use_style_env,
 };
 
@@ -235,11 +235,7 @@ pub fn Marquee(
     if pause_on_focus {
         root = root
             .with(InteractionProps::new().focusable(true).tab_index(0i16))
-            .with(crate::parts::standard::FocusWithin(Callback::new(
-                move |inside| {
-                    controller.set_focus_paused(inside);
-                },
-            )));
+            .with(FocusWithin(Callback::new(move |at: Option<_>| controller.set_focus_paused(at.is_some()))));
         on_cleanup(move || controller.set_focus_paused(false));
     }
     root.child(strip)

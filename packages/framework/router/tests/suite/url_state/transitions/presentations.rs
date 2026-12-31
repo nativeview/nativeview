@@ -180,7 +180,6 @@ fn sheet_and_drawer_drag_axes_backdrop_scrim_dialog_aria_and_wide_split_guards()
         surface.reconcile(FrameId(1));
         let (nav, gesture) = handle.get().unwrap();
 
-        // Focus Home before opening Sheet so closing restores focus back to Home.
         let home = surface.store().find_by_test_id("/").unwrap();
         let home_wrapper = surface.store().parent(home).unwrap();
         let container = surface.store().parent(home_wrapper).unwrap();
@@ -194,7 +193,6 @@ fn sheet_and_drawer_drag_axes_backdrop_scrim_dialog_aria_and_wide_split_guards()
             width: 400.0,
             height: 600.0,
         });
-        init_batch.push_focus(SID, home_wrapper, TimestampUs(2));
         surface.dispatch_events(init_batch.as_validated());
 
         // Push Sheet and let entrance spring settle.
@@ -254,8 +252,8 @@ fn sheet_and_drawer_drag_axes_backdrop_scrim_dialog_aria_and_wide_split_guards()
         }
         let restored_row = surface.store().try_row::<Interaction>(home_wrapper).unwrap();
         assert!(
-            restored_row.autofocus() && restored_row.focus_request().is_some(),
-            "closing Sheet must restore focus to prior focused slot"
+            restored_row.focus_request().is_some(),
+            "no control had the focus, so the page gets it when the sheet closes"
         );
 
         // Push Drawer, settle, then drag toward leading edge (-dx in LTR, +dx in RTL).

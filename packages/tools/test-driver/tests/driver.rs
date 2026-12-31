@@ -82,7 +82,9 @@ fn matrix_visits_every_case_and_reports_overflow_by_width() {
 #[test]
 fn text_input_and_drag_dispatch_typed_host_events() {
     use nativeview_abi::InteractionEvent;
+    use nativeview_tables::tables::Interaction;
     use nativeview_text_input::{TextInput, TextInputEvent};
+    use nativeview_view::table_fn;
     use std::cell::RefCell;
     let text = Rc::new(RefCell::new(String::new()));
     let output = text.clone();
@@ -93,7 +95,9 @@ fn text_input_and_drag_dispatch_typed_host_events() {
             .width(Length::points(200.))
             .height(Length::points(100.))
             .test_id("input")
-            .on_focus(|_| {})
+            .with(table_fn(|tx, id| {
+                tx.edit::<Interaction>(id).captures_text_keys(true);
+            }))
             .on_event::<TextInput>(TextInputEvent::Change, move |cx| {
                 *output.borrow_mut() = cx.event().text().to_owned()
             })

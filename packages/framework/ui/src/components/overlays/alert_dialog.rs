@@ -352,6 +352,7 @@ fn AlertDialogShell<F: Fn(bool) -> AlertDialogRecipeProps + Copy + 'static>(
             Some(
                 TypedStyle::new()
                     .z_index(Layer::Modal.z() + 1)
+                    .focus_mark_none()
                     .merge_opt(nv_style.get().as_ref()),
             )
         })))

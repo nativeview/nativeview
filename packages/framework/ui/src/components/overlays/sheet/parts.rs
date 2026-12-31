@@ -342,7 +342,7 @@ pub fn resolve_sheet_root_style(
     if native_docked {
         let cs = use_trait::<ContainerSize>();
         let win_safe = use_window_safe_area_insets();
-        let mut s = TypedStyle::new().width_pct(100.0).max_height_pct(100.0);
+        let mut s = TypedStyle::new().width_pct(100.0).max_height_pct(100.0).focus_mark_none();
         if cs.height.is_finite() && cs.height > 200.0 {
             let compact = !cs.width.is_finite()
                 || cs.width <= 100.0
@@ -390,7 +390,7 @@ pub fn resolve_sheet_root_style(
         kb_lift_px + bottom_off,
         below_icb,
     );
-    let mut s = TypedStyle::new().z_index(Layer::Modal.z());
+    let mut s = TypedStyle::new().z_index(Layer::Modal.z()).focus_mark_none();
     if let Some(avail) = avail_ext {
         s = if edge.is_vertical() {
             s.max_height_px(avail)

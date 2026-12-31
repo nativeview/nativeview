@@ -138,11 +138,7 @@ fn only_an_open_drawer_contributes_a_close_key_listener() {
     };
     assert!(!listening(&s));
     let main = mounted_node(&s, "nv-drawer-content");
-    assert!(
-        !s.store()
-            .try_row::<Interaction>(main)
-            .is_some_and(|row| row.listeners().contains(Focus))
-    );
+    assert!(!nativeview_engine::is_focusable_self(s.store(), main), "it hears of the focus and takes none");
     s.run_in_runtime(|| d.open());
     s.reconcile(FrameId(3));
     assert!(listening(&s));

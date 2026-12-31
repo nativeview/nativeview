@@ -187,7 +187,7 @@ pub(super) fn layout(frame: CollectionFrame) -> impl View {
                         .color(theme.text.primary)
                         .font_size(frame.text_size(&theme))
                         // The field with the cursor shows where the focus is.
-                        .on_focus_visible_with(|ring| ring.outline(0.0, theme.border.focus))
+                        .focus_mark_none()
                 })
                 .child(KeyedRemount::new(
                     move || (record.get(), places.get()),

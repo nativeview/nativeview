@@ -200,7 +200,7 @@ pub(super) fn names(board: Board) -> impl View {
                     .nv_style(|| {
                         // The line below the name shows where people are.
                         let style = TypedStyle::new().height_pct(100.0).scrollbar_none();
-                        Some(style.on_focus_visible_with(|style| style.outline(0.0, use_theme().border.focus)))
+                        Some(style.focus_mark_none())
                     })
                     .build(),
             ),

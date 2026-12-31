@@ -8,6 +8,7 @@ use nativeview_store::NodeStore;
 use nativeview_tables::tables::{Accessibility, AriaRole, Interaction, Scroll, TextContent};
 
 use super::{SemanticStyleOracle, StaticSemanticOracle};
+use crate::focus_query::asks_for_focus;
 
 const MAX_INLINE_WALK_DEPTH: usize = 512;
 
@@ -219,23 +220,10 @@ impl ResolvedRole {
 /// role).
 #[inline]
 pub fn is_presentational_conflict_focusable(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_live(id) {
-        return false;
-    }
-    if store
-        .try_row::<Interaction>(id)
-        .is_some_and(|i| i.disabled())
-    {
-        return false;
-    }
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        let l = i.listeners();
-        i.focusable()
-            || i.captures_text_keys()
-            || i.tab_index().is_some()
-            || l.contains(InteractionEvent::Focus)
-            || l.contains(InteractionEvent::Blur)
-    })
+    store.is_live(id)
+        && store
+            .try_row::<Interaction>(id)
+            .is_some_and(|i| !i.disabled() && asks_for_focus(&i))
 }
 
 /// Canonical single-source role resolution for `id` in `store` using `oracle` for cascaded

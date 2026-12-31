@@ -7,6 +7,7 @@
 use crate::origins;
 use nativeview_tables::interaction::InteractionState;
 use nativeview_tables::media::MediaQuery;
+use nativeview_tables::StylePatchExt;
 use nativeview_tables::rules::{NodeSelectors, RulePredicate};
 
 use crate::pending_patch::{PendingRule, PendingStylePatch};
@@ -339,6 +340,25 @@ impl TypedStyle {
     #[inline]
     pub fn pointer_events(mut self, mode: nativeview_tables::tables::PointerEvents) -> Self {
         self.pointer_events = Some(mode);
+        self
+    }
+
+    /// Draws nothing around this element while it has the focus. A page, a dialog or a menu takes the focus
+    /// for what is inside, and a ring around all of that says nothing. A control needs its ring: people who
+    /// use a keyboard see by it where they are.
+    pub fn focus_mark_none(mut self) -> Self {
+        thread_local! {
+            /// One for all: a panel builds its style again in every frame in which it moves.
+            static RULES: std::sync::Arc<Vec<PendingRule>> = std::sync::Arc::new(vec![PendingRule::new(
+                RulePredicate::state(InteractionState::FOCUS_VISIBLE),
+                PendingStylePatch::new().outline_width(0.0),
+            )]);
+        }
+        if !self.style_rules().is_empty() {
+            return self.on_focus_visible_with(|patch| patch.outline_width(0.0));
+        }
+        self.enable_rules_hook();
+        self.extra_mut().style_rules = Some(RULES.with(std::sync::Arc::clone));
         self
     }
 

@@ -7,7 +7,6 @@ use nativeview_abi::InteractionEvent;
 use nativeview_interop::traits::{ContainerSize, use_trait};
 use nativeview_reactive::{Callback, CopyProp, ReadSignal, create_effect, on_cleanup, untrack};
 use nativeview_style::{SlotRecipe, StyleSpec, TypedStyle, tw};
-use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{AriaRole, Interaction, OverlayLayer, OverscrollBehavior, ScrollAxes};
 use nativeview_view::{
     AnyView, AriaProps, ChildrenFn, EventCx, For, ModifierList, Node, OptProp, Prop, ScrollProps, Show,
@@ -494,9 +493,7 @@ pub fn build_menu_panel(cfg: MenuPanelConfig) -> impl View {
                 .style(move || {
                     let (_, computed) = compute_pos();
                     // The item that the keys are at shows where the focus is.
-                    let style = TypedStyle::new()
-                        .z_index(Layer::Popover.z())
-                        .on_focus_visible_with(|style| style.outline(0.0, use_theme().border.focus));
+                    let style = TypedStyle::new().z_index(Layer::Popover.z()).focus_mark_none();
                     apply_anchored_viewport_bounds(style, computed)
                 })
                 .on_custom("close", move |_| {

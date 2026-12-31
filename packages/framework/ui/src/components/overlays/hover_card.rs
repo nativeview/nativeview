@@ -308,10 +308,8 @@ pub fn HoverCard(
                 .class(move || resolve_hc().content.merge(sc.clone()))
                 .style(move || {
                     let (_, computed) = compute_pos();
-                    apply_anchored_viewport_bounds(
-                        TypedStyle::new().z_index(Layer::Popover.z()),
-                        computed,
-                    )
+                    let style = TypedStyle::new().z_index(Layer::Popover.z()).focus_mark_none();
+                    apply_anchored_viewport_bounds(style, computed)
                 })
                 .child(children.call())
         },

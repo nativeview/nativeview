@@ -27,7 +27,6 @@ pub struct DrawerController {
     edge_width: f32,
     motion: Motion,
     guards: LocalSignal<LeaveGuards>,
-    pub(super) origin: FocusOrigin,
 }
 
 impl DrawerController {
@@ -241,7 +240,6 @@ impl View for DrawerNavigator {
                 geometry,
                 motion,
                 guards: LocalSignal::new(guards.clone()),
-                origin: FocusOrigin::new(),
             };
             provide_context(drawer);
             NavigatorNode::register_in_scope(
@@ -315,15 +313,12 @@ impl View for DrawerNavigator {
                             .width_pct(100.)
                             .transform(Transform2D::translate(g.content_x, 0.))
                     }
-                });
-            let main = super::DrawerContent {
-                shell: main,
-                content: AnyView::new(beside(
+                })
+                .with(FocusOrigin::default().returns_after(overlay))
+                .child(beside(
                     move || if docked.get() { side(!geometry.with(|at| at.right)) } else { SafeAreaEdges::NONE },
                     self.content,
-                )),
-                drawer,
-            };
+                ));
             let panel = Node::new()
                 .test_id("nv-drawer-panel")
                 .aria(

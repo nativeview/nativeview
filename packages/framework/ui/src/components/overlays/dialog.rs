@@ -489,7 +489,7 @@ pub fn Dialog(
                 with_more_padding(&root, EdgeInsets { top: 0.0, right: safe.right, bottom: safe.bottom, left: safe.left })
             })
             .style(move || {
-                let mut s = TypedStyle::new().z_index(Layer::Modal.z() + 1);
+                let mut s = TypedStyle::new().z_index(Layer::Modal.z() + 1).focus_mark_none();
                 if is_bottom_sheet() {
                     let theme = use_theme();
                     let r = CornerSpec::new(theme.radius.lg.max(16.0), CornerKind::Squircle);

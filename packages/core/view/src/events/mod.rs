@@ -4,6 +4,7 @@
 mod capture;
 mod cx;
 mod dispatch;
+mod focus_within;
 mod frame;
 mod frame_job;
 mod listeners;
@@ -27,6 +28,7 @@ use nativeview_tables::tables::Layout;
 use smallvec::SmallVec;
 
 pub use cx::{DragPayloadView, EventCx, ViewInputCtx};
+pub use focus_within::FocusWithin;
 pub use frame::ViewFrameTick;
 pub(crate) use frame_job::FrameJobs;
 pub use frame_job::{

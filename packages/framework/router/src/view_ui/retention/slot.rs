@@ -1,7 +1,6 @@
 //! Mounted route slot container, focus-restoration modifier, and scoped mount view backing
 //! [`super::RetainedOutlet`].
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use nativeview_reactive::{
@@ -11,8 +10,7 @@ use nativeview_reactive::{
 };
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{
-    AriaRole, FocusRequestToken, HeroTransitionMode, Interaction, PointerEvents,
-    SharedTransitionRole,
+    AriaRole, HeroTransitionMode, Interaction, PointerEvents, SharedTransitionRole,
 };
 use nativeview_view::{
     with_mount_cx, AnyView, AriaProps, ChildTarget, KeepAlive, Modifier, MountCx, Node, RegionId,
@@ -23,6 +21,7 @@ use crate::route::{Routable, RoutePresentation};
 use crate::stack::{RouteEntry, ViewId};
 use crate::view_ui::hero_transition::{ReactiveSharedTransition, ZoomSlotContext};
 use crate::view_ui::nav::{CurrentView, RouteOps, RouteScope, ScreenLifecycleHandle};
+use crate::view_ui::navigation::{FocusOrigin, focus_container};
 use crate::view_ui::RouteRenderer;
 
 use super::place::CurrentPlace;
@@ -138,7 +137,6 @@ pub(super) struct SlotFocusRestore {
     pub(super) scope: ScopeId,
     pub(super) mode: LocalSignal<SlotDisplayMode>,
     pub(super) is_dialog: Rc<dyn Fn() -> bool>,
-    pub(super) last_focused: Rc<Cell<Option<NodeId>>>,
 }
 
 fn ensure_dialog_content_pointer_auto(
@@ -168,10 +166,13 @@ impl Modifier for SlotFocusRestore {
                 ensure_dialog_content_pointer_auto(tx, node);
             }
         });
+        let mode = self.mode;
+        let origin = FocusOrigin::default();
+        origin.watch(move || !mode.peek().is_foreground_active()).apply(cx, node);
         let mut was_covered_by_dialog = false;
         let mut prev_dialog = false;
         create_effect_with_payload_in_scope(self.scope, move |payload| {
-            let cur_mode = self.mode.get();
+            let cur_mode = mode.get();
             let cur_dialog = (self.is_dialog)();
             if cur_mode == SlotDisplayMode::Backdrop {
                 was_covered_by_dialog = true;
@@ -188,18 +189,11 @@ impl Modifier for SlotFocusRestore {
                 if cur_dialog {
                     ensure_dialog_content_pointer_auto(&mut cx.tx, node);
                 }
-                if entered_dialog {
-                    let tok = cx
-                        .tx
-                        .store()
-                        .try_row::<Interaction>(node)
-                        .map_or(FocusRequestToken::None, |r| r.focus_request());
-                    cx.tx
-                        .edit::<Interaction>(node)
-                        .focusable(true)
-                        .tab_index(Some(-1))
-                        .autofocus(true)
-                        .focus_request(tok.next());
+                if returned {
+                    origin.give_back(&mut cx.tx, node);
+                } else if entered_dialog {
+                    focus_container(&mut cx.tx, node);
+                    cx.tx.edit::<Interaction>(node).autofocus(true);
                 } else if left_dialog
                     && cx
                         .tx
@@ -208,27 +202,6 @@ impl Modifier for SlotFocusRestore {
                         .is_some_and(|i| i.autofocus())
                 {
                     cx.tx.edit::<Interaction>(node).autofocus(false);
-                }
-                if returned {
-                    let target = self
-                        .last_focused
-                        .get()
-                        .filter(|&t| cx.tx.store().is_live(t) && cx.tx.store().is_connected(t))
-                        .unwrap_or(node);
-                    let tok = cx
-                        .tx
-                        .store()
-                        .try_row::<Interaction>(target)
-                        .map_or(FocusRequestToken::None, |r| r.focus_request());
-                    let mut ed = cx
-                        .tx
-                        .edit::<Interaction>(target)
-                        .autofocus(true)
-                        .focus_request(tok.next());
-                    if target == node {
-                        ed = ed.focusable(true).tab_index(Some(-1));
-                    }
-                    let _ = ed;
                 }
             });
         });
@@ -306,8 +279,6 @@ pub(super) fn mount_route_slot<R: Routable>(
     let bar = env.bar;
 
     in_scope(wrapper_scope, || {
-        let last_focused = Rc::new(Cell::new(None::<NodeId>));
-        let focus_track = Rc::clone(&last_focused);
         let is_dialog = move || {
             mode.get() == SlotDisplayMode::Active
                 && matches!(
@@ -351,12 +322,6 @@ pub(super) fn mount_route_slot<R: Routable>(
                 scope: wrapper_scope,
                 mode,
                 is_dialog: Rc::new(is_dialog),
-                last_focused: Rc::clone(&last_focused),
-            })
-            .on_focus(move |ev_cx| {
-                if mode.peek().is_foreground_active() {
-                    focus_track.set(Some(ev_cx.target()));
-                }
             })
             .aria(
                 AriaProps::new()

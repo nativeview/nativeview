@@ -7,7 +7,7 @@ pub use crate::semantics::{
     is_open_modal, is_subtree_closed_overlay, is_subtree_disabled, is_subtree_inert,
     is_subtree_until_found, is_within_subtree, topmost_open_modal,
 };
-use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, Overlay, OverlayFlags};
+use nativeview_tables::tables::{Accessibility, AriaRole, DebugId, Interaction, InteractionRef, Overlay, OverlayFlags};
 
 pub(crate) use nativeview_store::MAX_TREE_DEPTH;
 
@@ -116,28 +116,27 @@ pub fn is_focusable_node<O: SemanticStyleOracle + ?Sized>(
         && !oracle.is_inert(store, id)
 }
 
-/// Whether live `id` is itself a focus target (text entry, `focusable`, a `tab_index`, focus
-/// listeners, or the `button` role, which every platform presents as a focusable control: the
-/// Web backend renders it as a native `<button>`), without the O(depth) ancestor checks of
-/// [`is_focusable_node`]: for callers that already pruned `display: none`, closed-overlay and
-/// disabled nodes and their subtrees (the [`first_matching_in_subtree`] DFS, tab-order walks).
+/// Whether live `id` is itself a focus target (text entry, `focusable`, a `tab_index`, or the
+/// `button` role, which every platform presents as a focusable control: the Web backend renders it
+/// as a native `<button>`), without the O(depth) ancestor checks of [`is_focusable_node`]: for
+/// callers that already pruned `display: none`, closed-overlay and disabled nodes and their
+/// subtrees (the [`first_matching_in_subtree`] DFS, tab-order walks).
+///
+/// A `Focus` or `Blur` listener makes no target, as in a browser: a container listens to learn
+/// about the focus in it.
 #[inline]
 pub fn is_focusable_self(store: &NodeStore, id: NodeId) -> bool {
-    if !store.is_live(id) {
-        return false;
-    }
-    if is_text_entry_node(store, id) {
-        return true;
-    }
-    store.try_row::<Interaction>(id).is_some_and(|i| {
-        let l = i.listeners();
-        i.focusable()
-            || i.tab_index().is_some()
-            || l.contains(nativeview_abi::InteractionEvent::Focus)
-            || l.contains(nativeview_abi::InteractionEvent::Blur)
-    }) || store
-        .try_row::<Accessibility>(id)
-        .is_some_and(|a| a.role() == Some(AriaRole::Button))
+    store.is_live(id)
+        && (store.try_row::<Interaction>(id).is_some_and(|i| asks_for_focus(&i))
+            || store
+                .try_row::<Accessibility>(id)
+                .is_some_and(|a| a.role() == Some(AriaRole::Button)))
+}
+
+/// Whether the row itself says that its node can have the focus.
+#[inline]
+pub(crate) fn asks_for_focus(row: &InteractionRef<'_>) -> bool {
+    row.focusable() || row.captures_text_keys() || row.tab_index().is_some()
 }
 
 /// Returns `true` when `id` is a composite roving-focus group (`Interaction::roving_focus_group`

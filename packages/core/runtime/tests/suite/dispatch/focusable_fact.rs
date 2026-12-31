@@ -5,7 +5,10 @@
 //! removed, or loses its focus affordance; hosts that own focus read only this fact. A frame that
 //! commits nothing republishes the same answers.
 
-use nativeview_abi::{SceneFact, SceneFactShape, NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_NONE, NV_FOCUSABLE_OWN_MARK};
+use nativeview_abi::{
+    EventSet, InteractionEvent, NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_NONE, NV_FOCUSABLE_OWN_MARK, SceneFact,
+    SceneFactShape,
+};
 use nativeview_engine::Viewport;
 use nv_runtime::{RuntimeBuilder, SurfaceRuntime};
 use nativeview_store::wire::WireEncoder;
@@ -15,7 +18,7 @@ use nativeview_tables::media::MediaQuery;
 use nativeview_tables::rules::{RulePredicate, StyleRule, StyleRules};
 use nativeview_tables::StylePatchExt;
 use nativeview_tables::tables::{
-    Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, Visibility, Visual,
+    Accessibility, AriaRole, Display, Interaction, Layout, Overlay, OverlayFlags, OverlayLayer, Responsive, Visibility, Visual,
 };
 
 fn focusable_fact(rt: &SurfaceRuntime) -> Vec<u8> {
@@ -235,4 +238,29 @@ fn a_rule_that_shows_nothing_at_times_does_not_replace_the_mark_of_the_host() {
     for ((name, _, expected), id) in cases.iter().zip(nodes) {
         assert_eq!(f[id.index()], *expected, "{name}");
     }
+}
+
+/// A page or a strip of moving text wants to know of the focus in it. A browser never stops at an element for that.
+#[test]
+fn who_only_listens_for_the_focus_is_no_stop_for_it() {
+    let rt = RuntimeBuilder::new()
+        .viewport(Viewport { width: 400.0, height: 300.0, scale_factor: 1.0 })
+        .build();
+    let mut h = Harness { rt, store: NodeStore::new(), changes: ChangeSet::default(), enc: WireEncoder::default(), buf: Vec::new() };
+    let mut tx = h.store.tx();
+    let [focus, blur, stop, by_code, button] = std::array::from_fn(|_| tx.create());
+    for id in [focus, stop, by_code, button] {
+        tx.edit::<Interaction>(id).listeners(EventSet::one(InteractionEvent::Focus));
+    }
+    tx.edit::<Interaction>(blur).listeners(EventSet::one(InteractionEvent::Blur));
+    tx.edit::<Interaction>(stop).focusable(true);
+    tx.edit::<Interaction>(by_code).tab_index(Some(-1));
+    tx.edit::<Accessibility>(button).role(Some(AriaRole::Button));
+    tx.set_children(NodeId::ROOT, &[focus, blur, stop, by_code, button]);
+    tx.commit_into(&mut h.changes);
+    h.submit();
+    let f = focusable_fact(&h.rt);
+    let [focus, blur, stop, by_code, button] = [focus, blur, stop, by_code, button].map(|id| f[id.index()]);
+    assert_eq!((focus, blur), (NV_FOCUSABLE_NONE, NV_FOCUSABLE_NONE));
+    assert_eq!((stop, by_code, button), (NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_HOST_MARK, NV_FOCUSABLE_HOST_MARK));
 }
