@@ -16,7 +16,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::view::{AnyView, View};
 
 type OnErrorFn = Box<dyn Fn(&UiErrorReport)>;
-type ResetKeyWatcher = Box<dyn FnMut() -> bool>;
+type ResetKeyWatcher = Box<dyn FnMut(bool) -> bool>;
 
 /// Reactive key source accepted by [`ErrorBoundary::reset_key`] with unambiguous type inference.
 pub trait IntoResetKey {
@@ -304,16 +304,22 @@ impl ErrorBoundary {
     pub fn reset_key<K: IntoResetKey>(mut self, key: K) -> Self {
         let prop = key.into_reset_key();
         let mut prev: Option<K::Key> = None;
-        self.reset_watcher = Some(Box::new(move || {
-            prop.with(|next| match &prev {
-                None => {
+        self.reset_watcher = Some(Box::new(move |capture_only: bool| {
+            prop.with(|next| {
+                if capture_only {
                     prev = Some(next.clone());
-                    false
+                    return false;
                 }
-                Some(old) if old == next => false,
-                Some(_) => {
-                    prev = Some(next.clone());
-                    true
+                match &prev {
+                    None => {
+                        prev = Some(next.clone());
+                        false
+                    }
+                    Some(old) if old == next => false,
+                    Some(_) => {
+                        prev = Some(next.clone());
+                        true
+                    }
                 }
             })
         }));
@@ -374,7 +380,13 @@ impl View for ErrorBoundary {
             };
 
         create_effect_with_payload_in_scope(boundary_scope, move |payload| {
-            let key_changed = reset_watcher.as_mut().is_some_and(|watch_key| watch_key());
+            let was_fallback = showing_fallback;
+            let key_changed = was_fallback
+                && untrack(|| {
+                    reset_watcher
+                        .as_mut()
+                        .is_some_and(|watch_key| watch_key(false))
+                });
             if key_changed && error_ctx.is_tripped_untracked() {
                 untrack(|| reset_handle.reset());
             }
@@ -431,6 +443,11 @@ impl View for ErrorBoundary {
                     }
                 });
             });
+            // Subscribe to `reset_key` ONLY while showing fallback so healthy `reset_key` updates
+            // never dirty or wake this boundary's branch effect.
+            if showing_fallback && let Some(ref mut watch_key) = reset_watcher {
+                let _ = watch_key(true);
+            }
         });
     }
 }

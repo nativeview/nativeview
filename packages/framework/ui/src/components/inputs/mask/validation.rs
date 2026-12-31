@@ -32,6 +32,17 @@ pub struct PendingProposal {
     pub pattern: MaskPattern,
 }
 
+/// Validation transition captured at a specific `edit_epoch` so pre-change terminals only flush
+/// transitions captured before them.
+pub struct ReadyTransition {
+    /// Captured validation state.
+    pub status: MaskValidationState,
+    /// Optional formatted completion string when `on_complete` is bound.
+    pub complete: Option<String>,
+    /// Input `edit_epoch` active when this transition was captured.
+    pub epoch: u64,
+}
+
 /// Queued terminal action (`on_blur` / `on_submit`) tagged with the input `edit_epoch` active
 /// when it arrived so pre-change terminals still run before a later change's delivery if an
 /// enclosing `Show` stays alive across the batch.
@@ -81,8 +92,12 @@ pub struct Validation {
     pub in_edit_flush: bool,
     /// True when the current value is an accepted user edit.
     pub accepted: bool,
+    /// Last parent value reconciled by `reconcile_effect` or `settle_effects`, enabling true
+    /// early-cutoff deduplication for `Memo`-backed bindings even after transient `A -> B -> A`
+    /// mid-batch probes.
+    pub last_reconciled_parent: Option<Option<ParentValue>>,
     /// Validation transitions waiting to be delivered.
-    pub ready: VecDeque<(MaskValidationState, Option<String>)>,
+    pub ready: VecDeque<ReadyTransition>,
     /// Last `InputMaskState::write_epoch` produced by `InputMask` itself (or observed in the
     /// handle effect), detecting every external handle mutation with zero allocation.
     last_internal_epoch: u64,
@@ -107,6 +122,9 @@ pub struct Validation {
     pub terminal_pump_scheduled: bool,
     /// True if a queued terminal arrived while an IME-held write needed Round-1 delivery.
     pub pump_deliver_ime: bool,
+    /// True while `pump_pre_edit_and_deliver` is yielding across post-mount rounds so
+    /// `pump_deferred_terminal` waits until pre-edit delivery finishes.
+    pub pre_edit_pump_active: bool,
 }
 
 impl Validation {
@@ -129,6 +147,7 @@ impl Validation {
             in_change_flush: false,
             in_edit_flush: false,
             accepted: false,
+            last_reconciled_parent: None,
             ready: VecDeque::new(),
             last_internal_epoch: 0,
             accepted_parent: None,
@@ -140,6 +159,7 @@ impl Validation {
             deferred_terminals: VecDeque::new(),
             terminal_pump_scheduled: false,
             pump_deliver_ime: false,
+            pre_edit_pump_active: false,
         }
     }
 
@@ -258,7 +278,8 @@ impl Validation {
 
     /// Records acceptance or pending-proposal state right after an edit reconciles with the parent,
     /// classifying refusal from the pre-sanitized parent value and scoping explicit reassertions
-    /// (`parent_reasserted`) by `current_dirty_count`.
+    /// (`parent_reasserted`) by `current_dirty_count`. `Memo`-backed bindings never record
+    /// `refused_parent` because equal-output upstream mutations cannot explicitly reassert refusal.
     #[allow(clippy::too_many_arguments)]
     pub fn on_edit_reconciled(
         &mut self,
@@ -269,6 +290,7 @@ impl Validation {
         prev_parent: Option<&ParentValue>,
         next_parent: Option<&ParentValue>,
         parent_reasserted: bool,
+        active_is_memo: bool,
         current_dirty_count: u64,
     ) {
         if !self.in_edit_flush && self.pending_edits.is_empty() && !self.accepted {
@@ -288,7 +310,8 @@ impl Validation {
                     self.refused_parent = Some((parent.clone(), current_dirty_count));
                 }
             } else {
-                if self.accepted_parent.is_none()
+                if !active_is_memo
+                    && self.accepted_parent.is_none()
                     && let Some(parent) = next_parent
                 {
                     self.refused_parent =
@@ -534,7 +557,11 @@ impl Validation {
         if self.last_reported != Some(current) {
             self.last_reported = Some(current);
             let text = (complete && current.is_complete()).then(|| state.formatted().to_owned());
-            self.ready.push_back((current, text));
+            self.ready.push_back(ReadyTransition {
+                status: current,
+                complete: text,
+                epoch: self.edit_epoch,
+            });
         }
     }
 }

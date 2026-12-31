@@ -47,13 +47,13 @@ use crate::components::inputs::text::{AutofillHint, InputMode, TextSelection};
 use crate::recipes::InputSlots;
 
 #[cfg(feature = "text-input")]
-use binding::is_memo_prop;
+use binding::{is_memo_prop, read_parent_value};
 #[cfg(feature = "text-input")]
 use lifecycle::{
-    consume_pre_blur_pattern, consume_pre_blur_reconcile, defer_after_deliver,
-    finish_change_flush_and_deliver, pending_pattern_dirty_count, pending_reconcile_dirty_count,
-    reconcile_dirty_count, run_replay, settle_before_input, should_defer_terminal,
-    sync_external_value, write_mask,
+    consume_pre_blur_pattern, defer_after_deliver, finish_change_flush_and_deliver,
+    pending_pattern_dirty_count, pending_reconcile_dirty_count, reconcile_dirty_count, run_replay,
+    settle_before_input, should_defer_terminal, skip_already_reconciled, sync_external_value,
+    write_mask,
 };
 #[cfg(feature = "text-input")]
 use replay::Replay;
@@ -195,12 +195,18 @@ pub fn InputMask(
             });
         }
     };
-    let deliver_ready = move || {
-        while let Ok(Some((status, text))) = validation.try_write(|v| v.ready.pop_front()) {
+    let deliver_ready_up_to = move |max_epoch: u64| {
+        while let Ok(Some(item)) = validation.try_write(|v| {
+            v.ready
+                .front()
+                .is_some_and(|r| r.epoch <= max_epoch)
+                .then(|| v.ready.pop_front())
+                .flatten()
+        }) {
             if let Some(cb) = on_validation_change {
-                let _ = cb.try_call(status);
+                let _ = cb.try_call(item.status);
             }
-            if let (Some(text), Some(cb)) = (text, on_complete)
+            if let (Some(text), Some(cb)) = (item.complete, on_complete)
                 && validation.is_alive()
             {
                 let _ = cb.try_call(text);
@@ -210,7 +216,7 @@ pub fn InputMask(
     let deliver = move || {
         capture();
         let _ = validation.try_write(Validation::settle_replay_if_idle);
-        deliver_ready();
+        deliver_ready_up_to(u64::MAX);
     };
     let run_blur = move |blur_epoch: u64| {
         if validation
@@ -262,28 +268,11 @@ pub fn InputMask(
         let val_is_memo = is_memo_prop(&val_prop);
         let bindings = StoredValue::new((raw_prop, val_prop));
         move |literal: bool, sync: bool| -> Option<(Option<ParentValue>, bool)> {
-            let mut active_is_memo = false;
-            let parent = bindings
+            let (parent, active_is_memo) = bindings
                 .try_with(|(raw_value, value)| {
-                    raw_value.with_str(|raw| match raw {
-                        Some(text) => {
-                            active_is_memo = raw_is_memo;
-                            Some(ParentValue {
-                                text: text.to_owned(),
-                                is_raw: true,
-                            })
-                        }
-                        None => value.with_str(|formatted| {
-                            active_is_memo = raw_is_memo || val_is_memo;
-                            formatted.map(|text| ParentValue {
-                                text: text.to_owned(),
-                                is_raw: false,
-                            })
-                        }),
-                    })
+                    read_parent_value(raw_value, value, raw_is_memo, val_is_memo)
                 })
-                .ok()
-                .flatten();
+                .ok()?;
             if sync {
                 if pattern_copy.is_reactive() {
                     let _ = apply_pattern(untrack(|| pattern_copy.get()));
@@ -379,7 +368,7 @@ pub fn InputMask(
                 // The owner can unmount in response to on_change (including literal-only edits).
                 // Run after all sibling effects and before Submit or Blur.
                 on_post_mount(move || {
-                    finish_change_flush_and_deliver(validation, deliver_ready, deliver);
+                    finish_change_flush_and_deliver(validation, deliver_ready_up_to, deliver);
                 });
             }
         });
@@ -396,6 +385,7 @@ pub fn InputMask(
                     prev_parent.as_ref(),
                     next_parent.as_ref(),
                     parent_reasserted,
+                    active_is_memo,
                     dirty_after,
                 );
             });
@@ -410,10 +400,10 @@ pub fn InputMask(
         // classifies the parent write (`forget_user()` on Miss) before pattern sync runs.
         // Subscribes to the parent, never to keystrokes; an unchanged direct write is still an answer.
         let eff = create_effect(move || {
-            let Some((parent, _)) = read_parent(false, false) else {
+            let Some((parent, active_is_memo)) = read_parent(false, false) else {
                 return;
             };
-            if consume_pre_blur_reconcile(validation, &parent) {
+            if skip_already_reconciled(validation, &parent, active_is_memo) {
                 return;
             }
             if pattern_copy.is_reactive() {
@@ -429,7 +419,10 @@ pub fn InputMask(
             let dc = reconcile_dirty_count(validation);
             let (matched, need_deliver) = mask_handle
                 .with_untracked(|state| {
-                    validation.with_mut(|v| v.reconcile_parent(state, parent.as_ref(), dc))
+                    validation.with_mut(|v| {
+                        v.last_reconciled_parent = Some(parent.clone());
+                        v.reconcile_parent(state, parent.as_ref(), dc)
+                    })
                 })
                 .unwrap_or((false, false));
             if matched {
@@ -474,7 +467,10 @@ pub fn InputMask(
             if !pending.get() {
                 let (matched, _) = mask_handle
                     .with_untracked(|state| {
-                        validation.with_mut(|v| v.reconcile_parent(state, parent.as_ref(), dc))
+                        validation.with_mut(|v| {
+                            v.last_reconciled_parent = Some(parent.clone());
+                            v.reconcile_parent(state, parent.as_ref(), dc)
+                        })
                     })
                     .unwrap_or((false, false));
                 if matched {

@@ -6,7 +6,7 @@ use nativeview_primitives::input_mask::{
 };
 use nativeview_reactive::{
     CopyProp, StoredValue, ancestor_owner_will_run, effect_dirty_count, effect_will_run,
-    on_post_mount, untrack,
+    has_pending_wave_effects, on_post_mount, untrack,
 };
 
 use crate::components::inputs::mask::validation::{DeferredTerminal, ParentValue, Validation};
@@ -156,6 +156,14 @@ fn ancestor_unmount_pending(validation: StoredValue<Validation>) -> bool {
     ancestor_owner_will_run(mask_scope)
 }
 
+fn has_pending_causal_effects_or_waves(validation: StoredValue<Validation>) -> bool {
+    sync_shared_bridge(validation);
+    pending_reconcile_dirty_count(validation).is_some()
+        || pending_pattern_dirty_count(validation).is_some()
+        || ancestor_unmount_pending(validation)
+        || has_pending_wave_effects()
+}
+
 /// Returns `true` when this mask has an active change flush, an undelivered validation transition,
 /// an unsettled causal `reconcile`/`pattern` effect, or a pending enclosing unmount owner.
 pub fn has_pending_causal_work(validation: StoredValue<Validation>) -> bool {
@@ -195,9 +203,12 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
         if !validation.is_alive() {
             return;
         }
-        // Yield 1 post-mount round if causal effects, pending deliveries, or enclosing unmounts
-        // remain ahead of our queued terminal so effects flush and `deliver()` runs first.
-        if has_pending_causal_work(validation) {
+        let pre_edit_active = validation
+            .try_with(|v| v.pre_edit_pump_active)
+            .unwrap_or(false);
+        // Yield 1 post-mount round if pre-edit delivery, causal effects, pending deliveries, or
+        // enclosing unmounts remain ahead of our queued terminal.
+        if pre_edit_active || has_pending_causal_work(validation) {
             let has_work = validation
                 .try_with(|v| !v.deferred_terminals.is_empty())
                 .unwrap_or(false);
@@ -227,7 +238,10 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
             let _ = validation.try_write(|v| v.terminal_pump_scheduled = false);
             return;
         }
-        if has_pending_causal_work(validation) {
+        // Yield 1 round if `action()` dirtied causal work OR any reactive wave effect (so 2-hop
+        // sibling effects like `close_req -> show` or `switch_req -> pattern` flush first); clean
+        // consecutive terminals drain in this same round without burning flush rounds.
+        if has_pending_causal_work(validation) || has_pending_wave_effects() {
             on_post_mount(move || pump_deferred_terminal(validation));
             return;
         }
@@ -236,7 +250,7 @@ fn pump_deferred_terminal(validation: StoredValue<Validation>) {
 
 /// Runs `action` immediately when this mask's causal graph is at rest (preserving exact host
 /// event order), or queues it into `Validation::deferred_terminals` to run after reconcile and
-/// `deliver()`, yielding whenever a terminal dirties causal work or an enclosing unmount.
+/// `deliver()`, yielding whenever a terminal dirties causal or sibling wave work.
 pub fn defer_after_deliver(
     validation: StoredValue<Validation>,
     pending: StoredValue<bool>,
@@ -279,13 +293,88 @@ pub fn defer_after_deliver(
     }
 }
 
+fn pump_pre_edit_and_deliver(
+    validation: StoredValue<Validation>,
+    deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
+    deliver: impl Fn() + Copy + 'static,
+) {
+    loop {
+        if !validation.is_alive() {
+            return;
+        }
+        let pre_epoch = validation
+            .try_with(|v| {
+                v.deferred_terminals
+                    .front()
+                    .filter(|t| t.epoch < v.edit_epoch)
+                    .map(|t| t.epoch)
+            })
+            .ok()
+            .flatten();
+        let Some(term_epoch) = pre_epoch else {
+            if has_pending_causal_effects_or_waves(validation) {
+                let _ = validation.try_write(|v| v.pre_edit_pump_active = true);
+                on_post_mount(move || {
+                    pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+                });
+                return;
+            }
+            let _ = validation.try_write(|v| v.pre_edit_pump_active = false);
+            deliver();
+            return;
+        };
+        let had_prior_ready = validation
+            .try_with(|v| v.ready.front().is_some_and(|r| r.epoch <= term_epoch))
+            .unwrap_or(false);
+        if had_prior_ready {
+            deliver_ready_up_to(term_epoch);
+            if !validation.is_alive() {
+                return;
+            }
+            if has_pending_causal_effects_or_waves(validation) {
+                let _ = validation.try_write(|v| v.pre_edit_pump_active = true);
+                on_post_mount(move || {
+                    pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+                });
+                return;
+            }
+        }
+        let next = validation
+            .try_write(|v| {
+                if v.deferred_terminals
+                    .front()
+                    .is_some_and(|t| t.epoch < v.edit_epoch)
+                {
+                    v.deferred_terminals.pop_front()
+                } else {
+                    None
+                }
+            })
+            .ok()
+            .flatten();
+        if let Some(term) = next {
+            (term.action)();
+        }
+        if !validation.is_alive() {
+            return;
+        }
+        if has_pending_causal_effects_or_waves(validation) {
+            let _ = validation.try_write(|v| v.pre_edit_pump_active = true);
+            on_post_mount(move || {
+                pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+            });
+            return;
+        }
+    }
+}
+
 /// Finishes the active change flush in Round 1 and delivers validation transitions, running any
-/// pre-change deferred terminals (e.g. a `Blur` queued behind a `Show` hide that the subsequent
-/// change reopened) before delivering the newer change's transitions.
+/// pre-change deferred terminals (after strictly earlier `ready` transitions and re-yielding if
+/// either dirties causal/wave effects) before delivering newer transitions.
 pub fn finish_change_flush_and_deliver(
     validation: StoredValue<Validation>,
-    deliver_ready: impl Fn(),
-    deliver: impl Fn() + 'static,
+    deliver_ready_up_to: impl Fn(u64) + Copy + 'static,
+    deliver: impl Fn() + Copy + 'static,
 ) {
     if validation.try_write(Validation::finish_change_flush).is_err() {
         return;
@@ -298,39 +387,10 @@ pub fn finish_change_flush_and_deliver(
         })
         .unwrap_or(false);
     if has_pre_edit {
-        deliver_ready();
-        while validation.is_alive() && !ancestor_unmount_pending(validation) {
-            let next = validation
-                .try_write(|v| {
-                    if v.deferred_terminals
-                        .front()
-                        .is_some_and(|t| t.epoch < v.edit_epoch)
-                    {
-                        v.deferred_terminals.pop_front()
-                    } else {
-                        None
-                    }
-                })
-                .ok()
-                .flatten();
-            let Some(term) = next else {
-                break;
-            };
-            (term.action)();
-        }
-        if !validation.is_alive() {
-            return;
-        }
-        if ancestor_unmount_pending(validation) {
-            on_post_mount(move || {
-                if validation.is_alive() {
-                    deliver();
-                }
-            });
-            return;
-        }
+        pump_pre_edit_and_deliver(validation, deliver_ready_up_to, deliver);
+    } else {
+        deliver();
     }
-    deliver();
 }
 
 /// Settles pending causal effects, validation deliveries, and queued terminals (`Blur` / `Submit`)
@@ -353,7 +413,14 @@ pub fn settle_before_input(
         if pending_reconcile_dirty_count(validation).is_some()
             || pending_pattern_dirty_count(validation).is_some()
         {
-            let _ = settle_effects();
+            for _ in 0..MAX_SETTLE_ITERS {
+                if !validation.is_alive()
+                    || ancestor_unmount_pending(validation)
+                    || !settle_effects()
+                {
+                    break;
+                }
+            }
             capture();
             let need_deliver = validation
                 .try_write(|v| {
@@ -493,20 +560,27 @@ pub fn run_replay(
     }
 }
 
-/// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` still has the exact `dirty_count`
-/// and `parent` already settled eagerly before a same-batch edit.
-pub fn consume_pre_blur_reconcile(
+/// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` matches the parent already settled
+/// eagerly before a same-batch edit (for `Memo`-backed bindings, equal `parent` matches even if
+/// an unrelated upstream mutation bumped `dirty_count`), OR returns `true` when an out-of-flush
+/// `Memo`-backed notification matches `last_reconciled_parent` (true early cutoff after transient
+/// mid-batch `A -> B -> A` probes).
+pub fn skip_already_reconciled(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
+    active_is_memo: bool,
 ) -> bool {
     validation
         .try_write(|v| {
-            let Some((dc, settled_parent)) = v.pre_blur_settled.take() else {
-                return false;
-            };
-            v.reconcile_effect
-                .is_some_and(|e| effect_dirty_count(e) == dc)
+            if let Some((dc, settled_parent)) = v.pre_blur_settled.take()
                 && &settled_parent == parent
+                && (active_is_memo
+                    || v.reconcile_effect
+                        .is_some_and(|e| effect_dirty_count(e) == dc))
+            {
+                return true;
+            }
+            active_is_memo && !v.in_edit_flush && v.last_reconciled_parent.as_ref() == Some(parent)
         })
         .unwrap_or(false)
 }

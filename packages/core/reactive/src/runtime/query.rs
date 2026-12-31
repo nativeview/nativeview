@@ -1,8 +1,11 @@
 //! Read-only causal pending queries for effects and ancestor-owning scopes.
 
+use std::rc::Rc;
+
+use crate::boundary::catch_boundary_panic;
 use crate::effect::effect_deps_changed;
 use crate::ids::{EffectId, EffectSlotId, ScopeId};
-use crate::runtime::{RuntimeCore, try_with_pinned_runtime, try_with_runtime};
+use crate::runtime::{RuntimeCore, RuntimeInner, try_with_pinned_runtime, try_with_runtime};
 use crate::scope::ScopeState;
 
 #[inline]
@@ -15,6 +18,31 @@ fn is_slot_pending(core: &RuntimeCore, eid: EffectSlotId) -> bool {
             && core.scopes.is_active(e.owner_scope)
             && !core.scopes.is_faulted(e.owner_scope)
     })
+}
+
+/// Evaluates `effect_deps_changed` without unwinding on panicking `Memo` closures or hitting
+/// `BorrowMutError` under an active runtime borrow (failing closed as `true` so `flush()` routes
+/// any panic to the effect's owning `ErrorContext`).
+#[inline]
+fn probe_effect_deps_changed(rt: &Rc<RuntimeInner>, eid: EffectSlotId) -> bool {
+    let Ok(core) = rt.core.try_borrow_mut() else {
+        return true;
+    };
+    drop(core);
+    catch_boundary_panic(|| effect_deps_changed(rt, eid)).unwrap_or(true)
+}
+
+/// Returns `true` if any reactive wave (`current_wave` or `next_wave`) holds a queued effect
+/// awaiting a flush (0 allocs; `false` if no runtime is entered or `core` is borrowed).
+#[inline]
+#[must_use]
+pub fn has_pending_wave_effects() -> bool {
+    try_with_runtime(|rt| {
+        rt.core
+            .try_borrow()
+            .is_ok_and(|core| !core.current_wave.is_empty() || !core.next_wave.is_empty())
+    })
+    .unwrap_or(false)
 }
 
 /// Returns `true` if `effect` is alive, active, unfaulted, and currently dirty and queued in a
@@ -35,7 +63,7 @@ pub fn is_effect_pending(effect: EffectId) -> bool {
 }
 
 /// Returns `true` if `effect` is pending and will actually run on the next flush (pulling any
-/// upstream [`crate::Memo`] dependencies to respect Push-Pull early cutoff).
+/// upstream [`crate::Memo`] dependencies to respect Push-Pull early cutoff without unwinding).
 #[inline]
 #[must_use]
 pub fn effect_will_run(effect: EffectId) -> bool {
@@ -48,7 +76,7 @@ pub fn effect_will_run(effect: EffectId) -> bool {
             .core
             .try_borrow()
             .is_ok_and(|core| is_slot_pending(&core, eid));
-        pending && effect_deps_changed(rt, eid)
+        pending && probe_effect_deps_changed(rt, eid)
     })
     .unwrap_or(false)
 }
@@ -107,7 +135,7 @@ pub fn has_pending_ancestor_owner(scope: ScopeId) -> bool {
 
 /// Returns `true` if any live, active, unfaulted effect that created `scope` or an ancestor of
 /// `scope` is pending and will actually run on the next flush (respecting [`crate::Memo`] early
-/// cutoff).
+/// cutoff without unwinding on panicking memos).
 #[inline]
 #[must_use]
 pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
@@ -131,7 +159,7 @@ pub fn ancestor_owner_will_run(scope: ScopeId) -> bool {
                 (creator, rec.parent)
             };
             if let Some(eid) = creator
-                && effect_deps_changed(rt, eid)
+                && probe_effect_deps_changed(rt, eid)
             {
                 return true;
             }
@@ -169,14 +197,17 @@ mod tests {
             create_effect(move || {
                 let _ = unrelated.get();
             });
+            assert!(has_pending_wave_effects());
             assert!(is_effect_pending(eff));
             assert_eq!(effect_dirty_count(eff), 1);
             (sig, local, unrelated, eff)
         });
         rt.flush();
         rt.run(|| {
+            assert!(!has_pending_wave_effects());
             assert!(!is_effect_pending(eff));
             unrelated.set(1);
+            assert!(has_pending_wave_effects());
             assert!(!is_effect_pending(eff));
             assert_eq!(effect_dirty_count(eff), 1);
 
@@ -223,7 +254,6 @@ mod tests {
         rt.flush();
         let leaf = leaf_slot.get().expect("leaf");
         rt.run(|| {
-            // F8: dirty BEFORE suspending must immediately report false.
             sig.set(1);
             assert!(is_effect_pending(eff));
             set_scope_activity(child, ScopeActivity::Suspended);
@@ -236,7 +266,6 @@ mod tests {
             assert!(!has_pending_ancestor_owner(leaf));
             assert!(!ancestor_owner_will_run(leaf));
 
-            // F8: dirty BEFORE faulting must also report false.
             set_scope_activity(owner_scope, ScopeActivity::Active);
             assert!(has_pending_ancestor_owner(leaf));
             in_scope(owner_scope, || throw_ui_error("fault"));
@@ -250,11 +279,11 @@ mod tests {
     }
 
     #[test]
-    fn effect_and_ancestor_will_run_respect_memo_early_cutoff() {
+    fn effect_and_ancestor_will_run_respect_memo_early_cutoff_and_never_unwind() {
         let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
         let leaf_slot = Rc::new(Cell::new(None::<ScopeId>));
         let leaf_cb = Rc::clone(&leaf_slot);
-        let (pair, eff) = rt.run(|| {
+        let (pair, eff, bad, boom_eff, err_ctx) = rt.run(|| {
             let pair = LocalSignal::new((1i32, 0i32));
             let first = Memo::new(move || pair.get().0);
             let show = Memo::new(move || pair.get().0 > 0);
@@ -272,7 +301,22 @@ mod tests {
                     });
                 }
             });
-            (pair, eff)
+
+            let bscope = create_child_scope(parent).expect("bscope");
+            let err_ctx = ErrorContext::new_in_scope(bscope);
+            provide_context_in_scope(bscope, err_ctx.clone());
+            let bad = Signal::new(false);
+            let inner = create_child_scope(bscope).expect("inner");
+            let boom_eff = in_scope(inner, || {
+                let m = Memo::new(move || {
+                    assert!(!bad.get(), "memo-boom");
+                    1i32
+                });
+                create_effect(move || {
+                    let _ = m.get();
+                })
+            });
+            (pair, eff, bad, boom_eff, err_ctx)
         });
         rt.flush();
         let leaf = leaf_slot.get().expect("leaf");
@@ -285,6 +329,13 @@ mod tests {
             pair.with_mut(|p| p.0 = 0);
             assert!(effect_will_run(eff));
             assert!(ancestor_owner_will_run(leaf));
+
+            // F2: panicking memo must return true without unwinding or tripping ErrorContext early.
+            bad.set(true);
+            assert!(effect_will_run(boom_eff));
+            assert!(!err_ctx.is_tripped_untracked());
         });
+        rt.flush();
+        assert!(err_ctx.is_tripped_untracked());
     }
 }

@@ -9,6 +9,8 @@ use nativeview_view::{
     markers::{FnOptTextMarker, FnTextMarker},
 };
 
+use crate::components::inputs::mask::validation::ParentValue;
+
 // The standard optional-text conversion erases both shared handles and
 // field projections into Derived. Preserve direct writes at the prop boundary.
 #[doc(hidden)]
@@ -29,6 +31,36 @@ impl MaskBinding {
             other => other,
         }
     }
+}
+
+/// Reads the active controlled parent value (`raw_value` takes priority over `value`) along with
+/// whether that active binding is `Memo`-backed.
+pub fn read_parent_value(
+    raw_value: &OptTextProp,
+    value: &OptTextProp,
+    raw_is_memo: bool,
+    val_is_memo: bool,
+) -> (Option<ParentValue>, bool) {
+    let mut active_is_memo = false;
+    let parent = raw_value.with_str(|raw| match raw {
+        Some(text) => {
+            active_is_memo = raw_is_memo;
+            Some(ParentValue {
+                text: text.to_owned(),
+                is_raw: true,
+            })
+        }
+        None => value.with_str(|formatted| {
+            formatted.map(|text| {
+                active_is_memo = val_is_memo;
+                ParentValue {
+                    text: text.to_owned(),
+                    is_raw: false,
+                }
+            })
+        }),
+    });
+    (parent, active_is_memo)
 }
 
 /// Returns `true` when `prop` is backed by a [`Memo`] (directly or via [`ReadSignal`]) whose
