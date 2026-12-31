@@ -439,16 +439,7 @@ impl<R: Routable> StackSlots<R> {
 
         // Synchronize focus across every shown slot so modal open/dismiss & split modes stay exact.
         for slot in &self.shown {
-            let mode = slot.mode.peek();
-            let slot_focused = foreground_focused
-                && matches!(
-                    mode,
-                    SlotDisplayMode::Active
-                        | SlotDisplayMode::CardActive { .. }
-                        | SlotDisplayMode::SplitDetail { .. }
-                        | SlotDisplayMode::SplitPrimary { .. }
-                );
-            slot.lifecycle.set_focused(slot_focused);
+            slot.lifecycle.set_focused(foreground_focused && slot.mode.peek().is_in_use());
         }
 
         if self.policy == RetentionPolicy::KeepTabs {
@@ -537,13 +528,7 @@ impl<R: Routable> StackSlots<R> {
         positions: Option<&[nativeview_view::ScrollPosition]>,
         initial_focused: bool,
     ) {
-        let is_underlay = !matches!(
-            mode,
-            SlotDisplayMode::Active
-                | SlotDisplayMode::CardActive { .. }
-                | SlotDisplayMode::SplitDetail { .. }
-                | SlotDisplayMode::SplitPrimary { .. }
-        );
+        let is_underlay = !mode.is_in_use();
         let view = entry.views[0];
         if let Some(slot) = self.shown.iter_mut().find(|s| s.view == view) {
             slot.route.show(entry);

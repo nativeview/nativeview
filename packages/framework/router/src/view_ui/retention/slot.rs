@@ -327,15 +327,7 @@ pub(super) fn mount_route_slot<R: Routable>(
                 AriaProps::new()
                     .role(move || is_dialog().then_some(AriaRole::Dialog))
                     .modal(is_dialog)
-                    .hidden(move || {
-                        !matches!(
-                            mode.get(),
-                            SlotDisplayMode::Active
-                                | SlotDisplayMode::CardActive { .. }
-                                | SlotDisplayMode::SplitPrimary { .. }
-                                | SlotDisplayMode::SplitDetail { .. }
-                        )
-                    }),
+                    .hidden(move || !mode.get().is_in_use()),
             )
             .child(ScopedRouteMount {
                 scope: route_scope,

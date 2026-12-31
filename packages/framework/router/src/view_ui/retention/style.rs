@@ -50,6 +50,12 @@ pub(super) enum SlotDisplayMode {
 }
 
 impl SlotDisplayMode {
+    /// Whether people can use the page: it is in front, or beside the one in front.
+    #[inline]
+    pub(super) const fn is_in_use(self) -> bool {
+        self.is_foreground_active() || matches!(self, Self::SplitPrimary { .. })
+    }
+
     #[inline]
     pub(super) const fn is_foreground_active(self) -> bool {
         matches!(
