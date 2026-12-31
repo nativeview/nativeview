@@ -527,12 +527,18 @@ pub(super) fn reach_from_stopping_at(
 }
 
 /// Drops unused `fl` (parent-leaves) metadata from `__rt._pin(buf, off, fo, fs, fl)` calls and
-/// `{ ..., fl: leaves$... }` field slots when no reachable item calls `__rt.from_addr` or
-/// `__rt.lin_from_addr`, eliminating dead `leaves$` tables and preserving ICF.
+/// `{ ..., fl: leaves$... }` field slots unless reachable items both expose addresses (`__rt.expose`)
+/// and recover them (`__rt.from_addr` or `__rt.lin_from_addr`), eliminating dead `leaves$` tables.
 fn strip_unused_pin_leaves(table: &mut BTreeMap<JsName, LinkItem>, reachable: &[JsName]) -> bool {
-    if reachable.iter().any(|n| {
-        table.get(n).is_some_and(|it| it.js.contains("__rt.from_addr") || it.js.contains("__rt.lin_from_addr"))
-    }) {
+    let has_expose = reachable
+        .iter()
+        .any(|n| table.get(n).is_some_and(|it| it.js.contains("__rt.expose")));
+    let has_from_addr = reachable.iter().any(|n| {
+        table
+            .get(n)
+            .is_some_and(|it| it.js.contains("__rt.from_addr") || it.js.contains("__rt.lin_from_addr"))
+    });
+    if has_expose && has_from_addr {
         return false;
     }
     let mut changed = false;
@@ -585,6 +591,9 @@ fn strip_pin_fl_in_js(js: &str) -> Option<String> {
                 && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'$')
             {
                 end += 1;
+            }
+            if bytes[end..].starts_with(b"()") {
+                end += 2;
             }
             removals.push((comma - 1, end));
         }

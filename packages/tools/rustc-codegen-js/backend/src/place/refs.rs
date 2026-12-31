@@ -307,7 +307,7 @@ impl<'tcx> FnCx<'_, 'tcx> {
                     && crate::value::is_indirect(self.tcx, ty);
                 match place.as_local() {
                     Some(local) if self.keeps_object(local) => jsast::rt_call("shallow_copy", vec![value]),
-                    Some(local) if is_indirect_agg && self.uses.raw_borrowed(local) => {
+                    Some(local) if is_indirect_agg && self.uses.borrowed(local) => {
                         jsast::rt_call("_own", vec![value])
                     }
                     None if is_indirect_agg

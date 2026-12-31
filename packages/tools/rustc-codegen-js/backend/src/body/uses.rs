@@ -113,11 +113,6 @@ impl Uses {
         self.get(local).borrowed
     }
 
-    /// Whether a raw pointer to this local (or into it) is ever taken.
-    pub(crate) fn raw_borrowed(&self, local: Local) -> bool {
-        self.get(local).raw_borrowed
-    }
-
     /// Whether the one expression assigned to this local may move to the one place that reads it.
     ///
     /// The return place is excluded because it is what a `return` reads, and a parameter because

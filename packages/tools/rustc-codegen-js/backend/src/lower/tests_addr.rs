@@ -132,6 +132,44 @@ fn pass7_through_pass12_address_provenance_pinning_zst_and_move_detachment() {
     let js_unbox = lower(&func(pair, &[("b", ptr_pair)], &[], vec![mv_deref]), &t, &ByteSet::default());
     assert_has(&js_unbox, &["__rt._own("]);
 
+    // Pass 13 P1-4: ByteSet pointer offset_from, Eq, and Gt route through canonical helpers
+    let bs_eq = assign(
+        at(0, &[]),
+        IrRvalue::BinaryOp {
+            op: IrBinOp::Eq,
+            lhs: copy(1, &[]),
+            rhs: copy(2, &[]),
+            lhs_ty: ptr_pair,
+            rhs_ty: ptr_pair,
+            res_ty: u8_ty,
+        },
+    );
+    let js_bs_eq = lower(&func(u8_ty, &[("a", ptr_pair), ("b", ptr_pair)], &[], vec![bs_eq]), &t, &bs_pair);
+    assert_has(&js_bs_eq, &["__rt.ptr_eq(a,b)"]);
+    let bs_gt = assign(
+        at(0, &[]),
+        IrRvalue::BinaryOp {
+            op: IrBinOp::Gt,
+            lhs: copy(1, &[]),
+            rhs: copy(2, &[]),
+            lhs_ty: ptr_pair,
+            rhs_ty: ptr_pair,
+            res_ty: u8_ty,
+        },
+    );
+    let js_bs_gt = lower(&func(u8_ty, &[("a", ptr_pair), ("b", ptr_pair)], &[], vec![bs_gt]), &t, &bs_pair);
+    assert_has(&js_bs_gt, &["__rt.ptr_cmp(a,b)>0"]);
+
+    // Pass 13 P1-9: whole-local Move(s) detaches via __rt._own when s was borrowed via &mut s
+    let borrow_s = assign(at(2, &[]), IrRvalue::Ref { is_mut: true, place: at(1, &[]) });
+    let move_s = assign(at(0, &[]), IrRvalue::Use(IrOperand::Move(at(1, &[]))));
+    let js_mv_borrowed = lower(
+        &func(pair, &[], &[("s", pair), ("r", ptr_pair)], vec![borrow_s, move_s]),
+        &t,
+        &ByteSet::default(),
+    );
+    assert_has(&js_mv_borrowed, &["__rt._own(s)"]);
+
     // P2-2: hybrid linear ZST array indexing and pointer Offset use stride 0, not 1
     let a16 = TypeId(203);
     t.table.insert(a16, TypeInfo { size: 0, align: 16, is_sized: true, is_zst: true, is_indirect_js: false, kind: TypeKind::Zst });

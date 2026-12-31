@@ -207,6 +207,7 @@ globalThis.__rt.retype_rc = (p, header_mk, tail_es, len, path) => {
     for (const key of path) globalThis.__rt._tail_home.set((record = record[key]), { buf, off: 1 });
   }
   block.es = tail_es;
+  block.kind = undefined;
   block.hetero = false;
   block.hdr = 1;
   block.fresh = false;
@@ -413,11 +414,11 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
       const leaves = meta?.leaves;
       const es = size > 0 && buf.length > 0 ? size / buf.length : 1;
       const prom = globalThis.__rt._promoted_linear?.(buf);
-      if (prom !== undefined) {
-        if (leaves === undefined && globalThis.__rt.lin_is_live(prom)) {
-          globalThis.__rt._retire(buf);
-          return globalThis.__rt.lin_realloc(prom, size, align, new_size);
-        }
+      if (prom !== undefined && leaves === undefined && globalThis.__rt.lin_is_live(prom)) {
+        globalThis.__rt._retire(buf);
+        return globalThis.__rt.lin_realloc(prom, size, align, new_size);
+      }
+      if (prom !== undefined || globalThis.__rt._has_promoted_linear?.(buf)) {
         return detachRealloc(es, kind, leaves);
       }
       if (es > 0 && new_size % es !== 0) {
@@ -444,7 +445,7 @@ globalThis.__rt.realloc = (given, size, align, new_size) => {
     globalThis.__rt._retire(buf);
     return globalThis.__rt.lin_realloc(block.linear, size, align, new_size);
   }
-  if (globalThis.__rt._promoted_linear?.(buf) !== undefined) {
+  if (globalThis.__rt._has_promoted_linear?.(buf)) {
     return detachRealloc(block.es, block.kind, block.leaves);
   }
   if (new_size % block.es !== 0) {
@@ -512,8 +513,7 @@ globalThis.__rt.vec_realloc = (p, old_cap, new_cap, elem_size, align, kind) => {
       || globalThis.__rt._dangling_of.has(p.buf)) {
     return { buf: new Array(new_cap), off: 0 };
   }
-  const prom = globalThis.__rt._promoted_linear?.(p.buf);
-  if (prom !== undefined) {
+  if (globalThis.__rt._has_promoted_linear?.(p.buf)) {
     const fresh = new Array(new_cap);
     const keep = Math.min(old_cap, new_cap);
     for (let i = 0; i < keep; i++) fresh[i] = globalThis.__rt._own(p.buf[p.off + i]);

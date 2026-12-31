@@ -365,20 +365,12 @@ fn lower_intrinsic(
             let a = it.next()?;
             let b = it.next()?;
             let stride = cx.type_size(ty).max(1);
-            let expr = if cx.byte_set.contains(ty) {
-                let diff = jsast::binary(BinOp::Sub, a, b);
-                if stride == 1 {
-                    diff
-                } else {
-                    jsast::binary(
-                        BinOp::BitOr,
-                        jsast::binary(BinOp::Div, diff, jsast::num(stride as f64)),
-                        jsast::num(0),
-                    )
-                }
+            let call_args = if stride == 1 {
+                vec![a, b]
             } else {
-                jsast::rt_call("offset_from", vec![a, b, jsast::num(stride as f64)])
+                vec![a, b, jsast::num(stride as f64)]
             };
+            let expr = jsast::rt_call("offset_from", call_args);
             let expr = if name == "ptr_offset_from_unsigned" {
                 jsast::binary(BinOp::UShr, expr, jsast::num(0))
             } else {

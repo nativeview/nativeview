@@ -129,11 +129,14 @@ globalThis.__rt._stride = (place) => place.es ?? globalThis.__rt._blocks.get(pla
 // of them can be that box, and the place it is asking about is where its object
 // sits in the *other* buffer. Identity finds it: an aggregate is one JavaScript
 // object, and it is in a buffer at most once.
+const isLinBuf = (b) => b !== null && typeof b === "object"
+  && ((ArrayBuffer.isView(b) && b.buffer === globalThis.__rt.U8?.buffer)
+    || Boolean(globalThis.__rt._view_shapes?.has(b)));
+
 globalThis.__rt.offset_from = (a, b, size = 1) => {
   const { _is_byte_slot, _is_view, _struct_views, addr } = globalThis.__rt;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    const isLinView = ArrayBuffer.isView(a.buf) && a.buf.buffer === globalThis.__rt.U8?.buffer;
-    const plain = !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && !isLinView
+    const plain = !_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && !isLinBuf(a.buf)
       && typeof a.off === "number" && typeof b.off === "number"
       && a.fo === undefined && b.fo === undefined && !_struct_views.has(a.buf);
     if (plain) return a.off - b.off;
@@ -236,8 +239,7 @@ globalThis.__rt.ptr_eq = (a, b) => {
   if (a === b) return true;
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
     const { _boxed, _boxes, _home, _is_byte_slot, _is_view, _struct_views } = globalThis.__rt;
-    const isLinView = ArrayBuffer.isView(a.buf) && a.buf.buffer === globalThis.__rt.U8?.buffer;
-    if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined && !isLinView) {
+    if (!_is_byte_slot(a) && !_is_byte_slot(b) && a.buf === b.buf && a.buf !== undefined && !isLinBuf(a.buf)) {
       return a.off === b.off;
     }
     if (_struct_views.has(a.buf) || _struct_views.has(b.buf) || _boxed.has(a.buf) || _boxed.has(b.buf)) {
@@ -284,10 +286,14 @@ globalThis.__rt.ptr_eq = (a, b) => {
 // one buffer compare by offset, which is exact. Anything else falls back to the
 // synthetic addresses, which orders by buffer first and by offset within it.
 globalThis.__rt.ptr_cmp = (a, b, size) => {
+  if (typeof a === "number" && typeof b === "number" && !globalThis.__rt._has_any_alias?.()) {
+    const x = a >>> 0, y = b >>> 0;
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
   if (a !== null && b !== null && typeof a === "object" && typeof b === "object"
       && !globalThis.__rt._is_byte_slot(a) && !globalThis.__rt._is_byte_slot(b)
       && a.buf === b.buf && typeof a.off === "number" && typeof b.off === "number"
-      && !(ArrayBuffer.isView(a.buf) && a.buf.buffer === globalThis.__rt.U8?.buffer)
+      && !isLinBuf(a.buf)
       && a.fo === undefined && b.fo === undefined) {
     globalThis.__rt._named(a, "ptr_cmp");
     return a.off < b.off ? -1 : a.off > b.off ? 1 : 0;

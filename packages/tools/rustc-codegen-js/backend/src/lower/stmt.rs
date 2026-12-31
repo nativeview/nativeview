@@ -95,37 +95,34 @@ fn can_init_aggregate_in_place(
     true
 }
 
-pub(super) fn collect_borrowed_locals(ir_fn: &IrFn) -> (Vec<bool>, Vec<bool>) {
+pub(super) fn collect_borrowed_locals(ir_fn: &IrFn) -> Vec<bool> {
     let mut borrowed: Vec<bool> =
         ir_fn.locals.iter().map(|local| local.bare_borrowed || local.keeps_object).collect();
-    let mut raw_borrowed = vec![false; ir_fn.locals.len()];
-    let mut mark_ref = |place: &IrPlace, is_raw: bool| {
-        if !matches!(place.projections.first(), Some(IrPlaceElem::Deref)) {
-            if let Some(slot) = borrowed.get_mut(place.local as usize) {
-                *slot = true;
-            }
-            if is_raw && let Some(slot) = raw_borrowed.get_mut(place.local as usize) {
-                *slot = true;
-            }
+    let mut mark_ref = |place: &IrPlace| {
+        if !matches!(place.projections.first(), Some(IrPlaceElem::Deref))
+            && let Some(slot) = borrowed.get_mut(place.local as usize)
+        {
+            *slot = true;
         }
     };
     for blk in &ir_fn.blocks {
         for stmt in &blk.stmts {
-            if let IrStmt::Assign { rvalue, .. } = stmt {
-                match rvalue {
-                    IrRvalue::Ref { place, .. } | IrRvalue::Reborrow { place } => {
-                        mark_ref(place, false);
-                    }
-                    IrRvalue::RawPtr { place, .. } => mark_ref(place, true),
-                    _ => {}
-                }
+            if let IrStmt::Assign {
+                rvalue:
+                    IrRvalue::Ref { place, .. }
+                    | IrRvalue::RawPtr { place, .. }
+                    | IrRvalue::Reborrow { place },
+                ..
+            } = stmt
+            {
+                mark_ref(place);
             }
         }
         if let IrTerm::Drop { place, .. } = &blk.term {
-            mark_ref(place, false);
+            mark_ref(place);
         }
     }
-    (borrowed, raw_borrowed)
+    borrowed
 }
 
 pub(super) fn collect_proj_written_locals(ir_fn: &IrFn) -> Vec<bool> {

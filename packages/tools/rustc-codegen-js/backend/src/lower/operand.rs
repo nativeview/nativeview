@@ -29,7 +29,7 @@ pub(super) fn lower_operand(cx: &LowerCx<'_>, op: &IrOperand) -> (Vec<Stmt>, Exp
             let out = if place.projections.is_empty() {
                 if cx.keeps_object(place.local) {
                     jsast::rt_call("shallow_copy", vec![value])
-                } else if is_indirect_agg && cx.is_raw_borrowed(place.local) {
+                } else if is_indirect_agg && cx.is_borrowed(place.local) {
                     jsast::rt_call("_own", vec![value])
                 } else {
                     value

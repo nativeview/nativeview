@@ -464,7 +464,11 @@
 
   // moveIn(buf, addr, kind): moves a JS array to linear memory behind a prototype Proxy.
   const moveIn = (from, addr, kind) => {
-    globalThis.__rt._bound_containers.add(from);
+    const rt = globalThis.__rt;
+    rt._bound_containers.add(from);
+    rt._mark_bound_ancestors?.(from);
+    const h = rt._homes?.get(from);
+    if (h !== undefined && h.buf?.[h.off] === from) rt._addr_linear?.bindContainer(h.buf, h.off, from);
     const { get, set, size } = globalThis.__rt.elem_codec(kind);
     const at = (i) => addr + i * size;
     const put = (i, v) => {
@@ -543,9 +547,15 @@
     if (kind === undefined) return handleOf(p);
     const { buf: from, off } = p;
     const { size } = rt.elem_codec(kind);
-    if (typeof off === "string") return moveField(from, off, linAlloc(size, align), kind);
+    if (typeof off === "string" || p.fo !== undefined) {
+      const pre = rt._pre_settle_field?.(p, align, kind);
+      if (pre >= 0) return pre;
+      return moveField(from, off, linAlloc(size, align), kind);
+    }
     const home = homeOf(from, off);
     if (home !== undefined) return toLinear(home, align, kind);
+    const pre = rt._pre_settle_linear?.(from, align, size);
+    if (pre >= 0) return (pre + off * size) >>> 0;
     const block = rt._heap_block(from);
     if (block !== undefined) {
       const held = block.kind ?? (block.fresh || block.es === 1 ? "u8" : size === block.es ? kind : undefined);
@@ -553,7 +563,7 @@
       const exposed = rt._has_exposed_addr?.(from);
       const addr = exposed ? linAllocGuarded(block.bytes, align, block.zeroed)
         : (block.zeroed ? linAllocZeroed(block.bytes, align) : linAlloc(block.bytes, align));
-      if (exposed) rt._on_settle_linear?.(from, addr, block.bytes);
+      if (exposed) rt._on_settle_linear?.(from, addr, block.bytes, block.es, held);
       moveIn(from, addr, held);
       block.linear = addr;
       block.fresh = false;
@@ -561,7 +571,7 @@
       const bytes = from.length * size;
       const exposed = rt._has_exposed_addr?.(from);
       const addr = exposed ? linAllocGuarded(bytes, align) : linAlloc(bytes, align);
-      if (exposed) rt._on_settle_linear?.(from, addr, bytes);
+      if (exposed) rt._on_settle_linear?.(from, addr, bytes, size, kind);
       settle(from, addr, kind);
     } else {
       return handleOf(p);

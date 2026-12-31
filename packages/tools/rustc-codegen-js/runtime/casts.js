@@ -517,7 +517,13 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
       const { size } = rt.elem_codec(to);
       if (block !== undefined && block.es === size) {
         if (block.fresh && (block.zeroed || p.buf.every((v) => v === undefined))) {
-          return cast(rt._retype(p, block, size, mk, to));
+          if (from === "u8" && typeof to === "string" && size === 1 && to !== "u8") {
+            block.fresh = false;
+            block.kind = "u8";
+            rt._retyped?.(p.buf, 1, "u8");
+          } else {
+            return cast(rt._retype(p, block, size, mk, to));
+          }
         }
         from = block.kind ?? from;
       }
@@ -542,6 +548,83 @@ globalThis.__rt._strided = (buf, byteOff, size, isU64) => {
     const { at, ...of } = storage(p);
     recasts.set(bytes, { of, step: 1, phase: at, to: "u8" });
     return { buf: bytes, off: 0, len };
+  };
+
+  // wrap(p, path, mk): pointer to a scalar as pointer to a single-field struct wrapping it.
+  // Multi-element array/buffer pointers get a cached `_indexed` view so `.add(i)` works coherently.
+  rt.wrap = (p, path, mk) => {
+    if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
+    if (mk !== undefined) {
+      const block = rt._heap_block(p.buf);
+      if (block?.fresh) return rt.unscale(p, 1, mk, undefined, [[0, path, "u8"]]);
+      if (block !== undefined && typeof p.buf[p.off] !== "number" && typeof p.buf[p.off] !== "boolean") {
+        if (block.es === 1 && block.leaves === undefined && block.kind !== undefined
+            && p.buf.every((v) => v === undefined)) {
+          block.leaves = [[0, path, block.kind]];
+          block.kind = undefined;
+          rt._retyped?.(p.buf, 1, undefined, block.leaves);
+        }
+        return p;
+      }
+    }
+    let at = leaf(p);
+    for (let i = path.length - 1; i >= 0 && at !== undefined; i--) {
+      const { buf, off } = at;
+      const isHome = off === path[i] && Object.keys(buf).length === 1;
+      at = isHome ? rt._boxes.get(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
+    }
+    if (at !== undefined) return isView(p) ? underlying(p) : at;
+    if (typeof p.off !== "number") {
+      return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
+        let value = {};
+        Object.defineProperty(value, path[path.length - 1], {
+          get: () => p.buf[p.off], set: (v) => { p.buf[p.off] = v; }, enumerable: true,
+        });
+        for (let i = path.length - 2; i >= 0; i--) value = { [path[i]]: value };
+        return rt.box(value);
+      });
+    }
+    const key = "wrap:" + path.join(".");
+    const wrapBuf = rt._known(p.buf, key, () => {
+      const cache = new Map();
+      const makeAt = (i) => {
+        let obj = {};
+        Object.defineProperty(obj, path[path.length - 1], {
+          get: () => p.buf[i], set: (v) => { p.buf[i] = v; }, enumerable: true,
+        });
+        rt._struct_views.add(obj);
+        for (let j = path.length - 2; j >= 0; j--) {
+          const child = obj;
+          obj = {};
+          Object.defineProperty(obj, path[j], {
+            get: () => child,
+            set: (v) => { if (v !== null && typeof v === "object") rt.overwrite(child, v); },
+            enumerable: true,
+          });
+          rt._struct_views.add(obj);
+        }
+        rt._boxes.set(obj, { buf: view, off: i });
+        return obj;
+      };
+      const view = rt._indexed(
+        () => p.buf.length,
+        (i) => { let o = cache.get(i); if (o === undefined) cache.set(i, (o = makeAt(i))); return o; },
+        (i, next) => {
+          let cur = next;
+          for (let j = 0; j < path.length && cur != null; j++) cur = cur[path[j]];
+          p.buf[i] = cur;
+        },
+      );
+      const isV = isView(p);
+      const base = isV ? place(p) : { buf: p.buf, key: undefined, size: p.es ?? 1, at: p.off * (p.es ?? 1) };
+      const step = isV ? (storage(p)?.step ?? base.size) : (p.es ?? 1);
+      rt._strided_of.set(view, {
+        buf: base.buf, key: base.key, fo: base.fo, fs: base.fs, fl: base.fl,
+        kind: base.kind, unit: base.size, base: base.at - p.off * step, step, leaves: base.leaves,
+      });
+      return view;
+    });
+    return rt._known(p.buf, `wrap-slot:${p.off}:${key}`, () => ({ buf: wrapBuf, off: p.off }));
   };
 
   Object.assign(rt, {

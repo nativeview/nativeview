@@ -151,7 +151,6 @@ pub(super) struct LowerCx<'a> {
     pub(super) byte_set: &'a ByteSet,
     pub(super) ir_fn: &'a IrFn,
     pub(super) borrowed: Vec<bool>,
-    pub(super) raw_borrowed: Vec<bool>,
     pub(super) proj_written: Vec<bool>,
     pub(super) lin_statics: RefCell<&'a mut LinStaticPool>,
     pub(super) zombies: RefCell<Vec<FlatZombie>>,
@@ -208,10 +207,6 @@ impl<'a> LowerCx<'a> {
 
     pub(super) fn is_borrowed(&self, idx: u32) -> bool {
         self.borrowed.get(idx as usize).copied().unwrap_or(false)
-    }
-
-    pub(super) fn is_raw_borrowed(&self, idx: u32) -> bool {
-        self.raw_borrowed.get(idx as usize).copied().unwrap_or(false)
     }
 
     pub(super) fn is_proj_written(&self, idx: u32) -> bool {
@@ -296,7 +291,7 @@ fn lower_fn(
         .first()
         .is_some_and(|ret| is_linear_aggregate(types, byte_set, ret.ty));
 
-    let (borrowed, raw_borrowed) = collect_borrowed_locals(ir_fn);
+    let borrowed = collect_borrowed_locals(ir_fn);
     let proj_written = collect_proj_written_locals(ir_fn);
 
     let cx = LowerCx {
@@ -304,7 +299,6 @@ fn lower_fn(
         byte_set,
         ir_fn,
         borrowed,
-        raw_borrowed,
         proj_written,
         lin_statics: RefCell::new(lin_statics),
         zombies: RefCell::new(Vec::new()),

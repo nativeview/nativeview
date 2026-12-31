@@ -1,7 +1,7 @@
 //! Rvalues of the link-time hybrid lowerer: operators and discriminants.
 
 use crate::ir::body::*;
-use crate::ir::types::{EnumByteLayout, EnumJsRepr, Int, ScalarKind, Tagged};
+use crate::ir::types::{EnumByteLayout, EnumJsRepr, ScalarKind, Tagged};
 use crate::ir::{TypeId, TypeKind};
 use crate::jsast::{self, BinOp, Expr, Stmt};
 use crate::numeric;
@@ -167,16 +167,8 @@ fn lower_binop(
                 jsast::u32_wrap(jsast::binary(BinOp::Add, l, delta))
             }
         }
-        (Some(TypeKind::Ptr { pointee, .. }), _)
-            if cx.type_size(lhs_ty) != 4 || !cx.byte_set.contains(*pointee) =>
-        {
+        (Some(TypeKind::Ptr { pointee, .. }), _) => {
             compare_pointers(cx, op, *pointee, l, r)
-        }
-        // The address of something in linear memory.
-        (Some(TypeKind::Ptr { .. }), _) => {
-            let address = ScalarKind::Int(Int::U32);
-            numeric::binary(op, address, l, r, address)
-                .unwrap_or_else(|| cx.zombie(format!("`{op:?}` of pointers")))
         }
         (_, IrBinOp::AddWithOverflow | IrBinOp::SubWithOverflow | IrBinOp::MulWithOverflow) => {
             let exact = jsast::id(cx.fresh_temp_name());
@@ -199,11 +191,17 @@ fn lower_binop(
     (Vec::new(), expr)
 }
 
-/// The relation `op` between two pointers that are not bare addresses.
+/// The relation `op` between two pointers (routes through `ptr_eq` / `ptr_cmp` so canonical
+/// addresses of promoted linear aliases agree across both memory models).
 fn compare_pointers(cx: &LowerCx<'_>, op: IrBinOp, pointee: TypeId, l: Expr, r: Expr) -> Expr {
     let is_equal = |l, r| jsast::rt_call("ptr_eq", vec![l, r]);
-    let size = jsast::num(f64::from(cx.type_size(pointee)));
-    let compare = |l, r| jsast::rt_call("ptr_cmp", vec![l, r, size]);
+    let compare = |l, r| {
+        if cx.byte_set.contains(pointee) {
+            jsast::rt_call("ptr_cmp", vec![l, r])
+        } else {
+            jsast::rt_call("ptr_cmp", vec![l, r, jsast::num(f64::from(cx.type_size(pointee)))])
+        }
+    };
     let js_op = match op {
         IrBinOp::Eq => return is_equal(l, r),
         IrBinOp::Ne => return jsast::not(is_equal(l, r)),

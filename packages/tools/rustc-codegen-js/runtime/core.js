@@ -105,7 +105,9 @@ globalThis.__rt.overwrite = (target, value) => {
     for (const key of Object.keys(target)) delete target[key];
     globalThis.__rt._bound_containers.delete(target);
     globalThis.__rt._unmove_fields?.(target);
-    return Object.assign(target, value);
+    const out = Object.assign(target, value);
+    globalThis.__rt._on_enum_switch?.(target);
+    return out;
   }
   if (globalThis.__rt._struct_views.has(target) || globalThis.__rt._bound_containers.has(target)) {
     if (Array.isArray(target)) {
@@ -176,46 +178,6 @@ globalThis.__rt._known = (buf, name, make) => {
   return view;
 };
 
-// wrap(p, path, mk): a pointer to a value, as a pointer to a struct that is nothing but that
-// value (`*mut u32` to `*mut AtomicU32`), which is found at the end of `path`. In the object
-// model such a struct is an object of its own, so one is made whose field is the place. A
-// heap block may hold real ones, and a fresh one is about to: `mk` makes a zero of them. If the value is
-// in such an object already, the pointer came from there and goes back.
-globalThis.__rt.wrap = (p, path, mk) => {
-  const rt = globalThis.__rt;
-  if (p === null || typeof p !== "object" || p.buf === undefined || rt._dangling_of.has(p.buf)) return p;
-  if (mk !== undefined) {
-    const block = rt._heap_block(p.buf);
-    if (block?.fresh) return rt.unscale(p, 1, mk, undefined, [[0, path, "u8"]]);
-    if (block !== undefined && typeof p.buf[p.off] !== "number" && typeof p.buf[p.off] !== "boolean") {
-      if (block.es === 1 && block.leaves === undefined && block.kind !== undefined
-          && p.buf.every((v) => v === undefined)) {
-        block.leaves = [[0, path, block.kind]];
-        block.kind = undefined;
-        rt._retyped?.(p.buf, 1, undefined, block.leaves);
-      }
-      return p;
-    }
-  }
-  let at = rt._leaf(p);
-  for (let i = path.length - 1; i >= 0 && at !== undefined; i--) {
-    const { buf, off } = at;
-    const isHome = off === path[i] && Object.keys(buf).length === 1;
-    at = isHome ? rt._boxes.get(buf) ?? (i === 0 ? rt.box(buf) : undefined) : undefined;
-  }
-  if (at !== undefined) return rt._is_view(p) ? rt._underlying(p) : at;
-  return rt._known(p.buf, `wrap:${typeof p.off}:${p.off}:${path}`, () => {
-    let value = {};
-    Object.defineProperty(value, path[path.length - 1], {
-      get: () => p.buf[p.off],
-      set: (v) => { p.buf[p.off] = v; },
-      enumerable: true,
-    });
-    for (let i = path.length - 2; i >= 0; i--) value = { [path[i]]: value };
-    return rt.box(value);
-  });
-};
-
 // restruct(p, spec): a pointer to a struct (`spec.from`), as a pointer to another one (`spec.to`)
 // whose fields are where the first has some, too, by other names or as other types. In the object
 // model that is an object with accessors. `spec.fields` has, for the name of each, the path that
@@ -233,9 +195,10 @@ globalThis.__rt._has_bound_descendant = new WeakSet();
 // copied into a plain independent object.
 globalThis.__rt._own = (v) => {
   const rt = globalThis.__rt;
-  if (v === null || typeof v !== "object") return v;
+  if (v === null || typeof v !== "object" || ArrayBuffer.isView(v)) return v;
   if (rt._view_home.has(v)) return Array.prototype.slice.call(v);
-  if (!rt._struct_views.has(v) && !rt._bound_containers.has(v) && !rt._has_bound_descendant.has(v)) return v;
+  const exposed = rt._addrs?.has(rt._boxes.get(v)?.buf) || rt._homes?.has(v);
+  if (!exposed && !rt._struct_views.has(v) && !rt._bound_containers.has(v) && !rt._has_bound_descendant.has(v)) return v;
   if (Array.isArray(v)) return Array.from(v, (x) => rt._own(x));
   const own = {};
   for (const name of Object.keys(v)) own[name] = rt._own(v[name]);
