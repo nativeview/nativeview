@@ -65,12 +65,13 @@ fn start_stamped_burst_silence_guard_uses_previous_bucket_count() {
     .collect();
     let p11_last = *p11_moves.last().expect("non-empty");
 
-    // P3-1: Equal-count `n0 == n1` start-stamped `m == 3` keeps bucket 0 in OLS baseline.
-    let dp180 = (540.0 / 180.0) as f32;
+    // P3-1: Equal-count `n0 == n1` start-stamped `m == 3` (`3@0, 3@15_625, 2@33_625`)
+    // keeps bucket 0 in OLS baseline (`510.5 dp/s` commit vs `476.9 dp/s` cancel if dropped).
+    let dp180 = (515.0 / 180.0) as f32;
     let p31_moves: Vec<(f32, u64)> = [
-        (1, 15_625), (2, 15_625), (3, 15_625),
-        (4, 31_250), (5, 31_250), (6, 31_250),
-        (7, 48_000), (8, 48_000),
+        (1, 0), (2, 0),
+        (3, 15_625), (4, 15_625), (5, 15_625),
+        (6, 33_625), (7, 33_625),
     ]
     .into_iter()
     .map(|(i, t)| (dp180 * i as f32, t))
@@ -104,10 +105,10 @@ fn start_stamped_burst_silence_guard_uses_previous_bucket_count() {
             "P1-1 jittered late-start 1+4+4+1 (rtl={rtl}): {mvl}/{lvl}"
         );
 
-        // P3-1: 3+3+2 start-stamped with slightly jittered final tick stays accurate & commits.
+        // P3-1: 3+3+2 start-stamped (`n0 == n1 == 3`) with jittered final tick keeps bucket 0 & commits.
         let (mv31, lv31) = release_speed(rtl, &p31_moves, (p31_last.0, p31_last.1 + 1_000));
         assert!(
-            (mv31 - 540.0).abs() <= 35.0 && lv31 >= 500.0,
+            (mv31 - 515.0).abs() <= 20.0 && lv31 >= 500.0,
             "P3-1 start-stamped n0==n1 baseline (rtl={rtl}): {mv31}/{lv31}"
         );
     }

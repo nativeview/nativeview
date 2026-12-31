@@ -155,14 +155,33 @@ pub(super) fn fit_causal_period(
         *n += 1;
     };
 
+    let n0 = buckets[0].last_idx.saturating_sub(buckets[0].first_idx);
+    let max_int = if m >= 3 {
+        buckets[1..(m - 1)]
+            .iter()
+            .map(|b| b.last_idx.saturating_sub(b.first_idx))
+            .max()
+            .unwrap_or(0)
+    } else { 0 };
+    let gap_end = if m >= 3 { m - 1 } else { m };
+    let tick_int = buckets[..gap_end]
+        .windows(2)
+        .map(|w| w[1].first_us.saturating_sub(w[0].first_us) as f64)
+        .fold(f64::INFINITY, f64::min);
+
     let (tick, tick_conf) = if start_stamped {
-        let t = buckets.windows(2)
+        let tick_slice = if m >= 3 && n0 < max_int { &buckets[1..] } else { buckets };
+        let t = tick_slice.windows(2)
             .map(|w| w[1].first_us.saturating_sub(w[0].first_us) as f64)
             .fold(f64::INFINITY, f64::min);
         if !t.is_finite() || t <= 0.0 { return None; }
-        let tc = smooth_drop(t, 34_000.0, FRAME_BEAT_MAX_US as f64);
+        let tc = smooth_drop(t.max(tick_int), 34_000.0, FRAME_BEAT_MAX_US as f64);
         if tc <= 0.0 { return None; }
         (t, tc)
+    } else if has_burst && m >= 3 && tick_int.is_finite() {
+        let tc = smooth_drop(tick_int, 34_000.0, FRAME_BEAT_MAX_US as f64);
+        if tc <= 0.0 { return None; }
+        (0.0, tc)
     } else { (0.0, 1.0) };
 
     for (k, b) in buckets.iter().enumerate() {
@@ -266,10 +285,7 @@ pub(super) fn fit_causal_period(
         } else {
             base_ols
         }
-    } else if start_stamped && m >= 3
-        && buckets[0].last_idx.saturating_sub(buckets[0].first_idx)
-            < buckets[1].last_idx.saturating_sub(buckets[1].first_idx)
-    {
+    } else if start_stamped && m >= 3 && n0 < max_int {
         // Bucket 0 can begin arbitrarily late inside its first tick; buckets[1..] all
         // start within [0, T_s) after a tick boundary, making OLS on [1..] unbiased.
         ols_slope(&buckets[1..], base_idx, base_us, false)
@@ -288,7 +304,6 @@ pub(super) fn fit_causal_period(
     // On burst streams, smoothly reject mid-drag silence exceeding the un-stretched cadence.
     let mut conf = lp_conf.min(tick_conf);
     if has_burst {
-        let gap_end = if m >= 3 { m - 1 } else { m };
         let ref_gap = (1..gap_end)
             .map(|k| buckets[k].first_us.saturating_sub(buckets[k - 1].last_us))
             .min().unwrap_or(0);
@@ -415,32 +430,18 @@ fn poly23_signal(xs: &[f64], ps: &[f64], cw: &[f64], dof_pts: f64) -> f64 {
     kappa * r2 * r2
 }
 
-/// Evaluates release velocity using smooth Gaussian recency-weighted pairwise
-/// linear least squares (LSQ1): `sum(w_i * w_j * dt * dp) / sum(w_i * w_j * dt^2)`.
-pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
-    let n = pts.len();
-    if n < 2 { return 0.0; }
-    let (p_ref, t_ref) = (pts[n - 1].pos, pts[n - 1].t);
-    let span = t_ref - pts[0].t;
-    if span <= 0.0 { return 0.0; }
-    if n == 2 {
-        return (f64::from(p_ref) - f64::from(pts[0].pos)) * 1_000_000.0 / span.max(MIN_US as f64);
-    }
-
-    let (mut ps, mut ts, mut idxs, mut cw) = ([0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS]);
-    let (mut full_idx, mut nf, mut dof_pts) = ([0usize; MAX_PTS], 0usize, 0.0f64);
-    for (i, pt) in pts.iter().enumerate() {
-        ps[i] = f64::from(pt.pos);
-        ts[i] = pt.t;
-        idxs[i] = pt.idx;
-        let a = (t_ref - pt.t) / TAU_CURV_US;
-        cw[i] = pt.weight * (-(a * a)).exp();
-        dof_pts += pt.weight;
-        if pt.full { full_idx[nf] = i; nf += 1; }
-    }
-    let sig = poly23_signal(&ts[..n], &ps[..n], &cw[..n], dof_pts)
-        .min(poly23_signal(&idxs[..n], &ps[..n], &cw[..n], dof_pts));
-
+/// Evaluates the smooth pause / deceleration / initial-dwell stay factor (`0..=1`)
+/// for a given full-point index sequence.
+fn compute_pause_stay(
+    pts: &[Pt],
+    ps: &[f64],
+    ts: &[f64],
+    idxs: &[f64],
+    full_idx: &[usize],
+    origin_flags: (bool, bool),
+) -> f64 {
+    let (n, nf) = (pts.len(), full_idx.len());
+    let (has_origin, skip_sub_1) = origin_flags;
     let mut pause_stay = 1.0f64;
     if nf >= 3 {
         let (f0, f1, f2) = (full_idx[0], full_idx[nf - 2], full_idx[nf - 1]);
@@ -503,7 +504,7 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
     // Also detect mid-drag pauses entering a continuous bucket's start sample (`!pt.full`),
     // weighted smoothly by `pt.weight` so `b_span = 500 -> 501` stays C1-continuous.
     for i in 1..(n - 1) {
-        if pts[i].full || pts[i].weight <= 0.0 { continue; }
+        if (skip_sub_1 && i == 1) || pts[i].full || pts[i].weight <= 0.0 { continue; }
         let gap_rate = (ts[i] - ts[i - 1]) / (idxs[i] - idxs[i - 1]).max(1.0);
         let after_dt = ts[n - 1] - ts[i];
         let after_di = (idxs[n - 1] - idxs[i]).max(1.0);
@@ -513,6 +514,47 @@ pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
             pause_stay = pause_stay.min(1.0 - valid * (1.0 - smooth_drop(jump, 4.8, 6.2)));
         }
     }
+    pause_stay
+}
+
+/// Evaluates release velocity using smooth Gaussian recency-weighted pairwise
+/// linear least squares (LSQ1): `sum(w_i * w_j * dt * dp) / sum(w_i * w_j * dt^2)`.
+pub(super) fn solve_lsq1(pts: &[Pt], has_origin: bool) -> f64 {
+    let n = pts.len();
+    if n < 2 { return 0.0; }
+    let (p_ref, t_ref) = (pts[n - 1].pos, pts[n - 1].t);
+    let span = t_ref - pts[0].t;
+    if span <= 0.0 { return 0.0; }
+    if n == 2 {
+        return (f64::from(p_ref) - f64::from(pts[0].pos)) * 1_000_000.0 / span.max(MIN_US as f64);
+    }
+
+    let (mut ps, mut ts, mut idxs, mut cw) = ([0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS], [0.0f64; MAX_PTS]);
+    let (mut full_idx, mut nf, mut dof_pts) = ([0usize; MAX_PTS], 0usize, 0.0f64);
+    for (i, pt) in pts.iter().enumerate() {
+        ps[i] = f64::from(pt.pos);
+        ts[i] = pt.t;
+        idxs[i] = pt.idx;
+        let a = (t_ref - pt.t) / TAU_CURV_US;
+        cw[i] = pt.weight * (-(a * a)).exp();
+        dof_pts += pt.weight;
+        if pt.full { full_idx[nf] = i; nf += 1; }
+    }
+    let sig = poly23_signal(&ts[..n], &ps[..n], &cw[..n], dof_pts)
+        .min(poly23_signal(&idxs[..n], &ps[..n], &cw[..n], dof_pts));
+
+    let has_ot = has_origin && n >= 2 && !pts[1].full && pts[1].t < MIN_US as f64;
+    let ps0 = compute_pause_stay(pts, &ps[..n], &ts[..n], &idxs[..n], &full_idx[..nf], (has_origin, has_ot));
+    let pause_stay = if has_ot {
+        let mut full_ot = [0usize; MAX_PTS];
+        full_ot[0] = full_idx[0];
+        full_ot[1] = 1;
+        full_ot[2..=nf].copy_from_slice(&full_idx[1..nf]);
+        let ps1 = compute_pause_stay(pts, &ps[..n], &ts[..n], &idxs[..n], &full_ot[..=nf], (has_origin, true));
+        (1.0 - pts[1].weight) * ps0 + pts[1].weight * ps1
+    } else {
+        ps0
+    };
 
     let steady = (-((sig / CURV_SCALE).powi(2))).exp() * pause_stay;
     let tau = TAU_SHORT_US + (TAU_STEADY_US - TAU_SHORT_US) * steady;
