@@ -5,7 +5,6 @@ import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
-import android.view.DisplayCutout;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -26,37 +25,59 @@ import java.util.Map;
 
 /**
  * Styles the window's status and navigation bar icons from the runtime's {@code color_scheme}
- * scene fact and provides a safe-area host container that pins content inside system bars and
- * display cutouts while keeping the gutter painted in the app's opaque root background color.
+ * scene fact and provides a full-window edge-to-edge host container so surfaces draw behind
+ * transparent system bars and display cutouts while receiving live {@code SafeAreaInsets}.
  */
 public final class NvSystemBars {
     private static final int UNSET = -1;
+    private static final float LEGACY_IME_THRESHOLD_DP = 100f;
 
     /** Typed host contract implemented by containers that shrink their child above the IME. */
     public interface ImeResizeHost {
-        /** Returns {@code true} when this container shrinks its child for IME insets on API 30+. */
+        /** Returns {@code true} when this container shrinks its child for IME insets. */
         boolean resizesForIme();
     }
 
-    /** Container pinned around the root surface so scrolled content clears system bars without double-dispatch. */
-    static final class SafeAreaHostLayout extends FrameLayout implements ImeResizeHost {
+    /**
+     * Full-window edge-to-edge host container: never pads for status bars, navigation bars, or
+     * display cutouts so app content draws behind transparent system bars and receives live
+     * {@code SafeAreaInsets}. Only shrinks its bottom edge above the soft keyboard when the
+     * hosting Activity opts into {@link NvKeyboardReveal#MODE_RESIZE} (or legacy API 24-29
+     * {@code SOFT_INPUT_ADJUST_RESIZE}).
+     */
+    static final class EdgeToEdgeHostLayout extends FrameLayout implements ImeResizeHost {
         /** Cached once at construction so 120Hz IME animation frames never hit PackageManager IPC. */
         private final boolean resizesForIme;
 
-        SafeAreaHostLayout(Context context) {
+        EdgeToEdgeHostLayout(Context context) {
             super(context);
-            this.resizesForIme = Build.VERSION.SDK_INT >= 30
-                    && NvKeyboardReveal.readActivityMode(NvViewStyle.findActivity(context))
-                    == NvKeyboardReveal.MODE_RESIZE;
+            this.resizesForIme = resolveResizesForIme(context);
+        }
+
+        private static boolean resolveResizesForIme(Context context) {
+            if (Build.VERSION.SDK_INT >= 30) {
+                return NvKeyboardReveal.readActivityMode(NvViewStyle.findActivity(context))
+                        == NvKeyboardReveal.MODE_RESIZE;
+            }
+            final int softInput = NvWindowInsetsBridge.windowSoftInputMode(context);
+            if ((softInput & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST) != 0) {
+                return NvWindowInsetsBridge.detectOsAdjustsResize(softInput);
+            }
+            final int mode = NvKeyboardReveal.readActivityMode(NvViewStyle.findActivity(context));
+            return NvWindowInsetsBridge.detectOsAdjustsResize(
+                    NvKeyboardReveal.resolveSoftInputMode(mode, Build.VERSION.SDK_INT));
         }
 
         @Override public boolean resizesForIme() { return resizesForIme; }
 
         @Override
         public WindowInsets dispatchApplyWindowInsets(WindowInsets insets) {
-            final WindowInsets childInsets = applySafePadding(this, insets, resizesForIme);
-            for (int i = 0, n = getChildCount(); i < n; i++) getChildAt(i).dispatchApplyWindowInsets(childInsets);
-            return Build.VERSION.SDK_INT >= 30 ? WindowInsets.CONSUMED : childInsets;
+            if (insets == null) return null;
+            final WindowInsets childInsets = applyEdgeToEdgeInsets(this, insets, resizesForIme);
+            for (int i = 0, n = getChildCount(); i < n; i++) {
+                getChildAt(i).dispatchApplyWindowInsets(childInsets);
+            }
+            return childInsets;
         }
 
         void reapplyRootInsets() {
@@ -81,13 +102,13 @@ public final class NvSystemBars {
     private int[] bgQueue = new int[32];
 
     /**
-     * Wraps {@code content} in a safe-area container padded by system bars and display cutouts so
-     * scrolled app content never collides with the status bar or navigation bar, while forwarding
-     * window-bottom IME insets untouched to {@code content}.
+     * Wraps {@code content} in a full-window edge-to-edge host container with transparent system
+     * bars so app surfaces draw behind status bars, navigation bars, and display cutouts while
+     * receiving live {@code SafeAreaInsets} through {@link NvWindowInsetsBridge}.
      */
-    public static FrameLayout wrapWithSystemBarInsets(Context context, View content) {
+    public static FrameLayout wrapEdgeToEdge(Context context, View content) {
         configureTransparentBars(context);
-        final SafeAreaHostLayout host = new SafeAreaHostLayout(context);
+        final EdgeToEdgeHostLayout host = new EdgeToEdgeHostLayout(context);
         final int match = ViewGroup.LayoutParams.MATCH_PARENT;
         host.setLayoutParams(new ViewGroup.LayoutParams(match, match));
         content.setLayoutParams(new FrameLayout.LayoutParams(match, match));
@@ -97,7 +118,7 @@ public final class NvSystemBars {
 
     /** Keeps Activity status and navigation bars transparent with no dark system contrast scrim. */
     @SuppressWarnings("deprecation")
-    static void configureTransparentBars(Context context) {
+    public static void configureTransparentBars(Context context) {
         final Activity activity = NvViewStyle.findActivity(context);
         final Window window = activity != null ? activity.getWindow() : null;
         if (window == null) return;
@@ -112,32 +133,51 @@ public final class NvSystemBars {
     }
 
     @SuppressWarnings("deprecation")
-    private static WindowInsets applySafePadding(View host, WindowInsets insets, boolean resizeMode) {
+    private static WindowInsets applyEdgeToEdgeInsets(View host, WindowInsets insets, boolean resizeMode) {
+        if (!resizeMode) {
+            if (host.getPaddingLeft() != 0 || host.getPaddingTop() != 0
+                    || host.getPaddingRight() != 0 || host.getPaddingBottom() != 0) {
+                host.setPadding(0, 0, 0, 0);
+            }
+            return insets;
+        }
         if (Build.VERSION.SDK_INT >= 30) {
-            final int mask = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-            final Insets safe = insets.getInsets(mask);
-            final int bottom = resizeMode
-                    ? Math.max(safe.bottom, insets.getInsets(WindowInsets.Type.ime()).bottom)
-                    : safe.bottom;
-            host.setPadding(safe.left, safe.top, safe.right, bottom);
-            return new WindowInsets.Builder(insets).setInsets(mask, Insets.NONE).setDisplayCutout(null).build();
+            final int imeBottom = insets.isVisible(WindowInsets.Type.ime())
+                    ? Math.max(0, insets.getInsets(WindowInsets.Type.ime()).bottom)
+                    : 0;
+            host.setPadding(0, 0, 0, imeBottom);
+            if (imeBottom <= 0) return insets;
+            final Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
+            final Insets cutout = insets.getInsets(WindowInsets.Type.displayCutout());
+            return new WindowInsets.Builder(insets)
+                    .setInsets(WindowInsets.Type.navigationBars(),
+                            Insets.of(nav.left, nav.top, nav.right, Math.max(0, nav.bottom - imeBottom)))
+                    .setInsets(WindowInsets.Type.displayCutout(),
+                            Insets.of(cutout.left, cutout.top, cutout.right, Math.max(0, cutout.bottom - imeBottom)))
+                    .build();
         }
-        int l = insets.getSystemWindowInsetLeft(), t = insets.getSystemWindowInsetTop();
-        int r = insets.getSystemWindowInsetRight(), b = insets.getSystemWindowInsetBottom();
-        if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
-            final DisplayCutout c = insets.getDisplayCutout();
-            l = Math.max(l, c.getSafeInsetLeft()); t = Math.max(t, c.getSafeInsetTop());
-            r = Math.max(r, c.getSafeInsetRight()); b = Math.max(b, c.getSafeInsetBottom());
+        final int sysBottom = insets.getSystemWindowInsetBottom();
+        final int stableBottom = insets.getStableInsetBottom();
+        final float rawD = host.getResources() != null ? host.getResources().getDisplayMetrics().density : 1f;
+        final float d = Float.isFinite(rawD) && rawD > 0f ? rawD : 1f;
+        final boolean imeOpen = sysBottom > stableBottom
+                && (sysBottom - stableBottom) >= Math.round(LEGACY_IME_THRESHOLD_DP * d);
+        if (!imeOpen) {
+            host.setPadding(0, 0, 0, 0);
+            return insets;
         }
-        host.setPadding(l, t, r, b);
-        final WindowInsets cleared = insets.replaceSystemWindowInsets(0, 0, 0, 0);
-        return Build.VERSION.SDK_INT >= 28 ? cleared.consumeDisplayCutout() : cleared;
+        host.setPadding(0, 0, 0, sysBottom);
+        return insets.replaceSystemWindowInsets(
+                insets.getSystemWindowInsetLeft(),
+                insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),
+                0);
     }
 
     /** Applies {@code colorScheme} to {@code view}'s window when it changed since last apply. */
     public void update(View view, int colorScheme) { update(view, colorScheme, Color.TRANSPARENT); }
 
-    /** Applies {@code colorScheme} icon polarity and syncs the safe-area gutter background color. */
+    /** Applies {@code colorScheme} icon polarity and syncs the host container background color. */
     public void update(View view, int colorScheme, int rootBgArgb) {
         lastColorScheme = colorScheme;
         lastRootBgArgb = rootBgArgb;
@@ -145,10 +185,10 @@ public final class NvSystemBars {
         final boolean dark = lightIcons(view, colorScheme);
         final int lightIcons = dark ? 1 : 0;
         if (lightIcons != applied && apply(view, dark)) applied = lightIcons;
-        final int gutterBg = (rootBgArgb >>> 24) == 0xFF ? rootBgArgb : Color.TRANSPARENT;
-        if ((!hasAppliedBg || gutterBg != appliedBg) && view.getParent() instanceof SafeAreaHostLayout) {
-            ((SafeAreaHostLayout) view.getParent()).setBackgroundColor(gutterBg);
-            appliedBg = gutterBg;
+        final int hostBg = (rootBgArgb >>> 24) == 0xFF ? rootBgArgb : Color.TRANSPARENT;
+        if ((!hasAppliedBg || hostBg != appliedBg) && view.getParent() instanceof EdgeToEdgeHostLayout) {
+            ((EdgeToEdgeHostLayout) view.getParent()).setBackgroundColor(hostBg);
+            appliedBg = hostBg;
             hasAppliedBg = true;
         }
     }

@@ -131,9 +131,13 @@ public final class NvWindowInsetsBridge {
         observedTree = target.getViewTreeObserver();
         observedTree.addOnPreDrawListener(followPosition);
         observedTree.addOnGlobalFocusChangeListener(followFocus);
-        if (!insideSafeAreaHost()) {
-            final WindowInsets root = target.getRootWindowInsets();
-            if (root != null && hasNonZeroSafeArea(root)) dispatchRootInsetsNow(root);
+        final WindowInsets root = target.getRootWindowInsets();
+        if (root != null && hasNonZeroSafeArea(root)) {
+            if (target.getParent() instanceof NvSystemBars.EdgeToEdgeHostLayout) {
+                ((NvSystemBars.EdgeToEdgeHostLayout) target.getParent()).reapplyRootInsets();
+            } else {
+                dispatchRootInsetsNow(root);
+            }
         }
         requestApplyInsetsHierarchy();
     }
@@ -145,12 +149,19 @@ public final class NvWindowInsetsBridge {
     public void repropagate() {
         if (!attached) return;
         publisher.reset();
-        if (target.getParent() instanceof NvSystemBars.SafeAreaHostLayout) {
-            ((NvSystemBars.SafeAreaHostLayout) target.getParent()).reapplyRootInsets();
+        final WindowInsets root = target.getRootWindowInsets();
+        if (target.getParent() instanceof NvSystemBars.EdgeToEdgeHostLayout) {
+            final boolean nonZero = root != null && hasNonZeroSafeArea(root);
+            final boolean laidOut = target.isLaidOut() && target.getWidth() > 0 && target.getHeight() > 0;
+            if (root != null && (nonZero || laidOut || !hasCachedSafeArea)) {
+                if (!nonZero && laidOut) hasCachedSafeArea = false;
+                ((NvSystemBars.EdgeToEdgeHostLayout) target.getParent()).reapplyRootInsets();
+            } else if (hasCachedSafeArea) {
+                publisher.safeArea(cachedSafeTopDp, cachedSafeRightDp, cachedSafeBottomDp, cachedSafeLeftDp);
+            }
             requestApplyInsetsHierarchy();
             return;
         }
-        final WindowInsets root = target.getRootWindowInsets();
         if (root != null) {
             final boolean nonZero = hasNonZeroSafeArea(root);
             final boolean laidOut = target.isLaidOut() && target.getWidth() > 0 && target.getHeight() > 0;
@@ -165,8 +176,6 @@ public final class NvWindowInsetsBridge {
         }
         requestApplyInsetsHierarchy();
     }
-
-    private boolean insideSafeAreaHost() { return target.getParent() instanceof NvSystemBars.SafeAreaHostLayout; }
 
     private void requestApplyInsetsHierarchy() {
         final View root = target.getRootView();
@@ -329,6 +338,12 @@ public final class NvWindowInsetsBridge {
         int right = insets.getSystemWindowInsetRight();
         int bottom = insets.getSystemWindowInsetBottom();
         int left = insets.getSystemWindowInsetLeft();
+        if (insets.hasStableInsets()) {
+            final int stableBottom = insets.getStableInsetBottom();
+            if (bottom > stableBottom && (bottom - stableBottom) >= Math.round(LEGACY_IME_THRESHOLD_DP * density)) {
+                bottom = stableBottom;
+            }
+        }
         if (Build.VERSION.SDK_INT >= 28) {
             final DisplayCutout cutout = insets.getDisplayCutout();
             if (cutout != null) {

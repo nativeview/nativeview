@@ -1,14 +1,23 @@
 package io.github.nativeview.android
 
 import android.app.Activity
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Insets as AndroidInsets
 import android.graphics.drawable.ColorDrawable
+import android.os.Bundle
 import android.view.View
+import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
+import io.github.nativeview.android.internal.NvKeyboardReveal
 import io.github.nativeview.android.internal.NvSystemBars
+import io.github.nativeview.host.generated.NvAbi
 import io.github.nativeview.host.generated.NvRuntimeAbi
 import io.github.nativeview.host.generated.NvTables
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -18,9 +27,10 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** Unit tests for [NvSystemBars] icon appearance selection and safe-area gutter background sync. */
+/** Unit tests for [NvSystemBars] icon appearance, full-window edge-to-edge host, and IME resize mode. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class NvSystemBarsTest {
@@ -61,7 +71,7 @@ class NvSystemBarsTest {
         val activity = controller.get()
         val backend = FakeSurfaceBackend()
         val surface = NvAndroidViewSurface(activity, 1, backend)
-        val wrapper = NvSystemBars.wrapWithSystemBarInsets(activity, surface)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
 
         @Suppress("DEPRECATION")
         assertEquals(Color.TRANSPARENT, activity.window.statusBarColor)
@@ -155,7 +165,7 @@ class NvSystemBarsTest {
         val activity = controller.get()
         val backend = FakeSurfaceBackend()
         val surface = NvAndroidViewSurface(activity, 1, backend)
-        val wrapper = NvSystemBars.wrapWithSystemBarInsets(activity, surface)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
         activity.setContentView(wrapper)
 
         backend.nextScene = TestScene(frameId = 1L).colorScheme(NvRuntimeAbi.COLOR_SCHEME_LIGHT)
@@ -179,7 +189,7 @@ class NvSystemBarsTest {
         val activity = controller.get()
         val backend = FakeSurfaceBackend()
         val surface = NvAndroidViewSurface(activity, 1, backend)
-        val wrapper = NvSystemBars.wrapWithSystemBarInsets(activity, surface)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
         activity.setContentView(wrapper)
 
         fun rootBgScene(frameId: Long, scheme: Int, r: Int, g: Int, b: Int): TestScene {
@@ -204,13 +214,202 @@ class NvSystemBarsTest {
         val wic = surface.windowInsetsController ?: activity.window.insetsController
         assertEquals(lightMask, wic!!.systemBarsAppearance and lightMask)
 
-        // Detach and reparent into a fresh SafeAreaHostLayout: onAttachedToWindow -> reapplySystemBars
+        // Detach and reparent into a fresh EdgeToEdgeHostLayout: onAttachedToWindow -> reapplySystemBars
         // must repaint the new wrapper with Color.WHITE even though the color value did not change.
         wrapper.removeView(surface)
-        val freshWrapper = NvSystemBars.wrapWithSystemBarInsets(activity, surface)
+        val freshWrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
         activity.setContentView(freshWrapper)
         assertEquals(Color.WHITE, (freshWrapper.background as? ColorDrawable)?.color)
         assertEquals(lightMask, wic.systemBarsAppearance and lightMask)
+
+        surface.destroy()
+    }
+
+    @Test
+    fun edgeToEdgeGivesSurfaceFullWindowAndPublishesLiveSafeAreaInsetsOnApi34() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
+        activity.setContentView(wrapper)
+
+        val d = activity.resources.displayMetrics.density
+        val insets = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, (48f * d).toInt(), 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, (34f * d).toInt()))
+            .build()
+        wrapper.dispatchApplyWindowInsets(insets)
+
+        // Surface draws behind system bars: host container must NOT pad any edge.
+        assertEquals(0, wrapper.paddingLeft)
+        assertEquals(0, wrapper.paddingTop)
+        assertEquals(0, wrapper.paddingRight)
+        assertEquals(0, wrapper.paddingBottom)
+
+        val safeEvent = backend.hostEvents.lastOrNull {
+            it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+        }
+        assertNotNull("edge-to-edge surface must receive SafeAreaInsets", safeEvent)
+        val bb = ByteBuffer.wrap(safeEvent!!.third!!).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(48f, bb.getFloat(0), 0.5f)
+        assertEquals(0f, bb.getFloat(4), 0.5f)
+        assertEquals(34f, bb.getFloat(8), 0.5f)
+        assertEquals(0f, bb.getFloat(12), 0.5f)
+
+        surface.destroy()
+    }
+
+    @Test
+    fun edgeToEdgeResizeModePadsOnlyBottomForImeAndRestoresFullWindowWhenImeCloses() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val pm = shadowOf(activity.packageManager)
+        val info = ActivityInfo().apply {
+            packageName = activity.packageName
+            name = activity.componentName.className
+            metaData = Bundle().apply { putString(NvKeyboardReveal.META_KEYBOARD_MODE, "resize") }
+        }
+        pm.addOrUpdateActivity(info)
+
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
+        activity.setContentView(wrapper)
+
+        val d = activity.resources.displayMetrics.density
+        val closed = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, (44f * d).toInt(), 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, (34f * d).toInt()))
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.NONE)
+            .setVisible(WindowInsets.Type.ime(), false)
+            .build()
+        wrapper.dispatchApplyWindowInsets(closed)
+        assertEquals(0, wrapper.paddingTop)
+        assertEquals(0, wrapper.paddingBottom)
+        val safeClosed = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(44f, safeClosed.getFloat(0), 0.5f)
+        assertEquals(34f, safeClosed.getFloat(8), 0.5f)
+
+        // Open IME: container shrinks bottom edge only, top stays edge-to-edge, bottom safe area clears,
+        // and KeyboardInsets reports OS_ADJUSTS_RESIZE with full IME height.
+        val imePx = (300f * d).toInt()
+        val open = WindowInsets.Builder()
+            .setInsets(WindowInsets.Type.statusBars(), AndroidInsets.of(0, (44f * d).toInt(), 0, 0))
+            .setInsets(WindowInsets.Type.navigationBars(), AndroidInsets.of(0, 0, 0, (34f * d).toInt()))
+            .setInsets(WindowInsets.Type.ime(), AndroidInsets.of(0, 0, 0, imePx))
+            .setVisible(WindowInsets.Type.ime(), true)
+            .build()
+        wrapper.dispatchApplyWindowInsets(open)
+        assertEquals(0, wrapper.paddingTop)
+        assertEquals(imePx, wrapper.paddingBottom)
+        val safeOpen = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(44f, safeOpen.getFloat(0), 0.5f)
+        assertEquals(0f, safeOpen.getFloat(8), 0.5f)
+        val kbOpen = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_KEYBOARD_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(300f, kbOpen.getFloat(0), 0.5f)
+        val kbFlags = kbOpen.getShort(6).toInt() and 0xFFFF
+        assertTrue((kbFlags and NvAbi.KEYBOARD_INSET_FLAG_VISIBLE) != 0)
+        assertTrue((kbFlags and NvAbi.KEYBOARD_INSET_FLAG_OS_ADJUSTS_RESIZE) != 0)
+
+        // Close IME: back to zero padding and full bottom safe area.
+        wrapper.dispatchApplyWindowInsets(closed)
+        assertEquals(0, wrapper.paddingBottom)
+        val safeRestored = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(34f, safeRestored.getFloat(8), 0.5f)
+
+        surface.destroy()
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun api29EdgeToEdgeForwardsSystemBarInsetsAndResizesOnlyWhenImeOpens() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        @Suppress("DEPRECATION")
+        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
+        activity.setContentView(wrapper)
+
+        val d = activity.resources.displayMetrics.density
+        @Suppress("DEPRECATION")
+        val barsOnly = WindowInsets.Builder()
+            .setSystemWindowInsets(AndroidInsets.of(0, (24f * d).toInt(), 0, (48f * d).toInt()))
+            .setStableInsets(AndroidInsets.of(0, (24f * d).toInt(), 0, (48f * d).toInt()))
+            .build()
+        wrapper.dispatchApplyWindowInsets(barsOnly)
+        assertEquals(0, wrapper.paddingTop)
+        assertEquals(0, wrapper.paddingBottom)
+        val safeClosed = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(24f, safeClosed.getFloat(0), 0.5f)
+        assertEquals(48f, safeClosed.getFloat(8), 0.5f)
+
+        val imePx = (320f * d).toInt()
+        @Suppress("DEPRECATION")
+        val withIme = WindowInsets.Builder()
+            .setSystemWindowInsets(AndroidInsets.of(0, (24f * d).toInt(), 0, imePx))
+            .setStableInsets(AndroidInsets.of(0, (24f * d).toInt(), 0, (48f * d).toInt()))
+            .build()
+        wrapper.dispatchApplyWindowInsets(withIme)
+        assertEquals(0, wrapper.paddingTop)
+        assertEquals(imePx, wrapper.paddingBottom)
+        val safeOpen = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(24f, safeOpen.getFloat(0), 0.5f)
+        assertEquals(0f, safeOpen.getFloat(8), 0.5f)
+
+        surface.destroy()
+    }
+
+    @Test
+    @Config(sdk = [29])
+    fun api29OverlayModeKeepsStableBottomSafeAreaWhenImeOpens() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        @Suppress("DEPRECATION")
+        activity.window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        val backend = FakeSurfaceBackend()
+        val surface = NvAndroidViewSurface(activity, 1, backend)
+        val wrapper = NvSystemBars.wrapEdgeToEdge(activity, surface)
+        activity.setContentView(wrapper)
+
+        val d = activity.resources.displayMetrics.density
+        val imePx = (320f * d).toInt()
+        @Suppress("DEPRECATION")
+        val withIme = WindowInsets.Builder()
+            .setSystemWindowInsets(AndroidInsets.of(0, (24f * d).toInt(), 0, imePx))
+            .setStableInsets(AndroidInsets.of(0, (24f * d).toInt(), 0, (48f * d).toInt()))
+            .build()
+        wrapper.dispatchApplyWindowInsets(withIme)
+        assertEquals(0, wrapper.paddingBottom)
+        val safe = ByteBuffer.wrap(
+            backend.hostEvents.last {
+                it.first == NvAbi.SERVICE_WINDOW && it.second == NvAbi.EVENT_WINDOW_SAFE_AREA_INSETS
+            }.third!!
+        ).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(24f, safe.getFloat(0), 0.5f)
+        assertEquals("overlay mode uses stable nav bar height, not IME height", 48f, safe.getFloat(8), 0.5f)
 
         surface.destroy()
     }

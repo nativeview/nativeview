@@ -89,7 +89,7 @@ public final class NvMainActivity extends Activity {
         surfaceView.registerComponent(new io.github.nativeview.modules.particles.NvParticlesAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.lottie.NvLottieAndroidComponent());
         surfaceView.registerComponent(new io.github.nativeview.modules.shader.NvShaderAndroidComponent());
-        setContentView(NvSystemBars.wrapWithSystemBarInsets(this, surfaceView));
+        setContentView(NvSystemBars.wrapEdgeToEdge(this, surfaceView));
 
         final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnv_app.so";
         final int status = pair != null ? surfaceView.pair(what, pair[1]) : surfaceView.attachApp(what, false);
@@ -197,6 +197,7 @@ public final class NvMainActivity extends Activity {
         tv.setTextIsSelectable(true);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
+        tv.setFitsSystemWindows(true);
         final float d = getResources().getDisplayMetrics().density;
         final int pad = Math.round(20f * (d > 0f ? d : 1f));
         tv.setPadding(pad, pad, pad, pad);
@@ -209,6 +210,7 @@ public final class NvMainActivity extends Activity {
         final Window window = getWindow();
         if (window == null) return;
         NvKeyboardReveal.applyFromActivity(this);
+        NvSystemBars.configureTransparentBars(this);
         if (Build.VERSION.SDK_INT >= 30) {
             final WindowManager.LayoutParams attrs = window.getAttributes();
             attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;

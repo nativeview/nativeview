@@ -45,7 +45,7 @@ class NvKeyboardRevealTest {
         // Above viewport: field [-40, 10], visible [0, 492] -> -40.
         assertEquals(-40f, NvKeyboardReveal.revealDelta(-40f, 10f, 0f, 492f), 1e-4f)
 
-        // API 30+ edge-to-edge without SafeAreaHostLayout must NOT report osAdjustsResize=true.
+        // API 30+ edge-to-edge without an ImeResizeHost must NOT report osAdjustsResize=true.
         val ctx = org.robolectric.RuntimeEnvironment.getApplication()
         val standalone = android.view.View(ctx)
         org.junit.Assert.assertFalse(NvWindowInsetsBridge.detectEffectiveOsAdjustsResize(standalone))
