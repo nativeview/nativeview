@@ -254,7 +254,7 @@ define_split_fn!(
 
 #[test]
 fn define_split_fn_resolves_directly_on_native() {
-    let mut fut = Box::pin(test_split_fn_add(19, 23));
+    let mut fut = std::pin::pin!(test_split_fn_add(19, 23));
     let waker = std::task::Waker::noop();
     let mut cx = std::task::Context::from_waker(waker);
     let std::task::Poll::Ready(res) = fut.as_mut().poll(&mut cx) else {

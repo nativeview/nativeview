@@ -247,6 +247,18 @@ void test_a_page_is_where_it_was_after_it_was_hidden() {
   }
 }
 
+/// A list that people see and that has nothing in it any more. It is empty, not hidden.
+void test_an_empty_list_has_nothing_to_scroll() {
+  Screen screen;
+  screen.sync(0.0f);
+  NSScrollView *list = (NSScrollView *)screen.view(kList);
+  CHECK(list.documentView.frame.size.height == 940.0, "there is something in it");
+  screen.f.rects[kList].width = screen.f.rects[kList].height = 0.0f;
+  screen.f.rects[kNear] = screen.f.rects[kFar] = screen.f.rects[kList];
+  screen.sync(0.0f);
+  CHECK(!list.hidden && list.documentView.frame.size.height == 0.0, "and now there is not");
+}
+
 }  // namespace
 
 int main() {
@@ -256,6 +268,7 @@ int main() {
     test_a_list_stays_while_people_type_in_it();
     test_what_a_hidden_view_becomes_is_not_missed();
     test_a_page_is_where_it_was_after_it_was_hidden();
+    test_an_empty_list_has_nothing_to_scroll();
   }
   return finish_checks("nv_apple_scroll_cull_test");
 }

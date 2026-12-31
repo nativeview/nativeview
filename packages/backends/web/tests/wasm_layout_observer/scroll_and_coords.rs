@@ -3,13 +3,18 @@ use nativeview_abi::{InteractionEvent, ScrollEvent};
 use nativeview_tables::tables::{Interaction, Transform};
 
 fn drain_scroll_ys(backend: &mut WebBackend, scroller: NodeId) -> Vec<f32> {
+    drain_scrolls(backend, scroller).into_iter().map(|(y, _)| y).collect()
+}
+
+/// Every offset that was told, and whether the container still waits for content.
+fn drain_scrolls(backend: &mut WebBackend, scroller: NodeId) -> Vec<(f32, bool)> {
     let mut batch = EventBatchBuf::new();
     backend.drain_events(&mut batch);
     batch
         .as_validated()
         .iter()
         .filter(|e| e.node() == scroller && e.scroll_event() == Some(ScrollEvent::Scroll))
-        .map(|e| e.y())
+        .map(|e| (e.y(), e.flags().contains(nativeview_abi::EventFlags::SCROLL_HELD)))
         .collect()
 }
 
@@ -123,9 +128,9 @@ async fn held_scroll_request_emits_attained_offset_on_content_growth() {
         (sc, body)
     };
     backend.commit(&store, &changes).expect("mount clamped held scroll");
-    let initial = drain_scroll_ys(&mut backend, scroller);
+    let initial = drain_scrolls(&mut backend, scroller);
     assert_eq!(initial.len(), 1, "initial clamped held request must emit once: {initial:?}");
-    assert!((initial[0] - 60.0).abs() <= 1.5, "clamped initial scroll should be ~60, got {initial:?}");
+    assert!((initial[0].0 - 60.0).abs() <= 1.5 && initial[0].1, "clamped initial scroll should wait at ~60, got {initial:?}");
 
     // Grow content from 160px -> 400px: held request advances from 60 -> 180 and delivers y=180
     // while suppressing the browser's async DOM scroll echo.
@@ -135,13 +140,48 @@ async fn held_scroll_request_emits_attained_offset_on_content_growth() {
         tx.commit_into(&mut changes);
     }
     backend.commit(&store, &changes).expect("grow content for held scroll");
-    let grown = drain_scroll_ys(&mut backend, scroller);
+    let grown = drain_scrolls(&mut backend, scroller);
     assert!(
-        grown.iter().any(|&y| (y - 180.0).abs() <= 1.5),
+        grown.iter().any(|&(y, is_held)| (y - 180.0).abs() <= 1.5 && !is_held),
         "held scroll progress after content growth must emit attained y=180, got {grown:?}"
     );
     wait_frames(3).await;
     assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "held progress echo must stay suppressed");
+    drop(backend);
+    container.remove();
+}
+
+/// The app does not want to go there any more, so the content that comes later scrolls nothing.
+#[wasm_bindgen_test]
+async fn a_held_scroll_request_that_is_let_go_stays_where_it_is() {
+    let container = make_mount_container("nv-wasm-lo-held-let-go");
+    let (mut store, mut changes) = (NodeStore::new(), ChangeSet::default());
+    let mut backend = WebBackend::mount_into(container.clone());
+    let mut tx = store.tx();
+    let (scroller, content) = (tx.create(), tx.create());
+    tx.set_children(NodeId::ROOT, &[scroller]);
+    tx.set_children(scroller, &[content]);
+    tx.edit::<Layout>(scroller).width(Length::points(200.0)).height(Length::points(100.0));
+    tx.edit::<Scroll>(scroller)
+        .axes(ScrollAxes::Vertical)
+        .listeners(EventSet::one(ScrollEvent::Scroll))
+        .requested_scroll_y(Some(180.0))
+        .requested_scroll_seq(1)
+        .requested_scroll_held_seq(1);
+    tx.edit::<Layout>(content).width(Length::points(180.0)).height(Length::points(160.0)).flex_shrink(0.0);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("mount held");
+    let _ = drain_scroll_ys(&mut backend, scroller);
+    let mut tx = store.tx();
+    tx.edit::<Scroll>(scroller).requested_scroll_held_seq(0);
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("let go");
+    let mut tx = store.tx();
+    tx.edit::<Layout>(content).height(Length::points(400.0));
+    tx.commit_into(&mut changes);
+    backend.commit(&store, &changes).expect("grow");
+    wait_frames(3).await;
+    assert!(drain_scroll_ys(&mut backend, scroller).is_empty(), "nothing scrolls");
     drop(backend);
     container.remove();
 }

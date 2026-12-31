@@ -257,7 +257,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             if rem_x.abs() <= 1e-4 && rem_y.abs() <= 1e-4 {
                 break;
             }
-            let allow_axes = if store.is_live(id) {
+            let allow_axes = if store.is_live(id) && !self.is_hidden(store, id) {
                 self.scroll_axes_allow(store, id)
             } else {
                 (false, false)

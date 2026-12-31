@@ -29,6 +29,8 @@ pub(crate) struct EventSinks {
     pub(crate) on_event: Rc<RefCell<Option<RenderCallback>>>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) native_sweeps: Rc<RefCell<crate::native_events::NativeEventSweeps>>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) held_scrolls: Rc<RefCell<Vec<crate::wasm::held_scroll::HeldScroll>>>,
 }
 
 impl EventSinks {

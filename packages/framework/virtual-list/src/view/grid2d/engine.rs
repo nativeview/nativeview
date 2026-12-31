@@ -484,7 +484,8 @@ impl Grid2DEngine {
             if (untrack(|| signals.scroll_y.get()) - sy).abs() > 1e-6 {
                 signals.scroll_y.set(sy);
             }
-            if signals.persisted_scroll.peek() != (sx, sy) {
+            // A grid without a cell is nowhere, and where it was is still right when its cells are there.
+            if rc > 0 && cc > 0 && signals.persisted_scroll.peek() != (sx, sy) {
                 signals.persisted_scroll.set((sx, sy));
             }
             if (untrack(|| signals.total_width.get()) - tw).abs() > 1e-6 {

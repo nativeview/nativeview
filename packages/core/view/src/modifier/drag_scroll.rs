@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use nativeview_abi::ScrollEvent;
+use nativeview_abi::{EventFlags, ScrollEvent};
 use nativeview_reactive::{
     Signal, Trigger, create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope,
     on_cleanup, try_use_context, untrack,
@@ -26,7 +26,8 @@ use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
 
 use super::aria::{bind_opt_prop, bind_opt_text, bind_prop};
-use super::{ScrollMemory, ScrollPosition};
+use super::ScrollMemory;
+use super::scroll_memory::Seek;
 
 /// Typed drag-and-drop configuration modifier writing directly to [`DragDrop`].
 #[derive(Default)]
@@ -396,33 +397,45 @@ impl Modifier for ScrollProps {
     }
 }
 
+/// What an enclosing [`ScrollMemory`] asked a container for.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Asked {
+    #[default]
+    Nothing,
+    /// To go to the persisted offset. That can be the start; showing a hidden view that never moved is no such request.
+    Place,
+    /// To stay where it is, although its content may still grow.
+    Stay,
+}
+
 /// Persists the offset of scroll container `node` and brings it back: after the view was rebuilt,
 /// after it was hidden, and when an enclosing [`ScrollMemory`] returns to an earlier one.
 fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
     let scope = current_scope_id();
     let saved_offset = Signal::new((0.0f32, 0.0f32));
     let returned = Trigger::new_in_scope(scope);
-    // A return to the start is a request too; showing a hidden view that never moved is not.
-    let to_start = Rc::new(Cell::new(false));
+    let asked = Rc::new(Cell::new(Asked::Nothing));
 
     let memory = saved_offset
         .persistent_key()
         .and_then(|key| Some((key, try_use_context::<ScrollMemory>()?)));
-    if let Some((container, memory)) = &memory {
-        let container = *container;
-        let (x, y) = saved_offset.peek();
-        let to_start = Rc::clone(&to_start);
-        let seek = Rc::new(move |x: f32, y: f32| {
-            to_start.set(true);
-            saved_offset.set((x, y));
+    let memory = memory.map(|(container, memory)| {
+        let asked = Rc::clone(&asked);
+        let seek: Seek = Rc::new(move |place| {
+            asked.set(if place.is_some() { Asked::Place } else { Asked::Stay });
+            if let Some(place) = place {
+                saved_offset.set(place);
+            }
             returned.notify();
         });
-        if let Some(awaited) = memory.enter(ScrollPosition { container, x, y }, seek) {
-            saved_offset.set((awaited.x, awaited.y));
+        let (id, awaited) = memory.enter(container, Some(saved_offset.peek()), seek);
+        if let Some(awaited) = awaited {
+            saved_offset.set(awaited);
         }
-        let memory = memory.clone();
-        on_cleanup(move || memory.leave(container));
-    }
+        let gone = memory.clone();
+        on_cleanup(move || gone.leave(id));
+        (id, memory)
+    });
 
     let (x, y) = saved_offset.peek();
     if is_scrolled(x, y) {
@@ -444,12 +457,18 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
             return;
         }
         let (x, y) = saved_offset.peek();
-        if !to_start.replace(false) && !is_scrolled(x, y) {
+        let asked = asked.take();
+        if asked == Asked::Nothing && !is_scrolled(x, y) {
             return;
         }
         untrack(|| {
             let _ = with_mount_cx(payload, |cx| {
-                if cx.tx.store().is_live(node) {
+                if !cx.tx.store().is_live(node) {
+                    return;
+                }
+                if asked == Asked::Stay {
+                    cx.tx.edit::<Scroll>(node).requested_scroll_held_seq(0);
+                } else {
                     request_offset(&mut cx.tx, node, x, y);
                 }
             });
@@ -460,17 +479,15 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
         listener: Rc::new(move |ev_cx| {
             let ev = ev_cx.event();
             let (x, y) = (ev.x(), ev.y());
-            if x.is_finite() && y.is_finite() {
+            // As long as its content is too small, it is not where people left it.
+            let is_held = ev.flags().contains(EventFlags::SCROLL_HELD);
+            if x.is_finite() && y.is_finite() && !is_held {
                 let next = (x.max(0.0), y.max(0.0));
                 if saved_offset.peek() != next {
                     saved_offset.set(next);
                 }
-                if let Some((container, memory)) = &memory {
-                    memory.moved(ScrollPosition {
-                        container: *container,
-                        x: next.0,
-                        y: next.1,
-                    });
+                if let Some((id, memory)) = &memory {
+                    memory.moved(*id, next);
                 }
             }
         }),

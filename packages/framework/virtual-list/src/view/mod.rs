@@ -20,6 +20,7 @@ pub(crate) mod multi_column;
 pub mod recycled;
 pub mod rendering;
 pub(crate) mod rows;
+mod scroll_place;
 pub mod sliver;
 pub(crate) mod hold;
 pub(crate) mod measure;

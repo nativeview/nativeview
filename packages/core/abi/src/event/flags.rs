@@ -79,6 +79,10 @@ nativeview_abi_macros::abi_consts! {
     /// not be stolen by page-wide shortcuts unless explicitly opted in (bit 24).
     #[nativeview_abi(hex)]
     pub const IN_INTERACTIVE_CONTROL: Self = Self(1 << 24);
+    /// On a `ScrollEvent::Scroll`: nobody scrolled. The container is as near to a requested offset as its content allows,
+    /// and goes on when that grows (`Scroll::requested_scroll_held_seq`, bit 25).
+    #[nativeview_abi(hex)]
+    pub const SCROLL_HELD: Self = Self(1 << 25);
 }
 
 const _: () = {
@@ -97,7 +101,8 @@ const _: () = {
         | EventFlags::RAW_POINTER.0
         | EventFlags::POINTER_EXT.0
         | EventFlags::SCRUB.0
-        | EventFlags::IN_INTERACTIVE_CONTROL.0;
+        | EventFlags::IN_INTERACTIVE_CONTROL.0
+        | EventFlags::SCROLL_HELD.0;
     assert!(
         (existing & added) == 0,
         "FOCUS_VISIBLE / IN_TEXT_INPUT / TARGET_LOCAL_NORM must not overlap existing EventFlags bits"

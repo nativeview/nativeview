@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use nativeview_abi::table::effect;
-use nativeview_abi::{LayoutEvent, LayoutEventInput, ScrollEvent, ScrollEventInput, TimestampUs};
+use nativeview_abi::{LayoutEvent, LayoutEventInput, ScrollEvent};
 use nativeview_engine::{BackendApplyStats, BackendError, LayoutRect, StoreBackend, Viewport};
 use nativeview_layout::{CommitHooks, CommitOutcome, NoCommitHooks, StoreLayoutEngine};
 use nativeview_store::{ChangeSet, EventBatchBuf, NodeId, NodeStore, SurfaceId};
@@ -125,25 +125,12 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
                         resized_scrollers.push(id);
                     }
                 });
-            for &id in &resized_scrollers {
-                let (sx, sy) = self.scene.scroll_offset(id);
-                let (cw, ch) = self.scene.scroll_content_size(store, id).unwrap_or((0.0, 0.0));
-                self.pending_events.push_scroll(ScrollEventInput {
-                    surface: self.surface_id,
-                    node: id,
-                    timestamp: TimestampUs::ZERO,
-                    x: sx,
-                    y: sy,
-                    content_width: cw,
-                    content_height: ch,
-                });
-            }
-            self.scene.push_newly_subscribed_scroll_events(
+            self.scene.push_commit_scroll_events(
                 store,
                 changes,
                 &resized_scrollers,
                 self.surface_id,
-                TimestampUs::ZERO,
+                self.event_time,
                 &mut self.pending_events,
             );
             resized_scrollers.clear();
@@ -151,7 +138,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             self.scene.push_commit_visibility_events(
                 store,
                 self.surface_id,
-                TimestampUs::ZERO,
+                self.event_time,
                 &mut self.pending_events,
             );
         }
@@ -238,7 +225,7 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
                         out.push_layout(LayoutEventInput {
                             surface: self.surface_id,
                             node: id,
-                            timestamp: TimestampUs::ZERO,
+                            timestamp: self.event_time,
                             x: r.x,
                             y: r.y,
                             width: r.width,
@@ -249,7 +236,7 @@ impl<L: StoreLayoutEngine> StoreBackend for HeadlessBackend<L> {
                         out.push_resize(
                             self.surface_id,
                             id,
-                            TimestampUs::ZERO,
+                            self.event_time,
                             r.width.max(0.0),
                             r.height.max(0.0),
                         );

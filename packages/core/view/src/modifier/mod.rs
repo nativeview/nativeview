@@ -22,7 +22,7 @@ use crate::prop::{IntoProp, Prop};
 
 pub use aria::{AriaProps, merge_aria_ids};
 pub use drag_scroll::{DragProps, ScrollProps};
-pub use scroll_memory::{ScrollMemory, ScrollPosition};
+pub use scroll_memory::{ScrollMemory, ScrollPlace, ScrollPosition};
 pub use visibility::{OnVisibleModifier, on_visible, on_visible_with};
 
 /// Attaches word tables, reactive bindings, listeners, or side-table metadata onto a mounted

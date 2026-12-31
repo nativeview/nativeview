@@ -217,6 +217,12 @@ impl SliverCoordinator {
         self.slivers.is_empty()
     }
 
+    /// Whether one of its lists has no item, for example because its items still load.
+    pub fn has_empty_list(&self) -> bool {
+        let is_list = |kind: &SliverKind| !matches!(kind, SliverKind::Box { .. } | SliverKind::StickyHeader { .. });
+        self.slivers.iter().any(|sliver| is_list(&sliver.kind) && sliver.kind.item_len() == 0)
+    }
+
     /// Appends a sliver with identity `key` and returns its index.
     pub fn push_sliver(&mut self, key: ItemKey, kind: SliverKind) -> usize {
         let idx = self.slivers.len();

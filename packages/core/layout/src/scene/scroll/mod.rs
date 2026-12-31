@@ -87,6 +87,8 @@ pub struct ScrollOffsets {
     pub(crate) step_snapped_scratch: Vec<NodeId>,
     /// Requests the content is still too small for (`Scroll::requested_scroll_held_seq`).
     pub(super) held: Vec<HeldRequest>,
+    /// Containers that a commit moved without being asked to. Whoever listens to them has not heard of it yet.
+    pub(crate) untold: Vec<NodeId>,
     /// Set whenever an offset moves; consumed by the next overlay reconcile, so anchored
     /// top-layer geometry follows scrolling exactly once per frame.
     moved: bool,
@@ -161,6 +163,11 @@ impl ScrollOffsets {
         if self.offsets.insert(id, (x, y)) != Some((x, y)) {
             self.moved = true;
         }
+    }
+
+    /// Whether `id` still waits for the content that it needs to reach a requested offset.
+    pub(crate) fn is_held(&self, id: NodeId) -> bool {
+        self.held.iter().any(|h| h.node == id)
     }
 
     /// Removes `id` from any pending undrained snap settlement queue.

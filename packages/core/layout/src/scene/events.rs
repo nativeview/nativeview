@@ -376,15 +376,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 }
             }
         });
-        for &id in &resized_scrollers {
-            let (sx, sy) = self.scroll_offset(id);
-            let (cw, ch) = self.scroll_content_size(store, id).unwrap_or((0.0, 0.0));
-            out.push_scroll(ScrollEventInput { surface, node: id, timestamp, x: sx, y: sy, content_width: cw, content_height: ch });
-        }
-        let seeded = self.push_newly_subscribed_scroll_events(store, changes, &resized_scrollers, surface, timestamp, out);
+        let scrolled = self.push_commit_scroll_events(store, changes, &resized_scrollers, surface, timestamp, out);
         resized_scrollers.clear();
         self.resized_scrollers_scratch = resized_scrollers;
-        emitted + seeded + self.push_commit_visibility_events_with_overrides(store, surface, timestamp, ov, out)
+        emitted + scrolled + self.push_commit_visibility_events_with_overrides(store, surface, timestamp, ov, out)
     }
 
     /// Appends `LayoutEvent::{Layout, Resize, Visibility}` events without external compositor overrides.
@@ -398,46 +393,58 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         )
     }
 
-    /// Emits one initial `ScrollEvent::Scroll` snapshot for live nodes newly subscribed in
-    /// `changes`, O(1) epoch-deduped against `already_emitted` (never echoes programmatic
-    /// `requested_scroll_seq` seeks as user scroll events).
-    pub fn push_newly_subscribed_scroll_events(
-        &mut self, store: &NodeStore, changes: &ChangeSet, already_emitted: &[NodeId],
+    /// Emits the offset of every container in `resized`, of those that a commit moved without being asked to, because
+    /// their content got shorter or grew above what people see, and of those newly subscribed in `changes`. Each once,
+    /// and never as an echo of a `requested_scroll_seq`. Returns the number of events.
+    pub fn push_commit_scroll_events(
+        &mut self, store: &NodeStore, changes: &ChangeSet, resized: &[NodeId],
         surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf,
     ) -> usize {
         use nativeview_store::NvTable;
         use nativeview_tables::tables::Scroll;
         self.layout_emit_epoch = self.layout_emit_epoch.wrapping_add(1);
         if self.layout_emit_epoch == 0 { self.layout_emit_marks.fill(0); self.layout_emit_epoch = 1; }
-        let epoch = self.layout_emit_epoch;
-        let mark_gen = |gens: &mut Vec<u32>, marks: &mut Vec<u32>, id: NodeId| {
-            let idx = id.index();
-            if gens.len() <= idx { gens.resize(idx + 1, 0); }
-            gens[idx] = u32::from(id.generation()) + 1;
-            if marks.len() <= idx { marks.resize(idx + 1, 0); }
-            marks[idx] = epoch;
+        let listens = |id: NodeId| {
+            let scroll = store.is_live(id).then(|| store.try_row::<Scroll>(id)).flatten();
+            scroll.is_some_and(|sc| sc.listeners().contains(nativeview_abi::ScrollEvent::Scroll))
         };
-        for &id in &changes.removed { if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; } }
-        for &id in already_emitted { mark_gen(&mut self.scroll_seeded_gen, &mut self.layout_emit_marks, id); }
+        let table = changes.table(Scroll::slot());
+        for &id in changes.removed.iter().chain(table.iter().flat_map(|tc| &tc.detached)) {
+            if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; }
+        }
         let mut emitted = 0usize;
-        let Some(tc) = changes.table(Scroll::slot()) else { return 0; };
-        for &id in &tc.detached { if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; } }
-        for &id in &tc.nodes {
-            if !store.is_live(id) { continue; }
-            let idx = id.index();
-            if !store.try_row::<Scroll>(id).is_some_and(|sc| sc.listeners().contains(nativeview_abi::ScrollEvent::Scroll)) {
-                if let Some(s) = self.scroll_seeded_gen.get_mut(idx) { *s = 0; }
-                continue;
+        let mut untold = std::mem::take(&mut self.scroll.untold);
+        for &id in resized.iter().chain(&untold).filter(|id| listens(**id)) {
+            emitted += self.push_scroll_offset(store, id, surface, timestamp, out);
+        }
+        untold.clear();
+        self.scroll.untold = untold;
+        for &id in table.iter().flat_map(|tc| &tc.nodes) {
+            let seeded = self.scroll_seeded_gen.get(id.index()).copied().unwrap_or(0);
+            if !listens(id) {
+                if let Some(s) = self.scroll_seeded_gen.get_mut(id.index()) { *s = 0; }
+            } else if seeded != u32::from(id.generation()) + 1 {
+                emitted += self.push_scroll_offset(store, id, surface, timestamp, out);
             }
-            if self.scroll_seeded_gen.get(idx).copied().unwrap_or(0) == u32::from(id.generation()) + 1
-                || self.layout_emit_marks.get(idx).copied().unwrap_or(0) == epoch
-            { continue; }
-            mark_gen(&mut self.scroll_seeded_gen, &mut self.layout_emit_marks, id);
-            let ((sx, sy), (cw, ch)) = (self.scroll_offset(id), self.scroll_content_size(store, id).unwrap_or((0.0, 0.0)));
-            out.push_scroll(ScrollEventInput { surface, node: id, timestamp, x: sx, y: sy, content_width: cw, content_height: ch });
-            emitted += 1;
         }
         emitted
+    }
+
+    /// Emits where `node` is, unless this pass did already. Returns the number of events.
+    fn push_scroll_offset(
+        &mut self, store: &NodeStore, node: NodeId, surface: SurfaceId, timestamp: TimestampUs, out: &mut EventBatchBuf,
+    ) -> usize {
+        let len = node.index() + 1;
+        if self.scroll_seeded_gen.len() < len { self.scroll_seeded_gen.resize(len, 0); }
+        if self.layout_emit_marks.len() < len { self.layout_emit_marks.resize(len, 0); }
+        self.scroll_seeded_gen[len - 1] = u32::from(node.generation()) + 1;
+        let epoch = self.layout_emit_epoch;
+        if std::mem::replace(&mut self.layout_emit_marks[len - 1], epoch) == epoch { return 0; }
+        let ((x, y), size) = (self.scroll_offset(node), self.scroll_content_size(store, node));
+        let (content_width, content_height) = size.unwrap_or((0.0, 0.0));
+        let input = ScrollEventInput { surface, node, timestamp, x, y, content_width, content_height };
+        out.push_scroll_held(input, self.scroll.is_held(node));
+        1
     }
 }
 

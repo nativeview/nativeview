@@ -2,8 +2,9 @@
 //! exact `Scroll::requested_scroll_seq` transitions, Layer-1 scroll anchor compensation, and
 //! stale-snap suppression.
 
+use nativeview_engine::semantics::SemanticStyleOracle;
 use nativeview_store::{ChangeSet, NodeId, NodeStore, NvTable};
-use nativeview_tables::tables::{Display, Scroll};
+use nativeview_tables::tables::Scroll;
 
 use crate::StoreLayoutEngine;
 
@@ -71,6 +72,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             self.scroll.step_visual_scratch = drop_ids;
         }
         self.scroll.held.retain(|h| store.is_live(h.node));
+        self.scroll.untold.retain(|&id| store.is_live(id));
         self.scroll_physics.prune_missing(store);
         self.scroll
             .step_snapped_scratch
@@ -134,6 +136,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             );
             if entry.changed {
                 self.scroll.changed_scratch.push(entry.id);
+                if !entry.explicit_seek && !self.scroll.untold.contains(&entry.id) {
+                    self.scroll.untold.push(entry.id);
+                }
             }
         }
         self.scroll.reconcile_scratch = updates;
@@ -187,11 +192,9 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let seq = scroll.as_ref().map_or(0, |s| s.requested_scroll_seq());
         let prev_seq = self.scroll.last_requested_seq(id);
         // Content that a held request waits for may have grown: ask again.
-        let follows = self
-            .scroll
-            .held
-            .iter()
-            .any(|h| h.node == id && h.seq == seq && h.reached == (prev_x, prev_y));
+        let is_to_hold = scroll.as_ref().is_some_and(|s| s.requested_scroll_held_seq() == seq);
+        let follows = is_to_hold
+            && self.scroll.held.iter().any(|h| h.node == id && h.seq == seq && h.reached == (prev_x, prev_y));
         let explicit_seek = seq != 0 && (seq != prev_seq || follows);
         let mut anchor_dx = 0.0f32;
         let mut anchor_dy = 0.0f32;
@@ -231,7 +234,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let nx = sx.clamp(lo_x, hi_x);
         let ny = sy.clamp(0.0, max_y);
         let held = explicit_seek
-            && scroll.as_ref().is_some_and(|s| s.requested_scroll_held_seq() == seq)
+            && is_to_hold
             && ((allow_x && (nx - sx).abs() > 0.5) || (allow_y && (ny - sy).abs() > 0.5));
         let (ox, oy) = self.scroll_physics.overscroll(id);
         let had_overscroll = ox.abs() > 1e-4 || oy.abs() > 1e-4;
@@ -257,10 +260,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Whether `id` has no place on the screen because it, or something around it, has `display: none`.
     pub fn is_hidden(&self, store: &NodeStore, id: NodeId) -> bool {
         // What is hidden has no size, so most calls end here.
-        if self.layout.layout_of(id).is_none_or(|rect| rect.width > 0.0 || rect.height > 0.0) {
-            return false;
-        }
-        let cascade = self.style_cascade();
-        std::iter::successors(Some(id), |id| store.parent(*id)).any(|id| cascade.display(store, id) == Display::None)
+        self.layout.layout_of(id).is_none_or(|rect| rect.width <= 0.0 && rect.height <= 0.0)
+            && self.style_cascade().is_subtree_display_none(store, id)
     }
 }

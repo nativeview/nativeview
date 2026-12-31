@@ -8,14 +8,16 @@ mod layout_ext;
 use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
+use nativeview_view::ScrollMemory;
 
-use crate::anchor::{InitialAnchor, ReconcileTrigger, RevealPhase, UserScrollState};
+use crate::anchor::{AnchorSnapshot, InitialAnchor, ReconcileTrigger, RevealPhase, UserScrollState};
 use crate::estimator::ItemKey;
 use crate::layout::{NavDirection, ScrollAlign, VirtualLayout};
 use crate::px::Px16Sum;
 use crate::recycle::AssignedSlot;
 use crate::size_model::ItemLoadState;
 use crate::view::hold::PlacedSpan;
+use crate::view::scroll_place::ListPlace;
 use crate::view::config::VirtualListControllerConfig;
 use crate::view::engine::ops::ControllerEngine;
 use crate::view::engine::types::{
@@ -97,24 +99,13 @@ impl VirtualListController {
         };
         let axis = config.axis;
         let ctrl = Self { engine: StoredValue::new(engine_val), signals };
-        nativeview_view::ScrollMemory::bind(
-            persisted_anchor.persistent_key(),
-            restored.is_some(),
-            move || {
-                let (offset, room) = (ctrl.scroll_offset().get(), f64::from(ctrl.viewport_main().get()));
-                let is_there = room > 0.0 && ctrl.item_count().get() > 0;
-                let max = (ctrl.total_extent().get() - room).max(0.0);
-                (is_there && ctrl.reveal_phase().get() == RevealPhase::Revealed).then_some(match axis {
-                    crate::layout::Axis::Vertical => ((0.0, offset), (0.0, max)),
-                    crate::layout::Axis::Horizontal => ((offset, 0.0), (max, 0.0)),
-                })
-            },
-            move |x, y| match axis {
-                crate::layout::Axis::Vertical => ctrl.scroll_to_offset(y),
-                crate::layout::Axis::Horizontal => ctrl.scroll_to_offset(x),
-            },
-        );
+        ScrollMemory::bind(persisted_anchor.persistent_key(), None, ListPlace { list: ctrl, axis, seen: restored });
         ctrl
+    }
+
+    /// Whether the item that `seen` names is in the list.
+    pub(crate) fn has_item(self, seen: AnchorSnapshot) -> bool {
+        self.engine.try_with(|eng| eng.resolve_key(seen.key, seen.last_index, 0)).is_ok_and(|item| item.is_some())
     }
 
     /// Currently mounted visible item index range (including overscan).

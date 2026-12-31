@@ -3,7 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, Signal, StoredValue, untrack};
-use nativeview_view::{AnyView, IntoAnyView, Node, PostDispatchHookId};
+use nativeview_view::{AnyView, IntoAnyView, Node, PostDispatchHookId, ScrollMemory};
 
 use crate::anchor::UserScrollState;
 use crate::estimator::{ItemKey, ItemType};
@@ -18,6 +18,7 @@ use crate::sticky::StickyMode;
 use crate::view::hold::PlacedSpan;
 use crate::view::engine::types::{ScrollCommand, sanitize_nonneg_f64};
 use crate::view::rendering::{RowContent, ScrollEdge};
+use crate::view::scroll_place::SliverPlace;
 use crate::view::sliver::descriptors::{Sliver, SliverRenderSpec};
 use crate::view::sliver::engine::{
     BoxSliverSignals, SliverEngine, SliverItemKey, SliverItemSignals, SliverSignals,
@@ -123,13 +124,15 @@ impl SliverController {
         };
         let axis = config.axis;
         let ctrl = Self { engine: StoredValue::new(eng), signals };
-        nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), false, move || {
-            let (off, total, room) = (ctrl.scroll_offset().get(), ctrl.total_extent().get(), f64::from(ctrl.viewport_main().get()));
-            let max = (total - room).max(0.0);
-            (room > 0.0 && total > 0.0)
-                .then_some(if axis == Axis::Horizontal { ((off, 0.0), (max, 0.0)) } else { ((0.0, off), (0.0, max)) })
-        }, move |x, y| ctrl.scroll_to_offset(if axis == Axis::Horizontal { x } else { y }));
+        let kept = (restored.is_finite() && restored > 0.0)
+            .then_some(if axis == Axis::Horizontal { (restored, 0.0) } else { (0.0, restored) });
+        ScrollMemory::bind(persisted_scroll.persistent_key(), kept, SliverPlace { list: ctrl, axis });
         ctrl
+    }
+
+    /// Whether one of its lists has no item, for example because its items still load.
+    pub(crate) fn has_empty_list(self) -> bool {
+        self.engine.try_with(|eng| eng.coordinator.has_empty_list()).unwrap_or(false)
     }
 
     /// Shorthand creating a controller along `axis` with default settings.
@@ -290,7 +293,7 @@ impl SliverController {
 
     /// Returns the active [`UserScrollState`].
     pub fn user_scroll_state(self) -> UserScrollState {
-        self.engine.with(|eng| eng.user_state)
+        self.engine.try_with(|eng| eng.user_state).unwrap_or(UserScrollState::Idle)
     }
 
     pub(crate) fn config(self) -> SliverControllerConfig {

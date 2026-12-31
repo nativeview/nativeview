@@ -14,7 +14,7 @@ use nativeview_tables::tables::{
     ScrollAxes, Visual, register_core_tables,
 };
 
-fn make_single_scroller(
+pub(super) fn make_single_scroller(
     axes: ScrollAxes,
     vp_w: f32,
     vp_h: f32,
@@ -745,7 +745,7 @@ mod scrollbar_thumbs {
 }
 
 /// Requests `y` for `sc` as its next request, held or not.
-fn request(store: &mut NodeStore, sc: NodeId, seq: u32, y: f32, held: bool) -> ChangeSet {
+pub(super) fn request(store: &mut NodeStore, sc: NodeId, seq: u32, y: f32, held: bool) -> ChangeSet {
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
     tx.edit::<Scroll>(sc)
@@ -756,7 +756,7 @@ fn request(store: &mut NodeStore, sc: NodeId, seq: u32, y: f32, held: bool) -> C
     changes
 }
 
-fn resize_content(store: &mut NodeStore, sc: NodeId, height: f32) -> ChangeSet {
+pub(super) fn resize_content(store: &mut NodeStore, sc: NodeId, height: f32) -> ChangeSet {
     let mut changes = ChangeSet::default();
     let child = store.children(sc)[0];
     let mut tx = store.tx();
@@ -782,6 +782,28 @@ fn a_held_request_follows_growing_content_until_it_is_reached() {
     let changes = resize_content(&mut store, sc, 2000.0);
     scene.commit_frame(&store, &changes);
     assert_eq!(scene.scroll_offset(sc).1, 200.0);
+}
+
+/// The app does not want to go there any more. The container stays, also if its content comes with the same frame.
+#[test]
+fn a_held_request_that_is_let_go_stays_where_it_is() {
+    for is_same_frame in [false, true] {
+        let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 300.0);
+        let changes = request(&mut store, sc, 1, 700.0, true);
+        scene.commit_frame(&store, &changes);
+        let mut changes = ChangeSet::default();
+        let child = store.children(sc)[0];
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(sc).requested_scroll_held_seq(0);
+        if is_same_frame {
+            tx.edit::<Layout>(child).height(Length::points(2000.0));
+        }
+        tx.commit_into(&mut changes);
+        scene.commit_frame(&store, &changes);
+        let changes = resize_content(&mut store, sc, 2000.0);
+        scene.commit_frame(&store, &changes);
+        assert_eq!(scene.scroll_offset(sc).1, 100.0, "{is_same_frame}");
+    }
 }
 
 #[test]

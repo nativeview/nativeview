@@ -1,7 +1,11 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use nativeview_abi::{EventBatchBuf, FrameId, ScrollEventInput, SurfaceId, TimestampUs};
+use nativeview_reactive::LocalSignal;
 use nativeview_store::NodeId;
 use nativeview_tables::tables::{Scroll, ScrollAxes};
-use nativeview_view::{Node, ReactiveSurface, ScrollProps};
+use nativeview_view::{Node, ReactiveSurface, ScrollMemory, ScrollPosition, ScrollProps, Show};
 
 fn find_scroll_node(surface: &ReactiveSurface) -> NodeId {
     let store = surface.store();
@@ -20,16 +24,14 @@ fn find_scroll_node(surface: &ReactiveSurface) -> NodeId {
 }
 
 fn dispatch_scroll(surface: &mut ReactiveSurface, sid: SurfaceId, node: NodeId, x: f32, y: f32) {
+    tell(surface, sid, node, (x, y), false);
+}
+
+/// Tells where `node` is. If it `is_held`, it still waits for content.
+fn tell(surface: &mut ReactiveSurface, sid: SurfaceId, node: NodeId, (x, y): (f32, f32), is_held: bool) {
     let mut batch = EventBatchBuf::new();
-    batch.push_scroll(ScrollEventInput {
-        surface: sid,
-        node,
-        timestamp: TimestampUs(1000),
-        x,
-        y,
-        content_width: 2000.0,
-        content_height: 4000.0,
-    });
+    let (timestamp, content_width, content_height) = (TimestampUs(1000), 2000.0, 4000.0);
+    batch.push_scroll_held(ScrollEventInput { surface: sid, node, timestamp, x, y, content_width, content_height }, is_held);
     surface.dispatch_events(batch.as_validated());
 }
 
@@ -94,4 +96,119 @@ fn scroll_props_restore_scroll_false_opts_out() {
     let rnode = find_scroll_node(&restored);
     let sc1 = restored.store().try_row::<Scroll>(rnode).unwrap();
     assert_eq!(sc1.requested_scroll_seq(), 0);
+}
+
+#[test]
+fn scroll_memory_waits_for_containers_and_never_loses_what_was_not_claimed() {
+    let memory = ScrollMemory::new();
+    let waiting = [
+        ScrollPosition { container: 1, x: 0.0, y: 10.0 },
+        ScrollPosition { container: 2, x: 5.0, y: 0.0 },
+    ];
+    memory.restore(&waiting);
+    assert_eq!(memory.capture(), waiting, "left before anything mounted");
+    memory.restore(&waiting[..1]);
+    assert_eq!(memory.capture(), waiting[..1], "a new request replaces the old one");
+
+    let m = memory.clone();
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        nativeview_reactive::provide_context(m.clone());
+        Node::new().with(ScrollProps::new()).child(Node::new().with(ScrollProps::new().restore_scroll(false)))
+    });
+    let _ = surface.reconcile(FrameId(1));
+    assert_eq!(memory.capture().len(), 2, "one live container, one still waited for");
+    drop(surface);
+    assert_eq!(memory.capture(), waiting[..1], "gone containers are forgotten");
+}
+
+#[test]
+fn a_container_that_goes_before_it_is_back_leaves_its_place_to_the_next() {
+    let memory = ScrollMemory::new();
+    let context = memory.clone();
+    let made = Rc::new(RefCell::new(None));
+    let slot = Rc::clone(&made);
+    let mut surface = ReactiveSurface::new(SurfaceId::new(1, 0), move || {
+        nativeview_reactive::provide_context(context.clone());
+        let is_there = LocalSignal::new(true);
+        slot.borrow_mut().replace(is_there);
+        Show::new(move || is_there.get(), || Node::new().with(ScrollProps::new()))
+    });
+    let mut frame = 1;
+    let _ = surface.reconcile(FrameId(frame));
+    let is_there: LocalSignal<bool> = made.borrow().expect("a view");
+    let mut show = |shown: bool| {
+        surface.in_root_scope(|| is_there.set(shown));
+        frame += 1;
+        let _ = surface.reconcile(FrameId(frame));
+    };
+    let container = memory.capture()[0].container;
+    show(false);
+    assert_eq!(memory.capture(), [], "nobody waits for a start");
+
+    let wanted = [ScrollPosition { container, x: 0.0, y: 40.0 }];
+    memory.restore(&wanted);
+    for shown in [true, false, true, false] {
+        show(shown);
+        assert_eq!(memory.capture(), wanted, "{shown}");
+    }
+    // An entry of the history that people have not been to yet starts at the start.
+    show(true);
+    memory.restore(&[]);
+    show(false);
+    assert_eq!(memory.capture(), []);
+}
+
+/// The content of a page loads. Until it is there, the page is as far as it can go, and not where people left it.
+#[test]
+fn a_page_that_waits_for_its_content_is_not_where_people_were() {
+    let (sid, memory) = (SurfaceId::new(1, 0), ScrollMemory::new());
+    let context = memory.clone();
+    let mut surface = ReactiveSurface::new(sid, move || {
+        nativeview_reactive::provide_context(context);
+        Node::new().with(ScrollProps::new().axes(ScrollAxes::Vertical))
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let (node, container) = (find_scroll_node(&surface), memory.capture()[0].container);
+    let left = [ScrollPosition { container, x: 0.0, y: 800.0 }];
+    surface.in_root_scope(|| memory.restore(&left));
+    let _ = surface.reconcile(FrameId(2));
+    for y in [0.0, 60.0, 0.0] {
+        tell(&mut surface, sid, node, (0.0, y), true);
+        assert_eq!(memory.capture(), left, "{y}");
+    }
+    // Also the state that the page is built again with.
+    let snap = surface.dump_persisted_state();
+    let mut again = ReactiveSurface::with_state_snapshot(sid, &snap, || Node::new().with(ScrollProps::new().axes(ScrollAxes::Vertical)))
+        .expect("valid snapshot");
+    let _ = again.reconcile(FrameId(1));
+    assert_eq!(again.store().try_row::<Scroll>(find_scroll_node(&again)).unwrap().requested_scroll_y(), Some(800.0));
+
+    tell(&mut surface, sid, node, (0.0, 30.0), false);
+    assert_eq!(memory.capture(), [ScrollPosition { container, x: 0.0, y: 30.0 }], "people scrolled it");
+}
+
+/// A page waits for its content, and people go on to an entry of the history that they have not been to.
+#[test]
+fn a_page_stops_waiting_for_a_place_of_another_entry() {
+    let (sid, memory) = (SurfaceId::new(1, 0), ScrollMemory::new());
+    let context = memory.clone();
+    let mut surface = ReactiveSurface::new(sid, move || {
+        nativeview_reactive::provide_context(context);
+        Node::new().with(ScrollProps::new().axes(ScrollAxes::Vertical))
+    });
+    let _ = surface.reconcile(FrameId(1));
+    let (node, container) = (find_scroll_node(&surface), memory.capture()[0].container);
+    let held = |surface: &ReactiveSurface| {
+        let row = surface.store().try_row::<Scroll>(node).unwrap();
+        (row.requested_scroll_seq(), row.requested_scroll_held_seq())
+    };
+    surface.in_root_scope(|| memory.restore(&[]));
+    let _ = surface.reconcile(FrameId(2));
+    assert_eq!(held(&surface), (0, 0), "it did not wait");
+    surface.in_root_scope(|| memory.restore(&[ScrollPosition { container, x: 0.0, y: 800.0 }]));
+    let _ = surface.reconcile(FrameId(3));
+    assert_eq!(held(&surface), (1, 1));
+    surface.in_root_scope(|| memory.restore(&[]));
+    let _ = surface.reconcile(FrameId(4));
+    assert_eq!(held(&surface), (1, 0), "and it does not go anywhere either");
 }

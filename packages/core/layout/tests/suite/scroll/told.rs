@@ -1,0 +1,99 @@
+//! What a container tells those who listen to it when nobody scrolled it. A browser says the same.
+
+use nativeview_abi::{EventBatchBuf, EventFlags, EventSet, ScrollEvent, SurfaceId, TimestampUs};
+use nativeview_layout::{LaidOutScene, TaffyStoreLayout};
+use nativeview_store::{ChangeSet, NodeId, NodeStore};
+use nativeview_tables::tables::{Scroll, ScrollAxes};
+
+use super::core::{make_single_scroller, request, resize_content};
+
+/// Whoever listens hears where the container is, and that it does not stay there.
+#[test]
+fn a_container_says_that_it_waits() {
+    for (is_held, content) in [(true, 300.0), (false, 300.0), (true, 2000.0)] {
+        let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, content);
+        let mut changes = ChangeSet::default();
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(sc)
+            .requested_scroll_y(Some(700.0))
+            .requested_scroll_seq(1)
+            .requested_scroll_held_seq(u32::from(is_held))
+            .listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+        scene.commit_frame(&store, &changes);
+        let mut out = EventBatchBuf::new();
+        scene.push_changed_layout_events(&store, &changes, SurfaceId::ROOT, TimestampUs(1), &mut out);
+        let events = out.as_validated();
+        let told: Vec<_> = events.iter().map(|e| (e.y(), e.flags().contains(EventFlags::SCROLL_HELD))).collect();
+        assert_eq!(told, [(f32::min(700.0, content - 200.0), is_held && content < 900.0)], "{is_held} {content}");
+    }
+}
+
+fn told(scene: &mut LaidOutScene<TaffyStoreLayout>, store: &NodeStore, changes: &ChangeSet) -> Vec<(NodeId, f32)> {
+    let mut out = EventBatchBuf::new();
+    let count = scene.push_changed_layout_events(store, changes, SurfaceId::ROOT, TimestampUs(1), &mut out);
+    let told: Vec<_> = out.as_validated().iter().map(|e| (e.node(), e.y())).collect();
+    assert_eq!(count, told.len());
+    told
+}
+
+/// A container that people have scrolled to 700, with content for 2000.
+fn scrolled(listens: bool) -> (NodeStore, LaidOutScene<TaffyStoreLayout>, NodeId) {
+    let (mut store, mut scene, sc) = make_single_scroller(ScrollAxes::Vertical, 200.0, 200.0, 200.0, 2000.0);
+    let mut changes = ChangeSet::default();
+    if listens {
+        let mut tx = store.tx();
+        tx.edit::<Scroll>(sc).listeners(EventSet::one(ScrollEvent::Scroll));
+        tx.commit_into(&mut changes);
+    }
+    scene.commit_frame(&store, &changes);
+    let first = if listens { vec![(sc, 0.0)] } else { vec![] };
+    assert_eq!(told(&mut scene, &store, &changes), first);
+    scene.set_scroll_offset_clamped(&store, sc, 0.0, 700.0);
+    (store, scene, sc)
+}
+
+#[test]
+fn a_container_says_where_shorter_content_moved_it() {
+    for listens in [true, false] {
+        let (mut store, mut scene, sc) = scrolled(listens);
+        // It still fits.
+        let changes = resize_content(&mut store, sc, 1000.0);
+        scene.commit_frame(&store, &changes);
+        assert_eq!(told(&mut scene, &store, &changes), []);
+        // There are two commits before anybody asks. It says where it is now, and only once.
+        for height in [800.0, 500.0] {
+            let changes = resize_content(&mut store, sc, height);
+            scene.commit_frame(&store, &changes);
+        }
+        let expected = if listens { vec![(sc, 300.0)] } else { vec![] };
+        let changes = ChangeSet::default();
+        assert_eq!(told(&mut scene, &store, &changes), expected);
+        assert_eq!(told(&mut scene, &store, &changes), []);
+    }
+}
+
+/// Whoever asked knows already, also if there is not enough content for it.
+#[test]
+fn a_container_does_not_repeat_a_request() {
+    let (mut store, mut scene, sc) = scrolled(true);
+    for (seq, y) in [(1, 40.0), (2, 9_000.0)] {
+        let changes = request(&mut store, sc, seq, y, false);
+        scene.commit_frame(&store, &changes);
+        assert_eq!(scene.scroll_offset(sc).1, y.min(1_800.0));
+        assert_eq!(told(&mut scene, &store, &changes), []);
+    }
+}
+
+#[test]
+fn a_container_that_is_gone_says_nothing() {
+    let (mut store, mut scene, sc) = scrolled(true);
+    let changes = resize_content(&mut store, sc, 100.0);
+    scene.commit_frame(&store, &changes);
+    let mut changes = ChangeSet::default();
+    let mut tx = store.tx();
+    tx.remove(sc);
+    tx.commit_into(&mut changes);
+    scene.commit_frame(&store, &changes);
+    assert_eq!(told(&mut scene, &store, &changes), []);
+}

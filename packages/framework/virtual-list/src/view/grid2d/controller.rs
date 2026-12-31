@@ -3,7 +3,7 @@
 use core::ops::Range;
 
 use nativeview_reactive::{LocalSignal, ReadSignal, Signal, StoredValue, untrack};
-use nativeview_view::PostDispatchHookId;
+use nativeview_view::{PostDispatchHookId, ScrollMemory};
 
 use crate::anchor::UserScrollState;
 use crate::layout::{
@@ -117,7 +117,7 @@ impl VirtualGrid2DController {
     /// Creates a [`VirtualGrid2DController`] from `config`.
     pub fn new(config: Grid2DControllerConfig) -> Self {
         let persisted_scroll = Signal::new((0.0f64, 0.0f64));
-        let restored = persisted_scroll.peek();
+        let kept = Some(persisted_scroll.peek()).filter(|(x, y)| x.is_finite() && y.is_finite() && (*x > 0.0 || *y > 0.0));
         let eng = Grid2DEngine::new(config);
         let signals = Grid2DSignals {
             scroll_x: LocalSignal::new(0.0),
@@ -146,18 +146,10 @@ impl VirtualGrid2DController {
             signals,
             row_content: config.row_content,
         };
-        if restored.0.is_finite()
-            && restored.1.is_finite()
-            && (restored.0 > 0.0 || restored.1 > 0.0)
-        {
-            ctrl.scroll_to_offset(restored.0, restored.1);
+        if let Some((x, y)) = kept {
+            ctrl.scroll_to_offset(x, y);
         }
-        nativeview_view::ScrollMemory::bind(persisted_scroll.persistent_key(), false, move || {
-            let (width, height) = (f64::from(ctrl.viewport_width().get()), f64::from(ctrl.viewport_height().get()));
-            let max = (ctrl.total_width().get() - width, ctrl.total_height().get() - height);
-            let is_there = width > 0.0 && height > 0.0 && ctrl.row_count().get() > 0 && ctrl.col_count().get() > 0;
-            is_there.then_some(((ctrl.scroll_x().get(), ctrl.scroll_y().get()), max))
-        }, move |x, y| ctrl.scroll_to_offset(x, y));
+        ScrollMemory::bind(persisted_scroll.persistent_key(), kept, ctrl);
         ctrl
     }
 
@@ -541,7 +533,7 @@ impl VirtualGrid2DController {
 
     /// Returns the active [`UserScrollState`].
     pub fn user_scroll_state(self) -> UserScrollState {
-        self.engine.with(|eng| eng.user_state)
+        self.engine.try_with(|eng| eng.user_state).unwrap_or(UserScrollState::Idle)
     }
 
     /// Advances idle TTL expiration for speculative `ScrollEvent::Prepare` windows.

@@ -479,6 +479,8 @@ impl WebBackend {
             on_event: Rc::clone(&self.on_event),
             #[cfg(target_arch = "wasm32")]
             native_sweeps: Rc::clone(&self.native_event_bridges.sweeps),
+            #[cfg(target_arch = "wasm32")]
+            held_scrolls: Rc::clone(&self.held_scrolls.held),
         }
     }
 

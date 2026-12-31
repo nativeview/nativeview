@@ -115,3 +115,45 @@ fn a_collection_is_where_people_left_it() {
         }
     }
 }
+
+/// A view that is built again begins with the width that it had, unless the window has got another one meanwhile.
+#[test]
+fn a_width_is_that_of_the_view_or_of_its_window() {
+    use nativeview_reactive::untrack;
+    use nativeview_ui::components::collection::Width;
+    use nativeview_view::{Node, ReactiveSurface};
+    let visit = |window: f32, state: Option<&[u8]>| {
+        let (made, traits) = (Rc::new(Cell::new(None)), TraitOverrides::new().with::<ContainerSize>(ContainerSize::new(window, 700.0)));
+        let out = Rc::clone(&made);
+        let page = move || {
+            let view = Show::new(|| true, move || {
+                out.set(Some(Width::new()));
+                Node::new()
+            });
+            TraitScope::new(traits, view.into_any_view())
+        };
+        let mut surface = match state {
+            Some(state) => ReactiveSurface::with_state_snapshot(SurfaceId::ROOT, state, page).expect("the state"),
+            None => ReactiveSurface::new(SurfaceId::ROOT, page),
+        };
+        let _ = surface.reconcile(nativeview_abi::FrameId(1));
+        let width: Width = made.get().expect("a width");
+        (surface, width)
+    };
+    let (first, width) = visit(1_200.0, None);
+    let of = |surface: &ReactiveSurface, width: Width| surface.in_root_scope(|| untrack(|| width.get()));
+    assert_eq!(of(&first, width), 1_200.0, "nobody knows better yet");
+    first.in_root_scope(|| width.set(350.0));
+    // While it is hidden, a view has no width. It is no other view then.
+    for hidden in [0.0, -1.0, f32::NAN] {
+        first.in_root_scope(|| width.set(hidden));
+        assert_eq!(of(&first, width), 350.0);
+    }
+    let state = first.in_root_scope(|| first.runtime().dump_all_state());
+    let (same, width) = visit(1_200.0, Some(&state));
+    assert_eq!(of(&same, width), 350.0);
+    let (turned, width) = visit(844.0, Some(&state));
+    assert_eq!(of(&turned, width), 844.0);
+    let (unknown, width) = visit(0.0, Some(&state));
+    assert_eq!(of(&unknown, width), 350.0);
+}

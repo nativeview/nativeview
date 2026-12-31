@@ -321,13 +321,21 @@ impl EventBatchBuf {
     /// Pushes a [`ScrollEvent::Scroll`] event carrying scroll offset and content dimensions.
     #[inline]
     pub fn push_scroll(&mut self, input: ScrollEventInput) {
-        self.push_scroll_event(ScrollEvent::Scroll, input, 0);
+        self.push_scroll_event(ScrollEvent::Scroll, input, 0, EventFlags::EMPTY);
+    }
+
+    /// Pushes a [`ScrollEvent::Scroll`] event of a container that `is_held`: it still waits for the content that it needs to
+    /// reach a requested offset ([`EventFlags::SCROLL_HELD`]).
+    #[inline]
+    pub fn push_scroll_held(&mut self, input: ScrollEventInput, is_held: bool) {
+        let flags = if is_held { EventFlags::SCROLL_HELD } else { EventFlags::EMPTY };
+        self.push_scroll_event(ScrollEvent::Scroll, input, 0, flags);
     }
 
     /// Pushes a [`ScrollEvent::Snap`] event carrying the settled scroll offset and content dimensions.
     #[inline]
     pub fn push_scroll_snap(&mut self, input: ScrollEventInput) {
-        self.push_scroll_event(ScrollEvent::Snap, input, 0);
+        self.push_scroll_event(ScrollEvent::Snap, input, 0, EventFlags::EMPTY);
     }
 
     /// Pushes a [`ScrollEvent::Snap`] event carrying the settled scroll offset, content dimensions,
@@ -335,7 +343,7 @@ impl EventBatchBuf {
     #[inline]
     pub fn push_scroll_snap_at(&mut self, input: ScrollEventInput, item_index: Option<u32>) {
         let encoded = item_index.map_or(0, |i| i.saturating_add(1));
-        self.push_scroll_event(ScrollEvent::Snap, input, encoded);
+        self.push_scroll_event(ScrollEvent::Snap, input, encoded, EventFlags::EMPTY);
     }
 
     /// Pushes a [`ScrollEvent::Prepare`] event carrying a speculative content rect `(x, y, width, height)`.
@@ -353,18 +361,19 @@ impl EventBatchBuf {
                 content_height: input.height,
             },
             0,
+            EventFlags::EMPTY,
         );
     }
 
     #[inline]
-    fn push_scroll_event(&mut self, event: ScrollEvent, input: ScrollEventInput, word4: u32) {
+    fn push_scroll_event(&mut self, event: ScrollEvent, input: ScrollEventInput, word4: u32, flags: EventFlags) {
         self.push_event(
             TableEventInput {
                 table: NV_TABLE_SCROLL,
                 surface: input.surface,
                 node: input.node,
                 timestamp: input.timestamp,
-                flags: EventFlags::EMPTY,
+                flags,
                 payload: [
                     input.x.to_bits(),
                     input.y.to_bits(),

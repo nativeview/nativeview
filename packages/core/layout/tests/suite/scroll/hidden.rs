@@ -174,3 +174,38 @@ fn a_list_without_a_size_scrolls() {
     page.scene.set_scroll_offset_clamped(&page.store, page.list, 0.0, 340.0);
     assert_eq!(page.at(), (0.0, 340.0));
 }
+
+/// Nor does a wheel, for example with an event that was on its way when the page went away.
+#[test]
+fn a_wheel_does_not_scroll_what_is_hidden() {
+    use nativeview_layout::ScrollInputKind;
+    let mut page = Page::new(false);
+    page.scene.set_scroll_offset_clamped(&page.store, page.list, 120.0, 340.0);
+    page.show(false);
+    for node in [page.list, page.content] {
+        let _ = page.scene.apply_scroll_chain(&page.store, node, 10.0, -50.0, ScrollInputKind::DiscreteLines);
+        assert_eq!(page.at(), (120.0, 340.0));
+    }
+    page.show(true);
+    assert_eq!(page.at(), (120.0, 340.0));
+    let _ = page.scene.apply_scroll_chain(&page.store, page.list, 0.0, -50.0, ScrollInputKind::DiscreteLines);
+    assert_eq!(page.at(), (120.0, 290.0));
+}
+
+/// A page that was hidden from its first frame on has no layout at all.
+#[test]
+fn a_list_without_a_layout_is_hidden_if_its_page_is() {
+    let mut page = Page::new(false);
+    let mut made = None;
+    page.change(|tx, nodes| {
+        let (hidden, list) = (tx.create(), tx.create());
+        tx.edit::<Layout>(hidden).display(Display::None);
+        tx.edit::<Scroll>(list).axes(ScrollAxes::Both);
+        tx.set_children(hidden, &[list]);
+        tx.set_children(NodeId::ROOT, &[nodes.page, hidden]);
+        made = Some((hidden, list));
+    });
+    let (hidden, list) = made.expect("two nodes");
+    assert!(page.scene.is_hidden(&page.store, hidden) && page.scene.is_hidden(&page.store, list));
+    assert!(!page.scene.is_hidden(&page.store, page.page) && !page.scene.is_hidden(&page.store, page.list));
+}

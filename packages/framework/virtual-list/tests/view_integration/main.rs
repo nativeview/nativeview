@@ -68,6 +68,7 @@ impl Harness {
 
     fn render(&mut self) {
         self.frame_id = self.frame_id.next();
+        self.backend.set_event_time(TimestampUs(self.ts_us));
         self.surface
             .commit_to(self.frame_id, &mut self.backend)
             .expect("commit_to succeeded");
@@ -79,14 +80,8 @@ impl Harness {
         for _ in 0..max_passes {
             self.ts_us += 16_000;
             self.layout_buf.clear();
-            let pushed = self.backend.scene_mut().push_changed_layout_events(
-                self.surface.store(),
-                self.surface.last_changes(),
-                SurfaceId::ROOT,
-                TimestampUs(self.ts_us),
-                &mut self.layout_buf,
-            );
-            if pushed == 0 {
+            self.backend.drain_events(&mut self.layout_buf);
+            if self.layout_buf.is_empty() {
                 break;
             }
             let events = self.layout_buf.as_validated();

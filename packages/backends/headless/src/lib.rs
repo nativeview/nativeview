@@ -91,7 +91,7 @@ use std::sync::Arc;
 
 use nativeview_engine::{LayoutRect, Viewport};
 use nativeview_layout::{LaidOutScene, StoreLayoutEngine, TaffyStoreLayout, TextMeasurer};
-use nativeview_store::{EventBatchBuf, NodeId, NodeStore, SurfaceId, TableSlot};
+use nativeview_store::{EventBatchBuf, NodeId, NodeStore, SurfaceId, TableSlot, TimestampUs};
 use nativeview_tables::tables::TextContent;
 
 pub use nativeview_engine::InteractionTracker;
@@ -150,6 +150,7 @@ pub struct HeadlessBackend<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) track_mutations: bool,
     pub(crate) last_mutations: Vec<HeadlessMutation>,
     pub(crate) pending_events: EventBatchBuf,
+    pub(crate) event_time: TimestampUs,
     pub(crate) pending_layout_entries: Vec<(NodeId, LayoutRect, nativeview_abi::EventSet<nativeview_abi::LayoutEvent>)>,
     pub(crate) pending_layout_slots: Vec<u32>,
     pub(crate) resized_scrollers_scratch: Vec<NodeId>,
@@ -184,6 +185,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             track_mutations: true,
             last_mutations: Vec::new(),
             pending_events: EventBatchBuf::new(),
+            event_time: TimestampUs::ZERO,
             pending_layout_entries: Vec::new(),
             pending_layout_slots: Vec::new(),
             resized_scrollers_scratch: Vec::new(),
@@ -287,6 +289,7 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
             track_mutations: self.track_mutations,
             last_mutations: self.last_mutations,
             pending_events: self.pending_events,
+            event_time: self.event_time,
             pending_layout_entries: self.pending_layout_entries,
             pending_layout_slots: self.pending_layout_slots,
             resized_scrollers_scratch: self.resized_scrollers_scratch,
@@ -336,6 +339,12 @@ impl<L: StoreLayoutEngine> HeadlessBackend<L> {
         let mut out = String::new();
         walk(self, store, NodeId::ROOT, 0, &mut out);
         out
+    }
+
+    /// Sets the time that the events of the next commits get. A backend without a screen has no clock.
+    #[inline]
+    pub fn set_event_time(&mut self, now: TimestampUs) {
+        self.event_time = now;
     }
 
     /// Events queued for the next [`nativeview_engine::StoreBackend::drain_events`] (e.g. synthetic

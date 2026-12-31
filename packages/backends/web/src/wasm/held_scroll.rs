@@ -13,7 +13,7 @@ use wasm_bindgen::JsCast;
 use super::scroll_dom::read_scroll_xy_f64;
 use crate::events::{EventSinks, ProgrammaticScrollGuard, WebEventState};
 
-struct HeldScroll {
+pub(crate) struct HeldScroll {
     node: NodeId,
     el: web_sys::Element,
     target: (f64, f64),
@@ -45,20 +45,47 @@ impl HeldScroll {
         }
         self.el.scroll_to_with_x_and_y(self.target.0, self.target.1);
         self.reached = read_scroll_xy_f64(&self.el);
+        let is_held = (self.reached.0 - self.target.0).abs() > 1.0 || (self.reached.1 - self.target.1).abs() > 1.0;
         if (self.reached.0 - now.0).abs() > 1e-4 || (self.reached.1 - now.1).abs() > 1e-4 {
             guard.borrow_mut().record(self.node, self.reached.0, self.reached.1);
             if sinks.state.borrow().listens::<Scroll>(self.node, ScrollEvent::Scroll) {
-                let (node, lx, ly) = (self.node, self.reached.0 as f32, self.reached.1 as f32);
-                let (sw, sh) = (self.el.scroll_width() as f32, self.el.scroll_height() as f32);
-                sinks.queue(|q, surface, timestamp| {
-                    q.push_scroll(ScrollEventInput {
-                        surface, node, timestamp, x: lx, y: ly, content_width: sw, content_height: sh,
-                    });
-                });
+                sinks.queue_scroll_held(self.node, ScrollMetrics::of(&self.el), is_held);
                 *emitted = true;
             }
         }
-        (self.reached.0 - self.target.0).abs() > 1.0 || (self.reached.1 - self.target.1).abs() > 1.0
+        is_held
+    }
+}
+
+/// Where a container is, and how much is in it.
+#[derive(Clone, Copy)]
+pub(crate) struct ScrollMetrics {
+    x: f32,
+    y: f32,
+    content_width: f32,
+    content_height: f32,
+}
+
+impl ScrollMetrics {
+    pub(crate) fn of(el: &web_sys::Element) -> Self {
+        let (x, y) = read_scroll_xy_f64(el);
+        let (width, height) = (el.scroll_width(), el.scroll_height());
+        Self { x: x as f32, y: y as f32, content_width: width as f32, content_height: height as f32 }
+    }
+}
+
+impl EventSinks {
+    /// Queues where `node` is, for the next host dispatch to deliver.
+    pub(crate) fn queue_scroll(&self, node: NodeId, metrics: ScrollMetrics) {
+        let is_held = self.held_scrolls.borrow().iter().any(|h| h.node == node);
+        self.queue_scroll_held(node, metrics, is_held);
+    }
+
+    fn queue_scroll_held(&self, node: NodeId, metrics: ScrollMetrics, is_held: bool) {
+        let ScrollMetrics { x, y, content_width, content_height } = metrics;
+        self.queue(|q, surface, timestamp| {
+            q.push_scroll_held(ScrollEventInput { surface, node, timestamp, x, y, content_width, content_height }, is_held);
+        });
     }
 }
 
@@ -76,7 +103,7 @@ impl Drop for GrowthObserver {
 /// The held requests and initial-scroll-seed tracking of one surface.
 #[derive(Default)]
 pub(crate) struct HeldScrolls {
-    held: Rc<RefCell<Vec<HeldScroll>>>,
+    pub(crate) held: Rc<RefCell<Vec<HeldScroll>>>,
     growth: Option<GrowthObserver>,
     seeded_gen: Vec<u32>,
 }
@@ -118,13 +145,7 @@ impl HeldScrolls {
             self.seeded_gen.resize(idx + 1, 0);
         }
         self.seeded_gen[idx] = u32::from(id.generation()) + 1;
-        let (lx, ly) = read_scroll_xy_f64(el);
-        let (sw, sh) = (el.scroll_width() as f32, el.scroll_height() as f32);
-        sinks.queue(|q, surface, timestamp| {
-            q.push_scroll(ScrollEventInput {
-                surface, node: id, timestamp, x: lx as f32, y: ly as f32, content_width: sw, content_height: sh,
-            });
-        });
+        sinks.queue_scroll(id, ScrollMetrics::of(el));
     }
 
     pub(crate) fn release(&mut self, node: NodeId) {
@@ -178,20 +199,7 @@ impl HeldScrolls {
                 self.seeded_gen.resize(idx + 1, 0);
             }
             self.seeded_gen[idx] = gen_tag;
-            let (lx, ly) = read_scroll_xy_f64(el);
-            let sw = el.scroll_width() as f32;
-            let sh = el.scroll_height() as f32;
-            sinks.queue(|q, surface, timestamp| {
-                q.push_scroll(ScrollEventInput {
-                    surface,
-                    node: id,
-                    timestamp,
-                    x: lx as f32,
-                    y: ly as f32,
-                    content_width: sw,
-                    content_height: sh,
-                });
-            });
+            sinks.queue_scroll(id, ScrollMetrics::of(el));
         }
     }
 

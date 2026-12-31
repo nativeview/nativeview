@@ -15,7 +15,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use nativeview_abi::hash::HashMap;
-use nativeview_abi::{LayoutEvent, LayoutEventInput, NodeId, ScrollEvent, ScrollEventInput};
+use nativeview_abi::{LayoutEvent, LayoutEventInput, NodeId, ScrollEvent};
 use nativeview_store::{ChangeSet, NodeStore};
 use nativeview_tables::tables::{Layout, Scroll};
 use wasm_bindgen::closure::Closure;
@@ -25,6 +25,7 @@ use crate::events::layout_tracker::{
     sanitize_layout_origin, LayoutObservationMap, LayoutObserverOps,
 };
 use crate::events::{EventSinks, WebEventState};
+use crate::wasm::held_scroll::ScrollMetrics;
 use crate::wasm::scroll_dom::read_scroll_xy_f64;
 
 use visibility::VisibilityDomObserver;
@@ -32,7 +33,7 @@ use visibility::VisibilityDomObserver;
 #[derive(Default)]
 struct ResizeBatchScratch {
     resized: HashMap<NodeId, (f32, f32, bool, bool)>,
-    scroll_metrics: Vec<(NodeId, f32, f32, f32, f32)>,
+    scroll_metrics: Vec<(NodeId, ScrollMetrics)>,
     positioned: Vec<(NodeId, web_sys::Element, (f32, f32))>,
     measured: Vec<(NodeId, (f32, f32), (f32, f32))>,
     batch: Vec<(NodeId, (f32, f32), (f32, f32))>,
@@ -351,10 +352,7 @@ fn handle_resize_entries(
             if let Some((w, h)) = map.record_measurement(id, raw_w, raw_h) {
                 s.resized.insert(id, (w, h, want_layout, want_resize));
                 if (want_layout || want_resize) && state.listens::<Scroll>(id, ScrollEvent::Scroll) {
-                    let (lx, ly) = read_scroll_xy_f64(&target);
-                    let sw = target.scroll_width() as f32;
-                    let sh = target.scroll_height() as f32;
-                    s.scroll_metrics.push((id, lx as f32, ly as f32, sw, sh));
+                    s.scroll_metrics.push((id, ScrollMetrics::of(&target)));
                 }
             }
         }
@@ -397,18 +395,10 @@ fn handle_resize_entries(
                 q.push_resize(surface, node, timestamp, width, height);
             }
         }
-        for &(node, lx, ly, sw, sh) in &scratch.scroll_metrics {
-            q.push_scroll(ScrollEventInput {
-                surface,
-                node,
-                timestamp,
-                x: lx,
-                y: ly,
-                content_width: sw,
-                content_height: sh,
-            });
-        }
     });
+    for &(node, metrics) in &scratch.scroll_metrics {
+        sinks.queue_scroll(node, metrics);
+    }
 
     scratch.clear();
     if let Ok(mut guard) = shared.try_borrow_mut() {

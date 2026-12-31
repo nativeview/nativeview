@@ -413,12 +413,13 @@ void test_scroll_views() {
   NV_CHECK(bar->value() == 150);
   NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_seek);
 
-  // Shrinking clamps the bar without reporting a user scroll.
+  // Less content moves the bar. The app hears of it once, as in a browser: from the runtime, and not from the bar too.
   const size_t scrolls_before_shrink = app.count(NV_SCROLL_EVENT_SCROLL, kScroll);
   w.set(kTall, NV_TABLE_LAYOUT_DESC, NV_TABLE_LAYOUT_HEIGHT, h::length_points(50.0f));
   flush(host);
-  NV_CHECK(area->widget()->height() == 100 && bar->value() == 0 &&
-            app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_shrink);
+  NV_CHECK(area->widget()->height() == 100 && bar->value() == 0);
+  NV_CHECK(app.count(NV_SCROLL_EVENT_SCROLL, kScroll) == scrolls_before_shrink + 1u);
+  NV_CHECK(approx(h::event_payload_f32(app.last(NV_SCROLL_EVENT_SCROLL)->ev, 1u), 0.0, 0.01));
   widget.hide();
 }
 

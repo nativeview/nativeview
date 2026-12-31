@@ -94,9 +94,7 @@ impl<R: Routable> OutletSource<R> {
         scroll.leave();
         let positions = scroll.of(entry.state_key());
         if let Some(memory) = show(positions.as_deref()) {
-            if let Some(positions) = positions {
-                memory.restore(&positions);
-            }
+            memory.restore(positions.as_deref().unwrap_or_default());
             scroll.enter(entry.state_key(), &memory);
         }
     }
