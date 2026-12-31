@@ -13,14 +13,14 @@ use nativeview_abi::{ColorRgba, FlexAlign};
 use nativeview_reactive::LocalSignal;
 use nativeview_style::TypedStyle;
 use nativeview_tables::paint::GradientStop;
-use nativeview_tables::tables::{Overflow, Scroll};
+use nativeview_tables::tables::Overflow;
 use nativeview_ui::nativeview_svg::SvgPicture;
 use nativeview_ui::{
     AvatarGroup, AvatarItem, Icon, IconSize, IconSource, IconTile, IconTileTone, IndicatorBadge,
     IndicatorTone, Theme, use_theme,
 };
 use nativeview_view::{
-    AnyView, IntoAnyView, Node, SafeArea, SafeAreaEdges, Text, table_effect, use_safe_area_insets,
+    AnyView, IntoAnyView, Node, SafeArea, SafeAreaEdges, Text, scroll_to, table_effect, use_safe_area_insets,
 };
 
 use crate::catalog::contains_ignore_ascii_case;
@@ -477,9 +477,9 @@ pub fn view() -> AnyView {
     let state = MobileCraftState::new();
 
     let scroll_body = Node::new()
-        .with(table_effect(move || state.scroll_top_seq.get(), |tx, node, &seq| {
-            if seq > 0 {
-                tx.edit::<Scroll>(node).requested_scroll_y(Some(0.0)).requested_scroll_seq(seq);
+        .with(table_effect(move || state.scroll_top_seq.get(), |tx, node, &times: &u32| {
+            if times > 0 {
+                scroll_to(tx, node, None, Some(0.0));
             }
         }))
         .style(move || {

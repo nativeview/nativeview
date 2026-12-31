@@ -11,7 +11,7 @@ use nativeview_reactive::{
     Callback, LocalSignal, StoredValue, Trigger, provide_context, try_use_context,
 };
 use nativeview_store::{NodeId, NodeStore, Transaction};
-use nativeview_tables::tables::Scroll;
+use nativeview_view::scroll_to;
 
 use super::auto_scroll::ScrollStep;
 use super::collision::{CollisionAlgorithm, CollisionDetector, CollisionHit};
@@ -48,14 +48,7 @@ impl PendingScrollQueue {
                 && !step.node_id.is_null()
                 && tx.store().is_live(step.node_id)
             {
-                let seq = tx
-                    .store()
-                    .try_row::<Scroll>(step.node_id)
-                    .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
-                tx.edit::<Scroll>(step.node_id)
-                    .requested_scroll_x(Some(step.next_scroll_x))
-                    .requested_scroll_y(Some(step.next_scroll_y))
-                    .requested_scroll_seq(seq);
+                scroll_to(tx, step.node_id, Some(step.next_scroll_x), Some(step.next_scroll_y));
             }
         }
         self.len = 0;

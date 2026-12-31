@@ -17,11 +17,11 @@ use nativeview_tables::interaction::{InteractionState, style_rules_of};
 use nativeview_tables::media::MediaEnv;
 use nativeview_tables::tables::{Interaction, Layout, Scroll};
 use nativeview_view::{
-    FrameJobHandle, Modifier, MountCx, TypedEventModifier, register_frame_job,
+    FrameJobHandle, Modifier, MountCx, TypedEventModifier, register_frame_job, scroll_to,
 };
 
 use super::observer::{LiveInteractionObserver, SmoothScrollJob};
-use super::reveal::{axes_from_allow, effective_scroll_axes, read_media_env, write_scroll_request};
+use super::reveal::{axes_from_allow, effective_scroll_axes, read_media_env};
 use super::types::ScrollIntoViewStep;
 
 const PROG_ACK_EPS: f32 = 0.25;
@@ -381,7 +381,7 @@ impl SurfaceScrollState {
                 it.from_y + (it.to_y - it.from_y) * ease,
             );
             it.record_write(x, y);
-            write_scroll_request(
+            scroll_to(
                 &mut cx.tx,
                 it.node,
                 it.allow_x.then_some(x),

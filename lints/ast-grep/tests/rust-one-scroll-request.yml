@@ -1,0 +1,33 @@
+id: rust-one-scroll-request
+valid:
+  - |
+    fn to_the_start(tx: &mut Transaction<'_>, node: NodeId) {
+        scroll_to(tx, node, None, Some(0.0));
+    }
+  - |
+    fn last(store: &NodeStore, node: NodeId) -> u32 {
+        store.try_row::<Scroll>(node).map_or(0, |row| row.requested_scroll_seq())
+    }
+  - |
+    fn stop(tx: &mut Transaction<'_>, node: NodeId) {
+        tx.edit::<Scroll>(node).requested_scroll_held_seq(0);
+    }
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn row(tx: &mut Transaction<'_>, node: NodeId) {
+            tx.edit::<Scroll>(node).requested_scroll_y(Some(5.0)).requested_scroll_seq(1);
+        }
+    }
+invalid:
+  - |
+    fn to_the_start(tx: &mut Transaction<'_>, node: NodeId, seq: u32) {
+        tx.edit::<Scroll>(node).requested_scroll_y(Some(0.0)).requested_scroll_seq(seq);
+    }
+  - |
+    fn in_steps(tx: &mut Transaction<'_>, node: NodeId, seq: u32) {
+        let row = tx.edit::<Scroll>(node);
+        let _ = row.requested_scroll_seq(
+            seq.wrapping_add(1).max(1),
+        );
+    }

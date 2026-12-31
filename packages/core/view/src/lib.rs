@@ -109,6 +109,7 @@ pub mod prop;
 pub mod region;
 pub mod safe_area;
 mod scroll_around;
+mod scroll_to;
 pub mod story;
 pub mod surface;
 pub mod theme;
@@ -182,6 +183,7 @@ pub use safe_area::{
     use_window_safe_area_insets,
 };
 pub use scroll_around::use_scroll_around;
+pub use scroll_to::scroll_to;
 pub use story::{
     STORY_STAGE_TEST_ID, StoryContext, StoryDirection, StoryId, StoryPlatform, StoryPointer,
     StoryPolarity, StoryRegistry, StorySpec, list_stories, lookup_story, lookup_story_by_id,

@@ -34,11 +34,11 @@ use nativeview_reactive::{
 use nativeview_style::TypedStyle;
 #[cfg(feature = "virtual-list")]
 use nativeview_tables::tables::{
-    AriaRole, CursorKind, OverflowAnchor, Scroll, ScrollAxes, TextAlign, WhiteSpace,
+    AriaRole, CursorKind, OverflowAnchor, ScrollAxes, TextAlign, WhiteSpace,
 };
 #[cfg(feature = "virtual-list")]
 use nativeview_view::{
-    component, table_effect, AriaProps, ForKeyed, Match, ModifierList, Node, OptProp, OptTextProp,
+    component, scroll_to, table_effect, AriaProps, ForKeyed, Match, ModifierList, Node, OptProp, OptTextProp,
     Prop, ScrollProps, Show, Text, TextProp, View,
 };
 
@@ -434,11 +434,7 @@ pub fn CodeEditor(
         )
         .with(table_effect(
             move || requested_scroll.get(),
-            |tx, node, &(req_y, req_seq)| {
-                tx.edit::<Scroll>(node)
-                    .requested_scroll_y(req_y)
-                    .requested_scroll_seq(req_seq);
-            },
+            |tx, node, &(y, _)| scroll_to(tx, node, None, y),
         ))
         .with(with)
         .style(move || {

@@ -33,7 +33,7 @@ use nativeview_markdown::recipes::{MarkdownRecipeTheme, MarkdownThemeProvider};
 use nativeview_style::{TypedStyle, tw};
 use nativeview_tables::layout_ext::LayoutDirection;
 use nativeview_tables::media::MediaQuery;
-use nativeview_tables::tables::{AriaRole, Scroll};
+use nativeview_tables::tables::AriaRole;
 use nativeview_tables::{RowPatch, StylePatchExt};
 use nativeview_ui::{
     use_is_apple_platform, use_safe_area_insets, use_shortcut, use_theme, FocusScopeProvider,
@@ -41,7 +41,7 @@ use nativeview_ui::{
     SafeAreaInsets, Separator, ShortcutProvider, ShortcutSpec, ThemeProvider,
 };
 use nativeview_view::{
-    component, table_effect, with_mount_cx, AnyView, AriaProps, KeepAliveSwitch, Modifier,
+    component, scroll_to, table_effect, with_mount_cx, AnyView, AriaProps, KeepAliveSwitch, Modifier,
     MountCx, Node, RetainPolicy, Show, Text, TraitValueScope, View, DEFAULT_MAX_SNAPSHOTS,
 };
 
@@ -78,22 +78,11 @@ impl Modifier for EntryScopedScrollModifier {
         let live_metrics = self.live_metrics;
         let mut mounted: Option<(u64, ScopeId)> = None;
         let mut snapshots: VecDeque<(u64, Vec<u8>)> = VecDeque::new();
-        let mut local_seq: u32 = 0;
         let reactivate_tick = Signal::new_in_scope(parent_scope, 0u64);
         let mut last_reactivate_tick: u64 = 0;
         on_activate_in_scope(parent_scope, move || {
             reactivate_tick.update(|n| *n = n.wrapping_add(1));
         });
-
-        let bump_seq = move |seq: &mut u32, tx: &mut nativeview_store::Transaction<'_>| -> u32 {
-            let cur = tx
-                .store()
-                .try_row::<Scroll>(node)
-                .map_or(0, |s| s.requested_scroll_seq());
-            let next = cur.max(*seq).wrapping_add(1).max(1);
-            *seq = next;
-            next
-        };
 
         let _ = cx;
         create_effect_with_payload_in_scope(parent_scope, move |payload| {
@@ -109,11 +98,7 @@ impl Modifier for EntryScopedScrollModifier {
                     untrack(|| {
                         let _ = with_mount_cx(payload, |cx| {
                             state.seed_restored_scroll_metrics(ry, rh);
-                            let seq = bump_seq(&mut local_seq, &mut cx.tx);
-                            cx.tx
-                                .edit::<Scroll>(node)
-                                .requested_scroll_y(Some(ry.max(0.0)))
-                                .requested_scroll_seq(seq);
+                            scroll_to(&mut cx.tx, node, None, Some(ry.max(0.0)));
                         });
                     });
                 }
@@ -165,17 +150,9 @@ impl Modifier for EntryScopedScrollModifier {
                     let (ry, rh) = sig.peek();
                     if restored_snap.is_some() {
                         state.seed_restored_scroll_metrics(ry, rh);
-                        let seq = bump_seq(&mut local_seq, &mut cx.tx);
-                        cx.tx
-                            .edit::<Scroll>(node)
-                            .requested_scroll_y(Some(ry.max(0.0)))
-                            .requested_scroll_seq(seq);
+                        scroll_to(&mut cx.tx, node, None, Some(ry.max(0.0)));
                     } else if state.requested_scroll().0.is_none_or(|y| y == 0.0) {
-                        let seq = bump_seq(&mut local_seq, &mut cx.tx);
-                        cx.tx
-                            .edit::<Scroll>(node)
-                            .requested_scroll_y(Some(0.0))
-                            .requested_scroll_seq(seq);
+                        scroll_to(&mut cx.tx, node, None, Some(0.0));
                     }
                 });
             });
@@ -210,13 +187,7 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
                         let cur_h = live_for_req.get().1;
                         live_for_req.set((y.max(0.0), cur_h));
                     }
-                    let next_seq = tx
-                        .store()
-                        .try_row::<Scroll>(node)
-                        .map_or(seq, |s| s.requested_scroll_seq().max(seq).wrapping_add(1).max(1));
-                    tx.edit::<Scroll>(node)
-                        .requested_scroll_y(target_y)
-                        .requested_scroll_seq(next_seq);
+                    scroll_to(tx, node, None, target_y);
                 }
             },
         ))

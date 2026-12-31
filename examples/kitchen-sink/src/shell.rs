@@ -12,7 +12,7 @@ use nativeview_reactive::{
 };
 use nativeview_style::TypedStyle;
 use nativeview_tables::tables::{
-    AriaRole, CursorKind, FlexWrap, Overflow, OverflowWrap, Scroll, ScrollAxes, Scrollbars, WhiteSpace,
+    AriaRole, CursorKind, FlexWrap, Overflow, OverflowWrap, ScrollAxes, Scrollbars, WhiteSpace,
 };
 use nativeview_tables::{MediaQuery, RowPatch, StylePatchExt};
 use nativeview_ui::{
@@ -22,7 +22,7 @@ use nativeview_ui::{
     ShortcutSpec, ThemeProvider, ToastProvider,
 };
 use nativeview_view::{
-    component, table_effect, use_safe_area_insets, view, AriaProps, SafeAreaEdges, SafeAreaInsets,
+    component, scroll_to, table_effect, use_safe_area_insets, view, AriaProps, SafeAreaEdges, SafeAreaInsets,
     ScrollProps, Show, TraitScope, TraitValueScope, View,
 };
 
@@ -213,11 +213,9 @@ fn KitchenSinkShell(handle: AppHandle) -> impl View {
     let reset_scroll_mod = move || {
         table_effect(
             move || scroll_reset_seq.get(),
-            |tx, node, &seq| {
-                if seq != 0 {
-                    tx.edit::<Scroll>(node)
-                        .requested_scroll_y(Some(0.0))
-                        .requested_scroll_seq(seq);
+            |tx, node, &times: &u32| {
+                if times != 0 {
+                    scroll_to(tx, node, None, Some(0.0));
                 }
             },
         )

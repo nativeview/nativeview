@@ -29,12 +29,12 @@ use nativeview_reactive::{
 use nativeview_style::TypedStyle;
 #[cfg(feature = "virtual-list")]
 use nativeview_tables::tables::{
-    AriaRole, AriaTriState, OverflowAnchor, Scroll, ScrollAxes, TextAlign,
+    AriaRole, AriaTriState, OverflowAnchor, ScrollAxes, TextAlign,
 };
 #[cfg(feature = "virtual-list")]
 use nativeview_view::{
     AnyView, AriaProps, ForKeyed, Match, ModifierList, Node, OptProp, OptTextProp, Prop,
-    ScrollProps, Show, Text, TextProp, View, component, table_effect,
+    ScrollProps, Show, Text, TextProp, View, component, scroll_to, table_effect,
 };
 
 #[cfg(feature = "virtual-list")]
@@ -478,11 +478,7 @@ pub fn TreeView<K: Clone + Eq + Hash + 'static>(
         )
         .with(table_effect(
             move || requested_scroll.get(),
-            |tx, node, &(req_y, req_seq)| {
-                tx.edit::<Scroll>(node)
-                    .requested_scroll_y(req_y)
-                    .requested_scroll_seq(req_seq);
-            },
+            |tx, node, &(y, _)| scroll_to(tx, node, None, y),
         ))
         .with(with)
         .style(move || {

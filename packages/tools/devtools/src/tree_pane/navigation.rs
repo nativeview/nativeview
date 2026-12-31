@@ -3,8 +3,7 @@
 use nativeview_abi::reveal::reveal_delta;
 use nativeview_engine::LayoutRect;
 use nativeview_reactive::{ReadSignal, StoredValue, untrack};
-use nativeview_tables::tables::Scroll;
-use nativeview_view::{Node, table_effect};
+use nativeview_view::{Node, scroll_to, table_effect};
 
 use super::DevToolsState;
 
@@ -211,17 +210,7 @@ pub(super) fn tree_scroller(
             if let Some((generation, y)) = *value {
                 request.set((generation, None));
                 scroll.set_if_changed(y);
-                // Scroll restoration can also advance the host sequence.
-                let next = tx
-                    .store()
-                    .row::<Scroll>(node)
-                    .requested_scroll_seq()
-                    .wrapping_add(1)
-                    .max(1);
-                tx.edit::<Scroll>(node)
-                    .requested_scroll_x(None)
-                    .requested_scroll_y(Some(y))
-                    .requested_scroll_seq(next);
+                scroll_to(tx, node, None, Some(y));
             }
         },
     );

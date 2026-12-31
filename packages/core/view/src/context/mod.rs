@@ -339,7 +339,7 @@ impl<'a> MountCx<'a> {
     /// Last committed scroll offset `(x, y)` delivered to `node` on this surface, if any.
     #[inline]
     pub fn last_scroll_offset(&self, node: NodeId) -> Option<(f32, f32)> {
-        self.node_rects.last_scroll_offset(node)
+        self.node_rects.scrolls.at(node)
     }
 
     /// Registers surface-local frame-clock work under `key` once per surface (see

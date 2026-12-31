@@ -1,0 +1,35 @@
+id: rust-one-scroll-request
+language: rust
+severity: error
+message: "A scroll request with a number of its own: a host ignores a number that it has seen, whoever wrote it."
+note: "Scroll a container with `nativeview_view::scroll_to(tx, node, x, y)`. It takes the next number, and what remembers the place of the container follows."
+files:
+  - "packages/framework/**/*.rs"
+  - "packages/modules/**/*.rs"
+  - "packages/core/view/**/*.rs"
+  - "packages/tools/devtools/**/*.rs"
+  - "examples/**/*.rs"
+ignores:
+  - "packages/core/view/src/scroll_to.rs"
+  - "**/tests/**"
+  - "**/benches/**"
+  - "**/*_tests.rs"
+  - "**/tests.rs"
+  - "**/tests_*.rs"
+  - "**/test.rs"
+rule:
+  kind: call_expression
+  all:
+    - has:
+        field: function
+        kind: field_expression
+        has:
+          field: field
+          kind: field_identifier
+          regex: '^requested_scroll_seq$'
+    - has:
+        field: arguments
+        kind: arguments
+        regex: '[^\s()]'
+  not:
+    matches: rust-in-test-code

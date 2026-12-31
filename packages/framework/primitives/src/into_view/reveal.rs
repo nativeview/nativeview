@@ -8,14 +8,14 @@ use nativeview_interop::traits::{
 #[cfg(feature = "overlays")]
 use nativeview_layout::{MeasuredResponsiveEnv, StyleCascade};
 use nativeview_reactive::{ScopeId, Trigger, current_scope_id, untrack};
-use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore, Transaction};
+use nativeview_store::{MAX_TREE_DEPTH, NodeId, NodeStore};
 use nativeview_tables::interaction::style_rules_of;
 use nativeview_tables::media::{MediaContrastPref, MediaEnv};
 use nativeview_tables::rules::RuleSummaryMask;
 use nativeview_tables::tables::{ContainerType, Layout, Overlay, OverlayFlags, Scroll, ScrollAxes};
 #[cfg(not(feature = "overlays"))]
 use nativeview_tables::tables::{Overflow, Visual, is_node_rtl};
-use nativeview_view::MountCx;
+use nativeview_view::{MountCx, scroll_to};
 
 use super::state::{SCROLL_METRICS_STATE_KEY, SurfaceScrollState};
 use super::types::{
@@ -141,23 +141,6 @@ pub(super) const fn axes_from_allow(allow: (bool, bool)) -> ScrollAxes {
         (false, true) => ScrollAxes::Vertical,
         (false, false) => ScrollAxes::None,
     }
-}
-
-#[inline]
-pub(super) fn write_scroll_request(
-    tx: &mut Transaction<'_>,
-    node: NodeId,
-    x: Option<f32>,
-    y: Option<f32>,
-) {
-    let seq = tx
-        .store()
-        .try_row::<Scroll>(node)
-        .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
-    tx.edit::<Scroll>(node)
-        .requested_scroll_x(x)
-        .requested_scroll_y(y)
-        .requested_scroll_seq(seq);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -398,7 +381,7 @@ pub(super) fn run_scroll_into_view(cx: &mut MountCx<'_>, req: RevealRequest) -> 
         moved += 1;
         if instant {
             state.cancel_smooth(step.node);
-            write_scroll_request(
+            scroll_to(
                 &mut cx.tx,
                 step.node,
                 allow.0.then_some(step.target_x),

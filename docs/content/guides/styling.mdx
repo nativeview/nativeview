@@ -902,6 +902,19 @@ pub fn CardCarousel(active: LocalSignal<usize>) -> impl View {
 
 `ScrollProps` also exposes reactive scroll-snap, padding, scrollbar visibility, and fading-edge bindings.
 
+### Scroll from code
+
+Use `scroll_to` to move a scroll container, for example with a button that goes back to the start of a list. It takes a horizontal and a vertical offset in logical pixels. `None` leaves an axis where it is, and an offset beyond the end goes to the end.
+
+<LangOnly lang="rust">
+
+```rust file=../../../examples/nativeview-docs-site/snippets/styling.rs region=scroll_to
+```
+
+</LangOnly>
+
+`on_scroll` does not run for a move that `scroll_to` makes. When people leave a page and come back, the container is where `scroll_to` moved it, or where people have scrolled it since.
+
 ### Scrollbar visibility
 
 Use `scrollbar-none` to hide scrollbar chrome while keeping scrolling active. Switch back to platform defaults with `scrollbar-auto`, or reserve space permanently with `scrollbar-always`. You can also configure the same policy in Rust with `TypedStyle::scrollbar_none` or `TypedStyle::scrollbars`. Across Web, Skia, Apple, Android, Windows, GTK, Qt, and Flutter, `Scrollbars::Never` hides scrollbars without disabling scroll input. Explicit `ScrollProps` scrollbar settings override class and style values.

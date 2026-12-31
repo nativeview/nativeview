@@ -20,8 +20,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use nativeview_reactive::{create_effect, on_cleanup, untrack, LocalSignal, ReadSignal, StoredValue};
-use nativeview_tables::tables::{Scroll, ScrollAxes};
-use nativeview_view::{table_effect, Node, ScrollProps};
+use nativeview_tables::tables::ScrollAxes;
+use nativeview_view::{scroll_to, table_effect, Node, ScrollProps};
 
 /// One of the two surfaces a [`PassageLinks`] connects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -131,9 +131,7 @@ impl PassageLinks {
                 move || request.get(),
                 |tx, node, &(offset, sequence)| {
                     if sequence != 0 {
-                        tx.edit::<Scroll>(node)
-                            .requested_scroll_y(Some(offset))
-                            .requested_scroll_seq(sequence);
+                        scroll_to(tx, node, None, Some(offset));
                     }
                 },
             ))

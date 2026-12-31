@@ -6,17 +6,18 @@ use std::cell::Cell;
 use std::hint::black_box;
 use std::rc::Rc;
 
-use nativeview_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
+use nativeview_abi::{EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs};
 use nativeview_accessibility::{A11yGeometryProvider, AccessKitTreeBridge, SetSemantics};
 use nativeview_accessibility_web::install_accessibility_web;
 use nativeview_backend_web::WebBackend;
 use nativeview_reactive::{Callback, LocalSignal, ReadSignal, Signal};
 use nativeview_store::{NodeId, NodeStore};
+use nativeview_tables::TestIdExt;
 use nativeview_tables::tables::{
     Accessibility, AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Scroll,
 };
 use nativeview_ui::prelude::*;
-use nativeview_view::{component, view, AnyView, Text, View};
+use nativeview_view::{component, view, AnyView, ReactiveSurface, Text, View};
 
 use crate::common::UiHarness;
 
@@ -417,4 +418,34 @@ fn tree_view_100k_nodes_renders_o_viewport_emits_aria_and_web_ssr_posinset() {
     assert_eq!(a0_collapsed.expanded(), Some(AriaTriState::False));
     assert!(h.maybe_find("node-label-101").is_none());
     assert!(h.maybe_find("node-label-200").is_some());
+}
+
+/// The place of a tree comes back with its state, and that is a request of the view. The first key after that is another one.
+#[test]
+fn a_tree_that_is_built_again_follows_the_first_key() {
+    let app = || LargeTreeApp::builder().render_count(Rc::new(Cell::new(0))).build();
+    let tree = |surface: &ReactiveSurface| surface.store().find_by_test_id("fs-tree").expect("a tree");
+    let asked = |surface: &ReactiveSurface| {
+        let row = surface.store().try_row::<Scroll>(tree(surface)).expect("it scrolls");
+        (row.requested_scroll_y(), row.requested_scroll_seq())
+    };
+    let mut first = ReactiveSurface::new(SurfaceId::ROOT, app);
+    let _ = first.reconcile(FrameId(1));
+    let (surface, timestamp) = (SurfaceId::ROOT, TimestampUs(10));
+    let mut scroll = EventBatchBuf::new();
+    scroll.push_scroll(nativeview_abi::ScrollEventInput {
+        surface, node: tree(&first), timestamp, x: 0.0, y: 2_000.0, content_width: 0.0, content_height: 0.0,
+    });
+    first.dispatch_events(scroll.as_validated());
+    let state = first.dump_persisted_state();
+    let mut again = ReactiveSurface::with_state_snapshot(SurfaceId::ROOT, &state, app).expect("the state");
+    let _ = again.reconcile(FrameId(1));
+    assert_eq!(asked(&again), (Some(2_000.0), 1));
+    let mut key = EventBatchBuf::new();
+    key.push_key_down(nativeview_abi::KeyEventInput {
+        surface, node: tree(&again), timestamp, key: "ArrowDown", code: "", flags: EventFlags::EMPTY, key_code: 0,
+    });
+    again.dispatch_events(key.as_validated());
+    let _ = again.reconcile(FrameId(2));
+    assert_eq!(asked(&again), (Some(32.0), 2), "the second line is in sight");
 }

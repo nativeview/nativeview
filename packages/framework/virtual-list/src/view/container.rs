@@ -12,7 +12,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     AnyView, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps,
-    on_dispatch_batch_end, table_effect,
+    on_dispatch_batch_end, scroll_to, table_effect,
 };
 
 use crate::anchor::{RevealPhase, UserScrollState};
@@ -279,10 +279,7 @@ pub(crate) fn mount_virtual_scroll_view(args: VirtualScrollMountArgs) -> AnyView
             move || signals.scroll_cmd.get(),
             |tx, node, &cmd: &ScrollCommand| {
                 if cmd.seq != 0 {
-                    tx.edit::<Scroll>(node)
-                        .requested_scroll_x(cmd.req_x)
-                        .requested_scroll_y(cmd.req_y)
-                        .requested_scroll_seq(cmd.seq);
+                    scroll_to(tx, node, cmd.req_x, cmd.req_y);
                 }
             },
         ))

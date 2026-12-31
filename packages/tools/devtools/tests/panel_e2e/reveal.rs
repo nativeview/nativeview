@@ -549,6 +549,8 @@ fn pick_while_scrolled_to_end(shrink: bool, distance: f32) {
         .commit_to(FrameId(t.frame), &mut t.backend)
         .unwrap();
     t.frame += 1;
+    // A browser says itself where shorter content has moved the list, and only that.
+    t.backend.pending_events_mut().clear();
     let height = rect(&t.backend, t.list).height;
     let (_, extent) = t
         .backend

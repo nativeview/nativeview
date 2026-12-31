@@ -278,6 +278,13 @@ impl ScrollMemory {
         }
     }
 
+    /// Notes that a container goes to `target` as soon as there is enough content.
+    pub(crate) fn waits(&self, id: u64, target: (f32, f32)) {
+        if let Some(live) = self.0.borrow_mut().live.iter_mut().find(|c| c.id == id) {
+            live.target = Some(target);
+        }
+    }
+
     /// Removes a container.
     pub(crate) fn leave(&self, id: u64) {
         let mut inner = self.0.borrow_mut();

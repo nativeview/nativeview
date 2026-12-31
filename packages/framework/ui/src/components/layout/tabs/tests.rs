@@ -68,8 +68,7 @@ fn active_tab_reselect_scrolls_matching_panel_to_top() {
         .try_row::<Scroll>(pa)
         .expect("scroll row on reselect");
     assert_eq!(sc.requested_scroll_y(), Some(0.0));
-    assert!(sc.requested_scroll_seq() > 0);
-    let seq1 = sc.requested_scroll_seq();
+    assert_eq!(sc.requested_scroll_seq(), 1);
 
     // Switching to "b" and back to "a" must NOT spuriously trigger scroll-to-top.
     press(&mut surface, &mut backend, tb, 20, 3);
@@ -91,14 +90,14 @@ fn active_tab_reselect_scrolls_matching_panel_to_top() {
         0
     );
 
-    // Re-tapping "a" after switch-back advances requested_scroll_seq again.
+    // Re-tapping "a" after switch-back scrolls the panel again. It is another one now, so this is its first request.
     press(&mut surface, &mut backend, ta, 40, 5);
     let sc2 = surface
         .store()
         .try_row::<Scroll>(pa2)
         .expect("scroll row on 2nd reselect");
     assert_eq!(sc2.requested_scroll_y(), Some(0.0));
-    assert!(sc2.requested_scroll_seq() > seq1);
+    assert_eq!(sc2.requested_scroll_seq(), 1);
 }
 
 #[test]

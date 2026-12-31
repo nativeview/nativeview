@@ -12,11 +12,14 @@ use nativeview_tables::tables::{Layout, Overlay, OverlayFlags, Position, Scroll,
 
 use crate::context::{MountCx, with_mount_cx};
 use crate::events::ListenerToken;
+use crate::scroll_to::Follower;
 
 /// A scroller around the node.
 struct Scroller {
     node: NodeId,
     token: ListenerToken,
+    /// Hears of it if the app scrolls it.
+    follower: Follower,
     /// Where it is, once it has said so.
     at: Option<(f32, f32)>,
 }
@@ -60,7 +63,8 @@ fn sum(around: &[Scroller]) -> Option<(f32, f32)> {
 }
 
 fn leave(cx: &mut MountCx<'_>, around: &RefCell<Vec<Scroller>>) {
-    for Scroller { node, token, .. } in around.borrow_mut().drain(..) {
+    for Scroller { node, token, follower, .. } in around.borrow_mut().drain(..) {
+        cx.node_rects.scrolls.unfollow(node, &follower);
         cx.events.remove_listener(&mut cx.tx, node, token, false);
     }
 }
@@ -87,23 +91,27 @@ fn follow(
         // Whoever listens already has been told, and nobody is told twice. If not, it has not moved yet.
         let at = is_heard.then(|| cx.last_scroll_offset(parent).unwrap_or_default());
         let known = Rc::clone(around);
+        let moved = Rc::new(move |at: (f32, f32)| {
+            let mut around = known.borrow_mut();
+            if let Some(scroller) = around.iter_mut().find(|scroller| scroller.node == parent) {
+                scroller.at = Some(at);
+            }
+            let now = sum(&around);
+            drop(around);
+            all.set_if_changed(now);
+        });
+        let asked = Rc::clone(&moved);
+        // One that waits for content tells of every step.
+        let follower: Follower = Rc::new(move |at, is_held| if !is_held { asked(at) });
+        cx.node_rects.scrolls.follow(parent, Rc::clone(&follower));
         let token = cx.events.add_typed_listener::<Scroll>(
             &mut cx.tx,
             parent,
             ScrollEvent::Scroll,
-            Rc::new(move |event| {
-                let at = (event.event().x(), event.event().y());
-                let mut around = known.borrow_mut();
-                if let Some(scroller) = around.iter_mut().find(|scroller| scroller.node == parent) {
-                    scroller.at = Some(at);
-                }
-                let now = sum(&around);
-                drop(around);
-                all.set_if_changed(now);
-            }),
+            Rc::new(move |event| moved((event.event().x(), event.event().y()))),
             scope,
         );
-        around.borrow_mut().push(Scroller { node: parent, token, at });
+        around.borrow_mut().push(Scroller { node: parent, token, follower, at });
     }
 }
 

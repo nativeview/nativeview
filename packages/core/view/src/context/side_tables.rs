@@ -9,6 +9,7 @@ use nativeview_store::{NodeId, NodeSlotTable, Transaction};
 use smallvec::SmallVec;
 
 use crate::origins::WrittenBy;
+use crate::scroll_to::ScrollPlaces;
 
 /// Deferred one-shot backend extension callback queued via
 /// `MountCx::register_backend_extension_once` and drained via `StoreBackend::apply_extension`
@@ -39,12 +40,11 @@ impl PostMountEntry {
     }
 }
 
-/// Per-node [`LayoutRect`] observer registry and last-delivered scroll-offset cache backing
-/// [`crate::use_node_rect`] and [`crate::MountCx::last_scroll_offset`].
+/// Per-node [`LayoutRect`] observer registry backing [`crate::use_node_rect`], and where the containers are.
 #[derive(Default)]
 pub(crate) struct NodeRectRegistry {
     slots: NodeSlotTable<SmallVec<[WriteSignal<Option<LayoutRect>>; 1]>>,
-    scroll_offsets: NodeSlotTable<(f32, f32)>,
+    pub(crate) scrolls: ScrollPlaces,
 }
 
 impl NodeRectRegistry {
@@ -97,21 +97,8 @@ impl NodeRectRegistry {
         self.slots.get(node).is_some_and(|list| !list.is_empty())
     }
 
-    #[inline]
-    pub(crate) fn record_scroll_offset(&mut self, node: NodeId, x: f32, y: f32) {
-        if node.is_null() {
-            return;
-        }
-        self.scroll_offsets.insert(node, (x, y));
-    }
-
-    #[inline]
-    pub(crate) fn last_scroll_offset(&self, node: NodeId) -> Option<(f32, f32)> {
-        self.scroll_offsets.get(node).copied()
-    }
-
     pub(crate) fn clear_node(&mut self, node: NodeId) {
-        let _ = self.scroll_offsets.remove(node);
+        self.scrolls.remove(node);
         if let Some(list) = self.slots.remove(node) {
             for writer in list {
                 if writer.is_alive() {

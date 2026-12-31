@@ -2,9 +2,10 @@
 
 use nativeview_reactive::untrack;
 use nativeview_style::{StyleSpec, TypedStyle};
-use nativeview_tables::tables::{AriaRole, Scroll};
+use nativeview_tables::tables::AriaRole;
 use nativeview_view::{
-    AriaProps, ChildrenFn, Node, OptProp, OptTextProp, Prop, Show, View, component, table_effect,
+    AriaProps, ChildrenFn, Node, OptProp, OptTextProp, Prop, Show, View, component, scroll_to,
+    table_effect,
 };
 
 use crate::components::interactive::InteractionProps;
@@ -82,9 +83,7 @@ pub fn TabPanel(
                 move || (c.reselect_seq().get(), c.reselect_value().get()),
                 move |tx, id, (seq, rval)| {
                     if *seq > 0 && *seq != mount_seq && rval.as_deref() == Some(pv.as_str()) {
-                        tx.edit::<Scroll>(id)
-                            .requested_scroll_y(Some(0.0))
-                            .requested_scroll_seq(*seq);
+                        scroll_to(tx, id, None, Some(0.0));
                     }
                 },
             ));

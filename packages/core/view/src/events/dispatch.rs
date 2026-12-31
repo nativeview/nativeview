@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use nativeview_abi::{
-    DragDropEvent, EventBatchBuf, InteractionEvent, LayoutEvent, NV_TABLE_CUSTOM,
+    DragDropEvent, EventBatchBuf, EventFlags, InteractionEvent, LayoutEvent, NV_TABLE_CUSTOM,
     NV_TABLE_DRAG_DROP, NV_TABLE_GESTURE, NV_TABLE_INTERACTION, NV_TABLE_LAYOUT, NV_TABLE_SCROLL,
     ScrollEvent,
 };
@@ -215,7 +215,8 @@ impl EventRegistry {
                 && store.is_live(target)
                 && store.is_connected(target)
             {
-                node_rects.record_scroll_offset(target, ev.x(), ev.y());
+                let is_held = ev.flags().contains(EventFlags::SCROLL_HELD);
+                node_rects.scrolls.moved(target, (ev.x(), ev.y()), is_held);
             }
 
             let bubbles = event_bubbles(ev);

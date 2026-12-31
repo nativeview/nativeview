@@ -10,8 +10,7 @@ use std::rc::Rc;
 
 use nativeview_reactive::{LocalSignal, Memo, untrack};
 use nativeview_style::{cn, tw, TypedStyle};
-use nativeview_tables::tables::Scroll;
-use nativeview_view::{For, Prop, Show, View, component, table_effect, view};
+use nativeview_view::{For, Prop, Show, View, component, scroll_to, table_effect, view};
 
 use crate::ui::store::use_studio;
 use crate::ui::style::{data_attrs_effect, pressable_mod, studio_control_class, use_studio_style};
@@ -255,9 +254,8 @@ pub(crate) fn Stream100kPanel(is_mobile: Prop<bool>) -> impl View {
                 test_id: "stream-viewport",
                 with: (
                     table_effect(scroll_jump, |tx, node, &(y, seq)| {
-                        let sc = tx.edit::<Scroll>(node);
                         if seq != 0 {
-                            let _ = sc.requested_scroll_y(Some(y)).requested_scroll_seq(seq);
+                            scroll_to(tx, node, None, Some(y));
                         }
                     }),
                     viewport_attrs,

@@ -9,7 +9,7 @@ use nativeview_reactive::{
     Signal, Trigger, create_effect_with_payload_in_scope, current_scope_id, on_activate_in_scope,
     on_cleanup, try_use_context, untrack,
 };
-use nativeview_store::{NodeId, NvTable, Transaction};
+use nativeview_store::{NodeId, NvTable};
 use nativeview_style::{
     OVERRIDE_FADING_EDGE_LENGTH, OVERRIDE_OVERFLOW_ANCHOR, OVERRIDE_OVERSCROLL_X,
     OVERRIDE_OVERSCROLL_Y, OVERRIDE_SCROLL_AXES, OVERRIDE_SCROLL_OWNED, OVERRIDE_SCROLL_PADDING,
@@ -24,6 +24,7 @@ use crate::context::{MountCx, with_mount_cx};
 use crate::events::TypedEventModifier;
 use crate::modifier::Modifier;
 use crate::prop::{IntoOptProp, IntoOptTextProp, IntoProp, OptProp, OptTextProp, Prop};
+use crate::scroll_to::scroll_to_and_wait;
 
 use super::aria::{bind_opt_prop, bind_opt_text, bind_prop};
 use super::ScrollMemory;
@@ -445,7 +446,7 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
                 .try_row::<Scroll>(node)
                 .is_some_and(|sc| sc.requested_scroll_seq() != 0);
             if !already_requested {
-                request_offset(tx, node, x, y);
+                scroll_to_and_wait(tx, node, (x, y));
             }
         });
     }
@@ -469,28 +470,45 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
                 if asked == Asked::Stay {
                     cx.tx.edit::<Scroll>(node).requested_scroll_held_seq(0);
                 } else {
-                    request_offset(&mut cx.tx, node, x, y);
+                    scroll_to_and_wait(&mut cx.tx, node, (x, y));
                 }
             });
         });
     });
+    let save = move |next: (f32, f32)| {
+        if saved_offset.peek() != next {
+            saved_offset.set(next);
+        }
+    };
+    let waiting = memory.clone();
+    let moved = Rc::new(move |next: (f32, f32), is_held: bool| {
+        place.set(next);
+        // As long as its content is too small, it is not where people left it.
+        if !is_held {
+            save(next);
+        }
+        if let Some((id, memory)) = &memory {
+            memory.moved(*id, next, !is_held);
+        }
+    });
+    let asked_by_app = Rc::clone(&moved);
+    cx.node_rects.scrolls.follow(node, Rc::new(move |target, is_held| {
+        if !is_held {
+            return asked_by_app(target, false);
+        }
+        save(target);
+        if let Some((id, memory)) = &waiting {
+            memory.waits(*id, target);
+        }
+    }));
     TypedEventModifier::<Scroll> {
         event: ScrollEvent::Scroll,
         listener: Rc::new(move |ev_cx| {
             let ev = ev_cx.event();
             let (x, y) = (ev.x(), ev.y());
-            // As long as its content is too small, it is not where people left it.
-            let is_held = ev.flags().contains(EventFlags::SCROLL_HELD);
             if x.is_finite() && y.is_finite() {
                 // From right to left, `x` goes from 0 down.
-                let next = (x, y.max(0.0));
-                place.set(next);
-                if !is_held && saved_offset.peek() != next {
-                    saved_offset.set(next);
-                }
-                if let Some((id, memory)) = &memory {
-                    memory.moved(*id, next, !is_held);
-                }
+                moved((x, y.max(0.0)), ev.flags().contains(EventFlags::SCROLL_HELD));
             }
         }),
     }
@@ -499,17 +517,4 @@ fn keep_scroll_offset(cx: &mut MountCx<'_>, node: NodeId) {
 
 fn is_scrolled(x: f32, y: f32) -> bool {
     x.is_finite() && y.is_finite() && (x != 0.0 || y > 0.0)
-}
-
-/// Requests an offset the content may still have to grow to.
-fn request_offset(tx: &mut Transaction<'_>, node: NodeId, x: f32, y: f32) {
-    let seq = tx
-        .store()
-        .try_row::<Scroll>(node)
-        .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
-    tx.edit::<Scroll>(node)
-        .requested_scroll_x(Some(x))
-        .requested_scroll_y(Some(y))
-        .requested_scroll_seq(seq)
-        .requested_scroll_held_seq(seq);
 }

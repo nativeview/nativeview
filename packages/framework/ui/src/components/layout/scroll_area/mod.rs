@@ -23,12 +23,12 @@ use nativeview_store::Length;
 use nativeview_style::{StyleSpec, TypedStyle, tw};
 use nativeview_tables::LayoutDirection;
 use nativeview_tables::tables::{
-    Interaction, Layout, OverscrollBehavior, PointerCaptureMode, PointerEvents, Position, Scroll,
-    ScrollAxes, Visual,
+    Interaction, Layout, OverscrollBehavior, PointerCaptureMode, PointerEvents, Position, ScrollAxes,
+    Visual,
 };
 use nativeview_view::{
     AnyView, FrameJobHandle, ModifierList, Node, NodeRef, OptProp, OptTextProp, Prop, ScrollProps,
-    View, component, register_frame_job, table_effect, table_fn, use_node_rect, use_node_ref,
+    View, component, register_frame_job, scroll_to, table_effect, table_fn, use_node_rect, use_node_ref,
 };
 
 use self::interceptor::{IdleFadeJob, ScrollAreaHookMod, ThumbDragMeta};
@@ -168,19 +168,7 @@ pub fn ScrollArea(
             let (rx, ry) = pending_seek
                 .try_write(std::mem::take)
                 .unwrap_or((None, None));
-            if rx.is_none() && ry.is_none() {
-                return;
-            }
-            let next_seq = tx
-                .store()
-                .try_row::<Scroll>(node)
-                .map_or(0, |sc| sc.requested_scroll_seq())
-                .wrapping_add(1)
-                .max(1);
-            tx.edit::<Scroll>(node)
-                .requested_scroll_x(rx)
-                .requested_scroll_y(ry)
-                .requested_scroll_seq(next_seq);
+            scroll_to(tx, node, rx, ry);
         },
     );
 

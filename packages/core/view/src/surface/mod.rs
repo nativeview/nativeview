@@ -572,6 +572,7 @@ impl ReactiveSurface {
             mount_cx.commit_dirty_parents();
         }
         mount_cx.tx.commit_into(&mut self.last_changes);
+        self.node_rects.scrolls.take_requests(&self.store, &self.last_changes);
         let remaining_external = self.regions.has_dirty_parents()
             || !self.post_mount.is_empty()
             || self.has_ready_frame_jobs()

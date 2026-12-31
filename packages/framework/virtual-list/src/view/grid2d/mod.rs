@@ -20,7 +20,7 @@ use nativeview_tables::tables::{
 };
 use nativeview_view::{
     AnyView, AriaProps, IntoAnyView, ModifierList, Node, OptProp, OptTextProp, ScrollProps, component,
-    on_dispatch_batch_end, table_effect,
+    on_dispatch_batch_end, scroll_to, table_effect,
 };
 
 use crate::anchor::UserScrollState;
@@ -369,10 +369,7 @@ pub fn VirtualGrid2D(
             move || signals.scroll_cmd.get(),
             |tx, node, &cmd: &ScrollCommand| {
                 if cmd.seq != 0 {
-                    tx.edit::<Scroll>(node)
-                        .requested_scroll_x(cmd.req_x)
-                        .requested_scroll_y(cmd.req_y)
-                        .requested_scroll_seq(cmd.seq);
+                    scroll_to(tx, node, cmd.req_x, cmd.req_y);
                 }
             },
         ))

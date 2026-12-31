@@ -51,6 +51,7 @@ fn ui_components_snippets_compile_and_mount() {
                         ui_components::WorkspaceSplitScroll()
                         ui_components::ActivityFeedCard()
                         styling::TopicStrip()
+                        styling::Notes(notes: vec!["Call Ada".to_owned()])
                     }
                 }
             }

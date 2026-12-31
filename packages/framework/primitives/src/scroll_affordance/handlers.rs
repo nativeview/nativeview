@@ -12,32 +12,20 @@ use nativeview_engine::is_subtree_disabled;
 use nativeview_reactive::{
     Trigger, create_effect_with_payload_in_scope, current_scope_id, on_cleanup, untrack,
 };
-use nativeview_store::{NodeId, Transaction};
+use nativeview_store::NodeId;
 use nativeview_style::OVERRIDE_CURSOR;
 use nativeview_tables::interaction::CursorKind;
 use nativeview_tables::tables::{
     Interaction, Layout, Overflow, OverscrollBehavior, Scroll, ScrollAxes, Visual, is_node_rtl,
 };
 use nativeview_view::{
-    EventCx, EventListener, Modifier, MountCx, TypedEventModifier, with_mount_cx,
+    EventCx, EventListener, Modifier, MountCx, TypedEventModifier, scroll_to, with_mount_cx,
 };
 
 use super::{
     AffordanceState, DELTA_EPS, DragPressSuppressor, PressSuppressionState,
     SCROLL_AFFORDANCE_PRESS_KEY, ScrollAffordance,
 };
-
-#[inline]
-fn flush_scroll_request(tx: &mut Transaction<'_>, node: NodeId, x: f32) {
-    let seq = tx
-        .store()
-        .try_row::<Scroll>(node)
-        .map_or(1, |sc| sc.requested_scroll_seq().wrapping_add(1).max(1));
-    tx.edit::<Scroll>(node)
-        .requested_scroll_x(Some(x))
-        .requested_scroll_y(None)
-        .requested_scroll_seq(seq);
-}
 
 #[inline]
 fn handle_wheel(
@@ -312,7 +300,7 @@ impl Modifier for ScrollAffordance {
                         return;
                     }
                     if let Some(x) = req_x {
-                        flush_scroll_request(&mut mcx.tx, node, x);
+                        scroll_to(&mut mcx.tx, node, Some(x), None);
                     }
                     if let Some(c) = cursor {
                         mcx.tx.edit::<Interaction>(node).cursor(c);

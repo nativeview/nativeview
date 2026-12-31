@@ -1,0 +1,44 @@
+id: rust-one-scroll-request
+snapshots:
+  "fn in_steps(tx: &mut Transaction<'_>, node: NodeId, seq: u32) {\n    let row = tx.edit::<Scroll>(node);\n    let _ = row.requested_scroll_seq(\n        seq.wrapping_add(1).max(1),\n    );\n}\n":
+    labels:
+    - source: |-
+        row.requested_scroll_seq(
+                seq.wrapping_add(1).max(1),
+            )
+      style: primary
+      start: 115
+      end: 182
+    - source: requested_scroll_seq
+      style: secondary
+      start: 119
+      end: 139
+    - source: row.requested_scroll_seq
+      style: secondary
+      start: 115
+      end: 139
+    - source: |-
+        (
+                seq.wrapping_add(1).max(1),
+            )
+      style: secondary
+      start: 139
+      end: 182
+  "fn to_the_start(tx: &mut Transaction<'_>, node: NodeId, seq: u32) {\n    tx.edit::<Scroll>(node).requested_scroll_y(Some(0.0)).requested_scroll_seq(seq);\n}\n":
+    labels:
+    - source: tx.edit::<Scroll>(node).requested_scroll_y(Some(0.0)).requested_scroll_seq(seq)
+      style: primary
+      start: 72
+      end: 151
+    - source: requested_scroll_seq
+      style: secondary
+      start: 126
+      end: 146
+    - source: tx.edit::<Scroll>(node).requested_scroll_y(Some(0.0)).requested_scroll_seq
+      style: secondary
+      start: 72
+      end: 146
+    - source: (seq)
+      style: secondary
+      start: 146
+      end: 151
