@@ -504,9 +504,9 @@ fn context_menu_live_revert_reenable_unhide_and_zero_spurious_roving_writes() {
             w_eff.set(w_eff.get() + 1);
         });
         assert_eq!(writes.get(), 1);
-        root.sync_roving_live();
-        root.sync_roving_live();
-        assert_eq!(writes.get(), 1, "P3-1: sync_roving_live must not spuriously write roving");
+        root.sync_roving();
+        root.sync_roving();
+        assert_eq!(writes.get(), 1, "P3-1: sync_roving must not spuriously write roving");
     });
 
     // (a) & (b): test both DISABLED and HIDDEN transitions in Manual mode.

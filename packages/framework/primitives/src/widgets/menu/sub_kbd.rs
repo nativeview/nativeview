@@ -406,9 +406,11 @@ impl MenuLevelKbd {
     }
 
     pub fn focus_trigger(&self, panel: LocalSignal<bool>, id: &str) {
-        if self.returning_to.get() == Some(panel) && self.has_other_child(id) {
+        if self.returning_to.get() == Some(panel) {
             self.returning_to.set(None);
-            return;
+            if self.has_other_child(id) {
+                return;
+            }
         }
         self.set_active_id(id);
     }
@@ -453,17 +455,17 @@ impl MenuLevelKbd {
     /// sibling) so same-batch keys never route to the previous submenu.
     pub fn activate_child(&self, next: ActiveChildSub) {
         let next_open = next.open;
-        let prev = {
+        let (same, prev) = {
             let mut slot = self.active_child.borrow_mut();
             let same = slot.as_ref().is_some_and(|c| c.id == next.id);
             if same {
                 *slot = Some(next);
-                None
+                (true, None)
             } else {
-                slot.replace(next)
+                (false, slot.replace(next))
             }
         };
-        if self.returning_to.get() == Some(next_open) {
+        if self.returning_to.get() == Some(next_open) || (!same && prev.is_none()) {
             self.returning_to.set(None);
         }
         if let Some(old) = prev {
@@ -494,3 +496,6 @@ impl MenuLevelKbd {
 #[cfg(test)]
 #[path = "kbd_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "focus_return_tests.rs"]
+mod focus_return_tests;

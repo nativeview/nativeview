@@ -171,26 +171,9 @@ impl MenuLevelContext {
         }
     }
 
-    pub fn sync_roving(&self) {
-        let entries: Vec<FocusableEntry> = self
-            .items
-            .borrow()
-            .iter()
-            .filter(|e| !e.hidden)
-            .map(|e| FocusableEntry::disabled(e.id.clone(), e.disabled))
-            .collect();
-        let drifted = self
-            .roving
-            .try_with_untracked(|r| r.items() != entries.as_slice())
-            .unwrap_or(false);
-        if drifted {
-            let _ = self.roving.try_write(|r| r.set_items(entries));
-        }
-    }
-
     /// Refreshes `self.roving` against live `is_inactive` callbacks (outside any `RefCell`
-    /// borrow) whenever same-batch un-flushed reactive state differs from `self.roving`.
-    pub fn sync_roving_live(&self) {
+    /// borrow) whenever reactive state differs from `self.roving`.
+    pub fn sync_roving(&self) {
         sync_roving_live_parts(&self.items, self.roving);
     }
 
@@ -220,25 +203,21 @@ impl MenuLevelContext {
 
     /// Updates `disabled` and `hidden` flags in-place without reordering `self.items`.
     pub fn update_item_flags(&self, id: &str, disabled: bool, hidden: bool) {
-        let (changed, owned_sub) = {
+        let owned_sub = {
             let mut list = self.items.borrow_mut();
             if let Some(existing) = list.iter_mut().find(|e| e.id == id) {
-                let changed = existing.disabled != disabled || existing.hidden != hidden;
-                if changed {
-                    existing.disabled = disabled;
-                    existing.hidden = hidden;
-                }
-                let sub_key = (disabled || hidden)
+                existing.disabled = disabled;
+                existing.hidden = hidden;
+                (disabled || hidden)
                     .then(|| {
                         existing
                             .submenu_id
                             .clone()
                             .or_else(|| existing.open_submenu.map(|_| existing.id.clone()))
                     })
-                    .flatten();
-                (changed, sub_key)
+                    .flatten()
             } else {
-                (false, None)
+                None
             }
         };
         #[cfg(feature = "overlays")]
@@ -253,7 +232,6 @@ impl MenuLevelContext {
         {
             self.close_open_sub();
         }
-        let _ = changed;
         self.sync_roving();
     }
 
@@ -285,7 +263,7 @@ impl MenuLevelContext {
     }
 
     pub fn set_active(&self, id: &str) {
-        self.sync_roving_live();
+        self.sync_roving();
         let _ = self.roving.try_write(|r| {
             let _ = r.set_active_id(id);
         });
@@ -326,6 +304,7 @@ impl MenuLevelContext {
 
     /// Highlights the first row, also one that is yet to mount (the keyboard opened the level).
     pub fn focus_first(&self) {
+        self.sync_roving();
         let _ = self.roving.try_write(RovingFocus::activate_first);
     }
 
@@ -479,7 +458,7 @@ pub(super) fn handle_menu_keydown(
             let key = key.to_owned();
             cx.stop_propagation();
             cx.prevent_default();
-            level.sync_roving_live();
+            level.sync_roving();
             let moved = level
                 .roving
                 .try_write(|r| {
@@ -500,6 +479,7 @@ pub(super) fn handle_menu_keydown(
             cx.prevent_default();
             if !repeat {
                 let target = explicit_item_id.map(str::to_owned).or_else(|| {
+                    level.sync_roving();
                     level
                         .roving
                         .try_with_untracked(|r| r.active_id().map(str::to_owned))
@@ -520,6 +500,7 @@ pub(super) fn handle_menu_keydown(
             let should_activate = !repeat && (k == "Enter" || !shift);
             if should_activate {
                 let target = explicit_item_id.map(str::to_owned).or_else(|| {
+                    level.sync_roving();
                     level
                         .roving
                         .try_with_untracked(|r| r.active_id().map(str::to_owned))
@@ -545,3 +526,6 @@ pub(super) fn handle_menu_keydown(
 #[cfg(test)]
 #[path = "keydown_tests.rs"]
 mod keydown_tests;
+#[cfg(test)]
+#[path = "live_roving_tests.rs"]
+mod live_roving_tests;
