@@ -20,6 +20,7 @@ use nativeview_web_html::{
     register_web_html_tables, DataAttrList, HtmlDataAttrs, HtmlSemantics, PopoverMode,
     SemanticElement,
 };
+use nativeview_view::scroll_to;
 use wasm_bindgen::prelude::*;
 
 fn new_probe_store() -> NodeStore {
@@ -307,10 +308,8 @@ impl Track2aProbe {
                 .width(Length::points(200.0))
                 .height(Length::points(100.0));
             tx.edit::<DebugId>(scroller).test_id("t2a-scroller");
-            tx.edit::<Scroll>(scroller)
-                .requested_scroll_y(Some(140.0))
-                .requested_scroll_seq(1)
-                .listeners(EventSet::one(ScrollEvent::Scroll));
+            tx.edit::<Scroll>(scroller).listeners(EventSet::one(ScrollEvent::Scroll));
+            scroll_to(&mut tx, scroller, None, Some(140.0));
             tx.edit::<Layout>(sc_child)
                 .flex_shrink(0.0)
                 .width(Length::points(200.0))
@@ -432,14 +431,12 @@ impl Track2aProbe {
         })
     }
 
-    /// Opens `<dialog>` and `[popover]` strictly via `Overlay::options` (zero `HtmlSemantics`
-    /// writes) and resets `requested_scroll_seq` to `0`.
-    pub fn step_open_overlays_and_reset_scroll_zero(&mut self) -> Result<(), JsValue> {
+    /// Opens `<dialog>` and `[popover]` strictly via `Overlay::options` (zero `HtmlSemantics` writes).
+    pub fn step_open_overlays(&mut self) -> Result<(), JsValue> {
         {
             let mut tx = self.store.tx();
             tx.edit::<Overlay>(self.dialog).options(OverlayFlags::OPEN);
             tx.edit::<Overlay>(self.popover).options(OverlayFlags::OPEN);
-            tx.edit::<Scroll>(self.scroller).requested_scroll_seq(0);
             tx.commit_into(&mut self.changes);
         }
         self.web
@@ -448,14 +445,12 @@ impl Track2aProbe {
         Ok(())
     }
 
-    /// Re-triggers `requested_scroll_seq = 1` (`1 -> 0 -> 1`), closes `<dialog>` & `[popover]`
-    /// via `Overlay::options = NONE`, and detaches `Overlay` from `anchored_ov`.
-    pub fn step_scroll_seq_one_and_close_overlays(&mut self) -> Result<(), JsValue> {
+    /// Scrolls to the same place again, closes `<dialog>` & `[popover]` via `Overlay::options = NONE`,
+    /// and detaches `Overlay` from `anchored_ov`.
+    pub fn step_scroll_again_and_close_overlays(&mut self) -> Result<(), JsValue> {
         {
             let mut tx = self.store.tx();
-            tx.edit::<Scroll>(self.scroller)
-                .requested_scroll_y(Some(140.0))
-                .requested_scroll_seq(1);
+            scroll_to(&mut tx, self.scroller, None, Some(140.0));
             tx.edit::<Overlay>(self.dialog).options(OverlayFlags::NONE);
             tx.edit::<Overlay>(self.popover).options(OverlayFlags::NONE);
             tx.detach::<Overlay>(self.anchored_ov);

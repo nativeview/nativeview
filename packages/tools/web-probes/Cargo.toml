@@ -58,6 +58,7 @@ dev-probes = [
     "dep:nativeview-text-input",
     "dep:nativeview-text-input-web",
     "dep:nativeview-tv-web",
+    "dep:nativeview-view",
     "dep:nativeview-web-html",
     "dep:nativeview-web-html-web",
 ]

@@ -382,8 +382,7 @@ fn headless_scroll_spy_tracks_headings_programmatic_jump_and_bottom_clamp() {
     h.scroll_main(max_scroll, content_h);
     assert_eq!(h.root_attr("anchor").as_deref(), Some("trailing-faq"));
 
-    // 4. Programmatic ToC click on `architecture` sets Scroll::requested_scroll_y/seq and
-    //    suppresses immediate post-jump echo within ±2px.
+    // 4. A ToC click on `architecture` scrolls there and pins the heading.
     let toc_arch = h.find("docs-toc-architecture");
     h.press(toc_arch);
     assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
@@ -399,7 +398,7 @@ fn headless_scroll_spy_tracks_headings_programmatic_jump_and_bottom_clamp() {
         (req_y - (arch_content_y - 24.0).max(0.0).min(max_scroll)).abs() < 1.0,
         "unexpected requested_scroll_y={req_y} vs arch_content_y={arch_content_y}"
     );
-    // Echo scroll at req_y is suppressed; manual scroll back to 0 activates `overview`.
+    // It stays active at that place; a scroll back to 0 activates `overview`.
     h.scroll_main(req_y, content_h);
     assert_eq!(h.root_attr("anchor").as_deref(), Some("architecture"));
     h.scroll_main(0.0, content_h);

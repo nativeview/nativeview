@@ -406,14 +406,14 @@ export async function runPairAndSsrSuites({ cdp, baseUrl, setPairServer }) {
         anchorName1: supportsAnchor ? getComputedStyle(anc).getPropertyValue('anchor-name') : '--nv-a-t2a-anchor',
         disabledCapAttr: dcap?.getAttribute('data-nv-capture'),
       };
-      probe.step_open_overlays_and_reset_scroll_zero();
+      probe.step_open_overlays();
       const f2 = {
         dlgModal2: dlg?.matches(':modal') ?? null,
         popOpen2: pop?.matches(':popover-open') ?? null,
       };
       if (sc) sc.scrollTop = 0;
       const scrollTopReset = sc?.scrollTop ?? -1;
-      probe.step_scroll_seq_one_and_close_overlays();
+      probe.step_scroll_again_and_close_overlays();
       const leakedProps = ['position', 'position-area', 'margin', 'left', 'top', 'max-width', 'max-height']
         .filter((p) => (ov?.style.getPropertyValue(p) || '') !== '');
       const f3 = {

@@ -7,7 +7,7 @@ files:
   - "packages/framework/**/*.rs"
   - "packages/modules/**/*.rs"
   - "packages/core/view/**/*.rs"
-  - "packages/tools/devtools/**/*.rs"
+  - "packages/tools/**/*.rs"
   - "examples/**/*.rs"
 ignores:
   - "packages/core/view/src/scroll_to.rs"

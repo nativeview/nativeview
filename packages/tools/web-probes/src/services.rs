@@ -2,7 +2,11 @@
 
 use std::cell::Cell;
 
+use nativeview_host_services::ServiceSlots;
 use wasm_bindgen::prelude::*;
+
+/// Shows the services of a surface to a callback, if there are any.
+type WithServiceSlots = fn(nativeview_abi::SurfaceId, &mut dyn FnMut(&ServiceSlots));
 
 /// Host-shell callbacks wired by `hosts/web-shell` at WASM startup so `dev-probes` can inspect
 /// active surface host guards without `packages/tools/web-probes` depending on `hosts/web-shell`.
@@ -10,7 +14,7 @@ use wasm_bindgen::prelude::*;
 pub struct HostServicesProbeHooks {
     pub delivered_theme: fn(nativeview_abi::SurfaceId) -> Option<(u32, Option<nativeview_system_env::ThemeSnapshot>)>,
     pub direct_env: fn(nativeview_abi::SurfaceId) -> Option<nativeview_abi::NvDirectHostEnv>,
-    pub with_service_slots: fn(nativeview_abi::SurfaceId, &mut dyn FnMut(&nativeview_host_services::ServiceSlots)),
+    pub with_service_slots: WithServiceSlots,
 }
 
 thread_local! {

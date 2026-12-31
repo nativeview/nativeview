@@ -168,7 +168,6 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
     let live_metrics: LiveScrollMetrics = Rc::new(Cell::new((0.0f32, 0.0f32)));
     let live_for_req = Rc::clone(&live_metrics);
     let live_for_scroll = Rc::clone(&live_metrics);
-    let mut last_req_seq: u32 = 0;
 
     node.with(scroll_y().restore_scroll(false))
         .with(EntryScopedScrollModifier {
@@ -179,8 +178,7 @@ fn page_scroll(node: Node, state: DocsState) -> Node {
         .with(table_effect(
             move || state.requested_scroll(),
             move |tx, node, &(target_y, seq)| {
-                if seq != 0 && seq != last_req_seq {
-                    last_req_seq = seq;
+                if seq != 0 {
                     if let Some(y) = target_y
                         && y.is_finite()
                     {
