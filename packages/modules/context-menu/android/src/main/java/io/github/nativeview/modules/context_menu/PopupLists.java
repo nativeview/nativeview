@@ -69,12 +69,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
 
     @Override public void removeView(View view) {
         manager.removeView(view);
-        pruneProbe(view);
+        dropTrack(listForWindow(view));
     }
 
     @Override public void removeViewImmediate(View view) {
         manager.removeViewImmediate(view);
-        pruneProbe(view);
+        dropTrack(listForWindow(view));
     }
 
     @Override public boolean onPreDraw() {
@@ -95,14 +95,18 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             if (list == rootList) probe.recordRoot(tmpLoc);
             Track t = tracks.get(list);
             int rx = tmpLoc[0] - probe.x, ry = tmpLoc[1] - probe.y;
-            settlePending(t, rx, ry);
+            boolean atTarget = rx == lp.x && ry == lp.y;
+            settlePending(t, rx, ry, list == rootList && probe.isAnchorless());
+            int rc = t == rt && t != null ? t.recheck : 0;
+            if (rc > 0 && atTarget) t.recheck = rc = 0;
             boolean childDrift = i > 0 && list.isLaidOut() && lists.get(i - 1).isLaidOut() && !isExiting(lists.get(i - 1)) && !frame.isEmpty() && alignedY(i, window, tmpLoc, parentShift, false) != lp.y;
-            if (((t == null || t.pendingCount == 0) && (rx != lp.x || ry != lp.y) && fixes < 8) || childDrift) {
+            if (rc == 1 || (rc == 0 && (t == null || t.pendingCount == 0) && !atTarget && fixes < 8) || childDrift) {
                 reconcile(null);
                 break;
             }
             parentShift = (probe.y + lp.y) - tmpLoc[1];
         }
+        if (rt != null && (rt.recheck == 2 || rt.recheck == 3)) rt.recheck++;
         return true;
     }
 
@@ -128,7 +132,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             manager.addView(view, lp);
         } catch (RuntimeException e) {
             if (list != null) list.removeOnAttachStateChangeListener(this);
-            pruneProbe(view);
+            dropTrack(listForWindow(view));
             throw e;
         }
     }
@@ -267,12 +271,13 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             Track t = tracks.get(list);
             int y = i == 0 ? rootY : alignedY(i, window, tmpLoc, parentShift, true);
             int rx = tmpLoc[0] - probe.x, ry = tmpLoc[1] - probe.y;
-            settlePending(t, rx, ry);
-            boolean off = (t == null || t.pendingCount == 0) && (rx != colX || ry != y);
+            settlePending(t, rx, ry, i == 0 && probe.isAnchorless());
+            boolean off = (t == null || (t.pendingCount == 0 && t.recheck <= 1)) && (rx != colX || ry != y);
+            if (i == 0 && t != null && !off && t.recheck == 1) t.recheck = 0;
             anyOff |= off;
             boolean targetChanged = colX != lp.x || y != lp.y || widths[i] != lp.width;
             if (targetChanged) fixes = 0;
-            if (targetChanged || (off && fixes < 8)) {
+            if (targetChanged || (off && (fixes < 8 || (i == 0 && t != null && t.recheck == 1)))) {
                 lp.x = colX;
                 lp.y = y;
                 lp.width = widths[i];
@@ -407,9 +412,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
         if (!hasLiveTrack()) resetSessionOrigin();
     }
 
-    private void pruneProbe(View removed) { dropTrack(listForWindow(removed)); }
-
-    static void settlePending(Track t, int relX, int relY) {
+    static void settlePending(Track t, int relX, int relY, boolean anchorlessRoot) {
         if (t == null || t.pendingCount == 0 || (relX == t.lastRelX && relY == t.lastRelY)) return;
         boolean atSent = t.lastRelX == t.sentX && t.lastRelY == t.sentY;
         t.lastRelX = relX;
@@ -421,7 +424,7 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             return;
         }
         t.pendingCount = 0;
-        if (atSent) t.recheck = 1;
+        if (atSent && anchorlessRoot) t.recheck = 1;
     }
 
     static long pack(int x, int y) { return ((long) x << 32) | (y & 0xFFFFFFFFL); }
@@ -431,6 +434,8 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
     private void bindRoot(ListView list, WindowManager.LayoutParams lp) {
         rootList = list;
         probe.rootSX = Integer.MIN_VALUE;
+        Track t = tracks.get(list);
+        if (t != null) t.recheck = 0;
         naturalX = lp.x;
         naturalY = lp.y;
         naturalWidth = lp.width;
@@ -447,11 +452,12 @@ class PopupLists extends ContextWrapper implements WindowManager, View.OnAttachS
             t.sentX = lp.x;
             t.sentY = lp.y;
             t.sentWidth = lp.width;
+            if (movedCoords) t.recheck = 0;
+            else if (t.recheck == 1) t.recheck = 2;
         }
         manager.updateViewLayout(window, lp);
         boolean shifted = probe.pollAfterApply(tmpLoc);
         if (t != null && movedCoords && probe.x != Integer.MIN_VALUE && !probe.fromApp) {
-            t.recheck = 0;
             window.getLocationOnScreen(tmpLoc);
             int relX = tmpLoc[0] - probe.x, relY = tmpLoc[1] - probe.y;
             if (t.pendingCount > 0 || relX != lp.x || relY != lp.y) {

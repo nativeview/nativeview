@@ -380,8 +380,8 @@ public final class PopupPass17Test {
             plp.x = 60;
             decor.getViewTreeObserver().dispatchOnPreDraw();
             assertEquals("P3-2B Frame 1 async self-move pending keeps lp.x=-60", -60, lp.x);
-            // Frame 2: WMS commits panel self-move (panel screen moves 220 -> 280 while plp.x stays 60).
-            panelCommitted[0] = 180;
+            // Frame 2: WMS commits panel self-move under BOTTOM|RIGHT (plp.x: 0 -> 60 moves left 120 -> 60).
+            panelCommitted[0] = 60;
             decor.getViewTreeObserver().dispatchOnPreDraw();
             assertEquals("P3-2B Frame 2 async self-move commit must NOT shift origin", -60, lp.x);
 
