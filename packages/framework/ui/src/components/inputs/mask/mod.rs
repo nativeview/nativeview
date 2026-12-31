@@ -33,7 +33,7 @@ use std::borrow::Cow;
 #[cfg(feature = "text-input")]
 use nativeview_reactive::{
     Callback, LocalSignal, SharedAtomBridge, StoredValue, create_effect, current_scope_id,
-    try_use_context, untrack,
+    is_scope_faulted, try_use_context, untrack,
 };
 #[cfg(feature = "text-input")]
 use nativeview_style::{StyleSpec, TypedStyle};
@@ -201,6 +201,9 @@ pub fn InputMask(
     };
     let deliver_ready_up_to = move |max_epoch: u64| {
         while let Ok(Some(item)) = validation.try_write(|v| {
+            if is_scope_faulted(mask_scope) {
+                return None;
+            }
             v.ready
                 .front()
                 .is_some_and(|r| r.epoch <= max_epoch)
@@ -212,6 +215,7 @@ pub fn InputMask(
             }
             if let (Some(text), Some(cb)) = (item.complete, on_complete)
                 && validation.is_alive()
+                && !is_scope_faulted(mask_scope)
             {
                 let _ = cb.try_call(text);
             }
@@ -270,6 +274,11 @@ pub fn InputMask(
         bindings
             .and_then(|b| b.try_with(MountedBindings::direct_versions).ok())
             .unwrap_or((0, 0))
+    };
+    let active_direct_ver = move |parent: Option<&ParentValue>| -> u64 {
+        bindings
+            .and_then(|b| b.try_with(|m| m.active_direct_version(parent)).ok())
+            .unwrap_or(0)
     };
     let reconcile = bindings.map(|bindings| {
         move |literal: bool, sync: bool| -> Option<(Option<ParentValue>, bool)> {
@@ -363,6 +372,9 @@ pub fn InputMask(
         let (next_parent, active_is_memo) = next_binding.unwrap_or((None, false));
         let dirty_after = reconcile_dirty_count(validation);
         let versions_after = direct_versions();
+        let active_ver_after = next_parent
+            .as_ref()
+            .map_or(0, |p| if p.is_raw { versions_after.0 } else { versions_after.1 });
         let parent_reasserted = !active_is_memo
             && next_parent.as_ref().is_some_and(|p| {
                 if p.is_raw {
@@ -387,6 +399,7 @@ pub fn InputMask(
                     parent_reasserted,
                     active_is_memo,
                     dirty_after,
+                    active_ver_after,
                 );
             });
         }
@@ -395,7 +408,7 @@ pub fn InputMask(
     let replay_now = move || {
         try_replay(&|prev, result, next, from_replay| emit_result(prev, result, next, from_replay));
     };
-    let apply_parent = move |parent: &Option<ParentValue>, dc: u64| -> bool {
+    let apply_parent = move |parent: &Option<ParentValue>, dc: u64, direct_ver: u64| -> bool {
         if pattern_copy.is_reactive() {
             let _ = apply_pattern(untrack(|| pattern_copy.get()));
         }
@@ -410,7 +423,7 @@ pub fn InputMask(
             .with_untracked(|state| {
                 validation.with_mut(|v| {
                     v.last_reconciled_parent = Some(parent.clone());
-                    v.reconcile_parent(state, parent.as_ref(), dc)
+                    v.reconcile_parent(state, parent.as_ref(), dc, direct_ver)
                 })
             })
             .unwrap_or((false, false));
@@ -442,11 +455,12 @@ pub fn InputMask(
             let Some((parent, active_is_memo)) = read_parent(false, false) else {
                 return;
             };
-            if !pending.get() && skip_already_reconciled(validation, &parent, active_is_memo) {
+            let ver = active_direct_ver(parent.as_ref());
+            if !pending.get() && skip_already_reconciled(validation, &parent, active_is_memo, ver) {
                 return;
             }
             let dc = reconcile_dirty_count(validation);
-            if apply_parent(&parent, dc) {
+            if apply_parent(&parent, dc, ver) {
                 schedule_deliver(validation, deliver);
             }
         });
@@ -471,9 +485,10 @@ pub fn InputMask(
             && let Some((parent, active_is_memo)) = untrack(|| read_parent(false, false))
         {
             did_work = true;
-            let _ = validation.try_write(|v| v.pre_blur_settled = Some((dc, parent.clone())));
+            let ver = active_direct_ver(parent.as_ref());
+            let _ = validation.try_write(|v| v.pre_blur_settled = Some((dc, ver, parent.clone())));
             if pending.get() || !is_unchanged_memo_parent(validation, &parent, active_is_memo) {
-                let _ = apply_parent(&parent, dc);
+                let _ = apply_parent(&parent, dc, ver);
             }
         }
         if let Some(dc) = pending_pattern_dirty_count(validation) {

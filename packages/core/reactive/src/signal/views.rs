@@ -63,7 +63,9 @@ fn read_signal_direct_version(
             READ_KIND_FIELD => core
                 .fields
                 .get(idx as usize)
-                .filter(|e| e.live && e.generation == generation)
+                .filter(|e| {
+                    e.live && e.generation == generation && e.trigger.runtime_id == runtime_id
+                })
                 .map_or(0, |e| {
                     core.dep_version(DepId::Trigger(TriggerId::new(
                         e.trigger.index,

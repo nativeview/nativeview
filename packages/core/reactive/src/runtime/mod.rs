@@ -500,7 +500,8 @@ impl ReactiveRuntime {
 
     /// Installs or clears an end-of-wave callback (used by `core/view` to flush `dirty_parents`).
     pub fn set_end_of_wave_hook(&self, hook: Option<Rc<RefCell<dyn FnMut()>>>) {
-        self.inner.core.borrow_mut().end_of_wave_hook = hook;
+        let prev = std::mem::replace(&mut self.inner.core.borrow_mut().end_of_wave_hook, hook);
+        drop(prev);
     }
 
     /// Takes any unhandled error thrown outside an enclosing `ErrorContext`.

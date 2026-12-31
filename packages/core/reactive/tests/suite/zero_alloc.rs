@@ -20,7 +20,7 @@ use nativeview_reactive::{
     has_pending_payload_ancestor_owner, has_pending_wave_effects, in_scope, is_effect_pending,
     is_payloadless_flush, provide_context_in_scope, register_drain_hook, throw_ui_error,
     use_shared_signal, ChildPlace, CopyProp, ErrorContext, FieldSignal, FlushMode, LocalSignal,
-    Memo, ReactiveRuntime, ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
+    Memo, ReactiveRuntime, ReadSignal, ScopeId, SharedAtomBridge, SharedSignal, Signal, Trigger,
 };
 use nativeview_test_support::measure_allocs;
 
@@ -472,8 +472,19 @@ fn pass26_payload_queries_direct_deps_fault_clear_and_payloadless_flush_are_zero
     let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
     let payload_leaf_slot = Rc::new(Cell::new(None::<ScopeId>));
     let pl_cb = Rc::clone(&payload_leaf_slot);
-    let (sig, local, trig, store_data, store_trig, direct_eff, err_ctx, fault_child, fault_sig) =
-        rt.run(|| {
+    let (
+        sig,
+        local,
+        trig,
+        store_data,
+        store_trig,
+        field,
+        memo,
+        direct_eff,
+        err_ctx,
+        fault_child,
+        fault_sig,
+    ) = rt.run(|| {
             let sig = Signal::new(1i32);
             let local = LocalSignal::new(1i32);
             let trig = Trigger::new();
@@ -520,6 +531,8 @@ fn pass26_payload_queries_direct_deps_fault_clear_and_payloadless_flush_are_zero
                 trig,
                 store_data,
                 store_trig,
+                field,
+                memo,
                 direct_eff,
                 err_ctx,
                 fault_child,
@@ -547,8 +560,15 @@ fn pass26_payload_queries_direct_deps_fault_clear_and_payloadless_flush_are_zero
         let _ = flush();
     });
 
-    // (a)+(b)+(d): has_pending_payload_ancestor_owner (false + true), effect_direct_dep_version_sum,
-    // and payload-less flush() with pending WithPayload effect must perform 0 heap allocations.
+    // (a)+(b)+(d)+(F9): has_pending_payload_ancestor_owner, effect_direct_dep_version_sum,
+    // Signal::version, ReadSignal::direct_version (Flat/Local/Field/Memo), and payload-less flush()
+    // must perform 0 heap allocations.
+    let (r_flat, r_local, r_field, r_memo) = (
+        ReadSignal::from(sig),
+        ReadSignal::from(local),
+        ReadSignal::from(field),
+        ReadSignal::from(memo),
+    );
     let (_, stats_queries) = measure_allocs(|| {
         rt.run(|| {
             let mut prev_sum = effect_direct_dep_version_sum(direct_eff);
@@ -557,6 +577,11 @@ fn pass26_payload_queries_direct_deps_fault_clear_and_payloadless_flush_are_zero
                 // Early-cutoff false branch (sig > 0 unchanged)
                 sig.set(v);
                 assert!(!has_pending_payload_ancestor_owner(payload_leaf));
+                assert!(sig.version() > 0);
+                assert_eq!(r_flat.direct_version(), sig.version());
+                assert!(r_local.direct_version() > 0);
+                assert!(r_field.direct_version() > 0);
+                assert_eq!(r_memo.direct_version(), 0);
                 let s1 = effect_direct_dep_version_sum(direct_eff);
                 assert_ne!(s1, prev_sum);
                 prev_sum = s1;

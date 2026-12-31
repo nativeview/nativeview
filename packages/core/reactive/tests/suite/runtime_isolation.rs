@@ -1,14 +1,15 @@
 //! R4 cross-runtime isolation proofs across all public reactive handle types in both debug and
 //! release builds (same-thread nested/sequential runtimes, cross-thread sends, and snapshots).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::rc::Rc;
 
 use nativeview_reactive::{
-    create_child_scope, create_effect, dispose_scope, is_scope_alive, provide_context_in_scope,
-    register_drain_hook, spawn, Callback, CopyProp, FieldSignal, LocalSignal, Memo, ReactiveError,
-    ReactiveRuntime, ScopeId, Signal, StoredValue, Trigger,
+    create_child_scope, create_effect, dispose_scope, flush, in_scope, is_scope_alive,
+    on_post_mount, provide_context_in_scope, register_drain_hook, spawn, throw_ui_error, Callback,
+    CopyProp, ErrorContext, FieldSignal, FlushMode, LocalSignal, Memo, ReactiveError,
+    ReactiveRuntime, ReadSignal, ScopeId, Signal, StoredValue, Trigger, MAX_FLUSH_ROUNDS,
 };
 
 #[test]
@@ -259,4 +260,115 @@ fn persisted_snapshot_restoration_rebinds_cleanly_to_new_runtime_owner() {
     });
 
     rt1.run(|| assert_eq!(sig1.get(), 42));
+}
+
+#[test]
+fn f6_set_end_of_wave_hook_drops_previous_hook_outside_core_borrow() {
+    struct ProbeDrop(StoredValue<u32>);
+    impl Drop for ProbeDrop {
+        fn drop(&mut self) {
+            let _ = self.0.try_write(|v| *v += 1);
+        }
+    }
+
+    let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let sv = rt.run(|| StoredValue::new(0u32));
+    let guard = ProbeDrop(sv);
+    rt.set_end_of_wave_hook(Some(Rc::new(RefCell::new(move || {
+        let _ = &guard;
+    }))));
+    // Replacing the hook while entered must drop `ProbeDrop` outside `rt.core.borrow_mut()`.
+    rt.run(|| rt.set_end_of_wave_hook(None));
+    rt.run(|| assert_eq!(sv.try_with(|v| *v), Ok(1)));
+}
+
+#[test]
+fn f7_dropping_unexecuted_post_mount_hooks_catches_drop_panics_without_abort() {
+    struct PanicDrop(&'static str);
+    impl Drop for PanicDrop {
+        fn drop(&mut self) {
+            panic!("{}", self.0);
+        }
+    }
+
+    // Case A: faulted scope skips two unexecuted post_mount hooks that both panic on drop.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let (err_ctx, child) = rt.run(|| {
+            let bscope = create_child_scope(ScopeId::ROOT).expect("bscope");
+            let err_ctx = ErrorContext::new_in_scope(bscope);
+            provide_context_in_scope(bscope, err_ctx.clone());
+            let child = create_child_scope(bscope).expect("child");
+            in_scope(child, || {
+                let g1 = PanicDrop("drop-boom-1");
+                let g2 = PanicDrop("drop-boom-2");
+                on_post_mount(move || {
+                    let _ = &g1;
+                });
+                on_post_mount(move || {
+                    let _ = &g2;
+                });
+                throw_ui_error("fault-before-hooks");
+            });
+            (err_ctx, child)
+        });
+        rt.flush();
+        assert!(err_ctx.is_tripped_untracked());
+        rt.run(|| assert!(is_scope_alive(child)));
+    }
+
+    // Case B: MAX_FLUSH_ROUNDS clears two unexecuted post_mount hooks that both panic on drop.
+    {
+        let rt = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+        let err_ctx = rt.run(|| {
+            let bscope = create_child_scope(ScopeId::ROOT).expect("bscope");
+            let err_ctx = ErrorContext::new_in_scope(bscope);
+            provide_context_in_scope(bscope, err_ctx.clone());
+            fn chain(scope: ScopeId, remaining: usize) {
+                in_scope(scope, || {
+                    on_post_mount(move || {
+                        if remaining > 0 {
+                            chain(scope, remaining - 1);
+                        } else {
+                            in_scope(scope, || {
+                                let g1 = PanicDrop("max-drop-1");
+                                let g2 = PanicDrop("max-drop-2");
+                                on_post_mount(move || {
+                                    let _ = &g1;
+                                });
+                                on_post_mount(move || {
+                                    let _ = &g2;
+                                });
+                            });
+                        }
+                    });
+                });
+            }
+            chain(bscope, MAX_FLUSH_ROUNDS - 1);
+            err_ctx
+        });
+        let res = rt.run(flush);
+        assert!(res.cycle_detected);
+        assert!(err_ctx.is_tripped_untracked());
+    }
+}
+
+#[test]
+fn f8_field_read_signal_direct_version_rejects_foreign_trigger_runtime() {
+    let rt_a = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let rt_b = ReactiveRuntime::with_flush_mode(FlushMode::Manual);
+    let foreign_trig = rt_b.run(Trigger::new);
+    let read_field = rt_a.run(|| {
+        let _decoy = Trigger::new();
+        let local = LocalSignal::new(1i32);
+        let field = FieldSignal::project_local(local, foreign_trig, |x| x);
+        ReadSignal::from(field)
+    });
+    rt_a.run(|| {
+        assert_eq!(
+            read_field.direct_version(),
+            0,
+            "F8: ReadSignal::direct_version must reject FieldSignal with foreign Trigger runtime_id"
+        );
+    });
 }

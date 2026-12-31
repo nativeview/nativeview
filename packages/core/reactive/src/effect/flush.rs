@@ -4,7 +4,7 @@ use std::any::Any;
 use std::rc::Rc;
 
 use crate::boundary::{catch_boundary_panic, report_error_in_scope};
-use crate::ids::InlineVec;
+use crate::ids::{InlineVec, ScopeId};
 use crate::runtime::{RuntimeCore, RuntimeInner, ScopeRefGuard};
 
 use super::{
@@ -309,6 +309,15 @@ fn flush_waves(
     }
 }
 
+/// Drops an unexecuted `on_post_mount` hook inside a panic boundary so a panicking destructor
+/// cannot abort across sibling hooks or bypass `ErrorContext` reporting.
+fn drop_post_mount_hook(rt: &Rc<RuntimeInner>, owner_scope: ScopeId, hook: Box<dyn FnOnce()>) {
+    let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
+    if let Err(captured) = catch_boundary_panic(move || drop(hook)) {
+        report_error_in_scope(rt, owner_scope, captured);
+    }
+}
+
 /// Executes the synchronous two-wave ping-pong effect flush, end-of-wave hooks, post-mount hooks,
 /// and Frame-0 hot-reload finalization.
 pub(crate) fn flush_inner(
@@ -351,6 +360,7 @@ pub(crate) fn flush_inner(
                 core.scopes.is_alive(owner_scope) && !core.scopes.is_faulted(owner_scope)
             };
             if !should_run {
+                drop_post_mount_hook(rt, owner_scope, hook);
                 continue;
             }
             let _scope_guard = ScopeRefGuard::enter(rt, owner_scope);
@@ -379,7 +389,9 @@ pub(crate) fn flush_inner(
                     Vec::new()
                 }
             };
-            drop(dropped_hooks);
+            for (owner_scope, hook) in dropped_hooks {
+                drop_post_mount_hook(rt, owner_scope, hook);
+            }
             break;
         }
     }

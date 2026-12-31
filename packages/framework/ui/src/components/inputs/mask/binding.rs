@@ -2,7 +2,7 @@
 
 use nativeview_reactive::{
     CopyProp, FieldSignal, FlatStr, LocalSignal, Memo, ReadSignal, SharedAtomHandle, SharedSignal,
-    SharedSignalHandle, Signal,
+    SharedSignalHandle, Signal, untrack,
 };
 use nativeview_view::{
     IntoOptTextProp, OptTextProp, TextProp,
@@ -78,22 +78,33 @@ impl MountedBindings {
         )
     }
 
-    /// Returns `(raw_version, value_version)` directly from both props without depending on
-    /// `reconcile_effect.deps`.
+    /// Returns `(raw_version, value_version)` directly from both props untracked and without
+    /// depending on `reconcile_effect.deps`.
     pub fn direct_versions(&self) -> (u64, u64) {
-        (
-            direct_prop_version(&self.raw_prop, self.raw_gen.as_ref()),
-            direct_prop_version(&self.val_prop, self.val_gen.as_ref()),
-        )
+        untrack(|| {
+            (
+                direct_prop_version(&self.raw_prop, self.raw_gen.as_ref()),
+                direct_prop_version(&self.val_prop, self.val_gen.as_ref()),
+            )
+        })
+    }
+
+    /// Returns the untracked direct write version of the binding currently represented by `parent`.
+    pub fn active_direct_version(&self, parent: Option<&ParentValue>) -> u64 {
+        let Some(p) = parent else {
+            return 0;
+        };
+        let (raw_ver, val_ver) = self.direct_versions();
+        if p.is_raw { raw_ver } else { val_ver }
     }
 }
 
-/// Reads the monotonic write version of a direct (non-`Memo`) controlled prop without depending
-/// on whether `reconcile_effect` has already subscribed to it. Returns `0` for static or
-/// `Memo`-backed props.
+/// Reads the monotonic write version of a direct (non-`Memo`) controlled prop untracked and
+/// without depending on whether `reconcile_effect` has already subscribed to it. Returns `0` for
+/// static or `Memo`-backed props.
 pub fn direct_prop_version(prop: &OptTextProp, shared_gen: Option<&SharedVersionFn>) -> u64 {
     if let Some(read_gen) = shared_gen {
-        return read_gen();
+        return untrack(read_gen);
     }
     match prop {
         OptTextProp::SignalFlat(s) => s.version(),

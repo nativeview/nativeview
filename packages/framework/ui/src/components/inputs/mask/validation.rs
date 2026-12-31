@@ -76,8 +76,9 @@ pub struct Validation {
     pub reconcile_effect: Option<EffectId>,
     /// Reactive pattern synchronization effect.
     pub pattern_effect: Option<EffectId>,
-    /// Dirty count and parent snapshot already settled eagerly before a same-batch edit.
-    pub pre_blur_settled: Option<(u64, Option<ParentValue>)>,
+    /// Dirty count, active direct prop version, and parent snapshot already settled eagerly before
+    /// a same-batch edit.
+    pub pre_blur_settled: Option<(u64, u64, Option<ParentValue>)>,
     /// Dirty count of `pattern_effect` already settled eagerly before a same-batch edit.
     pub pre_blur_pattern_settled: Option<u64>,
     /// Last validation state already delivered to callbacks, or `None` after an
@@ -104,10 +105,10 @@ pub struct Validation {
     /// Parent value already accepted during the active `in_edit_flush`, preventing a subsequent
     /// refused replay or second edit in the same flush from misclassifying Wave 1 as a refusal.
     accepted_parent: Option<ParentValue>,
-    /// Unchanged parent text and minimum `reconcile_effect` dirty count recorded when a controlled
-    /// edit was refused during `in_edit_flush`, scoping explicit reassertions to writes at or
-    /// after the refusal so an earlier change's refusal cannot wipe a later `NextTick` proposal.
-    refused_parent: Option<(ParentValue, u64)>,
+    /// Unchanged parent text, baseline `(dirty_count, active_direct_version)`, and whether an
+    /// explicit refusal already happened synchronously during the callback, scoping Wave-1
+    /// refusals cleanly even when a newly active `value` binding was not yet in `reconcile_effect.deps`.
+    refused_parent: Option<(ParentValue, u64, u64, bool)>,
     /// True when the displayed value came from an accepted user edit.
     pub user_owned: bool,
     /// One-shot replay of the original host edit after a pattern switch.
@@ -127,6 +128,10 @@ pub struct Validation {
     pub pre_edit_pump_active: bool,
     /// Monotonic generation token identifying the single active `pump_pre_edit_and_deliver` owner.
     pub pre_edit_pump_gen: u64,
+    /// Monotonic generation token invalidating superseded `ChangeFlush` post-mount hooks.
+    pub change_flush_gen: u64,
+    /// Monotonic generation token identifying the active guarded `Deliver` post-mount hook.
+    pub deliver_hook_gen: u64,
     /// Number of consecutive non-causal wave-only yields spent in the active terminal pump cycle.
     pub wave_yields: u8,
     /// Lazily created trigger bridging a payload-less `flush()` with pending `WithPayload`
@@ -170,6 +175,8 @@ impl Validation {
             pump_deliver_ime: false,
             pre_edit_pump_active: false,
             pre_edit_pump_gen: 0,
+            change_flush_gen: 0,
+            deliver_hook_gen: 0,
             wave_yields: 0,
             payload_resume_trigger: None,
             payload_resume_callbacks: VecDeque::new(),
@@ -261,9 +268,11 @@ impl Validation {
         self.accepted_parent = None;
     }
 
-    /// Ends the current change/edit flush round before post-mount delivery.
+    /// Ends the current change/edit flush round before post-mount delivery, bumping
+    /// `change_flush_gen` so any earlier superseded `ChangeFlush` hook becomes a no-op.
     pub fn finish_change_flush(&mut self) {
         self.in_change_flush = false;
+        self.change_flush_gen = self.change_flush_gen.wrapping_add(1);
         self.finish_edit_flush_only();
     }
 
@@ -305,6 +314,7 @@ impl Validation {
         parent_reasserted: bool,
         active_is_memo: bool,
         current_dirty_count: u64,
+        current_direct_ver: u64,
     ) {
         if !self.in_edit_flush && self.pending_edits.is_empty() && !self.accepted {
             self.last_reported = Some(prev_val);
@@ -320,15 +330,24 @@ impl Validation {
                 if self.accepted_parent.is_none()
                     && let Some(parent) = next_parent
                 {
-                    self.refused_parent = Some((parent.clone(), current_dirty_count));
+                    self.refused_parent = Some((
+                        parent.clone(),
+                        current_dirty_count,
+                        current_direct_ver,
+                        true,
+                    ));
                 }
             } else {
                 if !active_is_memo
                     && self.accepted_parent.is_none()
                     && let Some(parent) = next_parent
                 {
-                    self.refused_parent =
-                        Some((parent.clone(), current_dirty_count.wrapping_add(1)));
+                    self.refused_parent = Some((
+                        parent.clone(),
+                        current_dirty_count,
+                        current_direct_ver,
+                        false,
+                    ));
                 }
                 self.propose(res_raw.to_owned(), res_formatted.to_owned(), pattern.clone());
             }
@@ -387,11 +406,14 @@ impl Validation {
         raw: &str,
         parent: Option<&ParentValue>,
         current_dirty_count: u64,
+        current_direct_ver: u64,
     ) -> Answer {
         if self.in_edit_flush {
-            if let Some((ref refused, min_dc)) = self.refused_parent
+            if let Some((ref refused, ref_dc, ref_ver, immediate)) = self.refused_parent
                 && parent == Some(refused)
-                && current_dirty_count >= min_dc
+                && (immediate
+                    || current_dirty_count > ref_dc
+                    || current_direct_ver != ref_ver)
             {
                 self.forget_user();
                 return Answer::Miss;
@@ -511,18 +533,27 @@ impl Validation {
         state: &InputMaskState,
         parent: Option<&ParentValue>,
         current_dirty_count: u64,
+        current_direct_ver: u64,
     ) -> (bool, bool) {
         if self.in_edit_flush
-            && let Some((ref refused, min_dc)) = self.refused_parent
+            && let Some((ref refused, ref_dc, ref_ver, immediate)) = self.refused_parent
             && parent == Some(refused)
-            && current_dirty_count < min_dc
+            && !immediate
+            && current_dirty_count <= ref_dc
+            && current_direct_ver == ref_ver
         {
             return (false, false);
         }
         let pre = self
             .pre_sanitized_raw(state.pattern(), parent)
             .map(Cow::into_owned);
-        match self.answer_matches(state.pattern(), state.raw(), parent, current_dirty_count) {
+        match self.answer_matches(
+            state.pattern(),
+            state.raw(),
+            parent,
+            current_dirty_count,
+            current_direct_ver,
+        ) {
             Answer::Match => {
                 self.accepted = true;
                 self.user_owned = true;

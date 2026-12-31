@@ -125,7 +125,7 @@ pub fn sync_external_value(
 pub fn pending_reconcile_dirty_count(validation: StoredValue<Validation>) -> Option<u64> {
     sync_shared_bridge(validation);
     let (eff, settled_dc) = validation
-        .try_with(|v| (v.reconcile_effect, v.pre_blur_settled.as_ref().map(|(d, _)| *d)))
+        .try_with(|v| (v.reconcile_effect, v.pre_blur_settled.as_ref().map(|(d, _, _)| *d)))
         .ok()?;
     let eff = eff?;
     if !effect_will_run(eff) {
@@ -396,22 +396,24 @@ pub fn is_unchanged_memo_parent(
             .unwrap_or(false)
 }
 
-/// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` matches the parent already settled
-/// eagerly before a same-batch edit (for `Memo`-backed bindings, equal `parent` matches even if
-/// an unrelated upstream mutation bumped `dirty_count`), OR returns `true` on an unchanged
-/// out-of-flush `Memo` parent.
+/// Consumes `pre_blur_settled` if Wave 1's `reconcile_effect` matches the parent (and active
+/// direct write version for non-`Memo` bindings) already settled eagerly before a same-batch edit,
+/// OR returns `true` on an unchanged out-of-flush `Memo` parent.
 pub fn skip_already_reconciled(
     validation: StoredValue<Validation>,
     parent: &Option<ParentValue>,
     active_is_memo: bool,
+    active_direct_ver: u64,
 ) -> bool {
     validation
         .try_write(|v| {
-            if let Some((dc, settled_parent)) = v.pre_blur_settled.take()
+            if let Some((dc, settled_ver, settled_parent)) = v.pre_blur_settled.take()
                 && &settled_parent == parent
                 && (active_is_memo
-                    || v.reconcile_effect
-                        .is_some_and(|e| effect_dirty_count(e) == dc))
+                    || (v
+                        .reconcile_effect
+                        .is_some_and(|e| effect_dirty_count(e) == dc)
+                        && settled_ver == active_direct_ver))
             {
                 return true;
             }
